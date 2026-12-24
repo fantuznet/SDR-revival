@@ -13,11 +13,10 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 ### Added
 
-- Every bladeRF 1 station now removes the radio's DC offset at its start, with
-  the gain pinned or tuned for its band, and the gain panel shows when each band
-  was last calibrated. **Calibrate now** and `sdrbox gain calibrate` repeat it
-  at any time, for example after changing the antenna. Not yet checked on the
-  air outside ADS-B
+- The gain launcher can calibrate RX DC offset for a verified local bladeRF
+  Classic at station startup. The panel shows the last calibration per band.
+  **Calibrate now** and `sdrbox gain calibrate` repeat the measurement.
+  Tests used simulated devices. Live reception outside ADS-B remains unverified
   ([docs/gain.md](docs/gain.md#remove-the-bladerfs-dc-offset)).
 - 17 more OpenWebRX+ bands: long wave, 2200 m, 630 m, 4 m, 9 cm, the missing
   short-wave broadcast bands, and windows for the ends of FM and the upper
@@ -26,16 +25,14 @@ cut one: [docs/releasing.md](docs/releasing.md).
 - `sudo sdrbox firmware install bladerf-hosted` puts a verified Nuand hosted
   FPGA image in `<prefix>/etc/Nuand/bladeRF/`, where libbladeRF looks before
   the distribution's copy and which package updates leave alone. `--remove`
-  goes back to the distribution's file. Debian 13 ships v0.14.0; this gives
-  the v0.15.3 that goes with its libbladeRF 2.5.0
-  ([#251](https://github.com/fantuznet/SDR-revival/issues/251)). On a
-  bladeRF 1 both lose samples at any USB speed; v0.16.0, which needs
-  libbladeRF 2.6.0, does not
+  goes back to the distribution's file. Use `--dry-run` to preview either
+  operation ([#251](https://github.com/fantuznet/SDR-revival/issues/251)).
+  On an x115, timestamped reception stalled with v0.14.0 and v0.15.3.
+  Installing either over an existing override requires an explicit tag
   ([#256](https://github.com/fantuznet/SDR-revival/issues/256)).
 - `sdrbox firmware status` names the hosted image the PC loads (the first
-  file in libbladeRF's search order) and its version by SHA-256. When the
-  FPGA reports another version than that file, and the FX3 firmware cannot
-  say where the FPGA came from, status suggests `erase-autoload`.
+  file in libbladeRF's search order) and identifies known versions by
+  SHA-256. The PC image and the FPGA's reported version appear separately.
 
 ### Changed
 

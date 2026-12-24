@@ -66,8 +66,10 @@ from typing import Any
 from . import biastee, dccal, gainmodel, gainstore, oscompat, sdrdsp_jobs
 from .config import ConfigError, DeviceSpec, Station
 from .extensions import Extension
-from .inventory import Device
+from .inventory import Device, SimulatedBackend
+from .leases import DeviceBusy
 from .processio import bounded_communicate, run_control
+from .txguard import automation_session
 from .units import format_hz, parse_freq
 
 RUNS = ("decoder", "recorder", "sdrdsp")
@@ -449,6 +451,9 @@ class Gain(Extension):
     def policy(self) -> dict:
         return self.store.policy(self.section)
 
+    def _simulated(self) -> bool:
+        return self.manager.settings.demo or isinstance(self.manager.backend, SimulatedBackend)
+
     def attach(self, manager) -> None:
         manager.launch_hooks.append(self.hook)
         manager.subscribe("message", self._message)
@@ -467,6 +472,10 @@ class Gain(Extension):
         if tunable(st, dev):
             return argv
         policy = self.policy()
+        if self._simulated():
+            # Persist the decision in the launch plan, also for simulated
+            # inventories with real-looking serials and demo jobs disabled.
+            policy = {**policy, "dc_calibration": False}
         driver = dev.driver
         band, bkey, freq, offset = where(st, resolved.spec)
         rungs = ladder_for(driver, policy)
@@ -782,7 +791,7 @@ class Gain(Extension):
                     "driver": driver,
                     "key": key,
                     "present": r.device is not None,
-                    "calibrates": dccal.wanted({"dc_calibration": True}, r.device),
+                    "calibrates": not self._simulated() and dccal.wanted(policy, r.device),
                     "stages": [s.as_dict() for s in gainmodel.stages(driver)],
                     "defaults": gainmodel._DEFAULTS[driver],
                     "agc": gainmodel.AGC_NOTE[driver],
@@ -894,28 +903,74 @@ class Gain(Extension):
         }
         return self.last_tune
 
+    @contextlib.contextmanager
+    def _calibration_lease(self, device, resolved, pause):
+        """Hold the receiver for both CLI calls and respect later Stop/Free requests."""
+        m = self.manager
+        key, owner = resolved.device.key, "gain calibration"
+        job = station = lease = None
+        restarted = []
+        try:
+            with automation_session(m) as tx, m._lock:
+                if m.resolved.get(device) != resolved:
+                    raise GainError("receiver changed, refresh the panel")
+                if tx or resolved.device.get("in_use") or self.slot.busy():
+                    raise GainError(f"{device} is busy")
+                active = m.supervisor.active_on(key)
+                if active:
+                    current = active[0]
+                    if (
+                        not pause
+                        or current.edge_iq
+                        or not current.restart
+                        or current.state in ("held", "stopping")
+                        or m.leases.holds(key) != 1
+                    ):
+                        raise GainError(f"{device} is busy with {current.name}, stop it first")
+                    station = m.station(current.name)
+                    if not station or station.device != device:
+                        raise GainError("station changed, refresh the panel")
+                    job = m._stop_job(current.name)
+                    m.emit("stopped", station=current.name)
+                if m.leases.holder(key):
+                    raise GainError(f"{device} is busy with {m.leases.holder(key)}")
+                lease = m.leases.acquire(key, owner)
+            yield restarted
+        except DeviceBusy as exc:
+            raise GainError(f"{device} is busy: {exc}") from None
+        finally:
+            with automation_session(m) as tx, m._lock:
+                if lease:
+                    m.leases.release(key, owner, lease)
+                if (
+                    job
+                    and not tx
+                    and not self._stop.is_set()
+                    and job.name not in m.stopped
+                    and device not in m.freed
+                    and m.station(job.name) == station
+                    and m.resolved.get(device) == resolved
+                    and m.supervisor.get(job.name) is job
+                    and not m.leases.holder(key)
+                ):
+                    self._restart(job.name)
+                    if any(j.name == job.name for j in m.supervisor.active_on(key)):
+                        restarted.append(job.name)
+
     def calibrate_now(self, device: str, freq_text: Any, pause: bool = False) -> dict:
         """Remove a bladeRF 1's DC offset for the band of freq now (dashboard),
         with the band's pinned or tuned gain."""
         r, driver = self.resolve(device)
         if r.device is None:
             raise GainError(f"{device}: {r.problem}")
-        if not dccal.wanted({"dc_calibration": True}, r.device):
-            raise GainError(f"{device}: only a bladeRF 1 on this box has this calibration")
+        if self._simulated() or not dccal.wanted(self.policy(), r.device):
+            raise GainError(
+                f"{device}: calibration needs an enabled local bladeRF Classic with a hardware serial"
+            )
         try:
             freq = float(parse_freq(str(freq_text)))
         except ValueError as exc:
             raise GainError(str(exc)) from None
-        m = self.manager
-        active = m.supervisor.active_on(r.device.key)
-        if any(job.edge_iq for job in active):
-            raise GainError(f"{device} is busy with edge-iq. Stop the transfer first.")
-        busy = [j.name for j in active]
-        if busy and not pause:
-            raise GainError(
-                f"{device} is busy with {', '.join(busy)}: tick 'pause the station' to "
-                "calibrate now"
-            )
         offset = int(r.spec.upconverter or 0)
         band = gainmodel.band_of(freq)
         bkey = gainstore.band_key(
@@ -923,27 +978,17 @@ class Gain(Extension):
         )
         rec = self.store.record(r.device.key, bkey)
         where = (self.store, r.device.key, driver, bkey)
-        if m.settings.demo or r.device.serial.startswith("SIM"):
-            raise GainError("not in demo mode: there is no radio to calibrate")
-        for name in busy:
-            m.stop_station(name)
         try:
-            res = dccal.run(
-                r.device,
-                r.spec,
-                freq + offset,
-                rec.get("pin") or rec.get("best"),
-                self._popen("DC"),
-            )
-            gainstore.save_dc(*where, res)
+            setting = rec.get("pin") or rec.get("best")
+            dccal.argv(r.device, r.spec, freq + offset, setting)  # validate before pausing
+            with self._calibration_lease(device, r, pause) as restarted:
+                res = dccal.run(r.device, r.spec, freq + offset, setting, self._popen("DC"))
+                gainstore.save_dc(*where, res)
         except dccal.CalError as exc:
             if not isinstance(exc, dccal.NotNeeded):
                 gainstore.save_dc(*where, None, str(exc))
             raise GainError(f"{device}: {exc}") from None
-        finally:
-            for name in busy:
-                self._restart(name)
-        return {"device": device, "band_key": bkey, "restarted": busy, **res}
+        return {"device": device, "band_key": bkey, "restarted": restarted, **res}
 
     def _run_slot(self, argv: list[str], timeout: float) -> dict:
         return run_tune(argv, self.manager.settings.sdrdsp_dir, timeout, self._popen("gain tune"))
@@ -1046,7 +1091,7 @@ class Gain(Extension):
                 self.calibrate_now,
                 str(b.get("device", "")),
                 b.get("freq", ""),
-                bool(b.get("pause")),
+                b.get("pause") is True,
             )
 
         @app.post("/api/gain/cancel")
@@ -1127,6 +1172,9 @@ def parse_setting(text: str) -> Any:
 def cmd_gain(args, out) -> int:
     from . import config as cfg
 
+    if args.gain_cmd in ("calibrate", "launch") and getattr(args, "simulate", None) is not None:
+        out.write("error: hardware calibration and launch are unavailable with --simulate\n")
+        return 2
     if args.gain_cmd == "launch":
         return launch(Path(args.plan), out)
     if args.gain_cmd == "stages":
@@ -1226,8 +1274,10 @@ def cmd_gain(args, out) -> int:
         band, gainmodel.path_tag(offset, biastee.device_settings(r.spec, driver))
     )
     if args.gain_cmd == "calibrate":
-        if not dccal.wanted({"dc_calibration": True}, r.device):
-            out.write("error: only a bladeRF 1 on this box has this calibration\n")
+        if r.device.get("in_use") or not dccal.wanted(policy, r.device):
+            out.write(
+                "error: calibration needs an enabled idle local bladeRF Classic with a hardware serial\n"
+            )
             return 2
         rec = store.record(r.device.key, bkey)
         try:

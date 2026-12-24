@@ -95,10 +95,13 @@ stations keep setting their gain per profile in OpenWebRX+.
 
 A bladeRF 1 (x40, x115) adds a constant at the frequency it is tuned to, about
 ten times its noise on 2026-12-24. The best correction depends on the gain and
-the frequency. sdrbox therefore measures and removes it at every start of a
-bladeRF station, with the gain that station starts with: a pin first, as in the
-list above. This takes one to two seconds, only receives, and uses
-`bladeRF-cli` (`cal dc rx`). A failure is logged and never stops the station.
+the frequency. The gain launcher measures the correction at station startup
+using the selected receive gain. It checks the hardware serial and FPGA
+size with `bladeRF-cli info` before changing receiver settings. When an XB-200
+is configured it also checks the J62 mode. Only a confirmed Classic with a
+matching serial can proceed to `cal dc rx`. The calibration receives only.
+The launcher can retry a busy identity check but never replays the calibration
+command. A failed check or calibration leaves the station free to start.
 
 - To set a band up: pin its gain, then start the station. Every later start,
   also after a reboot or a replug, repeats the calibration with that pin.
@@ -108,9 +111,11 @@ list above. This takes one to two seconds, only receives, and uses
   calibrated. The radio holds one correction at a time, so the stored values
   are for information and are measured again at each start.
 
-`dc_calibration: false` under `autotune:` turns it off. OpenWebRX+ opens the
-radio itself and changes bands on its own, so it does not calibrate. Remote
-radios and the bladeRF 2.0 are left alone.
+`dc_calibration: false` under `autotune:` disables the gain launcher's
+calibration and the manual gain calibration controls. The [ADS-B software
+decoder](adsb.md#with-a-bladerf) still performs its own calibration. OpenWebRX+
+opens the radio itself and changes bands on its own. The gain calibration
+skips remote and simulated radios and the bladeRF 2.0.
 
 ## Tune before launch, refine with traffic
 
@@ -222,8 +227,11 @@ and bladeRF their TX stages and the TX page's caps.
   in use is only tuned with *pause the station*: the station stops for the
   run and starts again with the new setting.
 - **Calibrate now** (bladeRF 1): removes the radio's DC offset at the frequency
-  in the same row, with the band's pinned or tuned gain. *Pause the station*
-  works as for tuning.
+  in the same row, with the band's pinned or tuned gain. The dashboard
+  reserves the radio while calibrating. *Pause the station* can temporarily
+  stop a restarting receiver. A manual Stop or Free, a station or radio
+  change, or an active TX guard prevents automatic resumption. Stop
+  one-shot jobs, edge transfers and external programs yourself first.
 - **Set by hand**: sliders for every stage (or the Airspy preset and step);
   **Pin for band** fixes it for that radio and band, over anything tuned.
 - **Auto-tune policy**: the settings of the next section, kept in the gain
@@ -240,7 +248,7 @@ sdrbox gain stages hackrf                    # stages, ranges, ladder
 sdrbox gain show                             # what is stored, per radio and band
 sudo sdrbox gain tune airspy 137.9M          # quick tune now (radio must be free)
 sudo sdrbox gain tune airspy 137.9M --full   # every step, across the band
-sudo sdrbox gain calibrate bladerf 1090M     # bladeRF 1: remove its DC offset now
+sudo sdrbox gain calibrate bladerf 1090M     # idle bladeRF 1 only, outside the dashboard
 sudo sdrbox gain pin hackrf 2m LNA=32,VGA=20,AMP=0
 sudo sdrbox gain pin airspy wxsat linearity:16
 sudo sdrbox gain unpin hackrf 2m
