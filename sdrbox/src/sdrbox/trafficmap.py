@@ -576,7 +576,8 @@ def make_extension(args, config, manager):
 
         def traffic(self, window: float, until: float | None, layers: set[str]) -> dict:
             now = time.time()
-            until = now if until is None else min(float(until), now)
+            live = until is None or not float(until) < now  # NaN counts as live
+            until = now if live else float(until)
             window = max(60.0, min(float(window), MAX_WINDOW_S))
             since = until - window
             here = home() or (DEMO_HOME if demo() else None)
@@ -590,7 +591,10 @@ def make_extension(args, config, manager):
                     "The message store is off, so there is no history: live aircraft only."
                 )
             elif kinds:
-                res = store.search(kind=",".join(kinds), since=since, until=until, limit=MAX_ROWS)
+                # Live has no upper end: the store's end is exclusive, and a decode
+                # stored in the same clock tick as this request belongs on the map.
+                end = None if live else until
+                res = store.search(kind=",".join(kinds), since=since, until=end, limit=MAX_ROWS)
                 rows = res["items"]
                 truncated = res["total"] > len(rows)
                 if truncated:

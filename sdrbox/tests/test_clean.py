@@ -6,6 +6,7 @@ import time
 from pathlib import Path
 
 import pytest
+from helpers import next_file_tick
 
 from sdrbox import clean, cli, storage
 
@@ -223,6 +224,7 @@ def test_recording_changed_after_candidate_scan_is_not_deleted(tmp_path):
     recording = old(top / "old.cs16", hours=10, text="inside")
     ref = clean.candidates([top])[0][2][0]
     before = recording.stat()
+    next_file_tick()
     recording.write_text("beside")  # same byte length
     os.utime(recording, ns=(before.st_atime_ns, before.st_mtime_ns))
 

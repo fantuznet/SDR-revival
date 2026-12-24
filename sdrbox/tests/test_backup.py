@@ -10,6 +10,7 @@ from types import SimpleNamespace
 from unittest.mock import ANY, Mock
 
 import pytest
+from helpers import next_file_tick
 
 from sdrbox import backup
 
@@ -398,6 +399,7 @@ def test_create_rejects_a_source_changed_during_read(tmp_path, monkeypatch):
         result = real_addfile(tar, info, fileobj)
         if info.name == "items/x" and not changed:
             changed = True
+            next_file_tick()
             source.write_bytes(b"after!")
         return result
 

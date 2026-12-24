@@ -284,14 +284,17 @@ bound for CPU use per channel.
 
 | Kind | Examples | Fails when |
 | --- | --- | --- |
-| `min` | RX, channelizer, decoder and TX speed | Below 60% of baseline by default, 50% for event decoders, 40% for whole-process decoders, 25% for the pipe and GNU Radio scheduler |
+| `min` | RX, channelizer, decoder and TX speed | Below 60% of baseline by default, 50% for event decoders and the GPU channelizer, 40% for whole-process decoders, 25% for the pipe and GNU Radio scheduler |
 | `max` | CPU and memory costs | Above baseline by more than 60% for TX CPU, 80% for RX CPU per channel, 25% plus 40 MB for peak memory, or 10% for GPU plan memory |
 | `max` | GPU channelizer error against CPU, CW key edge error, AFSK bit timing error, TX peak level and underruns | GPU error exceeds twice the baseline plus 5 ppm of peak. Other limits are the baseline plus 25 µs, 10 µs, 0.3 dB or zero extra underruns, respectively. |
 | `exact` | CW rise time, baud and tone frequency, TX sample count, latency and carrier offset | Outside a two-sided tolerance around the baseline, such as ±0.2 ms for rise time or ±0.5 Hz for carrier offset |
 
 Speeds and CPU costs are first divided (or multiplied) by the run's
 **machine speed index**, a fixed FFT and Python workload timed in the same
-run, so a slower runner is not read as a slower change. A failing check
+run, so a slower runner is not read as a slower change. The GPU channelizer
+(software Vulkan in CI) does not follow that index: on a core 40% faster it
+ran at the same speed. Its numbers fail only when they are past the limit both
+with and without the index. A failing check
 runs all benchmarks once more and the better of the two runs counts. A
 runner that lands on another CPU level than recorded is compared with the
 entry of the same runner and mode, speeds scaled by the speed index. The

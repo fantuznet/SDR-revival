@@ -17,7 +17,9 @@ sdrdsp.txtiming.guard):
 
 `norm` numbers are speeds or CPU costs: they are divided (speeds) or
 multiplied (costs) by the run's machine speed index first, so a slower
-runner is not read as a slower change. sdrdsp results with `realtime_x` and
+runner is not read as a slower change. `norm: "either"` numbers (the GPU
+channelizer) do not follow that index on every machine: they fail only when
+both the scaled and the plain number are past the limit. sdrdsp results with `realtime_x` and
 no guard of their own get one: realtime_x may drop 40 % after that scaling,
 cpu_per_channel may rise 80 %.
 
@@ -117,10 +119,11 @@ def metrics(report: dict) -> dict[str, dict]:
                 continue
             value = float(value)
             unit = r.get("unit", "") if field == "value" else FIELD_UNITS.get(field, "")
+            raw = value
             if g.get("norm") and speed:
                 value = value / speed if g["kind"] == "min" else value * speed
                 unit += " ÷ speed" if g["kind"] == "min" else " × speed"
-            out[metric_id(r, field)] = {"value": value, "unit": unit, "guard": g}
+            out[metric_id(r, field)] = {"value": value, "raw": raw, "unit": unit, "guard": g}
     return out
 
 
@@ -143,8 +146,10 @@ def best(reports: Sequence[dict], base: dict[str, dict]) -> dict[str, dict]:
             else:
                 ref = base.get(k, {}).get("value", have["value"])
                 better = abs(m["value"] - ref) < abs(have["value"] - ref)
-            if better:
-                merged[k] = m
+            raws = m["raw"], have["raw"]
+            keep = m if better else have
+            # The best plain number may come from another run than the best scaled one.
+            merged[k] = {**keep, "raw": max(raws) if kind == "min" else min(raws)}
     return merged
 
 
@@ -158,6 +163,15 @@ def limit(guard: dict, baseline: float) -> tuple[float, float]:
         return float("-inf"), baseline * (1 + tol) + slack
     span = slack + tol * abs(baseline)
     return baseline - span, baseline + span
+
+
+def within_unscaled(m: dict, baseline: float, speed: float | None) -> bool:
+    """Whether a `norm: "either"` number holds without the speed index."""
+    if m["guard"].get("norm") != "either" or not speed:
+        return False
+    plain = baseline * speed if m["guard"]["kind"] == "min" else baseline / speed
+    lo, hi = limit(m["guard"], plain)
+    return lo <= m["raw"] <= hi
 
 
 def _fmt(v: float) -> str:
@@ -189,6 +203,9 @@ def check(reports: Sequence[dict], entry: dict | None) -> tuple[bool, list[dict]
         else:
             lo, hi = limit(m["guard"], b["value"])
             ok = lo <= m["value"] <= hi
+            if not ok and within_unscaled(m, b["value"], (entry or {}).get("speed_index")):
+                ok = True
+                row["why"] = "holds without the speed index"
             delta = (m["value"] - b["value"]) / abs(b["value"]) * 100 if b["value"] else None
             row.update(
                 status="ok" if ok else "fail",

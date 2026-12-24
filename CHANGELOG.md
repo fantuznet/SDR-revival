@@ -124,6 +124,21 @@ cut one: [docs/releasing.md](docs/releasing.md).
   the image after a replug
   ([#252](https://github.com/fantuznet/SDR-revival/issues/252)).
 
+- The OpenWebRX+ and aircraft map containers keep the last 30 MB of their
+  logs. Before, a radio in a bad state could fill a small disk within hours.
+  The next update recreates each container once
+  ([#259](https://github.com/fantuznet/SDR-revival/issues/259)).
+- The Map page could leave out a decode stored at the same moment as the
+  request ([#267](https://github.com/fantuznet/SDR-revival/issues/267)).
+- `sdrbox profile packages` without root said nothing useful and ended in an
+  error trace when packages were waiting. It now says to use `sudo`.
+- For developers: the tests that failed on a real Debian 13 box pass there
+  ([#261](https://github.com/fantuznet/SDR-revival/issues/261)), the
+  performance check no longer fails on faster GitHub runners because of the
+  software GPU ([#250](https://github.com/fantuznet/SDR-revival/issues/250)),
+  and the weekly live data check only warns when a provider is down
+  ([#281](https://github.com/fantuznet/SDR-revival/issues/281)).
+
 ## [0.21.0] - 2026-12-24
 
 [SDR box v0.21.0](docs/releases/v0.21.0.md) repairs bladeRF flashing and

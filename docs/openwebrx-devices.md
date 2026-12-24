@@ -258,6 +258,11 @@ Report counts per hour and the duration of listener gaps. Redact device
 serials, listener addresses, location and credentials before sharing any
 log excerpts. A stream timeout by itself does not identify a USB disconnect.
 
+The container keeps the last 30 MB of its log (three files of 10 MB, set in
+`openwebrx/docker-compose.yml`), because a radio in a bad state can write
+1 MB per second. Save the excerpts you need soon after the session. A
+`logging:` block in `/etc/sdrbox/openwebrx.yml` replaces the limit.
+
 ## Settings in stations.yaml
 
 ```yaml

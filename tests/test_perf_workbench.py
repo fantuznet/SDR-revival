@@ -96,6 +96,12 @@ def test_cli_prints_only_json_on_stdout(tmp_path):
     assert 1 < plan["value"] < 64 and plan["guard"]["value"]["kind"] == "max"
 
 
+def test_gpu_rows_need_not_follow_the_cpu_speed_index():
+    from sdrdsp import perf
+
+    assert {g["norm"] for g in perf.GPU_GUARD.values()} == {"either"}  # sdrbox perfguard reads it
+
+
 def test_cli_rejects_unknown_area():
     with pytest.raises(SystemExit, match="unknown area"):
         main(["perf", "--areas", "gpu"])

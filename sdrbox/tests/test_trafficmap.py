@@ -420,6 +420,19 @@ def test_window_is_clamped_and_busy_window_noted(box, monkeypatch):
     assert res["truncated"] and "only the newest 2 of 4" in res["notes"][0]
 
 
+def test_live_map_keeps_a_decode_of_the_same_clock_tick(box, monkeypatch):
+    """The store's end is exclusive, and a coarse clock gives both the same time."""
+    now = time.time()
+    monkeypatch.setattr(trafficmap.time, "time", lambda: now)
+    box.manager.message_store.add("ais", {"mmsi": 7, "lat": 46.4, "lon": 6.5}, now, "ais-catcher")
+    for params in ({}, {"until": now}, {"until": now + 60}, {"until": "nan"}):
+        res = box.get("/api/map/traffic", params={"layers": "ais", **params}).json()
+        assert [t["ident"] for t in res["layers"]["ais"]] == ["7"], params
+        assert res["until"] == now
+    past = box.get("/api/map/traffic", params={"layers": "ais", "until": now - 1}).json()
+    assert past["layers"]["ais"] == []
+
+
 def test_no_store_says_so(box):
     box.manager.message_store = None
     res = box.get("/api/map/traffic").json()

@@ -66,6 +66,36 @@ def test_metrics_scale_speeds_by_the_speed_index():
     assert not any(k.startswith("api") for k in m)
 
 
+def gpu_report(speed, rt, cpu=1.0):
+    guard = {
+        "realtime_x": {"kind": "min", "tol": 0.5, "norm": "either"},
+        "cpu_per_channel": {"kind": "max", "tol": 0.8, "norm": "either"},
+    }
+    row = {"area": "dsp", "name": "GPU", "value": 10 * rt, "unit": "MS/s", "guard": guard}
+    return report(
+        speed=speed, rt=5.0 * speed, extra=[{**row, "realtime_x": rt, "cpu_per_channel": cpu}]
+    )
+
+
+def test_gpu_numbers_need_not_follow_the_speed_index():
+    """The runs of issue 250: a faster core, the same software GPU."""
+    entry = perfguard.make_entry([gpu_report(6.07, 1.45, 0.06)])
+    ok, rows = perfguard.check([gpu_report(7.84, 0.934, 0.1)], entry)
+    assert ok
+    row = next(r for r in rows if r["id"] == "dsp / GPU :: realtime_x")
+    assert "without the speed index" in row["why"]
+    # A slower core: the scaled number holds, the plain one does not.
+    assert perfguard.check([gpu_report(2.5, 0.6, 0.14)], entry)[0]
+    # Half as fast on the same kind of machine is a regression both ways.
+    ok, rows = perfguard.check([gpu_report(6.07, 0.6, 0.06)], entry)
+    assert not ok
+    assert [r["id"] for r in rows if r["status"] == "fail"] == ["dsp / GPU :: realtime_x"]
+    # So is a CPU cost that doubled.
+    assert not perfguard.check([gpu_report(6.07, 1.45, 0.13)], entry)[0]
+    # The best plain number counts even when another run was better scaled.
+    assert perfguard.check([gpu_report(7.84, 0.5, 0.06), gpu_report(9.0, 0.8, 0.06)], entry)[0]
+
+
 def test_limits():
     assert perfguard.limit({"kind": "min", "tol": 0.4}, 10) == (6.0, float("inf"))
     assert perfguard.limit({"kind": "max", "tol": 0.5, "abs": 1}, 10) == (float("-inf"), 16.0)

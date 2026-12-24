@@ -432,7 +432,8 @@ def test_routes(tmp_path):
     assert client.delete("/api/tdoa-node/record/r1").json() == {"deleted": "r1"}
     assert client.delete("/api/tdoa-node/record/r1").status_code == 200
     assert client.post("/api/tdoa-node/record", content=b"[1]").status_code == 400
-    assert client.post("/api/tdoa-node/record", content=b"{nope").status_code == 400
+    # Refused either way: the framework's version decides whether it or the node says so.
+    assert client.post("/api/tdoa-node/record", content=b"{nope").status_code in (400, 422)
     assert client.post("/api/tdoa-node/record", json={"id": "x"}).status_code == 400
     key = ext.agent.manager.resolved["rtl"].device.key
     ext.agent.manager.leases.acquire(key, "adsb")

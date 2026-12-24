@@ -590,6 +590,20 @@ def test_small_commands(monkeypatch, tmp_path):
     assert profile.cmd_show(SimpleNamespace(file=str(tmp_path / "missing")), out) == 2
 
 
+def test_packages_without_root_says_so(monkeypatch, tmp_path):
+    pending = tmp_path / "packages.pending"
+    pending.write_text("htop\n")
+    monkeypatch.setattr(profile, "PACKAGES_PENDING", pending)
+
+    def refuse(self, *a, **k):
+        raise PermissionError(13, "Permission denied", str(self))
+
+    monkeypatch.setattr(Path, "read_text", refuse)
+    out = io.StringIO()
+    assert profile.cmd_packages(None, out) == 1 and "sudo" in out.getvalue()
+    assert pending.exists()
+
+
 def test_export_to_disk_needs_a_data_disk(monkeypatch, tmp_path):
     monkeypatch.setattr(storage, "data_dir", lambda *a: tmp_path)
     monkeypatch.setattr(storage, "mounted_device", lambda *a, **k: None)
