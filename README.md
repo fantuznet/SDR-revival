@@ -42,7 +42,7 @@
   <br>
   <a href="docs/support-levels.md"><img src="https://img.shields.io/badge/RTL--SDR-implemented%20%C2%B7%20bring--up%20in%20progress-0A7BBB" alt="RTL-SDR implemented; physical bring-up in progress" height="20"></a>
   <a href="docs/support-levels.md"><img src="https://img.shields.io/badge/Airspy_R2-implemented%20%C2%B7%20bring--up%20in%20progress-0A7BBB" alt="Airspy R2 implemented; physical bring-up in progress" height="20"></a>
-  <a href="docs/support-levels.md"><img src="https://img.shields.io/badge/HackRF_One-implemented%20%C2%B7%20qualification%20pending-6C757D" alt="HackRF One implemented; physical qualification pending" height="20"></a>
+  <a href="docs/support-levels.md"><img src="https://img.shields.io/badge/HackRF_One-implemented%20%C2%B7%20bring--up%20in%20progress-0A7BBB" alt="HackRF One implemented; physical bring-up in progress" height="20"></a>
   <a href="docs/support-levels.md"><img src="https://img.shields.io/badge/bladeRF_x115-implemented%20%C2%B7%20qualification%20pending-6C757D" alt="bladeRF x115 implemented; physical qualification pending" height="20"></a>
   <a href="LICENSE"><img src="https://img.shields.io/github/license/fantuznet/sdr-revival" alt="License: MIT" height="20"></a>
 </p>
