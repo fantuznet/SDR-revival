@@ -117,3 +117,24 @@ def test_transmit_on_a_phone_stacks_and_explains_the_empty_log(page, server):
     expect(page.locator("#t-freq-hint")).to_contain_text("70 cm")
     if not api(server, "/api/tx/audit?limit=1"):
         expect(page.locator("#audit")).to_contain_text("Nothing transmitted or armed yet")
+
+
+def test_antenna_survey_form_fits_a_phone(page):
+    """One block a radio, every question in reach without scrolling sideways."""
+    page.set_viewport_size({"width": 390, "height": 840})
+    log_in(page)
+    go(page, "spectrum")
+    show(page, "#sv-radios")
+    row = page.locator("#sv-radios tr[data-dev]").first
+    expect(row).to_be_visible(timeout=15000)
+    table = page.locator("#sv-radios")
+    assert table.evaluate("t => t.scrollWidth <= t.parentElement.clientWidth + 1")
+    assert row.bounding_box()["height"] < 330
+    for name in (".sv-job", ".sv-type", ".sv-place"):
+        assert row.locator(name).bounding_box()["width"] > 200
+    # The direction appears for a directional antenna only.
+    expect(row.locator(".sv-heading")).to_be_hidden()
+    row.locator(".sv-type").select_option("yagi")
+    expect(row.locator(".sv-heading")).to_be_visible()
+    second = page.locator("#sv-radios tr[data-dev]").nth(1)
+    expect(second.locator(".sv-heading")).to_be_hidden()

@@ -105,14 +105,14 @@
       <td><label><input type="checkbox" class="sv-use" ${!prev.off && (prev.device || !ov.last_setup) ? "checked" : ""} ${r.problem ? "disabled" : ""}> <b>${esc(r.device)}</b></label>
         <div class="muted">${esc(r.driver)}${r.problem ? " · " + esc(r.problem) : ""}</div><div class="muted">now: ${busyText}</div>
         ${r.bias_tee ? '<div class="note warn">Noise check uses antenna DC. Check the load before starting.</div>' : ""}</td>
-      <td><select class="sv-job" aria-label="What ${esc(r.device)} listens to" style="max-width:220px">${jobOpts}</select>
+      <td data-label="Listens to"><select class="sv-job" aria-label="What ${esc(r.device)} listens to" style="max-width:220px">${jobOpts}</select>
         ${busy.length ? `<div><label title="Stop ${esc(busyText)} for the survey and start it again afterwards"><input type="checkbox" class="sv-take" ${prev.take_over ? "checked" : ""}> take over</label></div>` : ""}</td>
-      <td><select class="sv-type" aria-label="Antenna type on ${esc(r.device)}" style="max-width:270px">${types}</select>
+      <td data-label="Antenna"><select class="sv-type" aria-label="Antenna type on ${esc(r.device)}" style="max-width:270px">${types}</select>
         <div><input class="sv-label" placeholder="antenna name (optional)" aria-label="Name of the antenna on ${esc(r.device)} (optional)" value="${val(ant.label && ant.label !== (ov.antenna_types[ant.type] || {}).label ? ant.label : "")}" style="width:180px"></div></td>
-      <td class="sv-dir"><label>points <input class="sv-heading" inputmode="decimal" value="${val(ant.heading)}" placeholder="°" style="width:52px" aria-label="Heading in degrees from north"></label>
+      <td class="sv-dir" data-label="Direction"><label>points <input class="sv-heading" inputmode="decimal" value="${val(ant.heading)}" placeholder="°" style="width:52px" aria-label="Heading in degrees from north"></label>
         <label>beam <input class="sv-beam" inputmode="decimal" value="${val(ant.beamwidth)}" placeholder="°" style="width:46px" aria-label="Beamwidth in degrees"></label></td>
-      <td><label><input class="sv-height" inputmode="decimal" value="${val(ant.height_m ?? 5)}" style="width:48px" aria-label="Height above ground in metres"> m</label></td>
-      <td><select class="sv-place" aria-label="Where the antenna sits" style="max-width:250px">${places}</select></td>
+      <td data-label="Height"><label><input class="sv-height" inputmode="decimal" value="${val(ant.height_m ?? 5)}" style="width:48px" aria-label="Height above ground in metres"> m</label></td>
+      <td data-label="Where"><select class="sv-place" aria-label="Where the antenna sits" style="max-width:250px">${places}</select></td>
     </tr>`;
   }
 
