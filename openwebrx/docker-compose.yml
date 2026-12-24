@@ -10,6 +10,11 @@ services:
     image: slechev/openwebrxplus:1.2.133@sha256:7dc41e1b19b88a932971162c38abda878d67c0bfc0150d8d4a93eed138a0b659
     container_name: openwebrx
     restart: unless-stopped
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
     ports:
       - "8073:8073"
     # The radios: the host's /dev/bus/usb bind-mounted (a device list would

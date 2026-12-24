@@ -288,6 +288,10 @@ digests. CI builds readsb on both systems, runs the exact command line
 sdrbox gives it, and starts the pinned map against it (jobs "readsb build"
 and "ADS-B map").
 
+Compose limits the tar1090 container's Docker logs to three files of
+10 MiB each. The setting applies on container creation or recreation.
+Map history and graphs use separate volumes.
+
 ## Near an airport
 
 Strong signals from aircraft on approach overload an 8-bit stick. Lower the

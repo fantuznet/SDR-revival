@@ -23,6 +23,17 @@ pytestmark = pytest.mark.consistency
 ROOT = Path(__file__).resolve().parents[2]
 
 
+@pytest.mark.parametrize("folder", ["openwebrx", "adsb"])
+def test_receiver_container_logs_rotate(folder):
+    compose = yaml.safe_load((ROOT / folder / "docker-compose.yml").read_text())
+    assert compose["services"]
+    for service in compose["services"].values():
+        assert service["logging"] == {
+            "driver": "json-file",
+            "options": {"max-size": "10m", "max-file": "3"},
+        }
+
+
 def _cli_docs():
     spec = importlib.util.spec_from_file_location("cli_docs", ROOT / "scripts/ci/cli_docs.py")
     mod = importlib.util.module_from_spec(spec)
