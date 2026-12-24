@@ -151,6 +151,9 @@ def stream_soapy(
         airspy_native_rate(sdr, rx, rate)
     for k, v in settings.items():
         sdr.writeSetting(k, str(v))
+    from .devices import bypass_unused_xb200, soapy_driver
+
+    bypass_unused_xb200(sdr, soapy_driver(args), freq, settings)
     sdr.setSampleRate(rx, 0, rate)
     sdr.setFrequency(rx, 0, freq)
     try:

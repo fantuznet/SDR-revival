@@ -1043,7 +1043,7 @@ def capture_all(
     """
     import threading
 
-    from .devices import DEVICES, rate_problem
+    from .devices import DEVICES, bypass_unused_xb200, rate_problem, soapy_driver
 
     # All radios share one rate: each must take it (checked for real radios;
     # tests hand in a fake Soapy running at toy rates).
@@ -1062,6 +1062,7 @@ def capture_all(
     devs = {}
     for name, spec in specs.items():
         sdr = soapy.Device(spec)
+        bypass_unused_xb200(sdr, soapy_driver(spec), freq, {})
         sdr.setSampleRate(rx, 0, rate)
         sdr.setFrequency(rx, 0, freq)
         if gain is not None:

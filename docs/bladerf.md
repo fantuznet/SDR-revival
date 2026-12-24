@@ -31,6 +31,13 @@ The [example stations file](../sdrbox/examples/stations.yaml) uses
 FM when automatic selection falls outside the built-in banks. If reception
 is weak, check J3–J53 and the selected filter path first.
 
+The board's switches keep their position until the bladeRF loses power.
+After reception below 300 MHz the antenna stays on the transverter, and a
+program that does not ask for the XB-200 then hears next to nothing at
+300 MHz and up. `sdrdsp` detects this and selects the bypass. For
+OpenWebRX+ and other programs, keep `xb200=auto` set on every band, or
+unplug the bladeRF once.
+
 ## Add a GPS reference on J71
 
 ![GPSDO through a logic buffer to J71 pin 1, return to J71 pin 2, J62 left open](images/hardware/bladerf-xb200-clock.svg)

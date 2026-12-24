@@ -191,6 +191,42 @@ def check_tuning(kind: str, tuned: float, rate: float, settings: dict | None = N
         raise ValueError(why)
 
 
+# The direction libbladeRF gives the expansion pins when it enables an XB-200.
+XB200_PINS = 0x3C00383E
+
+
+def bypass_unused_xb200(radio, kind: str, tuned: float, settings: dict) -> bool:
+    """Take a bladeRF's antenna off an XB-200 that an earlier program left in use.
+
+    The FPGA keeps the XB-200's switches until the radio loses power. After
+    reception below 300 MHz the antenna stays on the transverter, so a program
+    that does not ask for the board hears next to nothing at 300 MHz and up.
+    The pin direction tells that the board was enabled since power-up. Asking
+    for it again before tuning to 300 MHz or more selects its bypass.
+    Works on a SoapySDR device and on GNU Radio's soapy source.
+    """
+    asked = str(settings.get("xb200", "disabled")).lower() not in ("disabled", "bypass", "")
+    if kind != "bladerf" or asked or tuned < DEVICES["bladerf"].rx_range[0]:
+        return False
+    read = getattr(radio, "readGPIODir", None) or getattr(radio, "read_gpio_dir", None)
+    write = getattr(radio, "writeSetting", None) or getattr(radio, "write_setting", None)
+    if read is None or write is None:
+        return False
+    try:
+        if int(read("EXPANSION")) & 0xFFFFFFFF != XB200_PINS:
+            return False
+        write("xb200", "auto")
+    except (RuntimeError, TypeError, ValueError):  # a driver or remote without these pins
+        return False
+    return True
+
+
+def soapy_driver(args: str) -> str:
+    """The radio's driver in a Soapy argument string, also behind SoapyRemote."""
+    fields = dict(part.strip().partition("=")[::2] for part in args.split(","))
+    return fields.get("remote:driver") or fields.get("driver", "")
+
+
 @dataclass
 class DeviceSpec:
     kind: str  # key in DEVICES, or "file"
