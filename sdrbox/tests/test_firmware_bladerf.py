@@ -2,6 +2,7 @@ import dataclasses
 import hashlib
 import io
 import json
+import os
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -673,7 +674,9 @@ def test_install_puts_the_verified_image_where_libbladerf_looks_first(pc):
     code, text = install(run, pc.fetch)
     assert code == 0, text
     dest = pc.etc / "hostedx115.rbf"
-    assert dest.read_bytes() == IMG["x115"] and dest.stat().st_mode & 0o777 == 0o644
+    assert dest.read_bytes() == IMG["x115"]
+    if os.name == "posix":  # Windows has no group and other permission bits
+        assert dest.stat().st_mode & 0o777 == 0o644
     assert debian.read_bytes() == OLD
     assert "v0.15.3" in text and str(dest) in text and "replug" in text
     assert "reports it as FPGA 0.14.0" in text
