@@ -576,6 +576,28 @@ def test_signals_from_behind_a_hill_and_too_strong_for_bending():
     assert row[f.index("stronger_db")] > reach3d.STRONG_DB and out["points"]["strong"] == 1
 
 
+def test_change_counts_a_direction_the_old_setup_could_not_hear():
+    def side(rows, even):
+        return {
+            "judged": {"kind": "adsb", "device": "rtl"},
+            "sectors": [{"direct_km": km, "targets": n} for km, n in rows],
+            "helper": {"even_pct": even},
+        }
+
+    now = side([(300.0, 60)] * 36, 90)
+    # Half the traffic in all, and next to nothing behind the chimney.
+    before = side([(300.0, 30)] * 33 + [(40.0, 1), (None, 0), (290.0, 30)], 80)
+    got = reach3d.change(now, before, "Behind the chimney")
+    assert (got["better"], got["worse"]) == (2, 0)
+    assert got["by_sector_km"][33:] == [260.0, 300.0, 10.0]
+    back = reach3d.change(before, now, "On the mast")
+    assert (back["better"], back["worse"]) == (0, 2)
+    # A setup of an hour with five aircraft says nothing about one direction.
+    young = side([(200.0, 1)] * 5 + [(None, 0)] * 31, 10)
+    assert reach3d.change(young, now, "On the mast") is None
+    assert reach3d.change(side([(None, 0)] * 36, None), now, "x") is None
+
+
 def test_too_many_points_keep_everything_not_in_direct_sight():
     p, cells = place(reach3d.Sight(wall(5.0, 10.0, 60, 120), 10)), {}
     rng = random.Random(5)

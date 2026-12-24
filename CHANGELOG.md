@@ -17,6 +17,14 @@ cut one: [docs/releasing.md](docs/releasing.md).
   short-wave broadcast bands, and windows for the ends of FM and the upper
   airband. Stations with `all` or the matching group get them on their own
   ([docs/openwebrx-devices.md](docs/openwebrx-devices.md#profiles)).
+- 3D reception map on **Spectrum & RF**: the space the antenna covers as a
+  shaded shape over the terrain, a point for every place a signal came from
+  on any band, the antenna's pattern over the sky, and advice for placing the
+  antenna. Click a point to see the terrain on its way and whether it came
+  directly, bent over a ridge or reflected. The history outlives the message
+  store and compares the antenna before and after a change. Also as a layer
+  on the Map page, from each antenna survey (**3D**) and as `sdrbox reception`
+  ([docs/reception-3d.md](docs/reception-3d.md)).
 
 ### Changed
 
@@ -26,6 +34,10 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 ### Fixed
 
+- The antenna survey no longer counts positions the antenna did not hear from
+  their sender: aircraft from TIS-B, ADS-R, ADS-C or MLAT and repeated AIS
+  messages. They could make an antenna look better than it is
+  ([docs/antenna-survey.md](docs/antenna-survey.md)).
 - ADS-B on a bladeRF 1 receives far more aircraft: about 20 times the messages
   in a test. The station now removes the receiver's constant offset before it
   starts ([docs/adsb.md](docs/adsb.md#with-a-bladerf)).

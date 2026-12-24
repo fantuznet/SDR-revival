@@ -51,6 +51,9 @@ or detail if the map reaches either limit. A terrain grid must have 2 to
 | `prop viewshed --radius 20k --tif cover.tif` | Which places see the antenna; GeoTIFF for QGIS |
 | `prop reflectors A B` | Mountain faces both ends see, ranked by echo strength, with the extra delay: multipath and passive-radar clutter |
 
+The dashboard's [3D reception map](reception-3d.md) runs the same terrain,
+diffraction and reflection code against signals the box really received.
+
 ## What the loss model does
 
 | Effect | Model |
