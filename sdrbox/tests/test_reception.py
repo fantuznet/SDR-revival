@@ -325,6 +325,8 @@ def test_reads_every_stored_decode_once():
     eng.tick()
     assert eng.history().setups()[0]["receptions"] == 125 and eng.note is None
     assert eng.answer(1)["collecting"] == {"on": True, "note": None, "caught_up": True}
+    eng.note = "a full disk"  # shown at once, although the answer is a kept one
+    assert eng.answer(1)["collecting"]["note"] == "a full disk"
 
 
 def test_another_message_database_is_not_counted_twice():

@@ -81,7 +81,7 @@ SITE_RETRY_S = 1800.0
 MOVED_KM = 0.1  # further than this: another site, a new antenna setup
 DAILY_DAYS = 8  # older days are merged into weeks,
 WEEKLY_DAYS = 35  # and older weeks into 4-week blocks
-MAX_CELLS = 1_500_000
+MAX_CELLS = 500_000  # about 60 MB, and a few seconds to read on a Raspberry Pi
 MAX_SETUPS = 50
 MAX_GROUNDS = 50_000
 MAX_DAYS = 3650
@@ -251,15 +251,14 @@ class History:
             if value is not None:
                 where.append(f"{name} {op} ?")
                 params.append(value)
-        with self._lock:
-            rows = self._db.execute(
+        out: dict[tuple, list] = {}
+        with self._lock:  # row by row: years of blocks never sit in memory at once
+            for r in self._db.execute(
                 f"SELECT kind, device, az, el, rng, path, {self.COLUMNS} FROM cells"
                 f" WHERE {' AND '.join(where)}",
                 params,
-            ).fetchall()
-        out: dict[tuple, list] = {}
-        for r in rows:
-            merge(out, tuple(r[:6]), r[6:])
+            ):
+                merge(out, r[:6], r[6:])
         return out
 
     def compact(self, today: int) -> int:
@@ -310,18 +309,24 @@ class History:
     def reclassify(self, setup: int, place: Place, grounds: dict) -> None:
         """The terrain changed (tiles were downloaded, the antenna height was
         corrected): judge every cell again by its furthest reception."""
+        with self._lock:
+            days = self._db.execute("SELECT DISTINCT day FROM cells WHERE setup = ?", (setup,))
+            days = [day for (day,) in days]
+        for day in days:
+            self._reclassify_day(setup, day, place, grounds)
+
+    def _reclassify_day(self, setup: int, day: int, place: Place, grounds: dict) -> None:
         with self._write() as db:
-            rows = db.execute(
-                f"SELECT day, kind, device, az, el, rng, path, {self.COLUMNS} FROM cells"
-                " WHERE setup = ?",
-                (setup,),
-            ).fetchall()
             got: dict[tuple, list] = {}
-            for r in rows:
-                day, kind, device = r[:3]
-                v = list(r[7:])
+            for r in db.execute(
+                f"SELECT kind, device, az, el, rng, path, {self.COLUMNS} FROM cells"
+                " WHERE setup = ? AND day = ?",
+                (setup, day),
+            ):
+                kind, device = r[:2]
+                v = list(r[6:])
                 sight, agl = place.sight(device)
-                alt = None if r[6] == "unknown" else v[ALT]
+                alt = None if r[5] == "unknown" else v[ALT]
                 ground = grounds.get(ground_key(kind, v[LAT], v[LON]))
                 alt, known = place.height(kind, alt, ground, sight.terrain)
                 az = coverage.bearing_deg(*place.home, v[LAT], v[LON])
@@ -330,12 +335,12 @@ class History:
                 if known:
                     path, lost = classify(sight, az, v[KM], deg, FREQS[kind])
                 v[ALT], v[DEG], v[LOSS] = round(alt, 1), round(deg, 3), lost * v[N]
-                merge(got, (day, kind, device, r[3], el_bin(deg), r[5], path), v)
-            db.execute("DELETE FROM cells WHERE setup = ?", (setup,))
+                merge(got, (kind, device, r[2], el_bin(deg), r[4], path), v)
+            db.execute("DELETE FROM cells WHERE setup = ? AND day = ?", (setup, day))
             db.executemany(
                 f"INSERT INTO cells (setup, day, kind, device, az, el, rng, path, {self.COLUMNS})"
                 " VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
-                [(setup, *key, *v) for key, v in got.items()],
+                [(setup, day, *key, *v) for key, v in got.items()],
             )
 
     # -- ground heights already asked for
@@ -550,13 +555,14 @@ class Reception:
             return
         self.terrain_note = _tiles_note(site)
         self._put_place(home, heights, site)
-        hist.set_facts(site={"key": key, "stamp": self._stamp(site.get("dem_dir")), "site": site})
         setups = hist.setups()
         if setups and coverage.distance_km(*home, setups[-1]["lat"], setups[-1]["lon"]) <= MOVED_KM:
             hist.forget_grounds()
             for s in setups:
                 if coverage.distance_km(*home, s["lat"], s["lon"]) <= MOVED_KM and s["receptions"]:
                     hist.reclassify(s["id"], self._place, self.grounds_of(hist.spots(s["id"])))
+        # Last: after a crash in between, all of it is judged again.
+        hist.set_facts(site={"key": key, "stamp": self._stamp(site.get("dem_dir")), "site": site})
 
     def grounds_of(self, keys: set[tuple[float, float]]) -> dict[tuple[float, float], Any]:
         """Ground heights by ground_key, from the terrain tiles (kept)."""
@@ -862,7 +868,7 @@ class Reception:
         with self._open:
             if key in self._answers:
                 self._answers.move_to_end(key)
-                return self._answers[key]
+                return self._answers[key] | {"collecting": self.collecting()}
         setups = hist.setups()
         listed = [{k: s[k] for k in ("id", "started", "until", "label", "receptions")}
                   for s in setups]  # fmt: skip
