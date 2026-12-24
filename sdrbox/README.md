@@ -294,7 +294,8 @@ Deployment boundaries and remote-access guidance are in
 - AIS NMEA sentences (`!AIVDM`) are not decoded; use a decoder that prints
   JSON, such as AIS-catcher.
 - Physical qualification is in progress. Initial Debian 13 runs cover parts of
-  the RTL-SDR and Airspy paths; the full five-radio appliance, bladeRF, HackRF,
-  other platforms and endurance combinations still need dated records. See
+  the RTL-SDR, Airspy and HackRF receive paths; the full five-radio appliance,
+  bladeRF, transmitting, other platforms and endurance combinations still need
+  dated records. See
   [Support and qualification levels](../docs/support-levels.md) and the
   [bring-up plan](../docs/bringup.md).

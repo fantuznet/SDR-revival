@@ -3,6 +3,7 @@ openwebrx/data/
 *.bin
 *.img
 *.rbf
+*.whl
 sdrbox/.venv/
 sdrbox/build/
 __pycache__/

@@ -3,8 +3,10 @@
 Measure receiver clock error and drift, compare antennas and choose gain
 per band. The dashboard and `sdrbox calibrate` share a measurement log.
 Both can generate a [calibration report](templates/calibration-report.md).
-Automated checks use simulated radios and synthetic signals. Physical
-receiver qualification is still pending.
+Automated checks use simulated radios and synthetic signals. An
+[Airspy R2](https://github.com/fantuznet/SDR-revival/issues/10) and a
+[HackRF One](https://github.com/fantuznet/SDR-revival/issues/12) have been
+measured on Debian 13; full receiver qualification is still pending.
 
 ## Measure and save in the dashboard
 
