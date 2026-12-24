@@ -15,6 +15,9 @@ def next_file_tick() -> None:
 
     Older kernels (Debian 13's 6.12, for one) stamp files in steps of a few
     milliseconds: two quick writes of the same size can look like one."""
+    if os.utime not in os.supports_fd:  # Windows, whose st_ctime is the creation time
+        time.sleep(0.02)
+        return
     with tempfile.TemporaryFile() as probe:
         os.utime(probe.fileno())
         start = os.fstat(probe.fileno()).st_ctime_ns

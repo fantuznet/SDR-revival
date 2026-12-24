@@ -39,6 +39,9 @@ cut one: [docs/releasing.md](docs/releasing.md).
   A carrier in the middle of the slice is no longer hidden by the spike of a
   zero-IF radio ([docs/tetra.md](docs/tetra.md#dashboard),
   [#245](https://github.com/fantuznet/SDR-revival/issues/245)).
+- The RF map no longer stays on "checking…" for ever now and then. The
+  dashboard could miss the moment to stop watching a finished request
+  ([#285](https://github.com/fantuznet/SDR-revival/issues/285)).
 - For developers: the tests that failed on a real Debian 13 box pass there
   ([#261](https://github.com/fantuznet/SDR-revival/issues/261)).
 

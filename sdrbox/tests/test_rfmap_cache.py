@@ -9,7 +9,7 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from sdrbox import rfmap
+from sdrbox import invent, rfmap
 
 
 @pytest.fixture
@@ -102,8 +102,6 @@ def test_lru_capacity_expiry_and_inflight_clear(monkeypatch):
 
 
 def test_delayed_disconnect_cannot_stop_or_replace_another_view(monkeypatch):
-    from sdrbox import invent
-
     slot = invent.Slot()
     first, second = threading.Event(), threading.Event()
     child = object()
@@ -118,8 +116,6 @@ def test_delayed_disconnect_cannot_stop_or_replace_another_view(monkeypatch):
 
 @pytest.mark.parametrize("cancel_handler", [False, True])
 def test_disconnect_reaps_map_worker_and_releases_budget(tmp_path, monkeypatch, cancel_handler):
-    from sdrbox import invent
-
     helper = tmp_path / "sdrdsp"
     helper.mkdir()
     (helper / "__init__.py").write_text("")
@@ -163,3 +159,29 @@ def test_disconnect_reaps_map_worker_and_releases_budget(tmp_path, monkeypatch, 
             slot.cancel()
 
     asyncio.run(asyncio.wait_for(scenario(), 15))
+
+
+def test_answer_does_not_wait_for_a_watcher_whose_cancellation_was_swallowed():
+    """The dashboard's middleware can lose a cancellation that meets another event."""
+    swallowed = []
+
+    async def receive():
+        while True:
+            try:
+                await asyncio.sleep(30)
+            except asyncio.CancelledError:
+                if swallowed:
+                    raise
+                swallowed.append(True)
+
+    async def answer():
+        async with invent.slot_owner(SimpleNamespace(receive=receive), invent.Slot()):
+            await asyncio.sleep(0)  # the watcher is waiting now
+
+    async def scenario():
+        task = asyncio.create_task(answer())
+        done, _ = await asyncio.wait([task], timeout=2)
+        task.cancel()
+        return bool(done)
+
+    assert asyncio.run(scenario()) and swallowed
