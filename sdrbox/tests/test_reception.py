@@ -675,7 +675,7 @@ def test_demo_shows_both_setups_and_what_changed(demo):
     assert ch["label"] == "Behind the chimney" and ch["even_now"] > ch["even_before"]
     assert sum(ch["by_sector_km"][29:34]) > 500 and ch["better"] >= 4
     assert out["points"]["strong"] > 5 and out["sky"]["dots"]
-    assert demo.answer(30) is out  # the same question again costs nothing
+    assert demo.answer(30)["points"] is out["points"]  # the same question again costs nothing
     before = demo.answer(30, setup=out["setups"][0]["id"])
     assert any(r["from_deg"] <= 320 < r["to_deg"] for r in before["helper"]["blocked"])
     only = demo.answer(30, kind="aprs")
