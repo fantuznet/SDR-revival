@@ -152,7 +152,8 @@ def _survey(f, count: int, bps: int, datatype: str, rate: float, centre: float, 
         for x, offset, (_, level) in zip(iq, exact, found, strict=False):
             ch = decoder.decode(x, out_rate)
             if ch is not None:
-                freq = round(centre + offset + ch.pop("offset_hz"))
+                offset += ch.pop("offset_hz")
+                freq = round(centre - offset if ch["iq_swapped"] else centre + offset)
                 channels.append({"frequency_hz": freq, "level_db": round(level, 1), **ch})
     channels.sort(key=lambda ch: ch["frequency_hz"])
     return {

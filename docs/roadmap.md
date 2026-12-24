@@ -17,7 +17,7 @@ checks from observations on a named radio and clock.
 | P1 · Listener continuity | Match the [bridge report](openwebrx-devices.md) against real audio and restart logs. Verify one restart after the listener leaves or the configured deadline expires. |
 | P1 · TETRA | Verify sync, MCC/MNC and SYSINFO on an authorised recording. Compare each main carrier with an independent reference within 0.5 ppm. |
 | P1 · Reliability | Keep the kiosk responsive during a catalogue scan. Cover both worker expiry and delayed responses within the TDOA deadline. |
-| P2 · DMR | Compare [recorded sync and colour evidence](dmr.md) with known channels. Defer live reception until TETRA field checks pass. |
+| P2 · DMR | Check [the channel scan](dmr.md) on a recording of a [known repeater](https://github.com/fantuznet/sdr-revival/issues/235) made by the box. Defer [live reception](https://github.com/fantuznet/sdr-revival/issues/236) until TETRA field checks pass. |
 
 ## v0.19.0 hardware reliability and precision timing
 

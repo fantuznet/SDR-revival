@@ -109,7 +109,7 @@
 
   function channels(list) {
     table("channels", ["MHz", "Kind", "Colour", "Network", "Maker", "Slot 1", "Slot 2", "Encryption", "Level"],
-      list.map((c) => [mhz(c.frequency_hz), (TYPES[c.type] || c.type) + (c.control_channel ? ", control channel" : ""),
+      list.map((c) => [mhz(c.frequency_hz), (TYPES[c.type] || c.type) + (c.control_channel ? ", control channel" : "") + (c.iq_swapped ? ", I/Q swapped" : ""),
         c.colour_code ?? "?", network(c.system), c.makers.join(", "), slot(c, ["1", "A"]), slot(c, ["2", "B"]),
         encryption(c.encryption), c.level_db == null ? "" : c.level_db + " dB"]));
   }

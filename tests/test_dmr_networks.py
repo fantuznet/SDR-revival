@@ -193,6 +193,15 @@ def test_mistuned_drifting_and_low_rate():
     assert [s["traffic_share"] > 0.5 for s in got["slots"]] == [False, True]
 
 
+def test_recording_with_swapped_iq(tmp_path):
+    ch = synth.Channel(438.6e6, 13, ("voice", "data"))
+    x = np.conj(synth.scene([ch], 438.5e6, 512_000, 1.5))
+    got = networks.survey(_write(tmp_path, x, 512_000, 438.5e6))["channels"]
+    assert len(got) == 1 and got[0]["iq_swapped"] and got[0]["colour_code"] == 13
+    assert abs(got[0]["frequency_hz"] - ch.freq_hz) < 60 and got[0]["encryption"] == "clear"
+    assert not decoder.decode(_noisy(ch), 48_000)["iq_swapped"]
+
+
 def test_nothing_found_in_other_signals():
     r = np.random.default_rng(5)
     assert decoder.decode(r.normal(size=96_000) + 1j * r.normal(size=96_000), 48_000) is None

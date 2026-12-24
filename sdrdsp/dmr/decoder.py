@@ -297,14 +297,7 @@ def _describe(mode: str, hits: list, r: _Reading) -> dict:
     return out
 
 
-def decode(iq: np.ndarray, rate: float) -> dict | None:
-    """Describe the DMR signal in one filtered channel, or None without repeated sync."""
-    if not 24_000 <= rate <= 96_000:
-        raise ValueError("DMR channel outside analysis limits")
-    iq = iq[: int(MAX_SECONDS * rate)]
-    if len(iq) < 0.07 * rate:
-        return None
-    hz = _discriminator(iq, rate)
+def _read(hz: np.ndarray) -> dict | None:
     found = {name: _runs(_hits(hz, p)) for name, p in link.SYNC.items()}
     mode = max(found, key=lambda name: sum(map(len, found[name])))
     if not found[mode]:
@@ -315,3 +308,20 @@ def decode(iq: np.ndarray, rate: float) -> dict | None:
         if len(slots):
             _read_run(symbols, slots, mode, reading)
     return _describe(mode, [h for run in found[mode] for h in run], reading)
+
+
+def decode(iq: np.ndarray, rate: float) -> dict | None:
+    """Describe the DMR signal in one filtered channel, or None without repeated sync."""
+    if not 24_000 <= rate <= 96_000:
+        raise ValueError("DMR channel outside analysis limits")
+    iq = iq[: int(MAX_SECONDS * rate)]
+    if len(iq) < 0.07 * rate:
+        return None
+    hz = _discriminator(iq, rate)
+    out = _read(hz)
+    if out and out["colour_code"] is None:
+        # With I and Q swapped, data sync looks like voice sync and nothing decodes.
+        mirrored = _read(-hz)
+        if mirrored and mirrored["colour_code"] is not None:
+            return {**mirrored, "offset_hz": -mirrored["offset_hz"], "iq_swapped": True}
+    return out and {**out, "iq_swapped": False}
