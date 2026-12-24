@@ -135,7 +135,7 @@ configured [`remotes`](../docs/raspberry-pi.md) are queried for edge radios.
 
 | `decoder:` | Program | Devices |
 | --- | --- | --- |
-| `readsb` | readsb (ADS-B; Beast on 30005 for the map, `bias_tee`, `beast_port`) | RTL-SDR, Airspy (airspy_adsb), HackRF, bladeRF (bladeRF_adsb) |
+| `readsb` | readsb (ADS-B; Beast on 30005 for the map, `bias_tee`, `beast_port`) | RTL-SDR, Airspy (airspy_adsb), HackRF, bladeRF (bladeRF_adsb, or bladeRF-cli with FX3 2.5.0 and later) |
 | `dump1090` | dump1090-fa (ADS-B) | RTL-SDR |
 | `rtl_433` | rtl_433 (ISM sensors) | any (RTL directly, others via SoapySDR) |
 | `direwolf` | rtl_fm (RTL) or sdrdsp (others) into Direwolf (APRS) | any |

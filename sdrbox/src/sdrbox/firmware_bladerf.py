@@ -267,7 +267,8 @@ ADSB = BladeTarget(
         "The ADS-B image replaces the normal FPGA until the bladeRF is unplugged or "
         "`sdrbox firmware load bladerf-hosted` runs: other programs cannot stream from it "
         "meanwhile. Run it as the ADS-B station (decoder: readsb on this bladeRF), which "
-        "loads it itself."
+        "loads it itself. FX3 firmware 2.5.0 and later refuses this image; there the "
+        "station decodes on the PC instead."
     ),
 )
 
