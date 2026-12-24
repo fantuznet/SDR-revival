@@ -1209,9 +1209,10 @@ def _restore_settings(path: Path, device: DeviceInfo) -> Settings:
         raise BodnarError("backup USB model or serial missing or different from the selected clock")
     if "model" in meta and meta["model"] != _BACKUP_MODELS[device.product_id]:
         raise BodnarError("backup model conflicts with the USB identity")
-    if set(meta) - {"usb_id", "serial", "model", "firmware", "saved", "tool", "fout1", "fout2"}:
+    labels = ("firmware", "saved", "tool", "reason")  # GUI backups include a reason
+    if set(meta) - {"usb_id", "serial", "model", "fout1", "fout2", *labels}:
         raise BodnarError("unknown GPS clock backup metadata")
-    for field_name in ("firmware", "saved", "tool"):
+    for field_name in labels:
         if field_name in meta:
             value = meta[field_name]
             if not isinstance(value, str) or not value.strip() or not value.isprintable():

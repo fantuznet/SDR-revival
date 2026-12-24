@@ -53,11 +53,17 @@ def run(path, clock, opener, action="restore", *opts):
 
 
 @pytest.mark.parametrize("pid", MODELS)
-def test_lbgpsdo_round_trip(tmp_path, pid):
+@pytest.mark.parametrize(
+    "reason",
+    [None, "saved from the desktop app", "automatic backup before a change from the desktop app"],
+)
+def test_lbgpsdo_round_trip(tmp_path, pid, reason):
     path = tmp_path / "bound.json"
     clock = device(pid, "SIM00001")
     fake = FakeHid(SETTINGS)
     source = backup(pid)
+    if reason:
+        source["meta"]["reason"] = reason
     path.write_text(json.dumps(source))
     assert run(path, clock, fake, "restore", "--dry-run")[0] == 0
     assert not fake.sent
@@ -94,6 +100,8 @@ def no_open(_path):
         {**backup()["meta"], "restore_warning": None},
         {**backup()["meta"], "new_field": True},
         {**backup()["meta"], "firmware": []},
+        {**backup()["meta"], "reason": "hidden\nfield"},
+        {**backup()["meta"], "reason": False},
         {**backup()["meta"], "fout1": {"exact": "10000000/1", "value": 25e6}},
     ],
 )
