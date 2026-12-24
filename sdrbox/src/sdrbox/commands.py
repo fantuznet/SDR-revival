@@ -13,7 +13,7 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 from . import biastee, boxconf, oscompat, sdrdsp_jobs
-from .config import DeviceSpec, Station, decoder_name
+from .config import DeviceSpec, Station, decoder_name, xb200_filter
 from .inventory import Device
 from .paths import native
 from .units import parse_hz
@@ -162,6 +162,8 @@ def airspy_in(spec: DeviceSpec, s: Settings) -> int:
 # in its source, and loads ./adsb<size>.rbf from its working directory.
 BLADERF_AVR_IN = 30001
 BLADERF_ADSB_DIR = native("/var/lib/sdrbox/bladerf-adsb")
+BLADERF_ADSB_FX3_END = 2005  # FX3 firmware 2.5 (major * 1000 + minor) refuses that image
+BLADERF_LNA_DB = {"min": 0, "mid": 3, "max": 6}
 
 
 def _readsb(st: Station, dev: Device, spec: DeviceSpec, s: Settings) -> list[str]:
@@ -299,9 +301,14 @@ def _readsb_bladerf(
     st: Station, dev: Device, spec: DeviceSpec, s: Settings, where: list[str]
 ) -> list[str]:
     """bladeRF: Nuand's ADS-B FPGA decodes 1090 MHz in hardware; bladeRF_adsb
-    (github.com/Nuand/bladeRF-adsb, scripts/build-bladerf-adsb.sh) loads that
+    (github.com/Nuand/bladeRF-adsb, built by scripts/06-adsb.sh) loads that
     FPGA image, reads the decoded frames and sends them to readsb's AVR input,
     which serves the map's Beast port and aircraft.json.
+
+    That image is from 2021 and reports v0.11.1. FX3 firmware 2.5.0 and later
+    refuses it, so there the hosted image stays loaded, bladeRF-cli pipes the
+    samples into readsb, and readsb decodes them. The script asks the radio
+    for its firmware at every start.
 
     bladeRF 1 (x40/x115): lna: min|mid|max (default max), vga1 5-30 (default
     10), vga2 0-30 (default 6). bladeRF 2.0 micro: lna: unified (one 35 dB
@@ -332,27 +339,59 @@ def _readsb_bladerf(
             )
         adsb += [str(vga1), str(vga2)]
     fpga_dir = Path(str(st.extra.get("fpga_dir", BLADERF_ADSB_DIR)))
-    readsb = [
-        "readsb",
-        "--net-only",
-        *where,
-        "--net",
-        "--net-ri-port",
-        str(BLADERF_AVR_IN),
+    serve = [
         "--net-bo-port",
         str(beast_port(st, spec, s)),
         "--write-json",
         str(live_json_dir(s, st.name)),
     ]
+    readsb = ["readsb", "--net-only", *where, "--net", "--net-ri-port", str(BLADERF_AVR_IN), *serve]
     missing = (
         f"no adsb*.rbf in {fpga_dir}; run: sudo sdrbox firmware fetch bladerf-adsb "
         f"--dest {fpga_dir}"
     )
-    script = (
+    in_fpga = (
         f"cd {shlex.quote(str(fpga_dir))} || exit 1; "
         f"ls adsb*.rbf >/dev/null 2>&1 || {{ echo {shlex.quote(missing)} >&2; exit 1; }}; "
         f"{shlex.join(readsb)} & r=$!; sleep 1; {shlex.join(adsb)} & a=$!; "
         'trap \'kill "$r" "$a" 2>/dev/null\' EXIT INT TERM; wait -n; exit 1'
+    )
+    radio = f"*:serial={dev.serial}"
+    if lna == "unified":
+        gain = "set agc rx off; set gain rx 35"
+    else:
+        gain = f"set lnagain {BLADERF_LNA_DB[lna]}; set rxvga1 {vga1}; set rxvga2 {vga2}"
+    receive = "; ".join(
+        [
+            # Before tuning: the board's switches may still point at the transverter.
+            *(["xb 200 enable"] if xb200_filter(spec.options) != "disabled" else []),
+            "set frequency rx 1090000000",
+            "set samplerate rx 2400000",
+            "set bandwidth rx 2500000",
+            gain,
+            "rx config file=/dev/fd/3 format=bin n=0",
+            "rx start",
+            "rx wait",
+        ]
+    )
+    decode = ["readsb", "--device-type", "ifile", "--ifile=-", "--iformat=SC16Q11", *where, "--net"]
+    in_software = (
+        f"{shlex.join([*decode, *serve])} "
+        f"< <(exec {shlex.join(['bladeRF-cli', '-d', radio, '-e', receive])} 3>&1 >/dev/null); "
+        "exit 1"
+    )
+    old_image = (
+        "The FPGA image in this bladeRF is too old for its FX3 firmware, which needs v0.16.0 or "
+        "later. Unplug and replug the bladeRF. If that does not help, see docs/firmware.md"
+    )
+    script = (
+        f"v=$({shlex.join(['bladeRF-cli', '-d', radio, '-e', 'version'])} 2>&1); "
+        r"if [[ $v =~ Firmware\ version:[[:space:]]*v?([0-9]+)\.([0-9]+) ]]; then "
+        f"if (( BASH_REMATCH[1] * 1000 + BASH_REMATCH[2] >= {BLADERF_ADSB_FX3_END} )); "
+        f"then {in_software}; fi; "
+        # No version line: the radio did not open. Old firmware only warns and goes on.
+        f'elif [[ $v == *"requires FPGA"* ]]; then echo {shlex.quote(old_image)} >&2; exit 1; fi; '
+        f"{in_fpga}"
     )
     return ["bash", "-c", script]
 

@@ -126,6 +126,14 @@ commit) when a bladeRF is plugged in, or with `--bladerf`, and puts the
 verified FPGA image for your board in `/var/lib/sdrbox/bladerf-adsb`
 (`sdrbox firmware fetch bladerf-adsb --dest /var/lib/sdrbox/bladerf-adsb`).
 
+That image is from 2021, and FX3 firmware 2.5.0 and later refuses it. On such
+a bladeRF the station keeps the normal hosted image (v0.16.0 or later) and
+`bladeRF-cli` pipes the samples to readsb, which decodes them on the PC. The
+station checks the firmware at every start, so there is nothing to set. On an
+x115 with FX3 2.6.0 the samples arrive at the full 2.4 MS/s; aircraft were not
+received yet, because the antenna in use picked up almost nothing at 1090 MHz
+([#262](https://github.com/fantuznet/SDR-revival/issues/262)).
+
 ```yaml
 devices:
   blade: {match: {driver: bladerf}}
@@ -136,12 +144,17 @@ stations:
 - bladeRF 1 (x40, x115): `lna:` is `min`, `mid` or `max` (default), `vga1:`
   5 to 30 dB (default 10), `vga2:` 0 to 30 dB (default 6). Near an airport,
   start with `lna: mid`. bladeRF 2.0 micro: `lna: unified` (a fixed 35 dB).
-- The station loads the ADS-B FPGA image each time it starts, into the
-  FPGA's RAM. While it runs, the bladeRF does nothing else; after it stops,
+- With FX3 firmware older than 2.5.0, the station loads the ADS-B FPGA image
+  each time it starts, into the FPGA's RAM. While it runs, the bladeRF does nothing else; after it stops,
   unplug the bladeRF or run `sdrbox firmware load bladerf-hosted` before
   another program uses it. Nothing is written to its flash.
 - `bladeRF_adsb` opens the first bladeRF on USB: keep one bladeRF on a box
-  that runs this station.
+  that runs this station. Decoding on the PC uses the station's own bladeRF.
+- With an XB-200, set `options: {xb200: auto}` on the device. Decoding on the
+  PC then switches the board to its bypass for 1090 MHz; `bladeRF_adsb` does
+  not.
+- "The FPGA image in this bladeRF is too old for its FX3 firmware": unplug and
+  replug the bladeRF, so that the PC loads its hosted image again.
 - An XB-300 (Nuand's LNA and PA board) or a 1090 MHz filter and LNA helps,
   as with any radio.
 
