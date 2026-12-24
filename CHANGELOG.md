@@ -17,6 +17,19 @@ cut one: [docs/releasing.md](docs/releasing.md).
   short-wave broadcast bands, and windows for the ends of FM and the upper
   airband. Stations with `all` or the matching group get them on their own
   ([docs/openwebrx-devices.md](docs/openwebrx-devices.md#profiles)).
+- `sudo sdrbox firmware install bladerf-hosted` puts a verified Nuand hosted
+  FPGA image in `<prefix>/etc/Nuand/bladeRF/`, where libbladeRF looks before
+  the distribution's copy and which package updates leave alone. `--remove`
+  goes back to the distribution's file. Debian 13 ships v0.14.0; this gives
+  the v0.15.3 that goes with its libbladeRF 2.5.0
+  ([#251](https://github.com/fantuznet/SDR-revival/issues/251)). On a
+  bladeRF 1 both lose samples at any USB speed; v0.16.0, which needs
+  libbladeRF 2.6.0, does not
+  ([#256](https://github.com/fantuznet/SDR-revival/issues/256)).
+- `sdrbox firmware status` names the hosted image the PC loads (the first
+  file in libbladeRF's search order) and its version by SHA-256. When the
+  FPGA reports another version than that file, and the FX3 firmware cannot
+  say where the FPGA came from, status suggests `erase-autoload`.
 
 ### Changed
 
@@ -35,6 +48,12 @@ cut one: [docs/releasing.md](docs/releasing.md).
   loaded, it says to replug the bladeRF
   ([#262](https://github.com/fantuznet/SDR-revival/issues/262),
   [docs/adsb.md](docs/adsb.md#with-a-bladerf)).
+- On a bladeRF 1 (x40, x115), `sdrbox firmware status` kept asking for
+  `load bladerf-hosted`, even right after a load. Nuand's bladeRF 1 builds of
+  v0.15.0 and v0.15.3 report FPGA 0.14.0, so the number cannot change. Status
+  now compares the PC's file with the catalogue, and `load` says how to keep
+  the image after a replug
+  ([#252](https://github.com/fantuznet/SDR-revival/issues/252)).
 
 ## [0.21.0] - 2026-12-24
 

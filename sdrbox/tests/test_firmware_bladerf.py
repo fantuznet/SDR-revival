@@ -2,6 +2,7 @@ import dataclasses
 import hashlib
 import io
 import json
+import os
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -123,6 +124,8 @@ def catalogue(monkeypatch, tmp_path):
     monkeypatch.setattr(blade, "TARGETS", targets)
     monkeypatch.setattr(blade, "FX3", fx3)
     monkeypatch.setattr(blade, "HOSTED", hosted)
+    # Never the hosted images of the machine running the tests.
+    monkeypatch.setattr(blade, "search_dirs", lambda: [])
     seen = []
 
     def fetch(url):
@@ -164,6 +167,7 @@ def args(**kw):
         portapack=None,
         replace_mayhem=False,
         limit=8,
+        remove=False,
     )
     base.update(kw)
     return SimpleNamespace(**base)
@@ -493,3 +497,248 @@ def test_list_and_cli(capsys):
     assert "bladerf-wiphy" in text and "hackrf" in text
     with pytest.raises(SystemExit):
         main(["firmware", "load", "bladerf-fx3"])
+
+
+# ------------------------------------------------------------ the PC's hosted image
+
+OLD, NEW = b"O115", b"N115"
+FX3_240 = "2.4.0-git-a3d5c55f"
+
+
+@pytest.fixture
+def pc(catalogue, monkeypatch, tmp_path):
+    """Three distinct x115 builds, and libbladeRF's search folders under tmp_path."""
+    hosted = dataclasses.replace(
+        blade.HOSTED,
+        versions=(
+            blade.Version(
+                "v0.16.0",
+                "2025",
+                {"x115": (0, sha(NEW))},
+                "2.6.0",
+                "/fpga/v0.16.0/hosted{size}.rbf",
+                fx3="2.6.0",
+            ),
+            blade.Version(
+                "v0.15.3",
+                "2023",
+                {"x115": (0, sha(IMG["x115"]))},
+                "2.5.0",
+                "/fpga/v0.15.3/hosted{size}.rbf",
+                fx3="2.4.0",
+                reports={"x115": "0.14.0"},
+            ),
+            blade.Version(
+                "v0.14.0",
+                "2021",
+                {"x115": (0, sha(OLD))},
+                "2.4.1",
+                "/fpga/v0.14.0/hosted{size}.rbf",
+                fx3="2.4.0",
+            ),
+        ),
+    )
+    monkeypatch.setitem(catalogue.targets, "bladerf-hosted", hosted)
+    monkeypatch.setattr(blade, "HOSTED", hosted)
+    home = tmp_path / "home" / ".config" / "Nuand" / "bladeRF"
+    etc = tmp_path / "usr" / "etc" / "Nuand" / "bladeRF"
+    share = tmp_path / "usr" / "share" / "Nuand" / "bladeRF"
+    monkeypatch.setattr(blade, "search_dirs", lambda: [home, etc, share])
+    monkeypatch.setattr(blade, "install_dir", lambda: etc)
+    return SimpleNamespace(home=home, etc=etc, share=share, fetch=catalogue.fetch)
+
+
+def put(folder: Path, blob: bytes) -> Path:
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / "hostedx115.rbf").write_bytes(blob)
+    return folder / "hostedx115.rbf"
+
+
+def status(run, **kw):
+    out = io.StringIO()
+    assert fw.cmd_status(args(**kw), out, run) == 0
+    return out.getvalue()
+
+
+def test_a_bladerf1_reports_v015_builds_as_0140():
+    # Nuand's bladerf (bladeRF 1) fpga_version.h says 0.14.0 at tags 2021.10 to
+    # 2024.05 and 0.16.0 at 2025.10; the 2.0 micro's went 0.15.0, 0.15.3, 0.16.0.
+    h = blade.HOSTED
+    assert blade.reports(h.version("v0.15.3"), "x115") == "0.14.0"
+    assert blade.reports(h.version("v0.15.0"), "x40") == "0.14.0"
+    assert blade.reports(h.version("v0.14.0"), "x115") == "0.14.0"
+    assert blade.reports(h.version("v0.16.0"), "x115") == "0.16.0"
+    assert blade.reports(h.version("v0.15.3"), "xA9") == "0.15.3"
+
+
+def test_lib_prefix_is_read_from_the_compiled_search_path(tmp_path):
+    lib = tmp_path / "libbladeRF.so.2"
+    lib.write_bytes(
+        b"\x7fELF junk\x00/.config/Nuand/bladeRF/\x00/.Nuand/bladeRF/\x00"
+        b"/usr/etc/Nuand/bladeRF/\x00/usr/share/Nuand/bladeRF/\x00/etc/Nuand/bladeRF/\x00"
+    )
+    assert blade.lib_prefix([tmp_path / "missing.so", lib]) == "/usr"
+    lib.write_bytes(b"\x00/usr/local/etc/Nuand/bladeRF/\x00/etc/Nuand/bladeRF/\x00")
+    assert blade.lib_prefix([lib]) == "/usr/local"
+    lib.write_bytes(b"\x00/etc/Nuand/bladeRF/\x00")
+    assert blade.lib_prefix([lib]) == ""
+
+
+def test_search_dirs_follow_libbladerf_file_find():
+    home = Path("/home/u")
+    nuand = Path("Nuand/bladeRF")
+    assert blade.search_dirs({"BLADERF_SEARCH_DIR": "/x"}, home, "/usr") == [
+        Path("/x"),
+        home / ".config" / nuand,
+        home / ".Nuand/bladeRF",
+        Path("/usr/etc") / nuand,
+        Path("/usr/share") / nuand,
+        Path("/etc") / nuand,
+    ]
+    assert blade.search_dirs({}, home, "/usr/local")[2:] == [
+        Path("/usr/local/etc") / nuand,
+        Path("/usr/local/share") / nuand,
+        Path("/etc") / nuand,
+        Path("/usr/share") / nuand,
+    ]
+    assert blade.install_dir("/usr/local") == Path("/usr/local/etc") / nuand
+    assert blade.install_dir("") == Path("/usr/etc") / nuand
+
+
+def test_pc_image_is_the_first_file_libbladerf_finds(pc):
+    assert blade.pc_image("x115") is None
+    debian = put(pc.share, OLD)
+    found = blade.pc_image("x115")
+    assert found.path == debian and found.tag == "v0.14.0" and found.later == []
+    ours = put(pc.etc, IMG["x115"])
+    found = blade.pc_image("x115")
+    assert found.path == ours and found.tag == "v0.15.3" and found.later == [debian]
+    put(pc.home, b"SOMETHING ELSE")
+    found = blade.pc_image("x115")
+    assert (
+        found.path.parent == pc.home and found.tag == "" and found.sha256 == sha(b"SOMETHING ELSE")
+    )
+
+
+def test_status_believes_the_pc_file_not_the_reported_number(pc):
+    """Issue 252: a v0.15.3 x115 says 0.14.0, so status asked for a load forever."""
+    put(pc.share, OLD)
+    put(pc.etc, IMG["x115"])
+    run = runner(info(fw_version=FX3_240, fpga="0.14.0 (configured by USB host)"))
+    text = status(run)
+    assert "newer hosted image" not in text and "load bladerf-hosted" not in text
+    assert "newest hosted for this libbladeRF v0.15.3 (reports 0.14.0)" in text
+    assert f"PC's hosted image: {pc.etc / 'hostedx115.rbf'} = v0.15.3" in text
+    row = json.loads(status(run, json=True))["radios"][0]
+    assert row["fpga_pc_file"] == str(pc.etc / "hostedx115.rbf")
+    assert row["fpga_pc_version"] == "v0.15.3" and row["fpga_reports"] == "0.14.0"
+    assert row["fpga_action"] == ""
+
+
+def test_status_asks_to_install_when_the_pc_file_is_old(pc):
+    """Issue 251: Debian 13's hostedx115.rbf is v0.14.0."""
+    put(pc.share, OLD)
+    run = runner(info(fw_version=FX3_240, fpga="0.14.0 (configured by USB host)"))
+    text = status(run)
+    assert "-> newer hosted image: sudo sdrbox firmware install bladerf-hosted" in text
+    assert f"PC's hosted image: {pc.share / 'hostedx115.rbf'} = v0.14.0" in text
+
+
+def test_status_with_an_unknown_or_missing_pc_file(pc):
+    put(pc.share, b"A BUILD OF MY OWN")
+    run = runner(info(fw_version=FX3_240, fpga="0.14.0 (configured by USB host)"))
+    text = status(run)
+    assert "not in sdrbox's catalogue" in text and "newer hosted image" not in text
+    assert "reports v0.15.3 and v0.14.0 both as FPGA 0.14.0" in text
+    (pc.share / "hostedx115.rbf").unlink()
+    text = status(runner(info(fw_version=FX3_240, fpga="Unknown (FPGA not loaded)")))
+    assert "PC's hosted image: none found" in text
+    assert "-> no hosted image on this PC: sudo sdrbox firmware install bladerf-hosted" in text
+
+
+def test_status_of_a_board_that_autoloads_from_flash(pc):
+    put(pc.etc, IMG["x115"])
+    text = status(runner(info(fw_version="2.2.0", fpga="0.6.0 (configured from SPI flash)")))
+    assert "-> newer hosted image: sudo sdrbox firmware erase-autoload" in text
+
+
+def install(run, fetch, **kw):
+    out = io.StringIO()
+    code = fw.cmd_install(args(**kw), out, run, fetch)
+    return code, out.getvalue()
+
+
+def test_install_puts_the_verified_image_where_libbladerf_looks_first(pc):
+    debian = put(pc.share, OLD)
+    run = runner(info(fw_version=FX3_240, fpga="0.14.0 (configured by USB host)"))
+    code, text = install(run, pc.fetch)
+    assert code == 0, text
+    dest = pc.etc / "hostedx115.rbf"
+    assert dest.read_bytes() == IMG["x115"]
+    if os.name == "posix":  # Windows has no group and other permission bits
+        assert dest.stat().st_mode & 0o777 == 0o644
+    assert debian.read_bytes() == OLD
+    assert "v0.15.3" in text and str(dest) in text and "replug" in text
+    assert "reports it as FPGA 0.14.0" in text
+    assert not any("-l" in c or "-L" in c or "-f" in c for c in run.calls)
+    assert "newer hosted image" not in status(run)
+
+
+def test_install_dry_run_and_refusals(pc):
+    run = runner(info(fw_version=FX3_240, fpga="0.14.0 (configured by USB host)"))
+    code, text = install(run, pc.fetch, dry_run=True)
+    assert code == 0 and "Dry run" in text and not (pc.etc / "hostedx115.rbf").exists()
+    code, text = install(run, pc.fetch, tag="v0.16.0")
+    assert code == 1 and "--ignore-bundle" in text
+    code, text = install(runner(probe=""), pc.fetch)
+    assert code == 1 and "give --size" in text
+    code, text = install(runner(probe=""), pc.fetch, size="x115")
+    assert code == 0 and (pc.etc / "hostedx115.rbf").read_bytes() == IMG["x115"]
+
+
+def test_install_warns_but_goes_on_when_the_fx3_is_too_old(pc):
+    run = runner(info(fw_version="2.2.0", fpga="0.14.0 (configured by USB host)"))
+    code, text = install(run, pc.fetch)
+    assert code == 0 and "needs FX3 firmware 2.4.0" in text
+
+
+def test_install_names_a_file_that_still_wins(pc):
+    put(pc.home, OLD)
+    code, text = install(runner(info(fw_version=FX3_240)), pc.fetch)
+    assert code == 0 and str(pc.home / "hostedx115.rbf") in text and "first" in text
+
+
+def test_install_remove_goes_back_to_the_distribution_file(pc):
+    debian = put(pc.share, OLD)
+    run = runner(info(fw_version=FX3_240))
+    assert install(run, pc.fetch)[0] == 0
+    code, text = install(run, pc.fetch, remove=True)
+    assert code == 0 and not (pc.etc / "hostedx115.rbf").exists()
+    assert str(debian) in text and "v0.14.0" in text
+    code, text = install(run, pc.fetch, remove=True)
+    assert code == 0 and "nothing to remove" in text
+
+
+def test_load_says_how_to_keep_the_image(pc):
+    put(pc.share, OLD)
+    out = io.StringIO()
+    run = runner(info(fw_version=FX3_240, fpga="0.14.0 (configured by USB host)"))
+    assert fw.cmd_load(args(), out, run, pc.fetch) == 0
+    text = out.getvalue()
+    assert "sudo sdrbox firmware install bladerf-hosted" in text
+    assert "a bladeRF 1 reports v0.15.3 as FPGA 0.14.0" in text
+
+
+def test_install_cli_takes_only_the_hosted_image():
+    with pytest.raises(SystemExit):
+        main(["firmware", "install", "bladerf-adsb"])
+
+
+def test_status_spots_an_fpga_that_is_not_the_pc_file(pc):
+    """FX3 before 2.3.1 cannot say where the FPGA came from (the x115 seen on 2026-12-24)."""
+    put(pc.share, OLD)
+    text = status(runner(info(fw_version="2.2.0", fpga="0.6.0")))
+    assert (
+        "-> FPGA 0.6.0 is not the PC's image (stored in flash?): "
+        "sudo sdrbox firmware erase-autoload" in text
+    )

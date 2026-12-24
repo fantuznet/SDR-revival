@@ -9,11 +9,15 @@ versioned file):
                     xA5, xA9) from v2.2.0 on. `bladeRF-cli -f`.
     bladerf-hosted  The standard FPGA ("hosted"), one file per FPGA size.
                     libbladeRF loads it from the PC each time a program opens
-                    the board (/usr/share/Nuand/bladeRF/hosted<size>.rbf from
-                    the bladerf-fpga-hosted<size> package). `load` puts it in
-                    the FPGA now (RAM, gone at power-off, `bladeRF-cli -l`);
-                    `flash` stores it for autoload (`bladeRF-cli -L`), which
-                    only a board without a PC needs.
+                    a board whose FPGA is empty: the first hosted<size>.rbf in
+                    its search folders (`search_dirs`), on Debian
+                    /usr/share/Nuand/bladeRF/ from the bladerf-fpga-hosted<size>
+                    package. `install` puts a verified image in
+                    <prefix>/etc/Nuand/bladeRF/, which comes first and which
+                    package updates leave alone; `load` puts it in the FPGA now
+                    (RAM, gone at power-off, `bladeRF-cli -l`); `flash` stores
+                    it for autoload (`bladeRF-cli -L`), which only a board
+                    without a PC needs.
     bladerf-adsb    Nuand's ADS-B decoder FPGA (github.com/Nuand/bladeRF-adsb):
                     decodes 1090 MHz in the FPGA and hands finished messages
                     to the bladeRF_adsb program, which feeds readsb/dump1090.
@@ -32,7 +36,9 @@ code says nothing about an -e command, so those are judged by what they left
 
 from __future__ import annotations
 
+import glob
 import hashlib
+import os
 import re
 import shlex
 import struct
@@ -88,6 +94,8 @@ class Version:
     path: str  # URL path with {size}
     # Lowest FX3 firmware libbladeRF accepts with this FPGA (its compatibility.c); "" = not known.
     fx3: str = ""
+    # Size -> the version this image reports once loaded, where that is not its tag.
+    reports: dict[str, str] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -120,11 +128,20 @@ class BladeTarget:
         return tuple(s for s in SIZES if any(s in v.files for v in self.versions))
 
 
-def _hosted(tag: str, date: str, lib: str, fx3: str, sums: dict[str, str]) -> Version:
+def _hosted(
+    tag: str, date: str, lib: str, fx3: str, sums: dict[str, str], bladerf1: str = ""
+) -> Version:
+    """`bladerf1`: the version a bladeRF 1 (x40, x115) build reports, if not the tag."""
     files = {k: (0, v) for k, v in sums.items()}
-    return Version(tag, date, files, lib, f"/fpga/{tag}/hosted{{size}}.rbf", fx3)
+    reports = {"x40": bladerf1, "x115": bladerf1} if bladerf1 else {}
+    return Version(tag, date, files, lib, f"/fpga/{tag}/hosted{{size}}.rbf", fx3, reports)
 
 
+# A bladeRF 1 build of v0.15.0 or v0.15.3 reports FPGA 0.14.0: Nuand's
+# hdl/fpga/platforms/bladerf/software/bladeRF_nios/src/fpga_version.h reads
+# 0.14.0 at tags 2021.10 to 2024.05 and 0.16.0 at 2025.10 (the 2.0 micro's
+# went 0.15.0, 0.15.3, 0.16.0). Seen on a real x115 on 2026-12-24.
+#
 # SHA-256 values as Nuand publishes them on its FPGA and FX3 pages (checked
 # 2026-12-15, and re-checked weekly by .github/workflows/firmware-pins.yml).
 # The ADS-B files are unversioned and have no published checksum: their
@@ -194,6 +211,7 @@ HOSTED = BladeTarget(
                 "x40": "8e3a168b5fe3496ff3167199b11dd66e4047789459526ed91acfbdc838bb4176",
                 "x115": "be516bf24451f05f55d75eb9fdcd07a076d443a50e0442927038061ca0563cea",
             },
+            bladerf1="0.14.0",
         ),
         _hosted(
             "v0.15.0",
@@ -207,6 +225,7 @@ HOSTED = BladeTarget(
                 "x40": "2fee0764fdec78763ad64d20dde8cbe1e4fb7c57e2c256afb0125577d3e9e45f",
                 "x115": "0d5c6c033a4338623ed3eeadfaad7d23de20dcfed8203c3ae78c4e534cdec3be",
             },
+            bladerf1="0.14.0",
         ),
         _hosted(
             "v0.14.0",
@@ -330,6 +349,11 @@ def default_version(target: BladeTarget, lib: str) -> tuple[Version, str]:
                 )
             return v, note
     return target.versions[-1], f"libbladeRF {lib} is older than every catalogued version"
+
+
+def reports(version: Version, size: str) -> str:
+    """The FPGA version this image reports once loaded ("0.14.0" for a v0.15.3 x115)."""
+    return version.reports.get(size) or version.tag.lstrip("v")
 
 
 def url_of(version: Version, size: str) -> str:
@@ -517,6 +541,90 @@ def parse_lsusb(text: str) -> list[fw.Radio]:
     return out
 
 
+# ---------------------------------------------------------------- the PC's hosted image
+
+# libbladeRF's own search for hosted<size>.rbf (host/libraries/libbladeRF/src/
+# helpers/file.c, file_find): $BLADERF_SEARCH_DIR, the running program's
+# folder, the current folder, ~/.config/Nuand/bladeRF, ~/.Nuand/bladeRF,
+# <prefix>/etc/Nuand/bladeRF, <prefix>/share/Nuand/bladeRF, /etc/Nuand/bladeRF,
+# /usr/share/Nuand/bladeRF. <prefix> is where libbladeRF was installed: /usr
+# for the Debian and Ubuntu packages, /usr/local for a build from source. The
+# program's folder and the current folder differ per program and are left out.
+NUAND_DIR = Path("Nuand") / "bladeRF"
+LIB_FILES = (
+    "/usr/lib/*/libbladeRF.so.2",
+    "/usr/lib/libbladeRF.so.2",
+    "/usr/lib64/libbladeRF.so.2",
+    "/usr/local/lib/libbladeRF.so.2",
+    "/usr/local/lib/*/libbladeRF.so.2",
+)
+_PREFIX = re.compile(rb"\x00(/[\x21-\x7e]*?)/etc/Nuand/bladeRF/\x00")
+
+
+def lib_prefix(paths: Sequence[Path | str] | None = None) -> str:
+    """The install prefix compiled into libbladeRF ("/usr" for Debian's); "" if unknown."""
+    if paths is None:
+        paths = [p for pattern in LIB_FILES for p in sorted(glob.glob(pattern))]
+    for path in paths:
+        try:
+            m = _PREFIX.search(Path(path).read_bytes())
+        except OSError:
+            continue
+        if m:
+            return m.group(1).decode()
+    return ""
+
+
+def search_dirs(env=None, home: Path | None = None, prefix: str | None = None) -> list[Path]:
+    """The folders libbladeRF looks in for hosted<size>.rbf, in its order."""
+    env = os.environ if env is None else env
+    home = Path.home() if home is None else home
+    prefix = (lib_prefix() if prefix is None else prefix) or "/usr"
+    dirs = [Path(env["BLADERF_SEARCH_DIR"])] if env.get("BLADERF_SEARCH_DIR") else []
+    dirs += [home / ".config" / NUAND_DIR, home / ".Nuand" / "bladeRF"]
+    dirs += [Path(prefix) / "etc" / NUAND_DIR, Path(prefix) / "share" / NUAND_DIR]
+    dirs += [Path("/etc") / NUAND_DIR, Path("/usr/share") / NUAND_DIR]
+    return list(dict.fromkeys(dirs))
+
+
+def install_dir(prefix: str | None = None) -> Path:
+    """Where `install` puts a hosted image: searched before the distribution's own
+    <prefix>/share copy, and no package owns it."""
+    prefix = (lib_prefix() if prefix is None else prefix) or "/usr"
+    return Path(prefix) / "etc" / NUAND_DIR
+
+
+@dataclass
+class PcImage:
+    """The hosted<size>.rbf libbladeRF finds first, and what it is."""
+
+    path: Path
+    sha256: str
+    tag: str  # catalogue version; "" = a build sdrbox does not know
+    later: list[Path] = field(default_factory=list)  # further copies, never reached
+
+    def describe(self) -> str:
+        if self.tag:
+            return f"{self.path} = {self.tag} (Nuand SHA-256)"
+        return f"{self.path} = not in sdrbox's catalogue (SHA-256 {self.sha256[:12]}...)"
+
+
+def pc_image(size: str) -> PcImage | None:
+    name = f"hosted{size}.rbf"
+    found = [d / name for d in search_dirs() if (d / name).exists()]
+    if not found:
+        return None
+    try:
+        digest = fw.sha256(found[0].read_bytes())
+    except OSError:
+        digest = ""
+    tag = next(
+        (v.tag for v in HOSTED.versions if digest and v.files.get(size, (0, ""))[1] == digest),
+        "",
+    )
+    return PcImage(found[0], digest, tag, found[1:])
+
+
 # ---------------------------------------------------------------- images
 
 
@@ -617,6 +725,30 @@ def pick(radios: list[fw.Radio], serial: str | None, notes: Sequence[str] = ()) 
     return found[0]
 
 
+def bundle_problem(target: BladeTarget, version: Version, lib: str) -> str:
+    """Why this image does not go with the installed libbladeRF; "" if it does."""
+    if version.tag == "local" or not lib or not fw._older(lib, version.libbladerf):
+        return ""
+    return (
+        f"{target.name} {version.tag} comes with libbladeRF {version.libbladerf}; this "
+        f"PC has {lib}. Install a newer libbladeRF (Nuand release with "
+        f"{version.tag}) or pick an older --tag (`sdrbox firmware list {target.name}`)."
+    )
+
+
+def fx3_problem(target: BladeTarget, version: Version, firmware: str) -> str:
+    """Why this FPGA image is too new for the board's FX3 firmware; "" if it is not."""
+    if target.kind != "fpga" or not version.fx3 or not firmware:
+        return ""
+    if not fw._older(firmware, version.fx3):
+        return ""
+    return (
+        f"FPGA {version.tag} needs FX3 firmware {version.fx3} or later; this bladeRF has "
+        f"{firmware}. Update that first: sdrbox firmware flash bladerf-fx3, then "
+        "replug and run this again."
+    )
+
+
 def guard(
     target: BladeTarget,
     radio: fw.Radio,
@@ -687,22 +819,13 @@ def guard(
                 "Nuand recommends erasing it before an FX3 update: "
                 "`sdrbox firmware erase-autoload`, then replug."
             )
-    lib = radio.tools
-    if version.tag != "local" and lib and fw._older(lib, version.libbladerf):
-        msg = (
-            f"{target.name} {version.tag} comes with libbladeRF {version.libbladerf}; this "
-            f"PC has {lib}. Install a newer libbladeRF (Nuand release with "
-            f"{version.tag}) or pick an older --tag (`sdrbox firmware list {target.name}`)."
-        )
+    msg = bundle_problem(target, version, radio.tools)
+    if msg:
         if not ignore_bundle:
             raise fw.FirmwareError(msg + " --ignore-bundle goes on anyway.")
         warnings.append(msg)
-    if target.kind == "fpga" and version.fx3 and fw._older(radio.firmware, version.fx3):
-        msg = (
-            f"FPGA {version.tag} needs FX3 firmware {version.fx3} or later; this bladeRF has "
-            f"{radio.firmware}. Update that first: sdrbox firmware flash bladerf-fx3, then "
-            "replug and run this again."
-        )
+    msg = fx3_problem(target, version, radio.firmware)
+    if msg:
         if action == "flash" and not ignore_bundle:
             raise fw.FirmwareError(msg + " --ignore-bundle goes on anyway.")
         warnings.append(msg)
@@ -768,6 +891,49 @@ def cmd_list(names: Sequence[str], out) -> None:
             )
 
 
+INSTALL = "sudo sdrbox firmware install bladerf-hosted"
+
+
+def _fpga_advice(r: fw.Radio, newest: Version, pc: PcImage | None) -> tuple[str, str]:
+    """What to do about the FPGA, and a note when its number cannot say which build runs."""
+    size = r.revision
+    expect = reports(newest, size) if size else newest.tag.lstrip("v")
+    same = [v.tag for v in HOSTED.versions if size in v.files and reports(v, size) == r.fpga]
+    note = ""
+    if len(same) > 1 and not (pc and pc.tag):
+        note = (
+            f"a {BOARD_OF.get(size, 'bladeRF')} reports {' and '.join(same)} both as FPGA "
+            f"{r.fpga}; the PC's hosted image says which one it loads"
+        )
+    if r.fpga_source == "flash":
+        if r.fpga and fw._older(r.fpga, expect):
+            return (
+                "newer hosted image: sudo sdrbox firmware erase-autoload (the PC then loads its own)",
+                note,
+            )
+        return "", note
+    if (
+        pc
+        and pc.tag
+        and r.fpga
+        and r.fpga_source != "host"
+        and r.fpga != reports(HOSTED.version(pc.tag), size)
+    ):
+        return (
+            f"FPGA {r.fpga} is not the PC's image (stored in flash?): "
+            "sudo sdrbox firmware erase-autoload"
+        ), note
+    if pc and pc.tag:
+        if fw._older(pc.tag, newest.tag):
+            return f"newer hosted image: {INSTALL}", note
+        return "", note
+    if not pc and not r.fpga:
+        return f"no hosted image on this PC: {INSTALL}", note
+    if r.fpga and fw._older(r.fpga, expect):
+        return f"newer hosted image: {INSTALL}", note
+    return "", note
+
+
 def status_rows(radios: list[fw.Radio]) -> list[dict]:
     rows = []
     for r in radios:
@@ -781,11 +947,8 @@ def status_rows(radios: list[fw.Radio]) -> list[dict]:
             action = "FX3 up to date"
         else:
             action = "update: sdrbox firmware flash bladerf-fx3"
-        fpga = r.fpga or "not loaded"
-        if r.fpga and fw.version_key(r.fpga) < fw.version_key(hosted.tag):
-            fpga_action = "newer hosted image: sdrbox firmware load bladerf-hosted"
-        else:
-            fpga_action = ""
+        pc = pc_image(r.revision) if r.revision and r.firmware else None
+        fpga_action, note = _fpga_advice(r, hosted, pc) if r.firmware else ("", "")
         rows.append(
             {
                 "kind": "bladerf",
@@ -796,16 +959,20 @@ def status_rows(radios: list[fw.Radio]) -> list[dict]:
                 "flavour": "",
                 "latest": fx3.tag,
                 "action": action,
-                "fpga": fpga,
+                "fpga": r.fpga or "not loaded",
                 "fpga_source": r.fpga_source,
                 "fpga_latest": hosted.tag,
+                "fpga_reports": reports(hosted, r.revision) if r.revision else "",
                 "fpga_action": fpga_action,
+                "fpga_pc": pc.describe() if pc else ("none found" if r.revision else ""),
+                "fpga_pc_file": str(pc.path) if pc else "",
+                "fpga_pc_version": pc.tag if pc else "",
                 "tools": r.tools,
                 "usb": r.usb,
                 "in_use_by": r.users,
                 "clock": r.clock,
                 "clock_state": r.clock_state,
-                "notes": r.notes,
+                "notes": [*r.notes, *([note] if note else [])],
             }
         )
     return rows
@@ -983,7 +1150,116 @@ def cmd_load(args, out, runner, fetcher, sysfs, proc) -> int:
     if code != 0:
         out.write(f"error: {CLI} exit {code}\n")
         return 1
-    out.write("Loaded. Unplugging the bladeRF (or a power cut) brings back its normal FPGA.\n")
+    out.write("Loaded. Unplugging the bladeRF (or a power cut) brings back the PC's own image.\n")
+    if target.name == HOSTED.name and img.version.tag != "local":
+        tag = img.version.tag
+        said = reports(img.version, radio.revision)
+        if said != tag.lstrip("v"):
+            out.write(
+                f"Note: a {BOARD_OF.get(radio.revision, 'bladeRF')} reports {tag} as FPGA "
+                f"{said}, so that number does not change.\n"
+            )
+        out.write(f"To keep {tag} after a replug: {INSTALL}{' --tag ' + tag if args.tag else ''}\n")
+    return 0
+
+
+def _uninstall(out, dest: Path, size: str) -> int:
+    if not dest.exists():
+        out.write(f"{dest}: nothing to remove.\n")
+    else:
+        try:
+            dest.unlink()
+        except PermissionError as exc:
+            out.write(f"error: cannot remove {dest} ({exc.strerror}): run it with sudo\n")
+            return 1
+        out.write(f"Removed {dest}.\n")
+    now = pc_image(size)
+    out.write(
+        f"libbladeRF now finds {now.describe()}\n"
+        if now
+        else "libbladeRF now finds no hosted image: programs cannot load the FPGA.\n"
+    )
+    return 0
+
+
+def cmd_install(args, out, runner, fetcher, sysfs, proc) -> int:
+    """A verified hosted image where libbladeRF looks first. Nothing is written to a radio."""
+    target = TARGETS[args.target]
+    warnings: list[str] = []
+    try:
+        radios, _ = fw.detect(runner, sysfs, proc)
+        found = [r for r in radios if r.kind == "bladerf" and r.revision]
+        if args.serial:
+            found = [r for r in found if r.serial.lower().endswith(args.serial.lower())]
+        radio = found[0] if len(found) == 1 else None
+        size = args.size or (radio.revision if radio else "")
+        if not size:
+            raise fw.FirmwareError(
+                "give --size (x40, x115, xA4, xA5, xA9): "
+                + ("no bladeRF found" if not found else "several bladeRFs found")
+            )
+        dest = install_dir() / f"hosted{size}.rbf"
+        if args.remove:
+            return _uninstall(out, dest, size)
+        if args.file:
+            version = Version("local", "", {}, "", str(args.file))
+            img = local_image(target, Path(args.file), size, args.sha256)
+        else:
+            version = resolve(target, args.tag, _lib_of(radios, runner), out)
+            msg = bundle_problem(target, version, _lib_of(radios, runner))
+            if msg and not args.ignore_bundle:
+                raise fw.FirmwareError(msg + " --ignore-bundle goes on anyway.")
+            warnings += [msg] if msg else []
+            img = get_image(target, version, size, fetcher, None, args.sha256)
+        if radio and radio.revision == size:
+            msg = fx3_problem(target, version, radio.firmware)
+            warnings += [msg] if msg else []
+    except (fw.FirmwareError, OSError, ValueError, KeyError) as exc:
+        out.write(f"error: {exc}\n")
+        return 1
+    out.write(
+        f"Install {target.title} as this PC's hosted image (no radio is written)\n"
+        f"  image    {img.source}\n"
+        f"           SHA-256 {img.sha256} ({', '.join(img.checks)})\n"
+        f"  to       {dest}\n"
+    )
+    before = pc_image(size)
+    if before:
+        out.write(f"  now      {before.describe()}\n")
+    for w in warnings:
+        out.write(f"  warning: {w}\n")
+    if args.dry_run:
+        out.write("Dry run: nothing installed.\n")
+        return 0
+    part = dest.with_name(f".{dest.name}.part")
+    try:
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        part.write_bytes(img.path.read_bytes())
+        part.chmod(0o644)
+        os.replace(part, dest)
+    except PermissionError as exc:
+        out.write(f"error: cannot write {dest.parent} ({exc.strerror}): run it with sudo\n")
+        return 1
+    if fw.sha256(dest.read_bytes()) != img.sha256:
+        out.write(f"error: {dest} does not read back as SHA-256 {img.sha256}\n")
+        return 1
+    now = pc_image(size)
+    if now and now.path != dest:
+        out.write(
+            f"warning: libbladeRF finds {now.path} first, so programs that search there "
+            "still load that one. Remove it, or put this image there.\n"
+        )
+    out.write(
+        f"Installed {dest}. Programs load it the next time they open a bladeRF whose FPGA "
+        f"is empty: unplug and replug the bladeRF, or `sudo sdrbox firmware load "
+        f"{target.name}` loads it now.\n"
+    )
+    said = reports(version, size)
+    if version.tag != "local" and said != version.tag.lstrip("v"):
+        out.write(
+            f"A {BOARD_OF.get(size, 'bladeRF')} reports it as FPGA {said}; "
+            "`sdrbox firmware status` names the file the PC loads.\n"
+        )
     return 0
 
 

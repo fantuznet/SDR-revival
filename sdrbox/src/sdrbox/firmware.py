@@ -18,7 +18,8 @@ Each target follows its maker's own support page, with the maker's own tool
 
 bladeRF FX3 firmware and FPGA images (hosted, ADS-B, wiphy) come from
 Nuand's own pages and are handled in firmware_bladerf.py, with the same
-guards; FPGA images are loaded into RAM (`load`) rather than written.
+guards; FPGA images are loaded into RAM (`load`) or installed on the PC
+(`install`) rather than written.
 
 The Airspy HF+ family is only reported: Airspy ships its flasher for Windows,
 from airspy.com, and asks owners to update through support.
@@ -1115,11 +1116,17 @@ def cmd_status(
         )
         if row["kind"] == "bladerf":
             src = {"flash": " (autoloaded from flash)", "host": " (loaded by the PC)"}
+            said = row["fpga_reports"]
             out.write(
                 f"  FPGA {row['fpga']}{src.get(row['fpga_source'], '')}"
                 f"  newest hosted for this libbladeRF {row['fpga_latest']}"
+                f"{f' (reports {said})' if said and 'v' + said != row['fpga_latest'] else ''}"
                 f"{'  -> ' + row['fpga_action'] if row['fpga_action'] else ''}\n"
             )
+            if row["fpga_pc"] == "none found":
+                out.write("  PC's hosted image: none found, so libbladeRF cannot load the FPGA\n")
+            elif row["fpga_pc"]:
+                out.write(f"  PC's hosted image: {row['fpga_pc']}\n")
         usb = row["usb"] or {}
         if usb or row["tools"]:
             out.write(
@@ -1331,6 +1338,17 @@ def cmd_load(
     proc: Path = PROC,
 ) -> int:
     return bladerf.cmd_load(args, out, runner, fetcher, sysfs, proc)
+
+
+def cmd_install(
+    args,
+    out,
+    runner: Runner = run,
+    fetcher: Fetcher = fetch,
+    sysfs: Path = SYSFS_USB,
+    proc: Path = PROC,
+) -> int:
+    return bladerf.cmd_install(args, out, runner, fetcher, sysfs, proc)
 
 
 def cmd_erase_autoload(
@@ -1791,6 +1809,27 @@ def add_commands(sub) -> None:
     ld.add_argument("--dry-run", action="store_true", help="show the step, load nothing")
     blade_opts(ld)
     ld.set_defaults(func=cmd_load)
+
+    ins = fsub.add_parser(
+        "install",
+        help="bladeRF: make a verified hosted FPGA image the one libbladeRF loads from this "
+        "PC (no radio write; needs sudo)",
+    )
+    ins.add_argument("target", choices=["bladerf-hosted"])
+    ins.add_argument(
+        "--tag", help="version from `sdrbox firmware list` (default: newest that fits)"
+    )
+    ins.add_argument("--sha256", help="expected SHA-256 of the image (or of --file)")
+    ins.add_argument("--file", help="install this local .rbf instead (needs --sha256)")
+    ins.add_argument("--serial", help="which bladeRF gives the size, when several are connected")
+    ins.add_argument(
+        "--remove",
+        action="store_true",
+        help="remove the image installed here, so libbladeRF goes back to the distribution's",
+    )
+    ins.add_argument("--dry-run", action="store_true", help="show what would be installed")
+    blade_opts(ins)
+    ins.set_defaults(func=cmd_install)
 
     ea = fsub.add_parser(
         "erase-autoload", help="bladeRF: erase the FPGA image stored in flash (bladeRF-cli -L X)"
