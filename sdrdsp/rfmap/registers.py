@@ -8,9 +8,13 @@ so a download tells the server nothing about where the box is.
                    and DVB-T channels, power per site
     ch-mobile      mobile base stations in Switzerland (OFCOM): position,
                    power class and generations (2G to 5G)
+    at-broadcast   radio and TV transmitters in Austria (RTR): frequency or
+                   channel and power of every programme, RDS code
 
-Both are GeoJSON in the Swiss grid (LV95) on data.geo.admin.ch, open use with
-the source named (opendata.swiss). What is kept is the map's own compact form:
+The Swiss ones are GeoJSON in the Swiss grid (LV95) on data.geo.admin.ch, open
+use with the source named (opendata.swiss). The Austrian one is a table of
+RTR's open data interface, free to reuse with the source named (www.rtr.at).
+What is kept is the map's own compact form:
 
     <folder>/register_<id>.json    {"id", "time", "sites", "emitters": [...]}
 """
@@ -20,6 +24,7 @@ from __future__ import annotations
 import codecs
 import gzip
 import http.client
+import itertools
 import json
 import math
 import re
@@ -36,6 +41,7 @@ from . import sources
 BASE = "https://data.geo.admin.ch"
 OPENDATA = "https://opendata.swiss/en/organization/bundesamt-fur-kommunikation-bakom"
 SWISS = (45.7, 5.8, 47.9, 10.6)  # south, west, north, east
+AUSTRIA = (46.3, 9.5, 49.1, 17.2)
 
 MAX_BYTES = 160 << 20  # unpacked
 MAX_FEATURE = 256 << 10
@@ -107,23 +113,92 @@ def _channel(text: str) -> tuple[str, list[float]] | None:
 
 
 def broadcast(props: dict, lat: float, lon: float) -> list[dict]:
-    """One emitter per service of a site, on exactly the channels it uses."""
+    """One emitter per service of a site, on exactly the channels it uses.
+
+    FM sites keep `stations`, [Hz, name, RDS code or None], for the station finder.
+    """
     watts = _watts(props.get("power"))
     if watts is None:
         return []
     services: dict[str, dict] = {}
-    for text in _text(props.get("freqchan"), 2000).split(","):
+    channels = _text(props.get("freqchan"), 2000).split(",")
+    programmes = _text(props.get("program"), 4000).split(",")
+    named = len(programmes) == len(channels)
+    for text, programme in itertools.zip_longest(channels, programmes if named else ()):
         found = _channel(text.strip())
         if found:
-            service = services.setdefault(found[0], {"bands": [], "info": []})
+            service = services.setdefault(found[0], {"bands": [], "info": [], "stations": []})
             service["bands"].append(found[1])
             service["info"].append(("channel " if found[0] == "tv" else "") + text.strip())
+            if found[0] == "fm" and named and programme.strip():
+                hz = round(sum(found[1]) / 2)
+                service["stations"].append([hz, programme.strip()[:NAME], None])
     name = _text(props.get("name"), NAME)
     return [
         {"kind": kind, "lat": lat, "lon": lon, "name": name, "eirp_dbm": _eirp(watts),
-         "bands": s["bands"], "info": ", ".join(s["info"])[:INFO]}
+         "bands": s["bands"], "info": ", ".join(s["info"])[:INFO],
+         **({"stations": s["stations"]} if s["stations"] else {})}
         for kind, s in services.items()
     ]  # fmt: skip
+
+
+def _number(value) -> float | None:
+    """A JSON number, or one written as text with a point or a comma."""
+    if type(value) in (int, float):
+        return float(value)
+    text = _text(value, 32).replace(",", ".")
+    return float(text) if re.fullmatch(r"[0-9]+(\.[0-9]+)?", text) else None
+
+
+def _degrees(value) -> float | None:
+    """Decimal degrees, or the licences' own way to write them: 013E12 30."""
+    dms = re.fullmatch(r"([0-9]{1,3})[NE] ?([0-9]{1,2}) ([0-9]{1,2})", _text(value, 32))
+    if dms:
+        degrees, minutes, seconds = map(int, dms.groups())
+        return degrees + minutes / 60 + seconds / 3600
+    return _number(value)
+
+
+def austria(row: dict) -> list[dict]:
+    """One programme or multiplex of a transmitter, in RTR's table."""
+    lat, lon = _degrees(row.get("funkst_nord")), _degrees(row.get("funkst_ost"))
+    kilowatts, mhz = _number(row.get("funkst_leistung_kw")), _number(row.get("funkst_frequenz"))
+    if lat is None or lon is None or not kilowatts or not 0 < kilowatts <= 1e4:
+        return []
+    south, west, north, east = AUSTRIA
+    if not (south <= lat <= north and west <= lon <= east):
+        return []
+    label = _text(row.get("funkst_channel"), 8)
+    found = _channel(label)
+    if not found and mhz:
+        label = f"{mhz:g} MHz"
+        hz = round(mhz * 1e6)
+        found = _channel(label)
+        for kind, low, high, half in (("dab", 174, 240, DAB_HALF_HZ), ("tv", 470, 790, 4e6)):
+            if low <= mhz <= high:
+                found = kind, [hz - half, hz + half]
+    if not found:
+        return []
+    programme, code = _text(row.get("programm_liste"), NAME), _text(row.get("funkst_rds"), 4)
+    out = {
+        "kind": found[0], "lat": round(lat, 5), "lon": round(lon, 5),
+        "name": _text(row.get("funkst_name"), NAME), "eirp_dbm": _eirp(kilowatts * 1000),
+        "bands": [found[1]], "info": f"{programme}, {label}".lstrip(", ")[:INFO],
+    }  # fmt: skip
+    if found[0] == "fm" and programme:
+        rds = code.upper() if re.fullmatch(r"[0-9A-Fa-f]{4}", code) else None
+        out["stations"] = [[round(sum(found[1]) / 2), programme, rds]]
+    return [out]
+
+
+def _swiss(read: Callable) -> Callable[[dict], list[dict]]:
+    """Reader for a GeoJSON feature in the Swiss grid."""
+
+    def feature(item: dict) -> list[dict]:
+        place, props = _place(item), item.get("properties")
+        return read(props, *place) if place and isinstance(props, dict) else []
+
+    return feature
 
 
 def mobile(props: dict, lat: float, lon: float) -> list[dict]:
@@ -152,7 +227,8 @@ REGISTERS = {
         "credit": "Radio and TV transmitters: OFCOM, opendata.swiss",
         "link": OPENDATA,
         "box": SWISS,
-        "read": broadcast,
+        "rows": "features",
+        "read": _swiss(broadcast),
     },
     "ch-mobile": {
         "title": "Swiss mobile base stations",
@@ -160,14 +236,24 @@ REGISTERS = {
         "credit": "Mobile base stations: OFCOM, opendata.swiss",
         "link": OPENDATA,
         "box": SWISS,
-        "read": mobile,
+        "rows": "features",
+        "read": _swiss(mobile),
+    },
+    "at-broadcast": {
+        "title": "Austrian radio and TV transmitters",
+        "url": "https://data.rtr.at/api/v1/tables/MedienFrequenzbuch.json",
+        "credit": "Radio and TV transmitters: RTR, www.rtr.at",
+        "link": "https://www.rtr.at/rtr/service/opendata/Open_Data.en.html",
+        "box": AUSTRIA,
+        "rows": "data",
+        "read": austria,
     },
 }
 
 
-def features(stream) -> Iterator[dict]:
-    """The features of a GeoJSON file one at a time: a whole country as Python
-    objects would not fit a small box's memory."""
+def features(stream, rows: str = "features") -> Iterator[dict]:
+    """The records in the list `rows` of a JSON file (GeoJSON's features) one at
+    a time: a whole country as Python objects would not fit a small box's memory."""
     decode = codecs.getincrementaldecoder("utf-8-sig")()
     parse = json.JSONDecoder().raw_decode
     text, total, started = "", 0, False
@@ -178,10 +264,10 @@ def features(stream) -> Iterator[dict]:
             raise ValueError(f"the register is larger than {MAX_BYTES >> 20} MiB")
         text += decode.decode(data, not data)
         if not started:
-            head = re.search(r'"features"\s*:\s*\[', text)
+            head = re.search(rf'"{rows}"\s*:\s*\[', text)
             if not head:
                 if not data or len(text) > MAX_FEATURE:
-                    raise ValueError("this is not the register's GeoJSON")
+                    raise ValueError("this is not the register's file")
                 continue
             text, started = text[head.end() :], True
         at = 0
@@ -237,9 +323,9 @@ def fetch(
     try:
         with (opener or urllib.request.urlopen)(request, timeout=TIMEOUT_S) as reply:
             packed = (reply.headers.get("Content-Encoding") or "").lower() == "gzip"
-            for item in features(gzip.GzipFile(fileobj=reply) if packed else reply):
-                place, props = _place(item), item.get("properties")
-                got = register["read"](props, *place) if place and isinstance(props, dict) else []
+            stream = gzip.GzipFile(fileobj=reply) if packed else reply
+            for item in features(stream, register["rows"]):
+                got = register["read"](item)
                 emitters += got
                 sites += bool(got)
                 if len(emitters) > MAX_EMITTERS:

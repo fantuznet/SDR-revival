@@ -85,9 +85,14 @@
       <div id="rm-pick" role="group" aria-label="Pick a spot" hidden>
         <b>Pick a spot</b> <span class="muted">Click the map, or type a place.</span>
         <div class="row">
-          <label>Go to <input id="rm-goto" size="22" placeholder="46.51, 7.0 or JN36ml" title="Coordinates, a locator, or a link copied from a map site. Press Enter." autocomplete="off" spellcheck="false"></label>
+          <label>Go to <input id="rm-goto" size="22" placeholder="46.51, 7.0 or JN36ml" title="Coordinates, a locator, a link copied from a map site, or a name. Press Enter." autocomplete="off" spellcheck="false"></label>
           <button id="rm-here" title="This device's position (the browser asks first; needs https or localhost)">Use this device's position</button>
         </div>
+        <div id="rm-find-note" class="muted" hidden>
+          <button id="rm-find">Search for this name</button>
+          The box asks OpenStreetMap's server (nominatim.openstreetmap.org). It gets the name and nothing else.
+        </div>
+        <div id="rm-found" hidden></div>
         <div class="row">
           <label id="rm-who-l" hidden>place <select id="rm-who" aria-label="Which station to place"></select></label>
           <label>lat <input id="rm-lat" size="9" inputmode="decimal"></label>
@@ -1306,8 +1311,48 @@
     queueDraw();
   }
 
+  function offerSearch(yes) {
+    $("rm-find-note").hidden = !yes;
+    $("rm-found").hidden = true;
+    $("rm-found").replaceChildren();
+  }
+
+  // Names go to an outside server, so only on this button, never while typing.
+  async function findPlace() {
+    const name = $("rm-goto").value.trim();
+    $("rm-pick-err").textContent = "";
+    const done = sdrbox.running($("rm-find"), "Searching");
+    let reply;
+    try {
+      const r = await api("/api/rfmap/place", {method: "POST", json: {name}});
+      reply = await r.json();
+      if (!r.ok) throw new Error(reply.detail || r.statusText);
+    } catch (e) {
+      $("rm-pick-err").textContent = "The search did not work: " + e.message;
+      return;
+    } finally {
+      done();
+    }
+    if (!pick || $("rm-goto").value.trim() !== name) return;
+    if (!reply.places.length) { $("rm-pick-err").textContent = `No place called “${name}” was found.`; return; }
+    offerSearch(false);
+    const credit = document.createElement("div");
+    credit.className = "muted";
+    credit.textContent = reply.credit;
+    $("rm-found").append(...reply.places.map((p) => {
+      const b = document.createElement("button");
+      b.style.cssText = "display:block;margin:4px 0;text-align:left;white-space:normal";
+      b.textContent = p.name + (p.kind ? ` (${p.kind})` : "");
+      b.addEventListener("click", () => { offerSearch(false); setMark(p.lat, p.lon, true); });
+      return b;
+    }), credit);
+    $("rm-found").hidden = false;
+    $("rm-found").firstChild.focus();
+  }
+
   async function startPick() {
     $("rm-pick-err").textContent = "";
+    offerSearch(false);
     $("rm-goto").value = "";
     armClick(null);
     // On what the map shows; without one, where the box is.
@@ -1465,10 +1510,13 @@
   $("rm-view-go").addEventListener("click", mapView);
   $("rm-goto").addEventListener("keydown", (ev) => {
     if (ev.key !== "Enter") return;
-    const at = sdrboxPlace.parse($("rm-goto").value);
-    $("rm-pick-err").textContent = at ? "" : "Type coordinates such as 46.51, 7.0, a locator such as JN36ml, or paste a link from a map site.";
+    const text = $("rm-goto").value.trim(), at = sdrboxPlace.parse(text);
+    offerSearch(!at && text.length > 1);
+    $("rm-pick-err").textContent = at ? "" : "These are not coordinates such as 46.51, 7.0, a locator such as JN36ml or a link from a map site.";
     if (at) setMark(at[0], at[1], true);
   });
+  $("rm-goto").addEventListener("input", () => offerSearch(false));
+  $("rm-find").addEventListener("click", findPlace);
   $("rm-who").addEventListener("change", () => {
     pick.who = $("rm-who").value;
     const st = stations.find((x) => x.name === pick.who);

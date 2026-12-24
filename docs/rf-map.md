@@ -129,6 +129,7 @@ cannot update the DSP helper.
 | --- | --- | --- |
 | [OpenStreetMap](https://www.openstreetmap.org/copyright) via [Overpass](https://overpass-api.de/) (`rfmap fetch`) | Masts and towers with their communication tags (FM, DAB, TV, mobile), airports, navaids, radars, power lines with voltage, substations, electrified railways, trams and trolleybus wires above ground, wind turbines, solar plants, industrial, commercial and residential land use | ODbL, credit "© OpenStreetMap contributors"; keep queries to your area; `$SDRDSP_OVERPASS` selects another instance |
 | [OFCOM registers](https://opendata.swiss/en/organization/bundesamt-fur-kommunikation-bakom) (`rfmap register ID`) | Switzerland: radio and TV transmitters with channels and power, mobile base stations with power class ([details](#official-registers)) | Open use, credit "OFCOM, opendata.swiss" |
+| [RTR open data](https://www.rtr.at/rtr/service/opendata/Open_Data.en.html) (`rfmap register at-broadcast`) | Austria: radio and TV transmitters with channels and power ([details](#official-registers)) | Free to reuse, credit "RTR, www.rtr.at" |
 | Transmitter list CSV (`rfmap import transmitters`) | `name,lat,lon,freq_mhz,erp_kw,kind`: your own list, or a regulator's rewritten to these columns | As published |
 | [OpenCelliD](https://opencellid.org/) CSV (`rfmap import opencellid`) | Mobile cell sites | CC BY-SA 4.0, download with your token |
 | [WiGLE](https://wigle.net/) (`rfmap import wigle` or `rfmap wigle-api`) | Counted WiFi networks ([details](#wifi-networks)) | Your account, non-commercial |
@@ -148,12 +149,13 @@ one of:
 | --- | --- | --- |
 | `ch-broadcast` | FM, DAB+ and TV transmitters in Switzerland: channels, power per site | 444 sites, 0.1 MB |
 | `ch-mobile` | Outdoor mobile base stations in Switzerland: power class, 2G to 5G | 18,505 sites, 1.9 MB |
+| `at-broadcast` | FM, DAB+ and TV transmitters in Austria: frequency or channel and power of each programme | not measured |
 
-Each is one file for the whole country, so the server at
-`data.geo.admin.ch` learns the box's network address and not its place. The
+Each is one file for the whole country, so the server (`data.geo.admin.ch`
+or `data.rtr.at`) learns the box's network address and not its place. The
 box keeps it until you **Refresh** or **Forget** it (`rfmap forget
 ch-mobile`), and the panel marks it as old after 180 days. The panel offers
-a register only where it applies, and the map credits OFCOM when it uses one.
+a register only where it applies, and the map credits OFCOM or RTR when it uses one.
 
 - A register replaces the guesses around it: OpenStreetMap and OpenCelliD
   masts within 500 m of an official broadcast site or 150 m of an official
@@ -163,6 +165,13 @@ a register only where it applies, and the map credits OFCOM when it uses one.
 - Beyond their near surroundings, base stations fade by 35 dB per decade of
   distance instead of 20: they are low and tilted towards the ground. **Terrain
   shadows** does not trace them one by one.
+
+Other countries looked at so far
+([#277](https://github.com/fantuznet/sdr-revival/issues/277)): France
+publishes [all installations over 5 W](https://www.data.gouv.fr/datasets/551d4ff3c751df55da0cd89f)
+each month, 62 MB packed and with a new address every time. The United
+Kingdom publishes its broadcast transmitters as a spreadsheet under the Open
+Government Licence. Use the CSV import for these.
 - Transmitters too weak or too far to change any cell are left out of the
   calculation. The map draws the strongest 400, mobile sites as small dots,
   and says how many weaker ones it counted without drawing them.
@@ -226,7 +235,7 @@ overpass-api.de is busy or unreachable, the box asks
 memory limit is refused, since it would leave quiet-looking holes. Overpass
 requests run only when you ask for an area or refresh one (the panel
 suggests it after 90 days). `rfmap data` lists the areas and imports,
-`rfmap forget AREA` (or `ch-broadcast`, `ch-mobile`, `transmitters`,
+`rfmap forget AREA` (or a register's ID, `transmitters`,
 `opencellid`, `wifi`) drops one.
 A single `rfmap/overpass.json` from older versions still counts as an area.
 

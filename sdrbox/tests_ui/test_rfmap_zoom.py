@@ -264,13 +264,52 @@ def test_picker_takes_a_typed_place_or_locator(rf):
     expect(rf.locator("#rm-legend")).to_contain_text("JN36ml")
     place.fill("somewhere")
     place.press("Enter")
-    expect(rf.locator("#rm-pick-err")).to_contain_text("46.51, 7.0")
+    expect(rf.locator("#rm-pick-err")).to_contain_text("not coordinates")
+    expect(rf.locator("#rm-find")).to_be_visible()
     expect(rf.locator("#rm-lat")).to_have_value("46.47917")
     place.fill("47°22'12\"N 8°32'24\"E")
     place.press("Enter")
     expect(rf.locator("#rm-pick-err")).to_have_text("")
+    expect(rf.locator("#rm-find")).to_be_hidden()
     expect(rf.locator("#rm-lat")).to_have_value("47.37")
     expect(rf.locator("#rm-lon")).to_have_value("8.54")
+
+
+def test_picker_finds_a_place_by_name_only_when_asked(rf):
+    asked = []
+
+    def geocoder(route):
+        asked.append(route.request.post_data_json)
+        found = [
+            {"name": "Made-up Hill, <b>Some</b> Valley", "kind": "peak", "lat": 46.6, "lon": 7.1},
+            {"name": "Made-up Hill, Far Away", "kind": "village", "lat": -33.5, "lon": 18.2},
+        ]
+        body = {"places": found if len(asked) == 1 else [], "credit": "Place search: made up"}
+        route.fulfill(status=200, json=body)
+
+    rf.route("**/api/rfmap/place", geocoder)
+    rf.click("#rm-locate")
+    place = rf.locator("#rm-goto")
+    place.fill("made-up hill")
+    expect(rf.locator("#rm-find-note")).to_be_hidden()
+    place.press("Enter")
+    # Nothing leaves the box before the button, which says where the name goes.
+    expect(rf.locator("#rm-find-note")).to_contain_text("nominatim.openstreetmap.org")
+    assert not asked
+    rf.click("#rm-find")
+    found = rf.locator("#rm-found button")
+    expect(found).to_have_count(2)
+    expect(found.first).to_contain_text("Made-up Hill, <b>Some</b> Valley (peak)")
+    expect(rf.locator("#rm-found")).to_contain_text("Place search: made up")
+    assert asked == [{"name": "made-up hill"}]
+    found.first.click()
+    expect(rf.locator("#rm-lat")).to_have_value("46.6")
+    expect(rf.locator("#rm-lon")).to_have_value("7.1")
+    expect(rf.locator("#rm-found")).to_be_hidden()
+    place.fill("nowhere")
+    place.press("Enter")
+    rf.click("#rm-find")
+    expect(rf.locator("#rm-pick-err")).to_contain_text("No place called")
 
 
 PLACES = {

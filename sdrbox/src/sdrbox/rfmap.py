@@ -35,6 +35,8 @@ when the user explicitly selects it (`demo=1`).
                                  another computer when the box is never online
     POST /api/rfmap/register     {"id": "ch-broadcast"}: get an official transmitter
                                  register, whole; it learns no position
+    POST /api/rfmap/place        {"name"}: find a place with OpenStreetMap's Nominatim,
+                                 which gets that name and nothing else
     GET /api/rfmap/wifi          whether this box's WiFi card can count networks
     POST /api/rfmap/wifi         {"lat"?, "lon"?, "source"?}: count them here
     GET/DELETE /api/rfmap/wigle  whether a WiGLE token is kept; forget it
@@ -95,6 +97,9 @@ TIMEOUT_S = 180.0
 # Another page's map can wait this long for its turn, and this many pages can.
 WAIT_S = 60.0
 MAX_WAITING = 8
+# The geocoder's usage policy: one question a second from everybody here together.
+PLACE_PAUSE_S = 1.0
+PLACE_TIMEOUT_S = 25.0
 # Overpass retries busy answers with pauses: up to about three minutes.
 FETCH_TIMEOUT_S = 300.0
 MAX_IMPORT_BYTES = 64 * 1024 * 1024
@@ -313,6 +318,8 @@ def make_extension(args, config, manager):
             # Store changes (get an area, import, forget): one at a time.
             self.data_slot = Slot()
             self.terrain_slot = Slot()
+            self.place_gate = threading.Lock()
+            self._place_asked = float("-inf")
             self._terrain_gate = threading.BoundedSemaphore(1)
             self._terrain_generation = 0
             # Reserve before an upload is read, not only when its eventual
@@ -362,6 +369,19 @@ def make_extension(args, config, manager):
             finally:
                 if not reads and owns_gate:
                     self._data_gate.release()
+
+        def place(self, name: str) -> dict:
+            """Ask the geocoder, not sooner than a second after the last question."""
+            if not self.place_gate.acquire(blocking=False):
+                raise Busy("A place search is running. Try again in a moment.")
+            try:
+                time.sleep(max(0.0, self._place_asked + PLACE_PAUSE_S - time.monotonic()))
+                try:
+                    return sdrdsp_json(["rfmap-place", f"--name={name}"], PLACE_TIMEOUT_S)
+                finally:
+                    self._place_asked = time.monotonic()
+            finally:
+                self.place_gate.release()
 
         def tiles(self, argv: list[str]) -> dict:
             # Keep the reservation until the child is reaped, even on client
@@ -690,6 +710,22 @@ def make_extension(args, config, manager):
                 if not isinstance(ident, str) or not re.fullmatch(r"[a-z]{2}-[a-z]{2,20}", ident):
                     raise HTTPException(422, "no such register")
                 return await run_data(["rfmap-register", ident], FETCH_TIMEOUT_S, status=502)
+
+            async def find_place(request: Request, response: Response):
+                name = (await json_body(request)).get("name")
+                name = name.strip() if isinstance(name, str) else ""
+                if not (2 <= len(name) <= 120 and name.isprintable()):
+                    raise HTTPException(422, "type the name of a place, 2 to 120 characters")
+                response.headers["Cache-Control"] = "no-store"
+                try:
+                    return await asyncio.to_thread(self.place, name)
+                except Busy as exc:
+                    raise HTTPException(429, str(exc)) from None
+                except PanelError as exc:
+                    raise HTTPException(502, str(exc)) from None
+
+            find_place.__annotations__.update(request=Request, response=Response)
+            app.post("/api/rfmap/place")(find_place)
 
             fetch_register.__annotations__["request"] = Request
             app.post("/api/rfmap/register")(fetch_register)

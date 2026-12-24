@@ -29,6 +29,15 @@ cut one: [docs/releasing.md](docs/releasing.md).
   messages or voice ([docs/dmr.md](docs/dmr.md),
   [#238](https://github.com/fantuznet/SDR-revival/issues/238),
   [#237](https://github.com/fantuznet/SDR-revival/issues/237)).
+- **RF map: find a place by name.** Type a name under **Go to** in the spot
+  picker, press Enter and then **Search for this name**. The box asks
+  OpenStreetMap's Nominatim, which gets the name and not the box's position
+  ([docs/dashboard.md](docs/dashboard.md#surveying-another-spot),
+  [#278](https://github.com/fantuznet/SDR-revival/issues/278)).
+- **RF map: Austrian radio and TV transmitters** from the regulator's open
+  data, with real frequencies and powers, next to the Swiss registers
+  ([docs/rf-map.md](docs/rf-map.md#official-registers),
+  [#277](https://github.com/fantuznet/SDR-revival/issues/277)).
 
 ### Fixed
 

@@ -754,8 +754,9 @@ many areas, how much of this map they cover and how old the data is.
   by itself (each request is deliberate: Overpass is a shared, free
   service with [fair-use limits](https://wiki.openstreetmap.org/wiki/Overpass_API#Public_Overpass_API_instances),
   and the request tells it where the box is).
-- **Swiss radio and TV transmitters** and **Swiss mobile base stations**,
-  offered for maps in Switzerland, download OFCOM's public
+- **Swiss radio and TV transmitters**, **Swiss mobile base stations** and
+  **Austrian radio and TV transmitters**, offered for maps in these
+  countries, download OFCOM's and RTR's public
   [registers](rf-map.md#official-registers) once: real channels and powers
   instead of guesses. The whole file is fetched, so the server does not
   learn which part interests you.
@@ -879,7 +880,10 @@ place, or type coordinates, a locator or a map link under **Go to**, and
 **Map this spot** draws the RF map around it instead of around
 the box, for a site you plan to visit or a field day. A note says which
 spot is shown; **Back to the box** returns. The box's position does not
-change. Get or import the open data for the spot as for the box.
+change. A name works too: press Enter, then **Search for this name**. Only
+that button asks an outside server, OpenStreetMap's
+[Nominatim](https://nominatim.org/). It gets the name you typed and the box's
+network address, never the box's position, and nothing is kept. Get or import the open data for the spot as for the box.
 
 ### Real map above or below the heatmap
 
@@ -921,7 +925,8 @@ one tile (204 No Content when there is none).
 
 **Pick a spot…** turns the panel into a plain map: drag to move
 it, use the wheel or **+**/**−** to zoom, click a place (or type it under
-**Go to**: coordinates, a Maidenhead locator or a link from a map site; or
+**Go to**: coordinates, a Maidenhead locator, a link from a map site or a
+[name](#surveying-another-spot); or
 **Use this device's position**, which browsers allow only
 over https or on localhost). **Map this spot** surveys it without moving the
 box ([above](#surveying-another-spot)); **Save as position** writes the stations file's
@@ -1168,7 +1173,8 @@ pages open in a LAN browser cannot drive the dashboard.
 | `POST /api/rfmap/terrain/cancel`, `POST /api/rfmap/cancel` | stop a terrain download or map calculation, respectively |
 | `GET /api/rfmap/radios`, `POST /api/rfmap/measure`, `GET /api/rfmap/measurements.csv` | measured points: radios for a reading, one reading here, every reading as CSV ([Measured points](#measured-points-a-real-survey)) |
 | `GET /api/rfmap/data`, `POST /api/rfmap/fetch`, `POST /api/rfmap/import?kind=`, `DELETE /api/rfmap/data/{name}`, `GET /api/rfmap/query` | the RF map's open data: what is kept, get an area once, import a file, forget, the Overpass query for an offline box ([Open data for the area](#open-data-for-the-area)) |
-| `POST /api/rfmap/register` `{"id"}` | download an official transmitter register (`ch-broadcast`, `ch-mobile`) once ([registers](rf-map.md#official-registers)) |
+| `POST /api/rfmap/register` `{"id"}` | download an official transmitter register (`ch-broadcast`, `ch-mobile`, `at-broadcast`) once ([registers](rf-map.md#official-registers)) |
+| `POST /api/rfmap/place` `{"name"}` | find a place by name with OpenStreetMap's Nominatim, at most one question a second. Only the name is sent |
 | `GET /api/rfmap/wifi`, `POST /api/rfmap/wifi` | can the box's WiFi card count networks; count now and keep the number ([WiFi](#wifi-counted-not-guessed)) |
 | `GET`, `POST`, `DELETE /api/rfmap/wigle` | is a WiGLE account remembered; ask WiGLE for this map's counts; forget the account |
 | `GET /api/sensors?window=&min_count=&tpms=&hidden=`, `POST /api/sensors/name` | ISM sensors with readings, min/max, trend and chart; name or hide one ([Sensors panel](#sensors-panel)) |
