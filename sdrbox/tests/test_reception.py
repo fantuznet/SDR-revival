@@ -6,6 +6,7 @@ import itertools
 import json
 import math
 import random
+import re
 import time
 from types import SimpleNamespace
 
@@ -264,6 +265,16 @@ class Terrain:
             return {"heights": [600.0 for _ in opt["--points"].split(";")]}
         if args[0] == "reception-path":
             return {"km": 1.0, "asked": opt}
+        if args[0] == "reception-spots":
+            lat, lon = float(opt["--lat"]), float(opt["--lon"])
+            return {
+                "spots": [
+                    {"lat": lat + north, "lon": lon, "ground_m": ground, "cover": [0, 0, 9, None],
+                     "sight": wall(first=0, last=blocked)}
+                    for north, ground, blocked in ((0.01, 510.0, 60), (0.03, 505.0, 0))
+                ],
+                "missing_tiles": 2,
+            }  # fmt: skip
         return {
             "ground_m": 500.0,
             "radius_km": 50.0,
@@ -765,6 +776,30 @@ def test_plan_works_before_anything_was_heard():
     assert out["high_m"] == 10_700 and out["share_pct"] == 100
 
 
+def test_the_best_places_nearby_against_the_antenna_as_it_stands():
+    eng = filled()
+    out = eng.spots(10, 5)
+    assert out["now"]["height_m"] == 5 and out["height_m"] == 10 and out["low_m"] == 1500
+    best, second = out["spots"]  # the one without a hill in the way first
+    assert best["ground_m"] == 505 and best["low_km2"] > second["low_km2"]
+    assert best["km"] == pytest.approx(3.34, abs=0.02) and best["azimuth"] == 0
+    assert best["low_pct"] > 0 and best["ground_pct"] == pytest.approx(66.7, abs=0.1)
+    assert "2 terrain tiles" in out["terrain_note"]
+    call = next(c for c in eng.panel.calls if c[0] == "reception-spots")
+    assert call[call.index("--within") + 1] == "5" and call[call.index("--alt") + 1] == "1500"
+    assert eng.spots(10, 5) is out and eng.panel.count("reception-spots") == 1
+    for args, words in [((0, 5), "0.5 to 200 m"), ((10, 50), "0.5 to 20 km"),
+                        ((10, math.nan), "0.5 to 20 km")]:  # fmt: skip
+        with pytest.raises(reception.ReceptionError, match=words):
+            eng.spots(*args)
+    with eng._planning, pytest.raises(reception.ReceptionError, match="still running"):
+        eng.spots(20, 5)
+    flat = reception.Reception(box(Store(":memory:")), panel=Terrain())
+    flat.panel.on = False
+    with pytest.raises(reception.ReceptionError, match="No terrain"):
+        flat.spots(10, 5)
+
+
 def test_a_place_south_of_the_equator_and_west_of_greenwich():
     store = Store(":memory:")
     at = (-33.9, -18.4)
@@ -960,6 +995,20 @@ def test_api_for_plans_trend_and_live(client):
     assert client.get("/api/reception/live", params={"trail": 9e9}).status_code == 422
 
 
+def test_api_for_places_nearby_and_the_file_for_google_earth(client):
+    got = client.get("/api/reception/spots", params={"height": 15, "within": 10}).json()
+    assert got["within_km"] == 10 and len(got["spots"]) == 2
+    for bad in ({}, {"height": 0}, {"height": 10, "within": 21}, {"height": 10, "within": "x"}):
+        assert client.get("/api/reception/spots", params=bad).status_code == 422
+    r = client.get("/api/reception/kml", params={"days": 7, "kind": "adsb"})
+    assert r.status_code == 200 and "google-earth.kml" in r.headers["content-type"]
+    assert re.search(r'attachment; filename="reception-3d-[\d-]+\.kml"',
+                     r.headers["content-disposition"])  # fmt: skip
+    assert client.get("/api/reception/kml", params={"kind": "wifi"}).status_code == 400
+    assert client.get("/api/reception/kml", params={"setup": 99}).status_code == 409
+    assert client.get("/api/reception/kml", params={"days": -1}).status_code == 422
+
+
 def test_the_antenna_check_joins_the_health_checks():
     manager = box(Store(":memory:"), health_checks=[])
     ext = reception.make_extension(SimpleNamespace(), None, manager)
@@ -1056,4 +1105,29 @@ def test_cli_reads_what_the_service_collected(tmp_path, monkeypatch):
     assert code == 0 and "Aircraft (ADS-B 1090 MHz) on rtl: 2,500 receptions" in text
     code, text = run("--json")
     assert code == 0 and json.loads(text)["terrain"] is True
+
+    # Another height, another place, the best places and the file: with the
+    # terrain read again, by this process.
+    monkeypatch.setattr("sdrbox.invent.sdrdsp_json", Terrain())
+    code, text = run("--height", "12")
+    assert code == 0 and "12 m" in text and "ground in sight" in text
+    code, text = run("--at", "46.6,7.1", "--json")
+    assert code == 0 and json.loads(text)["then"]["height_m"] == 5  # as high as now
+    code, text = run("--at", "JN36mo", "--json")
+    assert code == 0 and json.loads(text)["lat"] == pytest.approx(46.604, abs=0.001)
+    code, text = run("--spots", "5", "--height", "12")
+    assert code == 0 and "46.53000, 7.00000" in text and "3.3 km N" in text
+    kml = tmp_path / "map.kml"
+    code, text = run("--kml", str(kml))
+    assert code == 0 and "exact position" in text and kml.read_text().startswith("<?xml")
+    for argv, words in [
+        (["--at", "home"], "not a place"),
+        (["--at", "95,7"], "not a place"),
+        (["--height", "999"], "0.5 to 200 m"),
+        (["--spots", "99"], "0.5 to 20 km"),
+        (["--kml", str(tmp_path / "none" / "x.kml")], "No such file"),
+    ]:
+        code, text = run(*argv)
+        assert code == 1 and text.startswith("error: ") and words in text
+    assert run("--spots", "5", "--at", "46.6,7.1")[0] == 2
     eng.stop()

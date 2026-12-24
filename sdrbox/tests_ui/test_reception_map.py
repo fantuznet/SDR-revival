@@ -124,6 +124,39 @@ def test_another_height_and_another_place(page):
     expect(page.locator("#r3-pick")).to_have_attribute("aria-pressed", "false")
 
 
+def test_the_best_places_nearby_are_found_and_compared(page):
+    opened(page)
+    page.fill("#r3-h", "12")
+    page.select_option("#r3-within", "10")
+    page.click("#r3-find")
+    rows = page.locator("#r3-spots tr:has(td)")
+    expect(rows).to_have_count(6, timeout=30000)
+    expect(page.locator("#r3-spots")).to_contain_text("within 10 km with the antenna 12 m up")
+    rows.nth(1).get_by_role("button", name=re.compile(r"^\d+\.\d km [NESW]+$")).click()
+    verdict = page.locator("#r3-verdict2")
+    expect(verdict).to_contain_text("That place covers", timeout=30000)
+    expect(page.locator("#r3-at")).to_have_value(re.compile(r"^4\d\.\d{5}, \d\.\d{5}$"))
+    page.click("#r3-nospots")
+    expect(rows).to_have_count(0)
+    page.fill("#r3-h", "900")  # the browser says what is wrong, nothing is asked
+    page.click("#r3-find")
+    expect(page.locator("#r3-find")).to_be_enabled()
+    expect(rows).to_have_count(0)
+
+
+def test_the_file_for_google_earth_follows_the_filters(page):
+    opened(page)
+    page.select_option("#r3-days", "7")
+    page.select_option("#r3-kind", "aprs")
+    link = page.locator("#r3-kml")
+    expect(link).to_have_attribute("href", re.compile(r"days=7&kind=aprs"), timeout=20000)
+    with page.expect_download() as got:
+        link.click()
+    assert re.fullmatch(r"reception-3d-[\d-]+\.kml", got.value.suggested_filename)
+    text = got.value.path().read_text(encoding="utf-8")
+    assert "Covered space" in text and "APRS" in text and "ADS-B" not in text
+
+
 def test_a_cut_through_one_direction(page):
     opened(page)
     page.locator("summary", has_text="Every direction").click()

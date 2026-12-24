@@ -10,6 +10,7 @@ import pytest
 
 from sdrdsp import panel
 from sdrdsp.propagation import dem, sight
+from sdrdsp.propagation.terrain import distance_m
 
 SITE = (46.5, 7.0)
 KR = sight.K * 6_371_000.0
@@ -226,3 +227,35 @@ def test_places_south_of_the_equator(capsys):
         "--agl", "10",
     )  # fmt: skip
     assert code == 0 and len(out["cover"]["10"]) == 441 and 0 in out["cover"]["10"]
+
+
+def test_the_widest_views_nearby_are_on_the_hills(capsys):
+    peaks = [(46.53, 7.02, 900.0), (46.48, 6.97, 700.0)]
+
+    def fn(lat, lon):
+        lat, lon = np.broadcast_arrays(np.asarray(lat, float), np.asarray(lon, float))
+        out = np.full(lat.shape, 400.0)
+        for la, lo, high in peaks:
+            out = np.maximum(out, high - 0.4 * distance_m(la, lo, lat, lon))
+        return out
+
+    land = dem.SyntheticDEM(fn)
+    found = sight.spots(land, *SITE, 6000, 10.0, 1400.0, count=4)
+    away = lambda s, p: float(distance_m(s["lat"], s["lon"], p[0], p[1]))  # noqa: E731
+    assert len(found) == 4 and away(found[0], peaks[0]) < 250
+    assert any(away(s, peaks[1]) < 250 for s in found)
+    for a, b in itertools.combinations(found, 2):
+        assert away(a, (b["lat"], b["lon"])) >= 1000
+    assert all(away(s, SITE) <= 6000 for s in found)
+    assert found[0]["sweep"].h0 == pytest.approx(910, abs=60)
+    for within, count in ((100, 4), (50_000, 4), (5000, 0), (math.nan, 4)):
+        with pytest.raises(ValueError, match="search within"):
+            sight.spots(land, *SITE, within, 10.0, 1400.0, count=count)
+
+    args = ("reception-spots", "--lat", "46.5", "--lon", "7.0", "--demo", "--alt", "1500")
+    code, out = run(capsys, *args, "--within", "2", "--agl", "9", "--count", "2")
+    assert code == 0 and len(out["spots"]) == 2 and out["missing_tiles"] == 0
+    s = out["spots"][0]
+    assert len(s["sight"]) == 360 and len(s["cover"]) == 81 * 81 and 0 < s["ground_m"] < 5000
+    code, out = run(capsys, *args, "--within", "900")
+    assert code != 0 and "0.5 to 20 km" in out["error"]

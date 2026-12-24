@@ -68,7 +68,8 @@ def view(lines: list, cover: list | None, ground_m: float, height_m: float, high
     return out
 
 
-def _percent(a: float, b: float) -> float:
+def percent(a: float, b: float) -> float:
+    """How much more b is than a."""
     return 100 * (b - a) / a if a else 0.0
 
 
@@ -95,10 +96,14 @@ def _directions(gain: list[float]) -> list[dict]:
     return sorted(out, key=lambda r: -abs(r["km"]) * ((r["to_deg"] - r["from_deg"]) % 360 or 360))
 
 
+def _more(pct: float) -> str:
+    return f"{1 + pct / 100:.0f} times as much" if pct >= 200 else f"{pct:.0f} % more"
+
+
 def compare(now: dict, then: dict, moved_km: float, shadow: dict | None) -> dict:
     """The words for one comparison: {"verdict", "directions"}."""
-    high = _percent(now["high_km2"], then["high_km2"])
-    low = _percent(now["low_km2"], then["low_km2"])
+    high = percent(now["high_km2"], then["high_km2"])
+    low = percent(now["low_km2"], then["low_km2"])
     ground = (then["ground_pct"] or 0) - (now["ground_pct"] or 0)
     gain = [b - a for a, b in zip(now["high_km"], then["high_km"], strict=True)]
     runs = _directions(gain)
@@ -112,8 +117,8 @@ def compare(now: dict, then: dict, moved_km: float, shadow: dict | None) -> dict
         verdict = f"Hardly worth it for the terrain: {where} sees about the same."
     else:
         verdict = (
-            f"{where[0].upper() + where[1:]} covers {high:.0f} % more for airliners and "
-            f"{low:.0f} % more for low aircraft"
+            f"{where[0].upper() + where[1:]} covers {_more(high)} for airliners and "
+            f"{_more(low)} for low aircraft"
             + (
                 f". It sees {then['ground_pct']:.1f} % of the ground around instead of "
                 f"{now['ground_pct'] or 0:.1f} %."

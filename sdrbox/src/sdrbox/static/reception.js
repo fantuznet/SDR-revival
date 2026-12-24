@@ -57,7 +57,7 @@
           </div>
           <div id="r3-now" class="small" style="margin-top:6px" role="status"></div>
           <div id="r3-legend" class="small" style="margin-top:6px;display:flex;flex-wrap:wrap;gap:4px 14px"></div>
-          <div id="r3-attrib" class="muted small" style="text-align:right"></div>
+          <div class="muted small" style="display:flex;flex-wrap:wrap;justify-content:space-between;gap:4px 14px"><a id="r3-kml" download hidden title="Points, covered space and terrain limits (KML). The file holds the exact position of the antenna.">File for Google Earth</a><span id="r3-attrib"></span></div>
           <div id="r3-point"></div>
           <h3>How signals arrive <span class="sub">against the terrain skyline</span></h3>
           <div id="r3-paths" class="small" style="max-width:560px"></div>
@@ -78,6 +78,11 @@
               <button class="primary small" id="r3-go">Compare</button>
             </form>
             <div id="r3-planned" class="small" role="status"></div>
+            <div class="row small" style="flex-wrap:wrap;align-items:center;gap:8px;margin-top:8px">
+              <button type="button" class="small" id="r3-find" title="Searches the hills around for the widest view, with the height above">Find the best places</button>
+              <label>within <select id="r3-within">${[1, 2, 5, 10, 20].map((km) => `<option value="${km}"${km === 5 ? " selected" : ""}>${km} km</option>`).join("")}</select></label>
+            </div>
+            <div id="r3-spots" class="small" role="status"></div>
           </div>
         </div>
       </div>
@@ -99,7 +104,7 @@
   const error = (text) => { $("r3-err").textContent = text; $("r3-err").hidden = !text; };
 
   let data = null, site = null, pts = [], survey = null, view = "space", chosen = null, report = null, last = 0, asked = "";
-  let live = null, plan = null, cut = null, trend = null, picking = false;
+  let live = null, plan = null, spots = null, cut = null, trend = null, picking = false;
   const hidden = new Set();  // paths switched off in the legend
 
   // ---- colours: from the page, so the view follows light and dark ----
@@ -542,6 +547,13 @@
     const close = cam.space.zoom >= 4;
     for (const [t, d] of [["N", 0], ["E", 90], ["S", 180], ["W", 270]]) put(t, flat(d, close ? 0.9 * R / cam.space.zoom : R * 1.07), bold, T.text);
     if (!close) for (const km of ringKm()) put(`${km} km`, flat(cam.space.yaw + 180 - 35, km));
+    (spots ? spots.spots : []).forEach((p, i) => {  // numbered pins of the places found
+      const s = project(at(p.azimuth, p.km, (p.ground_m - eye()) / 1000 - drop(p.km)));
+      if (!s) return;
+      g.strokeStyle = T.plan; g.lineWidth = 2; g.beginPath(); g.moveTo(s[0], s[1]); g.lineTo(s[0], s[1] - 18); g.stroke();
+      g.fillStyle = T.plan; g.beginPath(); g.arc(s[0], s[1] - 26, 9, 0, 7); g.fill();
+      g.font = "600 11px system-ui, sans-serif"; g.fillStyle = T.card; g.fillText(i + 1, s[0], s[1] - 25.5);
+    });
     // The ways of the live ones: WebGL lines are one pixel thin, these are not.
     const byPath = $("r3-colour").value === "path";
     g.lineWidth = 2; g.lineCap = "round";
@@ -921,6 +933,37 @@
   }
   $("r3-try").addEventListener("submit", (e) => { e.preventDefault(); tryPlan(); });
   $("r3-planned").addEventListener("click", (e) => { if (e.target.id === "r3-unplan") { plan = null; planBox(); show(); draw(true); } });
+  // The hills nearby with the widest view: a table, and numbers in the picture.
+  function spotsBox() {
+    const s = spots;
+    if (!s) { $("r3-spots").innerHTML = ""; return; }
+    const gain = (v) => (v >= 200 ? `${num(1 + v / 100)} times` : `${v >= 0 ? "+" : "−"}${num(Math.abs(v))} %`);
+    $("r3-spots").innerHTML = `<p style="margin:8px 0">The widest views within ${num(s.within_km, s.within_km % 1 ? 1 : 0)} km with the antenna ${num(s.height_m, s.height_m % 1 ? 1 : 0)} m up, against ${num(s.now.height_m, s.now.height_m % 1 ? 1 : 0)} m here. Best for low aircraft first; click a place to compare it.</p>
+      <div style="overflow:auto"><table style="white-space:nowrap"><tr><th></th><th>Place</th><th>Ground m</th><th>Airliners</th><th>Low aircraft</th><th>Ground in sight</th></tr>
+      ${s.spots.map((p, i) => `<tr><td><b>${i + 1}</b></td><td><button type="button" class="link" data-spot="${i}" title="Compare it with the antenna as it stands">${num(p.km, 1)} km ${compass(p.azimuth)}</button></td><td>${num(p.ground_m)}</td><td>${gain(p.high_pct)}</td><td>${gain(p.low_pct)}</td><td>${p.ground_pct == null ? "—" : num(p.ground_pct, 1) + " %"}</td></tr>`).join("")}</table></div>
+      <p class="muted" style="margin:6px 0">Only the terrain is known, not roads, trees, masts or who owns the land.${s.terrain_note ? " " + esc(s.terrain_note) : ""} <button type="button" class="link" id="r3-nospots">Clear</button></p>`;
+  }
+  $("r3-find").addEventListener("click", async () => {
+    if (!$("r3-h").reportValidity()) return;
+    const done = sdrbox.running($("r3-find"), "Searching the hills");
+    try {
+      const r = await api(`/api/reception/spots?${new URLSearchParams({height: $("r3-h").value, within: $("r3-within").value})}`);
+      spots = r.ok ? await r.json() : null; spotsBox();
+      if (!r.ok) $("r3-spots").innerHTML = `<div class="err">${esc(window.SDRBOX_REPLAY ? "This recorded demo has one search only: 15 m, within 5 km." : await detail(r))}</div>`;
+      else {  // the pins are close together: go near
+        look("space"); heights(Math.min(4, fitting()));
+        Object.assign(cam.space, {pitch: 38, zoom: Math.max(1, R / Math.max(8, 2.5 * spots.within_km))});
+      }
+      draw(true);
+    } catch (e) { fail(e); } finally { done(); }
+  });
+  $("r3-spots").addEventListener("click", (e) => {
+    if (e.target.id === "r3-nospots") { spots = null; spotsBox(); draw(); }
+    const p = spots && spots.spots[e.target.dataset.spot];
+    if (!p) return;
+    $("r3-at").value = `${p.lat.toFixed(5)}, ${p.lon.toFixed(5)}`; $("r3-h").value = spots.height_m;
+    tryPlan();
+  });
   function pickMode(on) {
     picking = on;
     $("r3-pick").setAttribute("aria-pressed", on); $("r3-pick").classList.toggle("primary", on);
@@ -1044,8 +1087,8 @@
     g.fillStyle = T.bg; g.fillRect(0, 0, c.width, c.height);
     g.drawImage(cv, 0, 0); g.drawImage(over, 0, 0, cv.width, cv.height);
     g.font = `${12 * k}px system-ui, sans-serif`; g.textBaseline = "middle"; g.fillStyle = T.text;
-    const credit = view === "space" && $("r3-map").checked && basemap && basemap.enabled ? (basemap.attribution || "").replace(/<[^>]*>/g, "") : "";
-    g.fillText(`sdrbox · ${view === "dome" ? "antenna pattern" : "3D reception map"} · ${DAYS.find(([d]) => d === data.days)?.[1] ?? ""}${data.demo ? " · demo" : ""}${credit ? " · Map " + credit : ""}`, 10 * k, cv.height + bar / 2, c.width - 20 * k);
+    const credit = $("r3-attrib").textContent;
+    g.fillText(`sdrbox · ${view === "dome" ? "antenna pattern" : "3D reception map"} · ${DAYS.find(([d]) => d === data.days)?.[1] ?? ""}${data.demo ? " · demo" : ""}${credit ? " · " + credit : ""}`, 10 * k, cv.height + bar / 2, c.width - 20 * k);
     c.toBlob((blob) => {
       const a = document.createElement("a");
       a.href = URL.createObjectURL(blob); a.download = `reception-3d-${new Date().toISOString().slice(0, 10)}.png`;
@@ -1116,6 +1159,7 @@
     if (!(basemap && basemap.enabled)) $("r3-map-box").hidden = true;
     if (!d.terrain) $("r3-seen-box").hidden = true;
     $("r3-plan").hidden = !d.terrain || !!survey;
+    $("r3-kml").hidden = !!survey || !!window.SDRBOX_REPLAY || !pts.length; $("r3-kml").href = `/api/reception/kml?${asked}`;
     patch($("r3-attrib"), view === "space" && basemap && basemap.enabled && $("r3-map").checked && basemap.attribution ? "Map " + basemap.attribution : "");
     $("r3-space").setAttribute("aria-pressed", view === "space"); $("r3-dome").setAttribute("aria-pressed", view === "dome");
     for (const id of ["r3-space", "r3-dome"]) $(id).classList.toggle("primary", $(id).getAttribute("aria-pressed") === "true");
@@ -1153,7 +1197,7 @@
     asked = q.toString(); data = next;
     unpack();
     if (chosen && !chosen.now) chosen = pts.find((p) => p.lat === chosen.lat && p.lon === chosen.lon && p.kind === chosen.kind && p.device === chosen.device) || null;
-    if (moved3) plan = null;
+    if (moved3) { plan = spots = null; planBox(); spotsBox(); }
     if (!chosen) { report = null; pointCard(); }
     show(); draw(true);
     if (moved3 || !site || (!site.terrain && data.terrain)) {

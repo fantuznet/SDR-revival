@@ -188,6 +188,12 @@ def test_dashboard_replays_the_3d_reception_map(open_page):
     pg.locator("#r3-h").fill("22")
     pg.locator("#r3-go").click()
     expect(pg.locator("#r3-planned")).to_contain_text("one comparison only")
+    pg.locator("#r3-find").click()
+    expect(pg.locator("#r3-spots")).to_contain_text("one search only")
+    pg.locator("#r3-h").fill("15")
+    pg.locator("#r3-find").click()
+    expect(pg.locator("#r3-spots tr")).to_have_count(7, timeout=10_000)
+    expect(pg.locator("#r3-kml")).to_be_hidden()
     pg.select_option("#r3-kind", "aprs")
     expect(pg.locator("#r3-err")).to_contain_text("not in this recording")
 

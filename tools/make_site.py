@@ -383,11 +383,12 @@ ONCE = [
     "/api/rfmap?freq=145M&radius=15k&cells=61&demo=0&terrain=0",
     "/api/rfmap?freq=145M&radius=15k&cells=61&demo=1&terrain=0",
     # 3D reception map: its first questions (made-up receptions), and the one
-    # comparison the planner's form starts with.
+    # comparison and search the planner's form starts with.
     "/api/reception?days=30",
     "/api/reception/site",
     "/api/reception/trend",
     "/api/reception/plan?height=15",
+    "/api/reception/spots?height=15&within=5",
     # Sensors, callsign log and cleanup panels, as their scripts ask first.
     "/api/sensors?window=24h",
     "/api/callsigns?window=7d",

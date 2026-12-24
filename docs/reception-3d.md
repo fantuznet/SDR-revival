@@ -139,6 +139,31 @@ It knows the terrain, not the roof. When the helper has found an obstacle, the
 answer adds how close it may stand to be cleared by the new height. A longer
 cable costs signal and is not in the numbers.
 
+### Find the best places nearby
+
+**Find the best places** searches the hills around the box, 1 to 20 km far, for
+the widest view with an antenna at the height in the form. The six best stand
+in a table and as numbered pins in the picture, the best for low aircraft first.
+Click a place in the table to compare it with the antenna as it stands.
+
+![Numbered pins on the hills with the widest view around the antenna](img/reception-3d-spots.png)
+
+The search looks at the highest point of every patch of land (a 25th of the
+search width), then reads the terrain around the best ones in full. It counts
+direct sight only: a summit in the list may have no road, no power, or an owner
+who minds.
+
+## File for Google Earth
+
+**File for Google Earth**, under the picture, is the same map as a KML file:
+the covered space in each direction, the received points at their true height
+in folders per path, and the lines behind which the terrain hides aircraft
+(switched off at first). It follows the period, traffic, radio and setup chosen
+in the panel. Other globe and map programs that read KML can open it too.
+
+The file holds the **exact position of the antenna**. sdrbox makes it only on
+that click and sends it nowhere; think of it before passing the file on.
+
 ## Over time
 
 **Over time** has one value a day for the level at the same distance, and one
@@ -177,9 +202,15 @@ not empty on a box that already ran.
 ```text
 sdrbox reception                  reach and advice, per band and radio
 sdrbox reception --days 0 --json  everything kept, as the panel gets it
+sdrbox reception --height 15      what a mast of 15 m would bring here
+sdrbox reception --height 15 --at 46.6,7.1     the same at another place
+sdrbox reception --height 15 --spots 10        the best places within 10 km
+sdrbox reception --kml reception.kml           the file for Google Earth
 ```
 
-It only reads what the running service has collected.
+It only reads what the running service has collected. `--at` takes coordinates
+or a Maidenhead locator; write `--at=-33.9,18.4` when the latitude is negative.
+Without `--height` the antenna is as high as now.
 
 ## How it works
 
@@ -255,6 +286,8 @@ setups, the planner and the advice, without an outside service.
 | `GET /api/reception/site` | terrain relief around the antenna, and per antenna height how high above the ground something has to be to be in direct sight |
 | `GET /api/reception/path?lat=&lon=&alt=&kind=&device=` | one place: terrain cut, ridges, ways and their loss, reflecting slopes |
 | `GET /api/reception/plan?height=&lat=&lon=` | another height, here or at another place, against the antenna as it stands |
+| `GET /api/reception/spots?height=&within=5` | the places within that many kilometres (0.5 to 20) with the widest view, against the antenna as it stands |
+| `GET /api/reception/kml?days=30&kind=&device=&setup=` | the map as a file for Google Earth, with the exact position |
 | `GET /api/reception/trend` | level and area per day, and the warning if there is one |
 | `GET /api/reception/live?trail=900` | senders heard in the last minutes with their path, and their way over that many seconds |
 | `GET /api/reception/layer?days=30` | points, reach and terrain limits for the traffic map; 204 when there are none |

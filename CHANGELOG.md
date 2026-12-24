@@ -17,6 +17,13 @@ cut one: [docs/releasing.md](docs/releasing.md).
   what a longer mast or another roof would bring for airliners, low aircraft
   and stations on the ground, before anyone climbs
   ([docs/reception-3d.md](docs/reception-3d.md#try-another-height-or-place)).
+- 3D reception map: **Find the best places** searches the hills up to 20 km
+  around the box for the widest view and marks them in the picture
+  ([docs/reception-3d.md](docs/reception-3d.md#find-the-best-places-nearby)).
+- 3D reception map: the received points and the covered space as a file for
+  Google Earth ([docs/reception-3d.md](docs/reception-3d.md#file-for-google-earth)).
+- `sdrbox reception --height`, `--at`, `--spots` and `--kml` do the same on the
+  command line.
 - 3D reception map: live traffic with trails, a cut through the land in any
   direction, the ground in direct sight, colours by level, full screen, and
   the picture as a file.

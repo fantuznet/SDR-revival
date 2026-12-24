@@ -55,7 +55,7 @@ from collections.abc import Callable, Iterable
 from pathlib import Path
 from typing import Any
 
-from . import coverage, reachplan
+from . import coverage, reachkml, reachplan
 from .airheight import AirHeights, undulation
 from .reach3d import (
     ALT,
@@ -101,6 +101,9 @@ MAX_LABEL = 80
 HEIGHTS_PER_CALL = 400
 NO_HOME = "Set the box position first: RF map → Pick a spot…, then Save as position."
 MAX_PLAN_KM = 300.0
+MAX_SPOTS_KM = 20.0
+MAX_SPOTS = 6
+SPOT_FACTS = ("ground_m", "high_km2", "low_km2", "ground_pct")
 TREND_S = 1800.0  # an answer over all kept blocks is good for this long
 HEALTH_S = 6 * 3600.0
 # How old the last position of a sender may be to count as live.
@@ -1040,29 +1043,15 @@ class Reception:
         if away < 0.03:  # the same terrain cell
             at, away = home, 0.0
         got = self.answer(30)
-        judged = got["judged"]
-        height_now = self._place.height_of(judged["device"] if judged else "")
-        key = (home, at, round(height, 1), height_now, self._places,
-               json.dumps(judged))  # fmt: skip
+        height_now, high, low, share = self._yardstick(got)
+        key = (at, round(height, 1), height_now, self._places, json.dumps(got["judged"]))
         with self._open:
             if key in self._plans:
                 return self._plans[key]
-        if not self._planning.acquire(blocking=False):
-            raise ReceptionError("Another comparison is still running. Try again in a moment.")
-        try:
-            heights = reachplan.ladder(height, height_now)
-            site = self.panel(
-                self._terrain_args(
-                    "reception-site", at, "--agl", ",".join(f"{h:g}" for h in heights)
-                ),
-                300.0,
-            )
-        finally:
-            self._planning.release()
-        aircraft = judged and judged["kind"] == "adsb"
-        high = float((judged["ceiling_m"] if aircraft else None) or reachplan.AIRLINER_M)
-        low = self._place.ground_m + reachplan.LOW_M
-        share = min(1.0, (share_of(got["sectors"]) if aircraft else None) or 1.0)
+        heights = reachplan.ladder(height, height_now)
+        site = self._plan_run(
+            self._terrain_args("reception-site", at, "--agl", ",".join(f"{h:g}" for h in heights))
+        )
 
         def view(site: dict, h: float) -> dict:
             name = f"{h:g}"
@@ -1070,11 +1059,7 @@ class Reception:
                                   float(site["ground_m"]), h, high, low, share)  # fmt: skip
 
         then = view(site, round(height, 1))
-        here = site if not away else self._site
-        name = round(height_now, 1)
-        if f"{name:g}" not in here["sight"]:
-            raise ReceptionError("The terrain around the antenna is still being read.")
-        now = view(here, name)
+        now = view(site, round(height_now, 1)) if not away else self._view_now(got)
         blocked = (got["helper"] or {}).get("blocked") or []
         shadow = next((r for r in blocked if (r.get("up_to_deg") or 90) < 60), None)
         out = {
@@ -1097,11 +1082,103 @@ class Reception:
             "terrain_note": _tiles_note(site),
             **reachplan.compare(now, then, away, shadow),
         }
+        return self._keep_plan(key, out)
+
+    def _yardstick(self, got: dict) -> tuple[float, float, float, float]:
+        """What places are compared with: the antenna's height above the ground
+        now, the heights of airliners and low aircraft above the sea, and the
+        part of the possible range this antenna reaches."""
+        judged = got["judged"]
+        aircraft = judged and judged["kind"] == "adsb"
+        return (
+            self._place.height_of(judged["device"] if judged else ""),
+            float((judged["ceiling_m"] if aircraft else None) or reachplan.AIRLINER_M),
+            self._place.ground_m + reachplan.LOW_M,
+            min(1.0, (share_of(got["sectors"]) if aircraft else None) or 1.0),
+        )
+
+    def _view_now(self, got: dict) -> dict:
+        """What the antenna sees where it stands."""
+        height, high, low, share = self._yardstick(got)
+        name = f"{round(height, 1):g}"
+        if name not in self._site["sight"]:
+            raise ReceptionError("The terrain around the antenna is still being read.")
+        return reachplan.view(self._site["sight"][name], (self._site.get("cover") or {}).get(name),
+                              float(self._site["ground_m"]), height, high, low, share)  # fmt: skip
+
+    def _plan_run(self, args: list[str]) -> dict:
+        """One terrain job at a time: they take seconds and much memory."""
+        if not self._planning.acquire(blocking=False):
+            raise ReceptionError("Another comparison is still running. Try again in a moment.")
+        try:
+            return self.panel(args, 300.0)
+        finally:
+            self._planning.release()
+
+    def _keep_plan(self, key: tuple, out: dict) -> dict:
         with self._open:
             self._plans[key] = out
             while len(self._plans) > 12:
                 self._plans.popitem(last=False)
         return out
+
+    def spots(self, height: float, within_km: float) -> dict:
+        """The places nearby with the widest view at that height above the
+        ground, best first, against the antenna as it stands."""
+        home, _ = self._ready()
+        if self._site is None:
+            raise ReceptionError(self.terrain_note or "No terrain tiles for this place.")
+        if not 0.5 <= height <= reachplan.MAX_HEIGHT_M:
+            raise ReceptionError(f"The height must be 0.5 to {reachplan.MAX_HEIGHT_M:.0f} m.")
+        if not 0.5 <= within_km <= MAX_SPOTS_KM:
+            raise ReceptionError(f"The search goes from 0.5 to {MAX_SPOTS_KM:.0f} km.")
+        got = self.answer(30)
+        height, within_km = round(height, 1), round(within_km, 1)
+        height_now, high, low, share = self._yardstick(got)
+        key = ("spots", height, within_km, height_now, self._places, json.dumps(got["judged"]))
+        with self._open:
+            if key in self._plans:
+                return self._plans[key]
+        now = self._view_now(got)
+        found = self._plan_run(
+            self._terrain_args(
+                "reception-spots",
+                home,
+                "--agl",
+                f"{height:g}",
+                "--within",
+                f"{within_km:g}",
+                "--alt",
+                f"{low:.0f}",
+            )
+        )
+        rows = []
+        for s in found["spots"]:
+            v = reachplan.view(s["sight"], s["cover"], s["ground_m"], height, high, low, share)
+            rows.append(
+                {k: v[k] for k in SPOT_FACTS}
+                | {
+                    "lat": s["lat"],
+                    "lon": s["lon"],
+                    "km": round(coverage.distance_km(*home, s["lat"], s["lon"]), 2),
+                    "azimuth": round(coverage.bearing_deg(*home, s["lat"], s["lon"])),
+                    "high_pct": round(reachplan.percent(now["high_km2"], v["high_km2"]), 1),
+                    "low_pct": round(reachplan.percent(now["low_km2"], v["low_km2"]), 1),
+                }
+            )
+        rows.sort(key=lambda r: -r["low_km2"])
+        return self._keep_plan(
+            key,
+            {
+                "height_m": height,
+                "within_km": within_km,
+                "high_m": round(high),
+                "low_m": round(low),
+                "now": {k: now[k] for k in SPOT_FACTS} | {"height_m": now["height_m"]},
+                "spots": rows[:MAX_SPOTS],
+                "terrain_note": _tiles_note(found),
+            },
+        )
 
     # -- over time ------------------------------------------------------------------
     def trend(self, max_age: float = TREND_S) -> dict:
@@ -1243,6 +1320,31 @@ class Reception:
                     entries.append(e)
         return sky_dots(entries)
 
+    def _limits(self, got: dict) -> list[dict]:
+        """How far the terrain lets aircraft at some heights be seen."""
+        home = (got["home"]["lat"], got["home"]["lon"])
+        sight, agl = self._place.sight(got["judged"]["device"])
+        base = self._place.ground_m + agl
+        return [
+            {
+                "alt_m": alt,
+                "polygon": coverage.polygon(
+                    home, [sight.reach(a + 1, alt - base) for a in range(0, 360, 2)], 2
+                ),
+            }
+            for alt in LAYER_ALTS
+            if alt > base + 300
+        ]
+
+    def kml(self, days: int = 30, kind: str | None = None, device: str | None = None,
+            setup: int | None = None) -> str:  # fmt: skip
+        """The map as a file for Google Earth. It holds the exact position."""
+        got = self.answer(days, kind, device, setup)
+        if not got["points"]["rows"]:
+            raise ReceptionError("There are no receptions in this period.")
+        moved = (got["home"]["lat"], got["home"]["lon"]) != self._place.home
+        return reachkml.document(got, [] if moved else self._limits(got))
+
     def layer(self, days: int = 30) -> dict | None:
         """Received points and the reach ring for the traffic map."""
         if self.home() is None:
@@ -1251,22 +1353,10 @@ class Reception:
         if not got["points"]["rows"]:
             return None
         home = (got["home"]["lat"], got["home"]["lon"])
-        sight, agl = self._place.sight(got["judged"]["device"])
-        base = self._place.ground_m + agl
         return {
             "home": got["home"],
-            "terrain": sight.terrain,
-            # How far the terrain lets aircraft at some heights be seen.
-            "limits": [
-                {
-                    "alt_m": alt,
-                    "polygon": coverage.polygon(
-                        home, [sight.reach(a + 1, alt - base) for a in range(0, 360, 2)], 2
-                    ),
-                }
-                for alt in LAYER_ALTS
-                if alt > base + 300
-            ],
+            "terrain": self._place.sight(got["judged"]["device"])[0].terrain,
+            "limits": self._limits(got),
             "days": days,
             "judged": got["judged"],
             "points": got["points"],
@@ -1379,6 +1469,13 @@ def make_extension(args, config, manager):
             ):
                 return await ask(eng.plan, height, lat, lon)
 
+            @app.get("/api/reception/spots")
+            async def spots(
+                height: float = Query(ge=0.5, le=reachplan.MAX_HEIGHT_M),
+                within: float = Query(5, ge=0.5, le=MAX_SPOTS_KM),
+            ):
+                return await ask(eng.spots, height, within)
+
             @app.get("/api/reception/trend")
             async def trend():
                 return await ask(eng.trend)
@@ -1386,6 +1483,24 @@ def make_extension(args, config, manager):
             @app.get("/api/reception/live")
             async def live(trail: float = Query(0, ge=0, le=MAX_TRAIL_S)):
                 return await ask(eng.live, trail)
+
+            @app.get("/api/reception/kml")
+            async def kml(
+                days: int = Query(30, ge=0, le=MAX_DAYS),
+                kind: str | None = None,
+                device: str | None = Query(None, max_length=80),
+                setup: int | None = None,
+            ):
+                text = await ask(eng.kml, days, known_kind(kind), device or None, setup)
+                day = time.strftime("%Y-%m-%d")
+                return Response(
+                    text,
+                    media_type="application/vnd.google-earth.kml+xml",
+                    headers={
+                        "Content-Disposition": f'attachment; filename="reception-3d-{day}.kml"',
+                        "Cache-Control": "no-store",
+                    },
+                )
 
             @app.get("/api/reception/layer")
             async def layer(days: int = Query(30, ge=0, le=MAX_DAYS)):
@@ -1428,15 +1543,80 @@ def _print(res: dict, out) -> None:
         out.write(f"- {tip}\n")
 
 
+def _more(pct: float) -> str:
+    return f"{1 + pct / 100:.0f} times" if pct >= 200 else f"{pct:+.0f} %"
+
+
+def _print_plan(plan: dict, out) -> None:
+    out.write(plan["verdict"] + "\n\n")
+    out.write(f"{'antenna':>9} {'airliners':>13} {'low aircraft':>13} {'ground in sight':>16}\n")
+    for v in plan["ladder"]:
+        seen = "-" if v["ground_pct"] is None else f"{v['ground_pct']:.1f} %"
+        out.write(
+            f"{v['height_m']:>7g} m {v['high_km2']:>9,.0f} km² {v['low_km2']:>9,.0f} km² {seen:>16}\n"
+        )
+
+
+def _print_spots(found: dict, out) -> None:
+    out.write(
+        f"Widest views within {found['within_km']:g} km, antenna {found['height_m']:g} m up, "
+        f"against {found['now']['height_m']:g} m at the box. By terrain only.\n\n"
+    )
+    out.write(f"{'place':<20} {'away':>12} {'ground':>8} {'airliners':>10} {'low aircraft':>13}\n")
+    for s in found["spots"]:
+        away = f"{s['km']:.1f} km {coverage.compass(s['azimuth'])}"
+        out.write(
+            f"{s['lat']:.5f}, {s['lon']:<9.5f} {away:>12} {s['ground_m']:>6.0f} m "
+            f"{_more(s['high_pct']):>10} {_more(s['low_pct']):>13}\n"
+        )
+
+
+def _parse_place(text: str) -> tuple[float, float]:
+    """LAT,LON in degrees, or a locator of at least 6 characters."""
+    from .positions import maidenhead
+
+    found = maidenhead(text) if len(text.strip()) >= 6 else None
+    if found:
+        return found["lat"], found["lon"]
+    try:
+        lat, lon = (float(x) for x in text.split(","))
+    except ValueError:
+        lat = lon = math.nan
+    if not (-90 <= lat <= 90 and -180 <= lon <= 180):
+        raise ReceptionError(f"not a place: {text!r} (LAT,LON in degrees, or a locator)")
+    return lat, lon
+
+
+def _other_place(eng: Reception, args, out) -> int:
+    """`--height`, `--at` and `--spots`: what another height or place would do."""
+    at = _parse_place(args.at) if args.at else (None, None)
+    height = args.height if args.height is not None else eng.answer(30)["antenna_m"]
+    if args.spots is not None:
+        got, show = eng.spots(height, args.spots), _print_spots
+    else:
+        got, show = eng.plan(height, *at), _print_plan
+    if args.json:
+        out.write(json.dumps(got) + "\n")
+        return 0
+    show(got, out)
+    if got["terrain_note"]:
+        out.write(f"\n{got['terrain_note']}\n")
+    return 0
+
+
 def cmd_reception(args, out) -> int:
     """What the running service has collected; reads only."""
     from types import SimpleNamespace
 
     from . import config as cfg
     from .commands import location_of
+    from .invent import PanelError
     from .store import default_path
     from .survey import Folder, default_dir
 
+    if args.spots is not None and args.at:
+        out.write("error: --spots searches around the box, it does not go with --at\n")
+        return 2
     conf = cfg.load(args.config)
     home = location_of(conf.sections)
     if home is None:
@@ -1452,20 +1632,31 @@ def cmd_reception(args, out) -> int:
         resolved=dict.fromkeys(conf.devices),
         antenna_survey=SimpleNamespace(folder=Folder(default_dir(None))),
     )
+    eng = Reception(manager, path)
     try:
-        eng = Reception(manager, path)
         eng.read_only(home)
+        if args.height is not None or args.at or args.spots is not None:
+            return _other_place(eng, args, out)
+        if args.kml:
+            text = eng.kml(args.days)
+            Path(args.kml).write_text(text, encoding="utf-8")
+            out.write(f"Wrote {args.kml}. It holds the exact position of the antenna.\n")
+            return 0
         res = eng.answer(args.days)
     except sqlite3.OperationalError as exc:
         out.write(f"error: cannot read {path}: {exc} (try sudo)\n")
         return 1
+    except (ReceptionError, PanelError, OSError) as exc:
+        out.write(f"error: {exc}\n")
+        return 1
+    finally:
+        eng.close()
     if args.json:
         out.write(json.dumps(res) + "\n")
     elif not res["sources"]:
         out.write(f"No receptions with a position in the last {args.days} days.\n")
     else:
         _print(res, out)
-    eng.close()
     return 0 if res["sources"] else 1
 
 
@@ -1474,6 +1665,13 @@ def add_commands(sub) -> None:
         "reception", help="where this antenna really hears, from the kept receptions"
     )
     p.add_argument("--days", type=int, default=30, help="how far back (0: everything kept)")
-    p.add_argument("--json", action="store_true", help="what the 3D panel draws")
+    p.add_argument("--json", action="store_true", help="the numbers, as the 3D panel gets them")
+    p.add_argument("--height", type=float, metavar="M",
+                   help="what the antenna would see from M metres above the ground")  # fmt: skip
+    p.add_argument("--at", metavar="PLACE",
+                   help="the same somewhere else: LAT,LON or a locator (--at=-33.9,18.4)")  # fmt: skip
+    p.add_argument("--spots", type=float, metavar="KM",
+                   help="the places with the widest view within KM kilometres")  # fmt: skip
+    p.add_argument("--kml", metavar="FILE", help="write the map as a file for Google Earth")
     p.add_argument("--db", help="message database the receptions are kept beside")
     p.set_defaults(func=cmd_reception)
