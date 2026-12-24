@@ -14,6 +14,7 @@ Radio), as it runs every sdrdsp job, and reads one JSON document from stdout:
     python3 -m sdrdsp.panel hamwx --lat 46.5 --lon 7.0       space weather, bands, sun
     python3 -m sdrdsp.panel pocsag /srv/sdr/x.sigmf-meta --freq 439.9875M   pager pages
     python3 -m sdrdsp.panel pocsag-demo                      made-up pages, decoded back
+    python3 -m sdrdsp.panel reception-site --lat 46.5 --lon 7.0 --agl 5      sight lines, relief
     python3 -m sdrdsp.panel pagers x.sigmf-meta --decoders pocsag,flex,selcall
 
 Nothing here receives or transmits: it reads recordings, logs and the RF map
@@ -25,6 +26,7 @@ from __future__ import annotations
 import argparse
 import json
 import math
+import os
 import sys
 import time
 from pathlib import Path
@@ -58,6 +60,7 @@ LAYERS = (
     "inband_dbm",
     "overload_dbm",
     "wifi_per_km2",
+    "wifi_counted",
     "category",
 )
 MAX_EMITTERS = 400
@@ -182,7 +185,7 @@ def rfmap(
     dem_dir: str | None = None,
     elevation: bool = False,
 ) -> dict:
-    from .rfmap import cli, measured, model, repeaters
+    from .rfmap import cli, measured, model, registers, repeaters
     from .rfmap import store as rstore
 
     placed = lat is not None and lon is not None and not use_demo
@@ -271,6 +274,15 @@ def rfmap(
     def inside(la, lo) -> bool:
         return south <= la <= north and west <= lo <= east
 
+    # On this frequency first, then the strongest: a town has more base stations
+    # than a map can show.
+    drawn = sorted(
+        (e for e in scene.emitters if inside(e["lat"], e["lon"])),
+        key=lambda e: (
+            not any(lo <= freq <= hi for lo, hi in e.get("bands", [])),
+            -(e.get("eirp_dbm") or 0),
+        ),
+    )
     emitters = [
         {
             "lat": e["lat"],
@@ -279,10 +291,10 @@ def rfmap(
             "name": e.get("name", ""),
             "eirp_dbm": e.get("eirp_dbm"),
             "inband": any(lo <= freq <= hi for lo, hi in e.get("bands", [])),
+            **({"info": e["info"]} if e.get("info") else {}),
         }
-        for e in scene.emitters
-        if inside(e["lat"], e["lon"])
-    ][:MAX_EMITTERS]
+        for e in drawn[:MAX_EMITTERS]
+    ]
     lines = [
         {"kind": ln.get("kind", ""), "kv": ln.get("kv"), "points": ln["points"]}
         for ln in scene.lines
@@ -310,6 +322,7 @@ def rfmap(
         "inband_dbm": _grid(m.inband_dbm, -199),
         "overload_dbm": _grid(m.overload_dbm, -199),
         "wifi_per_km2": _grid(m.wifi_per_km2),
+        "wifi_counted": _grid(m.wifi_counted),
         "category": _grid(m.category.astype(float)),
         "measured_db": _grid(fused["layer"]),
     }
@@ -325,8 +338,23 @@ def rfmap(
             "missing_cells": int(np.count_nonzero(~np.isfinite(heights))),
             "has_voids": reader.has_voids,
         }
+    used = {e.get("source") for e in scene.emitters}
+    credits = [r["credit"] for ident, r in registers.REGISTERS.items() if ident in used]
+    counted = bool(np.isfinite(m.wifi_counted).any())
+    # Known but not counted anywhere: a typical value for that land use.
+    guessed = bool((np.isfinite(m.wifi_per_km2) & ~np.isfinite(m.wifi_counted)).any())
+    heard = [w for w in scene.wifi if not w.get("area_km2")]
+    wifi = {
+        "basis": {(0, 0): "none", (0, 1): "estimated", (1, 0): "counted", (1, 1): "both"}[
+            counted, guessed
+        ],
+        "cells": len(heard),
+        "networks": int(sum(w.get("count", 1) for w in heard)),
+        "tiles": len(scene.wifi) - len(heard),
+    }
     return {
         "source": source,
+        "wifi": wifi,
         "terrain": coverage,
         "terrain_warning": terrain_warning,
         "note": note,
@@ -361,6 +389,8 @@ def rfmap(
         },
         "sites": rounded(sites),
         "emitters": rounded(emitters, 5),
+        "emitters_left_out": len(drawn) - len(emitters),
+        "credits": credits,
         "lines": rounded(lines, 5),
         "scene": {
             "emitters": len(scene.emitters),
@@ -389,14 +419,7 @@ def rfmap_data(a) -> dict:
     )
     if a.what == "rfmap-import":
         try:
-            from .rfmap import repeaters
-
-            text = (
-                repeaters.read_csv(Path(a.input))
-                if a.kind == "repeaters"
-                else Path(a.input).read_text(encoding="utf-8", errors="replace")
-            )
-            res = rstore.import_text(folder, a.kind, text, a.replace)
+            res = rstore.import_file(folder, a.kind, Path(a.input), a.replace)
         except (OSError, ValueError) as exc:
             raise PanelError(str(exc)) from None
         return {**res, **rstore.summary(folder)}
@@ -408,6 +431,29 @@ def rfmap_data(a) -> dict:
         except (OSError, ValueError) as exc:
             raise PanelError(str(exc)) from None
         return {"added": len(got), "total": total}
+    if a.what == "rfmap-register":
+        from .rfmap import registers
+
+        try:
+            got = registers.fetch(folder, a.name)
+        except (OSError, ValueError) as exc:
+            raise PanelError(f"could not get the register ({exc})") from None
+        return {"register": got, **rstore.summary(folder)}
+    if a.what == "rfmap-wifi-count":
+        try:
+            kept = rstore.add_wifi_count(folder, a.lat, a.lon, a.count)
+        except (OSError, ValueError) as exc:
+            raise PanelError(str(exc)) from None
+        return {"wifi_count": kept, **rstore.summary(folder)}
+    if a.what == "rfmap-wigle":
+        name, token = os.environ.get("WIGLE_API_NAME"), os.environ.get("WIGLE_API_TOKEN")
+        if not (name and token):
+            raise PanelError("your WiGLE API name and token are needed (wigle.net > Account)")
+        try:
+            got = rstore.fetch_wigle(folder, a.lat, a.lon, radius, a.tiles, name, token)
+        except (OSError, ValueError) as exc:
+            raise PanelError(str(exc)) from None
+        return {"wigle": got, **rstore.summary(folder)}
     if a.what == "rfmap-points":
         from .rfmap import measured
 
@@ -438,7 +484,7 @@ def rfmap_data(a) -> dict:
                 "Offline, import an Overpass file instead"
             ) from None
         return {"fetched": meta, **rstore.summary(folder)}
-    out = rstore.summary(folder)
+    out = rstore.summary(folder, lat=a.lat, lon=a.lon)
     if have:
         s_, w_, n_, e_ = rstore.bbox_around(a.lat, a.lon, radius)
         out["coverage"] = rstore.coverage(
@@ -505,6 +551,74 @@ def horizon(lat: float, lon: float, agls: list[float], step: int, dem_dir: str |
         "available_tiles": len(dem.available_tiles),
         "has_voids": dem.has_voids,
     }
+
+
+def _reception_dem(a):
+    """The terrain for the 3D reception map: local tiles, or the made-up
+    landscape moved under the box (--demo)."""
+    from .propagation import dem as dems
+    from .propagation.cli import dem_dir
+
+    if a.demo:
+        land = dems.demo_landscape()
+        return dems.SyntheticDEM(lambda la, lo: land.fn(la - a.lat + 46.5, lo - a.lon + 7.0)), None
+    folder = Path(a.dem) if a.dem else dem_dir()
+    return dems.DEM(folder, fetch=False), folder
+
+
+def _reception_need_ground(dem, folder, lat: float, lon: float) -> None:
+    if folder is None:
+        return
+    if dem.path_for(math.floor(lat), math.floor(lon) if lon != 180 else -180) is None:
+        raise PanelError(
+            "No terrain tiles for this place. Open Spectrum & RF → RF map → Terrain tiles, "
+            "select the 50 km survey area and download the missing tiles."
+        )
+    if not math.isfinite(float(dem.height(lat, lon, missing=np.nan)[0])):
+        raise PanelError("The terrain tile has no ground height at the antenna.")
+
+
+def reception(a) -> dict:
+    """The terrain side of sdrbox's 3D reception map (sdrbox/reception.py)."""
+    from .propagation import sight
+
+    if not (-89 <= a.lat <= 89 and -180 <= a.lon <= 180):
+        raise PanelError("the position must be a latitude up to 89 and a longitude up to 180")
+    dem, folder = _reception_dem(a)
+    if a.what == "reception-heights":
+        try:
+            points = [
+                (float(la), float(lo))
+                for la, lo in (p.split(",") for p in str(a.points).split(";") if p.strip())
+            ]
+        except ValueError:
+            raise PanelError("--points wants lat,lon;lat,lon") from None
+        return {"heights": sight.heights(dem, points)}
+    _reception_need_ground(dem, folder, a.lat, a.lon)
+    if a.what == "reception-path":
+        out = sight.path_report(
+            dem, (a.lat, a.lon, a.agl), (a.to_lat, a.to_lon), a.to_alt, parse_hz(a.freq)
+        )
+    else:
+        try:
+            agls = sorted({float(v) for v in str(a.agl).split(",") if v.strip()})
+        except ValueError:
+            raise PanelError("--agl wants metres, e.g. 5,10") from None
+        if not 1 <= len(agls) <= 8 or not all(0 <= v <= 1000 for v in agls):
+            raise PanelError("--agl wants 1 to 8 heights up to 1000 m")
+        if not 9 <= a.cells <= 161:
+            raise PanelError("--cells must be 9 to 161")
+        out = {
+            "ground_m": round(float(np.asarray(dem.height(a.lat, a.lon)).reshape(-1)[0]), 1),
+            "radius_km": sight.RADIUS_M / 1000,
+            "sight": {f"{v:g}": sight.sight_lines(dem, (a.lat, a.lon, v)) for v in agls},
+            "relief": sight.relief(dem, a.lat, a.lon, sight.RADIUS_M, a.cells),
+        }
+    out["dem_dir"] = None if folder is None else str(folder)
+    out["missing_tiles"] = len(getattr(dem, "missing_tiles", ()))
+    out["available_tiles"] = len(getattr(dem, "available_tiles", ()))
+    out["has_voids"] = bool(getattr(dem, "has_voids", False))
+    return out
 
 
 def pocsag_file(path: str, freq: str | None, baud: str, max_seconds: float) -> dict:
@@ -650,6 +764,16 @@ def main(argv: list[str] | None = None) -> int:
         q.add_argument("--lon", type=float)
         q.add_argument("--radius", default="15k")
         q.add_argument("--dir", help="RF map store (default <context store>/rfmap)")
+    for name in ("rfmap-wifi-count", "rfmap-wigle"):
+        q = sub.add_parser(name)
+        q.add_argument("--lat", type=float, required=True)
+        q.add_argument("--lon", type=float, required=True)
+        if name == "rfmap-wigle":  # $WIGLE_API_NAME and $WIGLE_API_TOKEN, never arguments
+            q.add_argument("--radius", default="15k")
+            q.add_argument("--tiles", type=int, default=5)
+        else:
+            q.add_argument("--count", type=int, required=True)
+        q.add_argument("--dir", help="RF map store (default <context store>/rfmap)")
     q = sub.add_parser("rfmap-import")
     q.add_argument("kind")
     q.add_argument("input")
@@ -660,9 +784,10 @@ def main(argv: list[str] | None = None) -> int:
     q.add_argument("--dir", help="RF map store (default <context store>/rfmap)")
     q = sub.add_parser("rfmap-points")
     q.add_argument("--dir", help="RF map store (default <context store>/rfmap)")
-    q = sub.add_parser("rfmap-forget")
-    q.add_argument("name")
-    q.add_argument("--dir", help="RF map store (default <context store>/rfmap)")
+    for name in ("rfmap-forget", "rfmap-register"):
+        q = sub.add_parser(name)
+        q.add_argument("name")
+        q.add_argument("--dir", help="RF map store (default <context store>/rfmap)")
     h = sub.add_parser("hamwx")
     h.add_argument("--lat", type=float, required=True)
     h.add_argument("--lon", type=float, required=True)
@@ -700,6 +825,23 @@ def main(argv: list[str] | None = None) -> int:
     z.add_argument("--agl", default="10", help="antenna heights above ground, comma separated (m)")
     z.add_argument("--step", type=int, default=10, help="sector width (degrees)")
     z.add_argument("--dem", help="terrain tiles folder")
+    for name in ("reception-site", "reception-heights", "reception-path"):
+        q = sub.add_parser(name)
+        q.add_argument("--lat", type=float, required=True)
+        q.add_argument("--lon", type=float, required=True)
+        q.add_argument("--dem", help="terrain tiles folder")
+        q.add_argument("--demo", action="store_true", help="the made-up landscape")
+        if name == "reception-site":
+            q.add_argument("--agl", default="10", help="antenna heights (m), comma separated")
+            q.add_argument("--cells", type=int, default=81, help="relief grid cells per side")
+        elif name == "reception-heights":
+            q.add_argument("--points", required=True, help="lat,lon;lat,lon;...")
+        else:
+            q.add_argument("--agl", type=float, default=10.0)
+            q.add_argument("--to-lat", type=float, required=True)
+            q.add_argument("--to-lon", type=float, required=True)
+            q.add_argument("--to-alt", type=float, help="metres above sea level (default: ground)")
+            q.add_argument("--freq", required=True)
     a = p.parse_args(argv)
     try:
         out = _answer(a)
@@ -754,6 +896,8 @@ def _answer(a) -> dict:
         except ValueError:
             raise PanelError("--agl wants metres, e.g. 5,10") from None
         out = horizon(a.lat, a.lon, agls, a.step, a.dem)
+    elif a.what.startswith("reception-"):
+        out = reception(a)
     elif a.what == "hamwx":
         from . import spacewx
 

@@ -93,9 +93,10 @@ decoders the survey started are stopped and taken-over stations restarted.
 
 Aircraft show an antenna best: they are in every direction. Ships are only
 over water and APRS stations only where people are, so an empty direction
-there is "no traffic", not a gap. APRS positions that came through a
-digipeater or the internet are left out (they say where the sender is, not
-how far this antenna reaches).
+there is "no traffic", not a gap. Positions that did not come from the
+sender itself are left out, since they do not say how far this antenna
+reaches: APRS through a digipeater or the internet, aircraft from TIS-B,
+ADS-R, ADS-C or MLAT, and repeated AIS messages.
 
 ## GPS sky view
 
@@ -216,6 +217,13 @@ show **unverified**.
 
 dBFS of different radio types do not compare, so noise is only compared
 between radios of the same kind.
+
+## In three dimensions
+
+**3D** next to a finished survey opens its receptions in the [3D reception
+map](reception-3d.md): the space it covered over the terrain, by height as
+well as direction, and which signals came past a ridge. That map also keeps
+collecting between surveys.
 
 ## Command line
 

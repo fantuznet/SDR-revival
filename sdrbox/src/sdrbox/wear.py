@@ -215,6 +215,13 @@ def attach(
             notes.append(f"offload: decoded messages copied to {new_db}")
         except (OSError, sqlite3.Error) as exc:
             notes.append(f"offload: could not copy {db} ({exc}); a new database starts")
+    # The long-term reception summary (reception.py) lives beside the messages.
+    kept, new_kept = db.with_name("reception.db"), new_db.with_name("reception.db")
+    if kept.is_file() and not new_kept.exists():
+        try:
+            _copy_db(kept, new_kept)
+        except (OSError, sqlite3.Error) as exc:
+            notes.append(f"offload: could not copy {kept} ({exc}); it is read again")
     notes.append(f"offload: decoded messages kept in {new_db}")
     if posix and journal_offloadable(link, run_dir) and not _mounted_on(run_dir, proc):
         journal = state / "journal"

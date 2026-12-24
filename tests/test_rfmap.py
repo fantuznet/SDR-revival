@@ -1,6 +1,7 @@
 """RF-pollution map: open-data parsers, noise layers, quiet sites, TDOA layouts."""
 
 import argparse
+import contextlib
 import io
 import json
 import math
@@ -274,12 +275,12 @@ def test_cli_fetch_and_wigle_api(tmp_path, capsys, monkeypatch):
     monkeypatch.setenv("WIGLE_API_NAME", "me")
     monkeypatch.setenv("WIGLE_API_TOKEN", "t")
     monkeypatch.setattr(
-        cli.sources,
-        "wigle_counts",
-        lambda bbox, tiles, n, t: [{"lat": 46.5, "lon": 7.0, "count": 9}],
+        cli.sources.urllib.request,
+        "urlopen",
+        lambda req, timeout: contextlib.nullcontext(io.BytesIO(b'{"totalResults": 9}')),
     )
     assert cli.cmd_rfmap(Args(action="wigle-api", dir=d)) == 0
-    assert json.loads(capsys.readouterr().out)["networks"] == 9
+    assert json.loads(capsys.readouterr().out)["networks"] == 4 * 9
     assert cli.cmd_rfmap(Args(action="demo")) == 0
 
 

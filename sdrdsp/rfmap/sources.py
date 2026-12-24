@@ -8,15 +8,17 @@ Sources and their terms:
 
     OpenStreetMap via Overpass   masts and towers (with their communication tags),
                                  airports, navaids and radars, power lines,
-                                 electrified railways, land use. ODbL: credit
+                                 electrified railways, trams and trolleybus wires,
+                                 wind turbines, solar plants, land use. ODbL: credit
                                  "(c) OpenStreetMap contributors"; keep queries small.
+    Official registers           transmitters and base stations of a country, from
+                                 its regulator (rfmap.registers)
     OpenCelliD CSV export        mobile cells (CC BY-SA 4.0; download with your token)
-    Transmitter list CSV         name,lat,lon,freq_mhz,erp_kw,kind - e.g. from the
-                                 regulator's open data (OFCOM publishes Swiss sites)
-    WiGLE                        WiFi density only. Your own WiGLE CSV export, or the
+    Transmitter list CSV         name,lat,lon,freq_mhz,erp_kw,kind: your own list
+    WiGLE                        WiFi density only. Your own WiGLE export, or the
                                  API with your account (non-commercial). Only counts
-                                 per map cell are kept: no MAC addresses, no names.
-    sdrdsp invent wifi-census    this box's own census (already counts only)
+                                 per map cell are kept: no MAC addresses, no names
+                                 (rfmap.wifi).
 """
 
 from __future__ import annotations
@@ -32,8 +34,19 @@ import urllib.request
 from collections.abc import Callable
 from decimal import Decimal
 
+from . import wifi
+
 USER_AGENT = "sdrdsp-rfmap/1 (+https://github.com/fantuznet/sdr-revival)"
-OVERPASS = "https://overpass-api.de/api/interpreter"
+# Public servers with the whole planet, asked in turn when one is busy or down.
+OVERPASS_SERVERS = (
+    "https://overpass-api.de/api/interpreter",
+    "https://overpass.private.coffee/api/interpreter",
+)
+MAX_OVERPASS_BYTES = 128 << 20
+# The dashboard stops the worker after 300 s. Leave it time to save the answer.
+OVERPASS_BUDGET_S = 270.0
+OVERPASS_TRY_S = 120.0
+WIGLE_BUDGET_S = 240.0
 
 MHZ = 1e6
 OSM_REPEATER = "communication:amateur_radio:repeater"
@@ -44,7 +57,17 @@ BANDS = {
     "fm": [[87.5 * MHZ, 108 * MHZ]],
     "dab": [[174 * MHZ, 240 * MHZ]],
     "tv": [[470 * MHZ, 694 * MHZ]],
-    "mobile": [[703 * MHZ, 960 * MHZ], [1710 * MHZ, 2690 * MHZ], [3400 * MHZ, 3800 * MHZ]],
+    # What base stations transmit in Europe. The gaps matter: 2.4 GHz WiFi and
+    # the phones' own uplinks lie between them.
+    "mobile": [
+        [758 * MHZ, 821 * MHZ],
+        [925 * MHZ, 960 * MHZ],
+        [1427 * MHZ, 1517 * MHZ],
+        [1805 * MHZ, 1880 * MHZ],
+        [2110 * MHZ, 2170 * MHZ],
+        [2570 * MHZ, 2690 * MHZ],
+        [3400 * MHZ, 3800 * MHZ],
+    ],
     "airport": [[108 * MHZ, 137 * MHZ], [960 * MHZ, 1215 * MHZ]],
     "navaid": [[108 * MHZ, 118 * MHZ], [960 * MHZ, 1215 * MHZ]],
     "radar": [[1215 * MHZ, 1400 * MHZ], [2700 * MHZ, 2900 * MHZ], [5600 * MHZ, 5650 * MHZ]],
@@ -58,6 +81,12 @@ EIRP_DBM = {
     "fm": 70.0, "dab": 67.0, "tv": 70.0, "mobile": 53.0, "airport": 60.0, "navaid": 50.0,
     "radar": 90.0, "paging": 50.0, "wifi": 20.0, "comms": 50.0,
 }  # fmt: skip
+
+
+MASTS = {"mast", "tower", "antenna", "communications_tower"}
+RAILWAYS = {"rail", "narrow_gauge", "light_rail", "tram", "subway"}
+ELECTRIFIED = {"contact_line", "rail", "yes"}
+SWITCHERS = {("generator", "wind"): "wind_turbine", ("plant", "solar"): "solar_plant"}
 
 
 def overpass_query(south: float, west: float, north: float, east: float) -> str:
@@ -76,13 +105,13 @@ def overpass_query(south: float, west: float, north: float, east: float) -> str:
   nwr["man_made"="monitoring_station"]["monitoring:radar"]{b};
   way["power"~"^(line|minor_line|cable)$"]{b};
   nwr["power"="substation"]{b};
-  way["railway"="rail"]["electrified"~"^(contact_line|rail|yes)$"]{b};
+  way["railway"~"^({"|".join(sorted(RAILWAYS))})$"]["electrified"~"^(contact_line|rail|yes)$"]["tunnel"!="yes"]{b};
+  way["trolley_wire"="yes"]{b};
+  nwr["power"="generator"]["generator:source"="wind"]{b};
+  nwr["power"="plant"]["plant:source"="solar"]{b};
   way["landuse"~"^(industrial|commercial|retail|residential)$"]{b};
 );
 out tags geom;"""
-
-
-MASTS = {"mast", "tower", "antenna", "communications_tower"}
 
 
 def _kv(tags: dict) -> float | None:
@@ -107,25 +136,31 @@ def _centre(el: dict) -> tuple[float, float] | None:
     return None
 
 
-def _mast_kind(tags: dict) -> str:
-    if (
-        tags.get("communication:radio") in ("fm", "yes")
-        or tags.get("communication:radio:fm") == "yes"
-    ):
-        return "fm"
-    if tags.get("communication:radio") == "dab" or tags.get("communication:dab") == "yes":
+def _says_yes(tags: dict, *names: str) -> bool:
+    """communication:NAME with any value but "no" ("yes", "dvb-t2", "gsm;lte")."""
+    return any(tags.get(f"communication:{n}", "no") != "no" for n in names)
+
+
+def _mast_kind(tags: dict) -> str | None:
+    """What a mast or tower most likely radiates; None: it carries no antennas."""
+    if tags.get("communication:radio") == "dab" or _says_yes(tags, "dab", "radio:dab"):
         return "dab"
-    if tags.get("communication:television") == "yes":
+    if _says_yes(tags, "radio", "radio:fm"):
+        return "fm"
+    if _says_yes(tags, "television"):
         return "tv"
-    if tags.get("communication:mobile_phone") in (
-        "yes",
-        "gsm;umts;lte",
-        "lte",
+    if _says_yes(
+        tags, "mobile_phone", "gsm", "umts", "lte", "5g", "nr", "gsm-r"
     ) or "mobile" in tags.get("communication", ""):
         return "mobile"
-    if tags.get("communication:paging") == "yes":
+    if _says_yes(tags, "paging"):
         return "paging"
-    return "comms"
+    use = tags.get("tower:type")
+    if use == "communication" or _says_yes(tags, "microwave", "amateur_radio"):
+        return "comms"
+    # Towers of churches, castles and floodlights are no transmitters, and most
+    # towers say what they are. A mast or antenna that does not is one for radio.
+    return "comms" if use is None and tags.get("man_made") != "tower" else None
 
 
 def _osm_outputs(raw: str) -> list[int]:
@@ -205,9 +240,12 @@ def parse_overpass(data: dict) -> dict[str, list[dict]]:
                  "points": [[p["lat"], p["lon"]] for p in el["geometry"]], "source": "osm"}
             )  # fmt: skip
             continue
-        if tags.get("railway") == "rail" and el.get("geometry"):
+        rail = tags.get("railway") in RAILWAYS and tags.get("electrified") in ELECTRIFIED
+        if (rail or tags.get("trolley_wire") == "yes") and el.get("geometry"):
+            if tags.get("tunnel") == "yes":
+                continue
             out["lines"].append(
-                {"kind": "railway", "kv": _kv(tags) or 15.0,
+                {"kind": "railway", "kv": _kv(tags) or (15.0 if rail else 0.6),
                  "points": [[p["lat"], p["lon"]] for p in el["geometry"]], "source": "osm"}
             )  # fmt: skip
             continue
@@ -229,8 +267,13 @@ def parse_overpass(data: dict) -> dict[str, list[dict]]:
             kind = "airport"
         elif tags.get("navigationaid") or tags.get("airmark") == "beacon":
             kind = "navaid"
-        elif tags.get("monitoring:radar") or tags.get("man_made") == "monitoring_station":
+        elif tags.get("monitoring:radar", "no") != "no":
             kind = "radar"
+        elif switcher := SWITCHERS.get(
+            (tags.get("power"), tags.get("generator:source") or tags.get("plant:source"))
+        ):
+            out["lines"].append({"kind": switcher, "points": [list(c)], "source": "osm"})
+            continue
         elif tags.get("power") == "substation":
             out["lines"].append(
                 {
@@ -243,6 +286,8 @@ def parse_overpass(data: dict) -> dict[str, list[dict]]:
             continue
         elif tags.get("man_made") in MASTS or tags.get("tower:type") == "communication":
             kind = _mast_kind(tags)
+            if kind is None:
+                continue
         else:
             continue  # nothing that radiates
         out["emitters"].append(
@@ -300,65 +345,184 @@ def parse_opencellid(text: str) -> list[dict]:
 
 
 def parse_wigle_csv(text: str) -> list[tuple[float, float]]:
-    """Positions only (lat, lon) of WiFi networks in a WiGLE CSV export; identities are dropped."""
+    """One position (lat, lon) per WiFi network in a WiGLE export; identities are dropped."""
     lines = text.splitlines()
     if lines and lines[0].startswith("WigleWifi"):
         lines = lines[1:]
-    out = []
-    for row in csv.DictReader(lines):
-        if (row.get("Type") or "WIFI").upper() != "WIFI":
-            continue
-        try:
-            out.append((float(row["CurrentLatitude"]), float(row["CurrentLongitude"])))
-        except (KeyError, TypeError, ValueError):
-            continue
-    return out
+    return wifi.positions(lines)
+
+
+class WigleError(Exception):
+    """WiGLE stopped answering; tiles holds what it had counted by then."""
+
+    def __init__(self, message: str, tiles: list[dict]):
+        super().__init__(message)
+        self.tiles = tiles
+
+
+def _wigle_problem(code: int | None = None, message: str = "") -> str:
+    if code == 401:
+        return "WiGLE did not accept this API name or token (wigle.net > Account > API Token)"
+    if code == 429 or "too many" in message.lower():
+        return "your WiGLE account has reached its limit of questions for now: go on tomorrow"
+    if code is not None:
+        return f"WiGLE refused the question (HTTP {code})"
+    return "WiGLE refused the question"
+
+
+def _wigle_total(req, opener: Callable | None) -> int:
+    """totalResults of one search. Raises ValueError with what to tell the user."""
+    import urllib.error
+
+    try:
+        with (opener or urllib.request.urlopen)(req, timeout=30) as r:
+            reply = json.loads(r.read(1 << 20).decode())
+    except urllib.error.HTTPError as exc:
+        exc.close()
+        raise ValueError(_wigle_problem(exc.code)) from None
+    except OSError:
+        raise ValueError("could not reach WiGLE: is the box online?") from None
+    except ValueError:
+        raise ValueError("WiGLE sent an unexpected answer") from None
+    if not isinstance(reply, dict):
+        raise ValueError("WiGLE sent an unexpected answer")
+    if reply.get("success") is False:
+        raise ValueError(_wigle_problem(message=str(reply.get("message", ""))))
+    total = reply.get("totalResults")
+    # No number is not "no networks".
+    if type(total) is not int or total < 0:
+        raise ValueError("WiGLE sent an unexpected answer")
+    return total
+
+
+def wigle_tiles(bbox: tuple[float, float, float, float], tiles: int) -> list[tuple]:
+    """(south, west, north, east) of tiles x tiles boxes, the middle ones first:
+    a limit reached half way then leaves out the edges, not the place itself."""
+    south, west, north, east = bbox
+    dlat, dlon = (north - south) / tiles, (east - west) / tiles
+    order = sorted(
+        ((i, j) for i in range(tiles) for j in range(tiles)),
+        key=lambda t: (t[0] - (tiles - 1) / 2) ** 2 + (t[1] - (tiles - 1) / 2) ** 2,
+    )
+    return [
+        (south + dlat * i, west + dlon * j, south + dlat * (i + 1), west + dlon * (j + 1))
+        for i, j in order
+    ]
+
+
+def wigle_tile(box: tuple, count: int = 0) -> dict:
+    s, w, n, e = box
+    km2 = (n - s) * 111.2 * (e - w) * 111.2 * math.cos(math.radians((s + n) / 2))
+    return {"lat": (s + n) / 2, "lon": (w + e) / 2, "count": count, "area_km2": km2}
 
 
 def wigle_counts(bbox: tuple[float, float, float, float], tiles: int, name: str, token: str,
-                 opener: Callable | None = None) -> list[dict]:  # fmt: skip
-    """Network counts per tile from the WiGLE API (totalResults only; no records kept)."""
-    south, west, north, east = bbox
+                 opener: Callable | None = None, skip: Callable | None = None,
+                 clock: Callable | None = None) -> list[dict]:  # fmt: skip
+    """Network counts per tile from the WiGLE API (totalResults only; no records kept).
+
+    skip(tile) is true for a tile counted lately. Raises WigleError with the
+    tiles counted so far when WiGLE refuses, is slow or cannot be reached.
+    """
+    import time
+
+    clock = clock or time.monotonic
+    end = clock() + WIGLE_BUDGET_S
     auth = base64.b64encode(f"{name}:{token}".encode()).decode()
-    out = []
-    for i in range(tiles):
-        for j in range(tiles):
-            s = south + (north - south) * i / tiles
-            n = south + (north - south) * (i + 1) / tiles
-            w = west + (east - west) * j / tiles
-            e = west + (east - west) * (j + 1) / tiles
-            q = urllib.parse.urlencode({"latrange1": s, "latrange2": n, "longrange1": w, "longrange2": e,
-                                        "resultsPerPage": 1})  # fmt: skip
-            req = urllib.request.Request(
-                "https://api.wigle.net/api/v2/network/search?" + q,
-                headers={"Authorization": f"Basic {auth}", "User-Agent": USER_AGENT},
-            )
-            with (opener or urllib.request.urlopen)(req, timeout=30) as r:
-                total = int(json.loads(r.read().decode()).get("totalResults", 0))
-            out.append({"lat": (s + n) / 2, "lon": (w + e) / 2, "count": total,
-                        "area_km2": (n - s) * 111.2 * (e - w) * 111.2 * math.cos(math.radians((s + n) / 2))})  # fmt: skip
+    out: list[dict] = []
+    for box in wigle_tiles(bbox, tiles):
+        if skip and skip(wigle_tile(box)):
+            continue
+        if clock() > end:
+            raise WigleError("WiGLE answers slowly: run it again for the other tiles", out)
+        s, w, n, e = box
+        q = urllib.parse.urlencode({"latrange1": s, "latrange2": n, "longrange1": w, "longrange2": e,
+                                    "resultsPerPage": 1})  # fmt: skip
+        req = urllib.request.Request(
+            "https://api.wigle.net/api/v2/network/search?" + q,
+            headers={"Authorization": f"Basic {auth}", "User-Agent": USER_AGENT},
+        )
+        try:
+            out.append(wigle_tile(box, _wigle_total(req, opener)))
+        except ValueError as exc:
+            raise WigleError(str(exc), out) from None
     return out
 
 
-def fetch_overpass(bbox: tuple[float, float, float, float], opener: Callable | None = None,
-                   tries: int = 3, pause: float = 10.0) -> dict:  # fmt: skip
-    """POST the query; the public server answers 429/502/504 when busy, so retry with a pause.
+class OverpassAnswer(dict):
+    """The JSON answer, and which server gave it."""
 
-    $SDRDSP_OVERPASS points at another Overpass instance (your own, or a mirror).
+    server = ""
+
+
+def overpass_problem(data) -> str | None:
+    """Why an answer is no map data. Overpass reports running out of time or
+    memory as HTTP 200 with the elements it had so far and a remark."""
+    if not isinstance(data, dict) or not isinstance(data.get("elements"), list):
+        return "Overpass answered something that is not map data"
+    if "error" in str(data.get("remark", "")).lower():
+        return "Overpass ran out of time or memory for this area: choose a smaller radius"
+    return None
+
+
+def _ask_overpass(url: str, body: bytes, opener: Callable, timeout: float) -> OverpassAnswer:
+    req = urllib.request.Request(url, data=body, headers={"User-Agent": USER_AGENT})
+    with opener(req, timeout=timeout) as r:
+        data = r.read(MAX_OVERPASS_BYTES + 1)
+    if len(data) > MAX_OVERPASS_BYTES:
+        raise ValueError("the open data for this area is too big: choose a smaller radius")
+    answer = OverpassAnswer(json.loads(data.decode("utf-8")))
+    answer.server = url.split("://", 1)[-1].split("/", 1)[0]
+    return answer
+
+
+def fetch_overpass(bbox: tuple[float, float, float, float], opener: Callable | None = None,
+                   tries: int = 4, pause: float = 10.0, clock: Callable | None = None,
+                   sleep: Callable | None = None) -> OverpassAnswer:  # fmt: skip
+    """POST the query to the public servers in turn until one has an answer.
+
+    They answer 429/502/504 when busy, or not at all: the next try goes to the
+    other server, after a pause once each was asked. When none can even be
+    connected to, the box is offline and there is no point in waiting.
+    $SDRDSP_OVERPASS names another instance (your own, or a mirror), which is
+    then the only one asked.
     """
     import os
     import time
     import urllib.error
 
-    url = os.environ.get("SDRDSP_OVERPASS", OVERPASS)
+    clock, sleep = clock or time.monotonic, sleep or time.sleep
+    own = os.environ.get("SDRDSP_OVERPASS")
+    servers = (own,) if own else OVERPASS_SERVERS
     body = urllib.parse.urlencode({"data": overpass_query(*bbox)}).encode()
+    end = clock() + OVERPASS_BUDGET_S
+    problem: Exception | None = None
+    unreachable = 0
     for attempt in range(tries):
-        req = urllib.request.Request(url, data=body, headers={"User-Agent": USER_AGENT})
+        if unreachable == len(servers):
+            break
+        if attempt and attempt % len(servers) == 0:
+            sleep(min(pause * attempt, max(0.0, end - clock())))
+        left = end - clock()
+        if problem and left < 5:
+            break
         try:
-            with (opener or urllib.request.urlopen)(req, timeout=120) as r:
-                return json.loads(r.read().decode("utf-8"))
+            answer = _ask_overpass(
+                servers[attempt % len(servers)],
+                body,
+                opener or urllib.request.urlopen,
+                min(OVERPASS_TRY_S, left),
+            )
         except urllib.error.HTTPError as exc:
-            if exc.code not in (429, 502, 503, 504) or attempt == tries - 1:
+            if exc.code not in (429, 502, 503, 504):
                 raise
-            time.sleep(pause * (attempt + 1))
-    raise RuntimeError("unreachable")
+            problem, unreachable = exc, 0
+        except OSError as exc:
+            late = isinstance(getattr(exc, "reason", exc), TimeoutError)
+            problem, unreachable = exc, 0 if late else unreachable + 1
+        else:
+            unreachable = 0
+            if attempt == tries - 1 or not overpass_problem(answer):
+                return answer
+            problem = ValueError(overpass_problem(answer))
+    raise problem or RuntimeError("unreachable")

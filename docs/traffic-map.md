@@ -16,6 +16,7 @@ traffic:
 | Receivers | the box, edge nodes and TDOA nodes (`/api/location`, set on the RF map) | triangle |
 | Measured antenna coverage | the antenna survey, when the box has it (`/api/survey/layer`) | coloured wedges per direction, one outline per receiver |
 | ADS-B range per receiver | the ADS-B comparison, when several receivers feed ADS-B (`/api/adsb/compare`) | dashed outline of the furthest aircraft per 15° per receiver |
+| Received points (30 days) | the [3D reception map](reception-3d.md) (`/api/reception/layer`), for the antenna as it is now; off at first | small dots: blue direct, orange bent over a ridge, pink from beyond the terrain; dotted outline of the reach |
 
 Overlays: range rings around the box, the Maidenhead grid (fields, squares or
 subsquares by zoom), and day and night with the sun's position (the grey
@@ -126,7 +127,5 @@ followed by the object name.
   prediction on the map.
 - FT8 / FT4 spots from WSJT-X's `ALL.TXT`, drawn like WSPR.
 - Meshtastic and LoRa APRS nodes.
-- A heatmap of where each receiver heard things over days, to compare
-  antennas over time (the antenna survey measures it once).
 - APRS-IS or other internet sources as a second, clearly marked layer.
 - The map in the kiosk view.

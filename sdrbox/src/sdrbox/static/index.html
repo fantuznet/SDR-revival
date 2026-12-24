@@ -55,21 +55,65 @@
   #jump a { font-size: 12px; padding: 7px 10px; white-space: nowrap; }
   #jump a[aria-current] { background: var(--bg); color: var(--text); }
   #jump a:hover { text-decoration: underline; }
+  /* Live spectrum: trace, waterfall and the overview strip above them. */
+  #sp-trace, #sp-wf { width: 100%; display: block; touch-action: pan-y; }
+  #sp-trace { height: 160px; border-radius: 6px 6px 0 0; background: #0b0e13; }
+  #sp-wf { height: 260px; border-radius: 0 0 6px 6px; background: #000; image-rendering: pixelated; }
+  #sp-cursor { position: absolute; top: 4px; right: 8px; color: #cfd6e4; pointer-events: none; }
+  #sp-zoom { align-items: center; }
+  #sp-zoom button { flex: none; min-width: 32px; height: 30px; padding: 0 8px; }
+  #sp-over { flex: 1; min-width: 80px; height: 30px; border-radius: 6px; background: #0b0e13; touch-action: pan-y; cursor: crosshair; }
+  .sp-ticks { position: relative; height: 18px; overflow: hidden; }
+  .sp-ticks span { position: absolute; translate: -50%; white-space: nowrap; font-variant-numeric: tabular-nums; }
   /* Give the map a square of its own, with controls beside it when they fit. */
   #rm-card { container-type: inline-size; }
   #rm-tools, #rm-display { min-width: 0; overflow-wrap: anywhere; }
   #rm-note:empty { display: none; }
-  #rm-band { max-width: 168px; }
-  #rm-freq { width: 80px; color: var(--text); background: var(--bg); border: 1px solid var(--line); border-radius: 6px; padding: 6px; }
-  #rm-display { max-width: clamp(560px, 78svh, 840px); margin-inline: auto; }
-  #rm-tools:has(#rm-pick:not([hidden])) + #rm-display #rm-canvas { touch-action: none; }
+  #rm-card .row { flex-wrap: wrap; align-items: center; margin: 0 0 8px; }
+  #rm-card .row > select { flex: none; }
+  #rm-bar #rm-band { max-width: 168px; }
+  #rm-bar #rm-layer { flex: 0 1 auto; max-width: 300px; }
+  #rm-freq { width: 80px; background: var(--bg); }
+  #rm-locate { margin-left: auto; }
+  #rm-spot { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+  #rm-err { margin: 0; min-height: 0; }
+  #rm-err:not(:empty) { margin: 0 0 8px; }
+  #rm-tools .err { margin-top: 0; min-height: 0; }
+  #rm-display { max-width: clamp(560px, 78svh, 840px); margin: 0 auto 12px; }
+  #rm-stage { position: relative; }
+  #rm-canvas { width: 100%; height: auto; display: block; border-radius: 8px; background: var(--bg); }
+  #rm-zoom { position: absolute; top: 8px; right: 8px; display: grid; gap: 4px; }
+  #rm-zoom button { width: 34px; height: 34px; padding: 0; font-size: 18px; line-height: 1; box-shadow: 0 1px 4px rgb(0 0 0 / .25); }
+  #rm-zoom button:disabled { opacity: .55; }
+  @media (pointer: coarse) { #rm-zoom button { width: 42px; height: 42px; } }
+  #rm-view-go { position: absolute; bottom: 12px; left: 50%; translate: -50%; white-space: nowrap; box-shadow: 0 1px 4px rgb(0 0 0 / .3); }
+  #rm-busy { position: absolute; top: 8px; left: 8px; max-width: calc(100% - 64px); pointer-events: none; background: var(--card); border: 1px solid var(--line); border-radius: 6px; padding: 4px 8px; }
+  #rm-tip { position: absolute; pointer-events: none; background: var(--card); border: 1px solid var(--line); border-radius: 6px; padding: 6px 8px; width: max-content; max-width: min(280px, 90%); box-shadow: 0 2px 6px rgb(0 0 0 / .15); }
+  #rm-under { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0 12px; margin: 2px 0 4px; }
+  #rm-attrib { margin-left: auto; text-align: right; }
+  .rm-ramp { display: flex; align-items: center; gap: 6px; }
+  .rm-ramp > :nth-child(2) { flex: 1; height: 10px; border-radius: 5px; }
+  .rm-key { display: inline-block; width: 10px; height: 10px; margin: 0 4px 0 10px; }
+  .rm-dot { display: inline-block; width: 9px; height: 9px; border-radius: 50%; border: 1px solid #1d2330; }
+  #rm-pick { border: 1px solid var(--accent); border-radius: 8px; padding: 8px 10px; margin-bottom: 8px; }
+  #rm-pick .row { margin: 8px 0 0; }
+  #rm-lat, #rm-lon { width: 90px; }
+  #rm-tools > details { border-top: 1px solid var(--line); padding: 7px 0; }
+  #rm-tools > details > summary { font-weight: 600; font-size: 13px; }
+  #rm-tools > details > summary .muted { font-weight: 400; font-size: 12px; }
+  #rm-tools > details[open] > summary { margin-bottom: 7px; }
+  #rm-tools p { margin: 0 0 8px; }
+  .rm-mix { display: flex; align-items: center; gap: 6px; }
+  .rm-mix input { width: 100px; }
+  .rm-mix span { min-width: 36px; }
   @container (min-width: 980px) {
     #rm-workspace {
-      display: grid; gap: 16px;
+      display: grid; gap: 0 16px;
       grid-template-columns: minmax(0, 1fr) min(64%, clamp(560px, 78svh, 840px));
       align-items: start;
     }
-    #rm-display { width: 100%; }
+    #rm-display { grid-column: 2; grid-row: 1; width: 100%; }
+    #rm-tools { grid-column: 1; grid-row: 1; }
   }
   #panels-main > * > h2, #panels-side > * > h2 { margin-top: 22px; }
   /* The Overview's section headings sit like the panels' headings. */
@@ -96,6 +140,17 @@
     #stations .st-job { grid-area: job; }
     #stations .st-act { grid-area: act; display: flex; flex-wrap: wrap; gap: 6px; white-space: normal; }
     #stations .st-act .slot { display: none; }
+    #clk-radios tr:has(th), #sv-radios tr:has(th) { display: none; }
+    #clk-radios tr, #sv-radios tr { display: block; border-bottom: 1px solid var(--line); padding: 6px 0; }
+    #sv-radios td { display: block; border: 0; padding: 3px 4px; }
+    #sv-radios td[data-label] { display: grid; grid-template-columns: 72px minmax(0, 1fr); gap: 2px 6px; align-items: center; }
+    #sv-radios td[data-label]::before { content: attr(data-label); color: var(--muted); }
+    #sv-radios td[data-label] > * { grid-column: 2; }
+    #sv-radios td select { width: 100%; }
+    #sv-radios .sv-dir[style*="hidden"] { display: none; }
+    #clk-radios td { display: block; border: 0; padding: 3px 4px; }
+    #clk-radios td[data-label]:not(:first-child)::before { content: attr(data-label) ": "; color: var(--muted); font-size: 12px; }
+    #clk-radios td:first-child { display: flex; justify-content: space-between; align-items: center; font-weight: 600; }
   }
 </style>
 </head>

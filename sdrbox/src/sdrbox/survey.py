@@ -1110,6 +1110,10 @@ def make_extension(args, config, manager):
         def __init__(self):
             self.engine = Survey(manager, folder)
 
+        def attach(self, manager) -> None:
+            # The 3D reception map reads the antenna answers and past surveys.
+            manager.antenna_survey = self.engine
+
         def start(self) -> None:
             with contextlib.suppress(Exception):
                 self.engine.recover()

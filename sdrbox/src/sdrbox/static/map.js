@@ -5,8 +5,9 @@
 // GPS, other positioned decodes (radiosondes...), WSPR spots (their locator
 // square, coloured by SNR), satellites (footprint, ground track), the box and
 // its edge/TDOA nodes, and, when those features exist, measured antenna
-// coverage (/api/survey/layer) and ADS-B range per receiver
-// (/api/adsb/compare). Overlays: range rings, Maidenhead grid, day/night.
+// coverage (/api/survey/layer), ADS-B range per receiver
+// (/api/adsb/compare) and every place heard in the last 30 days, coloured by
+// how the signal came past the terrain (/api/reception/layer, off at first). Overlays: range rings, Maidenhead grid, day/night.
 // Time: a window back from now, trails, and a slider to replay the window.
 // The base map comes from sdrbox (/api/basemap, cached on the box).
 (() => {
@@ -26,7 +27,10 @@
     nodes: {label: "Receivers (box, nodes)", colour: "#343a40"},
     survey: {label: "Measured antenna coverage", colour: "#1a9850", optional: true},
     adsbrange: {label: "ADS-B range per receiver", colour: "#1864ab", optional: true},
+    reception: {label: "Received points (30 days)", colour: "#2a78d6", optional: true, off: true},
   };
+  // The same names and colours as the 3D reception map (reception.js).
+  const PATHS = {direct: ["direct line of sight", "#2a78d6"], unknown: ["height unknown", "#7d8594"], edge: ["over an edge (bent)", "#d98200"], beyond: ["beyond the terrain", "#c4287a"]};
   const OVERLAYS = {
     rings: "Range rings around the box",
     grid: "Maidenhead grid",
@@ -35,7 +39,7 @@
   };
   const KEY = "sdrbox.map";
   const prefs = (() => { try { return JSON.parse(localStorage.getItem(KEY) || "{}") || {}; } catch { return {}; } })();
-  const on = Object.fromEntries(Object.keys(LAYERS).map((k) => [k, prefs.layers?.[k] ?? true]));
+  const on = Object.fromEntries(Object.keys(LAYERS).map((k) => [k, prefs.layers?.[k] ?? !LAYERS[k].off]));
   const over = Object.fromEntries(Object.keys(OVERLAYS).map((k) => [k, prefs.overlays?.[k] ?? (k !== "grid")]));
   function save() {
     try {
@@ -239,8 +243,8 @@
   }
 
   // ---- data ----
-  let traffic = null, sats = null, nodes = [], home = null, survey = null, adsbcmp = null;
-  const avail = {survey: false, adsbrange: false};
+  let traffic = null, sats = null, nodes = [], home = null, survey = null, adsbcmp = null, heard = null;
+  const avail = {survey: false, adsbrange: false, reception: false};
   let replay = null; // null = live, else unix time
   let playing = false, follow = false, fullPath = true;
   let focusPending = !!selected;
@@ -285,12 +289,13 @@
     queue();
   }
   async function loadExtras() {
-    const [loc, s, sv, ac] = await Promise.all([
+    const [loc, s, sv, ac, rc] = await Promise.all([
       getJSON("/api/location").catch(() => null),
       on.sats ? getJSON("/api/map/satellites").catch(() => null) : null,
       // Other features' layers: asked only when the box has them (traffic.extras).
       traffic?.extras?.survey ? optional("/api/survey/layer") : null,
       traffic?.extras?.adsbrange ? optional("/api/adsb/compare") : null,
+      traffic?.extras?.reception && on.reception ? optional("/api/reception/layer?days=30") : null,
     ]);
     if (loc) {
       nodes = (loc.stations || []).filter((n) => Number.isFinite(n.lat) && Number.isFinite(n.lon));
@@ -300,8 +305,19 @@
     survey = sv && sv.receivers ? sv : null;
     adsbcmp = ac && ac.receivers && ac.has_location ? ac : null;
     avail.survey = !!survey; avail.adsbrange = !!adsbcmp;
+    if (traffic?.extras?.reception && on.reception) heard = heardPoints(rc);
+    avail.reception = !!traffic?.extras?.reception;
     renderSide();
     queue();
+  }
+
+  function heardPoints(layer) {  // none yet with the antenna as it stands now
+    if (!layer?.points) return {rows: [], polygon: [], home: null};
+    const f = Object.fromEntries(layer.points.fields.map((name, i) => [name, i])), order = Object.keys(PATHS);
+    const rows = layer.points.rows.map((r) => ({lat: r[f.lat], lon: r[f.lon], alt: r[f.alt_m], n: r[f.n], ts: r[f.ts], lost: r[f.lost_db],
+      kind: layer.points.kinds[r[f.kind]], device: layer.points.devices[r[f.device]], path: layer.points.paths[r[f.path]]}));
+    // The rare ones last, so they are not covered.
+    return {rows: rows.sort((a, b) => order.indexOf(a.path) - order.indexOf(b.path)), polygon: layer.polygon, home: layer.home};
   }
 
   // Every positioned thing at time t: its newest point at or before t.
@@ -496,6 +512,25 @@
     ctx.restore();
   }
 
+  function drawHeard() {
+    if (!heard || !on.reception) return;
+    const size = Math.max(1.5, Math.min(4, view.z / 3));
+    ctx.save();
+    for (const p of heard.rows) {
+      const x = sx(p.lon), y = sy(p.lat);
+      if (x < -5 || y < -5 || x > W + 5 || y > H + 5) continue;
+      ctx.globalAlpha = p.path === "direct" ? 0.5 : 0.85;
+      ctx.fillStyle = PATHS[p.path][1];
+      ctx.beginPath(); ctx.arc(x, y, size, 0, 2 * Math.PI); ctx.fill();
+      hits.push([x, y, {kind: "heard", p}]);
+    }
+    if (heard.polygon?.length) {
+      ctx.globalAlpha = 0.9; ctx.lineWidth = 1.5; ctx.strokeStyle = LAYERS.reception.colour; ctx.setLineDash([2, 3]);
+      pathLatLon(heard.polygon, true); ctx.stroke();
+    }
+    ctx.restore();
+  }
+
   function drawSats() {
     if (!sats || !on.sats) return;
     const t = now();
@@ -585,6 +620,7 @@
     if (over.rings) drawRings();
     drawSurvey();
     drawAdsbRange();
+    drawHeard();
     drawSats();
     drawWspr();
     drawTracks(list);
@@ -618,15 +654,21 @@
     c.wspr = wsprSpots().length;
     c.sats = (sats?.satellites || []).filter((s) => s.track).length;
     c.nodes = nodes.length || (home ? 1 : 0);
+    if (heard && on.reception) c.reception = heard.rows.length;
     return c;
+  }
+  function heardKey() {
+    const used = new Set((heard?.rows || []).map((p) => p.path));
+    return `<div class="muted small" id="heard-key">${Object.entries(PATHS).filter(([k]) => used.has(k)).map(([, [name, c]]) => `<span style="white-space:nowrap"><span class="dot" style="background:${c}"></span>${name}</span>`).join(" ") || (heard ? "nothing yet with the antenna as it is now" : "loading…")}
+      · <a href="/spectrum#p-3d-reception-map">open in 3D</a></div>`;
   }
   function renderSide() {
     const c = counts();
     sdrboxPatch($("layers"), Object.entries(LAYERS).filter(([k, l]) => !l.optional || avail[k]).map(([k, l]) =>
-      `<label class="lyr"><input type="checkbox" data-layer="${k}" ${layerOn(k) ? "checked" : ""}><span class="sw" style="background:${l.colour}"></span>${esc(l.label)}<span class="n">${c[k] ?? ""}</span></label>`).join(""));
+      `<label class="lyr"><input type="checkbox" data-layer="${k}" ${layerOn(k) ? "checked" : ""}><span class="sw" style="background:${l.colour}"></span>${esc(l.label)}<span class="n">${c[k] ?? ""}</span></label>${k === "reception" && on[k] ? heardKey() : ""}`).join(""));
     sdrboxPatch($("overlays"), Object.entries(OVERLAYS).map(([k, l]) =>
       `<label class="lyr"><input type="checkbox" data-overlay="${k}" ${over[k] ? "checked" : ""}>${esc(l)}</label>`).join(""));
-    const total = Object.entries(c).filter(([k]) => !["nodes", "sats"].includes(k)).reduce((a, [, v]) => a + v, 0);
+    const total = Object.entries(c).filter(([k]) => !["nodes", "sats", "reception"].includes(k)).reduce((a, [, v]) => a + v, 0);
     $("summary").textContent = traffic ? `${total} positioned in the ${$("window").selectedOptions[0].text}` : "loading…";
     renderList();
     renderDetail();
@@ -701,7 +743,7 @@
     if (k === revealed) revealed = null;
     on[k] = e.target.checked;
     save();
-    if (k === "sats" && on.sats && !sats) loadExtras();
+    if ((k === "sats" && on.sats && !sats) || (k === "reception" && on.reception && !heard)) loadExtras();
     renderSide(); queue();
   });
   $("overlays").addEventListener("change", (e) => { const k = e.target.dataset.overlay; if (k) { over[k] = e.target.checked; save(); queue(); } });
@@ -840,6 +882,10 @@
       const s = h.s;
       return `<b>${esc(s.name)}</b> <span class="muted">satellite</span><br>${Math.round(s.alt_km)} km up · footprint ${s.footprint_km} km${s.visible != null ? `<br>${s.visible ? "above the box's horizon now" : "below the horizon"}` : ""}`;
     }
+    if (h.kind === "heard") {
+      const p = h.p;
+      return `<b>${esc(p.kind)}</b> <span class="muted">on ${esc(p.device)}, received earlier</span><br>${PATHS[p.path][0]}${p.lost != null ? `, ${Math.max(0, Math.round(p.lost))} dB lost on the way` : ""}<br>${p.alt.toLocaleString()} m above the sea<br><span class="muted">${p.n.toLocaleString()} reception${p.n === 1 ? "" : "s"}, last ${ago(Date.now() / 1000 - p.ts)}</span>`;
+    }
     if (h.kind === "node") return `<b>${esc(h.n.name)}</b><br><span class="muted">${esc(h.n.kind)}</span>`;
     return "";
   }
@@ -892,7 +938,7 @@
 
   bindDashboardLogin(start);
   window.sdrmap = {
-    state: () => ({view: {...view}, traffic, sats, home, survey: !!survey, adsbrange: !!adsbcmp, counts: counts(), replay}),
+    state: () => ({view: {...view}, traffic, sats, home, survey: !!survey, adsbrange: !!adsbcmp, reception: heard ? heard.rows.length : 0, counts: counts(), replay}),
   };
 
   let timers = [];

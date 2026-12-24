@@ -103,7 +103,7 @@ controller and browser workflows, not physical radio qualification.
 
 | [Controller dashboard](docs/dashboard.md) | [Live spectrum](docs/dashboard.md#live-spectrum) | [Touch kiosk](docs/kiosk.md) |
 | --- | --- | --- |
-| ![sdrbox dashboard showing six simulated receivers, station controls, decoded messages and the OpenWebRX+ bridge](docs/img/sdrbox-dashboard.png) | ![Live spectrum and waterfall of a simulated 2 m band with tuner controls and peak hold](docs/img/live-spectrum.png) | ![Touch kiosk receiver, map and screensaver views on an 800×480 display](docs/img/kiosk.png) |
+| ![sdrbox dashboard showing six simulated receivers, station controls, decoded messages and the OpenWebRX+ bridge](docs/img/sdrbox-dashboard.png) | ![Live spectrum and waterfall of a simulated 2 m band, zoomed in on a part of the span](docs/img/live-spectrum.png) | ![Touch kiosk receiver, map and screensaver views on an 800×480 display](docs/img/kiosk.png) |
 
 ## See it working, no radio needed
 
@@ -320,7 +320,8 @@ Detailed reference:
 | [docs/gps.md](docs/gps.md) | **GPS** (`sdrdsp gps`, dashboard panel): satellites on L1 with any Airspy, HackRF, bladeRF or RTL-SDR, each radio's clock error against GPS (parts per billion, no 10 MHz input), position fix with GNSS-SDR, snapshots whenever a radio is idle |
 | [docs/ham-info.md](docs/ham-info.md) | **Ham info** (`sdrdsp spacewx`, dashboard panel): solar flux, sunspots, Kp, flares, protons, NOAA scales and alerts, 3-day forecast, band outlook and MUF, grey line, aurora odds, satellite passes with optional SatNOGS downlinks, nearby repeaters from HearHam and local directories, APRS and WSPR matches, local noise readings, and checked references (IARU R1 band plans, Swiss rules, SWPC) |
 | [docs/antenna-survey.md](docs/antenna-survey.md) | **Antenna survey**: coverage per antenna and direction from ADS-B, AIS and APRS positions, gaps, horizon, composite of all radios, before/after; noise check on ticked bands (satellite downlinks too) and a GPS sky view |
-| [docs/rf-map.md](docs/rf-map.md) | **RF-pollution map** (`sdrdsp rfmap`): noisy and quiet places from OpenStreetMap, transmitter lists, OpenCelliD and WiFi counts, got per area from the panel; [automatic repeater overlays](docs/rf-map.md#find-nearby-repeaters-without-a-csv); measured points from a radio on a walk; quiet sites and TDOA node layouts |
+| [docs/reception-3d.md](docs/reception-3d.md) | **3D reception map**: the space the antenna really covers over the terrain, every place a signal came from in the kept history, direct against bent or reflected per point, antenna positioning advice, before/after an antenna change |
+| [docs/rf-map.md](docs/rf-map.md) | **RF-pollution map** (`sdrdsp rfmap`): noisy and quiet places from OpenStreetMap, the Swiss transmitter registers, your own lists, OpenCelliD and WiFi counts, got from the panel; zoom, move and pick any spot; [automatic repeater overlays](docs/rf-map.md#find-nearby-repeaters-without-a-csv); measured points from a radio on a walk; quiet sites and TDOA node layouts |
 | [docs/ideas.md](docs/ideas.md) | Techniques from other SDR projects: what was taken, what is still open |
 | [docs/inventory.md](docs/inventory.md) | Inventory per item (serials, revisions, firmware, photos) and what is still to get |
 | [docs/gpu.md](docs/gpu.md) | **GPU acceleration** (Vulkan, optional): many channels from one stream through one shared FFT, on an old GTX 750, Intel/AMD graphics or a Pi 4; automatic CPU fallback |

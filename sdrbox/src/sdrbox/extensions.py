@@ -17,7 +17,7 @@ import importlib
 from types import ModuleType
 from typing import Any
 
-# Order matters only for dashboard panel order.
+# Launch hooks run in this order, and panels appear in it (see PANEL_ORDER).
 FEATURES: list[str] = [
     "sdrbox.openwebrx",
     "sdrbox.store",
@@ -64,6 +64,8 @@ FEATURES: list[str] = [
     "sdrbox.invent",
     "sdrbox.rfmap",
     "sdrbox.survey",
+    # after survey: reads its antenna answers and finished surveys
+    "sdrbox.reception",
     "sdrbox.basemap",
     "sdrbox.trafficmap",
     "sdrbox.gadgets",
@@ -92,6 +94,25 @@ PAGES = {
     "lab": "Lab",
     "system": "System",
 }
+
+
+# Panels that stand in another order than their features: what you look at
+# comes before what you set up. Any other panel stays behind the one it follows.
+PANEL_ORDER = (
+    "spectrum.js", "rfmap.js", "survey.js", "gain.js", "calibration.js", "clockref.js",
+)  # fmt: skip
+
+
+def in_page_order(scripts: list[str]) -> list[str]:
+    """One page's panel scripts, in the order the page shows them."""
+    groups: dict[str, list[str]] = {}
+    current = ""
+    for s in scripts:
+        if s in PANEL_ORDER:
+            current = s
+        groups.setdefault(current, []).append(s)
+    placed = ["", *(s for s in PANEL_ORDER if s in groups)]
+    return [s for key in placed for s in groups.get(key, [])]
 
 
 class Extension:

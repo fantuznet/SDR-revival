@@ -33,6 +33,13 @@ when the user explicitly selects it (`demo=1`).
     GET /api/rfmap/query?lat=..&lon=..&radius=15k
                                  the Overpass query for that area, to run on
                                  another computer when the box is never online
+    POST /api/rfmap/register     {"id": "ch-broadcast"}: get an official transmitter
+                                 register, whole; it learns no position
+    GET /api/rfmap/wifi          whether this box's WiFi card can count networks
+    POST /api/rfmap/wifi         {"lat"?, "lon"?, "source"?}: count them here
+    GET/DELETE /api/rfmap/wigle  whether a WiGLE token is kept; forget it
+    POST /api/rfmap/wigle        {"lat", "lon", "radius", "name"?, "token"?,
+                                 "remember"?}: count the area with your account
     GET /api/rfmap/hearham       local directory status, never contacts a provider
     POST /api/rfmap/hearham?action=refresh|enable|disable|forget
                                  one download or opt-in daily updates
@@ -57,6 +64,7 @@ import contextlib
 import dataclasses
 import json
 import os
+import re
 import sys
 import tempfile
 import threading
@@ -64,8 +72,10 @@ import time
 from collections import OrderedDict
 from pathlib import Path
 
+from . import wigle
 from .invent import PanelError, Slot, sdrdsp_json, slot_owner
 from .rfmap_inputs import input_stamp
+from .wificount import Counter, WifiError
 
 # What `sdrdsp rfmap-fetch` says when it cannot reach Overpass, and what the panel shows.
 OFFLINE_PREFIX = "could not get the open data ("
@@ -86,6 +96,7 @@ FETCH_TIMEOUT_S = 300.0
 MAX_IMPORT_BYTES = 64 * 1024 * 1024
 MAX_REPEATER_BYTES = 2 << 20
 IMPORT_KINDS = ("repeaters", "transmitters", "opencellid", "wigle", "overpass", "measurements")
+WIGLE_TILES = 5  # per side: 25 questions of the account's allowance
 RADII = ("2k", "5k", "10k", "15k", "25k", "40k")
 
 
@@ -229,6 +240,7 @@ def make_extension(args, config, manager):
             on_move.append(self.directory.wake)
 
             self.measurer = Measurer(manager)
+            self.wifi = Counter(demo=self.measurer.demo)
             self._measuring = threading.Lock()
 
         def start(self):
@@ -237,7 +249,13 @@ def make_extension(args, config, manager):
         def stop(self):
             self.directory.stop()
 
-        def data(self, argv: list[str], timeout: float = 60.0, pre_reserved: bool = False) -> dict:
+        def data(
+            self,
+            argv: list[str],
+            timeout: float = 60.0,
+            pre_reserved: bool = False,
+            env: dict[str, str] | None = None,
+        ) -> dict:
             """sdrdsp.panel rfmap-* against the same store the map reads."""
             if store:
                 argv = [*argv, "--dir", str(store)]
@@ -249,7 +267,9 @@ def make_extension(args, config, manager):
                     raise PanelError("another experiment is still running (RF map data)")
             try:
                 # Reading never waits for a download that is under way.
-                res = sdrdsp_json(argv, timeout, slot=Slot() if reads else self.data_slot)
+                more = {"env": env} if env else {}
+                slot = Slot() if reads else self.data_slot
+                res = sdrdsp_json(argv, timeout, slot=slot, **more)
                 if not reads:
                     self._cache.clear()  # the next map uses the new data
                 return res
@@ -440,9 +460,18 @@ def make_extension(args, config, manager):
                         ) from None
                     raise HTTPException(status, msg) from None
 
-            async def run_data(argv, timeout=60.0, status=422):
-                worker = asyncio.create_task(asyncio.to_thread(self.data, argv, timeout))
+            async def run_data(argv, timeout=60.0, status=422, env=None):
+                worker = asyncio.create_task(asyncio.to_thread(self.data, argv, timeout, env=env))
                 return await finish_data(worker, status)
+
+            async def json_body(request) -> dict:
+                try:
+                    body = await request.json()
+                except (ValueError, RecursionError):
+                    raise HTTPException(400, "body must be JSON") from None
+                if not isinstance(body, dict):
+                    raise HTTPException(400, "body must be a JSON object")
+                return body
 
             async def terrain_request(action, lat, lon, radius):
                 # Always use an explicit centre. A station may have moved
@@ -558,6 +587,84 @@ def make_extension(args, config, manager):
 
             fetch_area.__annotations__["request"] = Request
             app.post("/api/rfmap/fetch")(fetch_area)
+
+            async def fetch_register(request: Request):
+                ident = (await json_body(request)).get("id")
+                if not isinstance(ident, str) or not re.fullmatch(r"[a-z]{2}-[a-z]{2,20}", ident):
+                    raise HTTPException(422, "no such register")
+                return await run_data(["rfmap-register", ident], FETCH_TIMEOUT_S, status=502)
+
+            fetch_register.__annotations__["request"] = Request
+            app.post("/api/rfmap/register")(fetch_register)
+
+            @app.get("/api/rfmap/wifi")
+            def wifi_card():
+                why = self.wifi.unavailable()
+                return {"available": why is None, "why": why}
+
+            async def count_wifi(request: Request):
+                from .rfmeasure import MeasureError
+
+                body = await json_body(request)
+                try:
+                    where = self.measurer.position(body)
+                    heard = await asyncio.to_thread(self.wifi.count)
+                except MeasureError as exc:
+                    raise HTTPException(exc.status, str(exc)) from None
+                except WifiError as exc:
+                    raise HTTPException(422, str(exc)) from None
+                kept = await run_data(
+                    ["rfmap-wifi-count", "--lat", f"{where['lat']:.6f}",
+                     "--lon", f"{where['lon']:.6f}", "--count", str(heard["networks"])]
+                )  # fmt: skip
+                return {**kept, "heard": heard["networks"], "position": where}
+
+            count_wifi.__annotations__["request"] = Request
+            app.post("/api/rfmap/wifi")(count_wifi)
+
+            @app.get("/api/rfmap/wigle")
+            def wigle_state():
+                return {"saved": wigle.saved() is not None}
+
+            @app.delete("/api/rfmap/wigle")
+            def wigle_forget():
+                return {"removed": wigle.forget(), "saved": False}
+
+            async def wigle_count(request: Request):
+                body = await json_body(request)
+                argv = where(body.get("lat"), body.get("lon"), str(body.get("radius") or "15k"))
+                if "--lat" not in argv:
+                    raise HTTPException(422, "no position: set the box's position or pick a spot")
+                given = "name" in body or "token" in body
+                try:
+                    name, token = (
+                        wigle.check(body.get("name"), body.get("token"))
+                        if given
+                        else wigle.saved() or wigle.check(None, None)
+                    )
+                except ValueError as exc:
+                    raise HTTPException(422, str(exc)) from None
+                res = await run_data(
+                    ["rfmap-wigle", *argv, "--tiles", str(WIGLE_TILES)],
+                    FETCH_TIMEOUT_S,
+                    status=502,
+                    env={"WIGLE_API_NAME": name, "WIGLE_API_TOKEN": token},
+                )
+                got = res["wigle"]
+                # A token that WiGLE took, even if the day's allowance ran out.
+                if (
+                    given
+                    and body.get("remember") is True
+                    and (got.get("asked") or not got["error"])
+                ):
+                    try:
+                        await asyncio.to_thread(wigle.remember, name, token)
+                    except OSError:
+                        res["remember_error"] = "The token could not be saved on the box."
+                return res
+
+            wigle_count.__annotations__["request"] = Request
+            app.post("/api/rfmap/wigle")(wigle_count)
 
             async def import_file(request: Request, kind: str, replace: bool = False):
                 if kind not in IMPORT_KINDS:

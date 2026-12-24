@@ -14,8 +14,9 @@ receive frequency:
                      front end sees (FM, DAB, TV, mobile): what pushes an
                      RTL-SDR or HackRF into intermodulation
 
-and a quietness score from them. WiFi density (counts only) adds to the
-2.4 / 5 GHz in-band layer and marks built-up areas.
+and a quietness score from them. WiFi density adds to the 2.4 / 5 GHz
+in-band layer: counted where somebody counted, else what such land use
+typically has, and nothing at all where neither is known.
 
 These are estimates to choose where to look. A spectrum measurement at the
 spot (`sdrdsp noisemap`) is what settles it.
@@ -29,6 +30,7 @@ from dataclasses import dataclass, field
 import numpy as np
 
 from ..propagation.terrain import (
+    VISIBILITY_STEP,
     VisibilityBudget,
     VisibilityLimit,
     distance_m,
@@ -46,8 +48,26 @@ P372 = {
 }
 GALACTIC = (52.0, 23.0)
 CATEGORY_CODE = {"quiet rural": 0, "rural": 1, "residential": 2, "city": 3}
+# WiFi networks per km2 that such a place typically has. An order of magnitude,
+# not a measurement: about one per household and business in Western Europe.
+WIFI_TYPICAL = {"quiet rural": 1.0, "rural": 30.0, "residential": 1000.0, "city": 3000.0}
+WIFI_BANDS = ((2.4e9, 2.5e9), (5.15e9, 5.85e9))
 CITY_LANDUSE = {"industrial", "commercial", "retail"}
 MAX_VISIBILITY_MASKS = 4096
+# A transmitter weaker than this everywhere on the map changes nothing: the
+# front end starts to suffer at -45 dBm in total, a channel is taken at -85.
+FAINT_DBM = -65.0
+FAINT_INBAND_DBM = -110.0
+# Base stations are built low and tilted down for a cell of a few km. Beyond
+# their near surroundings they fade with 35 dB per decade, not 20, the next cells
+# take over, and right below the mast the beam passes overhead.
+MOBILE_BELOW_M = 100.0
+MOBILE_NEAR_M = 300.0
+MOBILE_EXTRA_DB = 15.0
+MOBILE_REACH_M = 5000.0
+SHADOW_DB = 25.0  # rough diffraction loss behind terrain
+COARSE_CELLS = 21  # shadows of a transmitter far outside the map
+COARSE_STEP_M = 200.0
 
 
 def _check_mask_capacity(used: int) -> None:
@@ -65,12 +85,60 @@ class VisibilityCache:
         # budget. This bounds array storage to 32 MB, even on very small maps.
         self._masks: dict[tuple, np.ndarray] = {}
 
-    def mask(self, site, grid, lat, lon, rx_agl):
-        key = (site, grid, rx_agl)
+    def mask(self, site, grid, rx_agl):
+        """1 where the site is in view, 0 in its shadow, on grid (lat, lon, radius, cells)."""
+        work = _shadow_grid(site, grid)
+        key = (site, work, rx_agl)
         if key not in self._masks:
             _check_mask_capacity(len(self._masks))
-            self._masks[key] = visible_from(self.dem, site, lat, lon, rx_agl, budget=self.budget)
-        return self._masks[key]
+            self._masks[key] = visible_from(
+                self.dem,
+                site,
+                *grid_around(*work),
+                rx_agl,
+                _shadow_step(site, grid),
+                budget=self.budget,
+            )
+        return _resample(self._masks[key], grid[3])
+
+
+def _off_map(lat, lon, lat0: float, lon0: float, radius: float) -> np.ndarray:
+    """Metres from points to the nearest edge of the map, 0 on it."""
+    x, y = _local(lat0, lon0)(lat, lon)
+    return np.hypot(np.maximum(np.abs(x) - radius, 0), np.maximum(np.abs(y) - radius, 0))
+
+
+def _far(site, grid) -> bool:
+    lat0, lon0, radius, _ = grid
+    return bool(_off_map(site[0], site[1], lat0, lon0, radius) > radius / 2)
+
+
+def _shadow_step(site, grid) -> float:
+    """Metres between the terrain heights looked up along a path: an eighth of a cell."""
+    if _far(site, grid):
+        return COARSE_STEP_M
+    return max(VISIBILITY_STEP, 2 * grid[2] / (grid[3] - 1) / 8)
+
+
+def _shadow_grid(site, grid) -> tuple:
+    """A transmitter well outside the map throws shadows much larger than its
+    cells: one coarse grid does, for every map and band of the request."""
+    lat0, lon0, radius, cells = grid
+    if cells > COARSE_CELLS and _far(site, grid):
+        return (lat0, lon0, radius, COARSE_CELLS)
+    return grid
+
+
+def _resample(mask: np.ndarray, cells: int) -> np.ndarray:
+    n = mask.shape[0]
+    if n == cells:
+        return mask.astype(float)
+    at = np.linspace(0, n - 1, cells)
+    low = np.minimum(at.astype(int), n - 2)
+    part = at - low
+    m = mask.astype(float)
+    rows = m[low] * (1 - part)[:, None] + m[low + 1] * part[:, None]
+    return rows[:, low] * (1 - part) + rows[:, low + 1] * part
 
 
 def fam_db(category: str, freq: float) -> float:
@@ -88,7 +156,10 @@ class Scene:
     emitters: list[dict] = field(default_factory=list)
     lines: list[dict] = field(default_factory=list)
     areas: list[dict] = field(default_factory=list)
-    wifi: list[dict] = field(default_factory=list)  # {"lat", "lon", "count", "area_km2"?}
+    # {"lat", "lon", "count"} heard there; with "area_km2" a total over that square.
+    wifi: list[dict] = field(default_factory=list)
+    # (south, west, north, east) boxes whose land use is known; None: everywhere.
+    covered: list[tuple] | None = None
 
     # Separate from emitters: never assign power or assume activity from a directory.
     repeaters: list[dict] = field(default_factory=list)
@@ -110,26 +181,76 @@ def _strong(emitter: dict) -> bool:
     )
 
 
-def check_visibility(scene: Scene, lat0: float, lon0: float, radius: float, grids) -> None:
+def _carrier(e: dict) -> float:
+    lo, hi = e["bands"][0]
+    return (lo + hi) / 2
+
+
+def _power(e: dict, dist: np.ndarray) -> np.ndarray:
+    """Received power (dBm, isotropic antenna, at the transmitter's own
+    frequency) without terrain."""
+    d = np.maximum(dist, MOBILE_BELOW_M if e["kind"] == "mobile" else 30.0)
+    f = _carrier(e)
+    p = e.get("eirp_dbm", 50.0) - 20 * np.log10(4 * math.pi * d * f / 299_792_458.0)
+    if e["kind"] == "mobile":
+        p = p - MOBILE_EXTRA_DB * np.log10(np.maximum(d / MOBILE_NEAR_M, 1.0))
+    return p
+
+
+def _shaded(e: dict) -> bool:
+    """Whether terrain shadows are worth working out. Not for base stations:
+    there are thousands, each for its own surroundings."""
+    return e["kind"] != "mobile"
+
+
+def relevant(scene: Scene, lat0: float, lon0: float, radius: float, freq: float) -> list[dict]:
+    """The transmitters that can matter on this map at this frequency."""
+    out = []
+    if not scene.emitters:
+        return out
+    places = np.array([(e["lat"], e["lon"]) for e in scene.emitters], float)
+    aways = _off_map(places[:, 0], places[:, 1], lat0, lon0, radius)
+    for e, away in zip(scene.emitters, aways, strict=True):
+        if e["kind"] == "mobile" and away > MOBILE_REACH_M:
+            continue
+        on_band = _on_band(e, freq)
+        if not (on_band or _strong(e)):
+            continue
+        level = float(_power(e, away))
+        if on_band:
+            level += 20 * math.log10(_carrier(e) / freq)
+        if level >= (FAINT_INBAND_DBM if on_band else FAINT_DBM):
+            out.append(e)
+    return out
+
+
+def check_visibility(scene: Scene, lat0: float, lon0: float, radius: float, grids) -> int:
     """Price every distinct site/grid before reading a single terrain profile.
+    Returns the samples it will take.
 
     All dashboard bands share a centre, radius and antenna heights. The real
     cache still enforces its own limits independently of this dry run.
     """
     budget = VisibilityBudget()
     seen = set()
+    points = {}
     for cells, freqs in grids:
-        lat, lon = grid_around(lat0, lon0, radius, cells)
-        for e in scene.emitters:
-            if not (_strong(e) or any(_on_band(e, freq) for freq in freqs)):
+        for e in (e for freq in freqs for e in relevant(scene, lat0, lon0, radius, freq)):
+            if not _shaded(e):
                 continue
-            key = (e["lat"], e["lon"], cells)
-            if key in seen:
+            site = (e["lat"], e["lon"])
+            grid = (lat0, lon0, radius, cells)
+            work = _shadow_grid(site, grid)
+            if (site, work) in seen:
                 continue
             _check_mask_capacity(len(seen))
-            dist = distance_m(e["lat"], e["lon"], lat, lon)
-            budget.reserve(visibility_samples(dist) * lat.size)
-            seen.add(key)
+            if work not in points:
+                points[work] = grid_around(*work)
+            lat, lon = points[work]
+            step = _shadow_step(site, grid)
+            budget.reserve(visibility_samples(distance_m(*site, lat, lon), step) * lat.size)
+            seen.add((site, work))
+    return VisibilityBudget().remaining - budget.remaining
 
 
 @dataclass
@@ -143,7 +264,8 @@ class RFMap:
     noise_db: np.ndarray  # power sum of man-made, lines and galactic
     inband_dbm: np.ndarray  # strongest in-band transmitter, isotropic antenna
     overload_dbm: np.ndarray  # total strong-signal power
-    wifi_per_km2: np.ndarray
+    wifi_per_km2: np.ndarray  # counted or typical; NaN: not known
+    wifi_counted: np.ndarray  # counted only; NaN: nobody counted here
     score: np.ndarray  # 0 (bad) .. 1 (quiet)
     cell_m: float
     centre: tuple[float, float]
@@ -213,6 +335,8 @@ def line_noise_db(kind: str, kv: float, dist_m, freq: float) -> np.ndarray:
         k, slope = 32.0, 15.0  # pantograph arcing reaches higher in frequency
     elif kind == "substation":
         k, slope = 30.0, 20.0
+    elif kind in ("wind_turbine", "solar_plant"):
+        k, slope = 28.0, 15.0  # power electronics: switching noise, strongest on HF
     else:
         k = 42.0 if kv >= 220 else (34.0 if kv >= 100 else 24.0)
         slope = 20.0
@@ -286,61 +410,98 @@ def build(scene: Scene, lat0: float, lon0: float, freq: float, radius: float = 1
 
     # Transmitters: in-band power and front-end overload.
     inband = np.full(LA.shape, -200.0)
-    overload = np.full(LA.shape, -200.0)
-    for e in scene.emitters:
-        bands = e.get("bands", [])
-        on_band = _on_band(e, freq)
-        strong = _strong(e)
-        if not (on_band or strong):
-            continue
+    strong_mw = np.full(LA.shape, 1e-20)
+    for e in relevant(scene, lat0, lon0, radius, freq):
         ex, ey = xy(e["lat"], e["lon"])
-        d = np.maximum(np.hypot(px - ex, py - ey), 30.0)
-        f_e = float(np.mean(bands[0]))
-        p = e.get("eirp_dbm", 50.0) - 20 * np.log10(4 * math.pi * d * f_e / 299_792_458.0)
-        if visibility is not None:
+        p = _power(e, np.hypot(px - ex, py - ey))
+        if visibility is not None and _shaded(e):
             site = (e["lat"], e["lon"], emitter_agl)
-            vis = visibility.mask(site, (lat0, lon0, radius, cells), LA, LO, rx_agl)
-            p = np.where(vis, p, p - 25.0)  # rough diffraction shadow
-        if on_band:
-            pf = p + 20 * math.log10(f_e / freq)  # same EIRP at the receive frequency
+            in_view = visibility.mask(site, (lat0, lon0, radius, cells), rx_agl)
+            p = p - SHADOW_DB * (1 - in_view)
+        if _on_band(e, freq):
+            # Same EIRP at the receive frequency.
+            pf = p + 20 * math.log10(_carrier(e) / freq)
             inband = np.maximum(inband, pf)
-        if strong:
-            overload = _psum(overload, p)
+        if _strong(e):
+            strong_mw += 10 ** (p / 10)
+    overload = 10 * np.log10(strong_mw)
 
-    # WiFi density (networks per km^2).
-    wifi = np.zeros(LA.shape)
-    for w in scene.wifi:
-        wx, wy = xy(w["lat"], w["lon"])
-        i = round((float(py[0, 0]) - float(wy)) / cell)
-        j = round((float(wx) - float(px[0, 0])) / cell)
-        if 0 <= i < cells and 0 <= j < cells:
-            wifi[i, j] += (
-                w.get("count", 1)
-                / max(w.get("area_km2", (cell / 1000) ** 2), 1e-6)
-                * (cell / 1000) ** 2
-            )
-    wifi = _blur(wifi, 1) / (cell / 1000) ** 2
-    if any(lo <= freq <= hi for lo, hi in [(2.4e9, 2.5e9), (5.15e9, 5.85e9)]):
-        inband = np.maximum(
-            inband, np.where(wifi > 0, -90 + 10 * np.log10(np.maximum(wifi, 1e-3)), -200)
-        )
+    wifi, counted = _wifi_density(scene, cat, LA, LO, (px, py), xy, cell)
+    if _wifi_band(freq):
+        level = -90 + 10 * np.log10(np.maximum(np.nan_to_num(wifi), 1e-3))
+        inband = np.maximum(inband, np.where(np.nan_to_num(wifi) > 0, level, -200))
 
     noise = _psum(manmade, lines, np.full(LA.shape, galactic_db(freq)))
     score = score_of(noise, overload, inband, freq)
     return RFMap(
-        LA, LO, freq, cat, manmade, lines, noise, inband, overload, wifi, score, cell, (lat0, lon0)
-    )
+        LA, LO, freq, cat, manmade, lines, noise, inband, overload, wifi, counted, score, cell,
+        (lat0, lon0),
+    )  # fmt: skip
+
+
+def _wifi_band(freq: float) -> bool:
+    return any(lo <= freq <= hi for lo, hi in WIFI_BANDS)
+
+
+def _typical_wifi(scene: Scene, cat: np.ndarray, lat: np.ndarray, lon: np.ndarray) -> np.ndarray:
+    """Networks per km2 by land use, NaN where the land use is not known."""
+    names = {v: k for k, v in CATEGORY_CODE.items()}
+    typical = np.array([WIFI_TYPICAL[names[c]] for c in range(len(names))])[cat]
+    if scene.covered is None:
+        known = np.full(cat.shape, bool(scene.areas))
+    else:
+        known = np.zeros(cat.shape, bool)
+        for south, west, north, east in scene.covered:
+            known |= (lat >= south) & (lat <= north) & (lon >= west) & (lon <= east)
+    return np.where(known, typical, np.nan)
+
+
+def _wifi_density(scene: Scene, cat, LA, LO, at, xy, cell) -> tuple[np.ndarray, np.ndarray]:
+    """(networks per km2 as far as known, the counted part of it).
+
+    A total over a square (WiGLE) stands for that square: it is spread over
+    the cells like the typical density, so the houses get it and not the
+    fields. What was heard while passing by is at least that many: it can
+    raise the density of its cell, never lower it.
+    """
+    px, py = at
+    km2 = (cell / 1000) ** 2
+    typical = _typical_wifi(scene, cat, LA, LO)
+    tiles = np.full(cat.shape, np.nan)
+    heard = np.zeros(cat.shape)
+    for w in scene.wifi:
+        count = float(w.get("count", 1))
+        if not count > 0:
+            continue  # nobody was there, or nothing was heard: no knowledge
+        wx, wy = (float(v) for v in xy(w["lat"], w["lon"]))
+        if w.get("area_km2"):
+            half = 500 * math.sqrt(w["area_km2"])
+            inside = (np.abs(px - wx) <= half) & (np.abs(py - wy) <= half)
+            if inside.any():
+                weight = typical[inside]
+                weight = weight if np.isfinite(weight).all() else np.ones(weight.shape)
+                share = count / w["area_km2"] * weight / weight.mean()
+                tiles[inside] = np.fmax(tiles[inside], share)
+                continue
+        i = round((float(py[0, 0]) - wy) / cell)
+        j = round((wx - float(px[0, 0])) / cell)
+        if 0 <= i < cat.shape[0] and 0 <= j < cat.shape[1]:
+            heard[i, j] += count
+    heard = np.where(heard > 0, heard / km2, np.nan)
+    known = np.where(np.isfinite(tiles), tiles, typical)
+    return np.fmax(known, heard), np.fmax(tiles, heard)
 
 
 def score_of(noise, overload, inband, freq: float) -> np.ndarray:
     """0 (bad) .. 1 (quiet): noise against the quietest place possible at this
     frequency, front-end overload and in-band occupancy."""
     floor = float(_psum(fam_db("quiet rural", freq), galactic_db(freq)))
-    penalty = (
-        np.clip((noise - floor) / 20, 0, 1.5)
-        + np.clip((overload + 45) / 30, 0, 1)
-        + np.where(inband > -85, 0.3, 0.0)
+    # One transmitter takes one channel. WiFi fills its whole band, the more so
+    # the more networks there are: from a lone farm to a town centre.
+    occupied = (
+        np.clip((inband + 90) / 30, 0, 1) if _wifi_band(freq) else np.where(inband > -85, 0.3, 0.0)
     )
+    penalty = np.clip((noise - floor) / 20, 0, 1.5) + np.clip((overload + 45) / 30, 0, 1) + occupied
     return np.clip(1 - penalty / 2, 0, 1)
 
 

@@ -5,9 +5,10 @@ python3 -m sdrdsp rfmap fetch --radius 15k                     # OpenStreetMap v
 python3 -m sdrdsp rfmap query --lat 46.5 --lon 7 > area.overpassql   # offline box: run it elsewhere
 python3 -m sdrdsp rfmap import overpass area.json              # ... and import the answer
 python3 -m sdrdsp rfmap data                                   # what is kept; rfmap forget AREA
+python3 -m sdrdsp rfmap register ch-broadcast                  # Swiss radio and TV transmitters (OFCOM)
 python3 -m sdrdsp rfmap import transmitters sites.csv          # name,lat,lon,freq_mhz,erp_kw,kind
 python3 -m sdrdsp rfmap import opencellid cells.csv
-python3 -m sdrdsp rfmap import wigle my-wigle-export.csv       # counts only are kept
+python3 -m sdrdsp rfmap import wigle WigleWifi_....csv.gz      # counts only are kept
 python3 -m sdrdsp rfmap wigle-api --tiles 5                    # $WIGLE_API_NAME / $WIGLE_API_TOKEN
 python3 -m sdrdsp rfmap map --freq 145M --svg noise.svg --tif score.tif
 python3 -m sdrdsp rfmap sites --freq 145M --count 5
@@ -31,7 +32,7 @@ from .. import site
 from ..context.store import Store
 from ..inventions._common import rounded
 from ..units import parse_hz
-from . import hearham, model, repeaters, sources, store
+from . import hearham, model, registers, repeaters, sources, store
 
 
 def _print(obj) -> None:
@@ -42,21 +43,17 @@ def _folder(args) -> Path:
     return Store(args.dir).dir / "rfmap"
 
 
-def _save(folder: Path, name: str, data) -> Path:
-    folder.mkdir(parents=True, exist_ok=True)
-    p = folder / name
-    tmp = p.with_suffix(".part")
-    tmp.write_text(json.dumps(data))
-    tmp.replace(p)
-    return p
-
-
 def load_scene(folder: Path, bounds: dict | None = None) -> model.Scene:
     """Everything in the store; with bounds, only the fetched areas that overlap them."""
     sc = model.Scene()
     osm = store.overpass_elements(folder, bounds)
     if osm["elements"]:
         sc.merge(sources.parse_overpass(osm))
+    sc.covered = [
+        (m["south"], m["west"], m["north"], m["east"])
+        for m in store.areas(folder)
+        if store._overlaps(m, bounds)
+    ]
 
     def near(r, margin):
         # Imports may hold a whole country: keep what matters for this map
@@ -80,13 +77,15 @@ def load_scene(folder: Path, bounds: dict | None = None) -> model.Scene:
         if near(r, 0):
             listings.setdefault(repeaters.key(r), r)
     sc.repeaters.extend(listings.values())
-    for name in ("transmitters.json", "opencellid.json"):
-        p = folder / name
-        if p.is_file():
-            sc.emitters.extend(r for r in json.loads(p.read_text()) if near(r, 1.0))
-    p = folder / "wifi.json"
-    if p.is_file():
-        sc.wifi.extend(r for r in json.loads(p.read_text()) if near(r, 0.0))
+    cells = [r for r in store._read(folder / "opencellid.json", []) or [] if near(r, 1.0)]
+    official = [r for r in registers.emitters(folder) if near(r, 1.0)]
+    sc.emitters = registers.without_guesses(sc.emitters + cells, official) + official
+    # Your own list stands as you wrote it.
+    own = store._read(folder / "transmitters.json", []) or []
+    sc.emitters.extend(r for r in own if near(r, 1.0))
+    for name, margin in (("wifi.json", 0.0), ("wifi_tiles.json", 0.5)):
+        # A tile's centre may lie outside a map that it reaches into.
+        sc.wifi.extend(r for r in store._read(folder / name, []) or [] if near(r, margin))
     return sc
 
 
@@ -232,9 +231,8 @@ def cmd_rfmap(args) -> int:
             return 2
         kind, path = args.inputs
         try:
-            text = repeaters.read_csv(Path(path)) if kind == "repeaters" else Path(path).read_text()
-            res = store.import_text(folder, kind, text, args.replace)
-        except ValueError as exc:
+            res = store.import_file(folder, kind, Path(path), args.replace)
+        except (OSError, ValueError) as exc:
             print(str(exc), file=sys.stderr)
             return 2
         print(
@@ -245,9 +243,23 @@ def cmd_rfmap(args) -> int:
     if a == "data":
         _print(store.summary(folder))
         return 0
+    if a == "register":
+        if len(args.inputs) != 1:
+            print("register needs one of " + ", ".join(registers.REGISTERS), file=sys.stderr)
+            return 2
+        try:
+            _print(registers.fetch(folder, args.inputs[0]))
+        except (OSError, ValueError) as exc:
+            print(str(exc), file=sys.stderr)
+            return 2
+        return 0
     if a == "forget":
         if len(args.inputs) != 1:
-            print("forget needs an area name or transmitters, opencellid, wifi", file=sys.stderr)
+            print(
+                "forget needs an area name or "
+                + ", ".join((*store.IMPORT_FILES, *registers.REGISTERS)),
+                file=sys.stderr,
+            )
             return 2
         gone = store.remove(folder, args.inputs[0])
         print(("forgot " if gone else "nothing called ") + args.inputs[0], file=sys.stderr)
@@ -274,10 +286,11 @@ def cmd_rfmap(args) -> int:
                 file=sys.stderr,
             )
             return 2
-        recs = sources.wigle_counts(bbox, args.tiles, name, token)
-        _save(folder, "wifi.json", recs)
-        _print({"tiles": len(recs), "networks": sum(r["count"] for r in recs)})
-        return 0
+        got = store.fetch_wigle(folder, lat, lon, radius, args.tiles, name, token)
+        _print({k: got[k] for k in ("tiles", "wanted", "networks")})
+        if got["error"]:
+            print(got["error"], file=sys.stderr)
+        return 1 if got["error"] else 0
     scene = load_scene(
         folder, {"south": bbox[0], "west": bbox[1], "north": bbox[2], "east": bbox[3]}
     )
@@ -367,13 +380,16 @@ def add_parser(sub) -> None:
             "import",
             "data",
             "forget",
+            "register",
             "wigle-api",
             "map",
             "sites",
             "tdoa",
         ],
     )
-    p.add_argument("inputs", nargs="*", help="import: TYPE FILE; forget: AREA or KIND")
+    p.add_argument(
+        "inputs", nargs="*", help="import: TYPE FILE; register: ID; forget: AREA, ID or KIND"
+    )
     p.add_argument(
         "--replace",
         action="store_true",
@@ -402,6 +418,7 @@ def add_parser(sub) -> None:
             "overload_dbm",
             "manmade_db",
             "wifi_per_km2",
+            "wifi_counted",
         ],
     )
     p.add_argument("--svg", help="map: write an SVG")

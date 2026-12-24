@@ -601,3 +601,17 @@ def test_every_panel_names_a_page_and_the_tabs_agree():
     site = (root / "tools/make_site.py").read_text()
     listed = re.search(r"^PAGES = (\(.*\))$", site, re.M)
     assert listed and ast.literal_eval(listed.group(1)) == tuple(extensions.PAGES)
+
+
+def test_a_page_lists_its_panels_in_the_order_of_the_guide():
+    """Look first, set up later. A panel nobody placed follows its neighbour."""
+    from sdrbox import extensions
+
+    found = ["store.js", "calibration.js", "clockref.js", "spectrum.js", "gain.js",
+             "rfmap.js", "survey.js", "extra.js", "tracks.js"]  # fmt: skip
+    assert extensions.in_page_order(found) == [
+        "store.js", "spectrum.js", "rfmap.js", "survey.js", "extra.js", "tracks.js",
+        "gain.js", "calibration.js", "clockref.js",
+    ]  # fmt: skip
+    assert extensions.in_page_order(["clockref.js", "gain.js"]) == ["gain.js", "clockref.js"]
+    assert extensions.in_page_order([]) == []
