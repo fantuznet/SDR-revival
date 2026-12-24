@@ -70,6 +70,36 @@ def test_catalogue_is_sane_on_every_device():
             assert center - rate / 2 <= prof.start_freq <= center + rate / 2, (prof.id, dtype)
 
 
+def usable(pid, dtype):
+    center, rate = ow.fit(ow.CATALOGUE[pid], ow.DEVICE_TYPES[dtype])
+    return center - rate * 0.45, center + rate * 0.45
+
+
+@pytest.mark.parametrize(
+    "pids, low, high",
+    [
+        (("fm-low", "fm", "fm-high"), 87_500_000, 108_000_000),
+        (("airband", "airband-high", "acars"), 118_000_000, 137_000_000),
+    ],
+)
+@pytest.mark.parametrize("dtype", ["airspy", "hackrf", "bladerf"])
+def test_wide_bands_are_covered_without_a_gap(pids, low, high, dtype):
+    reached = low
+    for start, end in sorted(usable(pid, dtype) for pid in pids):
+        assert start <= reached
+        reached = max(reached, end)
+    assert reached >= high
+
+
+def test_documented_groups_match_the_catalogue():
+    text = (Path(__file__).parents[2] / "docs/openwebrx-devices.md").read_text()
+    for group in ow.GROUPS:
+        want = {p.id for p in ow.CATALOGUE.values() if p.group == group}
+        if want:  # utility bands come from the regions
+            row = next(ln for ln in text.splitlines() if ln.startswith(f"| `{group}` |"))
+            assert set(row.split("`")[3].split()) == want, group
+
+
 # -- the openwebrx: section ---------------------------------------------------
 
 
@@ -328,8 +358,8 @@ def test_render_unknown_driver_and_profile():
     st, spec = station({"driver": "rtlsdr"}, **owrx(["2m"]))
     with pytest.raises(ow.RenderError, match="no OpenWebRX\\+ type"):
         ow.render_device(st, spec, Device("weird", "1"), ow.BridgeConfig())
-    st, spec = station({"driver": "rtlsdr"}, **owrx(["11m"]))
-    with pytest.raises(ow.RenderError, match="unknown profile '11m'"):
+    st, spec = station({"driver": "rtlsdr"}, **owrx(["no-such-band"]))
+    with pytest.raises(ow.RenderError, match="unknown profile 'no-such-band'"):
         ow.render_device(st, spec, RTL, ow.BridgeConfig())
 
 
@@ -523,7 +553,7 @@ def test_bridge_writes_on_start_and_stop(setup):
     assert "40m" not in airspy["profiles"] and "fm" in airspy["profiles"]
     st = bridge.status()
     assert [(d["device"], d["station"]) for d in st["devices"]] == [("airspy", "wide")]
-    assert st["devices"][0]["profiles"][:4] == ["12m", "cb", "10m", "6m"]
+    assert st["devices"][0]["profiles"][:5] == ["12m", "11m", "cb", "10m", "6m"]
     assert st["last_restart"]["ok"] is True and st["errors"] == []
     manager.stop_station("wide")
     assert wait_for(lambda: len(runner.calls) == 2)

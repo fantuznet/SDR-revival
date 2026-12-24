@@ -150,9 +150,16 @@ CATALOGUE: dict[str, Profile] = {
     for p in (
         # HF and below: an RTL-SDR Blog V3 in direct sampling, a HackRF, or a
         # radio behind an upconverter (SpyVerter, Ham It Up).
+        _p("2200m", "2200 m", "135.7k", "137.8k", "136k", "usb", 100, _HAM),
+        _p("lw", "LW broadcast", "148.5k", "283.5k", "198k", "am", 9000, _BC),
+        _p("630m", "630 m", "472k", "479k", "474.2k", "usb", 100, _HAM),
         _p("mw", "MW broadcast", "531k", "1602k", "1000k", "am", 9000, _BC),
         _p("160m", "160 m", "1.81M", "2.0M", "1.84M", "lsb", 500, _HAM),
+        _p("120m", "120 m broadcast", "2.3M", "2.495M", "2.4M", "am", 5000, _BC),
+        _p("90m", "90 m broadcast", "3.2M", "3.4M", "3.3M", "am", 5000, _BC),
         _p("80m", "80 m", "3.5M", "3.8M", "3.65M", "lsb", 500, _HAM),
+        _p("75m", "75 m broadcast", "3.9M", "4.0M", "3.955M", "am", 5000, _BC),
+        _p("60m-bc", "60 m broadcast", "4.75M", "4.995M", "4.885M", "am", 5000, _BC),
         _p("60m", "60 m", "5.3515M", "5.3665M", "5.357M", "usb", 500, _HAM),
         _p("49m", "49 m broadcast", "5.9M", "6.2M", "6.07M", "am", 5000, _BC),
         _p("40m", "40 m", "7.0M", "7.2M", "7.1M", "lsb", 500, _HAM),
@@ -161,17 +168,27 @@ CATALOGUE: dict[str, Profile] = {
         _p("31m", "31 m broadcast", "9.4M", "9.9M", "9.6M", "am", 5000, _BC),
         _p("30m", "30 m", "10.1M", "10.15M", "10.136M", "usb", 500, _HAM),
         _p("25m", "25 m broadcast", "11.6M", "12.1M", "11.8M", "am", 5000, _BC),
+        _p("22m", "22 m broadcast", "13.57M", "13.87M", "13.7M", "am", 5000, _BC),
         _p("20m", "20 m", "14.0M", "14.35M", "14.2M", "usb", 500, _HAM),
         _p("19m", "19 m broadcast", "15.1M", "15.8M", "15.4M", "am", 5000, _BC),
+        _p("16m", "16 m broadcast", "17.48M", "17.9M", "17.7M", "am", 5000, _BC),
         _p("17m", "17 m", "18.068M", "18.168M", "18.13M", "usb", 500, _HAM),
+        _p("15m-bc", "15 m broadcast", "18.9M", "19.02M", "18.95M", "am", 5000, _BC),
         _p("15m", "15 m", "21.0M", "21.45M", "21.3M", "usb", 500, _HAM),
+        _p("13m", "13 m broadcast", "21.45M", "21.85M", "21.6M", "am", 5000, _BC),
         _p("12m", "12 m", "24.89M", "24.99M", "24.94M", "usb", 500, _HAM),
+        _p("11m", "11 m broadcast", "25.67M", "26.1M", "25.8M", "am", 5000, _BC),
         _p("cb", "CB 27 MHz", "26.965M", "27.405M", "27.185M", "am", 10000, _PMR),
         _p("10m", "10 m", "28.0M", "29.7M", "28.5M", "usb", 500, _HAM),
         # VHF and up: every radio here (Airspy from 24 MHz, bladeRF from 300 MHz).
         _p("6m", "6 m", "50.0M", "52.0M", "50.15M", "usb", 500, _HAM),
+        _p("4m", "4 m", "70.0M", "70.5M", "70.2M", "usb", 500, _HAM),
+        # A window is 10 MHz at most, so FM and the airband come in parts.
+        _p("fm-low", "FM broadcast 87.5-96.5", "87.5M", "96.5M", "92.0M", "wfm", 50000, _BC),
         _p("fm", "FM broadcast", "87.5M", "108.0M", "98.0M", "wfm", 50000, _BC),
+        _p("fm-high", "FM broadcast 99-108", "99.0M", "108.0M", "104.0M", "wfm", 50000, _BC),
         _p("airband", "Airband", "118.0M", "137.0M", "121.5M", "am", 8330, _AIR),
+        _p("airband-high", "Airband 127-136", "127.0M", "136.0M", "132.0M", "am", 8330, _AIR),
         _p("acars", "ACARS / VDL2 131-137 MHz", "131.4M", "137.0M", "131.725M", "am", 8330, _AIR),
         _p(
             "wxsat",
@@ -254,6 +271,7 @@ CATALOGUE: dict[str, Profile] = {
             _HAM,
         ),
         _p("ism2400", "ISM 2.4 GHz", "2400M", "2483.5M", "2440M", "nfm", 25000, _ISM),
+        _p("9cm", "9 cm 3400-3475", "3400M", "3475M", "3400.1M", "usb", 500, _HAM),
         _p("6cm", "6 cm 5650-5850", "5650M", "5850M", "5760.1M", "usb", 500, _HAM),
         _p("ism5800", "ISM 5.8 GHz / FPV video", "5725M", "5875M", "5800M", "wfm", 100000, _ISM),
     )

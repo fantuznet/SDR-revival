@@ -299,9 +299,9 @@ European allocations, listed by frequency:
 
 | Group | Bands |
 | --- | --- |
-| `ham` | `160m 80m 60m 40m 30m 20m 17m 15m 12m 10m 6m 2m 2m-ssb aprs 70cm 70cm-rpt 23cm 13cm 6cm` |
-| `broadcast` | `mw 49m 41m 31m 25m 19m fm dab` |
-| `aviation` | `hf-aero airband acars adsb` |
+| `ham` | `2200m 630m 160m 80m 60m 40m 30m 20m 17m 15m 12m 10m 6m 4m 2m 2m-ssb aprs 70cm 70cm-rpt 23cm 13cm 9cm 6cm` |
+| `broadcast` | `lw mw 120m 90m 75m 60m-bc 49m 41m 31m 25m 22m 19m 16m 15m-bc 13m 11m fm-low fm fm-high dab` |
+| `aviation` | `hf-aero airband airband-high acars adsb` |
 | `marine` | `marine` (VHF channels and AIS) |
 | `pmr` | `cb pmr446` |
 | `ism` | `ism433 ism868 ism2400 ism5800` |
@@ -315,9 +315,18 @@ profiles:` may add `group:` to join a group. For each device sdrbox picks
 the smallest of the device's good sample rates that covers the band (at most
 10 MS/s, which a small box can still compute waterfalls for). A band wider
 than that is covered around the start frequency, kept inside the band
-edges. A profile can instead fix `center` and `rate`. Any other key in a
-profile (`initial_squelch_level`, `waterfall_levels`, ...) is copied into
-OpenWebRX+ as it is.
+edges. On a radio that does 10 MS/s, `fm-low`, `fm` and `fm-high` together
+cover 87.5-108 MHz, and `airband` with `airband-high` and `acars` covers
+118-137 MHz; an RTL-SDR shows only a part of each. A profile can instead fix
+`center` and `rate`. Any other key in a profile (`initial_squelch_level`,
+`waterfall_levels`, ...) is copied into OpenWebRX+ as it is.
+
+Take your time when browsing many bands. OpenWebRX+ (1.2.133) counts band
+changes less than 10 seconds apart, and four or five quick ones in a row make
+it treat you as a robot: it bans your address for 12 hours. Restarting the
+container lifts the ban. On a receiver that only you can reach, you can turn
+this off in OpenWebRX+ under **Settings → General settings**, "Detect and ban
+bots trying to connect".
 
 ### Converters
 
