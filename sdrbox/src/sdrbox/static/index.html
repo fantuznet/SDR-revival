@@ -55,6 +55,16 @@
   #jump a { font-size: 12px; padding: 7px 10px; white-space: nowrap; }
   #jump a[aria-current] { background: var(--bg); color: var(--text); }
   #jump a:hover { text-decoration: underline; }
+  /* Live spectrum: trace, waterfall and the overview strip above them. */
+  #sp-trace, #sp-wf { width: 100%; display: block; touch-action: pan-y; }
+  #sp-trace { height: 160px; border-radius: 6px 6px 0 0; background: #0b0e13; }
+  #sp-wf { height: 260px; border-radius: 0 0 6px 6px; background: #000; image-rendering: pixelated; }
+  #sp-cursor { position: absolute; top: 4px; right: 8px; color: #cfd6e4; pointer-events: none; }
+  #sp-zoom { align-items: center; }
+  #sp-zoom button { flex: none; min-width: 32px; height: 30px; padding: 0 8px; }
+  #sp-over { flex: 1; min-width: 80px; height: 30px; border-radius: 6px; background: #0b0e13; touch-action: pan-y; cursor: crosshair; }
+  .sp-ticks { position: relative; height: 18px; overflow: hidden; }
+  .sp-ticks span { position: absolute; translate: -50%; white-space: nowrap; font-variant-numeric: tabular-nums; }
   /* Give the map a square of its own, with controls beside it when they fit. */
   #rm-card { container-type: inline-size; }
   #rm-tools, #rm-display { min-width: 0; overflow-wrap: anywhere; }
@@ -130,6 +140,11 @@
     #stations .st-job { grid-area: job; }
     #stations .st-act { grid-area: act; display: flex; flex-wrap: wrap; gap: 6px; white-space: normal; }
     #stations .st-act .slot { display: none; }
+    #clk-radios tr:has(th) { display: none; }
+    #clk-radios tr { display: block; border-bottom: 1px solid var(--line); padding: 6px 0; }
+    #clk-radios td { display: block; border: 0; padding: 3px 4px; }
+    #clk-radios td[data-label]:not(:first-child)::before { content: attr(data-label) ": "; color: var(--muted); font-size: 12px; }
+    #clk-radios td:first-child { display: flex; justify-content: space-between; align-items: center; font-weight: 600; }
   }
 </style>
 </head>

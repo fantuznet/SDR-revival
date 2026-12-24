@@ -26,7 +26,7 @@ from . import capabilities, health
 from .commands import DECODERS
 from .config import RUN_TYPES
 from .editor import EditError, StationsFile
-from .extensions import PAGES, Extension
+from .extensions import PAGES, Extension, in_page_order
 from .leases import DeviceBusy
 from .manager import Manager, StationError
 
@@ -563,9 +563,9 @@ def create_app(
     panel_pages = {
         f"/static/{e.home_script}": "home" for e in extensions if getattr(e, "home_script", None)
     }
-    panel_pages.update(
-        {f"/static/{e.script}": getattr(e, "page", "home") for e in extensions if e.script}
-    )
+    for page in PAGES:
+        scripts = [e.script for e in extensions if e.script and getattr(e, "page", "home") == page]
+        panel_pages.update({f"/static/{s}": page for s in in_page_order(scripts)})
 
     def status_payload() -> dict:
         snap = manager.snapshot()

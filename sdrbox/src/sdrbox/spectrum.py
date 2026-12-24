@@ -54,7 +54,17 @@ DEFAULT_RATE = {"rtlsdr": 2.4e6, "airspy": 2.5e6, "hackrf": 8e6, "bladerf": 5e6}
 DEFAULT_FREQ = {"rtlsdr": 100e6, "airspy": 100e6, "hackrf": 100e6, "bladerf": 433.92e6}
 MAX_RATE = 20e6
 MAX_OUTPUT_LINE_BYTES = MAX_LINE_BYTES
-BINS = (256, 512, 1024, 2048, 4096)
+BINS = (256, 512, 1024, 2048, 4096, 8192, 16384)  # the last is a 22 kB line a row
+# Bands the panel can tune to besides the noise survey's (region 1).
+SHORTWAVE = {
+    "80m": ("80 m 3.5-3.8 MHz", 3.5e6, 3.8e6),
+    "40m": ("40 m 7.0-7.2 MHz", 7.0e6, 7.2e6),
+    "30m": ("30 m 10.1-10.15 MHz", 10.1e6, 10.15e6),
+    "20m": ("20 m 14.0-14.35 MHz", 14.0e6, 14.35e6),
+    "17m": ("17 m 18.068-18.168 MHz", 18.068e6, 18.168e6),
+    "15m": ("15 m 21.0-21.45 MHz", 21.0e6, 21.45e6),
+    "10m": ("10 m 28.0-29.7 MHz", 28.0e6, 29.7e6),
+}
 AVERAGE = (1, 32)  # FFTs averaged per row. A radio needs average * bins / rate seconds.
 DEFAULT_AVERAGE = 4
 GAIN_DB = (-20.0, 130.0)  # covers every driver's overall gain; NaN and inf refused
@@ -98,6 +108,18 @@ class SpectrumError(ValueError):
     def __init__(self, msg: str, status: int = 400):
         super().__init__(msg)
         self.status = status
+
+
+def bands() -> list[dict]:
+    """What the band picker offers, by group."""
+    from .survey import NOISE_BANDS
+
+    rows = [(i, "Shortwave", *b) for i, b in SHORTWAVE.items()]
+    rows += [(i, *b) for i, b in NOISE_BANDS.items()]
+    return [
+        {"id": i, "group": group, "label": label, "start": start, "stop": stop}
+        for i, group, label, start, stop in rows
+    ]
 
 
 class Viewer:
@@ -426,7 +448,13 @@ class SpectrumExtension(Extension):
             ]
         except OSError:
             caps = []
-        return {"simulated": sim, "devices": devices, "captures": caps, "bins": list(BINS)}
+        return {
+            "simulated": sim,
+            "devices": devices,
+            "captures": caps,
+            "bins": list(BINS),
+            "bands": bands(),
+        }
 
     # -- feeds -------------------------------------------------------------
     def _base(self) -> list[str]:

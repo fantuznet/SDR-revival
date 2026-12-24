@@ -523,7 +523,7 @@ $("health-run").addEventListener("click", async () => {
 // A radio no station uses (or the simulated band of `--simulate demo`), as
 // rows from /api/spectrum/stream. It runs only while the Spectrum tab is
 // open and the screen is awake, so it never keeps a radio for nothing.
-const MAX_LIVE_BINS = 4096;  // /api/spectrum/sources
+const MAX_LIVE_BINS = 16384;  // /api/spectrum/sources
 const LV = {sources: null, es: null, head: null, pick: null, freq: null, levels: null, bin: 0};
 async function liveSources() {
   try { LV.sources = await getJSON("/api/spectrum/sources"); } catch (e) { LV.sources = null; }

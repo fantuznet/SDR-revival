@@ -158,3 +158,22 @@ def test_probe_only_selected_receiver_and_save_policy(page):  # noqa: F811
     expect(page.locator("#clk-status")).to_contain_text("No new reading")
     expect(page.locator("#clk-radios")).to_contain_text("Check USB")
     expect(save).to_have_count(0)
+
+
+def test_clock_table_and_page_order_on_a_phone(page):  # noqa: F811
+    log_in(page)
+    go(page, "spectrum")
+    names = ["Live spectrum", "RF map", "Antenna survey", "Gain", "Calibration", "Clock reference"]
+    expect(page.locator("#jump a")).to_have_count(len(names))
+    for link, name in zip(page.locator("#jump a").all(), names, strict=True):
+        expect(link).to_contain_text(name)
+    page.set_viewport_size({"width": 390, "height": 840})
+    show(page, "#clk-radios")
+    rows = page.locator("#clk-radios tr:has(td)")
+    expect(rows.first).to_be_visible(timeout=15000)
+    # One block a radio: nothing cut off, nothing to scroll sideways.
+    table = page.locator("#clk-radios")
+    assert table.evaluate("t => t.scrollWidth <= t.parentElement.clientWidth + 1")
+    cells = rows.first.locator("td")
+    assert cells.nth(5).evaluate("e => e.clientWidth") > 250
+    assert "Comparison" in cells.nth(4).evaluate("e => getComputedStyle(e, '::before').content")
