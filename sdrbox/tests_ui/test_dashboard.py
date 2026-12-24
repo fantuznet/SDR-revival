@@ -949,6 +949,11 @@ def test_device_menu_lists_every_feature(page):
     expect(sel.locator("optgroup[label='Stations'] option").first).to_be_attached()
     expect(sel.locator("option[value='feature:explore']")).to_be_enabled()
     expect(sel.locator("option[value='feature:invent-meteors']")).to_be_enabled()
+    # Names and groups come once for all radios, `ok` and `why` per radio.
+    expect(sel.locator("optgroup[label='Decode'] option[value='feature:adsb']")).to_contain_text(
+        "Aircraft (ADS-B"
+    )
+    expect(sel).not_to_contain_text("undefined")
     expect(sel.locator("option[value='feature:tx']")).to_be_disabled()
     expect(sel.locator("option[value='feature:tx']")).to_contain_text("receive-only")
     expect(sel.locator("optgroup[label='About this radio'] option").first).to_contain_text("Airspy")

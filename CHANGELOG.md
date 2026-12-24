@@ -11,7 +11,11 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 ## [Unreleased]
 
-- Nothing yet.
+### Changed
+
+- The dashboard's status message is about a third smaller. `GET /api/status`
+  sends each feature's `label`, `group` and `run` once in `feature_names`
+  instead of once per radio. `GET /api/features` is unchanged.
 
 ## [0.21.0] - 2026-12-24
 

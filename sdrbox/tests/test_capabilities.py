@@ -200,6 +200,21 @@ def test_quick_station_cannot_shadow_the_stations_file(client):
         m.start_quick(Station("x@y", "y", "decoder", freq=1, decoder="readsb"))
 
 
+def test_status_names_each_feature_once(client):
+    """The status event goes to every open page: six radios with the same
+    list must not repeat its names and groups six times."""
+    menu, status = client.get("/api/features").json(), client.get("/api/status").json()
+    names = status["feature_names"]
+    assert set(status["features"]) == set(menu)
+    for device, entry in menu.items():
+        sent = status["features"][device]
+        assert {k: sent[k] for k in ("driver", "hardware")} == {
+            k: entry[k] for k in ("driver", "hardware")
+        }
+        assert all(set(f) <= {"id", "ok", "why"} for f in sent["features"])
+        assert [names[f["id"]] | f for f in sent["features"]] == entry["features"]
+
+
 def test_api_features(client):
     menu = client.get("/api/features").json()
     assert set(menu) == set(client.manager.config.devices)

@@ -477,6 +477,13 @@ def menu(manager: Any) -> dict[str, dict]:
     return out
 
 
+# What a feature is called is the same on every radio. The dashboard gets it
+# once per status ("feature_names") and only `ok` and `why` per radio.
+NAMES: dict[str, dict] = {
+    f.id: {"label": f.label, "group": f.group, "run": f.run} for f in FEATURES
+}
+
+
 def why_not(manager: Any, device: str, f: Feature) -> str | None:
     """Why `device` cannot run feature `f` (None when it can); ValueError for
     an unknown device. The same rules as the menus, for a feature changed on
@@ -582,7 +589,12 @@ class FeaturesExtension(Extension):
         manager.health_checks.append(lambda: converter_check(manager))
 
     def status(self) -> dict:
-        return menu(self.manager)
+        own = ("id", "ok", "why")
+        return {
+            device: entry
+            | {"features": [{k: f[k] for k in own if k in f} for f in entry["features"]]}
+            for device, entry in menu(self.manager).items()
+        }
 
     def routes(self, app: Any) -> None:
         from fastapi import HTTPException

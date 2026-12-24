@@ -1048,7 +1048,7 @@ pages open in a LAN browser cannot drive the dashboard.
 
 | Request | What it does |
 | --- | --- |
-| `GET /api/status` | devices, stations, health, extension data, `editable` |
+| `GET /api/status` | devices, stations, health, extension data, `editable`. `features` holds `id`, `ok` and `why` per radio, `feature_names` each feature's `label`, `group` and `run` once |
 | `GET /api/events` | server-sent events: `status` with `{status, feed}` when either changes; with `?delta=1`, `status` once and then `delta` with `{status: changed keys, gone, feed_new or feed}` |
 | `GET /api/feed?station=&limit=` | newest decodes first |
 | `GET /api/stations/{name}/log?lines=` | the job's last output lines |
