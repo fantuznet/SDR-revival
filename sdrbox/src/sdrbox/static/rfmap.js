@@ -159,13 +159,14 @@
           Only numbers are kept: no names, no addresses of access points.</p>
         <div id="rm-wifi-live">
         <div class="row">
-          <button id="rm-wifi-go" disabled>Count with this box's WiFi card</button>
+          <button id="rm-wifi-go" aria-describedby="rm-wifi-card" disabled>Count with this box's WiFi card</button>
           <select id="rm-wifi-where" aria-label="Where the box is now">
             <option value="box">the box is at its position</option>
             <option value="device">the box is with this device</option>
             <option value="click">the box is where I click on the map</option>
           </select>
         </div>
+        <div id="rm-wifi-card" class="muted" role="status"></div>
         <div id="rm-wifi-status" class="muted" role="status"></div>
         <form id="rm-wigle" autocomplete="off">
           <p>With a free <a href="https://wigle.net/account" target="_blank" rel="noopener noreferrer">WiGLE account</a> the box can ask how many
@@ -1792,7 +1793,7 @@
     $("rm-wifi-live").hidden = !!window.SDRBOX_REPLAY;
     $("rm-wifi-go").disabled = busy || !wifiCard?.available;
     $("rm-wifi-go").title = wifiCard?.why || "Listens for a few seconds with the WiFi card of the box itself, not of this device";
-    if (wifiCard && !wifiCard.available) say("rm-wifi-status", "This box cannot count: " + wifiCard.why);
+    say("rm-wifi-card", wifiCard && !wifiCard.available ? "This box cannot count: " + wifiCard.why : "");
     $("rm-wigle-go").disabled = busy || wigleSaved === null || !real;
     $("rm-wigle-go").title = real ? "" : "Set the box's position or pick a spot first";
     $("rm-wigle-account").hidden = wigleSaved === true;
