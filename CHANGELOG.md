@@ -17,15 +17,49 @@ cut one: [docs/releasing.md](docs/releasing.md).
   short-wave broadcast bands, and windows for the ends of FM and the upper
   airband. Stations with `all` or the matching group get them on their own
   ([docs/openwebrx-devices.md](docs/openwebrx-devices.md#profiles)).
+- **RF map: zoom and move** with buttons, drag, Ctrl + wheel, two fingers or
+  the keyboard. **Map this view** calculates the area on screen. **Pick a
+  spot** also takes coordinates, Maidenhead locators and links from map sites
+  ([docs/rf-map.md](docs/rf-map.md#zoom-move-and-pick-a-spot)).
+- **RF map: official Swiss transmitters.** One click gets OFCOM's registers of
+  radio and TV transmitters (channels and power) and mobile base stations. On
+  the command line: `sdrdsp rfmap register ch-broadcast`
+  ([docs/rf-map.md](docs/rf-map.md#official-registers)). OpenStreetMap areas
+  now also bring trams, trolleybus wires, wind turbines and solar plants:
+  press **Refresh this area** for areas you already have.
+- **RF map: count WiFi networks** with the box's own WiFi card or your WiGLE
+  account, from the panel. Only numbers are kept
+  ([docs/rf-map.md](docs/rf-map.md#wifi-networks)).
+- **Live spectrum: zoom** on a strip that shows the whole span, a band menu,
+  FFTs of up to 16,384 bins and fixed colour levels
+  ([docs/dashboard.md](docs/dashboard.md#zoom)).
 
 ### Changed
 
+- The RF map's settings sit beside the map in sections that fold away. On a
+  phone the map comes first, and the antenna survey and clock reference show
+  one block per radio.
+- The Spectrum & RF panels appear in the documented order: live spectrum, RF
+  map, antenna survey, gain, calibration, clock reference.
+- RF map: base stations weaken faster with distance, and their bands no longer
+  cover 2.4 GHz WiFi or phone uplinks. Church towers and other masts without
+  antennas no longer count as transmitters.
+- If overpass-api.de does not answer, the RF map asks a second public server.
 - The dashboard's status message is about a third smaller. `GET /api/status`
   sends each feature's `label`, `group` and `run` once in `feature_names`
   instead of once per radio. `GET /api/features` is unchanged.
 
 ### Fixed
 
+- RF map WiFi: a network seen many times in a WiGLE export counts once,
+  packed exports (`.csv.gz`) import, and places nobody counted show a number
+  typical of the land use instead of 0. WiGLE totals no longer land on one
+  cell in the middle of their square.
+- RF map: an Overpass answer cut short by the server's limits is refused
+  instead of leaving quiet-looking holes. The heatmap no longer sits half a
+  cell off the street map.
+- The RF map documentation named `wifi-census` as a map source. It counts
+  devices, not networks, and never fed the map.
 - ADS-B on a bladeRF 1 receives far more aircraft: about 20 times the messages
   in a test. The station now removes the receiver's constant offset before it
   starts ([docs/adsb.md](docs/adsb.md#with-a-bladerf)).

@@ -171,8 +171,8 @@
           <p>With a free <a href="https://wigle.net/account" target="_blank" rel="noopener noreferrer">WiGLE account</a> the box can ask how many
             networks others have seen: 25 questions for this map, sent to wigle.net with your account and the edges of each square.</p>
           <div class="row" id="rm-wigle-account">
-            <label>API name <input id="rm-wigle-name" size="14" maxlength="200" autocomplete="off" spellcheck="false"></label>
-            <label>API token <input id="rm-wigle-token" type="password" size="14" maxlength="200" autocomplete="off"></label>
+            <label>API name <input id="rm-wigle-name" size="14" maxlength="128" autocomplete="off" spellcheck="false"></label>
+            <label>API token <input id="rm-wigle-token" type="password" size="14" maxlength="128" autocomplete="off"></label>
             <label><input id="rm-wigle-keep" type="checkbox"> remember on the box</label>
           </div>
           <div class="row">

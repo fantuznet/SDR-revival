@@ -8,6 +8,7 @@ to decide where to look: a measurement at the spot (`sdrdsp noisemap`,
 ```sh
 python3 -m sdrdsp rfmap demo                         # made-up town, self-checked
 python3 -m sdrdsp rfmap fetch --radius 15k           # OpenStreetMap via Overpass, kept per area
+python3 -m sdrdsp rfmap register ch-broadcast        # an official transmitter register, kept
 python3 -m sdrdsp rfmap data                         # what is kept; rfmap forget AREA
 python3 -m sdrdsp rfmap map --freq 7.1M --svg hf.svg
 python3 -m sdrdsp rfmap sites --freq 145M --count 5
@@ -17,6 +18,34 @@ python3 -m sdrdsp rfmap tdoa --freq 1090M --nodes 3 --toml nodes.toml
 The dashboard's [RF map panel](dashboard.md#rf-map-panel) draws the same
 layers in the browser, per band, with the quiet sites on top. Open it directly
 at `https://<box>:8080/spectrum#p-rf-map`.
+
+## Zoom, move and pick a spot
+
+| To | Mouse or touch | Keyboard (click the map first) |
+| --- | --- | --- |
+| Zoom | **+** and **−** on the map, Ctrl + wheel (⌘ on a Mac), double-click, two fingers | `+`, `−` |
+| Move | Drag | Arrow keys |
+| See the whole map again | **⤢** | `Home` or `0` |
+
+Zooming looks closer at the same calculation: the cells get bigger, not
+finer. **Map this view** then calculates the RF map again for the area on
+screen, between 2 and 40 km around its middle. The dashed square is the area
+the current numbers cover.
+
+![RF map of the made-up demo town, zoomed in: zoom buttons on the map, settings in sections beside it](img/rfmap-zoom.png)
+
+**Pick a spot…** turns the panel into a plain map. Click a place or type it
+under **Go to** and press Enter. It takes
+
+- decimal degrees (`46.51, 7.0`), degrees and minutes or seconds
+  (`46°30'36"N 7°0'0"E`),
+- a Maidenhead locator (`JN36ml`),
+- a link copied from OpenStreetMap or Google Maps, or a `geo:` address.
+
+The box reads the text itself. Nothing is looked up online, so place names
+do not work. The picker also shows distance and direction from the box. **Map
+this spot** surveys the place and leaves the box where it is. **Save as
+position** moves the box. Esc closes the picker.
 
 ## Revisit a map
 
@@ -43,8 +72,8 @@ start a download. In the browser network inspector, the response header
 ## Download terrain in the dashboard
 
 1. Open **Spectrum & RF → RF map**. Leave **made-up demo town** off.
-   Use the station location, or choose **Pick a spot…**, enter latitude
-   and longitude and press **Map this spot**. This leaves the saved station
+   Use the station location, or choose **Pick a spot…**, enter the
+   place and press **Map this spot**. This leaves the saved station
    location unchanged. You can also use the browser's position on trusted
    HTTPS or localhost.
 2. Open **Terrain tiles** (`/spectrum#rm-terrain-tools`). Check the displayed
@@ -98,20 +127,86 @@ cannot update the DSP helper.
 
 | Source | What it adds | Terms |
 | --- | --- | --- |
-| [OpenStreetMap](https://www.openstreetmap.org/copyright) via [Overpass](https://overpass-api.de/) (`rfmap fetch`) | Masts and towers with their communication tags (FM, DAB, TV, mobile), airports, navaids, radars, power lines with voltage, substations, electrified railways, industrial, commercial and residential land use | ODbL, credit "© OpenStreetMap contributors"; keep queries to your area; `$SDRDSP_OVERPASS` selects another instance |
-| Transmitter list CSV (`rfmap import transmitters`) | `name,lat,lon,freq_mhz,erp_kw,kind` with real powers, for example from the regulator's open data on transmitter sites | As published |
+| [OpenStreetMap](https://www.openstreetmap.org/copyright) via [Overpass](https://overpass-api.de/) (`rfmap fetch`) | Masts and towers with their communication tags (FM, DAB, TV, mobile), airports, navaids, radars, power lines with voltage, substations, electrified railways, trams and trolleybus wires above ground, wind turbines, solar plants, industrial, commercial and residential land use | ODbL, credit "© OpenStreetMap contributors"; keep queries to your area; `$SDRDSP_OVERPASS` selects another instance |
+| [OFCOM registers](https://opendata.swiss/en/organization/bundesamt-fur-kommunikation-bakom) (`rfmap register ID`) | Switzerland: radio and TV transmitters with channels and power, mobile base stations with power class ([details](#official-registers)) | Open use, credit "OFCOM, opendata.swiss" |
+| Transmitter list CSV (`rfmap import transmitters`) | `name,lat,lon,freq_mhz,erp_kw,kind`: your own list, or a regulator's rewritten to these columns | As published |
 | [OpenCelliD](https://opencellid.org/) CSV (`rfmap import opencellid`) | Mobile cell sites | CC BY-SA 4.0, download with your token |
-| [WiGLE](https://wigle.net/) (`rfmap import wigle` or `rfmap wigle-api`) | WiFi density as a sign of built-up areas and 2.4/5 GHz occupancy | Your account, non-commercial |
-| `sdrdsp invent run wifi-census` | This box's own WiFi count | Yours |
-
-WiFi data is reduced to counts per map cell on import: MAC addresses and
-network names are dropped and never stored. `rfmap wigle-api` asks the API
-only for the number of networks per tile (`$WIGLE_API_NAME`,
-`$WIGLE_API_TOKEN`, a few calls per map).
+| [WiGLE](https://wigle.net/) (`rfmap import wigle` or `rfmap wigle-api`) | Counted WiFi networks ([details](#wifi-networks)) | Your account, non-commercial |
+| This box's own WiFi card (panel: **WiFi → Count with this box's WiFi card**) | How many networks it hears where it stands | Yours |
 
 Everything is stored under the context store (`rfmap/` next to the
 environment data, [environment.md](environment.md)), never in the
 repository. Tests use made-up places in `tests/fixtures/rfmap/`.
+
+### Official registers
+
+OpenStreetMap knows that a mast stands somewhere. A regulator knows what it
+radiates. **Open data → Get** in the panel, or `rfmap register ID`, downloads
+one of:
+
+| ID | Holds | Size on 2026-12-24 |
+| --- | --- | --- |
+| `ch-broadcast` | FM, DAB+ and TV transmitters in Switzerland: channels, power per site | 444 sites, 0.1 MB |
+| `ch-mobile` | Outdoor mobile base stations in Switzerland: power class, 2G to 5G | 18,505 sites, 1.9 MB |
+
+Each is one file for the whole country, so the server at
+`data.geo.admin.ch` learns the box's network address and not its place. The
+box keeps it until you **Refresh** or **Forget** it (`rfmap forget
+ch-mobile`), and the panel marks it as old after 180 days. The panel offers
+a register only where it applies, and the map credits OFCOM when it uses one.
+
+- A register replaces the guesses around it: OpenStreetMap and OpenCelliD
+  masts within 500 m of an official broadcast site or 150 m of an official
+  mobile site are left out if they are of the same kind or of unknown use.
+- The mobile register gives a power class and no frequencies. The map uses
+  half the class limit and the usual European downlink bands.
+- Beyond their near surroundings, base stations fade by 35 dB per decade of
+  distance instead of 20: they are low and tilted towards the ground. **Terrain
+  shadows** does not trace them one by one.
+- Transmitters too weak or too far to change any cell are left out of the
+  calculation. The map draws the strongest 400, mobile sites as small dots,
+  and says how many weaker ones it counted without drawing them.
+
+Other countries: import a [transmitter list CSV](#data).
+
+### WiFi networks
+
+The **WiFi density** layer shows networks per km². Where nobody counted, it
+is typical of the land use: 1 per km² in quiet countryside, 30 in rural
+areas, 1,000 in residential areas and 3,000 in cities. A place without
+downloaded land use stays blank. **WiFi counted** (`--layer wifi_counted`)
+shows only the counts. In the 2.4 and 5 GHz bands the density also lowers
+the quietness score.
+
+Three ways to count, all in the panel's **WiFi** section or under **Import a
+file…**:
+
+1. **This box's WiFi card.** The box asks NetworkManager (`nmcli`) or `iw`
+   what the card hears and keeps the number at the box's position, this
+   device's position or a place you click. It sends nothing over the
+   network, though the card itself may look for networks to answer.
+2. **A WiGLE export** from the phone app, packed (`.csv.gz`) or plain. Each
+   network counts once, where it was heard strongest.
+3. **Your WiGLE account.** The box asks wigle.net for the total in each of
+   25 squares of the map. WiGLE receives your account
+   and the edges of each square. It limits questions per day: squares
+   answered in the last 30 days are not asked again, and an interrupted
+   count goes on where it stopped. On the command line, set
+   `WIGLE_API_NAME` and `WIGLE_API_TOKEN` and run `rfmap wigle-api`.
+
+What is heard while passing by is a minimum, so a card count or an export
+can raise a cell and never lower it. A WiGLE total stands for its whole
+square and is shared among the cells by land use.
+
+Only numbers are kept. Network names and hardware addresses are used in
+memory to count each network once and are never written, logged or shown.
+The WiGLE token goes to the helper in its environment. **Remember on the
+box** keeps it in `/var/lib/sdrbox/wigle.json` (`$SDRBOX_WIGLE_FILE`), which
+only sdrbox's user can read and backups leave out. **Forget the account**
+deletes it.
+
+The [`wifi-census` invention](inventions.md#wifi-census) counts devices
+(clients) around the box. It is not a source for this map.
 
 ### Got once per area, kept
 
@@ -120,10 +215,14 @@ repository. Tests use made-up places in `tests/fixtures/rfmap/`.
 the square around the place (`--radius`, 1 to 40 km) and keeps the answer
 as one area in `rfmap/areas/`, with its box, when and from where. Areas
 add up: a map uses every area that overlaps it, each OpenStreetMap element
-once, so the map is computed from the box's own copy, offline too. Overpass
+once, so the map is computed from the box's own copy, offline too. If
+overpass-api.de is busy or unreachable, the box asks
+`overpass.private.coffee`. An answer cut short by the server's time or
+memory limit is refused, since it would leave quiet-looking holes. Overpass
 requests run only when you ask for an area or refresh one (the panel
 suggests it after 90 days). `rfmap data` lists the areas and imports,
-`rfmap forget AREA` (or `transmitters`, `opencellid`, `wifi`) drops one.
+`rfmap forget AREA` (or `ch-broadcast`, `ch-mobile`, `transmitters`,
+`opencellid`, `wifi`) drops one.
 A single `rfmap/overpass.json` from older versions still counts as an area.
 
 Imports add to what is there; `--replace` starts that kind afresh. For a
@@ -249,11 +348,12 @@ All layers are for one receive frequency (`--freq`):
 | Layer | How |
 | --- | --- |
 | `manmade_db` | ITU-R P.372 man-made noise for the environment category (city, residential, rural, quiet rural) derived from land use around each cell, in dB above thermal noise |
-| `lines_db` | Corona noise near power lines (by voltage) and arcing near electrified railways and substations, falling about 20 dB per decade of frequency and with distance (CISPR 18 trends); fair weather, rain adds more |
+| `lines_db` | Corona noise near power lines (by voltage), arcing near electrified railways, trams and substations, converters of wind turbines and solar plants, falling about 20 dB per decade of frequency and with distance (CISPR 18 trends); fair weather, rain adds more |
 | `noise_db` | Power sum of man-made, line and galactic noise |
 | `inband_dbm` | Strongest transmitter whose band covers the frequency, at an isotropic antenna; with `--terrain` the DEM shadows it |
 | `overload_dbm` | Total power of strong transmitters in any band a wideband SDR sees (FM, DAB, TV, mobile): above about -30 dBm an RTL-SDR or HackRF starts making intermodulation products |
-| `wifi_per_km2` | WiFi networks per km² |
+| `wifi_per_km2` | WiFi networks per km², counted or typical of the land use ([WiFi networks](#wifi-networks)) |
+| `wifi_counted` | The same, only where somebody counted |
 | `score` | 0 (bad) to 1 (quiet), from the noise above the quietest possible at this frequency, overload and in-band occupancy |
 
 At HF, man-made noise and power lines dominate: a quiet rural site is

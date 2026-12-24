@@ -271,6 +271,10 @@ one-time download, daily updates, pausing updates or deleting the snapshot.
 The shared cache holds at most 50,000 listings and 8 MiB. The single
 download worker accepts up to 24 MiB, 16 KiB per record and 45 seconds
 per download. Manual CSV imports keep their separate limits.
+The [RF map's other data](../docs/rf-map.md#data) comes from
+`POST /api/rfmap/fetch` (OpenStreetMap), `POST /api/rfmap/register` (official
+transmitters), `POST /api/rfmap/wifi` (the box's WiFi card) and
+`POST /api/rfmap/wigle` (your WiGLE account).
 
 Interactive docs at `/docs`. Details, editing and login:
 [docs/dashboard.md](../docs/dashboard.md).
