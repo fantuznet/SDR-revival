@@ -21,6 +21,14 @@ cut one: [docs/releasing.md](docs/releasing.md).
   ([docs/tetra.md](docs/tetra.md#neighbour-cells),
   [#201](https://github.com/fantuznet/SDR-revival/issues/201),
   [#202](https://github.com/fantuznet/SDR-revival/issues/202)).
+- **DMR networks: neighbour sites and vendor systems by name.** A Tier III
+  control channel tells its radios about other sites and sometimes sends the
+  channel plan. The scan and the live monitor now list those sites, with
+  their frequency where the plan was heard. Capacity Plus, Connect Plus and
+  XPT are named instead of only "vendor signalling". Still no addresses,
+  messages or voice ([docs/dmr.md](docs/dmr.md),
+  [#238](https://github.com/fantuznet/SDR-revival/issues/238),
+  [#237](https://github.com/fantuznet/SDR-revival/issues/237)).
 
 ### Fixed
 

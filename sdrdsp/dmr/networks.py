@@ -131,19 +131,32 @@ def _extract(f, start: int, count: int, datatype: str, rate: float, offsets, con
 def _group(channels: list[dict]) -> list[dict]:
     """Tier III channels of the same network, by its size class and number."""
     nets: dict[tuple, dict] = {}
+    heard = set()
     for ch in channels:
         code = ch["system"]
         if code is None:
             continue
+        heard.add(tuple(code.values()))
         net = nets.setdefault(
             (code["model"], code["net"]),
-            {"model": code["model"], "net": code["net"], "sites": set(), "channels": [], "control_channels": []},
+            {"model": code["model"], "net": code["net"], "sites": set(), "channels": [],
+             "control_channels": [], "neighbours": {}, "plan": {}},
         )  # fmt: skip
         net["sites"].add(code["site"])
         net["channels"].append(ch["frequency_hz"])
         if ch["control_channel"]:
             net["control_channels"].append(ch["frequency_hz"])
-    return [{**net, "sites": sorted(net["sites"])} for _, net in sorted(nets.items())]
+        net["neighbours"] |= {(n["model"], n["net"], n["site"]): n for n in ch["neighbours"]}
+        net["plan"] |= {c["channel"]: c["frequency_hz"] for c in ch["channel_plan"]}
+    out = []
+    for _, net in sorted(nets.items()):
+        plan = net.pop("plan")
+        near = [
+            {**n, "frequency_hz": plan.get(n["channel"]), "heard": where in heard}
+            for where, n in sorted(net["neighbours"].items())
+        ]
+        out.append({**net, "sites": sorted(net["sites"]), "neighbours": near})
+    return out
 
 
 def _survey(f, count: int, bps: int, datatype: str, rate: float, centre: float, limit: int) -> dict:

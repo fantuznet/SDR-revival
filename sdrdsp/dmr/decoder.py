@@ -7,7 +7,9 @@ The sync check in `receiver` proves that a channel is DMR. This follows the
   the Short LC, four bursts at a time, with the Tier III system identity;
 * slot types and embedded signalling say what each slot carries;
 * control blocks, voice headers and embedded link control say who made the
-  equipment and whether a call is flagged as encrypted.
+  equipment and whether a call is flagged as encrypted;
+* announcements of a Tier III control channel name the neighbour sites and
+  the frequencies behind the network's channel numbers.
 
 Speech frames, user data and addresses are never extracted (see `link`).
 """
@@ -26,6 +28,9 @@ SYNC_AT = 66  # symbols from the start of the CACH to the sync word
 MAX_GAP = 13  # slots; two calls at once still sync every 12 slots or less
 EDGE_SLOTS = 6  # slots read beyond the first and last sync
 SYNC_MATCH = 0.85  # normalised correlation of a slot's middle with a sync word
+SHORT_LC_VOTES = 3  # readings of a vendor's Short LC (8-bit check) before it counts
+MAX_NEIGHBOURS = 64
+MAX_PLAN = 128  # channels
 
 # Bit ranges in a 288-bit slot.
 INFO = np.r_[24:122, 190:288]
@@ -102,6 +107,9 @@ class _Reading:
         self.makers: Counter = Counter()
         self.algorithms: Counter = Counter()
         self.short_lc: Counter = Counter()
+        self.trunking: Counter = Counter()
+        self.neighbours: dict = {}  # (announcing system, system) -> Neighbour, newest
+        self.plan: dict = {}  # (announcing system, channel) -> (downlink, uplink), newest
         self.use = [Counter(), Counter()]
         self.privacy = [Counter(), Counter()]  # voice link control: False clear, True flagged
         self.numbered = 0
@@ -139,19 +147,47 @@ def _read_cach(soft: np.ndarray, slots: np.ndarray, r: _Reading) -> int:
     return parity
 
 
-def _read_blocks(kinds: np.ndarray, hard: np.ndarray, index: np.ndarray, r: _Reading) -> None:
+def _note_control(block: np.ndarray, r: _Reading) -> dict:
+    c = link.parse_csbk(block)
+    r.control[c["kind"]] += 1
+    r.makers[c["fid"]] += 1
+    if c["trunking"]:
+        r.trunking[c["trunking"]] += 1
+    if "system" in c:
+        r.systems[c["system"]] += 2  # a 16-bit check, against 8 in the Short LC
+    if "neighbour" in c and len(r.neighbours) < MAX_NEIGHBOURS:
+        r.neighbours[c["system"], c["neighbour"].system] = c["neighbour"]
+    return c
+
+
+def _read_blocks(
+    kinds: np.ndarray, hard: np.ndarray, index: np.ndarray, slots: np.ndarray, r: _Reading
+) -> None:
     """Check and parse the control, voice header and privacy blocks among data bursts."""
-    wanted = np.isin(kinds, (link.PI, link.VOICE_HEADER, link.TERMINATOR, link.CSBK))
+    wanted = np.isin(
+        kinds,
+        (link.PI, link.VOICE_HEADER, link.TERMINATOR, link.CSBK, link.MBC, link.MBC_NEXT),
+    )
     if not wanted.any():
         return
     blocks, clean = coding.bptc_decode(hard[wanted][:, INFO])
-    for kind, slot, block, ok in zip(kinds[wanted], index[wanted], blocks, clean, strict=True):
+    expected: dict = {}  # number of the slot where a second block is due -> who announces
+    for kind, slot, at, block, ok in zip(
+        kinds[wanted], index[wanted], slots[wanted], blocks, clean, strict=True
+    ):
         if kind == link.CSBK and ok and coding.crc16_ok(block, "csbk"):
-            c = link.parse_csbk(block)
-            r.control[c["kind"]] += 1
-            r.makers[c["fid"]] += 1
-            if "system" in c:
-                r.systems[c["system"]] += 2  # a 16-bit check, against 8 in the Short LC
+            _note_control(block, r)
+        elif kind == link.MBC and ok and coding.crc16_ok(block, "mbc"):
+            c = _note_control(block, r)
+            if "channel_follows" in c:
+                expected[at + 2] = c["system"]  # two slots on is the same time slot again
+        elif kind == link.MBC_NEXT:
+            # Second blocks of grants and longer messages are not looked into.
+            own = expected.pop(at, None)
+            if own and ok and coding.crc16_ok(block, "mbc-last"):
+                channel = link.parse_channel(block)
+                if channel and len(r.plan) < MAX_PLAN:
+                    r.plan[own, channel[0]] = channel[1:]
         elif kind == link.PI and ok and coding.crc16_ok(block, "pi"):
             pi = link.parse_pi(block)
             r.algorithms[pi["algorithm"]] += 1
@@ -213,7 +249,7 @@ def _read_run(symbols: np.ndarray, slots: np.ndarray, mode: str, r: _Reading) ->
             r.use[index[i]][link.USE.get(int(types[i]) & 15, "other")] += 1
         elif mode == "repeater" and 0 <= slots[i] <= slots[-1] - EDGE_SLOTS:
             r.use[index[i]]["unreadable"] += 1
-    _read_blocks(types[data_ok] & 15, hard[data_ok], index[data_ok], r)
+    _read_blocks(types[data_ok] & 15, hard[data_ok], index[data_ok], slots[data_ok], r)
 
     # Embedded link control: four voice bursts of one slot, marked first to last.
     lcss = np.where(embedded, emb & 3, 0)
@@ -244,6 +280,31 @@ def _encryption(clear: int, flagged: int, voice: int) -> str | None:
     return "unknown" if voice else None
 
 
+def _layout(own: link.SystemCode, r: _Reading) -> dict:
+    """Neighbour sites and channel frequencies as this network announces them."""
+    near = {n.system: n for (by, _), n in r.neighbours.items() if by == own}
+    plan = {channel: pair for (by, channel), pair in r.plan.items() if by == own}
+    return {
+        "neighbours": [
+            {**code.describe(), "channel": near[code].channel, "online": near[code].online}
+            for code in sorted(near, key=lambda c: (c.model, c.net, c.site))
+        ],
+        "channel_plan": [
+            {"channel": channel, "frequency_hz": down, "uplink_hz": up}
+            for channel, (down, up) in sorted(plan.items())
+        ],
+    }
+
+
+def _trunking(r: _Reading) -> str | None:
+    """Name of the vendor's trunking system, if its own signalling was read."""
+    votes = Counter(r.trunking)
+    for opcode, name in link.SHORT_LC_TRUNKING.items():
+        if r.short_lc[opcode] >= SHORT_LC_VOTES:
+            votes[name] += 1
+    return votes.most_common(1)[0][0] if votes else None
+
+
 def _describe(mode: str, hits: list, r: _Reading) -> dict:
     out = {
         "mode": mode,
@@ -253,6 +314,9 @@ def _describe(mode: str, hits: list, r: _Reading) -> dict:
         "colour_code": _agreed(r.colours),
         "system": None,
         "control_channel": False,
+        "neighbours": [],
+        "channel_plan": [],
+        "trunking": None,
         "makers": sorted({m for fid in r.makers if (m := link.manufacturer(fid))}),
         "control": dict(r.control),
         "algorithms": sorted(r.algorithms),
@@ -264,11 +328,14 @@ def _describe(mode: str, hits: list, r: _Reading) -> dict:
         if votes >= 2:
             out["system"] = code.describe()
             out["control_channel"] = bool(r.short_lc[link.SYS_PARMS] or r.control["aloha"])
+            out |= _layout(code, r)
+    if mode == "repeater" and not out["system"]:
+        out["trunking"] = _trunking(r)
     if mode != "repeater":
         out["type"] = "simplex"
     elif out["system"]:
         out["type"] = "tier3"
-    elif r.control["manufacturer"]:
+    elif r.control["manufacturer"] or out["trunking"]:
         out["type"] = "manufacturer"
     else:
         out["type"] = "conventional"

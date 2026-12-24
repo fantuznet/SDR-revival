@@ -988,7 +988,8 @@ python3 -m sdrdsp invent live tetra hackrf --freq 420M     # one scan per 2.5 s 
 
 `trunk-id` says "that channel is DMR". This one reads what the channel
 says about itself, for every DMR signal in a wideband block: colour code,
-Tier III network and site, equipment maker, whether each of the two time
+Tier III network and site, the neighbour sites a control channel announces,
+equipment maker or vendor trunking system, whether each of the two time
 slots carried voice, data or nothing, and whether calls were flagged as
 encrypted. The full decoder and its limits are in [dmr.md](dmr.md); this
 is the same code as an experiment that a radio can run live.
@@ -998,7 +999,7 @@ flowchart LR
     rec["wideband block<br/>2-20 MS/s"] --> scan["narrow signals<br/>above the noise"]
     scan --> sync["sync words on a<br/>30 ms grid"]
     sync --> st["slot types:<br/>colour code, use"]
-    sync --> ctl["control blocks:<br/>network, site, maker"]
+    sync --> ctl["control blocks:<br/>network, sites, maker"]
     sync --> lc["call headers:<br/>encryption flag only"]
 ```
 

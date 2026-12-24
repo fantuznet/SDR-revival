@@ -41,13 +41,21 @@ def networks_demo(seed: int = 1) -> dict:
     from .link import SystemCode
 
     home = SystemCode(1, 31, 5)  # a small Tier III network, number 31, site 5
+    near = ((SystemCode(1, 31, 6), 206), (SystemCode(1, 31, 7), 44))
     centre, rate = 438_800_000.0, 2_048_000
     made_up = [
-        synth.Channel(438.2e6, 3, ("control", "idle"), system=home),
+        synth.Channel(
+            438.2e6,
+            3,
+            ("control", "idle"),
+            system=home,
+            neighbours=near,
+            plan=((206, 439_400_000),),
+        ),
         synth.Channel(438.225e6, 3, ("encrypted", "voice"), system=home, fid=0x10, level_db=-4),
         synth.Channel(438.7e6, 7, ("voice", "idle")),
         synth.Channel(438.7125e6, 4, ("idle", "data"), level_db=-8),
-        synth.Channel(439.1e6, 12, ("control", "idle"), fid=0x68, level_db=-12),
+        synth.Channel(439.1e6, 12, ("control", "idle"), trunking="XPT", level_db=-12),
         synth.Channel(439.5e6, 1, ("voice", "idle"), mode="mobile", level_db=-6),
     ]
     x = synth.scene(made_up, centre, rate, 2.0, snr_db=25, seed=seed)
@@ -66,7 +74,12 @@ def networks_demo(seed: int = 1) -> dict:
         "one_tier3_network": [(n["net"], n["sites"]) for n in out["networks"]] == [(31, [5])],
         "encrypted_call_seen": field(438.225e6, "encryption") == "mixed",
         "clear_call_seen": field(438.7e6, "encryption") == "clear",
-        "manufacturer_seen": field(439.1e6, "makers") == ["Hytera"],
+        "neighbour_sites": [
+            (n["site"], n["frequency_hz"]) for net in out["networks"] for n in net["neighbours"]
+        ]
+        == [(6, 439_400_000), (7, None)],
+        "vendor_system_named": field(439.1e6, "makers") == ["Hytera"]
+        and field(439.1e6, "trunking") == "XPT",
         "simplex_seen": field(439.5e6, "type") == "simplex",
     }
     out["ok"] = all(out["checks"].values())

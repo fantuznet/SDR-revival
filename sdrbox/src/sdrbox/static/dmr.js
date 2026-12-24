@@ -136,7 +136,7 @@
     return use.control ? "control" : use.idle ? "idle" : "";
   }
 
-  const kind = (c) => (TYPES[c.type] || c.type) + (c.control_channel ? ", control channel" : "") + (c.iq_swapped ? ", I/Q swapped" : "");
+  const kind = (c) => (c.trunking || TYPES[c.type] || c.type) + (c.control_channel ? ", control channel" : "") + (c.iq_swapped ? ", I/Q swapped" : "");
   const level = (c) => (c.level_db == null ? "" : c.level_db + " dB");
 
   function channels(list) {
@@ -145,9 +145,20 @@
         slot(c, ["1", "A"]), slot(c, ["2", "B"]), encryption(c.encryption), level(c)]));
   }
 
+  // A neighbour site as its network announces it: a frequency if the channel plan was heard too.
+  function neighbour(n, own) {
+    const other = n.net === own.net && n.model === own.model ? "" : `${n.net} (${n.model}) `;
+    const where = n.frequency_hz ? ` on ${mhz(n.frequency_hz)}` : n.channel ? ` on channel ${n.channel}` : "";
+    return `${other}site ${n.site}${where}${n.online === false ? ", offline" : ""}${n.heard ? ", heard" : ""}`;
+  }
+
   function nets(id, list) {
-    table(id, ["Tier III network", "Sites", "Channels", "Control channel"], list.map((x) =>
-      [`${x.net} (${x.model})`, x.sites.join(", "), x.channels.length, x.control_channels.map(mhz).join(", ")]));
+    table(id, ["Tier III network", "Sites", "Channels", "Control channel", "Neighbour sites it announces"], list.map((x) => {
+      const near = document.createElement("div");
+      near.style.cssText = "white-space:normal;min-width:220px";
+      near.textContent = (x.neighbours || []).map((n) => neighbour(n, x)).join("; ") || "none heard";
+      return [`${x.net} (${x.model})`, x.sites.join(", "), x.channels.length, x.control_channels.map(mhz).join(", "), near];
+    }));
   }
 
   function showNetworks(result, label) {

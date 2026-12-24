@@ -2,8 +2,9 @@
 
 ETSI TS 102 361-1 (bursts, sync, slot types), -2 (link control) and -4
 (Tier III trunking). The parsers take decoded, checked blocks and return the
-fields that describe a network: system identity, the kind of signalling, the
-manufacturer, whether a call is flagged as encrypted. The blocks also hold
+fields that describe a network: system identity, neighbour sites and channel
+numbers, the kind of signalling, the manufacturer, whether a call is flagged as
+encrypted. The blocks also hold
 radio and talkgroup addresses, talker aliases and positions. Those bits are
 dropped here and appear in no result.
 """
@@ -70,6 +71,23 @@ _CONTROL |= dict.fromkeys(range(48, 56), "channel grant")
 
 SYS_PARMS, PAYLOAD_PARMS = 2, 3  # Short LC opcodes that carry the system identity
 
+# Announcement types (TS 102 361-4, 7.2.19) that describe other sites and channels.
+VOTE_NOW, CHANNEL_FREQUENCY, ADJACENT_SITE = 2, 5, 6
+FOLLOWS = 0xFFF  # channel number: the frequency comes in a second block
+
+# Vendor trunking systems by feature set and opcode. dsd-fme and SDRTrunk, two
+# independent decoders, read these the same way. The blocks' content is not parsed.
+TRUNKING = {
+    (0x10, 0x3B): "Capacity Plus",  # neighbour sites
+    (0x10, 0x3E): "Capacity Plus",  # site status
+    (0x06, 0x01): "Connect Plus",  # neighbour sites
+    (0x06, 0x03): "Connect Plus",  # channel grants and releases
+    (0x06, 0x06): "Connect Plus",
+    (0x06, 0x0C): "Connect Plus",
+    (0x68, 0x0A): "XPT",  # site status
+}
+SHORT_LC_TRUNKING = {8: "XPT", 9: "Connect Plus", 10: "Connect Plus"}
+
 
 def manufacturer(fid: int) -> str | None:
     """Name behind a feature set ID; None for the standard's own (0)."""
@@ -109,13 +127,55 @@ class SystemCode:
         return {"model": self.NAMES[self.model], "net": self.net, "site": self.site}
 
 
+@dataclass(frozen=True)
+class Neighbour:
+    """A site that this one tells its radios about."""
+
+    system: SystemCode
+    channel: int | None  # number of its control channel in the network's plan
+    online: bool | None  # connected to the rest of the network; None: not said
+
+
 def parse_csbk(block: np.ndarray) -> dict:
-    """Kind, manufacturer and system identity of one control block. No addresses."""
+    """What one control block says about the network. No addresses.
+
+    Works for the header of a two-block message too: the layout is the same.
+    """
     opcode, fid = bits_int(block[2:8]), bits_int(block[8:16])
-    out = {"kind": _CONTROL.get(opcode, "other") if fid == 0 else "manufacturer", "fid": fid}
+    out = {
+        "kind": _CONTROL.get(opcode, "other") if fid == 0 else "manufacturer",
+        "fid": fid,
+        "trunking": TRUNKING.get((fid, opcode)),
+    }
     if fid == 0 and opcode in (ALOHA, BROADCAST):
         out["system"] = SystemCode.parse(block[40:54])
+    if fid == 0 and opcode == BROADCAST:
+        kind = bits_int(block[16:21])
+        if kind in (VOTE_NOW, ADJACENT_SITE):
+            channel = bits_int(block[68:80])
+            out["neighbour"] = Neighbour(
+                SystemCode.parse(block[21:35]),
+                channel if 0 < channel < FOLLOWS else None,
+                bool(block[57]) if block[56] else None,
+            )
+        elif kind == CHANNEL_FREQUENCY:
+            out["channel_follows"] = True
     return out
+
+
+def parse_channel(block: np.ndarray) -> tuple[int, int, int] | None:
+    """(channel number, downlink Hz, uplink Hz) from the second block of an announcement.
+
+    None for a longer message or a layout the standard does not define.
+    """
+    channel = bits_int(block[22:34])
+    up, down = (
+        (bits_int(block[at : at + 10]), bits_int(block[at + 10 : at + 23])) for at in (34, 57)
+    )
+    fits = all(mhz and step < 8_000 for mhz, step in (up, down))
+    if not block[0] or bits_int(block[16:20]) or not 0 < channel < FOLLOWS or not fits:
+        return None
+    return channel, *(mhz * 1_000_000 + step * 125 for mhz, step in (down, up))
 
 
 def parse_short_lc(info: np.ndarray) -> dict:

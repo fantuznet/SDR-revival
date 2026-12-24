@@ -14,6 +14,8 @@ from . import monitors
 MAX_CHANNELS = 300
 SAME_HZ = 4_500  # channels are at least 9 kHz apart; a warming radio drifts less than this
 BURST_S = 0.06  # each time slot comes round every 60 ms
+MAX_NEIGHBOURS = 100  # sites per network
+MAX_PLAN = 500  # announced channel numbers per control channel
 TYPES = ("simplex", "conventional", "manufacturer", "tier3")  # weakest evidence first
 
 
@@ -33,6 +35,9 @@ def _sighting(ch: dict, when: float, station: str) -> dict:
         "colour_code": ch["colour_code"],
         "system": ch["system"],
         "control_channel": bool(ch["control_channel"]),
+        "trunking": ch.get("trunking"),
+        "neighbours": {(n["model"], n["net"], n["site"]): n for n in ch.get("neighbours") or []},
+        "plan": {c["channel"]: c["frequency_hz"] for c in ch.get("channel_plan") or []},
         "makers": list(ch["makers"]),
         "encryption": ch["encryption"],
         "calls": {slot: use for slot, use in calls.items() if use},
@@ -59,8 +64,11 @@ def _merge(a: dict, b: dict) -> dict:
         total = calls.setdefault(slot, {})
         for kind, seconds in use.items():
             total[kind] = total.get(kind, 0) + seconds
+    plan = {**old["plan"], **new["plan"]}
     return {
         **out,
+        "neighbours": {**old["neighbours"], **new["neighbours"]},
+        "plan": dict(list(plan.items())[-MAX_PLAN:]),
         "type": max(old["type"], new["type"], key=TYPES.index),
         "control_channel": old["control_channel"] or new["control_channel"],
         "makers": sorted({*old["makers"], *new["makers"]}),
@@ -97,19 +105,32 @@ def _sightings(result: dict, when: float, station: str) -> Iterator[dict]:
 def networks(rows: list[dict]) -> list[dict]:
     """Tier III channels of the same network, as in a recording's result."""
     nets: dict[tuple, dict] = {}
+    heard = set()
     for r in rows:
         code = r["system"]
         if not code:
             continue
+        heard.add((code["model"], code["net"], code["site"]))
         net = nets.setdefault(
             (code["model"], code["net"]),
-            {"model": code["model"], "net": code["net"], "sites": set(), "channels": [], "control_channels": []},
+            {"model": code["model"], "net": code["net"], "sites": set(), "channels": [],
+             "control_channels": [], "neighbours": {}, "plan": {}},
         )  # fmt: skip
         net["sites"].add(code["site"])
         net["channels"].append(r["frequency_hz"])
         if r["control_channel"]:
             net["control_channels"].append(r["frequency_hz"])
-    return [{**net, "sites": sorted(net["sites"])} for _, net in sorted(nets.items())]
+        net["neighbours"].update(r["neighbours"])
+        net["plan"].update(r["plan"])
+    out = []
+    for _, net in sorted(nets.items()):
+        plan = net.pop("plan")
+        near = [
+            {**n, "frequency_hz": plan.get(n["channel"]), "heard": where in heard}
+            for where, n in sorted(net["neighbours"].items())[:MAX_NEIGHBOURS]
+        ]
+        out.append({**net, "sites": sorted(net["sites"]), "neighbours": near})
+    return out
 
 
 class Heard(monitors.Heard):
@@ -120,11 +141,13 @@ class Heard(monitors.Heard):
 
     def read(self, store: Any, hours: float, now: float) -> dict:
         found = super().read(store, hours, now)
-        channels = [{k: v for k, v in r.items() if k != "anchor"} for r in found.pop("rows")]
-        channels.sort(key=lambda r: r["frequency_hz"])
+        rows = found.pop("rows")
+        rows.sort(key=lambda r: r["frequency_hz"])
+        inner = ("anchor", "neighbours", "plan")
+        channels = [{k: v for k, v in r.items() if k not in inner} for r in rows]
         for ch in channels:
             ch["calls"] = {
                 slot: {kind: round(s, 1) for kind, s in use.items()}
                 for slot, use in sorted(ch["calls"].items())
             }
-        return {**found, "channels": channels, "networks": networks(channels)}
+        return {**found, "channels": channels, "networks": networks(rows)}
