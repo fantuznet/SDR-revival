@@ -26,7 +26,7 @@
     <div class="card" id="r3-card" style="overflow-wrap:anywhere">
       <div id="r3-notes" class="small"></div>
       <div class="err small" id="r3-err" role="alert" hidden></div>
-      <div class="row small" style="flex-wrap:wrap;align-items:center;gap:10px;margin-bottom:8px">
+      <div class="row small" id="r3-controls" style="flex-wrap:wrap;align-items:center;gap:10px;margin-bottom:8px">
         <span role="group" aria-label="View"><button class="small" id="r3-space" aria-pressed="true">In space</button> <button class="small" id="r3-dome" aria-pressed="false">Antenna pattern</button></span>
         <label>Period <select id="r3-days">${DAYS.map(([d, l]) => `<option value="${d}"${d === 30 ? " selected" : ""}>${l}</option>`).join("")}</select></label>
         <label>Traffic <select id="r3-kind"></select></label>
@@ -792,13 +792,17 @@
     if (mine !== loads) return;
     if (!r.ok) {
       error(await detail(r));
-      if (!data) $("r3-body").hidden = $("r3-every").hidden = $("r3-manage").hidden = true;
+      if (!data) parts(false);
       return;
     }
     const next = await r.json();
-    if (mine !== loads || !next || !next.points) return;
-    error("");
-    $("r3-body").hidden = $("r3-every").hidden = $("r3-manage").hidden = false;
+    if (mine !== loads || !next) return;
+    if (!next.points) {
+      data = null; parts(false); error("");
+      patch($("r3-notes"), `<div class="muted">${esc(next.note)} <a href="#p-rf-map">RF map</a></div>`);
+      return;
+    }
+    error(""); parts(true);
     const moved3 = !data || data.home.lat !== next.home.lat || data.home.lon !== next.home.lon;
     asked = q.toString(); data = next;
     unpack();
@@ -814,6 +818,7 @@
       show(); draw(true);
     }
   }
+  function parts(on) { for (const id of ["r3-controls", "r3-body", "r3-every", "r3-manage"]) $(id).hidden = !on; }
   const fail = (e) => { if (e.message !== "login required") error("The box did not answer: " + e.message); };
   const reload = () => load().catch(fail);
   for (const id of ["r3-days", "r3-kind", "r3-device"]) $(id).addEventListener("change", reload);

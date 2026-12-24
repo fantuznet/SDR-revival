@@ -87,6 +87,7 @@ MAX_GROUNDS = 50_000
 MAX_DAYS = 3650
 MAX_LABEL = 80
 HEIGHTS_PER_CALL = 400
+NO_HOME = "Set the box position first: RF map → Pick a spot…, then Save as position."
 DEFAULT_AGL = 5.0  # what coverage.antenna() assumes until the survey is answered
 
 
@@ -596,7 +597,7 @@ class Reception:
     def new_setup(self, label: Any) -> dict:
         home = self.home()
         if home is None:
-            raise ReceptionError("Set the box position first (RF map → Pick a spot).")
+            raise ReceptionError(NO_HOME)
         text = " ".join(str(label or "").split())[:MAX_LABEL]
         with self._work:
             if self.demo:
@@ -753,7 +754,7 @@ class Reception:
     def _ready(self) -> tuple[tuple[float, float], History]:
         home = self.home()
         if home is None:
-            raise ReceptionError("Set the box position first (RF map → Pick a spot).")
+            raise ReceptionError(NO_HOME)
         if self.demo:
             self._fill_demo(home)
         elif self._place is None or self._place.home != home:
@@ -1045,6 +1046,9 @@ def make_extension(args, config, manager):
                 setup: int | None = None,
                 survey: str | None = Query(None, max_length=80),
             ):
+                known_kind(kind)
+                if eng.home() is None:  # a box that is new, not an error
+                    return {"home": None, "note": NO_HOME}
                 return await ask(
                     eng.answer, days, known_kind(kind), device or None, setup, survey or None
                 )

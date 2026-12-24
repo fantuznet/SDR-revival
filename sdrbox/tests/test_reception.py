@@ -721,6 +721,20 @@ def test_api(client):
     assert client.get("/api/reception/path", params={"lat": 99, "lon": 7}).status_code == 409
 
 
+def test_a_box_without_a_position_is_told_what_to_do(monkeypatch):
+    manager = box(Store(":memory:"), home=None)
+    ext = reception.make_extension(SimpleNamespace(), None, manager)
+    ext.attach(manager)
+    app = FastAPI()
+    ext.routes(app)
+    client = TestClient(app)
+    got = client.get("/api/reception")
+    assert got.status_code == 200 and got.json()["home"] is None
+    assert "position" in got.json()["note"]
+    assert client.get("/api/reception?kind=radar").status_code == 400
+    assert client.get("/api/reception/site").status_code == 409
+
+
 def test_api_marks_antenna_changes(client):
     r = client.post("/api/reception/setup", json={"label": "new mast"})
     assert r.status_code == 200 and r.json()["label"] == "new mast"
