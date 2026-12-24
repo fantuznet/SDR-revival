@@ -127,6 +127,7 @@ def broadcast(props: dict, lat: float, lon: float) -> list[dict]:
 
 
 def mobile(props: dict, lat: float, lon: float) -> list[dict]:
+    """A base station. Its bands are not in the register: emitters() adds the usual ones."""
     if not _text(props.get("typ_en"), 64).lower().startswith("outdoor"):
         return []  # indoor and tunnel cells stay inside
     text = _text(props.get("power_en"), 96) or _text(props.get("power_de"), 96)
@@ -140,7 +141,7 @@ def mobile(props: dict, lat: float, lon: float) -> list[dict]:
     info = ", ".join(re.findall(r"[2-6]G", _text(props.get("techno_en"), 96)))
     return [
         {"kind": "mobile", "lat": lat, "lon": lon, "name": "", "eirp_dbm": _eirp(watts),
-         "bands": sources.BANDS["mobile"], "info": info}
+         "info": info}
     ]  # fmt: skip
 
 
@@ -304,7 +305,8 @@ def emitters(folder: Path) -> list[dict]:
     out = []
     for ident in REGISTERS:
         data = _load(folder, ident)
-        out += [{**e, "source": ident} for e in (data or {}).get("emitters", [])]
+        for e in (data or {}).get("emitters", []):
+            out.append({"bands": sources.BANDS[e["kind"]], **e, "source": ident})
     return out
 
 

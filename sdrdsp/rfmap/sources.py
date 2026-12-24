@@ -46,6 +46,7 @@ MAX_OVERPASS_BYTES = 128 << 20
 # The dashboard stops the worker after 300 s. Leave it time to save the answer.
 OVERPASS_BUDGET_S = 270.0
 OVERPASS_TRY_S = 120.0
+WIGLE_BUDGET_S = 240.0
 
 MHZ = 1e6
 OSM_REPEATER = "communication:amateur_radio:repeater"
@@ -416,17 +417,24 @@ def wigle_tile(box: tuple, count: int = 0) -> dict:
 
 
 def wigle_counts(bbox: tuple[float, float, float, float], tiles: int, name: str, token: str,
-                 opener: Callable | None = None, skip: Callable | None = None) -> list[dict]:  # fmt: skip
+                 opener: Callable | None = None, skip: Callable | None = None,
+                 clock: Callable | None = None) -> list[dict]:  # fmt: skip
     """Network counts per tile from the WiGLE API (totalResults only; no records kept).
 
     skip(tile) is true for a tile counted lately. Raises WigleError with the
-    tiles counted so far when WiGLE refuses or cannot be reached.
+    tiles counted so far when WiGLE refuses, is slow or cannot be reached.
     """
+    import time
+
+    clock = clock or time.monotonic
+    end = clock() + WIGLE_BUDGET_S
     auth = base64.b64encode(f"{name}:{token}".encode()).decode()
     out: list[dict] = []
     for box in wigle_tiles(bbox, tiles):
         if skip and skip(wigle_tile(box)):
             continue
+        if clock() > end:
+            raise WigleError("WiGLE answers slowly: run it again for the other tiles", out)
         s, w, n, e = box
         q = urllib.parse.urlencode({"latrange1": s, "latrange2": n, "longrange1": w, "longrange2": e,
                                     "resultsPerPage": 1})  # fmt: skip
@@ -474,8 +482,10 @@ def fetch_overpass(bbox: tuple[float, float, float, float], opener: Callable | N
     """POST the query to the public servers in turn until one has an answer.
 
     They answer 429/502/504 when busy, or not at all: the next try goes to the
-    other server, after a pause once each was asked. $SDRDSP_OVERPASS names
-    another instance (your own, or a mirror), which is then the only one asked.
+    other server, after a pause once each was asked. When none can even be
+    connected to, the box is offline and there is no point in waiting.
+    $SDRDSP_OVERPASS names another instance (your own, or a mirror), which is
+    then the only one asked.
     """
     import os
     import time
@@ -487,7 +497,10 @@ def fetch_overpass(bbox: tuple[float, float, float, float], opener: Callable | N
     body = urllib.parse.urlencode({"data": overpass_query(*bbox)}).encode()
     end = clock() + OVERPASS_BUDGET_S
     problem: Exception | None = None
+    unreachable = 0
     for attempt in range(tries):
+        if unreachable == len(servers):
+            break
         if attempt and attempt % len(servers) == 0:
             sleep(min(pause * attempt, max(0.0, end - clock())))
         left = end - clock()
@@ -503,10 +516,12 @@ def fetch_overpass(bbox: tuple[float, float, float, float], opener: Callable | N
         except urllib.error.HTTPError as exc:
             if exc.code not in (429, 502, 503, 504):
                 raise
-            problem = exc
+            problem, unreachable = exc, 0
         except OSError as exc:
-            problem = exc
+            late = isinstance(getattr(exc, "reason", exc), TimeoutError)
+            problem, unreachable = exc, 0 if late else unreachable + 1
         else:
+            unreachable = 0
             if attempt == tries - 1 or not overpass_problem(answer):
                 return answer
             problem = ValueError(overpass_problem(answer))

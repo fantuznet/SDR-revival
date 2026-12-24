@@ -30,6 +30,7 @@ from sdrbox.processio import bounded_run
 
 from sdrdsp import spacewx
 from sdrdsp.context import sources
+from sdrdsp.panel import STRIP
 from sdrdsp.propagation import dem, loss, terrain, tropo, windows
 from sdrdsp.rfmap import cli as rfcli
 from sdrdsp.rfmap import hearham, registers
@@ -174,15 +175,23 @@ def main() -> int:
                     (f"register {ident}", 0, f"{time.monotonic() - t:.1f} s", f"FAILED: {exc}")
                 )
                 failed += 1
-        # How many of them a map of a town, Bern, has to work out.
+        # How many of them the map of a town, Bern, has to work out, and whether
+        # their terrain shadows still fit the map's budget.
         scene = rfcli.load_scene(Path(d), dict(south=46.8, north=47.1, west=7.2, east=7.6))
-        for freq in (145e6, 806e6):
+        bands = tuple(hz for _, hz in STRIP)
+        for radius in (15_000, 25_000, 40_000):
             t = time.monotonic()
-            near = rfmodel.relevant(scene, 46.95, 7.44, 15_000, freq)
-            shaded = sum(e["kind"] != "mobile" for e in near)
-            m = rfmodel.build(scene, 46.95, 7.44, freq, 15_000, 61)
-            rows.append((f"RF map of Bern, {freq / 1e6:g} MHz", len(near), f"{time.monotonic() - t:.1f} s",
-                         f"{len(scene.emitters)} within reach, {shaded} need terrain; "
+            m = rfmodel.build(scene, 46.95, 7.44, 145e6, radius, 61)
+            took = f"{time.monotonic() - t:.1f} s"
+            try:
+                grids = [(61, (145e6,)), (21, bands)]
+                paths = rfmodel.check_visibility(scene, 46.95, 7.44, radius, grids)
+                shadows = f"terrain {paths / 1e6:.0f} M samples"
+            except rfmodel.VisibilityLimit:
+                shadows = "terrain is over the budget"
+            near = rfmodel.relevant(scene, 46.95, 7.44, radius, 145e6)
+            rows.append((f"RF map of Bern, {radius // 1000} km", len(near), took,
+                         f"{len(scene.emitters)} loaded; {shadows}; "
                          f"total power up to {m.overload_dbm.max():.0f} dBm"))  # fmt: skip
     if not args.skip_overpass:
         for server in rf.OVERPASS_SERVERS:

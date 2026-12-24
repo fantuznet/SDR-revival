@@ -6,6 +6,7 @@ import json
 import math
 import urllib.error
 
+import numpy as np
 import pytest
 
 from sdrdsp import panel
@@ -105,7 +106,7 @@ def test_a_mobile_site_is_as_strong_as_its_class_and_indoor_ones_are_left_out():
     (tiny,) = registers.mobile(
         mobile(power_en=None, power_de="Leistungsklasse : sehr klein (bis 6 W)"), LAT, LON
     )
-    assert low["kind"] == "mobile" and low["bands"] == sources.BANDS["mobile"]
+    assert low["kind"] == "mobile" and "bands" not in low
     assert tiny["eirp_dbm"] < low["eirp_dbm"] < high["eirp_dbm"]
     assert low["eirp_dbm"] <= 10 * math.log10(500e3) + 2.15
     assert low["info"] == "4G, 5G"
@@ -167,6 +168,14 @@ def test_a_download_has_a_size_limit(tmp_path, monkeypatch):
     data = geojson(*[feature(2_600_000, 1_200_000, **broadcast()) for _ in range(20)])
     with pytest.raises(ValueError, match="larger than"):
         registers.fetch(tmp_path, "ch-broadcast", opener(data))
+
+
+def test_a_kept_register_follows_the_band_plan_of_this_version(tmp_path, monkeypatch):
+    registers.fetch(
+        tmp_path, "ch-mobile", opener(geojson(feature(2_600_000, 1_200_000, **mobile())))
+    )
+    monkeypatch.setitem(sources.BANDS, "mobile", [[1.0, 2.0]])
+    assert registers.emitters(tmp_path)[0]["bands"] == [[1.0, 2.0]]
 
 
 def test_download_sends_no_position(tmp_path):
@@ -270,6 +279,54 @@ def test_thousands_of_mobile_sites_leave_the_terrain_budget_alone():
         + [emitter("fm")]
     )
     model.check_visibility(scene, LAT, LON, 25_000, [(61, (145e6,)), (21, (800e6,))])
+
+
+def test_a_base_station_matters_to_its_surroundings_only():
+    def seen(km):
+        far = emitter("mobile", lat=LAT + (10 + km) / 111.0)
+        return model.relevant(model.Scene(emitters=[far]), LAT, LON, 10_000, 800e6)
+
+    assert seen(3) and not seen(8)
+    # Right under the mast its beam passes overhead: no more than 100 m away gives.
+    m = model.build(model.Scene(emitters=[emitter("mobile")]), LAT, LON, 800e6, 1000, 101)
+    assert m.inband_dbm.max() == pytest.approx(m.inband_dbm[50, 54], abs=0.1)
+
+
+class Hill:
+    """A ridge across the way from the north, and a count of what was read."""
+
+    def __init__(self):
+        self.read = 0
+
+    def height(self, lat, lon, missing=0.0):
+        self.read += np.size(lat)
+        return np.where(np.abs(np.atleast_1d(lat) - (LAT + 0.3)) < 0.01, 4000.0, 400.0)
+
+
+def test_shadows_of_a_far_transmitter_are_worked_out_coarsely_and_once():
+    hill = Hill()
+    cache = model.VisibilityCache(hill)
+    far = emitter("fm", lat=LAT + 0.6, eirp=80.0)
+    near = emitter("fm", lat=LAT, lon=LON + 0.01, eirp=60.0)
+    scene = model.Scene(emitters=[far])
+    lit = model.build(scene, LAT, LON, 100e6, 10_000, 61)
+    dark = model.build(scene, LAT, LON, 100e6, 10_000, 61, hill, visibility=cache)
+    assert lit.inband_dbm - dark.inband_dbm == pytest.approx(np.full((61, 61), 25.0))
+    once = hill.read
+    model.build(scene, LAT, LON, 100e6, 10_000, 21, hill, visibility=cache)
+    model.build(scene, LAT, LON, 145e6, 10_000, 101, hill, visibility=cache)
+    assert hill.read == once
+    # The same distance priced beforehand as spent.
+    budget = model.VisibilityBudget().remaining - cache.budget.remaining
+    assert (
+        model.check_visibility(scene, LAT, LON, 10_000, [(61, (100e6,)), (21, (145e6,))]) == budget
+    )
+    # A site on the map keeps the map's own detail.
+    model.build(model.Scene(emitters=[near]), LAT, LON, 100e6, 10_000, 61, hill, visibility=cache)
+    assert cache._masks[(near["lat"], near["lon"], 30.0), (LAT, LON, 10_000, 61), 5.0].shape == (
+        61,
+        61,
+    )
 
 
 def test_the_drawn_transmitters_are_the_ones_that_matter(tmp_path, monkeypatch):
@@ -390,3 +447,25 @@ def test_retries_end_before_the_dashboard_gives_up():
             sleep=lambda s: clock.__setitem__(0, clock[0] + s),
         )  # fmt: skip
     assert clock[0] <= 280  # sdrbox stops the worker at 300 s
+
+
+def test_an_offline_box_is_told_at_once(monkeypatch):
+    monkeypatch.delenv("SDRDSP_OVERPASS", raising=False)
+    asked = []
+
+    def offline(req, timeout=0):
+        asked.append(req.full_url)
+        raise urllib.error.URLError(OSError("Network is unreachable"))
+
+    with pytest.raises(OSError, match="unreachable"):
+        sources.fetch_overpass((0, 0, 1, 1), offline, sleep=lambda s: pytest.fail("waited"))
+    assert asked == [*sources.OVERPASS_SERVERS]
+
+
+def test_shadow_detail_follows_the_size_of_a_cell():
+    def step(radius, cells, site=(LAT, LON)):
+        return model._shadow_step(site, (LAT, LON, radius, cells))
+
+    assert step(2_000, 41) == 60  # no finer than the terrain itself
+    assert step(40_000, 61) == pytest.approx(40_000 * 2 / 60 / 8)
+    assert step(2_000, 41, (LAT + 0.5, LON)) == 200  # far away: only large ridges count

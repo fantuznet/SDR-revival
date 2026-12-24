@@ -323,3 +323,17 @@ def test_old_tile_files_still_fill_their_area(tmp_path):
     m = build(cli.load_scene(tmp_path), cells=41)
     assert m.wifi_per_km2[at(m, LAT + 0.01, LON)] == pytest.approx(100)
     assert math.isfinite(m.wifi_per_km2[at(m, LAT, LON)])
+
+
+def test_a_slow_wigle_keeps_what_it_has_before_the_dashboard_gives_up():
+    clock = [0.0]
+
+    def slow(req, timeout=0):
+        clock[0] += 25
+        return answer(3)
+
+    with pytest.raises(sources.WigleError, match="slowly") as err:
+        sources.wigle_counts(
+            (46.4, 6.9, 46.6, 7.1), 5, "me", "secret", slow, clock=lambda: clock[0]
+        )
+    assert 1 < len(err.value.tiles) < 25 and clock[0] <= 280

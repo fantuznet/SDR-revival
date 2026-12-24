@@ -205,12 +205,15 @@ def sdrdsp_json(
     slot: Slot | None = None,
     replace: bool = False,
     owner: threading.Event | None = None,
+    env: dict[str, str] | None = None,
 ) -> dict:
     """Run `python3 -m sdrdsp.panel ARGS` and return its JSON; PanelError on failure.
 
     slot: run it there (one at a time, cancellable; replace stops the run
-    already in it instead of refusing)."""
-    env = {**os.environ}
+    already in it instead of refusing).
+    env: more environment for it. Secrets go here: every user can read the
+    arguments of a process."""
+    env = {**os.environ, **(env or {})}
     repo = str(default_repo_dir())
     env["PYTHONPATH"] = repo + (os.pathsep + env["PYTHONPATH"] if env.get("PYTHONPATH") else "")
     argv = [default_python(), "-m", "sdrdsp.panel", *args]

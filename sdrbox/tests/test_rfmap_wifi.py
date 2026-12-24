@@ -1,0 +1,252 @@
+"""RF map: this box's own WiFi card, WiGLE from the panel, the registers."""
+
+import json
+import stat
+import sys
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+
+from sdrbox import rfmap, wificount, wigle
+
+ROOT = Path(__file__).resolve().parents[2]
+CSRF = {"X-Sdrbox": "1"}
+NMCLI = (
+    "00\\:00\\:5e\\:00\\:00\\:01:2412 MHz:70\n"
+    "00\\:00\\:5e\\:00\\:00\\:02:5180 MHz:55\n"
+    "00\\:00\\:5E\\:00\\:00\\:02:5180 MHz:50\n"
+    "\n"
+    "garbage\n"
+)
+IW = """BSS 00:00:5e:00:00:01(on wlan0) -- associated
+\tfreq: 2412.0
+\tSSID: made-up
+BSS 00:00:5e:00:00:03(on wlan0)
+\tfreq: 5180.0
+"""
+
+
+@pytest.fixture(autouse=True)
+def _helper(monkeypatch, tmp_path):
+    monkeypatch.setenv("SDRBOX_SDRDSP_PYTHON", sys.executable)
+    monkeypatch.setenv("SDRBOX_SDRDSP_DIR", str(ROOT))
+    monkeypatch.setenv("SDRBOX_WIGLE_FILE", str(tmp_path / "wigle.json"))
+
+
+def app(tmp_path, location=(46.5, 7.0), **settings):
+    api = FastAPI()
+    args = SimpleNamespace(rfmap_dir=str(tmp_path / "rfmap"))
+    manager = SimpleNamespace(settings=SimpleNamespace(location=location, **settings))
+    ext = rfmap.make_extension(args, None, manager)
+    ext.routes(api)
+    return ext, TestClient(api)
+
+
+# --- the card ---------------------------------------------------------------
+
+
+class Tools:
+    """nmcli and iw as the box has them."""
+
+    def __init__(self, card=True, **answers):
+        self.answers, self.asked, self.card = answers, [], card
+
+    def which(self, name):
+        return f"/usr/bin/{name}" if name in self.answers else None
+
+    def run(self, argv, timeout):
+        self.asked.append(argv)
+        code, out = self.answers[Path(argv[0]).name]
+        return SimpleNamespace(returncode=code, stdout=out, error=None, timed_out=False)
+
+    def cards(self):
+        return ["wlan0"] if self.card else []
+
+    def counter(self, **kw):
+        return wificount.Counter(run=self.run, which=self.which, cards=self.cards, **kw)
+
+
+def test_networkmanager_counts_each_network_once():
+    tools = Tools(nmcli=(0, NMCLI))
+    assert tools.counter().count() == {"networks": 2, "tool": "nmcli"}
+    assert tools.asked[0][-2:] == ["--rescan", "yes"]
+
+
+def test_the_last_list_counts_when_the_card_may_not_look_again():
+    tools = Tools(nmcli=(0, NMCLI))
+    allowed = tools.run
+    tools.run = lambda argv, timeout: (
+        SimpleNamespace(returncode=4, stdout="", error=None, timed_out=False)
+        if argv[-1] == "yes"
+        else allowed(argv, timeout)
+    )
+    assert tools.counter().count()["networks"] == 2
+
+
+def test_iw_is_the_fallback():
+    assert Tools(nmcli=(8, ""), iw=(0, IW)).counter().count() == {"networks": 2, "tool": "iw"}
+    assert Tools(iw=(0, IW)).counter().count()["networks"] == 2
+
+
+@pytest.mark.parametrize(
+    ("tools", "kw", "why"),
+    [
+        (Tools(card=False, iw=(0, IW)), {}, "no WiFi card"),
+        (Tools(), {}, "nmcli or iw"),
+        (Tools(iw=(0, IW)), {"demo": True}, "simulated"),
+    ],
+)
+def test_why_there_is_no_count(tools, kw, why):
+    counter = tools.counter(**kw)
+    assert why in counter.unavailable()
+    with pytest.raises(wificount.WifiError, match=why):
+        counter.count()
+
+
+def test_a_card_that_does_not_answer_is_not_zero_networks():
+    with pytest.raises(wificount.WifiError, match="could not"):
+        Tools(nmcli=(8, ""), iw=(255, "")).counter().count()
+    # An answer without any network is a count of none.
+    assert Tools(iw=(0, "")).counter().count()["networks"] == 0
+
+
+def test_the_count_lands_on_the_map_without_identities(tmp_path, monkeypatch):
+    ext, c = app(tmp_path)
+    ext.wifi = Tools(nmcli=(0, NMCLI)).counter()
+    assert c.get("/api/rfmap/wifi").json() == {"available": True, "why": None}
+    r = c.post("/api/rfmap/wifi", json={}, headers=CSRF)
+    assert r.status_code == 200, r.text
+    assert r.json()["heard"] == 2 and r.json()["position"]["source"] == "box"
+    kept = "".join(p.read_text() for p in (tmp_path / "rfmap").glob("*.json"))
+    assert json.loads(kept) == [{"lat": 46.5, "lon": 7.0, "count": 2}]
+    assert "5e" not in r.text + kept
+    there = {"lat": 46.6, "lon": 7.1, "source": "device"}
+    assert c.post("/api/rfmap/wifi", json=there, headers=CSRF).json()["imports"] == {"wifi": 2}
+
+
+def test_a_box_without_a_card_says_so(tmp_path):
+    ext, c = app(tmp_path, demo=True)
+    assert "simulated" in c.get("/api/rfmap/wifi").json()["why"]
+    r = c.post("/api/rfmap/wifi", json={}, headers=CSRF)
+    assert r.status_code == 422 and "simulated" in r.json()["detail"]
+    ext.wifi = Tools(nmcli=(0, NMCLI)).counter()
+    _, nowhere = app(tmp_path, location=None)
+    assert nowhere.post("/api/rfmap/wifi", json={"lat": 99, "lon": 1}, headers=CSRF).is_error
+
+
+# --- WiGLE ------------------------------------------------------------------
+
+
+def fake_helper(monkeypatch, answer=None):
+    calls = []
+
+    def run(argv, timeout, slot=None, env=None, **kw):
+        calls.append((argv, env))
+        return answer or {"wigle": {"tiles": 9, "wanted": 9, "networks": 5, "error": None}}
+
+    monkeypatch.setattr(rfmap, "sdrdsp_json", run)
+    return calls
+
+
+def test_wigle_token_travels_in_the_environment_and_is_not_kept(tmp_path, monkeypatch):
+    calls = fake_helper(monkeypatch)
+    _, c = app(tmp_path)
+    body = {"lat": 46.5, "lon": 7.0, "radius": "5k", "name": "AIDx", "token": "s3cret"}
+    r = c.post("/api/rfmap/wigle", json=body, headers=CSRF)
+    assert r.status_code == 200, r.text
+    argv, env = calls[0]
+    assert argv[0] == "rfmap-wigle" and "s3cret" not in " ".join(argv)
+    assert env == {"WIGLE_API_NAME": "AIDx", "WIGLE_API_TOKEN": "s3cret"}
+    assert "s3cret" not in r.text and not (tmp_path / "wigle.json").exists()
+    assert c.get("/api/rfmap/wigle").json()["saved"] is False
+    # The next one needs it again.
+    r = c.post("/api/rfmap/wigle", json={"lat": 46.5, "lon": 7.0, "radius": "5k"}, headers=CSRF)
+    assert r.status_code == 422 and "token" in r.json()["detail"]
+
+
+def test_wigle_token_is_remembered_only_when_asked_and_only_for_sdrbox(tmp_path, monkeypatch):
+    calls = fake_helper(monkeypatch)
+    _, c = app(tmp_path)
+    where = {"lat": 46.5, "lon": 7.0, "radius": "5k"}
+    first = where | {"name": "AIDx", "token": "s3cret", "remember": True}
+    assert c.post("/api/rfmap/wigle", json=first, headers=CSRF).status_code == 200
+    path = tmp_path / "wigle.json"
+    if sys.platform != "win32":
+        assert stat.S_IMODE(path.stat().st_mode) == 0o600
+    state = c.get("/api/rfmap/wigle")
+    assert state.json()["saved"] is True and "s3cret" not in state.text
+    assert c.post("/api/rfmap/wigle", json=where, headers=CSRF).status_code == 200
+    assert calls[1][1]["WIGLE_API_TOKEN"] == "s3cret"
+    assert c.delete("/api/rfmap/wigle", headers=CSRF).json()["saved"] is False
+    assert not path.exists()
+
+
+def test_a_rejected_token_is_not_remembered(tmp_path, monkeypatch):
+    fake_helper(monkeypatch, {"wigle": {"tiles": 0, "asked": 0, "wanted": 9, "networks": 0,
+                                        "error": "WiGLE did not accept this API name or token"}})  # fmt: skip
+    _, c = app(tmp_path)
+    body = {"lat": 46.5, "lon": 7.0, "radius": "5k", "name": "a", "token": "b", "remember": True}
+    r = c.post("/api/rfmap/wigle", json=body, headers=CSRF)
+    assert r.status_code == 200 and "did not accept" in r.json()["wigle"]["error"]
+    assert not (tmp_path / "wigle.json").exists()
+
+
+@pytest.mark.parametrize("bad", ["a\nb", "x" * 300, 5, "", "a\x00", "naïve"])
+def test_odd_tokens_are_refused_before_anything_runs(tmp_path, monkeypatch, bad):
+    calls = fake_helper(monkeypatch)
+    _, c = app(tmp_path)
+    body = {"lat": 46.5, "lon": 7.0, "radius": "5k", "name": "AIDx", "token": bad}
+    assert c.post("/api/rfmap/wigle", json=body, headers=CSRF).status_code == 422
+    assert calls == []
+
+
+def test_a_link_in_place_of_the_token_file_is_not_followed(tmp_path):
+    target = tmp_path / "elsewhere"
+    target.write_text("{}")
+    try:
+        (tmp_path / "wigle.json").symlink_to(target)
+    except OSError:
+        pytest.skip("no links here")
+    wigle.remember("AIDx", "s3cret")
+    assert target.read_text() == "{}"
+    assert wigle.saved() == ("AIDx", "s3cret")
+
+
+# --- the registers ----------------------------------------------------------
+
+
+def test_a_register_is_fetched_by_name_only(tmp_path, monkeypatch):
+    calls = fake_helper(monkeypatch, {"register": {"id": "ch-broadcast", "sites": 1}})
+    _, c = app(tmp_path)
+    r = c.post("/api/rfmap/register", json={"id": "ch-broadcast"}, headers=CSRF)
+    assert r.status_code == 200 and r.json()["register"]["sites"] == 1
+    assert calls[0][0][:2] == ["rfmap-register", "ch-broadcast"]
+    assert "46.5" not in " ".join(calls[0][0])  # the box's place is nobody's business
+    for bad in ("../x", "", None, "--dir"):
+        assert c.post("/api/rfmap/register", json={"id": bad}, headers=CSRF).status_code == 422
+    assert len(calls) == 1
+
+
+def test_register_offers_come_with_the_data(tmp_path):
+    _, c = app(tmp_path)
+    d = c.get("/api/rfmap/data").json()
+    assert [r["here"] for r in d["registers"]] == [True, True]
+
+
+def test_one_count_at_a_time():
+    tools = Tools(iw=(0, IW))
+    counter = tools.counter()
+    inner = []
+
+    def nested(argv, timeout):
+        with pytest.raises(wificount.WifiError, match="under way"):
+            counter.count()
+        inner.append(argv)
+        return tools.run(argv, timeout)
+
+    counter._run = nested
+    assert counter.count()["networks"] == 2 and inner
+    assert counter.count()["networks"] == 2  # free again
