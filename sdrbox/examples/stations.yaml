@@ -93,10 +93,11 @@ openwebrx:
   hold: 10m
   profiles:
     # Built in (IARU Region 1 / Europe), `sdrbox openwebrx bands` lists them:
-    #   ham:       160m 80m 60m 40m 30m 20m 17m 15m 12m 10m 6m 2m 2m-ssb aprs
-    #              70cm 70cm-rpt 23cm 13cm 6cm
-    #   broadcast: mw 49m 41m 31m 25m 19m fm dab
-    #   aviation:  hf-aero airband acars adsb     marine: marine
+    #   ham:       2200m 630m 160m 80m 60m 40m 30m 20m 17m 15m 12m 10m 6m 4m
+    #              2m 2m-ssb aprs 70cm 70cm-rpt 23cm 13cm 9cm 6cm
+    #   broadcast: lw mw 120m 90m 75m 60m-bc 49m 41m 31m 25m 22m 19m 16m
+    #              15m-bc 13m 11m fm-low fm fm-high dab
+    #   aviation:  hf-aero airband airband-high acars adsb     marine: marine
     #   pmr:       cb pmr446                       ism: ism433 ism868 ism2400 ism5800
     #   satellite: wxsat 2m-sat 70cm-sat lband-wx  utility: from regions (radiosonde, dcf77)
     # Change one field of one:

@@ -11,6 +11,13 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 ## [Unreleased]
 
+### Added
+
+- 17 more OpenWebRX+ bands: long wave, 2200 m, 630 m, 4 m, 9 cm, the missing
+  short-wave broadcast bands, and windows for the ends of FM and the upper
+  airband. Stations with `all` or the matching group get them on their own
+  ([docs/openwebrx-devices.md](docs/openwebrx-devices.md#profiles)).
+
 ### Changed
 
 - The dashboard's status message is about a third smaller. `GET /api/status`
