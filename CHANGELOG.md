@@ -47,6 +47,11 @@ cut one: [docs/releasing.md](docs/releasing.md).
   Put your changes in `/etc/sdrbox/openwebrx.yml`
   ([docs/openwebrx-devices.md](docs/openwebrx-devices.md),
   [#258](https://github.com/fantuznet/SDR-revival/issues/258)).
+- Sensors (rtl_433) on a bladeRF: the radio's DC offset sat right on the
+  sensors and hid them. The radio now tunes 250 kHz beside them, as for pagers,
+  APRS, AIS and ACARS, and rtl_433 sets its detection level itself. Checked
+  with artificial signals, not yet on the air
+  ([docs/bladerf.md](docs/bladerf.md#why-decoders-tune-beside-the-signal)).
 - ADS-B on a bladeRF 1 receives far more aircraft: about 20 times the messages
   in a test. The station now removes the receiver's constant offset before it
   starts ([docs/adsb.md](docs/adsb.md#with-a-bladerf)).

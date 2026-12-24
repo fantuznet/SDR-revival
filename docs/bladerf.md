@@ -138,6 +138,26 @@ Classic reports the selected modes. Verify the signal and frequency
 separately. Hardware qualification is tracked in
 [#11](https://github.com/fantuznet/SDR-revival/issues/11).
 
+## Why decoders tune beside the signal
+
+A bladeRF Classic adds a constant (a DC offset) at the frequency it is tuned
+to. At gain stages 6/30/15 it was about ten times the noise on 2026-12-24. A
+decoder that listens right there loses weak and medium signals, so sdrbox
+keeps the offset out of the channel:
+
+| Job | What sdrbox does |
+| --- | --- |
+| Pagers, APRS | tunes 250 kHz beside the channel and cuts it out |
+| AIS, ACARS | tunes 250 kHz or more beside the slice with the channels |
+| Sensors (rtl_433) | tunes 250 kHz beside a 250 kHz slice, with rtl_433's automatic level |
+| DMR networks | removes the constant in software |
+
+The sensor path was checked with artificial Nexus sensors and the offset
+measured on the radio. Tuned on the sensors, rtl_433 found none, up to a level
+of -12 dBFS. Tuned beside them it found all of them, down to -38 dBFS.
+In the same kind of test the offset changed nothing for pagers and APRS.
+`rate:` on an rtl_433 station sets the width of the slice, up to 2M.
+
 ## Nuand references
 
 - [XB-200 connectors and filter selection](https://github.com/Nuand/bladeRF/wiki/Getting-Started%3A-XB200-Transverter-Board#sma-connectors)

@@ -273,12 +273,33 @@ def test_rtl_433_picks_a_rate_each_radio_can_do():
     assert commands.build(st, AIR, spec, S)[-2:] == ["-s", "2500000"]
     assert commands.build(st, HACKRF, spec, S)[-2:] == ["-s", "2000000"]
     assert "-s" not in commands.build(st, RTL, spec, S)
-    assert "-s" not in commands.build(st, BLADE, spec, S)
     st, spec = station(run="decoder", decoder="rtl_433", freq="433.92M", rate="1M")
     with pytest.raises(commands.CommandError, match=r"2\.5M or 3M"):
         commands.build(st, AIR, spec, S)
     st, spec = station(run="decoder", decoder="rtl_433", freq="868.3M", rate="10M")
     assert commands.build(st, AIR, spec, S)[-2:] == ["-s", "10000000"]
+
+
+def test_rtl_433_on_a_bladerf_stays_beside_the_dc_offset():
+    st, spec = station(run="decoder", decoder="rtl_433", freq="433.92M", gain=40)
+    script = commands.build(st, BLADE, spec, S)[2]
+    radio, decoder = script.split(" | rtl_433 ")
+    assert f"sdrdsp iq bladerf:serial={BLADE.serial}" in radio and " 433920000 " in radio
+    assert "--channel 250000" in radio and "--center 434170000" in radio
+    assert "--rate 2000000" in radio and "--gain 40" in radio
+    assert decoder.startswith("-r cs16:- -f 433920000 -s 250000 -Y autolevel ")
+    assert "-F json" in decoder and "-g" not in decoder.split()
+
+    # A wider slice still ends before the offset, inside what the radio samples.
+    st, spec = station(run="decoder", decoder="rtl_433", freq="868.3M", rate="1M")
+    script = commands.build(st, BLADE, spec, S)[2]
+    assert "--channel 1000000" in script and "--center 868900000" in script
+    assert "--rate 3000000" in script and " -s 1000000 " in script
+    st, spec = station(run="decoder", decoder="rtl_433", freq="868.3M", rate="10M")
+    with pytest.raises(commands.CommandError, match="up to 2M"):
+        commands.build(st, BLADE, spec, S)
+    st, spec = station(run="decoder", decoder="rtl_433", freq="868.3M", args=["-R", "19"])
+    assert commands.build(st, BLADE, spec, S)[2].endswith("-F json -R 19")
 
 
 def test_recorder_and_extra_args():
