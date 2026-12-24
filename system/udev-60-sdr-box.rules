@@ -8,9 +8,11 @@
 # Leo Bodnar GPS reference clocks (LBE-1418 two-output 2210, Mini 2211): their
 # hidraw node, so `sdrbox gpsdo` and the dashboard read lock state without root.
 # Only these product ids: the maker's joystick boards share vendor id 1dd2.
-SUBSYSTEM=="hidraw", ATTRS{idVendor}=="1dd2", ATTRS{idProduct}=="2210|2211", MODE="0660", GROUP="plugdev"
+# Keep the service group and mode final even with older 99-lbgpsdo.rules.
+# The private event flag tells newer companion rules to skip the HID node.
+SUBSYSTEM=="hidraw", ATTRS{idVendor}=="1dd2", ATTRS{idProduct}=="2210|2211", MODE:="0660", GROUP:="plugdev", ENV{.SDR_BOX_CLOCK}="1"
 # Newer clocks expose only a status query to the controller.
-SUBSYSTEM=="hidraw", ATTRS{idVendor}=="1dd2", ATTRS{idProduct}=="2443|2444|226f", MODE="0640", GROUP="plugdev"
+SUBSYSTEM=="hidraw", ATTRS{idVendor}=="1dd2", ATTRS{idProduct}=="2443|2444|226f", MODE:="0640", GROUP:="plugdev", ENV{.SDR_BOX_CLOCK}="1"
 SUBSYSTEM!="usb", GOTO="sdr_box_end"
 ENV{DEVTYPE}!="usb_device", GOTO="sdr_box_end"
 # RTL-SDR Blog V3 and NooElec NESDR (RTL2832U), and sticks with the chip's other ID

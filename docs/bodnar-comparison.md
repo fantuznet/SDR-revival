@@ -32,6 +32,30 @@ absolute path to your installed helper.
 (cd / && env -i PATH=/bin:/usr/bin LC_ALL=C.UTF-8 PYTHONNOUSERSITE=1 PYTHONSAFEPATH=1 /opt/lbgpsdo/lbgpsdo --version)
 ```
 
+## Check Debian permissions
+
+SDR box supplies `60-sdr-box.rules`. Use that rule alone on a shared
+host. It sets the HID group to `plugdev`, with mode `0660` for the classic
+and Mini and `0640` for LBE-142x. The group and mode are final on udev
+247 and newer. A companion rule that recognizes `.SDR_BOX_CLOCK` also
+skips that HID event. Older pairs of rules can leave the node owned by
+`usb`. Installing the companion executable does not require its udev file.
+
+Inspect the actual node and group membership locally, replacing
+`hidrawN` and the service account as appropriate.
+
+```sh
+stat -c '%n %G %a' /dev/hidrawN
+id
+id sdr
+```
+
+Check any additional ACLs with `getfacl /dev/hidrawN`. A native status
+read may work on an LBE-142x when a companion HID library requires a
+read/write handle. Record that comparison as unavailable. Keep the
+read-only policy. Schedule rule changes for a maintenance window and
+avoid triggering USB events while a reference is in use.
+
 ## Run a comparison
 
 Replace the example serial number and executable path with your own.
