@@ -355,6 +355,7 @@ def test_extras_install_openwebrx_runs_only_its_own_step():
     assert "scripts/12-openwebrx.sh" in out and "01-install.sh" not in out
     plan = subprocess.run(
         ["bash", str(ROOT / "scripts/12-openwebrx.sh"), "--dry-run"],
+        env={**os.environ, "SDRBOX_OWRX_COMPOSE": "/nonexistent"},  # not this box's own file
         capture_output=True,
         text=True,
         check=False,
