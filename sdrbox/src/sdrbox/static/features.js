@@ -1,6 +1,6 @@
 // Feature menus: every receiver's dropdown lists, under its own stations,
 // everything that radio can do (from the capability table, /api/status
-// "features"). What the hardware cannot do stays in the list, greyed out
+// "features", with the names in "feature_names"). What the hardware cannot do stays in the list, greyed out
 // with the reason, so the menu also shows what each radio is for.
 (() => {
   const {esc, post} = sdrbox;
@@ -12,7 +12,9 @@
     const entry = (status.features || {})[dev.name];
     if (!entry) return "";
     const groups = [];
-    for (const f of entry.features) {
+    const names = status.feature_names || {};
+    for (const own of entry.features) {
+      const f = {...names[own.id], ...own};
       let g = groups.find((x) => x.name === f.group);
       if (!g) groups.push(g = {name: f.group, items: []});
       g.items.push(f);
