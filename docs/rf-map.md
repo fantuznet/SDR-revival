@@ -129,7 +129,7 @@ cannot update the DSP helper.
 | --- | --- | --- |
 | [OpenStreetMap](https://www.openstreetmap.org/copyright) via [Overpass](https://overpass-api.de/) (`rfmap fetch`) | Masts and towers with their communication tags (FM, DAB, TV, mobile), airports, navaids, radars, power lines with voltage, substations, electrified railways, trams and trolleybus wires above ground, wind turbines, solar plants, industrial, commercial and residential land use | ODbL, credit "© OpenStreetMap contributors"; keep queries to your area; `$SDRDSP_OVERPASS` selects another instance |
 | [OFCOM registers](https://opendata.swiss/en/organization/bundesamt-fur-kommunikation-bakom) (`rfmap register ID`) | Switzerland: radio and TV transmitters with channels and power, mobile base stations with power class ([details](#official-registers)) | Open use, credit "OFCOM, opendata.swiss" |
-| [RTR open data](https://www.rtr.at/rtr/service/opendata/Open_Data.en.html) (`rfmap register at-broadcast`) | Austria: radio and TV transmitters with channels and power ([details](#official-registers)) | Free to reuse, credit "RTR, www.rtr.at" |
+| [RTR open data](https://www.rtr.at/rtr/service/opendata/Open_Data.en.html) (`rfmap register at-broadcast`) | Austria: radio and TV transmitters with channels and power ([details](#official-registers)) | Free to reuse, credit "RTR, `www.rtr.at`" |
 | Transmitter list CSV (`rfmap import transmitters`) | `name,lat,lon,freq_mhz,erp_kw,kind`: your own list, or a regulator's rewritten to these columns | As published |
 | [OpenCelliD](https://opencellid.org/) CSV (`rfmap import opencellid`) | Mobile cell sites | CC BY-SA 4.0, download with your token |
 | [WiGLE](https://wigle.net/) (`rfmap import wigle` or `rfmap wigle-api`) | Counted WiFi networks ([details](#wifi-networks)) | Your account, non-commercial |
@@ -165,18 +165,16 @@ a register only where it applies, and the map credits OFCOM or RTR when it uses 
 - Beyond their near surroundings, base stations fade by 35 dB per decade of
   distance instead of 20: they are low and tilted towards the ground. **Terrain
   shadows** does not trace them one by one.
-
-Other countries looked at so far
-([#277](https://github.com/fantuznet/sdr-revival/issues/277)): France
-publishes [all installations over 5 W](https://www.data.gouv.fr/datasets/551d4ff3c751df55da0cd89f)
-each month, 62 MB packed and with a new address every time. The United
-Kingdom publishes its broadcast transmitters as a spreadsheet under the Open
-Government Licence. Use the CSV import for these.
 - Transmitters too weak or too far to change any cell are left out of the
   calculation. The map draws the strongest 400, mobile sites as small dots,
   and says how many weaker ones it counted without drawing them.
 
-Other countries: import a [transmitter list CSV](#data).
+Other countries: import a [transmitter list CSV](#data). Looked at so far
+([#277](https://github.com/fantuznet/sdr-revival/issues/277)): France
+publishes [all installations over 5 W](https://www.data.gouv.fr/datasets/551d4ff3c751df55da0cd89f)
+each month, 62 MB packed and with a new address every time. The United
+Kingdom publishes its broadcast transmitters as a spreadsheet under the Open
+Government Licence.
 
 ### WiFi networks
 

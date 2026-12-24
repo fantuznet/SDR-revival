@@ -61,6 +61,7 @@ def test_all_sources_offline_warn_and_continue(offline, capsys):
         *("spacewx " + n for n in (*live.spacewx.SOURCES, *live.spacewx.LOCAL_SOURCES)),
         "SatNOGS ISS",
         "HearHam",
+        "place search",
         *("register " + n for n in live.registers.REGISTERS),
         *(url.split("/")[2] for url in live.rf.OVERPASS_SERVERS),
         "copernicus GLO-90",
@@ -72,10 +73,10 @@ def test_all_sources_offline_warn_and_continue(offline, capsys):
 
 @pytest.mark.parametrize("code,expected", [(408, 0), (429, 0), (503, 0), (404, 1)])
 def test_register_wrapped_http_error(offline, monkeypatch, code, expected):
+    urls = [r["url"] for r in live.registers.REGISTERS.values()]
+
     def open_request(request, **kwargs):
-        if isinstance(request, urllib.request.Request) and request.full_url.startswith(
-            live.registers.BASE
-        ):
+        if getattr(request, "full_url", None) in urls:
             raise http_error(code)
         raise ConnectionRefusedError(PRIVATE)
 
