@@ -167,8 +167,12 @@ class Reflector:
 
 
 def reflectors(dem, a, b, freq: float, radius: float = 15_000.0, cells: int = 61,
-               sigma0: float = 0.05, top: int = 10) -> list[Reflector]:  # fmt: skip
+               sigma0: float = 0.05, top: int = 10,
+               centre: tuple[float, float] | None = None) -> list[Reflector]:  # fmt: skip
     """Terrain cells both ends can see, ranked by echo strength.
+
+    The cells searched lie within `radius` of the middle of the path, or of
+    `centre` (a long path: the faces near one end matter, not the middle).
 
     Mountain faces seen by the transmitter and the receiver reflect and
     scatter; they produce the multipath echoes a passive radar sees as fixed
@@ -176,7 +180,7 @@ def reflectors(dem, a, b, freq: float, radius: float = 15_000.0, cells: int = 61
     radar equation with sigma = cell area x sigma0 x facing, where facing is
     how squarely the slope points between the two ends.
     """
-    mlat, mlon = (a[0] + b[0]) / 2, (a[1] + b[1]) / 2
+    mlat, mlon = centre or ((a[0] + b[0]) / 2, (a[1] + b[1]) / 2)
     LA, LO = grid_around(mlat, mlon, radius, cells)
     va = visible_from(dem, a, LA, LO, 0.5)
     vb = visible_from(dem, b, LA, LO, 0.5)

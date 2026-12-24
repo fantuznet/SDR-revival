@@ -31,6 +31,8 @@ import statistics
 from collections.abc import Iterable
 from typing import Any
 
+from .positions import heard_direct
+
 R_EARTH_M = 6_371_000.0
 K_FACTOR = 4 / 3
 KR_M = K_FACTOR * R_EARTH_M
@@ -220,13 +222,9 @@ def position(kind: str, data: dict) -> dict | None:
         alt = data.get("alt_geom", data.get("alt_baro"))
         out["alt_m"] = 0.0 if alt == "ground" else (_num(alt) or 0.0) * FT_M or None
         out["rssi"] = _num(data.get("rssi"))
-    elif kind == "aprs":
-        path = data.get("path") or []
-        # A used digipeater is marked with '*': the station itself may be far
-        # beyond this antenna's reach. Third-party traffic ('}') likewise.
-        out["direct"] = not any("*" in str(p) for p in path) and not str(
-            data.get("info", "")
-        ).startswith("}")
+    # A relayed position (digipeater, AIS repeater, TIS-B, MLAT) may be far
+    # beyond this antenna's reach.
+    out["direct"] = heard_direct(kind, data)
     return out
 
 
@@ -416,7 +414,7 @@ def analyse_receiver(
         )
         if relayed:
             out["advice"].append(
-                f"Skipped {relayed} relayed APRS positions (digipeater or internet)."
+                f"Skipped {relayed} relayed positions (digipeater, repeater, TIS-B or MLAT)."
             )
         return out
     out["pattern"] = _pattern(sectors, ant, step)
@@ -583,8 +581,9 @@ def _advice(r: dict, ant: dict, kind: str, ground_m: float, terrain: bool) -> tu
         )
     if r["relayed_skipped"]:
         tips.append(
-            f"{r['relayed_skipped']} APRS positions came through a digipeater or the internet and "
-            "were left out: they say where the sender is, not how far this antenna reaches."
+            f"{r['relayed_skipped']} positions were relayed (APRS digipeater or gateway, AIS "
+            "repeater, TIS-B, MLAT) and left out: they say where the sender is, not how far "
+            "this antenna reaches."
         )
     width = sectors[0]["to_deg"] - sectors[0]["from_deg"]
     bad = sum(((g["to_deg"] - g["from_deg"]) % 360 or 360) // width for g in r["gaps"])
