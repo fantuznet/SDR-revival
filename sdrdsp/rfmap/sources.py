@@ -13,10 +13,10 @@ Sources and their terms:
     OpenCelliD CSV export        mobile cells (CC BY-SA 4.0; download with your token)
     Transmitter list CSV         name,lat,lon,freq_mhz,erp_kw,kind - e.g. from the
                                  regulator's open data (OFCOM publishes Swiss sites)
-    WiGLE                        WiFi density only. Your own WiGLE CSV export, or the
+    WiGLE                        WiFi density only. Your own WiGLE export, or the
                                  API with your account (non-commercial). Only counts
-                                 per map cell are kept: no MAC addresses, no names.
-    sdrdsp invent wifi-census    this box's own census (already counts only)
+                                 per map cell are kept: no MAC addresses, no names
+                                 (rfmap.wifi).
 """
 
 from __future__ import annotations
@@ -32,6 +32,8 @@ import urllib.request
 from collections.abc import Callable
 from decimal import Decimal
 
+from . import wifi
+
 USER_AGENT = "sdrdsp-rfmap/1 (+https://github.com/fantuznet/sdr-revival)"
 OVERPASS = "https://overpass-api.de/api/interpreter"
 
@@ -44,7 +46,17 @@ BANDS = {
     "fm": [[87.5 * MHZ, 108 * MHZ]],
     "dab": [[174 * MHZ, 240 * MHZ]],
     "tv": [[470 * MHZ, 694 * MHZ]],
-    "mobile": [[703 * MHZ, 960 * MHZ], [1710 * MHZ, 2690 * MHZ], [3400 * MHZ, 3800 * MHZ]],
+    # What base stations transmit in Europe. The gaps matter: 2.4 GHz WiFi and
+    # the phones' own uplinks lie between them.
+    "mobile": [
+        [758 * MHZ, 821 * MHZ],
+        [925 * MHZ, 960 * MHZ],
+        [1427 * MHZ, 1517 * MHZ],
+        [1805 * MHZ, 1880 * MHZ],
+        [2110 * MHZ, 2170 * MHZ],
+        [2570 * MHZ, 2690 * MHZ],
+        [3400 * MHZ, 3800 * MHZ],
+    ],
     "airport": [[108 * MHZ, 137 * MHZ], [960 * MHZ, 1215 * MHZ]],
     "navaid": [[108 * MHZ, 118 * MHZ], [960 * MHZ, 1215 * MHZ]],
     "radar": [[1215 * MHZ, 1400 * MHZ], [2700 * MHZ, 2900 * MHZ], [5600 * MHZ, 5650 * MHZ]],
@@ -300,43 +312,100 @@ def parse_opencellid(text: str) -> list[dict]:
 
 
 def parse_wigle_csv(text: str) -> list[tuple[float, float]]:
-    """Positions only (lat, lon) of WiFi networks in a WiGLE CSV export; identities are dropped."""
+    """One position (lat, lon) per WiFi network in a WiGLE export; identities are dropped."""
     lines = text.splitlines()
     if lines and lines[0].startswith("WigleWifi"):
         lines = lines[1:]
-    out = []
-    for row in csv.DictReader(lines):
-        if (row.get("Type") or "WIFI").upper() != "WIFI":
-            continue
-        try:
-            out.append((float(row["CurrentLatitude"]), float(row["CurrentLongitude"])))
-        except (KeyError, TypeError, ValueError):
-            continue
-    return out
+    return wifi.positions(lines)
+
+
+class WigleError(Exception):
+    """WiGLE stopped answering; tiles holds what it had counted by then."""
+
+    def __init__(self, message: str, tiles: list[dict]):
+        super().__init__(message)
+        self.tiles = tiles
+
+
+def _wigle_problem(code: int | None = None, message: str = "") -> str:
+    if code == 401:
+        return "WiGLE did not accept this API name or token (wigle.net > Account > API Token)"
+    if code == 429 or "too many" in message.lower():
+        return "your WiGLE account has reached its limit of questions for now: go on tomorrow"
+    if code is not None:
+        return f"WiGLE refused the question (HTTP {code})"
+    return "WiGLE refused the question"
+
+
+def _wigle_total(req, opener: Callable | None) -> int:
+    """totalResults of one search. Raises ValueError with what to tell the user."""
+    import urllib.error
+
+    try:
+        with (opener or urllib.request.urlopen)(req, timeout=30) as r:
+            reply = json.loads(r.read(1 << 20).decode())
+    except urllib.error.HTTPError as exc:
+        exc.close()
+        raise ValueError(_wigle_problem(exc.code)) from None
+    except OSError:
+        raise ValueError("could not reach WiGLE: is the box online?") from None
+    except ValueError:
+        raise ValueError("WiGLE sent an unexpected answer") from None
+    if not isinstance(reply, dict):
+        raise ValueError("WiGLE sent an unexpected answer")
+    if reply.get("success") is False:
+        raise ValueError(_wigle_problem(message=str(reply.get("message", ""))))
+    total = reply.get("totalResults")
+    # No number is not "no networks".
+    if type(total) is not int or total < 0:
+        raise ValueError("WiGLE sent an unexpected answer")
+    return total
+
+
+def wigle_tiles(bbox: tuple[float, float, float, float], tiles: int) -> list[tuple]:
+    """(south, west, north, east) of tiles x tiles boxes, the middle ones first:
+    a limit reached half way then leaves out the edges, not the place itself."""
+    south, west, north, east = bbox
+    dlat, dlon = (north - south) / tiles, (east - west) / tiles
+    order = sorted(
+        ((i, j) for i in range(tiles) for j in range(tiles)),
+        key=lambda t: (t[0] - (tiles - 1) / 2) ** 2 + (t[1] - (tiles - 1) / 2) ** 2,
+    )
+    return [
+        (south + dlat * i, west + dlon * j, south + dlat * (i + 1), west + dlon * (j + 1))
+        for i, j in order
+    ]
+
+
+def wigle_tile(box: tuple, count: int = 0) -> dict:
+    s, w, n, e = box
+    km2 = (n - s) * 111.2 * (e - w) * 111.2 * math.cos(math.radians((s + n) / 2))
+    return {"lat": (s + n) / 2, "lon": (w + e) / 2, "count": count, "area_km2": km2}
 
 
 def wigle_counts(bbox: tuple[float, float, float, float], tiles: int, name: str, token: str,
-                 opener: Callable | None = None) -> list[dict]:  # fmt: skip
-    """Network counts per tile from the WiGLE API (totalResults only; no records kept)."""
-    south, west, north, east = bbox
+                 opener: Callable | None = None, skip: Callable | None = None) -> list[dict]:  # fmt: skip
+    """Network counts per tile from the WiGLE API (totalResults only; no records kept).
+
+    skip(tile) is true for a tile counted lately. Raises WigleError with the
+    tiles counted so far when WiGLE refuses or cannot be reached.
+    """
     auth = base64.b64encode(f"{name}:{token}".encode()).decode()
-    out = []
-    for i in range(tiles):
-        for j in range(tiles):
-            s = south + (north - south) * i / tiles
-            n = south + (north - south) * (i + 1) / tiles
-            w = west + (east - west) * j / tiles
-            e = west + (east - west) * (j + 1) / tiles
-            q = urllib.parse.urlencode({"latrange1": s, "latrange2": n, "longrange1": w, "longrange2": e,
-                                        "resultsPerPage": 1})  # fmt: skip
-            req = urllib.request.Request(
-                "https://api.wigle.net/api/v2/network/search?" + q,
-                headers={"Authorization": f"Basic {auth}", "User-Agent": USER_AGENT},
-            )
-            with (opener or urllib.request.urlopen)(req, timeout=30) as r:
-                total = int(json.loads(r.read().decode()).get("totalResults", 0))
-            out.append({"lat": (s + n) / 2, "lon": (w + e) / 2, "count": total,
-                        "area_km2": (n - s) * 111.2 * (e - w) * 111.2 * math.cos(math.radians((s + n) / 2))})  # fmt: skip
+    out: list[dict] = []
+    for box in wigle_tiles(bbox, tiles):
+        if skip and skip(wigle_tile(box)):
+            continue
+        s, w, n, e = box
+        q = urllib.parse.urlencode({"latrange1": s, "latrange2": n, "longrange1": w, "longrange2": e,
+                                    "resultsPerPage": 1})  # fmt: skip
+        req = urllib.request.Request(
+            "https://api.wigle.net/api/v2/network/search?" + q,
+            headers={"Authorization": f"Basic {auth}", "User-Agent": USER_AGENT},
+        )
+        try:
+            out.append(wigle_tile(box, _wigle_total(req, opener)))
+        except ValueError as exc:
+            raise WigleError(str(exc), out) from None
     return out
 
 

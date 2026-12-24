@@ -14,8 +14,9 @@ receive frequency:
                      front end sees (FM, DAB, TV, mobile): what pushes an
                      RTL-SDR or HackRF into intermodulation
 
-and a quietness score from them. WiFi density (counts only) adds to the
-2.4 / 5 GHz in-band layer and marks built-up areas.
+and a quietness score from them. WiFi density adds to the 2.4 / 5 GHz
+in-band layer: counted where somebody counted, else what such land use
+typically has, and nothing at all where neither is known.
 
 These are estimates to choose where to look. A spectrum measurement at the
 spot (`sdrdsp noisemap`) is what settles it.
@@ -46,6 +47,10 @@ P372 = {
 }
 GALACTIC = (52.0, 23.0)
 CATEGORY_CODE = {"quiet rural": 0, "rural": 1, "residential": 2, "city": 3}
+# WiFi networks per km2 that such a place typically has. An order of magnitude,
+# not a measurement: about one per household and business in Western Europe.
+WIFI_TYPICAL = {"quiet rural": 1.0, "rural": 30.0, "residential": 1000.0, "city": 3000.0}
+WIFI_BANDS = ((2.4e9, 2.5e9), (5.15e9, 5.85e9))
 CITY_LANDUSE = {"industrial", "commercial", "retail"}
 MAX_VISIBILITY_MASKS = 4096
 
@@ -88,7 +93,10 @@ class Scene:
     emitters: list[dict] = field(default_factory=list)
     lines: list[dict] = field(default_factory=list)
     areas: list[dict] = field(default_factory=list)
-    wifi: list[dict] = field(default_factory=list)  # {"lat", "lon", "count", "area_km2"?}
+    # {"lat", "lon", "count"} heard there; with "area_km2" a total over that square.
+    wifi: list[dict] = field(default_factory=list)
+    # (south, west, north, east) boxes whose land use is known; None: everywhere.
+    covered: list[tuple] | None = None
 
     # Separate from emitters: never assign power or assume activity from a directory.
     repeaters: list[dict] = field(default_factory=list)
@@ -143,7 +151,8 @@ class RFMap:
     noise_db: np.ndarray  # power sum of man-made, lines and galactic
     inband_dbm: np.ndarray  # strongest in-band transmitter, isotropic antenna
     overload_dbm: np.ndarray  # total strong-signal power
-    wifi_per_km2: np.ndarray
+    wifi_per_km2: np.ndarray  # counted or typical; NaN: not known
+    wifi_counted: np.ndarray  # counted only; NaN: nobody counted here
     score: np.ndarray  # 0 (bad) .. 1 (quiet)
     cell_m: float
     centre: tuple[float, float]
@@ -307,39 +316,83 @@ def build(scene: Scene, lat0: float, lon0: float, freq: float, radius: float = 1
         if strong:
             overload = _psum(overload, p)
 
-    # WiFi density (networks per km^2).
-    wifi = np.zeros(LA.shape)
-    for w in scene.wifi:
-        wx, wy = xy(w["lat"], w["lon"])
-        i = round((float(py[0, 0]) - float(wy)) / cell)
-        j = round((float(wx) - float(px[0, 0])) / cell)
-        if 0 <= i < cells and 0 <= j < cells:
-            wifi[i, j] += (
-                w.get("count", 1)
-                / max(w.get("area_km2", (cell / 1000) ** 2), 1e-6)
-                * (cell / 1000) ** 2
-            )
-    wifi = _blur(wifi, 1) / (cell / 1000) ** 2
-    if any(lo <= freq <= hi for lo, hi in [(2.4e9, 2.5e9), (5.15e9, 5.85e9)]):
-        inband = np.maximum(
-            inband, np.where(wifi > 0, -90 + 10 * np.log10(np.maximum(wifi, 1e-3)), -200)
-        )
+    wifi, counted = _wifi_density(scene, cat, LA, LO, (px, py), xy, cell)
+    if _wifi_band(freq):
+        level = -90 + 10 * np.log10(np.maximum(np.nan_to_num(wifi), 1e-3))
+        inband = np.maximum(inband, np.where(np.nan_to_num(wifi) > 0, level, -200))
 
     noise = _psum(manmade, lines, np.full(LA.shape, galactic_db(freq)))
     score = score_of(noise, overload, inband, freq)
     return RFMap(
-        LA, LO, freq, cat, manmade, lines, noise, inband, overload, wifi, score, cell, (lat0, lon0)
-    )
+        LA, LO, freq, cat, manmade, lines, noise, inband, overload, wifi, counted, score, cell,
+        (lat0, lon0),
+    )  # fmt: skip
+
+
+def _wifi_band(freq: float) -> bool:
+    return any(lo <= freq <= hi for lo, hi in WIFI_BANDS)
+
+
+def _typical_wifi(scene: Scene, cat: np.ndarray, LA: np.ndarray, LO: np.ndarray) -> np.ndarray:
+    """Networks per km2 by land use, NaN where the land use is not known."""
+    names = {v: k for k, v in CATEGORY_CODE.items()}
+    typical = np.array([WIFI_TYPICAL[names[c]] for c in range(len(names))])[cat]
+    if scene.covered is None:
+        known = np.full(cat.shape, bool(scene.areas))
+    else:
+        known = np.zeros(cat.shape, bool)
+        for south, west, north, east in scene.covered:
+            known |= (LA >= south) & (LA <= north) & (LO >= west) & (LO <= east)
+    return np.where(known, typical, np.nan)
+
+
+def _wifi_density(scene: Scene, cat, LA, LO, at, xy, cell) -> tuple[np.ndarray, np.ndarray]:
+    """(networks per km2 as far as known, the counted part of it).
+
+    A total over a square (WiGLE) stands for that square: it is spread over
+    the cells like the typical density, so the houses get it and not the
+    fields. What was heard while passing by is at least that many: it can
+    raise the density of its cell, never lower it.
+    """
+    px, py = at
+    km2 = (cell / 1000) ** 2
+    typical = _typical_wifi(scene, cat, LA, LO)
+    tiles = np.full(cat.shape, np.nan)
+    heard = np.zeros(cat.shape)
+    for w in scene.wifi:
+        count = float(w.get("count", 1))
+        if not count > 0:
+            continue  # nobody was there, or nothing was heard: no knowledge
+        wx, wy = (float(v) for v in xy(w["lat"], w["lon"]))
+        if w.get("area_km2"):
+            half = 500 * math.sqrt(w["area_km2"])
+            inside = (np.abs(px - wx) <= half) & (np.abs(py - wy) <= half)
+            if inside.any():
+                weight = typical[inside]
+                weight = weight if np.isfinite(weight).all() else np.ones(weight.shape)
+                share = count / w["area_km2"] * weight / weight.mean()
+                tiles[inside] = np.fmax(tiles[inside], share)
+                continue
+        i = round((float(py[0, 0]) - wy) / cell)
+        j = round((wx - float(px[0, 0])) / cell)
+        if 0 <= i < cat.shape[0] and 0 <= j < cat.shape[1]:
+            heard[i, j] += count
+    heard = np.where(heard > 0, heard / km2, np.nan)
+    known = np.where(np.isfinite(tiles), tiles, typical)
+    return np.fmax(known, heard), np.fmax(tiles, heard)
 
 
 def score_of(noise, overload, inband, freq: float) -> np.ndarray:
     """0 (bad) .. 1 (quiet): noise against the quietest place possible at this
     frequency, front-end overload and in-band occupancy."""
     floor = float(_psum(fam_db("quiet rural", freq), galactic_db(freq)))
+    # One transmitter takes one channel. WiFi fills its whole band, the more so
+    # the more networks there are: from a lone farm to a town centre.
+    occupied = (
+        np.clip((inband + 90) / 30, 0, 1) if _wifi_band(freq) else np.where(inband > -85, 0.3, 0.0)
+    )
     penalty = (
-        np.clip((noise - floor) / 20, 0, 1.5)
-        + np.clip((overload + 45) / 30, 0, 1)
-        + np.where(inband > -85, 0.3, 0.0)
+        np.clip((noise - floor) / 20, 0, 1.5) + np.clip((overload + 45) / 30, 0, 1) + occupied
     )
     return np.clip(1 - penalty / 2, 0, 1)
 

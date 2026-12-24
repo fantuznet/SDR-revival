@@ -7,7 +7,7 @@ python3 -m sdrdsp rfmap import overpass area.json              # ... and import 
 python3 -m sdrdsp rfmap data                                   # what is kept; rfmap forget AREA
 python3 -m sdrdsp rfmap import transmitters sites.csv          # name,lat,lon,freq_mhz,erp_kw,kind
 python3 -m sdrdsp rfmap import opencellid cells.csv
-python3 -m sdrdsp rfmap import wigle my-wigle-export.csv       # counts only are kept
+python3 -m sdrdsp rfmap import wigle WigleWifi_....csv.gz      # counts only are kept
 python3 -m sdrdsp rfmap wigle-api --tiles 5                    # $WIGLE_API_NAME / $WIGLE_API_TOKEN
 python3 -m sdrdsp rfmap map --freq 145M --svg noise.svg --tif score.tif
 python3 -m sdrdsp rfmap sites --freq 145M --count 5
@@ -42,21 +42,17 @@ def _folder(args) -> Path:
     return Store(args.dir).dir / "rfmap"
 
 
-def _save(folder: Path, name: str, data) -> Path:
-    folder.mkdir(parents=True, exist_ok=True)
-    p = folder / name
-    tmp = p.with_suffix(".part")
-    tmp.write_text(json.dumps(data))
-    tmp.replace(p)
-    return p
-
-
 def load_scene(folder: Path, bounds: dict | None = None) -> model.Scene:
     """Everything in the store; with bounds, only the fetched areas that overlap them."""
     sc = model.Scene()
     osm = store.overpass_elements(folder, bounds)
     if osm["elements"]:
         sc.merge(sources.parse_overpass(osm))
+    sc.covered = [
+        (m["south"], m["west"], m["north"], m["east"])
+        for m in store.areas(folder)
+        if store._overlaps(m, bounds)
+    ]
 
     def near(r, margin):
         # Imports may hold a whole country: keep what matters for this map
@@ -84,9 +80,9 @@ def load_scene(folder: Path, bounds: dict | None = None) -> model.Scene:
         p = folder / name
         if p.is_file():
             sc.emitters.extend(r for r in json.loads(p.read_text()) if near(r, 1.0))
-    p = folder / "wifi.json"
-    if p.is_file():
-        sc.wifi.extend(r for r in json.loads(p.read_text()) if near(r, 0.0))
+    for name, margin in (("wifi.json", 0.0), ("wifi_tiles.json", 0.5)):
+        # A tile's centre may lie outside a map that it reaches into.
+        sc.wifi.extend(r for r in store._read(folder / name, []) or [] if near(r, margin))
     return sc
 
 
@@ -232,9 +228,8 @@ def cmd_rfmap(args) -> int:
             return 2
         kind, path = args.inputs
         try:
-            text = repeaters.read_csv(Path(path)) if kind == "repeaters" else Path(path).read_text()
-            res = store.import_text(folder, kind, text, args.replace)
-        except ValueError as exc:
+            res = store.import_file(folder, kind, Path(path), args.replace)
+        except (OSError, ValueError) as exc:
             print(str(exc), file=sys.stderr)
             return 2
         print(
@@ -247,7 +242,9 @@ def cmd_rfmap(args) -> int:
         return 0
     if a == "forget":
         if len(args.inputs) != 1:
-            print("forget needs an area name or transmitters, opencellid, wifi", file=sys.stderr)
+            print(
+                "forget needs an area name or " + ", ".join(store.IMPORT_FILES), file=sys.stderr
+            )
             return 2
         gone = store.remove(folder, args.inputs[0])
         print(("forgot " if gone else "nothing called ") + args.inputs[0], file=sys.stderr)
@@ -274,10 +271,11 @@ def cmd_rfmap(args) -> int:
                 file=sys.stderr,
             )
             return 2
-        recs = sources.wigle_counts(bbox, args.tiles, name, token)
-        _save(folder, "wifi.json", recs)
-        _print({"tiles": len(recs), "networks": sum(r["count"] for r in recs)})
-        return 0
+        got = store.fetch_wigle(folder, lat, lon, radius, args.tiles, name, token)
+        _print({k: got[k] for k in ("tiles", "wanted", "networks")})
+        if got["error"]:
+            print(got["error"], file=sys.stderr)
+        return 1 if got["error"] else 0
     scene = load_scene(
         folder, {"south": bbox[0], "west": bbox[1], "north": bbox[2], "east": bbox[3]}
     )
@@ -402,6 +400,7 @@ def add_parser(sub) -> None:
             "overload_dbm",
             "manmade_db",
             "wifi_per_km2",
+            "wifi_counted",
         ],
     )
     p.add_argument("--svg", help="map: write an SVG")
