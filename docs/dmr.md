@@ -75,7 +75,8 @@ The **DMR networks** panel on the Decoders page:
   It takes the radio over from the job it runs now, like every Start
   button. The radio runs the [`dmr` experiment](inventions.md#dmr) until
   **Stop**.
-  The line below shows which slice it hears and when the last scan came.
+  The line below shows which slice it hears and when the last scan came,
+  or why there was none.
 * **Channels heard live** lists every channel of the last hour, day or
   week: the facts above, the time voice and data were on the air in each
   slot, and when it was last heard.

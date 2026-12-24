@@ -93,18 +93,22 @@ def _add(rows: dict[int, dict], row: dict) -> bool:
 
 
 def _fold(found: dict) -> dict:
-    """Stored results of one period: channels, scans and the newest slice per station."""
+    """Stored results of one period: channels, scans and the newest word of each station."""
     rows: dict[int, dict] = {}
-    out = {"scans": 0, "capped": found["total"] > len(found["items"]), "slices": {}}
+    out = {"scans": 0, "capped": found["total"] > len(found["items"]), "latest": {}}
     for m in found["items"]:
         d = m["data"]
+        if d.get("event") != "invent" or d.get("name") != "dmr":
+            continue
+        if trouble := d.get("error") or d.get("why"):  # a failed block, or paused while sending
+            out["latest"].setdefault(m["station"], {"time": m["time"], "note": str(trouble)[:200]})
         result = d.get("result")
-        if d.get("event") != "invent" or d.get("name") != "dmr" or not isinstance(result, dict):
+        if not isinstance(result, dict):
             continue
         out["scans"] += 1
         try:
             half = d["rate"] / 2
-            out["slices"].setdefault(
+            out["latest"].setdefault(
                 m["station"],
                 {"time": m["time"], "low_hz": d["freq"] - half, "high_hz": d["freq"] + half},
             )
@@ -160,7 +164,7 @@ class Heard:
     def read(self, store: Any, hours: float, now: float) -> dict:
         since = now - min(hours, MAX_HOURS) * 3600
         rows: dict[int, dict] = {}
-        scans, capped, slices = 0, False, {}
+        scans, capped, latest = 0, False, {}
         with self._lock:
             newest = int(now // 3600)
             self._done = {h: p for h, p in self._done.items() if h >= newest - MAX_HOURS - 1}
@@ -168,8 +172,8 @@ class Heard:
                 part = self._hour(store, hour, since, now)
                 scans += part["scans"]
                 capped |= part["capped"]
-                for station, piece in part["slices"].items():
-                    slices.setdefault(station, piece)
+                for station, word in part["latest"].items():
+                    latest.setdefault(station, word)
                 for row in part["rows"]:
                     capped |= not _add(rows, row)
         channels = [{k: v for k, v in r.items() if k != "anchor"} for r in rows.values()]
@@ -182,7 +186,7 @@ class Heard:
         return {
             "scans": scans,
             "capped": capped,
-            "slices": slices,
+            "latest": latest,
             "channels": channels,
             "networks": networks(channels),
         }

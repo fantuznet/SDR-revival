@@ -85,7 +85,7 @@ def test_channels_heard_over_the_hours(box, monkeypatch):
     store.add(st, _block(freq=439.4e6), now - 20)
     store.add(st, _block(_channel(145.75e6)), now - 30 * 3600)
     store.add(st, {"event": "invent", "name": "tetra", "result": {"channels": [_channel()]}}, now)
-    store.add(st, {"event": "invent", "name": "dmr", "state": "paused", "why": "TX"}, now)
+    store.add(st, {"event": "invent", "name": "dmr", "state": "paused", "why": "TX"}, now - 25)
     store.add(st, {"event": "invent", "name": "dmr", "result": {"count": 1}}, now - 10)
     odd = _block({"frequency_hz": "x"}, _channel())
     store.add(st, odd, now - 30)
@@ -101,8 +101,12 @@ def test_channels_heard_over_the_hours(box, monkeypatch):
     assert two["system"] == home and two["calls"] == {"1": {"voice": 1.2}}
     (net,) = got["networks"]
     assert net["net"] == 31 and net["sites"] == [5] and net["channels"] == [439_000_000]
-    assert got["slices"] == {st: {"time": now - 20, "low_hz": 438.2e6, "high_hz": 440.6e6}}
+    assert got["latest"] == {st: {"time": now - 20, "low_hz": 438.2e6, "high_hz": 440.6e6}}
 
+    store.add(st, {"event": "invent", "name": "dmr", "error": "no samples"}, now + 1)
+    assert box.get("/api/dmr").json()["latest"] == {st: {"time": now + 1, "note": "no samples"}}
+
+    got = box.get("/api/dmr").json()
     assert box.get("/api/dmr?hours=1").json()["channels"][0]["heard"] == 1
     week = box.get("/api/dmr?hours=9999").json()
     assert week["hours"] == 168 and len(week["channels"]) == 3

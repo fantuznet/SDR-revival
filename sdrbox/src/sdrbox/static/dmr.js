@@ -205,12 +205,13 @@
   const calls = (c) => Object.entries(c.calls).map(([slot, use]) => (slot === "?" ? "" : `slot ${slot} `) +
     Object.entries(use).map(([what, s]) => `${what} ${time(s)}`).join(", ")).join(" · ");
 
-  function monitor(r, slices) {
+  function monitor(r, latest) {
     const line = document.createElement("div"), dot = document.createElement("span");
     dot.className = "dot " + (r.state === "running" ? "ok" : r.state === "failed" ? "fail" : "warn");
-    const slice = LIVE.includes(r.state) && (slices || {})[r.station];
-    line.append(dot, `${r.station} · ${hz(r.freq)} · ${r.state}` + (slice
-      ? ` · hears ${(slice.low_hz / 1e6).toFixed(2)}-${(slice.high_hz / 1e6).toFixed(2)} MHz, last scan ${sdrbox.when(slice.time, {seconds: true})}` : ""));
+    const word = LIVE.includes(r.state) && (latest || {})[r.station];
+    line.append(dot, `${r.station} · ${hz(r.freq)} · ${r.state}` + (!word ? "" : word.note
+      ? ` · no scan at ${sdrbox.when(word.time, {seconds: true})}: ${word.note}`
+      : ` · hears ${(word.low_hz / 1e6).toFixed(2)}-${(word.high_hz / 1e6).toFixed(2)} MHz, last scan ${sdrbox.when(word.time, {seconds: true})}`));
     return line;
   }
 
@@ -223,7 +224,7 @@
     $("start").disabled = !radios.some((r) => r.ok);
     monitors = res.running.filter((r) => LIVE.includes(r.state)).map((r) => r.station);
     $("stop").disabled = !monitors.length;
-    $("live").replaceChildren(...(res.running.length ? res.running.map((r) => monitor(r, res.slices)) : ["No DMR monitor running."]));
+    $("live").replaceChildren(...(res.running.length ? res.running.map((r) => monitor(r, res.latest)) : ["No DMR monitor running."]));
     const list = res.channels || [];
     $("count").textContent = res.scans ? `${res.scans} scan${res.scans === 1 ? "" : "s"}${res.capped ? ", not all channels shown" : ""}` : "";
     $("empty").textContent = !res.store ? "The message store is off (--no-store): live results are not kept."
