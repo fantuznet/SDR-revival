@@ -37,6 +37,7 @@ MODULES = (
     "trunk_id",
     "trunk_stats",
     "tetra_monitor",
+    "dmr_monitor",
     "pmr446",
     "sidereal",
     "refraction",

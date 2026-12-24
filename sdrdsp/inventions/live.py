@@ -78,7 +78,7 @@ class Live:
     max_samples: int = 0
     radio_why: str = ""
     text: str = ""  # an "iq" one that also reads text lines (wspr: ALL_WSPR.TXT)
-    centred: bool = False  # tune right on freq: a spread signal as wide as the block (GPS)
+    centred: bool = False  # tune right on freq: a signal or a scan as wide as the block
 
 
 LIVE: dict[str, Live] = {
@@ -92,6 +92,14 @@ LIVE: dict[str, Live] = {
     "trunk-id": Live("iq", 446.00625e6, 96000, 5, hint="one PMR/trunked channel centred"),
     "tetra": Live(
         "iq", 420e6, 2.4e6, 2.5, hint="a slice of a TETRA band (410-430 MHz civil networks)"
+    ),
+    "dmr": Live(  # the scan takes the DC spike out itself
+        "iq",
+        438.8e6,
+        2.4e6,
+        2.5,
+        hint="a slice of a DMR band (438.2-439.4 MHz amateur repeaters)",
+        centred=True,
     ),
     "doppler-pass": Live(
         "iq", 145.825e6, 48000, 600, hint="a satellite beacon, one pass per block"
@@ -396,7 +404,8 @@ def radio_blocks(
     # wideband block keeps the whole band, so tune a quarter of it away.
     # A spread signal as wide as the block (GPS C/A, +-1 MHz) stays centred:
     # tuned off, half of it would fall outside, and the narrow spike barely
-    # matters after despreading.
+    # matters after despreading. The DMR scan covers the band around freq and
+    # removes the spike itself.
     off = 0.0
     if spec.kind != "airspy" and not lv.centred:
         off = hw["rate"] / 4 if wide else DC_OFFSET_HZ
