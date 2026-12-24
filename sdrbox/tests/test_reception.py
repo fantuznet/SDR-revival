@@ -444,7 +444,7 @@ def test_an_answered_antenna_height_reads_the_sight_lines_again(tmp_path):
     assert eng.antenna("rtl")["height_m"] == 12
     eng.tick()
     assert set(eng._place.sights) == {5.0, 12.0} and eng.history().setups()[0]["receptions"] == 20
-    assert eng.site("rtl")["antenna_m"] == 12
+    assert eng.answer(1)["antenna_m"] == 12
 
 
 def test_nothing_to_collect_is_explained():
@@ -689,7 +689,7 @@ def test_api(client):
     r = client.get("/api/reception", params={"survey": "20260101-000000-x"})
     assert r.status_code == 409 and "no antenna surveys" in r.json()["detail"]
     site = client.get("/api/reception/site").json()
-    assert site["terrain"] and len(site["skyline"]) == 360 and site["relief"]["cells"] == 3
+    assert site["terrain"] and site["relief"]["cells"] == 3 and len(got["skyline"]) == 360
     layer = client.get("/api/reception/layer").json()
     assert layer["polygon"][0] == layer["polygon"][-1] and layer["points"]["rows"]
     p = client.get(

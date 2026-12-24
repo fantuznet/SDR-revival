@@ -373,6 +373,9 @@ ONCE = [
     "/api/dmr/files",
     "/api/rfmap?freq=145M&radius=15k&cells=61&demo=0&terrain=0",
     "/api/rfmap?freq=145M&radius=15k&cells=61&demo=1&terrain=0",
+    # 3D reception map: its first questions (made-up receptions).
+    "/api/reception?days=30",
+    "/api/reception/site",
     # Sensors, callsign log and cleanup panels, as their scripts ask first.
     "/api/sensors?window=24h",
     "/api/callsigns?window=7d",

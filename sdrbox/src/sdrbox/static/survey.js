@@ -595,7 +595,7 @@
           <td>${when(s.started)}</td><td>${esc(s.name)}${s.demo ? ' <span class="tag">demo</span>' : ""}</td><td>${esc(s.radios.join(", "))}</td><td>${s.listened_s == null ? "—" : mins(s.listened_s)}</td>
           <td>${s.area_km2 != null ? s.area_km2.toLocaleString() + " km²" : esc(s.state)}</td>
           <td>${Object.entries(s.verdicts).map(([d, v]) => `<span class="dot ${VERDICT[v] || ""}" style="display:inline-block"></span> ${esc(d)}`).join(" ")}</td>
-          <td style="white-space:nowrap">${s.state === "done" ? `<button data-show="${esc(s.id)}">Show</button>` : ""}
+          <td style="white-space:nowrap">${s.state === "done" ? `<button data-show="${esc(s.id)}">Show</button> <button data-space="${esc(s.id)}" title="Its receptions in the 3D reception map below">3D</button>` : ""}
             ${["listening", "analysing"].includes(s.state) ? "" : `<button data-del="${esc(s.id)}" title="Delete this survey">✕</button>`}</td></tr>`).join("")
       : `<tr><td class="empty">No surveys yet.</td></tr>`);
   }
@@ -661,6 +661,10 @@
       if (!r.ok) $("sv-err").textContent = await detail(r);
       load();
     } else if (b.dataset.show) open(b.dataset.show);
+    else if (b.dataset.space) {
+      const run = ov.surveys.find((s) => s.id === b.dataset.space);
+      window.dispatchEvent(new CustomEvent("sdrbox-reception", {detail: {id: run.id, name: run.name}}));
+    }
     else if (b.dataset.del) {
       const r = await api(`/api/survey/${encodeURIComponent(b.dataset.del)}`, {method: "DELETE"});
       if (!r.ok) $("sv-err").textContent = await detail(r);

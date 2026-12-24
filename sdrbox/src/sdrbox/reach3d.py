@@ -667,32 +667,36 @@ def points_of(cells: dict[tuple, list], base: dict[tuple[str, str], float | None
         direct.sort(key=lambda kv: (kv[0][2], kv[0][4], kv[0][3]))
         step = len(direct) / max(1, room)
         direct = [direct[int(i * step)] for i in range(room)]
-    rows, strong = [], {}
+
+    def measured(kind: str, device: str, v: list) -> float | None:
+        """Loss against the antenna's usual direct path at that distance, dB."""
+        usual = base.get((kind, device))
+        return None if usual is None or not v[LEVELS] else usual - v[LEVEL] / v[LEVELS]
+
+    rows = []
     for k, v in (*direct, *rest):
         kind, device, _, _, _, path = k
-        better = None
-        usual = base.get((kind, device))
-        if path in ("edge", "beyond") and usual is not None and v[LEVELS]:
-            # Predicted loss of bending over the edge, minus the loss measured.
-            better = round(v[LOSS] / v[N] - (usual - v[LEVEL] / v[LEVELS]), 1)
+        lost = None if path == "direct" else measured(kind, device, v)
         rows.append(
             [round(v[LAT], 5), round(v[LON], 5), round(v[ALT]), round(v[KM], 2),
              round(coverage.bearing_deg(*home, v[LAT], v[LON]), 1), round(v[DEG], 2), v[N],
-             kinds.index(kind), devices.index(device), PATHS.index(path), better]
+             kinds.index(kind), devices.index(device), PATHS.index(path),
+             None if lost is None else round(lost, 1),
+             # How much stronger than bending over the one worst edge allows.
+             None if lost is None else round(v[LOSS] / v[N] - lost, 1), round(v[TS])]
         )  # fmt: skip
-    strong = sum(
-        v[N]
-        for (kind, device, _, _, _, path), v in cells.items()
-        if path == "beyond"
-        and v[LEVELS]
-        and base.get((kind, device)) is not None
-        and v[LOSS] / v[N] - (base[(kind, device)] - v[LEVEL] / v[LEVELS]) >= STRONG_DB
-    )
+    strong = 0
+    for (kind, device, _, _, _, path), v in cells.items():
+        if path == "beyond":
+            lost = measured(kind, device, v)
+            if lost is not None and v[LOSS] / v[N] - lost >= STRONG_DB:
+                strong += v[N]
     return {
         "fields": ["lat", "lon", "alt_m", "km", "azimuth", "elevation", "n", "kind", "device",
-                   "path", "stronger_db"],
+                   "path", "lost_db", "stronger_db", "ts"],
         "kinds": kinds,
         "devices": devices,
+        "paths": list(PATHS),
         "rows": rows,
         "cells": len(cells),
         "strong": strong,
@@ -757,26 +761,42 @@ def change(now: dict, before: dict, label: str) -> dict | None:
     a, b = now.get("judged"), before.get("judged")
     if not a or not b or (a["kind"], a["device"]) != (b["kind"], b["device"]):
         return None
+    # A blocked direction hears few targets, so a small count alone is no
+    # reason to skip it: compare with what the other setup would have heard
+    # there in the same time.
+    total = [sum(s["targets"] for s in side["sectors"]) for side in (now, before)]
+    if not all(total):
+        return None
+
+    def traffic(s: dict, t: dict) -> float:
+        """Targets both setups had the chance to hear there."""
+        n, m = s["targets"], t["targets"]
+        return min(max(n, m * total[0] / total[1]), max(m, n * total[1] / total[0]))
+
     rows = []
     for s, t in zip(now["sectors"], before["sectors"], strict=True):
-        if min(s["targets"], t["targets"]) < coverage.FEW:
+        if traffic(s, t) < coverage.FEW:
             rows.append(None)
         else:
             rows.append(round((s["direct_km"] or 0) - (t["direct_km"] or 0), 1))
-    known = [r for r in rows if r is not None]
-    if len(known) < 6:
+    if sum(r is not None for r in rows) < 6:
         return None
+
+    def moved(s: dict, t: dict, way: int) -> bool:
+        """Clearly further (1) or less far (-1), with enough traffic to say."""
+        a, b = s["direct_km"] or 0.0, t["direct_km"] or 0.0
+        return traffic(s, t) >= 20 and way * (a - b) > 0.2 * max(a, b)
+
+    pairs = list(zip(now["sectors"], before["sectors"], strict=True))
     return {
         "label": label,
         "even_before": before["helper"]["even_pct"],
         "even_now": now["helper"]["even_pct"],
         "reach_before": [s["direct_km"] for s in before["sectors"]],
         "by_sector_km": rows,
-        "better": sum(1 for s, r in zip(now["sectors"], rows, strict=True)
-                      if r is not None and r > 0.15 * (s["direct_km"] or 0)),
-        "worse": sum(1 for t, r in zip(before["sectors"], rows, strict=True)
-                     if r is not None and -r > 0.15 * (t["direct_km"] or 0)),
-    }  # fmt: skip
+        "better": sum(moved(s, t, 1) for s, t in pairs),
+        "worse": sum(moved(s, t, -1) for s, t in pairs),
+    }
 
 
 # ---------------------------------------------------------------- GPS sky

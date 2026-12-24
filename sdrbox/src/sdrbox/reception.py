@@ -27,7 +27,7 @@ skyline in that direction (sdrdsp.propagation.sight, 4/3 earth):
     unknown    no usable height for the target
 
     GET  /api/reception?days=30&kind=&device=&setup=&survey=
-    GET  /api/reception/site              terrain relief and skyline
+    GET  /api/reception/site              terrain relief around the antenna
     GET  /api/reception/path?lat=&lon=..  one point: profile, ridges, reflectors
     GET  /api/reception/layer?days=30     points for the traffic map (204: none)
     POST /api/reception/setup             {"label": ..}: the antenna changed now
@@ -761,22 +761,18 @@ class Reception:
                 self.refresh_site(home)
         return home, self.history()
 
-    def site(self, device: str | None = None) -> dict:
-        """Terrain relief and skyline to draw under the receptions."""
+    def site(self) -> dict:
+        """The land to draw under the receptions."""
         home, _ = self._ready()
         if self._site is None and time.monotonic() - self._asked > SITE_CHECK_S:
             with self._work:  # tiles may just have been downloaded on this page
                 self.refresh_site(home, force=True)
-        place, site = self._place, self._site
-        device = device or next(iter(self.radios()), "")
-        sight, agl = place.sight(device)
+        site = self._site
         return {
             "home": {"lat": home[0], "lon": home[1]},
-            "ground_m": round(place.ground_m, 1),
-            "antenna_m": agl,
-            "terrain": sight.terrain,
+            "ground_m": round(self._place.ground_m, 1),
+            "terrain": site is not None,
             "note": self.terrain_note,
-            "skyline": sight.skyline(),
             "relief": site["relief"] if site else None,
             "demo": self.demo,
         }
@@ -906,12 +902,15 @@ class Reception:
                                self.antenna)  # fmt: skip
                 out["change"] = change(out, then, before["label"])
         out.setdefault("change", None)
+        sight, agl = place.sight(out["judged"]["device"] if out["judged"] else "")
         out.update(
             days=days,
             now=now,
             setups=listed,
             demo=self.demo,
-            terrain=place.sight(out["judged"]["device"] if out["judged"] else "")[0].terrain,
+            terrain=sight.terrain,
+            antenna_m=agl,
+            skyline=sight.skyline(),
             terrain_note=self.terrain_note,
             sky=None if survey else self._sky(now - days * 86400 if days else 0.0, setups),
             collecting=self.collecting(),
@@ -1051,8 +1050,8 @@ def make_extension(args, config, manager):
                 )
 
             @app.get("/api/reception/site")
-            async def site(device: str | None = Query(None, max_length=80)):
-                return await ask(eng.site, device or None)
+            async def site():
+                return await ask(eng.site)
 
             @app.get("/api/reception/path")
             async def path(
