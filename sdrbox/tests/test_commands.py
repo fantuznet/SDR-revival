@@ -105,7 +105,9 @@ def test_bladerf_adsb_is_decoded_from_samples_on_new_fx3_firmware(tmp_path, fx3)
     cli = next(ln for ln in calls.splitlines() if ln.startswith("bladeRF-cli"))
     assert "-d *:serial=e479 " in cli and " rx " in cli and " tx" not in cli
     assert cli.index("xb 200 enable") < cli.index("set frequency rx 1090000000")
-    assert "set lnagain 6; set rxvga1 10; set rxvga2 6" in cli
+    # The offset changes with the gain, so it is measured after the gain is set.
+    assert "set lnagain 6; set rxvga1 10; set rxvga2 6; cal dc rx; rx config" in cli
+    assert "rxtx" not in cli and "cal lms" not in cli  # those switch the transmitter on
 
 
 OLD_FX3 = "  Firmware version:  2.4.0-git-a3d5c55f"
@@ -120,6 +122,12 @@ def test_bladerf_adsb_keeps_the_fpga_decoder_on_older_firmware(tmp_path, version
     code, _, calls = run_bladerf_adsb(tmp_path, version)
     assert code == 1  # bladeRF_adsb ended: the supervisor starts it again
     assert "bladeRF_adsb max 10 6" in calls and "ifile" not in calls
+
+
+@linux_only
+def test_bladerf_micro_adsb_needs_no_offset_calibration(tmp_path):
+    _, _, calls = run_bladerf_adsb(tmp_path, "  Firmware version:  2.6.0", lna="unified")
+    assert "set gain rx 35; rx config" in calls and "cal dc" not in calls
 
 
 @linux_only

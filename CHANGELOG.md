@@ -31,6 +31,9 @@ cut one: [docs/releasing.md](docs/releasing.md).
   APRS, AIS and ACARS, and rtl_433 sets its detection level itself. Checked
   with artificial signals, not yet on the air
   ([docs/bladerf.md](docs/bladerf.md#why-decoders-tune-beside-the-signal)).
+- ADS-B on a bladeRF 1 receives far more aircraft: about 20 times the messages
+  in a test. The station now removes the receiver's constant offset before it
+  starts ([docs/adsb.md](docs/adsb.md#with-a-bladerf)).
 - ADS-B on a bladeRF no longer restarts in a loop with FX3 firmware 2.5.0 or
   later, which refuses Nuand's 2021 ADS-B FPGA image. The station then keeps
   the normal FPGA image and decodes on the PC. If the old image is still
