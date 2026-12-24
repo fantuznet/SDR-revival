@@ -298,10 +298,16 @@ replug or power cut. The same version rules apply as for `load`: an image
 newer than the installed libbladeRF's release needs `--ignore-bundle`, and an
 FX3 firmware that is too old gets a warning.
 
-On a bladeRF 1 connected at USB 2 speed, v0.14.0 and v0.15.3 both stop
-receiving after a fraction of a second with the default timestamped stream
-([issue 256](https://github.com/fantuznet/SDR-revival/issues/256)), so
-`install` does not fix that case.
+On a bladeRF 1, v0.14.0 and v0.15.3 both stop receiving after a fraction
+of a second with the default timestamped stream, at USB 2 and at USB 3 speed
+([issue 256](https://github.com/fantuznet/SDR-revival/issues/256)). v0.16.0
+fixes it, but it needs libbladeRF 2.6.0 and FX3 firmware 2.5.0 or later.
+Debian 13 has libbladeRF 2.5.0; 2.6.0 is Debian's 0.2025.10 package, in
+testing and unstable, and rebuilding that source on Debian 13 works (the
+SoapySDR bladeRF module then needs a rebuild too). With libbladeRF 2.6.0,
+`install` picks v0.16.0. On Debian 13's own packages the older v0.11.1
+receives at full rate: issue 256 gives its file and SHA-256, and
+`install --file <path> --sha256 <sum>` puts it in place.
 
 **A bladeRF 1 can't show which hosted build it runs.** Nuand's bladeRF 1
 FPGA reports version 0.14.0 for v0.14.0, v0.15.0 and v0.15.3: its

@@ -22,8 +22,9 @@ cut one: [docs/releasing.md](docs/releasing.md).
   the distribution's copy and which package updates leave alone. `--remove`
   goes back to the distribution's file. Debian 13 ships v0.14.0; this gives
   the v0.15.3 that goes with its libbladeRF 2.5.0
-  ([#251](https://github.com/fantuznet/SDR-revival/issues/251)). Both lose
-  samples on a bladeRF 1 at USB 2 speed
+  ([#251](https://github.com/fantuznet/SDR-revival/issues/251)). On a
+  bladeRF 1 both lose samples at any USB speed; v0.16.0, which needs
+  libbladeRF 2.6.0, does not
   ([#256](https://github.com/fantuznet/SDR-revival/issues/256)).
 - `sdrbox firmware status` names the hosted image the PC loads (the first
   file in libbladeRF's search order) and its version by SHA-256. When the
