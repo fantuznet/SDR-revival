@@ -26,7 +26,10 @@ case "$tool" in
       pass:1d50:6089) echo "Bus 001 Device 005: ID 1d50:6089 Great Scott Gadgets HackRF One" ;;
       micro:2cf0:5250|mixed:2cf0:5250) echo "Bus 004 Device 003: ID 2cf0:5250 Nuand bladeRF 2.0 micro" ;;
       legacy:1d50:6066) echo "Bus 003 Device 002: ID 1d50:6066 Nuand bladeRF" ;;
-      pass:2cf0:5246|mixed:2cf0:5246) echo "Bus 004 Device 002: ID 2cf0:5246 Nuand LLC bladeRF" ;;
+      duplicate:2cf0:5246)
+        echo "Bus 004 Device 002: ID 2cf0:5246 Nuand LLC bladeRF"
+        echo "Bus 004 Device 003: ID 2cf0:5246 Nuand LLC bladeRF" ;;
+      zero:2cf0:5246|pass:2cf0:5246|mixed:2cf0:5246|j62-*:2cf0:5246) echo "Bus 004 Device 002: ID 2cf0:5246 Nuand LLC bladeRF" ;;
       fail:0bda:2838) echo "Bus 001 Device 004: ID 0bda:2838 Realtek RTL2838UHIDIR" ;;
       fail:2cf0:5246) echo "Bus 004 Device 002: ID 2cf0:5246 Nuand LLC bladeRF" ;;
       *) exit 1 ;;                                            # fail: Airspy and HackRF missing
@@ -59,11 +62,20 @@ case "$tool" in
     if [[ "$script" == *"rx config"* ]]; then
       file=$(sed -n 's/.*file=\([^ ;]*\).*/\1/p' <<<"$script"); n=$(sed -n 's/.* n=\([0-9]*\).*/\1/p' <<<"$script")
       fill "$file" $((n * 4))
-    elif [[ "$script" == *"xb 200"* ]]; then
-      echo "  Enabling XB-200"
+    elif [[ "$script" == *"print smb_mode"* ]]; then
+      case "$scenario" in
+        j62-error) exit 1 ;;
+        j62-missing) echo "SMB Output: 10 MHz" ;;
+        j62-conflict) printf 'SMB Mode: Disabled\nSMB Mode: Input\n' ;;
+        j62-*) echo "  SMB Mode: ${scenario#j62-}" ;;
+        *) echo "  SMB Mode: Disabled" ;;
+      esac
     else
+      if [[ $scenario == zero ]]; then echo "  Serial #: 0000000000000000"
+      else echo "  Serial #: 0123456789abcdef"; fi
       echo "  Firmware version: 2.4.0"; echo "  FPGA version: 0.15.3"
       if [[ $scenario == micro ]]; then echo "  FPGA size: 49 KLE"
+      elif [[ $scenario == legacy ]]; then echo "  FPGA size: 40 KLE"
       else echo "  FPGA size: 115 KLE"; fi
       echo "  USB speed: SuperSpeed"
     fi ;;

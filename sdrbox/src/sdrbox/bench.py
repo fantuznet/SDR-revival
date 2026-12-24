@@ -168,7 +168,12 @@ def plan(
         if carrier:
             argv += ["--carrier", f"{carrier + offset:.0f}"]
         if not simulate:
-            for key, value in biastee.device_settings(r.spec, dev.driver).items():
+            settings = biastee.device_settings(r.spec, dev.driver)
+            if dev.driver == "rtlsdr" and "direct_sampling" in settings:
+                # OpenWebRX and SoapyRTLSDR use different spellings. Keep
+                # the same precedence as capabilities.ranges().
+                settings.setdefault("direct_samp", settings.pop("direct_sampling"))
+            for key, value in settings.items():
                 argv += ["--setting", f"{key}={value}"]
         plans.append(Plan(name, dev.driver, f, argv))
     return plans, skipped

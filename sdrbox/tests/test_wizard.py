@@ -86,7 +86,7 @@ def test_yes_on_demo_writes_valid_file(tmp_path):
     assert "hf" not in conf.stations and conf.stations["vhf"].device == "airspy"
     assert conf.devices["airspy"].upconverter == 0
     assert conf.devices["airspy"].options == {}
-    assert conf.devices["bladerf"].options == {"xb200": "auto"}
+    assert conf.devices["bladerf"].options == {}
     assert conf.stations["explore"].run == "free"
     assert conf.devices["hackrf"].match == {"driver": "hackrf"}
     # Two sticks: matched by serial so a re-plug never swaps them.
@@ -401,3 +401,117 @@ def test_wizard_rejects_nonlocal_driver(driver):
     with pytest.raises(SystemExit) as err:
         main(["setup", "--extra-driver", driver])
     assert err.value.code == 2
+
+
+@pytest.mark.parametrize("label", ["bladeRF x40", "bladeRF x115", "bladeRF", "bladeRF micro xA9"])
+def test_no_expansion_assumed_on_first_setup(label):
+    dev = Device("bladerf", "01234567", label)
+    prompter = wizard.Prompter(io.StringIO(), assume_yes=True)
+    assert "options" not in wizard.propose([dev], prompter).devices["bladerf"]
+
+
+def test_expansion_is_bound_to_one_classic_and_never_inferred_from_driver_only():
+    prompter = wizard.Prompter(io.StringIO(), assume_yes=True)
+    classic = Device("bladerf", "01234567", "bladeRF x40")
+    other = Device("bladerf", "89abcdef", "bladeRF x115")
+    micro = Device("bladerf", "ffeeddcc", "bladeRF micro xA9")
+    for devices in (
+        [classic, other],
+        [micro],
+        [Device("bladerf", "00000000", "bladeRF x40")],
+        [Device("bladerf", "", "bladeRF x115")],
+    ):
+        with pytest.raises(cfg.ConfigError):
+            wizard.propose(devices, prompter, xb200=True)
+    with pytest.raises(cfg.ConfigError):
+        wizard.propose([classic, classic], prompter, xb200_serial=classic.serial)
+    with pytest.raises(cfg.ConfigError):
+        wizard.propose([other, Device("bladerf", "89ABCDEF")], prompter, xb200_serial=other.serial)
+    proposal = wizard.propose([other, classic], prompter, xb200_serial=classic.serial)
+    assert "options" not in proposal.devices["bladerf"]
+    assert proposal.devices["bladerf-2"] == {
+        "match": {"driver": "bladerf", "serial": classic.serial},
+        "options": {"xb200": "auto"},
+    }
+    single = wizard.propose([classic], prompter, xb200=True)
+    assert single.devices["bladerf"]["match"]["serial"] == classic.serial
+    previous = cfg.parse(single.as_dict())
+    assert "options" not in wizard.propose([other], prompter, previous=previous).devices["bladerf"]
+
+
+@pytest.mark.parametrize("value", ["custom", "144M", "disabled"])
+def test_confirmed_filter_survives_unattended_rerun(tmp_path, value):
+    target = tmp_path / "stations.yaml"
+    dev = {"driver": "bladerf", "serial": "01234567"}
+    target.write_text(
+        yaml.safe_dump({"devices": {"b": {"match": dev, "options": {"xb200": value}}}})
+    )
+    devices = sim(tmp_path, [dev])
+    assert wizard.run_setup(args(tmp_path, simulate=devices, yes=True), io.StringIO()) == 0
+    result = cfg.load(target).devices["bladerf"]
+    assert result.match == dev and result.options == {"xb200": value}
+    assert (
+        wizard.run_setup(args(tmp_path, simulate=devices, yes=True, xb200=False), io.StringIO())
+        == 0
+    )
+    assert not cfg.load(target).devices["bladerf"].options
+
+
+def test_unpinned_expansion_requires_reconfirmation(tmp_path):
+    target = tmp_path / "stations.yaml"
+    old = "devices: {b: {match: {driver: bladerf}, options: {xb200: auto}}}"
+    target.write_text(old)
+    out = io.StringIO()
+    assert wizard.run_setup(args(tmp_path, yes=True), out) == 2
+    assert "--xb200-serial" in out.getvalue() and target.read_text() == old
+
+
+@pytest.mark.parametrize(
+    "size,serial,mode,code,allowed",
+    [
+        (40, "01234567", "Disabled", 0, True),
+        (115, "01234567", "Unavailable", 0, True),
+        (115, "01234567", "Input", 0, False),
+        (115, "01234567", "Output", 0, False),
+        (115, "01234567", "Disabled\nSMB mode: Input", 0, False),
+        (115, "01234567", "", 0, False),
+        (115, "01234567", "Disabled", 124, False),
+        (115, "00000000", "Disabled", 0, False),
+        (49, "01234567", "Disabled", 0, False),
+    ],
+)
+def test_setup_checks_j62_without_writes(monkeypatch, tmp_path, size, serial, mode, code, allowed):
+    from sdrbox import cli, firmware
+
+    class Backend:
+        def enumerate(self):
+            return [Device("bladerf", "01234567", "bladeRF")]
+
+    calls = []
+
+    def fake(argv, timeout):
+        calls.append(argv)
+        assert timeout <= 15
+        return code, f"Serial #: {serial}\nFPGA size: {size} KLE\nSMB Mode: {mode}\n"
+
+    monkeypatch.setattr(cli, "make_backend", lambda _: Backend())
+    monkeypatch.setattr(firmware, "run", fake)
+    out = io.StringIO()
+    result = wizard.run_setup(args(tmp_path, yes=True, xb200=True, simulate=None), out)
+    assert result == (0 if allowed else 2), out.getvalue()
+    assert (tmp_path / "stations.yaml").exists() == allowed
+    assert calls == [
+        ["bladeRF-cli", "-d", "*:serial=01234567", "-e", "info", "-e", "print smb_mode"]
+    ]
+    if mode == "Unavailable":
+        assert "Only your confirmed setup" in out.getvalue()
+
+
+def test_unattended_setup_keeps_an_unplugged_confirmed_expansion(tmp_path):
+    target = tmp_path / "stations.yaml"
+    old = "devices: {b: {match: {driver: bladerf, serial: abcdef01}, options: {xb200: custom}}}"
+    target.write_text(old)
+    devices = sim(tmp_path, [{"driver": "hackrf", "serial": "1234"}])
+    out = io.StringIO()
+    assert wizard.run_setup(args(tmp_path, simulate=devices, yes=True), out) == 2
+    assert "--no-xb200" in out.getvalue() and target.read_text() == old

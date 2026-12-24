@@ -258,18 +258,77 @@ def _airspy(
 
 
 def _bladerf(
-    p: Proposal, dev: Device, found: list[Device], prompter: Prompter, xb200: bool | None
+    p: Proposal,
+    dev: Device,
+    found: list[Device],
+    prompter: Prompter,
+    choice: bool | None,
+    previous: cfg.Config | None,
 ) -> None:
-    if prompter.yes_no(
-        f"bladeRF {dev.serial}: is an XB-200 transverter board attached?", True, xb200
-    ):
-        name = _add_device(p, "bladerf", dev, found, xb200="auto")
-        _add_station(p, "vhf-uhf", device=name, run="openwebrx", profiles=["all"])
-    else:
-        # Without the XB-200 the x115 starts at 300 MHz: no 6 m or 2 m.
-        name = _add_device(p, "bladerf", dev, found)
-        _add_station(p, "uhf", device=name, run="openwebrx", profiles=["all"])
-        p.notes.append("bladeRF without XB-200: 300 MHz and up only (70 cm, 23 cm)")
+    # Never let a driver-only match transfer an accessory to a replacement radio.
+    eligible = (
+        dev.selectable_by_serial
+        and not dev.remote
+        and dev.serial.strip("0") != ""
+        and sum(
+            d.driver == "bladerf" and d.serial.casefold() == dev.serial.casefold() for d in found
+        )
+        == 1
+        and not re.search(r"\bmicro\b|\bxa[459]\b|bladerf\s*2\.0", dev.label, re.I)
+    )
+    prior = [
+        spec.options["xb200"]
+        for spec in (previous.devices.values() if previous else ())
+        if "xb200" in spec.options and spec.match.get("serial") and spec.matches(dev)
+    ]
+    if choice is not False and (len(prior) > 1 or (not eligible and (choice or prior))):
+        raise cfg.ConfigError(
+            f"{dev.key}: XB-200 needs a single local Classic x40/x115 with a unique serial"
+        )
+    old = prior[0] if prior else None
+    enabled = eligible and prompter.yes_no(
+        f"bladeRF {dev.serial}: Classic x40/x115 with XB-200 fitted and J62 disconnected?",
+        old not in (None, "disabled"),
+        choice,
+    )
+    options = {}
+    if enabled:
+        options["xb200"] = old if old and old != "disabled" else "auto"
+    elif eligible and old == "disabled" and choice is None:
+        options["xb200"] = "disabled"
+    name = _add_device(p, "bladerf", dev, found, **options)
+    if options:
+        p.devices[name]["match"]["serial"] = dev.serial
+    _add_station(p, "vhf-uhf" if enabled else "uhf", device=name, run="openwebrx", profiles=["all"])
+    if not enabled:
+        p.notes.append(f"{dev.key}: no XB-200 requested, using the native tuning range")
+
+
+def _check_xb200(conf: cfg.Config, out) -> None:
+    """Verify only the serial explicitly selected for expansion. Never change J62."""
+    from . import firmware, firmware_bladerf
+
+    for spec in conf.devices.values():
+        if spec.match.get("driver") != "bladerf" or cfg.xb200_filter(spec.options) == "disabled":
+            continue
+        serial = spec.match["serial"]
+        if not re.fullmatch("[0-9a-fA-F]{8,32}", serial):
+            raise cfg.ConfigError("cannot verify bladeRF serial, use the full hexadecimal serial")
+        argv = [firmware_bladerf.CLI, *firmware_bladerf.device_arg(serial)]
+        code, text = firmware.run([*argv, "-e", "info", "-e", "print smb_mode"], 15.0)
+        board = firmware_bladerf.parse_info(serial, text)
+        if (
+            code
+            or board.revision not in ("x40", "x115")
+            or [s.lower() for s in firmware_bladerf.parse_probe(text)] != [serial.lower()]
+        ):
+            raise cfg.ConfigError(f"cannot verify bladeRF Classic serial {serial} with bladeRF-cli")
+        modes = re.findall(r"(?im)^[ \t]*SMB mode:[ \t]*(.*)$", text)
+        mode = modes[0].strip().lower() if len(modes) == 1 else "unknown"
+        if mode not in ("disabled", "unavailable"):
+            raise cfg.ConfigError(f"bladeRF {serial}: J62 mode {mode!r}, leaving setup unchanged")
+        if mode == "unavailable":
+            out.write("J62 is unavailable. Only your confirmed setup identifies the XB-200.\n")
 
 
 def _edge_shared(p: Proposal, dev: Device, found: list[Device], board: boards.Board) -> None:
@@ -291,7 +350,18 @@ def propose(
     spyverter: bool | None = None,
     xb200: bool | None = None,
     board: boards.Board = boards.PC,
+    *,
+    xb200_serial: str | None = None,
+    previous: cfg.Config | None = None,
 ) -> Proposal:
+    blades = [d for d in found if d.driver == "bladerf"]
+    if board.edge and (xb200 or xb200_serial is not None):
+        raise cfg.ConfigError("configure XB-200 on a full profile, edge radios are shared")
+    if xb200_serial is not None:
+        if xb200 is False or not xb200_serial or sum(d.serial == xb200_serial for d in blades) != 1:
+            raise cfg.ConfigError("--xb200-serial needs one matching bladeRF and no --no-xb200")
+    elif xb200 and len(blades) != 1:
+        raise cfg.ConfigError("select a single Classic with --xb200-serial SERIAL")
     p = Proposal()
     _rtl(p, [d for d in found if d.driver == "rtlsdr"], found, prompter, board)
     for dev in found:
@@ -301,7 +371,10 @@ def propose(
         elif kind == "airspy":
             _airspy(p, dev, found, prompter, spyverter)
         elif kind == "bladerf":
-            _bladerf(p, dev, found, prompter, xb200)
+            choice = xb200
+            if xb200_serial is not None:
+                choice = True if dev.serial == xb200_serial else None
+            _bladerf(p, dev, found, prompter, choice, previous)
         elif kind == "hackrf":
             name = _add_device(p, "hackrf", dev, found)
             _add_station(p, "explore", device=name, run="free")
@@ -427,12 +500,40 @@ def run_setup(args, out, ask: Ask | None = None, runner=subprocess.run) -> int:
         board = _board(getattr(args, "profile", "auto"))
         if board.edge:
             out.write(f"Edge-node profile for this {board.model} ({board.advice}).\n")
-        proposal = propose(found, prompter, spyverter=args.spyverter, xb200=args.xb200, board=board)
-        text = render(proposal)
+        old = path.read_text() if path.exists() else ""
         try:
+            previous = None
+            if old and not firstboot and args.xb200 is not False:
+                previous = cfg.parse(yaml.safe_load(old) or {})
+                if args.yes and args.xb200 is None and not getattr(args, "xb200_serial", None):
+                    for spec in previous.devices.values():
+                        if cfg.xb200_filter(spec.options) == "disabled":
+                            continue
+                        if board.edge or not any(
+                            device.driver == "bladerf"
+                            and spec.match.get("serial")
+                            and spec.matches(device)
+                            for device in found
+                        ):
+                            raise cfg.ConfigError(
+                                f"cannot confirm XB-200 for {spec.name}, select --xb200-serial "
+                                "SERIAL or --no-xb200"
+                            )
+            proposal = propose(
+                found,
+                prompter,
+                spyverter=args.spyverter,
+                xb200=args.xb200,
+                board=board,
+                xb200_serial=getattr(args, "xb200_serial", None),
+                previous=previous,
+            )
+            text = render(proposal)
             conf = cfg.parse(yaml.safe_load(text))
-        except cfg.ConfigError as exc:  # a bug in propose(), never the user's fault
-            out.write(f"error: proposed file is invalid: {exc}\n{text}")
+            if not args.simulate:
+                _check_xb200(conf, out)
+        except (cfg.ConfigError, yaml.YAMLError) as exc:
+            out.write(f"error: proposed file is invalid or unsafe: {exc}\n")
             return 2
         for name, r in cfg.resolve(conf, found).items():
             if r.device is None:
@@ -440,7 +541,6 @@ def run_setup(args, out, ask: Ask | None = None, runner=subprocess.run) -> int:
         out.write("\nProposed stations file:\n\n" + text + "\n")
         for note in proposal.notes:
             out.write(f"note: {note}\n")
-        old = path.read_text() if path.exists() else ""
         if old and _body(old) == _body(text):
             out.write(f"{path} already says this; nothing to write.\n")
         else:
@@ -514,7 +614,12 @@ def add_commands(sub) -> None:
         "--xb200",
         action=argparse.BooleanOptionalAction,
         default=None,
-        help="bladeRF has an XB-200 attached (default: ask; yes with --yes)",
+        help="confirm XB-200 on the only Classic, J62 disconnected (default: off on new setups)",
+    )
+    p.add_argument(
+        "--xb200-serial",
+        metavar="SERIAL",
+        help="confirm XB-200 for this Classic serial when several radios are present",
     )
     p.add_argument(
         "--firstboot",

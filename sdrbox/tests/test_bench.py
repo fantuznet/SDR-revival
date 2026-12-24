@@ -300,3 +300,14 @@ def test_bench_separate_converter_shifts_only_out_of_range_tunings():
         assert argv[7] == str(int(tuned))
         assert argv[argv.index("--carrier") + 1] == str(int(tuned + 100e3))
     assert not bench.plan(config, radios, freq=10e6)[0]
+
+
+def test_bench_translates_openwebrx_direct_sampling_for_soapy():
+    radio = {
+        "match": {"driver": "rtlsdr", "serial": "00000001"},
+        "options": {"direct_sampling": 2},
+    }
+    config = cfg.parse({"devices": {"r": radio}})
+    radios = cfg.resolve(config, [Device.from_kwargs(d) for d in DEMO_DEVICES])
+    plans, _ = bench.plan(config, radios, freq=7.1e6)
+    assert "direct_samp=2" in plans[0].argv and "direct_sampling=2" not in plans[0].argv
