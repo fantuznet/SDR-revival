@@ -966,7 +966,8 @@ def test_cli_render_autostart_stations(example_config_path):
     assert code == 0
     got = json.loads(text)["sdrs"]
     assert set(got) == {"sdrbox-airspy", "sdrbox-bladerf"}
-    assert got["sdrbox-bladerf"]["device"] == "serial=b7f3b2c9a1d0e8f6,xb200=auto"
+    assert got["sdrbox-bladerf"]["device"] == "serial=b7f3b2c9a1d0e8f6"
+    assert "2m" not in got["sdrbox-bladerf"]["profiles"]
 
 
 def test_cli_render_station_and_merged(example_config_path, tmp_path):

@@ -36,7 +36,7 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from . import biastee, oscompat, sdrdsp_jobs
+from . import biastee, capabilities, oscompat, sdrdsp_jobs
 from . import config as cfg
 from .paths import native
 from .processio import bounded_communicate
@@ -140,12 +140,16 @@ def plan(
             skipped.append(f"{name}: no bench for driver {dev.driver}")
             continue
         f = freq or DEFAULT_FREQ.get(dev.driver, 100e6)
-        lo, hi = RANGE.get(dev.driver, (0, float("inf")))
-        if "xb200" in r.spec.options:
-            lo = 60e3
-        if not simulate and not lo <= f <= hi:
-            skipped.append(f"{name}: {format_hz(f)} is outside its range")
-            continue
+        # As in the spectrum view, use the native path first. A separate
+        # upconverter shifts both the tuned centre and any expected carrier.
+        offset = 0
+        if not simulate:
+            ranges = capabilities.ranges(dev.driver, r.spec.options)
+            if not capabilities.reaches(ranges, f):
+                offset = r.spec.upconverter
+                if not capabilities.reaches(ranges, f + offset):
+                    skipped.append(f"{name}: {format_hz(f)} is outside its range")
+                    continue
         target = "simulate" if simulate else f"{dev.driver}:serial={dev.serial}"
         argv = [
             "env",
@@ -155,16 +159,21 @@ def plan(
             "sdrdsp",
             "bench",
             target,
-            f"{f:.0f}",
+            f"{f + offset:.0f}",
             "--seconds",
             f"{seconds:g}",
         ]
         if rate:
             argv += ["--rate", f"{rate:.0f}"]
         if carrier:
-            argv += ["--carrier", f"{carrier:.0f}"]
+            argv += ["--carrier", f"{carrier + offset:.0f}"]
         if not simulate:
-            for key, value in biastee.device_settings(r.spec, dev.driver).items():
+            settings = biastee.device_settings(r.spec, dev.driver)
+            if dev.driver == "rtlsdr" and "direct_sampling" in settings:
+                # OpenWebRX and SoapyRTLSDR use different spellings. Keep
+                # the same precedence as capabilities.ranges().
+                settings.setdefault("direct_samp", settings.pop("direct_sampling"))
+            for key, value in settings.items():
                 argv += ["--setting", f"{key}={value}"]
         plans.append(Plan(name, dev.driver, f, argv))
     return plans, skipped

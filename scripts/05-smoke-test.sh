@@ -16,7 +16,7 @@
 # For each device: USB presence (lsusb IDs), driver tool, firmware / FPGA
 # version, a short receive capture checked for dropped samples and a non-flat
 # signal, and USB controller placement (warns when several high-rate radios
-# share one controller). On the bladeRF 1 it also enables the XB-200 transverter.
+# share one controller). The bladeRF check never enables an expansion or changes J62.
 # Then `sdrbox devices` and `sdrbox check` if sdrbox is installed.
 #
 # Output: a PASS / WARN / FAIL table, and smoke-<time>.json plus
@@ -72,7 +72,9 @@ rx_only() { # rx_only <cmd> <args...>: run a radio command after the TX guard
     printf '[GUARD] refused, could transmit: %s\n' "$*" >&2
     return 97
   fi
-  if [[ ${1##*/} == SoapySDRUtil ]]; then
+  if [[ ${1##*/} == bladeRF-cli ]]; then
+    timeout -k 2s "$((SECS + 20))s" "$@"
+  elif [[ ${1##*/} == SoapySDRUtil ]]; then
     timeout -k 2s 10s "$@"
   else
     "$@"
@@ -243,25 +245,21 @@ smoke_hackrf() {
   judge_capture $dev "$f" $((n * 2)) s8 "$log" $? "$took"
 }
 
-# ---------------------------------------------------------------- bladeRF 1 (+ XB-200) and bladeRF 2.0 micro
+# ---------------------------------------------------------------- bladeRF Classic and bladeRF 2.0 micro
 smoke_bladerf() {
   local dev=bladerf n=$((BLADERF_RATE * SECS))
+  local freq=${SDRBOX_TEST_FREQ_HZ:-433920000}  # native range on both generations
   if [[ $DRY_RUN == 1 ]]; then
-    plan "lsusb -d $USB_BLADERF1 (or $USB_BLADERF1_OLD, $USB_BLADERF2)" "bladeRF-cli -e version -e info" "bladeRF 1 only: bladeRF-cli -e 'xb 200 enable'" \
-      "bladeRF-cli -e 'set frequency rx $TEST_FREQ_HZ; set samplerate rx $BLADERF_RATE; rx config file=<tmpfile> format=bin n=$n; rx start; rx wait'"
+    plan "lsusb -d $USB_BLADERF1 (or $USB_BLADERF1_OLD, $USB_BLADERF2)" "bladeRF-cli -e version -e info" \
+      "Classic only: bladeRF-cli -d '*:serial=<serial>' -e 'print smb_mode'"
+    if [[ $CAPTURE == 1 ]]; then
+      plan "bladeRF-cli -d '*:serial=<serial>' -e 'set frequency rx $freq; set samplerate rx $BLADERF_RATE; rx config file=<tmpfile> format=bin n=$n; rx start; rx wait'"
+    fi
     return
   fi
-  local id found="" model="bladeRF 1"
-  for id in "$USB_BLADERF1" "$USB_BLADERF1_OLD" "$USB_BLADERF2"; do
-    usb_present "$id" || continue
-    if [[ -n $found ]]; then
-      record $dev usb FAIL "multiple bladeRF types detected, connect one type at a time"
-      return
-    fi
-    found=$id
-  done
-  if [[ -z $found ]]; then
-    record $dev usb FAIL "no bladeRF ($USB_BLADERF1, $USB_BLADERF1_OLD or $USB_BLADERF2) on USB"
+  local found model="bladeRF 1"
+  if ! found=$(bladerf_usb_id); then
+    record $dev usb FAIL "$found"
     return
   fi
   HIGH_RATE_IDS[bladerf]=$found
@@ -269,7 +267,7 @@ smoke_bladerf() {
   record $dev usb PASS "$model present ($found)"
   need_tool $dev bladeRF-cli || return
   local f="$TMP/bladerf.sc16" log="$TMP/bladerf.log" took out fpga fx3
-  local rxcmd="set frequency rx $TEST_FREQ_HZ; set samplerate rx $BLADERF_RATE; rx config file=$f format=bin n=$n; rx start; rx wait"
+  local serial size mode rxcmd
   if ! out=$(rx_only bladeRF-cli -e version -e info 2>&1); then
     record $dev firmware FAIL "cannot query $model firmware"
     return
@@ -279,21 +277,42 @@ smoke_bladerf() {
   if grep -qi 'FPGA.*not loaded\|FPGA version:.*Unknown' <<<"$out" || [[ -z "$fpga" ]]; then
     record $dev firmware FAIL "FPGA not loaded for $model (check the board image in /usr/share/Nuand/bladeRF)"; return
   fi
+  serial=$(bladerf_field "serial" <<<"$out")
+  size=$(bladerf_field "fpga size" <<<"$out")
+  size=${size%% *}
+  if [[ ! "$serial" =~ ^[a-fA-F0-9]{8,32}$ || "$serial" =~ ^0+$ ]]; then
+    record $dev firmware WARN "cannot confirm a unique bladeRF serial, stopping after identification"
+    return
+  fi
   if [[ $found == "$USB_BLADERF2" ]]; then
     record $dev firmware PASS "$model, FPGA $fpga, FX3 ${fx3:-?}"
     record $dev xb200 SKIP "XB-200 applies only to bladeRF 1"
   else
-    if grep -qi 'FPGA size:.*115' <<<"$out"; then record $dev firmware PASS "x115, FPGA $fpga, FX3 ${fx3:-?}"
-    else record $dev firmware WARN "FPGA $fpga, FX3 ${fx3:-?}, but FPGA size is not 115 KLE"; fi
-    # The XB-200 has no ID EEPROM: enabling it is the only check software can do.
-    if out=$(rx_only bladeRF-cli -e "xb 200 enable" 2>&1) && ! grep -qiE 'error|fail' <<<"$out"; then
-      record $dev xb200 PASS "XB-200 enabled (no hardware ID; tune below 300 MHz to confirm)"
-    else
-      record $dev xb200 WARN "XB-200 enable failed: $(tail -n1 <<<"$out")"
+    if [[ "$size" != 40 && "$size" != 115 ]]; then
+      record $dev firmware WARN "cannot confirm Classic x40 or x115, stopping after identification"
+      return
     fi
+    record $dev firmware PASS "x$size, FPGA $fpga, FX3 ${fx3:-?}"
+    record $dev xb200 SKIP "expansion not probed or enabled, see docs/bladerf.md"
+    # J62 shares the clock driver with the XB-200. Never change either.
+    mode=""
+    if out=$(rx_only bladeRF-cli -d "*:serial=$serial" -e "print smb_mode" 2>&1); then
+      mode=$(bladerf_field "smb mode" <<<"$out")
+    fi
+    case "${mode,,}" in
+      disabled) record $dev j62 PASS "SMB mode disabled" ;;
+      input|output) record $dev j62 SKIP "J62 $mode active, preserving clock and skipping capture"; return ;;
+      unavailable) record $dev j62 SKIP "J62 unavailable, expansion identity unknown, skipping capture"; return ;;
+      *) record $dev j62 WARN "cannot read a unique J62 mode, skipping capture"; return ;;
+    esac
   fi
   [[ $CAPTURE == 1 ]] || return
-  timed took rx_only bladeRF-cli -e "$rxcmd" >"$log" 2>&1
+  if ! bladerf_native_frequency "$freq" "$found"; then
+    record $dev capture SKIP "choose a native frequency for $model"
+    return
+  fi
+  rxcmd="set frequency rx $freq; set samplerate rx $BLADERF_RATE; rx config file=$f format=bin n=$n; rx start; rx wait"
+  timed took rx_only bladeRF-cli -d "*:serial=$serial" -e "$rxcmd" >"$log" 2>&1
   judge_capture $dev "$f" $((n * 4)) s16 "$log" $? "$took"
 }
 
@@ -423,7 +442,7 @@ main() {
 
   TMP=$(mktemp -d); trap 'rm -rf "$TMP"' EXIT
   if [[ $DRY_RUN == 1 ]]; then
-    info "Dry run: the plan for ${DEVICES[*]} (receive only, ${SECS}s captures at $((TEST_FREQ_HZ / 1000000)) MHz)"
+    info "Dry run: the plan for ${DEVICES[*]} (receive only, ${SECS}s per requested capture)"
   else
     info "Smoke test: ${DEVICES[*]} (receive only, nothing transmits)"
   fi

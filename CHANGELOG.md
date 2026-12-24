@@ -21,6 +21,9 @@ cut one: [docs/releasing.md](docs/releasing.md).
   off-air sample ([docs/dmr.md](docs/dmr.md)).
 - `sdrdsp dmr bands`, `dmr synth` and `dmr demo --networks` help plan
   captures and test without a radio.
+- [Offline field report](docs/field-checklist.md#review-saved-reports-offline)
+  summarizes saved Airspy, HackRF and GPSDO observations and checks the
+  OpenWebRX+ event sequence between two listener reports.
 
 ### Changed
 
@@ -41,6 +44,21 @@ cut one: [docs/releasing.md](docs/releasing.md).
   are renamed to `.incomplete` and are not offered for restore.
 - `sdrbox firmware flash bladerf-hosted` refuses an FPGA image that needs newer
   FX3 firmware than the bladeRF has, and names the update to run first.
+- [Classic and Mini backups](docs/clock-reference.md) carry the USB model
+  and serial. Restore validates lbgpsdo CLI and desktop backups against
+  the selected device and refuses unsafe plans and restore warnings.
+- The SDR box udev rule preserves the service's `plugdev` access and
+  read-only LBE-142x group mode alongside the companion utility.
+- [bladeRF setup](docs/bladerf.md) requires an explicit XB-200 selection
+  on a new installation. The smoke and daily checks preserve J62 and
+  skip capture if board identity or clock mode is uncertain
+  ([#231](https://github.com/fantuznet/SDR-revival/issues/231)).
+- The dashboard, planner and DSP agree on XB-200 filter values, reject
+  typos and keep native limits for disabled and bypass modes
+  ([#232](https://github.com/fantuznet/SDR-revival/issues/232)).
+- [GPSDO comparison](docs/bodnar-comparison.md) now explains how to select
+  a packaged or installed helper when source scripts cannot load the shared
+  HID module. The child process retains its isolated environment.
 - The [bladeRF Classic cabling guide](docs/bladerf.md) shows the XB-200 receive
   jumpers and the separate 0–1.8 V J71 clock input. Ground is J71 pin 2.
   Leave J62 disconnected with the XB-200 fitted

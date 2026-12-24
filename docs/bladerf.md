@@ -26,10 +26,47 @@ local FM station for 98.5 MHz. Run one receiver at a time.
 sdrdsp rx bladerf 98.5M wbfm --setting xb200=custom --meter
 ```
 
-The [example stations file](../sdrbox/examples/stations.yaml) uses
-`options: {xb200: auto}`. Keep the J9–J8 path connected for HF or broadcast
+Keep the J9–J8 path connected for HF or broadcast
 FM when automatic selection falls outside the built-in banks. If reception
 is weak, check J3–J53 and the selected filter path first.
+
+## Select the expansion in setup
+
+The [packaged example](../sdrbox/examples/stations.yaml), first boot and
+`sdrbox setup --yes` start a new Classic at 300 MHz and above. With a fitted
+XB-200 and **J62 disconnected**, stop other radio applications and check the
+serial with `sdrbox devices`. Preview the proposal before saving.
+
+```sh
+sudo sdrbox setup --xb200-serial YOUR_SERIAL --dry-run
+sudo sdrbox setup --xb200-serial YOUR_SERIAL
+```
+
+With just one bladeRF, `--xb200` also selects it. Setup pins the option to
+that serial. Older versions could save `xb200: auto` on every board, even with
+a serial in the file. When rerunning setup, confirm the intended serial
+once or choose `--no-xb200` to remove the option. Setup records a confirmation
+comment for each selected `auto` filter. Without that comment an unattended
+rerun stops and keeps the file intact. This check applies only to setup.
+Review existing station files before starting a radio. The wizard checks the FPGA size,
+serial and SMB mode via `bladeRF-cli` before saving an enabled expansion.
+An active input, output or unreadable mode stops setup. **Unavailable** can
+mean an expansion has reserved J62. Only the operator can confirm which
+board is fitted. Recheck the cables and mode whenever hardware changes.
+
+SoapyBladeRF accepts `auto`, `auto1db`, `auto3db`, `50M`, `144M`, `222M`,
+`custom` and `disabled`. The alias `bypass` becomes `disabled`. Omit the
+option to leave the driver setting untouched. Both omission and bypass
+keep native tuning limits. A separate upconverter shifts the bench centre
+and reference carrier by its LO only when native tuning cannot reach the
+requested frequency.
+
+Run `scripts/05-smoke-test.sh --devices bladerf --no-capture --no-sdrbox`
+for identification and a read-only clock check with one board connected.
+The script never enables the expansion. With capture requested it uses
+433.92 MHz by default and skips a Classic whose J62 mode is anything other
+than disabled. A native capture cannot establish that the XB-200 receives
+correctly. Follow the receive test above to check the transverter separately.
 
 ## Add a GPS reference on J71
 

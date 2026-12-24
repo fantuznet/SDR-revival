@@ -184,11 +184,12 @@ def radio_blocks(spec_text, freq, rate, gain, block, settings=(), seconds=None):
         from SoapySDR import SOAPY_SDR_CF32, SOAPY_SDR_RX  # type: ignore[import-not-found]
     except ImportError as exc:
         raise GadgetError("a radio needs SoapySDR's Python module (python3-soapysdr)") from exc
-    from ..devices import parse_spec
+    from ..devices import driver_settings, parse_spec
 
     spec = parse_spec(spec_text)
+    settings = driver_settings(dict(settings))
     dev = SoapySDR.Device(spec.soapy_args())
-    for key, value in settings:
+    for key, value in settings.items():
         dev.writeSetting(key, value)
     dev.setSampleRate(SOAPY_SDR_RX, 0, rate)
     dev.setFrequency(SOAPY_SDR_RX, 0, freq)

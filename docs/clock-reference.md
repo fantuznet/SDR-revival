@@ -121,8 +121,9 @@ sdrbox gpsdo plan 10M 25M           # PLL dividers for these outputs; opens no d
 sdrbox gpsdo set --out1 10M --dry-run
 sdrbox gpsdo set --out1 10M --out2 25M --drive 16
 sdrbox gpsdo set --enable2 off
-sdrbox gpsdo backup gpsdo.json      # same JSON format as lbgpsdo.py backup
-sdrbox gpsdo restore gpsdo.json
+sdrbox gpsdo backup gpsdo.json      # includes the USB model and serial
+sdrbox gpsdo restore gpsdo.json --dry-run
+sdrbox gpsdo restore gpsdo.json     # writes to the clock
 sdrbox gpsdo identify 1             # blink output 1's LED; identify off stops it
 ```
 
@@ -139,10 +140,9 @@ keeps the GPS frequency already in the device when it can, and prefers
 the fastest allowed phase detector. Changing
 only output 1 keeps output 2's frequency when it can. The limits are the
 ones lbgpsdo uses: GPS frequency 10 kHz to 16 MHz, phase detector 10 kHz to
-2 MHz, outputs 450 Hz to 808 MHz. sdrbox also allows an output divider of 1,
-as the Si5328 datasheet does. lbgpsdo's range check stops at 2, which caps
-output 1 at 708.75 MHz although the clock is sold for 800 MHz. An 800 MHz
-plan has not been tried on a real unit.
+2 MHz, outputs 450 Hz to 808 MHz. Both sdrbox and lbgpsdo 0.4.7 accept
+an output divider of 1 or an even integer, as specified for the Si5328.
+An 800 MHz plan remains unverified on physical hardware.
 
 **Drive level.** One setting for both outputs: 8, 16, 24 or 32 mA. The Precision
 LBE-1418 specifies +7.7, +11.4, +12.7 and +13.3 dBm into 50 Ω at 10 MHz.
@@ -199,8 +199,24 @@ product and unique serial before a settings change, LED command or
 receiver poll. If the serial is missing, all zeros or duplicated, or the
 inventory is incomplete, stop and verify the hardware identity. If a
 clock is unplugged, refresh status before proceeding.
-Status and offline planning remain available for diagnosis. Restore accepts
-a regular JSON file up to 16 KiB.
+Status and offline planning remain available for diagnosis.
+
+**Backups.** Keep backups private. New sdrbox backups include the clock's
+USB model and serial, even when printed to standard output. To inspect a
+backup offline, use `lbgpsdo inspect-backup gpsdo.json`. To check it against
+the connected clock without changing settings, use
+`sdrbox gpsdo restore gpsdo.json --dry-run`.
+
+Restore accepts a regular JSON file up to 16 KiB. Classic and Mini backups
+from lbgpsdo 0.4.7 must match the selected clock's USB ID and unique serial
+exactly. A file with `meta` must contain all settings and both identifiers.
+Duplicate fields, conflicting output frequencies, unknown metadata and any
+`restore_warning` block restore even with `--force`. Keep a warned backup
+for diagnosis. Never remove metadata to bypass these checks.
+
+Older settings files without `meta` are still accepted. They cannot identify
+the source clock. Verify the file's origin and the selected clock before
+restoring. The identifiers in newer files also cannot prove authenticity.
 
 **Writes.** sdrbox checks the whole divider plan first. It sends only what
 changed, in lbgpsdo's order (dividers, drive level, output enables). It then

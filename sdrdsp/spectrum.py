@@ -169,9 +169,10 @@ def radio(
         from SoapySDR import SOAPY_SDR_CF32, SOAPY_SDR_RX  # type: ignore[import-not-found]
     except ImportError as exc:
         raise SpectrumError("a radio needs SoapySDR's Python module (python3-soapysdr)") from exc
-    from .devices import airspy_native_rate, parse_spec
+    from .devices import airspy_native_rate, driver_settings, parse_spec
 
     spec = parse_spec(spec_text)
+    settings = driver_settings(dict(settings))
     if spec.kind == "file":
         raise SpectrumError("use --source file:... for recordings")
     try:
@@ -188,7 +189,7 @@ def radio(
             airspy_native_rate(dev, SOAPY_SDR_RX, rate)
         except ValueError as exc:
             raise SpectrumError(str(exc)) from None
-    for key, value in settings:
+    for key, value in settings.items():
         dev.writeSetting(key, value)
     dev.setSampleRate(SOAPY_SDR_RX, 0, rate)
     confirm_rate(dev, SOAPY_SDR_RX, rate)
