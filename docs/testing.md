@@ -145,6 +145,19 @@ failures, so every Linux job starts with the
 
 Retries are only for fetching. Tests are never retried (see below).
 
+### Live data sources
+
+The [live check](../.github/workflows/live-data.yml) runs weekly, on demand
+and on pull requests that touch the fetchers. Run
+`python3 tools/check_live_sources.py` to check the same public feeds at the
+example location. The summary marks a failed connection, a timeout or HTTP
+429 or 5xx as **WARN** and continues with the other sources. An HTTP 403
+also warns for the ionosonde, observatory and Hp30 feeds, where providers
+may restrict access. A warning means the check could not verify that feed.
+A malformed reply or missing required data still fails the run, even during
+another provider's outage. Earthquake and ionosonde feeds can legitimately
+have no nearby records. An error object in place of a list still fails.
+
 ## Flaky tests
 
 A test that fails now and then is a bug, in the test or in the code, and

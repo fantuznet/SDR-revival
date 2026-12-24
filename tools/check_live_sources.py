@@ -3,7 +3,8 @@
 Run by .github/workflows/live-data.yml (weekly, on demand, and on pull
 requests that touch the fetchers). Uses the project's made-up example point,
 writes a Markdown summary to $GITHUB_STEP_SUMMARY when set, and exits 1 if
-a source that should always return data returned nothing or failed.
+a response is unreadable or required data is missing. Temporary provider
+outages are warnings.
 
     python3 tools/check_live_sources.py [--skip-dem] [--skip-overpass]
 """
@@ -12,22 +13,27 @@ from __future__ import annotations
 
 import argparse
 import collections
-import contextlib
+import errno
+import http.client
 import json
 import os
+import re
+import socket
+import ssl
 import sys
 import tempfile
 import time
-from datetime import UTC, datetime
+import urllib.error
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "sdrbox" / "src"))
 
-from sdrbox.hamdownlinks import Catalogue
 from sdrbox.processio import bounded_run
 
+from sdrbox import hamdownlinks
 from sdrdsp import spacewx
 from sdrdsp.context import sources
 from sdrdsp.panel import STRIP
@@ -39,6 +45,164 @@ from sdrdsp.rfmap import sources as rf
 
 LAT, LON = 46.5, 7.0  # the project's made-up example point
 MUST_HAVE = {"kp", "f107", "xray", "weather"}  # quakes and ionosondes may be quiet
+
+
+def _temporary(code: int) -> bool:
+    return code in (408, 429) or 500 <= code < 600
+
+
+def _outage(name: str, exc: Exception) -> str | None:
+    """Use only transport evidence. Local file errors and bad data must still fail."""
+    if isinstance(exc, urllib.error.HTTPError):  # also a URLError and OSError
+        exc.close()
+        if exc.code == 403 and name in spacewx.SOFT:
+            return "HTTP 403, access restricted"
+        return f"HTTP {exc.code}" if _temporary(exc.code) else None
+    if isinstance(exc, TimeoutError):
+        return "deadline exceeded"
+    transport = (
+        ConnectionError,
+        urllib.error.URLError,
+        socket.gaierror,
+        ssl.SSLError,
+        http.client.IncompleteRead,
+    )
+    network_errors = (errno.ENETUNREACH, errno.EHOSTUNREACH, errno.ENETDOWN, errno.ENETRESET)
+    if isinstance(exc, transport) or (isinstance(exc, OSError) and exc.errno in network_errors):
+        return "connection or transfer failed"
+    return None
+
+
+def _problem(rows, name, start, exc) -> int:
+    # Neither exception messages nor remote response bodies belong in the job log.
+    reason = _outage(name, exc)
+    detail = f"WARN: unavailable ({reason})" if reason else f"FAILED: {type(exc).__name__}"
+    rows.append((name, 0, f"{time.monotonic() - start:.1f} s", detail))
+    return int(reason is None)
+
+
+def _quiet_feed(name: str) -> list[dict]:
+    # The dashboard parsers tolerate missing fields. Check the outer shape
+    # first so an error object cannot masquerade as a quiet day.
+    if name == "ionosonde":
+        stations = sources.get_json(sources.URL_KC2G)
+        if not isinstance(stations, list):
+            raise ValueError
+        return sources.parse_kc2g(stations, LAT, LON)
+    url, parse = {
+        "usgs": (sources.url_usgs, sources.parse_usgs),
+        "emsc": (sources.url_emsc, sources.parse_emsc),
+    }[name]
+    now = datetime.now(UTC)
+    data = sources.get_json(url(LAT, LON, now - timedelta(days=7), now, 1500))
+    if not isinstance(data, dict) or not isinstance(data.get("features"), list):
+        raise ValueError
+    return parse(data)
+
+
+def _hearham_count() -> int:
+    # Keep the dashboard worker's time and pipe limits. Only its fixed failure
+    # replies can identify an outage. A crash or output overflow still fails.
+    feed = bounded_run(
+        [sys.executable, "-m", "sdrdsp.panel", "rfmap-hearham"],
+        timeout=45,
+        stdout_limit=8 << 20,
+        stderr_limit=4096,
+        cwd=str(Path(__file__).resolve().parent.parent),
+    )
+    if feed.timed_out:
+        raise TimeoutError
+    if feed.error:
+        raise ValueError
+    data = json.loads(feed.stdout)
+    if feed.returncode == 1 and isinstance(data, dict) and set(data) == {"error"}:
+        if data["error"] == hearham.DOWNLOAD_ERROR:
+            raise ConnectionError
+        match = re.fullmatch(r"HearHam returned HTTP ([0-9]{3})", str(data["error"]))
+        if match and _temporary(int(match[1])):
+            raise ConnectionError
+    if feed.returncode or not isinstance(data, dict) or set(data) != {"sites"}:
+        raise ValueError
+    sites = data["sites"]
+    if (
+        not isinstance(sites, list)
+        or len(sites) > hearham.MAX_ROWS
+        or not all(isinstance(site, dict) for site in sites)
+    ):
+        raise ValueError
+    return len(sites)
+
+
+def _spacewx(rows) -> int:
+    # refresh() turns exceptions into strings. Tag outages at the HTTP boundary
+    # before JSON validation, using the same target URLs as the refresh.
+    start = time.monotonic()
+    now = time.time()
+    names = {url: name for name, (url, *_) in spacewx.targets(LAT, LON, now).items()}
+    outages = {}
+
+    def get(url):
+        try:
+            return spacewx._http_get(url)
+        except Exception as exc:
+            name = names[url]
+            reason = _outage(name, exc)
+            if reason:
+                outages[name] = reason
+            raise
+
+    failed = 0
+    with tempfile.TemporaryDirectory() as d:
+        cache = spacewx.Cache(d)
+        status = spacewx.refresh(cache, get=get, force=True, now=now, lat=LAT, lon=LON)
+        raw = spacewx.load(cache, LAT, LON)
+        for name, st in status.items():
+            detail = "ok"
+            if st["error"] is not None:
+                if name in outages:
+                    detail = f"WARN: unavailable ({outages[name]})"
+                else:
+                    detail = "FAILED: response or cache error"
+                    failed += 1
+            elif name == "ionosonde" and not isinstance(raw.get(name, (None,))[0], list):
+                detail = "FAILED: expected a station list"
+                failed += 1
+            rows.append((f"spacewx {name}", int(detail == "ok"), "", detail))
+        try:
+            s = spacewx.summary(raw, LAT, LON, datetime.now(UTC), status)
+        except Exception as exc:
+            return failed + _problem(rows, "spacewx summary", start, exc)
+
+    i, g, w = s["indices"], s["geomag"], s["weather"]
+    ob, sw, wn = g["observatory"], g["solar_wind"], w.get("now") or {}
+    # Skip only the checks that actually need an unavailable feed. SFI has
+    # a fallback in the daily solar indices. Still validate it when present.
+    checks = {
+        "kp": i["kp"] is not None,
+        "forecast": bool(s["forecast"].get("kp_max")),
+        "weather": bool(wn),
+        "sw_wind": sw.get("speed") is not None,
+        "dst": bool(g["dst"]),
+    }
+    if i["sfi"] is not None or not {"f107", "solar"} <= outages.keys():
+        checks["sfi"] = i["sfi"] is not None and 50 < i["sfi"] < 400
+    invalid = [key for key, valid in checks.items() if not valid and key not in outages]
+    detail = (
+        f"SFI {i['sfi']}, SSN {i['ssn']}, Kp {i['kp']}, forecast Kp {s['forecast'].get('kp_max')}"
+    )
+    if invalid:
+        detail += " FAILED: incomplete " + ", ".join(invalid)
+    elif outages:
+        detail += " (partial)"
+    rows.append(("spacewx summary", 1, f"{time.monotonic() - start:.1f} s", detail))
+    rows.append(("spacewx magnetic field", 1, "",
+                 f"WMM D {g['field']['compass']}; {ob.get('code')} K~{ob.get('k_now')}"
+                 f" age {ob.get('age_min')} min; Hp30 {g['hp30'].get('hp30')};"
+                 f" Dst {g['dst'].get('dst')}; Bz {sw.get('bz')} speed {sw.get('speed')}"))  # fmt: skip
+    rows.append(("spacewx weather", int(bool(wn)), "",
+                 f"{wn.get('temp_c')} °C {wn.get('pressure_hpa')} hPa;"
+                 f" hints {len(w.get('hints') or [])}; tropo {(w.get('tropo') or {}).get('best')}"))  # fmt: skip
+    return failed + bool(invalid)
 
 
 def main() -> int:
@@ -53,76 +217,50 @@ def main() -> int:
         t = time.monotonic()
         try:
             if src == "weather":
-                raw_weather = sources.get_json(sources.url_weather(LAT, LON, 3))
-                got = sources.parse_weather(raw_weather)
+                weather = sources.get_json(sources.url_weather(LAT, LON, 3))
+                got = sources.parse_weather(weather)
+                if got:
+                    raw_weather = weather
+            elif src in ("usgs", "emsc", "ionosonde"):
+                got = _quiet_feed(src)
             else:
                 got = sources.fetch(src, LAT, LON, days=7, radius_km=1500)
             recs[src] = got
             ok = bool(got) or src not in MUST_HAVE
             rows.append((src, len(got), f"{time.monotonic() - t:.1f} s", "ok" if ok else "EMPTY"))
             failed += not ok
-        except Exception as exc:  # report every source, then fail
-            rows.append((src, 0, f"{time.monotonic() - t:.1f} s", f"FAILED: {exc}"))
-            failed += src in MUST_HAVE
+        except Exception as exc:
+            failed += _problem(rows, src, t, exc)
     if raw_weather:
-        tr = tropo.from_open_meteo(raw_weather)
-        states = sorted({r["state"] for r in tr})
-        rows.append(("tropo analysis", len(tr), "", ", ".join(states) or "EMPTY"))
-        failed += not tr
-        cond = windows.Conditions(
-            f107=next((r["value"] for r in reversed(recs.get("f107", []))), 120.0),
-            kp=sorted((windows._parse_time(r["t"]), r["value"]) for r in recs.get("kp", [])),
-            tropo=tr,
-        )
-        best = windows.best(windows.plan(LAT, LON, datetime.now(UTC), 24, cond), 0.6)[:8]
-        rows.append(
-            (
-                "TX windows (next 24 h)",
-                len(best),
-                "",
-                "; ".join(f"{b['band']} {'+'.join(b['modes'])}" for b in best),
-            )
-        )
-    # Ham info panel: every SWPC product sdrdsp spacewx reads, parsed into the summary.
-    t = time.monotonic()
-    with tempfile.TemporaryDirectory() as d:
-        status = spacewx.refresh(spacewx.Cache(d), force=True, lat=LAT, lon=LON)
+        t = time.monotonic()
         try:
-            s = spacewx.summary(
-                spacewx.load(spacewx.Cache(d), LAT, LON), LAT, LON, datetime.now(UTC), status
+            tr = tropo.from_open_meteo(raw_weather)
+            states = sorted({r["state"] for r in tr})
+            rows.append(("tropo analysis", len(tr), "", ", ".join(states) or "EMPTY"))
+            failed += not tr
+            cond = windows.Conditions(
+                f107=next((r["value"] for r in reversed(recs.get("f107", []))), 120.0),
+                kp=sorted((windows._parse_time(r["t"]), r["value"]) for r in recs.get("kp", [])),
+                tropo=tr,
+            )
+            best = windows.best(windows.plan(LAT, LON, datetime.now(UTC), 24, cond), 0.6)[:8]
+            rows.append(
+                (
+                    "TX windows (next 24 h)",
+                    len(best),
+                    "",
+                    "; ".join(f"{b['band']} {'+'.join(b['modes'])}" for b in best),
+                )
             )
         except Exception as exc:
-            s = None
-            rows.append(("spacewx summary", 0, f"{time.monotonic() - t:.1f} s", f"FAILED: {exc}"))
-            failed += 1
-    for name, st in status.items():
-        rows.append((f"spacewx {name}", int(st["error"] is None), "", st["error"] or "ok"))
-        failed += bool(st["error"]) and name not in spacewx.SOFT
-    if s is not None:
-        i = s["indices"]
-        sane = (
-            i["sfi"] and 50 < i["sfi"] < 400 and i["kp"] is not None and s["forecast"].get("kp_max")
-        )
-        rows.append(("spacewx summary", 1, f"{time.monotonic() - t:.1f} s",
-                     f"SFI {i['sfi']}, SSN {i['ssn']}, Kp {i['kp']}, X-ray {i['xray'].get('class')},"
-                     f" forecast Kp {s['forecast'].get('kp_max')}" + ("" if sane else " INCOMPLETE")))  # fmt: skip
-        failed += not sane
-        g, w = s.get("geomag") or {}, s.get("weather") or {}
-        ob, sw = g.get("observatory") or {}, g.get("solar_wind") or {}
-        rows.append(("spacewx magnetic field", 1, "",
-                     f"WMM D {g['field']['compass']}; {ob.get('code')} K~{ob.get('k_now')}"
-                     f" age {ob.get('age_min')} min {ob.get('error') or ''}; Hp30 {(g.get('hp30') or {}).get('hp30')};"
-                     f" Dst {(g.get('dst') or {}).get('dst')}; Bz {sw.get('bz')} speed {sw.get('speed')}"))  # fmt: skip
-        wn = w.get("now") or {}
-        rows.append(("spacewx weather", int(bool(wn)), "",
-                     f"{wn.get('text')} {wn.get('temp_c')} °C {wn.get('pressure_hpa')} hPa {wn.get('tendency')};"
-                     f" hints {len(w.get('hints') or [])}; tropo {(w.get('tropo') or {}).get('best')}"))  # fmt: skip
-        failed += not wn or sw.get("speed") is None or g.get("dst") == {}
-    # The ISS is a public catalogue example. A temporary outage should
-    # not prevent other source checks. An empty filtered list merits review.
+            failed += _problem(rows, "weather analysis", t, exc)
+    failed += _spacewx(rows)
+
+    # Use the same bounded worker and parser as the catalogue, before its
+    # user-facing LookupError combines outages and invalid replies.
     t = time.monotonic()
     try:
-        channels = Catalogue().lookup(25544)["downlinks"]
+        channels = hamdownlinks._parse(25544, hamdownlinks._fetch(25544))["downlinks"]
         rows.append(
             (
                 "SatNOGS ISS",
@@ -132,33 +270,24 @@ def main() -> int:
             )
         )
         failed += not channels
-    except LookupError as exc:
-        rows.append(("SatNOGS ISS", 0, f"{time.monotonic() - t:.1f} s", str(exc)))
-    # Match the dashboard worker's limits. Do not publish the directory or
-    # any station position in the log, just the accepted listing count.
+    except Exception as exc:
+        failed += _problem(rows, "SatNOGS ISS", t, exc)
+
     t = time.monotonic()
-    feed = bounded_run(
-        [sys.executable, "-m", "sdrdsp.panel", "rfmap-hearham"],
-        timeout=45,
-        stdout_limit=8 << 20,
-        stderr_limit=4096,
-        cwd=str(Path(__file__).resolve().parent.parent),
-    )
-    if feed.timed_out or feed.error or feed.returncode:
-        # Only report fixed diagnostics. The worker may have seen untrusted text.
-        detail = "worker or response validation failed"
-        if feed.timed_out:
-            detail = "45 s worker deadline exceeded"
-        else:
-            with contextlib.suppress(ValueError):
-                if json.loads(feed.stdout) == {"error": hearham.DOWNLOAD_ERROR}:
-                    detail = "connection or transfer failed"
-        rows.append(("HearHam", 0, f"{time.monotonic() - t:.1f} s", detail))
-        failed += 1
-    else:
-        count = len(json.loads(feed.stdout)["sites"])
-        rows.append(("HearHam", count, f"{time.monotonic() - t:.1f} s", "public outputs"))
+    try:
+        count = _hearham_count()
+        rows.append(
+            (
+                "HearHam",
+                count,
+                f"{time.monotonic() - t:.1f} s",
+                "public outputs" if count else "EMPTY",
+            )
+        )
         failed += not count
+    except Exception as exc:
+        failed += _problem(rows, "HearHam", t, exc)
+
     # Each register whole, as the dashboard gets it: does the format still hold,
     # and what does it weigh?
     with tempfile.TemporaryDirectory() as d:
@@ -171,10 +300,13 @@ def main() -> int:
                 rows.append((f"register {ident}", got["sites"], f"{time.monotonic() - t:.1f} s",
                              f"{got['emitters']} transmitters, {kept / 1e6:.1f} MB kept; so far {dict(kinds)}"))  # fmt: skip
             except Exception as exc:
-                rows.append(
-                    (f"register {ident}", 0, f"{time.monotonic() - t:.1f} s", f"FAILED: {exc}")
-                )
-                failed += 1
+                # registers.fetch wraps HTTP failures as ValueError for the dashboard.
+                if isinstance(exc, ValueError) and isinstance(
+                    exc.__context__,
+                    (urllib.error.HTTPError, http.client.IncompleteRead, ConnectionError),
+                ):
+                    exc = exc.__context__
+                failed += _problem(rows, f"register {ident}", t, exc)
         # How many of them the map of a town, Bern, has to work out, and whether
         # their terrain shadows still fit the map's budget.
         scene = rfcli.load_scene(Path(d), dict(south=46.8, north=47.1, west=7.2, east=7.6))
@@ -200,19 +332,25 @@ def main() -> int:
             t = time.monotonic()
             try:
                 data = rf.fetch_overpass((LAT - 0.03, LON - 0.04, LAT + 0.03, LON + 0.04), tries=2)
+                if rf.overpass_problem(data):
+                    if isinstance(data, dict) and isinstance(data.get("elements"), list):
+                        # Overpass returns partial elements and a resource error under HTTP 200.
+                        raise TimeoutError
+                    raise ValueError
                 parsed = rf.parse_overpass(data)
                 rows.append((name, len(data.get("elements", [])), f"{time.monotonic() - t:.1f} s",
                              ", ".join(f"{k} {len(v)}" for k, v in parsed.items())))  # fmt: skip
             except Exception as exc:
-                # The public servers are often busy (502/504) even after
-                # retries; report it without failing the run.
-                rows.append((name, 0, f"{time.monotonic() - t:.1f} s", f"busy or down: {exc}"))
+                failed += _problem(rows, name, t, exc)
         os.environ.pop("SDRDSP_OVERPASS")
     if not args.skip_dem:
         t = time.monotonic()
         try:
             with tempfile.TemporaryDirectory() as d:
-                model = dem.DEM(d, fetch=True, res=90)
+                # Both points lie in this single land tile. Automatic fetching
+                # treats network errors as absent sea tiles with zero height.
+                model = dem.DEM(d, res=90)
+                model.download(int(LAT), int(LON))
                 h = model.height([LAT, LAT + 0.2], [LON, LON + 0.3])
                 p = terrain.profile(model, (LAT, LON, 10), (LAT + 0.2, LON + 0.3, 10), 90)
                 pl = loss.path_loss(p, 145e6)
@@ -222,8 +360,7 @@ def main() -> int:
                          + ("" if sane else " IMPLAUSIBLE")))  # fmt: skip
             failed += not sane
         except Exception as exc:
-            rows.append(("copernicus GLO-90", 0, f"{time.monotonic() - t:.1f} s", f"FAILED: {exc}"))
-            failed += 1
+            failed += _problem(rows, "copernicus GLO-90", t, exc)
     table = ["| Source | Records | Time | Result |", "| --- | --- | --- | --- |"]
     table += [f"| {a} | {b} | {c} | {d} |" for a, b, c, d in rows]
     text = "\n".join(table)
@@ -232,8 +369,6 @@ def main() -> int:
     if summary:
         with open(summary, "a") as fh:
             fh.write("## Live data sources\n\n" + text + "\n")
-    if recs.get("kp"):
-        print(json.dumps(recs["kp"][-1]))
     return 1 if failed else 0
 
 
