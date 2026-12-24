@@ -1,4 +1,4 @@
-"""Passive DMR synchronisation checks on one saved channel or a synthetic fixture.
+"""DMR channels in saved recordings or a synthetic fixture: who, how busy, encrypted or not.
 
 The helper owns all sample processing. This panel never opens a radio, starts a
 station, or sends sample bytes to the browser. One job at a time per dashboard.
@@ -14,13 +14,14 @@ from .tetra import region_notes
 from .units import parse_freq
 
 TIMEOUT_S = 45
+NETWORKS_TIMEOUT_S = 120  # up to 80 million samples, on small computers too
 SUFFIX = ".sigmf-meta"
 
 
-def _scan_args(root: Path, body: dict) -> list[str]:
+def _recording(root: Path, body: dict, options: set[str]) -> str:
     rel = body.get("path")
     if (
-        body.keys() - {"path", "freq"}
+        body.keys() - {"path", *options}
         or not isinstance(rel, str)
         or len(rel) > 1024
         or not rel.isprintable()
@@ -33,8 +34,11 @@ def _scan_args(root: Path, body: dict) -> list[str]:
         raise ValueError("Choose a SigMF recording from the data folder.")
     # Keep the requested components intact. The DSP reader opens both members
     # of this pair under the same directory without following links.
-    path = fileio.anchored_path(root, root / rel)
-    argv = ["dmr-scan", str(path)]
+    return str(fileio.anchored_path(root, root / rel))
+
+
+def _scan_args(root: Path, body: dict) -> list[str]:
+    argv = ["dmr-scan", _recording(root, body, {"freq"})]
     freq = body.get("freq")
     if freq not in ("", None):
         try:
@@ -47,6 +51,17 @@ def _scan_args(root: Path, body: dict) -> list[str]:
             raise ValueError("Use a frequency such as 438.5M or leave it empty.") from None
         argv += ["--freq", str(hz)]
     return argv
+
+
+def _valid(result, argv: list[str]) -> bool:
+    """Whether the helper answered in the shape this panel version expects."""
+    source = "synthetic" if argv[0] == "dmr-demo" else "recording"
+    if not isinstance(result, dict) or result.get("source") != source:
+        return False
+    if argv[0] == "dmr-networks" or "--networks" in argv:
+        return isinstance(result.get("channels"), list) and isinstance(result.get("networks"), list)
+    slots = result.get("slot_syncs")
+    return isinstance(result.get("dmr"), bool) and isinstance(slots, list) and len(slots) == 2
 
 
 def make_extension(args, config, manager):
@@ -85,7 +100,7 @@ def make_extension(args, config, manager):
                 finally:
                     self.listing.release()
 
-            async def run(request, argv):
+            async def run(request, argv, timeout=TIMEOUT_S):
                 unavailable = "DMR helper unavailable. Install matching sdrdsp and sdrbox packages."
                 async with slot_owner(request, self.slot) as owner:
                     if not self.working.acquire(blocking=False):
@@ -93,7 +108,7 @@ def make_extension(args, config, manager):
 
                     def compute():
                         try:
-                            return sdrdsp_json(argv, TIMEOUT_S, slot=self.slot, owner=owner)
+                            return sdrdsp_json(argv, timeout, slot=self.slot, owner=owner)
                         finally:
                             # Keep the reservation until the worker has reaped its
                             # child, even when a viewer leaves the page mid-scan.
@@ -119,14 +134,7 @@ def make_extension(args, config, manager):
                         if "invalid choice" in message or "not installed" in message:
                             raise HTTPException(503, unavailable) from None
                         raise HTTPException(422, message[:300]) from None
-                    source = "synthetic" if argv[0] == "dmr-demo" else "recording"
-                    if (
-                        not isinstance(result, dict)
-                        or result.get("source") != source
-                        or not isinstance(result.get("dmr"), bool)
-                        or not isinstance(result.get("slot_syncs"), list)
-                        or len(result["slot_syncs"]) != 2
-                    ):
+                    if not _valid(result, argv):
                         raise HTTPException(503, unavailable)
                     return result
 
@@ -138,8 +146,20 @@ def make_extension(args, config, manager):
                     raise HTTPException(422, str(exc)) from None
                 return await run(request, argv)
 
+            @app.post("/api/dmr/networks")
+            async def networks(request: Request, body: dict):
+                try:
+                    argv = ["dmr-networks", _recording(root, body, set())]
+                except ValueError as exc:
+                    raise HTTPException(422, str(exc)) from None
+                return await run(request, argv, NETWORKS_TIMEOUT_S)
+
             @app.post("/api/dmr/demo")
             async def demo(request: Request):
                 return await run(request, ["dmr-demo"])
+
+            @app.post("/api/dmr/networks/demo")
+            async def networks_demo(request: Request):
+                return await run(request, ["dmr-demo", "--networks"])
 
     return DMR()

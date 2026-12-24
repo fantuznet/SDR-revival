@@ -101,12 +101,30 @@ def _metadata(f):
     return datatype, rate, centre
 
 
-def _channel(f, size, datatype, rate, offset):
-    """Mix to zero and decimate in blocks with a two-stage moving average."""
-    bps, dtype = sigmf_io.DATATYPES[datatype]
+def _sample_count(size, datatype):
+    bps, _ = sigmf_io.DATATYPES[datatype]
     if size % bps:
         raise ValueError("Incomplete IQ sample at the end of the recording")
-    count = min(size // bps, MAX_SAMPLES, int(MAX_SECONDS * rate))
+    return size // bps
+
+
+def _samples(f, count, datatype):
+    """Read exactly count IQ samples as complex64, centred on zero."""
+    bps, dtype = sigmf_io.DATATYPES[datatype]
+    data = f.read(count * bps)
+    if len(data) != count * bps:
+        raise ValueError("Recording truncated during the scan")
+    values = np.frombuffer(data, dtype=dtype).astype(np.float32)
+    if datatype == "cu8":
+        values -= 127.5
+    if datatype == "cf32_le" and not np.all(np.abs(values) <= 1e12):
+        raise ValueError("Invalid floating point IQ sample")
+    return values.view(np.complex64)
+
+
+def _channel(f, size, datatype, rate, offset):
+    """Mix to zero and decimate in blocks with a two-stage moving average."""
+    count = min(_sample_count(size, datatype), MAX_SAMPLES, int(MAX_SECONDS * rate))
     factor = max(1, int(rate / 48_000))
     output = np.empty(count // factor, dtype=np.complex64)
     # Each output is a triangular sum across two blocks of factor samples.
@@ -114,15 +132,7 @@ def _channel(f, size, datatype, rate, offset):
     tail = 0j
     for i in range(0, len(output), BLOCK // factor):
         n = min(len(output) - i, BLOCK // factor)
-        data = f.read(n * factor * bps)
-        if len(data) != n * factor * bps:
-            raise ValueError("Recording truncated during the scan")
-        values = np.frombuffer(data, dtype=dtype).astype(np.float32)
-        if datatype == "cu8":
-            values -= 127.5
-        if datatype == "cf32_le" and not np.all(np.abs(values) <= 1e12):
-            raise ValueError("Invalid floating point IQ sample")
-        samples = values.view(np.complex64)
+        samples = _samples(f, n * factor, datatype)
         if offset:
             index = np.arange(i * factor, (i + n) * factor, dtype=float)
             samples *= np.exp((-2j * np.pi * offset / rate) * index)

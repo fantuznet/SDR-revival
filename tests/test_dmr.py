@@ -33,8 +33,10 @@ def test_cli_and_panel_same_aggregate(tmp_path, capsys):
         "data_syncs": 12,
         "voice_syncs": 2,
         "colour_code": 7,
+        "channel": result["channel"],
         "note": result["note"],
     }
+    assert result["channel"]["colour_code"] == 7 and result["channel"]["mode"] == "repeater"
     assert panel.main(["dmr-demo"]) == 0
     assert json.loads(capsys.readouterr().out) == result
     result["source"] = "recording"

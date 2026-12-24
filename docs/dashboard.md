@@ -21,7 +21,7 @@ the demo website is this page fed a recording of
 | Tab | Address | Panels |
 | --- | --- | --- |
 | **Overview** | `/` | Receivers (each radio's card and menu), Stations, Health, Decoded (newest decodes), [GNSS-SDR](gps.md#one-run-from-overview), Schedule, Automation ([recovery, rules, alerts](maintenance.md#recovery-stations-come-back-by-themselves)), OpenWebRX+ bridge |
-| **Decoders** | `/decode` | Message log, Pagers, [TETRA networks](tetra.md#dashboard), Sensors |
+| **Decoders** | `/decode` | Message log, Pagers, [TETRA networks](tetra.md#dashboard), [DMR networks](dmr.md#dashboard), Sensors |
 | **Tracking** | `/track` | ADS-B receivers, GPS, TDOA (direction finding and hunting), Gadgets (signal hunter, bestiary), Tracks (senders over time and their links), Fox hunt ([tracks.md](tracks.md)) |
 | **Spectrum & RF** | `/spectrum` | Live spectrum, RF map, Antenna survey, Gain & sensitivity, Calibration, [Clock reference](clock-reference.md) |
 | **Ham radio** | `/ham` | Ham info (space weather, bands), WSPR and APRS, Callsign log |
@@ -527,6 +527,15 @@ MHz); **Scan a recording** reads a SigMF file; **Self-test** scans a
 made-up scene. It reads only the broadcast system information: no voice,
 no messages, no addresses. Details, limits and the API:
 [tetra.md](tetra.md).
+
+## DMR networks panel
+
+The **DMR networks** panel reads recordings. **Find channels** lists every
+DMR channel in a SigMF file: colour code, Tier III network and site,
+equipment maker, use of both time slots and whether calls are flagged as
+encrypted. **Check one channel** looks at a single frequency, and **Run
+self-test** decodes a made-up band. No voice, messages or radio and
+talkgroup numbers. Details, limits and the API: [dmr.md](dmr.md).
 
 ## Gain and sensitivity panel
 

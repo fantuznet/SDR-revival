@@ -686,7 +686,10 @@ def main(argv: list[str] | None = None) -> int:
     dm = sub.add_parser("dmr-scan")
     dm.add_argument("input")
     dm.add_argument("--freq")
-    sub.add_parser("dmr-demo")
+    dn = sub.add_parser("dmr-networks")
+    dn.add_argument("input")
+    dn.add_argument("--max", type=int, default=32)
+    sub.add_parser("dmr-demo").add_argument("--networks", action="store_true")
     t = sub.add_parser("tetra-scan")
     t.add_argument("input")
     t.add_argument("--max", type=int, default=16)
@@ -727,10 +730,14 @@ def _answer(a) -> dict:
         from .dmr.recording import scan as dmr_scan
 
         out = dmr_scan(a.input, a.freq)
-    elif a.what == "dmr-demo":
-        from .dmr.demo import demo as dmr_demo
+    elif a.what == "dmr-networks":
+        from .dmr.networks import survey
 
-        out = dmr_demo()
+        out = survey(a.input, a.max)
+    elif a.what == "dmr-demo":
+        from .dmr import demo as dmr_demo
+
+        out = dmr_demo.networks_demo() if a.networks else dmr_demo.demo()
     elif a.what == "tetra-scan":
         from .tetra import scan as tetra_scan
 
