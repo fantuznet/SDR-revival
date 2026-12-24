@@ -16,9 +16,9 @@ audio after the FM detector, turned back into IQ for the test. On
 2026-12-24 a bladeRF x115 (2.5 MS/s, gain 45 dB) recorded an **amateur
 repeater**: listed at its frequency with the published colour code,
 10.5 dB over the noise, 131 syncs in 4 s, readable share 1.0. Both slots
-were idle, so a call and its time slot are still unchecked. The live
-monitor has run on made-up signals, replayed recordings of them and
-simulated radios, **not yet on the box's own radios**
+were idle. The live monitor on the same radio (5 MS/s) listed that
+repeater in two blocks in a row, also without a call. **A call and its
+time slot are still unchecked**
 ([#235](https://github.com/fantuznet/sdr-revival/issues/235)).
 
 ## What it reads, and what it never reads
@@ -207,8 +207,7 @@ slot as the common language of the CI check, and its sample recording.
 ## Not yet
 
 * A call on a known repeater, with its time slot checked against a DMR
-  radio, and live reception on the box's own radios
-  ([#235](https://github.com/fantuznet/sdr-revival/issues/235)).
+  radio ([#235](https://github.com/fantuznet/sdr-revival/issues/235)).
 * Names for vendor trunking systems. The scan reports the maker only
   ([#237](https://github.com/fantuznet/sdr-revival/issues/237)).
 * Tier III neighbour sites and channel plans

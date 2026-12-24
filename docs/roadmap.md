@@ -18,7 +18,7 @@ checks from observations on a named radio and clock.
 | P1 · Listener continuity | Match the [bridge report](openwebrx-devices.md) against real audio and restart logs. Verify one restart after the listener leaves or the configured deadline expires. |
 | P1 · TETRA | Done on 2026-12-24 with a bladeRF x115: sync, MCC/MNC, SYSINFO and main carriers within 0.5 ppm of a DAB+ reference ([results](tetra.md)). |
 | P1 · Reliability | Keep the kiosk responsive during a catalogue scan. Cover both worker expiry and delayed responses within the TDOA deadline. |
-| P2 · DMR | Check [the channel scan and the live monitor](dmr.md) on a [known repeater](https://github.com/fantuznet/sdr-revival/issues/235) with the box's own radios. Recording an idle repeater passed on 2026-12-24. A call and live reception are still open. |
+| P2 · DMR | Check [the channel scan and the live monitor](dmr.md) on a [known repeater](https://github.com/fantuznet/sdr-revival/issues/235) with the box's own radios. An idle repeater passed on 2026-12-24, recorded and live. A call is still open. |
 
 ## v0.19.0 hardware reliability and precision timing
 

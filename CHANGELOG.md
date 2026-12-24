@@ -29,8 +29,8 @@ asks before it assumes an XB-200 is fitted.
   off-air sample ([docs/dmr.md](docs/dmr.md)).
 - **Decoders → DMR networks → Monitor** runs the same scan live on a radio
   (`sdrdsp invent live dmr`) and lists the channels heard over hours or
-  days, with the time calls were on the air in each slot. Tested on made-up
-  signals and simulated radios, not yet on a real one
+  days, with the time calls were on the air in each slot. On a bladeRF it
+  listed an idle amateur repeater; a call has not been checked yet
   ([#235](https://github.com/fantuznet/sdr-revival/issues/235)).
 - `sdrdsp dmr bands`, `dmr synth` and `dmr demo --networks` help plan
   captures and test without a radio.
