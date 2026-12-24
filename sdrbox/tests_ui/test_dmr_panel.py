@@ -4,9 +4,8 @@ import json
 import re
 import time
 
-from test_dashboard import expect, go, log_in, page, server, show  # noqa: F401
-
 from sdrbox.store import Store
+from test_dashboard import expect, go, log_in, page, server, show  # noqa: F401
 
 
 def test_dmr_panel_self_test(page, server):  # noqa: F811

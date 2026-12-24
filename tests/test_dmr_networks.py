@@ -394,7 +394,7 @@ def test_experiment_on_live_blocks(tmp_path):
     assert dmr_monitor.run(str(meta), {})["dmr_channels"] == 2
     assert dmr_monitor.demo()["ok"]
     for bad in ("lots", "0", "65"):
-        with pytest.raises(ValueError, match="1 to 64|1-64"):
+        with pytest.raises(ValueError, match=r"1 to 64|1-64"):
             dmr_monitor.run(str(meta), {"max": bad})
 
 
