@@ -125,8 +125,9 @@ def test_listen_on_a_radio_with_channel_and_speeds(box):
         ({"device": "nesdr", "freq": "lots"}, 409, "bad frequency"),
         ({"device": "nesdr", "modes": ["POCSAG9600"]}, 409, "unknown mode"),
         ({"device": "nesdr", "modes": "POCSAG1200"}, 409, "must be a list"),
-        # the bladeRF without its XB-200 below 300 MHz: the menu's range rule
-        ({"device": "bladerf", "freq": "169.65M"}, 200, ""),
+        # A fresh setup leaves the expansion off. The native UHF band still works.
+        ({"device": "bladerf", "freq": "169.65M"}, 409, "outside this radio's range"),
+        ({"device": "bladerf", "freq": "439.9875M"}, 200, ""),
     ],
 )
 def test_listen_refuses_what_cannot_run(box, body, code, why):
@@ -136,16 +137,19 @@ def test_listen_refuses_what_cannot_run(box, body, code, why):
         assert why in r.json()["detail"]
 
 
-def test_listen_checks_the_radio_range(box):
+def test_listen_with_explicit_bladerf_expansion(box):
     m = box.manager
     spec = m.config.devices["bladerf"]
     m.config = dataclasses.replace(
-        m.config, devices={**m.config.devices, "bladerf": dataclasses.replace(spec, options={})}
+        m.config,
+        devices={
+            **m.config.devices,
+            "bladerf": dataclasses.replace(spec, options={"xb200": "auto"}),
+        },
     )
     m.refresh()
     r = box.post("/api/pagers/start", json={"device": "bladerf", "freq": "169.65M"})
-    assert r.status_code == 409 and "outside this radio's range" in r.json()["detail"]
-    assert box.post("/api/pagers/start", json={"device": "bladerf"}).status_code == 200
+    assert r.status_code == 200, r.text
 
 
 def test_self_test_reads_back_every_speed(box):

@@ -27,7 +27,7 @@ import shutil
 import subprocess
 import tempfile
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -42,6 +42,8 @@ MARKER = Path("/etc/sdrbox/.configured")
 # Untouched copy of the packaged stations.yaml; an /etc file that still
 # matches it was never edited, so first boot may replace it.
 PRISTINE = Path("/usr/share/sdrbox/stations.example.yaml")
+
+XB200_CONFIRMATION = "# XB-200 confirmed for Classic serial "
 
 Ask = Callable[[str], str]
 
@@ -406,9 +408,11 @@ def render(p: Proposal) -> str:
         "# Edit freely; check it with `sdrbox check`. Serial numbers: `sdrbox devices`.",
         "# stations: run is one of openwebrx, decoder, recorder, free; one autostart",
         "# station per device, the others start from the dashboard or the CLI.",
-        "",
-        "devices:",
     ]
+    for entry in p.devices.values():
+        if entry.get("options", {}).get("xb200") == "auto":
+            lines.append(XB200_CONFIRMATION + entry["match"]["serial"])
+    lines.extend(["", "devices:"])
     width = max((len(n) for n in [*p.devices, *p.stations]), default=0) + 1
     lines += [f"  {(n + ':').ljust(width)} {_flow(v)}" for n, v in p.devices.items()]
     lines += ["", "stations:"]
@@ -417,8 +421,35 @@ def render(p: Proposal) -> str:
 
 
 def _body(text: str) -> list[str]:
-    """Lines without the comment header, so the date stamp alone is no change."""
-    return [ln for ln in text.splitlines(keepends=True) if not ln.startswith("#")]
+    """Ignore timestamps, but persist a new confirmation even on identical YAML."""
+    return [
+        ln
+        for ln in text.splitlines(keepends=True)
+        if not ln.startswith("#") or ln.startswith(XB200_CONFIRMATION)
+    ]
+
+
+def _previous_setup(text: str, unattended: bool) -> cfg.Config:
+    """An old wizard could set auto on every board, including serial-pinned entries."""
+    conf = cfg.parse(yaml.safe_load(text) or {})
+    confirmed = {
+        ln.removeprefix(XB200_CONFIRMATION)
+        for ln in text.splitlines()
+        if ln.startswith(XB200_CONFIRMATION)
+    }
+    devices = dict(conf.devices)
+    for name, spec in conf.devices.items():
+        if spec.options.get("xb200") != "auto" or spec.match.get("serial") in confirmed:
+            continue
+        if unattended:
+            raise cfg.ConfigError(
+                f"unconfirmed XB-200 for {name}, select --xb200-serial SERIAL or --no-xb200"
+            )
+        # Interactive and explicitly targeted runs must opt in again for this board.
+        devices[name] = replace(
+            spec, options={k: v for k, v in spec.options.items() if k != "xb200"}
+        )
+    return replace(conf, devices=devices)
 
 
 def write_with_backup(path: Path, text: str, out) -> Path | None:
@@ -504,8 +535,11 @@ def run_setup(args, out, ask: Ask | None = None, runner=subprocess.run) -> int:
         try:
             previous = None
             if old and not firstboot and args.xb200 is not False:
-                previous = cfg.parse(yaml.safe_load(old) or {})
-                if args.yes and args.xb200 is None and not getattr(args, "xb200_serial", None):
+                unattended = (
+                    args.yes and args.xb200 is None and not getattr(args, "xb200_serial", None)
+                )
+                previous = _previous_setup(old, unattended)
+                if unattended:
                     for spec in previous.devices.values():
                         if cfg.xb200_filter(spec.options) == "disabled":
                             continue

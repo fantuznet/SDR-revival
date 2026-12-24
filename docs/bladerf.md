@@ -43,9 +43,12 @@ sudo sdrbox setup --xb200-serial YOUR_SERIAL
 ```
 
 With just one bladeRF, `--xb200` also selects it. Setup pins the option to
-that serial. An unattended rerun keeps a confirmed filter for the same
-serial. If an older configuration matches by driver alone, confirm the serial
-or choose `--no-xb200` to remove the option. The wizard checks the FPGA size,
+that serial. Older versions could save `xb200: auto` on every board, even with
+a serial in the file. When rerunning setup, confirm the intended serial
+once or choose `--no-xb200` to remove the option. Setup records a confirmation
+comment for each selected `auto` filter. Without that comment an unattended
+rerun stops and keeps the file intact. This check applies only to setup.
+Review existing station files before starting a radio. The wizard checks the FPGA size,
 serial and SMB mode via `bladeRF-cli` before saving an enabled expansion.
 An active input, output or unreadable mode stops setup. **Unavailable** can
 mean an expansion has reserved J62. Only the operator can confirm which

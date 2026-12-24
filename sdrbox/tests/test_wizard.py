@@ -457,6 +457,37 @@ def test_confirmed_filter_survives_unattended_rerun(tmp_path, value):
     assert not cfg.load(target).devices["bladerf"].options
 
 
+@pytest.mark.parametrize("serials", [["11223344"], ["11223344", "55667788"]])
+def test_old_automatic_filters_need_confirmation_even_with_serials(tmp_path, serials):
+    # Older unattended setup pinned every board when more than one was present.
+    devices = [{"driver": "bladerf", "serial": s} for s in serials]
+    simulated = sim(tmp_path, devices)
+    target = tmp_path / "stations.yaml"
+    old = (
+        "# sdrbox stations file, written by `sdrbox setup` on an earlier version.\n"
+        + yaml.safe_dump(
+            {
+                "devices": {
+                    f"b{i}": {"match": dev, "options": {"xb200": "auto"}}
+                    for i, dev in enumerate(devices)
+                }
+            }
+        )
+    )
+    target.write_text(old)
+    options = args(tmp_path, simulate=simulated, yes=True)
+    assert wizard.run_setup(options, io.StringIO()) == 2
+    assert target.read_text() == old
+    confirmed = args(tmp_path, simulate=simulated, yes=True, xb200_serial=serials[0])
+    assert wizard.run_setup(confirmed, io.StringIO()) == 0
+    saved = target.read_text()
+    assert wizard.run_setup(options, io.StringIO()) == 0
+    assert target.read_text() == saved
+    assert [
+        s.match["serial"] for s in cfg.load(target).devices.values() if s.options.get("xb200")
+    ] == serials[:1]
+
+
 def test_unpinned_expansion_requires_reconfirmation(tmp_path):
     target = tmp_path / "stations.yaml"
     old = "devices: {b: {match: {driver: bladerf}, options: {xb200: auto}}}"
