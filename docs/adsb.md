@@ -129,10 +129,26 @@ verified FPGA image for your board in `/var/lib/sdrbox/bladerf-adsb`
 That image is from 2021, and FX3 firmware 2.5.0 and later refuses it. On such
 a bladeRF the station keeps the normal hosted image (v0.16.0 or later) and
 `bladeRF-cli` pipes the samples to readsb, which decodes them on the PC. The
-station checks the firmware at every start, so there is nothing to set. On an
-x115 with FX3 2.6.0 the samples arrive at the full 2.4 MS/s; aircraft were not
-received yet, because the antenna in use picked up almost nothing at 1090 MHz
-([#262](https://github.com/fantuznet/SDR-revival/issues/262)).
+station checks the firmware at every start, so there is nothing to set.
+
+Before it receives, the station runs `cal dc rx` on a bladeRF 1. The board adds
+a constant offset to its samples, about ten times the noise, and that hides most
+messages. The calibration takes about a second and never enables the
+transmitter.
+
+**Gain:** pin `lna` 6, `rxvga1` 30, `rxvga2` 15 for the ADS-B band in the
+[Gain panel](gain.md#dashboard). Measured on an x115 with an XB-200 (which adds
+no gain at 1090 MHz), FX3 2.6.0 and a 1090 MHz antenna, 9 seconds each, switched
+in turn:
+
+| rxvga1 / rxvga2 | Messages, calibrated | Same signals with the offset |
+| --- | --- | --- |
+| 30 / 9 | 554 | 22 |
+| 30 / 15 | 790 | 40 |
+| 30 / 20 | 547 | 22 |
+
+The quick tune chose 25 / 0, which received about half as many as 30 / 15 once
+the offset was removed. Close to an airport, lower `rxvga2` first.
 
 ```yaml
 devices:
@@ -145,9 +161,10 @@ stations:
   5 to 30 dB (default 10), `vga2:` 0 to 30 dB (default 6). Near an airport,
   start with `lna: mid`. bladeRF 2.0 micro: `lna: unified` (a fixed 35 dB).
 - With FX3 firmware older than 2.5.0, the station loads the ADS-B FPGA image
-  each time it starts, into the FPGA's RAM. While it runs, the bladeRF does nothing else; after it stops,
-  unplug the bladeRF or run `sdrbox firmware load bladerf-hosted` before
-  another program uses it. Nothing is written to its flash.
+  each time it starts, into the FPGA's RAM. While it runs, the bladeRF does
+  nothing else; after it stops, unplug the bladeRF or run `sdrbox firmware load
+  bladerf-hosted` before another program uses it. Nothing is written to its
+  flash.
 - `bladeRF_adsb` opens the first bladeRF on USB: keep one bladeRF on a box
   that runs this station. Decoding on the PC uses the station's own bladeRF.
 - With an XB-200, set `options: {xb200: auto}` on the device. Decoding on the
