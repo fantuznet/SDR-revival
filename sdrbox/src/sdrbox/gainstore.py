@@ -14,6 +14,8 @@ A band record:
     traffic     per setting label: decoded messages, seconds on air, SNR sum
     ladder_bad  labels the last sweep found overloading (trials never go there)
     history     the last tunes, newest last
+    dc          bladeRF 1: the last DC offset calibration on this band
+    dc_failed   why the last one failed
 
 The sdrbox server and the station launcher (`sdrbox gain launch`, a separate
 process) both write it, under a lock file, replacing it atomically.
@@ -53,6 +55,8 @@ POLICY_DEFAULTS: dict[str, Any] = {
     "trial_hours": 6.0,
     "min_messages": 30,
     "tune_timeout": 25.0,
+    # bladeRF 1: measure and remove its DC offset at every start (dccal.py)
+    "dc_calibration": True,
 }
 PRELAUNCH = ("quick", "stored", "off")
 REFINE = ("off", "observe", "explore")
@@ -112,7 +116,7 @@ class Decision:
 class Store:
     def __init__(self, path: Path | str = DEFAULT_PATH):
         self.path = Path(path)
-        self._cache: tuple[float, dict] | None = None
+        self._cache: tuple[tuple[int, int, int], dict] | None = None
 
     # -- file ---------------------------------------------------------------
     @contextlib.contextmanager
@@ -130,10 +134,13 @@ class Store:
 
     def read(self) -> dict:
         try:
-            mtime = self.path.stat().st_mtime
+            s = self.path.stat()
         except OSError:
             return _empty()
-        if self._cache and self._cache[0] == mtime:
+        # Not the time alone: Linux stamps files in steps of up to 10 ms, and the
+        # launcher saves twice in a row. Every save is a new file.
+        seen = (s.st_mtime_ns, s.st_size, s.st_ino)
+        if self._cache and self._cache[0] == seen:
             return self._cache[1]
         try:
             data = json.loads(self.path.read_text(encoding="utf-8"))
@@ -143,7 +150,7 @@ class Store:
             data = _empty()
         for k, v in _empty().items():
             data.setdefault(k, v)
-        self._cache = (mtime, data)
+        self._cache = (seen, data)
         return data
 
     @contextlib.contextmanager
@@ -250,6 +257,19 @@ def save_failure(store: Store, radio: str, driver: str, bkey: str, why: str, now
         rec = _rec(data, radio, driver, bkey)
         rec["failed_at"] = time.time() if now is None else now
         rec["failed"] = why[-300:]
+
+
+def save_dc(store: Store, radio: str, driver: str, bkey: str, result: dict | None,
+            why: str = "") -> dict:  # fmt: skip
+    """Keep a DC offset calibration with its band, or why it failed."""
+    with store.edit() as data:
+        rec = _rec(data, radio, driver, bkey)
+        if result is None:
+            rec["dc_failed"] = why[-300:]
+        else:
+            rec["dc"] = result
+            rec.pop("dc_failed", None)
+        return rec
 
 
 def set_pin(store: Store, radio: str, driver: str, bkey: str, setting: dict | None) -> dict:

@@ -13,6 +13,12 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 ### Added
 
+- Every bladeRF 1 station now removes the radio's DC offset at its start, with
+  the gain pinned or tuned for its band, and the gain panel shows when each band
+  was last calibrated. **Calibrate now** and `sdrbox gain calibrate` repeat it
+  at any time, for example after changing the antenna. Not yet checked on the
+  air outside ADS-B
+  ([docs/gain.md](docs/gain.md#remove-the-bladerfs-dc-offset)).
 - 17 more OpenWebRX+ bands: long wave, 2200 m, 630 m, 4 m, 9 cm, the missing
   short-wave broadcast bands, and windows for the ends of FM and the upper
   airband. Stations with `all` or the matching group get them on their own
@@ -57,6 +63,8 @@ cut one: [docs/releasing.md](docs/releasing.md).
   offset hides weak signals at its centre. ISM 433 now samples at 4 MS/s. Not
   yet checked on the air
   ([docs/openwebrx-devices.md](docs/openwebrx-devices.md#profiles)).
+- The gain panel could keep showing an old setting when two changes were saved
+  within a few milliseconds.
 - ADS-B on a bladeRF 1 receives far more aircraft: about 20 times the messages
   in a test. The station now removes the receiver's constant offset before it
   starts ([docs/adsb.md](docs/adsb.md#with-a-bladerf)).
