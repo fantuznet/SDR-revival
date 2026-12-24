@@ -93,7 +93,7 @@ def test_registers_are_not_offered_abroad(rf):
 
 def test_a_simulated_box_has_no_card_to_count_with(rf):
     rf.click("#rm-wifi summary")
-    expect(rf.locator("#rm-wifi-status")).to_contain_text(
+    expect(rf.locator("#rm-wifi-card")).to_contain_text(
         "cannot count: this box is simulated", timeout=15000
     )
     expect(rf.locator("#rm-wifi-go")).to_be_disabled()
@@ -178,6 +178,9 @@ def test_ask_wigle_with_an_account(rf):
     # Kept on the box: the page forgets the token and stops asking for it.
     expect(token).to_have_value("")
     expect(rf.locator("#rm-wigle-account")).to_be_hidden()
+    # A box without a WiFi card says so beside the answer, not over it.
+    expect(rf.locator("#rm-wifi")).to_contain_text("no WiFi card")
+    expect(status).to_contain_text("1234 networks in 6 of 25 squares")
     state["error"] = None
     ask.click()
     expect(rf.locator("#rm-wifi-err")).to_have_text("", timeout=20000)

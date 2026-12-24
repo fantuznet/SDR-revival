@@ -166,6 +166,7 @@
             <option value="click">the box is where I click on the map</option>
           </select>
         </div>
+        <div id="rm-wifi-card" class="muted"></div>
         <div id="rm-wifi-status" class="muted" role="status"></div>
         <form id="rm-wigle" autocomplete="off">
           <p>With a free <a href="https://wigle.net/account" target="_blank" rel="noopener noreferrer">WiGLE account</a> the box can ask how many
@@ -1792,7 +1793,7 @@
     $("rm-wifi-live").hidden = !!window.SDRBOX_REPLAY;
     $("rm-wifi-go").disabled = busy || !wifiCard?.available;
     $("rm-wifi-go").title = wifiCard?.why || "Listens for a few seconds with the WiFi card of the box itself, not of this device";
-    if (wifiCard && !wifiCard.available) say("rm-wifi-status", "This box cannot count: " + wifiCard.why);
+    say("rm-wifi-card", wifiCard && !wifiCard.available ? "This box cannot count: " + wifiCard.why : "");
     $("rm-wigle-go").disabled = busy || wigleSaved === null || !real;
     $("rm-wigle-go").title = real ? "" : "Set the box's position or pick a spot first";
     $("rm-wigle-account").hidden = wigleSaved === true;
