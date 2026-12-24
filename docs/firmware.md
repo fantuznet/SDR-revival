@@ -48,7 +48,7 @@ sdrbox firmware recover bladerf     # bladeRF FX3 bootloader steps; --run loads 
 | `airspy` | Airspy R2 / Mini | [airspy/airspyone_firmware](https://github.com/airspy/airspyone_firmware/releases) | Newest by default |
 | `bladerf-fx3` | bladeRF FX3 USB firmware, every model (v2.2.0+) | [Nuand FX3 images](https://www.nuand.com/fx3_images/) | v2.6.0, v2.4.0, v2.3.2 (v2.2.0 left out: Nuand's file and its published SHA-256 differ); default follows libbladeRF (below) |
 | `bladerf-hosted` | bladeRF standard FPGA, x40, x115, xA4, xA5, xA9 | [Nuand FPGA images](https://www.nuand.com/fpga_images/) | v0.16.0, v0.15.3, v0.15.0, v0.14.0; `load` (RAM) or `flash` (autoload) |
-| `bladerf-adsb` | Nuand's ADS-B decoder FPGA, all five sizes | [Nuand/bladeRF-adsb](https://github.com/Nuand/bladeRF-adsb), files on nuand.com | One build (2021); `load` only |
+| `bladerf-adsb` | Nuand's ADS-B decoder FPGA, all five sizes | [Nuand/bladeRF-adsb](https://github.com/Nuand/bladeRF-adsb), files on nuand.com | One build (2021); `load` only; refused by FX3 firmware 2.5.0 and later ([adsb.md](adsb.md#with-a-bladerf)) |
 | `bladerf-wiphy` | Nuand's bladeRF-wiphy 802.11 modem FPGA | [bladeRF-wiphy](https://www.nuand.com/bladeRF-wiphy/) | v0.15.3, v0.14.0; **2.0 micro xA9 only**, refused elsewhere; `load` only |
 
 Havoc, Mayhem's predecessor by furrtek, is not in the catalogue: its archived

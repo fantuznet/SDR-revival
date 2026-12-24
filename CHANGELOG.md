@@ -24,6 +24,15 @@ cut one: [docs/releasing.md](docs/releasing.md).
   sends each feature's `label`, `group` and `run` once in `feature_names`
   instead of once per radio. `GET /api/features` is unchanged.
 
+### Fixed
+
+- ADS-B on a bladeRF no longer restarts in a loop with FX3 firmware 2.5.0 or
+  later, which refuses Nuand's 2021 ADS-B FPGA image. The station then keeps
+  the normal FPGA image and decodes on the PC. If the old image is still
+  loaded, it says to replug the bladeRF
+  ([#262](https://github.com/fantuznet/SDR-revival/issues/262),
+  [docs/adsb.md](docs/adsb.md#with-a-bladerf)).
+
 ## [0.21.0] - 2026-12-24
 
 [SDR box v0.21.0](docs/releases/v0.21.0.md) repairs bladeRF flashing and

@@ -1,3 +1,7 @@
+import os
+import shlex
+import subprocess
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -38,17 +42,17 @@ def test_readsb_on_a_bladerf_runs_the_adsb_fpga_into_readsb():
     argv = commands.build(st, blade, spec, here)
     assert argv[:2] == ["bash", "-c"]
     script = argv[2]
-    assert script.startswith("cd /var/lib/sdrbox/bladerf-adsb || exit 1;")
+    assert "cd /var/lib/sdrbox/bladerf-adsb || exit 1;" in script
     assert "sdrbox firmware fetch bladerf-adsb --dest /var/lib/sdrbox/bladerf-adsb" in script
     assert "readsb --net-only --lat 46.20000 --lon 6.10000" in script
     assert "--net-ri-port 30001 --net-bo-port 30005" in script
     assert "bladeRF_adsb max 10 6 &" in script
-    assert script.endswith("wait -n; exit 1")
+    assert "wait -n; exit 1" in script
     st, spec = station(
         run="decoder", decoder="readsb", freq="1090M", lna="mid", vga1=20, vga2=3, fpga_dir="/x y"
     )
     script = commands.build(st, blade, spec, S)[2]
-    assert "bladeRF_adsb mid 20 3 &" in script and script.startswith("cd '/x y'")
+    assert "bladeRF_adsb mid 20 3 &" in script and "cd '/x y'" in script
     st, spec = station(run="decoder", decoder="readsb", freq="1090M", lna="unified")
     assert "bladeRF_adsb unified &" in commands.build(st, blade, spec, S)[2]
     for bad, match in (
@@ -59,6 +63,67 @@ def test_readsb_on_a_bladerf_runs_the_adsb_fpga_into_readsb():
         st, spec = station(run="decoder", decoder="readsb", freq="1090M", **bad)
         with pytest.raises(commands.CommandError, match=match):
             commands.build(st, blade, spec, S)
+
+
+def run_bladerf_adsb(tmp_path, version, **station_kw):
+    """Run the real start script with stand-ins for the programs; returns (code, stderr, calls)."""
+    bin_dir, fpga = tmp_path / "bin", tmp_path / "fpga"
+    bin_dir.mkdir()
+    fpga.mkdir()
+    (fpga / "adsbx115.rbf").touch()
+    log = tmp_path / "calls"
+    stubs = {
+        "bladeRF-cli": f"""case "$*" in
+            *version*) printf '%s\\n' {shlex.quote(version)} ;;
+            *) echo "bladeRF-cli $*" >> {log}; printf IQIQ >&3 ;; esac""",
+        "readsb": f"""echo "readsb $*" >> {log}
+            case "$*" in *--ifile=-*) echo "samples $(cat)" >> {log} ;; *) sleep 2 ;; esac""",
+        "bladeRF_adsb": f'echo "bladeRF_adsb $*" >> {log}',
+    }
+    for name, body in stubs.items():
+        (bin_dir / name).write_text(f"#!/bin/bash\n{body}\n")
+        (bin_dir / name).chmod(0o755)
+    st, spec = station(
+        run="decoder", decoder="readsb", freq="1090M", fpga_dir=str(fpga), **station_kw
+    )
+    spec = replace(spec, options={"xb200": "auto"})
+    argv = commands.build(st, Device("bladerf", "e479"), spec, S)
+    env = {**os.environ, "PATH": f"{bin_dir}:{os.environ['PATH']}"}
+    done = subprocess.run(argv, env=env, capture_output=True, text=True, timeout=20)
+    return done.returncode, done.stderr, log.read_text() if log.exists() else ""
+
+
+@pytest.mark.parametrize("fx3", ["2.5.0", "2.6.0-git-09c82087", "v2.10.1", "3.0.0"])
+def test_bladerf_adsb_is_decoded_from_samples_on_new_fx3_firmware(tmp_path, fx3):
+    """Firmware from 2.5.0 on refuses Nuand's 2021 ADS-B FPGA image (#262)."""
+    _, _, calls = run_bladerf_adsb(tmp_path, f"  Firmware version:           {fx3}")
+    assert "bladeRF_adsb" not in calls
+    assert "samples IQIQ" in calls
+    assert "--device-type ifile --ifile=- --iformat=SC16Q11" in calls and "30005" in calls
+    cli = next(ln for ln in calls.splitlines() if ln.startswith("bladeRF-cli"))
+    assert "-d *:serial=e479 " in cli and " rx " in cli and " tx" not in cli
+    assert cli.index("xb 200 enable") < cli.index("set frequency rx 1090000000")
+    assert "set lnagain 6; set rxvga1 10; set rxvga2 6" in cli
+
+
+OLD_FX3 = "  Firmware version:  2.4.0-git-a3d5c55f"
+ONLY_A_WARNING = (
+    "[WARNING] FPGA v0.5.0 was detected. Firmware v2.4.0 requires FPGA v0.6.0 or later."
+)
+
+
+@pytest.mark.parametrize("version", [OLD_FX3, f"{ONLY_A_WARNING}\n{OLD_FX3}", "not found"])
+def test_bladerf_adsb_keeps_the_fpga_decoder_on_older_firmware(tmp_path, version):
+    code, _, calls = run_bladerf_adsb(tmp_path, version)
+    assert code == 1  # bladeRF_adsb ended: the supervisor starts it again
+    assert "bladeRF_adsb max 10 6" in calls and "ifile" not in calls
+
+
+def test_bladerf_adsb_says_what_to_do_when_an_old_image_is_loaded(tmp_path):
+    refused = "[ERROR] FPGA v0.11.1 was detected. Firmware v2.6.0 requires FPGA v0.16.0 or later."
+    code, err, calls = run_bladerf_adsb(tmp_path, refused)
+    assert code == 1 and calls == ""
+    assert "Unplug and replug" in err and "v0.16.0" in err
 
 
 def test_readsb_on_a_hackrf_uses_its_own_driver():
