@@ -24,5 +24,10 @@ services:
       # Web-configured settings, survive updates. sdrbox writes the device list
       # into settings.json here (stations.yaml, openwebrx: settings:).
       - /var/lib/openwebrx:/var/lib/openwebrx
+      # The host's bladeRF FPGA images. The container has none, and a bladeRF
+      # loses its image when it is unplugged: the first program to open it must
+      # find the file. libbladeRF looks in /usr/etc first, as on the host.
+      - /usr/etc/Nuand/bladeRF:/usr/etc/Nuand/bladeRF:ro
+      - /usr/share/Nuand/bladeRF:/usr/share/Nuand/bladeRF:ro
     tmpfs:
       - /tmp/openwebrx              # keeps decoder scratch files off the disk

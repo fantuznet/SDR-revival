@@ -24,6 +24,13 @@ cut one: [docs/releasing.md](docs/releasing.md).
   sends each feature's `label`, `group` and `run` once in `feature_names`
   instead of once per radio. `GET /api/features` is unchanged.
 
+### Fixed
+
+- OpenWebRX+ can open a bladeRF that was just plugged in. Its container now
+  reads the box's FPGA images; before, it had none and failed until another
+  program had opened the radio
+  ([#257](https://github.com/fantuznet/SDR-revival/issues/257)).
+
 ## [0.21.0] - 2026-12-24
 
 [SDR box v0.21.0](docs/releases/v0.21.0.md) repairs bladeRF flashing and

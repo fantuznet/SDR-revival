@@ -60,6 +60,13 @@ ls /usr/share/Nuand/bladeRF/                    # hostedx115.rbf must be there
 
 Use the x115 image only (not x40, xA4 or xA9).
 
+The bladeRF loses its FPGA image each time it is unplugged. The OpenWebRX+
+container reads the same two folders as the box, `/usr/etc/Nuand/bladeRF` and
+`/usr/share/Nuand/bladeRF`. If its log says "FPGA bitstream file not found",
+the container is from before these folders were shared: run
+`scripts/12-openwebrx.sh`. Until then, open the bladeRF once on the box
+(`bladeRF-cli -e version`), then start the station again.
+
 ## Streams drop when several radios run together
 
 `02-check-devices.sh all --together` fails, `sdrbox bench --together` shows
