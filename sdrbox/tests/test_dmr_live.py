@@ -18,7 +18,7 @@ from sdrbox.store import Store, StoreExtension
 from sdrbox.supervisor import Supervisor
 
 from sdrbox import config as cfg
-from sdrbox import dmr, dmr_heard
+from sdrbox import capabilities, dmr, dmr_heard, monitors
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -220,3 +220,15 @@ def test_whole_chain_on_a_replayed_recording(example_config_path, tmp_path):
     kept = json.dumps(store.store.search(kind="other")["items"])
     for word in ("talkgroup", "address", "source_id", "destination"):
         assert word not in kept
+
+
+def test_unreadable_radio_list_keeps_details_in_the_log(monkeypatch, caplog):
+    def broken(manager):
+        raise RuntimeError("cannot open /etc/sdrbox/private")
+
+    monkeypatch.setattr(capabilities, "menu", broken)
+    rows = monitors.receivers(None, "dmr")
+    assert rows == [
+        {"device": "", "ok": False, "why": "The radio list cannot be read. See the sdrbox log."}
+    ]
+    assert "cannot open /etc/sdrbox/private" in caplog.text

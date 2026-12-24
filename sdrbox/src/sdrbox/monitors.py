@@ -7,8 +7,11 @@ the panel shows what was heard.
 
 from __future__ import annotations
 
+import logging
 from dataclasses import replace
 from typing import Any
+
+log = logging.getLogger(__name__)
 
 
 def receivers(manager: Any, name: str) -> list[dict]:
@@ -17,8 +20,10 @@ def receivers(manager: Any, name: str) -> list[dict]:
 
     try:
         entries = menu(manager)
-    except Exception as exc:  # no radios configured: say why, keep the panel
-        return [{"device": "", "ok": False, "why": str(exc)}]
+    except Exception:  # keep the panel; the details belong in the log
+        log.exception("the list of radios for the %s monitor failed", name)
+        why = "The radio list cannot be read. See the sdrbox log."
+        return [{"device": "", "ok": False, "why": why}]
     out = []
     for dev, entry in entries.items():
         item = next((f for f in entry["features"] if f["id"] == f"invent-{name}"), None)
