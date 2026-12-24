@@ -5,7 +5,7 @@ and tell what each one says about itself: colour code, how busy its two
 time slots are, which Tier III network it belongs to and whether calls are
 flagged as encrypted. The decoder is the box's own (`sdrdsp/dmr/`, numpy
 only) and the sibling of the [TETRA monitor](tetra.md). It works on
-recordings. Live monitoring waits for the TETRA field check
+recordings. Live monitoring is planned
 ([#236](https://github.com/fantuznet/sdr-revival/issues/236)).
 
 Evidence (see [support-levels.md](support-levels.md)): **simulated**, plus
@@ -13,8 +13,11 @@ one public off-air sample. [DSDcc](https://github.com/f4exb/dsdcc), an
 independent decoder, reads the made-up signal in CI, and both agree on
 the DMR repeater sample in DSDcc's source package: colour code 4, slot 1
 idle, slot 2 in use. The box also reads its calls as clear. That sample is
-audio after the FM detector, turned back into IQ for the test. **No recording made by the
-box's own radios has been checked yet**
+audio after the FM detector, turned back into IQ for the test. On
+2026-12-24 a bladeRF x115 (2.5 MS/s, gain 45 dB) recorded an **amateur
+repeater**: listed at its frequency with the published colour code,
+10.5 dB over the noise, 131 syncs in 4 s, readable share 1.0. Both slots
+were idle, so a call and its time slot are still unchecked
 ([#235](https://github.com/fantuznet/sdr-revival/issues/235)).
 
 ## What it reads, and what it never reads
@@ -158,8 +161,8 @@ slot as the common language of the CI check, and its sample recording.
 
 ## Not yet
 
-* A recording from the box's own radios
-  ([#235](https://github.com/fantuznet/sdr-revival/issues/235)).
+* A call on a known repeater, with its time slot checked against a DMR
+  radio ([#235](https://github.com/fantuznet/sdr-revival/issues/235)).
 * Live monitoring
   ([#236](https://github.com/fantuznet/sdr-revival/issues/236)).
 * Names for vendor trunking systems. The scan reports the maker only

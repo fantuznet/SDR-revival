@@ -15,9 +15,9 @@ checks from observations on a named radio and clock.
 | P0 · Clock identity and lock | Refuse commands on ambiguous or placeholder serials. Display the receiver fix separately from the clock GPS and PLL flags. Investigate [firmware 1.17](https://github.com/fantuznet/SDR-revival/issues/207) with the vendor before a firmware change. |
 | P1 · Clock qualification | Compare settings and flags on the [LBE-1418](https://github.com/fantuznet/SDR-revival/issues/191) and [142x family](bodnar-142x.md) with independent reads. Physical writes need a separate isolated bench decision. |
 | P1 · Listener continuity | Match the [bridge report](openwebrx-devices.md) against real audio and restart logs. Verify one restart after the listener leaves or the configured deadline expires. |
-| P1 · TETRA | Verify sync, MCC/MNC and SYSINFO on an authorised recording. Compare each main carrier with an independent reference within 0.5 ppm. |
+| P1 · TETRA | Done on 2026-12-24 with a bladeRF x115: sync, MCC/MNC, SYSINFO and main carriers within 0.5 ppm of a DAB+ reference ([results](tetra.md)). |
 | P1 · Reliability | Keep the kiosk responsive during a catalogue scan. Cover both worker expiry and delayed responses within the TDOA deadline. |
-| P2 · DMR | Check [the channel scan](dmr.md) on a recording of a [known repeater](https://github.com/fantuznet/sdr-revival/issues/235) made by the box. Defer [live reception](https://github.com/fantuznet/sdr-revival/issues/236) until TETRA field checks pass. |
+| P2 · DMR | Check [the channel scan](dmr.md) on a recording of a [known repeater](https://github.com/fantuznet/sdr-revival/issues/235) made by the box. An idle repeater passed on 2026-12-24, a call is still open. [Live reception](https://github.com/fantuznet/sdr-revival/issues/236) follows. |
 
 ## v0.19.0 hardware reliability and precision timing
 
