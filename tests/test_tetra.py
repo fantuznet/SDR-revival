@@ -307,4 +307,4 @@ def test_osmo_tetra_reads_our_signal(tmp_path):
         ).stdout
         seen = set(re.findall(r"TL-SDU\(MLE\): ([01]+) D-NWRK BROADCAST", out))
         want = [*mac.put(5, 3), *mle.Broadcast(neighbours=near).bits()]
-        assert seen == {"".join(map(str, want))}
+        assert seen == {"".join(str(int(bit)) for bit in want)}
