@@ -424,7 +424,13 @@ def make_extension(args, config, manager):
             def check_spot(lat, lon) -> tuple[float, float] | None:
                 if lat is None and lon is None:
                     return None
-                if lat is None or lon is None or not (-90 <= lat <= 90 and -180 <= lon <= 180):
+                # JSON booleans are subclasses of int but are not coordinates.
+                if not (
+                    type(lat) in (int, float)
+                    and type(lon) in (int, float)
+                    and -90 <= lat <= 90
+                    and -180 <= lon <= 180
+                ):
                     raise HTTPException(422, "a spot needs lat -90..90 and lon -180..180")
                 return (round(float(lat), 6), round(float(lon), 6))
 
@@ -651,16 +657,19 @@ def make_extension(args, config, manager):
                     env={"WIGLE_API_NAME": name, "WIGLE_API_TOKEN": token},
                 )
                 got = res["wigle"]
-                # A token that WiGLE took, even if the day's allowance ran out.
-                if (
-                    given
-                    and body.get("remember") is True
-                    and (got.get("asked") or not got["error"])
-                ):
-                    try:
-                        await asyncio.to_thread(wigle.remember, name, token)
-                    except OSError:
-                        res["remember_error"] = "The token could not be saved on the box."
+                if given and body.get("remember") is True:
+                    # Only a newly answered tile confirms this account, even if
+                    # the day's allowance ran out before all tiles came back.
+                    if got.get("asked", 0) > 0:
+                        try:
+                            await asyncio.to_thread(wigle.remember, name, token)
+                        except OSError:
+                            res["remember_error"] = "The token could not be saved on the box."
+                    elif not got["error"]:
+                        res["remember_error"] = (
+                            "The account could not be verified from cached or older results "
+                            "and was not saved."
+                        )
                 return res
 
             wigle_count.__annotations__["request"] = Request

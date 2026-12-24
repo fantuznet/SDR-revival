@@ -29,7 +29,8 @@ def check(name, token) -> tuple[str, str]:
     for value in (name, token):
         if (
             not isinstance(value, str)
-            or not 1 <= len(value) <= MAX_LENGTH
+            or len(value) > MAX_LENGTH
+            or not value.strip()
             or not (value.isascii() and value.isprintable())
         ):
             raise ValueError(

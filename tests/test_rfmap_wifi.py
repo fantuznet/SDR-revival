@@ -69,6 +69,19 @@ def test_rows_without_an_address_still_count():
     assert len(sources.parse_wigle_csv(text)) == 2
 
 
+def test_wifi_import_shares_the_limit_with_unidentified_rows(monkeypatch):
+    monkeypatch.setattr(wifi, "MAX_NETWORKS", 2)
+    no_id = ("", 6, -60, LAT, LON, "WIFI")
+    first = ("00:00:5e:00:00:01", 6, -80, LAT, LON, "WIFI")
+    stronger = ("00:00:5e:00:00:01", 6, -40, LAT + 1, LON, "WIFI")
+    other = ("00:00:5e:00:00:02", 6, -50, LAT, LON, "WIFI")
+    # A stronger reading of an existing network still fits at capacity.
+    assert sources.parse_wigle_csv(wigle(first, no_id, stronger)) == [(LAT + 1, LON), (LAT, LON)]
+    for rows in ((first, no_id, other), (first, other, no_id), (no_id, no_id, no_id)):
+        with pytest.raises(ValueError, match="more than 2 networks"):
+            sources.parse_wigle_csv(wigle(*rows))
+
+
 def test_an_export_as_the_app_writes_it_is_compressed(tmp_path):
     path = tmp_path / "WigleWifi_20261201.csv.gz"
     path.write_bytes(gzip.compress(wigle(("00:00:5e:00:00:01", 6, -50, LAT, LON, "WIFI")).encode()))

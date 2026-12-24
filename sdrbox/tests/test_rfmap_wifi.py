@@ -145,7 +145,9 @@ def fake_helper(monkeypatch, answer=None):
 
     def run(argv, timeout, slot=None, env=None, **kw):
         calls.append((argv, env))
-        return answer or {"wigle": {"tiles": 9, "wanted": 9, "networks": 5, "error": None}}
+        return answer or {
+            "wigle": {"tiles": 9, "asked": 9, "wanted": 9, "networks": 5, "error": None}
+        }
 
     monkeypatch.setattr(rfmap, "sdrdsp_json", run)
     return calls
@@ -194,7 +196,31 @@ def test_a_rejected_token_is_not_remembered(tmp_path, monkeypatch):
     assert not (tmp_path / "wigle.json").exists()
 
 
-@pytest.mark.parametrize("bad", ["a\nb", "x" * 300, 5, "", "a\x00", "naïve"])
+@pytest.mark.parametrize("counts", [{"asked": 0}, {}])
+def test_cached_or_older_results_do_not_replace_a_saved_account(tmp_path, monkeypatch, counts):
+    summary = {"tiles": 9, "wanted": 9, "networks": 5, "error": None, **counts}
+    fake_helper(monkeypatch, {"wigle": summary})
+    _, c = app(tmp_path)
+    wigle.remember("original", "verified")
+    body = {"lat": 46, "lon": 7, "name": "new", "token": "unchecked", "remember": True}
+    response = c.post("/api/rfmap/wigle", json=body, headers=CSRF)
+    assert response.status_code == 200
+    assert "cached" in response.json()["remember_error"]
+    assert wigle.saved() == ("original", "verified")
+
+
+@pytest.mark.parametrize("lat,lon", [("46", 7), (46, {}), (True, 7), (46, False), (None, 7)])
+def test_invalid_json_coordinates_are_rejected_before_a_lookup(tmp_path, monkeypatch, lat, lon):
+    calls = fake_helper(monkeypatch)
+    _, c = app(tmp_path)
+    body = {"lat": lat, "lon": lon, "name": "test", "token": "test"}
+    response = c.post("/api/rfmap/wigle", json=body, headers=CSRF)
+    assert response.status_code == 422
+    assert "a spot needs" in response.json()["detail"]
+    assert calls == []
+
+
+@pytest.mark.parametrize("bad", ["a\nb", "x" * 300, 5, "", "   ", "a\x00", "naïve"])
 def test_odd_tokens_are_refused_before_anything_runs(tmp_path, monkeypatch, bad):
     calls = fake_helper(monkeypatch)
     _, c = app(tmp_path)

@@ -72,6 +72,10 @@ def positions(lines: Iterable[str]) -> list[tuple[float, float]]:
         if place is None:
             continue
         address = (row.get("MAC") or "").strip().lower()
+        seen = best.get(address)
+        # Each unidentified row consumes one slot because we cannot deduplicate it.
+        if seen is None and len(best) + len(unnamed) >= MAX_NETWORKS:
+            raise ValueError(f"more than {MAX_NETWORKS} networks in one file: split it")
         if not address:
             unnamed.append(place)
             continue
@@ -80,9 +84,6 @@ def positions(lines: Iterable[str]) -> list[tuple[float, float]]:
         except ValueError:
             level = math.nan
         level = level if math.isfinite(level) else -200.0
-        seen = best.get(address)
-        if seen is None and len(best) >= MAX_NETWORKS:
-            raise ValueError(f"more than {MAX_NETWORKS} networks in one file: split it")
         if seen is None or level > seen[0]:
             best[address] = (level, *place)
     return [(lat, lon) for _, lat, lon in best.values()] + unnamed

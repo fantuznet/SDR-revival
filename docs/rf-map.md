@@ -201,9 +201,10 @@ square and is shared among the cells by land use.
 Only numbers are kept. Network names and hardware addresses are used in
 memory to count each network once and are never written, logged or shown.
 The WiGLE token goes to the helper in its environment. **Remember on the
-box** keeps it in `/var/lib/sdrbox/wigle.json` (`$SDRBOX_WIGLE_FILE`), which
-only sdrbox's user can read and backups leave out. **Forget the account**
-deletes it.
+box** saves a new account only after WiGLE answers at least one tile request.
+If every tile came from the cache, any existing account stays unchanged.
+Only the sdrbox user can read `/var/lib/sdrbox/wigle.json`
+(`$SDRBOX_WIGLE_FILE`). Backups exclude it. **Forget the account** deletes it.
 
 The card count and the WiGLE account are tested with saved answers, and not yet
 on a real card or account
