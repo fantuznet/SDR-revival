@@ -30,6 +30,10 @@ cut one: [docs/releasing.md](docs/releasing.md).
   reads the box's FPGA images; before, it had none and failed until another
   program had opened the radio
   ([#257](https://github.com/fantuznet/SDR-revival/issues/257)).
+- An update no longer replaces your own OpenWebRX+ image with the stock one.
+  Put your changes in `/etc/sdrbox/openwebrx.yml`
+  ([docs/openwebrx-devices.md](docs/openwebrx-devices.md),
+  [#258](https://github.com/fantuznet/SDR-revival/issues/258)).
 
 ## [0.21.0] - 2026-12-24
 

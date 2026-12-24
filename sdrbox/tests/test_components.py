@@ -18,6 +18,7 @@ from sdrbox import cli
 from sdrbox import components as comp
 
 ROOT = Path(__file__).resolve().parents[2]
+linux_only = pytest.mark.skipif(os.name == "nt", reason="runs scripts/lib.sh in bash")
 
 
 def fake_which(present):
@@ -360,3 +361,67 @@ def test_extras_install_openwebrx_runs_only_its_own_step():
     )
     assert plan.returncode == 0 and "docker compose -f" in plan.stdout
     assert "openwebrx/docker-compose.yml up -d" in plan.stdout
+
+
+def openwebrx_apply(tmp_path, local=None, mode=0o644, bad=False):
+    """Run lib.sh's openwebrx_apply with a stand-in docker; returns (done, docker calls)."""
+    bin_dir, log, own = tmp_path / "bin", tmp_path / "calls", tmp_path / "openwebrx.yml"
+    bin_dir.mkdir()
+    (bin_dir / "docker").write_text(
+        f"""#!/bin/bash
+echo "$*" >> {log}
+case "$*" in
+  *"config -q"*) {"echo 'yaml: bad' >&2; exit 15" if bad else "exit 0"} ;;
+  *"config --hash"*) echo "openwebrx newhash" ;;
+  *"config --images"*) echo image ;;
+  inspect*) echo old ;;
+esac
+"""
+    )
+    (bin_dir / "docker").chmod(0o755)
+    if local is not None:
+        own.write_text(local)
+        own.chmod(mode)
+    done = subprocess.run(
+        ["bash", "-c", f"source {ROOT / 'scripts/lib.sh'}; openwebrx_apply main.yml"],
+        env={
+            **os.environ,
+            "PATH": f"{bin_dir}:{os.environ['PATH']}",
+            "SDRBOX_OWRX_COMPOSE": str(own),
+        },
+        capture_output=True,
+        text=True,
+        timeout=20,
+    )
+    return done, log.read_text().splitlines() if log.exists() else []
+
+
+@pytest.mark.checkout
+@linux_only
+def test_an_update_keeps_the_owners_openwebrx_settings(tmp_path):
+    """/etc/sdrbox/openwebrx.yml (another image, say) survives an update (#258)."""
+    done, calls = openwebrx_apply(tmp_path, "services: {}\n")
+    assert done.returncode == 0, done.stderr
+    both = f"compose -f main.yml -f {tmp_path / 'openwebrx.yml'} "
+    compose = [c for c in calls if c.startswith("compose")]
+    assert len(compose) == 4 and all(c.startswith(both) for c in compose)
+    assert compose[-1].endswith("up -d --remove-orphans")
+    assert "openwebrx.yml" in done.stdout
+
+
+@pytest.mark.checkout
+@linux_only
+def test_an_update_without_owner_settings_uses_one_compose_file(tmp_path):
+    done, calls = openwebrx_apply(tmp_path)
+    assert done.returncode == 0, done.stderr
+    assert "compose -f main.yml up -d --remove-orphans" in calls
+    assert not any("openwebrx.yml" in c for c in calls)
+
+
+@pytest.mark.checkout
+@linux_only
+@pytest.mark.parametrize("kw", [{"bad": True}, {"mode": 0o666}, {"mode": 0o664}])
+def test_an_update_leaves_the_container_alone_when_the_owners_file_is_unusable(tmp_path, kw):
+    done, calls = openwebrx_apply(tmp_path, "services: {}\n", **kw)
+    assert done.returncode == 1 and "openwebrx.yml" in done.stdout + done.stderr
+    assert not any(" up " in c for c in calls)
