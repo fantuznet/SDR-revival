@@ -41,7 +41,7 @@ class Reply(io.BytesIO):
         return False
 
 
-def _panel(folder, *argv, env=None, monkeypatch=None):
+def _panel(folder, *argv):
     out = io.StringIO()
     with contextlib.redirect_stdout(out):
         rc = panel.main([*argv, "--dir", str(folder)])
@@ -182,9 +182,7 @@ def test_counted_points_raise_the_estimate_but_never_lower_it():
     many = build(model.Scene(wifi=[{**few, "count": 2000}], areas=[town]))
     assert many.wifi_per_km2[here] == pytest.approx(2000 / km2)
     # A point inside a counted tile is part of its total, not added to it.
-    both = build(
-        model.Scene(wifi=[few, {"lat": LAT, "lon": LON, "count": 1600, "area_km2": 16.0}])
-    )
+    both = build(model.Scene(wifi=[few, {"lat": LAT, "lon": LON, "count": 1600, "area_km2": 16.0}]))
     assert both.wifi_per_km2[here] == pytest.approx(100, rel=0.2)
 
 
@@ -193,15 +191,15 @@ def test_the_panel_says_what_was_counted_and_what_is_estimated(tmp_path):
     area = {"elements": [
         {"type": "way", "id": 1, "tags": {"landuse": "residential"},
          "geometry": [{"lat": a, "lon": b} for a, b in square(LAT, LON, 1500)]}]}  # fmt: skip
-    rc, m = _panel(tmp_path, *argv)
+    _, m = _panel(tmp_path, *argv)
     assert m["wifi"]["basis"] == "none"
     assert all(v is None for row in m["layers"]["wifi_per_km2"] for v in row)
     store.fetch_area(tmp_path, LAT, LON, 15_000, lambda box: area)
-    rc, m = _panel(tmp_path, *argv)
+    _, m = _panel(tmp_path, *argv)
     assert m["wifi"] == {"basis": "estimated", "cells": 0, "networks": 0, "tiles": 0}
     assert m["layers"]["wifi_per_km2"][10][10] > 100
     store.add_wifi_count(tmp_path, LAT, LON, 7)
-    rc, m = _panel(tmp_path, *argv)
+    _, m = _panel(tmp_path, *argv)
     assert m["wifi"] == {"basis": "both", "cells": 1, "networks": 7, "tiles": 0}
     assert m["layers"]["wifi_counted"][10][10] > 0
 
@@ -218,9 +216,7 @@ def test_one_count_at_a_place_keeps_the_highest(tmp_path):
     for bad in ((91, 7, 1), (46, 7, -1), (46, 7, 100_000), (float("nan"), 7, 1)):
         with pytest.raises(ValueError):
             store.add_wifi_count(tmp_path, *bad)
-    rc, res = _panel(
-        tmp_path, "rfmap-wifi-count", "--lat", "46.5", "--lon", "7.0", "--count", "31"
-    )
+    rc, res = _panel(tmp_path, "rfmap-wifi-count", "--lat", "46.5", "--lon", "7.0", "--count", "31")
     assert rc == 0 and res["wifi_count"]["count"] == 31
 
 

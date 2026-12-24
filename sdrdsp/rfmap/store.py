@@ -9,6 +9,7 @@
     <folder>/opencellid.json        imported OpenCelliD exports (merged)
     <folder>/wifi.json              WiFi counts per ~100 m cell (merged)
     <folder>/wifi_tiles.json        WiFi totals per tile from the WiGLE API
+    <folder>/register_<id>.json     an official transmitter register (rfmap.registers)
     <folder>/measurements.json      measured noise points (rfmap.measured): the
                                     real survey the map is bent towards
 
@@ -28,7 +29,7 @@ import time
 from collections.abc import Callable
 from pathlib import Path
 
-from . import repeaters, sources, wifi
+from . import registers, repeaters, sources, wifi
 
 # Bigger areas make Overpass queries that the public server refuses or
 # times out on (land use around a city is tens of MB).
@@ -100,10 +101,8 @@ def fetch_area(
     radius_m = max(MIN_RADIUS_M, min(float(radius_m), MAX_RADIUS_M))
     box = bbox_around(lat, lon, radius_m)
     data = (fetcher or sources.fetch_overpass)(box)
-    if not isinstance(data, dict) or not isinstance(data.get("elements"), list):
-        raise ValueError("Overpass answered something that is not map data")
-    import os
-
+    if problem := sources.overpass_problem(data):
+        raise ValueError(problem)
     ident = area_id(lat, lon, radius_m)
     meta = {
         "id": ident,
@@ -114,9 +113,7 @@ def fetch_area(
         "centre": [lat, lon],
         "radius_m": radius_m,
         "fetched": now if now is not None else time.time(),
-        "source": os.environ.get("SDRDSP_OVERPASS", sources.OVERPASS)
-        .split("://", 1)[-1]
-        .split("/", 1)[0],
+        "source": getattr(data, "server", "") or "overpass",
         "counts": _counts(data),
     }
     _write(folder / "areas" / f"{ident}.json", data)
@@ -241,6 +238,8 @@ def import_text(folder: Path, kind: str, text: str, replace: bool = False) -> di
             data = json.loads(text)
         except ValueError:
             raise ValueError("an Overpass file is JSON ([out:json]): this is not") from None
+        if isinstance(data, dict) and "elements" in data and sources.overpass_problem(data):
+            raise ValueError(sources.overpass_problem(data))
         if not isinstance(data, dict) or not isinstance(data.get("elements"), list):
             raise ValueError('an Overpass file has "elements": this one has none')
         ext = _extent(data)
@@ -412,8 +411,10 @@ def add_points(folder: Path, new: list[dict], replace: bool = False) -> int:
 
 
 def remove(folder: Path, what: str) -> bool:
-    """Forget one area (by id) or one imported kind (transmitters, opencellid,
-    wifi, wifi_tiles, measurements)."""
+    """Forget one area (by id), one register or one imported kind (transmitters,
+    opencellid, wifi, wifi_tiles, measurements)."""
+    if what in registers.REGISTERS:
+        return registers.forget(folder, what)
     if what in IMPORT_FILES:
         p = folder / IMPORT_FILES[what]
         if p.is_file():
@@ -436,7 +437,12 @@ def remove(folder: Path, what: str) -> bool:
     return gone
 
 
-def summary(folder: Path, now: float | None = None) -> dict:
+def summary(
+    folder: Path,
+    now: float | None = None,
+    lat: float | None = None,
+    lon: float | None = None,
+) -> dict:
     t = now if now is not None else time.time()
     kept = []
     for m in areas(folder):
@@ -454,4 +460,10 @@ def summary(folder: Path, now: float | None = None) -> dict:
         "simulated": sum(1 for p in pts if p.get("simulated")),
     }
     imports.pop("measurements", None)
-    return {"folder": str(folder), "areas": kept, "imports": imports, "measurements": measurements}
+    return {
+        "folder": str(folder),
+        "areas": kept,
+        "imports": imports,
+        "registers": registers.status(folder, lat, lon, now=t),
+        "measurements": measurements,
+    }

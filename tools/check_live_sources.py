@@ -11,6 +11,7 @@ a source that should always return data returned nothing or failed.
 from __future__ import annotations
 
 import argparse
+import collections
 import contextlib
 import json
 import os
@@ -30,7 +31,9 @@ from sdrbox.processio import bounded_run
 from sdrdsp import spacewx
 from sdrdsp.context import sources
 from sdrdsp.propagation import dem, loss, terrain, tropo, windows
-from sdrdsp.rfmap import hearham
+from sdrdsp.rfmap import cli as rfcli
+from sdrdsp.rfmap import hearham, registers
+from sdrdsp.rfmap import model as rfmodel
 from sdrdsp.rfmap import sources as rf
 
 LAT, LON = 46.5, 7.0  # the project's made-up example point
@@ -155,17 +158,47 @@ def main() -> int:
         count = len(json.loads(feed.stdout)["sites"])
         rows.append(("HearHam", count, f"{time.monotonic() - t:.1f} s", "public outputs"))
         failed += not count
+    # Each register whole, as the dashboard gets it: does the format still hold,
+    # and what does it weigh?
+    with tempfile.TemporaryDirectory() as d:
+        for ident in registers.REGISTERS:
+            t = time.monotonic()
+            try:
+                got = registers.fetch(Path(d), ident)
+                kept = (Path(d) / f"register_{ident}.json").stat().st_size
+                kinds = collections.Counter(e["kind"] for e in registers.emitters(Path(d)))
+                rows.append((f"register {ident}", got["sites"], f"{time.monotonic() - t:.1f} s",
+                             f"{got['emitters']} transmitters, {kept / 1e6:.1f} MB kept; so far {dict(kinds)}"))  # fmt: skip
+            except Exception as exc:
+                rows.append(
+                    (f"register {ident}", 0, f"{time.monotonic() - t:.1f} s", f"FAILED: {exc}")
+                )
+                failed += 1
+        # How many of them a map of a town, Bern, has to work out.
+        scene = rfcli.load_scene(Path(d), dict(south=46.8, north=47.1, west=7.2, east=7.6))
+        for freq in (145e6, 806e6):
+            t = time.monotonic()
+            near = rfmodel.relevant(scene, 46.95, 7.44, 15_000, freq)
+            shaded = sum(e["kind"] != "mobile" for e in near)
+            m = rfmodel.build(scene, 46.95, 7.44, freq, 15_000, 61)
+            rows.append((f"RF map of Bern, {freq / 1e6:g} MHz", len(near), f"{time.monotonic() - t:.1f} s",
+                         f"{len(scene.emitters)} within reach, {shaded} need terrain; "
+                         f"total power up to {m.overload_dbm.max():.0f} dBm"))  # fmt: skip
     if not args.skip_overpass:
-        t = time.monotonic()
-        try:
-            data = rf.fetch_overpass((LAT - 0.03, LON - 0.04, LAT + 0.03, LON + 0.04))
-            parsed = rf.parse_overpass(data)
-            rows.append(("overpass", len(data.get("elements", [])), f"{time.monotonic() - t:.1f} s",
-                         ", ".join(f"{k} {len(v)}" for k, v in parsed.items())))  # fmt: skip
-        except Exception as exc:
-            # The public Overpass server is often busy (502/504) even after
-            # retries; report it without failing the run.
-            rows.append(("overpass", 0, f"{time.monotonic() - t:.1f} s", f"busy or down: {exc}"))
+        for server in rf.OVERPASS_SERVERS:
+            name = server.split("/")[2]
+            os.environ["SDRDSP_OVERPASS"] = server
+            t = time.monotonic()
+            try:
+                data = rf.fetch_overpass((LAT - 0.03, LON - 0.04, LAT + 0.03, LON + 0.04), tries=2)
+                parsed = rf.parse_overpass(data)
+                rows.append((name, len(data.get("elements", [])), f"{time.monotonic() - t:.1f} s",
+                             ", ".join(f"{k} {len(v)}" for k, v in parsed.items())))  # fmt: skip
+            except Exception as exc:
+                # The public servers are often busy (502/504) even after
+                # retries; report it without failing the run.
+                rows.append((name, 0, f"{time.monotonic() - t:.1f} s", f"busy or down: {exc}"))
+        os.environ.pop("SDRDSP_OVERPASS")
     if not args.skip_dem:
         t = time.monotonic()
         try:

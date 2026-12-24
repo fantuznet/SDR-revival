@@ -8,11 +8,13 @@ Sources and their terms:
 
     OpenStreetMap via Overpass   masts and towers (with their communication tags),
                                  airports, navaids and radars, power lines,
-                                 electrified railways, land use. ODbL: credit
+                                 electrified railways, trams and trolleybus wires,
+                                 wind turbines, solar plants, land use. ODbL: credit
                                  "(c) OpenStreetMap contributors"; keep queries small.
+    Official registers           transmitters and base stations of a country, from
+                                 its regulator (rfmap.registers)
     OpenCelliD CSV export        mobile cells (CC BY-SA 4.0; download with your token)
-    Transmitter list CSV         name,lat,lon,freq_mhz,erp_kw,kind - e.g. from the
-                                 regulator's open data (OFCOM publishes Swiss sites)
+    Transmitter list CSV         name,lat,lon,freq_mhz,erp_kw,kind: your own list
     WiGLE                        WiFi density only. Your own WiGLE export, or the
                                  API with your account (non-commercial). Only counts
                                  per map cell are kept: no MAC addresses, no names
@@ -35,7 +37,15 @@ from decimal import Decimal
 from . import wifi
 
 USER_AGENT = "sdrdsp-rfmap/1 (+https://github.com/fantuznet/sdr-revival)"
-OVERPASS = "https://overpass-api.de/api/interpreter"
+# Public servers with the whole planet, asked in turn when one is busy or down.
+OVERPASS_SERVERS = (
+    "https://overpass-api.de/api/interpreter",
+    "https://overpass.private.coffee/api/interpreter",
+)
+MAX_OVERPASS_BYTES = 128 << 20
+# The dashboard stops the worker after 300 s. Leave it time to save the answer.
+OVERPASS_BUDGET_S = 270.0
+OVERPASS_TRY_S = 120.0
 
 MHZ = 1e6
 OSM_REPEATER = "communication:amateur_radio:repeater"
@@ -72,6 +82,12 @@ EIRP_DBM = {
 }  # fmt: skip
 
 
+MASTS = {"mast", "tower", "antenna", "communications_tower"}
+RAILWAYS = {"rail", "narrow_gauge", "light_rail", "tram", "subway"}
+ELECTRIFIED = {"contact_line", "rail", "yes"}
+SWITCHERS = {("generator", "wind"): "wind_turbine", ("plant", "solar"): "solar_plant"}
+
+
 def overpass_query(south: float, west: float, north: float, east: float) -> str:
     b = f"({south:.5f},{west:.5f},{north:.5f},{east:.5f})"
     return f"""[out:json][timeout:90];
@@ -88,13 +104,13 @@ def overpass_query(south: float, west: float, north: float, east: float) -> str:
   nwr["man_made"="monitoring_station"]["monitoring:radar"]{b};
   way["power"~"^(line|minor_line|cable)$"]{b};
   nwr["power"="substation"]{b};
-  way["railway"="rail"]["electrified"~"^(contact_line|rail|yes)$"]{b};
+  way["railway"~"^({"|".join(sorted(RAILWAYS))})$"]["electrified"~"^(contact_line|rail|yes)$"]["tunnel"!="yes"]{b};
+  way["trolley_wire"="yes"]{b};
+  nwr["power"="generator"]["generator:source"="wind"]{b};
+  nwr["power"="plant"]["plant:source"="solar"]{b};
   way["landuse"~"^(industrial|commercial|retail|residential)$"]{b};
 );
 out tags geom;"""
-
-
-MASTS = {"mast", "tower", "antenna", "communications_tower"}
 
 
 def _kv(tags: dict) -> float | None:
@@ -119,25 +135,31 @@ def _centre(el: dict) -> tuple[float, float] | None:
     return None
 
 
-def _mast_kind(tags: dict) -> str:
-    if (
-        tags.get("communication:radio") in ("fm", "yes")
-        or tags.get("communication:radio:fm") == "yes"
-    ):
-        return "fm"
-    if tags.get("communication:radio") == "dab" or tags.get("communication:dab") == "yes":
+def _says_yes(tags: dict, *names: str) -> bool:
+    """communication:NAME with any value but "no" ("yes", "dvb-t2", "gsm;lte")."""
+    return any(tags.get(f"communication:{n}", "no") != "no" for n in names)
+
+
+def _mast_kind(tags: dict) -> str | None:
+    """What a mast or tower most likely radiates; None: it carries no antennas."""
+    if tags.get("communication:radio") == "dab" or _says_yes(tags, "dab", "radio:dab"):
         return "dab"
-    if tags.get("communication:television") == "yes":
+    if _says_yes(tags, "radio", "radio:fm"):
+        return "fm"
+    if _says_yes(tags, "television"):
         return "tv"
-    if tags.get("communication:mobile_phone") in (
-        "yes",
-        "gsm;umts;lte",
-        "lte",
+    if _says_yes(
+        tags, "mobile_phone", "gsm", "umts", "lte", "5g", "nr", "gsm-r"
     ) or "mobile" in tags.get("communication", ""):
         return "mobile"
-    if tags.get("communication:paging") == "yes":
+    if _says_yes(tags, "paging"):
         return "paging"
-    return "comms"
+    use = tags.get("tower:type")
+    if use == "communication" or _says_yes(tags, "microwave", "amateur_radio"):
+        return "comms"
+    # Towers of churches, castles and floodlights are no transmitters, and most
+    # towers say what they are. A mast or antenna that does not is one for radio.
+    return "comms" if use is None and tags.get("man_made") != "tower" else None
 
 
 def _osm_outputs(raw: str) -> list[int]:
@@ -217,9 +239,12 @@ def parse_overpass(data: dict) -> dict[str, list[dict]]:
                  "points": [[p["lat"], p["lon"]] for p in el["geometry"]], "source": "osm"}
             )  # fmt: skip
             continue
-        if tags.get("railway") == "rail" and el.get("geometry"):
+        rail = tags.get("railway") in RAILWAYS and tags.get("electrified") in ELECTRIFIED
+        if (rail or tags.get("trolley_wire") == "yes") and el.get("geometry"):
+            if tags.get("tunnel") == "yes":
+                continue
             out["lines"].append(
-                {"kind": "railway", "kv": _kv(tags) or 15.0,
+                {"kind": "railway", "kv": _kv(tags) or (15.0 if rail else 0.6),
                  "points": [[p["lat"], p["lon"]] for p in el["geometry"]], "source": "osm"}
             )  # fmt: skip
             continue
@@ -241,8 +266,13 @@ def parse_overpass(data: dict) -> dict[str, list[dict]]:
             kind = "airport"
         elif tags.get("navigationaid") or tags.get("airmark") == "beacon":
             kind = "navaid"
-        elif tags.get("monitoring:radar") or tags.get("man_made") == "monitoring_station":
+        elif tags.get("monitoring:radar", "no") != "no":
             kind = "radar"
+        elif switcher := SWITCHERS.get(
+            (tags.get("power"), tags.get("generator:source") or tags.get("plant:source"))
+        ):
+            out["lines"].append({"kind": switcher, "points": [list(c)], "source": "osm"})
+            continue
         elif tags.get("power") == "substation":
             out["lines"].append(
                 {
@@ -255,6 +285,8 @@ def parse_overpass(data: dict) -> dict[str, list[dict]]:
             continue
         elif tags.get("man_made") in MASTS or tags.get("tower:type") == "communication":
             kind = _mast_kind(tags)
+            if kind is None:
+                continue
         else:
             continue  # nothing that radiates
         out["emitters"].append(
@@ -409,25 +441,73 @@ def wigle_counts(bbox: tuple[float, float, float, float], tiles: int, name: str,
     return out
 
 
-def fetch_overpass(bbox: tuple[float, float, float, float], opener: Callable | None = None,
-                   tries: int = 3, pause: float = 10.0) -> dict:  # fmt: skip
-    """POST the query; the public server answers 429/502/504 when busy, so retry with a pause.
+class OverpassAnswer(dict):
+    """The JSON answer, and which server gave it."""
 
-    $SDRDSP_OVERPASS points at another Overpass instance (your own, or a mirror).
+    server = ""
+
+
+def overpass_problem(data) -> str | None:
+    """Why an answer is no map data. Overpass reports running out of time or
+    memory as HTTP 200 with the elements it had so far and a remark."""
+    if not isinstance(data, dict) or not isinstance(data.get("elements"), list):
+        return "Overpass answered something that is not map data"
+    if "error" in str(data.get("remark", "")).lower():
+        return "Overpass ran out of time or memory for this area: choose a smaller radius"
+    return None
+
+
+def _ask_overpass(url: str, body: bytes, opener: Callable, timeout: float) -> OverpassAnswer:
+    req = urllib.request.Request(url, data=body, headers={"User-Agent": USER_AGENT})
+    with opener(req, timeout=timeout) as r:
+        data = r.read(MAX_OVERPASS_BYTES + 1)
+    if len(data) > MAX_OVERPASS_BYTES:
+        raise ValueError("the open data for this area is too big: choose a smaller radius")
+    answer = OverpassAnswer(json.loads(data.decode("utf-8")))
+    answer.server = url.split("://", 1)[-1].split("/", 1)[0]
+    return answer
+
+
+def fetch_overpass(bbox: tuple[float, float, float, float], opener: Callable | None = None,
+                   tries: int = 4, pause: float = 10.0, clock: Callable | None = None,
+                   sleep: Callable | None = None) -> OverpassAnswer:  # fmt: skip
+    """POST the query to the public servers in turn until one has an answer.
+
+    They answer 429/502/504 when busy, or not at all: the next try goes to the
+    other server, after a pause once each was asked. $SDRDSP_OVERPASS names
+    another instance (your own, or a mirror), which is then the only one asked.
     """
     import os
     import time
     import urllib.error
 
-    url = os.environ.get("SDRDSP_OVERPASS", OVERPASS)
+    clock, sleep = clock or time.monotonic, sleep or time.sleep
+    own = os.environ.get("SDRDSP_OVERPASS")
+    servers = (own,) if own else OVERPASS_SERVERS
     body = urllib.parse.urlencode({"data": overpass_query(*bbox)}).encode()
+    end = clock() + OVERPASS_BUDGET_S
+    problem: Exception | None = None
     for attempt in range(tries):
-        req = urllib.request.Request(url, data=body, headers={"User-Agent": USER_AGENT})
+        if attempt and attempt % len(servers) == 0:
+            sleep(min(pause * attempt, max(0.0, end - clock())))
+        left = end - clock()
+        if problem and left < 5:
+            break
         try:
-            with (opener or urllib.request.urlopen)(req, timeout=120) as r:
-                return json.loads(r.read().decode("utf-8"))
+            answer = _ask_overpass(
+                servers[attempt % len(servers)],
+                body,
+                opener or urllib.request.urlopen,
+                min(OVERPASS_TRY_S, left),
+            )
         except urllib.error.HTTPError as exc:
-            if exc.code not in (429, 502, 503, 504) or attempt == tries - 1:
+            if exc.code not in (429, 502, 503, 504):
                 raise
-            time.sleep(pause * (attempt + 1))
-    raise RuntimeError("unreachable")
+            problem = exc
+        except OSError as exc:
+            problem = exc
+        else:
+            if attempt == tries - 1 or not overpass_problem(answer):
+                return answer
+            problem = ValueError(overpass_problem(answer))
+    raise problem or RuntimeError("unreachable")

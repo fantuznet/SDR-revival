@@ -1,0 +1,392 @@
+"""Official transmitter registers and OpenStreetMap: what is read, kept and drawn."""
+
+import gzip
+import io
+import json
+import math
+import urllib.error
+
+import pytest
+
+from sdrdsp import panel
+from sdrdsp.rfmap import cli, model, registers, sources, store
+
+LAT, LON = 46.9511, 7.4386  # Bern, the origin of the Swiss grid
+
+
+class Reply(io.BytesIO):
+    def __init__(self, data, **headers):
+        super().__init__(data)
+        self.headers = {k.replace("_", "-"): v for k, v in headers.items()}
+        self.status = 200
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *a):
+        return False
+
+
+def feature(e, n, **props):
+    return {"type": "Feature", "geometry": {"type": "Point", "coordinates": [e, n]},
+            "properties": props}  # fmt: skip
+
+
+def broadcast(**kw):
+    return dict(
+        name="Made-up Hill", code="MADE", power="9.9 kW", service="DAB+,RADIO,RADIO,TV",
+        program="K-A,One,Two,Mux", freqchan="12A,106 MHz,96.5 MHz,34", id=1,
+    ) | kw  # fmt: skip
+
+
+def mobile(**kw):
+    return dict(
+        station="X1", typ_en="Outdoor > 6 Werp", power_en="Power class : low (up to 500 W)",
+        techno_en="Technology 4G,5G",
+    ) | kw  # fmt: skip
+
+
+def geojson(*features):
+    return json.dumps(
+        {"type": "FeatureCollection", "crs": {"properties": {"name": "EPSG:2056"}},
+         "features": list(features)}
+    ).encode()  # fmt: skip
+
+
+def opener(data, **headers):
+    return lambda req, timeout=0: Reply(data, **headers)
+
+
+# --- the registers ----------------------------------------------------------
+
+
+def test_swiss_grid_to_degrees():
+    assert registers.lv95(2_600_000, 1_200_000) == pytest.approx((46.95108, 7.43864), abs=2e-5)
+    # The worked example in swisstopo's paper on these formulas: 46 02 38.87, 8 43 49.79.
+    assert registers.lv95(2_700_000, 1_100_000) == pytest.approx((46.04413, 8.73050), abs=2e-5)
+    for bad in ((7.4, 46.9), (float("nan"), 1_200_000), (2_600_000, 0)):
+        assert registers.lv95(*bad) is None
+
+
+def test_a_broadcast_site_becomes_one_emitter_per_service_on_its_channels():
+    fm, dab, tv = sorted(
+        registers.broadcast(broadcast(), LAT, LON),
+        key=lambda e: ["fm", "dab", "tv"].index(e["kind"]),
+    )
+    assert fm["bands"] == [[105.85e6, 106.15e6], [96.35e6, 96.65e6]]
+    assert dab["bands"] == [
+        [pytest.approx(223.936e6 - 0.768e6), pytest.approx(223.936e6 + 0.768e6)]
+    ]
+    assert tv["bands"] == [[574e6, 582e6]]  # channel 34
+    # 9.9 kW ERP is 2.15 dB more as EIRP.
+    assert fm["eirp_dbm"] == pytest.approx(10 * math.log10(9.9e6) + 2.15, abs=0.1)
+    assert fm["name"] == "Made-up Hill" and "106 MHz" in fm["info"] and "12A" in dab["info"]
+
+
+@pytest.mark.parametrize(
+    ("change", "kinds"),
+    [
+        ({"power": "130 W"}, ["dab", "fm", "tv"]),
+        ({"power": ""}, []),
+        ({"power": "lots"}, []),
+        ({"freqchan": "nonsense"}, []),
+        ({"freqchan": None}, []),
+        ({"freqchan": "12A,,99999 MHz,900"}, ["dab"]),
+    ],
+)
+def test_odd_broadcast_records(change, kinds):
+    got = registers.broadcast(broadcast(**change), LAT, LON)
+    assert sorted(e["kind"] for e in got) == kinds
+
+
+def test_a_mobile_site_is_as_strong_as_its_class_and_indoor_ones_are_left_out():
+    (low,) = registers.mobile(mobile(), LAT, LON)
+    (high,) = registers.mobile(mobile(power_en="Power class : high (over 5000 W)"), LAT, LON)
+    (tiny,) = registers.mobile(
+        mobile(power_en=None, power_de="Leistungsklasse : sehr klein (bis 6 W)"), LAT, LON
+    )
+    assert low["kind"] == "mobile" and low["bands"] == sources.BANDS["mobile"]
+    assert tiny["eirp_dbm"] < low["eirp_dbm"] < high["eirp_dbm"]
+    assert low["eirp_dbm"] <= 10 * math.log10(500e3) + 2.15
+    assert low["info"] == "4G, 5G"
+    for kind in ("Indoor", "Tunnel"):
+        assert registers.mobile(mobile(typ_en=kind), LAT, LON) == []
+
+
+def test_download_keeps_a_compact_copy(tmp_path):
+    data = geojson(
+        feature(2_600_000, 1_200_000, **broadcast()),
+        feature(7.4, 46.9, **broadcast()),  # not the Swiss grid
+        {"type": "Feature", "geometry": None, "properties": {}},
+    )
+    got = registers.fetch(tmp_path, "ch-broadcast", opener(data), now=1000.0)
+    assert got["sites"] == 1 and got["emitters"] == 3
+    (info,) = [r for r in registers.status(tmp_path, now=1000.0 + 86400) if r["kept"]]
+    assert info["id"] == "ch-broadcast" and info["age_days"] == 1.0 and "OFCOM" in info["credit"]
+    assert info["link"].startswith("https://")
+    # The same bytes packed by the server.
+    packed = registers.fetch(
+        tmp_path, "ch-broadcast", opener(gzip.compress(data), Content_Encoding="gzip")
+    )
+    assert packed["sites"] == 1
+    assert registers.forget(tmp_path, "ch-broadcast")
+    assert not any(r["kept"] for r in registers.status(tmp_path))
+
+
+def test_features_split_anywhere_are_read_whole():
+    rows = [feature(2_600_000 + i, 1_200_000, name=f'Zürich {i} }}{{ "q"') for i in range(50)]
+
+    class Dribble(io.BytesIO):
+        def read(self, n=-1):
+            return super().read(7)
+
+    got = list(registers.features(Dribble(b"\xef\xbb\xbf" + geojson(*rows))))
+    assert [f["properties"]["name"] for f in got] == [r["properties"]["name"] for r in rows]
+
+
+@pytest.mark.parametrize(
+    ("data", "says"),
+    [
+        (b"<html>busy</html>", "not the register"),
+        (geojson(), "no usable"),
+        (geojson(feature(2_600_000, 1_200_000, **broadcast()))[:-30], "incomplete"),
+        (b'{"features": [' + b'{"a": "' + b"x" * 400_000, "too large"),
+    ],
+)
+def test_a_bad_download_changes_nothing(tmp_path, data, says):
+    good = geojson(feature(2_600_000, 1_200_000, **broadcast()))
+    registers.fetch(tmp_path, "ch-broadcast", opener(good))
+    before = {p.name: p.read_bytes() for p in tmp_path.iterdir()}
+    with pytest.raises(ValueError, match=says):
+        registers.fetch(tmp_path, "ch-broadcast", opener(data))
+    assert {p.name: p.read_bytes() for p in tmp_path.iterdir()} == before
+
+
+def test_a_download_has_a_size_limit(tmp_path, monkeypatch):
+    monkeypatch.setattr(registers, "MAX_BYTES", 2000)
+    data = geojson(*[feature(2_600_000, 1_200_000, **broadcast()) for _ in range(20)])
+    with pytest.raises(ValueError, match="larger than"):
+        registers.fetch(tmp_path, "ch-broadcast", opener(data))
+
+
+def test_download_sends_no_position(tmp_path):
+    asked = []
+
+    def spy(req, timeout=0):
+        asked.append(req)
+        return Reply(geojson(feature(2_600_000, 1_200_000, **mobile())))
+
+    registers.fetch(tmp_path, "ch-mobile", spy)
+    assert asked[0].full_url == registers.REGISTERS["ch-mobile"]["url"]
+    assert asked[0].data is None and "?" not in asked[0].full_url
+
+
+def test_registers_are_offered_only_where_they_apply(tmp_path):
+    assert [r["id"] for r in registers.status(tmp_path, LAT, LON) if r["here"]] == [
+        "ch-broadcast",
+        "ch-mobile",
+    ]
+    assert not any(r["here"] for r in registers.status(tmp_path, 52.5, 13.4))
+    assert registers.status(tmp_path)[0]["here"] is None
+
+
+def test_the_official_record_replaces_guesses_at_the_same_site(tmp_path):
+    registers.fetch(
+        tmp_path, "ch-mobile", opener(geojson(feature(2_600_000, 1_200_000, **mobile())))
+    )
+    near, far = LAT + 0.0005, LAT + 0.02
+    store._write(
+        tmp_path / "areas" / "a.json",
+        {"elements": [
+            {"type": "node", "id": 1, "lat": near, "lon": LON,
+             "tags": {"man_made": "mast", "tower:type": "communication"}},
+            {"type": "node", "id": 2, "lat": far, "lon": LON,
+             "tags": {"man_made": "mast", "tower:type": "communication"}},
+            {"type": "node", "id": 3, "lat": near, "lon": LON,
+             "tags": {"man_made": "mast", "communication:radio": "fm"}}]},
+    )  # fmt: skip
+    store._write(
+        tmp_path / "areas" / "a.meta.json",
+        {"id": "a", "south": 46.8, "north": 47.1, "west": 7.3, "east": 7.6, "fetched": 1.0},
+    )
+    got = sorted((e["kind"], e["source"]) for e in cli.load_scene(tmp_path).emitters)
+    # The FM mast stays: the mobile register says nothing about broadcasting.
+    assert got == [("comms", "osm"), ("fm", "osm"), ("mobile", "ch-mobile")]
+
+
+def test_panel_downloads_and_forgets_a_register(tmp_path, monkeypatch, capsys):
+    data = geojson(feature(2_600_000, 1_200_000, **broadcast()))
+    monkeypatch.setattr(sources.urllib.request, "urlopen", opener(data))
+    here = ["--lat", str(LAT), "--lon", str(LON), "--dir", str(tmp_path)]
+
+    def run(*argv):
+        rc = panel.main(list(argv))
+        return rc, json.loads(capsys.readouterr().out)
+
+    rc, res = run("rfmap-register", "ch-broadcast", "--dir", str(tmp_path))
+    assert rc == 0 and res["register"]["sites"] == 1
+    rc, res = run("rfmap-data", *here)
+    assert {r["id"]: r["kept"] for r in res["registers"]} == {
+        "ch-broadcast": True,
+        "ch-mobile": False,
+    }
+    rc, res = run("rfmap", *here, "--freq", "106M", "--cells", "21", "--radius", "5k")
+    assert res["emitters"][0]["inband"] and "106 MHz" in res["emitters"][0]["info"]
+    assert "OFCOM" in " ".join(res["credits"])
+    rc, res = run("rfmap-forget", "ch-broadcast", "--dir", str(tmp_path))
+    assert res["removed"]
+    rc, res = run("rfmap-register", "nope", "--dir", str(tmp_path))
+    assert rc != 0 and "nope" in res["error"]
+
+
+# --- the map ----------------------------------------------------------------
+
+
+def emitter(kind, lat=LAT, lon=LON, eirp=60.0):
+    return {"kind": kind, "lat": lat, "lon": lon, "name": "", "eirp_dbm": eirp,
+            "bands": sources.BANDS[kind]}  # fmt: skip
+
+
+def test_a_mobile_site_fades_faster_than_a_hilltop_transmitter():
+    def edge(kind):
+        e = emitter(kind) | {"bands": sources.BANDS["mobile"]}
+        m = model.build(model.Scene(emitters=[e]), LAT, LON, 800e6, 5000, 21)
+        return m.inband_dbm[10, 0]
+
+    assert edge("mobile") < edge("comms") - 15
+
+
+def test_far_weak_transmitters_are_left_out_of_the_work():
+    weak = emitter("fm", lat=LAT + 0.9, eirp=45.0)
+    strong = emitter("fm", lat=LAT + 0.9, eirp=80.0)
+    assert model.relevant(model.Scene(emitters=[weak, strong]), LAT, LON, 10_000, 145e6) == [strong]
+    # ... unless it is on the very frequency of the map.
+    assert len(model.relevant(model.Scene(emitters=[weak]), LAT, LON, 10_000, 100e6)) == 1
+
+
+def test_thousands_of_mobile_sites_leave_the_terrain_budget_alone():
+    scene = model.Scene(
+        emitters=[emitter("mobile", lat=LAT + i / 1e4, lon=LON + i / 1e4) for i in range(500)]
+        + [emitter("fm")]
+    )
+    model.check_visibility(scene, LAT, LON, 25_000, [(61, (145e6,)), (21, (800e6,))])
+
+
+def test_the_drawn_transmitters_are_the_ones_that_matter(tmp_path, monkeypatch):
+    monkeypatch.setattr(panel, "MAX_EMITTERS", 3)
+    rows = [emitter("mobile", lat=LAT + i / 1e4) for i in range(5)]
+    rows += [emitter("fm", eirp=75.0), emitter("paging", eirp=40.0)]
+    (tmp_path / "transmitters.json").write_text(json.dumps(rows))
+    m = panel.rfmap(150e6, LAT, LON, 5000, 21, 3, 250, tmp_path, False)
+    assert [e["kind"] for e in m["emitters"]] == ["paging", "fm", "mobile"]
+    assert m["emitters_left_out"] == 4
+
+
+# --- OpenStreetMap ----------------------------------------------------------
+
+
+def way(ident, tags):
+    return {"type": "way", "id": ident, "tags": tags,
+            "geometry": [{"lat": LAT, "lon": LON}, {"lat": LAT + 0.01, "lon": LON}]}  # fmt: skip
+
+
+def node(ident, tags):
+    return {"type": "node", "id": ident, "lat": LAT, "lon": LON, "tags": tags}
+
+
+def test_every_electrified_line_counts_but_not_in_a_tunnel():
+    rail = {"electrified": "contact_line"}
+    got = sources.parse_overpass({"elements": [
+        way(1, {"railway": "narrow_gauge", "voltage": "11000", **rail}),
+        way(2, {"railway": "tram", "voltage": "600", **rail}),
+        way(3, {"railway": "rail", "tunnel": "yes", **rail}),
+        way(4, {"highway": "primary", "trolley_wire": "yes"}),
+        way(5, {"railway": "rail", "electrified": "no"}),
+        node(6, {"power": "generator", "generator:source": "wind"}),
+        node(7, {"power": "plant", "plant:source": "solar"}),
+        node(8, {"power": "plant", "plant:source": "hydro"}),
+    ]})  # fmt: skip
+    assert [ln["kind"] for ln in got["lines"]] == [
+        "railway", "railway", "railway", "wind_turbine", "solar_plant",
+    ]  # fmt: skip
+    assert got["lines"][1]["kv"] == pytest.approx(0.6)
+    near = model.line_noise_db("solar_plant", 20, 30, 7e6)
+    assert 0 < near < model.line_noise_db("power_line", 380, 30, 7e6)
+    for part in ("narrow_gauge", "trolley_wire", "tunnel", "wind", "solar"):
+        assert part in sources.overpass_query(46.4, 6.9, 46.6, 7.1)
+
+
+def test_towers_that_carry_no_antennas_are_not_transmitters():
+    def kinds(tags):
+        got = sources.parse_overpass({"elements": [node(1, tags)]})
+        return [e["kind"] for e in got["emitters"]]
+
+    for silent in ("lighting", "bell_tower", "observation", "cooling", "lightning_protection"):
+        assert kinds({"man_made": "tower", "tower:type": silent}) == []
+    assert kinds({"man_made": "tower"}) == []  # a castle ruin as likely as a relay
+    assert kinds({"man_made": "mast"}) == ["comms"]
+    assert kinds({"man_made": "tower", "tower:type": "observation",
+                  "communication:television": "dvb-t2"}) == ["tv"]  # fmt: skip
+    assert kinds({"man_made": "mast", "communication:lte": "yes"}) == ["mobile"]
+    assert kinds({"man_made": "mast", "communication:mobile_phone": "no"}) == ["comms"]
+    assert kinds({"man_made": "monitoring_station", "monitoring:water_level": "yes"}) == []
+
+
+def test_a_query_that_ran_out_of_time_is_not_an_empty_area(tmp_path):
+    late = {"elements": [], "remark": 'runtime error: Query timed out in "query" at line 3'}
+    with pytest.raises(ValueError, match="smaller"):
+        store.fetch_area(tmp_path, LAT, LON, 15_000, lambda box: late)
+    assert store.areas(tmp_path) == []
+
+
+def test_a_busy_server_is_followed_by_another_one(monkeypatch):
+    monkeypatch.delenv("SDRDSP_OVERPASS", raising=False)
+    asked = []
+
+    def flaky(req, timeout=0):
+        asked.append(req.full_url)
+        if len(asked) == 1:
+            raise urllib.error.HTTPError(req.full_url, 504, "busy", {}, None)
+        if len(asked) == 2:
+            raise urllib.error.URLError("Network is unreachable")
+        if len(asked) == 3:
+            return Reply(b'{"elements": [], "remark": "runtime error: timed out"}')
+        return Reply(b'{"elements": [1]}')
+
+    got = sources.fetch_overpass((0, 0, 1, 1), flaky, pause=0)
+    assert got == {"elements": [1]} and asked == [*sources.OVERPASS_SERVERS] * 2
+    assert got.server == "overpass.private.coffee"
+
+
+def test_your_own_overpass_server_is_the_only_one_asked(monkeypatch):
+    monkeypatch.setenv("SDRDSP_OVERPASS", "https://overpass.example/api/interpreter")
+    asked = []
+
+    def down(req, timeout=0):
+        asked.append(req.full_url)
+        raise urllib.error.URLError("down")
+
+    with pytest.raises(OSError):
+        sources.fetch_overpass((0, 0, 1, 1), down, pause=0)
+    assert set(asked) == {"https://overpass.example/api/interpreter"}
+
+
+def test_overpass_answers_are_bounded(monkeypatch):
+    monkeypatch.setattr(sources, "MAX_OVERPASS_BYTES", 100)
+    with pytest.raises(ValueError, match="smaller"):
+        sources.fetch_overpass((0, 0, 1, 1), lambda r, timeout=0: Reply(b" " * 200), pause=0)
+
+
+def test_retries_end_before_the_dashboard_gives_up():
+    clock = [0.0]
+
+    def slow(req, timeout=0):
+        clock[0] += timeout
+        raise TimeoutError
+
+    with pytest.raises(OSError):
+        sources.fetch_overpass(
+            (0, 0, 1, 1), slow, pause=1, clock=lambda: clock[0],
+            sleep=lambda s: clock.__setitem__(0, clock[0] + s),
+        )  # fmt: skip
+    assert clock[0] <= 280  # sdrbox stops the worker at 300 s

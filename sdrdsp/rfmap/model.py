@@ -53,6 +53,14 @@ WIFI_TYPICAL = {"quiet rural": 1.0, "rural": 30.0, "residential": 1000.0, "city"
 WIFI_BANDS = ((2.4e9, 2.5e9), (5.15e9, 5.85e9))
 CITY_LANDUSE = {"industrial", "commercial", "retail"}
 MAX_VISIBILITY_MASKS = 4096
+# A transmitter weaker than this everywhere on the map changes nothing: the
+# front end starts to suffer at -45 dBm in total, a channel is taken at -85.
+FAINT_DBM = -65.0
+FAINT_INBAND_DBM = -110.0
+# Base stations are built low and tilted down for a cell of a few km. Beyond
+# their near surroundings they fade with 35 dB per decade, not 20.
+MOBILE_NEAR_M = 300.0
+MOBILE_EXTRA_DB = 15.0
 
 
 def _check_mask_capacity(used: int) -> None:
@@ -118,6 +126,41 @@ def _strong(emitter: dict) -> bool:
     )
 
 
+def _power(e: dict, dist: np.ndarray) -> np.ndarray:
+    """Received power (dBm, isotropic antenna, at the transmitter's own
+    frequency) without terrain."""
+    d = np.maximum(dist, 30.0)
+    f = float(np.mean(e["bands"][0]))
+    p = e.get("eirp_dbm", 50.0) - 20 * np.log10(4 * math.pi * d * f / 299_792_458.0)
+    if e["kind"] == "mobile":
+        p = p - MOBILE_EXTRA_DB * np.log10(np.maximum(d / MOBILE_NEAR_M, 1.0))
+    return p
+
+
+def _shaded(e: dict) -> bool:
+    """Whether terrain shadows are worth working out. Not for base stations:
+    there are thousands, each for its own surroundings."""
+    return e["kind"] != "mobile"
+
+
+def relevant(scene: Scene, lat0: float, lon0: float, radius: float, freq: float) -> list[dict]:
+    """The transmitters that can matter on this map at this frequency."""
+    xy = _local(lat0, lon0)
+    out = []
+    for e in scene.emitters:
+        on_band = _on_band(e, freq)
+        if not (on_band or _strong(e)):
+            continue
+        ex, ey = (abs(float(v)) for v in xy(e["lat"], e["lon"]))
+        nearest = np.array(math.hypot(max(ex - radius, 0), max(ey - radius, 0)))
+        level = float(_power(e, nearest))
+        if on_band:
+            level += 20 * math.log10(float(np.mean(e["bands"][0])) / freq)
+        if level >= (FAINT_INBAND_DBM if on_band else FAINT_DBM):
+            out.append(e)
+    return out
+
+
 def check_visibility(scene: Scene, lat0: float, lon0: float, radius: float, grids) -> None:
     """Price every distinct site/grid before reading a single terrain profile.
 
@@ -128,11 +171,9 @@ def check_visibility(scene: Scene, lat0: float, lon0: float, radius: float, grid
     seen = set()
     for cells, freqs in grids:
         lat, lon = grid_around(lat0, lon0, radius, cells)
-        for e in scene.emitters:
-            if not (_strong(e) or any(_on_band(e, freq) for freq in freqs)):
-                continue
+        for e in (e for freq in freqs for e in relevant(scene, lat0, lon0, radius, freq)):
             key = (e["lat"], e["lon"], cells)
-            if key in seen:
+            if key in seen or not _shaded(e):
                 continue
             _check_mask_capacity(len(seen))
             dist = distance_m(e["lat"], e["lon"], lat, lon)
@@ -222,6 +263,8 @@ def line_noise_db(kind: str, kv: float, dist_m, freq: float) -> np.ndarray:
         k, slope = 32.0, 15.0  # pantograph arcing reaches higher in frequency
     elif kind == "substation":
         k, slope = 30.0, 20.0
+    elif kind in ("wind_turbine", "solar_plant"):
+        k, slope = 28.0, 15.0  # power electronics: switching noise, strongest on HF
     else:
         k = 42.0 if kv >= 220 else (34.0 if kv >= 100 else 24.0)
         slope = 20.0
@@ -296,24 +339,18 @@ def build(scene: Scene, lat0: float, lon0: float, freq: float, radius: float = 1
     # Transmitters: in-band power and front-end overload.
     inband = np.full(LA.shape, -200.0)
     overload = np.full(LA.shape, -200.0)
-    for e in scene.emitters:
-        bands = e.get("bands", [])
-        on_band = _on_band(e, freq)
-        strong = _strong(e)
-        if not (on_band or strong):
-            continue
+    for e in relevant(scene, lat0, lon0, radius, freq):
         ex, ey = xy(e["lat"], e["lon"])
-        d = np.maximum(np.hypot(px - ex, py - ey), 30.0)
-        f_e = float(np.mean(bands[0]))
-        p = e.get("eirp_dbm", 50.0) - 20 * np.log10(4 * math.pi * d * f_e / 299_792_458.0)
-        if visibility is not None:
+        p = _power(e, np.hypot(px - ex, py - ey))
+        if visibility is not None and _shaded(e):
             site = (e["lat"], e["lon"], emitter_agl)
             vis = visibility.mask(site, (lat0, lon0, radius, cells), LA, LO, rx_agl)
             p = np.where(vis, p, p - 25.0)  # rough diffraction shadow
-        if on_band:
-            pf = p + 20 * math.log10(f_e / freq)  # same EIRP at the receive frequency
+        if _on_band(e, freq):
+            # Same EIRP at the receive frequency.
+            pf = p + 20 * math.log10(float(np.mean(e["bands"][0])) / freq)
             inband = np.maximum(inband, pf)
-        if strong:
+        if _strong(e):
             overload = _psum(overload, p)
 
     wifi, counted = _wifi_density(scene, cat, LA, LO, (px, py), xy, cell)
@@ -333,7 +370,7 @@ def _wifi_band(freq: float) -> bool:
     return any(lo <= freq <= hi for lo, hi in WIFI_BANDS)
 
 
-def _typical_wifi(scene: Scene, cat: np.ndarray, LA: np.ndarray, LO: np.ndarray) -> np.ndarray:
+def _typical_wifi(scene: Scene, cat: np.ndarray, lat: np.ndarray, lon: np.ndarray) -> np.ndarray:
     """Networks per km2 by land use, NaN where the land use is not known."""
     names = {v: k for k, v in CATEGORY_CODE.items()}
     typical = np.array([WIFI_TYPICAL[names[c]] for c in range(len(names))])[cat]
@@ -342,7 +379,7 @@ def _typical_wifi(scene: Scene, cat: np.ndarray, LA: np.ndarray, LO: np.ndarray)
     else:
         known = np.zeros(cat.shape, bool)
         for south, west, north, east in scene.covered:
-            known |= (LA >= south) & (LA <= north) & (LO >= west) & (LO <= east)
+            known |= (lat >= south) & (lat <= north) & (lon >= west) & (lon <= east)
     return np.where(known, typical, np.nan)
 
 
@@ -391,9 +428,7 @@ def score_of(noise, overload, inband, freq: float) -> np.ndarray:
     occupied = (
         np.clip((inband + 90) / 30, 0, 1) if _wifi_band(freq) else np.where(inband > -85, 0.3, 0.0)
     )
-    penalty = (
-        np.clip((noise - floor) / 20, 0, 1.5) + np.clip((overload + 45) / 30, 0, 1) + occupied
-    )
+    penalty = np.clip((noise - floor) / 20, 0, 1.5) + np.clip((overload + 45) / 30, 0, 1) + occupied
     return np.clip(1 - penalty / 2, 0, 1)
 
 
