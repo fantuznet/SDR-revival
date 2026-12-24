@@ -162,6 +162,18 @@ def test_monitor_refuses_what_cannot_run(box, body, code, why):
     assert r.status_code == code and why in r.json()["detail"], r.text
 
 
+def test_monitor_takes_the_radio_over_like_every_start_button(box):
+    m = box.manager
+    m.start_station("watch-2m")
+    r = box.post("/api/dmr/listen", json={"device": "nesdr"})
+    assert r.status_code == 200, r.text
+    active = [job.name for job in m.supervisor.active_on(m.device_key("nesdr"))]
+    assert active == ["invent-dmr@nesdr"]
+    m.start_station("watch-2m")  # and gives it back the same way
+    (run,) = box.get("/api/dmr").json()["running"]
+    assert run["state"] == "stopped"
+
+
 def test_without_a_message_store(box):
     box.manager.message_store = None
     got = box.get("/api/dmr").json()

@@ -20,6 +20,7 @@
               title="Centre of the slice, e.g. 438.8M (amateur repeater outputs 438.2-439.425 MHz)">
           </div>
           <div class="row"><button class="primary" id="dmr-start" disabled>Monitor</button><button id="dmr-stop" disabled>Stop</button></div>
+          <div class="muted small" style="margin-top:6px"><b>Monitor</b> takes the radio over from the job it runs now.</div>
           <div class="small" id="dmr-live"></div>
         </div>
         <div class="job" style="margin:0">

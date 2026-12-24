@@ -72,7 +72,9 @@ The **DMR networks** panel on the Decoders page:
 
 * **Monitor live**: pick a radio and the centre of a band slice (default
   438.8 MHz, the amateur 70 cm repeater outputs), then press **Monitor**.
-  The radio runs the [`dmr` experiment](inventions.md#dmr) until **Stop**.
+  It takes the radio over from the job it runs now, like every Start
+  button. The radio runs the [`dmr` experiment](inventions.md#dmr) until
+  **Stop**.
   The line below shows which slice it hears and when the last scan came.
 * **Channels heard live** lists every channel of the last hour, day or
   week: the facts above, the time voice and data were on the air in each
