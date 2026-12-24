@@ -45,7 +45,7 @@
     </div>`;
   document.getElementById("panels-main").appendChild(box);
   const $ = (id) => document.getElementById(id);
-  const when = (t) => (sdrbox.when ? sdrbox.when(t) : new Date(t * 1000).toLocaleString());
+  const when = (t, o) => (sdrbox.when ? sdrbox.when(t, o) : new Date(t * 1000).toLocaleString());
   const pct = (v) => (Number.isFinite(v) ? `${Math.round(v * 100)} %` : "");
   const mhz = (f) => (f / 1e6).toFixed(5);
   let last = 0, state = null, filesAt = 0, freqSet = false;
@@ -89,6 +89,15 @@
       (rows.length ? `<div style="max-height:240px;overflow:auto"><table>${carrierTable(rows, false)}</table></div>` : `<div class="muted small">No TETRA carrier found.</div>`);
   }
 
+  // What a running monitor really receives (a radio may cover less than asked), or why it does not.
+  function word(r, latest) {
+    const w = ["running", "starting", "restarting"].includes(r.state) && (latest || {})[r.station];
+    if (!w) return "";
+    const at = when(w.time, {seconds: true});
+    return w.note ? ` · no scan at ${at}: ${w.note}`
+      : ` · hears ${(w.low_hz / 1e6).toFixed(2)}-${(w.high_hz / 1e6).toFixed(2)} MHz, last scan ${at}`;
+  }
+
   function render(res) {
     state = res;
     if (!freqSet) { $("tt-freq").value = (res.default_hz / 1e6) + "M"; freqSet = true; }
@@ -103,7 +112,7 @@
     const live = res.running.filter((r) => ["running", "starting", "restarting"].includes(r.state));
     $("tt-live").innerHTML = res.running.length
       ? res.running.map((r) => `<div><span class="dot ${r.state === "running" ? "ok" : r.state === "failed" ? "fail" : "warn"}"></span>
-          ${esc(r.station)} · ${esc(hz(r.freq))} · ${esc(r.state)}</div>`).join("")
+          ${esc(r.station)} · ${esc(hz(r.freq))} · ${esc(r.state + word(r, res.latest))}</div>`).join("")
       : `<span class="muted">No TETRA monitor running.</span>`;
     $("tt-stop").disabled = !live.length;
     $("tt-cancel").hidden = !res.scanning;
@@ -113,7 +122,7 @@
       $("tt-carriers").innerHTML = `<tr><td class="empty">The message store is off (--no-store): live results are not kept.</td></tr>`;
       return;
     }
-    $("tt-count").textContent = res.blocks ? `${res.blocks}${res.capped ? "+" : ""} scans` : "";
+    $("tt-count").textContent = res.scans ? `${res.scans} scan${res.scans === 1 ? "" : "s"}${res.capped ? ", not all carriers shown" : ""}` : "";
     $("tt-nets").innerHTML = res.networks.length
       ? "<tr><th>Network</th><th>Country</th><th>Carriers</th><th>Location areas</th><th>Air encryption offered</th></tr>" +
         res.networks.map((n) => `<tr><td>${esc(n.network)}</td><td class="small">${esc(n.country || "")}</td><td>${n.carriers}</td>

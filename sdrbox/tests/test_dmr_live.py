@@ -125,7 +125,7 @@ def test_rows_and_events_are_bounded(box, monkeypatch):
     got = box.get("/api/dmr").json()
     assert got["capped"] and len(got["channels"]) == 3
     monkeypatch.setattr(dmr_heard, "MAX_CHANNELS", 300)
-    monkeypatch.setattr(dmr_heard, "MAX_EVENTS", 2)
+    monkeypatch.setattr(monitors, "MAX_EVENTS", 2)
     for _ in range(3):
         store.add("s", _block(), now)
     got = box.get("/api/dmr").json()

@@ -162,6 +162,14 @@ def test_scan_finds_neighbouring_carriers_and_networks():
     assert ppm and all(abs(p - 1700 / 420e6 * 1e6) < 0.2 for p in ppm)
 
 
+def test_carrier_under_the_spike_of_a_zero_if_radio():
+    """The live monitor tunes the middle of the slice, where such a radio adds a constant."""
+    cells = [(synth.Cell(mcc=228, dl_hz=420e6), 0.0), (synth.Cell(mcc=208, dl_hz=420.05e6), 0.0)]
+    x = synth.scene(cells, 420e6, rate=1.024e6, seconds=1.5) + 0.5 * np.exp(1j)
+    res = scan.scan_iq(x, 1.024e6, 420e6)
+    assert {c["network"]["mcc"] for c in res["carriers"] if c.get("network")} == {208, 228}
+
+
 def test_scan_counts_a_cell_once_however_many_carriers_it_has(monkeypatch):
     def carrier(y, rate, freq, **_kw):
         main = 426_087_500 if freq < 428e6 else 425_237_500

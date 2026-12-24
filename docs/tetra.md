@@ -83,8 +83,8 @@ flowchart LR
 Budgets: a single-carrier decode reads at most 120 s of a recording, in
 24-slot chunks; a scan decodes at most 16 channels (`--max`, up to 64),
 strongest first, from 4 s; the generator writes at most 60 s and 40 M
-samples; the panel keeps at most 200 carrier rows from the newest 2000
-live scans.
+samples; the panel reads the message store one hour at a time (at most
+10 000 results per hour, 7 days) and keeps at most 200 carrier rows.
 
 ## Use
 
@@ -150,8 +150,11 @@ comparison report for local restrictions before sharing. See the
 The **TETRA networks** panel on the Decoders page:
 
 * **Monitor live**: pick a radio and a centre frequency (default 420 MHz).
-  The radio runs the `tetra` experiment. Its results go into the message
-  store and the panel folds them into one row per carrier.
+  The radio runs the `tetra` experiment, tuned to the middle of the slice.
+  Its results go into the message store and the panel folds them into one
+  row per carrier. "Last day" really covers the day, however many scans
+  were made since. Beside a running monitor the panel shows which slice the
+  radio really received, which depends on its sample rate.
 * **Scan a recording** from the data folder.
 * **Self-test**: two made-up networks, three carriers, one encrypted.
 

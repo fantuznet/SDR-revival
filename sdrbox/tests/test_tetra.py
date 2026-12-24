@@ -18,7 +18,7 @@ from sdrbox.store import Store
 from sdrbox.supervisor import Supervisor
 
 from sdrbox import config as cfg
-from sdrbox import tetra
+from sdrbox import monitors, tetra
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -49,8 +49,9 @@ def box(example_config_path, tmp_path):
         m.shutdown()
 
 
-def _block(carriers):
-    return {"event": "invent", "name": "tetra", "freq": 420e6, "result": {"carriers": carriers}}
+def _block(carriers, freq=420e6, rate=2.4e6):
+    result = {"carriers": carriers}
+    return {"event": "invent", "name": "tetra", "freq": freq, "rate": rate, "result": result}
 
 
 def _carrier(f, net="228-12", la=7, enc="clear: no air-interface encryption offered or seen"):
@@ -78,7 +79,7 @@ def test_live_results_fold_into_carriers_and_networks(box):
     store.add(st, _block([_carrier(419406250, net="208-2", la=300)]), now - 3 * 86400)
     store.add(st, {"event": "invent", "name": "meteors", "result": {"carriers": []}}, now)
     res = box.get("/api/tetra").json()
-    assert res["store"] and res["blocks"] == 2 and res["hours"] == 24
+    assert res["store"] and res["scans"] == 2 and res["hours"] == 24
     rows = {r["frequency_hz"]: r for r in res["carriers"]}
     assert set(rows) == {420_112_500, 420_512_500}  # snapped to the raster
     assert rows[420_112_500]["heard"] == 2 and rows[420_112_500]["last"] == pytest.approx(now - 60)
@@ -94,6 +95,29 @@ def test_live_results_fold_into_carriers_and_networks(box):
     week = box.get("/api/tetra?hours=168").json()
     assert {n["network"] for n in week["networks"]} == {"228-12", "208-2"}
     assert any("secrecy" in n for n in res["notes"])
+
+
+def test_a_day_lists_what_was_heard_hours_ago_while_the_monitor_runs(box, monkeypatch):
+    """A radio scans 1,440 times an hour: the newest results alone reach back 80 minutes."""
+    store, now = box.manager.message_store, 1_800_000_000.0
+    monkeypatch.setattr(tetra.time, "time", lambda: now)
+    monkeypatch.setattr(monitors, "MAX_EVENTS", 20)  # per hour
+    st = "invent-tetra@hackrf"
+    store.add(st, _block([_carrier(420_112_500)]), now - 10 * 3600)
+    for hour in range(9):
+        for k in range(15):
+            store.add(st, _block([]), now - hour * 3600 - 200 * k - 5)
+    store.add(st, _block([_carrier(424_512_500)], freq=424.4e6, rate=2.048e6), now - 2)
+    res = box.get("/api/tetra").json()
+    assert [r["frequency_hz"] for r in res["carriers"]] == [420_112_500, 424_512_500]
+    assert res["scans"] == 137 and not res["capped"]
+    # What the radio really received, not only what was asked for.
+    assert res["latest"] == {st: {"time": now - 2, "low_hz": 423.376e6, "high_hz": 425.424e6}}
+    assert box.get("/api/tetra?hours=9999").json()["hours"] == 168
+    store.add(st, {"event": "invent", "name": "tetra", "error": "no samples"}, now - 1)
+    res = box.get("/api/tetra").json()
+    assert res["latest"] == {st: {"time": now - 1, "note": "no samples"}}
+    assert res["scans"] == 137
 
 
 def test_no_store_still_answers(box):
@@ -161,9 +185,9 @@ def test_scan_a_recording_from_the_data_folder(box, tmp_path):
     assert box.post("/api/tetra/cancel").json() == {"cancelled": False}
 
 
-def test_fold_caps_the_rows():
-    events = [
-        {"time": 1.0, "data": {"result": {"carriers": [_carrier(400e6 + k * 25e3)]}}}
-        for k in range(tetra.MAX_CARRIERS + 20)
-    ]
-    assert len(tetra.fold(events)) == tetra.MAX_CARRIERS
+def test_rows_are_bounded_and_the_answer_says_so(box, monkeypatch):
+    monkeypatch.setattr(tetra, "MAX_CARRIERS", 5)
+    many = [_carrier(400e6 + k * 25e3) for k in range(8)]
+    box.manager.message_store.add("s", _block(many), time.time() - 5)
+    res = box.get("/api/tetra").json()
+    assert len(res["carriers"]) == 5 and res["capped"]

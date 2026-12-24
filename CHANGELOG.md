@@ -33,6 +33,12 @@ cut one: [docs/releasing.md](docs/releasing.md).
   ([#242](https://github.com/fantuznet/SDR-revival/issues/242)).
 - `sdrbox profile packages` without root said nothing useful and ended in an
   error trace when packages were waiting. It now says to use `sudo`.
+- **TETRA networks: "last day" shows the whole day.** The panel read only the
+  newest 2,000 scans, about 80 minutes of one radio. It now reads hour by
+  hour like the DMR panel, and says which slice each radio really received.
+  A carrier in the middle of the slice is no longer hidden by the spike of a
+  zero-IF radio ([docs/tetra.md](docs/tetra.md#dashboard),
+  [#245](https://github.com/fantuznet/SDR-revival/issues/245)).
 - For developers: the tests that failed on a real Debian 13 box pass there
   ([#261](https://github.com/fantuznet/SDR-revival/issues/261)).
 

@@ -90,8 +90,13 @@ LIVE: dict[str, Live] = {
     "presence": Live("iq", 433.92e6, 8000, 60, hint="any steady carrier crossing the room"),
     "navaids": Live("iq", 113.0e6, 48000, 10, hint="a VOR (108-118 MHz) centred"),
     "trunk-id": Live("iq", 446.00625e6, 96000, 5, hint="one PMR/trunked channel centred"),
-    "tetra": Live(
-        "iq", 420e6, 2.4e6, 2.5, hint="a slice of a TETRA band (410-430 MHz civil networks)"
+    "tetra": Live(  # like dmr
+        "iq",
+        420e6,
+        2.4e6,
+        2.5,
+        hint="a slice of a TETRA band (410-430 MHz civil networks)",
+        centred=True,
     ),
     "dmr": Live(  # the scan takes the DC spike out itself
         "iq",

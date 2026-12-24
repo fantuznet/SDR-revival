@@ -79,6 +79,8 @@ def candidates(x: np.ndarray, rate: float, centre_hz: float) -> list[tuple[float
 
 def scan_iq(x: np.ndarray, rate: float, centre_hz: float, max_carriers: int = MAX_CARRIERS):
     x = np.asarray(x)
+    if len(x):  # zero-IF radios add a constant: a spike on the carrier in the middle
+        x = x - np.complex64(x.mean(dtype=complex))
     cands = candidates(x, rate, centre_hz)
     piece = x[: int(DECODE_SECONDS * rate)]
     spec = np.fft.fft(piece) if len(piece) else piece

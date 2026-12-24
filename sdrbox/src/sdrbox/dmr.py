@@ -122,7 +122,7 @@ def make_extension(args, config, manager):
 
             @app.get("/api/dmr")
             def live(hours: float = 24.0):
-                hours = max(0.1, min(hours, dmr_heard.MAX_HOURS))
+                hours = max(0.1, min(hours, monitors.MAX_HOURS))
                 store = getattr(manager, "message_store", None)
                 return {
                     "default_hz": DEFAULT_HZ,

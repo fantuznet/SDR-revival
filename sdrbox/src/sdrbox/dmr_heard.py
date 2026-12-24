@@ -1,21 +1,19 @@
 """DMR channels heard live: the monitor's results in the message store, one row per channel.
 
 Many repeaters transmit only while somebody talks, so the channels of a day
-are spread over tens of thousands of results. They are read one clock hour at
-a time, and a finished hour is read only once.
+are spread over tens of thousands of results (`monitors.Heard` reads them).
 """
 
 from __future__ import annotations
 
-import threading
+from collections.abc import Iterator
 from typing import Any
 
-MAX_EVENTS = 10_000  # stored results read per hour, newest first
+from . import monitors
+
 MAX_CHANNELS = 300
-MAX_HOURS = 24 * 7
 SAME_HZ = 4_500  # channels are at least 9 kHz apart; a warming radio drifts less than this
 BURST_S = 0.06  # each time slot comes round every 60 ms
-SETTLE_S = 60  # results may reach the store a moment after the hour ends
 TYPES = ("simplex", "conventional", "manufacturer", "tier3")  # weakest evidence first
 
 
@@ -92,32 +90,8 @@ def _add(rows: dict[int, dict], row: dict) -> bool:
     return True
 
 
-def _fold(found: dict) -> dict:
-    """Stored results of one period: channels, scans and the newest word of each station."""
-    rows: dict[int, dict] = {}
-    out = {"scans": 0, "capped": found["total"] > len(found["items"]), "latest": {}}
-    for m in found["items"]:
-        d = m["data"]
-        if d.get("event") != "invent" or d.get("name") != "dmr":
-            continue
-        if trouble := d.get("error") or d.get("why"):  # a failed block, or paused while sending
-            out["latest"].setdefault(m["station"], {"time": m["time"], "note": str(trouble)[:200]})
-        result = d.get("result")
-        if not isinstance(result, dict):
-            continue
-        out["scans"] += 1
-        try:
-            half = d["rate"] / 2
-            out["latest"].setdefault(
-                m["station"],
-                {"time": m["time"], "low_hz": d["freq"] - half, "high_hz": d["freq"] + half},
-            )
-            for ch in result["channels"]:
-                out["capped"] |= not _add(rows, _sighting(ch, m["time"], m["station"]))
-        except (KeyError, TypeError, ValueError, AttributeError):
-            continue  # not written by this version of the experiment
-    out["rows"] = list(rows.values())
-    return out
+def _sightings(result: dict, when: float, station: str) -> Iterator[dict]:
+    return (_sighting(ch, when, station) for ch in result["channels"])
 
 
 def networks(rows: list[dict]) -> list[dict]:
@@ -138,55 +112,19 @@ def networks(rows: list[dict]) -> list[dict]:
     return [{**net, "sites": sorted(net["sites"])} for _, net in sorted(nets.items())]
 
 
-class Heard:
+class Heard(monitors.Heard):
     """Channels heard in the last hours, from the message store."""
 
     def __init__(self):
-        self._lock = threading.Lock()
-        self._done: dict[int, dict] = {}  # finished clock hours
-
-    def _hour(self, store: Any, hour: int, since: float, now: float) -> dict:
-        whole = since <= hour * 3600 and now >= (hour + 1) * 3600 + SETTLE_S
-        if whole and hour in self._done:
-            return self._done[hour]
-        part = _fold(
-            store.search(
-                kind="other",
-                since=max(since, hour * 3600),
-                until=(hour + 1) * 3600,
-                limit=MAX_EVENTS,
-            )
-        )
-        if whole:
-            self._done[hour] = part
-        return part
+        super().__init__("dmr", _sightings, _add)
 
     def read(self, store: Any, hours: float, now: float) -> dict:
-        since = now - min(hours, MAX_HOURS) * 3600
-        rows: dict[int, dict] = {}
-        scans, capped, latest = 0, False, {}
-        with self._lock:
-            newest = int(now // 3600)
-            self._done = {h: p for h, p in self._done.items() if h >= newest - MAX_HOURS - 1}
-            for hour in range(newest, int(since // 3600) - 1, -1):
-                part = self._hour(store, hour, since, now)
-                scans += part["scans"]
-                capped |= part["capped"]
-                for station, word in part["latest"].items():
-                    latest.setdefault(station, word)
-                for row in part["rows"]:
-                    capped |= not _add(rows, row)
-        channels = [{k: v for k, v in r.items() if k != "anchor"} for r in rows.values()]
+        found = super().read(store, hours, now)
+        channels = [{k: v for k, v in r.items() if k != "anchor"} for r in found.pop("rows")]
         channels.sort(key=lambda r: r["frequency_hz"])
         for ch in channels:
             ch["calls"] = {
                 slot: {kind: round(s, 1) for kind, s in use.items()}
                 for slot, use in sorted(ch["calls"].items())
             }
-        return {
-            "scans": scans,
-            "capped": capped,
-            "latest": latest,
-            "channels": channels,
-            "networks": networks(channels),
-        }
+        return {**found, "channels": channels, "networks": networks(channels)}
