@@ -2025,7 +2025,8 @@
       if (inflight !== ctl) return;  // a newer request took over
       waitingForTerrain = false;
       $("rm-busy").hidden = true;
-      if (r.status === 499) return clearMap("Cancelled.");
+      // This page did not cancel, or it would not be waiting for the answer.
+      if (r.status === 499) return clearMap("Stopped: another page asked this box for a map, and it calculates one at a time. To get yours, press Show.");
       if (!r.ok) {
         const reason = (await r.json().catch(() => ({}))).detail || r.statusText;
         if (inflight !== ctl) return;
