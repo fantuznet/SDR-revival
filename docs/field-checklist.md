@@ -1,4 +1,4 @@
-# Field checklist for clock, listener and TETRA tests
+# Field checklist for clock, listener, TETRA and DMR tests
 
 Use one copy per run. The baseline is SDR box 0.19.1. Steps labelled **0.20**
 use the new controller or DSP tools. Record the exact build tested. Mark each result **pass**, **fail**, **inconclusive** or
@@ -136,6 +136,24 @@ serial in place of `SERIAL`. Keep simulation off for physical checks.
   with a saved scan to compare individual carriers. If the reference is unverified,
   report the frequency result as inconclusive. Keep only permitted
   broadcast metadata in the report.
+
+## 5. Check the DMR scan on a known repeater
+
+[Known repeater #235](https://github.com/fantuznet/sdr-revival/issues/235) ·
+[DMR guide](dmr.md)
+
+This needs a build newer than 0.20.0. It uses recordings only and does
+not add live DMR reception.
+
+- [ ] Run **Decoders → DMR networks → Run self-test** for a synthetic
+  baseline.
+- [ ] Record 3–4 seconds around an amateur DMR repeater while it is in
+  use. Look up its frequency and colour code beforehand.
+- [ ] Select **Find channels**. The repeater must appear at its frequency
+  with the published colour code. Compare the busy time slot with a DMR
+  radio.
+- [ ] Record radio, gain, sample rate, level and readable share. Keep the
+  recording private and report only these numbers.
 
 ## Deferred tests
 

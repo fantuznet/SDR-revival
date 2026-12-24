@@ -1,4 +1,6 @@
-"""A short made-up downlink, kept in memory. No transmitter or real traffic."""
+"""Made-up downlinks, kept in memory. No transmitter or real traffic."""
+
+from io import BytesIO
 
 import numpy as np
 
@@ -31,3 +33,41 @@ def fixture() -> tuple[np.ndarray, int]:
 def demo() -> dict:
     iq, rate = fixture()
     return analyse(iq, rate, 438_500_000, "synthetic")
+
+
+def networks_demo(seed: int = 1) -> dict:
+    """Six channels of four operators in one 2 MHz recording, found from scratch."""
+    from . import networks, synth
+    from .link import SystemCode
+
+    home = SystemCode(1, 31, 5)  # a small Tier III network, number 31, site 5
+    centre, rate = 438_800_000.0, 2_048_000
+    made_up = [
+        synth.Channel(438.2e6, 3, ("control", "idle"), system=home),
+        synth.Channel(438.225e6, 3, ("encrypted", "voice"), system=home, fid=0x10, level_db=-4),
+        synth.Channel(438.7e6, 7, ("voice", "idle")),
+        synth.Channel(438.7125e6, 4, ("idle", "data"), level_db=-8),
+        synth.Channel(439.1e6, 12, ("control", "idle"), fid=0x68, level_db=-12),
+        synth.Channel(439.5e6, 1, ("voice", "idle"), mode="mobile", level_db=-6),
+    ]
+    x = synth.scene(made_up, centre, rate, 2.0, snr_db=25, seed=seed)
+    x *= np.exp((2j * np.pi * 900 / rate) * np.arange(len(x)))  # a radio 2 ppm off
+    raw = np.rint(x.view(np.float32) * 30_000).astype("<i2").tobytes()
+    out = networks._survey(BytesIO(raw), len(x), 4, "ci16_le", rate, centre, 32)
+
+    def field(hz, name):
+        near = [c for c in out["channels"] if abs(c["frequency_hz"] - hz) < 3_000]
+        return near[0][name] if near else None
+
+    out["source"] = "synthetic"
+    out["checks"] = {
+        "six_channels": len(out["channels"]) == len(made_up),
+        "colour_codes": [c["colour_code"] for c in out["channels"]] == [c.colour for c in made_up],
+        "one_tier3_network": [(n["net"], n["sites"]) for n in out["networks"]] == [(31, [5])],
+        "encrypted_call_seen": field(438.225e6, "encryption") == "mixed",
+        "clear_call_seen": field(438.7e6, "encryption") == "clear",
+        "manufacturer_seen": field(439.1e6, "makers") == ["Hytera"],
+        "simplex_seen": field(439.5e6, "type") == "simplex",
+    }
+    out["ok"] = all(out["checks"].values())
+    return out
