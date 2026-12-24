@@ -360,7 +360,10 @@ def _readsb_bladerf(
     if lna == "unified":
         gain = "set agc rx off; set gain rx 35"
     else:
-        gain = f"set lnagain {BLADERF_LNA_DB[lna]}; set rxvga1 {vga1}; set rxvga2 {vga2}"
+        # The bladeRF 1 adds a DC offset about ten times the noise, which hides most
+        # frames. `cal dc rx` measures and removes it in about a second. It never
+        # enables the transmitter; `cal lms` and `cal dc rxtx` do.
+        gain = f"set lnagain {BLADERF_LNA_DB[lna]}; set rxvga1 {vga1}; set rxvga2 {vga2}; cal dc rx"
     receive = "; ".join(
         [
             # Before tuning: the board's switches may still point at the transverter.
