@@ -4,6 +4,7 @@ import json
 import os
 import shutil
 import subprocess
+import sys
 import textwrap
 import unittest
 from pathlib import Path
@@ -15,6 +16,9 @@ SHA = "1" * 40
 OTHER = "2" * 40
 TAG = "v1.2.3"
 REF = f"refs/tags/{TAG}"
+# The step runs on a Linux runner only, so the Windows bundle's tests skip its
+# shell (same rule as in test_ci_harden.py).
+BASH = shutil.which("bash") if sys.platform.startswith("linux") else None
 MOCK = r"""
 gh() {
   echo "$*" >&2
@@ -60,11 +64,11 @@ class StartRelease(unittest.TestCase):
             TAG=TAG,
         )
         env.update(overrides)
-        if not shutil.which("bash") or not shutil.which("jq"):
-            self.skipTest("release shell fixtures require bash and jq")
+        if not BASH or not shutil.which("jq"):
+            self.skipTest("Linux release step; needs bash and jq")
         body = textwrap.dedent(WRITE.split("run: |\n", 1)[1])
         result = subprocess.run(
-            ["bash", "-c", MOCK + body], env=env, capture_output=True, text=True, timeout=5
+            [BASH, "-c", MOCK + body], env=env, capture_output=True, text=True, timeout=5
         )
         self.assertEqual(result.returncode == 0, success, result.stderr)
         self.assertEqual("workflow run" in result.stderr, success, result.stderr)
