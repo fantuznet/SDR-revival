@@ -280,13 +280,31 @@ installed library.
 
 Debian 13's `bladerf-fpga-hostedx115` package (0.2024.05-1) installs
 `/usr/share/Nuand/bladeRF/hostedx115.rbf` with the SHA-256 of Nuand's
-**v0.14.0**, not the v0.15.3 that goes with its libbladeRF 2.5.0. Ubuntu's
-package was not checked.
+**v0.14.0**. Its libbladeRF 2.5.0 normally selects v0.15.3 in sdrbox.
+Ubuntu's package was not checked.
+
+**x115 owners using timestamped streams should keep a working image.**
+On the [x115 tested in issue 256](https://github.com/fantuznet/SDR-revival/issues/256),
+v0.14.0 and v0.15.3 stalled on USB 2. Switching to USB 3 did not fix
+v0.15.3. The following combinations worked on that radio.
+
+- With Debian 13's libbladeRF 2.5.0 and FX3 2.4.0, v0.11.1 worked on both
+  USB speeds. Issue 256 records the file and SHA-256. For a local copy,
+  use `install --file <path> --sha256 <sum>` after checking Nuand's checksum.
+- With libbladeRF 2.6.0 and FX3 2.6.0, v0.16.0 worked on USB 3. That setup
+  also required rebuilding the SoapySDR bladeRF module against libbladeRF
+  2.6.0. Check the library version inside OpenWebRX+ separately.
+
+For the x115, `status` suppresses upgrade advice when the default is either
+affected build. `install` warns and requires an explicit `--tag` before
+replacing an existing override with one of those builds. A dry run can
+preview the selection. Removing an override may expose Debian's v0.14.0.
 
 ```sh
-sudo sdrbox firmware install bladerf-hosted            # newest that fits libbladeRF: v0.15.3 on Debian 13
-sudo sdrbox firmware install bladerf-hosted --dry-run  # what it would install, and where
-sudo sdrbox firmware install bladerf-hosted --remove   # back to the distribution's file
+sudo sdrbox firmware install bladerf-hosted --dry-run           # check the selection first
+sudo sdrbox firmware install bladerf-hosted                     # install a suitable default
+sudo sdrbox firmware install bladerf-hosted --remove --dry-run  # preview removal
+sudo sdrbox firmware install bladerf-hosted --remove            # remove the override
 ```
 
 `install` downloads the image, checks Nuand's SHA-256, and writes it to
@@ -297,17 +315,6 @@ new image the next time a program opens it with an empty FPGA, so after a
 replug or power cut. The same version rules apply as for `load`: an image
 newer than the installed libbladeRF's release needs `--ignore-bundle`, and an
 FX3 firmware that is too old gets a warning.
-
-On a bladeRF 1, v0.14.0 and v0.15.3 both stop receiving after a fraction
-of a second with the default timestamped stream, at USB 2 and at USB 3 speed
-([issue 256](https://github.com/fantuznet/SDR-revival/issues/256)). v0.16.0
-fixes it, but it needs libbladeRF 2.6.0 and FX3 firmware 2.5.0 or later.
-Debian 13 has libbladeRF 2.5.0; 2.6.0 is Debian's 0.2025.10 package, in
-testing and unstable, and rebuilding that source on Debian 13 works (the
-SoapySDR bladeRF module then needs a rebuild too). With libbladeRF 2.6.0,
-`install` picks v0.16.0. On Debian 13's own packages the older v0.11.1
-receives at full rate: issue 256 gives its file and SHA-256, and
-`install --file <path> --sha256 <sum>` puts it in place.
 
 **A bladeRF 1 can't show which hosted build it runs.** Nuand's bladeRF 1
 FPGA reports version 0.14.0 for v0.14.0, v0.15.0 and v0.15.3: its

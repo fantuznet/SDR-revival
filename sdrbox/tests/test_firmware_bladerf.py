@@ -257,7 +257,10 @@ def test_guard_refuses_what_does_not_fit():
         blade.guard(blade.HOSTED, radio(), v16, "load")
     warn = blade.guard(blade.HOSTED, radio(), v16, "load", ignore_bundle=True)
     assert any("libbladeRF" in w for w in warn)
-    assert blade.guard(blade.HOSTED, radio(fw_version="2.4.0"), v153, "load") == []
+    assert any(
+        "#256" in w for w in blade.guard(blade.HOSTED, radio(fw_version="2.4.0"), v153, "load")
+    )
+    assert blade.guard(blade.HOSTED, radio(size=49, fw_version="2.4.0"), v153, "load") == []
     # FX3: too old for the normal path, too old an image for a 2.0 micro.
     with pytest.raises(fw.FirmwareError, match="bootloader"):
         blade.guard(blade.FX3, radio(fw_version="1.5.0"), blade.FX3.versions[1], "flash")
@@ -635,13 +638,31 @@ def test_status_believes_the_pc_file_not_the_reported_number(pc):
     assert row["fpga_action"] == ""
 
 
-def test_status_asks_to_install_when_the_pc_file_is_old(pc):
-    """Issue 251: Debian 13's hostedx115.rbf is v0.14.0."""
+def test_status_identifies_the_distribution_image_without_suggesting_another_affected_build(pc):
     put(pc.share, OLD)
     run = runner(info(fw_version=FX3_240, fpga="0.14.0 (configured by USB host)"))
     text = status(run)
-    assert "-> newer hosted image: sudo sdrbox firmware install bladerf-hosted" in text
+    assert "#256" in text and "install bladerf-hosted" not in text
     assert f"PC's hosted image: {pc.share / 'hostedx115.rbf'} = v0.14.0" in text
+    # The newer combination tested in #256 still gets a useful upgrade suggestion.
+    text = status(
+        runner(info(fw_version="2.6.0", lib="2.6.0", fpga="0.14.0 (configured by USB host)"))
+    )
+    assert "-> newer hosted image: sudo sdrbox firmware install bladerf-hosted" in text
+
+
+@pytest.mark.parametrize("speed", ["HighSpeed", "SuperSpeed"])
+def test_preserve_working_x115_override_on_both_usb_speeds(pc, speed):
+    # Locally supplied v0.11.1 isn't in the download catalogue.
+    override = put(pc.etc, b"existing image")
+    run = runner(info(fw_version=FX3_240, fpga="0.11.1 (configured by USB host)", speed=speed))
+    row = json.loads(status(run, json=True))["radios"][0]
+    assert row["fpga_action"] == "" and any("#256" in n for n in row["notes"])
+    code, text = install(run, pc.fetch)
+    assert code == 1 and "#256" in text and "--tag" in text
+    assert not pc.fetch.seen and override.read_bytes() == b"existing image"
+    code, text = install(run, pc.fetch, tag="v0.15.3")
+    assert code == 0 and "#256" in text and override.read_bytes() == IMG["x115"]
 
 
 def test_status_with_an_unknown_or_missing_pc_file(pc):
@@ -653,12 +674,17 @@ def test_status_with_an_unknown_or_missing_pc_file(pc):
     (pc.share / "hostedx115.rbf").unlink()
     text = status(runner(info(fw_version=FX3_240, fpga="Unknown (FPGA not loaded)")))
     assert "PC's hosted image: none found" in text
-    assert "-> no hosted image on this PC: sudo sdrbox firmware install bladerf-hosted" in text
+    assert "#256" in text and "install bladerf-hosted" not in text
 
 
 def test_status_of_a_board_that_autoloads_from_flash(pc):
     put(pc.etc, IMG["x115"])
     text = status(runner(info(fw_version="2.2.0", fpga="0.6.0 (configured from SPI flash)")))
+    assert "#256" in text and "erase-autoload" not in text
+    put(pc.etc, NEW)
+    text = status(
+        runner(info(fw_version="2.6.0", lib="2.6.0", fpga="0.6.0 (configured from SPI flash)"))
+    )
     assert "-> newer hosted image: sudo sdrbox firmware erase-autoload" in text
 
 
@@ -687,7 +713,8 @@ def test_install_puts_the_verified_image_where_libbladerf_looks_first(pc):
 def test_install_dry_run_and_refusals(pc):
     run = runner(info(fw_version=FX3_240, fpga="0.14.0 (configured by USB host)"))
     code, text = install(run, pc.fetch, dry_run=True)
-    assert code == 0 and "Dry run" in text and not (pc.etc / "hostedx115.rbf").exists()
+    assert code == 0 and "Dry run" in text and "#256" in text
+    assert not (pc.etc / "hostedx115.rbf").exists()
     code, text = install(run, pc.fetch, tag="v0.16.0")
     assert code == 1 and "--ignore-bundle" in text
     code, text = install(runner(probe=""), pc.fetch)
@@ -719,13 +746,21 @@ def test_install_remove_goes_back_to_the_distribution_file(pc):
     assert code == 0 and "nothing to remove" in text
 
 
-def test_load_says_how_to_keep_the_image(pc):
+def test_install_remove_dry_run_never_touches_the_override(pc):
+    run = runner(info(fw_version=FX3_240))
+    override = put(pc.etc, b"keep this")
+    code, text = install(run, pc.fetch, remove=True, dry_run=True)
+    assert code == 0 and "Dry run" in text and str(override) in text
+    assert override.read_bytes() == b"keep this" and not pc.fetch.seen
+
+
+def test_load_warns_instead_of_recommending_persistence_for_an_affected_image(pc):
     put(pc.share, OLD)
     out = io.StringIO()
     run = runner(info(fw_version=FX3_240, fpga="0.14.0 (configured by USB host)"))
     assert fw.cmd_load(args(), out, run, pc.fetch) == 0
     text = out.getvalue()
-    assert "sudo sdrbox firmware install bladerf-hosted" in text
+    assert "#256" in text and "sudo sdrbox firmware install bladerf-hosted" not in text
     assert "a bladeRF 1 reports v0.15.3 as FPGA 0.14.0" in text
 
 
@@ -736,8 +771,8 @@ def test_install_cli_takes_only_the_hosted_image():
 
 def test_status_spots_an_fpga_that_is_not_the_pc_file(pc):
     """FX3 before 2.3.1 cannot say where the FPGA came from (the x115 seen on 2026-12-24)."""
-    put(pc.share, OLD)
-    text = status(runner(info(fw_version="2.2.0", fpga="0.6.0")))
+    put(pc.share, NEW)
+    text = status(runner(info(fw_version="2.2.0", lib="2.6.0", fpga="0.6.0")))
     assert (
         "-> FPGA 0.6.0 is not the PC's image (stored in flash?): "
         "sudo sdrbox firmware erase-autoload" in text

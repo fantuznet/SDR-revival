@@ -725,6 +725,18 @@ def pick(radios: list[fw.Radio], serial: str | None, notes: Sequence[str] = ()) 
     return found[0]
 
 
+X115_WARNING = (
+    "Timestamped reception stalled on an x115 with hosted v0.14.0 and v0.15.3. "
+    "Changing to USB 3 did not fix v0.15.3. Keep a working image. "
+    "See docs/firmware.md and issue #256."
+)
+
+
+def _affected_hosted(size: str, tag: str) -> bool:
+    # The reported FPGA number alone cannot identify the build (#252).
+    return size == "x115" and tag in {"v0.14.0", "v0.15.3"}
+
+
 def bundle_problem(target: BladeTarget, version: Version, lib: str) -> str:
     """Why this image does not go with the installed libbladeRF; "" if it does."""
     if version.tag == "local" or not lib or not fw._older(lib, version.libbladerf):
@@ -847,6 +859,8 @@ def guard(
         )
     if target.warning:
         warnings.append(target.warning)
+    if target.name == HOSTED.name and _affected_hosted(radio.revision, version.tag):
+        warnings.append(X115_WARNING)
     return warnings
 
 
@@ -905,6 +919,14 @@ def _fpga_advice(r: fw.Radio, newest: Version, pc: PcImage | None) -> tuple[str,
             f"a {BOARD_OF.get(size, 'bladeRF')} reports {' and '.join(same)} both as FPGA "
             f"{r.fpga}; the PC's hosted image says which one it loads"
         )
+    # Don't recommend replacing a working override or erasing a board's
+    # autoload image in favour of an affected file on the PC.
+    if _affected_hosted(size, newest.tag):
+        return "", f"{note} {X115_WARNING}".strip()
+    if pc and _affected_hosted(size, pc.tag):
+        note = X115_WARNING
+        if r.fpga_source != "host":
+            return "", note
     if r.fpga_source == "flash":
         if r.fpga and fw._older(r.fpga, expect):
             return (
@@ -1159,7 +1181,10 @@ def cmd_load(args, out, runner, fetcher, sysfs, proc) -> int:
                 f"Note: a {BOARD_OF.get(radio.revision, 'bladeRF')} reports {tag} as FPGA "
                 f"{said}, so that number does not change.\n"
             )
-        out.write(f"To keep {tag} after a replug: {INSTALL}{' --tag ' + tag if args.tag else ''}\n")
+        if not _affected_hosted(radio.revision, tag):
+            out.write(
+                f"To keep {tag} after a replug: {INSTALL}{' --tag ' + tag if args.tag else ''}\n"
+            )
     return 0
 
 
@@ -1200,6 +1225,10 @@ def cmd_install(args, out, runner, fetcher, sysfs, proc) -> int:
             )
         dest = install_dir() / f"hosted{size}.rbf"
         if args.remove:
+            if args.dry_run:
+                action = "would remove" if dest.exists() else "nothing to remove at"
+                out.write(f"Dry run: {action} {dest}.\n")
+                return 0
             return _uninstall(out, dest, size)
         if args.file:
             version = Version("local", "", {}, "", str(args.file))
@@ -1210,6 +1239,13 @@ def cmd_install(args, out, runner, fetcher, sysfs, proc) -> int:
             if msg and not args.ignore_bundle:
                 raise fw.FirmwareError(msg + " --ignore-bundle goes on anyway.")
             warnings += [msg] if msg else []
+            if _affected_hosted(size, version.tag):
+                if not args.tag and not args.dry_run and dest.exists():
+                    raise fw.FirmwareError(
+                        f"{X115_WARNING} Leaving {dest} unchanged. "
+                        f"Replacing it with this build requires --tag {version.tag}."
+                    )
+                warnings.append(X115_WARNING)
             img = get_image(target, version, size, fetcher, None, args.sha256)
         if radio and radio.revision == size:
             msg = fx3_problem(target, version, radio.firmware)
@@ -1250,9 +1286,8 @@ def cmd_install(args, out, runner, fetcher, sysfs, proc) -> int:
             "still load that one. Remove it, or put this image there.\n"
         )
     out.write(
-        f"Installed {dest}. Programs load it the next time they open a bladeRF whose FPGA "
-        f"is empty: unplug and replug the bladeRF, or `sudo sdrbox firmware load "
-        f"{target.name}` loads it now.\n"
+        f"Installed {dest}. After a replug, libbladeRF looks for the hosted file "
+        "when opening a board with an empty FPGA.\n"
     )
     said = reports(version, size)
     if version.tag != "local" and said != version.tag.lstrip("v"):

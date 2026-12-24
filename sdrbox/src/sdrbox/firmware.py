@@ -1827,7 +1827,7 @@ def add_commands(sub) -> None:
         action="store_true",
         help="remove the image installed here, so libbladeRF goes back to the distribution's",
     )
-    ins.add_argument("--dry-run", action="store_true", help="show what would be installed")
+    ins.add_argument("--dry-run", action="store_true", help="preview installation or removal")
     blade_opts(ins)
     ins.set_defaults(func=cmd_install)
 
