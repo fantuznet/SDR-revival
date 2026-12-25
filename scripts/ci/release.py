@@ -56,8 +56,19 @@ ASSET_LABELS = [
         re.compile(r"^sdrdsp-vulkan_.*_arm64\.deb$"),
         "Optional GPU accelerator for sdrdsp, 64-bit ARM such as the Pi 4 (Vulkan; docs/gpu.md)",
     ),
-    (re.compile(r"^sdrbox-windows-x64-.*\.zip$"), "Portable SDR box bundle for Windows x64"),
-    (re.compile(r"^sdrbox-windows-x64-.*\.zip\.sha256$"), "SHA-256 for the Windows x64 bundle"),
+    (
+        re.compile(r"^sdrbox-windows-x64-.*-setup\.exe$"),
+        "Setup program for Windows 10 and 11, x64 (docs/windows.md)",
+    ),
+    (
+        re.compile(r"^sdrbox-windows-x64-.*-setup\.exe\.sha256$"),
+        "SHA-256 for the Windows setup program",
+    ),
+    (
+        re.compile(r"^sdrbox-windows-x64-.*\.zip$"),
+        "The same for Windows x64 without installing: unzip and run",
+    ),
+    (re.compile(r"^sdrbox-windows-x64-.*\.zip\.sha256$"), "SHA-256 for the Windows x64 zip"),
     (re.compile(r"\.whl$"), "sdrbox wheel, for pip"),
     (re.compile(r"\.tar\.gz$"), "sdrbox source distribution"),
     (
@@ -360,6 +371,8 @@ def verify_release_layout(tag: str, release_data: dict, *, allow_missing_manifes
         "SPDX SBOM": rf"^sdr-box-{version}\.spdx\.json$",
         "Vulkan amd64": rf"^sdrdsp-vulkan_{version}_amd64\.deb$",
         "Vulkan arm64": rf"^sdrdsp-vulkan_{version}_arm64\.deb$",
+        "Windows setup": rf"^sdrbox-windows-x64-{version}-setup\.exe$",
+        "Windows setup checksum": rf"^sdrbox-windows-x64-{version}-setup\.exe\.sha256$",
         "Windows zip": rf"^sdrbox-windows-x64-{version}\.zip$",
         "Windows checksum": rf"^sdrbox-windows-x64-{version}\.zip\.sha256$",
         "Pi Raspberry Pi OS": rf"^sdr-box-{version}-pi-raspios-.+-arm64\.img\.xz$",

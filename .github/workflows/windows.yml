@@ -1,10 +1,12 @@
 name: Windows
 
-# The portable Windows zip (docs/windows.md, packaging/windows/):
+# The Windows downloads, a portable zip and a setup program (docs/windows.md,
+# packaging/windows/):
 # - every CI run (ci.yml calls this; the CI gate requires it): sdrbox tests on
-#   Windows, the zip built and smoke-tested, kept as an artifact for 14 days;
-# - releases: release.yml calls this with the tag and attaches the zip and
-#   its .sha256 to the release itself (a called workflow cannot be granted
+#   Windows, both built once, then tested side by side; kept as an artifact for
+#   14 days;
+# - releases: release.yml calls this with the tag and attaches both and their
+#   .sha256 files to the release itself (a called workflow cannot be granted
 #   write access from ci.yml, which only reads).
 on:
   workflow_dispatch: {}
@@ -43,9 +45,9 @@ jobs:
         run: python -m pytest -q -p no:cacheprovider -rf --tb=short --continue-on-collection-errors
 
   bundle:
-    name: Windows bundle (build and smoke test)
+    name: Windows bundle (build)
     runs-on: windows-2025
-    timeout-minutes: 60
+    timeout-minutes: 45
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -57,16 +59,51 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ github.token }}
         run: ./packaging/windows/discover.ps1
-      - name: Build the portable bundle
+      - name: Build the zip and the setup program
         shell: pwsh
         run: ./packaging/windows/build.ps1 -Out dist
-      - name: Smoke test the unpacked zip
-        shell: pwsh
-        run: ./packaging/windows/smoke.ps1 -Zip (Get-ChildItem dist/*.zip).FullName
-      - name: Upload the bundle
+      - name: Upload both
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: sdrbox-windows-x64
           path: dist/
           retention-days: 14
           compression-level: 0
+
+  smoke:
+    name: Windows bundle (smoke test)
+    needs: bundle
+    runs-on: windows-2025
+    timeout-minutes: 45
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Download the bundle
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: sdrbox-windows-x64
+          path: dist
+      - name: Smoke test the unpacked zip
+        shell: pwsh
+        run: ./packaging/windows/smoke.ps1 -Zip (Get-ChildItem dist/*.zip).FullName
+
+  setup:
+    name: Windows setup program (install, update, uninstall)
+    needs: bundle
+    runs-on: windows-2025
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Download the bundle
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: sdrbox-windows-x64
+          path: dist
+      - name: Install, update and uninstall
+        shell: pwsh
+        run: ./packaging/windows/check_setup.ps1 -Setup (Get-ChildItem dist/*-setup.exe).FullName

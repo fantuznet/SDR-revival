@@ -1,5 +1,5 @@
 {
-  "_comment": "Decoders with official Windows builds, unpacked into bin\\\\decoders\\\\<name> of the bundle (on PATH in the launchers). Each download is pinned by URL and sha256 (GitHub's release digest); build.ps1 refuses a file whose hash differs. discover.ps1 lists newer releases.",
+  "_comment": "Decoders with official Windows builds, unpacked into bin\\\\decoders\\\\<name> of the bundle (on PATH in the launchers). Each download is pinned by URL and sha256 (GitHub's release digest); build.ps1 refuses a file whose hash differs, and leaves out what `drop` names. discover.ps1 lists newer releases.",
   "decoders": [
     {
       "name": "rtl_433",
@@ -20,7 +20,8 @@
       "version": "1.8.1",
       "url": "https://github.com/wb2osz/direwolf/releases/download/1.8.1/direwolf-1.8.1-a231971_x86_64.zip",
       "sha256": "5389257646882f8c86cf598c1d403fd3400fa915ca70b1843cd61cc43656a1fa",
-      "exe": "direwolf.exe"
+      "exe": "direwolf.exe",
+      "drop": ["doc"]
     },
     {
       "name": "ais-catcher",
@@ -34,7 +35,8 @@
       "version": "1.0.1",
       "url": "https://github.com/gvanem/Dump1090/releases/download/v1.0.1/Dump1090-for-Windows-1.0.1-x64.zip",
       "sha256": "d4ebc85c9f55a15026645d44438286cb88ab3fb962d44a8e627e906017e736cf",
-      "exe": "dump1090.exe"
+      "exe": "dump1090.exe",
+      "drop": ["web_root-FlightAware", "web_root-OpenLayers3"]
     }
   ]
 }

@@ -807,8 +807,13 @@ def build_parser() -> argparse.ArgumentParser:
     )
     serve.add_argument(
         "--open",
-        action="store_true",
+        action=argparse.BooleanOptionalAction,
+        default=False,
         help="show the dashboard in the browser once it answers, or the one that runs already",
+    )
+    # Also here, for the launcher that passes its own arguments on after "serve".
+    serve.add_argument(
+        "--simulate", metavar="FILE|demo", default=argparse.SUPPRESS, help=argparse.SUPPRESS
     )
     serve.add_argument("--no-autostart", action="store_true", help="start no station at launch")
     serve.add_argument("--health-interval", type=float, default=300, help="seconds between checks")
