@@ -25,7 +25,7 @@ watches health, and shows it all in one dashboard.
 | Need | Existing software sdrbox drives |
 | --- | --- |
 | Listening, waterfall, many demodulators in a browser | OpenWebRX+ (Docker) |
-| ADS-B | readsb / dump1090-fa |
+| ADS-B | readsb / dump1090-fa; `sdrdsp adsb` on Windows, where neither runs |
 | ISM sensors 433/868 MHz | rtl_433 |
 | APRS, packet | Dire Wolf (fed by rtl_fm or `sdrdsp rx`), or the built-in APRS decoder in a [shared capture](shared-capture.md) |
 | Pagers, misc | multimon-ng (fed the same way) |
@@ -178,6 +178,9 @@ flowchart LR
 | ais-catcher (AIS) | its RTL driver | its Airspy driver | its HackRF driver | `sdrdsp iq` slice | `sdrdsp iq` over SoapyRemote |
 | acarsdec (ACARS) | its RTL driver | its Airspy driver | `sdrdsp iq` slice | `sdrdsp iq` slice | `sdrdsp iq` over SoapyRemote |
 | recorder | record-iq.sh | record-iq.sh | record-iq.sh | record-iq.sh | no: use `run: sdrdsp`, `command: record` |
+
+On Windows readsb and dump1090 stations run `sdrdsp adsb` on all four radios, and
+over SoapyRemote too ([windows.md](windows.md#aircraft)).
 
 For Dire Wolf and multimon-ng on anything but a local RTL stick (or an RTL
 stick behind an upconverter, `offset:`), sdrbox runs

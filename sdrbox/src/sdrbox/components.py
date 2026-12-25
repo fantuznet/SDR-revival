@@ -163,12 +163,17 @@ def _have(prog: str, which: Callable[[str], str | None]) -> bool:
     return bool(which(prog)) or (prog == "sdrdsp" and _sdrdsp_checkout())
 
 
+# On Windows another program does this component's work (commands._sdrdsp_adsb).
+WINDOWS_PROVES = {"adsb": ("sdrdsp",)}
+
+
 def state(c: Component, which: Callable[[str], str | None] = shutil.which) -> tuple[str, list]:
     """("installed" | "partial" | "missing", the programs not found)."""
-    missing = [p for p in c.proves if not _have(p, which)]
+    proves = WINDOWS_PROVES.get(c.id, c.proves) if _windows() else c.proves
+    missing = [p for p in proves if not _have(p, which)]
     if not missing:
         return "installed", []
-    if c.proves[0] in missing:
+    if proves[0] in missing:
         return "missing", missing
     return "partial", missing
 

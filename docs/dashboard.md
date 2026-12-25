@@ -661,7 +661,8 @@ receiver's furthest position per 15° direction over the merged coverage.
 **Reset comparison** starts counting again after an antenna or gain
 change. The panel also says when no map answers on port 8078, or when the map
 runs without the traffic the box receives. Details and test tips:
-[adsb.md](adsb.md#comparing-the-receivers).
+[adsb.md](adsb.md#comparing-the-receivers). On Windows the panel compares the same
+way, without a merged readsb and its map.
 
 ![The ADS-B receivers panel with three simulated receivers (made-up aircraft)](img/adsb-receivers.png)
 

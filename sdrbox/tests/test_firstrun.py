@@ -270,7 +270,9 @@ def test_the_dashboard_comes_back_with_the_new_stations(box):
         r = ask("/api/firstrun/find", data=b"", method="POST", headers={"X-Sdrbox": "1"})
         assert r["queued"]
         assert until(lambda r: not r["pending"])
-        assert [s["name"] for s in ask("/api/status")["stations"]] == ["ism", "ships", "aprs"]
+        assert [s["name"] for s in ask("/api/status")["stations"]] == [
+            *("ism", "adsb", "ships", "aprs")
+        ]
         assert server.poll() is None
     finally:
         server.kill()

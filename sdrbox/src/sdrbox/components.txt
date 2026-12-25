@@ -30,7 +30,7 @@
 # id             | pc   | live | pi   | win  | proves                                         | install                         | label
 sdrdsp           | base | base | base | base | sdrdsp,py:gnuradio.gr                          | scripts/11-sdrdsp.sh            | DSP toolkit: live spectrum, listen and watch, burst hunter, gadgets, live experiments, transmit (GNU Radio)
 decoders         | base | base | base | base | rtl_433,multimon-ng,direwolf                   | apt:rtl-433,multimon-ng,direwolf,sox | ISM sensors (rtl_433), pagers (multimon-ng), APRS (Dire Wolf)
-adsb             | base | base | base | no   | readsb,airspy_adsb,bladeRF_adsb                | scripts/06-adsb.sh --no-map --airspy --bladerf | Aircraft: ADS-B on every radio (readsb, airspy_adsb, bladeRF_adsb)
+adsb             | base | base | base | base | readsb,airspy_adsb,bladeRF_adsb                | scripts/06-adsb.sh --no-map --airspy --bladerf | Aircraft: ADS-B on every radio (readsb, airspy_adsb, bladeRF_adsb; on Windows sdrdsp)
 ais-acars        | base | base | base | base | AIS-catcher,acarsdec                           | scripts/10-ais-acars.sh         | Ships (AIS-catcher) and aircraft messages (ACARS, acarsdec)
 more-decoders    | base | base | opt  | no   | wsjtx,fldigi,satdump,welle-io,gnss-sdr,gr_satellites | apt:@decoders             | Weather satellites (SatDump), FT8/WSPR (WSJT-X), digital modes (fldigi), DAB radio (welle.io), GNSS (gnss-sdr), cubesats (gr-satellites)
 desktop          | base | base | no   | no   | sdrpp,gqrx,inspectrum                          | apt:@desktop                    | Desktop SDR apps: SDR++, Gqrx, Inspectrum

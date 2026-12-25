@@ -12,8 +12,8 @@ sticks run local decoders (ADS-B, rtl_433, APRS on a Pi 4), nothing needs
 OpenWebRX+ or Docker, and the Airspy, bladeRF and HackRF stay free so the main
 box can use them over the network through SoapyRemote.
 
-On Windows (docs/windows.md) there is no OpenWebRX+, readsb or acarsdec, so it
-proposes the decoders that run there, on every radio.
+On Windows (docs/windows.md) there is no OpenWebRX+ or acarsdec, so it proposes
+the decoders that run there, on every radio.
 
 Interactive by default (plain questions on the terminal). `--yes` takes the
 default answer to every question, and `--firstboot` is what
@@ -323,6 +323,7 @@ def _bladerf(
 # never starts by itself.
 WINDOWS_STATIONS = (
     ("ism", "rtl_433", "433.92M"),
+    ("adsb", "readsb", "1090M"),
     ("ships", "ais-catcher", "162M"),
     ("aprs", "direwolf", "144.8M"),
 )

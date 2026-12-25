@@ -280,6 +280,32 @@ def test_extension_merges_and_compares_in_demo(tmp_path):
     assert ext.payload()["merged"]["seen"] == 0
 
 
+def test_extension_on_windows_compares_without_a_merged_readsb(tmp_path, monkeypatch):
+    from sdrbox.commands import Settings
+    from sdrbox.inventory import SimulatedBackend
+    from sdrbox.manager import Manager
+
+    monkeypatch.setattr(adsb.oscompat, "WINDOWS", True)
+    path = tmp_path / "s.yaml"
+    path.write_text(TWO)
+    conf = cfg.load(path)
+    mgr = Manager(conf, SimulatedBackend([]), Settings(data_dir=tmp_path))
+    ext = adsb.make_extension(None, conf, mgr)
+    monkeypatch.setattr(type(ext), "simulated", False)
+    mgr.supervisor.jobs = lambda: {"adsb": _Job(), "adsb-airspy": _Job()}
+    for name, planes in (("adsb", "ab"), ("adsb-airspy", "bc")):
+        folder = tmp_path / "decoded" / name
+        folder.mkdir(parents=True)
+        aircraft = [{"hex": f"4b180{p}", "seen": 0.1, "rssi": -9.0} for p in planes]
+        doc = {"now": 1000.0, "messages": 5, "aircraft": aircraft}
+        (folder / "aircraft.json").write_text(json.dumps(doc))
+    ext.tick(1000.0)
+    rep = ext.payload()
+    assert ext.hub is None and rep["hub"]["state"] == "none" and ext.health() == []
+    assert rep["ports"] == {} and rep["hub"]["beast_port"] is None
+    assert rep["merged"]["seen"] == 3 and len(rep["receivers"]) == 2
+
+
 def test_extension_off_when_merge_is_off(tmp_path):
     path = tmp_path / "s.yaml"
     path.write_text(TWO + "adsb: {merge: false}\n")

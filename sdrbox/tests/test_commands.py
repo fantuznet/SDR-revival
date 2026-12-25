@@ -297,6 +297,30 @@ def test_windows_decoders_get_their_samples_by_name(monkeypatch, dev, decoder, f
     assert "--out fd:" in before and "@samples@" not in before
 
 
+@pytest.mark.parametrize("dev", [RTL, AIR, HACKRF, BLADE], ids=lambda d: d.driver)
+@pytest.mark.parametrize("decoder", ["readsb", "dump1090"])
+def test_windows_aircraft_are_decoded_by_sdrdsp(monkeypatch, dev, decoder):
+    monkeypatch.setattr(commands.oscompat, "WINDOWS", True)
+    here = replace(S, location=(46.2, 6.1))
+    st, spec = station(run="decoder", decoder=decoder, freq="1090M", gain=20)
+    argv = commands.build(st, dev, spec, here)
+    assert argv[argv.index("sdrdsp") + 1 :][:4] == [
+        *("adsb", f"{dev.driver}:serial={dev.serial}", "--freq", "1090000000")
+    ]
+    assert Path(argv[argv.index("--json-dir") + 1]) == S.data_dir / "decoded" / "s"
+    assert argv[-4:] == ["--lat", "46.20000", "--lon", "6.10000"]
+    assert argv[argv.index("--gain") + 1] == "20" and "--rate" not in argv
+
+
+def test_windows_aircraft_need_a_radio_and_rate_that_fit(monkeypatch):
+    monkeypatch.setattr(commands.oscompat, "WINDOWS", True)
+    st, spec = station(run="decoder", decoder="readsb", freq="1090M")
+    with pytest.raises(commands.CommandError, match="no source for limesdr"):
+        commands.build(st, Device("limesdr", "f00d"), spec, S)
+    with pytest.raises(commands.CommandError, match=r"2\.4M to 12M, not 2000000"):
+        commands.build(replace(st, rate=2_000_000), RTL, spec, S)
+
+
 @pytest.mark.usefixtures("pipes")
 def test_linux_decoders_read_samples_from_standard_input():
     st, spec = station(run="decoder", decoder="rtl_433", freq="433.92M")

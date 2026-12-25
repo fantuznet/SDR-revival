@@ -192,6 +192,16 @@ def test_menu_refuses_what_cannot_run(client, url, code):
     assert client.post(url).status_code == code
 
 
+def test_aircraft_on_windows_need_no_readsb(monkeypatch):
+    feature = next(f for f in caps.FEATURES if f.id == "adsb")
+    only_sdrdsp = {"adsb"}.__contains__  # what components.installed says there
+    ranges = [(24e6, 1766e6)]
+    for windows, missing in ((False, "readsb is not installed on this box"), (True, None)):
+        monkeypatch.setattr(caps.oscompat, "WINDOWS", windows)
+        why = caps._why(feature, "rtlsdr", ranges, "", True, only_sdrdsp)
+        assert why is None if missing is None else why.startswith(missing)
+
+
 def test_quick_station_cannot_shadow_the_stations_file(client):
     m = client.manager
     with pytest.raises(StationError, match="stations file"):

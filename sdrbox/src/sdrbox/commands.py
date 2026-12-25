@@ -166,7 +166,38 @@ BLADERF_ADSB_FX3_END = 2005  # FX3 firmware 2.5 (major * 1000 + minor) refuses t
 BLADERF_LNA_DB = {"min": 0, "mid": 3, "max": 6}
 
 
+def _sdrdsp_adsb(st: Station, dev: Device, spec: DeviceSpec, s: Settings) -> list[str]:
+    """Aircraft on Windows, where readsb and dump1090-fa do not run: sdrdsp's own
+    decoder keeps the same aircraft.json. It serves no Beast port."""
+    try:
+        radio = sdrdsp_jobs.device_spec(st, dev, spec, s)
+    except ValueError as exc:
+        raise CommandError(str(exc)) from None
+    if st.rate is not None and not 2_400_000 <= st.rate <= 12_000_000:
+        raise CommandError(
+            f"station {st.name!r}: aircraft need a sample rate of 2.4M to 12M, not {st.rate}; "
+            "leave rate out for the radio's default"
+        )
+    argv = [
+        "env",
+        f"PYTHONPATH={s.sdrdsp_dir}",
+        s.sdrdsp_python,
+        "-m",
+        "sdrdsp",
+        "adsb",
+        radio,
+        *("--freq", str(st.freq or 1_090_000_000)),
+        *sdrdsp_jobs.hardware_flags(st, spec, dev.driver),
+        *("--json-dir", str(live_json_dir(s, st.name))),
+    ]
+    if s.location:
+        argv += ["--lat", f"{s.location[0]:.5f}", "--lon", f"{s.location[1]:.5f}"]
+    return sdrdsp_jobs.assert_receive_only(argv)
+
+
 def _readsb(st: Station, dev: Device, spec: DeviceSpec, s: Settings) -> list[str]:
+    if oscompat.WINDOWS:
+        return _sdrdsp_adsb(st, dev, spec, s)
     where = ["--lat", f"{s.location[0]:.5f}", "--lon", f"{s.location[1]:.5f}"] if s.location else []
     if dev.driver == "airspy":
         return _readsb_airspy(st, dev, spec, s, where)
@@ -400,6 +431,8 @@ def _readsb_bladerf(
 
 
 def _dump1090(st: Station, dev: Device, spec: DeviceSpec, s: Settings) -> list[str]:
+    if oscompat.WINDOWS:
+        return _sdrdsp_adsb(st, dev, spec, s)
     if dev.driver in ("airspy", "hackrf", "bladerf") and not dev.remote:
         raise CommandError(
             f"station {st.name!r}: dump1090 needs an RTL-SDR, device is {dev.driver}; "

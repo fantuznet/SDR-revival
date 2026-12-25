@@ -102,8 +102,8 @@ yet ([#336](https://github.com/fantuznet/SDR-revival/issues/336)).
 
 **Find radios** runs `sdrbox setup --firstboot` for the radios that answer. Each gets
 stations for the decoders that run on Windows: sensors (rtl_433 on 433.92 MHz),
-ships (AIS-catcher) and APRS (Dire Wolf); a bladeRF without an XB-200 only the
-sensors, because it starts at 300 MHz. The sensors run on the first radio, the
+aircraft (1090 MHz), ships (AIS-catcher) and APRS (Dire Wolf); a bladeRF without
+an XB-200 only the first two, because it starts at 300 MHz. The sensors run on the first radio, the
 others wait for **Start**. Change them on the dashboard, in
 `etc\sdrbox\stations.yaml`, or run `sdrbox setup` again.
 
@@ -140,10 +140,12 @@ tried on real radios under Windows yet ([docs/bringup.md](bringup.md) applies).
 | Decoders with official Windows builds | yes | rtl_433, multimon-ng, Dire Wolf, AIS-catcher, dump1090 (Windows port); pinned in `packaging/windows/decoders.json` |
 | Dire Wolf (APRS) | yes, with a sound card | Dire Wolf for Windows insists on an output device: the bundle's config names the first sound card (`ADEVICE stdin 0`); it never plays or keys anything. CI has no sound card, so it is not decoded there |
 | Sensors (rtl_433) and ships (AIS-catcher) | yes, on every radio | on an Airspy, a HackRF or a bladeRF they get a slice of the band from sdrdsp, as on Linux ([how](#samples-for-the-decoders)) |
+| Aircraft (ADS-B) | yes, on every radio | sdrdsp decodes them instead of readsb and serves no Beast port, so nothing feeds other maps or sites ([how](#aircraft)) |
 | TX page and `sdrdsp tx-test` | yes | same allowlist, guard and audit log |
 | [Edge IQ](edge-iq.md), [station cgroups](station-limits.md), [private backup socket](security.md#dashboard-backups) | no | These services use Linux facilities |
 | OpenWebRX+ | no | Linux and Docker; Docker Desktop cannot pass USB radios through reliably |
-| readsb, acarsdec | no | no Windows builds; the ADS-B and ACARS stations need them. `dump1090` is there to run by hand (it serves its own map) |
+| ACARS (acarsdec) | no | no Windows build |
+| readsb, dump1090-fa | no | no Windows builds. A station with either runs sdrdsp's decoder. The Windows port of `dump1090` is there to run by hand (it serves its own map) |
 | GNU Radio Companion (`gnuradio-companion`, `grcc`) | yes | with an accented letter in the folder's path, as in a user name, it needs the short names that Windows keeps on its own drive; on a drive without them choose a folder without such letters. The rest of SDR box works in any folder |
 | Firmware flashing (`sdrbox firmware`) | not yet | the vendor tools are in the bundle (`hackrf_spiflash`, `bladeRF-cli`) |
 | Kiosk, data disk, profiles, `sdrbox tune`, GPU installer, firewall | no | Linux system integration; the dashboard's System page shows free space and says the rest is Linux only (backups and `sdrbox doctor` too) |
@@ -157,6 +159,33 @@ them. On Windows `python -m sdrdsp.winpipe` starts the decoder, gives it a named
 pipe instead of standard input and copies the samples there unchanged. It adds
 a small copy and no decoding of its own. CI decodes a made-up sensor and
 made-up ships through it.
+
+## Aircraft
+
+An aircraft station has the same lines in the stations file as on Linux
+(`run: decoder`, `decoder: readsb`). On Windows it starts `sdrdsp adsb`, a Mode S
+decoder in Python that writes the same `aircraft.json`, so the
+[map page](traffic-map.md), the feed, the 3D reception map and the comparison of
+receivers work as usual.
+
+- `gain:` is the radio's gain as sdrdsp takes it: dB, on an Airspy a step from 0
+  to 21. Without it an RTL-SDR gets 49.6 dB, close to an airport use less. `rate:`
+  may be 2.4M to 12M; without it each radio uses a rate that suits it.
+- Several stations do not merge into one Beast stream for tar1090 or a feeder.
+  The box's own map shows them together.
+- It leaves out what readsb also does: Mode A/C, MLAT, TIS-B details, two
+  repaired bits in one frame.
+
+On made-up signals at 2.4 MS/s it read as many frames as dump1090-mutability 1.15
+(345 against 326 of 400 at 13 dB over the noise, 65 against 66 at 10 dB), and none
+in noise alone. It has not met real aircraft yet
+([#336](https://github.com/fantuznet/SDR-revival/issues/336)). On Linux readsb
+stays the decoder. By hand, on any system:
+
+```text
+sdrdsp adsb rtlsdr                       what the radio hears, listed on Ctrl-C
+sdrdsp adsb file:capture.sigmf-meta      the same from a recording
+```
 
 ## How it is built
 

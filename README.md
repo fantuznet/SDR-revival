@@ -304,7 +304,7 @@ Detailed reference:
 | [docs/architecture.md](docs/architecture.md) | How sdrbox is built |
 | [docs/diagrams.md](docs/diagrams.md) | System, software layers, receive chain, multi-receiver and TX sequence (Mermaid) |
 | [docs/bringup.md](docs/bringup.md) | **The first run on the radios**: steps with pass marks, `sdrbox bench`, the 10 MHz GPSDO as clock reference |
-| [docs/windows.md](docs/windows.md) | **Windows (setup program or zip)**: sdrbox, dashboard, sdrdsp, GNU Radio, SoapySDR and the four radios' drivers, decoders with Windows builds; the driver step without Zadig, updates, where files go, what works |
+| [docs/windows.md](docs/windows.md) | **Windows (setup program or zip)**: sdrbox, dashboard, sdrdsp, GNU Radio, SoapySDR and the four radios' drivers, decoders with Windows builds, aircraft with sdrdsp; the driver step without Zadig, updates, where files go, what works |
 | [docs/raspberry-pi.md](docs/raspberry-pi.md) | **Raspberry Pi 3 / 4 edge node**: what each Pi can carry (bladeRF only on a Pi 4), SD-card images (Raspberry Pi OS or Ubuntu), the Pi's radios used from the main box |
 | [docs/kiosk.md](docs/kiosk.md) | **Touch kiosk**: the dashboard full screen on a Pi touch screen (official 7", HDMI or SPI panels) or any monitor, with an idle screensaver of live data; settings from the SD card |
 | [docs/adsb.md](docs/adsb.md) | ADS-B on its own RTL stick and the aircraft map (readsb + tar1090), serials per stick |

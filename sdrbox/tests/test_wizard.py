@@ -580,7 +580,8 @@ def test_windows_gives_every_radio_the_decoders_that_run_there():
     p = wizard.propose(demo(), wizard.Prompter(io.StringIO(), assume_yes=True), windows=True)
     conf = cfg.parse({"devices": p.devices, "stations": p.stations})
     assert {s.run for s in conf.stations.values()} == {"decoder"}
-    assert {s.decoder for s in conf.stations.values()} == {*("rtl_433", "ais-catcher", "direwolf")}
+    decoders = {"rtl_433", "readsb", "ais-catcher", "direwolf"}
+    assert {s.decoder for s in conf.stations.values()} == decoders
     # One station runs by itself, on an RTL-SDR; the rest wait for a click.
     [auto] = [name for name, s in p.stations.items() if s.get("autostart", True)]
     assert p.stations[auto]["decoder"] == "rtl_433"
@@ -592,9 +593,10 @@ def test_windows_bladerf_without_xb200_stays_above_300_mhz():
     blade = [d for d in demo() if d.driver == "bladerf"]
     prompter = wizard.Prompter(io.StringIO(), assume_yes=True)
     p = wizard.propose(blade, prompter, windows=True)
-    assert [s["decoder"] for s in p.stations.values()] == ["rtl_433"]
+    assert [s["decoder"] for s in p.stations.values()] == ["rtl_433", "readsb"]
     p = wizard.propose(blade, prompter, xb200=True, windows=True)
-    assert [s["decoder"] for s in p.stations.values()] == ["rtl_433", "ais-catcher", "direwolf"]
+    decoders = ["rtl_433", "readsb", "ais-catcher", "direwolf"]
+    assert [s["decoder"] for s in p.stations.values()] == decoders
 
 
 def test_windows_leaves_an_unknown_radio_free():

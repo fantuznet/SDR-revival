@@ -32,7 +32,8 @@ What is in it
   bin\      decoders with official Windows builds
 
 Not in the Windows version: OpenWebRX+ (Linux/Docker), firmware flashing,
-the kiosk, data-disk and system tuning commands, readsb and acarsdec.
+the kiosk, data-disk and system tuning commands, and acarsdec. Aircraft are
+decoded by sdrdsp instead of readsb.
 
 What works, and all the rest:
 https://github.com/fantuznet/sdr-revival/blob/main/docs/windows.md

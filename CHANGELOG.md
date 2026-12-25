@@ -27,6 +27,10 @@ cut one: [docs/releasing.md](docs/releasing.md).
   needs it. Checked with a made-up RTL-SDR in Windows' device list, not yet with
   a real one ([docs/windows.md](docs/windows.md#radio-drivers),
   [#336](https://github.com/fantuznet/SDR-revival/issues/336)).
+- **Aircraft on Windows.** An ADS-B station works there on all four radios. readsb has
+  no Windows version, so sdrdsp decodes the signals (`sdrdsp adsb`) and the map page,
+  the feed and the receiver comparison show them. Tested on made-up signals against
+  dump1090, not yet on real aircraft ([docs/windows.md](docs/windows.md#aircraft)).
 - **Find radios on Windows.** The dashboard no longer starts with the example's radios.
   Its button writes first stations for the radios that are plugged in, with the
   decoders that run on Windows.
@@ -166,6 +170,8 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 ### Changed
 
+- **Windows zip: half the size**, 344 MB instead of 713 MB, and about 1 GB unpacked
+  instead of 2.3 GB. Parts of GNU Radio's packages that nothing here uses stay out.
 - **Raspberry Pi image** built on Raspberry Pi OS of 24 December 2026, and the
   USB installer on Debian 13.8.
 - **Live images** find other machines by their `.local` name (`libnss-mdns`).

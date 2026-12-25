@@ -24,6 +24,9 @@ The [demo website](https://fantuznet.github.io/SDR-revival/adsb.html)
 replays made-up flights encoded into real Mode S frames and decoded back,
 with the node clocks fitted from them ([how it is built](demo-site.md)).
 
+On Windows the same station runs without readsb and tar1090; the box's own map
+page shows the aircraft: [windows.md](windows.md#aircraft).
+
 ## Set up
 
 1. **Give the stick its own serial**, with only that stick plugged in:

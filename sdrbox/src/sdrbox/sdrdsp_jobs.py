@@ -94,8 +94,9 @@ INVENT_NO_RADIO: dict[str, str] = {
 }
 INVENT_RADIO = (*INVENT_LIVE, *INVENT_FEED)  # what `command: invent` can run
 HUNT_BANDS = ("315", "433", "868", "915")  # sdrdsp.gadgets.hunt.BANDS
-# Receive commands sdrbox pipes into a decoder (FM audio, raw IQ); not stations.
-PIPE_COMMANDS = ("rx", "iq")
+# Receive commands behind a decoder station (FM audio, raw IQ, aircraft); not
+# commands of a `run: sdrdsp` station.
+PIPE_COMMANDS = ("rx", "iq", "adsb")
 MODES = ("wbfm", "nbfm", "am")
 EVENT_KINDS = ("signal", "morse")
 FORMATS = ("ci16_le", "cf32_le")

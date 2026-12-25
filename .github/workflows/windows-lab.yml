@@ -1,9 +1,0 @@
-name: Windows lab (temporary)
-on:
-  push:
-    branches: [claude/project-thread-8d7sx4]
-permissions:
-  contents: read
-jobs:
-  windows:
-    uses: ./.github/workflows/windows.yml

@@ -39,7 +39,7 @@ the live and Pi image builds), else from the board (`sdrbox board`); set
 | --- | --- | --- | --- | --- | --- |
 | `sdrdsp` | DSP toolkit: live spectrum, listen and watch, burst hunter, gadgets, live experiments, transmit (GNU Radio) | default | default | default | default |
 | `decoders` | ISM sensors (rtl_433), pagers (multimon-ng), APRS (Dire Wolf) | default | default | default | default |
-| `adsb` | Aircraft: ADS-B on every radio (readsb, airspy_adsb, bladeRF_adsb) | default | default | default | - |
+| `adsb` | Aircraft: ADS-B on every radio (readsb, airspy_adsb, bladeRF_adsb; on Windows sdrdsp) | default | default | default | default |
 | `ais-acars` | Ships (AIS-catcher) and aircraft messages (ACARS, acarsdec) | default | default | default | default |
 | `more-decoders` | Weather satellites (SatDump), FT8/WSPR (WSJT-X), digital modes (fldigi), DAB radio (welle.io), GNSS (gnss-sdr), cubesats (gr-satellites) | default | default | add | - |
 | `desktop` | Desktop SDR apps: SDR++, Gqrx, Inspectrum | default | default | - | - |
@@ -60,9 +60,10 @@ Why the dashes:
   dashboard, spectrum and decoders work without it.
 - **Windows**: the setup program and the zip carry sdrdsp with GNU Radio, rtl_433,
   multimon-ng, Dire Wolf and AIS-catcher (acarsdec has no Windows build, so
-  `ais-acars` shows as partly installed). readsb and the other ADS-B
-  feeders, the desktop apps from Debian/Ubuntu, the Vulkan package, the
-  kiosk and OpenWebRX+ are Linux only; install SDR++, SatDump or WSJT-X for
+  `ais-acars` shows as partly installed). sdrdsp also decodes aircraft there
+  ([windows.md](windows.md#aircraft)), because readsb and the other ADS-B programs
+  are Linux only, like the desktop apps from Debian/Ubuntu, the Vulkan package, the
+  kiosk and OpenWebRX+; install SDR++, SatDump or WSJT-X for
   Windows from their own sites if you want them next to sdrbox.
 - **More decoders on the Pi** are optional: SatDump, WSJT-X and fldigi are
   happier on the PC; add them with `sudo sdrbox extras install more-decoders`
