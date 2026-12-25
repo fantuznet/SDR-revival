@@ -336,6 +336,16 @@ def to_csv(readings: list[dict]) -> str:
     return buf.getvalue()
 
 
+def _epoch(value: Any) -> float:
+    """The time of a TDOA fix, which its log keeps as text; 0 when it has none."""
+    from .store import parse_time
+
+    try:
+        return parse_time(value) or 0.0
+    except ValueError:
+        return 0.0
+
+
 def related(
     freq: float, since: float, catches: list[dict], tracks: list[dict], fixes: list[dict]
 ) -> dict:
@@ -348,9 +358,8 @@ def related(
     near_t = [t for t in tracks if t.get("freq") and abs(t["freq"] - freq) <= NEAR_HZ][:20]
     near_f = [
         f
-        for f in fixes
-        if f.get("time", 0) >= since
-        and (not f.get("frequency") or abs(f["frequency"] - freq) <= NEAR_HZ)
+        for f in ({**f, "time": _epoch(f.get("time"))} for f in fixes)
+        if f["time"] >= since and (not f.get("frequency") or abs(f["frequency"] - freq) <= NEAR_HZ)
     ][-20:]
     return {"catches": near_c, "decodes": near_t, "tdoa": near_f}
 

@@ -65,7 +65,11 @@ def open_page(site, request):
         pg.on("pageerror", lambda e: errors.append(str(e)))
         pg.route(
             "https://tile.openstreetmap.org/**",
-            lambda route: route.fulfill(body=BLANK_PNG, content_type="image/png"),
+            lambda route: route.fulfill(
+                body=BLANK_PNG,
+                content_type="image/png",
+                headers={"Access-Control-Allow-Origin": "*"},  # as the real one: Map reads them
+            ),
         )
 
         def go(path):
@@ -78,15 +82,96 @@ def open_page(site, request):
         assert errors == [], errors
 
 
+def targets(pg, selector):
+    """The files a page's links lead to."""
+    links = pg.locator(selector).evaluate_all("els => els.map(e => e.getAttribute('href'))")
+    return {h.split("#")[0].split("?")[0] for h in links if h and "://" not in h} - {""}
+
+
 def test_overview_links_every_demo(open_page, site):
     pg = open_page("index.html")
-    expect(pg.locator(".demo-card")).to_have_count(5)
-    for href in pg.locator(".demo-card").evaluate_all(
-        "els => els.map(e => e.getAttribute('href'))"
-    ):
-        target = site["dir"] / href
-        assert target.exists(), href
-    expect(pg.locator(".top nav a")).to_have_count(6)
+    pages = targets(pg, "main a")
+    assert {"tdoa.html", "adsb.html", "signals.html", "inventions.html"} <= pages
+    assert {"measured.html", "decoders.html", "dashboard/map.html"} <= pages
+    for href in pages | targets(pg, ".top nav a"):
+        assert (site["dir"] / href).exists(), href
+    expect(pg.locator(".top nav a")).to_have_count(8)
+    assert pg.locator(".demo-card:visible").count() > 20
+    # The pictures are taken at the build (--pictures); without them nothing is broken.
+    build = json.loads((site["dir"] / "data" / "build.json").read_text())
+    for name in pg.locator("img[data-card]").evaluate_all("els => els.map(e => e.dataset.card)"):
+        shown = pg.locator(f'img[data-card="{name}"]')
+        if name in build["pictures"]:
+            shown.scroll_into_view_if_needed()
+            pg.wait_for_function(
+                'n => document.querySelector(`img[data-card="${n}"]`).naturalWidth > 400', arg=name
+            )
+        else:
+            expect(shown).to_be_hidden()
+
+
+OWN_PAGES = ("index", "measured", "decoders", "tdoa", "adsb", "signals", "inventions")
+
+
+@pytest.mark.parametrize("page", OWN_PAGES)
+def test_own_pages_fit_a_phone(open_page, page):
+    pg = open_page(f"{page}.html")
+    pg.set_viewport_size({"width": 390, "height": 800})
+    pg.reload()
+    pg.wait_for_timeout(1000)
+    assert pg.evaluate("document.documentElement.scrollWidth") <= 390
+    # Another phone, another font: some are a good deal wider.
+    pg.add_style_tag(content="body { letter-spacing: 1px }")
+    assert pg.evaluate("document.documentElement.scrollWidth") <= 390
+
+
+def test_measured_page_shows_the_real_radios(open_page, site):
+    pg = open_page("measured.html")
+    expect(pg.locator("#chart-clocks circle")).to_have_count(5)
+    expect(pg.locator("#chart-offset path")).to_have_count(6)
+    expect(pg.locator(".source a").first).to_be_visible()
+    assert "undefined" not in pg.locator("main").inner_text()
+
+    real = json.loads((site["dir"] / "captures" / "coverage.json").read_text())
+    expect(pg.locator("#coverage-place")).to_have_text(real["place"])
+    squares = pg.locator("#coverage-map .leaflet-overlay-pane path")
+    every = squares.count()
+    assert every > 60
+    pg.select_option("#coverage-layer", label="9 km and higher")
+    assert 10 < squares.count() < every
+    pg.select_option("#coverage-radio", label=real["captures"][1]["radio"])
+    expect(pg.locator("#coverage-facts")).to_contain_text(real["captures"][1]["radio"])
+
+    assert pg.locator("#sweeps svg").count() >= 2
+    pg.select_option("#sweep-band", "adsb")
+    expect(pg.locator("#sweeps svg")).to_have_count(1)
+
+    pg.locator("#coverage-3d").click()
+    expect(pg).to_have_url(re.compile(r"spectrum\.html\?capture=coverage-1$"))
+    expect(pg.locator("#replay-bar")).to_contain_text("not where it stands")
+    expect(pg.locator("#replay-bar")).to_contain_text(real["captures"][1]["radio"])
+
+
+def test_real_capture_fills_the_3d_map_alone(open_page):
+    pg = open_page("dashboard/spectrum.html?capture=coverage-0")
+    expect(pg.locator("#r3-compass svg")).to_be_visible(timeout=15_000)
+    expect(pg.locator("#replay-bar")).to_contain_text("Real capture")
+    # Nothing simulated beside it, and no tool that needs what the file leaves out.
+    for other in ("#p-rf-map", "#p-live-spectrum", "#r3-helper", "#r3-controls", "header"):
+        expect(pg.locator(other).first).to_be_hidden()
+    pg.locator("summary", has_text="Every direction reach").click()
+    assert pg.locator("#r3-table tr").count() >= 36
+    assert pg.evaluate("[...window.SDRBOX_MISSING]") == []
+
+
+def test_decoders_page_lists_the_evidence(open_page, site):
+    pg = open_page("decoders.html")
+    rows = pg.locator("#decoders tr")
+    assert rows.count() >= 12
+    for href in targets(pg, "#decoders a"):
+        assert (site["dir"] / href).exists(), href
+    expect(rows.filter(has_text="ACARS").locator(".proof.radio")).to_have_count(1)
+    expect(rows.filter(has_text="Ships").locator(".proof.radio")).to_have_count(0)
 
 
 def test_tdoa_hunt_replays_fixes(open_page):
@@ -147,6 +232,62 @@ def test_dashboard_replay_is_the_real_page(open_page):
     expect(pg.locator("#devices")).to_be_hidden()
 
 
+@pytest.mark.parametrize(
+    "page, shows",
+    [
+        ("index", {"#devices .card": 6, "#stations tr": 5}),
+        ("decode", {"#sn-grid > *": 8, "#tt-carriers tr": 4}),
+        (
+            "track",
+            {"#fx-related *": 1, "#gd-catches tr": 5, "#tk-catches tr": 2, "#tk-table tr": 20},
+        ),
+        ("spectrum", {"#rm-sites tr": 2, "#sv-list tr": 3, "#r3-compass svg": 1}),
+        ("ham", {"#hw-body table": 2}),
+        ("lab", {"#wb-caps tr[data-id]": 3}),
+        ("system", {"#sy-bt tr": 2}),
+        ("map", {}),
+        ("tx", {"#off-why li": 3}),
+        ("kiosk", {}),
+    ],
+)
+def test_dashboard_pages_find_every_answer(open_page, page, shows):
+    """No panel asks for something that tools/site_record.py did not record."""
+    pg = open_page(f"dashboard/{page}.html")
+    for selector, least in shows.items():
+        expect(pg.locator(selector).nth(least - 1)).to_be_attached(timeout=15_000)
+    pg.wait_for_timeout(3000)
+    assert pg.evaluate("[...window.SDRBOX_MISSING]") == []
+    expect(pg.locator("body")).not_to_contain_text("not in this recording")
+    expect(pg.locator("body")).not_to_contain_text("[object Object]")
+
+
+def test_dashboard_replay_keeps_the_time_of_the_recording(open_page, site):
+    """Months later the panels still say "3 min ago", and go on after the last frame."""
+    rec = json.loads((site["dir"] / "data" / "dashboard.json").read_text())
+    pg = open_page("dashboard/")
+    assert abs(pg.evaluate("Date.now() / 1000") - rec["started"]) < 60
+    assert abs(pg.evaluate("new Date().getTime() / 1000") - rec["started"]) < 60
+    assert pg.evaluate("new Date(0).getTime()") == 0
+    pg.evaluate("document.getElementById('replay-speed').value = '4'")
+    pg.locator("#replay-speed").dispatch_event("change")
+    pg.wait_for_function(f"Date.now() / 1000 > {rec['started'] + rec['frames'][-1]['t'] + 8}")
+    newest = pg.evaluate(
+        "fetch('/api/feed?limit=60').then(r => r.json())"
+        ".then(f => Date.now() / 1000 - Math.max(...f.map(m => m.received)))"
+    )
+    assert newest < rec["frames"][-1]["t"] + 5
+
+
+def test_dashboard_replay_plays_the_live_spectrum_and_self_tests(open_page):
+    pg = open_page("dashboard/spectrum.html")
+    expect(pg.locator("#sp-go")).to_have_text("Retune", timeout=15_000)
+    expect(pg.locator("#sp-info")).to_contain_text("simulated", timeout=10_000)
+    pg.goto(pg.url.replace("spectrum.html", "decode.html"))
+    pg.locator("#tt-demo").click(timeout=10_000)
+    expect(pg.locator("#replay-notice")).to_contain_text("Recorded answer")
+    expect(pg.locator("#tt-demores")).to_contain_text("Decoder works")
+
+
 def test_dashboard_lab_replays_capture_waterfall(open_page):
     pg = open_page("dashboard/lab.html")
     pg.locator("#wb-caps tr[data-id]").first.click(timeout=10_000)
@@ -160,9 +301,6 @@ def test_dashboard_spectrum_replays_rfmap_demo(open_page):
     """The replay keeps the empty real view and explicit demo town distinct."""
     pg = open_page("dashboard/spectrum.html")
     expect(pg.locator('#pages a[data-page="spectrum"]')).to_have_attribute("aria-current", "page")
-    expect(pg.locator("#rm-summary")).to_contain_text("no map yet", timeout=10_000)
-
-    pg.locator("#rm-demo").check()
     expect(pg.locator("#rm-note")).to_contain_text("Made-up demo town", timeout=10_000)
     expect(pg.locator("#rm-summary")).to_contain_text("score at map centre")
     assert pg.locator("#rm-sites tr").count() > 1

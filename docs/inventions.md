@@ -34,8 +34,11 @@ name gets the closest match.
 All of this is built and tested against simulated signals. The TETRA, DMR,
 [weather balloon](#radiosonde) and [FM station](#fm-stations) experiments also
 read published recordings of real signals in CI, and the TETRA and DMR
-monitors have read real networks on the box's own radios. The rest has not
-been run on them yet.
+monitors have read real networks and the FM station finder real station names
+on the box's own radios. `gps-tof`, `faraday` and `meteors` ran on them and
+found nothing yet; `radio-check`, `ism-census` and `band-music` gave results
+that nobody has checked. The rest has not been run on real radios. The counts
+are in [Decoders on real signals](support-levels.md#decoders-on-real-signals).
 
 **Everything here only receives.** Nothing decrypts, jams, spoofs or
 transmits. Where a signal carries other people's data (ISM sensors, WiFi),
@@ -1123,7 +1126,10 @@ announcements, radio text and alternative frequencies are not read.
 
 **Evidence.** CI reads a [published recording](https://github.com/windytan/redsea)
 of a real station (code 6201, YLE YKSI) without an error. Names, countries,
-distances and the edge of the slice are tested on made-up bands.
+distances and the edge of the slice are tested on made-up bands. On the box's
+own antennas a HackRF One and an Airspy R2 read three station names on six
+frequencies; none was matched to a transmitter, so the distances are not
+checked on real signals.
 
 ```sh
 python3 -m sdrdsp invent demo fm-stations

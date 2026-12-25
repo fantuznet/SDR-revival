@@ -1,8 +1,9 @@
 name: Demo website
 
 # Builds the demo website (site/ plus data from tools/make_site.py: the repo's
-# own code run on synthetic signals, made-up places), opens every page in a
-# browser, and publishes it on GitHub Pages from main.
+# own code run on synthetic signals and made-up places, and the measurements of
+# real radios in site/captures), takes the overview's pictures from it, opens
+# every page in a browser, and publishes it on GitHub Pages from main.
 #
 # One-time setting (repository admin): Settings > Pages > Build and
 # deployment > Source: "GitHub Actions". Until then the deploy job fails and
@@ -43,7 +44,7 @@ jobs:
       - name: Build the site with its data
         env:
           GITHUB_SHA: ${{ github.sha }}
-        run: python tools/make_site.py --out _site
+        run: python tools/make_site.py --out _site --pictures
       - name: Every page in a browser
         working-directory: sdrbox
         env:

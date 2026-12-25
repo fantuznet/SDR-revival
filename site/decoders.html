@@ -1,0 +1,66 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SDR box: decoders and how far each is proven</title>
+<meta name="description" content="Everything the SDR box decodes, with which program, and whether that was proven on a made-up signal, a published recording or a real radio.">
+<link rel="stylesheet" href="assets/site.css">
+<script src="assets/common.js"></script>
+</head>
+<body>
+<main class="measured">
+  <h1>Decoders, and how far each is proven</h1>
+  <p class="lead">The box runs well-known programs where they exist and brings its own decoder where they
+    don't. Every one of them can be started from the dashboard.</p>
+  <p class="legend">
+    <span><b class="proof synthetic">made-up signal</b> decoded in the automatic tests</span>
+    <span><b class="proof recorded">recording</b> a published recording of a real signal, in the automatic tests</span>
+    <span><b class="proof radio">real radio</b> received on the box's own antenna</span>
+  </p>
+  <div class="card scroll">
+  <table class="decoders">
+    <thead><tr><th>What</th><th>Program</th><th>Proven on</th><th>What was seen, what is missing</th><th>See it</th></tr></thead>
+    <tbody id="decoders"></tbody>
+  </table>
+  </div>
+
+  <h2>What it never reads</h2>
+  <p>TETRA and DMR: which networks are there, how busy they are and whether they are encrypted. Never speech,
+    messages or who is talking. Nothing here decrypts. The
+    <a href="https://github.com/fantuznet/SDR-revival/blob/main/docs/tetra.md#what-it-reads-and-what-it-never-reads">full list for TETRA</a> and
+    <a href="https://github.com/fantuznet/SDR-revival/blob/main/docs/dmr.md#what-it-reads-and-what-it-never-reads">for DMR</a>.</p>
+
+  <h2>More modes through other programs</h2>
+  <p>On a Debian PC the box also manages <a href="https://github.com/fantuznet/SDR-revival/blob/main/docs/openwebrx-devices.md">OpenWebRX+</a>,
+    a receiver in the browser with FT8, SSTV and many digital modes. It can free a radio, already tuned, for
+    SDR++, WSJT-X, welle.io (DAB+) or SatDump (weather satellites). The box starts and stops these programs and
+    does not check what they decode.</p>
+</main>
+<script>
+  // proof: s made-up signal, r published recording, a real radio. The evidence
+  // paragraphs of the docs say the same: change them together.
+  const ROWS = [
+    ["Aircraft (ADS-B)", "readsb, airspy_adsb, bladeRF_adsb", "sa", "More than 8,000 positions with an RTL-SDR and a bladeRF x115.", "adsb.md", "adsb.html"],
+    ["TETRA networks", "own", "sa", "Four networks received. osmo-tetra reads the same made-up signals; no second decoder has read the real ones.", "tetra.md", "dashboard/decode.html#p-tetra-networks"],
+    ["DMR networks", "own", "sra", "A real repeater, but no call yet. DSDcc agrees on a recording.", "dmr.md", "dashboard/decode.html#p-dmr-networks"],
+    ["DAB+ timing, for calibration", "own", "sa", "Checks the clock of an Airspy R2, a HackRF One and a bladeRF x115.", "calibration.md", "dashboard/spectrum.html#p-calibration"],
+    ["FM station names (RDS)", "own", "sra", "Three stations by name with a HackRF One and an Airspy R2. None matched to its transmitter yet.", "inventions.md#fm-stations", "dashboard/spectrum.html#p-fm-stations"],
+    ["Weather balloons (RS41)", "own", "sr", "Every frame of two recorded flights. Other balloon types are not read.", "inventions.md#radiosonde", "inventions.html"],
+    ["GPS: position and clock", "own, GNSS-SDR", "sr", "Fix and clock error from a published recording. No fix on the box's own antennas yet.", "gps.md", "dashboard/track.html#p-gps"],
+    ["Sensors on 433 and 868 MHz", "rtl_433", "sa", "Six temperature sensors with an RTL-SDR.", "bladerf.md#why-decoders-tune-beside-the-signal", "dashboard/decode.html#p-sensors"],
+    ["APRS packets", "Dire Wolf, own", "sa", "176 packets from 31 senders with an Airspy R2.", "dashboard.md", "dashboard/ham.html#p-wspr-and-aprs"],
+    ["Pagers (POCSAG, FLEX, 5-tone)", "multimon-ng, own", "s", "For amateur paging (DAPNET) and your own pagers.", "dashboard.md#pagers-panel", "dashboard/decode.html#p-pagers"],
+    ["Ships (AIS)", "AIS-catcher", "s", "Made-up position reports through the real program. No real ship yet.", "ais-acars.md", "dashboard/map.html"],
+    ["Aircraft messages (ACARS)", "acarsdec", "a", "67 messages with an RTL-SDR. The automatic test runs it on noise only.", "ais-acars.md", "dashboard/track.html#p-tracks"],
+    ["WSPR spots", "wsprd (WSJT-X)", "s", "No real spot yet.", "inventions.md", "dashboard/ham.html#p-wspr-and-aprs"],
+  ];
+  const PROOF = {s: ["synthetic", "made-up signal"], r: ["recorded", "recording"], a: ["radio", "real radio"]};
+  document.getElementById("decoders").innerHTML = ROWS.map(([what, program, proof, words, doc, demo]) => `<tr>
+    <td><b>${what}</b></td><td>${program.replace(/^own$/, "SDR box's own").replace("own, ", "SDR box's own, ").replace(", own", " and SDR box's own")}</td>
+    <td>${[...proof].map((p) => `<b class="proof ${PROOF[p][0]}">${PROOF[p][1]}</b>`).join(" ") || "–"}</td>
+    <td>${words}</td>
+    <td><a href="${demo}">demo</a> · <a href="${REPO}/blob/main/docs/${doc}">docs</a></td></tr>`).join("");
+</script>
+</body>
+</html>

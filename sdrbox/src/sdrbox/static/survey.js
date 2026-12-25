@@ -623,6 +623,12 @@
         if (current.state === "failed") $("sv-err").textContent = current.notes.join(" ");
       }
     }
+    // The demo website opens on a result, not on the questions.
+    if (window.SDRBOX_REPLAY && shownId === null) {
+      const done = ov.surveys.find((s) => s.state === "done");
+      $("sv-wizard").open = false;
+      if (done) await open(done.id, false);
+    }
   }
 
   async function open(id, scroll = true) {

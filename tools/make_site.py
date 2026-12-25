@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Build the demo website (GitHub Pages) from this checkout.
 
-Every number on the site comes from the repository's own code run on
-synthetic signals, so the pages always match the code they describe:
+Everything but the page of real measurements comes from the repository's own
+code run on synthetic signals, so the pages always match the code they describe:
 
 - data/tdoa-hunt.json   a TDOA hunt: sdrdsp simulates the four nodes'
                         recordings of a moving transmitter and locates it,
@@ -13,6 +13,10 @@ synthetic signals, so the pages always match the code they describe:
 - data/inventions.json  `sdrdsp invent demo` for every invention
 - dashboard/            the real sdrbox dashboard and a recording of
                         `sdrbox serve --simulate demo`, replayed in the page
+- data/coverage-*.json  the 3D reception map of site/captures/coverage.json:
+                        what a real antenna heard (tools/site_capture.py)
+- img/cards/*.jpg       pictures of the pages above, for the overview
+                        (--pictures, needs playwright and Chromium)
 
 All places are made up (the example nodes file). Run:
 
@@ -30,20 +34,17 @@ import json
 import math
 import os
 import shutil
-import socket
-import subprocess
 import sys
 import tempfile
 import time
-import urllib.error
-import urllib.parse
-import urllib.request
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
 import numpy as np  # noqa: E402
+import site_real  # noqa: E402  (this folder)
+import site_record  # noqa: E402
 
 from sdrdsp import mlat, modes, tdoa  # noqa: E402
 
@@ -51,17 +52,9 @@ NODES = ROOT / "config" / "tdoa-nodes.example.toml"  # made-up positions
 STATIC = ROOT / "sdrbox" / "src" / "sdrbox" / "static"
 # The dashboard's pages: the keys of sdrbox/extensions.py PAGES (a test checks).
 PAGES = ("home", "decode", "track", "spectrum", "ham", "lab", "system")
-EXAMPLE_STATIONS = ROOT / "sdrbox" / "examples" / "stations.yaml"
+OWN_PAGES = ("map", "tx", "kiosk")  # pages of their own, not panels of index.html
 
-
-SITE_IMAGES = [
-    "architecture.svg",
-    "demo-dashboard.png",
-    "demo-tdoa.png",
-    "demo-adsb.png",
-    "demo-signals.png",
-    "demo-inventions.png",
-]
+SITE_IMAGES = ["architecture.svg"]
 
 
 def rnd(x, n=6):
@@ -228,29 +221,34 @@ def adsb(seconds: float, aircraft: int) -> dict:
 # ----------------------------------------------------------------- inventions
 
 
-def inventions() -> list[dict]:
+def _invention(name: str) -> dict:
     from sdrdsp import inventions as inv
 
-    out = []
-    for name, mod in inv.registry().items():
-        t0 = time.time()
-        try:
-            result = mod.demo(1)
-            error = None
-        except Exception as exc:  # one broken demo must not take the site down
-            result, error = None, f"{type(exc).__name__}: {exc}"
-        meta = {k: v for k, v in mod.META.items() if isinstance(v, str | int | float | list | bool)}
-        out.append(
-            {
-                "name": name,
-                "meta": meta,
-                "score": inv.score(mod.META),
-                "result": json.loads(json.dumps(result, default=_jsonable)),
-                "error": error,
-                "seconds": round(time.time() - t0, 2),
-            }
-        )
-    return out
+    mod = inv.registry()[name]
+    t0 = time.time()
+    try:
+        result, error = mod.demo(1), None
+    except Exception as exc:  # one broken demo must not take the site down
+        result, error = None, f"{type(exc).__name__}: {exc}"
+    return {
+        "name": name,
+        "meta": {
+            k: v for k, v in mod.META.items() if isinstance(v, str | int | float | list | bool)
+        },
+        "score": inv.score(mod.META),
+        "result": json.loads(json.dumps(result, default=_jsonable)),
+        "error": error,
+        "seconds": round(time.time() - t0, 2),
+    }
+
+
+def inventions() -> list[dict]:
+    from concurrent.futures import ProcessPoolExecutor
+
+    from sdrdsp import inventions as inv
+
+    with ProcessPoolExecutor() as pool:
+        return list(pool.map(_invention, inv.registry()))
 
 
 def ism_map() -> dict:
@@ -353,271 +351,30 @@ def signals(seconds: float = 6.0, rate: float = 1.2e6, centre: float = 145.0e6) 
 
 # ------------------------------------------------------------------ dashboard
 
-# Asked on every tick of the recording; the rest once, at the end.
-TIMED = [
-    "/api/status",
-    "/api/feed?limit=60",
-    "/api/tdoa?last=200",
-    "/api/messages?limit=200",
-    "/api/reception/live?trail=0",
-]
-# Asked before the first tick: the trails the live ones above go on from.
-FIRST = ["/api/reception/live?trail=900"]
-ONCE = [
-    "/api/auth",
-    "/api/config",
-    "/api/tdoa/nodes",
-    "/api/schedule",
-    "/api/captures",
-    "/api/runs?limit=40",
-    "/api/perf",
-    "/api/calibration",
-    # Invent and RF map panels: the catalogue, the empty real-data view and
-    # the explicit made-up town (the exact queries rfmap.js asks for). Keep
-    # both RF-map states: replay.js otherwise falls back by path and would
-    # answer the demo request with the recorded no-data response.
-    "/api/invent",
-    "/api/invent/files",
-    "/api/dmr?hours=24",
-    "/api/dmr/files",
-    "/api/rfmap?freq=145M&radius=15k&cells=61&demo=0&terrain=0",
-    "/api/rfmap?freq=145M&radius=15k&cells=61&demo=1&terrain=0",
-    # 3D reception map: its first questions (made-up receptions), and the one
-    # comparison and search the planner's form starts with.
-    "/api/reception?days=30",
-    "/api/reception/site",
-    "/api/reception/trend",
-    "/api/reception/plan?height=15",
-    "/api/reception/spots?height=15&within=5",
-    # Sensors, callsign log and cleanup panels, as their scripts ask first.
-    "/api/sensors?window=24h",
-    "/api/callsigns?window=7d",
-    "/api/recordings",
-    # System page: what each panel asks first (the backup folder is empty and
-    # buttons only say they change nothing here).
-    "/api/system/storage",
-    "/api/system/backups",
-    "/api/system/report",
-    "/api/system/biastee",
-    "/api/system/alerts",
-    "/api/system/host",
-]
-
-
-def _free_port() -> int:
-    with socket.socket() as s:
-        s.bind(("127.0.0.1", 0))
-        return s.getsockname()[1]
-
-
-def _get(url: str):
-    try:
-        with urllib.request.urlopen(url, timeout=20) as r:
-            return r.status, json.loads(r.read() or b"null")
-    except urllib.error.HTTPError as e:
-        try:
-            return e.code, json.loads(e.read() or b"null")
-        except ValueError:
-            return e.code, None
-    except (OSError, ValueError):
-        return 0, None
-
-
-def _demo_files(tmp: Path) -> Path:
-    import yaml
-
-    conf = yaml.safe_load(EXAMPLE_STATIONS.read_text())
-    conf["tdoa"] = {
-        "nodes": str(NODES),
-        "freq": "194.064M",
-        "rate": "2.4M",
-        "seconds": 0.3,
-        "every": 5,
-        "hunt": True,
-    }
-    conf.pop("openwebrx", None)
-    # Satellite passes need orbital elements from the network: keep the timed ones.
-    conf["schedules"] = {
-        k: v for k, v in (conf.get("schedules") or {}).items() if "satellites" not in v
-    }
-    # Made up, like every place on the site.
-    conf["location"] = {"lat": 47.006, "lon": 8.005, "alt": 450}
-    stations = tmp / "stations.yaml"
-    stations.write_text(yaml.safe_dump(conf, sort_keys=False))
-    caps = tmp / "data" / "recordings"
-    caps.mkdir(parents=True)
-    (tmp / "backups").mkdir()
-    for name, extra in (
-        ("aprs-144m800", ["--mode", "nbfm", "--center", "144.8M", "--aprs", "3", "--seconds", "4"]),
-        (
-            "cw-beacon-50m",
-            ["--mode", "am", "--center", "50.4M", "--morse", "VVV DE DEMO", "--seconds", "6"],
-        ),
-        ("fm-broadcast", ["--mode", "wbfm", "--center", "98.5M", "--seconds", "3"]),
-    ):
-        subprocess.run(
-            [sys.executable, "-m", "sdrdsp", "testsignal", str(caps / name), *extra],
-            cwd=ROOT,
-            check=True,
-            stdout=subprocess.DEVNULL,
-        )
-    return stations
-
-
-def clearest_way(got: dict | None) -> str | None:
-    """The request the 3D reception map makes for its clearest reflected
-    signal (the query exactly as static/reception.js writes it)."""
-    pts = (got or {}).get("points") or {"rows": []}
-    rows = [dict(zip(pts["fields"], r, strict=True)) for r in pts["rows"]]
-    beyond = pts["paths"].index("beyond") if rows else None
-    rows = [r for r in rows if r["path"] == beyond and r["stronger_db"] is not None]
-    if not rows:
-        return None
-    p = max(rows, key=lambda r: r["stronger_db"])
-    query = {
-        "lat": f"{p['lat']:.5f}".rstrip("0").rstrip("."),
-        "lon": f"{p['lon']:.5f}".rstrip("0").rstrip("."),
-        "kind": pts["kinds"][p["kind"]],
-        "device": pts["devices"][p["device"]],
-        "alt": p["alt_m"],
-    }
-    return "/api/reception/path?" + urllib.parse.urlencode(query)
-
-
-def record_dashboard(seconds: float, tick: float) -> dict:
-    with tempfile.TemporaryDirectory() as td:
-        tmp = Path(td)
-        stations = _demo_files(tmp)
-        port = _free_port()
-        log = (tmp / "server.log").open("w")
-        proc = subprocess.Popen(
-            [
-                sys.executable,
-                "-m",
-                "sdrbox.cli",
-                "--config",
-                str(stations),
-                "--simulate",
-                "demo",
-                "serve",
-                "--host",
-                "127.0.0.1",
-                "--port",
-                str(port),
-                "--health-log",
-                str(tmp / "health.log"),
-                "--data-dir",
-                str(tmp / "data"),
-                "--db",
-                str(tmp / "messages.db"),
-                "--perf-dir",
-                str(tmp / "perf"),
-                "--calibration-log",
-                str(tmp / "calibration"),
-                "--tdoa-fixes",
-                str(tmp / "fixes.jsonl"),
-                "--no-openwebrx-bridge",
-                # The System page lists archives here (never the box's own folder).
-                "--backup-dir",
-                str(tmp / "backups"),
-            ],
-            stdout=log,
-            stderr=subprocess.STDOUT,
-            env={
-                **os.environ,
-                "SDRBOX_SDRDSP_PYTHON": sys.executable,
-                "SDRBOX_SDRDSP_DIR": str(ROOT),
-            },
-        )
-        base = f"http://127.0.0.1:{port}"
-        try:
-            for _ in range(200):
-                if _get(base + "/api/auth")[0] == 200:
-                    break
-                if proc.poll() is not None:
-                    raise SystemExit("sdrbox serve exited:\n" + (tmp / "server.log").read_text())
-                time.sleep(0.1)
-            frames = []
-            first = {u: _get(base + u)[1] for u in FIRST}
-            t0 = time.time()
-            while time.time() - t0 < seconds:
-                t = round(time.time() - t0, 2)
-                frames.append({"t": t, "get": {u: _get(base + u)[1] for u in TIMED}})
-                time.sleep(max(0.0, tick - (time.time() - t0 - t)))
-            once = first | {u: _get(base + u)[1] for u in ONCE}
-            way = clearest_way(once.get("/api/reception?days=30"))
-            if way:  # what "Show the clearest one" asks
-                once[way] = _get(base + way)[1]
-            caps = once.get("/api/captures") or {}
-            # Record details and one full waterfall per synthetic recording.
-            for c in caps.get("items", [])[:3]:
-                cid = c.get("id")
-                if cid is None:
-                    continue
-                once[f"/api/captures/{cid}"] = _get(f"{base}/api/captures/{cid}")[1]
-                once[f"/api/captures/{cid}/waterfall?rows=300&bins=1024"] = _get(
-                    f"{base}/api/captures/{cid}/waterfall?rows=300&bins=1024"
-                )[1]
-            status = frames[-1]["get"]["/api/status"] or {}
-            for st in status.get("stations", []):
-                if (st.get("job") or {}).get("command"):
-                    u = f"/api/stations/{st['name']}/log?lines=300"
-                    once[u] = _get(base + u)[1]
-        finally:
-            proc.terminate()
-            try:
-                proc.wait(10)
-            except subprocess.TimeoutExpired:
-                proc.kill()
-            log.close()
-        # Temporary paths read as the box's real folders.
-        text = json.dumps({"frames": frames, "once": once})
-        text = text.replace(str(tmp / "data"), "/srv/sdr").replace(str(tmp), "/var/lib/sdrbox")
-        rec = json.loads(text)
-        frames, once = rec["frames"], rec["once"]
-    # Panels load from /static/ on a box; on the site they sit next to the page.
-    for f in frames:
-        st = f["get"].get("/api/status")
-        if isinstance(st, dict):
-            st["panels"] = [p.replace("/static/", "") for p in st.get("panels", [])]
-            st["panel_pages"] = {
-                p.replace("/static/", ""): page for p, page in st.get("panel_pages", {}).items()
-            }
-            st["editable"] = False
-    # Keep an answer only when it changed since the frame before (replay.js
-    # looks back for the others): most of the status stays the same.
-    last: dict = {}
-    for f in frames:
-        changed = {u: v for u, v in f["get"].items() if last.get(u) != v}
-        last.update(f["get"])
-        f["get"] = changed
-    return {
-        "about": "Recorded from `sdrbox serve --simulate demo` (simulated radios)",
-        "frames": frames,
-        "once": once,
-    }
-
 
 def build_dashboard(out: Path, seconds: float, tick: float) -> None:
+    rec = site_record.record(seconds, tick)
     dash = out / "dashboard"
     shutil.copytree(STATIC, dash, dirs_exist_ok=True)
-    html = (dash / "index.html").read_text()
     # The shim goes first: static/nav.js reads SDRBOX_REPLAY for its links.
-    shim = '<script src="../assets/replay.js"></script>\n'
-    if "</head>" not in html:
-        raise SystemExit("dashboard index.html changed: no </head> to put the replay shim before")
-    html = html.replace("</head>", shim + "</head>", 1)
-    # Shared helpers load from /static/ on a box; on the site they sit next to the page.
-    html = html.replace('src="/static/', 'src="').replace('href="/static/', 'href="')
-    (dash / "index.html").write_text(html)
+    shim = (
+        f"<script>window.SDRBOX_RECORDED = {rec['started']};</script>\n"
+        '<script src="../assets/replay.js"></script>\n'
+    )
+    for name in ("index", *OWN_PAGES):
+        html = (dash / f"{name}.html").read_text()
+        if "</head>" not in html:
+            raise SystemExit(f"dashboard {name}.html changed: no </head> for the replay shim")
+        html = html.replace("</head>", shim + "</head>", 1)
+        # Shared helpers load from /static/ on a box; on the site they sit next to the page.
+        html = html.replace('src="/static/', 'src="').replace('href="/static/', 'href="')
+        (dash / f"{name}.html").write_text(html)
     # The dashboard's other pages are the same page (static/nav.js picks the
     # panels by its file name): decode.html, track.html ...
     for page in PAGES:
         if page != "home":
-            (dash / f"{page}.html").write_text(html)
-    (out / "data" / "dashboard.json").write_text(
-        json.dumps(record_dashboard(seconds, tick), separators=(",", ":"))
-    )
+            shutil.copy(dash / "index.html", dash / f"{page}.html")
+    (out / "data" / "dashboard.json").write_text(json.dumps(rec, separators=(",", ":")))
 
 
 # ----------------------------------------------------------------------- main
@@ -630,13 +387,16 @@ def main(argv=None) -> int:
         "--quick", action="store_true", help="fewer runs, shorter recording (for tests)"
     )
     ap.add_argument("--no-dashboard", action="store_true", help="skip the dashboard recording")
+    ap.add_argument(
+        "--pictures", action="store_true", help="take the overview's pictures with Chromium"
+    )
     args = ap.parse_args(argv)
     out = Path(args.out)
     if out.exists():
         shutil.rmtree(out)
     shutil.copytree(ROOT / "site", out)
     (out / "data").mkdir(exist_ok=True)
-    # Pictures shared with the docs (tools/make_diagrams.py, tools/site_screenshots.py).
+    # Drawings shared with the docs (tools/make_diagrams.py).
     (out / "img").mkdir(exist_ok=True)
     for pic in SITE_IMAGES:
         if (ROOT / "docs" / "img" / pic).exists():
@@ -648,7 +408,8 @@ def main(argv=None) -> int:
 
     write("tdoa-hunt.json", tdoa_hunt(8 if args.quick else 24))
     write("adsb.json", adsb(60 if args.quick else 180, 12))
-    write("inventions.json", inventions())
+    experiments = inventions()
+    write("inventions.json", experiments)
     write("ism-census.json", ism_map())
     write("signals.json", signals())
     if not args.no_dashboard:
@@ -656,11 +417,26 @@ def main(argv=None) -> int:
         print(
             f"dashboard.json       {(out / 'data' / 'dashboard.json').stat().st_size / 1024:7.1f} KiB"
         )
-    (out / "data" / "build.json").write_text(
-        json.dumps(
-            {"commit": os.environ.get("GITHUB_SHA", "local"), "built": time.strftime("%Y-%m-%d")}
-        )
-    )
+    captures = site_real.load()
+    build = {
+        "commit": os.environ.get("GITHUB_SHA", "local"),
+        "built": time.strftime("%Y-%m-%d"),
+        "experiments": len(experiments),
+        "captures": list(captures),
+        "pictures": [],
+    }
+    if "coverage" in captures:
+        heard = captures["coverage"]["captures"]
+        build["coverage"] = {"receptions": sum(c["receptions"] for c in heard)}
+        if not args.no_dashboard:
+            for i in range(len(heard)):
+                write(f"coverage-{i}.json", site_real.reception(captures["coverage"], i))
+    write("build.json", build)
+    if args.pictures:
+        import site_screenshots  # playwright, only here
+
+        build["pictures"] = site_screenshots.take_cards(out)
+        write("build.json", build)
     return 0
 
 
