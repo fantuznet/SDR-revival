@@ -19,6 +19,8 @@ need. Experiments of our own, with code you can run today, are in
 | Live map of fixes, repeated fixes on a schedule ("hunt mode") | [Kraken Pro Cloud Mapper](https://github.com/krakenrf/krakensdr_docs/wiki/11.-Kraken-Pro-Cloud-Mapper), KrakenSDR | The dashboard's TDOA panel, `sdrbox tdoa hunt` ([tdoa.md](tdoa.md#hunt-mode-and-the-live-map)) |
 | Weather balloons with positions on the map | [radiosonde_auto_rx](https://github.com/projecthorus/radiosonde_auto_rx), [rs1729/RS](https://github.com/rs1729/RS) | `sdrdsp invent live radiosonde`, own decoder for the RS41 ([inventions.md](inventions.md#radiosonde)); other makes and landing predictions are open |
 | A map of GPS interference from aircraft reports | [gpsjam.org](https://gpsjam.org/faq/) | The dashboard's GPS interference panel, from your own ADS-B receiver ([inventions.md](inventions.md#gps-watch)) |
+| A decoder that follows the noise instead of a fixed level | [rtl_433](https://github.com/merbanan/rtl_433/blob/master/docs/STARTING.md) recommends `-Y autolevel` | Every rtl_433 station, with a narrow slice of a wide radio in front ([architecture.md](architecture.md#which-radio-runs-which-decoder)) |
+| A map that says when it gets no traffic | [docker-tar1090](https://github.com/sdr-enthusiasts/docker-tar1090) checks its own health | The dashboard compares the map's traffic with what the box receives ([adsb.md](adsb.md)) |
 | Names of all FM stations, to notice distant reception | [redsea](https://github.com/windytan/redsea), [FMLIST](https://www.fmlist.org/) | The dashboard's FM stations panel, own RDS decoder ([inventions.md](inventions.md#fm-stations)) |
 
 ## Open
@@ -31,4 +33,5 @@ need. Experiments of our own, with code you can run today, are in
 | Distributed collection from many small nodes into one database | [GammaRF](https://www.rtl-sdr.com/gammarf-distributed-radio-signal-collection-and-analysis-with-rtl-sdr-and-hackrf/) | Edge nodes already stream radios; they could also push decodes to the main box's store |
 | Alerts when a known signal appears; signal fingerprint library | Spectrum loggers on DragonOS | Fingerprints from workbench captures (bandwidth, modulation, burst timing); a matcher on `sdrdsp rx --events`; notifications |
 | DAB+ audio and ensemble listing | welle.io (already installed), dablin | A decoder station type; the calibration scan already finds the ensembles |
-| Weather satellite automation | SatNOGS, SatDump | Already partly here (scheduler + satellite passes); SatNOGS network client as an option |
+| Weather satellite automation | SatNOGS, SatDump | Already partly here (scheduler + satellite passes); SatNOGS network client as an option. SatDump's [autotrack](https://docs.satdump.org/autotrack.html) decodes during the pass and reports its state over HTTP; sdrbox records first |
+| Decodes from OpenWebRX+ in the box's message log | [OpenWebRX+](https://github.com/luarvique/openwebrx) can report aircraft, APRS, ships, weather balloons and FT8 over MQTT | A small MQTT broker on the box (local only) and a reader into the message store, marked by radio and band, without counting a sender twice |
