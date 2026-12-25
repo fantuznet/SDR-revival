@@ -601,8 +601,9 @@
     const r = await api("/api/clock/probe?stale=true", {method: "POST"});
     if (!r.ok || pending || box.contains(document.activeElement)) return;
     const res = await r.json();
+    if (!res.observed) return;  // nothing was old: leave what is on screen
     show(res);
-    if (res.observed) $("clk-status").textContent = `Read ${res.observed} idle just now, the last reading was old.`;
+    $("clk-status").textContent = `Read ${res.observed} idle just now, the last reading was old.`;
   }
   new IntersectionObserver((seen, watch) => {
     if (!seen.some(e => e.isIntersecting)) return;
