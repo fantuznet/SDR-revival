@@ -54,6 +54,12 @@ cut one: [docs/releasing.md](docs/releasing.md).
   probe. A comparison based on an older reading carries its time
   ([docs/clock-reference.md](docs/clock-reference.md),
   [#291](https://github.com/fantuznet/SDR-revival/issues/291)).
+- **Clock calibration:** an Airspy now tries 45, 30 and 15 dB on DAB+ and keeps
+  the best. At its fixed 15 dB it could receive only noise, and the page then
+  said "Implausible clock offset". A result from noise or a tone now says that
+  there is no reliable signal, and old results of that kind no longer show in
+  the history ([docs/calibration.md](docs/calibration.md),
+  [#300](https://github.com/fantuznet/SDR-revival/issues/300)).
 
 ## [0.22.0] - 2026-12-25
 

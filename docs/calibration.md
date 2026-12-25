@@ -152,6 +152,12 @@ correlation (below 0.15), fewer than four frames, a timing uncertainty above
 standard errors (at most 0.3 ppm). The scan rejects steady tones with high
 correlation across the entire symbol.
 
+A timing uncertainty above 1 ppm means that no ensemble was received, and the
+message says so: `No reliable DAB signal`. `Implausible clock offset` is kept
+for a clear signal more than 200 ppm away, which points to a wrong frequency.
+History leaves out DAB results from older versions with a timing uncertainty
+above 0.2 ppm. They stay in the log file.
+
 The reported ppm is the timing value once it is precise: at least 20 frames
 and an uncertainty of 0.02 ppm or less, which a few seconds of a good signal
 give. Until then it is the carrier value. The carrier also depends on the
@@ -162,12 +168,16 @@ One on the same clock read +0.029 and +0.021 ppm by carrier, 0.000 and -0.011
 cause ([#210](https://github.com/fantuznet/SDR-revival/issues/210)).
 
 The check removes the DC spike that a HackRF and other zero-IF radios add
-at the centre, where DAB has no carrier. On a HackRF it also tries 48, 40
-and 30 dB for a moment and keeps the gain that receives the ensemble best,
-with the amplifier off. A weak ensemble can stay below the radio's 8-bit
-steps at its default 30 dB. `sdrdsp calibrate dab hackrf 12C --gain 40`
-sets one gain. Tested on a real HackRF One with two ensembles, not on a
-bladeRF.
+at the centre, where DAB has no carrier. Tested on a real HackRF One with
+two ensembles, not on a bladeRF.
+
+On a HackRF and an Airspy the check tries three gains for a moment and keeps
+the one that receives the ensemble best: 48, 40 and 30 dB on a HackRF, with
+the amplifier off, and 45, 30 and 15 dB on an Airspy. A weak ensemble can
+stay below a HackRF's 8-bit steps at its default 30 dB. An Airspy R2 on an
+antenna with weak signals received only noise on 10B at its default 15 dB,
+and the ensemble with a quality of 0.80 at 30 dB and 0.89 at 45 dB.
+`sdrdsp calibrate dab hackrf 12C --gain 40` sets one gain.
 
 When two transmitters of a network arrive about equally strong, the arrival
 time can jump from one to the other within a recording. The check uses the
