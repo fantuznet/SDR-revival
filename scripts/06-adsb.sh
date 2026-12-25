@@ -123,13 +123,16 @@ if [[ $airspy == 1 ]]; then
   else
     have curl || { apt-get update -qq; install_each curl ca-certificates; }
     tmp=$(mktemp -d)
-    curl -fsSL -o "$tmp/a.tgz" "$AIRSPY_URL/airspy_adsb-linux-$arch.tgz"
-    echo "${AIRSPY_SHA[$arch]}  $tmp/a.tgz" | sha256sum -c --quiet || die "airspy_adsb download does not match its checksum; not installing"
-    tar xzf "$tmp/a.tgz" -C "$tmp" airspy_adsb
-    install -m 0755 "$tmp/airspy_adsb" /usr/local/bin/airspy_adsb
-    install -D -m 0644 /dev/stdin /usr/local/share/sdr-box/airspy_adsb.sha256 <<<"${AIRSPY_SHA[$arch]}"
+    if curl -fsSL --retry 5 --retry-all-errors -o "$tmp/a.tgz" "$AIRSPY_URL/airspy_adsb-linux-$arch.tgz"; then
+      echo "${AIRSPY_SHA[$arch]}  $tmp/a.tgz" | sha256sum -c --quiet || die "airspy_adsb download does not match its checksum; not installing"
+      tar xzf "$tmp/a.tgz" -C "$tmp" airspy_adsb
+      install -m 0755 "$tmp/airspy_adsb" /usr/local/bin/airspy_adsb
+      install -D -m 0644 /dev/stdin /usr/local/share/sdr-box/airspy_adsb.sha256 <<<"${AIRSPY_SHA[$arch]}"
+      ok "airspy_adsb installed ($arch); a station with decoder: readsb on the Airspy uses it"
+    else
+      warn "airspy_adsb could not be downloaded. Later: sudo scripts/06-adsb.sh --airspy"
+    fi
     rm -rf "$tmp"
-    ok "airspy_adsb installed ($arch); a station with decoder: readsb on the Airspy uses it"
   fi
 fi
 

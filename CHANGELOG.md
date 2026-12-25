@@ -118,6 +118,10 @@ cut one: [docs/releasing.md](docs/releasing.md).
   [#280](https://github.com/fantuznet/SDR-revival/issues/280)).
 - For developers: the tests that failed on a real Debian 13 box pass there
   ([#261](https://github.com/fantuznet/SDR-revival/issues/261)).
+- Installing: a short outage of the server that holds Airspy's ADS-B decoder no
+  longer ends the installation. The download is tried again, and if that does
+  not help, the other decoders are installed and a message says how to add this
+  one later ([#290](https://github.com/fantuznet/SDR-revival/issues/290)).
 - Releasing: the job that attaches the Windows and Vulkan packages could
   cancel the waiting upload of the live images, which stopped the v0.22.0
   release until its failed jobs ran again. It now comes after both image
