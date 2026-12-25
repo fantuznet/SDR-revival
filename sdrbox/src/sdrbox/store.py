@@ -51,6 +51,8 @@ MAX_LIMIT = 1000
 MAX_EXPORT = 100_000
 MAX_MATERIALIZED = 25_000
 MAX_PANEL_ROWS = 50_000
+READERS = 4  # searches and panels that may read the file at the same time
+NEWEST_ROWS = 20_000  # a text search looks here first: enough for any common word
 AIRCRAFT_JSON_MAX_BYTES = 8 << 20
 
 
@@ -426,7 +428,12 @@ def _iso(ts: float) -> str:
 
 
 class Store:
-    """Thread-safe SQLite message store (one connection, one lock, WAL)."""
+    """Thread-safe SQLite message store (WAL).
+
+    One connection and one lock for writing. Reads have connections of their
+    own: a search through a month of messages takes a second or two, and the
+    decoders and the live status must not wait for it.
+    """
 
     def __init__(self, path: str | Path = DEFAULT_DB, fts: bool | None = None):
         self.path = str(path)
@@ -434,6 +441,11 @@ class Store:
             Path(self.path).parent.mkdir(parents=True, exist_ok=True)
         self._lock = threading.Lock()
         self._want_fts = fts
+        self._count: tuple[int, int] | None = None  # (data version, messages)
+        self._idle: list[sqlite3.Connection] = []  # guarded by _idle_lock, as is _closed
+        self._idle_lock = threading.Lock()
+        self._readers = threading.BoundedSemaphore(READERS)
+        self._closed = False
         self._db = sqlite3.connect(self.path, check_same_thread=False, isolation_level=None)
         self._db.row_factory = sqlite3.Row
         with self._lock:
@@ -449,9 +461,15 @@ class Store:
                         raise
                     time.sleep(0.05 + 0.01 * attempt)
 
+    def _use_wal(self) -> bool:
+        """Whether readers and the writer can work side by side on this file."""
+        if self.path == ":memory:":
+            return False
+        return self._db.execute("PRAGMA journal_mode=WAL").fetchone()[0] == "wal"
+
     def _setup(self) -> None:
+        self._wal = self._use_wal()
         if self.path != ":memory:":
-            self._db.execute("PRAGMA journal_mode=WAL")
             self._db.execute("PRAGMA synchronous=NORMAL")
         self._db.executescript(
             """
@@ -505,6 +523,40 @@ class Store:
     def close(self) -> None:
         with self._lock:
             self._db.close()
+        with self._idle_lock:
+            self._closed = True
+            while self._idle:
+                self._idle.pop().close()
+
+    @contextlib.contextmanager
+    def _reading(self) -> Iterator[sqlite3.Connection]:
+        """A connection to read from; every statement on it sees the same moment."""
+        if not self._wal:
+            with self._lock:
+                yield self._db
+            return
+        with self._readers:
+            with self._idle_lock:
+                if self._closed:
+                    raise sqlite3.ProgrammingError("Cannot operate on a closed database.")
+                db = self._idle.pop() if self._idle else None
+            if db is None:
+                db = sqlite3.connect(self.path, check_same_thread=False, isolation_level=None)
+                db.row_factory = sqlite3.Row
+                db.execute("PRAGMA query_only=ON")
+            keep = False
+            try:
+                db.execute("BEGIN")
+                yield db
+                db.execute("COMMIT")
+                keep = True
+            finally:
+                # After an error nothing is known about the connection: a new one next time.
+                with self._idle_lock:
+                    if keep and not self._closed:
+                        self._idle.append(db)
+                    else:
+                        db.close()
 
     # -- writing ---------------------------------------------------------
     def add(
@@ -520,7 +572,7 @@ class Store:
     def add_many(
         self, rows: list[tuple[str, dict, float | None, str | None]], run_id: int | None = None
     ) -> list[int]:
-        ids = []
+        ids: list[int] = []
         with self._lock:
             self._db.execute("BEGIN")
             try:
@@ -551,6 +603,7 @@ class Store:
             except BaseException:
                 self._db.execute("ROLLBACK")
                 raise
+            self._counted(len(ids))
         return ids
 
     def purge(self, older_than: float) -> int:
@@ -564,9 +617,18 @@ class Store:
                 )
             n = self._db.execute("DELETE FROM messages WHERE ts < ?", (older_than,)).rowcount
             self._db.execute("COMMIT")
+            self._counted(-n)
         return n
 
+    def _counted(self, change: int) -> None:
+        if self._count is not None:
+            self._count = self._count[0], self._count[1] + change
+
     # -- reading ---------------------------------------------------------
+    @staticmethod
+    def _tokens(q: str | None) -> list[str]:
+        return re.findall(r"[\w.:/-]+", q or "")
+
     def _where(self, q, kind, station, since, until) -> tuple[str, list]:
         clauses, params = [], []
         if kind:
@@ -582,16 +644,20 @@ class Store:
         if until is not None:
             clauses.append("m.ts < ?")
             params.append(until)
-        tokens = re.findall(r"[\w.:/-]+", q or "")
+        tokens = self._tokens(q)
         if tokens and self.fts:
-            fts_q = " ".join('"' + t.replace('"', "") + '"*' for t in tokens)
             clauses.append("m.id IN (SELECT rowid FROM messages_fts WHERE messages_fts MATCH ?)")
-            params.append(fts_q)
+            params.append(self._match(tokens))
         else:
             for t in tokens:
                 clauses.append("m.text LIKE ? ESCAPE '\\'")
                 params.append("%" + re.sub(r"([%_\\])", r"\\\1", t) + "%")
         return (" WHERE " + " AND ".join(clauses)) if clauses else "", params
+
+    @staticmethod
+    def _match(tokens: list[str]) -> str:
+        """The FTS5 query for messages with a word starting with each token."""
+        return " ".join('"' + t.replace('"', "") + '"*' for t in tokens)
 
     def search(
         self,
@@ -605,15 +671,58 @@ class Store:
     ) -> dict:
         where, params = self._where(q, kind, station, since, until)
         limit = max(0, min(int(limit), MAX_MATERIALIZED))
-        with self._lock:
-            total = self._db.execute(f"SELECT count(*) FROM messages m{where}", params).fetchone()[
-                0
-            ]
-            rows = self._db.execute(
-                f"SELECT * FROM messages m{where} ORDER BY m.ts DESC, m.id DESC LIMIT ? OFFSET ?",
-                [*params, limit, max(0, int(offset))],
-            ).fetchall()
+        offset = max(0, int(offset))
+        tokens = self._tokens(q) if self.fts else []
+        with self._reading() as db:
+            rows = None
+            if tokens and 0 < limit <= MAX_LIMIT:
+                others, values = self._where(None, kind, station, since, until)
+                rows = self._newest(db, self._match(tokens), others, values, limit, offset)
+            if tokens and not (kind or station) and since is None and until is None:
+                # The index alone knows how many: ten times faster than row by row.
+                sql, values = "messages_fts WHERE messages_fts MATCH ?", [self._match(tokens)]
+            else:
+                sql, values = f"messages m{where}", params
+            total = db.execute(f"SELECT count(*) FROM {sql}", values).fetchone()[0]
+            if rows is None:
+                rows = db.execute(
+                    f"SELECT * FROM messages m{where}"
+                    " ORDER BY m.ts DESC, m.id DESC LIMIT ? OFFSET ?",
+                    [*params, limit, offset],
+                ).fetchall()
         return {"total": total, "items": [self._row(r) for r in rows]}
+
+    @staticmethod
+    def _newest(db, match: str, where: str, params: list, limit: int, offset: int) -> list | None:
+        """The page of matches if the newest rows hold it, else None.
+
+        For a common word SQLite would otherwise fetch and sort every match,
+        hundreds of thousands of rows, to show the first hundred."""
+        ids = [
+            r[0]
+            for r in db.execute(
+                f"SELECT m.id FROM messages m{where} ORDER BY m.ts DESC, m.id DESC LIMIT ?",
+                [*params, NEWEST_ROWS],
+            )
+        ]
+        if not ids:
+            return None
+        found = {
+            r[0]
+            for r in db.execute(
+                "SELECT rowid FROM messages_fts WHERE messages_fts MATCH ?"
+                " AND rowid BETWEEN ? AND ?",
+                (match, min(ids), max(ids)),
+            )
+        }
+        page = [i for i in ids if i in found][offset : offset + limit]
+        if len(page) < limit:
+            return None
+        return db.execute(
+            f"SELECT * FROM messages WHERE id IN ({','.join('?' * len(page))})"
+            " ORDER BY ts DESC, id DESC",
+            page,
+        ).fetchall()
 
     @staticmethod
     def _row(r: sqlite3.Row) -> dict:
@@ -682,8 +791,8 @@ class Store:
             clauses.append("kind = ?")
             params.append(kind)
         where = (" WHERE " + " AND ".join(clauses)) if clauses else ""
-        with self._lock:
-            rows = self._db.execute(
+        with self._reading() as db:
+            rows = db.execute(
                 f"SELECT * FROM runs{where} ORDER BY started DESC, id DESC LIMIT ?",
                 [*params, max(1, min(int(limit), 1000))],
             ).fetchall()
@@ -691,7 +800,7 @@ class Store:
             counts = {}
             if ids:
                 counts = dict(
-                    self._db.execute(
+                    db.execute(
                         f"SELECT run_id, count(*) FROM messages WHERE run_id IN"
                         f" ({','.join('?' * len(ids))}) GROUP BY run_id",
                         ids,
@@ -700,34 +809,34 @@ class Store:
         return [self._run_row(r, counts) for r in rows]
 
     def run(self, run_id: int) -> dict | None:
-        with self._lock:
-            r = self._db.execute("SELECT * FROM runs WHERE id = ?", (run_id,)).fetchone()
+        with self._reading() as db:
+            r = db.execute("SELECT * FROM runs WHERE id = ?", (run_id,)).fetchone()
             if r is None:
                 return None
-            n = self._db.execute(
-                "SELECT count(*) FROM messages WHERE run_id = ?", (run_id,)
-            ).fetchone()[0]
+            n = db.execute("SELECT count(*) FROM messages WHERE run_id = ?", (run_id,)).fetchone()[
+                0
+            ]
         return self._run_row(r, {run_id: n})
 
     def run_messages(self, run_id: int, limit: int = MAX_MATERIALIZED) -> list[dict]:
-        with self._lock:
-            rows = self._db.execute(
+        with self._reading() as db:
+            rows = db.execute(
                 "SELECT * FROM messages WHERE run_id = ? ORDER BY ts, id LIMIT ?",
                 (run_id, max(1, min(int(limit), MAX_MATERIALIZED))),
             ).fetchall()
         return [self._row(r) for r in rows]
 
     def stats(self) -> dict:
-        with self._lock:
-            kinds = self._db.execute(
+        with self._reading() as db:
+            kinds = db.execute(
                 "SELECT kind, count(*) n, max(ts) last, count(DISTINCT ident) idents"
                 " FROM messages GROUP BY kind ORDER BY kind"
             ).fetchall()
-            stations = self._db.execute(
+            stations = db.execute(
                 "SELECT station, count(*) n, max(ts) last FROM messages GROUP BY station"
                 " ORDER BY station"
             ).fetchall()
-            first = self._db.execute("SELECT min(ts) FROM messages").fetchone()[0]
+            first = db.execute("SELECT min(ts) FROM messages").fetchone()[0]
         return {
             "total": sum(r["n"] for r in kinds),
             "first": first,
@@ -741,8 +850,8 @@ class Store:
 
     def hourly(self, since: float) -> list[dict]:
         """Decodes per hour, kind and station since `since`, with distinct senders."""
-        with self._lock:
-            rows = self._db.execute(
+        with self._reading() as db:
+            rows = db.execute(
                 "SELECT CAST(ts / 3600 AS INTEGER) * 3600 hour, kind, station,"
                 " count(*) n, count(DISTINCT ident) idents"
                 " FROM messages WHERE ts >= ? GROUP BY hour, kind, station ORDER BY hour",
@@ -766,8 +875,8 @@ class Store:
         text, so the caller only parses what it needs.
         """
         order = "ts DESC, id DESC" if newest else "ts, id"
-        with self._lock:
-            return self._db.execute(
+        with self._reading() as db:
+            return db.execute(
                 "SELECT ts, station, ident, label, data FROM messages"
                 f" WHERE kind = ? AND ts >= ? AND ts < ? ORDER BY {order} LIMIT ?",
                 (kind, since, until, max(1, min(int(limit), MAX_PANEL_ROWS))),
@@ -784,16 +893,16 @@ class Store:
         (id, ts, station, kind, ident, data JSON)."""
         kinds = list(kinds)
         marks = ",".join("?" * len(kinds))
-        with self._lock:
+        with self._reading() as db:
             # One aggregate per SELECT: SQLite then reads the ends of the key.
-            low, high = self._db.execute(
+            low, high = db.execute(
                 "SELECT (SELECT min(id) FROM messages), (SELECT max(id) FROM messages)"
             ).fetchone()
             if high is None:
                 return [], 0, 0
             start = max(int(after), low - 1)
             upto = min(start + max(1, int(span)), high)
-            rows = self._db.execute(
+            rows = db.execute(
                 f"SELECT id, ts, station, kind, ident, data FROM messages"
                 f" WHERE id > ? AND id <= ? AND kind IN ({marks}) AND (run_id IS NULL OR"
                 f" run_id NOT IN (SELECT id FROM runs WHERE kind = 'replay')) ORDER BY id",
@@ -807,8 +916,8 @@ class Store:
         if q:
             where += " AND ident LIKE ? ESCAPE '\\'"
             params.append("%" + re.sub(r"([%_\\])", r"\\\1", q.upper()) + "%")
-        with self._lock:
-            rows = self._db.execute(
+        with self._reading() as db:
+            rows = db.execute(
                 "SELECT m.ident, a.n, a.first, a.last, a.stations, m.station, m.label, m.data"
                 " FROM (SELECT ident, count(*) n, min(ts) first, max(ts) last, max(id) latest,"
                 "       group_concat(DISTINCT station) stations"
@@ -831,8 +940,14 @@ class Store:
         ]
 
     def count(self) -> int:
+        """Messages stored. The live status asks every second, so it is kept, and
+        counted again only after another process has written to the file."""
         with self._lock:
-            return self._db.execute("SELECT count(*) FROM messages").fetchone()[0]
+            version = self._db.execute("PRAGMA data_version").fetchone()[0]
+            if self._count is None or self._count[0] != version:
+                n = self._db.execute("SELECT count(*) FROM messages").fetchone()[0]
+                self._count = version, n
+            return self._count[1]
 
     @staticmethod
     def _csv_cell(value: str) -> str:
@@ -869,20 +984,12 @@ class Store:
         yield line(["time", "station", "kind", "ident", "label", "data"])
 
         def read(sql: str, values: list) -> list[sqlite3.Row]:
-            if self.path == ":memory:":
-                with self._lock:
-                    return self._db.execute(sql, values).fetchall()
             # StreamingResponse may advance a synchronous iterator on
-            # different AnyIO worker threads. A connection per short page is
-            # both thread-safe and guarantees no database resource remains
-            # open while the network client is stalled between yields.
-            db = sqlite3.connect(self.path, isolation_level=None)
-            try:
-                db.row_factory = sqlite3.Row
-                db.execute("PRAGMA query_only=ON")
+            # different AnyIO worker threads. A connection is held for one
+            # short page only, so a stalled network client keeps neither a
+            # reader nor a snapshot between yields.
+            with self._reading() as db:
                 return db.execute(sql, values).fetchall()
-            finally:
-                db.close()
 
         cutoff = read("SELECT max(id) AS id FROM messages", [])[0]["id"]
         remaining = limit
