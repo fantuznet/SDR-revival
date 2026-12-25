@@ -23,7 +23,7 @@ the demo website is this page fed a recording of
 | **Overview** | `/` | Receivers (each radio's card and menu), Stations, Health, Decoded (newest decodes), [GNSS-SDR](gps.md#one-run-from-overview), Schedule, Automation ([recovery, rules, alerts](maintenance.md#recovery-stations-come-back-by-themselves)), OpenWebRX+ bridge |
 | **Decoders** | `/decode` | Message log, Pagers, [TETRA networks](tetra.md#dashboard), [DMR networks](dmr.md#dashboard), Sensors |
 | **Tracking** | `/track` | ADS-B receivers, GPS, TDOA (direction finding and hunting), Gadgets (signal hunter, bestiary), Tracks (senders over time and their links), Fox hunt ([tracks.md](tracks.md)), [GPS interference](#gps-interference-panel) |
-| **Spectrum & RF** | `/spectrum` | Live spectrum, RF map, Antenna survey, [3D reception map](reception-3d.md), Gain & sensitivity, Calibration, [Clock reference](clock-reference.md), [FM stations](#fm-stations-panel) |
+| **Spectrum & RF** | `/spectrum` | Live spectrum, RF map, Antenna survey, [3D reception map](reception-3d.md), [FM stations](#fm-stations-panel), Gain & sensitivity, Calibration, [Clock reference](clock-reference.md) |
 | **Ham radio** | `/ham` | Ham info (space weather, bands), WSPR and APRS, Callsign log |
 | **Lab** | `/lab` | Captures and Runs, Clean up recordings, Benchmarks, Invent |
 | **System** | `/system` | Storage, Backups, Diagnostics report, Bias tee, Alerts, Host ([below](#system-page)) |
