@@ -1,9 +1,14 @@
 #!/usr/bin/env python3
-"""Screenshots of the demo website for the README, the docs and the site's own
-overview page: docs/img/demo-*.png.
+"""Screenshots of the demo website.
 
-    python3 tools/make_site.py --out _site
-    python3 tools/site_screenshots.py _site        # needs playwright + chromium
+Two sets, both from a site that tools/make_site.py built:
+
+    python3 tools/site_screenshots.py _site            # docs/img/demo-*.png, for README and docs
+    python3 tools/site_screenshots.py _site --cards    # _site/img/cards/*.jpg, the site's own cards
+
+The cards are not kept in git: `make_site.py --pictures` takes them at every
+build, so the front page never shows an old dashboard. Both need playwright
+and Chromium.
 
 Map tiles are left out (a plain background), so the pictures carry only the
 repo's own drawing and no third-party map imagery.
@@ -12,10 +17,12 @@ repo's own drawing and no third-party map imagery.
 from __future__ import annotations
 
 import argparse
+import contextlib
 import functools
 import http.server
 import os
 import threading
+from dataclasses import dataclass
 from pathlib import Path
 
 from playwright.sync_api import sync_playwright
@@ -32,6 +39,50 @@ SHOTS = [
 ]
 
 
+@dataclass(frozen=True)
+class Card:
+    """One picture of the site's own pages: a part of a page, 16 by 10."""
+
+    name: str
+    page: str  # from the site's root
+    part: str = ""  # selector; empty: the top of the page
+    width: int = 900  # CSS pixels the picture spans, measured from the part's left edge
+    ready: str = ""  # selector that must be there first
+    seek: int | None = None  # replay position, 0-1000 on the page's slider
+    wait: float = 0.0  # seconds more before the picture
+    below: int = 0  # start this many CSS pixels under the part's top edge
+    ratio: float = 1.6
+    window: int = 1280
+    scale: float = 1.0
+
+
+CARDS = (
+    Card("hero", "dashboard/spectrum.html", "#r3-gl", 700, "#r3-gl", scale=2.0),
+    Card("reception", "dashboard/spectrum.html", "#p-3d-reception-map", 1000, "#r3-gl"),
+    Card("traffic", "dashboard/map.html", "", 1280),
+    Card("rfmap", "dashboard/spectrum.html", "#rm-canvas", 620, "#rm-canvas"),
+    Card("survey", "dashboard/spectrum.html", "#p-antenna-survey", 900, "#sv-canvas"),
+    Card("spectrum", "dashboard/spectrum.html", "#p-live-spectrum", 1000, "#sp-wf", wait=14),
+    Card("gain", "dashboard/spectrum.html", "#p-gain-sensitivity", 900),
+    Card("calibration", "dashboard/spectrum.html", "#p-calibration", 760),
+    Card("clock", "dashboard/spectrum.html", "#p-clock-reference", 900),
+    Card("sensors", "dashboard/decode.html", "#p-sensors", 900),
+    Card("tetra", "dashboard/decode.html", "#p-tetra-networks", 900),
+    Card("gps", "dashboard/track.html", "#p-gps", 780),
+    Card("gadgets", "dashboard/track.html", "#p-gadgets", 900),
+    Card("foxhunt", "dashboard/track.html", "#p-fox-hunt", 900),
+    Card("ham", "dashboard/ham.html", "#p-ham-info", 1000),
+    Card("captures", "dashboard/lab.html", "#p-captures", 1000),
+    Card("system", "dashboard/system.html", "", 1280),
+    Card("kiosk", "dashboard/kiosk.html", "", 800, window=800),
+    Card("transmit", "dashboard/tx.html", "", 1280),
+    Card("tdoa", "tdoa.html", "#map", 720, ".leaflet-overlay-pane path", seek=610),
+    Card("adsb", "adsb.html", "#map", 720, ".leaflet-marker-pane svg"),
+    Card("signals", "signals.html", "#wf", 760, "#wf", seek=1000),
+    Card("inventions", "inventions.html", "#cards", 900, "#cards .card"),
+)
+
+
 def shrink(png: Path) -> None:
     """256 colours: a third of the size, and these flat pages look the same."""
     try:
@@ -46,9 +97,75 @@ class Quiet(http.server.SimpleHTTPRequestHandler):
         pass
 
 
+def take_cards(site: Path, only: list[str] | None = None) -> list[str]:
+    """Pictures for the cards of the site's own pages, in site/img/cards."""
+    out = site / "img" / "cards"
+    out.mkdir(parents=True, exist_ok=True)
+    cards = [c for c in CARDS if not only or c.name in only]
+    with serve(site) as base, sync_playwright() as pw:
+        browser = pw.chromium.launch(executable_path=os.environ.get("SDRBOX_CHROMIUM") or None)
+        for (path, window, scale), group in _by_page(cards).items():
+            page = browser.new_page(
+                viewport={"width": window, "height": round(window / 1.6)}, device_scale_factor=scale
+            )
+            page.route("https://tile.openstreetmap.org/**", lambda r: r.abort())
+            page.goto(f"{base}/{path}")
+            page.wait_for_timeout(3500)  # the panels load and draw
+            for card in sorted(group, key=lambda c: c.wait):
+                if card.seek is not None:
+                    page.locator(".player button").click()  # pause
+                    page.locator(".player input[type=range]").fill(str(card.seek))
+                page.wait_for_timeout(500 + card.wait * 1000)
+                page.screenshot(
+                    path=str(out / f"{card.name}.jpg"),
+                    type="jpeg",
+                    quality=82,
+                    full_page=True,
+                    clip=_clip(page, card),
+                )
+            page.close()
+        browser.close()
+    return [c.name for c in cards]
+
+
+def _by_page(cards) -> dict[tuple, list[Card]]:
+    pages: dict[tuple, list[Card]] = {}
+    for c in cards:
+        pages.setdefault((c.page, c.window, c.scale), []).append(c)
+    return pages
+
+
+def _clip(page, card: Card) -> dict:
+    if card.ready:
+        page.wait_for_selector(card.ready, timeout=10_000)
+    x = y = 0.0
+    if card.part:
+        spot = page.locator(card.part).first
+        spot.wait_for(timeout=10_000)
+        x, y = spot.evaluate(
+            "e => { const r = e.getBoundingClientRect(); return [r.x + scrollX, r.y + scrollY]; }"
+        )
+    return {"x": x, "y": y + card.below, "width": card.width, "height": card.width / card.ratio}
+
+
+@contextlib.contextmanager
+def serve(site: Path):
+    httpd = http.server.ThreadingHTTPServer(
+        ("127.0.0.1", 0), functools.partial(Quiet, directory=str(site))
+    )
+    threading.Thread(target=httpd.serve_forever, daemon=True).start()
+    try:
+        yield f"http://127.0.0.1:{httpd.server_address[1]}"
+    finally:
+        httpd.shutdown()
+
+
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("site", help="folder built by tools/make_site.py")
+    ap.add_argument(
+        "--cards", action="store_true", help="the site's own cards, into SITE/img/cards"
+    )
     ap.add_argument("--scale", type=float, default=2, help="device pixel ratio (default 2)")
     ap.add_argument(
         "--only",
@@ -57,12 +174,10 @@ def main() -> None:
         help="capture only this image (repeatable; default: every image)",
     )
     args = ap.parse_args()
-    httpd = http.server.ThreadingHTTPServer(
-        ("127.0.0.1", 0), functools.partial(Quiet, directory=args.site)
-    )
-    threading.Thread(target=httpd.serve_forever, daemon=True).start()
-    base = f"http://127.0.0.1:{httpd.server_address[1]}"
-    with sync_playwright() as pw:
+    if args.cards:
+        print(", ".join(take_cards(Path(args.site))))
+        return
+    with serve(Path(args.site)) as base, sync_playwright() as pw:
         browser = pw.chromium.launch(executable_path=os.environ.get("SDRBOX_CHROMIUM") or None)
         page = browser.new_page(
             viewport={"width": 1280, "height": 800}, device_scale_factor=args.scale
@@ -96,7 +211,6 @@ def main() -> None:
             shrink(png)
             print(OUT / f"{name}.png")
         browser.close()
-    httpd.shutdown()
 
 
 if __name__ == "__main__":

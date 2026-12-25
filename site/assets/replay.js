@@ -10,7 +10,18 @@
 (() => {
   const DATA = "../data/dashboard.json";
   const realFetch = window.fetch.bind(window);
-  const recording = realFetch(DATA).then((r) => r.json());
+  // ?capture=coverage-0: the 3D reception map alone, with what a real antenna
+  // heard (tools/site_real.py), in place of the simulated receptions.
+  const capture = new URLSearchParams(location.search).get("capture")?.match(/^coverage-\d$/)?.[0];
+  const real = capture ? realFetch(`../data/${capture}.json`).then((r) => r.json()) : null;
+  const recording = realFetch(DATA).then((r) => r.json()).then(async (rec) => {
+    if (!real) return rec;
+    const {answers} = await real, ours = (url) => url.startsWith("/api/reception");
+    for (const part of [rec.once, ...rec.frames.map((f) => f.get)])
+      for (const url of Object.keys(part)) if (ours(url)) delete part[url];
+    rec.real = answers;
+    return rec;
+  });
   // Asked for, but not in the recording: the browser test reads this list.
   const missing = window.SDRBOX_MISSING = new Set();
 
@@ -53,6 +64,7 @@
   function lookup(rec, url) {
     const span = spanOf(rec), at = elapsed(), t = at % span, path = url.split("?")[0];
     const live = (v) => at < span ? v : moved(v, rec.started - 5, rec.started + span + 5, Math.floor(at / span) * span);
+    if (rec.real && path in rec.real) return rec.real[path];
     let i = rec.frames.length - 1;
     while (i > 0 && rec.frames[i].t > t) i--;
     for (let k = i; k >= 0; k--) if (url in rec.frames[k].get) return live(rec.frames[k].get[url]);
@@ -158,11 +170,25 @@
       <button id="replay-pause" style="font:inherit;padding:2px 10px;border-radius:5px;border:0;cursor:pointer">Pause</button>
       <select id="replay-speed" aria-label="Replay speed" style="flex:none;font:inherit;border-radius:5px;border:0;padding:2px 4px"><option value="1">1×</option><option value="2">2×</option><option value="4">4×</option></select>
       <a href="../index.html" style="color:#fff">All demos</a>`;
+    if (real) {
+      bar.style.background = "#12805c";
+      bar.innerHTML = `<b>Real capture</b><span style="flex:1 1 300px"></span><a href="../measured.html#coverage" style="color:#fff">Back to the measurements</a>`;
+      const style = document.createElement("style");
+      // The land, the levels and the times are not in the file: nothing that needs them.
+      style.textContent = `[id^="p-"]:not(#p-3d-reception-map), nav, #r3-controls, #r3-colour-box, #r3-live-box, #r3-seen-box, #r3-point,
+        #r3-helper, #r3-plan, #r3-manage, #r3-paths, #r3-trend, #r3-now, #r3-judged, #r3-notes a, body > header, h3:has(+ #r3-paths), h3:has(+ #r3-helper) { display: none !important; }`;
+      document.head.append(style);
+      document.body.prepend(bar);
+      bar.children[1].textContent = (await real).about;
+      return;
+    }
     if (document.getElementById("clock") && document.getElementById("saver")) {
       // The touch screen fills the window: the bar goes above it, not into it.
       const style = document.createElement("style");
       style.textContent = `#replay-bar button, #replay-bar select { min-height: 0; color: #1d2330; background: #fff; }
-        body { height: calc(100% - 40px) !important; }
+        #replay-bar span:nth-of-type(1) { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+        #replay-bar { flex-wrap: nowrap !important; } #replay-bar > * { flex: none; } #replay-bar span:nth-of-type(1) { flex: 0 1 auto; }
+        body { position: relative; height: calc(100% - 40px) !important; }
         .map-wrap { height: calc(100vh - var(--bar) - var(--nav) - 68px) !important; }`;
       document.head.append(style);
       bar.style.height = "40px";

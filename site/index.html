@@ -3,67 +3,233 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>SDR box: demos</title>
+<title>SDR box: one PC, five radios, one dashboard</title>
+<meta name="description" content="Open-source controller for several software-defined radios: decoders, 2D and 3D reception maps, clock calibration, direction finding and 40 radio experiments. Try the dashboard in the browser.">
+<meta property="og:title" content="SDR box: one PC, five radios, one dashboard">
+<meta property="og:description" content="Decoders, 2D and 3D reception maps, clock calibration, direction finding and radio experiments. Try the dashboard in the browser.">
+<meta property="og:image" content="https://fantuznet.github.io/SDR-revival/img/cards/hero.jpg">
 <link rel="stylesheet" href="assets/site.css">
 <script src="assets/common.js"></script>
 </head>
 <body>
-<main>
-  <h1>One PC, five radios, one dashboard</h1>
-  <p class="lead">The SDR box runs several receive-only software-defined radios
-    (RTL-SDR, Airspy, bladeRF, HackRF) on one Linux computer, each on its own
-    band, all controlled from one page. These demos replay what it does on
-    synthetic signals, right in your browser: nothing to install, no radio
-    needed.</p>
-  <p class="note">Everything below is simulated: the radios, the signals, the
-    aircraft and the places. The repository's own code produced every number
-    when this site was built.</p>
+<main class="home">
+  <section class="hero">
+    <div>
+      <h1>One PC, five radios, one dashboard</h1>
+      <p class="lead">SDR box runs RTL-SDR, Airspy, bladeRF and HackRF receivers side by side.
+        It gives each one a job, keeps it running, and shows on maps, charts and lists
+        what the antennas hear.</p>
+      <p class="buttons">
+        <a class="button primary" href="dashboard/">Open the dashboard</a>
+        <a class="button" href="measured.html">See real measurements</a>
+        <a class="button" href="https://github.com/fantuznet/SDR-revival/releases/latest">Download</a>
+      </p>
+      <p class="small muted">Free software under the MIT license, for Debian, Ubuntu, Raspberry Pi and Windows.
+        It works without the cloud, and receives only until you allow it to transmit.</p>
+    </div>
+    <a class="hero-shot" href="dashboard/spectrum.html#p-3d-reception-map">
+      <img data-card="hero" alt="3D map of the space around an antenna: dots where aircraft were heard, and the covered space as a shell with a gap towards the south-east">
+      <span class="small">The 3D reception map, here with made-up receptions. Open it and turn it.</span>
+    </a>
+  </section>
 
-  <h2>Demos</h2>
-  <div class="grid">
-    <a class="card demo-card" href="dashboard/">
-      <img src="img/demo-dashboard.png" alt="The sdrbox dashboard replaying a simulated session" loading="lazy">
-      <b>Dashboard replay</b>
-      <span class="small muted">The real sdrbox dashboard, fed a recording of
-        <code>sdrbox serve --simulate demo</code>: receivers, stations, health,
-        decodes, the TDOA panel and the capture workbench.</span>
+  <p class="note">The dashboard on this site is the real one, playing back a recorded session of
+    <b>simulated</b> radios: signals, names and places are made up. What came from
+    <b>real radios</b> is on the page <a href="measured.html">Real measurements</a>, and nowhere else.</p>
+
+  <h2>Measured on real radios</h2>
+  <div class="grid four" id="real">
+    <a class="card fact" href="measured.html#clocks">
+      <b class="big">≤ 0.002 ppm</b>
+      <span>The error of an Airspy R2 and a HackRF One on one GPS clock, checked against digital radio (DAB+).</span>
     </a>
-    <a class="card demo-card" href="tdoa.html">
-      <img src="img/demo-tdoa.png" alt="TDOA hunt on a map: nodes, hyperbolas and fixes" loading="lazy">
-      <b>TDOA hunt on a map</b>
-      <span class="small muted">Four nodes record a moving transmitter;
-        <code>sdrdsp tdoa locate</code> finds it from time differences, run
-        after run. Hyperbolas, error ellipses and the expected-error map.</span>
+    <a class="card fact" href="measured.html#offset">
+      <b class="big">40 → 790</b>
+      <span>Aircraft messages in 9 seconds on a bladeRF x115, before and after its own offset was calibrated away.</span>
     </a>
-    <a class="card demo-card" href="adsb.html">
-      <img src="img/demo-adsb.png" alt="Aircraft tracks decoded from synthetic Mode S frames" loading="lazy">
-      <b>ADS-B aircraft</b>
-      <span class="small muted">Made-up flights encoded as Mode S position
-        frames, decoded back by the box's CPR decoder, and used to
-        synchronise the nodes' clocks.</span>
+    <a class="card fact" href="measured.html#networks">
+      <b class="big">4 networks</b>
+      <span>TETRA networks found on 13 carriers from 4-second recordings, by the box's own decoder.</span>
     </a>
-    <a class="card demo-card" href="signals.html">
-      <img src="img/demo-signals.png" alt="Waterfall of a synthetic 2 m band" loading="lazy">
-      <b>Signals and waterfall</b>
-      <span class="small muted">A synthetic slice of the 2 m band scrolling by:
-        CW beacon, APRS packets, a repeater tone, a wideband burst, as the
-        capture workbench shows them.</span>
-    </a>
-    <a class="card demo-card" href="inventions.html">
-      <img src="img/demo-inventions.png" alt="Inventions catalogue with maps and charts" loading="lazy">
-      <b>Inventions</b>
-      <span class="small muted">Every receive-only experiment of
-        <code>sdrdsp invent demo</code>: ISM census and drone Remote ID on a
-        map, winds aloft from airliners, meteors, solar flares and more.</span>
+    <a class="card fact" href="measured.html#coverage" id="real-coverage" hidden>
+      <b class="big" id="real-coverage-n"></b>
+      <span>Aircraft receptions of one real antenna, on a map and in the 3D view. The antenna's place is moved.</span>
     </a>
   </div>
+
+  <h2>Maps in 2D and 3D <span class="tag">simulated</span></h2>
+  <div class="grid">
+    <a class="card demo-card" href="dashboard/spectrum.html#p-3d-reception-map">
+      <img data-card="reception" alt="3D reception map with the reach by direction beside it">
+      <b>3D reception map</b>
+      <span class="small muted">Where the antenna really hears, how high and how far, what the terrain hides,
+        and what another height or place would bring.</span>
+    </a>
+    <a class="card demo-card" href="dashboard/map.html">
+      <img data-card="traffic" alt="Traffic map with aircraft, ships, balloons and the measured coverage">
+      <b>Traffic map</b>
+      <span class="small muted">Aircraft, ships, APRS, balloons, sensors, satellites and WSPR spots on one map,
+        with trails and a time slider.</span>
+    </a>
+    <a class="card demo-card" href="dashboard/spectrum.html#p-rf-map">
+      <img data-card="rfmap" alt="Map of radio noise around the antenna, from quiet green to loud red">
+      <b>RF map</b>
+      <span class="small muted">Where it is noisy and where it is quiet, from public transmitter registers,
+        power lines and terrain.</span>
+    </a>
+    <a class="card demo-card" href="dashboard/spectrum.html#p-antenna-survey">
+      <img data-card="survey" alt="Polar chart comparing the reach of two antennas by direction">
+      <b>Antenna survey</b>
+      <span class="small muted">Which antenna hears how far in which direction, measured with the traffic
+        that passes by.</span>
+    </a>
+    <a class="card demo-card" href="tdoa.html">
+      <img data-card="tdoa" alt="Four receivers, crossing hyperbolas and the computed position">
+      <b>Locate a transmitter</b>
+      <span class="small muted">Four receivers record a moving transmitter. The differences in arrival time
+        give its position.</span>
+    </a>
+    <a class="card demo-card" href="dashboard/track.html#p-fox-hunt">
+      <img data-card="foxhunt" alt="Bearings that cross at a hidden transmitter">
+      <b>Fox hunt</b>
+      <span class="small muted">A level meter and bearings that cross at the hidden transmitter.</span>
+    </a>
+  </div>
+
+  <h2>Clocks and calibration <span class="tag">simulated</span></h2>
+  <div class="grid four">
+    <a class="card demo-card" href="dashboard/spectrum.html#p-calibration">
+      <img data-card="calibration" alt="Table of frequency errors per radio and an antenna ranking">
+      <b>Calibration log</b>
+      <span class="small muted">The frequency error of each radio against DAB+ or a known carrier, and its
+        drift over time.</span>
+    </a>
+    <a class="card demo-card" href="dashboard/spectrum.html#p-clock-reference">
+      <img data-card="clock" alt="Clock reference panel: expected clock and probe result per radio">
+      <b>GPS clock</b>
+      <span class="small muted">Is the 10 MHz reference locked, and does each radio follow it?</span>
+    </a>
+    <a class="card demo-card" href="dashboard/spectrum.html#p-gain-sensitivity">
+      <img data-card="gain" alt="Gain stages per radio and band">
+      <b>Gain per radio and band</b>
+      <span class="small muted">Tunes each gain stage before a station starts, then learns from what it
+        decodes.</span>
+    </a>
+    <a class="card demo-card" href="dashboard/track.html#p-gps">
+      <img data-card="gps" alt="Sky view of GPS satellites and clock error per radio">
+      <b>GPS receiver</b>
+      <span class="small muted">Position and clock error from the satellites themselves, and a watch for
+        interference.</span>
+    </a>
+  </div>
+
+  <h2>Signals and decoders <span class="tag">simulated</span></h2>
+  <div class="grid">
+    <a class="card demo-card" href="dashboard/spectrum.html#p-live-spectrum">
+      <img data-card="spectrum" alt="Live spectrum and waterfall">
+      <b>Live spectrum</b>
+      <span class="small muted">Spectrum and waterfall of any radio, with zoom, markers and peak search.</span>
+    </a>
+    <a class="card demo-card" href="signals.html">
+      <img data-card="signals" alt="Waterfall of a 2 m band with a beacon, packets and a tone">
+      <b>Read a waterfall</b>
+      <span class="small muted">A slice of the 2 m band with five signals, and what each one is.</span>
+    </a>
+    <a class="card demo-card" href="adsb.html">
+      <img data-card="adsb" alt="Aircraft around four receivers">
+      <b>Aircraft</b>
+      <span class="small muted">Position frames decoded into tracks, which also set the clocks of several
+        receivers.</span>
+    </a>
+    <a class="card demo-card" href="dashboard/decode.html#p-sensors">
+      <img data-card="sensors" alt="Cards of weather sensors with their history">
+      <b>Sensors</b>
+      <span class="small muted">Weather stations, meters, doorbells and tyre sensors on 433 and 868 MHz.</span>
+    </a>
+    <a class="card demo-card" href="dashboard/decode.html#p-tetra-networks">
+      <img data-card="tetra" alt="List of TETRA networks and cells">
+      <b>TETRA and DMR networks</b>
+      <span class="small muted">Which networks are on the air and how busy they are. Never calls or
+        messages.</span>
+    </a>
+    <a class="card demo-card" href="dashboard/ham.html">
+      <img data-card="ham" alt="Space weather and band outlook">
+      <b>Ham radio</b>
+      <span class="small muted">WSPR and APRS logs, space weather, band outlook and satellite passes.</span>
+    </a>
+  </div>
+  <p><a href="decoders.html">All decoders, and how far each one has been proven</a></p>
+
+  <h2>Experiments and tools <span class="tag">simulated</span></h2>
+  <div class="grid">
+    <a class="card demo-card" href="inventions.html">
+      <img data-card="inventions" alt="Result cards of several experiments">
+      <b><span id="experiments">40</span> radio experiments</b>
+      <span class="small muted">Winds aloft from airliners, meteors, the speed of light in a cable, hydrogen
+        in the Milky Way. Each one runs here on made-up data.</span>
+    </a>
+    <a class="card demo-card" href="dashboard/track.html#p-gadgets">
+      <img data-card="gadgets" alt="Collection of heard sensor species and hunted signals">
+      <b>Gadgets</b>
+      <span class="small muted">A collection of every sensor species heard, and a hunter for short unknown
+        signals.</span>
+    </a>
+    <a class="card demo-card" href="dashboard/lab.html">
+      <img data-card="captures" alt="List of recordings and runs">
+      <b>Lab</b>
+      <span class="small muted">Recordings with their waterfalls, replays, comparisons and speed tests.</span>
+    </a>
+    <a class="card demo-card" href="dashboard/system.html">
+      <img data-card="system" alt="Storage, backups and host state">
+      <b>Runs by itself</b>
+      <span class="small muted">Schedules, restarts after a fault, alerts, backups and a report for bug
+        hunts.</span>
+    </a>
+    <a class="card demo-card" href="dashboard/kiosk.html">
+      <img data-card="kiosk" alt="Dark touch-screen view with large buttons">
+      <b>Touch screen</b>
+      <span class="small muted">The box on a small screen, on a Raspberry Pi or any monitor.</span>
+    </a>
+    <a class="card demo-card" href="dashboard/tx.html">
+      <img data-card="transmit" alt="Transmit page with a large stop button; transmitting is off">
+      <b>Transmit, off by default</b>
+      <span class="small muted">Beacon, APRS and test tones for licensed amateurs, within the allowed bands,
+        with a log and a stop button.</span>
+    </a>
+  </div>
+
+  <h2>Which radios, and what was tried on them</h2>
+  <div class="card scroll">
+    <table>
+      <tr><th>Radio</th><th>In automatic tests</th><th>On the real device so far (Debian 13)</th></tr>
+      <tr><td>RTL-SDR</td><td>simulated radios and recordings</td><td>aircraft, ACARS, 433 MHz sensors</td></tr>
+      <tr><td>Airspy R2</td><td>simulated radios and recordings</td><td>APRS, FM station names, GPS clock input, DAB+ check</td></tr>
+      <tr><td>HackRF One</td><td>simulated receive and transmit guards</td><td>FM station names, GPS clock input, DAB+ check</td></tr>
+      <tr><td>bladeRF x115</td><td>simulated receive and transmit guards</td><td>aircraft, TETRA and DMR networks, DAB+ check, up to 20 MS/s</td></tr>
+      <tr><td>Several at once</td><td>simulated load and faults</td><td>partly</td></tr>
+    </table>
+  </div>
+  <p class="small muted">Long runs and full acceptance tests on hardware are still to come. The details, also for
+    the Raspberry Pi, USB stick and Windows versions, are in
+    <a href="https://github.com/fantuznet/SDR-revival/blob/main/docs/support-levels.md">Support and qualification levels</a>.</p>
 
   <h2>How it fits together</h2>
   <div class="card">
     <img src="img/architecture.svg" alt="Architecture: radios on USB, sdrbox assigns them to jobs, the dashboard controls everything" style="width:100%;max-width:980px;display:block;margin:auto">
   </div>
 
-  <h2>Try it on your own computer</h2>
+  <h2>Get it</h2>
+  <div class="card scroll">
+    <table>
+      <tr><th>I want to</th><th>Take</th></tr>
+      <tr><td>Try it from a USB stick</td><td><a href="https://github.com/fantuznet/SDR-revival/blob/main/image/README.md#live-usb-image">Debian or Ubuntu live image</a></td></tr>
+      <tr><td>Add it to a Linux PC</td><td><a href="https://github.com/fantuznet/SDR-revival/blob/main/docs/install.md">Packages for Debian 13 and Ubuntu 26.04</a></td></tr>
+      <tr><td>Set up a Raspberry Pi 3 or 4</td><td><a href="https://github.com/fantuznet/SDR-revival/blob/main/docs/raspberry-pi.md">SD card images</a></td></tr>
+      <tr><td>Try it on Windows 10 or 11</td><td><a href="https://github.com/fantuznet/SDR-revival/blob/main/docs/windows.md">Portable zip</a></td></tr>
+    </table>
+  </div>
+  <p>All files are on the <a href="https://github.com/fantuznet/SDR-revival/releases/latest">release page</a>.
+    To run the simulated radios on your own computer:</p>
   <pre>git clone https://github.com/fantuznet/sdr-revival && cd sdr-revival
 python3 -m venv .venv && . .venv/bin/activate
 pip install -e './sdrbox[web,sat]' numpy
@@ -73,9 +239,15 @@ sdrbox --config sdrbox/examples/stations.yaml --simulate demo serve
 
 # Rebuild this website, data included, and look at it
 python3 tools/make_site.py --out _site && python3 -m http.server -d _site 8000</pre>
-  <p class="small muted">Real hardware: start with the
-    <a href="https://github.com/fantuznet/sdr-revival#readme">README</a> and
-    <a href="https://github.com/fantuznet/sdr-revival/blob/main/docs/install.md">docs/install.md</a>.</p>
 </main>
+<script>
+  loadJSON("data/build.json").then((b) => {
+    if (b.experiments) $("experiments").textContent = b.experiments;
+    if (b.coverage) {
+      $("real-coverage-n").textContent = b.coverage.receptions.toLocaleString("en");
+      $("real-coverage").hidden = false;
+    }
+  }).catch(() => {});
+</script>
 </body>
 </html>

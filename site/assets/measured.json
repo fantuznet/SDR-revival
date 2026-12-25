@@ -1,0 +1,69 @@
+{
+  "clocks": {
+    "doc": "docs/clock-reference.md#is-the-10-mhz-right-measure-it-against-dab",
+    "quotes": [
+      "an Airspy R2 and a HackRF One on the same LBE-1418 read 0.000, +0.001 and -0.001, +0.002 ppm (± 0.002) against DAB+ 10B. A bladeRF x115 on its own crystal read -0.252 ppm."
+    ],
+    "rows": [
+      {"radio": "Airspy R2", "clock": "GPS clock", "ppm": [0.0, 0.001]},
+      {"radio": "HackRF One", "clock": "GPS clock", "ppm": [-0.001, 0.002]},
+      {"radio": "bladeRF x115", "clock": "own crystal", "ppm": [-0.252]}
+    ]
+  },
+  "drive": {
+    "doc": "docs/clock-reference.md#leo-bodnar-gps-reference-clock",
+    "quotes": ["| 8 mA | 1.06 V |", "| 16 mA | 1.56 V |", "| 24 mA | 1.92 V |", "| 32 mA | 2.10 V"],
+    "rows": [
+      {"name": "8 mA", "value": 1.06},
+      {"name": "16 mA", "value": 1.56},
+      {"name": "24 mA", "value": 1.92},
+      {"name": "32 mA", "value": 2.1}
+    ]
+  },
+  "offset": {
+    "doc": "docs/adsb.md#with-a-bladerf",
+    "quotes": ["| 30 / 9 | 554 | 22 |", "| 30 / 15 | 790 | 40 |", "| 30 / 20 | 547 | 22 |"],
+    "rows": [
+      {"name": "30 / 9 dB", "after": 554, "before": 22},
+      {"name": "30 / 15 dB", "after": 790, "before": 40},
+      {"name": "30 / 20 dB", "after": 547, "before": 22}
+    ]
+  },
+  "dab": {
+    "doc": "docs/calibration.md#clock-error-ppm",
+    "quotes": ["received only noise on 10B at its default 15 dB, and the ensemble with a quality of 0.80 at 30 dB and 0.89 at 45 dB"],
+    "rows": [
+      {"name": "15 dB", "value": 0, "note": "only noise"},
+      {"name": "30 dB", "value": 0.8},
+      {"name": "45 dB", "value": 0.89}
+    ]
+  },
+  "tetra": {
+    "doc": "docs/tetra.md",
+    "quotes": [
+      "A bladeRF x115 (5 MS/s, gain 45 dB, 4 s per recording) found four Swiss networks on 13 carriers between 420 and 431 MHz. Up to 213 synchronisation bursts per main carrier passed their checksum",
+      "no second decoder has read these recordings"
+    ]
+  },
+  "dmr": {
+    "doc": "docs/dmr.md",
+    "quotes": ["10.5 dB over the noise, 131 syncs in 4 s, readable share 1.0. Both slots were idle.", "**A call and its time slot are still unchecked**"]
+  },
+  "fpga": {
+    "doc": "docs/firmware.md#which-fpga-image-the-pc-loads",
+    "quotes": ["**A bladeRF 1 stops receiving with hosted v0.14.0 to v0.15.3.**", "up to 20 MS/s at USB 3 and 10 MS/s at USB 2, also in OpenWebRX+"]
+  },
+  "gps": {
+    "doc": "docs/gps.md#how-the-clock-measurement-works",
+    "quotes": ["agreed with each other to 0.03 Hz once the time was right"]
+  },
+  "heard": {
+    "doc": "docs/support-levels.md#decoders-on-real-signals",
+    "quotes": [
+      "| RTL-SDR | 67 messages, six aircraft named; one message each on an Airspy R2 and a HackRF One |",
+      "| Airspy R2 | 176 packets from 31 senders in 40 minutes |",
+      "| RTL-SDR | 17 readings from six temperature sensors in a minute and a half |",
+      "| HackRF One, Airspy R2 | three stations by name on six frequencies; none matched to a transmitter |"
+    ]
+  }
+}

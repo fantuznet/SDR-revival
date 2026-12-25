@@ -1,19 +1,26 @@
 # The demo website
 
-A small website shows what the box does without a radio or an install:
-**<https://fantuznet.github.io/SDR-revival/>**. Every page replays the
-repository's own code run on synthetic signals; every place on it is made
-up (the example nodes file and the inventions' scenes).
+A website shows what the box does without a radio or an install:
+**<https://fantuznet.github.io/SDR-revival/>**. Two kinds of pages:
+
+- **Replays.** The repository's own code run on synthetic signals. Every
+  place, name and signal on them is made up.
+- **[Real measurements](https://fantuznet.github.io/SDR-revival/measured.html).**
+  What real radios on one box measured and received, without the address
+  ([Real captures](#real-captures)).
 
 ![How the demo website is built](img/demo-site.svg)
 
-| Page | What it replays | Made by |
+| Page | What it shows | Made by |
 | --- | --- | --- |
-| [Dashboard replay](https://fantuznet.github.io/SDR-revival/dashboard/) | The real sdrbox dashboard, fed a 45 s recording of `sdrbox serve --simulate demo`: its six themed controller pages with their tabs, including the RF map's explicit demo town on Spectrum & RF. Buttons are read-only. The dedicated Map and Transmit pages remain live-only because this recording has neither their live feeds nor control actions. | `record_dashboard()` + `site/assets/replay.js` |
-| [TDOA hunt](https://fantuznet.github.io/SDR-revival/tdoa.html) | A car with a transmitter drives a loop; four nodes record it once a minute and `sdrdsp tdoa locate` finds it. Hyperbolas, 1-sigma ellipses, true route, the expected-error map, the measured delays and clock offsets. | `tdoa.simulate` + `tdoa.locate` + `tdoa.plan` |
-| [ADS-B](https://fantuznet.github.io/SDR-revival/adsb.html) | Made-up flights encoded as Mode S position frames, decoded back by `sdrdsp.modes`; the nodes' clocks fitted from the aircraft (`adsb-sync`) and the multilateration error by range. | `mlat.simulate` + `modes.Tracker` + `mlat.analyse` |
-| [Signals](https://fantuznet.github.io/SDR-revival/signals.html) | A 2 m band scene (CW beacon, APRS, 1750 Hz tone, weak carrier, wideband FM burst) scrolling as a waterfall. | `testsignal.make_iq` + `waterfall.compute` |
-| [Inventions](https://fantuznet.github.io/SDR-revival/inventions.html) | Every `sdrdsp invent demo`, with charts; the ISM census (estimated and true positions) and drone Remote ID on a map. New inventions appear by themselves. | `sdrdsp.inventions` |
+| [Overview](https://fantuznet.github.io/SDR-revival/) | The box in pictures: maps, clocks and calibration, signals and decoders, experiments and tools, and which radios were tried. The pictures are taken from the pages below at every build, so they never show an old dashboard. | `tools/site_screenshots.py --cards` |
+| [Dashboard replay](https://fantuznet.github.io/SDR-revival/dashboard/) | The real sdrbox dashboard, fed a 45 s recording of `sdrbox serve --simulate demo` that starts from a made-up day of traffic and an owner's first evening. All seven themed pages, the Map, Transmit and touch-screen pages, a running live spectrum and the decoders' self-tests. Other buttons change nothing and say so. | `tools/site_day.py`, `tools/site_record.py`, `site/assets/replay.js` |
+| [Real measurements](https://fantuznet.github.io/SDR-revival/measured.html) | Coverage of real antennas on a map and in the dashboard's own 3D view, gain sweeps, clock errors against DAB+, a bladeRF's offset, TETRA and DMR networks, first messages. Every figure is quoted from these docs; a test compares the two. | `site/captures/`, `site/assets/measured.json`, `tools/site_real.py` |
+| [Decoders](https://fantuznet.github.io/SDR-revival/decoders.html) | Every decoder and whether it was proven on a made-up signal, a published recording or a real radio ([support-levels.md](support-levels.md#decoders-on-real-signals)). | `site/decoders.html` |
+| [Locate](https://fantuznet.github.io/SDR-revival/tdoa.html) | A car with a transmitter drives a loop; four nodes record it once a minute and `sdrdsp tdoa locate` finds it. Hyperbolas, 1-sigma ellipses, true route, the expected-error map, the measured delays and clock offsets. | `tdoa.simulate` + `tdoa.locate` + `tdoa.plan` |
+| [Aircraft](https://fantuznet.github.io/SDR-revival/adsb.html) | Made-up flights encoded as Mode S position frames, decoded back by `sdrdsp.modes`; the nodes' clocks fitted from the aircraft (`adsb-sync`) and the multilateration error by range. | `mlat.simulate` + `modes.Tracker` + `mlat.analyse` |
+| [Waterfall](https://fantuznet.github.io/SDR-revival/signals.html) | A 2 m band scene (CW beacon, APRS, 1750 Hz tone, weak carrier, wideband FM burst) scrolling as a waterfall. | `testsignal.make_iq` + `waterfall.compute` |
+| [Experiments](https://fantuznet.github.io/SDR-revival/inventions.html) | Every `sdrdsp invent demo`, with charts; the ISM census (estimated and true positions) and drone Remote ID on a map. New experiments appear by themselves. | `sdrdsp.inventions` |
 
 Maps use OpenStreetMap tiles when the browser can reach them and a plain
 grid otherwise (Leaflet 1.9.4 is in `site/vendor/`, no CDN).
@@ -21,8 +28,45 @@ grid otherwise (Leaflet 1.9.4 is in `site/vendor/`, no CDN).
 | Dashboard replay | TDOA hunt |
 | --- | --- |
 | ![Dashboard replay](img/demo-dashboard.png) | ![TDOA hunt](img/demo-tdoa.png) |
-| **ADS-B** | **Signals** |
-| ![ADS-B](img/demo-adsb.png) | ![Signals](img/demo-signals.png) |
+| **Aircraft** | **Waterfall** |
+| ![Aircraft](img/demo-adsb.png) | ![Waterfall](img/demo-signals.png) |
+
+## Real captures
+
+`tools/site_capture.py` runs on a box that has received something. It opens
+the message store and the gain settings read-only, uses no radio, and writes
+two files for `site/captures/`:
+
+```sh
+python3 tools/site_capture.py coverage --messages /var/lib/sdrbox/messages.db \
+    --stations /etc/sdrbox/stations.yaml --heard "RTL-SDR=adsb" \
+    --place "Geneva, right bank" --out coverage.json
+python3 tools/site_capture.py gain --tuning /var/lib/sdrbox/gain/tuning.json --out gain.json
+python3 tools/site_capture.py check coverage.json gain.json
+```
+
+`coverage.json` shows where an antenna hears aircraft and not where it stands:
+
+- Receptions are added up in fixed squares of about 11 km, 1 km high, with a
+  rough count. Only squares with two or more aircraft are kept, at least
+  3 km up and 25 km or more from the drawn antenna: low, near aircraft say
+  most about where an antenna is.
+- The antenna is drawn at a random spot of a public district, never close to
+  the real one.
+- The file holds a month and a number of days. It has no position, distance,
+  level, terrain, time, address, callsign or serial number.
+
+What stays visible is the region: nobody can take that out of a coverage map.
+Leave the file out if that is too much. `check` refuses every key and value
+it does not know, and the build and the tests run it again, so nothing can be
+added by hand unnoticed.
+
+`gain.json` holds the noise floor per gain step, by kind of radio and band.
+
+The 3D view of a capture is the dashboard's own
+[3D reception map](reception-3d.md): `tools/site_real.py` runs
+the box's code on the squares. Within a square the exact place of a reception
+is unknown, so each dot stands at a random place in it.
 
 ## Build it yourself
 
@@ -34,13 +78,14 @@ python3 -m http.server -d _site 8000         # open http://localhost:8000
 ```
 
 `--no-dashboard` skips the dashboard recording (then sdrbox need not be
-installed). `_site/` is not kept in git.
+installed). `--pictures` also takes the overview's pictures (about a minute
+more; needs Playwright with Chromium). Without it the overview has no
+pictures. `_site/` is not kept in git.
 
 ## How it is published
 
 [`.github/workflows/pages.yml`](../.github/workflows/pages.yml) builds the
-site on every push to main, opens every standalone demo and representative
-dashboard pages in Chromium
+site on every push to main, with its pictures, opens every page in Chromium
 (`sdrbox/tests_ui/test_site.py`) and deploys it to GitHub Pages. Pull
 requests run the same browser test on a quicker build in the CI job
 "Dashboard in a browser". One-time setting for a repository admin:
@@ -50,7 +95,7 @@ requests run the same browser test on a quicker build in the CI job
 
 The diagrams are drawn by `tools/make_diagrams.py` (plain SVG) and the
 screenshots by `tools/site_screenshots.py _site` (Playwright; map tiles left
-out). Run both after changing a page, and commit `docs/img/`:
+out). The overview's own pictures are not kept in git. Run both after changing a page, and commit `docs/img/`:
 
 ```sh
 python3 tools/make_diagrams.py

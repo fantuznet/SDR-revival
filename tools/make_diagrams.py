@@ -214,7 +214,7 @@ def demo_site() -> str:
                 "testsignal, waterfall,",
                 "invent demo",
                 "sdrbox --simulate demo",
-                "site/ pages",
+                "site/ pages, real captures",
             ],
             INK,
         )
@@ -230,8 +230,8 @@ def demo_site() -> str:
                 "runs that code on",
                 "synthetic signals and",
                 "made-up places,",
-                "records the dashboard",
-                "→ _site/data/*.json",
+                "records the dashboard,",
+                "takes the pictures",
             ],
             ACCENT,
         )
@@ -265,7 +265,7 @@ def demo_site() -> str:
         text(
             w / 2,
             262,
-            "Nothing is drawn by hand: when the code changes, the demos change with it.",
+            "When the code changes, the demos and their pictures change with it.",
             13,
             MUTED,
         )

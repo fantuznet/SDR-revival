@@ -5,11 +5,13 @@
 const REPO = "https://github.com/fantuznet/sdr-revival";
 const PAGES = [
   ["index.html", "Overview"],
-  ["dashboard/", "Dashboard replay"],
-  ["tdoa.html", "TDOA hunt"],
-  ["adsb.html", "ADS-B"],
-  ["signals.html", "Signals"],
-  ["inventions.html", "Inventions"],
+  ["dashboard/", "Dashboard"],
+  ["measured.html", "Real measurements"],
+  ["decoders.html", "Decoders"],
+  ["tdoa.html", "Locate"],
+  ["adsb.html", "Aircraft"],
+  ["signals.html", "Waterfall"],
+  ["inventions.html", "Experiments"],
 ];
 
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"}[c]));
@@ -19,15 +21,22 @@ function chrome() {
   const here = location.pathname.split("/").pop() || "index.html";
   const top = document.createElement("div");
   top.className = "top";
-  top.innerHTML = `<b>SDR box</b><nav>${PAGES.map(([href, name]) =>
-    `<a href="${href}" class="${href === here ? "here" : ""}">${name}</a>`).join("")}</nav>
-    <span class="sp"></span><a href="${REPO}">Source on GitHub</a>`;
+  top.innerHTML = `<b>SDR box</b><nav aria-label="Pages">${PAGES.map(([href, name]) =>
+    `<a href="${href}" ${href === here ? 'class="here" aria-current="page"' : ""}>${name}</a>`).join("")}</nav>
+    <span class="sp"></span><a href="${REPO}">GitHub</a>`;
   document.body.prepend(top);
+  const nav = top.querySelector("nav"), now = nav.querySelector(".here");  // on a phone the row scrolls
+  if (now) nav.scrollLeft = now.offsetLeft - nav.offsetLeft - 40;
   const foot = document.createElement("footer");
-  foot.innerHTML = `Every number here comes from this repository's code run on synthetic signals.
-    All places are made up. <span id="build"></span>`;
+  foot.innerHTML = (here === "measured.html"
+    ? "Measured on real radios; each figure names its record in the repository."
+    : "Everything on this page is simulated by this repository's code, or says so. All places are made up.")
+    + ' <span id="build"></span>';
   document.body.append(foot);
   loadJSON("data/build.json").then((b) => {
+    // Pictures of the demo itself, taken when the site was built (make_site.py --pictures).
+    for (const img of document.querySelectorAll("img[data-card]"))
+      if ((b.pictures || []).includes(img.dataset.card)) img.src = `img/cards/${img.dataset.card}.jpg`;
     $("build").innerHTML = b.commit === "local" ? "Built locally." :
       `Built ${esc(b.built)} from <a href="${REPO}/commit/${esc(b.commit)}">${esc(b.commit.slice(0, 7))}</a>.`;
   }).catch(() => {});

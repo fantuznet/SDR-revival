@@ -82,15 +82,93 @@ def open_page(site, request):
         assert errors == [], errors
 
 
+def targets(pg, selector):
+    """The files a page's links lead to."""
+    links = pg.locator(selector).evaluate_all("els => els.map(e => e.getAttribute('href'))")
+    return {h.split("#")[0].split("?")[0] for h in links if h and "://" not in h} - {""}
+
+
 def test_overview_links_every_demo(open_page, site):
     pg = open_page("index.html")
-    expect(pg.locator(".demo-card")).to_have_count(5)
-    for href in pg.locator(".demo-card").evaluate_all(
-        "els => els.map(e => e.getAttribute('href'))"
-    ):
-        target = site["dir"] / href
-        assert target.exists(), href
-    expect(pg.locator(".top nav a")).to_have_count(6)
+    pages = targets(pg, "main a")
+    assert {"tdoa.html", "adsb.html", "signals.html", "inventions.html"} <= pages
+    assert {"measured.html", "decoders.html", "dashboard/map.html"} <= pages
+    for href in pages | targets(pg, ".top nav a"):
+        assert (site["dir"] / href).exists(), href
+    expect(pg.locator(".top nav a")).to_have_count(8)
+    assert pg.locator(".demo-card:visible").count() > 20
+    # The pictures are taken at the build (--pictures); without them nothing is broken.
+    build = json.loads((site["dir"] / "data" / "build.json").read_text())
+    for name in pg.locator("img[data-card]").evaluate_all("els => els.map(e => e.dataset.card)"):
+        shown = pg.locator(f'img[data-card="{name}"]')
+        if name in build["pictures"]:
+            shown.scroll_into_view_if_needed()
+            pg.wait_for_function(
+                'n => document.querySelector(`img[data-card="${n}"]`).naturalWidth > 400', arg=name
+            )
+        else:
+            expect(shown).to_be_hidden()
+
+
+OWN_PAGES = ("index", "measured", "decoders", "tdoa", "adsb", "signals", "inventions")
+
+
+@pytest.mark.parametrize("page", OWN_PAGES)
+def test_own_pages_fit_a_phone(open_page, page):
+    pg = open_page(f"{page}.html")
+    pg.set_viewport_size({"width": 390, "height": 800})
+    pg.reload()
+    pg.wait_for_timeout(1000)
+    assert pg.evaluate("document.documentElement.scrollWidth") <= 390
+
+
+def test_measured_page_shows_the_real_radios(open_page, site):
+    pg = open_page("measured.html")
+    expect(pg.locator("#chart-clocks circle")).to_have_count(5)
+    expect(pg.locator("#chart-offset path")).to_have_count(6)
+    expect(pg.locator(".source a").first).to_be_visible()
+    assert "undefined" not in pg.locator("main").inner_text()
+
+    real = json.loads((site["dir"] / "captures" / "coverage.json").read_text())
+    expect(pg.locator("#coverage-place")).to_have_text(real["place"])
+    squares = pg.locator("#coverage-map .leaflet-overlay-pane path")
+    every = squares.count()
+    assert every > 60
+    pg.select_option("#coverage-layer", label="9 km and higher")
+    assert 10 < squares.count() < every
+    pg.select_option("#coverage-radio", label=real["captures"][1]["radio"])
+    expect(pg.locator("#coverage-facts")).to_contain_text(real["captures"][1]["radio"])
+
+    assert pg.locator("#sweeps svg").count() >= 2
+    pg.select_option("#sweep-band", "adsb")
+    expect(pg.locator("#sweeps svg")).to_have_count(1)
+
+    pg.locator("#coverage-3d").click()
+    expect(pg).to_have_url(re.compile(r"spectrum\.html\?capture=coverage-1$"))
+    expect(pg.locator("#replay-bar")).to_contain_text("not where it stands")
+    expect(pg.locator("#replay-bar")).to_contain_text(real["captures"][1]["radio"])
+
+
+def test_real_capture_fills_the_3d_map_alone(open_page):
+    pg = open_page("dashboard/spectrum.html?capture=coverage-0")
+    expect(pg.locator("#r3-compass svg")).to_be_visible(timeout=15_000)
+    expect(pg.locator("#replay-bar")).to_contain_text("Real capture")
+    # Nothing simulated beside it, and no tool that needs what the file leaves out.
+    for other in ("#p-rf-map", "#p-live-spectrum", "#r3-helper", "#r3-controls", "header"):
+        expect(pg.locator(other).first).to_be_hidden()
+    pg.locator("summary", has_text="Every direction reach").click()
+    assert pg.locator("#r3-table tr").count() >= 36
+    assert pg.evaluate("[...window.SDRBOX_MISSING]") == []
+
+
+def test_decoders_page_lists_the_evidence(open_page, site):
+    pg = open_page("decoders.html")
+    rows = pg.locator("#decoders tr")
+    assert rows.count() >= 12
+    for href in targets(pg, "#decoders a"):
+        assert (site["dir"] / href).exists(), href
+    expect(rows.filter(has_text="ACARS").locator(".proof.radio")).to_have_count(1)
+    expect(rows.filter(has_text="Ships").locator(".proof.radio")).to_have_count(0)
 
 
 def test_tdoa_hunt_replays_fixes(open_page):

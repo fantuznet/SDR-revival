@@ -14,7 +14,8 @@ the bladeRF for licensed amateurs, when turned on: [transmit.md](transmit.md).
 Try it in a browser without installing anything: the
 [dashboard replay](https://fantuznet.github.io/SDR-revival/dashboard/) on
 the demo website is this page fed a recording of
-`sdrbox serve --simulate demo` ([how it is built](demo-site.md)).
+`sdrbox serve --simulate demo`, with every tab, the map and the touch screen
+([how it is built](demo-site.md)).
 
 ## Pages
 

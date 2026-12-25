@@ -11,8 +11,28 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 ## [Unreleased]
 
+### Added
+
+- **Demo website: measurements from real radios.** A new page shows where real
+  antennas heard aircraft, on a map and in the dashboard's 3D view, the noise
+  at every gain step of three kinds of radio, clock errors against DAB+, and
+  the first TETRA, DMR, ACARS, APRS, sensor and FM receptions. Each figure is
+  quoted from the docs, and a test compares them
+  ([docs/demo-site.md](docs/demo-site.md#real-captures)).
+- **`tools/site_capture.py`** makes a box's receptions and gain sweeps fit to
+  publish: read-only, without position, times or identities, with the antenna
+  drawn at a random spot. It refuses files that hold anything else.
+- **Demo website: list of decoders** and how far each one is proven: on
+  made-up signals, published recordings or a real radio.
+
 ### Changed
 
+- **Demo website: new front page** with pictures of the maps, calibration,
+  decoders, experiments and tools, taken from the site itself at every build.
+- **Docs: what the radios really received** is now on record: ACARS, APRS,
+  433 MHz sensors and FM station names came in on real radios, some
+  experiments ran and found nothing yet
+  ([docs/support-levels.md](docs/support-levels.md#decoders-on-real-signals)).
 - **Demo website: every panel of the dashboard replay has something to show.**
   The recording now starts from a made-up day of traffic and an owner's first
   evening (antenna surveys, calibrations, a GPS fix, a fox hunt). The replay

@@ -41,6 +41,26 @@ and linked records are authoritative for physical results.
 | bladeRF x115 paths | implemented | simulated RX/TX guard tests | initial Debian 13 receive evidence ([FPGA images](firmware.md#which-fpga-image-the-pc-loads), [TETRA](tetra.md), [DMR](dmr.md)); complete [#11](https://github.com/fantuznet/SDR-revival/issues/11), [#124](https://github.com/fantuznet/SDR-revival/issues/124) and [#13](https://github.com/fantuznet/SDR-revival/issues/13) |
 | Multi-radio operation | implemented | simulated concurrency and fault tests | partial host evidence; complete [#8](https://github.com/fantuznet/SDR-revival/issues/8) and [#13](https://github.com/fantuznet/SDR-revival/issues/13) |
 
+## Decoders on real signals
+
+What the radios of one Debian 13 box received in December 2026, counted in its
+message store: live runs only, no simulated or replayed ones, and nothing near
+the box's own test transmissions. These are first receptions, not
+qualification records: antenna, gain and firmware were not noted.
+
+| Signal | Program | Radio | Received |
+| --- | --- | --- | --- |
+| Aircraft (ADS-B) | readsb | RTL-SDR, bladeRF x115 | 6,222 and 2,139 positions |
+| Aircraft messages (ACARS) | acarsdec | RTL-SDR | 67 messages, six aircraft named; one message each on an Airspy R2 and a HackRF One |
+| APRS packets | Dire Wolf | Airspy R2 | 176 packets from 31 senders in 40 minutes |
+| Sensors on 433 MHz | rtl_433 | RTL-SDR | 17 readings from six temperature sensors in a minute and a half |
+| FM station names (RDS) | `fm-stations` | HackRF One, Airspy R2 | three stations by name on six frequencies; none matched to a transmitter |
+| Digital radio networks | `tetra`, `dmr` | bladeRF x115 | see [TETRA](tetra.md) and [DMR](dmr.md) |
+
+These experiments ran on the radios and found nothing yet: `gps-tof`,
+`faraday` and `meteors`. Ships (AIS), WSPR, weather balloons and decoded
+weather satellite pictures have no real reception on record.
+
 ## Hardware snapshot
 
 On **System → Diagnostics report**, choose **Download hardware JSON**.

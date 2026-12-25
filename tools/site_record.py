@@ -21,6 +21,7 @@ from __future__ import annotations
 import contextlib
 import json
 import os
+import platform
 import socket
 import subprocess
 import sys
@@ -399,6 +400,7 @@ def record(seconds: float, tick: float) -> dict:
         text = json.dumps({"frames": frames, "once": once, "posts": posts})
         text = text.replace(str(tmp / "data"), "/srv/sdr").replace(str(tmp), "/var/lib/sdrbox")
         text = text.replace(str(ROOT), "/opt/sdr-revival")
+        text = text.replace(f'"host": {json.dumps(platform.node())}', '"host": "sdrbox"')
         rec = json.loads(text)
     # Panels load from /static/ on a box; on the site they sit next to the page.
     for f in rec["frames"]:

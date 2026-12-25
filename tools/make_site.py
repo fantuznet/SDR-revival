@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Build the demo website (GitHub Pages) from this checkout.
 
-Every number on the site comes from the repository's own code run on
-synthetic signals, so the pages always match the code they describe:
+Everything but the page of real measurements comes from the repository's own
+code run on synthetic signals, so the pages always match the code they describe:
 
 - data/tdoa-hunt.json   a TDOA hunt: sdrdsp simulates the four nodes'
                         recordings of a moving transmitter and locates it,
@@ -13,6 +13,10 @@ synthetic signals, so the pages always match the code they describe:
 - data/inventions.json  `sdrdsp invent demo` for every invention
 - dashboard/            the real sdrbox dashboard and a recording of
                         `sdrbox serve --simulate demo`, replayed in the page
+- data/coverage-*.json  the 3D reception map of site/captures/coverage.json:
+                        what a real antenna heard (tools/site_capture.py)
+- img/cards/*.jpg       pictures of the pages above, for the overview
+                        (--pictures, needs playwright and Chromium)
 
 All places are made up (the example nodes file). Run:
 
@@ -39,7 +43,8 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
 import numpy as np  # noqa: E402
-import site_record  # noqa: E402  (this folder)
+import site_real  # noqa: E402  (this folder)
+import site_record  # noqa: E402
 
 from sdrdsp import mlat, modes, tdoa  # noqa: E402
 
@@ -49,14 +54,7 @@ STATIC = ROOT / "sdrbox" / "src" / "sdrbox" / "static"
 PAGES = ("home", "decode", "track", "spectrum", "ham", "lab", "system")
 OWN_PAGES = ("map", "tx", "kiosk")  # pages of their own, not panels of index.html
 
-SITE_IMAGES = [
-    "architecture.svg",
-    "demo-dashboard.png",
-    "demo-tdoa.png",
-    "demo-adsb.png",
-    "demo-signals.png",
-    "demo-inventions.png",
-]
+SITE_IMAGES = ["architecture.svg"]
 
 
 def rnd(x, n=6):
@@ -389,13 +387,16 @@ def main(argv=None) -> int:
         "--quick", action="store_true", help="fewer runs, shorter recording (for tests)"
     )
     ap.add_argument("--no-dashboard", action="store_true", help="skip the dashboard recording")
+    ap.add_argument(
+        "--pictures", action="store_true", help="take the overview's pictures with Chromium"
+    )
     args = ap.parse_args(argv)
     out = Path(args.out)
     if out.exists():
         shutil.rmtree(out)
     shutil.copytree(ROOT / "site", out)
     (out / "data").mkdir(exist_ok=True)
-    # Pictures shared with the docs (tools/make_diagrams.py, tools/site_screenshots.py).
+    # Drawings shared with the docs (tools/make_diagrams.py).
     (out / "img").mkdir(exist_ok=True)
     for pic in SITE_IMAGES:
         if (ROOT / "docs" / "img" / pic).exists():
@@ -407,7 +408,8 @@ def main(argv=None) -> int:
 
     write("tdoa-hunt.json", tdoa_hunt(8 if args.quick else 24))
     write("adsb.json", adsb(60 if args.quick else 180, 12))
-    write("inventions.json", inventions())
+    experiments = inventions()
+    write("inventions.json", experiments)
     write("ism-census.json", ism_map())
     write("signals.json", signals())
     if not args.no_dashboard:
@@ -415,11 +417,26 @@ def main(argv=None) -> int:
         print(
             f"dashboard.json       {(out / 'data' / 'dashboard.json').stat().st_size / 1024:7.1f} KiB"
         )
-    (out / "data" / "build.json").write_text(
-        json.dumps(
-            {"commit": os.environ.get("GITHUB_SHA", "local"), "built": time.strftime("%Y-%m-%d")}
-        )
-    )
+    captures = site_real.load()
+    build = {
+        "commit": os.environ.get("GITHUB_SHA", "local"),
+        "built": time.strftime("%Y-%m-%d"),
+        "experiments": len(experiments),
+        "captures": list(captures),
+        "pictures": [],
+    }
+    if "coverage" in captures:
+        heard = captures["coverage"]["captures"]
+        build["coverage"] = {"receptions": sum(c["receptions"] for c in heard)}
+        if not args.no_dashboard:
+            for i in range(len(heard)):
+                write(f"coverage-{i}.json", site_real.reception(captures["coverage"], i))
+    write("build.json", build)
+    if args.pictures:
+        import site_screenshots  # playwright, only here
+
+        build["pictures"] = site_screenshots.take_cards(out)
+        write("build.json", build)
     return 0
 
 

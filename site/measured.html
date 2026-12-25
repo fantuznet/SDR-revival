@@ -1,0 +1,168 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SDR box: real measurements</title>
+<meta name="description" content="What the SDR box measured with real radios: clock error on a GPS reference, gain and offset, TETRA and DMR reception, antenna coverage.">
+<link rel="stylesheet" href="vendor/leaflet/leaflet.css">
+<link rel="stylesheet" href="assets/site.css">
+<script src="vendor/leaflet/leaflet.js"></script>
+<script src="assets/common.js"></script>
+<script src="assets/measured.js" defer></script>
+</head>
+<body>
+<main class="measured">
+  <h1>Real measurements</h1>
+  <p class="lead">Results from real radios on one Debian 13 box, mostly on 24 and 25 December 2026. Each one is
+    a single series on one box, not a full acceptance test. The link under each chart leads to its record.</p>
+
+  <section id="coverage" hidden>
+    <h2>Where one antenna hears aircraft</h2>
+    <div class="split">
+      <div>
+        <div id="coverage-map" class="map"></div>
+        <div class="legend" id="coverage-key"></div>
+        <p class="small"><label>Radio <select id="coverage-radio"></select></label>
+          <label>Height <select id="coverage-layer"></select></label></p>
+      </div>
+      <div class="card">
+        <p id="coverage-facts"></p>
+        <p><b>The antenna is not where the map shows it.</b> The mark stands on a random spot in
+          <span id="coverage-place"></span>. The aircraft are where they flew, added up in squares of about
+          11 km.</p>
+        <p class="small muted">Left out on purpose: everything below 3 km or closer than 25 km, squares with
+          only one aircraft, signal levels, terrain, times and identities.
+          <a href="https://github.com/fantuznet/SDR-revival/blob/main/docs/demo-site.md#real-captures">How the file is made</a></p>
+        <p id="coverage-days" class="small muted">The radios ran on different days and antennas, so the maps do not
+          compare them.</p>
+        <p><a class="button" id="coverage-3d" href="dashboard/spectrum.html?capture=coverage-0">Open in 3D</a></p>
+      </div>
+    </div>
+  </section>
+
+  <section id="clocks">
+    <h2>Two radios on one GPS clock</h2>
+    <div class="split">
+      <div class="card"><div class="chart" id="chart-clocks"></div><p class="small muted source"></p></div>
+      <div>
+        <p>Digital radio transmitters (DAB+) run on GPS time, so they show how wrong a receiver's clock is.
+          An Airspy R2 and a HackRF One shared the 10 MHz output of a GPS clock and read zero to within
+          0.002 ppm, which is also how precise the measurement is.</p>
+        <p>The bladeRF ran on its own crystal and was 0.252 ppm off. At 1090 MHz that is 275 Hz.</p>
+        <div id="table-clocks"></div>
+      </div>
+    </div>
+  </section>
+
+  <section id="offset">
+    <h2>An offset that hid most aircraft</h2>
+    <div class="split">
+      <div class="card"><div class="chart" id="chart-offset"></div><p class="small muted source"></p></div>
+      <div>
+        <p>A bladeRF x115 adds a constant to its samples, about ten times its noise. On ADS-B it hid most
+          messages. The box now measures it away when a station starts, in about a second and without
+          the transmitter.</p>
+        <p>The bars count messages in 9 seconds, at three settings of the two receive gain stages.</p>
+        <div id="table-offset"></div>
+      </div>
+    </div>
+  </section>
+
+  <section id="gain">
+    <h2>The right gain, or only noise</h2>
+    <div class="split">
+      <div class="card"><div class="chart" id="chart-dab"></div><p class="small muted source"></p></div>
+      <div>
+        <p>With weak signals on the antenna, an Airspy R2 at its default 15 dB received nothing of a DAB+
+          ensemble. At 45 dB the quality was 0.89. The check now tries three gains and keeps the best.</p>
+        <p class="small muted">Quality is the match between the start of each frame and its copy: 1 is perfect.</p>
+      </div>
+    </div>
+  </section>
+
+  <section id="sweep" hidden>
+    <h2>What more gain does</h2>
+    <p>Before a station starts, the box steps through a radio's gain and measures the noise at each step. While
+      the line is flat, the noise comes from the converter inside the radio. Where it climbs, noise from the
+      antenna side is stronger, and more gain only brings strong signals closer to overload. The large dot is the step the box picked. Open
+      dots left too little room for strong signals.</p>
+    <p class="small"><label>Band <select id="sweep-band"></select></label></p>
+    <div class="card"><div id="sweeps"></div>
+      <p class="small muted">Noise floor in dBFS/Hz, not calibrated between radios. Each radio had the antenna it
+        was connected to that day.</p></div>
+  </section>
+
+  <section id="networks">
+    <h2>Networks on the air</h2>
+    <div class="grid">
+      <div class="card" data-doc="tetra">
+        <h3>TETRA</h3>
+        <p>Four networks on 13 carriers between 420 and 431 MHz, from recordings of 4 seconds with a
+          bladeRF x115. Up to 213 synchronisation bursts per carrier passed their checksum.</p>
+        <p class="small muted">No second decoder has read these recordings yet. Only what the base stations
+          announce to everybody is read.</p>
+        <p class="small muted source"></p>
+      </div>
+      <div class="card" data-doc="dmr">
+        <h3>DMR</h3>
+        <p>An amateur repeater, 10.5 dB over the noise: 131 sync words in 4 seconds, all of it readable,
+          with the published colour code.</p>
+        <p class="small muted">Nobody was talking, so a call and its time slot are still unchecked.</p>
+        <p class="small muted source"></p>
+      </div>
+      <div class="card" data-doc="fpga">
+        <h3>bladeRF firmware</h3>
+        <p>FPGA images v0.14.0 to v0.15.3 stop receiving after a fraction of a second. The box picks one that
+          keeps going: up to 20 MS/s on USB 3 and 10 MS/s on USB 2.</p>
+        <p class="small muted">Measured on an x115. No x40 was tested.</p>
+        <p class="small muted source"></p>
+      </div>
+      <div class="card" data-doc="gps">
+        <h3>GPS as a clock</h3>
+        <p>On a published recording of a rooftop receiver, four satellites agreed on the receiver's clock error
+          to 0.03 Hz at 1575 MHz.</p>
+        <p class="small muted">A real signal, but not from this box.</p>
+        <p class="small muted source"></p>
+      </div>
+    </div>
+  </section>
+
+  <section id="heard">
+    <h2>First messages off the air</h2>
+    <div class="grid" data-doc="heard">
+      <div class="card"><h3>Aircraft messages</h3>
+        <p><b class="big">67</b> ACARS messages with an RTL-SDR. Six aircraft gave their name.</p></div>
+      <div class="card"><h3>APRS packets</h3>
+        <p><b class="big">176</b> packets from 31 senders in 40 minutes with an Airspy R2.</p></div>
+      <div class="card"><h3>433 MHz sensors</h3>
+        <p><b class="big">17</b> readings from six temperature sensors in a minute and a half with an RTL-SDR.</p></div>
+      <div class="card"><h3>FM stations</h3>
+        <p><b class="big">3</b> stations by name, on six frequencies, with a HackRF One and an Airspy R2. None was
+          matched to its transmitter yet.</p></div>
+      <p class="small muted source" style="grid-column:1/-1"></p>
+    </div>
+  </section>
+
+  <section id="drive">
+    <h2>What the clock really puts out</h2>
+    <div class="split">
+      <div class="card"><div class="chart" id="chart-drive"></div><p class="small muted source"></p></div>
+      <div>
+        <p>The 10 MHz output of a Leo Bodnar LBE-1418 on an oscilloscope, peak to peak into 50 Ω, at its four
+          drive settings.</p>
+        <p>On an open cable the 16 mA setting swung from -2.4 to +4.2 V, more than a HackRF accepts. So the
+          cable always gets a 50 Ω terminator.</p>
+      </div>
+    </div>
+  </section>
+
+  <h2>Not measured yet</h2>
+  <p>GPS: about 7,000 tries on the box's own antennas, and one satellite once. No fix yet. Meteor echoes and
+    ionosphere fades: listened for, none found.</p>
+  <p>Ships, WSPR, weather balloons, locating with several receivers and days of running with all radios at
+    once have only been tested with simulated signals or recordings. No transmitted signal has been measured. The
+    <a href="https://github.com/fantuznet/SDR-revival/milestone/1">hardware milestone</a> lists what comes next.</p>
+</main>
+</body>
+</html>

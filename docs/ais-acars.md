@@ -108,4 +108,7 @@ kind in the **Message log** panel on the **Decoders** page (`/decode`), or `sdrb
   same way on noise.
 - `scripts/ci/ais-acars-test.sh` builds both on Debian 13 and Ubuntu 26.04
   and checks that a second run builds nothing.
-- Not yet tried on real radios.
+- ACARS has been received on real radios: 67 messages with an RTL-SDR, and
+  one each with an Airspy R2 and a HackRF One
+  ([record](support-levels.md#decoders-on-real-signals)). No ship has been
+  received on a real radio yet.

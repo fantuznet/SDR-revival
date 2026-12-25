@@ -60,7 +60,7 @@ been verified, so a published latest release should contain the complete set.
 
 | I want to | Choose |
 | --- | --- |
-| Explore without installing or owning a radio | [Browser demo](https://fantuznet.github.io/SDR-revival/) with synthetic signals |
+| Explore without installing or owning a radio | [Browser demo](https://fantuznet.github.io/SDR-revival/) with made-up signals, and [measurements from real radios](https://fantuznet.github.io/SDR-revival/measured.html) |
 | Try the desktop from a USB stick | [Debian or Ubuntu live ISO](image/README.md#live-usb-image) ending in `amd64.iso` for Intel/AMD PCs or `arm64.iso` for ARM UEFI machines |
 | Set up a Raspberry Pi | [Raspberry Pi OS or Ubuntu](docs/raspberry-pi.md) with `-pi-` in the name and the extension `.img.xz` |
 | Add SDR box to an existing Linux system | [Debian packages](docs/install.md) ending in `_all.deb` for Debian 13 or Ubuntu 26.04 |
@@ -108,11 +108,16 @@ controller and browser workflows, not physical radio qualification.
 ## See it working, no radio needed
 
 The [demo website](https://fantuznet.github.io/SDR-revival/) replays the
-box on synthetic signals in your browser: the real dashboard, a TDOA hunt
-on a map, ADS-B aircraft, a waterfall and every invention. All places are
-made up. On its
-[Spectrum & RF page](https://fantuznet.github.io/SDR-revival/dashboard/spectrum.html#p-rf-map),
-select **made-up demo town** to explore the RF map. How the site is built:
+box on synthetic signals in your browser: the whole dashboard with its 2D and
+3D maps, calibration, decoders and self-tests, a TDOA hunt, ADS-B aircraft, a
+waterfall and every experiment. Those places are made up.
+
+[Real measurements](https://fantuznet.github.io/SDR-revival/measured.html)
+shows what real radios did: where an antenna hears aircraft, on a map and in
+3D, how three radios keep time against DAB+, gain sweeps, TETRA and DMR
+networks. The antenna is drawn away from its real place.
+[Decoders](https://fantuznet.github.io/SDR-revival/decoders.html) says how far
+each decoder is proven. How the site is built:
 [docs/demo-site.md](docs/demo-site.md).
 
 | [Dashboard replay](https://fantuznet.github.io/SDR-revival/dashboard/) | [TDOA hunt on a map](https://fantuznet.github.io/SDR-revival/tdoa.html) |
