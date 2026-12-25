@@ -362,6 +362,35 @@ def test_noise_antennas_and_report(conf, tmp_path, monkeypatch):
     assert code == 0 and out.read_text().startswith("## Calibration report")
 
 
+def test_antennas_are_not_compared_across_airspy_gain_scales():
+    old = [noise("airspy", "roof", 15, 1, -60, -95), noise("airspy", "attic", 15, 1, -60, -96)]
+    new = {**noise("airspy", "loop", 15, 9, -30, -75), "gain_stages": "LNA=9,MIX=6,VGA=11"}
+    (rank,) = cal.ranking([*old, new])
+    assert {a["antenna"] for a in rank["antennas"]} == {"roof", "attic"}
+    ranks = cal.ranking([*old, new, {**new, "antenna": "roof"}])
+    assert [{a["antenna"] for a in r["antennas"]} for r in ranks] == [
+        {"roof", "attic"},
+        {"loop", "roof"},
+    ]
+
+
+def test_airspy_suggestions_name_their_scale(conf, tmp_path):
+    """Before the gain steps, 15 on an Airspy left its last stage at 0."""
+    log = tmp_path / "log.jsonl"
+    row = {"kind": "noise", "time": 1.0, "device": "airspy", "driver": "airspy", "gain": 15,
+           "band": [144e6, 146e6], "rate": 2.5e6, "bias_tee": False, "simulated": False,
+           "floor_db": -90, "peak_db": -40, "signals": 4, "clip_pct": 0.0,
+           "suggested_gain": 15}  # fmt: skip
+    cal.append(log, {**row, "antenna": "old"})
+    cal.append(log, {**row, "antenna": "new", "gain_stages": "LNA=9,MIX=6,VGA=11"})
+    cal.append(log, {**row, "antenna": "bad", "gain_stages": "<script>"})
+    code, text = run(conf, log, "report")
+    assert code == 0
+    assert "| airspy | old | 144 MHz-146 MHz | 15, old scale: measure again |" in text
+    assert "| airspy | new | 144 MHz-146 MHz | step 15 |" in text
+    assert "script" not in text and "| bad |" not in text
+
+
 def test_noise_errors(conf, tmp_path, monkeypatch):
     log = tmp_path / "log.jsonl"
     code, text = run(conf, log, "noise", "nope", "--antenna", "a")

@@ -326,6 +326,7 @@
     let html = `<div><b>Board:</b> ${esc(b.model)} <span class="tag">${esc(b.key)}</span> ${b.edge ? "edge-node profile" : "full profile"}${rates ? ` <span class="muted small">· reliable rates: ${rates}</span>` : ""}</div>`;
     if (b.advice) html += `<div class="muted small">${esc(b.advice)}</div>`;
     for (const f of b.findings) html += `<div class="small"><span class="tag ${f.status === "PASS" ? "ok" : f.status === "WARN" ? "warn" : "fail"}">${esc(f.status)}</span> ${esc(f.station)}: ${esc(f.detail)}</div>`;
+    for (const u of d.updates) html += `<div class="note warn">${esc(u.program)} ${esc(u.installed)} is older than the ${esc(u.pinned)} this release is made for. Build it with <code>${esc(u.command)}</code>; stations use it from their next start.</div>`;
     if (d.throttled) html += `<div class="note warn">Power: ${esc(d.throttled)}. Use the official supply and a powered USB hub.</div>`;
     else if (d.throttled === "") html += '<div class="small ok-text">Power: no under-voltage or throttling since boot.</div>';
     if (d.gpus.length) {

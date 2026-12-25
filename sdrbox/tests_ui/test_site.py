@@ -8,6 +8,7 @@ the test needs no network.
 Run: pytest -q tests_ui/test_site.py   (needs the same packages as test_dashboard.py)
 """
 
+import base64
 import functools
 import http.server
 import json
@@ -173,6 +174,30 @@ def test_measured_page_shows_the_real_radios(open_page, site):
     expect(pg).to_have_url(re.compile(r"spectrum\.html\?capture=coverage-1$"))
     expect(pg.locator("#replay-bar")).to_contain_text("not where it stands")
     expect(pg.locator("#replay-bar")).to_contain_text(real["captures"][1]["radio"])
+
+
+def test_measured_page_shows_real_waterfalls_once_there_are_some(open_page, site):
+    pg = open_page("measured.html")
+    expect(pg.locator("#chart-clocks circle")).to_have_count(5)
+    captures = json.loads((site["dir"] / "data" / "build.json").read_text())["captures"]
+    if "waterfall" not in captures:
+        expect(pg.locator("#waterfalls")).to_be_hidden()
+    rows, cols = 120, 256
+    picture = bytes(255 if x == 64 else 0 for _ in range(rows) for x in range(cols))
+    made_up = {"radio": "Airspy R2", "kind": "dab", "month": "2026-12", "gain": "15 dB"}
+    made_up |= {"khz": 2000, "seconds": 60, "rows": rows, "cols": cols}
+    made_up |= {"low_db": -90.0, "high_db": -40.0, "data": base64.b64encode(picture).decode()}
+    doc = {"format": 1, "waterfalls": [made_up]}
+    pg.route("**/data/build.json", lambda r: r.fulfill(json={"captures": ["waterfall"]}))
+    pg.route("**/captures/waterfall.json", lambda r: r.fulfill(json=doc))
+    pg.reload()
+    card = pg.locator("#waterfall-cards .card")
+    expect(card).to_have_count(1)
+    expect(card).to_contain_text("DAB+ ensemble")
+    expect(card).to_contain_text("Airspy R2, gain 15 dB, December 2026, 60 s.")
+    pixel = "(c, x) => [...c.getContext('2d').getImageData(x, 60, 1, 1).data]"
+    assert card.locator("canvas").evaluate(pixel, 64) == [255, 255, 255, 255]
+    assert card.locator("canvas").evaluate(pixel, 65) == [0, 0, 16, 255]
 
 
 def test_real_capture_fills_the_3d_map_alone(open_page):

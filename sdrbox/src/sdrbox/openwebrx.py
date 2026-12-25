@@ -64,7 +64,7 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
-from . import biastee, gainmodel
+from . import biastee, gainmodel, owrxgain
 from .config import ConfigError, DeviceSpec, Station, xb200_filter
 from .extensions import Extension
 from .inventory import Device
@@ -100,6 +100,7 @@ VERIFY_DELAY = 15.0
 DEFAULT_URL = "http://127.0.0.1:8073"
 DEFAULT_HOLD = 600.0  # seconds an additive change may wait for listeners to leave
 HOLD_POLL = 20.0  # how often a held change asks OpenWebRX+ for its listener count
+GAIN_POLL = 300.0  # how often a new gain looks whether everybody has left
 HTTP_TIMEOUT = 5.0
 MAX_LOGIN_BYTES = 4096
 MAX_METRICS_BYTES = 256 * 1024
@@ -402,9 +403,14 @@ def _rf_gain(st: Station, driver: str, warnings: list[str]) -> float | str | Non
     if setting is None or (isinstance(setting, int | float) and not _is_step(driver, setting)):
         return setting
     try:
-        elements = gainmodel.soapy_elements(driver, setting)
+        return _written(driver, setting)
     except gainmodel.GainError as exc:
         raise RenderError(f"station {st.name!r}: gain: {exc}") from None
+
+
+def _written(driver: str, setting: Any) -> float | str:
+    """A gain setting as OpenWebRX+ takes it."""
+    elements = gainmodel.soapy_elements(driver, setting)
     if driver == "rtlsdr":
         return elements["TUNER"]
     return gainmodel.elements_env(elements)
@@ -458,7 +464,9 @@ def fit(
     else:
         center = min(max(profile.start_freq, profile.low + usable / 2), profile.high - usable / 2)
     center = int(round(center / 1000) * 1000)
-    if dtype.dc_offset and profile.id not in DC_WIDE:
+    if dtype.dc_offset and profile.id in CHANNEL:
+        return _channel_beside(profile, dtype, limits) or (center, rate)
+    if dtype.dc_offset and profile.id not in DC_NULL:
         return _beside(profile, dtype, center, rate, limits)
     return center, rate
 
@@ -467,8 +475,25 @@ def fit(
 # centre outside the band where that fits, else this far from the frequency
 # OpenWebRX+ opens on (sdrdsp shifts by the same 250 kHz).
 DC_EDGE, DC_SHIFT = 100_000, 250_000
-# One signal as wide as the view: no shift that still receives it helps.
-DC_WIDE = {"adsb", "dab"}
+# What OpenWebRX+ cuts out for a decoder of one wide channel (Hz, owrx/modes.py):
+# the centre goes beside all of it, at a rate that has room for both.
+CHANNEL = {"adsb": 2_400_000}
+# A DAB+ ensemble sends nothing on its middle carrier: the offset does no harm there.
+DC_NULL = {"dab"}
+
+
+def _channel_beside(
+    profile: Profile, dtype: DeviceType, limits: tuple[int, int] | None
+) -> tuple[int, int] | None:
+    half = CHANNEL[profile.id] // 2
+    for rate in (profile.rate,) if profile.rate else dtype.rates:
+        if rate * 0.45 < 2 * half + DC_EDGE:
+            continue
+        for shift in (half + DC_EDGE, -half - DC_EDGE):
+            center = profile.start_freq + shift
+            if not limits or limits[0] <= center <= limits[1]:
+                return center, rate
+    return None
 
 
 def _beside(
@@ -698,9 +723,16 @@ def device_id(device_name: str) -> str:
 
 
 def render_device(
-    st: Station, spec: DeviceSpec, dev: Device | None, bridge: BridgeConfig
+    st: Station,
+    spec: DeviceSpec,
+    dev: Device | None,
+    bridge: BridgeConfig,
+    gains: owrxgain.BandGains | None = None,
 ) -> tuple[dict[str, Any], list[str]]:
-    """One OpenWebRX+ `sdrs` entry for a station. Returns (entry, warnings)."""
+    """One OpenWebRX+ `sdrs` entry for a station. Returns (entry, warnings).
+
+    gains: the pinned and tuned gains, for bands whose gain nobody wrote down.
+    """
     driver = dev.driver if dev else spec.match.get("driver", "")
     serial = dev.serial if dev else spec.match.get("serial", "")
     dtype = DEVICE_TYPES.get(driver)
@@ -863,6 +895,12 @@ def render_device(
                 f"{st.name}/{pid}: start frequency {format_hz(prof.start_freq)} is outside "
                 f"the {format_hz(rate)} wide window"
             )
+        if gains is not None and dev is not None and not owrxgain.owner_decides(st):
+            path = gainmodel.path_tag(offset, biastee.radio_settings(st, spec, driver))
+            where = ((prof.low + prof.high) / 2, prof.start_freq)
+            best = gains.setting(dev.key, driver, where, path, rate, START_GAIN.get(driver))
+            if best is not None:
+                out["rf_gain"] = _written(driver, best)
         out.update(prof.extra)
         profiles[pid] = out
     if not profiles:
@@ -880,7 +918,9 @@ def reachable(st: Station, spec: DeviceSpec, bridge: BridgeConfig) -> list[Profi
 
 
 def render(
-    assigned: list[tuple[Station, DeviceSpec, Device | None]], bridge: BridgeConfig
+    assigned: list[tuple[Station, DeviceSpec, Device | None]],
+    bridge: BridgeConfig,
+    gains: owrxgain.BandGains | None = None,
 ) -> tuple[dict[str, Any], list[str], list[str]]:
     """sdrbox's part of `sdrs` for the assigned stations: (sdrs, errors, warnings).
 
@@ -892,7 +932,7 @@ def render(
     warnings: list[str] = []
     for st, spec, dev in assigned:
         try:
-            entry, warn = render_device(st, spec, dev, bridge)
+            entry, warn = render_device(st, spec, dev, bridge, gains)
         except RenderError as exc:
             errors.append(str(exc))
             continue
@@ -1223,12 +1263,16 @@ class Bridge(Extension):
         bridge: BridgeConfig,
         runner: Runner = run_restart,
         client: OwrxClient | None = None,
+        gains: owrxgain.BandGains | None = None,
     ):
         self.config = config
         self.manager = manager
         self.bridge = bridge
         self.runner = runner
         self.client = client if client is not None else OwrxClient(bridge)
+        self.gains = gains
+        self.gains_waiting = False
+        self.gains_by_hand: list[str] = []
         self.held: dict[str, Any] | None = None
         self._hold_started = 0.0
         self.last_live: dict[str, Any] | None = None
@@ -1280,6 +1324,7 @@ class Bridge(Extension):
         manager.subscribe("started", self._on_change)
         manager.subscribe("stopped", self._on_change)
         manager.subscribe("reloaded", self._on_reload)
+        manager.subscribe("gains", self._on_gains)
 
     def _on_reload(self, config) -> None:
         # Reloaded stations may have been renamed or reassigned. Keep the
@@ -1295,6 +1340,11 @@ class Bridge(Extension):
     def _on_change(self, station: str, **_kw) -> None:
         st = self.config.stations.get(station)
         if st is not None and st.run == "openwebrx":
+            self.schedule()
+
+    def _on_gains(self, device: str) -> None:
+        """A gain was pinned, tuned or forgotten."""
+        if any(st.device == device for st, _spec, _dev in self.assigned()):
             self.schedule()
 
     def _cancel(self, slot: str) -> None:
@@ -1421,6 +1471,49 @@ class Bridge(Extension):
                 }
             )
 
+    def _settle_gains(
+        self, assigned: list[tuple[Station, DeviceSpec, Device | None]], sdrs: dict[str, Any],
+        warnings: list[str], stage: str,
+    ) -> dict[str, Any]:  # fmt: skip
+        """Keep gains set by hand, and let a new gain alone never restart
+        OpenWebRX+ while somebody listens: only Sync now does that."""
+        gains = self.gains
+        if gains is None:
+            return sdrs
+        current = read_settings(self.bridge.settings)
+        skip = {device_id(spec.name) for st, spec, _ in assigned if owrxgain.owner_decides(st)}
+        fixed = {pid for pid, prof in self.bridge.profiles.items() if "rf_gain" in prof.extra}
+        settled = owrxgain.settle(current, sdrs, gains.noted(), skip, fixed)
+        out = settled.sdrs
+        same = merge(current, out) == current
+        waiting = False
+        if not same and stage in ("sync", "verify") and self.bridge.restart:
+            kept = owrxgain.as_they_are(current, out, skip, fixed)
+            if merge(current, kept) == current and self.client.listeners() != 0:
+                out, waiting = kept, True
+        try:
+            gains.note(settled, written=same)
+        except OSError as exc:
+            # Without the note our own gains would look like somebody's choice.
+            warnings.append(f"cannot note the bands' gains in {gains.store.path}: {exc}")
+            out = render(assigned, self.bridge)[0]
+        names = {device_id(spec.name): spec.name for _st, spec, _dev in assigned}
+        by_hand = [
+            f"{names[dev]}: {self.bridge.profiles[key].name if key else 'every band'}"
+            for dev, values in settled.hand.items()
+            for key in values
+            if dev in names and (not key or key in self.bridge.profiles)
+        ]
+        with self._lock:
+            self.gains_waiting, self.gains_by_hand = waiting, sorted(by_hand)
+            self._cancel("gains")
+            if waiting and self._active:
+                timer = threading.Timer(GAIN_POLL, self.schedule)
+                timer.daemon = True
+                self._timers["gains"] = timer
+                timer.start()
+        return out
+
     def _release_hold(self, reason: str) -> None:
         if self.held:
             self._record(reason)
@@ -1480,7 +1573,7 @@ class Bridge(Extension):
     def _sync(self, stage: str, generation: int) -> dict[str, Any]:
         self.syncs += 1
         assigned = self.assigned()
-        sdrs, errors, warnings = render(assigned, self.bridge)
+        sdrs, errors, warnings = render(assigned, self.bridge, self.gains)
         changed = False
         folder = self.bridge.settings.parent
         if not folder.is_dir() and not sdrs:
@@ -1491,6 +1584,7 @@ class Bridge(Extension):
             )
         else:
             try:
+                sdrs = self._settle_gains(assigned, sdrs, warnings, stage)
                 if stage != "confirm":
                     self._remove_live(sdrs, stage, generation)
                 poll = self._poll_listeners(sdrs, stage, generation)
@@ -1607,6 +1701,7 @@ class Bridge(Extension):
             self._generation += 1
             self._cancel("sync")
             self._cancel("check")
+            self._cancel("gains")
 
     def routes(self, app) -> None:
         from fastapi import HTTPException
@@ -1631,7 +1726,7 @@ class Bridge(Extension):
 
         @app.get("/api/openwebrx/render")
         def preview():
-            sdrs, errors, warnings = render(self.assigned(), self.bridge)
+            sdrs, errors, warnings = render(self.assigned(), self.bridge, self.gains)
             return {"sdrs": sdrs, "errors": errors, "warnings": warnings}
 
     def status(self) -> dict[str, Any]:
@@ -1647,6 +1742,8 @@ class Bridge(Extension):
             "url": self.bridge.url,
             "hold": self.bridge.hold,
             "held": self.held,
+            "gains_waiting": self.gains_waiting,
+            "gains_by_hand": self.gains_by_hand,
             "live_removal": self.client.can_remove,
             "last_live": self.last_live,
             "errors": self.errors,
@@ -1691,11 +1788,21 @@ def make_extension(args, config, manager) -> Bridge | None:
     uses = any(s.run == "openwebrx" for s in config.stations.values())
     if not uses and "openwebrx" not in config.sections:
         return None
-    return Bridge(config, manager, _bridge_config(args, config))
+    gains = _band_gains(args, manager.settings, lambda: manager.config)
+    return Bridge(config, manager, _bridge_config(args, config), gains=gains)
+
+
+def _band_gains(args, settings, config: Callable[[], Any]) -> owrxgain.BandGains:
+    from .gain import store_path
+    from .gainstore import Store
+
+    store = Store(store_path(args, settings))
+    return owrxgain.BandGains(store, lambda: store.policy(config().sections.get("autotune")))
 
 
 def cmd_render(args, out) -> int:
     from . import config as cfg
+    from .commands import Settings
 
     try:
         conf = cfg.load(args.config)
@@ -1717,7 +1824,8 @@ def cmd_render(args, out) -> int:
             return 2
         r = resolved.get(st.device)
         assigned.append((st, conf.devices[st.device], r.device if r else None))
-    sdrs, errors, warnings = render(assigned, bridge)
+    gains = _band_gains(args, Settings(), lambda: conf)
+    sdrs, errors, warnings = render(assigned, bridge, gains)
     if args.merged:
         try:
             doc: dict[str, Any] = merge(read_settings(bridge.settings), sdrs)

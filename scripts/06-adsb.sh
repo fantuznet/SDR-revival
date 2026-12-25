@@ -25,10 +25,11 @@ cd "$(dirname "$(readlink -f "$0")")" || exit 1
 source ./lib.sh
 REPO="$(cd .. && pwd)"
 
-# Pinned: tag and the commit it must point at (checked after the clone).
+# Pinned in sdrbox/src/sdrbox/decoder-pins.txt: tag and the commit it must point
+# at (checked after the clone).
 READSB_URL="https://github.com/wiedehopf/readsb"
-READSB_TAG="v3.16.22"
-READSB_COMMIT="a56e7979b9adbecff1a28954da7618c639ead2ac"
+READSB_TAG="$(decoder_pin readsb version)"
+READSB_COMMIT="$(decoder_pin readsb commit)"
 READSB_DEPS=(git build-essential pkg-config libusb-1.0-0-dev librtlsdr-dev libhackrf-dev
              libncurses-dev zlib1g-dev libzstd-dev)
 # RTL-SDR and HackRF drivers built in (an Airspy goes through airspy_adsb).
@@ -37,17 +38,15 @@ SRC=/opt/sdr-box/src/readsb
 # airspy_adsb binaries for glibc >= 2.36, from wiedehopf/airspy-conf at a
 # fixed commit, each checked by sha256.
 AIRSPY_URL="https://raw.githubusercontent.com/wiedehopf/airspy-conf/7f07ea95311cceb7eb37cbaf965b65faae5551bd/bookworm"
-declare -A AIRSPY_SHA=(
-  [x86_64]=ba47cd9e666fec5821eb7e59d9fb5515b03ee8d480da0e4cd381e7363f6c42f9
-  [nehalem]=1176921304d8a338b3d0a83d6e9375397b25dcd9ed904aaa572993b1400b1431
-  [arm64]=97314755c8e34157184e4ce939b776b5349217c5a91bf3b7874e0e87083a3192
-)
+declare -A AIRSPY_SHA
+while IFS='=' read -r arch sum; do AIRSPY_SHA[$arch]=$sum; done < <(decoder_pin airspy_adsb commit | tr ',' '\n')
 STATIONS="${SDRBOX_STATIONS:-/etc/sdrbox/stations.yaml}"
 # Nuand's bladeRF_adsb (host side of the ADS-B FPGA), pinned commit.
 BLADERF_ADSB_URL="https://github.com/Nuand/bladeRF-adsb"
-BLADERF_ADSB_COMMIT="40b759926e03b29471707a8cced16196ac823fdb"
+BLADERF_ADSB_COMMIT="$(decoder_pin bladeRF_adsb commit)"
 BLADERF_ADSB_SRC=/opt/sdr-box/src/bladeRF-adsb
 BLADERF_ADSB_DIR=/var/lib/sdrbox/bladerf-adsb
+STAMP=/usr/local/share/sdr-box   # what is installed, for decoderpins.py
 
 map=1; dry=0; airspy=auto; blade=auto
 for a in "$@"; do
@@ -93,6 +92,7 @@ else
   make -C "$SRC" -s clean >/dev/null 2>&1 || true
   make -C "$SRC" -s -j"$(nproc)" "${READSB_MAKE[@]}" OPTIMIZE="-O2"
   install -m 0755 "$SRC/readsb" /usr/local/bin/readsb
+  install -D -m 0644 /dev/stdin "$STAMP/readsb.version" <<<"$READSB_COMMIT"
   ok "$(/usr/local/bin/readsb --version 2>&1 | head -n1)"
 fi
 
@@ -117,8 +117,8 @@ if [[ $airspy == 1 ]]; then
   info "airspy_adsb (ADS-B on an Airspy)"
   if ! arch=$(airspy_arch); then
     warn "No airspy_adsb build for $(uname -m); use an RTL-SDR for ADS-B"
-  elif have airspy_adsb && [[ -f /usr/local/share/sdr-box/airspy_adsb.sha256 ]] \
-       && [[ $(cat /usr/local/share/sdr-box/airspy_adsb.sha256) == "${AIRSPY_SHA[$arch]}" ]]; then
+  elif have airspy_adsb && [[ -f $STAMP/airspy_adsb.sha256 ]] \
+       && [[ $(cat "$STAMP/airspy_adsb.sha256") == "${AIRSPY_SHA[$arch]}" ]]; then
     ok "airspy_adsb already installed ($arch)"
   else
     have curl || { apt-get update -qq; install_each curl ca-certificates; }
@@ -127,7 +127,7 @@ if [[ $airspy == 1 ]]; then
       echo "${AIRSPY_SHA[$arch]}  $tmp/a.tgz" | sha256sum -c --quiet || die "airspy_adsb download does not match its checksum; not installing"
       tar xzf "$tmp/a.tgz" -C "$tmp" airspy_adsb
       install -m 0755 "$tmp/airspy_adsb" /usr/local/bin/airspy_adsb
-      install -D -m 0644 /dev/stdin /usr/local/share/sdr-box/airspy_adsb.sha256 <<<"${AIRSPY_SHA[$arch]}"
+      install -D -m 0644 /dev/stdin "$STAMP/airspy_adsb.sha256" <<<"${AIRSPY_SHA[$arch]}"
       ok "airspy_adsb installed ($arch); a station with decoder: readsb on the Airspy uses it"
     else
       warn "airspy_adsb could not be downloaded. Later: sudo scripts/06-adsb.sh --airspy"
@@ -153,6 +153,7 @@ if [[ $blade == 1 ]]; then
   make -C "$BLADERF_ADSB_SRC/bladeRF_adsb" -s clean >/dev/null 2>&1 || true
   make -C "$BLADERF_ADSB_SRC/bladeRF_adsb" -s
   install -m 0755 "$BLADERF_ADSB_SRC/bladeRF_adsb/bladeRF_adsb" /usr/local/bin/bladeRF_adsb
+  install -D -m 0644 /dev/stdin "$STAMP/bladeRF_adsb.version" <<<"$BLADERF_ADSB_COMMIT"
   install -d -m 2775 -g plugdev "$BLADERF_ADSB_DIR"
   if have sdrbox; then
     # The FPGA image for the plugged-in board, or for each size in

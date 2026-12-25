@@ -47,6 +47,9 @@ class StreamStats:
     rate_configured: float | None = (
         None  # actual driver setting, independent of wall-clock throughput
     )
+    # What was set stage by stage, "LNA=9,MIX=6,VGA=11". On an Airspy a gain is a
+    # step of a preset: a stored result without this had another meaning.
+    gain_stages: str | None = None
 
 
 def noise_dbfs(x: np.ndarray) -> float:
@@ -163,20 +166,30 @@ def stream_soapy(
         configured = float(sdr.getSampleRate(rx, 0))
     except (AttributeError, RuntimeError, TypeError, ValueError):
         configured = None
+    from . import gainenv
+
+    def set_named(name, db):
+        sdr.setGain(rx, 0, name, db)
+
+    def known():
+        return sdr.listGains(rx, 0)
+
     if gain is not None:
         if sdr.hasGainMode(rx, 0):
             sdr.setGainMode(rx, 0, False)
-        sdr.setGain(rx, 0, float(gain))
-    from . import gainenv
-
-    gainenv.apply(lambda name, db: sdr.setGain(rx, 0, name, db), known=lambda: sdr.listGains(rx, 0))
+        stages = gainenv.set_overall(
+            soapy_driver(args), gain, lambda db: sdr.setGain(rx, 0, db), set_named, known
+        )
+    else:
+        stages = gainenv.apply(set_named, known=known)
     stream = sdr.setupStream(rx, soapy.SOAPY_SDR_CF32)
     mtu = int(sdr.getStreamMTU(stream))
     buf = np.empty(mtu, np.complex64)
     kept: list[np.ndarray] = []
     have = 0
     st = StreamStats(
-        rate_configured=configured if configured and math.isfinite(configured) else None
+        rate_configured=configured if configured and math.isfinite(configured) else None,
+        gain_stages=gainenv.text(stages),
     )
     sdr.activateStream(stream)
     try:

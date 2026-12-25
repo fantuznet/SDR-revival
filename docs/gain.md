@@ -73,10 +73,15 @@ linearity preset everywhere, 15 where nothing is set (LNA 9, MIX 6, VGA 11):
 - rtl_433 with a `rate:`, where it opens the radio itself and gets each stage
   by name (`-g LNA=9,MIX=6,VGA=11`).
 - OpenWebRX+ bands.
+- The measuring tools: `sdrdsp bench`, `noisemap` and `tdoa`, the antenna
+  survey, the RF map and the DAB+ calibration.
 
-The measuring tools (`sdrdsp bench` and `noisemap`, the antenna survey, the
-DAB+ calibration) still pass on the overall number, so that new results compare
-with stored ones.
+Up to version 0.23.0 the measuring tools passed on the overall number, so an
+Airspy's stored noise results at 15 were taken with the VGA at 0. Results now
+name the stages (`gain_stages`, for example `LNA=9,MIX=6,VGA=11`), and the
+antenna ranking and the RF map keep results without them apart. The summary of
+`sdrbox calibrate report` marks an old suggested gain with **measure again**.
+How many dB lie between the two was not measured on a radio.
 
 ## What a station starts with
 
@@ -107,9 +112,8 @@ XB-200 or a powered mast preamp (bias tee) change the noise, so they get
 their own setting. A station moved to another band is tuned for that band
 the next time it starts, and gets its old setting back when it returns.
 
-The store is `/var/lib/sdrbox/gain/tuning.json` (in backups). OpenWebRX+
-stations do not use it yet: they start every band at the station's `gain:`, or
-at a value that suits the radio
+The store is `/var/lib/sdrbox/gain/tuning.json` (in backups). OpenWebRX+ starts
+each of its bands at the pinned or tuned gain too, but never tunes by itself
 ([openwebrx-devices.md](openwebrx-devices.md#gain)).
 
 ## Remove the bladeRF's DC offset
@@ -134,7 +138,8 @@ command. A failed check or calibration leaves the station free to start.
 
 `dc_calibration: false` under `autotune:` disables the gain launcher's
 calibration and the manual gain calibration controls. The [ADS-B software
-decoder](adsb.md#with-a-bladerf) still performs its own calibration. OpenWebRX+
+decoder](adsb.md#with-a-bladerf) and [recordings](bladerf.md#why-decoders-tune-beside-the-signal)
+still perform their own calibration. OpenWebRX+
 opens the radio itself and changes bands on its own. The gain calibration
 skips remote and simulated radios and the bladeRF 2.0.
 

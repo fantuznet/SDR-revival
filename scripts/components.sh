@@ -5,15 +5,19 @@
 # `sdrbox extras` on a running box is the friendly front end to this script.
 #
 # Usage: scripts/components.sh list [pc|live|pi]
-#        scripts/components.sh status [pc|live|pi]       installed / missing, exit 1 if a default one is missing
+#        scripts/components.sh status [pc|live|pi]       installed / update / missing, exit 1 if a default one is missing
 #        sudo scripts/components.sh install [--dry-run] ID...
-#        sudo scripts/components.sh install-defaults [--dry-run] [--skip ID,ID] pc|live|pi
+#        sudo scripts/components.sh install-defaults [--dry-run] [--skip ID,ID] [--rebuild|--no-rebuild] pc|live|pi
 #
 # install-defaults adds every component marked `base` for the platform that
 # is not installed yet (the first program in its `proves` column is the
-# test), so it is safe to re-run and cheap after a full install. Each piece
-# is best effort: one that fails is reported and the rest still install;
-# the exit status is 1 if any failed.
+# test), so it is safe to re-run and cheap after a full install. A component
+# with a decoder built from source that is older than this release wants
+# (decoder-pins.txt) is built again, except on a Pi, which needs much longer
+# than a PC: there it is only named, unless --rebuild asks for it.
+# --no-rebuild leaves it on the others too. Each piece is best effort: one
+# that fails is reported and the rest still install; the exit status is 1 if
+# any failed.
 set -euo pipefail
 REPO="$(cd "$(dirname "$(readlink -f "$0")")/.." && pwd)"
 # shellcheck source=lib.sh
@@ -57,6 +61,9 @@ proof_ok() {
 
 # is_installed <proves>: the first program decides.
 is_installed() { proof_ok "${1%%,*}"; }
+
+# updates <id>: its decoders that are older than this release wants, one a line.
+updates() { python3 -I "$REPO/sdrbox/src/sdrbox/decoderpins.py" "$1" || warn "$1: could not compare versions" >&2; }
 
 run() { if [[ ${DRY:-0} == 1 ]]; then echo "+ $*"; else "$@"; fi; }
 
@@ -115,7 +122,7 @@ cmd_status() {
   local p="${1:-pc}" c bad=0 id lv proves st
   c=$(col "$p")
   while IFS='|' read -r id lv proves; do
-    if is_installed "$proves"; then st=installed
+    if is_installed "$proves"; then st=installed; [[ -z $(updates "$id") ]] || st=update
     else st=missing; [[ $lv == base ]] && bad=1; fi
     printf '%-14s %-5s %s\n' "$id" "$lv" "$st"
   done < <(rows | awk -F'|' -v c="$c" '{print $1 "|" $c "|" $6}')
@@ -131,18 +138,25 @@ cmd_install() {
 }
 
 cmd_install_defaults() {
-  local skip="" p="" c id lv proves todo=()
+  local skip="" p="" c id lv proves todo=() rebuild="" new
   while [[ $# -gt 0 ]]; do
     case "$1" in
       --skip) skip=",$2,"; shift 2 ;;
+      --rebuild) rebuild=1; shift ;;
+      --no-rebuild) rebuild=0; shift ;;
       *) p="$1"; shift ;;
     esac
   done
   c=$(col "$p")
+  [[ -n $rebuild ]] || { [[ $p == pi ]] && rebuild=0 || rebuild=1; }
   while IFS='|' read -r id lv proves; do
     [[ $lv == base ]] || continue
     [[ $skip == *",$id,"* ]] && { info "$id: skipped (--skip)"; continue; }
-    if is_installed "$proves"; then ok "$id: installed"; else todo+=("$id"); fi
+    if ! is_installed "$proves"; then todo+=("$id"); continue; fi
+    new=$(updates "$id")
+    if [[ -z $new ]]; then ok "$id: installed"
+    elif [[ $rebuild == 1 ]]; then info "$id: ${new//$'\n'/, }; stations use it from their next start"; todo+=("$id")
+    else warn "$id: installed, with an update: ${new//$'\n'/, }. Build it with: sudo sdrbox extras install $id"; fi
   done < <(rows | awk -F'|' -v c="$c" '{print $1 "|" $c "|" $6}')
   [[ ${#todo[@]} -gt 0 ]] || { ok "Every default component of the $p platform is installed"; return 0; }
   cmd_install "${todo[@]}"

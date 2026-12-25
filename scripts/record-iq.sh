@@ -66,6 +66,25 @@ base="$day/${stamp}_${dev}_$(awk -v f="$freq" 'BEGIN{printf "%.4fMHz", f/1e6}')$
 data="$base.sigmf-data"; meta="$base.sigmf-meta"
 iso=$(date -u +%Y-%m-%dT%H:%M:%SZ)
 
+blade() { bladeRF-cli ${serial:+-d "*:serial=$serial"} -e "$1"; }
+
+# A bladeRF 1 (x40, x115) adds a constant about ten times its noise at the
+# frequency it is tuned to. `cal dc rx` sets the radio's own correction, for this
+# frequency and gain. It has a run of its own, because an error ends the commands
+# after it. Receive only: `cal lms`, `cal dc tx` and `cal dc rxtx` would transmit.
+note=""
+remove_dc_offset() {
+  local out
+  out=$(blade info 2>&1) || return 0
+  grep -Eq 'FPGA size:[[:space:]]*(40|115) KLE' <<<"$out" || return 0  # a bladeRF 2.0 does it alone
+  if out=$(blade "$tuned; cal dc rx" 2>&1) && [[ $out == *"RX DC I: Value"*"RX DC Q: Value"* ]]; then
+    note=", DC offset removed"
+    ok "DC offset removed at this frequency and gain"
+  else
+    warn "The DC offset stays at the centre of this recording: $(tail -n 1 <<<"$out")"
+  fi
+}
+
 info "Recording $dev at $(awk -v f="$freq" 'BEGIN{print f/1e6}') MHz, $rate S/s, ${secs}s, gain $gain dB"
 info "About $(awk -v b="$bytes" 'BEGIN{printf "%.0f", b/1e6}') MB to $data"
 
@@ -75,14 +94,15 @@ case "$dev" in
              -p "$bias" ;;
   airspy)  airspy_rx ${serial:+-s "$serial"} -r "$data" -f "$(awk -v f="$freq" 'BEGIN{printf "%.6f", f/1e6}')" \
              -a "$rate" -t 2 -g "$gain" -n "$samples" -b "$bias" ;;
-  bladerf) bladeRF-cli ${serial:+-d "*:serial=$serial"} -e "set frequency rx $freq; set samplerate rx $rate; \
-set gain rx $gain; rx config file=$data format=bin n=$samples; rx start; rx wait" ;;
+  bladerf) tuned="set frequency rx $freq; set samplerate rx $rate; set gain rx $gain"
+           remove_dc_offset
+           blade "$tuned; rx config file=$data format=bin n=$samples; rx start; rx wait" ;;
 esac
 
 got=$(stat -c %s "$data" 2>/dev/null || echo 0)
-python3 -I - "$meta" "$dtype" "$rate" "$freq" "$iso" "$hw" "$gain" "$label" "$dev" "$serial" <<'PY'
+python3 -I - "$meta" "$dtype" "$rate" "$freq" "$iso" "$hw" "$gain" "$label" "$dev" "$serial" "$note" <<'PY'
 import json, sys
-meta, dtype, rate, freq, iso, hw, gain, label, dev, serial = sys.argv[1:]
+meta, dtype, rate, freq, iso, hw, gain, label, dev, serial, note = sys.argv[1:]
 doc = {
   "global": {
     "core:datatype": dtype,
@@ -90,7 +110,7 @@ doc = {
     "core:version": "1.2.0",
     "core:hw": hw + (f" serial {serial}" if serial else ""),
     "core:recorder": "sdr-box record-iq.sh",
-    "core:description": f"{label or dev + ' capture'} (gain {gain} dB)",
+    "core:description": f"{label or dev + ' capture'} (gain {gain} dB{note})",
   },
   "captures": [{"core:sample_start": 0, "core:frequency": float(freq), "core:datetime": iso}],
   "annotations": [],

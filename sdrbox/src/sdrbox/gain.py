@@ -139,7 +139,7 @@ def tunable(st: Station, dev: Device | None) -> str | None:
     if dev is None:
         return "radio not plugged in"
     if st.run == "openwebrx":
-        return "OpenWebRX+ sets its own gain per profile"
+        return "OpenWebRX+ starts each band at its pinned or tuned gain"
     if st.run == "free":
         return "held free for other programs"
     if st.manual_only:
@@ -894,6 +894,7 @@ class Gain(Extension):
         finally:
             for name in busy:
                 self._restart(name)
+        self.manager.emit("gains", device=device)
         self.last_tune = {
             "device": device,
             "band_key": bkey,
@@ -1041,15 +1042,19 @@ class Gain(Extension):
         if not band_key:
             raise GainError("which band? (e.g. 2m, or a station's band)")
         try:
-            return gainstore.set_pin(self.store, r.device.key, driver, band_key, setting)
+            rec = gainstore.set_pin(self.store, r.device.key, driver, band_key, setting)
         except gainmodel.GainError as exc:
             raise GainError(str(exc)) from None
+        self.manager.emit("gains", device=device)
+        return rec
 
     def forget(self, device: str, band_key: str | None) -> bool:
         r, _ = self.resolve(device)
         if r.device is None:
             raise GainError(f"{device}: {r.problem}")
-        return gainstore.forget(self.store, r.device.key, band_key or None)
+        gone = gainstore.forget(self.store, r.device.key, band_key or None)
+        self.manager.emit("gains", device=device)
+        return gone
 
     def routes(self, app) -> None:
         import asyncio

@@ -112,7 +112,9 @@ def test_count_wifi_with_the_boxs_own_card(rf, server):
              "--lon", str(at["lon"]), "--count", "31", "--dir", str(server["stations"].parent / "rfmap")],
             cwd=FIXTURES.parents[1], capture_output=True, text=True, check=True,
         )  # fmt: skip
-        return route.fulfill(json={**json.loads(run.stdout), "heard": 31, "position": at})
+        return route.fulfill(
+            json={**json.loads(run.stdout), "heard": 31, "fresh": False, "position": at}
+        )
 
     rf.route("**/api/rfmap/wifi", card)
     rf.click("#rm-wifi summary")
@@ -121,6 +123,7 @@ def test_count_wifi_with_the_boxs_own_card(rf, server):
     count.click()
     status = rf.locator("#rm-wifi-status")
     expect(status).to_contain_text("31 networks heard at 47.37000, 8.54000", timeout=20000)
+    expect(status).to_contain_text("last list, some minutes old")
     expect(rf.locator("#rm-wifi-basis")).to_contain_text("counted in 1 place", timeout=20000)
     rf.select_option("#rm-layer", "wifi_counted")
     expect(rf.locator("#rm-legend")).to_contain_text("counted places only")

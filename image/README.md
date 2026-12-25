@@ -485,6 +485,10 @@ is kept as an artifact for 14 days. Build personal images locally.
 
 ## Updating the pins
 
+A weekly check ([`scripts/ci/base_images.py`](../scripts/ci/base_images.py))
+compares the pins with the vendors' lists and opens an issue with the new file
+names and checksums. Run it by hand to see the state of today.
+
 - Ubuntu: take the new file name and hash from
   `https://releases.ubuntu.com/26.04/SHA256SUMS` and update `UBUNTU_VERSION`
   and `UBUNTU_SHA256`.

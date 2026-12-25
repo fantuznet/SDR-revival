@@ -867,16 +867,32 @@ boot_metrics() {
     | awk -F= -v m="$mu" '/^Id=/{id=$2} /^ActiveEnter/{if ($2 > 0 && $2 <= m) printf "%.2f %s\n", $2/1e6, id}' \
     | sort -rn | head -n 12 | while read -r v k; do metric "late:$k" "$v"; done
 }
+boot_arg() { tr ' ' '\n' < "$2" | sed -n "s/^sdrbox\\.$1=//p" | tail -n1; }  # boot_arg <name> <cmdline file>
+report() { printf 'SDRBOX-SELFTEST %s: %s\n' "$step" "$1" | tee "$out"; }
+# selftest_limit <cmdline file>: with sdrbox.selftest-limit=<seconds since the
+# start of the system>, a test that is still running then says so on the
+# console and powers the machine off, instead of ending without a word.
+selftest_limit() {
+  local limit left
+  limit="$(boot_arg selftest-limit "$1")"
+  [[ "$limit" =~ ^[0-9]+$ ]] || return 0
+  left=$((limit - $(cut -d. -f1 /proc/uptime)))
+  (
+    [[ $left -le 0 ]] || sleep "$left"
+    report "FAIL (still running $limit s after the start of the system)"
+    systemctl --no-block poweroff
+  ) &
+}
 cmd_selftest() {
   local step out=/dev/console rc=0 msg=""
-  step="$(tr ' ' '\n' < /proc/cmdline | sed -n 's/^sdrbox\.selftest=//p' | tail -n1)"
-  report() { printf 'SDRBOX-SELFTEST %s: %s\n' "$step" "$1" | tee "$out"; }
+  step="$(boot_arg selftest /proc/cmdline)"
   check() {  # check <what> <command...>
     local what=$1; shift
     if "$@" >/dev/null 2>&1; then printf '  ok   %s\n' "$what" | tee "$out"
     else printf '  FAIL %s\n' "$what" | tee "$out"; rc=1; msg+="$what; "; fi
   }
   printf 'SDRBOX-SELFTEST %s: start\n' "$step" | tee "$out"
+  selftest_limit /proc/cmdline
   case "$step" in
     boot)
       local user; user="$(live_user)"

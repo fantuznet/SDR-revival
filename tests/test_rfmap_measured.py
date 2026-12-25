@@ -51,6 +51,20 @@ def test_relative_is_per_radio_gain_and_band():
     assert measured.same_band(146e6, 145e6) and not measured.same_band(435e6, 145e6)
 
 
+def test_airspy_readings_from_before_the_gain_steps_stand_alone():
+    """A gain of 15 once left the VGA at 0. Newer readings name their stages."""
+    old = [{**pt(46.5, 7.0, -95), "driver": "airspy"}, {**pt(46.6, 7.0, -93), "driver": "airspy"}]
+    new = [{**p, "floor_db": p["floor_db"] + 20, "gain_stages": "LNA=9,MIX=6,VGA=11"} for p in old]
+    pts = [measured.clean(p) for p in old + new]
+    assert measured.relative(pts) == [-1.0, 1.0, -1.0, 1.0]
+    back = measured.parse_csv(measured.to_csv(pts))
+    assert [p.get("gain_stages") for p in back] == [None, None, *["LNA=9,MIX=6,VGA=11"] * 2]
+    rows = measured.profile(pts)["rows"]
+    assert {r["gain_stages"] for r in rows} == {None, "LNA=9,MIX=6,VGA=11"}
+    for bad in ("LNA=9;rm", "<b>", "x" * 300, 15):
+        assert "gain_stages" not in measured.clean({**old[0], "gain_stages": bad})
+
+
 def test_fuse_follows_readings_near_them_and_the_estimate_far_away():
     m = model.build(model.Scene(), 46.5, 7.0, 145e6, 10_000, 41)
     flat = m.noise_db.copy()

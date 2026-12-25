@@ -182,3 +182,98 @@ def test_receivers_start_an_airspy_with_its_vga_up(monkeypatch, agc, stages, tex
     info = sources.open_source(parse_spec("airspy"), freq=144.8e6, agc=agc)
     assert got == stages
     assert info.description.endswith(text)
+
+
+class FakeSoapy(FakeAirspy):
+    """The SoapySDR module and one radio of it, for the measuring tools."""
+
+    SOAPY_SDR_RX, SOAPY_SDR_CF32 = 1, "CF32"
+    SOAPY_SDR_TIMEOUT, SOAPY_SDR_OVERFLOW = -1, -4
+
+    def __init__(self, stages=("LNA", "MIX", "VGA")):
+        self.rate, self.total, self.named, self.names = 2.5e6, [], {}, list(stages)
+
+    def Device(self, args):
+        return self
+
+    def hasGainMode(self, d, c):
+        return True
+
+    def listGains(self, d, c):
+        return self.names
+
+    def setGain(self, d, c, *gain):
+        if len(gain) == 1:
+            self.total.append(gain[0])
+        else:
+            self.named[gain[0]] = gain[1]
+
+    def getStreamMTU(self, stream):
+        return 4096
+
+    def readStream(self, stream, bufs, n, timeoutUs=0):
+        n = min(n, 4096)
+        bufs[0][:n] = 0.01
+        return types.SimpleNamespace(ret=n)
+
+
+STEP_15 = {"LNA": 9, "MIX": 6, "VGA": 11}
+
+
+def test_bench_and_what_builds_on_it_take_a_step(monkeypatch):
+    from sdrdsp import bench
+
+    monkeypatch.setattr(bench, "WARMUP_S", 0.0)
+    radio = FakeSoapy()
+    stats, _ = bench.stream_soapy("driver=airspy", 145e6, 2.5e6, 15, {}, 0.01, soapy=radio)
+    assert (radio.total, radio.named) == ([], STEP_15)
+    assert stats.gain_stages == "LNA=9,MIX=6,VGA=11"  # stored with every result
+    radio = FakeSoapy(["TUNER"])
+    stats, _ = bench.stream_soapy("driver=rtlsdr", 145e6, 2.5e6, 30, {}, 0.01, soapy=radio)
+    assert (radio.total, radio.named, stats.gain_stages) == ([30.0], {}, None)
+
+
+def test_a_noise_map_names_the_stages_of_each_gain(monkeypatch, capsys):
+    import json
+
+    import numpy as np
+
+    from sdrdsp import __main__ as cli
+    from sdrdsp import bench, devices
+
+    def stream(args, freq, rate, gain, settings, seconds, keep=0):
+        stages = gainenv.text(gainenv.airspy_stages(gain))
+        rng = np.random.default_rng(1)
+        x = (rng.normal(0, 0.01, (keep, 2)) @ [1, 1j]).astype(np.complex64)
+        return bench.StreamStats(rate_configured=rate, gain_stages=stages), x
+
+    monkeypatch.setattr(bench, "stream_soapy", stream)
+    monkeypatch.setattr(devices, "airspy_rate", lambda args: 2.5e6)
+    monkeypatch.setattr(
+        sys, "argv", ["sdrdsp", "noisemap", "airspy", "--bands", "144M:146M", "--gains", "0,15"]
+    )
+    assert not cli.main()
+    rows = [json.loads(line) for line in capsys.readouterr().out.splitlines()]
+    assert [r["gain_stages"] for r in rows] == ["LNA=0,MIX=0,VGA=4", "LNA=9,MIX=6,VGA=11"]
+
+
+@pytest.mark.parametrize("gain", [15, None])
+def test_direction_finding_nodes_take_a_step(monkeypatch, gain):
+    """Without a number an Airspy would keep what the last program left."""
+    from sdrdsp import tdoa
+
+    radio = FakeSoapy()
+    tdoa.capture_all({"a": "driver=airspy"}, 145e6, 2.5e6, 0.001, gain, soapy=radio)
+    assert (radio.total, radio.named) == ([], STEP_15)
+    other = FakeSoapy(["TUNER"])
+    tdoa.capture_all({"a": "driver=rtlsdr"}, 145e6, 2.4e6, 0.001, None, soapy=other)
+    assert (other.total, other.named) == ([], {})
+
+
+def test_the_dab_check_keeps_the_gain_that_worked_and_adds_steps():
+    from sdrdsp import dabcal
+
+    # 45 dB is every stage at its end, which received a weak ensemble best.
+    top, *steps = dabcal.PROBE_GAINS["airspy"]
+    assert top == 45.0
+    assert [sum(gainenv.airspy_stages(s).values()) for s in steps] == [31, 15]
