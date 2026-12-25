@@ -373,7 +373,9 @@ function renderReceivers() {
     }).join("");
     return `<div class="card"><div class="head"><span class="dot ${dot}"></span><b>${esc(d.name)}</b><span class="tag">${esc(d.driver)}</span></div>
       <div class="muted small" style="margin-bottom:6px">${d.present ? esc(d.label || d.key) : esc(d.problem || "not found")}</div>${rows || '<div class="muted small">no stations</div>'}</div>`;
-  }).join("") || '<div class="muted">No receivers in the stations file.</div>');
+  }).join("") || `<div class="muted">${(s.panels || []).includes("/static/firstrun.js")
+    ? "No radios found yet. Plug them in, then press Find radios on the dashboard, from a phone or a computer."
+    : "No receivers in the stations file."}</div>`);
 }
 $("receivers").addEventListener("click", (e) => {
   const b = e.target.closest("button[data-act]"); if (!b) return;

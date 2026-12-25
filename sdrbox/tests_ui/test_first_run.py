@@ -109,6 +109,12 @@ def test_find_radios_sets_the_box_up(box):
         expect(card).to_contain_text("No radios found yet")
         expect(page.locator("#summary")).to_contain_text("0/0 receivers")
 
+        # The touch screen says where to go.
+        kiosk = browser.new_page()
+        kiosk.goto(box.url + "kiosk")
+        expect(kiosk.locator("#receivers")).to_contain_text("press Find radios on the dashboard")
+        kiosk.close()
+
         page.click("#fr-find")
         expect(page.locator("#fr-say")).to_contain_text("No radio answered")
         expect(page.locator("#fr-find")).to_be_enabled()
