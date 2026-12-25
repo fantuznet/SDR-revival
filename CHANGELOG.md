@@ -13,6 +13,16 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 ### Added
 
+- **The dashboard starts without radios.** On a new box it used to stay off until
+  the first-boot setup found a radio. It now says **No radios found yet** and
+  has a **Find radios** button that runs that setup, so nobody has to restart
+  the box or log in over SSH ([docs/dashboard.md](docs/dashboard.md#no-radios-found-yet),
+  [#326](https://github.com/fantuznet/SDR-revival/issues/326)).
+- **Security updates install by themselves** on the Raspberry Pi OS image and on
+  systems installed from the live stick, as they did on the Ubuntu image for
+  the Pi: from the distribution's security archive only, and never with a
+  restart of the box ([docs/security.md](docs/security.md#updates),
+  [#325](https://github.com/fantuznet/SDR-revival/issues/325)).
 - **`sdrbox firmware install --if-needed`** replaces this PC's bladeRF FPGA
   image only when it is missing or one that stops a bladeRF 1 receiving. It
   needs no radio plugged in, so the installers and images use it
@@ -158,8 +168,8 @@ cut one: [docs/releasing.md](docs/releasing.md).
   the 0.23.0 image, switch the Pi off and on once after about ten minutes.
 - **Raspberry Pi OS image:** SSH no longer greets with "SSH may not work until a
   valid user has been set up".
-- **SD-card mode** no longer says that security updates install by themselves on
-  Raspberry Pi OS, which has no `unattended-upgrades`.
+- **SD-card mode** says that security updates install by themselves only where
+  `unattended-upgrades` is there.
 - **Fox hunt** no longer fails with a server error once the box has logged a
   TDOA fix; the fixes near the fox's frequency are listed as intended.
 - **Ham info** shows how many APRS packets the log holds instead of

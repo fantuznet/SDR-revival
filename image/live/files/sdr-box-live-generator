@@ -6,7 +6,8 @@
 #
 # - Timers that make no sense on a system that forgets everything at power
 #   off (or that would wear the stick with persistence): package lists and
-#   upgrades, man-db, fstrim, e2scrub, MOTD news, dpkg database backup.
+#   upgrades (and the service that waits for them at shutdown), man-db,
+#   fstrim, e2scrub, MOTD news, dpkg database backup.
 # - A small journal: on a live system it lives in RAM (or on the stick).
 #
 # Boot with sdrbox.live-tune=0 to skip all of it.
@@ -17,7 +18,7 @@ case " $cmdline " in *" sdrbox.live-tune=0 "*) exit 0 ;; esac
 
 early="${2:-/run/systemd/generator.early}"
 mkdir -p "$early"
-for unit in apt-daily.timer apt-daily-upgrade.timer man-db.timer fstrim.timer \
+for unit in apt-daily.timer apt-daily-upgrade.timer unattended-upgrades.service man-db.timer fstrim.timer \
             e2scrub_all.timer e2scrub_reap.service motd-news.timer dpkg-db-backup.timer \
             update-notifier-download.timer update-notifier-motd.timer; do
   ln -sf /dev/null "$early/$unit"

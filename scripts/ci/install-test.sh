@@ -224,6 +224,7 @@ for f in /usr/bin/sdrbox /usr/bin/sdrdsp /usr/bin/sdr-record /usr/bin/sdr-check 
          /usr/lib/systemd/zram-generator.conf.d/50-sdr-box.conf \
          /usr/lib/systemd/system/sdrbox-openwebrx-restart.path /usr/lib/systemd/system/sdrbox-openwebrx-restart.service \
          /usr/lib/systemd/system/sdrbox-suite-restart.path /usr/lib/systemd/system/sdrbox-suite-restart.service /usr/lib/sdr-box/scripts/suite-restart.sh \
+         /usr/lib/systemd/system/sdrbox-find-radios.path \
          /usr/lib/systemd/system/sdrbox-gpu.service /usr/lib/sysctl.d/60-sdr-box.conf /etc/default/sdrbox-gpu \
          /usr/lib/systemd/system/sdrbox-clean.service /usr/lib/systemd/system/sdrbox-clean.timer \
          /usr/lib/sysusers.d/sdrbox.conf /usr/lib/tmpfiles.d/sdrbox.conf /usr/lib/tmpfiles.d/sdr-box.conf \
@@ -255,11 +256,13 @@ fi
 check "OpenWebRX+ folder writable by group plugdev, restart unit enabled" \
   bash -c 'install -d -m 0755 /var/lib/openwebrx && chown root:root /var/lib/openwebrx && systemd-tmpfiles --create sdrbox.conf >/dev/null 2>&1; [[ $(stat -c %G:%a /var/lib/openwebrx) == plugdev:2775 ]] &&
            test -L /etc/systemd/system/multi-user.target.wants/sdrbox-openwebrx-restart.path &&
-           test -L /etc/systemd/system/multi-user.target.wants/sdrbox-suite-restart.path'
-check "restart requests work without a reboot: postinst starts both path units" \
-  bash -c 'grep -q "deb-systemd-invoke start .sdrbox-openwebrx-restart.path. .sdrbox-suite-restart.path." /var/lib/dpkg/info/sdrbox.postinst &&
+           test -L /etc/systemd/system/multi-user.target.wants/sdrbox-suite-restart.path &&
+           test -L /etc/systemd/system/multi-user.target.wants/sdrbox-find-radios.path'
+check "restart requests work without a reboot: postinst starts the path units" \
+  bash -c 'grep -q "deb-systemd-invoke start .sdrbox-openwebrx-restart.path. .sdrbox-suite-restart.path. .sdrbox-find-radios.path." /var/lib/dpkg/info/sdrbox.postinst &&
            { ! test -d /run/systemd/system ||
-             { systemctl is-active --quiet sdrbox-openwebrx-restart.path && systemctl is-active --quiet sdrbox-suite-restart.path; }; }'
+             { systemctl is-active --quiet sdrbox-openwebrx-restart.path && systemctl is-active --quiet sdrbox-suite-restart.path &&
+               systemctl is-active --quiet sdrbox-find-radios.path; }; }'
 check "boot-time profile units enabled" \
   bash -c 'test -L /etc/systemd/system/multi-user.target.wants/sdrbox-profile.service &&
            test -L /etc/systemd/system/multi-user.target.wants/sdrbox-profile-packages.service'

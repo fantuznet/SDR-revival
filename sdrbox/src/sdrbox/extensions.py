@@ -25,6 +25,7 @@ FEATURES: list[str] = [
     "sdrbox.workbench",
     "sdrbox.scheduler",
     "sdrbox.wizard",
+    "sdrbox.firstrun",
     "sdrbox.doctor",
     "sdrbox.bench",
     "sdrbox.metrics",

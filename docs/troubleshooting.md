@@ -123,7 +123,8 @@ journalctl -k --list-boots      # older boots: journalctl -k -b -1 ...
 
 | Symptom | Fix |
 | --- | --- |
-| Page does not load on port 8080 | `systemctl status sdrbox`. After a fresh install it starts only once the first-boot setup wrote a stations file: `sudo sdrbox setup`, then `sudo systemctl enable --now sdrbox` |
+| Page does not load on port 8080 | `systemctl status sdrbox`. Up to release 0.23.0 it starts only once the first-boot setup found radios: plug them in, run `sudo sdrbox setup`, then `sudo systemctl enable --now sdrbox` |
+| "No radios found yet" | the first-boot setup found no radio. Plug one in and press **Find radios** ([dashboard.md](dashboard.md#no-radios-found-yet)). If it stays, `lsusb` and `sdrbox devices` on the box show what is there, `journalctl -u sdrbox-firstboot` what the setup did |
 | "sdrbox not reachable" in the header | the service stopped: `journalctl -u sdrbox -n 50` |
 | Header says "polling" instead of "live" | a proxy in between buffers the event stream. The page still updates every 2 s; to get live updates through nginx, set `proxy_buffering off` for `/api/events` |
 | Asks for a token | a token is set (`/etc/sdrbox/token`): `sudo cat /etc/sdrbox/token`. `sdrbox.service` creates the token when it is missing and listens on the network, so the login stays on; see [dashboard.md](dashboard.md#login-token) |

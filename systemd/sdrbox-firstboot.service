@@ -1,7 +1,8 @@
 # sdrbox first boot: write /etc/sdrbox/stations.yaml for the radios plugged in,
-# then mark the box configured and enable sdrbox.service. Does nothing once
-# /etc/sdrbox/.configured exists; with no radios plugged in it tries again on
-# the next boot. Run it again by hand: sudo sdrbox setup
+# then mark the box configured, enable sdrbox.service and (re)start it. Does
+# nothing once /etc/sdrbox/.configured exists. With no radios plugged in it only
+# starts the dashboard, and tries again on the next boot or when somebody presses
+# "Find radios" there (sdrbox-find-radios.path). By hand: sudo sdrbox setup
 [Unit]
 Description=sdrbox first-boot setup (stations file for the radios found)
 Documentation=https://github.com/fantuznet/sdr-revival/blob/main/sdrbox/README.md

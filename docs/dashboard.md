@@ -107,6 +107,27 @@ Use a private directory and make sure that account can read all required
 sources. With `--simulate`, archives go to `--backup-dir` and hold only
 the demo’s stations file and message database.
 
+## No radios found yet
+
+A box set up without radios shows its dashboard all the same. The Overview
+starts with **No radios found yet** and a **Find radios** button:
+
+1. Plug the radios in and wait a few seconds.
+2. Press **Find radios**. If one answers, the box runs the same setup as on
+   its first boot: it writes a stations file for the radios it finds and
+   restarts sdrbox. The page loads itself again after some seconds.
+3. If none answers, the page says what to check.
+
+The setup also runs by itself at each boot until it has found radios, and by
+hand with `sudo sdrbox setup`. The button exists only until then: it never
+changes a stations file somebody wrote or a box that is set up. Later radios
+go into the [stations file](#editing-stations), or run `sudo sdrbox setup`
+again.
+
+The dashboard runs without root rights. The button writes
+`/var/lib/sdrbox/find-radios`, which makes `sdrbox-find-radios.path` start
+`sdrbox-firstboot.service`; its log is `journalctl -u sdrbox-firstboot`.
+
 ## Typing frequencies
 
 Every box that takes a frequency reads it the same way: `144.8M`,
@@ -1188,6 +1209,7 @@ pages open in a LAN browser cannot drive the dashboard.
 | `GET /api/features` | every radio's menu: hardware facts and each feature with `ok` or `why` ([menus](#every-radios-menu)) |
 | `POST /api/devices/{name}/features/{id}/start` | start a menu entry as the station `<id>@<name>`; 409 with the reason when the radio cannot |
 | `POST /api/refresh` | rescan USB (the header then says how many receivers are present) |
+| `GET /api/firstrun`, `POST /api/firstrun/find` | `pending`: whether this box still waits for its first radios. Look for them and start the setup: `found`, `queued` and a `message`; 409 on a box that is set up, 429 while a setup runs ([first radios](#no-radios-found-yet)) |
 | `GET` / `POST /api/health` | health results / run the checks now |
 | `GET /api/config` | the stations as written in the file, devices, whether editing is possible and why not |
 | `PUT /api/stations/{name}` | add or change a station: `{"station": {...}, "rename_from": "old"}` |

@@ -108,9 +108,19 @@ check "setup wizard ran and found no radio" \
 check "SDR box and SSH units did not fail" \
   "bad=0; for u in \$(systemctl --failed --no-legend --plain | awk '{print \$1}' | grep -E '^(sdr|ssh)' | grep -vx sdr-healthcheck.service); do
      [ \"\$(systemctl show -P Result \$u)\" = timeout ] && continue; bad=1; systemctl status --no-pager -n 15 \$u; done; exit \$bad"
-check "dashboard answers with simulated radios" \
-  "sdrbox --simulate demo serve --host 127.0.0.1 --port 18080 --no-autostart >/tmp/serve.log 2>&1 & p=\$!; r=1
-   for i in \$(seq 90); do curl -fsS -o /dev/null http://127.0.0.1:18080/ 2>/dev/null && { r=0; break; }; sleep 2; done; kill \$p; exit \$r"
+# The dashboard runs without radios. Its button looks for some, and starts no
+# setup when there are none.
+API="curl -fsS --cacert /etc/sdrbox/tls/server.crt -H \"Authorization: Bearer \$(cat /etc/sdrbox/token)\" -H 'X-Sdrbox: 1'"
+check "dashboard runs without radios and offers to find some" \
+  "for i in \$(seq 90); do $API https://127.0.0.1:8080/api/firstrun 2>/dev/null | grep -F '\"pending\":true' && exit 0; sleep 2; done
+   systemctl status --no-pager -n 30 sdrbox.service; exit 1"
+check "Find radios looks and finds none here" \
+  "$API -X POST https://127.0.0.1:8080/api/firstrun/find | tee /tmp/find.json; grep -qF '\"queued\":false' /tmp/find.json"
+check "a request from the dashboard starts the setup wizard" \
+  "systemctl is-active --quiet sdrbox-find-radios.path && before=\$(systemctl show -P ExecMainStartTimestampMonotonic sdrbox-firstboot.service) &&
+   echo test > /var/lib/sdrbox/find-radios &&
+   for i in \$(seq 30); do [ \"\$(systemctl show -P ExecMainStartTimestampMonotonic sdrbox-firstboot.service)\" != \"\$before\" ] && exit 0; sleep 2; done; exit 1"
+check "security updates install by themselves" "systemctl is-active --quiet apt-daily-upgrade.timer"
 remote "systemctl --failed --no-legend --plain" | sed 's/^/    failed unit: /' || true
 # No board revision in the emulator and no radios, so these two fail here.
 others=$(remote "systemctl --failed --no-legend --plain" | awk '{print $1}' | grep -vxE '(rpi-eeprom-update|sdr-healthcheck).service' || true)

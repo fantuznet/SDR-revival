@@ -32,7 +32,7 @@ Install the packages (from the repository root):
 ./scripts/build-debs.sh --install
 sudo sdrbox setup       # finds the radios, asks a few questions, writes /etc/sdrbox/stations.yaml
 sdrbox status           # which device is plugged in and what it will run
-sudo systemctl enable --now sdrbox
+sudo systemctl enable sdrbox && sudo systemctl restart sdrbox
 ```
 
 The `sdrbox` package uses the distribution's `python3-fastapi`,
@@ -45,7 +45,8 @@ updates come with the system) and installs:
 | `/etc/sdrbox/stations.yaml` | stations file (a conffile: your edits survive upgrades) |
 | `/etc/sdrbox/token`, `/etc/sdrbox/tls/` | generated dashboard login token and self-signed HTTPS identity; verify/pin the certificate ([dashboard guide](../docs/dashboard.md#https-and-certificates)) |
 | `sdrbox.service` | HTTPS `sdrbox serve` on port 8080 as user `sdr`, with a dedicated `sdrbox-tls` key-reading group |
-| `sdrbox-firstboot.service` | runs `sdrbox setup --firstboot` until `/etc/sdrbox/.configured` exists, then enables `sdrbox.service` |
+| `sdrbox-firstboot.service` | runs `sdrbox setup --firstboot` until `/etc/sdrbox/.configured` exists, then enables `sdrbox.service`. Without radios it only starts the dashboard |
+| `sdrbox-find-radios.path` | runs the first-boot setup again when somebody presses **Find radios** on that dashboard |
 | `/var/lib/sdrbox` | state, owned by `sdr` |
 | `/usr/lib/udev/rules.d/60-sdr-box.rules` | the five radios readable by group plugdev (for the service user) |
 | `/usr/lib/sdr-box/scripts` | `record-iq.sh` (used by `run: recorder`), `02-check-devices.sh`; also as `sdr-record`, `sdr-check` |
@@ -68,7 +69,9 @@ current file, and writes it with a timestamped backup
 (`stations.yaml.<date>.bak`). Options: `--yes` (take every default),
 `--dry-run`, `--spyverter/--no-spyverter`, `--xb200/--no-xb200`,
 `--profile auto|edge|full` (edge is automatic on a Raspberry Pi),
-`--firstboot` (what `sdrbox-firstboot.service` runs), `--config FILE`. Try it without hardware:
+`--firstboot` (what `sdrbox-firstboot.service` runs), `--config FILE`. With no
+radios it writes nothing ([what the dashboard shows then](../docs/dashboard.md#no-radios-found-yet)).
+Try it without hardware:
 `sdrbox --config /tmp/s.yaml setup --simulate demo`.
 
 ### From a source checkout instead

@@ -267,8 +267,10 @@ cmd_status() {
   echo "memory:        $(free -m | awk '/^Mem:/ {print $2 " MiB RAM, " $7 " MiB available"}'), swap: $(awk 'NR > 1 {print $1}' /proc/swaps | xargs -r -n1 basename | paste -sd, - | sed 's/^$/none/')"
   echo "root fs:       $(cat "$MEDIUM/live/filesystem.comp" 2>/dev/null || echo xz) squashfs$(grep -qw toram /proc/cmdline && echo ', copied to RAM')"
   echo "dashboard:     https://$(hostname):8080 (verify the self-signed certificate)"
-  systemctl is-active --quiet sdrbox.service && echo "sdrbox:        running" \
-    || echo "sdrbox:        waiting for radios (sdrbox-firstboot runs 'sdrbox setup' at boot)"
+  if ! systemctl is-active --quiet sdrbox.service; then
+    echo "sdrbox:        not running (journalctl -u sdrbox -u sdrbox-firstboot)"
+  elif [[ -e /etc/sdrbox/.configured ]]; then echo "sdrbox:        running"
+  else echo "sdrbox:        running, no radios set up yet (\"Find radios\" on the dashboard looks for them)"; fi
 }
 
 # ------------------------------------------------------------------ persistence
@@ -823,6 +825,10 @@ persistence_on() { findmnt -rn -o TARGET | grep '^/run/live/persistence/' >/dev/
 profile_unit_ok() {
   systemctl is-enabled --quiet sdrbox-profile.service && ! systemctl is-failed --quiet sdrbox-profile.service
 }
+dashboard_without_radios() {  # the real service, over HTTPS with its own certificate and token
+  curl -fsS --cacert /etc/sdrbox/tls/server.crt -H "Authorization: Bearer $(cat /etc/sdrbox/token)" \
+    https://127.0.0.1:8080/api/firstrun | grep -F '"pending":true' >/dev/null
+}
 wait_mounted() {  # wait_mounted <dir>: up to 60 s for a data disk on it
   for _ in $(seq 1 60); do [[ -f "$1/.sdrbox-data" ]] && mountpoint -q "$1" && return 0; sleep 1; done
   return 1
@@ -909,6 +915,7 @@ cmd_selftest() {
       check "data disk udev rule" test -f /usr/lib/udev/rules.d/61-sdr-box-storage.rules
       check "data-disk helper does not offer the boot stick" sh -c '! sdrbox-live data-disk --list | grep -q "^/dev/vda"'
       check "live-only boot tuning active (apt timers masked)" sh -c 'systemctl show -P LoadState apt-daily.timer | grep -qxE "masked|not-found"'
+      check "no automatic updates in the live session" sh -c 'for u in apt-daily-upgrade.timer unattended-upgrades.service; do [ "$(systemctl show -P LoadState $u)" = masked ] || exit 1; done'
       check "journal capped for the live session" test -f /run/systemd/journald.conf.d/zz-sdr-box-live.conf
       check "journal follows the data disk (link to /run/sdr-box-journal)" test -L /var/log/journal
       check "no hwdb/ldconfig rebuild at boot" sh -c '! systemctl is-active --quiet systemd-hwdb-update.service && ! systemctl is-active --quiet ldconfig.service'
@@ -917,6 +924,8 @@ cmd_selftest() {
       for _ in $(seq 1 60); do curl -fsS -o /dev/null http://127.0.0.1:18080/ && { ok=0; break; }; sleep 1; done
       kill "$pid" 2>/dev/null || true
       check "dashboard answers (simulated radios)" test "$ok" = 0
+      check "dashboard runs without radios and offers to find some" wait_for 60 dashboard_without_radios
+      systemctl is-active --quiet sdrbox.service || systemctl status --no-pager -n 20 sdrbox.service | sed 's/^/  sdrbox: /' | tee "$out" || true
       systemctl --failed --no-legend --plain | sed 's/^/  failed unit: /' | tee "$out" || true
       if systemctl --failed --no-legend --plain | grep -E '^(sdr|ssh)' >/dev/null; then rc=1; msg+="SDR box or SSH unit failed; "; fi
       ;;
