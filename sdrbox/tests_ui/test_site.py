@@ -120,6 +120,9 @@ def test_own_pages_fit_a_phone(open_page, page):
     pg.reload()
     pg.wait_for_timeout(1000)
     assert pg.evaluate("document.documentElement.scrollWidth") <= 390
+    # Another phone, another font: some are a good deal wider.
+    pg.add_style_tag(content="body { letter-spacing: 1px }")
+    assert pg.evaluate("document.documentElement.scrollWidth") <= 390
 
 
 def test_measured_page_shows_the_real_radios(open_page, site):

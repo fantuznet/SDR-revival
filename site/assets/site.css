@@ -27,7 +27,7 @@ h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .6px; color: va
 .card { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 14px 16px; }
 .grid { display: grid; gap: 14px; grid-template-columns: repeat(auto-fill, minmax(270px, 1fr)); }
 .split { display: grid; gap: 18px; grid-template-columns: minmax(0, 2fr) minmax(280px, 1fr); }
-@media (max-width: 900px) { .split { grid-template-columns: 1fr; } }
+@media (max-width: 900px) { .split { grid-template-columns: minmax(0, 1fr); } }
 .map { height: 560px; border-radius: 10px; border: 1px solid var(--line); background: var(--bg); }
 .muted { color: var(--muted); } .small { font-size: 13px; }
 .tag { display: inline-block; font-size: 11px; padding: 1px 6px; border-radius: 4px; border: 1px solid var(--line); color: var(--muted); }
