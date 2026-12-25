@@ -208,7 +208,8 @@ sdrbox reception --height 15 --spots 10        the best places within 10 km
 sdrbox reception --kml reception.kml           the file for Google Earth
 ```
 
-It only reads what the running service has collected. `--at` takes coordinates
+It only reads what the running service has collected. A period of N days is the
+day that runs, in UTC, and the N days before it. `--at` takes coordinates
 or a Maidenhead locator; write `--at=-33.9,18.4` when the latitude is negative.
 Without `--height` the antenna is as high as now.
 

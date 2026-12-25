@@ -343,6 +343,20 @@ def test_reads_every_stored_decode_once():
     assert eng.answer(1)["collecting"]["note"] == "a full disk"
 
 
+def test_a_period_of_one_day_is_not_empty_after_midnight():
+    midnight = time.time() // DAY * DAY
+    clock = SimpleNamespace(now=midnight + 60)
+    store = Store(":memory:")
+    aircraft(store, 5, midnight - 1.5 * DAY)
+    aircraft(store, 7, midnight - 3600)
+    eng = reception.Reception(box(store), panel=Terrain(), clock=lambda: clock.now)
+    eng.tick()
+    heard = lambda days: eng.answer(days)["sources"][0]["receptions"]  # noqa: E731
+    assert (heard(1), heard(2)) == (7, 12)
+    clock.now = midnight + DAY - 60  # still "since yesterday" at the end of the day
+    assert (heard(1), heard(2)) == (7, 12)
+
+
 def test_another_message_database_is_not_counted_twice():
     now = time.time()
     first, second = Store(":memory:"), Store(":memory:")
@@ -820,7 +834,7 @@ def test_a_place_south_of_the_equator_and_west_of_greenwich():
 
 
 def test_trend_and_health_over_the_days(tmp_path):
-    store, now = Store(":memory:"), time.time()
+    store, now = Store(":memory:"), (time.time() // DAY - 0.5) * DAY  # noon, not near midnight
     for day in range(8):
         # The last three days arrive 7 dB weaker.
         rssi = -22.0 if day >= 5 else -15.0
@@ -830,7 +844,7 @@ def test_trend_and_health_over_the_days(tmp_path):
             for i in range(300)
             for la, lo in [coverage.destination(*HOME, i * 7 % 360, 30 + i % 200)]
         ])  # fmt: skip
-    eng = reception.Reception(box(store), panel=Terrain())
+    eng = reception.Reception(box(store), panel=Terrain(), clock=lambda: now)
     assert eng.health() == []  # not before everything was read
     eng.tick()
     out = eng.trend()

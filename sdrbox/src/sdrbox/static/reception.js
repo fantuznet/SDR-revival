@@ -22,7 +22,7 @@
   const KIND = {adsb: ["Aircraft", "#1c7ed6"], ais: ["Ships", "#0b7285"], aprs: ["APRS", "#e8590c"], ism: ["Sensors", "#2f9e44"], acars: ["ACARS", "#9c36b5"], other: ["Sondes, other", "#9c36b5"]};
   const PATH_LABEL = {direct: "direct line of sight", edge: "over an edge (bent)", beyond: "beyond the terrain", unknown: "height unknown"};
   const LIMIT = {even: "as far as an even antenna", blocked: "blocked near the antenna", terrain: "limited by the terrain", quiet: "too little traffic"};
-  const DAYS = [[1, "24 hours"], [7, "7 days"], [30, "30 days"], [90, "90 days"], [0, "everything kept"]];
+  const DAYS = [[1, "since yesterday"], [7, "7 days"], [30, "30 days"], [90, "90 days"], [0, "everything kept"]];
   const box = document.createElement("div");
   box.innerHTML = `<h2>3D reception map <span class="sub">where this antenna really hears, and what is in the way · receive only</span></h2>
     <div class="card" id="r3-card" style="overflow-wrap:anywhere">

@@ -967,9 +967,11 @@ class Reception:
                 here = setups[index]
                 if coverage.distance_km(*home, here["lat"], here["lon"]) > MOVED_KM:
                     place = Place((here["lat"], here["lon"]), 0.0, {}, self.height_of)
-                # An ended setup counts back from its end.
+                # That many full days and the one that runs: a period of one day
+                # must not be empty after midnight. An ended setup counts back
+                # from its end.
                 last = int((here["until"] or now) // 86400)
-                since = block(last - days + 1, today) if days else None
+                since = block(last - days, today) if days else None
                 cells = hist.cells(here["id"], since, kind, device)
                 if index > 0:
                     old = setups[index - 1]
@@ -982,7 +984,7 @@ class Reception:
                                if s["usual_db"] is not None}  # fmt: skip
             if before is not None and out["judged"]:
                 j = out["judged"]
-                since = block(int(before["until"] // 86400) - days + 1, today) if days else None
+                since = block(int(before["until"] // 86400) - days, today) if days else None
                 then = analyse(hist.cells(before["id"], since, j["kind"], j["device"]), place,
                                self.antenna)  # fmt: skip
                 out["change"] = change(out, then, before["label"])

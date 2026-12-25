@@ -44,6 +44,8 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 - 3D reception map: south of the equator the path of APRS stations and sensors
   stayed "height unknown", because the terrain there was never read.
+- 3D reception map: the shortest period was almost empty in the first hours
+  after midnight UTC. It now starts with the day before.
 - 3D reception map: the range the terrain allows counted low aircraft in front
   of a far ridge as hidden, so an antenna could look better than it is.
 
