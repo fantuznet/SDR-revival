@@ -438,12 +438,22 @@ RTL433_LEVEL = ("-Y", "autolevel")
 # open the radio itself and listen to all of that band instead.
 RTL433_SLICE, RTL433_SLICE_MAX = 250_000, 2_000_000
 RTL433_RATES = {"airspy": (2_500_000, 3_000_000, 6_000_000, 10_000_000)}
-# Without GNU Radio (a small edge node) it opens these itself, at their lowest rate.
+# Without GNU Radio (a small edge node) and on Windows it opens these itself, at
+# their lowest rate.
 RTL433_ALONE = {"airspy": 2_500_000, "hackrf": 2_000_000}
 
 
 def _rtl_433_sliced(st: Station, dev: Device) -> bool:
-    return dev.driver == "bladerf" or (dev.driver in ("airspy", "hackrf") and st.rate is None)
+    if oscompat.WINDOWS:
+        # rtl_433 for Windows (25.12) reads piped samples as text: they end at the
+        # first byte 0x1A.
+        if dev.driver == "bladerf":
+            raise CommandError(
+                f"station {st.name!r}: rtl_433 for Windows cannot read samples from another "
+                "program, which a bladeRF needs; use an RTL-SDR, an Airspy or a HackRF"
+            )
+        return False
+    return dev.driver == "bladerf" or (dev.driver in RTL433_ALONE and st.rate is None)
 
 
 def _rtl_433_slice(st: Station, dev: Device, spec: DeviceSpec, s: Settings) -> list[str]:
@@ -472,7 +482,7 @@ def _rtl_433_slice(st: Station, dev: Device, spec: DeviceSpec, s: Settings) -> l
     ]
     alone = None
     if dev.driver in RTL433_ALONE and st.extra.get("source") is None:
-        alone = _rtl_433(replace(st, rate=RTL433_ALONE[dev.driver]), dev, spec, s) + extra
+        alone = _rtl_433(st, dev, spec, s) + extra
     return _sdrdsp_pipe(
         replace(st, rate=rate),
         dev,
@@ -542,8 +552,9 @@ def _rtl_433(st: Station, dev: Device, spec: DeviceSpec, s: Settings) -> list[st
             f"station {st.name!r}: an {dev.driver} samples at "
             f"{' or '.join(f'{r / 1e6:g}M' for r in allowed)}, not {st.rate}"
         )
-    if st.rate:
-        cmd += ["-s", str(st.rate)]
+    rate = st.rate or RTL433_ALONE.get(dev.driver)
+    if rate:
+        cmd += ["-s", str(rate)]
     return cmd + _rtl_433_gain(st, dev) + _ppm(spec, "-p")
 
 

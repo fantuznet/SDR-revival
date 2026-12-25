@@ -377,6 +377,8 @@ def test_ism_census_live_reads_a_weak_sensor(tmp_path, driver):
     pytest.importorskip("gnuradio.gr")
     if not shutil.which("rtl_433"):
         pytest.skip("rtl_433 not installed")
+    if sys.platform == "win32":
+        pytest.skip("rtl_433 for Windows cannot read samples from a pipe")
     rate, dtype = RADIOS[driver]
     noise = 0.03 / 10 ** (20 / 20) / np.sqrt(2) * np.sqrt(rate / 250e3)
     x = sensor_iq(rate, 0.03, noise)
@@ -386,7 +388,17 @@ def test_ism_census_live_reads_a_weak_sensor(tmp_path, driver):
     assert "Nexus" in p.stdout, p.stdout[-1500:] + p.stderr[-1500:]
 
 
-def test_feed_pipes_are_receive_only_sdrdsp_commands(tmp_path):
+def test_a_sensor_feed_on_windows_says_why_it_cannot_start(tmp_path, monkeypatch):
+    monkeypatch.setattr(feeds, "WINDOWS", True)
+    monkeypatch.setattr(feeds, "need", lambda tool: None)
+    with pytest.raises(
+        feeds.FeedError, match=r"rtl_433 .*\| python -m sdrdsp invent live ism-census -"
+    ):
+        feeds.pipe_command("rtl_433", "hackrf", "hackrf", 433.92e6, {}, tmp_path)
+
+
+def test_feed_pipes_are_receive_only_sdrdsp_commands(tmp_path, monkeypatch):
+    monkeypatch.setattr(feeds, "WINDOWS", False)
     for feed, sub in (("direwolf", " rx "), ("rtl_433", " iq ")):
         if not shutil.which(feed):
             continue

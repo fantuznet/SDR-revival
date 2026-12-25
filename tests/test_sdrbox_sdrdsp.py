@@ -282,6 +282,8 @@ def test_sensor_station_reads_a_weak_sensor(tmp_path, driver, rate, datatype):
 
     if not shutil.which("rtl_433"):
         pytest.skip("rtl_433 not installed")
+    if sys.platform == "win32":
+        pytest.skip("rtl_433 for Windows cannot read samples from a pipe")
     noise = 0.02
     level = noise * np.sqrt(2 * 250e3 / rate) * 10 ** (14 / 20)
     iq = sensor_iq(rate, level, noise)

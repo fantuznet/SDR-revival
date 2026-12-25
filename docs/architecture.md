@@ -196,7 +196,8 @@ from an RTL-SDR, so these radios give it a 250 kHz slice too. On made-up
 sensors it then decoded signals 12 dB weaker, for about the same CPU time. Two
 cases keep the wide view: a station with `rate:` (`rate: 2.5M` hears sensors
 spread over the whole band), and a computer without GNU Radio, where rtl_433
-opens the radio itself and the log says so.
+opens the radio itself and the log says so. On Windows rtl_433 always opens the
+radio itself ([windows.md](windows.md)).
 
 The dashboard's station editor checks this table when a station is saved:
 a decoder the radio cannot run is refused with the reason, before the file

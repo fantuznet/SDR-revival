@@ -82,6 +82,9 @@ cut one: [docs/releasing.md](docs/releasing.md).
   whole band, and decodes signals about 12 dB weaker (measured on made-up
   sensors). `rate:` on the station brings the whole band back
   ([docs/architecture.md](docs/architecture.md#which-radio-runs-which-decoder)).
+- **rtl_433 on Windows** cannot read samples from another program. A sensor
+  station on a bladeRF and the live sensor census say so now instead of hearing
+  nothing.
 - **OpenWebRX+ on a HackRF** tunes beside the signal, away from the radio's own
   spike in the middle.
 - **Merged ADS-B** recovers faster after a crash that follows a long good run.

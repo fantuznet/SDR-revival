@@ -269,6 +269,30 @@ def test_fm_decoders_refuse_audio_rate_and_unknown_radios():
         commands.build(st, Device("limesdr", "1"), spec, S)
 
 
+@pytest.fixture
+def pipes(monkeypatch):
+    """These commands as on Linux: rtl_433 for Windows cannot read samples from a pipe."""
+    monkeypatch.setattr(commands.oscompat, "WINDOWS", False)
+
+
+@pytest.mark.parametrize(("dev", "rate"), [(AIR, "2500000"), (HACKRF, "2000000")])
+def test_rtl_433_on_windows_opens_a_wide_radio_itself(monkeypatch, dev, rate):
+    monkeypatch.setattr(commands.oscompat, "WINDOWS", True)
+    st, spec = station(run="decoder", decoder="rtl_433", freq="433.92M")
+    argv = commands.build(st, dev, spec, S)
+    assert argv[:3] == ["rtl_433", "-d", dev.soapy_args()]
+    assert argv[argv.index("-s") + 1] == rate
+
+
+def test_rtl_433_on_windows_refuses_a_bladerf(monkeypatch):
+    """Only a pipe avoids its DC offset, and there rtl_433 would hear nothing."""
+    monkeypatch.setattr(commands.oscompat, "WINDOWS", True)
+    st, spec = station(run="decoder", decoder="rtl_433", freq="433.92M")
+    with pytest.raises(commands.CommandError, match="Windows"):
+        commands.build(st, BLADE, spec, S)
+
+
+@pytest.mark.usefixtures("pipes")
 @pytest.mark.parametrize("dev", [AIR, HACKRF], ids=lambda d: d.driver)
 def test_rtl_433_hears_a_slice_of_a_wide_radio(dev):
     """rtl_433 measures the level of all it is given: in 2 to 2.5 MHz that is ten
@@ -342,6 +366,7 @@ def test_rtl_433_names_the_gain_stages_of_a_wide_radio():
     assert _rtl_433_gain(AIR, gain=45) == "45"  # an overall gain, as in sdrdsp
 
 
+@pytest.mark.usefixtures("pipes")
 @pytest.mark.parametrize("dev", [RTL, AIR, HACKRF, BLADE], ids=lambda d: d.driver)
 def test_rtl_433_follows_the_noise_level(dev):
     """Its fixed level ignores sensors below 6 % of full scale, however clean."""
@@ -354,6 +379,7 @@ def test_rtl_433_follows_the_noise_level(dev):
     assert line.index("autolevel") < line.index("minlevel=-30")  # the station's own wins
 
 
+@pytest.mark.usefixtures("pipes")
 def test_rtl_433_on_a_bladerf_stays_beside_the_dc_offset():
     st, spec = station(run="decoder", decoder="rtl_433", freq="433.92M", gain=40)
     script = commands.build(st, BLADE, spec, S)[2]
