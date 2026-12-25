@@ -2,8 +2,8 @@
 //
 // Layers: APRS (filled dot = heard direct, ring = through a digipeater,
 // diamond = object), aircraft (coloured by altitude), ships, sensors with a
-// GPS, other positioned decodes (radiosondes...), WSPR spots (their locator
-// square, coloured by SNR), satellites (footprint, ground track), the box and
+// GPS, other positioned decodes (radiosondes...), WSPR and FT8/FT4 spots (their
+// locator square, coloured by the best SNR), satellites (footprint, ground track), the box and
 // its edge/TDOA nodes, and, when those features exist, measured antenna
 // coverage (/api/survey/layer), ADS-B range per receiver
 // (/api/adsb/compare) and every place heard in the last 30 days, coloured by
@@ -23,12 +23,14 @@
     ism: {label: "Sensors with GPS (rtl_433)", colour: "#2f9e44", stale: 3600},
     other: {label: "Sondes and other", colour: "#9c36b5", stale: 3600},
     wspr: {label: "WSPR spots", colour: "#c2255c", stale: 3600},
+    ft8: {label: "FT8 and FT4 spots", colour: "#f08c00", stale: 3600},
     sats: {label: "Satellites", colour: "#5f3dc4"},
     nodes: {label: "Receivers (box, nodes)", colour: "#343a40"},
     survey: {label: "Measured antenna coverage", colour: "#1a9850", optional: true},
     adsbrange: {label: "ADS-B range per receiver", colour: "#1864ab", optional: true},
     reception: {label: "Received points (30 days)", colour: "#2a78d6", optional: true, off: true},
   };
+  const SQUARES = ["wspr", "ft8"]; // locator squares from a log, not tracks
   // The same names and colours as the 3D reception map (reception.js).
   const PATHS = {direct: ["direct line of sight", "#2a78d6"], unknown: ["height unknown", "#7d8594"], edge: ["over an edge (bent)", "#d98200"], beyond: ["beyond the terrain", "#c4287a"]};
   const OVERLAYS = {
@@ -259,7 +261,7 @@
       // Match trafficmap.MAX_POINTS_PER_TRACK. Never centre or draw a
       // path through a decoder's no-fix sentinel or an invalid coordinate.
       for (const [layer, list] of Object.entries(res.layers || {})) {
-        if (layer === "wspr") continue;
+        if (SQUARES.includes(layer)) continue;
         for (const tr of list) {
           const points = Array.isArray(tr.points) ? tr.points : [];
           tr.points = points.slice(-MAX_POINTS_PER_TRACK).filter((p) => Array.isArray(p) &&
@@ -327,7 +329,7 @@
     const t = now(), out = [];
     const q = $("filter").value.trim().toLowerCase();
     for (const [layer, list] of Object.entries(traffic.layers || {})) {
-      if (layer === "wspr") continue;
+      if (SQUARES.includes(layer)) continue;
       for (const tr of list) {
         let i = tr.points.length - 1;
         while (i >= 0 && tr.points[i][0] > t) i--;
@@ -339,10 +341,20 @@
     }
     return out;
   }
-  function wsprSpots() {
-    if (!traffic?.layers?.wspr) return [];
+  function spots(layer) {
+    if (!traffic?.layers?.[layer]) return [];
     const t = now(), q = $("filter").value.trim().toLowerCase();
-    return traffic.layers.wspr.filter((s) => s.time <= t && (!q || `${s.call} ${s.locator} ${s.band}`.toLowerCase().includes(q)));
+    return traffic.layers[layer].filter((s) => s.time <= t && (!q || `${s.call} ${s.locator} ${s.band} ${s.mode || ""}`.toLowerCase().includes(q)));
+  }
+  // One entry per locator square: its spots newest first, and the best SNR.
+  function squares(layer) {
+    const out = new Map();
+    for (const s of spots(layer)) {
+      const sq = out.get(s.locator);
+      if (!sq) out.set(s.locator, {layer, s, snr: s.snr, spots: [s]});
+      else { sq.spots.push(s); sq.snr = Math.max(sq.snr, s.snr); if (s.time > sq.s.time) sq.s = s; }
+    }
+    return [...out.values()];
   }
 
   // ---- drawing ----
@@ -569,20 +581,21 @@
     }
   }
 
-  function drawWspr() {
-    if (!on.wspr) return;
-    for (const s of wsprSpots()) {
+  function drawSquares(layer) {
+    if (!on[layer]) return;
+    for (const sq of squares(layer)) {
+      const s = sq.s, colour = snrColour(sq.snr);
       const x0 = sx(s.lon - s.width_deg / 2), x1 = sx(s.lon + s.width_deg / 2);
       const y0 = sy(s.lat + s.height_deg / 2), y1 = sy(s.lat - s.height_deg / 2);
       ctx.save();
-      ctx.fillStyle = snrColour(s.snr); ctx.globalAlpha = 0.35;
+      ctx.fillStyle = colour; ctx.globalAlpha = 0.35;
       ctx.fillRect(x0, y0, x1 - x0, y1 - y0);
       if (home && view.z < 7) { // paths only when the map is wide enough to matter
-        ctx.globalAlpha = 0.25; ctx.strokeStyle = snrColour(s.snr); ctx.lineWidth = 1;
+        ctx.globalAlpha = 0.25; ctx.strokeStyle = colour; ctx.lineWidth = 1;
         ctx.beginPath(); ctx.moveTo(sx(home[1]), sy(home[0])); ctx.lineTo(sx(s.lon), sy(s.lat)); ctx.stroke();
       }
       ctx.restore();
-      hits.push([sx(s.lon), sy(s.lat), {kind: "wspr", s}]);
+      hits.push([sx(s.lon), sy(s.lat), {kind: "square", sq}]);
     }
   }
 
@@ -598,6 +611,26 @@
       ctx.globalAlpha = it.tr.id === selected ? 0.95 : 0.5; ctx.lineWidth = it.tr.id === selected ? 3 : 1.5;
       pathLatLon(pts.map((p) => [p[1], p[2]]), false); ctx.stroke();
       ctx.restore();
+    }
+  }
+
+  // Where a weather balloon will come down (landing.py): the way, a cross and how sure it is.
+  // It starts from the newest point, so it has no place in a replay.
+  const landingOf = (it) => replay == null && it.tr.landing;
+  const clock = (t) => new Date(t * 1000).toLocaleTimeString([], {hour: "2-digit", minute: "2-digit"});
+  function drawLandings(list) {
+    for (const it of list) {
+      const l = landingOf(it);
+      if (!l) continue;
+      const x = sx(l.lon), y = sy(l.lat);
+      ctx.save();
+      ctx.strokeStyle = ctx.fillStyle = LAYERS[it.layer].colour; ctx.lineWidth = 2;
+      ctx.setLineDash([6, 4]); pathLatLon(l.path, false); ctx.stroke();
+      ctx.setLineDash([]); pathLatLon(circle(l.lat, l.lon, l.radius_km, 60), true); ctx.lineWidth = 1; ctx.stroke();
+      ctx.globalAlpha = 0.12; ctx.fill(); ctx.globalAlpha = 1; ctx.lineWidth = 2.5;
+      ctx.beginPath(); ctx.moveTo(x - 6, y - 6); ctx.lineTo(x + 6, y + 6); ctx.moveTo(x + 6, y - 6); ctx.lineTo(x - 6, y + 6); ctx.stroke();
+      ctx.restore();
+      if (over.labels) label(x, y, `lands about ${clock(l.time)}`);
     }
   }
 
@@ -634,8 +667,9 @@
     drawAdsbRange();
     drawHeard();
     drawSats();
-    drawWspr();
+    for (const layer of SQUARES) drawSquares(layer);
     drawTracks(list);
+    drawLandings(list);
     const span = +(traffic?.window || 3600);
     for (const it of list.sort((a, b) => b.age - a.age)) {
       const x = sx(it.p[2]), y = sy(it.p[1]);
@@ -663,7 +697,7 @@
   function counts() {
     const c = {};
     for (const it of items()) c[it.layer] = (c[it.layer] || 0) + 1;
-    c.wspr = wsprSpots().length;
+    for (const layer of SQUARES) c[layer] = spots(layer).length;
     c.sats = (sats?.satellites || []).filter((s) => s.track).length;
     c.nodes = nodes.length || (home ? 1 : 0);
     if (heard && on.reception) c.reception = heard.rows.length;
@@ -721,6 +755,7 @@
       <dl>${field("Name / text", esc(tr.label))}${field("Reported by", esc(tr.sender))}
       ${field("Last position", ago(it.age) + (it.age > LAYERS[it.layer].stale ? ' <strong class="warn-text">stale</strong>' : ""))}${field("Position", `${p[1].toFixed(5)}, ${p[2].toFixed(5)} (${locator(p[1], p[2])})`)}
       ${field("From the box", from)}${field("Altitude", p[3] != null ? `${Math.round(p[3])} m` : tr.ground ? "on the ground" : null)}
+      ${landingOf(it) ? field("Expected landing", `${tr.landing.lat.toFixed(4)}, ${tr.landing.lon.toFixed(4)}, within ${tr.landing.radius_km} km, about ${clock(tr.landing.time)}${Number.isFinite(tr.landing.km) ? `<br>${tr.landing.km} km, ${tr.landing.bearing}° from the box` : ""}${tr.landing.burst_m ? `<br>if it bursts at ${Math.round(tr.landing.burst_m / 1000)} km` : ""}`) : ""}
       ${field("Speed", tr.speed_kmh != null ? `${Math.round(tr.speed_kmh)} km/h` : null)}${field("Course", Number.isFinite(tr.course) ? `${tr.course}°` : null)}
       ${field("Heard", tr.layer === "aprs" ? (tr.digipeated ? "through a digipeater" : "direct") : null)}
       ${field("Squawk", esc(tr.squawk))}${field("Ship type", esc(tr.shiptype_text))}${field("Destination", esc(tr.destination))}
@@ -878,7 +913,10 @@
   function nearest(x, y) {
     let best = null, bd = 14 * 14;
     for (const h of hits) { const d = (h[0] - x) ** 2 + (h[1] - y) ** 2; if (d < bd) { bd = d; best = h[2]; } }
-    return best;
+    if (best) return best;
+    const ll = unproject(x, y); // else the locator square under the pointer, the top one
+    const inside = ({sq: {s}}) => Math.abs(ll.lat - s.lat) <= s.height_deg / 2 && Math.abs(ll.lon - s.lon) <= s.width_deg / 2;
+    return hits.map((h) => h[2]).findLast((h) => h.kind === "square" && inside(h)) || null;
   }
   function describe(h) {
     if (h.kind === "track") {
@@ -886,9 +924,11 @@
       const bits = [p[3] != null ? `${Math.round(p[3])} m` : "", tr.speed_kmh != null ? `${Math.round(tr.speed_kmh)} km/h` : "", tr.course != null ? `${tr.course}°` : ""].filter(Boolean).join(" · ");
       return `<b>${esc(tr.layer === "adsb" && tr.label ? tr.label : tr.ident)}</b> <span class="muted">${esc(LAYERS[tr.layer].label)}</span><br>${esc(tr.layer === "adsb" ? tr.ident : tr.label || "")}${bits ? `<br>${bits}` : ""}<br><span class="muted">${ago(now() - p[0])}${Number.isFinite(tr.km) ? ` · ${tr.km} km ${tr.bearing}°` : ""}</span>`;
     }
-    if (h.kind === "wspr") {
-      const s = h.s;
-      return `<b>${esc(s.call)}</b> <span class="muted">WSPR ${esc(s.band)}</span><br>${esc(s.locator)} · ${s.snr} dB SNR · ${s.dbm} dBm<br><span class="muted">${ago(now() - s.time)}${s.km != null ? ` · ${s.km} km ${s.bearing}°` : ""}</span>`;
+    if (h.kind === "square") {
+      const {layer, s, spots: all} = h.sq;
+      const others = [...new Set(all.map((o) => o.call))].filter((call) => call !== s.call);
+      const more = others.length ? `<br>also here: ${others.slice(0, 6).map(esc).join(", ")}${others.length > 6 ? ` and ${others.length - 6} more` : ""}` : "";
+      return `<b>${esc(s.call)}</b> <span class="muted">${esc(layer === "wspr" ? "WSPR" : s.mode)} ${esc(s.band)}</span><br>${esc(s.locator)} · ${s.snr} dB SNR${s.dbm != null ? ` · ${s.dbm} dBm` : ""}${more}<br><span class="muted">${ago(now() - s.time)}${s.km != null ? ` · ${s.km} km ${s.bearing}°` : ""}</span>`;
     }
     if (h.kind === "sat") {
       const s = h.s;

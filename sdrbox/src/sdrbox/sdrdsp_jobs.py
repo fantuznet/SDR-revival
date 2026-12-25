@@ -62,7 +62,7 @@ INVENT_LIVE: dict[str, tuple[float | None, float, float]] = {
     "echo-tof": (227.36e6, 2.048e6, 2),
     "moon-echo": (143.049e6, 8000, 120),
     "faraday": (145.9e6, 48000, 600),
-    "radio-check": (100e6, 2.5e6, 2),
+    "radio-check": (99.8e6, 2.5e6, 2),
     "talk-o-meter": (98e6, 250e3, 30),
     "band-music": (98e6, 2.5e6, 10),
 }

@@ -23,6 +23,8 @@ import math
 
 import numpy as np
 
+from .. import fastfft
+
 SYMBOL_RATE = 18_000.0
 SLOT_BITS = 510
 SLOT_SYMBOLS = 255
@@ -134,7 +136,7 @@ def modulate(bits: np.ndarray, sps: int = 8, phase0: float = 0.0) -> np.ndarray:
 
 def resample_band(x: np.ndarray, rate: float, offset_hz: float, out_rate: float) -> np.ndarray:
     """Shift offset_hz to 0, keep +-out_rate/2 and resample, in one FFT."""
-    return band_from_spectrum(np.fft.fft(x), rate, offset_hz, out_rate)
+    return band_from_spectrum(fastfft.fft(x), rate, offset_hz, out_rate)
 
 
 def band_from_spectrum(spec: np.ndarray, rate: float, offset_hz: float, out_rate: float):
@@ -142,11 +144,10 @@ def band_from_spectrum(spec: np.ndarray, rate: float, offset_hz: float, out_rate
     n = len(spec)
     m = max(1, round(n * out_rate / rate))
     shift = round(offset_hz * n / rate)
-    spec = np.roll(spec, -shift)
     keep = np.zeros(m, complex)
     half = min(m, n) // 2
-    keep[:half] = spec[:half]
-    keep[-half:] = spec[-half:]
+    bins = np.arange(-half, half)
+    keep[bins] = spec[(bins + shift) % n]
     return np.fft.ifft(keep) * (m / n)
 
 
@@ -155,7 +156,7 @@ def coarse_offset(x: np.ndarray, rate: float, search_hz: float) -> float:
     nfft = 1 << math.ceil(math.log2(max(64, rate / 100)))
     frames = max(1, len(x) // nfft)
     seg = x[: frames * nfft].reshape(frames, nfft) * np.hanning(nfft)
-    p = np.fft.fftshift((np.abs(np.fft.fft(seg, axis=1)) ** 2).mean(axis=0))
+    p = np.fft.fftshift(fastfft.power(seg).mean(axis=0))
     f = np.fft.fftshift(np.fft.fftfreq(nfft, 1 / rate))
     width = max(1, round(22_000 / (rate / nfft)))
     box = np.convolve(p, np.ones(width), mode="same")
@@ -176,7 +177,7 @@ def demod_symbols(x8: np.ndarray, sps: int = 8) -> tuple[np.ndarray, float, floa
     steps: 1.0 for a clean pi/4-DQPSK signal, near 0 for noise or other
     modulations.
     """
-    y = np.convolve(x8, rrc_taps(sps), mode="same")
+    y = fastfft.filter_same(x8, rrc_taps(sps))
     best = (-1.0, 0, 0.0)
     for k in range(sps):
         s = y[k::sps]

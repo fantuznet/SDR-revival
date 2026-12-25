@@ -12,6 +12,7 @@ traffic:
 | Sensors with GPS | rtl_433 decodes that carry `lat`/`lon` (most sensors have none and stay off the map) | square |
 | Sondes and other | [weather balloons](inventions.md#radiosonde) (`sdrdsp invent live radiosonde`, or a radio's menu), ACARS position reports, any other decode with `lat`/`lon` | star |
 | WSPR spots | the WSPR log (`--wspr-log`, the same file as the WSPR and APRS panel) | the sender's locator square, green (strong) to red (weak); the path from the box when zoomed out |
+| FT8 and FT4 spots | WSJT-X's log ([`--ft8-log`](#ft8-and-ft4-spots)) | the same: one square per locator, coloured by its strongest station |
 | Satellites | the satellites in `schedules:` plus `map: satellites:` (default ISS) | where it is, its footprint (where it is above the horizon) and its ground track 30 min back, 90 min ahead |
 | Receivers | the box, edge nodes and TDOA nodes (`/api/location`, set on the RF map) | triangle |
 | Measured antenna coverage | the antenna survey, when the box has it (`/api/survey/layer`) | coloured wedges per direction, one outline per receiver |
@@ -78,6 +79,37 @@ check the time window, replay slider and filter. Busy windows can leave
 out older decodes. The map skips invalid coordinates and the decoder's
 zero latitude, zero longitude placeholder.
 
+### Weather balloons
+
+A [balloon](inventions.md#radiosonde) that climbs or falls also shows where it
+is expected to land: a dashed line, a cross and a circle that holds the likely
+landings, with the place, the time and the distance from the box in the
+details. The forecast uses the winds the balloon met itself, needs 1 km of
+climb or fall to begin, and is not shown in a replay.
+[How it is worked out](inventions.md#radiosonde), and what it does not know.
+
+### FT8 and FT4 spots
+
+[WSJT-X](https://wsjt.sourceforge.io/wsjtx.html) writes every message it
+decodes to `ALL.TXT`. sdrbox reads that file and puts the stations that sent
+their locator on the map: those calling CQ, and the first answer to one.
+Reports and goodbyes carry no locator and are left out.
+
+The service runs as its own user and cannot read your home folder, so keep the
+log where both can reach it, once, with WSJT-X closed:
+
+```bash
+sudo install -d -o "$USER" -g plugdev -m 2750 /var/lib/sdrbox/wsjtx
+mv ~/.local/share/WSJT-X/ALL.TXT /var/lib/sdrbox/wsjtx/ 2>/dev/null
+ln -s /var/lib/sdrbox/wsjtx/ALL.TXT ~/.local/share/WSJT-X/ALL.TXT
+```
+
+That is where sdrbox looks. `sdrbox serve --ft8-log PATH` reads another file,
+or the newest `...ALL.TXT` of a folder when WSJT-X starts a new file every month
+or year. Your user needs to be in the `plugdev` group, which the installer
+does. On a busy band the map shows the newest 20,000 messages, about three
+hours, and says so. WSJT-X 2.0 or newer writes the format this reads.
+
 ## Data
 
 The positions come from the message store (kept 30 days by default,
@@ -97,8 +129,8 @@ Their orbital elements are fetched in the background, like the scheduler's
 ones it has.
 
 With `--simulate demo` the map shows made-up traffic that moves (a car on
-APRS, a balloon, aircraft, ships, a sensor, a radiosonde, WSPR spots and the
-ISS).
+APRS, a balloon, aircraft, ships, a sensor, a radiosonde, WSPR and FT8 spots
+and the ISS).
 
 ## API
 
@@ -109,7 +141,7 @@ GET /map                          the page
 GET /api/map/traffic              tracks per layer
     ?window=3600                  seconds back from `until` (60 s .. 7 days)
     &until=<unix time>            end of the window (default now)
-    &layers=aprs,adsb,ais,ism,other,wspr
+    &layers=aprs,adsb,ais,ism,other,wspr,ft8
 GET /api/map/satellites           position, footprint and ground track of each satellite
 ```
 
@@ -125,10 +157,11 @@ use it too. Track IDs use the decoder kind, so ACARS tracks on the
 `other` layer have the prefix `acars:`. APRS objects use `aprs:obj:`
 followed by the object name.
 
+A weather balloon can also have `landing`: `{lat, lon, radius_km, time, phase,
+path: [[lat, lon], ...], burst_m, km, bearing}`, where `burst_m` is the height
+assumed for the burst while it climbs, and `km` and `bearing` start at the box.
+
 ## Ideas not built yet
 
-- A landing prediction for [weather balloons](inventions.md#radiosonde).
-- FT8 / FT4 spots from WSJT-X's `ALL.TXT`, drawn like WSPR.
 - Meshtastic and LoRa APRS nodes.
 - APRS-IS or other internet sources as a second, clearly marked layer.
-- The map in the kiosk view.

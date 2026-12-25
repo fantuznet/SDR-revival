@@ -14,7 +14,9 @@ A transmission is two steps. Arm sends the request (radio, frequency, mode,
 gain, length); sdrbox checks the power limits below and asks `sdrdsp tx-test
 --check` whether the signal and the LO sit inside one band of the TX
 allowlist (config/tx-bands.toml or /etc/sdrdsp/tx-bands.toml). Fire, within
-`arm_seconds`, needs the callsign typed again. The TX guard then pauses the
+`arm_seconds`, needs the callsign typed again. In between, Preview runs
+`sdrdsp tx-test --preview`: the same samples into a meter, no radio. The TX
+guard then pauses the
 receive stations near the frequency and the radio's own station, sdrbox
 holds the radio's lease, and sdrdsp transmits. Stop (or `max_seconds`, or
 sdrbox stopping) sends Ctrl-C, then kills it. Every step goes to the audit
@@ -272,6 +274,7 @@ class Armed:
     device_key: str
     client: str
     expires: float
+    preview: dict | None = None  # asked for once, then kept with the request
 
 
 @dataclass
@@ -581,10 +584,10 @@ class TxConsole:
         line = text.splitlines()[-1] if text else f"exit {result.returncode}"
         return _bounded_utf8(line, TX_CONTROL_ERROR_BYTES)
 
-    def _check(self, argv: list[str]) -> dict:
+    def _check(self, argv: list[str], option: str = "--check") -> dict:
         base, cwd = self._sdrdsp()
         try:
-            res = self._control([*base, *argv, "--check"], cwd, TX_CHECK_TIMEOUT)
+            res = self._control([*base, *argv, option], cwd, TX_CHECK_TIMEOUT)
         except _ControlBusy as exc:
             raise ConsoleError(str(exc), 429) from None
         except (OSError, RuntimeError) as exc:
@@ -777,6 +780,33 @@ class TxConsole:
             "plan": plan,
             "request": request,
             "will_pause": pause,
+        }
+
+    def preview(self, body: Any) -> dict:
+        """What the armed request would send, measured on its samples. Opens no radio."""
+        if not isinstance(body, dict):
+            raise ConsoleError("body must be a JSON object", 400)
+        with self._lock:
+            self._expire()
+            armed = self.armed.get(str(body.get("arm_id", "")))
+            if armed is None:
+                raise ConsoleError("not armed, or the arm expired: arm again", 409)
+            if self.current is not None or self.guard.session is not None:
+                raise ConsoleError("a transmission is on air: preview when it has ended", 409)
+        if armed.preview is None:
+            got = self._check(armed.argv, "--preview").get("preview")
+            if not isinstance(got, dict):
+                raise ConsoleError("this sdrdsp has no preview: update it", 503)
+            armed.preview = got
+        mean = armed.preview.get("mean_dbfs")
+        most = TX_GAIN[armed.request["driver"]][1]
+        return {
+            "arm_id": armed.id,
+            "preview": armed.preview,
+            # Against full-scale samples at the radio's highest gain, amplifier left out.
+            "below_most_db": round(most - armed.request["gain"] - mean, 1)
+            if isinstance(mean, (int, float))
+            else None,
         }
 
     def _will_pause(
@@ -1188,6 +1218,9 @@ class TxConsole:
         def tx_fire(request, body=Body(None)):  # noqa: B008
             return call(self.fire, body, client(request))
 
+        def tx_preview(request, body=Body(None)):  # noqa: B008
+            return call(self.preview, body)
+
         def tx_disarm(request):
             return self.disarm(client(request))
 
@@ -1199,6 +1232,7 @@ class TxConsole:
         for path, fn in (
             ("/api/tx/arm", tx_arm),
             ("/api/tx/fire", tx_fire),
+            ("/api/tx/preview", tx_preview),
             ("/api/tx/disarm", tx_disarm),
             ("/api/tx/stop", tx_stop),
         ):

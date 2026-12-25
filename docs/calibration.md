@@ -149,8 +149,21 @@ Disagreement can point to a converter's oscillator, a bad reference input
 or poor reception. The dashboard and CLI reject dropped samples, a weak prefix
 correlation (below 0.15), fewer than four frames, a timing uncertainty above
 0.2 ppm or disagreement beyond the larger of 0.2 ppm and three timing
-standard errors (at most 0.3 ppm). The scan rejects steady tones with high
-correlation across the entire symbol.
+standard errors (at most 0.3 ppm).
+
+A steady tone repeats itself like a cyclic prefix does. The check subtracts
+what the tone adds, so a tone alone no longer looks like an ensemble, and one
+inside a real ensemble no longer pulls the carrier value. When a tone is all
+that was received, the message names its frequency. A tone within 50 ppm of a
+multiple of 10 MHz can come from the connected 10 MHz reference itself: try a
+channel away from it.
+
+A scan measures the strongest channel first. If that gives no usable result
+it tries the next, up to three channels in all and for at most a minute. The
+channels it gave up on are listed as `passed_over` in the output.
+
+A calibration that fails, from the dashboard or a schedule, leaves one line
+with the reason in the service log (`journalctl -u sdrbox`).
 
 A timing uncertainty above 1 ppm means that no ensemble was received, and the
 message says so: `No reliable DAB signal`. `Implausible clock offset` is kept

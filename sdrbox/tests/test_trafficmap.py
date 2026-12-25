@@ -4,6 +4,7 @@
 import dataclasses
 import json
 import math
+import os
 import sys
 import time
 from datetime import UTC, datetime
@@ -362,7 +363,7 @@ def box(example_config_path, tmp_path):
         datetime.fromtimestamp(time.time() - 300, UTC).strftime("%y%m%d %H%M")
         + "  -12  0.2   14.097104  0  K1ABC FN42 37\n"
     )
-    args = SimpleNamespace(wspr_log=str(tmp_path / "wspr.txt"))
+    args = SimpleNamespace(wspr_log=str(tmp_path / "wspr.txt"), ft8_log=str(tmp_path / "ALL.TXT"))
     ext = trafficmap.make_extension(args, conf, m)
     app = FastAPI()
     ext.routes(app)
@@ -501,10 +502,96 @@ def test_demo_traffic_moves(example_config_path, tmp_path):
     balloon = next(t for t in layers["aprs"] if t["ident"] == "HB9BAL-11")
     assert balloon["digipeated"] and balloon["points"][-1][3] > balloon["points"][0][3]
     assert len(layers["adsb"]) == 3 and len(layers["ais"]) == 2
-    assert layers["ism"] and layers["other"] and layers["wspr"]
+    assert layers["ism"] and layers["other"] and layers["wspr"] and layers["ft8"]
     for t in layers["aprs"] + layers["adsb"]:
         for _, lat, lon, _alt in t["points"]:
             assert math.dist((lat, lon), (47.37, 8.54)) < 3
+
+
+@pytest.mark.parametrize(
+    ("message", "sender"),
+    [
+        ("CQ HB9XYZ JN47", ("HB9XYZ", "JN47")),
+        ("CQ DX K1ABC FN42", ("K1ABC", "FN42")),
+        ("CQ POTA W1AW/4 EM73", ("W1AW/4", "EM73")),
+        ("HB9XYZ K1ABC FN42", ("K1ABC", "FN42")),  # the second call is the sender
+        ("K1ABC W9XYZ R EN37", ("W9XYZ", "EN37")),  # contest: roger and locator
+        ("CQ K1ABC FN42                       a1", ("K1ABC", "FN42")),  # decoder's remarks
+        ("CQ K1ABC FN42                     ? a2", ("K1ABC", "FN42")),
+        ("HB9XYZ <PJ4/K1ABC> FK52", ("PJ4/K1ABC", "FK52")),
+        ("HB9XYZ K1ABC RR73", None),  # looks like a locator in the Arctic, means "bye"
+        ("HB9XYZ K1ABC -12", None),
+        ("HB9XYZ <...> FN42", None),  # a call the decoder does not know
+        ("CQ K1ABC", None),
+        ("TNX BOB 73 GL", None),
+        ("FN42", None),
+        ("", None),
+    ],
+)
+def test_ft8_message_tells_who_sent_it_and_from_where(message, sender):
+    assert trafficmap.ft8_sender(message) == sender
+
+
+FT8_LOG = """\
+261225_120000    14.074 Rx FT8    -12  0.3 1234 CQ K1ABC FN42
+261225_120015    14.074 Tx FT8      0  0.0 1500 K1ABC HB9XYZ JN47
+261225_120015    14.074 Rx FT8     -9  0.1 1234 HB9XYZ K1ABC FN42
+261225_120030    14.074 Rx FT8     +3  0.2  900 CQ DL1ZZ JO62
+261225_120037     7.047 Rx FT4     -7  0.2 2100 CQ DL1ZZ JO62
+261225_120045    14.074 Rx FT8    -15  0.2 1000 HB9XYZ K1ABC RR73
+261225_120100    14.074 Rx JT65   -15  0.2 1000 CQ K1ABC FN42
+261399_120100    14.074 Rx FT8    -15  0.2 1000 CQ K1ABC FN42
+261225_120100    14.074 Rx FT8
+2026-12-25 12:00  14.074 MHz  FT8
+"""
+
+
+def test_ft8_spots_from_the_log_of_wsjtx():
+    noon = datetime(2026, 12, 25, 12, tzinfo=UTC).timestamp()
+    spots = trafficmap.ft8_spots(FT8_LOG.splitlines(), noon, noon + 3600)
+    assert [(s["call"], s["locator"], s["mode"], s["band"], s["snr"]) for s in spots] == [
+        ("K1ABC", "FN42", "FT8", "20m", -9),  # its newest, not one square per message
+        ("DL1ZZ", "JO62", "FT8", "20m", 3),
+        ("DL1ZZ", "JO62", "FT4", "40m", -7),
+    ]
+    assert spots[0]["time"] == noon + 15
+    assert (spots[0]["lat"], spots[0]["lon"]) == (42.5, -71.0)
+    assert trafficmap.ft8_spots(FT8_LOG.splitlines(), noon + 60, noon + 3600) == []
+
+
+def test_ft8_spots_stay_where_they_were_for_a_replay():
+    # The same station an hour later is a second spot, or it would be missing
+    # from the map while the slider is before its newest message.
+    lines = [
+        f"261225_{hour}0000    14.074 Rx FT8    -12  0.3 1234 CQ K1ABC FN42" for hour in (12, 13)
+    ]
+    assert len(trafficmap.ft8_spots(lines, 0, 2e9)) == 2
+
+
+def test_ft8_log_may_be_the_folder_of_wsjtx(tmp_path):
+    # WSJT-X can start a new file every month or year; ALL_WSPR.TXT is beside them.
+    for age, name in enumerate(("202612-ALL.TXT", "202611-ALL.TXT", "ALL.TXT", "ALL_WSPR.TXT")):
+        (tmp_path / name).write_text("x")
+        os.utime(tmp_path / name, (1e9 - age, 1e9 - age))
+    os.utime(tmp_path / "ALL_WSPR.TXT", (2e9, 2e9))
+    assert trafficmap.ft8_file(tmp_path) == tmp_path / "202612-ALL.TXT"
+    assert trafficmap.ft8_file(tmp_path / "ALL.TXT") == tmp_path / "ALL.TXT"
+    assert trafficmap.ft8_file(tmp_path / "none") == tmp_path / "none"
+
+
+def test_ft8_layer(box, tmp_path):
+    stamp = datetime.fromtimestamp(time.time() - 300, UTC).strftime("%y%m%d_%H%M%S")
+    log = tmp_path / "ALL.TXT"
+    log.write_text(f"{stamp}    14.074 Rx FT8    -12  0.3 1234 CQ K1ABC FN42\n")
+    (spot,) = box.get("/api/map/traffic").json()["layers"]["ft8"]
+    assert spot["call"] == "K1ABC" and spot["mode"] == "FT8" and spot["km"] > 5000
+    only = box.get("/api/map/traffic", params={"layers": "ft8"}).json()
+    assert set(only["layers"]) == {"ft8"} and only["notes"] == []
+    # A full log reaches back less far than the window: said, not hidden.
+    line = f"{stamp}    14.074 Rx FT8    -12  0.3 1234 HB9XYZ K1ABC -10\n"
+    log.write_text(line * 25_000)
+    res = box.get("/api/map/traffic", params={"layers": "ft8"}).json()
+    assert res["layers"]["ft8"] == [] and "FT8" in res["notes"][0]
 
 
 def test_wspr_without_sdrdsp_reads_the_same_spots():

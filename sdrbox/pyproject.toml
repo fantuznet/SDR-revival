@@ -34,6 +34,7 @@ markers = [
     "integrity: data that must survive: database, backups, captures",
     "consistency: docs, help texts, examples and code agree",
     "soak: long run under churn, nightly only (SDRBOX_SOAK_SECONDS)",
+    "xdist_group: tests that share a slow fixture stay on one worker (pytest-xdist)",
     "checkout: needs the repository around sdrbox (scripts/, sdrdsp/), not only the package",
 ]
 

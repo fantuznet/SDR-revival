@@ -657,6 +657,58 @@ def test_dab_tells_a_tone_from_an_empty_channel():
     assert dabcal.measure(covered, 211.648e6).to_dict()["tone"] is True
 
 
+def _tone(count, hz, level):
+    return (level * np.exp(2j * np.pi * hz * np.arange(count) / dabcal.RATE)).astype(np.complex64)
+
+
+def test_a_weak_tone_in_noise_is_no_ensemble():
+    """Harmonics of a 10 MHz clock scored up to 0.39 on empty channels (#301)."""
+    noise = np.random.default_rng(3).normal(0, 0.5**0.5, (2, 500_000))
+    noise = (noise[0] + 1j * noise[1]).astype(np.complex64)
+    for level in (0.3, 0.5, 0.8):
+        x = noise + _tone(len(noise), 64_012, level)
+        assert dabcal.scan_score(x) < 0.12
+        r = dabcal.measure(x, 209.936e6)
+        assert r.ppm is None and not r.usable and not r.tone
+        assert r.to_dict()["tone_hz"] == pytest.approx(210.000012e6, abs=10)
+    assert dabcal.measure(noise, 209.936e6).tone_hz is None
+    # A weak ensemble keeps its score.
+    assert dabcal.scan_score(dabcal.synthesize(0.15, 209.936e6, snr_db=-3)) > 0.25
+
+
+def test_a_tone_inside_an_ensemble_does_not_pull_the_carrier():
+    x = dabcal.synthesize(1.0, 209.936e6, 1.0, snr_db=15)
+    r = dabcal.measure(x + _tone(len(x), 64_012, 0.15), 209.936e6)
+    assert r.ppm_carrier == pytest.approx(1.0, abs=0.01)  # it read 0.64
+    assert r.agree and r.quality > 0.5 and r.tone_hz is None
+
+
+@pytest.mark.parametrize("good", ["10B", None])
+def test_dab_scan_measures_the_next_channel(monkeypatch, capsys, good):
+    """The best score is not always a channel with a usable timing (#301)."""
+    asked = []
+    scores = {"5C": 0.1, "7B": 0.39, "13A": 0.26, "10B": 0.2, "8C": 0.16}
+    monkeypatch.setattr(dabcal, "scan_score", lambda x: scores[x])
+    names = {dabcal.channel_hz(ch): ch for ch in scores}
+    monkeypatch.setattr(dabcal, "synthesize", lambda secs, freq, *a, **k: names[freq])
+
+    def measure(channel, freq):
+        asked.append(channel)
+        err = 0.01 if channel == good else 100.0
+        return dabcal.DabResult(freq, 1.0, 1.0, 1.0, 0.0, 9, 9, 0.1, err, scores[channel], True)
+
+    monkeypatch.setattr(dabcal, "measure", measure)
+    main(["calibrate", "dab", "simulate", "--scan", "--only", ",".join(scores)])
+    out = last_json(capsys)
+    assert asked == ["7B", "13A", "10B"]  # by score, at most three, never below the limit
+    assert out["channel"] == (good or "7B")
+    assert out["passed_over"] == (["7B", "13A"] if good else ["13A", "10B"])
+    asked.clear()
+    monkeypatch.setattr(dabcal, "SCAN_BUDGET", -1)
+    main(["calibrate", "dab", "simulate", "--scan", "--only", ",".join(scores)])
+    assert asked == ["7B"]
+
+
 @pytest.mark.parametrize(
     ("stats", "reason"),
     [({"overflows": 1}, "discontinuous"), ({"rate_configured": 2.4e6}, "sample rate")],

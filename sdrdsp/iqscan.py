@@ -23,7 +23,7 @@ from pathlib import Path
 
 import numpy as np
 
-from . import boxdirs, sigmf_io
+from . import boxdirs, fastfft, sigmf_io
 from .units import parse_hz
 
 MAX_METADATA = 256 * 1024
@@ -34,9 +34,9 @@ CHANNEL_RATE = 48_000  # what each signal is brought to
 MAX_SIGNALS = 64
 THRESHOLD_DB = 8.0
 GAP_RATIO = 10 ** (-4 / 10)  # the gaps beside a 12.5 kHz channel are 4 dB down
-MIN_SPACING_HZ = 9_000
 SEGMENTS = 64  # looks at the spectrum, spread over the recording
 FRAMES = 8  # FFT frames in each
+MAX_STACK = 1 << 22  # samples transformed at once while cutting signals out (32 MB)
 
 
 def _windows_check(path: Path) -> None:
@@ -163,7 +163,7 @@ def spectrum(f, start: int, count: int, bps: int, datatype: str, rate: float):
         mean = frames.mean(dtype=complex)
         constant += mean / looks
         frames = (frames - np.complex64(mean)) * window
-        power += (np.abs(np.fft.fft(frames, axis=1)) ** 2).sum(axis=0)
+        power += fastfft.power(frames).sum(axis=0)
     return np.fft.fftshift(power), rate / nfft, np.complex64(constant)
 
 
@@ -171,17 +171,20 @@ def _smooth(power: np.ndarray, width: int) -> np.ndarray:
     return np.convolve(power, np.ones(width) / width, mode="same")
 
 
-def signals(power: np.ndarray, bin_hz: float) -> list[tuple[float, float]]:
+def signals(
+    power: np.ndarray, bin_hz: float, half_hz: float = CHANNEL_HALF_HZ
+) -> list[tuple[float, float]]:
     """[(offset Hz, dB over the noise)] of narrow signals, strongest first.
 
-    A 12.5 kHz channel leaves gaps 6.25 kHz to either side of its centre,
-    even between two occupied neighbours. Wider signals fill them.
+    A 12.5 kHz channel leaves gaps 6.25 kHz (`half_hz`) to either side of its
+    centre, even between two occupied neighbours. Wider signals fill them.
     """
     n = len(power)
-    wide = _smooth(power, max(1, round(8_000 / bin_hz)))
-    narrow = _smooth(power, max(1, round(4_000 / bin_hz)))
+    wide = _smooth(power, max(1, round(1.28 * half_hz / bin_hz)))
+    narrow = _smooth(power, max(1, round(0.64 * half_hz / bin_hz)))
     floor = float(np.median(wide)) or 1e-30
-    gap, edge = round(6_250 / bin_hz), math.ceil(CHANNEL_HALF_HZ / bin_hz)
+    gap = round(half_hz / bin_hz)
+    edge = math.ceil(half_hz / bin_hz)
     at = np.arange(edge, n - edge)
     level = wide[at]
     loud = level >= floor * 10 ** (THRESHOLD_DB / 10)
@@ -190,7 +193,7 @@ def signals(power: np.ndarray, bin_hz: float) -> list[tuple[float, float]]:
     found = at[loud & below & above]
     kept: list[int] = []
     for i in found[np.argsort(-wide[found], kind="stable")]:
-        if all(abs(int(i) - k) * bin_hz >= MIN_SPACING_HZ for k in kept):
+        if all(abs(int(i) - k) * bin_hz >= 1.44 * half_hz for k in kept):
             kept.append(int(i))
             if len(kept) > MAX_SIGNALS:
                 break
@@ -220,7 +223,7 @@ def extract(
     f_bins = np.abs(np.fft.fftfreq(m, 1 / out_rate))
     stop = min(stop_hz, out_rate / 2)
     fall = np.clip((stop - f_bins) / (stop - min(keep_hz, 0.7 * stop)), 0, 1)
-    mask = np.sin(np.pi / 2 * fall) ** 2 * (m / n)
+    mask = (np.sin(np.pi / 2 * fall) ** 2 * (m / n)).astype(np.float32)
     shifts = [round(offset * n / rate) for offset in offsets]
     bins = np.fft.ifftshift(np.arange(m) - m // 2)
     picks = [(bins + k) % n for k in shifts]
@@ -228,22 +231,28 @@ def extract(
     blocks = math.ceil(count / hop)
     keep = 3 * m // 4
     out = np.zeros((len(shifts), blocks * keep), np.complex64)
-    x = np.zeros(n, np.complex64)
+    # Several blocks at once give the FFT's threads something to share.
+    stack = min(blocks, max(1, MAX_STACK // n))
+    x = np.zeros((stack, n), np.complex64)
     f.seek(start)
     left = count
-    for b in range(blocks):
-        # x covers samples b * hop - edge onwards; the first edge is silence.
-        have = 2 * edge if b else edge
-        if b:
-            x[:have] = x[n - have :].copy()
-        fresh = min(left, n - have)
-        x[have : have + fresh] = read_samples(f, fresh, datatype) - constant
-        x[have + fresh :] = 0
-        left -= fresh
-        whole = np.fft.fft(x)
+    for first in range(0, blocks, stack):
+        used = min(stack, blocks - first)
+        for i in range(used):
+            # Row i covers samples b * hop - edge onwards; the first edge is silence.
+            b = first + i
+            have = 2 * edge if b else edge
+            if b:
+                x[i, :have] = x[i - 1, n - have :]  # row -1: the end of the last stack
+            fresh = min(left, n - have)
+            x[i, have : have + fresh] = read_samples(f, fresh, datatype) - constant
+            x[i, have + fresh :] = 0
+            left -= fresh
+        whole = fastfft.fft(x[:used])
+        at = np.arange(first, first + used) * hop - edge
         for c, (k, pick) in enumerate(zip(shifts, picks, strict=True)):
-            turn = np.exp(-2j * np.pi * (k * (b * hop - edge) % n) / n)
-            y = np.fft.ifft(whole[pick] * mask)
-            out[c, b * keep : (b + 1) * keep] = y[m // 8 : m // 8 + keep] * turn
+            turn = np.exp(-2j * np.pi * (k * at % n) / n).astype(np.complex64)
+            y = fastfft.ifft(whole[:, pick] * mask)[:, m // 8 : m // 8 + keep]
+            out[c, first * keep : (first + used) * keep] = (y * turn[:, None]).ravel()
     length = min(out.shape[1], int(count * m / n))
     return out[:, :length], out_rate, [k * rate / n for k in shifts]

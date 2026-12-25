@@ -33,6 +33,10 @@ CHUNK = 1 << 20
 
 def read_export(path: Path, limit: int = MAX_TEXT) -> str:
     """The text of an export, packed (.gz, as the WiGLE app and OpenCelliD write it) or plain."""
+    return read_unpacked(path, limit).decode("utf-8", errors="replace")
+
+
+def read_unpacked(path: Path, limit: int = MAX_TEXT) -> bytes:
     with open(path, "rb") as raw:
         packed = raw.read(2) == b"\x1f\x8b"
         raw.seek(0)
@@ -47,7 +51,7 @@ def read_export(path: Path, limit: int = MAX_TEXT) -> str:
                     )
         except (EOFError, zlib.error, gzip.BadGzipFile):
             raise ValueError("the .gz file is damaged or incomplete: get it again") from None
-    return data.decode("utf-8", errors="replace")
+    return bytes(data)
 
 
 def _place(row: dict) -> tuple[float, float] | None:

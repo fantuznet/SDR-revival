@@ -60,7 +60,7 @@ SITE_IMAGES = ["architecture.svg"]
 SITE_URL = "https://fantuznet.github.io/SDR-revival/"
 # The picture a shared link shows, from img/cards (site_screenshots.py CARDS).
 SHARE_PICTURES = {
-    "measured.html": "real3d",
+    "measured.html": "hero",
     "tdoa.html": "tdoa",
     "adsb.html": "adsb",
     "signals.html": "signals",

@@ -188,13 +188,19 @@ def _rm_codebook() -> np.ndarray:
     return 2.0 * book - 1.0  # +1 for a one, -1 for a zero
 
 
+def rm3014_decode_many(soft) -> tuple[np.ndarray, np.ndarray]:
+    """Maximum-likelihood decode of blocks (n, 30) against all 16 384 code words:
+    the bits (n, 14) and the bit errors of each. One matrix product for all of them."""
+    soft = np.asarray(soft, float).reshape(-1, 30)
+    book = _rm_codebook()
+    words = book[np.argmax(soft @ book.T, axis=1)]
+    return (words[:, :14] > 0).astype(np.uint8), np.sum((soft > 0) != (words > 0), axis=1)
+
+
 def rm3014_decode(soft30) -> tuple[np.ndarray, int]:
-    """Maximum-likelihood decode (all 16 384 code words): 14 bits and the bit errors."""
-    soft = np.asarray(soft30, float)
-    best = int(np.argmax(_rm_codebook() @ soft))
-    word = _rm_codebook()[best]
-    errors = int(np.sum((soft > 0) != (word > 0)))
-    return (word[:14] > 0).astype(np.uint8), errors
+    """One block: its 14 bits and the bit errors."""
+    bits, errors = rm3014_decode_many(soft30)
+    return bits[0], int(errors[0])
 
 
 # --- Soft Viterbi decoder for many blocks at once -------------------------

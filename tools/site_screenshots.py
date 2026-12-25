@@ -44,7 +44,11 @@ SHOTS = [
 
 @dataclass(frozen=True)
 class Card:
-    """One picture of the site's own pages: a part of a page, 16 by 10."""
+    """One picture of the site's own pages: a part of a page, 16 by 10 or, with
+    `whole`, the part alone in its own shape (the page shows it uncropped).
+
+    The front page shows a card about 330 pixels wide: a chart or a few large
+    values can be read there, a whole table cannot."""
 
     name: str
     page: str  # from the site's root
@@ -57,31 +61,36 @@ class Card:
     ratio: float = 1.6
     window: int = 1280
     scale: float = 1.0
+    click: str = ""  # press this first
+    whole: bool = False
+    narrow: bool = False  # a panel of text: its phone layout, so that it can be read
 
 
+MORSE = "#wb-caps tr[data-id]:has-text('cw-beacon') button"  # opens that recording
 CARDS = (
-    Card("hero", "dashboard/spectrum.html", "#r3-gl", 700, "#r3-gl", scale=2.0),
+    Card("hero", "dashboard/spectrum.html?capture=coverage-0", "#r3-gl", 700, "#r3-gl", scale=2.0),
     Card("realmap", "measured.html", "#coverage-map", 780, "#coverage-map path", below=36),
-    Card("real3d", "dashboard/spectrum.html?capture=coverage-0", "#r3-gl", 760, "#r3-gl"),
+    Card("realclock", "measured.html", "#chart-clocks svg", whole=True, narrow=True),
     Card("realgain", "measured.html", "#sweeps", 745, "#sweeps svg", window=820),
-    Card("reception", "dashboard/spectrum.html", "#p-3d-reception-map", 1000, "#r3-gl"),
-    Card("traffic", "dashboard/map.html", "", 1280),
+    Card("reception", "dashboard/spectrum.html", "#r3-gl", 700, "#r3-gl"),
+    Card("traffic", "dashboard/map.html", "#map", 700, below=70),
     Card("rfmap", "dashboard/spectrum.html", "#rm-canvas", 620, "#rm-canvas"),
-    Card("survey", "dashboard/spectrum.html", "#p-antenna-survey", 900, "#sv-canvas"),
-    Card("spectrum", "dashboard/spectrum.html", "#p-live-spectrum", 1000, "#sp-wf", wait=14),
-    Card("gain", "dashboard/spectrum.html", "#p-gain-sensitivity", 900),
-    Card("calibration", "dashboard/spectrum.html", "#p-calibration", 760),
-    Card("clock", "dashboard/spectrum.html", "#p-clock-reference", 900),
-    Card("sensors", "dashboard/decode.html", "#p-sensors", 900),
-    Card("tetra", "dashboard/decode.html", "#p-tetra-networks", 900),
-    Card("gps", "dashboard/track.html", "#p-gps", 780),
-    Card("gadgets", "dashboard/track.html", "#p-gadgets", 900),
-    Card("foxhunt", "dashboard/track.html", "#p-fox-hunt", 900),
-    Card("ham", "dashboard/ham.html", "#p-ham-info", 1000),
-    Card("captures", "dashboard/lab.html", "#p-captures", 1000),
-    Card("system", "dashboard/system.html", "", 1280),
+    Card("survey", "dashboard/spectrum.html", "#sv-canvas", 600, "#sv-canvas", below=100),
+    Card("spectrum", "dashboard/spectrum.html", "#sp-trace", 530, "#sp-wf", wait=14),
+    Card("gain", "dashboard/spectrum.html", "#gn-last svg", whole=True, narrow=True),
+    Card(
+        "calibration", "dashboard/spectrum.html", "#p-calibration table:visible", 406, narrow=True
+    ),
+    Card("sensors", "dashboard/decode.html", "#sn-grid", 406, narrow=True),
+    Card("tetra", "dashboard/decode.html", "#p-tetra-networks h3:has(#tt-count)", 406, narrow=True),
+    Card("gps", "dashboard/track.html", "#gps-sky svg", whole=True, narrow=True),
+    Card("gadgets", "dashboard/track.html", "#p-gadgets .card", 406, narrow=True),
+    Card("foxhunt", "dashboard/track.html", "#fx-plot", whole=True, narrow=True),
+    Card("ham", "dashboard/ham.html", "#hw-body h3:has-text('Band outlook')", 406, narrow=True),
+    Card("captures", "dashboard/lab.html", "#wb-wf", 370, click=MORSE, narrow=True),
+    Card("system", "dashboard/index.html", "#p-schedule", 406, narrow=True),
     Card("kiosk", "dashboard/kiosk.html", "", 800, window=800),
-    Card("transmit", "dashboard/tx.html", "", 1280),
+    Card("transmit", "dashboard/tx.html", "main", 406, narrow=True),
     Card("tdoa", "tdoa.html", "#map", 720, ".leaflet-overlay-pane path", seek=610),
     Card("adsb", "adsb.html", "#map", 720, ".leaflet-marker-pane svg"),
     Card("signals", "signals.html", "#wf", 760, "#wf", seek=1000),
@@ -112,7 +121,8 @@ def take_cards(site: Path, only: list[str] | None = None) -> list[str]:
         browser = pw.chromium.launch(executable_path=os.environ.get("SDRBOX_CHROMIUM") or None)
         for (path, window, scale), group in _by_page(cards).items():
             page = browser.new_page(
-                viewport={"width": window, "height": round(window / 1.6)}, device_scale_factor=scale
+                viewport={"width": window, "height": round(max(window, 800) / 1.6)},
+                device_scale_factor=scale,
             )
             page.route("https://tile.openstreetmap.org/**", lambda r: r.abort())
             page.goto(f"{base}/{path}")
@@ -121,6 +131,8 @@ def take_cards(site: Path, only: list[str] | None = None) -> list[str]:
                 if card.seek is not None:
                     page.locator(".player button").click()  # pause
                     page.locator(".player input[type=range]").fill(str(card.seek))
+                if card.click:
+                    page.locator(card.click).first.click()
                 page.wait_for_timeout(500 + card.wait * 1000)
                 page.screenshot(
                     path=str(out / f"{card.name}.jpg"),
@@ -137,7 +149,8 @@ def take_cards(site: Path, only: list[str] | None = None) -> list[str]:
 def _by_page(cards) -> dict[tuple, list[Card]]:
     pages: dict[tuple, list[Card]] = {}
     for c in cards:
-        pages.setdefault((c.page, c.window, c.scale), []).append(c)
+        layout = (430, 2.0) if c.narrow else (c.window, c.scale)
+        pages.setdefault((c.page, *layout), []).append(c)
     return pages
 
 
@@ -148,9 +161,12 @@ def _clip(page, card: Card) -> dict:
     if card.part:
         spot = page.locator(card.part).first
         spot.wait_for(timeout=10_000)
-        x, y = spot.evaluate(
-            "e => { const r = e.getBoundingClientRect(); return [r.x + scrollX, r.y + scrollY]; }"
+        x, y, width, height = spot.evaluate(
+            "e => { const r = e.getBoundingClientRect();"
+            " return [r.x + scrollX, r.y + scrollY, r.width, r.height]; }"
         )
+        if card.whole:
+            return {"x": x, "y": y, "width": width, "height": height}
     return {"x": x, "y": y + card.below, "width": card.width, "height": card.width / card.ratio}
 
 

@@ -37,6 +37,41 @@ cut one: [docs/releasing.md](docs/releasing.md).
   and dashboard. A real Pi is still untested.
 - **CI boots the arm64 live images** in emulation: boot menu (also with Secure
   Boot) and live session. Before, it only looked inside them.
+- **Fox hunt: bearings from a direction finder.** Name a KrakenSDR or a Doppler
+  unit with the Agrelo serial format in the stations file, and the panel takes
+  its bearings with one click or keeps taking them while you drive. Tested
+  against stand-ins, not with a real unit
+  ([docs/tracks.md](docs/tracks.md#bearings-from-a-direction-finder),
+  [#288](https://github.com/fantuznet/SDR-revival/issues/288)).
+- **Clock reference: read by itself.** A free HackRF or Airspy is read shortly
+  after it is plugged in and when the panel opens, so the state is no longer
+  unknown until someone presses **Probe** ([#292](https://github.com/fantuznet/SDR-revival/issues/292)).
+- **Weather balloons: more makes and measurements.** The `radiosonde`
+  experiment now also reads Graw DFM and Meteomodem M10 and M20 sondes, tested
+  on published recordings of real balloons. The Vaisala RS41 gains humidity
+  and pressure ([docs/inventions.md](docs/inventions.md#radiosonde),
+  [#295](https://github.com/fantuznet/SDR-revival/issues/295)).
+- **Weather balloons: where they land.** The map draws the expected landing of
+  a balloon with its uncertainty, from the winds the balloon measured itself.
+  Tested on made-up flights only
+  ([docs/traffic-map.md](docs/traffic-map.md#weather-balloons),
+  [#295](https://github.com/fantuznet/SDR-revival/issues/295)).
+- **Transmit: look at the signal before it is sent.** The armed card shows the
+  spectrum, a waterfall, the occupied width, the level and the relative power
+  of the samples that would go to the radio, without opening it
+  (`sdrdsp tx-test --preview`,
+  [docs/transmit.md](docs/transmit.md#preview-the-signal),
+  [#161](https://github.com/fantuznet/SDR-revival/issues/161)). A test keeps the
+  images of the resamplers 80 dB below the signal
+  ([#159](https://github.com/fantuznet/SDR-revival/issues/159)).
+- **RF map: French and British transmitters.** `rfmap register
+  fr-transmitters` reads every radio, TV and mobile site in France (the
+  register has no power). `rfmap import ofcom` reads the FM and DAB+
+  transmitters of the United Kingdom from the two files that Ofcom offers in
+  the browser, with power, station names and RDS codes. The FM station finder
+  uses those names and codes too
+  ([docs/rf-map.md](docs/rf-map.md#official-registers),
+  [#277](https://github.com/fantuznet/SDR-revival/issues/277)).
 - **Aircraft map watch.** The ADS-B receivers panel and the health check warn
   when the map runs without the aircraft the box receives, or when its list
   stands still ([docs/adsb.md](docs/adsb.md)).
@@ -46,6 +81,18 @@ cut one: [docs/releasing.md](docs/releasing.md).
   acarsdec's own recording, as the IQ slice sdrbox gives it. Before, it only
   read silence.
 
+- **Map: FT8 and FT4 stations heard by WSJT-X.** The map reads WSJT-X's
+  `ALL.TXT` and draws the stations that sent their locator, one square per
+  locator, next to the WSPR spots
+  ([docs/traffic-map.md](docs/traffic-map.md#ft8-and-ft4-spots)). Pointing
+  anywhere in a square now names the stations in it.
+- **TDOA panel: the street map under the nodes and fixes**, from the box's own
+  tile cache, with a switch to turn it off ([docs/tdoa.md](docs/tdoa.md#hunt-mode-and-the-live-map)).
+- **Kiosk: a real map.** Everything placed in the last hour with its course and
+  trail on a dark street map, buttons for how far it reaches, and a tap on a
+  marker for its details. Before, only plain APRS and slow aircraft positions
+  were shown ([docs/kiosk.md](docs/kiosk.md)).
+
 ### Changed
 
 - **Raspberry Pi image** built on Raspberry Pi OS of 24 December 2026, and the
@@ -54,6 +101,17 @@ cut one: [docs/releasing.md](docs/releasing.md).
 - **Image test builds** also run when the component table, the package lists or
   the packaging change, and a release starts the USB installer's test build
   again (it had stopped with 0.22.0).
+- **Scans for FM stations and DMR and TETRA networks are faster**, with the
+  same results: 3 s of the FM band at 10 MS/s takes 2.1 s to read instead of
+  4.3 s, 2.5 s with 32 DMR channels 1.4 s instead of 4.8 s
+  ([docs/benchmarks.md](docs/benchmarks.md#scans-of-a-whole-band)).
+- **Message log: a search no longer holds up anything else.** Searches and
+  panels read the database beside the decoders that write to it, instead of
+  taking turns with them, and the live status keeps the message count instead
+  of counting every second. A search for a common word in a million messages
+  takes 0.08 s instead of 1.8 s, a callsign prefix 0.04 s instead of 0.27 s.
+- **RF map: registers** no longer load a whole country into memory for one
+  map: transmitters are picked while the file is read.
 - **Demo website: new front page** with pictures of the maps, calibration,
   decoders, experiments and tools, taken from the site itself at every build.
 - **Docs: what the radios really received** is now on record: ACARS, APRS,
@@ -100,8 +158,37 @@ cut one: [docs/releasing.md](docs/releasing.md).
   TDOA fix; the fixes near the fox's frequency are listed as intended.
 - **Ham info** shows how many APRS packets the log holds instead of
   `[object Object]`.
+- **DAB+ clock check: a steady tone no longer passes for an ensemble** or pulls
+  the result of a real one. If the strongest channel gives no usable result,
+  the scan tries the next two, and a message names the tone's frequency ([#301](https://github.com/fantuznet/SDR-revival/issues/301)).
+- **Failed calibrations** leave one line with the reason in the service log
+  ([#306](https://github.com/fantuznet/SDR-revival/issues/306)).
+- **Radio self-test** (`radio-check`) can pass on a healthy radio. It refuses a
+  station with sound instead of measuring it, no longer counts the normal DC
+  spike of a HackRF or bladeRF as a fault, says `unknown` when the carrier is too
+  weak to tell, and in a live run tunes beside the 100 MHz reference instead of
+  onto it. Tested on made-up signals
+  ([docs/inventions.md](docs/inventions.md#radio-check),
+  [#313](https://github.com/fantuznet/SDR-revival/issues/313)).
+- **APRS: packets received too loud or too quiet** keep their audio level. Dire
+  Wolf prints a warning between the level and such a packet, which lost it
+  ([#313](https://github.com/fantuznet/SDR-revival/issues/313)).
+- **RF map: Austrian stations** listed under two names no longer show both,
+  which kept the FM station finder from matching them by name.
+- **RF map docs** no longer say that power lines dominate on short wave: the
+  model's levels for them are too low
+  ([#333](https://github.com/fantuznet/SDR-revival/issues/333)), and towns are
+  noisier there than its curves
+  ([docs/rf-map.md](docs/rf-map.md#layers),
+  [#279](https://github.com/fantuznet/SDR-revival/issues/279)).
 - **Architecture drawing** no longer says that the box never transmits:
   transmitting is off by default and has a guard, but it exists.
+- **Demo website:** the front page opens with a real antenna in 3D, its
+  pictures show one chart or a few values large enough to read, and on a phone
+  they stand in rows to swipe
+  ([#316](https://github.com/fantuznet/SDR-revival/issues/316)). The GNSS-SDR
+  panel of the dashboard replay shows the recorded fix instead of empty fields
+  ([#317](https://github.com/fantuznet/SDR-revival/issues/317)).
 - **Demo website:** the overview no longer calls all its places made up, and
   the fuzzer experiment says that the two bugs it finds are planted.
 - **Weak signals on an Airspy.** With the default gain in sdrdsp, OpenWebRX+

@@ -146,9 +146,9 @@ Other settings, all environment variables:
 - `SDRDSP_VK_LIB=/path/libsdrdsp-vk.so` uses another build of the library.
 - `SDRDSP_FASTCONV_MIN=N`: without a GPU, `auto` shares the CPU
   channelizer from N channels on one receiver (default 12).
-- `SDRDSP_FFT_THREADS=N`: threads for the CPU channelizer's FFT (default:
-  up to 4). It uses scipy's FFT (single precision) when python3-scipy is
-  installed, else numpy's.
+- `SDRDSP_FFT_THREADS=N`: threads for the FFTs of the CPU channelizer and of
+  the FM, DMR and TETRA scans (default: up to 4). They use scipy's FFT
+  (single precision) when python3-scipy is installed, else numpy's.
 
 ## When the GPU fails
 
@@ -192,7 +192,8 @@ the GPU matching the CPU to about 1e-7.
 
 GitHub's runners have no GPU, so CI runs the GPU path on **lavapipe**,
 Mesa's Vulkan on the CPU. That proves the kernels and the fallback are
-correct on every system and architecture. It says nothing about GPU speed.
+correct on every system and architecture. It says nothing about GPU speed,
+which still has to be measured on real cards ([#335](https://github.com/fantuznet/SDR-revival/issues/335)).
 
 - **"GNU Radio flowgraphs" job (Debian 13, Ubuntu 26.04).** Builds the
   library, runs its C self-test, and runs `tests/test_accel.py` with

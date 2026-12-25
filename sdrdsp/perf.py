@@ -2,7 +2,7 @@
 
     python3 -m sdrdsp perf                 # all areas, about a minute
     python3 -m sdrdsp perf --quick         # a few seconds, for CI smoke runs
-    python3 -m sdrdsp perf --areas dsp     # one area: stream, dsp or decoders
+    python3 -m sdrdsp perf --areas dsp     # one area: stream, dsp, scans, decoders or tx
 
 No radio is needed: every benchmark works on synthetic samples, with the
 same amount of work on every machine, so the numbers from a Debian i5, an
@@ -17,6 +17,8 @@ stdout (`sdrbox perf` merges it with the controller's own benchmarks):
                several channels sharing one wide stream; then the shared FFT
                channelizer (sdrdsp.accel) on the CPU and, when there is one,
                a Vulkan GPU, for 8, 16 and 32 channels
+    scans      reading a recording of a whole band: FM stations, DMR networks
+               and TETRA networks, each with every sender found
     decoders   the built-in signal and Morse decoders, and multimon-ng and
                Dire Wolf (atest) on synthetic APRS packets when installed
     tx         the transmit side (sdrdsp.txtiming): Morse keying and APRS
@@ -55,7 +57,7 @@ import numpy as np
 from . import procio, txtiming
 from .afsk import afsk1200, aprs_frames
 
-AREAS = ("stream", "dsp", "decoders", "tx")
+AREAS = ("stream", "dsp", "scans", "decoders", "tx")
 
 # What each radio delivers on its USB link (Max's models, at the rates sdrbox uses).
 # rate in samples/s, SigMF datatype of the raw stream, bytes per complex sample.
@@ -443,6 +445,94 @@ def gpu_checks(gpu, note: str) -> list[dict]:
     return out
 
 
+# -- scans of a whole band ---------------------------------------------------
+
+
+def _fm_station(number: int, seconds: float) -> np.ndarray:
+    """RDS bits of one made-up station that sends its name over and over."""
+    from . import rds
+
+    name = f"PERF {number:02d} "
+    groups = [
+        [0x4000 + number, 10 << 5 | i, 0xE0E0, ord(name[2 * i]) << 8 | ord(name[2 * i + 1])]
+        for i in range(4)
+    ]
+    need = int(seconds * rds.BIT_RATE / 104) + 1
+    return rds.encode((groups * (need // 4 + 1))[:need])
+
+
+def bench_scans(scale: float, workdir: Path) -> list[dict]:
+    """The wait after a recording is made: a band read once, all its senders found.
+
+    A scan needs its second or two of signal, so quick runs do the same work.
+    """
+    from . import fmscan, sigmf_io
+    from .dmr import networks
+    from .dmr import synth as dmr
+    from .tetra import scan as tetra_scan
+    from .tetra import synth as tetra
+
+    def fm(path):
+        found = fmscan.survey(path)["stations"]
+        return {s["frequency_hz"] for s in found if s["name"]}
+
+    def dmr_channels(path):
+        return {ch["frequency_hz"] for ch in networks.survey(path)["channels"]}
+
+    def tetra_carriers(path):
+        found = tetra_scan.scan_recording(path)["carriers"]
+        return {round(c["cell"]["main_carrier_hz"]) for c in found if c.get("cell")}
+
+    def fm_scene(hz, seconds):
+        sent = [fmscan.Sent(f, _fm_station(i, seconds), -float(i)) for i, f in enumerate(hz)]
+        return fmscan.scene(sent, 98e6, 5e6, seconds)
+
+    def dmr_scene(hz, seconds):
+        sent = [
+            dmr.Channel(f, 1 + i % 15, ("voice", "idle"), level_db=-i / 2) for i, f in enumerate(hz)
+        ]
+        return dmr.scene(sent, 438.8e6, 5e6, seconds)
+
+    def tetra_scene(hz, seconds):
+        cells = [(tetra.Cell(dl_hz=f, mnc=i + 1), -3.0 * i) for i, f in enumerate(hz)]
+        return tetra.scene(cells, 420e6, 2.048e6, seconds)
+
+    jobs = [
+        ("FM stations", "stations", fm_scene, fm, 98e6, 5e6, 1.5,
+         [95.8e6 + 400e3 * i for i in range(12)]),
+        ("DMR networks", "channels", dmr_scene, dmr_channels, 438.8e6, 5e6, 1.5,
+         [436.6e6 + 275e3 * i for i in range(16)]),
+        ("TETRA networks", "carriers", tetra_scene, tetra_carriers, 420e6, 2.048e6, 2.0,
+         [419.4e6 + 400e3 * i for i in range(4)]),
+    ]  # fmt: skip
+    out = []
+    for name, what, scene, read, centre, rate, seconds, hz in jobs:
+        path = sigmf_io.write_samples(
+            workdir / f"scan-{what}", scene(hz, seconds), rate, centre, datatype="ci16_le"
+        )
+        got: set = set()
+        secs = best_of(lambda read=read, path=path, got=got: got.update(read(path)), 2)
+        for file in workdir.glob(f"scan-{what}.*"):
+            file.unlink()
+        out.append(
+            _result(
+                "scans",
+                f"{name}, {seconds:g} s at {rate / 1e6:g} MS/s, {len(hz)} {what}",
+                secs,
+                "s",
+                realtime_x=seconds / secs,
+                note="time to read the recording",
+                decoded=sum(any(abs(f - g) < 1000 for g in got) for f in hz),
+                expected=len(hz),
+                guard={
+                    "realtime_x": {"kind": "min", "tol": 0.4, "norm": True},
+                    "decoded": {"kind": "min"},
+                },
+            )
+        )
+    return out
+
+
 # -- decoders ----------------------------------------------------------------
 
 
@@ -668,6 +758,7 @@ def run(areas=AREAS, quick=False, log=None) -> dict:
         steps = {
             "stream": [bench_convert, bench_pipe, bench_gr_scheduler],
             "dsp": [bench_fft, bench_receivers, bench_accel],
+            "scans": [lambda s: bench_scans(s, work)],
             "decoders": [
                 bench_events,
                 lambda s: bench_multimon(s, work),

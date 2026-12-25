@@ -61,7 +61,7 @@ from .paths import native
 from .processio import run_control
 
 LOCAL_AREAS = ("api", "storage")
-SDRDSP_AREAS = ("stream", "dsp", "decoders", "tx")
+SDRDSP_AREAS = ("stream", "dsp", "scans", "decoders", "tx")
 AREAS = LOCAL_AREAS + SDRDSP_AREAS
 DEFAULT_OUT = native("/var/lib/sdrbox/perf")
 SCHEMA = 1

@@ -89,7 +89,7 @@ WebKit smoke coverage:
 
 ```sh
 pip install -r .github/ui-requirements.txt && python -m playwright install chromium
-(cd sdrbox && pytest -q tests_ui)
+(cd sdrbox && pytest -q tests_ui -n auto --dist loadgroup)   # one browser per core
 ```
 
 Run the compatibility smoke tests locally with, for example:

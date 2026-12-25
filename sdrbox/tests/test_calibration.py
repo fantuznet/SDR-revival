@@ -908,6 +908,51 @@ def test_bad_capture_releases_lease_without_saving(dashboard, body, result):
     assert not ctx.log.exists()
 
 
+def test_a_failed_calibration_leaves_one_line_in_the_service_log(dashboard, caplog):
+    """The browser showed the reason, the log only had the status code (#306)."""
+    ctx = dashboard()
+    ctx.result.update(ppm=None, quality=0.05)
+    said = ctx.client.post(MEASURE, json={**DAB, "channel": "12C"})
+    assert said.status_code == 422
+    assert [r.message for r in caplog.records] == [
+        f"clock measurement on rtl against DAB+ 12C: {said.json()['detail']} (HTTP 422)"
+    ]
+    assert "00000001" not in caplog.text  # no serial number
+    caplog.clear()
+    ctx.manager.leases.acquire(ctx.manager.device_key("rtl"), "gps")
+    ctx.client.post(MEASURE, json={**CARRIER, "carrier": "145M"})
+    ctx.client.post(SWEEP, json=SWEEP_REQUEST)
+    assert [r.message.split(":")[0] for r in caplog.records] == [
+        "clock measurement on rtl against 145 MHz",
+        "noise sweep on rtl",
+    ]
+    assert all("busy" in r.message and "HTTP 409" in r.message for r in caplog.records)
+    caplog.clear()
+    forged = {"device": "x\nroot: all fine", "method": "dab", "channel": "12C\nforged"}
+    ctx.client.post(MEASURE, json=forged)
+    assert "forged" not in caplog.text and "root" not in caplog.text
+    ctx.manager.leases.release(ctx.manager.device_key("rtl"), "gps")
+    caplog.clear()
+    ctx.result.update(DAB_RESULT)
+    assert ctx.client.post(MEASURE, json=DAB).status_code == 200 and not caplog.records
+
+
+@pytest.mark.parametrize(
+    ("extra", "says", "never"),
+    [
+        ({"tone_hz": 209999990.4}, "210.000 MHz. A connected 10 MHz reference", "antenna"),
+        ({"tone_hz": 210400000.0}, "steady tone at 210.400 MHz. Try another", "reference"),
+        ({"tone": True, "tone_hz": None}, "A steady tone covers this channel", "reference"),
+        ({"tone_hz": "x"}, "Check the Band III antenna", "tone"),
+    ],
+)
+def test_a_tone_names_its_frequency_and_the_reference_clock(dashboard, extra, says, never):
+    ctx = dashboard()
+    ctx.result.update(ppm=None, quality=0.1, **extra)
+    detail = ctx.client.post(MEASURE, json=DAB).json()["detail"]
+    assert says in detail and never not in detail
+
+
 def test_busy_radio_and_log_limit(dashboard, monkeypatch):
     ctx = dashboard()
     key = ctx.manager.device_key("rtl")

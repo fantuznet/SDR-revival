@@ -1130,6 +1130,99 @@ def test_api_replug_ends_a_reading(api):
     assert row()["state"] == "external"
 
 
+def test_an_idle_radio_is_read_by_itself_after_a_replug(api):
+    """The panel said `unknown` after a replug until somebody pressed Probe (#292)."""
+    root, start = api.ext.sysfs, time.time()
+    at = [0.0]
+    api.ext.now = lambda: start + at[0]
+
+    def plugged(seconds_ago):
+        (root / "1-1/power/connected_duration").write_text(f"{seconds_ago * 1000}\n")
+
+    plug_in(root, "airspy", AIRSPY, 5)
+    assert api.ext.watch_once() == [] and api.tools.calls == []  # idle for one look only
+    assert api.ext.watch_once() == ["hackrf"]  # never read, the Airspy still settles
+    plugged(30)
+    assert api.ext.watch_once() == [] and api.ext.watch_once() == ["airspy"]
+    assert not any(c[0] == "bladeRF-cli" for c in api.tools.calls)  # stays manual
+    assert api.manager.leases.all() == {}
+    api.tools.calls.clear()
+    assert api.ext.watch_once() == api.ext.watch_once() == [] and not api.tools.calls
+
+    at[0] = 1000.0
+    plugged(25)  # replugged
+    airspy = key_of(api.manager, "airspy")
+    lease = api.manager.leases.acquire(airspy, "live spectrum")
+    assert api.ext.watch_once() == api.ext.watch_once() == []  # busy
+    api.manager.leases.release(airspy, "live spectrum", lease)
+    assert api.ext.watch_once() == [] and api.ext.watch_once() == ["airspy"]
+    assert {c[0] for c in api.tools.calls} == {"airspy_info", "airspy_si5351c"}
+
+
+def test_a_radio_that_cannot_be_read_is_left_alone_after_two_tries(api):
+    plug_in(api.ext.sysfs, "airspy", AIRSPY, 60)
+    calls = []
+
+    def broken(argv, timeout):
+        calls.append(argv[0])
+        return 1, ""
+
+    api.ext.runner = broken
+    for _ in range(6):
+        api.ext.watch_once()
+    assert calls.count("airspy_info") == calls.count("hackrf_clock") == clockref.AUTO_TRIES
+
+
+def test_a_replugged_radio_missing_from_the_list_is_looked_up_once(api, monkeypatch):
+    airspy = api.manager.resolved["airspy"]
+    looks = []
+
+    def refresh():
+        looks.append(1)
+        api.manager.resolved["airspy"] = airspy
+
+    monkeypatch.setattr(api.manager, "refresh", refresh)
+    api.manager.resolved["airspy"] = replace(airspy, device=None)
+    api.ext.watch_once()
+    assert not looks  # nothing new on USB
+    plug_in(api.ext.sysfs, "airspy", AIRSPY, 60)
+    api.ext.watch_once()
+    assert looks == [1] and "airspy" in api.ext.watch_once()
+    api.ext.watch_once()
+    assert looks == [1]
+
+
+def test_opening_the_panel_reads_only_old_readings(api):
+    api.post("/api/clock/probe")
+    api.tools.calls.clear()
+    res = api.post("/api/clock/probe?stale=true")
+    assert res.status_code == 200 and res.json()["observed"] == 0 and not api.tools.calls
+    api.ext.now = lambda: time.time() + clockref.AUTO_MAX_AGE + 5
+    with api.ext._probe_lock:  # somebody pressed Probe: no error, no second probe
+        assert api.post("/api/clock/probe?stale=true").status_code == 200
+    assert not api.tools.calls
+    assert api.post("/api/clock/probe?stale=true").json()["observed"] == 2
+    assert not any(c[0] == "bladeRF-cli" for c in api.tools.calls)
+    api.ext.simulated = True
+    assert api.post("/api/clock/probe?stale=true").status_code == 200
+
+
+def test_the_clock_watch_starts_stops_and_can_be_turned_off(api, monkeypatch):
+    monkeypatch.setattr(clockref, "AUTO_EVERY", 0.01)
+    looked = threading.Event()
+    monkeypatch.setattr(api.ext, "watch_once", looked.set)
+    api.ext.watch = False
+    api.ext.start()
+    assert api.ext._watcher is None
+    api.ext.watch = True
+    api.ext.start()
+    assert looked.wait(5)
+    api.ext.stop()
+    assert not api.ext._watcher.is_alive()
+    args = SimpleNamespace(no_clock_watch=True)
+    assert clockref.make_extension(args, None, None).watch is False
+
+
 def test_make_extension_reads_the_gpsd_section(example_config_path):
     conf = cfg.load(example_config_path)
     ext = clockref.make_extension(SimpleNamespace(), conf, None)
