@@ -106,7 +106,9 @@ FETCH_TIMEOUT_S = 300.0
 REGISTER_TIMEOUT_S = 1200.0
 MAX_IMPORT_BYTES = 64 * 1024 * 1024
 MAX_REPEATER_BYTES = 2 << 20
-IMPORT_KINDS = ("repeaters", "transmitters", "opencellid", "wigle", "overpass", "measurements")
+IMPORT_KINDS = (
+    "repeaters", "transmitters", "opencellid", "wigle", "overpass", "measurements", "ofcom",
+)  # fmt: skip
 WIGLE_TILES = 5  # per side: 25 questions of the account's allowance
 RADII = ("2k", "5k", "10k", "15k", "25k", "40k")
 

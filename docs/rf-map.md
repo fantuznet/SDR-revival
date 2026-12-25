@@ -130,8 +130,8 @@ cannot update the DSP helper.
 | [OpenStreetMap](https://www.openstreetmap.org/copyright) via [Overpass](https://overpass-api.de/) (`rfmap fetch`) | Masts and towers with their communication tags (FM, DAB, TV, mobile), airports, navaids, radars, power lines with voltage, substations, electrified railways, trams and trolleybus wires above ground, wind turbines, solar plants, industrial, commercial and residential land use | ODbL, credit "© OpenStreetMap contributors"; keep queries to your area; `$SDRDSP_OVERPASS` selects another instance |
 | [OFCOM registers](https://opendata.swiss/en/organization/bundesamt-fur-kommunikation-bakom) (`rfmap register ID`) | Switzerland: radio and TV transmitters with channels and power, mobile base stations with power class ([details](#official-registers)) | Open use, credit "OFCOM, opendata.swiss" |
 | [RTR open data](https://www.rtr.at/rtr/service/opendata/Open_Data.en.html) (`rfmap register at-broadcast`) | Austria: radio and TV transmitters with channels and power ([details](#official-registers)) | Free to reuse, credit "RTR, `www.rtr.at`" |
-| [Ofcom TxParams](https://www.ofcom.org.uk/tv-radio-and-on-demand/coverage-and-transmitters/radio-tech-parameters) (`rfmap register gb-radio`) | United Kingdom: FM and DAB+ transmitters with frequency, power, station names and RDS codes ([details](#official-registers)) | Free to reproduce, credit "© Ofcom" with the title of the document |
-| [ANFR installations over 5 W](https://www.data.gouv.fr/datasets/551d4ff3c751df55da0cd89f) (`rfmap register fr-transmitters`) | France: FM, DAB+, TV and mobile sites with their exact bands, no power ([details](#official-registers)) | Licence Ouverte 2.0, credit "ANFR, `data.gouv.fr`" |
+| [Ofcom TxParams](https://www.ofcom.org.uk/tv-radio-and-on-demand/coverage-and-transmitters/radio-tech-parameters) (`rfmap import ofcom`) | United Kingdom: FM and DAB+ transmitters with frequency, power, station names and RDS codes ([details](#official-registers)) | Free to reproduce, credit "© Ofcom" with the title of the document |
+| [ANFR installations over 5 W](https://www.data.gouv.fr/datasets/551d4ff3c751df55da0cd89f) (`rfmap register fr-transmitters`) | France: FM, DAB+, TV and mobile sites, no power and no channels ([details](#official-registers)) | Licence Ouverte 2.0, credit "ANFR, `data.gouv.fr`" |
 | Transmitter list CSV (`rfmap import transmitters`) | `name,lat,lon,freq_mhz,erp_kw,kind`: your own list, or a regulator's rewritten to these columns | As published |
 | [OpenCelliD](https://opencellid.org/) CSV (`rfmap import opencellid`) | Mobile cell sites | CC BY-SA 4.0, download with your token |
 | [WiGLE](https://wigle.net/) (`rfmap import wigle` or `rfmap wigle-api`) | Counted WiFi networks ([details](#wifi-networks)) | Your account, non-commercial |
@@ -152,12 +152,22 @@ one of:
 | `ch-broadcast` | FM, DAB+ and TV transmitters in Switzerland: channels, power per site | 444 sites, 0.1 MB |
 | `ch-mobile` | Outdoor mobile base stations in Switzerland: power class, 2G to 5G | 18,505 sites, 1.9 MB |
 | `at-broadcast` | FM, DAB+ and TV transmitters in Austria: frequency or channel and power of each programme | not measured |
-| `gb-radio` | FM and DAB+ transmitters in the United Kingdom: frequency or block, power, station name, RDS code | not measured |
-| `fr-transmitters` | FM, DAB+, TV and mobile sites in France: every band they send on, no power | not measured |
+| `fr-transmitters` | FM, DAB+, TV and mobile sites in France, with the bands of each base station | not measured |
+
+`gb-radio` holds the FM and DAB+ transmitters of the United Kingdom, with
+frequency or block, power, station name and RDS code. Ofcom's site turns
+programs away, so download **TxParams VHF data** and **TxParams DAB data** from
+[its page](https://www.ofcom.org.uk/tv-radio-and-on-demand/coverage-and-transmitters/radio-tech-parameters)
+with a browser and import both, in the panel or with:
+
+```sh
+sdrdsp rfmap import ofcom TxParamsVHF.csv
+sdrdsp rfmap import ofcom TxParamsDAB.csv
+```
 
 Each covers the whole country, so the server (`data.geo.admin.ch`,
-`data.rtr.at`, `www.ofcom.org.uk` or `data.gouv.fr`) learns the box's network
-address and not its place. The
+`data.rtr.at` or `data.gouv.fr`) learns the box's network address and not its
+place. The
 box keeps it until you **Refresh** or **Forget** it (`rfmap forget
 ch-mobile`), and the panel marks it as old after 180 days. The panel offers
 a register only where it applies, and the map credits the regulator when it uses one.
@@ -167,12 +177,12 @@ a register only where it applies, and the map credits the regulator when it uses
   mobile site are left out if they are of the same kind or of unknown use.
 - The mobile register gives a power class and no frequencies. The map uses
   half the class limit and the usual European downlink bands.
-- The French register gives the exact bands of every site and no power. The
-  map takes a broadcast site on a mast of 50 m or more as one of the usual big
-  ones (FM and TV 70 dBm, DAB+ 67 dBm EIRP) and a lower one as ten times
-  weaker. Mobile operators on the same mast count as one site, stronger by
-  their number. Around French towns the levels are therefore a rough guess,
-  the frequencies are not.
+- The French register has no power, and radio and TV sites only with the
+  whole band they may use. The map takes a broadcast site on a mast of 50 m or
+  more as one of the usual big ones (FM and TV 70 dBm, DAB+ 67 dBm EIRP) and a
+  lower one as ten times weaker, so the levels are a rough guess. The bands of
+  the base stations are the real ones. Operators on the same mast count as one
+  site, stronger by their number.
 - The French file is a 62 MB download with a new address each month: the box
   looks the address up, reads the tables line by line and keeps a few per
   cent of them.
@@ -376,7 +386,7 @@ All layers are for one receive frequency (`--freq`):
 | Layer | How |
 | --- | --- |
 | `manmade_db` | ITU-R P.372 man-made noise for the environment category (city, residential, rural, quiet rural) derived from land use around each cell, in dB above thermal noise |
-| `lines_db` | Corona noise near power lines (by voltage), arcing near electrified railways, trams and substations, converters of wind turbines and solar plants, falling about 20 dB per decade of frequency and with distance (CISPR 18 trends); fair weather, rain adds more |
+| `lines_db` | Corona noise near power lines (by voltage), arcing near electrified railways, trams and substations, converters of wind turbines and solar plants, falling about 20 dB per decade of frequency and with distance. The levels are a rough guess, and too low for power lines below about 10 MHz ([#333](https://github.com/fantuznet/SDR-revival/issues/333)) |
 | `noise_db` | Power sum of man-made, line and galactic noise |
 | `inband_dbm` | Strongest transmitter whose band covers the frequency, at an isotropic antenna; with `--terrain` the DEM shadows it |
 | `overload_dbm` | Total power of strong transmitters in any band a wideband SDR sees (FM, DAB, TV, mobile): above about -30 dBm an RTL-SDR or HackRF starts making intermodulation products |
@@ -384,8 +394,18 @@ All layers are for one receive frequency (`--freq`):
 | `wifi_counted` | The same, only where somebody counted |
 | `score` | 0 (bad) to 1 (quiet), from the noise above the quietest possible at this frequency, overload and in-band occupancy |
 
-At HF, man-made noise and power lines dominate: a quiet rural site is
-about 20-25 dB quieter than a town at 7 MHz. At VHF and up, galactic and
+At HF, man-made noise dominates: a quiet rural site is about 20-25 dB
+quieter than a town at 7 MHz. Expect towns to be noisier on HF than the map
+says. The [ITU-R P.372](https://www.itu.int/rec/R-REC-P.372) curves know
+nothing of today's switching supplies, and
+[measurements at 54 homes in the Netherlands](https://research.utwente.nl/en/publications/measurement-methodology-and-results-of-measurements-of-the-man-ma/)
+found up to 14 dB more on average in densely built areas, and more than the
+curves in residential ones too. Rooftop solar is part of that, above all
+[systems with an optimiser on each module](https://www.mdpi.com/1996-1073/17/8/1893).
+The map does not draw the roofs that OpenStreetMap knows: they are
+[few and unevenly mapped](https://arxiv.org/abs/2607.25153), so a village with
+a keen mapper would look noisy and its neighbour quiet. A
+[measured walk](#measured-points) settles it for your place. At VHF and up, galactic and
 receiver noise take over and strong nearby transmitters (overload) matter
 more. `rfmap map --layer overload_dbm` shows where a broadcast filter is
 needed ([rf-frontend.md](rf-frontend.md)). To export the strongest

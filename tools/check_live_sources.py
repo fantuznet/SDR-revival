@@ -309,7 +309,7 @@ def main() -> int:
     # Each register whole, as the dashboard gets it: does the format still hold,
     # and what does it weigh?
     with tempfile.TemporaryDirectory() as d:
-        for ident in registers.REGISTERS:
+        for ident in (n for n, r in registers.REGISTERS.items() if "url" in r):
             t = time.monotonic()
             try:
                 got = registers.fetch(Path(d), ident)

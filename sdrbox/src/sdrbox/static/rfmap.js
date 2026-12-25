@@ -128,6 +128,7 @@
             <option value="wigle">WiGLE CSV export (counts only are kept)</option>
             <option value="overpass">Overpass JSON (for a box that is never online)</option>
             <option value="measurements">Measured points CSV (lat,lon,freq_mhz,floor_db)</option>
+            <option value="ofcom">Ofcom TxParams CSV (VHF or DAB)</option>
           </select>
           <input type="file" id="rm-import-file" aria-label="File to import" accept=".csv,.json,.txt,.gz,text/csv,application/json,application/gzip">
           <label><input type="checkbox" id="rm-import-replace"> replace what is there</label>
@@ -1732,7 +1733,8 @@
     const rows = window.SDRBOX_REPLAY || $("rm-demo").checked ? [] : (data?.registers || []).filter((r) => r.here || r.kept);
     say("rm-registers", rows.map((r) => `<div class="row"><span>${esc(r.title)} <a href="${esc(r.link)}" target="_blank" rel="noopener noreferrer">${esc(r.credit.split(": ").pop())}</a>
       <span class="${r.stale ? "warn-text" : "muted"}">${r.kept ? `${esc(r.sites)} site${r.sites === 1 ? "" : "s"}, got ${esc(ago(r.age_days))}` : "not on the box"}</span></span>
-      <button class="small" data-register="${esc(r.id)}" title="Download the whole register once; nothing about this place is sent">${r.kept ? "Refresh" : "Get"}</button>
+      ${r.by_hand ? `<button class="small" data-by-hand="${esc(r.by_hand)}" title="Its site answers browsers only: open the link, download the files there and import them here">Import a file…</button>`
+        : `<button class="small" data-register="${esc(r.id)}" title="Download the whole register once; nothing about this place is sent">${r.kept ? "Refresh" : "Get"}</button>`}
       ${r.kept ? `<button class="small" data-forget="${esc(r.id)}">Forget</button>` : ""}</div>`).join(""), true);
   }
 
@@ -1827,6 +1829,12 @@
   }
   $("rm-areas").addEventListener("click", forget);
   $("rm-registers").addEventListener("click", async (e) => {
+    const hand = e.target.closest("button[data-by-hand]");
+    if (hand) {
+      $("rm-import").hidden = false;
+      $("rm-import-kind").value = hand.dataset.byHand;
+      return $("rm-import-file").focus();
+    }
     const b = e.target.closest("button[data-register]");
     if (!b) return forget(e);
     const j = await dataCall("/api/rfmap/register", {method: "POST", json: {id: b.dataset.register}}, "Getting the register", b);

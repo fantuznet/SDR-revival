@@ -10,17 +10,18 @@ so a download tells the server nothing about where the box is.
                    power class and generations (2G to 5G)
     at-broadcast   radio and TV transmitters in Austria (RTR): frequency or
                    channel and power of every programme, RDS code
+    fr-transmitters  radio, TV and mobile sites in France (ANFR): the bands of
+                   every site, no power and no radio or TV channels
     gb-radio       FM and DAB+ transmitters in the United Kingdom (Ofcom):
                    frequency, power, station name and RDS code
-    fr-transmitters  radio, TV and mobile sites in France (ANFR): exact bands,
-                   no power
 
 The Swiss ones are GeoJSON in the Swiss grid (LV95) on data.geo.admin.ch, open
 use with the source named (opendata.swiss). The Austrian one is a table of
 RTR's open data interface, free to reuse with the source named (www.rtr.at).
-The British one is two CSV files, free to reproduce with Ofcom named. The
-French one is a new zip of tables every month on data.gouv.fr (Licence
-Ouverte 2.0), so its address is looked up first.
+The French one is a new zip of tables every month on data.gouv.fr (Licence
+Ouverte 2.0), so its address is looked up first. The British one is two CSV
+files, free to reproduce with Ofcom named. Ofcom's site turns programs away, so
+a person downloads them and `rfmap import ofcom` reads them.
 What is kept is the map's own compact form:
 
     <folder>/register_<id>.json    {"id", "time", "sites", "emitters": [...]}
@@ -29,6 +30,7 @@ What is kept is the map's own compact form:
 from __future__ import annotations
 
 import codecs
+import collections
 import contextlib
 import csv
 import functools
@@ -54,10 +56,6 @@ from . import sources
 
 BASE = "https://data.geo.admin.ch"
 OPENDATA = "https://opendata.swiss/en/organization/bundesamt-fur-kommunikation-bakom"
-OFCOM = (
-    "https://www.ofcom.org.uk/siteassets/resources/documents/spectrum/tv-transmitter-guidance"
-    "/tech-parameters/txparams{}.csv"
-)
 ANFR = "https://www.data.gouv.fr/api/1/datasets/551d4ff3c751df55da0cd89f/"
 # Rectangles that a country lies in: south, west, north, east.
 SWISS = ((45.7, 5.8, 47.9, 10.6),)
@@ -94,6 +92,8 @@ MOBILE_MHZ = {
     700: (758, 788), 800: (791, 821), 900: (925, 960), 1500: (1452, 1492), 1800: (1805, 1880),
     2100: (2110, 2170), 2600: (2570, 2690), 3500: (3400, 3800),
 }  # fmt: skip
+# How the French register writes broadcasting: always the band, never the channel.
+FRENCH_BROADCAST = {"fm": (87, 108), "dab": (174, 240), "tv": (470, 790)}
 # The French register has no power. A mast this high is taken as one of the big
 # sites (sources.EIRP_DBM), a lower one as a local transmitter.
 HIGH_MAST_M, LOW_MAST_DB = 50.0, -10.0
@@ -218,7 +218,8 @@ def austria(row: dict) -> list[dict]:
                 found = kind, [hz - half, hz + half]
     if not found:
         return []
-    programme, code = _text(row.get("programm_liste"), NAME), _text(row.get("funkst_rds"), 4)
+    programme = _text(row.get("programm_liste"), INFO).split("|")[0].strip()[:NAME]
+    code = _text(row.get("funkst_rds"), 4)
     out = {
         "kind": found[0], "lat": round(lat, 5), "lon": round(lon, 5),
         "name": _text(row.get("funkst_name"), NAME), "eirp_dbm": _eirp(kilowatts * 1000),
@@ -321,16 +322,32 @@ def _british(kind: str, row: list[str]) -> list[dict]:
     return [out]
 
 
-def britain(get: Callable, url: str, folder: Path) -> Iterator[list[dict]]:
-    place = "frequency", "lat", "long", "rdspi", "inuseerphp", "inuseerpvp"
-    with get(url) as stream:
-        for row in _table(stream, ",", "station", "site", *place):
-            yield _british("fm", row)
-    with get(OFCOM.format("dab")) as stream:
-        for row in _table(
-            stream, ",", "ensemble", "site", "freq", "lat", "long", "block", "inuseerptotal"
-        ):
-            yield _british("dab", row)
+BRITISH_TABLES = {
+    "fm": ("station", "site", "frequency", "lat", "long", "rdspi", "inuseerphp", "inuseerpvp"),
+    "dab": ("ensemble", "site", "freq", "lat", "long", "block", "inuseerptotal"),
+}
+
+
+def import_ofcom(folder: Path, data: bytes, now: float | None = None) -> dict:
+    """Read TxParamsVHF.csv or TxParamsDAB.csv; the other half that is kept stays."""
+    from .store import _write
+
+    tables = {}
+    for kind, columns in BRITISH_TABLES.items():
+        with contextlib.suppress(ValueError):  # not this one
+            tables[kind] = list(_table(io.BytesIO(data), ",", *columns))
+    if not tables:
+        raise ValueError("this is neither TxParamsVHF.csv nor TxParamsDAB.csv from Ofcom")
+    ((kind, rows), *_) = tables.items()
+    added = [e for row in rows for e in _british(kind, row)]
+    if not added:
+        raise ValueError("no usable transmitters in this file")
+    keep = emitters(folder, lambda e: e["kind"] != kind, only="gb-radio")
+    both = [{k: v for k, v in e.items() if k != "source"} for e in keep] + added
+    t = now if now is not None else time.time()
+    path = _path(folder, "gb-radio")
+    _write(path, {"id": "gb-radio", "time": t, "sites": len(both), "emitters": both})
+    return {"kind": "ofcom", "added": len(added), "total": len(both), "file": path.name}
 
 
 def _signed(text: str) -> float | None:
@@ -341,36 +358,33 @@ def _signed(text: str) -> float | None:
 
 @functools.lru_cache(1 << 12)
 def _french_band(low: str, high: str, unit: str) -> tuple[str, float, float] | None:
-    """(service, Hz, Hz) of what a site sends, None for links, company radio and reception."""
+    """(service, Hz, Hz) of what a site sends, None for links, company radio and reception.
+
+    Radio and TV are listed with the whole band they may use, base stations
+    with the operator's own part of it.
+    """
     scale = {"K": 1e-3, "M": 1.0, "G": 1e3}.get(unit.strip().upper()[:1])
     lo, hi = _number(low), _number(high)
     if scale is None or lo is None or hi is None or lo > hi:
         return None
     lo, hi = lo * scale, hi * scale
-    middle, width = (lo + hi) / 2, hi - lo
-    hz = round(middle, 4) * 1e6
-    if 87.5 <= middle <= 108 and width <= 0.5:
-        return "fm", hz - FM_HALF_HZ, hz + FM_HALF_HZ
-    if 174 <= middle <= 240 and width <= 2:
-        return "dab", hz - DAB_HALF_HZ, hz + DAB_HALF_HZ
-    if 470 <= middle <= 790 and 5 <= width <= 8.5:
-        return "tv", hz - 4e6, hz + 4e6
+    for kind, (low_mhz, high_mhz) in FRENCH_BROADCAST.items():
+        if (
+            low_mhz <= lo
+            and hi <= high_mhz
+            and lo < sources.BANDS[kind][0][1] / 1e6
+            and hi - lo > 1
+        ):
+            return kind, *sources.BANDS[kind][0]
     for low_mhz, high_mhz in MOBILE_MHZ.values():
         if low_mhz <= lo and hi <= high_mhz:
             return "mobile", round(lo * 1e6), round(hi * 1e6)
     return None
 
 
-def _band_names(kind: str, bands: list[list[float]]) -> str:
-    """What to call them: 95.65 MHz, 12A, channel 34, or 800, 900 MHz."""
+def _band_names(bands: list[list[float]]) -> str:
+    """What a base station's bands are called: 800, 900 MHz."""
     middles = [(lo + hi) / 2e6 for lo, hi in bands]
-    if kind == "fm":
-        return ", ".join(f"{m:g} MHz" for m in middles)
-    if kind == "dab":
-        blocks = (min(DAB, key=lambda b: abs(DAB[b] - m)) for m in middles)
-        return ", ".join(blocks)
-    if kind == "tv":
-        return ", ".join(f"channel {round((m - 306) / 8)}" for m in middles)
     names = [n for n, (lo, hi) in MOBILE_MHZ.items() if any(lo <= m <= hi for m in middles)]
     return ", ".join(map(str, names)) + " MHz"
 
@@ -420,6 +434,7 @@ def france(get: Callable, url: str, folder: Path) -> Iterator[list[dict]]:
         with archive:
             bits: dict[tuple, int] = {}
             sends: dict[str, int] = {}
+            lines: dict[tuple[str, str], int] = {}  # transmitters of a broadcast station
             columns = "stanmanfr", "bannbfdeb", "bannbffin", "banfgunite"
             for station, *band in _french_table(archive, "SUP_BANDE.txt", *columns):
                 if (known := _french_band(*band)) is None:
@@ -428,7 +443,10 @@ def france(get: Callable, url: str, folder: Path) -> Iterator[list[dict]]:
                 if bit > MAX_CHANNELS:
                     raise ValueError(f"the register holds more than {MAX_CHANNELS} channels")
                 sends[station] = sends.get(station, 0) | 1 << bit
-            yield from _french_sites(archive, list(bits), sends)
+                if known[0] != "mobile":
+                    at = station, known[0]
+                    lines[at] = lines.get(at, 0) + 1
+            yield from _french_sites(archive, list(bits), sends, lines)
 
 
 def _french_table(archive: zipfile.ZipFile, name: str, *columns: str) -> Iterator[list[str]]:
@@ -440,7 +458,7 @@ def _french_table(archive: zipfile.ZipFile, name: str, *columns: str) -> Iterato
 
 
 def _french_sites(
-    archive: zipfile.ZipFile, channels: list[tuple], sends: dict[str, int]
+    archive: zipfile.ZipFile, channels: list[tuple], sends: dict[str, int], lines: dict
 ) -> Iterator[list[dict]]:
     """One emitter per service of a place: the operators on one mast are one."""
     masts: dict[tuple[float, float], list] = {}
@@ -454,27 +472,30 @@ def _french_sites(
         lat, lon = -lat if ns.strip() == "S" else lat, lon if ew.strip() == "E" else -lon
         if not _inside(FRANCE, lat, lon):
             continue
-        mast = masts.setdefault((lat, lon), [0, 0, 0.0, _text(name, NAME)])
+        mast = masts.setdefault((lat, lon), [0, collections.Counter(), 0.0, _text(name, NAME)])
         mask = sends.pop(station)  # an installation on two masts of a site counts once
         mast[0] |= mask
-        mast[1] += any(channels[i][0] == "mobile" for i in _set_bits(mask))
+        for kind in {channels[i][0] for i in _set_bits(mask)}:
+            mast[1][kind] += lines.get((station, kind), 1)
         mast[2] = max(mast[2], _number(high) or 0.0)
-    for (lat, lon), (mask, operators, high, name) in masts.items():
+    for (lat, lon), (mask, count, high, name) in masts.items():
         services: dict[str, list] = {}
         for i in _set_bits(mask):
             kind, lo, hi = channels[i]
             services.setdefault(kind, []).append((lo, hi))
         site = []
         for kind, found in services.items():
-            bands = _joined(found) if kind == "mobile" else sorted(map(list, found))
+            bands = _joined(found)
             power = sources.EIRP_DBM[kind]
             if kind == "mobile":
-                power += round(10 * math.log10(operators), 1)
-            elif high < HIGH_MAST_M:
-                power += LOW_MAST_DB
+                power += round(10 * math.log10(count[kind]), 1)
+                info = _band_names(bands)
+            else:
+                power += LOW_MAST_DB if high < HIGH_MAST_M else 0
+                info = f"{count[kind]} {kind.upper()} transmitter{'s' * (count[kind] > 1)}"
             site.append(
                 {"kind": kind, "lat": lat, "lon": lon, "name": name, "eirp_dbm": power,
-                 "bands": bands, "info": _band_names(kind, bands)[:INFO]}
+                 "bands": bands, "info": info}
             )  # fmt: skip
         yield site
 
@@ -525,14 +546,6 @@ REGISTERS = {
         "boxes": AUSTRIA,
         "sites": _json("data", austria),
     },
-    "gb-radio": {
-        "title": "British FM and DAB+ transmitters",
-        "url": OFCOM.format("vhf"),
-        "credit": "Technical parameters for broadcast radio transmitters: © Ofcom",
-        "link": "https://www.ofcom.org.uk/tv-radio-and-on-demand/coverage-and-transmitters/radio-tech-parameters",
-        "boxes": BRITAIN,
-        "sites": britain,
-    },
     "fr-transmitters": {
         "title": "French radio, TV and mobile sites (60 MB)",
         "url": ANFR,
@@ -540,6 +553,13 @@ REGISTERS = {
         "link": "https://www.data.gouv.fr/datasets/551d4ff3c751df55da0cd89f",
         "boxes": FRANCE,
         "sites": france,
+    },
+    "gb-radio": {
+        "title": "British FM and DAB+ transmitters",
+        "credit": "Technical parameters for broadcast radio transmitters: © Ofcom",
+        "link": "https://www.ofcom.org.uk/tv-radio-and-on-demand/coverage-and-transmitters/radio-tech-parameters",
+        "boxes": BRITAIN,
+        "by_hand": "ofcom",  # the import type: its site answers browsers only
     },
 }
 
@@ -608,6 +628,11 @@ def fetch(
     from .store import _write
 
     path, register = _path(folder, ident), REGISTERS[ident]
+    if "by_hand" in register:
+        raise ValueError(
+            f"this register's site answers browsers only: download its files from "
+            f"{register['link']}, then `rfmap import {register['by_hand']} FILE`"
+        )
 
     @contextlib.contextmanager
     def get(url: str):
@@ -670,6 +695,7 @@ def status(
             **{k: r[k] for k in ("title", "credit", "link")},
             "here": None if lat is None or lon is None else _inside(r["boxes"], lat, lon),
             "kept": data is not None,
+            "by_hand": r.get("by_hand"),
         }
         if data is not None:
             age = (t - float(data.get("time") or 0)) / 86400
@@ -683,13 +709,15 @@ def status(
     return out
 
 
-def emitters(folder: Path, wanted: Callable[[dict], bool] | None = None) -> list[dict]:
+def emitters(
+    folder: Path, wanted: Callable[[dict], bool] | None = None, only: str | None = None
+) -> list[dict]:
     """The transmitters of the registers kept, marked with their register.
 
     `wanted` picks them one by one, so a whole country is never in memory.
     """
     out = []
-    for ident in REGISTERS:
+    for ident in (only,) if only else REGISTERS:
         found = []
         try:
             with open(_path(folder, ident), "rb") as f:

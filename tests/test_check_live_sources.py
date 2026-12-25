@@ -62,7 +62,7 @@ def test_all_sources_offline_warn_and_continue(offline, capsys):
         "SatNOGS ISS",
         "HearHam",
         "place search",
-        *("register " + n for n in live.registers.REGISTERS),
+        *("register " + n for n, r in live.registers.REGISTERS.items() if "url" in r),
         *(url.split("/")[2] for url in live.rf.OVERPASS_SERVERS),
         "copernicus GLO-90",
     ]:
@@ -73,7 +73,7 @@ def test_all_sources_offline_warn_and_continue(offline, capsys):
 
 @pytest.mark.parametrize("code,expected", [(408, 0), (429, 0), (503, 0), (404, 1)])
 def test_register_wrapped_http_error(offline, monkeypatch, code, expected):
-    urls = [r["url"] for r in live.registers.REGISTERS.values()]
+    urls = [r["url"] for r in live.registers.REGISTERS.values() if "url" in r]
 
     def open_request(request, **kwargs):
         if getattr(request, "full_url", None) in urls:

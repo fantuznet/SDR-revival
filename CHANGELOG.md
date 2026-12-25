@@ -49,10 +49,11 @@ cut one: [docs/releasing.md](docs/releasing.md).
   [#295](https://github.com/fantuznet/SDR-revival/issues/295)).
 
 - **RF map: French and British transmitters.** `rfmap register
-  fr-transmitters` reads every radio, TV and mobile site in France with its
-  exact bands (the register has no power), `gb-radio` the FM and DAB+
-  transmitters of the United Kingdom with power, station names and RDS codes.
-  The FM station finder uses the British names and codes too
+  fr-transmitters` reads every radio, TV and mobile site in France (the
+  register has no power). `rfmap import ofcom` reads the FM and DAB+
+  transmitters of the United Kingdom from the two files that Ofcom offers in
+  the browser, with power, station names and RDS codes. The FM station finder
+  uses those names and codes too
   ([docs/rf-map.md](docs/rf-map.md#official-registers),
   [#277](https://github.com/fantuznet/SDR-revival/issues/277)).
 
@@ -83,6 +84,14 @@ cut one: [docs/releasing.md](docs/releasing.md).
   the scan tries the next two, and a message names the tone's frequency ([#301](https://github.com/fantuznet/SDR-revival/issues/301)).
 - **Failed calibrations** leave one line with the reason in the service log
   ([#306](https://github.com/fantuznet/SDR-revival/issues/306)).
+- **RF map: Austrian stations** listed under two names no longer show both,
+  which kept the FM station finder from matching them by name.
+- **RF map docs** no longer say that power lines dominate on short wave: the
+  model's levels for them are too low
+  ([#333](https://github.com/fantuznet/SDR-revival/issues/333)), and towns are
+  noisier there than its curves
+  ([docs/rf-map.md](docs/rf-map.md#layers),
+  [#279](https://github.com/fantuznet/SDR-revival/issues/279)).
 - **Architecture drawing** no longer says that the box never transmits:
   transmitting is off by default and has a guard, but it exists.
 - **Demo website:** the overview no longer calls all its places made up, and
