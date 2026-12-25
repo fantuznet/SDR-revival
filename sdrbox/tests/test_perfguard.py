@@ -85,6 +85,77 @@ def test_a_faster_runner_is_not_a_regression():
     assert ok
 
 
+def vulkan_report(speed, rt, cost, *, channels=16, device="cpu"):
+    rep = report(speed=speed, label="ubuntu:26.04 x86-64")
+    rep["sdrdsp"]["cpu_level"] = "x86-64-v4"
+    rep["results"] = [
+        {
+            "area": "dsp",
+            "name": f"{channels} NBFM channels from 10 MS/s, FFT channelizer, GPU",
+            "accel": "vulkan",
+            "vulkan_type": device,
+            "realtime_x": rt,
+            "cpu_per_channel": cost,
+        }
+    ]
+    return rep
+
+
+def test_lavapipe_replays_quick_ci_failures_with_the_stored_limits():
+    # #250, jobs 159658438438 and 159421664910. The second is a legacy report.
+    current = vulkan_report(7.35, 1.33, 0.1264)
+    old = vulkan_report(7.174, 0.93, 0.0914, channels=32)
+    del old["results"][0]["vulkan_type"]
+    old["results"][0]["note"] = "GPU: llvmpipe (LLVM 22.1.2, 256 bits) (cpu)"
+    for rep, baseline in [
+        (current, vulkan_report(6.0745, 2.20, 0.0795)),
+        (old, vulkan_report(6.0745, 1.45, 0.0618, channels=32)),
+    ]:
+        ok, rows = perfguard.check([rep], perfguard.make_entry([baseline]))
+        assert ok and len(rows) == 2
+        assert all(r["status"] == "ok" for r in rows)
+
+
+def test_software_vulkan_keeps_raw_limits_and_hardware_keeps_cpu_scaling():
+    for count in (8, 16, 32):
+        entry = perfguard.make_entry([vulkan_report(5, 2, 0.1, channels=count)])
+        same = vulkan_report(9, 2, 0.1, channels=count)
+        ok, rows = perfguard.check([same], entry)
+        assert ok and all(r["delta"] == 0 for r in rows)
+        slow = vulkan_report(2, 1.19, 0.181, channels=count)
+        ok, rows = perfguard.check([slow], entry)
+        assert not ok and [r["status"] for r in rows] == ["fail", "fail"]
+        assert perfguard.check([slow, same], entry)[0]
+
+    physical = vulkan_report(4, 2, 0.1, device="discrete")
+    entry = perfguard.make_entry([physical])
+    assert perfguard.check([vulkan_report(2, 1, 0.2, device="discrete")], entry)[0]
+    # No usable common reference. Keep the ordinary per-run scaling.
+    for missing in (None, 0, True, "4", float("inf")):
+        assert perfguard.check([vulkan_report(2, 1, 0.2)], {**entry, "speed_index": missing})[0]
+
+
+def test_lavapipe_multirun_baseline_and_unmatched_cpu_level(tmp_path):
+    one = vulkan_report(5, 2, 0.1)
+    two = vulkan_report(10, 1.8, 0.11)
+    entry = perfguard.make_entry([one, two])
+    assert entry["speed_index"] == 5
+    ok, rows = perfguard.check([vulkan_report(7, 1.8, 0.11)], entry)
+    assert ok and all(abs(r["delta"]) < 1e-6 for r in rows)
+    path = tmp_path / "perf.json"
+    baseline = tmp_path / "base.json"
+    path.write_text(json.dumps(one))
+    assert run("perf", "baseline", str(path), "--baseline", str(baseline))[0] == 0
+    code, text = run("perf", "check", str(path), "--baseline", str(baseline))
+    assert code == 0 and "baseline speed index in both columns" in text
+    # AVX2 machines borrowing AVX-512 baselines must still scale to the reference.
+    slower = vulkan_report(2.5, 1, 0.2)
+    slower["sdrdsp"]["cpu_level"] = "x86-64-v3"
+    path.write_text(json.dumps(slower))
+    code, text = run("perf", "check", str(path), "--baseline", str(baseline))
+    assert code == 0 and "compared with" in text
+
+
 def test_regressions_fail():
     entry = perfguard.make_entry([report()])
     for bad in (report(rt=5.0), report(edge=40.0), report(samples=-1600)):

@@ -14,6 +14,11 @@ services:
     image: ghcr.io/sdr-enthusiasts/docker-tar1090:latest@sha256:089327c3a9d3ff191bda5079611004943e2e0de0bd60b98364e752d9c479c292
     container_name: tar1090
     restart: unless-stopped
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
     env_file: .env
     environment:
       - UPDATE_TAR1090=false        # no download at start: the pinned image is what runs

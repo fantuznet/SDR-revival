@@ -410,6 +410,23 @@ def test_page_and_traffic(box):
     assert [s["ident"] for s in past["layers"]["ais"]] == ["269000002"]
 
 
+def test_live_map_includes_same_tick_but_history_is_half_open(box, monkeypatch):
+    now = 1_800_000_000.0
+    monkeypatch.setattr(trafficmap, "time", SimpleNamespace(time=lambda: now))
+    store = box.manager.message_store
+    for i, ts in enumerate((now - 60, now, math.nextafter(now, math.inf)), 1):
+        store.add("ais", {"mmsi": i, "lat": 46.4, "lon": 6.5}, ts, "ais-catcher")
+
+    def tracks(**params):
+        response = box.get("/api/map/traffic", params={"layers": "ais", "window": 60, **params})
+        result = response.json()
+        assert result["until"] == now and result["since"] == now - 60
+        return {int(track["ident"]) for track in result["layers"]["ais"]}
+
+    assert tracks() == {1, 2}
+    assert tracks(until=now) == {1}
+
+
 def test_window_is_clamped_and_busy_window_noted(box, monkeypatch):
     monkeypatch.setattr(trafficmap, "MAX_ROWS", 2)
     st = box.manager.message_store

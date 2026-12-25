@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import http.client
 import json
 import math
 import os
@@ -27,6 +28,7 @@ MAX_SATELLITES = 24
 TTL = 6 * 3600
 COOLDOWN = 3
 FAILURE_COOLDOWN = 30
+UNAVAILABLE = 75  # Worker exit for a temporary failure, distinct from invalid data.
 
 
 class _NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -77,7 +79,11 @@ def _fetch(norad: int) -> str:
         stdout_limit=MAX_BYTES,
         stderr_limit=4096,
     )
-    if result.timed_out or result.error or result.returncode:
+    if result.timed_out:
+        raise TimeoutError
+    if result.returncode == UNAVAILABLE and not result.error:
+        raise ConnectionError
+    if result.error or result.returncode:
         raise ValueError
     return result.stdout
 
@@ -201,7 +207,7 @@ class Catalogue:
                         self._cache.popitem(last=False)
 
 
-if __name__ == "__main__":
+def _worker() -> int:
     try:
         identifier = os.environ.get("SDRBOX_SATNOGS_NORAD", "")
         if not 1 <= len(identifier) <= 9 or not identifier.isascii() or not identifier.isdecimal():
@@ -209,6 +215,16 @@ if __name__ == "__main__":
         number = int(identifier)
         if number == 0:
             raise ValueError
-        sys.stdout.buffer.write(_download(number))
-    except (ValueError, OSError):
-        sys.exit(1)
+        body = _download(number)
+    except urllib.error.HTTPError as exc:
+        return UNAVAILABLE if exc.code in (408, 429) or 500 <= exc.code < 600 else 1
+    except (OSError, http.client.IncompleteRead):
+        return UNAVAILABLE
+    except (ValueError, http.client.HTTPException):
+        return 1
+    sys.stdout.buffer.write(body)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(_worker())

@@ -17,6 +17,11 @@ with this repository's [docker-compose.yml](../openwebrx/docker-compose.yml).
 The sdrbox package creates it as group plugdev (mode 2775), so sdrbox, which
 runs as user `sdr`, can write the device list there.
 
+Docker rotates the receiver's console logs at 10 MiB and keeps up to
+three files. This applies when Compose creates or recreates the container.
+Plan for a brief interruption to listeners on the first update. If logs grow
+quickly, check the radio and driver versions before changing the limits.
+
 Coming from an older checkout that kept it in `openwebrx/data/`? Move it once:
 
 ```bash

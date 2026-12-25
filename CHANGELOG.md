@@ -11,7 +11,19 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 ## [Unreleased]
 
+- Nothing yet.
+
+## [0.22.0] - 2026-12-25
+
+[SDR box v0.22.0](docs/releases/v0.22.0.md) shows where an antenna hears
+signals in 3D, improves bladeRF reception and checks the OpenWebRX+ library
+before suggesting firmware changes.
+
 ### Added
+
+- The [full-duplex diagram](docs/bladerf.md#full-duplex-rxtx-cabling) shows
+  both bladeRF Classic and XB-200 jumpers, the TX load and RX antenna,
+  and when to connect external filters. Transmit controls are unchanged.
 
 - The gain launcher can calibrate RX DC offset for a verified local bladeRF
   Classic at station startup. The panel shows the last calibration per band.
@@ -74,6 +86,23 @@ cut one: [docs/releasing.md](docs/releasing.md).
   instead of once per radio. `GET /api/features` is unchanged.
 
 ### Fixed
+
+- `sdrbox firmware status` warns when the local OpenWebRX+ libbladeRF
+  package is too old or unknown and withholds risky upgrade commands
+  ([#258](https://github.com/fantuznet/SDR-revival/issues/258)).
+- OpenWebRX+ and tar1090 rotate Docker logs at 10 MB and keep at most three
+  files each after container recreation
+  ([#259](https://github.com/fantuznet/SDR-revival/issues/259)).
+- Live traffic includes messages stamped exactly at the current time.
+  Explicit history ranges still exclude the end time
+  ([#267](https://github.com/fantuznet/SDR-revival/issues/267)).
+- Software Vulkan benchmarks on matching profiles compare throughput and
+  CPU cost directly. A faster single-core FFT no longer creates an apparent
+  slowdown in these results
+  ([#250](https://github.com/fantuznet/SDR-revival/issues/250)).
+- The live data check warns about temporary outages by source. It still
+  fails on malformed responses and missing required data
+  ([#281](https://github.com/fantuznet/SDR-revival/issues/281)).
 
 - OpenWebRX+ can open a bladeRF that was just plugged in. Its container now
   reads the box's FPGA images; before, it had none and failed until another

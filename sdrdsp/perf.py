@@ -384,6 +384,7 @@ def bench_accel(scale: float) -> list[dict]:
                     if name == "vulkan"
                     else (f"CUDA: {cuda.get('name')}" if name == "cuda" else ""),
                     accel=name,
+                    **({"vulkan_type": gpu["type"]} if name == "vulkan" else {}),
                     **_cpu_per_channel(seconds, count),
                 )
             )

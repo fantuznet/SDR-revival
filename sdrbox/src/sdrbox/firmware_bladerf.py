@@ -42,11 +42,13 @@ import os
 import re
 import shlex
 import struct
+import subprocess
 import time
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from . import config as cfg
 from . import firmware as fw
 
 NUAND = "https://www.nuand.com"
@@ -731,6 +733,99 @@ X115_WARNING = (
     "See docs/firmware.md and issue #256."
 )
 
+# OpenWebRX+ shares USB and the host's FPGA files, but ships its own libbladeRF.
+# Debian uses Nuand release dates for libbladerf2, not the library's version.
+DEBIAN_LIBBLADERF = {
+    "0.2022.11": "2.4.1",
+    "0.2023.02": "2.5.0",
+    "0.2024.05": "2.5.0",
+    "0.2025.10": "2.6.0",
+}
+WEB_RX_QUERY_SECONDS = 5.0
+WEB_RX_REPLY_LIMIT = 128
+LARGE_PACKET_FX3 = "2.5.0"
+LARGE_PACKET_HOSTED = "0.16.0"
+LARGE_PACKET_LIBRARY = "2.6.0"
+
+
+def _container_library(runner: fw.Runner) -> str:
+    """Read the one local service's package metadata, never open a radio in it."""
+    # No station-supplied arguments, remote Docker context, shell or startup.
+    # Bound the process inside the container as well as the docker client.
+    command = [
+        "docker",
+        "--host",
+        "unix:///var/run/docker.sock",
+        "exec",
+        "--user",
+        "65534:65534",
+        "openwebrx",
+        "/usr/bin/timeout",
+        "-k",
+        "1s",
+        "2s",
+        "/usr/bin/dpkg-query",
+        "-W",
+        "-f=${db:Status-Status} ${Version}\\n",
+        "libbladerf2",
+    ]
+    try:
+        code, text = runner(command, WEB_RX_QUERY_SECONDS)
+    except (OSError, subprocess.TimeoutExpired):
+        return ""
+    if code or len(text) > WEB_RX_REPLY_LIMIT:
+        return ""
+    # Reject multiple answers, removed packages, release candidates and arbitrary logs.
+    match = re.fullmatch(r"installed (0\.[0-9]{4}\.[0-9]{2})-[0-9][a-zA-Z0-9.+~]*", text.strip())
+    return DEBIAN_LIBBLADERF.get(match[1], "") if match else ""
+
+
+def openwebrx_libraries(
+    conf: cfg.Config | None, serials: Sequence[str], runner: fw.Runner
+) -> dict[str, str]:
+    """Only local bladeRF stations. A missing key is unrelated, an empty value unknown."""
+    if conf is None:
+        return dict.fromkeys(serials, "")
+    matches = [
+        conf.devices[st.device].match for st in conf.stations.values() if st.run == "openwebrx"
+    ]
+    selectors = {
+        m.get("serial", "").lower()
+        for m in matches
+        if not m.get("node")
+        and not m.get("remote")
+        and (m.get("driver") == "bladerf" or (not m.get("driver") and m.get("serial")))
+    }
+    # An install by size can affect any matching board, even one currently unplugged.
+    used = [
+        s for s in serials if selectors and (not s or "" in selectors or s.lower() in selectors)
+    ]
+    return dict.fromkeys(used, _container_library(runner)) if used else {}
+
+
+def _web_warning(lib: str | None) -> str:
+    if lib is None or (lib and not fw._older(lib, LARGE_PACKET_LIBRARY)):
+        return ""
+    evidence = f"package indicates libbladeRF {lib}" if lib else "libbladeRF version unknown"
+    return (
+        f"OpenWebRX+ {evidence}. FX3 2.5.0+ changes USB packet sizes. "
+        "Older libraries can lose samples and log false overflows. Verify libbladeRF 2.6.0+ "
+        "and a matching SoapySDR module in the container before using this firmware "
+        "or hosted v0.16.0. See docs/firmware.md and issue #258."
+    )
+
+
+def _web_image_warning(
+    args, runner: fw.Runner, serial: str, target: BladeTarget, version: Version
+) -> str:
+    if target.name not in (FX3.name, HOSTED.name):
+        return ""
+    if fw._older(version.tag, LARGE_PACKET_FX3 if target.kind == "fx3" else LARGE_PACKET_HOSTED):
+        return ""
+    conf = fw.station_config(getattr(args, "config", None))
+    lib = openwebrx_libraries(conf, [serial], runner).get(serial)
+    return _web_warning(lib)
+
 
 def _affected_hosted(size: str, tag: str) -> bool:
     # The reported FPGA number alone cannot identify the build (#252).
@@ -754,6 +849,11 @@ def fx3_problem(target: BladeTarget, version: Version, firmware: str) -> str:
         return ""
     if not fw._older(firmware, version.fx3):
         return ""
+    if not fw._older(version.fx3, LARGE_PACKET_FX3):
+        return (
+            f"FPGA {version.tag} needs FX3 firmware {version.fx3} or later. This bladeRF has "
+            f"{firmware}. Check sdrbox firmware status before updating FX3."
+        )
     return (
         f"FPGA {version.tag} needs FX3 firmware {version.fx3} or later; this bladeRF has "
         f"{firmware}. Update that first: sdrbox firmware flash bladerf-fx3, then "
@@ -956,7 +1056,7 @@ def _fpga_advice(r: fw.Radio, newest: Version, pc: PcImage | None) -> tuple[str,
     return "", note
 
 
-def status_rows(radios: list[fw.Radio]) -> list[dict]:
+def status_rows(radios: list[fw.Radio], web_libs: dict[str, str] | None = None) -> list[dict]:
     rows = []
     for r in radios:
         if r.kind != "bladerf":
@@ -971,6 +1071,21 @@ def status_rows(radios: list[fw.Radio]) -> list[dict]:
             action = "update: sdrbox firmware flash bladerf-fx3"
         pc = pc_image(r.revision) if r.revision and r.firmware else None
         fpga_action, note = _fpga_advice(r, hosted, pc) if r.firmware else ("", "")
+        web_lib = (web_libs or {}).get(r.serial)
+        warning = _web_warning(web_lib)
+        fx3_versions = (r.firmware, fx3.tag)
+        fpga_versions = (r.fpga, hosted.tag, pc.tag if pc else "")
+        if (
+            warning
+            and r.firmware
+            and (
+                max(map(fw.version_key, fx3_versions)) >= fw.version_key(LARGE_PACKET_FX3)
+                or max(map(fw.version_key, fpga_versions)) >= fw.version_key(LARGE_PACKET_HOSTED)
+            )
+        ):
+            action = "check OpenWebRX+ compatibility first"
+            fpga_action = ""
+            note = f"{note} {warning}".strip()
         rows.append(
             {
                 "kind": "bladerf",
@@ -990,6 +1105,7 @@ def status_rows(radios: list[fw.Radio]) -> list[dict]:
                 "fpga_pc_file": str(pc.path) if pc else "",
                 "fpga_pc_version": pc.tag if pc else "",
                 "tools": r.tools,
+                "openwebrx_libbladerf": web_lib,
                 "usb": r.usb,
                 "in_use_by": r.users,
                 "clock": r.clock,
@@ -1150,6 +1266,9 @@ def cmd_load(args, out, runner, fetcher, sysfs, proc) -> int:
         radios, notes = fw.detect(runner, sysfs, proc)
         radio = pick(radios, args.serial, notes)
         img, warnings = _checked_image(args, target, radio, out, fetcher, "load")
+        web_warning = _web_image_warning(args, runner, radio.serial, target, img.version)
+        if web_warning:
+            warnings.append(web_warning)
     except (fw.FirmwareError, OSError, ValueError, KeyError) as exc:
         out.write(f"error: {exc}\n")
         return 1
@@ -1181,7 +1300,7 @@ def cmd_load(args, out, runner, fetcher, sysfs, proc) -> int:
                 f"Note: a {BOARD_OF.get(radio.revision, 'bladeRF')} reports {tag} as FPGA "
                 f"{said}, so that number does not change.\n"
             )
-        if not _affected_hosted(radio.revision, tag):
+        if not web_warning and not _affected_hosted(radio.revision, tag):
             out.write(
                 f"To keep {tag} after a replug: {INSTALL}{' --tag ' + tag if args.tag else ''}\n"
             )
@@ -1250,6 +1369,9 @@ def cmd_install(args, out, runner, fetcher, sysfs, proc) -> int:
         if radio and radio.revision == size:
             msg = fx3_problem(target, version, radio.firmware)
             warnings += [msg] if msg else []
+        # The installed file is shared by FPGA size, even when --serial picked that size.
+        if msg := _web_image_warning(args, runner, "", target, version):
+            warnings.append(msg)
     except (fw.FirmwareError, OSError, ValueError, KeyError) as exc:
         out.write(f"error: {exc}\n")
         return 1
@@ -1339,6 +1461,8 @@ def cmd_flash(args, out, runner, fetcher, ask, sysfs, proc) -> int:
         radios, notes = fw.detect(runner, sysfs, proc)
         radio = pick(radios, args.serial, notes)
         img, warnings = _checked_image(args, target, radio, out, fetcher, "flash")
+        if msg := _web_image_warning(args, runner, radio.serial, target, img.version):
+            warnings.append(msg)
     except (fw.FirmwareError, OSError, ValueError, KeyError) as exc:
         out.write(f"error: {exc}\n")
         return 1

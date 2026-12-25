@@ -21,6 +21,10 @@ runner is not read as a slower change. sdrdsp results with `realtime_x` and
 no guard of their own get one: realtime_x may drop 40 % after that scaling,
 cpu_per_channel may rise 80 %.
 
+Software Vulkan uses the same index on both sides of a like-for-like
+comparison. This compares raw performance while keeping the units of
+existing baselines. Cross-profile comparisons still adjust for the CPU.
+
 A guarded number with no baseline yet is listed as new (not a failure); a
 baselined number that disappears, or whose benchmark is skipped or broken,
 fails. Record new numbers with `sdrbox perf baseline` (the CI job summary
@@ -97,13 +101,32 @@ def metric_id(result: dict, field: str) -> str:
     return base if field == "value" else f"{base} :: {field}"
 
 
-def metrics(report: dict) -> dict[str, dict]:
+def _software_vulkan(result: dict) -> bool:
+    if result.get("area") != "dsp" or result.get("accel") != "vulkan":
+        return False
+    if "vulkan_type" in result:
+        return result["vulkan_type"] == "cpu"
+    # Earlier reports only label the type in "GPU: <device name> (<type>)".
+    note = result.get("note")
+    return isinstance(note, str) and note.startswith("GPU: ") and note.endswith(" (cpu)")
+
+
+def _reference_index(entry: dict | None) -> float | None:
+    index = (entry or {}).get("speed_index")
+    if isinstance(index, int | float) and not isinstance(index, bool) and 0 < index < float("inf"):
+        return index
+    return None
+
+
+def metrics(report: dict, *, vulkan_index: float | None = None) -> dict[str, dict]:
     """Every guarded number of a report: id -> {value, unit, guard} (value
     already scaled by the speed index where the guard says norm). Broken or
     skipped benchmarks map to {"missing": reason}."""
-    speed = (report.get("sdrdsp") or {}).get("speed_index") or 0
+    index = (report.get("sdrdsp") or {}).get("speed_index") or 0
     out: dict[str, dict] = {}
     for r in report.get("results", []):
+        # Lavapipe throughput does not track the single-core FFT speed index.
+        speed = vulkan_index if vulkan_index and _software_vulkan(r) else index
         guards = guards_of(r)
         if r.get("skipped") or r.get("error"):
             # Its numbers are gone; any baseline of this benchmark then fails.
@@ -124,11 +147,13 @@ def metrics(report: dict) -> dict[str, dict]:
     return out
 
 
-def best(reports: Sequence[dict], base: dict[str, dict]) -> dict[str, dict]:
+def best(
+    reports: Sequence[dict], base: dict[str, dict], *, vulkan_index: float | None = None
+) -> dict[str, dict]:
     """The best value of each number over several runs of the same commit."""
     merged: dict[str, dict] = {}
     for rep in reports:
-        for k, m in metrics(rep).items():
+        for k, m in metrics(rep, vulkan_index=vulkan_index).items():
             have = merged.get(k)
             if have is None or "missing" in have:
                 merged[k] = m
@@ -169,10 +194,13 @@ def _fmt(v: float) -> str:
     return f"{v:,.0f}" if a >= 1000 else f"{v:.1f}" if a >= 10 else f"{v:.3g}"
 
 
-def check(reports: Sequence[dict], entry: dict | None) -> tuple[bool, list[dict]]:
+def check(
+    reports: Sequence[dict], entry: dict | None, *, same_profile: bool = True
+) -> tuple[bool, list[dict]]:
     """Compare; rows of {id, status, baseline, now, low, high, unit, delta}."""
     base = (entry or {}).get("metrics", {})
-    now = best(reports, base)
+    index = _reference_index(entry) if same_profile else None
+    now = best(reports, base, vulkan_index=index)
     gone = {k: m["missing"] for k, m in now.items() if "missing" in m}
     rows = []
     for k in sorted(set(base) | set(now)):
@@ -262,9 +290,11 @@ def markdown(rows: Iterable[dict], key: str, entry: dict | None, report: dict) -
 def make_entry(reports: Sequence[dict], commit: str | None = None) -> dict:
     """A baseline entry from one or more runs (each number at its worst over
     the runs, so normal runner noise stays inside the tolerance)."""
+    speeds = [(r.get("sdrdsp") or {}).get("speed_index") for r in reports]
+    index = min((s for s in speeds if s), default=None)
     merged: dict[str, dict] = {}
     for rep in reports:
-        for k, m in metrics(rep).items():
+        for k, m in metrics(rep, vulkan_index=index).items():
             if "missing" in m:
                 continue
             have = merged.get(k)
@@ -276,15 +306,13 @@ def make_entry(reports: Sequence[dict], commit: str | None = None) -> dict:
                 kind == "max" and m["value"] > have["value"]
             ):
                 merged[k] = m
-    speeds = [(r.get("sdrdsp") or {}).get("speed_index") for r in reports]
-    speeds = [s for s in speeds if s]
     first = reports[0]
     return {
         "label": first.get("label"),
         "recorded": datetime.now(UTC).strftime("%Y-%m-%d"),
         "commit": commit or (first.get("host") or {}).get("commit"),
         "cpu": (first.get("host") or {}).get("cpu"),
-        "speed_index": min(speeds) if speeds else None,
+        "speed_index": index,
         "metrics": {
             k: {"value": round(m["value"], 6), "unit": m["unit"]} for k, m in sorted(merged.items())
         },
@@ -335,7 +363,7 @@ def cmd_check(args, out) -> int:
         return 2
     key = args.key or machine_key(reports[0])
     used, entry = find_entry(data, key, reports[0])
-    ok, rows = check(reports, entry)
+    ok, rows = check(reports, entry, same_profile=used == key)
     text = markdown(rows, key, entry, reports[0])
     if entry is not None and used != key:
         text += (
@@ -343,6 +371,10 @@ def cmd_check(args, out) -> int:
             f"recorded): compared with `{used}`, speeds scaled by the speed index. "
             "Record this machine too to compare like with like.\n"
         )
+    elif _reference_index(entry) and any(
+        _software_vulkan(r) for r in reports[0].get("results", [])
+    ):
+        text += "\nSoftware Vulkan rows use the baseline speed index in both columns.\n"
     if args.print_entry or entry is None:
         text += (
             "\n<details><summary>Baseline entry from this run</summary>\n\n```json\n"

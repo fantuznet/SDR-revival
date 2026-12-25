@@ -265,7 +265,36 @@ than the installed libbladeRF is refused unless you pass `--ignore-bundle`.
 Hosted v0.14.0 to v0.15.3 also need FX3 v2.4.0 or later on the board, and
 v0.16.0 needs v2.6.0 (libbladeRF's own compatibility table). `flash` refuses
 an FPGA image that is too new for the board's FX3 firmware, and `load` and
-`install` warn. Update the FX3 firmware first in that case.
+`install` warn. Check every program that uses the radio before updating FX3.
+
+### OpenWebRX+ and bladeRF updates
+
+OpenWebRX+ has its own libbladeRF. FX3 v2.5.0 and later use larger USB
+packets. In [issue 258](https://github.com/fantuznet/SDR-revival/issues/258)
+the host had libbladeRF 2.6.0, but OpenWebRX+ had 2.4.1. Audio and the
+waterfall worked while the receiver lost samples and logged false overflows.
+Before moving to FX3 v2.6.0 and hosted v0.16.0, check that the container
+also has libbladeRF 2.6.0 and a SoapySDR bladeRF module built against it.
+The [OpenWebRX+ image override](openwebrx-devices.md#fewer-restarts)
+keeps a locally rebuilt image in use across updates.
+
+For a bladeRF assigned to a local OpenWebRX+ station, even a manual one,
+`sdrbox firmware status` checks the installed Debian `libbladerf2` package
+once in the running `openwebrx` container. This local check also runs with
+`--offline`. It runs `dpkg-query` as an unprivileged user with a timeout.
+It never starts the container or opens a radio inside it. A stopped container,
+no Docker access or an unrecognised package gives an unknown version.
+Package metadata cannot verify which library or SoapySDR module is loaded.
+
+If the package is older or unknown and the current or proposed versions
+pose this risk, `status` shows the host's choices but withholds upgrade
+commands. In JSON, `openwebrx_libbladerf` is the version inferred from the
+package, an empty string for unknown or `null` for an unrelated radio.
+`flash`, `load` and `install` also warn before applying these images,
+including in a dry run. The warning leaves the usual checks and flash
+confirmation in place. A station matched by serial alone counts too.
+Since `install` changes a shared file for a whole FPGA size, it also
+considers configured radios that are currently unplugged.
 
 ### Which FPGA image the PC loads
 
