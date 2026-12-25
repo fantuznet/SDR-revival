@@ -71,6 +71,12 @@ def test_without_a_store(box):
     assert res["store"] is False and res["state"] == "unknown"
 
 
+@pytest.mark.parametrize("asked, used", [("0", 1), ("inf", 48), ("nan", 1), ("2.4", 2)])
+def test_any_period_becomes_one_the_check_can_do(box, asked, used):
+    res = box.get("/api/gpswatch?hours=" + asked)
+    assert res.status_code == 200 and res.json()["hours_back"] == used
+
+
 def test_an_answer_is_kept_for_a_while(box, monkeypatch):
     _fill(box.store)
     calls = []

@@ -64,12 +64,12 @@ def make_extension(args, config, manager):
         def __init__(self):
             self.slot = Slot()
             self.working = threading.Lock()
-            self.answers: dict[float, tuple[float, dict]] = {}  # hours -> (made at, answer)
+            self.answers: dict[int, tuple[float, dict]] = {}  # hours -> (made at, answer)
 
         def stop(self):
             self.slot.cancel()
 
-        def check(self, store, hours: float) -> dict:
+        def check(self, store, hours: int) -> dict:
             now = time.time()
             with tempfile.TemporaryDirectory(prefix="gps-watch-") as tmp:
                 path = Path(tmp) / "aircraft.jsonl"
@@ -89,7 +89,7 @@ def make_extension(args, config, manager):
 
             @app.get("/api/gpswatch")
             def watch(hours: float = 6.0):
-                hours = max(1.0, min(round(hours), MAX_HOURS)) if hours == hours else 6.0
+                hours = round(max(1.0, min(hours, MAX_HOURS)))  # also for nan and inf
                 store = getattr(manager, "message_store", None)
                 base = {"store": store is not None, "hours_back": hours}
                 if store is None:
