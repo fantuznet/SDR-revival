@@ -4,6 +4,7 @@ import json
 import os
 import shutil
 import subprocess
+import sys
 import textwrap
 import unittest
 from pathlib import Path
@@ -39,12 +40,21 @@ class StartRelease(unittest.TestCase):
         self.assertNotIn(": write", CHECK)
         self.assertIn("needs: check", WRITE)
         self.assertNotIn("uses:", WRITE)
+        self.assertIn('gh api --method POST "$repo/git/refs"', WRITE)
+        self.assertIn('gh workflow run release.yml --repo "$GITHUB_REPOSITORY" --ref "$TAG"', WRITE)
+        self.assertNotIn("--method PATCH", WRITE)
         pipeline = (WORKFLOWS / "release.yml").read_text(encoding="utf-8")
         self.assertIn("workflow_dispatch: {}", pipeline)
         self.assertIn(
             "if: github.ref_type == 'tag' && startsWith(github.ref, 'refs/tags/v')", pipeline
         )
 
+
+# Like the CI hardening tests, run the Ubuntu shell body on Linux only.
+# Git Bash in the Windows bundle is not the Actions runner's shell.
+@unittest.skipUnless(sys.platform.startswith("linux"), "the release job runs on Linux")
+@unittest.skipUnless(shutil.which("bash") and shutil.which("jq"), "bash and jq required")
+class StartReleaseShell(unittest.TestCase):
     def run_job(self, *, conclusion="success", head=SHA, success=False, **overrides):
         run = dict(head_sha=head, head_branch="main", event="push", conclusion=conclusion)
         env = dict(
@@ -60,12 +70,11 @@ class StartRelease(unittest.TestCase):
             TAG=TAG,
         )
         env.update(overrides)
-        if not shutil.which("bash") or not shutil.which("jq"):
-            self.skipTest("release shell fixtures require bash and jq")
         body = textwrap.dedent(WRITE.split("run: |\n", 1)[1])
         result = subprocess.run(
             ["bash", "-c", MOCK + body], env=env, capture_output=True, text=True, timeout=5
         )
+        self.assertIn("actions/workflows/ci.yml/runs?", result.stderr)
         self.assertEqual(result.returncode == 0, success, result.stderr)
         self.assertEqual("workflow run" in result.stderr, success, result.stderr)
         self.assertNotIn("PATCH", result.stderr)
