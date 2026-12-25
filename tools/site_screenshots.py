@@ -32,6 +32,8 @@ OUT = Path(__file__).resolve().parents[1] / "docs" / "img"
 # name, page, replay position (0-1000 on the slider, None: leave), extra steps
 SHOTS = [
     ("demo-dashboard", "dashboard/", None, []),
+    ("demo-real-map", "measured.html", None, []),
+    ("demo-real-3d", "dashboard/spectrum.html?capture=coverage-0", None, []),
     ("demo-tdoa", "tdoa.html", 610, ["#show-plan"]),
     ("demo-adsb", "adsb.html", 300, []),
     ("demo-signals", "signals.html", 1000, []),
@@ -58,6 +60,9 @@ class Card:
 
 CARDS = (
     Card("hero", "dashboard/spectrum.html", "#r3-gl", 700, "#r3-gl", scale=2.0),
+    Card("realmap", "measured.html", "#coverage-map", 780, "#coverage-map path", below=36),
+    Card("real3d", "dashboard/spectrum.html?capture=coverage-0", "#r3-gl", 760, "#r3-gl"),
+    Card("realgain", "measured.html", "#sweeps", 745, "#sweeps svg", window=820),
     Card("reception", "dashboard/spectrum.html", "#p-3d-reception-map", 1000, "#r3-gl"),
     Card("traffic", "dashboard/map.html", "", 1280),
     Card("rfmap", "dashboard/spectrum.html", "#rm-canvas", 620, "#rm-canvas"),
@@ -188,7 +193,10 @@ def main() -> None:
                 continue
             page.goto(f"{base}/{path}")
             page.wait_for_load_state("networkidle")
-            if path.startswith("dashboard"):
+            if "capture=" in path:
+                page.wait_for_selector("#r3-gl")
+                page.wait_for_timeout(3000)
+            elif path.startswith("dashboard"):
                 # Since the dashboard split into themed pages, Overview no
                 # longer loads the Tracking-only TDOA panel. Wait for content
                 # that belongs to the page this screenshot actually captures.

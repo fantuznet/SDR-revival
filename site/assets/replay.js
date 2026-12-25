@@ -164,7 +164,7 @@
     const bar = document.createElement("div");
     bar.id = "replay-bar";
     bar.style.cssText = "display:flex;gap:6px 12px;align-items:center;flex-wrap:wrap;padding:8px 24px;background:#2457c5;color:#fff;font:13px system-ui,sans-serif";
-    bar.innerHTML = `<b>Replay</b><span>The real dashboard on simulated radios: made-up traffic, names and places.</span>
+    bar.innerHTML = `<b>Simulated replay</b><span>The real dashboard on simulated radios: made-up traffic, names and places.</span>
       <span style="flex:1"></span><span id="replay-notice" hidden style="background:#fff;color:#1d2330;padding:2px 8px;border-radius:5px"></span>
       <span id="replay-clock"></span>
       <button id="replay-pause" style="font:inherit;padding:2px 10px;border-radius:5px;border:0;cursor:pointer">Pause</button>
@@ -188,6 +188,7 @@
       style.textContent = `#replay-bar button, #replay-bar select { min-height: 0; color: #1d2330; background: #fff; }
         #replay-bar span:nth-of-type(1) { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
         #replay-bar { flex-wrap: nowrap !important; } #replay-bar > * { flex: none; } #replay-bar span:nth-of-type(1) { flex: 0 1 auto; }
+        @media (max-width: 600px) { #replay-bar span:nth-of-type(1) { display: none; } }
         body { position: relative; height: calc(100% - 40px) !important; }
         .map-wrap { height: calc(100vh - var(--bar) - var(--nav) - 68px) !important; }`;
       document.head.append(style);

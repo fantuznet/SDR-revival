@@ -25,6 +25,10 @@ A website shows what the box does without a radio or an install:
 Maps use OpenStreetMap tiles when the browser can reach them and a plain
 grid otherwise (Leaflet 1.9.4 is in `site/vendor/`, no CDN).
 
+| Real antenna, on a map | The same antenna in 3D |
+| --- | --- |
+| ![Real coverage on a map](img/demo-real-map.png) | ![Real coverage in 3D](img/demo-real-3d.png) |
+
 | Dashboard replay | TDOA hunt |
 | --- | --- |
 | ![Dashboard replay](img/demo-dashboard.png) | ![TDOA hunt](img/demo-tdoa.png) |

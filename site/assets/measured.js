@@ -116,7 +116,7 @@ function gains(data) {
 function coverage(data) {
   $("coverage").hidden = false;
   $("coverage-place").textContent = data.place;
-  const map = makeMap($("coverage-map"), data.spot, 8), squares = L.layerGroup().addTo(map);
+  const map = makeMap($("coverage-map"), data.spot, 8).fitBounds(L.latLng(data.spot).toBounds(205e3)), squares = L.layerGroup().addTo(map);
   for (const km of [50, 100])
     L.circle(data.spot, {radius: km * 1000, fill: false, color: "#667085", weight: 1, interactive: false}).addTo(map);
   L.circleMarker(data.spot, {radius: 7, color: "#fff", weight: 2, fillColor: "#c4321b", fillOpacity: 1})

@@ -35,9 +35,9 @@
 
   <p class="note">The dashboard on this site is the real one, playing back a recorded session of
     <b>simulated</b> radios: signals, names and places are made up. What came from
-    <b>real radios</b> is on the page <a href="measured.html">Real measurements</a>, and nowhere else.</p>
+    <b>real radios</b> is marked so, and all of it is on the page <a href="measured.html">Real measurements</a>.</p>
 
-  <h2>Measured on real radios</h2>
+  <h2>Measured on real radios <span class="tag real">real</span></h2>
   <div class="grid four" id="real">
     <a class="card fact" href="measured.html#clocks">
       <b class="big">≤ 0.002 ppm</b>
@@ -53,7 +53,27 @@
     </a>
     <a class="card fact" href="measured.html#coverage" id="real-coverage" hidden>
       <b class="big" id="real-coverage-n"></b>
-      <span>Aircraft receptions of one real antenna, on a map and in the 3D view. The antenna's place is moved.</span>
+      <span>Aircraft positions from two radios, on a map and in 3D. The antenna is drawn away from its real place.</span>
+    </a>
+  </div>
+
+  <div class="grid" id="real-pictures" style="margin-top:14px" hidden>
+    <a class="card demo-card" href="measured.html#coverage">
+      <img data-card="realmap" alt="Blue squares around a mark: darker where a real antenna heard more aircraft">
+      <b>Where an antenna hears aircraft</b>
+      <span class="small muted">Three days of receptions with an RTL-SDR, added up in squares of 11 km.</span>
+    </a>
+    <a class="card demo-card" href="dashboard/spectrum.html?capture=coverage-0">
+      <img data-card="real3d" alt="The same receptions as a wall of covered space around the antenna, red where something near it blocks the view">
+      <b>The same antenna in 3D</b>
+      <span class="small muted">In the dashboard's own view, with what limits each direction: turn it, look from
+        above or from the side.</span>
+    </a>
+    <a class="card demo-card" href="measured.html#sweep">
+      <img data-card="realgain" alt="Noise floor of three radios rising with their gain">
+      <b>What more gain does</b>
+      <span class="small muted">The noise of an Airspy R2, a HackRF One and a bladeRF x115 at every gain step, on
+        six bands.</span>
     </a>
   </div>
 
@@ -245,7 +265,7 @@ python3 tools/make_site.py --out _site && python3 -m http.server -d _site 8000</
     if (b.experiments) $("experiments").textContent = b.experiments;
     if (b.coverage) {
       $("real-coverage-n").textContent = b.coverage.receptions.toLocaleString("en");
-      $("real-coverage").hidden = false;
+      $("real-coverage").hidden = $("real-pictures").hidden = false;
     }
   }).catch(() => {});
 </script>
