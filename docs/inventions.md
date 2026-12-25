@@ -1063,6 +1063,9 @@ the battery voltage, and the temperature once the calibration is complete. A
 live watch keeps the calibration from block to block. Each position goes to
 the [Map](traffic-map.md) and to [Tracks](tracks.md) like any other decode.
 
+MeteoSwiss [flies the RS41](https://opendatadocs.meteoswiss.ch/b-data-atmosphere/b1-radio-sounding)
+from Payerne since 2018 and launches at 11:00 and 23:00 UTC.
+
 **Limits.** Only the RS41 is read. Graw DFM and Meteomodem M10/M20 sondes,
 which some countries use, are not. Humidity and pressure are not computed.
 The military RS41-SGM encrypts its position and measurements: it is listed by

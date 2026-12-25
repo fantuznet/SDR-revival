@@ -31,7 +31,7 @@ profiles:
 presets:
   - {name: ADS-B aircraft, freq: 1090M, how: "decoder readsb (RTL-SDR Blog V3 with bias tee LNA)"}
   - {name: Radiosondes, freq: 400M-406M, how: "experiment radiosonde (RS41), profile radiosonde",
-     note: "MeteoSwiss launches from Payerne twice a day"}
+     note: "MeteoSwiss launches an RS41 from Payerne at 11:00 and 23:00 UTC"}
   - {name: Weather satellites (Meteor-M LRPT), freq: 137.9M, how: "recorder on a satellite schedule"}
   - {name: Sensors on 433 and 868 MHz, freq: 433.92M, how: "decoder rtl_433"}
   - {name: APRS, freq: 144.8M, how: "decoder direwolf"}

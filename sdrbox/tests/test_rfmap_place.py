@@ -59,7 +59,7 @@ def test_no_more_than_one_question_a_second(box, monkeypatch):
     monkeypatch.setattr(rfmap, "PLACE_PAUSE_S", 0.3)
     assert ask(client, "one").status_code == ask(client, "two").status_code == 200
     (first, _), (second, _) = asked
-    assert second - first >= 0.3
+    assert second - first >= 0.3 - 0.016  # Windows counts time in steps of 15.6 ms
     assert ext.place_gate.acquire(blocking=False)  # somebody else is asking
     try:
         assert ask(client, "three").status_code == 429
