@@ -188,8 +188,8 @@ TIPS: dict[str, str] = {
     "Many repeaters transmit only while somebody talks: let it run for a while, or record "
     "during a conversation.",
     "radiosonde": "Most stations launch about an hour before 00 and 12 UTC. A balloon at 30 km is "
-    "heard over 300 km away. The temperature needs calibration values the sonde sends over 51 "
-    "seconds. sondehub.org shows what is in the air now.",
+    "heard over 300 km away. The temperature of a Vaisala RS41 needs calibration values that "
+    "arrive over 51 seconds. sondehub.org shows what is in the air now.",
     "fm-stations": "A strong local station can overload the receiver: lower the gain if names are "
     "missing. Fetch the transmitter register on the RF map for the distance to each site. "
     "--set far=250 is the distance (km) from which a station counts as distant.",

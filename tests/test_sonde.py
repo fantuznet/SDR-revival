@@ -217,7 +217,7 @@ def test_frames_come_out_of_the_signal(drift_ppm, offset_hz):
 
 def test_a_weak_signal_is_still_repaired():
     frames = [synth.frame(_sent(), n) for n in range(10)]
-    x = synth.modulate(frames, RATE, snr_db=9, seed=4)
+    x = synth.modulate(frames, RATE, snr_db=8, seed=4)
     read = [rs41.read(b.raw) for b in receiver.frames(x, RATE)]
     whole = [f for f in read if f and f.repaired is not None]
     assert len(whole) >= 9

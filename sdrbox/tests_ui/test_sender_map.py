@@ -101,3 +101,49 @@ def test_absent_or_malformed_focus_leaves_a_usable_map(page, server):
     page.locator("#list-body tr", has_text="HB9DMO-9").click()
     expect(page.locator("#detail")).to_contain_text("HB9DMO-9")
     expect(page.locator("#focus-note")).to_be_hidden()
+
+
+def test_a_balloon_shows_where_it_will_land(page, server):
+    log_in(page)
+    page.evaluate(
+        """localStorage.setItem("sdrbox.map", JSON.stringify({layers:{sats:false, nodes:false},
+            basemap:"off", overlays:{night:false, rings:false, labels:false}}))"""
+    )
+    now = time.time()
+    landing = {
+        "lat": 42.0, "lon": -1.4, "radius_km": 6.5, "time": now + 1800, "phase": "climbing",
+        "km": 12.3, "bearing": 88, "burst_m": 30000, "path": [[42.0, -1.0], [42.0, -1.2], [42.0, -1.4]],
+    }  # fmt: skip
+    track = {
+        "id": "other:S1234567",
+        "layer": "other",
+        "ident": "S1234567",
+        "stations": ["simulated"],
+        "count": 2,
+        "points": [[now - 60, 42, -0.99, 9000], [now - 5, 42, -1, 8600]],
+        "landing": landing,
+    }
+    traffic = {"until": now, "since": now - 3600, "window": 3600, "layers": {"other": [track]}}
+    page.route("**/api/map/traffic?*", lambda route: route.fulfill(json=traffic))
+    page.goto(server["url"] + "/map?focus=other%3AS1234567#42,-1.2,10")
+    detail = page.locator("#detail")
+    expect(detail).to_contain_text("Expected landing")
+    expect(detail).to_contain_text("42.0000, -1.4000")
+    expect(detail).to_contain_text("within 6.5 km")
+    expect(detail).to_contain_text("12.3 km, 88° from the box")
+    expect(detail).to_contain_text("if it bursts at 30 km")
+    when = page.evaluate(
+        "t => new Date(t * 1000).toLocaleTimeString([], {hour: '2-digit', minute: '2-digit'})",
+        landing["time"],
+    )
+    expect(detail).to_contain_text(when)
+    # The way down is drawn west of the balloon, where it has not been.
+    page.wait_for_function(
+        """() => {
+        const c = document.querySelector("#map"), d = c.width / c.clientWidth;
+        const row = c.getContext("2d").getImageData(c.width / 2 - 60 * d, c.height / 2, 60 * d, 1).data;
+        return row.some((v, i) => i % 4 === 3 && v);
+    }"""
+    )
+    page.locator("#time").fill("990")  # the past needs no forecast
+    expect(detail).not_to_contain_text("Expected landing")

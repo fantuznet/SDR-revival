@@ -37,6 +37,16 @@ cut one: [docs/releasing.md](docs/releasing.md).
 - **Clock reference: read by itself.** A free HackRF or Airspy is read shortly
   after it is plugged in and when the panel opens, so the state is no longer
   unknown until someone presses **Probe** ([#292](https://github.com/fantuznet/SDR-revival/issues/292)).
+- **Weather balloons: more makes and measurements.** The `radiosonde`
+  experiment now also reads Graw DFM and Meteomodem M10 and M20 sondes, tested
+  on published recordings of real balloons. The Vaisala RS41 gains humidity
+  and pressure ([docs/inventions.md](docs/inventions.md#radiosonde),
+  [#295](https://github.com/fantuznet/SDR-revival/issues/295)).
+- **Weather balloons: where they land.** The map draws the expected landing of
+  a balloon with its uncertainty, from the winds the balloon measured itself.
+  Tested on made-up flights only
+  ([docs/traffic-map.md](docs/traffic-map.md#weather-balloons),
+  [#295](https://github.com/fantuznet/SDR-revival/issues/295)).
 
 ### Changed
 

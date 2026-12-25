@@ -1042,42 +1042,73 @@ receive. A balloon at 20 km is above the horizon for 500 km around, so one
 antenna hears several stations. People follow them and collect the sonde
 where it lands.
 
-**Signal.** The Vaisala RS41 sends 4800 bit/s GFSK: frames of 320 bytes, two
-interleaved Reed-Solomon words that repair up to 12 broken bytes each, and
-blocks with their own CRC-16 for status, GPS and measurements. The calibration of the
-thermometer arrives 16 bytes at a time, so a full set takes 51 seconds.
+**Signal.** Four families of sondes are read, each with its own frame:
+
+| Sonde | On the air | Protection | Calibration |
+| --- | --- | --- | --- |
+| Vaisala RS41 | 4800 bit/s GFSK, 320 bytes a second | two interleaved Reed-Solomon words repair up to 12 broken bytes each, and every block has a CRC-16 | sent 16 bytes at a time: a full set takes 51 seconds |
+| Graw DFM-06, DFM-09, DFM-17 and PS-15 | 2500 bit/s Manchester-coded, a frame every 0.224 s | Hamming code, one wrong bit in each 8 | sent in turn with the measurements |
+| Meteomodem M10 | 9600 bit/s Manchester-coded | a checksum, no repair | none needed: a thermistor |
+| Meteomodem M20 | 9600 bit/s Manchester-coded | a checksum, no repair | none needed: a thermistor |
 
 ```mermaid
 flowchart LR
     rec["band slice<br/>400-406 MHz"] --> scan["narrow signals<br/>above the noise"]
-    scan --> fsk["GFSK 4800 bit/s,<br/>frame header"]
-    fsk --> rs["Reed-Solomon<br/>and CRC checks"]
-    rs --> gps["GPS block:<br/>position, speed"]
-    rs --> cal["status blocks:<br/>calibration"]
+    scan --> fsk["bits of each make,<br/>frame header"]
+    fsk --> rs["repair and<br/>checksums"]
+    rs --> gps["GPS:<br/>position, speed"]
+    rs --> cal["measurements,<br/>calibration"]
     gps --> wind["height, climb,<br/>wind"]
-    cal --> temp["temperature"]
+    cal --> temp["temperature,<br/>humidity, pressure"]
     wind & temp --> map["map, Tracks,<br/>message log"]
+    wind --> land["expected<br/>landing"]
 ```
 
-**What it reads.** Every RS41 in the slice at once: serial number, model,
+**What it reads.** Every sonde in the slice at once: serial number, model,
 position, height, climb, the wind (the balloon drifts with the air, so its
-speed over the ground is the wind at that height), the number of satellites,
-the battery voltage, and the temperature once the calibration is complete. A
-live watch keeps the calibration from block to block. Each position goes to
-the [Map](traffic-map.md) and to [Tracks](tracks.md) like any other decode.
+speed over the ground is the wind at that height) and the temperature. The
+RS41 adds the number of satellites, the battery voltage, the humidity, and the
+pressure when it carries that sensor. The M20 adds the pressure and the newer
+DFM the battery voltage. A live watch keeps the calibration, and the halves of
+a DFM's serial number, from block to block. A DFM is listed without a name
+until its serial number is complete, which takes up to 15 seconds. Each
+position goes to the [Map](traffic-map.md) and to [Tracks](tracks.md) like any
+other decode.
+
+**Where it lands.** The map shows the expected landing: a dashed line, a cross
+and a circle. The way down goes through the winds that the balloon itself
+measured on the way up, or the last ones where it has none. A climbing balloon
+is taken to burst at 30 km, give or take 4 km. The parachute falls at 5 m/s
+near the ground, give or take 1.5 m/s, and faster in thin air; once the sonde
+falls, its own speed replaces the guess. The circle holds the landings of all these
+guesses. It is wide before the burst and shrinks on the way down. The height
+of the ground is not looked up: the forecast ends at the height where the box
+first heard the balloon if that was below 1500 m, and else at sea level. In the
+mountains the sonde comes down earlier than shown.
 
 MeteoSwiss [flies the RS41](https://opendatadocs.meteoswiss.ch/b-data-atmosphere/b1-radio-sounding)
 from Payerne since 2018 and launches at 11:00 and 23:00 UTC.
 
-**Limits.** Only the RS41 is read. Graw DFM and Meteomodem M10/M20 sondes,
-which some countries use, are not. Humidity and pressure are not computed.
-The military RS41-SGM encrypts its position and measurements: it is listed by
+**Limits.** Humidity is not computed for the DFM, M10 and M20, nor pressure
+for the DFM and M10. Other makes (iMet, LMS6, MRZ, MTS01) are not read. The
+military RS41-SGM encrypts its position and measurements: it is listed by
 serial number as encrypted, and nothing here tries to open it.
 
-**Evidence.** CI reads three [published recordings](https://github.com/rs1729/RS)
-of real balloons: every frame of two RS41-SG (60 and 120 frames), and 41
-frames of an encrypted RS41-SGM that match another decoder's published bytes.
-Not tried on the box's own antennas yet.
+**Evidence.** CI reads published recordings of real balloons:
+
+- three RS41 [from rs1729/RS](https://github.com/rs1729/RS): every frame of two
+  RS41-SG (60 and 120 frames), and 41 frames of an encrypted RS41-SGM that
+  match another decoder's published bytes;
+- two DFM-06 in one recording from the same place, at the positions the
+  reference decoder gives;
+- a DFM-09, an M10 and an M20 [from airframes.io](https://github.com/airframesio/xng/releases/tag/bench-fixtures-v1).
+  The M10 was recorded without a GPS fix, so its position is only checked on
+  made-up signals.
+
+The RS41 humidity is within 1.5 % relative humidity of eight published values
+of [another decoder](https://github.com/SondeFox/libsonde). The landing
+forecast is checked on made-up flights only. Nothing was tried on the box's own
+antennas yet.
 
 ```sh
 python3 -m sdrdsp invent demo radiosonde
@@ -1088,7 +1119,7 @@ python3 -m sdrdsp invent run radiosonde /srv/sdr/balloons.sigmf-meta
 
 `sdrdsp hub fetch sondehub` tells which balloons are in the air now, to compare.
 
-**References.** [RS41 frame format (bazjo)](https://github.com/bazjo/RS41_Decoding) · [rs1729/RS (radiosonde decoders)](https://github.com/rs1729/RS) · [SondeHub (balloons in the air now)](https://sondehub.org/)
+**References.** [RS41 frame format (bazjo)](https://github.com/bazjo/RS41_Decoding) · [CUSF landing predictor](https://github.com/jonsowman/cusf-standalone-predictor) · [rs1729/RS (radiosonde decoders)](https://github.com/rs1729/RS) · [SondeHub (balloons in the air now)](https://sondehub.org/)
 
 <a id="fm-stations"></a>
 
@@ -1846,7 +1877,7 @@ python3 -m sdrdsp invent run fuzz meteors --set seed=7
 
 | Idea | Why it is fun | Inv | Use | Diff | What it needs |
 | --- | --- | --- | --- | --- | --- |
-| Other weather balloons, and where they land | Graw DFM and Meteomodem M10/M20 balloons fly over some countries; a landing prediction tells where to look | 3 | 4 | 3 | Two more frame formats in `sdrdsp.sonde`; wind by height from the balloon's own climb |
+| Landing on real ground | The balloon landing forecast ends at the launch height or sea level; the terrain files of the [3D reception map](reception-3d.md) know the hill it comes down on | 2 | 3 | 2 | A height lookup at the end of the forecast in `sdrbox.landing` |
 | AIS on the lake | Passenger steamers and other boats on a map | 2 | 3 | 1 | AIS-catcher on a free RTL, 162 MHz |
 | GPS noise floor watch | Jamming on the ground nearby shows as a raised L1 noise floor, where [aircraft](#gps-watch) see only what reaches the sky | 4 | 4 | 3 | Airspy or HackRF at 1575.42 MHz with an active GPS antenna, `noisemap` over time |
 | Aircraft position integrity | Compare an aircraft's claimed position with its multilateration fix | 4 | 3 | 4 | `sdrdsp adsb-sync` with three nodes already does the timing; OpenSky (`sdrdsp hub fetch opensky`) as a second opinion |
