@@ -130,9 +130,9 @@ def read_jsonl(path: str | Path) -> list[dict]:
 
 
 def rounded(obj, digits: int = 3):
-    """JSON-friendly copy: numpy scalars to Python, floats rounded."""
+    """JSON-friendly copy: numpy scalars to Python, floats rounded (a position to a metre)."""
     if isinstance(obj, dict):
-        return {k: rounded(v, digits) for k, v in obj.items()}
+        return {k: rounded(v, max(digits, 5 * (k in ("lat", "lon")))) for k, v in obj.items()}
     if isinstance(obj, list | tuple):
         return [rounded(v, digits) for v in obj]
     if isinstance(obj, np.ndarray):
@@ -144,6 +144,46 @@ def rounded(obj, digits: int = 3):
     if isinstance(obj, float):
         return round(obj, digits) if math.isfinite(obj) else None
     return obj
+
+
+def aircraft_snapshots(path: str | Path) -> list[dict]:
+    """readsb's aircraft.json: one file, a folder of them, or a log with one per line."""
+    p = Path(path)
+    files = sorted(p.glob("*.json")) if p.is_dir() else [p]
+    snaps = []
+    for f in files:
+        text = f.read_text(errors="replace")
+        lines = text.splitlines() if f.suffix != ".json" else [text]
+        for line in lines:
+            line = line.strip()
+            if not line.startswith("{"):
+                continue
+            try:
+                snap = json.loads(line)
+            except json.JSONDecodeError:
+                continue
+            if isinstance(snap, dict) and isinstance(snap.get("aircraft"), list):
+                snaps.append(snap)
+    return snaps
+
+
+def home_of(opts: dict) -> tuple[float, float] | None:
+    """The antenna's place: the option home=LAT:LON, else the box's own, else None."""
+    from .. import site
+
+    text = opts.get("home")
+    if text is None:
+        try:
+            return site.resolve()
+        except (SystemExit, ValueError):
+            return None
+    try:
+        lat, lon = (float(v) for v in str(text).split(":"))
+    except ValueError:
+        raise ValueError("home must be LAT:LON in degrees, such as 46.5:7.0") from None
+    if not (-90 <= lat <= 90 and -180 <= lon <= 180):
+        raise ValueError("home must be LAT:LON in degrees, such as 46.5:7.0")
+    return lat, lon
 
 
 def read_csv2(path: str | Path) -> tuple[np.ndarray, np.ndarray]:

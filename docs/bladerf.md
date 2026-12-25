@@ -37,6 +37,15 @@ program that does not ask for the XB-200 then hears next to nothing at
 OpenWebRX+ and other programs, keep `xb200=auto` set on every band, or
 unplug the bladeRF once.
 
+## Pick an FPGA image that keeps receiving
+
+A bladeRF 1 (x40, x115) stops receiving within a second with the hosted FPGA
+images v0.14.0 to v0.15.3, and v0.14.0 is the one Debian 13 installs.
+`sdrbox firmware status` names the image your PC loads and prints the command
+that replaces it: v0.11.1 with Debian's own libbladeRF 2.5.0, v0.16.0 with
+libbladeRF 2.6.0. Details and measurements are in
+[Which FPGA image the PC loads](firmware.md#which-fpga-image-the-pc-loads).
+
 ## Full-duplex RX/TX cabling
 
 ![USB at the top. Orange TX from J54 to J1, output J2. Green RX into J12, J3 to J53.](images/hardware/bladerf-xb200-duplex.svg)

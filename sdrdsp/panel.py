@@ -404,6 +404,15 @@ def rfmap(
     }
 
 
+def rfmap_place(a) -> dict:
+    from .rfmap import places
+
+    try:
+        return {"places": places.search(a.name), "credit": places.CREDIT}
+    except ValueError as exc:
+        raise PanelError(str(exc)) from None
+
+
 def rfmap_data(a) -> dict:
     """The RF map store from the dashboard: what is kept, get an area, import
     a file, forget one, or the Overpass query for an offline box."""
@@ -756,6 +765,8 @@ def main(argv: list[str] | None = None) -> int:
     sub = p.add_subparsers(dest="what", required=True)
     sub.add_parser("catalogue")
     sub.add_parser("rfmap-hearham")
+    place = sub.add_parser("rfmap-place")
+    place.add_argument("--name", required=True, help="asked of OpenStreetMap's Nominatim")
     d = sub.add_parser("demo")
     d.add_argument("name")
     d.add_argument("--seed", type=int, default=1)
@@ -960,6 +971,8 @@ def _answer(a) -> dict:
             ) from None
         except ValueError as exc:
             raise PanelError(str(exc)) from None
+    elif a.what == "rfmap-place":
+        out = rfmap_place(a)
     elif a.what == "rfmap-hearham":
         from .rfmap import hearham
 

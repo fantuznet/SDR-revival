@@ -107,7 +107,7 @@ re-implemented here. Configure them in their tools:
 | Platform | Data | How |
 | --- | --- | --- |
 | airplanes.live, adsb.lol, ADS-B Exchange | ADS-B and Mode S from readsb | a readsb `--net-connector` to the feeder's address ([adsb.md](adsb.md)); MLAT clients from the same feeders |
-| SondeHub | radiosonde positions, temperature, humidity | radiosonde_auto_rx's built-in SondeHub upload ([ideas.md](ideas.md)) |
+| SondeHub | radiosonde positions, temperature, humidity | radiosonde_auto_rx's built-in SondeHub upload; the box's own [balloon decoder](inventions.md#radiosonde) does not upload |
 | SatNOGS | satellite observations, waterfalls, decoded frames | the SatNOGS client with a station registered on network.satnogs.org |
 | PSKReporter | FT8, FT4, WSPR spots | WSJT-X's "Enable PSK Reporter Spotting" |
 | Blitzortung | lightning stroke times | needs their GPS-timed hardware; the `sferics` experiment is a stand-alone cousin |

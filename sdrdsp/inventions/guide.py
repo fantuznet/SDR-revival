@@ -47,6 +47,16 @@ FREQS: dict[str, list[tuple[float, str]]] = {
         (145.7e6, "145.6-145.8 MHz: amateur 2 m repeater outputs"),
         (460e6, "440-470 MHz: company networks"),
     ],
+    "radiosonde": [
+        (403e6, "the middle of 400-406 MHz: most services use 402 to 405 MHz"),
+        (401.5e6, "400.2-402.8 MHz with a 2.4 MS/s receiver"),
+        (405e6, "403.8-406.2 MHz with a 2.4 MS/s receiver"),
+    ],
+    "fm-stations": [
+        (98e6, "the middle of the FM band, 87.5-108 MHz"),
+        (88.7e6, "87.5-89.9 MHz: long-distance stations show here first in summer"),
+        (106.8e6, "105.6-108 MHz: the top of the band"),
+    ],
     "doppler-pass": [
         (145.825e6, "ISS APRS digipeater"),
         (437.8e6, "amateur satellite beacons (435-438 MHz)"),
@@ -108,6 +118,7 @@ FREQS: dict[str, list[tuple[float, str]]] = {
     "gain-linearity": [(144.3e6, "a carrier stepped by an attenuator, e.g. 144.3 MHz")],
     "talk-o-meter": [(98.0e6, "any FM broadcast station (87.5-108 MHz): give its frequency")],
     "sky-bingo": [(1090e6, "ADS-B / Mode S (readsb)")],
+    "gps-watch": [(1090e6, "ADS-B / Mode S (readsb)")],
     "band-music": [
         (98.0e6, "the FM broadcast band, a 2.5 MHz slice"),
         (145.0e6, "the 2 m band (repeaters play staccato)"),
@@ -125,6 +136,8 @@ GET: dict[str, str] = {
     "trunk-id": "python3 -m sdrdsp record rtlsdr 446.00625M --rate 1.024M --channel 96k --seconds 30",
     "tetra": "python3 -m sdrdsp record hackrf 420M --rate 10M --seconds 4",
     "dmr": "python3 -m sdrdsp record rtlsdr 438.8M --rate 2.4M --seconds 4",
+    "radiosonde": "python3 -m sdrdsp record hackrf 403M --rate 8M --seconds 10",
+    "fm-stations": "python3 -m sdrdsp record hackrf 98M --rate 20M --seconds 3",
     "doppler-pass": "python3 -m sdrdsp record rtlsdr 145.825M --rate 1.024M --channel 48k --seconds 600",
     "sid": "python3 -m sdrdsp record rtlsdr 23.4k --setting direct_samp=2 --rate 1.024M --channel 48k --seconds 3600",
     "sferics": "python3 -m sdrdsp record rtlsdr 10k --setting direct_samp=2 --rate 1.024M --channel 96k --seconds 600",
@@ -154,6 +167,7 @@ GET: dict[str, str] = {
     "gain-linearity": "a CSV you write while stepping the attenuator: input_db,output_dbfs,gain",
     "talk-o-meter": "python3 -m sdrdsp record hackrf 98.0M --rate 2M --channel 250k --seconds 600",
     "sky-bingo": "readsb's aircraft.json snapshots (the sdrbox adsb station writes them)",
+    "gps-watch": "readsb's aircraft.json snapshots (the sdrbox adsb station writes them)",
     "band-music": "python3 -m sdrdsp record airspy 98M --rate 2.5M --seconds 30, or hackrf_sweep -f 2400:2500 -w 500000 -N 120 > sweep.csv",
     "fuzz": "nothing: it makes its own inputs (sdrdsp invent run fuzz all)",
 }
@@ -173,6 +187,12 @@ TIPS: dict[str, str] = {
     "dmr": "Never content: no voice, no messages, no radio or talkgroup numbers, no decryption. "
     "Many repeaters transmit only while somebody talks: let it run for a while, or record "
     "during a conversation.",
+    "radiosonde": "Most stations launch about an hour before 00 and 12 UTC. A balloon at 30 km is "
+    "heard over 300 km away. The temperature needs calibration values the sonde sends over 51 "
+    "seconds. sondehub.org shows what is in the air now.",
+    "fm-stations": "A strong local station can overload the receiver: lower the gain if names are "
+    "missing. Fetch the transmitter register on the RF map for the distance to each site. "
+    "--set far=250 is the distance (km) from which a station counts as distant.",
     "wspr": "HF: the HackRF tunes it directly (a long wire, an HF filter helps); the Airspy R2 "
     "needs a SpyVerter. Add --set rx_loc=<your locator> for distances. Spots are public: "
     "`sdrdsp hub fetch wspr` gets them without a receiver.",
@@ -198,6 +218,8 @@ TIPS: dict[str, str] = {
     "never into an antenna.",
     "talk-o-meter": "Any station works; news and talk shows score high, music stations low.",
     "sky-bingo": "A new card every day (--set card=YYYYMMDD for another).",
+    "gps-watch": "Better with hours of data: run it on a log, one aircraft.json per line, and give "
+    "--set home=LAT:LON for distances.",
     "band-music": "A sweep with many rows makes a longer song; --set beat=0.15 plays faster.",
     "fuzz": "--set cases=500 digs deeper; --set out=DIR keeps the inputs that crashed.",
 }
@@ -217,6 +239,7 @@ TOOL_OF = {
     "ism-census": "rtl_433",
     "aprs": "direwolf",
     "aircraft-weather": "readsb",
+    "gps-watch": "readsb",
     "spectrum-watch": "hackrf_sweep",
     "coax-light": "hackrf_sweep",
     "pmr446": "rtl_power",

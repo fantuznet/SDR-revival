@@ -2,9 +2,9 @@
 
 trunk-id names the system on one channel from its physics. This goes one
 layer further for DMR only. In a wideband block it finds every DMR channel
-and reports its colour code, Tier III network and site, equipment maker,
-what each of the two time slots carried and whether calls were flagged as
-encrypted.
+and reports its colour code, Tier III network and site, the neighbour sites
+a control channel announces, equipment maker and vendor trunking system, what
+each of the two time slots carried and whether calls were flagged as encrypted.
 
 It never decodes voice or messages, never reports who is talking (radio and
 talkgroup numbers are dropped), and contains no decryption. The decoder is
@@ -43,9 +43,17 @@ KEPT = (
     "colour_code",
     "system",
     "control_channel",
+    "trunking",
     "makers",
     "encryption",
 )
+
+
+def _layout(ch: dict) -> dict:
+    """What a control channel announced. Left out where there is nothing."""
+    plan = [{k: c[k] for k in ("channel", "frequency_hz")} for c in ch["channel_plan"]]
+    found = {"neighbours": ch["neighbours"], "channel_plan": plan}
+    return {key: value for key, value in found.items() if value}
 
 
 def _compact(survey: dict) -> dict:
@@ -54,6 +62,7 @@ def _compact(survey: dict) -> dict:
         "channels": [
             {
                 **{key: ch[key] for key in KEPT},
+                **_layout(ch),
                 "slots": [
                     {
                         "slot": s["slot"],
@@ -66,7 +75,9 @@ def _compact(survey: dict) -> dict:
             }
             for ch in survey["channels"]
         ],
-        "networks": survey["networks"],
+        "networks": [
+            {k: v for k, v in net.items() if k != "neighbours"} for net in survey["networks"]
+        ],
         "dmr_channels": survey["dmr_channels"],
         "signals": survey["signals"],
         "capped": survey["capped"],

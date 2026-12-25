@@ -712,6 +712,44 @@ def test_sdrbox_clock_cached_opens_nothing_and_flags_mismatch(tmp_path):
     assert "DISAGREES: is set to `clock: external`, but hackrf" in text
 
 
+def plug_in(root: Path, kind: str, serial: str, seconds_ago: float, port="1-1") -> None:
+    """A radio in a fake sysfs, connected for `seconds_ago` (kernel: milliseconds)."""
+    pid = {"airspy": "60a1", "hackrf": "6089"}[kind]
+    usb(root, port, "1d50", pid)
+    d = root / port
+    text = f"AIRSPY SN:{serial.upper()}" if kind == "airspy" else serial
+    (d / "serial").write_text(text + "\n")
+    (d / "power").mkdir()
+    (d / "power" / "connected_duration").write_text(f"{int(seconds_ago * 1000)}\n")
+
+
+@pytest.mark.parametrize("cached", [True, False])
+def test_sdrbox_clock_drops_a_reading_from_before_a_replug(tmp_path, cached):
+    """The Airspy picks its clock at power-up: an older reading says nothing about now."""
+    cache = clockref.Cache([tmp_path / "c.json"])
+    cache.save([reading("crystal", time.time() - 600, detail="no reference on CLKIN: own crystal")])
+    plug_in(tmp_path / "usb", "hackrf", HACKRF, seconds_ago=60)
+
+    def busy(argv, timeout):  # the tool cannot open the radio, so the last reading is used
+        return (1, "hackrf_open() failed") if argv[0] == "hackrf_clock" else fake_tools()(argv, 1)
+
+    out = io.StringIO()
+    clockref.cmd_clock(
+        clock_args(cached=cached, config=stations(tmp_path)),
+        out,
+        runner=busy,
+        sysfs=tmp_path / "usb",
+        proc=tmp_path / "proc",
+        pps_root=tmp_path / "pps",
+        cache=cache,
+        gpsd_reader=no_gpsd,
+    )
+    text = out.getvalue()
+    assert "DISAGREES" not in text and "-> cannot tell" in text
+    assert "unknown (last known, read " in text
+    assert "plugged in again at " in text and "on its own crystal" in text
+
+
 def test_sdrbox_clock_gpsd_option_and_bad_section(tmp_path):
     seen = []
 
@@ -986,6 +1024,36 @@ def test_health_check_judges_cached_readings(api):
     # A reading older than HEALTH_MAX_AGE is not judged.
     api.ext.now = lambda: time.time() + clockref.HEALTH_MAX_AGE + 10
     assert api.ext.health() == []
+
+
+def test_api_replug_ends_a_reading(api):
+    """A clock connected during a replug must not stay hidden behind the old answer."""
+    api.post("/api/clock/probe")
+    root = api.ext.sysfs
+    plug_in(root, "airspy", AIRSPY, seconds_ago=3600)  # connected since before the probe
+
+    def row():
+        return next(d for d in api.get("/api/clock").json()["devices"] if d["name"] == "airspy")
+
+    before = row()
+    assert before["state"] == "external" and before["agrees"] is True
+    assert any(r.device == "airspy" for r in api.ext.health())
+    assert "airspy" in api.ext.cached_evidence()[0]
+
+    api.ext.now = lambda: time.time() + 60
+    (root / "1-1" / "power" / "connected_duration").write_text("5000\n")  # replugged 5 s ago
+    after = row()
+    assert after["state"] == "unknown" and after["agrees"] is None
+    assert after["reading"]["checked"] == before["reading"]["checked"]
+    assert after["reading"]["why_old"] == "idle: Probe reads it now"
+    assert "plugged in again at" in after["reading"]["detail"]
+    assert "external reference selected" in after["reading"]["detail"]  # what it was
+    assert not any(r.device == "airspy" for r in api.ext.health())
+    assert "airspy" not in api.ext.cached_evidence()[0]
+
+    # The kernel gives no time (another system, an old kernel): the reading stands.
+    (root / "1-1" / "power" / "connected_duration").unlink()
+    assert row()["state"] == "external"
 
 
 def test_make_extension_reads_the_gpsd_section(example_config_path):

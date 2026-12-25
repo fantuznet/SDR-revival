@@ -677,7 +677,11 @@ def test_bridge_render_errors_reach_status_and_feed(example_config_path, tmp_pat
     )
     manager = Manager(conf, SimulatedBackend(DEMO_DEVICES), Settings(demo=True))
     bridge = ow.Bridge(
-        conf, manager, ow.BridgeConfig(settings=tmp_path / "s.json"), runner=FakeRunner()
+        conf,
+        manager,
+        ow.BridgeConfig(settings=tmp_path / "s.json"),
+        runner=FakeRunner(),
+        client=FakeClient(tmp_path / "s.json"),
     )
     manager.start_station("hf")
     result = bridge.sync()
@@ -691,7 +695,9 @@ def test_bridge_waits_for_all_autostart_assignments(example_config_path, tmp_pat
     manager = Manager(conf, SimulatedBackend(DEMO_DEVICES), Settings(demo=True))
     settings = tmp_path / "settings.json"
     runner = FakeRunner()
-    bridge = ow.Bridge(conf, manager, ow.BridgeConfig(settings=settings, debounce=0), runner)
+    bridge = ow.Bridge(
+        conf, manager, ow.BridgeConfig(settings=settings, debounce=0), runner, FakeClient(settings)
+    )
     bridge.attach(manager)
     try:
         manager.start_station("wide")
@@ -1128,6 +1134,7 @@ def test_bridge_restart_request_writes_the_file(example_config_path, tmp_path):
             profiles=ow.CATALOGUE,
         ),
         runner=runner,
+        client=FakeClient(settings),
     )
     try:
         manager.start_station("wide")
@@ -1155,6 +1162,7 @@ def test_bridge_without_openwebrx_folder_and_no_devices_is_quiet(example_config_
         manager,
         ow.BridgeConfig(settings=settings, debounce=0.05, profiles=ow.CATALOGUE),
         runner=FakeRunner(),
+        client=FakeClient(settings),
     )
     try:
         st = bridge.sync()

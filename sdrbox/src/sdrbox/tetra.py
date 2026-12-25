@@ -2,10 +2,11 @@
 
 Live: a radio runs the `tetra` experiment (`sdrdsp invent live tetra`) on a
 slice of a TETRA band; every 2.5 s block it scans that slice and the
-result lands in the message store. The panel folds those results into one
-row per carrier: network (country and network code), location area,
+result lands in the message store. `monitors.Heard` folds those results into
+one row per carrier: network (country and network code), location area,
 whether it is a cell's main carrier, the share of traffic slots and of
-encrypted signalling, when it was last heard. Recordings: `sdrdsp tetra`
+encrypted signalling, when it was last heard. The neighbour cells that a
+network announces are listed too, heard here or not. Recordings: `sdrdsp tetra`
 scans a SigMF file from the data folder. The self-test scans a made-up
 scene with two networks and three carriers.
 
@@ -13,7 +14,7 @@ Receive only, and only what a TETRA network broadcasts so that terminals
 can find it: no voice, no messages, no addresses, no decryption. The
 active region's secrecy note is shown with the panel.
 
-    GET  /api/tetra                  radios, running monitors, carriers heard, notes
+    GET  /api/tetra?hours=24         radios, running monitors, carriers heard, notes
     GET  /api/tetra/files            SigMF recordings in the data folder
     POST /api/tetra/listen           {"device": "hackrf", "freq": "420M"}
     POST /api/tetra/scan             {"path": "recordings/x.sigmf-meta"}
@@ -24,6 +25,7 @@ active region's secrecy note is shown with the panel.
 from __future__ import annotations
 
 import time
+from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
@@ -34,8 +36,20 @@ NAME = "tetra"  # the experiment
 DEFAULT_HZ = 420_000_000
 FREQ_RANGE = (370e6, 940e6)  # TETRA bands 380-400, 410-430, 450-470, 870-921 MHz
 SCAN_TIMEOUT_S = 300.0
-MAX_EVENTS = 2000  # live results read per refresh (newest first)
 MAX_CARRIERS = 200
+MAX_NEIGHBOURS = 200  # per network
+RASTER_HZ = 6250
+FACTS = (
+    "network",
+    "country",
+    "colour_code",
+    "location_area",
+    "main_carrier",
+    "air_encryption",
+    "encryption",
+    "traffic_share",
+    "level_db",
+)
 
 
 def parse_freq(value: Any) -> int:
@@ -50,48 +64,50 @@ def parse_freq(value: Any) -> int:
     return round(hz)
 
 
-def fold(events: list[dict]) -> list[dict]:
-    """Live scan results (newest first) -> one row per carrier, newest facts kept."""
-    rows: dict[int, dict] = {}
-    for m in events:
-        d = m.get("data") or {}
-        res = d.get("result") or {}
-        for c in res.get("carriers") or []:
-            if not c.get("tetra"):
-                continue
-            key = round(float(c["frequency_hz"]) / 6250) * 6250  # raster, not radio error
-            row = rows.get(key)
-            if row is None:
-                if len(rows) >= MAX_CARRIERS:
-                    continue
-                row = rows[key] = {
-                    "frequency_hz": key,
-                    "first": m["time"],
-                    "last": m["time"],
-                    "heard": 0,
-                    "station": m.get("station"),
-                }
-                for k in (
-                    "network",
-                    "country",
-                    "colour_code",
-                    "location_area",
-                    "main_carrier",
-                    "air_encryption",
-                    "encryption",
-                    "traffic_share",
-                    "level_db",
-                ):
-                    row[k] = c.get(k)
-            row["heard"] += 1
-            row["first"] = min(row["first"], m["time"])
-            row["last"] = max(row["last"], m["time"])
-    return sorted(rows.values(), key=lambda r: (r["network"] or "~", r["frequency_hz"]))
+def _raster(hz: float) -> int:
+    return round(float(hz) / RASTER_HZ) * RASTER_HZ
+
+
+def _sightings(result: dict, when: float, station: str) -> Iterator[dict]:
+    """The TETRA carriers of one scan, in the shape of a row."""
+    for c in result["carriers"]:
+        if c.get("tetra"):
+            yield {
+                "frequency_hz": _raster(c["frequency_hz"]),  # not the radio's error
+                "first": when,
+                "last": when,
+                "heard": 1,
+                "station": station,
+                **{k: c.get(k) for k in FACTS},
+                "security": c.get("security"),
+                "neighbours": {n["main_carrier_hz"]: n for n in c.get("neighbours") or []},
+            }
+
+
+def _add(rows: dict[int, dict], row: dict) -> bool:
+    """Merge a row into its carrier, the newest facts kept. False when the table is full."""
+    key = row["frequency_hz"]
+    if (had := rows.get(key)) is None:
+        if len(rows) >= MAX_CARRIERS:
+            return False
+        rows[key] = row
+        return True
+    old, new = (had, row) if had["last"] <= row["last"] else (row, had)
+    rows[key] = {
+        **new,
+        "heard": old["heard"] + new["heard"],
+        "first": min(old["first"], new["first"]),
+        # Said every few seconds only: most scans come without.
+        "security": new["security"] or old["security"],
+        "neighbours": {**old["neighbours"], **new["neighbours"]},
+    }
+    return True
 
 
 def networks(rows: list[dict]) -> list[dict]:
     out: dict[str, dict] = {}
-    for r in rows:
+    heard = {r["frequency_hz"] for r in rows}
+    for r in sorted(rows, key=lambda r: r["last"]):
         if not r["network"]:
             continue
         n = out.setdefault(
@@ -102,13 +118,29 @@ def networks(rows: list[dict]) -> list[dict]:
                 "carriers": 0,
                 "location_areas": set(),
                 "air_encryption": False,
+                "security": set(),
+                "neighbours": {},
             },
         )
         n["carriers"] += 1
         if r["location_area"] is not None:
             n["location_areas"].add(r["location_area"])
         n["air_encryption"] = n["air_encryption"] or bool(r["air_encryption"])
-    return [{**n, "location_areas": sorted(n["location_areas"])} for n in out.values()]
+        if r["security"]:
+            n["security"].add(r["security"])
+        n["neighbours"].update(r["neighbours"])
+    return [
+        {
+            **n,
+            "location_areas": sorted(n["location_areas"]),
+            "security": sorted(n["security"]),
+            "neighbours": [
+                {**row, "heard": _raster(hz) in heard}
+                for hz, row in sorted(n["neighbours"].items())[:MAX_NEIGHBOURS]
+            ],
+        }
+        for _, n in sorted(out.items())
+    ]
 
 
 def region_notes(config: Any) -> list[str]:
@@ -139,31 +171,17 @@ def make_extension(args, config, manager):
             self.slot = Slot()
             self._demo: dict | None = None
             self.last_scan: dict | None = None
+            self.results = monitors.Heard(NAME, _sightings, _add)
 
         def heard(self, hours: float) -> dict:
             store = getattr(manager, "message_store", None)
             if store is None:
                 return {"store": False, "carriers": [], "networks": []}
-            since = time.time() - hours * 3600
-            found = store.search(q="tetra", kind="other", since=since, limit=MAX_EVENTS)["items"]
-            events = [
-                m
-                for m in found
-                if (m.get("data") or {}).get("event") == "invent"
-                and (m.get("data") or {}).get("name") == "tetra"
-            ]
-            rows = fold(events)
-            return {
-                "store": True,
-                "blocks": len(events),
-                "capped": len(found) >= MAX_EVENTS,
-                "carriers": rows,
-                "networks": networks(rows),
-            }
-
-        def listen(self, device: str, freq: Any) -> dict:
-            hz = parse_freq(freq if freq not in (None, "") else DEFAULT_HZ)
-            return monitors.listen(manager, NAME, device, hz)
+            found = self.results.read(store, hours, time.time())
+            rows = sorted(found.pop("rows"), key=lambda r: (r["network"] or "~", r["frequency_hz"]))
+            nets = networks(rows)
+            carriers = [{k: v for k, v in r.items() if k != "neighbours"} for r in rows]
+            return {"store": True, **found, "carriers": carriers, "networks": nets}
 
         def scan(self, rel: str) -> dict:
             path = inside(data_dir, rel)
@@ -183,9 +201,6 @@ def make_extension(args, config, manager):
 
             from fastapi import Body, HTTPException
 
-            from .leases import DeviceBusy
-            from .manager import StationError
-
             def answer(fn, *a):
                 try:
                     return fn(*a)
@@ -198,7 +213,7 @@ def make_extension(args, config, manager):
 
             @app.get("/api/tetra")
             def tetra(hours: float = 24.0):
-                hours = max(0.1, min(hours, 24 * 30.0))
+                hours = max(0.1, min(hours, monitors.MAX_HOURS))
                 return {
                     "default_hz": DEFAULT_HZ,
                     "receivers": monitors.receivers(manager, NAME),
@@ -217,13 +232,12 @@ def make_extension(args, config, manager):
 
             @app.post("/api/tetra/listen")
             def listen(b: dict = Body(default={})):  # noqa: B008
+                freq = b.get("freq")
                 try:
-                    return self.listen(str(b.get("device") or ""), b.get("freq"))
+                    hz = parse_freq(freq if freq not in (None, "") else DEFAULT_HZ)
                 except ValueError as exc:
-                    msg = str(exc)
-                    raise HTTPException(404 if msg.startswith("unknown d") else 409, msg) from None
-                except (StationError, DeviceBusy) as exc:
                     raise HTTPException(409, str(exc)) from None
+                return monitors.listen_or_refuse(manager, NAME, b.get("device"), hz)
 
             @app.post("/api/tetra/scan")
             async def scan(b: dict = Body(default={})):  # noqa: B008

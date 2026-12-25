@@ -20,6 +20,10 @@ were idle. The live monitor on the same radio (5 MS/s) listed that
 repeater in two blocks in a row, also without a call. **A call and its
 time slot are still unchecked**
 ([#235](https://github.com/fantuznet/sdr-revival/issues/235)).
+Neighbour sites and vendor names are checked against one Tier III and two
+Capacity Plus blocks received off the air, published with the tests of
+ok-dmrlib and SDRTrunk. Channel plans, Connect Plus and XPT are checked on
+made-up signals only.
 
 ## What it reads, and what it never reads
 
@@ -30,7 +34,10 @@ time slot are still unchecked**
 | Colour code (0-15) | slot type and embedded signalling of most bursts |
 | Use of each slot: voice, data, control or idle | slot types and sync, with the slot number from the repeater's announcement channel (CACH) |
 | Tier III network size, network number and site, control channel or not | Short LC and the control blocks C_ALOHA and C_BCAST |
+| Neighbour sites, their channel number and whether they are connected | announcements of a Tier III control channel (C_BCAST, types Adjacent Site and Vote Now) |
+| Channel plan: the frequency behind a channel number | two-block announcements (type Chan_Freq) |
 | Equipment maker | feature set ID in calls and vendor control blocks |
+| Vendor trunking system: Capacity Plus, Connect Plus or XPT | opcodes of the vendor's control blocks and Short LC |
 | Encryption: clear, encrypted or mixed | privacy bit of each call's link control, and the privacy header |
 | Algorithm number such as `0x21` | privacy header |
 
@@ -85,6 +92,9 @@ The **DMR networks** panel on the Decoders page:
   slot, and when it was last heard.
 * **Find channels** searches the full width of a recording and lists the
   channels and the Tier III networks they belong to.
+* The network tables name the neighbour sites a control channel announces,
+  with their frequency if the site also sent its channel plan, else with
+  the channel number. **heard** marks a site that was received itself.
 * **Check one channel** looks at a single frequency, or at the centre of
   the recording if the field is empty.
 * **Run self-test** decodes a made-up band with six channels, one of them
@@ -116,6 +126,8 @@ days unless `retention_days` says otherwise). The panel merges them:
 * Frequency, level, colour code and network are the newest ones read.
   Makers add up. A channel with both clear and encrypted calls shows
   `mixed`.
+* Neighbour sites and channel numbers add up. A site named again replaces
+  its older entry.
 * Call time counts only bursts that could be read, 60 ms each. On a weak
   signal the real time is longer. A slot whose number could not be read
   is left without one.
@@ -137,13 +149,18 @@ While the box transmits near the slice, scans pause.
 | `mode`, `type` | `repeater`, `mobile`, `direct-1` or `direct-2`. The type is `tier3`, `manufacturer` (vendor control blocks seen), `conventional` or `simplex`. |
 | `colour_code` | At least two readings, and 80 % of them, must agree. Otherwise null. |
 | `system`, `control_channel` | Tier III identity as sent. Some radios show network and site one higher. |
+| `neighbours` | Sites the control channel announces: identity, `channel` (a number in the network's plan, null if not given) and `online` (connected to the network, null if not said). |
+| `channel_plan` | Channel numbers with their downlink and uplink frequency. Many networks program the plan into the radios and never send it. |
+| `trunking` | `Capacity Plus`, `Connect Plus` or `XPT`, or null. |
 | `slots` | Bursts by use, `traffic_share` (voice and data among the bursts read) and `encryption` per slot. Slots are 1 and 2, or A and B when the numbers could not be read. |
 | `encryption` | `clear`, `encrypted`, `mixed`, or `unknown` if a call was heard but not its flag. Null without calls. |
 | `readable_share` | Share of the repeater's bursts that could be read. Low values mean a weak or disturbed signal. |
 | `failed_checks` | Blocks dropped because their checksum was wrong. |
 | `iq_swapped` | The recording has I and Q swapped. Frequencies are corrected for it. |
 
-`networks` groups the Tier III channels by network. `capped` says that
+`networks` groups the Tier III channels by network. Its `neighbours` add
+the frequency from the channel plan and `heard`, true if that site is in
+the same recording. `capped` says that
 more signals were found than examined.
 
 `dmr scan` keeps the fields of the v0.20.0 check (`sync_count`,
@@ -176,6 +193,9 @@ flowchart LR
 * Error correction: Golay (20,8), quadratic residue (16,7), Hamming and
   the block product code, then CRC or Reed-Solomon checks. A block that
   fails its check is counted and dropped.
+* Announcements count only if they carry the identity of the network the
+  channel belongs to. A vendor name needs one control block with a correct
+  16-bit check, or three Short LCs, whose check has 8 bits.
 
 Budgets: the first 4 seconds or 80 million samples of a recording for
 `networks`, 2 seconds or 16 million for `scan`; 64 signals; 256 KiB of
@@ -195,8 +215,8 @@ Links are refused.
 | Project | What it does | Why the box does not use it directly |
 | --- | --- | --- |
 | [DSDcc](https://github.com/f4exb/dsdcc) (C++, GPL-3.0) | One channel from FM audio: slot types, radio and talkgroup numbers, voice | Built around content, one channel at a time. Packaged in Debian and Ubuntu, so CI uses it as the reference |
-| [dsd-fme](https://github.com/lwvmobile/dsd-fme) (C, ISC-style) | Speech, trunking and position maps for many digital modes | Built around content; installs from source |
-| [SDRTrunk](https://github.com/DSheirer/sdrtrunk) (Java, GPL-3.0) | Decodes trunked radio systems, DMR included | A desktop application built around calls |
+| [dsd-fme](https://github.com/lwvmobile/dsd-fme) (C, ISC-style) | Speech, trunking and position maps for many digital modes | Built around content; installs from source. Its reading of announcements and vendor opcodes was compared with ours |
+| [SDRTrunk](https://github.com/DSheirer/sdrtrunk) (Java, GPL-3.0) | Decodes trunked radio systems, DMR included | A desktop application built around calls. Second opinion for the same fields |
 | [digiham](https://github.com/jketterl/digiham/) (GPL-3.0) | DMR and YSF decoding behind OpenWebRX | Already on the box for listening to one channel in the browser |
 | [ok-dmrlib](https://pypi.org/project/ok-dmrlib/) (AGPL-3.0), [dmr-utils3](https://pypi.org/project/dmr-utils3/) (Python) | Channel coding and block parsing | Libraries without radio input. Used while writing the decoder to cross-check every code |
 
@@ -208,7 +228,7 @@ slot as the common language of the CI check, and its sample recording.
 
 * A call on a known repeater, with its time slot checked against a DMR
   radio ([#235](https://github.com/fantuznet/sdr-revival/issues/235)).
-* Names for vendor trunking systems. The scan reports the maker only
-  ([#237](https://github.com/fantuznet/sdr-revival/issues/237)).
-* Tier III neighbour sites and channel plans
-  ([#238](https://github.com/fantuznet/sdr-revival/issues/238)).
+* The time a Tier III site announces. dsd-fme reads it as UTC and SDRTrunk
+  as local time, so a result would be a guess.
+* Neighbour lists of the vendor systems, and the name of Motorola's Capacity
+  Max.

@@ -5,8 +5,8 @@ layer further for TETRA only: it reads the broadcast signalling every
 TETRA base station sends in the clear so that terminals can find it. From
 a wideband block it finds every TETRA downlink and reports, per carrier,
 the network (country and network code, colour code), the cell (its main
-carrier and uplink, location area, services offered, whether air
-interface encryption is offered), the share of slots carrying traffic
+carrier and uplink, location area, services offered, security class),
+the neighbour cells it announces, the share of slots carrying traffic
 and the share of signalling PDUs flagged encrypted.
 
 It never decodes voice or data messages, never reads who is talking
@@ -26,13 +26,18 @@ META = {
     "inventiveness": 3,
     "usefulness": 4,
     "difficulty": 3,
-    "summary": "Every TETRA carrier in the band: network, cell, location area, load and "
-    "encryption flags, from the broadcast signalling only",
+    "summary": "Every TETRA carrier in the band: network, cell, neighbour cells, load, security "
+    "class and encryption flags, from the broadcast signalling only",
     "references": [
         ("ETSI EN 300 392-2 (TETRA air interface)", "https://www.etsi.org/technologies/tetra"),
         ("osmo-tetra (reference decoder used in CI)", "https://osmocom.org/projects/tetra/wiki"),
     ],
 }
+
+
+def _near(rows: list[dict]) -> list[dict]:
+    keys = ("main_carrier_hz", "location_area", "network", "load")
+    return [{k: row[k] for k in keys} for row in rows if row["main_carrier_hz"]]
 
 
 def _compact(scan: dict) -> dict:
@@ -52,6 +57,8 @@ def _compact(scan: dict) -> dict:
                 "location_area": cell.get("location_area"),
                 "main_carrier": bool(cell.get("is_main_carrier")),
                 "air_encryption": cell.get("air_encryption"),
+                "security": (cell.get("security") or {}).get("text"),
+                "neighbours": _near(c.get("neighbours", [])),
                 "encryption": c.get("encryption"),
                 "traffic_share": c.get("traffic_share"),
                 "radio_error_ppm": c.get("radio_error_ppm"),
@@ -66,6 +73,8 @@ def _compact(scan: dict) -> dict:
                 "carriers": len(n["carriers"]),
                 "location_areas": n["location_areas"],
                 "air_encryption": n.get("air_encryption", False),
+                "security": n["security"],
+                "neighbours": _near(n["neighbours"]),
             }
             for n in scan["networks"]
         ],

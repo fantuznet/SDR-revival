@@ -970,8 +970,15 @@ def apply(
     return done
 
 
-def install_packages(run: Run = _run, pending: Path = PACKAGES_PENDING) -> tuple[bool, str]:
-    pkgs = [p for p in _read(pending).split() if PKG_RE.fullmatch(p)]
+def install_packages(run: Run = _run, pending: Path | None = None) -> tuple[bool, str]:
+    pending = pending or PACKAGES_PENDING
+    try:
+        names = pending.read_text()
+    except PermissionError:
+        return False, "the package list is readable by root only: sudo sdrbox profile packages"
+    except OSError:
+        names = ""
+    pkgs = [p for p in names.split() if PKG_RE.fullmatch(p)]
     if len(pkgs) > MAX_PROFILE_PACKAGES or any(
         len(package.encode()) > MAX_PACKAGE_NAME_BYTES for package in pkgs
     ):

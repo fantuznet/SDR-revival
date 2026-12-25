@@ -90,8 +90,13 @@ LIVE: dict[str, Live] = {
     "presence": Live("iq", 433.92e6, 8000, 60, hint="any steady carrier crossing the room"),
     "navaids": Live("iq", 113.0e6, 48000, 10, hint="a VOR (108-118 MHz) centred"),
     "trunk-id": Live("iq", 446.00625e6, 96000, 5, hint="one PMR/trunked channel centred"),
-    "tetra": Live(
-        "iq", 420e6, 2.4e6, 2.5, hint="a slice of a TETRA band (410-430 MHz civil networks)"
+    "tetra": Live(  # like dmr
+        "iq",
+        420e6,
+        2.4e6,
+        2.5,
+        hint="a slice of a TETRA band (410-430 MHz civil networks)",
+        centred=True,
     ),
     "dmr": Live(  # the scan takes the DC spike out itself
         "iq",
@@ -99,6 +104,22 @@ LIVE: dict[str, Live] = {
         2.4e6,
         2.5,
         hint="a slice of a DMR band (438.2-439.4 MHz amateur repeaters)",
+        centred=True,
+    ),
+    "radiosonde": Live(
+        "iq",
+        403e6,
+        2.4e6,
+        2.5,
+        hint="weather balloons, 400-406 MHz (--rate 8M or 10M sees all of it)",
+        centred=True,
+    ),
+    "fm-stations": Live(
+        "iq",
+        98e6,
+        2.4e6,
+        3,
+        hint="a slice of the FM band, 87.5-108 MHz (--rate 10M or 20M sees more of it)",
         centred=True,
     ),
     "doppler-pass": Live(
@@ -194,6 +215,14 @@ LIVE: dict[str, Live] = {
         hint="aircraft.json snapshots",
         radio_why="reads the ADS-B decoder's aircraft.json: start Aircraft (ADS-B) on the "
         "radio, then sdrdsp invent live sky-bingo json:<dir>/aircraft.json",
+    ),
+    "gps-watch": Live(
+        "lines",
+        suffix=".jsonl",
+        window=720,
+        hint="aircraft.json snapshots",
+        radio_why="reads the ADS-B decoder's aircraft.json: start Aircraft (ADS-B) on the "
+        "radio, then sdrdsp invent live gps-watch json:<dir>/aircraft.json",
     ),
     # -- not live ---------------------------------------------------------
     "passive-radar": Live(
@@ -577,6 +606,8 @@ def run_iq(
     from .. import sigmf_io
 
     count = 0
+    memory: dict = {}  # what an experiment keeps from block to block
+    decodes = getattr(module, "decodes", None)
     with tempfile.TemporaryDirectory(prefix="invent-live-") as tmp:
         for i, (x, rate, centre) in enumerate(blocks):
             t = time.time()
@@ -587,7 +618,7 @@ def run_iq(
             base = Path(tmp) / f"block{i % 2}"
             meta = sigmf_io.write_samples(base, x, rate, centre, description=f"{name} live")
             try:
-                res = module.run(str(meta), {"t0": t - len(x) / rate, **opts})
+                res = module.run(str(meta), {"t0": t - len(x) / rate, **opts, "memory": memory})
             except Exception as exc:  # one bad block must not end a night's watch
                 emit({"event": "invent", "name": name, "block": i, "error": str(exc)})
                 continue
@@ -603,6 +634,8 @@ def run_iq(
                     "result": res,
                 }
             )
+            for line in decodes(res) if decodes else ():
+                emit(line)  # a message of its own: the store, the map and the feed read it
             count += 1
             if max_blocks and count >= max_blocks:
                 break
@@ -667,6 +700,8 @@ def run_lines(
 def verbose_emit(obj: dict, out=None) -> None:
     """-v: the JSON line on stdout, and one line a person reads on stderr."""
     _emit(obj)
+    if obj.get("event") != "invent":
+        return
     out = out or sys.stderr
     n = obj.get("block", obj.get("update"))
     what = "block" if "block" in obj else "update"

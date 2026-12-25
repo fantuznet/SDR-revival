@@ -4,7 +4,7 @@
 // a recording, or run the self-test on made-up signals. The box returns counts
 // and network fields, never voice, messages or radio and talkgroup numbers.
 (() => {
-  const {esc, api, hz} = sdrbox;
+  const {api} = sdrbox;
   const box = document.createElement("div");
   box.innerHTML = `<h2>DMR networks <span class="sub">channels, slot use and encryption flags, receive only</span></h2>
     <div class="card" id="dmr-card" style="overflow-wrap:anywhere">
@@ -66,8 +66,7 @@
   document.getElementById("panels-main").appendChild(box);
   const $ = (id) => document.getElementById("dmr-" + id);
   const TYPES = {tier3: "Tier III", manufacturer: "repeater, vendor signalling", conventional: "repeater", simplex: "no repeater"};
-  const LIVE = ["running", "starting", "restarting"];
-  let loaded = false, listing = false, active = null, last = 0, monitors = [];
+  let loaded = false, listing = false, active = null, last = 0, state = null;
 
   function controls() {
     $("file").disabled = !!active || listing || !$("file").value;
@@ -104,19 +103,7 @@
     }
   }
 
-  // Tables are built from text nodes: a recording's metadata is never markup.
-  function table(id, heads, rows) {
-    const line = (tag, cells) => {
-      const tr = document.createElement("tr");
-      for (const cell of cells) {
-        const el = document.createElement(tag);
-        el.append(...[cell ?? ""].flat());
-        tr.append(el);
-      }
-      return tr;
-    };
-    $(id).replaceChildren(...(rows.length ? [line("th", heads), ...rows.map((r) => line("td", r))] : []));
-  }
+  const table = (id, heads, rows) => sdrbox.table($(id), heads, rows);
 
   function encryption(text) {
     if (!text) return "";
@@ -136,7 +123,7 @@
     return use.control ? "control" : use.idle ? "idle" : "";
   }
 
-  const kind = (c) => (TYPES[c.type] || c.type) + (c.control_channel ? ", control channel" : "") + (c.iq_swapped ? ", I/Q swapped" : "");
+  const kind = (c) => (c.trunking || TYPES[c.type] || c.type) + (c.control_channel ? ", control channel" : "") + (c.iq_swapped ? ", I/Q swapped" : "");
   const level = (c) => (c.level_db == null ? "" : c.level_db + " dB");
 
   function channels(list) {
@@ -145,9 +132,20 @@
         slot(c, ["1", "A"]), slot(c, ["2", "B"]), encryption(c.encryption), level(c)]));
   }
 
+  // A neighbour site as its network announces it: a frequency if the channel plan was heard too.
+  function neighbour(n, own) {
+    const other = n.net === own.net && n.model === own.model ? "" : `${n.net} (${n.model}) `;
+    const where = n.frequency_hz ? ` on ${mhz(n.frequency_hz)}` : n.channel ? ` on channel ${n.channel}` : "";
+    return `${other}site ${n.site}${where}${n.online === false ? ", offline" : ""}${n.heard ? ", heard" : ""}`;
+  }
+
   function nets(id, list) {
-    table(id, ["Tier III network", "Sites", "Channels", "Control channel"], list.map((x) =>
-      [`${x.net} (${x.model})`, x.sites.join(", "), x.channels.length, x.control_channels.map(mhz).join(", ")]));
+    table(id, ["Tier III network", "Sites", "Channels", "Control channel", "Neighbour sites it announces"], list.map((x) => {
+      const near = document.createElement("div");
+      near.style.cssText = "white-space:normal;min-width:220px";
+      near.textContent = (x.neighbours || []).map((n) => neighbour(n, x)).join("; ") || "none heard";
+      return [`${x.net} (${x.model})`, x.sites.join(", "), x.channels.length, x.control_channels.map(mhz).join(", "), near];
+    }));
   }
 
   function showNetworks(result, label) {
@@ -205,26 +203,10 @@
   const calls = (c) => Object.entries(c.calls).map(([slot, use]) => (slot === "?" ? "" : `slot ${slot} `) +
     Object.entries(use).map(([what, s]) => `${what} ${time(s)}`).join(", ")).join(" · ");
 
-  function monitor(r, latest) {
-    const line = document.createElement("div"), dot = document.createElement("span");
-    dot.className = "dot " + (r.state === "running" ? "ok" : r.state === "failed" ? "fail" : "warn");
-    const word = LIVE.includes(r.state) && (latest || {})[r.station];
-    line.append(dot, `${r.station} · ${hz(r.freq)} · ${r.state}` + (!word ? "" : word.note
-      ? ` · no scan at ${sdrbox.when(word.time, {seconds: true})}: ${word.note}`
-      : ` · hears ${(word.low_hz / 1e6).toFixed(2)}-${(word.high_hz / 1e6).toFixed(2)} MHz, last scan ${sdrbox.when(word.time, {seconds: true})}`));
-    return line;
-  }
-
   function heard(res) {
     if (!$("centre").value && document.activeElement !== $("centre")) $("centre").value = res.default_hz / 1e6 + "M";
-    const radios = res.receivers.filter((r) => r.device);
-    sdrbox.patch($("radio"), radios.length
-      ? radios.map((r) => `<option value="${esc(r.device)}" ${r.ok ? "" : "disabled"} title="${esc(r.why || "")}">${esc(r.device)}${r.ok ? "" : " · " + esc(r.why || "")}</option>`).join("")
-      : `<option value="" disabled selected>${esc((res.receivers[0] || {}).why || "no radios configured")}</option>`);
-    $("start").disabled = !radios.some((r) => r.ok);
-    monitors = res.running.filter((r) => LIVE.includes(r.state)).map((r) => r.station);
-    $("stop").disabled = !monitors.length;
-    $("live").replaceChildren(...(res.running.length ? res.running.map((r) => monitor(r, res.latest)) : ["No DMR monitor running."]));
+    state = res;
+    sdrbox.monitor.show({radio: $("radio"), start: $("start"), stop: $("stop"), live: $("live")}, res, "DMR monitor");
     const list = res.channels || [];
     $("count").textContent = res.scans ? `${res.scans} scan${res.scans === 1 ? "" : "s"}${res.capped ? ", not all channels shown" : ""}` : "";
     $("empty").textContent = !res.store ? "The message store is off (--no-store): live results are not kept."
@@ -253,12 +235,7 @@
 
   $("start").onclick = () => control("start", "Starting", () =>
     request("listen", {method: "POST", json: {device: $("radio").value, freq: $("centre").value.trim()}}));
-  $("stop").onclick = () => control("stop", "Stopping", async () => {
-    for (const station of monitors) {
-      const r = await api(`/api/stations/${encodeURIComponent(station)}/stop`, {method: "POST"});
-      if (!r.ok) throw new Error((await r.json()).detail || r.statusText);
-    }
-  });
+  $("stop").onclick = () => control("stop", "Stopping", () => sdrbox.monitor.stop(state));
   $("hours").onchange = load;
   $("refresh").onclick = files;
   $("networks").onclick = () => run("networks", "networks", {path: $("file").value}, showNetworks, $("file").value);

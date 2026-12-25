@@ -194,9 +194,11 @@ async def slot_owner(request, slot: Slot):
         await asyncio.shield(asyncio.to_thread(slot.cancel, owner))
         raise
     finally:
-        watcher.cancel()
-        with contextlib.suppress(asyncio.CancelledError):
-            await watcher
+        # The web server's middleware can swallow a cancellation that arrives
+        # with another event: ask again until the task has really ended.
+        while not watcher.done():
+            watcher.cancel()
+            await asyncio.wait([watcher], timeout=0.1)
 
 
 def sdrdsp_json(

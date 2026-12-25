@@ -961,6 +961,8 @@ def client(monkeypatch):
     monkeypatch.setattr(invent, "sdrdsp_json", Terrain())
     manager = box(None, demo=True, home=None)
     ext = reception.make_extension(SimpleNamespace(), None, manager)
+    # How many of the demo's aircraft are heard depends on the moment (#298).
+    ext.engine.clock = lambda: 1_798_200_000.0
     ext.attach(manager)
     app = FastAPI()
     ext.routes(app)

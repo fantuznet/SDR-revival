@@ -25,7 +25,7 @@ _HAMMING_15_11 = (9, 13, 15, 14, 7, 10, 5, 11, 12, 6, 3)
 _HAMMING_16_11 = (19, 26, 31, 28, 14, 21, 11, 22, 25, 13, 7)
 _HAMMING_17_12 = (27, 31, 29, 28, 14, 7, 17, 26, 13, 20, 10, 5)
 
-CRC_MASK = {"pi": 0x6969, "csbk": 0xA5A5, "mbc": 0xAAAA, "data": 0xCCCC}
+CRC_MASK = {"pi": 0x6969, "csbk": 0xA5A5, "mbc": 0xAAAA, "mbc-last": 0, "data": 0xCCCC}
 RS_MASK = {"header": 0x96, "terminator": 0x99}
 
 

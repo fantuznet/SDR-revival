@@ -63,7 +63,7 @@ lock. The SpyVerter R2 also has an
 [internal 10 MHz reference input](https://airspy.com/spyverter-r2/), a u.FL
 connector on the board [next to the output SMA](https://www.rtl-sdr.com/a-review-of-the-spyverter-r2/).
 It has not been tried here and the level it needs is not documented in
-those sources ([#209](https://github.com/fantuznet/SDR-revival/issues/209)).
+those sources ([#10](https://github.com/fantuznet/SDR-revival/issues/10)).
 
 ### Carriers for the other radios
 

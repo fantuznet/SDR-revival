@@ -262,6 +262,64 @@ window.sdrboxLocation = (() => {
   return {problem, current};
 })();
 
+// A table built from text nodes and elements, for words that came off the air
+// or out of a file: they are never markup. A cell is a string, a node, or a
+// list of them. No rows, no headings. index.html exposes it as sdrbox.table.
+window.sdrboxTable = (el, heads, rows) => {
+  const line = (tag, cells) => {
+    const tr = document.createElement("tr");
+    for (const cell of cells) {
+      const td = document.createElement(tag);
+      td.append(...[cell ?? ""].flat());
+      tr.append(td);
+    }
+    return tr;
+  };
+  el.replaceChildren(...(rows.length ? [line("th", heads), ...rows.map((r) => line("td", r))] : []));
+};
+
+// A radio that watches a band slice live: what the TETRA, DMR and FM stations
+// panels share. index.html exposes it as sdrbox.monitor.
+//   show({radio, start, stop, live}, res, what)  fills the panel's controls
+//                                                from its API answer
+//   stop(res)                                    stops every monitor in it
+window.sdrboxMonitor = (() => {
+  const LIVE = ["running", "starting", "restarting"];
+  const mhz = (f) => (f / 1e6).toFixed(2);
+  const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
+  const active = (res) => res.running.filter((r) => LIVE.includes(r.state)).map((r) => r.station);
+
+  // What it really receives (a radio may cover less than asked), or why it does not.
+  function line(r, latest) {
+    const el = document.createElement("div"), dot = document.createElement("span");
+    dot.className = "dot " + (r.state === "running" ? "ok" : r.state === "failed" ? "fail" : "warn");
+    const word = LIVE.includes(r.state) && (latest || {})[r.station];
+    const at = word && sdrbox.when(word.time, {seconds: true});
+    el.append(dot, `${r.station} · ${sdrbox.hz(r.freq)} · ${r.state}` + (!word ? ""
+      : word.note ? ` · no scan at ${at}: ${word.note}`
+        : ` · hears ${mhz(word.low_hz)}-${mhz(word.high_hz)} MHz, last scan ${at}`));
+    return el;
+  }
+
+  function show({radio, start, stop, live}, res, what) {
+    const radios = res.receivers.filter((r) => r.device);
+    sdrboxPatch(radio, radios.length
+      ? radios.map((r) => `<option value="${esc(r.device)}" ${r.ok ? "" : "disabled"} title="${esc(r.why)}">${esc(r.device)}${r.ok ? "" : " · " + esc(r.why)}</option>`).join("")
+      : `<option value="" disabled selected>${esc((res.receivers[0] || {}).why || "no radios configured")}</option>`);
+    start.disabled = !radios.some((r) => r.ok);
+    stop.disabled = !active(res).length;
+    live.replaceChildren(...(res.running.length ? res.running.map((r) => line(r, res.latest)) : [`No ${what} running.`]));
+  }
+
+  async function stop(res) {
+    for (const station of res ? active(res) : []) {
+      const r = await sdrbox.api(`/api/stations/${encodeURIComponent(station)}/stop`, {method: "POST"});
+      if (!r.ok) throw new Error((await r.json()).detail || r.statusText);
+    }
+  }
+  return {show, stop};
+})();
+
 // One date format for the panels: "Dec 19, 15:41" (the year only when it is not
 // this one, seconds on request). t is Unix seconds or an ISO string; none gives
 // "-". index.html exposes it as sdrbox.when.

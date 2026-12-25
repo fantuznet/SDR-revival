@@ -12,14 +12,16 @@ No radio is involved. The behaviour copied from Nuand's 2024.05 sources
   the "Error:" text tells. -f and -L do return their status.
 
 FAKE_BLADERF picks a fault: read-error, no-file, truncated, restore-error,
-write-error. FAKE_BLADERF_INFO is the file printed for `info`, FAKE_BLADERF_LOG
+write-error, ctrl-c (its parent gets one in the middle of a write). FAKE_BLADERF_INFO is the file printed for `info`, FAKE_BLADERF_LOG
 gets one line per finished flash operation.
 """
 
 import hashlib
 import os
+import signal
 import struct
 import sys
+import time
 
 SERIAL = "f12ce1037830a1b27f3ceeba1f521413"
 SRC = "host/libraries/libbladeRF/src/"
@@ -94,6 +96,9 @@ def write(option, value):
         sys.stderr.write("Error: An unexpected error occurred\n")
         return 255
     sweep("Eras", 4, 55, "block")
+    if FAULT == "ctrl-c":
+        os.kill(os.getppid(), signal.SIGINT)
+        time.sleep(0.3)
     if value != "X":
         sweep("Writ", 1024, 1)
         sweep("Writ", 1025, 13952)

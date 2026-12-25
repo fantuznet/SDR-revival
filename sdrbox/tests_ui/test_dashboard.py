@@ -1239,6 +1239,7 @@ def test_tetra_panel_self_test_and_monitor(page):
     expect(page.locator("#tt-demores")).to_contain_text("Decoder works", timeout=60000)
     expect(page.locator("#tt-result")).to_contain_text("901-1")
     expect(page.locator("#tt-result")).to_contain_text("signalling encrypted")
+    expect(page.locator("#tt-result")).to_contain_text("2, 1 of them heard here")
     expect(page.locator("#tt-freq")).to_have_value("420M")
     page.select_option("#tt-radio", "hackrf")
     page.click("#tt-start")

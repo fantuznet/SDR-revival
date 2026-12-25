@@ -15,6 +15,7 @@ from types import SimpleNamespace
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
+from helpers import next_file_tick
 from sdrbox.store import Store
 from sdrbox.userdata import JsonFile
 
@@ -653,6 +654,7 @@ def test_delete_token_detects_in_place_rewrite_with_restored_mtime(tmp_path):
     plan = rec.plan(older_than_s=10 * 86400, folders=["iq"])
     target = data / "iq/2026-11-01/a.cu8"
     before = target.stat()
+    next_file_tick()
     target.write_bytes(b"B" * before.st_size)
     os.utime(target, ns=(before.st_atime_ns, before.st_mtime_ns))
 

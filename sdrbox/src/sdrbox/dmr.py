@@ -117,12 +117,9 @@ def make_extension(args, config, manager):
         def routes(self, app):
             from fastapi import HTTPException, Request
 
-            from .leases import DeviceBusy
-            from .manager import StationError
-
             @app.get("/api/dmr")
             def live(hours: float = 24.0):
-                hours = max(0.1, min(hours, dmr_heard.MAX_HOURS))
+                hours = max(0.1, min(hours, monitors.MAX_HOURS))
                 store = getattr(manager, "message_store", None)
                 return {
                     "default_hz": DEFAULT_HZ,
@@ -139,14 +136,7 @@ def make_extension(args, config, manager):
                     hz = _slice_centre(body.get("freq"))
                 except ValueError as exc:
                     raise HTTPException(422, str(exc)) from None
-                try:
-                    return monitors.listen(manager, NAME, str(body.get("device") or ""), hz)
-                except ValueError as exc:
-                    message = str(exc)
-                    unknown = message.startswith("unknown device")
-                    raise HTTPException(404 if unknown else 409, message) from None
-                except (StationError, DeviceBusy) as exc:
-                    raise HTTPException(409, str(exc)) from None
+                return monitors.listen_or_refuse(manager, NAME, body.get("device"), hz)
 
             @app.get("/api/dmr/files")
             def files():

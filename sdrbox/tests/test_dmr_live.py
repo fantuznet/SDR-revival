@@ -118,6 +118,41 @@ def test_channels_heard_over_the_hours(box, monkeypatch):
     assert len(calls) == 2  # this hour, and the one that ended a moment ago
 
 
+def test_network_layout_heard_over_the_hours(box, monkeypatch):
+    now = 1_800_000_000.0
+    monkeypatch.setattr(dmr.time, "time", lambda: now)
+    store, st = box.manager.message_store, "invent-dmr@nesdr"
+    site = {"model": "small", "net": 31}
+    near = {**site, "channel": 206, "online": True}
+    control = {"system": {**site, "site": 5}, "control_channel": True, "type": "tier3"}
+    plan = [{"channel": 206, "frequency_hz": 438_212_500}]
+    first = _channel(438.2e6, neighbours=[{**near, "site": 6}], channel_plan=plan, **control)
+    store.add(st, _block(first), now - 5 * 3600)
+    # Later the same site names another neighbour and moves the first to another channel.
+    later = [{**near, "site": 6, "channel": 44, "online": False}, {**near, "site": 7}]
+    store.add(st, _block(_channel(438.2e6, neighbours=later, **control)), now - 3600)
+    other = {**control, "system": {**site, "site": 7}}
+    store.add(st, _block(_channel(439.1e6, **other)), now - 60)
+
+    got = box.get("/api/dmr").json()
+    (net,) = got["networks"]
+    assert net["sites"] == [5, 7]
+    assert net["neighbours"] == [
+        {**near, "site": 6, "channel": 44, "online": False, "frequency_hz": None, "heard": False},
+        {**near, "site": 7, "frequency_hz": 438_212_500, "heard": True},
+    ]
+    assert not {"neighbours", "channel_plan"} & set(got["channels"][0])  # said once, per network
+
+
+def test_vendor_system_name_is_kept(box):
+    store, now = box.manager.message_store, time.time()
+    named = {"type": "manufacturer", "trunking": "Capacity Plus"}
+    store.add("s", _block(_channel(**named)), now - 60)
+    store.add("s", _block(_channel(type="manufacturer")), now - 30)  # as stored by v0.21.0
+    (ch,) = box.get("/api/dmr").json()["channels"]
+    assert ch["trunking"] == "Capacity Plus" and ch["heard"] == 2
+
+
 def test_rows_and_events_are_bounded(box, monkeypatch):
     store, now = box.manager.message_store, time.time()
     monkeypatch.setattr(dmr_heard, "MAX_CHANNELS", 3)
@@ -125,7 +160,7 @@ def test_rows_and_events_are_bounded(box, monkeypatch):
     got = box.get("/api/dmr").json()
     assert got["capped"] and len(got["channels"]) == 3
     monkeypatch.setattr(dmr_heard, "MAX_CHANNELS", 300)
-    monkeypatch.setattr(dmr_heard, "MAX_EVENTS", 2)
+    monkeypatch.setattr(monitors, "MAX_EVENTS", 2)
     for _ in range(3):
         store.add("s", _block(), now)
     got = box.get("/api/dmr").json()

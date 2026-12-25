@@ -208,8 +208,7 @@ def test_sections_stay_as_they_were_left(rf):
     expect(rf.locator("#rm-overlay")).to_be_visible()
 
 
-def test_says_when_another_page_took_the_calculation(server):
-    """The box calculates one map at a time: the page that lost out says so."""
+def test_says_when_the_calculation_was_stopped_elsewhere(server):
     with browser_page(server, allowed=("status of 499",)) as pg:
         log_in(pg)
         go(pg, "spectrum")
@@ -217,5 +216,5 @@ def test_says_when_another_page_took_the_calculation(server):
         expect(pg.locator("#rm-data-text")).to_contain_text("No open data", timeout=30000)
         pg.route("**/api/rfmap?*", lambda r: r.fulfill(status=499, json={"detail": "cancelled"}))
         pg.locator("#rm-go").click()
-        expect(pg.locator("#rm-card")).to_contain_text("another page")
+        expect(pg.locator("#rm-card")).to_contain_text("Stopped from another page")
         expect(pg.locator("#rm-card")).to_contain_text("press Show")

@@ -13,6 +13,46 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 ### Added
 
+- **TETRA networks: neighbour cells and security class.** The monitor reads
+  the list of neighbour cells that a network broadcasts to every radio (main
+  carrier, location area, load), so one receiver sees the layout of the whole
+  network. It also names the security class a cell offers (1, 2 or 3) and
+  whether radios must authenticate. Still no addresses, messages or voice
+  ([docs/tetra.md](docs/tetra.md#neighbour-cells),
+  [#201](https://github.com/fantuznet/SDR-revival/issues/201),
+  [#202](https://github.com/fantuznet/SDR-revival/issues/202)).
+- **DMR networks: neighbour sites and vendor systems by name.** A Tier III
+  control channel tells its radios about other sites and sometimes sends the
+  channel plan. The scan and the live monitor now list those sites, with
+  their frequency where the plan was heard. Capacity Plus, Connect Plus and
+  XPT are named instead of only "vendor signalling". Still no addresses,
+  messages or voice ([docs/dmr.md](docs/dmr.md),
+  [#238](https://github.com/fantuznet/SDR-revival/issues/238),
+  [#237](https://github.com/fantuznet/SDR-revival/issues/237)).
+- **RF map: find a place by name.** Type a name under **Go to** in the spot
+  picker, press Enter and then **Search for this name**. The box asks
+  OpenStreetMap's Nominatim, which gets the name and not the box's position
+  ([docs/dashboard.md](docs/dashboard.md#surveying-another-spot),
+  [#278](https://github.com/fantuznet/SDR-revival/issues/278)).
+- **RF map: Austrian radio and TV transmitters** from the regulator's open
+  data, with real frequencies and powers, next to the Swiss registers
+  ([docs/rf-map.md](docs/rf-map.md#official-registers),
+  [#277](https://github.com/fantuznet/SDR-revival/issues/277)).
+- **Weather balloons.** `sdrdsp invent live radiosonde` finds every Vaisala
+  RS41 radiosonde in a slice of 400-406 MHz and reads its position, height,
+  climb, wind and temperature. The balloon moves on the Map and stands in
+  Tracks. Tested on published recordings of real balloons. Encrypted military
+  sondes are named as such and not opened
+  ([docs/inventions.md](docs/inventions.md#radiosonde)).
+- **FM stations by name, and distant reception.** The new **FM stations** panel
+  (Spectrum & RF page) lists each station with its country and distance, from
+  its RDS signal and the transmitter registers. Stations from far away come
+  first, so a radio left on shows when the band opens
+  ([docs/dashboard.md](docs/dashboard.md#fm-stations-panel)).
+- **GPS interference watch.** Aircraft report how good their own GPS is. The
+  new **GPS interference** panel (Tracking page) shows where and when that
+  accuracy collapses, from the aircraft the box already stores, without another
+  radio ([docs/dashboard.md](docs/dashboard.md#gps-interference-panel)).
 - 3D reception map: **Try another height or place** works out from the terrain
   what a longer mast or another roof would bring for airliners, low aircraft
   and stations on the ground, before anyone climbs
@@ -42,12 +82,54 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 ### Fixed
 
+- **bladeRF 1: reception no longer stops after a moment.** The hosted FPGA
+  images v0.14.0 to v0.15.3 miscount samples on an x40 or x115, and Debian
+  installs v0.14.0. `sdrbox firmware` now picks v0.11.1 for these boards
+  (v0.16.0 with libbladeRF 2.6.0). `sudo sdrbox firmware install
+  bladerf-hosted` puts it in place without writing to the radio
+  ([docs/firmware.md](docs/firmware.md#which-fpga-image-the-pc-loads),
+  [#256](https://github.com/fantuznet/SDR-revival/issues/256)).
+- The quick gain tune no longer stops too early. It asked only for a 4 dB
+  higher noise floor, where 40 % of the noise is still the radio's own. On a
+  bladeRF 1 that gave a third to a half of the possible ADS-B messages. RTL-SDR,
+  HackRF and bladeRF now get more gain where the band allows it. Tune again
+  with `sdrbox gain tune` to renew stored settings
+  ([docs/gain.md](docs/gain.md#how-the-tuner-picks-a-step),
+  [#266](https://github.com/fantuznet/SDR-revival/issues/266)).
+- Ctrl-C, `kill` and a closed terminal no longer stop a firmware write
+  halfway. sdrbox lets the vendor tool finish first. Long writes have no
+  fixed time limit any more, only a limit on silence
+  ([#242](https://github.com/fantuznet/SDR-revival/issues/242)).
+- `sdrbox profile packages` without root said nothing useful and ended in an
+  error trace when packages were waiting. It now says to use `sudo`.
+- **TETRA networks: "last day" shows the whole day.** The panel read only the
+  newest 2,000 scans, about 80 minutes of one radio. It now reads hour by
+  hour like the DMR panel, and says which slice each radio really received.
+  A carrier in the middle of the slice is no longer hidden by the spike of a
+  zero-IF radio ([docs/tetra.md](docs/tetra.md#dashboard),
+  [#245](https://github.com/fantuznet/SDR-revival/issues/245)).
+- The RF map no longer stays on "checking…" for ever now and then. The
+  dashboard could miss the moment to stop watching a finished request
+  ([#285](https://github.com/fantuznet/SDR-revival/issues/285)).
+- **RF map: two pages no longer stop each other.** A phone and a PC that ask
+  for the same map share one calculation. Another map waits for its turn, up
+  to a minute, instead of ending the first one. **Cancel** stops only your own
+  request ([docs/dashboard.md](docs/dashboard.md),
+  [#280](https://github.com/fantuznet/SDR-revival/issues/280)).
+- For developers: the tests that failed on a real Debian 13 box pass there
+  ([#261](https://github.com/fantuznet/SDR-revival/issues/261)).
 - 3D reception map: south of the equator the path of APRS stations and sensors
   stayed "height unknown", because the terrain there was never read.
 - 3D reception map: the shortest period was almost empty in the first hours
   after midnight UTC. It now starts with the day before.
 - 3D reception map: the range the terrain allows counted low aircraft in front
   of a far ridge as hidden, so an antenna could look better than it is.
+- **Clock reference:** a radio that was plugged in again no longer shows the
+  reading from before as its present clock. The panel, `sdrbox clock --cached`,
+  the health check and the System snapshot treat it as unknown until the next
+  probe. A comparison based on an older reading carries its time
+  ([docs/clock-reference.md](docs/clock-reference.md),
+  [#291](https://github.com/fantuznet/SDR-revival/issues/291)).
 
 ## [0.22.0] - 2026-12-25
 
