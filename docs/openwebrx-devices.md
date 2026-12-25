@@ -308,7 +308,9 @@ VGA: 20, AMP: 0}` sets the stages one by one. An Airspy `gain:` above 21 and
 any `gain:` on a HackRF or bladeRF is the overall gain in dB. From 52 dB
 SoapyHackRF also turns on the HackRF's RF amplifier.
 
-Without either, sdrbox chooses a start that receives something:
+Without either, each band starts at the gain [pinned or tuned](gain.md) for that
+radio and band, if there is one. A band without one starts at a gain that
+receives something:
 
 | Radio | Start | Why not automatic gain |
 | --- | --- | --- |
@@ -320,6 +322,26 @@ Without either, sdrbox chooses a start that receives something:
 These starts suit most antennas, not all. If strong broadcast stations appear
 in the wrong place, lower the gain. `gain: agc` asks for automatic gain anyway
 (the HackRF ignores it, with a warning).
+
+To tune a band of a radio that OpenWebRX+ holds, open **Gain** on the dashboard,
+enter a frequency of the band, tick **pause the station** and press **Tune now**.
+The result reaches OpenWebRX+ like this:
+
+- OpenWebRX+ reads its settings only at a start. A new gain alone restarts it
+  when nobody is listening, and looks again every five minutes until then. It
+  never cuts off a listener. **Sync now** applies it at once. A change of the
+  stations takes the new gains along.
+- A band often shows more spectrum than the tuner measured. Such a result only
+  counts where it asks for less gain than the start above, because a strong
+  station outside the measured part could overload the radio. On an RTL-SDR it is
+  not used at all. A pinned gain always counts.
+- A gain changed in OpenWebRX+'s own settings page stays, for a band or for the
+  whole radio, and the bridge panel names it. Empty the field there to go back
+  to the tuned gain. `gain:` in the stations file replaces it.
+- `autotune: {prelaunch: off}` leaves every band at the start above, as in the
+  other stations.
+
+Tested with simulated radios and a stand-in for OpenWebRX+, not on a real radio.
 
 ### Clock error (ppm)
 

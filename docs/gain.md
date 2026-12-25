@@ -73,7 +73,6 @@ linearity preset everywhere, 15 where nothing is set (LNA 9, MIX 6, VGA 11):
 - rtl_433 with a `rate:`, where it opens the radio itself and gets each stage
   by name (`-g LNA=9,MIX=6,VGA=11`).
 - OpenWebRX+ bands.
-
 - The measuring tools: `sdrdsp bench`, `noisemap` and `tdoa`, the antenna
   survey, the RF map and the DAB+ calibration.
 
@@ -113,9 +112,8 @@ XB-200 or a powered mast preamp (bias tee) change the noise, so they get
 their own setting. A station moved to another band is tuned for that band
 the next time it starts, and gets its old setting back when it returns.
 
-The store is `/var/lib/sdrbox/gain/tuning.json` (in backups). OpenWebRX+
-stations do not use it yet: they start every band at the station's `gain:`, or
-at a value that suits the radio
+The store is `/var/lib/sdrbox/gain/tuning.json` (in backups). OpenWebRX+ starts
+each of its bands at the pinned or tuned gain too, but never tunes by itself
 ([openwebrx-devices.md](openwebrx-devices.md#gain)).
 
 ## Remove the bladeRF's DC offset

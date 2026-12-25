@@ -74,6 +74,7 @@ class Manager:
     # "line"     (station: str, received: float, line: str)  non-JSON output
     # "reloaded" (config: Config)  the stations file changed (reload())
     # "health"   (results: list[dict])  after each health check (web.py)
+    # "gains"    (device: str)  a band's gain was pinned, tuned or forgotten (gain.py)
     # "decoded"  (item: dict)  a feed item with the annotators' meta (kind,
     #            ident, back_after_s, ...), right after "message"
     def subscribe(self, event: str, fn: Callable[..., None]) -> None:

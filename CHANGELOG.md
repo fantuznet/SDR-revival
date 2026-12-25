@@ -20,6 +20,11 @@ cut one: [docs/releasing.md](docs/releasing.md).
   takes long there
   ([docs/platforms.md](docs/platforms.md#decoders-built-from-source),
   [#332](https://github.com/fantuznet/SDR-revival/issues/332)).
+- **OpenWebRX+ bands start at the tuned gain.** The gain pinned or tuned for a
+  radio and band now also reaches that band in OpenWebRX+. A new gain never cuts
+  off a listener, and a gain changed in OpenWebRX+'s own settings stays
+  ([docs/openwebrx-devices.md](docs/openwebrx-devices.md#gain),
+  [#330](https://github.com/fantuznet/SDR-revival/issues/330)).
 - **A weekly check for newer base images** of Raspberry Pi OS, Ubuntu and Debian
   opens an issue with the new file name and checksum
   ([image/README.md](image/README.md#updating-the-pins),
