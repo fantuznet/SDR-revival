@@ -47,7 +47,14 @@ cut one: [docs/releasing.md](docs/releasing.md).
   Tested on made-up flights only
   ([docs/traffic-map.md](docs/traffic-map.md#weather-balloons),
   [#295](https://github.com/fantuznet/SDR-revival/issues/295)).
-
+- **Transmit: look at the signal before it is sent.** The armed card shows the
+  spectrum, a waterfall, the occupied width, the level and the relative power
+  of the samples that would go to the radio, without opening it
+  (`sdrdsp tx-test --preview`,
+  [docs/transmit.md](docs/transmit.md#preview-the-signal),
+  [#161](https://github.com/fantuznet/SDR-revival/issues/161)). A test keeps the
+  images of the resamplers 80 dB below the signal
+  ([#159](https://github.com/fantuznet/SDR-revival/issues/159)).
 - **RF map: French and British transmitters.** `rfmap register
   fr-transmitters` reads every radio, TV and mobile site in France (the
   register has no power). `rfmap import ofcom` reads the FM and DAB+

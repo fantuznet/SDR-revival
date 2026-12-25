@@ -753,6 +753,8 @@ def test_api_needs_login_and_header(tmp_path, sdrdsp_env):
         assert client.get("/api/tx/console").status_code == 401
         auth = {"Authorization": "Bearer secret-token-1"}
         assert client.post("/api/tx/arm", json=GOOD, headers=auth).status_code == 403  # no X-Sdrbox
+        assert client.post("/api/tx/preview", json={}, headers={"X-Sdrbox": "1"}).status_code == 401
+        assert client.post("/api/tx/preview", json={}, headers=auth).status_code == 403
         h = {**auth, "X-Sdrbox": "1"}
         st = client.get("/api/tx/console", headers=h).json()
         assert st["enabled"] and st["simulated"] and st["callsign"] == "HB9GUS"
@@ -951,6 +953,68 @@ def test_control_command_invalid_utf8_is_safe_and_visible(tmp_path):
 
     assert caught.value.status == 422 and "\ufffd" in str(caught.value)
     assert len(str(caught.value).encode("utf-8")) <= txconsole.TX_CONTROL_ERROR_BYTES + 64
+
+
+PREVIEW = {"mean_dbfs": -3.1, "peak_dbfs": -3.1, "waterfall": [[0]], "spectrum": {"db": [0]}}
+
+
+def _preview_popen(calls, reply=None):
+    """The real sdrdsp, except that --preview (it needs GNU Radio) gets an answer here."""
+
+    def popen(argv, **kw):
+        calls.append(argv)
+        if "--preview" in argv:
+            text = json.dumps(reply or {"ok": True, "preview": PREVIEW})
+            argv = [sys.executable, "-c", f"print({text!r})"]
+        return subprocess.Popen(argv, **kw)
+
+    return popen
+
+
+def test_preview_measures_exactly_the_armed_request_and_opens_no_radio(tmp_path, sdrdsp_env):
+    calls = []
+    _, guard, c = make(tmp_path, control_popen=_preview_popen(calls))
+    a = c.arm({**GOOD, "text": "TEST"}, "x")
+    got = c.preview({"arm_id": a["arm_id"]})
+    argv = calls[-1]
+    assert argv[argv.index("tx-test") :] == [*c.armed[a["arm_id"]].argv, "--preview"]
+    assert "--dummy-load" not in argv and argv[argv.index("--text") + 1] == "TEST"
+    assert got["arm_id"] == a["arm_id"] and got["preview"]["peak_dbfs"] == -3.1
+    # Gain 5 of the HackRF's 47 dB, samples 3.1 dB below full scale.
+    assert got["below_most_db"] == pytest.approx(45.1)
+    count = len(calls)
+    assert c.preview({"arm_id": a["arm_id"]}) == got and len(calls) == count  # asked once
+    assert guard.session is None and c.current is None
+    assert [e["event"] for e in audit(tmp_path)] == ["armed"]  # nothing was sent
+
+
+def test_preview_needs_an_armed_request_and_a_quiet_transmitter(tmp_path, sdrdsp_env):
+    _, _, c = make(tmp_path, control_popen=_preview_popen([]))
+    for body in (None, {}, {"arm_id": "nope"}):
+        with pytest.raises(txconsole.ConsoleError, match=r"arm again|JSON object"):
+            c.preview(body)
+    first = c.arm(GOOD, "x")
+    c.fire({"arm_id": first["arm_id"], "confirm": "HB9GUS"}, "x")
+    second = c.arm(GOOD, "x")
+    # It would take the processor from the transmission on air.
+    with pytest.raises(txconsole.ConsoleError, match="on air"):
+        c.preview({"arm_id": second["arm_id"]})
+    c.stop("x")
+    assert wait_for(lambda: c.current is None)
+    assert c.preview({"arm_id": c.arm(GOOD, "x")["arm_id"]})["preview"]  # STOP disarmed it
+
+
+def test_preview_failure_says_why_and_leaves_the_request_armed(tmp_path, sdrdsp_env):
+    def popen(argv, **kw):
+        if "--preview" in argv:
+            argv = [sys.executable, "-c", "raise SystemExit('No module named gnuradio')"]
+        return subprocess.Popen(argv, **kw)
+
+    _, _, c = make(tmp_path, control_popen=popen)
+    a = c.arm(GOOD, "x")
+    with pytest.raises(txconsole.ConsoleError, match="gnuradio"):
+        c.preview({"arm_id": a["arm_id"]})
+    assert a["arm_id"] in c.armed
 
 
 def test_sdrbox_tx_command(tmp_path):

@@ -529,6 +529,13 @@ def cmd_tx_test(args):
         file=sys.stderr,
     )
 
+    if args.preview:
+        from . import txpreview
+
+        got = txpreview.run(bb, tx_rate, freq - lo, plan["occupied_bw"], secs)
+        print(json.dumps({"ok": True, **plan, "preview": got}))
+        return
+
     if args.dry_run:
         data, _ = sigmf_io.paths(args.dry_run)
         tb.connect(bb, blocks.file_sink(gr.sizeof_gr_complex, str(data), False))
@@ -916,6 +923,11 @@ def build_parser() -> argparse.ArgumentParser:
         "--no-guard",
         action="store_true",
         help="transmit without asking sdrbox (no receiver near the antenna)",
+    )
+    tx.add_argument(
+        "--preview",
+        action="store_true",
+        help="print level, width and spectrum of the first seconds as JSON instead of transmitting",
     )
     tx.set_defaults(fn=cmd_tx_test)
 
