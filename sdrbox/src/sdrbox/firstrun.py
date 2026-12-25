@@ -10,19 +10,27 @@ sdrbox, which then serves the new stations.
 
 Until then the packaged example is still in place as the stations file. Its
 radios are examples, not radios of this box, so none of it is served.
+
+On Windows the dashboard belongs to the person who started it and may write its
+own stations file. So the button runs the setup in this process, and sdrbox
+then starts over with the new stations.
 """
 
 from __future__ import annotations
 
+import io
 import json
 import os
+import signal
 import threading
 import time
+from argparse import Namespace
 from dataclasses import replace
 from pathlib import Path
 
 from . import config as cfg
-from . import wizard
+from . import windrivers, wizard
+from .oscompat import WINDOWS
 from .paths import native
 
 REQUEST_FILE = native("/var/lib/sdrbox/find-radios")
@@ -36,6 +44,12 @@ NOTHING = (
     "No radio answered. Check the cable and the power (several radios need a powered "
     "USB hub), wait a few seconds and look again. On the box, lsusb lists what is on USB."
 )
+NOTHING_WINDOWS = (
+    "No radio answered. Check the cable, wait a few seconds and look again. "
+    f"A new radio needs its driver first: {windrivers.START_MENU}."
+)
+SEE_JOURNAL = "On the box, journalctl -u sdrbox-firstboot says why."
+SEE_WINDOW = "The dashboard's own window says why."
 FOUND = "Setting the box up for {n} radio{s}. The dashboard is back in a moment."
 
 
@@ -57,6 +71,31 @@ def blank(conf: cfg.Config) -> cfg.Config:
     """The same configuration without the example's radios, stations and jobs."""
     sections = {k: v for k, v in conf.sections.items() if k in KEEP}
     return replace(conf, devices={}, stations={}, sections=sections)
+
+
+def set_up_here(config: str | Path, backend) -> None:
+    """Run the setup for the radios `backend` finds; PermissionError says why not."""
+    said = io.StringIO()
+    args = Namespace(
+        config=str(config),
+        marker=str(wizard.MARKER),
+        pristine=str(wizard.PRISTINE),
+        simulate=None,
+        yes=True,
+        firstboot=True,
+        dry_run=False,
+        spyverter=None,
+        xb200=None,
+    )
+    if wizard.run_setup(args, said, backend=backend) or not wizard.MARKER.exists():
+        lines = [line for line in said.getvalue().splitlines() if line.strip()]
+        raise PermissionError(f"The setup did not finish: {lines[-1] if lines else 'no reason'}")
+
+
+def start_over(args) -> None:
+    """End this server as Ctrl-C does; cmd_serve sees `restart` and runs again."""
+    args.restart = True
+    signal.raise_signal(signal.SIGINT)
 
 
 def ready() -> str | None:
@@ -88,13 +127,22 @@ def make_extension(args, config, manager):
 
             found = discover_radios(self.manager.backend, self.manager.config)
             if not found:
-                return {"found": [], "queued": False, "message": NOTHING}
-            if why := ready():
-                raise PermissionError(f"A radio is there, but {why}. On the box: sudo sdrbox setup")
+                message = NOTHING
+                if WINDOWS:
+                    message = windrivers.missing_note() or NOTHING_WINDOWS
+                return {"found": [], "queued": False, "message": message}
             now = time.time()
-            REQUEST_FILE.write_text(json.dumps({"time": now, "found": len(found)}) + "\n")
+            if WINDOWS:
+                set_up_here(args.config, self.manager.backend)
+                # After this answer is out. The page then waits for the new server.
+                threading.Timer(0.5, start_over, (args,)).start()
+            elif why := ready():
+                raise PermissionError(f"A radio is there, but {why}. On the box: sudo sdrbox setup")
+            else:
+                REQUEST_FILE.write_text(json.dumps({"time": now, "found": len(found)}) + "\n")
             self.asked = now
             return {
+                "help": SEE_WINDOW if WINDOWS else SEE_JOURNAL,
                 "found": [d.label or d.key for d in found],
                 "queued": True,
                 "message": FOUND.format(n=len(found), s="" if len(found) == 1 else "s"),

@@ -7,12 +7,13 @@ import contextlib
 import ipaddress
 import socket
 import sys
+import time
 from pathlib import Path
 from urllib.parse import urlsplit
 
 import yaml
 
-from . import __version__, extensions
+from . import __version__, extensions, oscompat
 from . import config as cfg
 from .inventory import DEMO_DEVICES, Backend, Device, SimulatedBackend, discover_radios
 from .paths import native
@@ -59,7 +60,14 @@ def discover(args, conf: cfg.Config | None = None) -> list[Device]:
 def cmd_devices(args, out) -> int:
     found = discover(args)
     if not found:
-        out.write("No SDRs found. Check `lsusb` and ./scripts/02-check-devices.sh\n")
+        from . import windrivers
+
+        if windrivers.WINDOWS:
+            out.write(
+                (windrivers.missing_note() or "No SDRs found. Is the radio plugged in?") + "\n"
+            )
+        else:
+            out.write("No SDRs found. Check `lsusb` and ./scripts/02-check-devices.sh\n")
         return 1
     rows = [["DRIVER", "SERIAL", "NODE", "LABEL"]] + [
         [d.driver, d.serial, d.get("node") or "local", d.label] for d in found
@@ -179,15 +187,74 @@ def cmd_status(args, out) -> int:
     return 0 if all(r.device for r in resolved.values()) else 1
 
 
+def dashboard_url(args) -> str:
+    """Where a browser on this computer finds the dashboard."""
+    everywhere = args.host in ("0.0.0.0", "::", "")
+    host = "127.0.0.1" if everywhere else args.host
+    scheme = "https" if args.ssl_certfile else "http"
+    return f"{scheme}://{f'[{host}]' if ':' in host else host}:{args.port}/"
+
+
+def _answers(url: str, timeout: float = 2.0) -> bytes | None:
+    """The first bytes of a page, or None when nothing listens there."""
+    import ssl
+    import urllib.error
+    import urllib.request
+
+    # Asked only whether it is there: no proxy, and its own certificate will do.
+    handlers: list = [urllib.request.ProxyHandler({})]
+    if url.startswith("https:"):
+        handlers.append(urllib.request.HTTPSHandler(context=ssl._create_unverified_context()))
+    try:
+        with urllib.request.build_opener(*handlers).open(url, timeout=timeout) as page:
+            return page.read(4096)
+    except urllib.error.HTTPError as exc:
+        return exc.read(4096)  # it answers, if only to refuse
+    except (OSError, ValueError):
+        return None
+
+
+def _open_when_up(url: str, opener, limit_s: float = 60.0) -> None:
+    deadline = time.monotonic() + limit_s
+    while time.monotonic() < deadline:
+        if _answers(url) is not None:
+            opener(url)
+            return
+        time.sleep(0.25)
+
+
+def open_dashboard(args, out, opener=None) -> bool:
+    """`serve --open`: show the dashboard once it answers. False when one runs
+    already on this port: then that one is shown and there is nothing to start."""
+    import threading
+    import webbrowser
+
+    opener, url = opener or webbrowser.open, dashboard_url(args)
+    page = _answers(url)
+    if page is not None and b"sdrbox" in page.lower():
+        out.write(f"The dashboard runs already: {url}\n")
+        opener(url)
+        return False
+    threading.Thread(target=_open_when_up, args=(url, opener), daemon=True).start()
+    return True
+
+
 def cmd_serve(args, out) -> int:
     from . import firstrun
+
+    if getattr(args, "open", False):
+        args.open = False  # once, also when the first setup starts the server over
+        if not open_dashboard(args, out):
+            return 0
 
     try:
         conf = cfg.load(args.config)
     except cfg.ConfigError as exc:
         out.write(f"error: {exc}\n")
         return 2
-    args.first_run = firstrun.pending(args.config)
+    # The Windows bundle shows the demo with the example file it came with.
+    demo = oscompat.WINDOWS and args.simulate == "demo"
+    args.first_run = not demo and firstrun.pending(args.config)
     if args.first_run:
         conf = firstrun.blank(conf)
         out.write("No radios found yet: the dashboard has a button that looks for them.\n")
@@ -242,7 +309,7 @@ def cmd_serve(args, out) -> int:
         stations_file = StationsFile(Path(args.config), Path(args.backup_dir))
         if reason := stations_file.writable():
             out.write(f"warning: station editing is on but not possible: {reason}\n")
-        if token is None:
+        if token is None and not loopback_bind(args.host):
             out.write(
                 "warning: --allow-edit without a token: anyone on the network can change "
                 "stations. Create one with `sudo sdrbox token`.\n"
@@ -292,6 +359,10 @@ def cmd_serve(args, out) -> int:
         ssl_keyfile=args.ssl_keyfile,
         ssl_version=ssl.PROTOCOL_TLS_SERVER,
     )
+    if getattr(args, "restart", False):  # the first setup wrote a new stations file
+        args.restart = False
+        out.write("Starting over with the new stations.\n")
+        return cmd_serve(args, out)
     return 0
 
 
@@ -733,6 +804,11 @@ def build_parser() -> argparse.ArgumentParser:
         default=256,
         metavar="N",
         help="maximum queued TCP connections awaiting acceptance (default 256)",
+    )
+    serve.add_argument(
+        "--open",
+        action="store_true",
+        help="show the dashboard in the browser once it answers, or the one that runs already",
     )
     serve.add_argument("--no-autostart", action="store_true", help="start no station at launch")
     serve.add_argument("--health-interval", type=float, default=300, help="seconds between checks")

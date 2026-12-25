@@ -85,6 +85,8 @@ class Radio:
             return "ready"
         if self.replaces:
             return f"has another driver: {self.replaces}"
+        if self.node.problem and self.node.service:
+            return f"did not start (Device Manager code {self.node.problem})"
         return "needs WinUSB"
 
 
@@ -140,15 +142,18 @@ def change(action: Callable[[str], bool], instances: Iterable[str], out) -> int:
     return failed or (winusb.REBOOT_REQUIRED if reboot else 0)
 
 
+def apply_argv(verb: str, instances: list[str]) -> list[str]:
+    # -I: nothing from this user's environment or folder gets into that process.
+    return [sys.executable, "-I", "-m", "sdrbox", "drivers", verb, "--apply", *instances]
+
+
 def elevated(verb: str, instances: list[str], out) -> int:
     """The same `change`, here when this is an administrator, else behind the prompt."""
     if winusb.is_admin():
         return change(ACTIONS[verb], instances, out)
     out.write("Windows asks for administrator rights now.\n")
     out.flush()
-    # -I: nothing from this user's environment or folder gets into that process.
-    argv = [sys.executable, "-I", "-m", "sdrbox", "drivers", verb, "--apply", *instances]
-    return winusb.run_as_admin(argv)
+    return winusb.run_as_admin(apply_argv(verb, instances))
 
 
 ACTIONS: dict[str, Callable[[str], bool]] = {
@@ -196,9 +201,13 @@ def _finished(code: int, out) -> bool:
 
 
 def _install(args, found: list[Radio], out) -> int:
-    todo = [r for r in _choose(found, args.radio) if not r.ready]
+    chosen = _choose(found, args.radio)
+    if not chosen:
+        out.write(f"\nNo radio {' '.join(args.radio)} is plugged in.\n")
+        return 2
+    todo = [r for r in chosen if not r.ready]
     if not todo:
-        out.write("Nothing to do: every radio has a driver SDR box can use.\n")
+        out.write("\nNothing to do: the driver is in place.\n")
         return 0
     for r in todo:
         if r.replaces:

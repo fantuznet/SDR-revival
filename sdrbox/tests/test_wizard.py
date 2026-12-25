@@ -11,6 +11,12 @@ from sdrbox import config as cfg
 from sdrbox import extensions, wizard
 
 
+@pytest.fixture(autouse=True)
+def linux(monkeypatch):
+    """The box's own proposals and service, on whatever system the tests run."""
+    monkeypatch.setattr(wizard, "WINDOWS", False)
+
+
 def answers(*replies):
     """An ask() that returns the given replies in order, then EOF."""
     it = iter(replies)
@@ -565,3 +571,58 @@ def test_unattended_setup_keeps_an_unplugged_confirmed_expansion(tmp_path):
     out = io.StringIO()
     assert wizard.run_setup(args(tmp_path, simulate=devices, yes=True), out) == 2
     assert "--no-xb200" in out.getvalue() and target.read_text() == old
+
+
+# -- Windows -------------------------------------------------------------------
+
+
+def test_windows_gives_every_radio_the_decoders_that_run_there():
+    p = wizard.propose(demo(), wizard.Prompter(io.StringIO(), assume_yes=True), windows=True)
+    conf = cfg.parse({"devices": p.devices, "stations": p.stations})
+    assert {s.run for s in conf.stations.values()} == {"decoder"}
+    assert {s.decoder for s in conf.stations.values()} == {*("rtl_433", "ais-catcher", "direwolf")}
+    # One station runs by itself, on an RTL-SDR; the rest wait for a click.
+    [auto] = [name for name, s in p.stations.items() if s.get("autostart", True)]
+    assert p.stations[auto]["decoder"] == "rtl_433"
+    assert p.devices[p.stations[auto]["device"]]["match"]["driver"] == "rtlsdr"
+    assert set(p.devices) == {s["device"] for s in p.stations.values()}
+
+
+def test_windows_bladerf_without_xb200_stays_above_300_mhz():
+    blade = [d for d in demo() if d.driver == "bladerf"]
+    prompter = wizard.Prompter(io.StringIO(), assume_yes=True)
+    p = wizard.propose(blade, prompter, windows=True)
+    assert [s["decoder"] for s in p.stations.values()] == ["rtl_433"]
+    p = wizard.propose(blade, prompter, xb200=True, windows=True)
+    assert [s["decoder"] for s in p.stations.values()] == ["rtl_433", "ais-catcher", "direwolf"]
+
+
+def test_windows_leaves_an_unknown_radio_free():
+    p = wizard.propose(
+        [Device("lime", "1", "LimeSDR")],
+        wizard.Prompter(io.StringIO(), assume_yes=True),
+        windows=True,
+    )
+    assert [s["run"] for s in p.stations.values()] == ["free"] and p.notes
+
+
+def test_windows_setup_needs_no_service_manager(tmp_path, monkeypatch):
+    monkeypatch.setattr(wizard, "WINDOWS", True)
+    run = Runner()
+    out = io.StringIO()
+    assert wizard.run_setup(args(tmp_path, yes=True), out, runner=run) == 0
+    assert "start it again" in out.getvalue()
+    out = io.StringIO()
+    assert wizard.run_setup(args(tmp_path, yes=True, firstboot=True), out, runner=run) == 0
+    assert run.calls == [] and (tmp_path / ".configured").exists()
+    conf = cfg.load(tmp_path / "stations.yaml")
+    assert "openwebrx" not in {s.run for s in conf.stations.values()}
+
+
+def test_windows_setup_without_radios(tmp_path, monkeypatch):
+    monkeypatch.setattr(wizard, "WINDOWS", True)
+    run, out = Runner(), io.StringIO()
+    nothing = sim(tmp_path, [])
+    a = args(tmp_path, yes=True, firstboot=True, simulate=nothing)
+    assert wizard.run_setup(a, out, runner=run) == 0
+    assert "sdrbox drivers" in out.getvalue() and run.calls == []

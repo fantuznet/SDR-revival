@@ -65,9 +65,10 @@ def test_the_example_radios_are_not_shown(box):
     assert conf.sections["regions"] == ["CH", "FR"]
 
 
-def app(radios=(), first_run=True):
+def app(radios=(), first_run=True, **args):
     manager = Manager(cfg.Config({}, {}), SimulatedBackend(list(radios)))
-    ext = firstrun.make_extension(SimpleNamespace(first_run=first_run), manager.config, manager)
+    options = SimpleNamespace(first_run=first_run, **args)
+    ext = firstrun.make_extension(options, manager.config, manager)
     fast = FastAPI()
     ext.routes(fast)
     return TestClient(fast), ext
@@ -164,3 +165,111 @@ def test_serve_on_a_configured_box_is_as_before(box, monkeypatch, tmp_path):
     assert "No radios found yet" not in out
     assert "airspy" in c.get("/api/config").json()["devices"]
     assert c.get("/api/firstrun").json() == {"pending": False}
+
+
+# -- Windows: no service, so the button runs the setup itself --------------------
+
+
+@pytest.fixture
+def windows(box, monkeypatch):
+    monkeypatch.setattr(firstrun, "WINDOWS", True)
+    monkeypatch.setattr(wizard, "WINDOWS", True)
+    monkeypatch.setattr(firstrun.windrivers, "missing_note", lambda: "")
+    started = []
+    monkeypatch.setattr(firstrun, "start_over", started.append)
+    monkeypatch.setattr(
+        firstrun.threading,
+        "Timer",
+        lambda _s, call, args: SimpleNamespace(start=lambda: call(*args)),
+    )
+    return SimpleNamespace(**vars(box), started=started)
+
+
+def test_windows_sets_up_and_starts_over(windows):
+    c, _ = app([STICK], config=str(windows.stations))
+    r = c.post("/api/firstrun/find").json()
+    assert r["queued"] and r["found"] == ["Some stick"] and "window" in r["help"]
+    assert len(windows.started) == 1 and not firstrun.REQUEST_FILE.exists()
+    conf = cfg.load(windows.stations)
+    assert [d.match["driver"] for d in conf.devices.values()] == ["rtlsdr"]
+    assert not firstrun.pending(windows.stations)
+    assert c.post("/api/firstrun/find").status_code == 429
+
+
+def test_windows_names_a_radio_without_its_driver(windows, monkeypatch):
+    c, _ = app(config=str(windows.stations))
+    r = c.post("/api/firstrun/find").json()
+    assert "Radio drivers" in r["message"] and "lsusb" not in r["message"]
+    monkeypatch.setattr(firstrun.windrivers, "missing_note", lambda: "RTL-SDR 77 needs it")
+    assert c.post("/api/firstrun/find").json()["message"] == "RTL-SDR 77 needs it"
+    assert not windows.started
+
+
+def test_windows_setup_that_fails_is_told(windows, monkeypatch):
+    def full(*_a, **_k):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(wizard.os, "replace", full)
+    c, _ = app([STICK], config=str(windows.stations))
+    r = c.post("/api/firstrun/find")
+    assert r.status_code == 409 and "disk full" in r.json()["detail"]
+    assert not windows.started and firstrun.pending(windows.stations)
+
+
+# The whole way in a process of its own: the server ends and serves again, on the
+# same port, with the stations the setup wrote.
+PROGRAM = """
+import sys
+from pathlib import Path
+from sdrbox import cli, config, firstrun, wizard
+home = Path(sys.argv[1])
+config.DEFAULT_PATH = home / "stations.yaml"
+wizard.PRISTINE, wizard.MARKER = home / "pristine.yaml", home / ".configured"
+firstrun.WINDOWS = wizard.WINDOWS = True
+sys.exit(cli.main(["--config", str(config.DEFAULT_PATH), *sys.argv[2:]]))
+"""
+
+
+def test_the_dashboard_comes_back_with_the_new_stations(box):
+    import socket
+    import subprocess
+    import sys
+    import time
+    import urllib.request
+
+    radios = box.dir / "radios.yaml"
+    radios.write_text(json.dumps([STICK]))
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        port = s.getsockname()[1]
+    argv = [sys.executable, "-c", PROGRAM, str(box.dir), "--simulate", str(radios), "serve"]
+    argv += ["--host", "127.0.0.1", "--port", str(port), "--no-store", "--demo-jobs"]
+    server = subprocess.Popen(argv, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+    page = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+
+    def ask(path, **kw):
+        request = urllib.request.Request(f"http://127.0.0.1:{port}{path}", **kw)
+        return json.load(page.open(request, timeout=10))
+
+    def until(good):
+        end = time.monotonic() + 40
+        while time.monotonic() < end and server.poll() is None:
+            try:
+                if good(ask("/api/firstrun")):
+                    return True
+            except OSError:
+                pass
+            time.sleep(0.2)
+        return False
+
+    try:
+        assert until(lambda r: r["pending"])
+        r = ask("/api/firstrun/find", data=b"", method="POST", headers={"X-Sdrbox": "1"})
+        assert r["queued"]
+        assert until(lambda r: not r["pending"])
+        assert [s["name"] for s in ask("/api/status")["stations"]] == ["ism", "ships", "aprs"]
+        assert server.poll() is None
+    finally:
+        server.kill()
+        said = server.communicate(timeout=20)[0]
+    assert "Starting over with the new stations" in said, said

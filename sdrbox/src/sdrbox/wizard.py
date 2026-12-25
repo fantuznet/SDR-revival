@@ -12,6 +12,9 @@ sticks run local decoders (ADS-B, rtl_433, APRS on a Pi 4), nothing needs
 OpenWebRX+ or Docker, and the Airspy, bladeRF and HackRF stay free so the main
 box can use them over the network through SoapyRemote.
 
+On Windows (docs/windows.md) there is no OpenWebRX+, readsb or acarsdec, so it
+proposes the decoders that run there, on every radio.
+
 Interactive by default (plain questions on the terminal). `--yes` takes the
 default answer to every question, and `--firstboot` is what
 sdrbox-firstboot.service runs at every boot until radios were found. Without
@@ -38,12 +41,18 @@ import yaml
 
 from . import board as boards
 from . import config as cfg
-from .inventory import LOCAL_DRIVERS, MAX_EXTRA_DRIVERS, Device, SoapyBackend
+from .inventory import LOCAL_DRIVERS, MAX_EXTRA_DRIVERS, Backend, Device, SoapyBackend
+from .oscompat import WINDOWS
+from .paths import native
+from .units import parse_hz
 
-MARKER = Path("/etc/sdrbox/.configured")
+MARKER = native("/etc/sdrbox/.configured")
 # Untouched copy of the packaged stations.yaml; an /etc file that still
-# matches it was never edited, so first boot may replace it.
-PRISTINE = Path("/usr/share/sdrbox/stations.example.yaml")
+# matches it was never edited, so first boot may replace it. The Windows
+# launchers name the copy in the program's own folder.
+PRISTINE = native("/usr/share/sdrbox/stations.example.yaml")
+if WINDOWS and os.environ.get("SDRBOX_PRISTINE"):
+    PRISTINE = Path(os.environ["SDRBOX_PRISTINE"])
 
 XB200_CONFIRMATION = "# XB-200 confirmed for Classic serial "
 
@@ -268,7 +277,8 @@ def _bladerf(
     prompter: Prompter,
     choice: bool | None,
     previous: cfg.Config | None,
-) -> None:
+) -> tuple[str, bool]:
+    """Add the bladeRF: its name, and whether it reaches below 300 MHz (XB-200)."""
     # Never let a driver-only match transfer an accessory to a replacement radio.
     eligible = (
         dev.selectable_by_serial
@@ -303,9 +313,55 @@ def _bladerf(
     name = _add_device(p, "bladerf", dev, found, **options)
     if options:
         p.devices[name]["match"]["serial"] = dev.serial
-    _add_station(p, "vhf-uhf" if enabled else "uhf", device=name, run="openwebrx", profiles=["all"])
     if not enabled:
         p.notes.append(f"{dev.key}: no XB-200 requested, using the native tuning range")
+    return name, enabled
+
+
+# What runs on Windows, in the order of who gets which first: the station's
+# name, decoder and frequency. Dire Wolf wants a sound card there, so APRS
+# never starts by itself.
+WINDOWS_STATIONS = (
+    ("ism", "rtl_433", "433.92M"),
+    ("ships", "ais-catcher", "162M"),
+    ("aprs", "direwolf", "144.8M"),
+)
+BLADERF_NATIVE_HZ = 300_000_000
+
+
+def _windows(p: Proposal, name: str, *, first: bool, from_hz: float = 0) -> None:
+    """The decoders for one radio on Windows. The first radio starts with the
+    sensors, since anyone has some around; everything else waits for a click."""
+    for station, decoder, freq in WINDOWS_STATIONS:
+        if parse_hz(freq) >= from_hz:
+            auto = {} if first and station == "ism" else {"autostart": False}
+            _add_station(p, station, device=name, run="decoder", decoder=decoder, freq=freq, **auto)
+
+
+def _propose_windows(
+    p: Proposal,
+    found: list[Device],
+    prompter: Prompter,
+    choice: Callable[[Device], bool | None],
+    previous: cfg.Config | None,
+) -> None:
+    # An RTL-SDR costs the PC least, so the station that always runs goes there.
+    for dev in sorted(found, key=lambda d: d.driver != "rtlsdr"):
+        kind, first = model(dev), not any("autostart" not in s for s in p.stations.values())
+        if dev.driver == "rtlsdr":
+            _windows(p, _add_device(p, _rtl_name(dev), dev, found), first=first)
+        elif kind == "airspy":
+            _windows(p, _add_device(p, "airspy", dev, found), first=first)
+        elif kind == "bladerf":
+            name, low = _bladerf(p, dev, found, prompter, choice(dev), previous)
+            _windows(p, name, first=first, from_hz=0 if low else BLADERF_NATIVE_HZ)
+        elif kind == "hackrf":
+            name = _add_device(p, "hackrf", dev, found)
+            _windows(p, name, first=first)
+        else:
+            name = _add_device(p, dev.driver, dev, found)
+            _add_station(p, f"{name}-free", device=name, run="free")
+            p.notes.append(f"{dev.key}: not a radio sdrbox knows; left free")
 
 
 def _check_xb200(conf: cfg.Config, out) -> None:
@@ -357,6 +413,7 @@ def propose(
     *,
     xb200_serial: str | None = None,
     previous: cfg.Config | None = None,
+    windows: bool | None = None,
 ) -> Proposal:
     blades = [d for d in found if d.driver == "bladerf"]
     if board.edge and (xb200 or xb200_serial is not None):
@@ -367,6 +424,15 @@ def propose(
     elif xb200 and len(blades) != 1:
         raise cfg.ConfigError("select a single Classic with --xb200-serial SERIAL")
     p = Proposal()
+
+    def choice_for(dev: Device) -> bool | None:
+        if xb200_serial is not None:
+            return True if dev.serial == xb200_serial else None
+        return xb200
+
+    if WINDOWS if windows is None else windows:
+        _propose_windows(p, found, prompter, choice_for, previous)
+        return p
     _rtl(p, [d for d in found if d.driver == "rtlsdr"], found, prompter, board)
     for dev in found:
         kind = model(dev)
@@ -375,10 +441,9 @@ def propose(
         elif kind == "airspy":
             _airspy(p, dev, found, prompter, spyverter)
         elif kind == "bladerf":
-            choice = xb200
-            if xb200_serial is not None:
-                choice = True if dev.serial == xb200_serial else None
-            _bladerf(p, dev, found, prompter, choice, previous)
+            name, low = _bladerf(p, dev, found, prompter, choice_for(dev), previous)
+            station = "vhf-uhf" if low else "uhf"
+            _add_station(p, station, device=name, run="openwebrx", profiles=["all"])
         elif kind == "hackrf":
             name = _add_device(p, "hackrf", dev, found)
             _add_station(p, "explore", device=name, run="free")
@@ -511,7 +576,9 @@ def _start_without_radios(out, runner) -> None:
         out.write("Started the dashboard: plug radios in and press Find radios there.\n")
 
 
-def run_setup(args, out, ask: Ask | None = None, runner=subprocess.run) -> int:
+def run_setup(
+    args, out, ask: Ask | None = None, runner=subprocess.run, backend: Backend | None = None
+) -> int:
     from .cli import make_backend
 
     path = Path(args.config)
@@ -525,18 +592,19 @@ def run_setup(args, out, ask: Ask | None = None, runner=subprocess.run) -> int:
     if len(extras) > MAX_EXTRA_DRIVERS:
         out.write(f"Specify at most {MAX_EXTRA_DRIVERS} extra drivers.\n")
         return 2
-    backend = make_backend(args.simulate)
+    backend = backend or make_backend(args.simulate)
     if isinstance(backend, SoapyBackend):
         drivers = tuple(dict.fromkeys((*LOCAL_DRIVERS, *extras)))
         found = backend.enumerate(local_drivers=drivers)
     else:
         found = backend.enumerate()
     if not found:
-        out.write("No radios found. Plug them in, check `lsusb`, then run `sdrbox setup`.\n")
+        where = "`sdrbox drivers`" if WINDOWS else "`lsusb`"
+        out.write(f"No radios found. Plug them in, check {where}, then run `sdrbox setup`.\n")
         out.write("For another local driver try, for example, sdrbox setup --extra-driver lime.\n")
         if firstboot:
             out.write("First boot setup will try again on the next boot.\n")
-            if not args.dry_run:
+            if not args.dry_run and not WINDOWS:
                 _start_without_radios(out, runner)
             return 0
         return 1
@@ -617,7 +685,10 @@ def run_setup(args, out, ask: Ask | None = None, runner=subprocess.run) -> int:
     if firstboot:
         marker.parent.mkdir(parents=True, exist_ok=True)
         marker.write_text(f"configured by sdrbox setup --firstboot on {datetime.now():%F %T}\n")
-        _enable_service(out, runner)
+        if not WINDOWS:
+            _enable_service(out, runner)
+    elif WINDOWS and not args.dry_run:
+        out.write("Next: close the dashboard's window and start it again.\n")
     elif not args.dry_run:
         # enable --now would leave a dashboard that runs already with the old file.
         out.write(

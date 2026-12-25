@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import contextlib
 import ctypes
+import os
 import subprocess
 import sys
 import time
@@ -80,6 +81,14 @@ def sdrbox(*args: str) -> subprocess.CompletedProcess:
     return p
 
 
+def behind_the_prompt(verb: str, instance: str) -> int:
+    """What the administrator prompt starts, with as little around it as there."""
+    windows = os.environ["SYSTEMROOT"]
+    env = {"SYSTEMROOT": windows, "PATH": f"{windows}\\System32;{windows}"}
+    argv = windrivers.apply_argv(verb, [instance])
+    return subprocess.run(argv, env=env, cwd=windows, timeout=180, check=False).returncode
+
+
 def expect(ok: bool, what: str) -> None:
     print(("ok   " if ok else "FAIL ") + what, flush=True)
     if not ok:
@@ -99,7 +108,14 @@ def main() -> None:
         print(node)
         expect(node.service.upper() == "WINUSB", "Windows' WinUSB driver is on the device")
         expect(node.has_guid, "libusb finds an interface GUID on it")
-        sdrbox("install", "--yes", "nothing-with-this-serial")
+        p = sdrbox("install", "--yes", "no-such-serial")
+        expect(p.returncode == 2 and "No radio" in p.stdout, "a radio that is not there is named")
+        p = sdrbox()
+        expect("did not start" in p.stdout, "a driver that cannot start is not called ready")
+        code = behind_the_prompt("install", radio.instance)
+        expect(code == 0 and radio.node().has_guid, "it works without the launchers' settings")
+        code = behind_the_prompt("install", "ROOT\\SYSTEM\\0000")
+        expect(code == 1, "that part refuses a device that is no radio")
         p = sdrbox("restore", "--yes", radio.instance)
         time.sleep(2)
         left = [r.node for r in windrivers.plugged_in() if r.node.instance == radio.instance]

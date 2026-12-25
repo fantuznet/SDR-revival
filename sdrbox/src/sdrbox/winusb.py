@@ -287,16 +287,16 @@ def winusb_inf() -> str:
     return os.path.join(os.environ.get("SYSTEMROOT", r"C:\Windows"), "INF", "winusb.inf")
 
 
+def _set_class(api, devs, info, guid: str) -> None:  # pragma: no cover - Windows only
+    text = ctypes.create_unicode_buffer(guid)
+    done = api.SetupDiSetDeviceRegistryPropertyW(
+        devs, ctypes.byref(info), SPDRP_CLASSGUID, text, ctypes.sizeof(text)
+    )
+    _check(done, "set the device's class")
+
+
 def _pick_winusb(api, devs, info) -> DriverInfo:  # pragma: no cover - Windows only
     """Select winusb.inf's own entry for the device, as Device Manager's list does."""
-    # The list holds the drivers of the device's class, so name that class first.
-    guid = ctypes.create_unicode_buffer(USB_DEVICE_CLASS)
-    _check(
-        api.SetupDiSetDeviceRegistryPropertyW(
-            devs, ctypes.byref(info), SPDRP_CLASSGUID, guid, ctypes.sizeof(guid)
-        ),
-        "set the device's class",
-    )
     params = InstallParams(cbSize=ctypes.sizeof(InstallParams))
     _check(
         api.SetupDiGetDeviceInstallParamsW(devs, ctypes.byref(info), ctypes.byref(params)),
@@ -351,14 +351,24 @@ def assign_winusb(instance: str) -> bool:  # pragma: no cover - Windows only
             api.SetupDiOpenDeviceInfoW(devs, instance, None, 0, ctypes.byref(info)),
             f"open {instance}",
         )
-        drv = _pick_winusb(api, devs, info)
-        reboot = w.BOOL(0)
-        _check(
-            _dll("newdev").DiInstallDevice(
-                None, devs, ctypes.byref(info), ctypes.byref(drv), 0, ctypes.byref(reboot)
-            ),
-            "assign WinUSB",
-        )
+        # Windows lists the drivers of the device's class, so that comes first.
+        # A device that keeps its old driver after all gets its old class back.
+        before = next(iter(_property(api, devs.value, info, SPDRP_CLASSGUID)), "")
+        _set_class(api, devs, info, USB_DEVICE_CLASS)
+        try:
+            drv = _pick_winusb(api, devs, info)
+            reboot = w.BOOL(0)
+            _check(
+                _dll("newdev").DiInstallDevice(
+                    None, devs, ctypes.byref(info), ctypes.byref(drv), 0, ctypes.byref(reboot)
+                ),
+                "assign WinUSB",
+            )
+        except WinError:
+            if before:
+                with contextlib.suppress(WinError):
+                    _set_class(api, devs, info, before)
+            raise
         _guids(api, devs.value, info, write=INTERFACE_GUID)
         _restart(api, devs, info)
         return bool(reboot.value)
@@ -386,7 +396,9 @@ def forget(instance: str) -> bool:  # pragma: no cover - Windows only
     tool = os.path.join(os.environ.get("SYSTEMROOT", r"C:\Windows"), "System32", "pnputil.exe")
     reboot = False
     for args in (["/remove-device", instance], ["/scan-devices"]):
-        code = subprocess.run([tool, *args], check=False, timeout=120).returncode
+        code = subprocess.run(
+            [tool, *args], check=False, timeout=120, stdout=subprocess.DEVNULL
+        ).returncode
         if code == REBOOT_REQUIRED:
             reboot = True
         elif code:
@@ -399,7 +411,8 @@ def is_admin() -> bool:  # pragma: no cover - Windows only
 
 
 def run_as_admin(argv: list[str]) -> int:  # pragma: no cover - Windows only
-    """Start argv after Windows' administrator prompt, wait, return its exit code."""
+    """Start argv after Windows' administrator prompt, wait, return its exit code.
+    When it does not start: Windows' error number, CANCELLED for a "no"."""
     info = ExecInfo(cbSize=ctypes.sizeof(ExecInfo))
     info.fMask = 0x00000040 | 0x00000100  # keep the process handle; return when it runs
     info.lpVerb, info.lpFile = "runas", argv[0]
@@ -407,7 +420,7 @@ def run_as_admin(argv: list[str]) -> int:  # pragma: no cover - Windows only
     info.nShow = 0  # no second window
     shell, kernel = _dll("shell32"), _dll("kernel32")
     if not shell.ShellExecuteExW(ctypes.byref(info)):
-        raise WinError(ctypes.get_last_error(), "ask for administrator rights")
+        return ctypes.get_last_error() or 1
     process = w.HANDLE(info.hProcess)
     try:
         kernel.WaitForSingleObject(process, 0xFFFFFFFF)
