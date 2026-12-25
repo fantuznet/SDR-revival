@@ -124,6 +124,12 @@ cut one: [docs/releasing.md](docs/releasing.md).
   after midnight UTC. It now starts with the day before.
 - 3D reception map: the range the terrain allows counted low aircraft in front
   of a far ridge as hidden, so an antenna could look better than it is.
+- **Clock reference:** a radio that was plugged in again no longer shows the
+  reading from before as its present clock. The panel, `sdrbox clock --cached`,
+  the health check and the System snapshot treat it as unknown until the next
+  probe. A comparison based on an older reading carries its time
+  ([docs/clock-reference.md](docs/clock-reference.md),
+  [#291](https://github.com/fantuznet/SDR-revival/issues/291)).
 
 ## [0.22.0] - 2026-12-25
 

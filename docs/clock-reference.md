@@ -4,7 +4,10 @@ Use **Spectrum & RF → Clock reference** to check an idle receiver against
 its expected input. Select **Probe** beside one radio, or **Probe idle
 radios** to check the configured local receivers in sequence. The dashboard
 counts new readings and labels older results with their time. A skipped or
-failed check cannot validate the previous observation.
+failed check cannot validate the previous observation. After a radio is
+plugged in again its state is **unknown** until the next probe, and a
+comparison based on an older reading carries its time, such as
+**did not match at 01:19:47**. Probe again after connecting a clock cable.
 
 The receiver, GPS-disciplined oscillator (GPSDO) and GNSS receiver provide
 different evidence. A signal at an input cannot establish its frequency
@@ -67,6 +70,8 @@ the port supplies. Older cached Classic readings that lack the J62 check
 are discarded on upgrade.
 
 None of these tools can open a radio that another program is streaming from. A radio that sdrbox cannot open because it is in use does not lose its state: sdrbox shows the **last reading** with its time and why it is old, for example `last known, read 14:02:11; now radio in use by sdrdsp (pid 4242)`. sdrbox reads only radios that nothing has open. When run as a normal user, `sdrbox clock` cannot see processes that belong to the sdrbox service, so a read can fail on a radio the service is using. It then falls back to the last reading in the same way.
+
+A reading does not outlive the USB connection it was made on. An Airspy R2 picks its clock at power-up, and cables are often moved together with the radio. When the radio was plugged in after its last reading, sdrbox shows `unknown` and names the old result in the detail, for example `plugged in again at 01:23:50, after this reading (on its own crystal)`. The time comes from Linux (`power/connected_duration` in sysfs). Where the system does not give it, the last reading stays with its time.
 
 SoapyHackRF's `getHardwareInfo()` also has a "clock source" entry. It reads the Si5351C status register once, when a program opens the radio. It is not a sensor, and another program cannot read it while a stream runs, so sdrbox does not use it.
 
@@ -377,7 +382,7 @@ The last reading of each radio is kept in `/var/lib/sdrbox/clockref.json`. When 
 
 When readings are loaded, the newest reading of each radio wins across those files. The file holds at most 64 radios, and a file over 256 KiB is ignored. `sudo sdrbox firmware status`, `sudo sdrbox clock` and the dashboard's **Probe idle radios** button all add to it.
 
-The periodic health check uses these readings. A radio whose last reading (at most 7 days old) disagrees with its `clock:` setting logs a `clock reference` WARN; one that agrees logs a PASS. The health check opens no radio. It skips disconnected receivers and the last failed dashboard probe until a new successful reading.
+The periodic health check uses these readings. A radio whose last reading (at most 7 days old) disagrees with its `clock:` setting logs a `clock reference` WARN; one that agrees logs a PASS. The health check opens no radio. It skips disconnected receivers, readings from before the radio was last plugged in, and the last failed dashboard probe until a new successful reading.
 
 ## Dashboard and API
 

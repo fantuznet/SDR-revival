@@ -713,6 +713,7 @@ report (Markdown)** to export recent results. See
 Under **Spectrum & RF → Clock reference**, choose **Probe** beside a
 receiver or **Probe idle radios**. The dashboard shows the expected
 clock, available evidence, reading time and any reason a probe was skipped.
+After a radio is plugged in again, its state is unknown until the next probe.
 With editing enabled, save the expected clock after a successful probe.
 The firmware selects the physical input. The GPSDO section reports gpsd,
 PPS and USB observations separately. Follow the

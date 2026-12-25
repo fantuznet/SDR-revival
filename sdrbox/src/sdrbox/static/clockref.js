@@ -33,6 +33,8 @@
   }
   const STATE_CLASS = {external: "ok", present: "warn", lost: "fail", crystal: "", unknown: ""};
   const VERDICT = new Map([[true, ["matches", "ok"]], [false, ["does not match", "fail"]], [null, ["cannot tell", ""]]]);
+  // An older reading: the cable or the reference may have changed since.
+  const VERDICT_THEN = new Map([[true, ["matched", ""]], [false, ["did not match", "warn"]]]);
 
   function radios(res) {
     const table = $("clk-radios");
@@ -84,9 +86,10 @@
       else read.textContent = "never";
       if (r.why_old) read.appendChild(el("div", r.why_old, "muted"));
       tr.appendChild(read);
-      const [word, cls] = VERDICT.get(d.agrees === undefined ? null : d.agrees) || VERDICT.get(null);
+      const then = !r.live && r.checked && VERDICT_THEN.get(d.agrees);
+      const [word, cls] = then || VERDICT.get(d.agrees === undefined ? null : d.agrees) || VERDICT.get(null);
       const verdict = el("td");
-      verdict.appendChild(el("span", word, `tag ${cls}`.trim()));
+      verdict.appendChild(el("span", then ? `${word} at ${r.checked_text}` : word, `tag ${cls}`.trim()));
       tr.appendChild(verdict);
       const detail = el("td", r.detail || "", "small");
       if (d.connected === false) {
@@ -94,7 +97,7 @@
         if (d.driver === "airspy") detail.appendChild(el("div", "On Linux, check lsusb -d 1d50:60a1. USB error -71 during startup precedes any clock probe.", "muted"));
       }
       if (res.limits[d.driver]) detail.appendChild(el("div", res.limits[d.driver], "muted"));
-      if (d.note) detail.appendChild(el("div", d.note, d.agrees === false ? "warn-text" : "muted"));
+      if (d.note) detail.appendChild(el("div", (then ? `At ${r.checked_text}: ` : "") + d.note, d.agrees === false ? "warn-text" : "muted"));
       tr.appendChild(detail);
       [...tr.cells].forEach((td, k) => { td.dataset.label = names[k]; });  // a phone shows them in place of the header
       table.appendChild(tr);

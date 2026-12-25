@@ -421,7 +421,7 @@ def _read(path: Path) -> str:
 
 
 def usb_devices(sysfs: Path = SYSFS_USB) -> list[dict]:
-    """HackRF, Airspy and bladeRF boards in sysfs: speed, hub depth, serial, bus/dev."""
+    """HackRF, Airspy and bladeRF boards in sysfs: speed, hub depth, serial, bus/dev, age."""
     out = []
     for dev in sorted(sysfs.glob("*")) if sysfs.is_dir() else []:
         kind = USB_IDS.get((_read(dev / "idVendor"), _read(dev / "idProduct")))
@@ -437,6 +437,8 @@ def usb_devices(sysfs: Path = SYSFS_USB) -> list[dict]:
                 "serial": _read(dev / "serial"),
                 "busnum": _read(dev / "busnum"),
                 "devnum": _read(dev / "devnum"),
+                # Milliseconds since it was plugged in ("" when the kernel does not say).
+                "connected_ms": _read(dev / "power" / "connected_duration"),
             }
         )
     return out
