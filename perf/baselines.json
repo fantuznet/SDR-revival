@@ -168,6 +168,34 @@
      "value": 0.564179,
      "unit": "x realtime \u00f7 speed"
     },
+    "scans / DMR networks, 1.5 s at 5 MS/s, 16 channels :: decoded": {
+     "value": 16.0,
+     "unit": "packets"
+    },
+    "scans / DMR networks, 1.5 s at 5 MS/s, 16 channels :: realtime_x": {
+     "value": 0.795299,
+     "unit": "x realtime \u00f7 speed"
+    },
+    "scans / FM stations, 1.5 s at 5 MS/s, 12 stations :: decoded": {
+     "value": 12.0,
+     "unit": "packets"
+    },
+    "scans / FM stations, 1.5 s at 5 MS/s, 12 stations :: realtime_x": {
+     "value": 0.702378,
+     "unit": "x realtime \u00f7 speed"
+    },
+    "scans / TETRA networks, 2 s at 2.048 MS/s, 4 carriers :: decoded": {
+     "value": 4.0,
+     "unit": "packets"
+    },
+    "scans / TETRA networks, 2 s at 2.048 MS/s, 4 carriers :: realtime_x": {
+     "value": 0.565728,
+     "unit": "x realtime \u00f7 speed"
+    },
+    "scans / peak memory": {
+     "value": 561.363,
+     "unit": "MB"
+    },
     "stream / GNU Radio source to sink :: realtime_x": {
      "value": 1.600756,
      "unit": "x realtime \u00f7 speed"
@@ -548,6 +576,34 @@
     "dsp / spectrum FFT 65536 points :: realtime_x": {
      "value": 0.477925,
      "unit": "x realtime \u00f7 speed"
+    },
+    "scans / DMR networks, 1.5 s at 5 MS/s, 16 channels :: decoded": {
+     "value": 16.0,
+     "unit": "packets"
+    },
+    "scans / DMR networks, 1.5 s at 5 MS/s, 16 channels :: realtime_x": {
+     "value": 0.693899,
+     "unit": "x realtime \u00f7 speed"
+    },
+    "scans / FM stations, 1.5 s at 5 MS/s, 12 stations :: decoded": {
+     "value": 12.0,
+     "unit": "packets"
+    },
+    "scans / FM stations, 1.5 s at 5 MS/s, 12 stations :: realtime_x": {
+     "value": 0.485194,
+     "unit": "x realtime \u00f7 speed"
+    },
+    "scans / TETRA networks, 2 s at 2.048 MS/s, 4 carriers :: decoded": {
+     "value": 4.0,
+     "unit": "packets"
+    },
+    "scans / TETRA networks, 2 s at 2.048 MS/s, 4 carriers :: realtime_x": {
+     "value": 0.479843,
+     "unit": "x realtime \u00f7 speed"
+    },
+    "scans / peak memory": {
+     "value": 563.297,
+     "unit": "MB"
     },
     "stream / GNU Radio source to sink :: realtime_x": {
      "value": 2.414498,
@@ -930,6 +986,34 @@
      "value": 0.741236,
      "unit": "x realtime \u00f7 speed"
     },
+    "scans / DMR networks, 1.5 s at 5 MS/s, 16 channels :: decoded": {
+     "value": 16.0,
+     "unit": "packets"
+    },
+    "scans / DMR networks, 1.5 s at 5 MS/s, 16 channels :: realtime_x": {
+     "value": 1.061535,
+     "unit": "x realtime \u00f7 speed"
+    },
+    "scans / FM stations, 1.5 s at 5 MS/s, 12 stations :: decoded": {
+     "value": 12.0,
+     "unit": "packets"
+    },
+    "scans / FM stations, 1.5 s at 5 MS/s, 12 stations :: realtime_x": {
+     "value": 0.818828,
+     "unit": "x realtime \u00f7 speed"
+    },
+    "scans / TETRA networks, 2 s at 2.048 MS/s, 4 carriers :: decoded": {
+     "value": 4.0,
+     "unit": "packets"
+    },
+    "scans / TETRA networks, 2 s at 2.048 MS/s, 4 carriers :: realtime_x": {
+     "value": 0.615347,
+     "unit": "x realtime \u00f7 speed"
+    },
+    "scans / peak memory": {
+     "value": 563.008,
+     "unit": "MB"
+    },
     "stream / GNU Radio source to sink :: realtime_x": {
      "value": 1.581482,
      "unit": "x realtime \u00f7 speed"
@@ -1310,6 +1394,34 @@
     "dsp / spectrum FFT 65536 points :: realtime_x": {
      "value": 0.456005,
      "unit": "x realtime \u00f7 speed"
+    },
+    "scans / DMR networks, 1.5 s at 5 MS/s, 16 channels :: decoded": {
+     "value": 16.0,
+     "unit": "packets"
+    },
+    "scans / DMR networks, 1.5 s at 5 MS/s, 16 channels :: realtime_x": {
+     "value": 0.611214,
+     "unit": "x realtime \u00f7 speed"
+    },
+    "scans / FM stations, 1.5 s at 5 MS/s, 12 stations :: decoded": {
+     "value": 12.0,
+     "unit": "packets"
+    },
+    "scans / FM stations, 1.5 s at 5 MS/s, 12 stations :: realtime_x": {
+     "value": 0.419263,
+     "unit": "x realtime \u00f7 speed"
+    },
+    "scans / TETRA networks, 2 s at 2.048 MS/s, 4 carriers :: decoded": {
+     "value": 4.0,
+     "unit": "packets"
+    },
+    "scans / TETRA networks, 2 s at 2.048 MS/s, 4 carriers :: realtime_x": {
+     "value": 0.437784,
+     "unit": "x realtime \u00f7 speed"
+    },
+    "scans / peak memory": {
+     "value": 564.422,
+     "unit": "MB"
     },
     "stream / GNU Radio source to sink :: realtime_x": {
      "value": 2.011688,
