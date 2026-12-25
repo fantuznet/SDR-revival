@@ -23,6 +23,9 @@ import pytest
 playwright = pytest.importorskip("playwright.sync_api")
 expect = playwright.expect
 
+# Building the site takes a minute: with several workers one of them runs this file.
+pytestmark = pytest.mark.xdist_group("site")
+
 ROOT = Path(__file__).resolve().parents[2]
 # A 1x1 transparent PNG for every map tile.
 BLANK_PNG = bytes.fromhex(

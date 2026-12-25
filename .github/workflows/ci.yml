@@ -172,7 +172,7 @@ jobs:
         run: |
           apt-get update -qq
           DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends \
-            gnuradio python3-pytest python3-pytest-cov python3-hypothesis python3-numpy python3-scipy python3-pyqt5 python3-yaml make \
+            gnuradio python3-pytest python3-pytest-cov python3-pytest-xdist python3-hypothesis python3-numpy python3-scipy python3-pyqt5 python3-yaml make \
             multimon-ng direwolf rtl-433 gcc libc6-dev libvulkan-dev glslang-tools mesa-vulkan-drivers
       - name: Build AIS-catcher and acarsdec for the station pipe tests (sdrdsp iq into them)
         run: |
@@ -189,7 +189,7 @@ jobs:
           SDRDSP_REQUIRE_VULKAN: "1"
         run: >-
           make -C gnuradio check
-          PYTEST_ARGS="--cov=sdrdsp --cov-report=term-missing:skip-covered --cov-fail-under=84"
+          PYTEST_ARGS="-n auto --cov=sdrdsp --cov-report=term-missing:skip-covered --cov-fail-under=84"
       - name: Coverage table in the run summary
         if: ${{ !cancelled() }}
         shell: bash
@@ -257,7 +257,7 @@ jobs:
     # update and responsive-map boundaries without tripling the full suite.
     name: Dashboard in a browser
     runs-on: ubuntu-24.04
-    timeout-minutes: 25  # 13 to 15 minutes in December 2026
+    timeout-minutes: 25  # about 7 minutes in December 2026
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -275,9 +275,15 @@ jobs:
         run: |
           python -m pip install -q -e './sdrbox[web,sat]' -r .github/ui-requirements.txt
           python -m playwright install --with-deps chromium firefox webkit
+      - name: Page budget of the dashboard
+        # On its own: tests running beside it would add to the script times.
+        working-directory: sdrbox
+        run: python -m pytest -q tests_ui/test_dashboard.py::test_page_budget
       - name: Full Chromium browser tests
         working-directory: sdrbox
-        run: python -m pytest -q tests_ui
+        run: >-
+          python -m pytest -q tests_ui -n auto --dist loadgroup --durations=10
+          --deselect tests_ui/test_dashboard.py::test_page_budget
       - name: Firefox and WebKit smoke tests
         working-directory: sdrbox
         env:

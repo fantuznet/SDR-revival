@@ -53,9 +53,19 @@ error (`--strict-markers`), so a typo cannot silently hide a test.
 | `integrity` | data that must survive | yes |
 | `consistency` | docs, help, examples and code agree | yes |
 | `soak` | long run under churn | no: `pytest -m soak` |
+| `xdist_group` | tests sharing a slow fixture (the demo site) stay on one worker | yes |
 | `checkout` | needs the repository around sdrbox (`scripts/`, `sdrdsp/`), not only the installed package | yes; skipped by mutation testing |
 
 Run one group: `pytest -m integrity`; everything but one: `pytest -m "not fault"`.
+
+### Side by side
+
+The dashboard tests, the sdrdsp suite on GNU Radio and the one in the Windows
+bundle run with one worker per CPU core (`pytest -n auto`, pytest-xdist). A new
+test must therefore not count on a fixed port, a shared file or being alone on
+the computer. Tests that need the same slow fixture get
+`pytest.mark.xdist_group("name")` and `--dist loadgroup`; a test that measures
+time runs in a step of its own, as the page budget does.
 
 ## Property-based tests
 
