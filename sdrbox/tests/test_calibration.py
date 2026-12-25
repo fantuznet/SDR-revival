@@ -8,7 +8,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from sdrbox import calibration as cal
-from sdrbox import cli
+from sdrbox import cli, clockproof
 from sdrbox import config as cfg
 
 STATIONS = """
@@ -85,6 +85,33 @@ def test_plans_for_real_radios(conf):
     plans, _ = cal.ppm_plans(c, r, ["rtl"], dab="scan", carrier=None, seconds=5, simulate=True)
     assert "--scan" in plans[0].argv and "simulate" in plans[0].argv
     assert "--simulate-ppm" in plans[0].argv
+
+
+def test_a_fixed_dab_gain_reaches_sdrdsp(conf, tmp_path, monkeypatch):
+    runner = fake_runner([{"event": "calibration", **DAB_RESULT}])
+    log = tmp_path / "gain.log"
+    run(
+        conf,
+        log,
+        "ppm",
+        "rtl",
+        "--dab",
+        "12C",
+        "--gain",
+        "36",
+        runner=runner,
+        monkeypatch=monkeypatch,
+    )
+    argv = runner.calls[0]
+    assert argv[argv.index("--gain") + 1] == "36"
+    for wrong in (("--gain", "nan"), ("--gain", "200")):
+        assert run(conf, log, "ppm", "rtl", "--dab", "12C", *wrong)[0] == 2
+    # A carrier measurement takes it as well.
+    c, r = resolved(conf)
+    (plan,), _ = cal.ppm_plans(
+        c, r, ["rtl"], dab=None, carrier=145e6, seconds=2, simulate=False, gain=20.0
+    )
+    assert plan.argv[plan.argv.index("--gain") + 1] == "20"
 
 
 def test_log_drift_and_bad_lines(tmp_path):
@@ -198,7 +225,11 @@ def test_ppm_with_dab(conf, tmp_path, monkeypatch):
     assert "| airspy (airspy) | DAB+ 12C | +0.600 | FAIL |" in text
     assert "| ghost | DAB+ 12C | - | SKIP |" in text
     entries = cal.read(log)
-    assert [e["device"] for e in entries] == ["rtl"]
+    assert [(e["device"], e["kind"]) for e in entries] == [
+        ("rtl", "ppm"),
+        ("airspy", clockproof.MISS),  # a missed reference is no clock history
+    ]
+    assert list(cal.drift(entries)) == ["rtl"]
     assert entries[0]["simulated"] and "Logged 1 measurement" in text
     assert entries[0]["method"] == "dab" and entries[0]["detail"]["ppm_timing"] == 1.6
     runner = fake_runner([{"event": "calibration", **DAB_RESULT}])
@@ -819,8 +850,12 @@ def test_measurement_respects_device_and_mode(dashboard, conf):
     c = ctx.client
     locked = c.post(MEASURE, json={**CARRIER, "device": "airspy"}).json()
     assert "receipt" not in locked and "External clock" in locked["reason"]
-    assert locked["lock_warning"] and "No reading logged" in locked["reason"]
-    assert not any(e["device"] == "airspy" for e in cal.read(ctx.log))
+    assert locked["lock_warning"] and "never as a correction" in locked["reason"]
+    # The miss is kept for the clock panel, outside the clock history.
+    (miss,) = [e for e in cal.read(ctx.log) if e["device"] == "airspy"]
+    assert miss["kind"] == clockproof.MISS and miss["ppm"] == locked["ppm"]
+    assert "airspy" not in cal.drift(cal.read(ctx.log))
+    assert "airspy" not in c.get("/api/calibration").json()["clocks"]
     assert c.post(APPLY, json=locked).status_code == 409
     data = c.post(MEASURE, json=CARRIER).json()
     assert "144900000" in ctx.calls[-1] and data["reference"] == 145e6
@@ -1076,8 +1111,11 @@ def test_cli_hackrf_reference_scan(conf, tmp_path, monkeypatch, evidence, verdic
         assert code == 0 and "Logged 1 measurement" in text
         assert cal.read(log)[0]["simulated"] is False
     else:
-        assert code == 1 and not log.exists()
+        assert code == 1
         assert "No measurements logged" in text and "Logged " not in text
+        assert not cal.drift(cal.read(log))
+        kept = [e["kind"] for e in cal.read(log)]
+        assert kept == ([] if verdict == "INCONCLUSIVE" else [clockproof.MISS])
         if verdict == "INCONCLUSIVE":
             assert "| - | INCONCLUSIVE |" in text
             assert "--dab 5C --seconds 20" in text and "114.259" not in text

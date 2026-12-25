@@ -51,7 +51,7 @@ from typing import Any
 
 import yaml
 
-from . import bodnar, gpsdo, oscompat, qualification
+from . import bodnar, clockproof, gpsdo, oscompat, qualification
 from . import firmware as fw
 from .extensions import Extension
 from .inventory import NOT_ANSWERING, Device
@@ -491,6 +491,20 @@ def gnss_info(
     }
 
 
+def add_proof(rows: list[dict], entries: list[dict], since: dict[str, float], now: float) -> None:
+    """Join what each radio measured with the clock input it reported."""
+    for d in rows:
+        reading = d.get("reading") or {}
+        d["proof"] = clockproof.evidence(
+            entries,
+            d["name"],
+            d["clock"],
+            reading.get("state", "unknown"),
+            since.get(f"{d['driver']}:{norm_serial(reading.get('serial', ''))}"),
+            now,
+        )
+
+
 def report(
     readings: list[Reading], devices: list[dict], gnss: dict, now: float, *, resolved: bool = False
 ) -> dict:
@@ -522,6 +536,9 @@ def write_text(rep: dict, readings: list[Reading], out, notes: Iterable[str] = (
         verdict = {True: "agrees", False: "DISAGREES", None: "cannot tell"}[d["agrees"]]
         out.write(f"  stations file: {d['name']} clock: {d['clock']} -> {verdict}")
         out.write(f": {d['note']}\n" if d["note"] else "\n")
+    out.write("Measured against a transmitter\n")
+    for d in rep["devices"]:
+        out.write(f"  {clockproof.line(d['name'], d.get('proof'))}\n")
     out.write("GPSDO and GNSS\n")
     for line in gpsdo.summary(rep["gpsd"], rep["pps"], rep["usb"]):
         out.write(f"  {line}\n")
@@ -576,16 +593,19 @@ def cmd_clock(
     cache: Cache | None = None,
     now: Callable[[], float] = time.time,
     bodnar_reader: Callable[[], list[dict]] = bodnar.snapshot,
+    calibration_log: Path | None = None,
 ) -> int:
+    from . import calibration
+
     cache = cache or Cache()
     conf, problem = _load_config(getattr(args, "config", None))
     notes = [problem] if problem else []
     target, bad = _target(args, conf)
     if bad:
         notes.append(bad)
+    since = plugged_in(fw.usb_devices(sysfs), now())
     if args.cached:
         readings = cached_readings(cache)
-        since = plugged_in(fw.usb_devices(sysfs), now())
         for r in readings:
             forget_replugged(r, since, now())
     else:
@@ -598,6 +618,8 @@ def cmd_clock(
     rep = report(
         readings, devices, gnss_info(target, gpsd_reader, sysfs, pps_root, bodnar_reader), now()
     )
+    entries = calibration.read(calibration_log or calibration.DEFAULT_LOG, recent=True)
+    add_proof(rep["devices"], entries, since, now())
     try:
         clock_config = bodnar.parse_conf(conf.sections.get("gpsdo") if conf else None)
     except ValueError:
@@ -833,6 +855,25 @@ class ClockExtension(Extension):
             return NOT_ANSWERING
         return ""
 
+    def _measurements(self) -> list[dict]:
+        """The recent calibration history, or nothing without that extension."""
+        source = getattr(self.manager, "calibration_entries", None)
+        return source() if source and not self.is_simulated() else []
+
+    def _why_not_measure(self, r: Any, busy: str) -> str:
+        """Empty when the panel's DAB+ button can use this radio now."""
+        from .calibration import _dab_supported
+
+        if busy:
+            return busy
+        if r.device.remote or r.device.get("node") or not r.device.selectable_by_serial:
+            return "measure it on its own box"
+        if not _dab_supported(r):
+            return "cannot receive DAB+ with these settings"
+        if r.spec.bias_tee:
+            return "powers its antenna: use the Calibration panel"
+        return ""
+
     def _plugged_in(self) -> dict[str, float]:
         return plugged_in(fw.usb_devices(self.sysfs), self.now())
 
@@ -862,6 +903,8 @@ class ClockExtension(Extension):
             return self._gnss[1]
 
     def view(self, fresh: dict[tuple[str, Device], Reading] | None = None) -> dict:
+        from . import calibration
+
         now = self.now()
         sim = self.is_simulated()
         readings = []
@@ -906,10 +949,14 @@ class ClockExtension(Extension):
                 or (reading.checked and not 0 <= now - reading.checked <= HEALTH_MAX_AGE)
             ):
                 row.update(agrees=None, note="No current verification.")
+            row["measure"] = self._why_not_measure(r, busy)
             row["connected"] = r.device is not None
             row["editable"] = self._can_edit(name, r)
             devices.append(row)
         rep = report(readings, devices, self.gnss(), now, resolved=True)
+        add_proof(rep["devices"], self._measurements(), since, now)
+        rep["dab_channels"] = calibration.DAB_CHANNELS
+        rep["match_ppm"] = clockproof.MATCH_PPM
         rep["gpsdo_feeds"] = self.gpsdo_conf.feeds
         rep["gpsdo_serial"] = self.gpsdo_conf.serial
         rep["simulated"] = sim
@@ -1277,6 +1324,15 @@ class ClockExtension(Extension):
             out.append(
                 Result(name, "clock reference", "PASS" if agrees else "WARN", f"{note} ({when})")
             )
+        entries = self._measurements()
+        for name, r in self._radios():
+            if not r.device or r.spec.clock != "external":
+                continue
+            plugged = since.get(f"{r.device.driver}:{norm_serial(r.device.serial)}")
+            ev = clockproof.evidence(entries, name, r.spec.clock, "external", plugged, now)
+            if ev and ev["verdict"] == "mismatch":
+                text = f"{clockproof.value(ev)} against {ev['reference']} at {ev['time_text']}. "
+                out.append(Result(name, "measured clock", "WARN", text + ev["text"]))
         external = [name for name, r in self._radios() if r.spec.clock == "external"]
         rows = self.gnss().get("bodnar") or []
         for level, text in bodnar.health_lines(rows, self.gpsdo_conf, external):

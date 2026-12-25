@@ -15,6 +15,17 @@
       </div>
       <div style="overflow-x:auto"><table id="clk-radios"></table></div>
       <h3 style="margin:12px 0 4px;font-size:14px">GPSDO and GNSS</h3>
+      <h4 style="margin:10px 0 4px;font-size:13px">Measured against DAB+</h4>
+      <div class="muted small">DAB+ transmitters run on GPS time. A radio that follows the GPS clock reads
+        0.00 ppm against them, so this checks the whole chain: clock, cable and radio.
+        A radio on its own crystal can come close by chance. Repeat to be sure.</div>
+      <div class="row" style="align-items:center;gap:8px;margin:6px 0">
+        <label class="small">DAB+ channel <select id="clk-proof-channel" aria-label="DAB+ channel"></select></label>
+        <button id="clk-proof-cancel" type="button" class="small" hidden>Cancel measurement</button>
+        <span id="clk-proof-status" class="small" role="status"></span>
+      </div>
+      <div style="overflow-x:auto"><table id="clk-proof"></table></div>
+      <h4 style="margin:10px 0 4px;font-size:13px">Clock and receiver</h4>
       <div id="clk-gnss" class="small"></div>
       <div id="clk-gpsdo-status" class="small" role="status"></div>
     </div>`;
@@ -104,12 +115,101 @@
     }
   }
 
+  // What each radio measured against a DAB+ transmitter: the server judges it.
+  const PROOF_CLASS = {match: "ok", weak: "", mismatch: "fail", unsure: "warn", crystal: "", old: ""};
+  const ppm = (v) => (v < 0 ? "" : "+") + v.toFixed(3);
+  let channelChosen = false;
+
+  function proofChannels(res) {
+    const select = $("clk-proof-channel"), names = res.dab_channels || [];
+    const before = select.value;
+    select.replaceChildren(new Option("Search all (up to 90 s)", "scan"), ...names.map(n => new Option(n, n)));
+    const known = res.devices.map(d => d.proof).filter(p => p && names.includes(p.channel))
+      .sort((a, b) => b.time - a.time)[0];
+    select.value = channelChosen && before ? before : known ? known.channel : "scan";
+  }
+
+  function proof(res) {
+    proofChannels(res);
+    const table = $("clk-proof"), names = ["Radio", "Clock error", "Against", "Result"];
+    table.replaceChildren();
+    const head = table.appendChild(el("tr"));
+    for (const name of names) head.appendChild(el("th", name));
+    for (const d of res.devices) {
+      const p = d.proof, tr = table.appendChild(el("tr"));
+      const radio = tr.appendChild(el("td", d.name));
+      const button = el("button", "Measure", "small");
+      button.type = "button";
+      button.setAttribute("aria-label", `Measure ${d.name} against DAB+`);
+      button.disabled = sim || !!d.measure;
+      button.onclick = () => measure(d.name);
+      radio.appendChild(el("div")).appendChild(button);
+      const error = tr.appendChild(el("td"));
+      const against = tr.appendChild(el("td", p ? `${p.reference} at ${p.time_text}` : "", "small"));
+      const result = tr.appendChild(el("td", "", "small"));
+      if (p) {
+        error.textContent = ppm(p.ppm) + (p.err === null ? "" : " ± " + p.err.toFixed(3)) + " ppm";
+        if (p.runs > 1) against.appendChild(el("div", `last ${p.runs}: ${ppm(p.low)} to ${ppm(p.high)} ppm`, "muted"));
+        result.appendChild(el("span", p.verdict_text, `tag ${PROOF_CLASS[p.verdict] || ""}`.trim()));
+        result.appendChild(el("div", p.text, p.verdict === "mismatch" ? "warn-text" : "muted"));
+      } else error.appendChild(el("span", "not measured yet", "muted"));
+      if (d.measure) error.appendChild(el("div", d.measure, "muted small"));
+      [...tr.cells].forEach((td, k) => { td.dataset.label = names[k]; });
+    }
+  }
+
+  async function measure(name) {
+    if (pending || sim) return;
+    pending = true;
+    revision++;
+    const status = $("clk-proof-status"), cancel = $("clk-proof-cancel"), channel = $("clk-proof-channel").value;
+    const enabled = [...box.querySelectorAll("button:enabled, select:enabled, input:enabled")].filter(e => e !== cancel);
+    for (const item of enabled) item.disabled = true;
+    const request = new AbortController(), began = Date.now();
+    const stop = () => request.abort();
+    cancel.hidden = false;
+    cancel.onclick = stop;
+    window.addEventListener("pagehide", stop);
+    const tell = () => {
+      const what = channel === "scan" ? "searching all channels" : "measuring on " + channel;
+      status.textContent = `${name}: ${what}, ${Math.round((Date.now() - began) / 1000)} s`;
+    };
+    tell();
+    const timer = setInterval(tell, 1000);
+    let done = "";
+    try {
+      const r = await api("/api/calibration/measure", {method: "POST", signal: request.signal,
+        json: {device: name, method: "dab", channel, seconds: 5}});
+      const data = await r.json();
+      if (!r.ok) throw new Error(typeof data.detail === "string" ? data.detail : r.statusText);
+      done = `${name} measured.`;
+      const fresh = await api("/api/clock");
+      if (fresh.ok) show(await fresh.json());
+    } catch (e) {
+      done = e.name === "AbortError" ? "Measurement cancelled." : `${name}: ${e.message || e}`;
+    } finally {
+      clearInterval(timer);
+      window.removeEventListener("pagehide", stop);
+      cancel.hidden = true;
+      cancel.onclick = null;
+      status.textContent = done;
+      pending = false;
+      last = Date.now();
+      for (const item of enabled) if (item.isConnected) item.disabled = false;
+    }
+  }
+  $("clk-proof-channel").onchange = () => { channelChosen = true; };
+
   function gnss(res) {
     const out = $("clk-gnss");
     out.replaceChildren();
     const line = (text, cls) => out.appendChild(el("div", text, cls));
     if (Number.isFinite(res.gnss_checked))
       line("Clock status snapshot · " + new Date(res.gnss_checked * 1000).toLocaleTimeString(), "muted");
+    // Some clocks report no GPS lock although they have one. The radios can tell.
+    const right = res.devices.filter(d => d.proof?.verdict === "match").map(d => d.name);
+    if (right.length)
+      line(`10 MHz checked against DAB+: ${right.join(" and ")} follow${right.length > 1 ? "" : "s"} it within ±${res.match_ppm} ppm.`, "ok-text");
     const g = res.gpsd || {};
     const where = `${g.host}:${g.port}`;
     if (!g.enabled) line("gpsd: off", "muted");
@@ -439,6 +539,7 @@
     expireSample?.();
     sim = !!res.simulated;
     radios(res);
+    proof(res);
     gnss(res);
     const probe = $("clk-probe");
     probe.disabled = !!res.simulated || !!res.probing;

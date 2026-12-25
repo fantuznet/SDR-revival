@@ -26,7 +26,7 @@ from sdrbox.leases import LeaseManager
 from sdrbox.manager import Manager
 from sdrbox.supervisor import Supervisor
 
-from sdrbox import clockref, doctor, extensions, gpsdo
+from sdrbox import clockproof, clockref, doctor, extensions, gpsdo
 from sdrbox import config as cfg
 from sdrbox import firmware as fw
 from sdrbox import firmware_bladerf as bladerf
@@ -694,6 +694,41 @@ def test_sdrbox_clock_text_and_json(tmp_path):
     assert set(rep["limits"]) >= {"hackrf", "airspy", "bladerf", "gpsd", "usb"}
 
 
+def measured(device, ppm=0.001, *, ago=5.0, now=None, **over):
+    return {
+        "kind": "ppm",
+        "time": (now or time.time()) - ago,
+        "device": device,
+        "method": "dab",
+        "reference": "10B",
+        "ppm": ppm,
+        "detail": {"ppm_timing": ppm, "ppm_timing_err": 0.002, "ppm_carrier": ppm},
+    } | over
+
+
+def test_sdrbox_clock_shows_what_a_measurement_proves(tmp_path):
+    log = tmp_path / "calibration.jsonl"
+    log.write_text(json.dumps(measured("hackrf")) + "\n")
+    kw = dict(
+        sysfs=tmp_path / "usb",
+        proc=tmp_path / "proc",
+        pps_root=tmp_path / "pps",
+        cache=clockref.Cache([tmp_path / "c.json"]),
+        gpsd_reader=no_gpsd,
+        calibration_log=log,
+    )
+    out = io.StringIO()
+    clockref.cmd_clock(clock_args(config=stations(tmp_path)), out, runner=fake_tools(), **kw)
+    text = out.getvalue()
+    assert "Measured against a transmitter\n  hackrf: +0.001 ± 0.002 ppm against DAB+ 10B" in text
+    assert "follows the reference" in text
+    out = io.StringIO()
+    clockref.cmd_clock(
+        clock_args(config=stations(tmp_path), json=True), out, runner=fake_tools(), **kw
+    )
+    assert json.loads(out.getvalue())["devices"][0]["proof"]["verdict"] == "match"
+
+
 def test_sdrbox_clock_cached_opens_nothing_and_flags_mismatch(tmp_path):
     cache = clockref.Cache([tmp_path / "c.json"])
     cache.save([reading("crystal", time.time() - 60, detail="no reference on CLKIN: own crystal")])
@@ -1024,6 +1059,45 @@ def test_health_check_judges_cached_readings(api):
     # A reading older than HEALTH_MAX_AGE is not judged.
     api.ext.now = lambda: time.time() + clockref.HEALTH_MAX_AGE + 10
     assert api.ext.health() == []
+
+
+def proof_of(client, name):
+    rows = client.get("/api/clock").json()["devices"]
+    return next(d for d in rows if d["name"] == name)["proof"]
+
+
+def test_api_joins_the_clock_input_and_the_measurement(api):
+    assert proof_of(api, "airspy") is None  # no history on this box
+    entries = [measured("airspy"), measured("hackrf", 5.4)]
+    api.manager.calibration_entries = lambda: entries
+    assert proof_of(api, "airspy")["verdict"] == "weak"  # its clock input was not read yet
+    api.post("/api/clock/probe")
+    assert proof_of(api, "airspy")["verdict"] == "match"
+
+    # Plugged in after the measurement: it proves nothing about this power-up.
+    plug_in(api.ext.sysfs, "airspy", AIRSPY, seconds_ago=1)
+    got = proof_of(api, "airspy")
+    assert got["verdict"] == "old" and got["ppm"] == 0.001
+
+
+def test_api_says_which_radios_can_be_measured_now(api):
+    rep = api.get("/api/clock").json()
+    assert "10B" in rep["dab_channels"] and rep["match_ppm"] == clockproof.MATCH_PPM
+    rows = {d["name"]: d for d in rep["devices"]}
+    assert rows["airspy"]["measure"] == ""
+    api.manager.leases.acquire(key_of(api.manager, "airspy"), "someone")
+    rows = {d["name"]: d for d in api.get("/api/clock").json()["devices"]}
+    assert rows["airspy"]["measure"] == "held by someone"
+
+
+def test_health_reports_a_radio_that_misses_the_reference(api):
+    external = [n for n, r in api.manager.resolved.items() if r.spec.clock == "external"]
+    name = external[0]
+    api.manager.calibration_entries = lambda: [measured(name, 0.001)]
+    assert not [r for r in api.ext.health() if r.check == "measured clock"]
+    api.manager.calibration_entries = lambda: [measured(name, 5.4, kind="ppm_miss")]
+    (bad,) = [r for r in api.ext.health() if r.check == "measured clock"]
+    assert (bad.device, bad.status) == (name, "WARN") and "+5.400" in bad.detail
 
 
 def test_api_replug_ends_a_reading(api):

@@ -45,6 +45,7 @@ USB_ERROR_RE = re.compile(
     r"|xhci_hcd.*(error|WARN|died|not responding)|over-current",
     re.IGNORECASE,
 )
+RESET_RE = re.compile(r"usb (\d+-[\d.]+): reset ")
 KERNEL_CMD = ("journalctl", "-k", "-f", "-n", "0", "-o", "cat", "--no-pager")
 RUNNING = ("starting", "running", "restarting", "held")
 
@@ -123,6 +124,7 @@ class MetricsExtension(Extension):
         kernel_cmd: Sequence[str] | None = KERNEL_CMD,
         min_free_gb: float | None = None,
         sys_class: Path = Path("/sys/class"),
+        sysfs_usb: Path = Path("/sys/bus/usb/devices"),
         proc: Path = Path("/proc"),
         gpu: Any = None,
     ):
@@ -131,6 +133,7 @@ class MetricsExtension(Extension):
         self.kernel_cmd = list(kernel_cmd) if kernel_cmd else None
         self.min_free_gb = min_free_gb
         self.sys_class = sys_class
+        self.sysfs_usb = sysfs_usb
         self.proc = proc
         # What the system runs from (SD card, live, disk): asked once, for the
         # "attach a USB disk" hint. Tests set it.
@@ -171,8 +174,22 @@ class MetricsExtension(Extension):
         with self._lock:
             self.messages[station] = self.messages.get(station, 0) + 1
 
+    def _opened_bladerf(self, line: str) -> bool:
+        """libbladeRF resets its board whenever a program opens it: no USB error."""
+        from .firmware_bladerf import USB_BLADERF
+
+        m = RESET_RE.search(line)
+        if m is None:
+            return False
+        port = self.sysfs_usb / m[1]
+        try:
+            ids = tuple((port / f).read_text().strip() for f in ("idVendor", "idProduct"))
+        except (OSError, UnicodeDecodeError):
+            return False
+        return ids in USB_BLADERF
+
     def kernel_line(self, line: str) -> bool:
-        if not USB_ERROR_RE.search(line):
+        if not USB_ERROR_RE.search(line) or self._opened_bladerf(line):
             return False
         with self._lock:
             self.usb_errors += 1
