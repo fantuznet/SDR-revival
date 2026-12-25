@@ -111,6 +111,12 @@ cut one: [docs/releasing.md](docs/releasing.md).
   [#279](https://github.com/fantuznet/SDR-revival/issues/279)).
 - **Architecture drawing** no longer says that the box never transmits:
   transmitting is off by default and has a guard, but it exists.
+- **Demo website:** the front page opens with a real antenna in 3D, its
+  pictures show one chart or a few values large enough to read, and on a phone
+  they stand in rows to swipe
+  ([#316](https://github.com/fantuznet/SDR-revival/issues/316)). The GNSS-SDR
+  panel of the dashboard replay shows the recorded fix instead of empty fields
+  ([#317](https://github.com/fantuznet/SDR-revival/issues/317)).
 - **Demo website:** the overview no longer calls all its places made up, and
   the fuzzer experiment says that the two bugs it finds are planted.
 

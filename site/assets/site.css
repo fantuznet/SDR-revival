@@ -47,6 +47,7 @@ button.primary { background: var(--accent); border-color: var(--accent); color: 
 .demo-card img { width: 100%; border-radius: 6px; border: 1px solid var(--line); aspect-ratio: 16 / 10; object-fit: cover; background: var(--bg); }
 .demo-card img:not([src]) { display: none; }  /* a build without pictures */
 .demo-card img[data-card] { object-position: top left; }
+.demo-card img.whole { object-fit: contain; object-position: center; background: #fff; }
 .demo-card b { font-size: 16px; }
 .home .grid { grid-template-columns: repeat(auto-fill, minmax(min(100%, 330px), 1fr)); }
 .home .grid.four { grid-template-columns: repeat(auto-fill, minmax(min(100%, 250px), 1fr)); }
@@ -100,6 +101,10 @@ footer { color: var(--muted); font-size: 13px; text-align: center; padding: 24px
   .top nav { flex-wrap: nowrap; overflow-x: auto; order: 3; width: 100%; padding-bottom: 4px; }
   .top nav a { white-space: nowrap; }
   main { padding: 16px 14px 36px; }
+}
+@media (max-width: 640px) {  /* pictures side by side, to swipe: below each other they were 14 screens */
+  .home .grid.row { display: flex; overflow-x: auto; scroll-snap-type: x proximity; padding-bottom: 6px; }
+  .home .row > * { flex: 0 0 82%; scroll-snap-align: start; }
 }
 @media (max-width: 640px) {  /* each decoder as a block: no sideways scrolling */
   .decoders thead { display: none; }

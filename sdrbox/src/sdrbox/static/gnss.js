@@ -128,7 +128,8 @@
     view = data;
     const run = view.running;
     const name = run?.device || $("radio").value;
-    const selected = view.radios.find((r) => r.name === name) || view.radios.find((r) => r.idle) || view.radios[0];
+    const selected = view.radios.find((r) => r.name === name) ||
+      view.radios.find((r) => r.idle && r.last) || view.radios.find((r) => r.idle) || view.radios[0];
     $("radio").replaceChildren(...view.radios.map((r) => new Option(r.name, r.name)));
     if (selected) $("radio").value = selected.name;
     const limit = view.settings.fix_seconds;
@@ -200,11 +201,6 @@
   for (const id of ["radio", "mode", "duration"]) $(id).onchange = paint;
   sdrbox.panels.push({
     render(status) {
-      if (window.SDRBOX_REPLAY) {
-        $("state").textContent = "Read-only demo";
-        $("hint").textContent = "Connect to a running box to use its GPS receiver.";
-        return;
-      }
       const run = status.gps?.running;
       if (run && run.id === view?.running?.id) $("time").textContent = Math.round(run.seconds) + " s elapsed";
       // The dashboard already streams progress. Only read the full GPS view
