@@ -5,7 +5,7 @@ work by objective. They carry no fixed delivery dates. A field report can
 change the order. Safety, data loss, privilege boundaries and release
 integrity take priority over features.
 
-## v0.22.0 priorities
+## v0.23.0 priorities
 
 Use the [field checklist](field-checklist.md) to distinguish simulated
 checks from observations on a named radio and clock.
@@ -16,9 +16,11 @@ checks from observations on a named radio and clock.
 | P1 · Clock qualification | Compare settings and flags on the [LBE-1418](https://github.com/fantuznet/SDR-revival/issues/191) and [142x family](bodnar-142x.md) with independent reads. Physical writes need a separate isolated bench decision. |
 | P1 · bladeRF flashing | Update the FX3 firmware and store an FPGA on a [real x115](https://github.com/fantuznet/SDR-revival/issues/241). Writes now [finish before Ctrl-C or a closed terminal](firmware.md#bladerf-fx3-firmware-and-fpga-images) ends sdrbox. |
 | P1 · Listener continuity | Match the [bridge report](openwebrx-devices.md) against real audio and restart logs. Verify one restart after the listener leaves or the configured deadline expires. |
-| P1 · TETRA | Done on 2026-12-24 with a bladeRF x115: sync, MCC/MNC, SYSINFO and main carriers within 0.5 ppm of a DAB+ reference ([results](tetra.md)). |
+| P1 · bladeRF reception | Keep the [DC offset off the signal](https://github.com/fantuznet/SDR-revival/issues/268) in OpenWebRX+ bands and recordings, checked on the radio. |
 | P1 · Reliability | Keep the kiosk responsive during a catalogue scan. Cover both worker expiry and delayed responses within the TDOA deadline. |
 | P2 · DMR | Check [the channel scan and the live monitor](dmr.md) on a [known repeater](https://github.com/fantuznet/sdr-revival/issues/235) with the box's own radios. An idle repeater passed on 2026-12-24, recorded and live. A call is still open. |
+| P2 · New decoders | Receive a [weather balloon, distant FM stations and the GPS interference watch](https://github.com/fantuznet/SDR-revival/issues/294) on the box's own antennas. Compare [TETRA neighbour cells and DMR neighbour sites](https://github.com/fantuznet/SDR-revival/issues/296) with real networks. |
+| P2 · 3D reception map | Compare the picture with [what the real antenna hears](https://github.com/fantuznet/SDR-revival/issues/274). |
 
 ## v0.19.0 hardware reliability and precision timing
 
@@ -45,7 +47,14 @@ bearings, conducted band-edge measurements and physical voltage checks
 need field evidence. Read-only transmit history and offline preview
 precede any proposal for scheduled transmission.
 
-## Baseline in v0.22.0
+## Baseline in v0.23.0
+
+[SDR box v0.23.0](releases/v0.23.0.md) picks an FPGA image that keeps a
+bladeRF 1 receiving, checks the 10 MHz of each radio against DAB+ and adds
+weather balloons, FM stations by name, a GPS interference watch, TETRA
+neighbour cells and DMR neighbour sites. TETRA cells within 0.5 ppm of a DAB+
+reference were received on 2026-12-24 with a bladeRF x115
+([results](tetra.md)).
 
 [SDR box v0.22.0](releases/v0.22.0.md) adds a 3D reception map,
 checks the OpenWebRX+ library before recommending bladeRF updates,
@@ -204,7 +213,7 @@ and attach a dated [qualification record](support-levels.md) to each issue.
 ### Remaining field work
 
 - Automatic bearings need a qualified direction-finding receiver
-  ([#114](https://github.com/fantuznet/SDR-revival/issues/114)).
+  ([#288](https://github.com/fantuznet/SDR-revival/issues/288)).
 - Verify [clock inputs](clock-reference.md#checking-a-receiver-on-debian),
   native sample rates and [antenna power](bias-tee.md) on a physical
   [Airspy R2](https://github.com/fantuznet/SDR-revival/issues/10) and
