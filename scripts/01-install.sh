@@ -79,6 +79,21 @@ SKIP_EXTRAS="openwebrx${SKIP_EXTRAS:+,$SKIP_EXTRAS}"
 # The user may not exist yet: the Pi images create it with cloud-init at first boot.
 user_exists() { id "$1" >/dev/null 2>&1; }
 
+# The bladeRF x115 FPGA image. Both distributions package v0.14.0, which stops a
+# bladeRF 1 receiving within a second (docs/bladerf.md), so sdrbox puts a checked
+# one in /usr/etc/Nuand/bladeRF, where libbladeRF looks first.
+FPGA_INSTALL=(sdrbox firmware install bladerf-hosted --size x115)
+fpga_problem() {  # prints what is wrong with the image this PC would load; nothing when it is fine
+  local says
+  if have sdrbox; then
+    says=$("${FPGA_INSTALL[@]}" --if-needed --dry-run 2>/dev/null) || says="not checked, this sdrbox is older than the script"
+    [[ $says == "Nothing to do"* ]] || echo "${says#Needed: }; run: sudo ${FPGA_INSTALL[*]}"
+  elif [[ -e /usr/etc/Nuand/bladeRF/hostedx115.rbf ]]; then return 0
+  elif compgen -G '/usr/share/Nuand/bladeRF/hostedx115*.rbf' >/dev/null; then
+    echo "the distribution's image can stop a bladeRF 1 receiving; --with-debs installs sdrbox, which replaces it"
+  else echo "none on this PC: https://www.nuand.com/fpga_images/"; fi
+}
+
 if [[ $MODE != install ]]; then
   # Compare the system with what an install would leave; change nothing.
   detect_distro
@@ -151,9 +166,9 @@ if [[ $MODE != install ]]; then
     done < <(./components.sh status "$PLATFORM" || true)
   fi
   # The install only warns about this one too (the image comes from nuand.com).
-  FPGA=$(find /usr/share/Nuand/bladeRF -name 'hostedx115*.rbf' 2>/dev/null | head -n1 || true)
-  if [[ -n $FPGA ]]; then ok "bladeRF x115 FPGA image"
-  else warn "no bladeRF x115 FPGA image: https://www.nuand.com/fpga_images/ (not counted)"; fi
+  FPGA_BAD=$(fpga_problem)
+  if [[ -z $FPGA_BAD ]]; then ok "bladeRF x115 FPGA image"
+  else warn "bladeRF x115 FPGA image (not counted): $FPGA_BAD"; fi
   echo
   if [[ $MISSING == 0 ]]; then ok "Nothing to do: the install is complete."; exit 0; fi
   if [[ $MODE == check ]]; then fail "$MISSING item(s) missing; run: sudo $0"; exit 1; fi
@@ -217,15 +232,6 @@ else warn "User $TARGET_USER does not exist yet; add it to group plugdev when it
 if [[ -d /run/udev ]]; then
   udevadm control --reload-rules
   udevadm trigger
-fi
-
-info "Checking the bladeRF x115 FPGA image"
-FPGA=$(find /usr/share/Nuand/bladeRF -name 'hostedx115*.rbf' 2>/dev/null | head -n1 || true)
-if [[ -n "$FPGA" ]]; then
-  ok "FPGA image found: $FPGA (libbladeRF loads it automatically)"
-else
-  warn "No hostedx115.rbf in /usr/share/Nuand/bladeRF."
-  warn "Download it from https://www.nuand.com/fpga_images/ and place it there as hostedx115.rbf"
 fi
 
 if [[ $WANT_DOCKER == 1 ]]; then
@@ -322,6 +328,14 @@ if [[ $WANT_DEBS == 1 ]]; then
   drop_script_shadows
   ok "Installed: ${DEBS[*]##*/} (dashboard after first boot with radios: https://$(hostname):8080)"
 fi
+info "Checking the bladeRF x115 FPGA image"
+if have sdrbox && ! "${FPGA_INSTALL[@]}" --if-needed; then
+  warn "The checked image did not install (it comes from nuand.com); the rest of the setup goes on."
+fi
+FPGA_BAD=$(fpga_problem)
+if [[ -z $FPGA_BAD ]]; then ok "bladeRF x115 FPGA image (libbladeRF loads it when a program opens the radio)"
+else warn "bladeRF x115 FPGA image: $FPGA_BAD"; fi
+
 if [[ $FULL_DEBS == 0 ]]; then
   info "Installing the daily health check"
   # Same path as the sdrbox package, so the unit file is shared.

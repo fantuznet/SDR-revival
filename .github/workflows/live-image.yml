@@ -19,7 +19,12 @@ on:
       - image/live/**
       - image/purge-build-tools.sh
       - config/packages/base.list
+      - config/packages/decoders.list
+      - config/packages/desktop.list
+      - config/packages/gpu.list
       - scripts/01-install.sh
+      - scripts/components.sh
+      - sdrbox/src/sdrbox/components.txt
       - scripts/06-adsb.sh
       - scripts/10-ais-acars.sh
       - scripts/09-sd-card.sh
@@ -28,6 +33,7 @@ on:
       - scripts/firewall.sh
       - scripts/soapyremote-guard.sh
       - scripts/build-debs.sh
+      - packaging/deb/**
       - scripts/ci/live-image-check.sh
       - scripts/ci/live-boot-test.sh
       - scripts/ci/live-perf-report.sh

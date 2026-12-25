@@ -1366,6 +1366,19 @@ def cmd_install(args, out, runner, fetcher, sysfs, proc) -> int:
     """A verified hosted image where libbladeRF looks first. Nothing is written to a radio."""
     target = TARGETS[args.target]
     warnings: list[str] = []
+    if getattr(args, "if_needed", False):
+        if not args.size or args.remove or args.file or args.tag:
+            out.write("error: --if-needed needs --size, and takes no --remove, --file or --tag\n")
+            return 1
+        # Decided from the PC's files alone: no radio is opened, nothing is downloaded.
+        have = pc_image(args.size)
+        if have and not _silent_hosted(args.size, have.tag):
+            out.write(f"Nothing to do: {have.describe()}\n")
+            return 0
+        if args.dry_run:
+            why = f"{have.describe()}: {SILENT_WARNING}" if have else "no hosted image on this PC"
+            out.write(f"Needed: {why}\n")
+            return 0
     try:
         radios, _ = fw.detect(runner, sysfs, proc)
         found = [r for r in radios if r.kind == "bladerf" and r.revision]

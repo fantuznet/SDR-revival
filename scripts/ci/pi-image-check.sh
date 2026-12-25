@@ -67,6 +67,7 @@ check "SoapyRemote disabled until an exact management peer is configured" bash -
 check "SoapyRemote exact-peer guard installed and default policy refuses activation" bash -c \
   "test -x '$R/usr/lib/sdr-box/scripts/soapyremote-guard.sh' && ! chroot '$R' /usr/lib/sdr-box/scripts/soapyremote-guard.sh --quiet --require-peer"
 check "health-check timer enabled" test -L "$R/etc/systemd/system/timers.target.wants/sdr-healthcheck.timer"
+check "no Raspberry Pi OS 'set up a user first' SSH banner" test ! -e "$R/etc/ssh/sshd_config.d/rename_user.conf"
 check "no policy-rc.d left behind" test ! -e "$R/usr/sbin/policy-rc.d"
 check "resolv.conf restored" bash -c "! test -e '$R/etc/resolv.conf.sdrbox' && ! test -L '$R/etc/resolv.conf.sdrbox'"
 check "repository source in /opt/sdr-box/src" test -x "$R/opt/sdr-box/src/scripts/01-install.sh"
@@ -116,6 +117,8 @@ check "ADS-B programs find all their libraries" bash -c \
   "for b in readsb airspy_adsb bladeRF_adsb; do chroot '$R' ldd /usr/local/bin/\$b | grep -q 'not found' && exit 1; done; exit 0"
 check "firmware tools: hackrf_spiflash, airspy_spiflash, bladeRF-cli, dfu-util" \
   chroot "$R" sh -c 'command -v hackrf_spiflash && command -v airspy_spiflash && command -v bladeRF-cli && command -v dfu-util'
+check "bladeRF x115 FPGA image that keeps receiving (docs/bladerf.md)" bash -c \
+  "chroot '$R' sdrbox firmware install bladerf-hosted --size x115 --if-needed --dry-run | grep '^Nothing to do'"
 check "sdrbox firmware list --offline" bash -c "chroot '$R' sdrbox firmware list --offline | grep -q bladerf-adsb"
 
 info "Touch kiosk (docs/kiosk.md)"

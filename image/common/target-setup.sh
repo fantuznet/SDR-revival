@@ -80,6 +80,7 @@ ConditionPathExists=!/var/lib/sdr-box/components.done
 Type=oneshot
 Environment=SDRBOX_YES=1 SDRBOX_USER=$USERNAME
 ExecStart=/opt/sdr-box/src/scripts/components.sh install-defaults --skip openwebrx,desktop pc
+ExecStartPost=-/usr/bin/sdrbox firmware install bladerf-hosted --size x115 --if-needed
 ExecStartPost=/bin/sh -c 'mkdir -p /var/lib/sdr-box && touch /var/lib/sdr-box/components.done'
 StandardOutput=append:/var/log/sdr-box/firstboot.log
 StandardError=append:/var/log/sdr-box/firstboot.log

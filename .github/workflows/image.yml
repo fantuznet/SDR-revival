@@ -17,6 +17,8 @@ on:
         type: choice
         options: [both, debian, ubuntu]
         default: both
+  # start-release.yml starts this on each release tag; a tag pushed by hand
+  # starts it here.
   push:
     tags: ['v*.*.*']
 

@@ -27,6 +27,7 @@ gh() {
     *"POST "*"/git/refs "*) return "$CREATE_RESULT" ;;
     *"/commits/"*) echo "$RESOLVED" ;;
     "workflow run release.yml "*) return 0 ;;
+    "workflow run image.yml "*) return "$INSTALLER_RESULT" ;;
     *) return 99 ;;
   esac
 }
@@ -63,6 +64,7 @@ class StartReleaseShell(unittest.TestCase):
             TIP=SHA,
             REFS="[]",
             CREATE_RESULT="0",
+            INSTALLER_RESULT="0",
             RESOLVED=SHA,
             GITHUB_RUN_ATTEMPT="1",
             GITHUB_REPOSITORY="example/receiver",
@@ -84,7 +86,14 @@ class StartReleaseShell(unittest.TestCase):
         calls = self.run_job(success=True)
         self.assertIn(f"object={SHA} -f type=commit", calls)
         self.assertIn(f"ref={REF} -f sha=FAKE_OBJECT", calls)
-        self.assertTrue(calls.strip().endswith(f"release.yml --repo example/receiver --ref {TAG}"))
+        started = [line for line in calls.splitlines() if line.startswith("workflow run")]
+        target = f"--repo example/receiver --ref {TAG}"
+        self.assertEqual(
+            started, [f"workflow run release.yml {target}", f"workflow run image.yml {target}"]
+        )
+
+    def test_installer_test_build_that_does_not_start_leaves_the_release_alone(self):
+        self.run_job(success=True, INSTALLER_RESULT="1")
 
     def test_unverified_commit_or_existing_tag_never_writes(self):
         for case in [

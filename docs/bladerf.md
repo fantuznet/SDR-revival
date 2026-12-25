@@ -40,8 +40,10 @@ unplug the bladeRF once.
 ## Pick an FPGA image that keeps receiving
 
 A bladeRF 1 (x40, x115) stops receiving within a second with the hosted FPGA
-images v0.14.0 to v0.15.3, and v0.14.0 is the one Debian 13 installs.
-`sdrbox firmware status` names the image your PC loads and prints the command
+images v0.14.0 to v0.15.3, and v0.14.0 is the one Debian 13 and Ubuntu 26.04
+install. `scripts/01-install.sh --with-debs`, the live images and the
+Raspberry Pi images put a working one before it from the release after 0.23.0
+on. `sdrbox firmware status` names the image your PC loads and prints the command
 that replaces it: v0.11.1 with Debian's own libbladeRF 2.5.0, v0.16.0 with
 libbladeRF 2.6.0. Details and measurements are in
 [Which FPGA image the PC loads](firmware.md#which-fpga-image-the-pc-loads).

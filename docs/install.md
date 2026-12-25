@@ -81,7 +81,7 @@ sdrbox extras                         # what the box has, and what it could add
 ./scripts/02-check-devices.sh airspy
 sdrbox firmware status               # firmware versions; updates: docs/firmware.md
 ./scripts/02-check-devices.sh hackrf   # PortaPack in HackRF mode
-./scripts/02-check-devices.sh bladerf  # x115, FPGA autoloaded from the package
+./scripts/02-check-devices.sh bladerf  # x115, FPGA image loaded from the PC
 
 ./scripts/02-check-devices.sh all --together   # all streams at once: USB load test
 ./scripts/05-smoke-test.sh             # receive-only smoke test of all five radios, JSON report

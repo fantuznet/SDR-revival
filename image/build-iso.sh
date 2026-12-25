@@ -50,7 +50,7 @@ UBUNTU_URLS=(
 # Debian: the ISO is checked against SHA256SUMS, whose signature is checked
 # against the Debian CD signing key (fingerprint from
 # https://www.debian.org/CD/verify). Set DEBIAN_SHA256 to also pin the hash.
-DEBIAN_VERSION="13.2.0"
+DEBIAN_VERSION="13.8.0"
 DEBIAN_ISO="debian-${DEBIAN_VERSION}-amd64-netinst.iso"
 DEBIAN_SHA256="${SDRBOX_DEBIAN_SHA256:-}"
 DEBIAN_CD_KEY_FPR="DF9B9C49EAA9298432589D76DA87E80D6294BE9B"

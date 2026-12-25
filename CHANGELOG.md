@@ -13,6 +13,10 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 ### Added
 
+- **`sdrbox firmware install --if-needed`** replaces this PC's bladeRF FPGA
+  image only when it is missing or one that stops a bladeRF 1 receiving. It
+  needs no radio plugged in, so the installers and images use it
+  ([docs/firmware.md](docs/firmware.md#which-fpga-image-the-pc-loads)).
 - **Demo website: measurements from real radios.** A new page shows where real
   antennas heard aircraft, on a map and in the dashboard's 3D view, the noise
   at every gain step of three kinds of radio, clock errors against DAB+, and
@@ -31,6 +35,12 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 ### Changed
 
+- **Raspberry Pi image** built on Raspberry Pi OS of 24 December 2026, and the
+  USB installer on Debian 13.8.
+- **Live images** find other machines by their `.local` name (`libnss-mdns`).
+- **Image test builds** also run when the component table, the package lists or
+  the packaging change, and a release starts the USB installer's test build
+  again (it had stopped with 0.22.0).
 - **Demo website: new front page** with pictures of the maps, calibration,
   decoders, experiments and tools, taken from the site itself at every build.
 - **Docs: what the radios really received** is now on record: ACARS, APRS,
@@ -45,6 +55,16 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 ### Fixed
 
+- **bladeRF x115 on the live and Raspberry Pi images, and after
+  `01-install.sh`:** they carried the distribution's FPGA image v0.14.0, which
+  stops a bladeRF 1 receiving within a second (issue 256). They now install a
+  checked one that keeps receiving, and the installer no longer calls the bad
+  one OK. On a box or image from 0.23.0 or earlier, run
+  `sudo sdrbox firmware install bladerf-hosted --size x115` once.
+- **Raspberry Pi OS image:** SSH no longer greets with "SSH may not work until a
+  valid user has been set up".
+- **SD-card mode** no longer says that security updates install by themselves on
+  Raspberry Pi OS, which has no `unattended-upgrades`.
 - **Fox hunt** no longer fails with a server error once the box has logged a
   TDOA fix; the fixes near the fox's frequency are listed as intended.
 - **Ham info** shows how many APRS packets the log holds instead of

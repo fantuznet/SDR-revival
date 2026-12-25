@@ -1852,6 +1852,12 @@ def add_commands(sub) -> None:
         action="store_true",
         help="remove the image installed here, so libbladeRF goes back to the distribution's",
     )
+    ins.add_argument(
+        "--if-needed",
+        action="store_true",
+        help="install only when this PC has no hosted image for --size, or one that stops "
+        "receiving on a bladeRF 1 (the installers and images use it)",
+    )
     ins.add_argument("--dry-run", action="store_true", help="preview installation or removal")
     blade_opts(ins)
     ins.set_defaults(func=cmd_install)

@@ -67,6 +67,9 @@ fi
 if [[ "$SDRBOX_IMAGE_DISTRO" == raspios ]]; then
   systemctl disable userconfig.service >/dev/null 2>&1 || true
   systemctl mask userconfig.service >/dev/null 2>&1 || true
+  # With it goes its SSH banner ("SSH may not work until a valid user has been
+  # set up"): this image has its user.
+  rm -f /etc/ssh/sshd_config.d/rename_user.conf
 fi
 chown -R "$USERNAME:$USERNAME" "$SRC"
 

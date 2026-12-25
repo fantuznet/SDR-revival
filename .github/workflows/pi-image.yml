@@ -24,6 +24,9 @@ on:
       - scripts/07-kiosk.sh
       - systemd/sdr-kiosk*.service
       - scripts/01-install.sh
+      - scripts/components.sh
+      - sdrbox/src/sdrbox/components.txt
+      - scripts/11-sdrdsp.sh
       - scripts/06-adsb.sh
       - scripts/10-ais-acars.sh
       - scripts/09-sd-card.sh
@@ -31,6 +34,7 @@ on:
       - scripts/firewall.sh
       - scripts/soapyremote-guard.sh
       - scripts/build-debs.sh
+      - packaging/deb/**
       - scripts/ci/pi-image-check.sh
       - systemd/sdr-soapyremote.service
       - systemd/sdr-box-firewall.service
