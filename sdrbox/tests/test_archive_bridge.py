@@ -69,6 +69,7 @@ def test_permissions_and_single_writer(folder):
     import fcntl
 
     folder.mkdir()
+    folder.chmod(0o750)  # a umask of 002 would make it group-writable
     path = folder / bridge.LATEST
     path.touch()
     path.chmod(0o644)

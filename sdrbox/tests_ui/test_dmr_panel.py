@@ -23,7 +23,10 @@ def test_dmr_panel_self_test(page, server):  # noqa: F811
     expect(row).to_contain_text("31 (small), site 5")
     expect(row).to_contain_text("Motorola")
     expect(row).to_contain_text("encrypted")
-    expect(page.locator("#dmr-nets")).to_contain_text("438.2009")
+    nets = page.locator("#dmr-nets")
+    expect(nets).to_contain_text("438.2009")
+    expect(nets).to_contain_text("site 6 on 439.40000; site 7 on channel 44")
+    expect(table.locator("tr", has_text="Hytera")).to_contain_text("XPT")
     expect(page.locator("#dmr-demo")).to_be_enabled()
     assert page.locator("#dmr-card").evaluate("e => e.scrollWidth <= e.clientWidth + 1")
 
@@ -73,6 +76,8 @@ def test_dmr_monitor_on_a_simulated_radio(page, server):  # noqa: F811
     channel = {
         "frequency_hz": 438_700_120, "level_db": 21.5, "type": "tier3", "colour_code": 3,
         "system": {"model": "small", "net": 31, "site": 5}, "control_channel": True,
+        "neighbours": [{"model": "small", "net": 31, "site": 6, "channel": 206, "online": False}],
+        "channel_plan": [{"channel": 206, "frequency_hz": 438_212_500}],
         "makers": ["Hytera"], "encryption": "encrypted",
         "slots": [{"slot": "1", "voice_bursts": 0, "data_bursts": 0, "encryption": None},
                   {"slot": "2", "voice_bursts": 1500, "data_bursts": 50, "encryption": "encrypted"}],
@@ -87,6 +92,7 @@ def test_dmr_monitor_on_a_simulated_radio(page, server):  # noqa: F811
     expect(row).to_contain_text("slot 2 voice 2 min, data 3 s")
     expect(row).to_contain_text("encrypted")
     expect(page.locator("#dmr-heard-nets")).to_contain_text("31 (small)")
+    expect(page.locator("#dmr-heard-nets")).to_contain_text("site 6 on 438.21250, offline")
     expect(live).to_contain_text("hears 438.00-440.00 MHz")
     assert page.locator("#dmr-card").evaluate("e => e.scrollWidth <= e.clientWidth + 1")
     page.click("#dmr-stop")

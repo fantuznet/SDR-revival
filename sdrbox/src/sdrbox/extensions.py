@@ -74,6 +74,8 @@ FEATURES: list[str] = [
     "sdrbox.pagers",
     "sdrbox.tetra",
     "sdrbox.dmr",
+    "sdrbox.fmstations",
+    "sdrbox.gpswatch",
     "sdrbox.kiosk",
     "sdrbox.firmware",
     "sdrbox.capabilities",

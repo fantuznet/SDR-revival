@@ -3,8 +3,9 @@
 The receiver finds the slot grid from the training sequences, reads every
 synchronisation burst's BSCH (network identity, no key needed), then uses
 that identity to descramble the rest: SYSINFO, the access-assignment field
-of every slot (control or traffic) and the header of each signalling PDU
-(clear or encrypted). Traffic slots are counted and skipped; nothing of a
+of every slot (control or traffic), the header of each signalling PDU
+(clear or encrypted) and the neighbour cells the network announces to
+everybody (mle.py). Traffic slots are counted and skipped; nothing of a
 call's content is decoded, and MAC addresses are never read out.
 
 Budgets: at most MAX_SECONDS of a recording are read, in chunks of
@@ -19,7 +20,7 @@ from collections import Counter
 
 import numpy as np
 
-from . import coding, mac, phy
+from . import coding, mac, mle, phy
 
 SPS = 8
 WORK_RATE = phy.SYMBOL_RATE * SPS  # 144 kS/s
@@ -206,8 +207,8 @@ def _signalling(acc: _Slots, keys: list[int], seed: int, report: dict) -> None:
             bits, errs = coding.rm3014_decode(coding.descramble_soft(soft, seed))
             if errs <= 6:
                 aach[k] = mac.AccessAssign.parse(bits)
-    half: list[np.ndarray] = []
-    full: list[np.ndarray] = []
+    half: list[tuple[int, np.ndarray]] = []
+    full: list[tuple[int, np.ndarray]] = []
     for k in keys:
         kind, s = acc.items[k]
         a = aach.get(k)
@@ -215,16 +216,19 @@ def _signalling(acc: _Slots, keys: list[int], seed: int, report: dict) -> None:
         if a and a.downlink == "traffic":
             continue  # a call: counted, never decoded
         if kind == "sb":
-            half.append(s[phy.SB_BLK2])
+            half.append((k, s[phy.SB_BLK2]))
         elif kind == "p":
-            half += [s[phy.ND_BLK1], s[phy.ND_BLK2]]
+            half += [(k, s[phy.ND_BLK1]), (k, s[phy.ND_BLK2])]
         else:
-            full.append(np.concatenate([s[phy.ND_BLK1], s[phy.ND_BLK2]]))
+            full.append((k, np.concatenate([s[phy.ND_BLK1], s[phy.ND_BLK2]])))
     sysinfos = []
+    read: list[tuple[int, np.ndarray | None]] = []
     for ch, blocks in ((coding.SCH_HD, half), (coding.SCH_F, full)):
         if not blocks:
             continue
-        for bits, ok in ch.decode(np.array(blocks), seed):
+        decoded = ch.decode(np.array([soft for _, soft in blocks]), seed)
+        for (k, _), (bits, ok) in zip(blocks, decoded, strict=True):
+            read.append((k, bits if ok else None))
             if not ok:
                 crc_fail += 1
                 continue
@@ -239,7 +243,10 @@ def _signalling(acc: _Slots, keys: list[int], seed: int, report: dict) -> None:
         common = Counter(json.dumps(s.describe(), sort_keys=True) for s in sysinfos)
         cell = json.loads(common.most_common(1)[0][0])
         cell["is_main_carrier"] = abs(cell["main_carrier_hz"] - report["frequency_hz"]) < 5_000
+        classes = Counter(json.dumps(sec) for s in sysinfos if (sec := s.security()))
+        cell["security"] = json.loads(classes.most_common(1)[0][0]) if classes else None
     report["cell"] = cell
+    report["neighbours"] = _neighbours(read, sysinfos, report["network"])
     clear = enc_modes.get(0, 0)
     encrypted = sum(v for m, v in enc_modes.items() if m)
     report["signalling"] = {
@@ -253,6 +260,19 @@ def _signalling(acc: _Slots, keys: list[int], seed: int, report: dict) -> None:
     report["slot_usage"] = dict(usage)
     report["traffic_share"] = round(usage["traffic"] / total, 3) if total else None
     report["encryption"] = _classify(cell, clear, encrypted)
+
+
+def _neighbours(read: list, sysinfos: list[mac.SysInfo], network: dict) -> list[dict]:
+    """The neighbour cells the network announced, the newest word of each."""
+    found: dict[tuple, dict] = {}
+    messages = mle.Assembler()
+    ident = (network["mcc"], network["mnc"])
+    for k, bits in sorted(read, key=lambda b: b[0]):
+        for message in messages.push(k % mle.FRAME_SLOTS, k, bits):
+            for n in message.neighbours:
+                row = n.describe(sysinfos[0] if sysinfos else None, ident)
+                found[row["network"], n.cell_id, n.main_carrier] = row
+    return sorted(found.values(), key=lambda r: (r["main_carrier_hz"] or 0, r["cell_id"]))
 
 
 def decode_recording(meta_path, offset_hz: float | None = None, search_hz: float = 12_000.0):

@@ -1,0 +1,148 @@
+"""FM stations a radio hears, by name: who is on the air, how far, what is unusual.
+
+A radio runs the `fm-stations` experiment (`sdrdsp invent live fm-stations`) on
+a slice of the FM band. Its results land in the message store, and this panel
+folds them into one row per station. Distant stations come first: a station
+from a thousand kilometres away is often gone within the hour.
+
+    GET  /api/fm?hours=24     radios, running finders, stations heard
+    POST /api/fm/listen       {"device": "rtl", "freq": "98M"}
+"""
+
+from __future__ import annotations
+
+import time
+from collections.abc import Iterator
+
+from . import monitors
+from .units import parse_freq
+
+NAME = "fm-stations"  # the experiment
+DEFAULT_HZ = 98_000_000
+BAND = (87.5e6, 108e6)
+MAX_STATIONS = 500
+SAID = ("name", "type", "transmitter", "km", "bearing_deg")  # a later scan may miss them
+
+
+def _sighting(s: dict, when: float, station: str) -> dict:
+    return {
+        "frequency_hz": round(s["frequency_hz"]),
+        "level_db": s["level_db"],
+        "pi": s["pi"],
+        "stereo": bool(s["stereo"]),
+        "countries": list(s["countries"]),
+        "at_least": bool(s["at_least"]),
+        "distant": bool(s["distant"]),
+        **{k: s[k] for k in SAID},
+        "station": station,
+        "heard": 1,
+        "first": when,
+        "last": when,
+    }
+
+
+def _sightings(result: dict, when: float, station: str) -> Iterator[dict]:
+    return (_sighting(s, when, station) for s in result["stations"])
+
+
+def _merge(a: dict, b: dict) -> dict:
+    old, new = (a, b) if a["last"] <= b["last"] else (b, a)
+    kept = {k: old[k] for k in (*SAID, "pi") if new[k] is None}
+    return {
+        **new,
+        **kept,
+        "at_least": old["at_least"] if "km" in kept else new["at_least"],
+        "countries": new["countries"] or old["countries"],
+        "distant": old["distant"] or new["distant"],
+        "stereo": old["stereo"] or new["stereo"],
+        "heard": old["heard"] + new["heard"],
+        "first": min(old["first"], new["first"]),
+    }
+
+
+def _add(rows: dict, row: dict) -> bool:
+    """One row per station and frequency: when conditions open, two can share one."""
+    key = (row["frequency_hz"], row["pi"])
+    if key in rows:
+        rows[key] = _merge(rows[key], row)
+    elif len(rows) >= MAX_STATIONS:
+        return False
+    else:
+        rows[key] = row
+    return True
+
+
+def stations(rows: list[dict]) -> list[dict]:
+    """Distant stations first, then up the band. A station heard without its code
+    counts for the one with a code on that frequency, if there is only one."""
+    coded: dict[int, list[dict]] = {}
+    for r in rows:
+        if r["pi"]:
+            coded.setdefault(r["frequency_hz"], []).append(r)
+    out = [r for named in coded.values() for r in named]
+    for r in rows:
+        if r["pi"]:
+            continue
+        same = coded.get(r["frequency_hz"], [])
+        if not same:
+            out.append(r)
+        elif len(same) == 1:
+            out[next(i for i, o in enumerate(out) if o is same[0])] = _merge(same[0], r)
+    return sorted(out, key=lambda r: (not r["distant"], r["frequency_hz"], r["pi"] or ""))
+
+
+def _centre(value) -> int:
+    if value in ("", None):
+        return DEFAULT_HZ
+    try:
+        if not isinstance(value, (str, int, float)) or len(str(value)) > 32:
+            raise ValueError
+        hz = parse_freq(value)
+    except (ValueError, OverflowError):
+        raise ValueError("Use a frequency such as 98M.") from None
+    if not BAND[0] <= hz <= BAND[1]:
+        raise ValueError("The FM band runs from 87.5 to 108 MHz.")
+    return hz
+
+
+def make_extension(args, config, manager):
+    from .extensions import Extension
+
+    class FMStations(Extension):
+        name = "fmstations"
+        script = "fmstations.js"
+        page = "spectrum"
+
+        def __init__(self):
+            self.heard = monitors.Heard(NAME, _sightings, _add)
+
+        def routes(self, app):
+            from fastapi import HTTPException
+
+            @app.get("/api/fm")
+            def live(hours: float = 24.0):
+                hours = max(0.1, min(hours, monitors.MAX_HOURS))
+                store = getattr(manager, "message_store", None)
+                found = self.heard.read(store, hours, time.time()) if store is not None else {}
+                return {
+                    "default_hz": DEFAULT_HZ,
+                    "receivers": monitors.receivers(manager, NAME),
+                    "running": monitors.running(manager, NAME, DEFAULT_HZ),
+                    "hours": hours,
+                    "store": store is not None,
+                    **{k: v for k, v in found.items() if k != "rows"},
+                    "stations": stations(found.get("rows", [])),
+                }
+
+            @app.post("/api/fm/listen")
+            def listen(body: dict):
+                try:
+                    hz = _centre(body.get("freq"))
+                except ValueError as exc:
+                    raise HTTPException(422, str(exc)) from None
+                return monitors.listen_or_refuse(manager, NAME, body.get("device"), hz)
+
+        def status(self):
+            return monitors.status(manager, NAME)
+
+    return FMStations()

@@ -1,4 +1,4 @@
-"""Fox hunt: find a hidden transmitter from the dashboard (docs/foxhunt.md).
+"""Fox hunt: find a hidden transmitter from the dashboard (docs/tracks.md).
 
 The live meter runs in the page: it opens the live spectrum of a free radio
 (/api/spectrum/stream) and measures the power in a channel around the fox's

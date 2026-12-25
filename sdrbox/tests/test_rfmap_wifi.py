@@ -259,7 +259,8 @@ def test_a_register_is_fetched_by_name_only(tmp_path, monkeypatch):
 def test_register_offers_come_with_the_data(tmp_path):
     _, c = app(tmp_path)
     d = c.get("/api/rfmap/data").json()
-    assert [r["here"] for r in d["registers"]] == [True, True]
+    here = {r["id"]: r["here"] for r in d["registers"]}  # the box stands in Switzerland
+    assert here == {"ch-broadcast": True, "ch-mobile": True, "at-broadcast": False}
 
 
 def test_one_count_at_a_time():

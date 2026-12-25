@@ -98,9 +98,18 @@ def test_literal_host_must_match_the_socket_destination():
         assert local.get("/").json() == {"ok": True}
         assert local.get("/", headers={"Host": "192.0.2.11"}).status_code == 400
         assert local.get("/", headers={"Host": "rebind.example"}).status_code == 400
-    with TestClient(app, base_url="http://[2001:db8::10]") as local6:
-        assert local6.get("/", headers={"Host": "[2001:db8::10]:8080"}).status_code == 200
-        assert local6.get("/", headers={"Host": "[2001:db8::11]:8080"}).status_code == 400
+    # Older test clients (Debian 13's Starlette) cannot parse an IPv6 base_url:
+    # give the server address they would derive from it.
+    seen = {}
+
+    async def over_ipv6(scope, receive, send):
+        await app({**scope, "server": ("2001:db8::10", 8080)}, receive, send)
+        seen["used"] = True
+
+    local6 = TestClient(over_ipv6)
+    assert local6.get("/", headers={"Host": "[2001:db8::10]:8080"}).status_code == 200
+    assert local6.get("/", headers={"Host": "[2001:db8::11]:8080"}).status_code == 400
+    assert seen
 
 
 def test_browser_cross_origin_requests_cannot_start_api_streams(client):

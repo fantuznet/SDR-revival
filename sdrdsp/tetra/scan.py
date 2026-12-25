@@ -79,6 +79,8 @@ def candidates(x: np.ndarray, rate: float, centre_hz: float) -> list[tuple[float
 
 def scan_iq(x: np.ndarray, rate: float, centre_hz: float, max_carriers: int = MAX_CARRIERS):
     x = np.asarray(x)
+    if len(x):  # zero-IF radios add a constant: a spike on the carrier in the middle
+        x = x - np.complex64(x.mean(dtype=complex))
     cands = candidates(x, rate, centre_hz)
     piece = x[: int(DECODE_SECONDS * rate)]
     spec = np.fft.fft(piece) if len(piece) else piece
@@ -115,8 +117,13 @@ def scan_iq(x: np.ndarray, rate: float, centre_hz: float, max_carriers: int = MA
                 "location_areas": set(),
                 "main_carriers": set(),
                 "cells": set(),
+                "security": set(),
+                "neighbours": {},
             },
         )
+        for near in c.get("neighbours", []):
+            if near["main_carrier_hz"]:
+                n["neighbours"][near["main_carrier_hz"]] = near
         n["carriers"].append(round(c["frequency_hz"]))
         cell = c.get("cell") or {}
         if cell:
@@ -125,10 +132,14 @@ def scan_iq(x: np.ndarray, rate: float, centre_hz: float, max_carriers: int = MA
             n["location_areas"].add(cell["location_area"])
             n["main_carriers"].add(cell["main_carrier_hz"])
             n["air_encryption"] = n.get("air_encryption", False) or cell["air_encryption"]
+            if cell.get("security"):
+                n["security"].add(cell["security"]["text"])
     for n in networks.values():
         n["cells"] = len(n["cells"])
         n["location_areas"] = sorted(n["location_areas"])
         n["main_carriers"] = sorted(n["main_carriers"])
+        n["security"] = sorted(n["security"])
+        n["neighbours"] = [row for _, row in sorted(n["neighbours"].items())]
     return {
         "centre_hz": centre_hz,
         "radio_error_ppm": None if ppm is None else round(ppm, 2),

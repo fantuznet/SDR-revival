@@ -114,6 +114,52 @@ def test_a_mobile_site_is_as_strong_as_its_class_and_indoor_ones_are_left_out():
         assert registers.mobile(mobile(typ_en=kind), LAT, LON) == []
 
 
+def test_fm_stations_keep_their_names_for_the_station_finder():
+    got = {e["kind"]: e for e in registers.broadcast(broadcast(), LAT, LON)}
+    assert got["fm"]["stations"] == [[106_000_000, "One", None], [96_500_000, "Two", None]]
+    assert "stations" not in got["dab"] and "stations" not in got["tv"]
+    # Lists of unequal length cannot be matched up.
+    (fm, *_) = registers.broadcast(broadcast(program="One"), LAT, LON)[1:]
+    assert fm["kind"] == "fm" and "stations" not in fm
+
+
+def austrian(**kw):
+    return dict(
+        programm_typ="Hörfunk", programm_liste="Radio Made-up", funkst_name="MADE-UP 1",
+        funkst_standort="Hill", funkst_ost="013E12 30", funkst_nord="47N48 00",
+        funkst_frequenz=101.5, funkst_channel=None, funkst_leistung_kw=2.5, funkst_rds="A3E1",
+    ) | kw  # fmt: skip
+
+
+def test_austrian_records():
+    (fm,) = registers.austria(austrian())
+    assert (fm["kind"], fm["lat"], fm["lon"]) == ("fm", 47.8, 13.20833)
+    assert fm["bands"] == [[101.35e6, 101.65e6]] and fm["name"] == "MADE-UP 1"
+    assert fm["eirp_dbm"] == pytest.approx(10 * math.log10(2.5e6) + 2.15, abs=0.1)
+    assert fm["stations"] == [[101_500_000, "Radio Made-up", "A3E1"]]
+    # Degrees and numbers as text, a digital channel, and one named by its frequency only.
+    (dab,) = registers.austria(
+        austrian(funkst_ost="13,2083", funkst_nord="47.8", funkst_channel="12A", funkst_frequenz="223,936",
+                 funkst_leistung_kw="10,0")
+    )  # fmt: skip
+    assert dab["kind"] == "dab" and dab["lon"] == 13.2083 and "12A" in dab["info"]
+    (tv,) = registers.austria(austrian(funkst_channel=None, funkst_frequenz=578.0))
+    assert tv["kind"] == "tv" and tv["bands"] == [[574e6, 582e6]]
+    for odd in (
+        {"funkst_ost": None}, {"funkst_nord": "north"}, {"funkst_leistung_kw": 0},
+        {"funkst_frequenz": 10.0}, {"funkst_nord": 7.0}, {"funkst_ost": True},
+    ):  # fmt: skip
+        assert registers.austria(austrian(**odd)) == []
+
+
+def test_austrian_register_is_a_table_not_geojson(tmp_path):
+    data = json.dumps({"status": 200, "message": "ok", "data": [austrian(), austrian(), {}, None]})
+    got = registers.fetch(tmp_path, "at-broadcast", opener(data.encode()))
+    assert got["emitters"] == 2
+    here = [r["id"] for r in registers.status(tmp_path, 47.8, 13.2) if r["here"]]
+    assert here == ["at-broadcast"]
+
+
 def test_download_keeps_a_compact_copy(tmp_path):
     data = geojson(
         feature(2_600_000, 1_200_000, **broadcast()),
@@ -238,6 +284,7 @@ def test_panel_downloads_and_forgets_a_register(tmp_path, monkeypatch, capsys):
     assert {r["id"]: r["kept"] for r in res["registers"]} == {
         "ch-broadcast": True,
         "ch-mobile": False,
+        "at-broadcast": False,
     }
     rc, res = run("rfmap", *here, "--freq", "106M", "--cells", "21", "--radius", "5k")
     assert res["emitters"][0]["inband"] and "106 MHz" in res["emitters"][0]["info"]

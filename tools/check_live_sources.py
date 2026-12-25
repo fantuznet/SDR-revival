@@ -39,7 +39,7 @@ from sdrdsp.context import sources
 from sdrdsp.panel import STRIP
 from sdrdsp.propagation import dem, loss, terrain, tropo, windows
 from sdrdsp.rfmap import cli as rfcli
-from sdrdsp.rfmap import hearham, registers
+from sdrdsp.rfmap import hearham, places, registers
 from sdrdsp.rfmap import model as rfmodel
 from sdrdsp.rfmap import sources as rf
 
@@ -71,6 +71,13 @@ def _outage(name: str, exc: Exception) -> str | None:
     if isinstance(exc, transport) or (isinstance(exc, OSError) and exc.errno in network_errors):
         return "connection or transfer failed"
     return None
+
+
+def _cause(exc: Exception) -> Exception:
+    """The transport's own error where a fetcher wraps it as text for the dashboard."""
+    transport = (urllib.error.URLError, http.client.IncompleteRead, ConnectionError, TimeoutError)
+    wrapped = isinstance(exc, ValueError) and isinstance(exc.__context__, transport)
+    return exc.__context__ if wrapped else exc
 
 
 def _problem(rows, name, start, exc) -> int:
@@ -288,6 +295,17 @@ def main() -> int:
     except Exception as exc:
         failed += _problem(rows, "HearHam", t, exc)
 
+    # The place search behind the spot picker, with one question.
+    t = time.monotonic()
+    try:
+        found = places.search("Bern")
+        near = [p for p in found if abs(p["lat"] - 46.95) < 0.1 and abs(p["lon"] - 7.45) < 0.1]
+        rows.append(("place search", len(found), f"{time.monotonic() - t:.1f} s",
+                     near[0]["name"] if near else "BERN NOT FOUND"))  # fmt: skip
+        failed += not near
+    except Exception as exc:
+        failed += _problem(rows, "place search", t, _cause(exc))
+
     # Each register whole, as the dashboard gets it: does the format still hold,
     # and what does it weigh?
     with tempfile.TemporaryDirectory() as d:
@@ -300,13 +318,7 @@ def main() -> int:
                 rows.append((f"register {ident}", got["sites"], f"{time.monotonic() - t:.1f} s",
                              f"{got['emitters']} transmitters, {kept / 1e6:.1f} MB kept; so far {dict(kinds)}"))  # fmt: skip
             except Exception as exc:
-                # registers.fetch wraps HTTP failures as ValueError for the dashboard.
-                if isinstance(exc, ValueError) and isinstance(
-                    exc.__context__,
-                    (urllib.error.HTTPError, http.client.IncompleteRead, ConnectionError),
-                ):
-                    exc = exc.__context__
-                failed += _problem(rows, f"register {ident}", t, exc)
+                failed += _problem(rows, f"register {ident}", t, _cause(exc))
         # How many of them the map of a town, Bern, has to work out, and whether
         # their terrain shadows still fit the map's budget.
         scene = rfcli.load_scene(Path(d), dict(south=46.8, north=47.1, west=7.2, east=7.6))

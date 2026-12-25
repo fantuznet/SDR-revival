@@ -35,6 +35,8 @@ when the user explicitly selects it (`demo=1`).
                                  another computer when the box is never online
     POST /api/rfmap/register     {"id": "ch-broadcast"}: get an official transmitter
                                  register, whole; it learns no position
+    POST /api/rfmap/place        {"name"}: find a place with OpenStreetMap's Nominatim,
+                                 which gets that name and nothing else
     GET /api/rfmap/wifi          whether this box's WiFi card can count networks
     POST /api/rfmap/wifi         {"lat"?, "lon"?, "source"?}: count them here
     GET/DELETE /api/rfmap/wigle  whether a WiGLE token is kept; forget it
@@ -70,6 +72,7 @@ import tempfile
 import threading
 import time
 from collections import OrderedDict
+from collections.abc import Callable
 from pathlib import Path
 
 from . import wigle
@@ -91,6 +94,12 @@ CACHE_MAX = 16
 CACHE_BYTES = 32 << 20
 # Terrain shading takes seconds per map on a fast PC, minutes on a slow one.
 TIMEOUT_S = 180.0
+# Another page's map can wait this long for its turn, and this many pages can.
+WAIT_S = 60.0
+MAX_WAITING = 8
+# The geocoder's usage policy: one question a second from everybody here together.
+PLACE_PAUSE_S = 1.0
+PLACE_TIMEOUT_S = 25.0
 # Overpass retries busy answers with pauses: up to about three minutes.
 FETCH_TIMEOUT_S = 300.0
 MAX_IMPORT_BYTES = 64 * 1024 * 1024
@@ -138,9 +147,91 @@ class _MapCache:
             self._size += len(body)
 
 
-async def _map_for_request(request, slot: Slot, compute, *args):
-    async with slot_owner(request, slot) as owner:
-        return await asyncio.to_thread(compute, *args, owner=owner)
+class Busy(PanelError):
+    """Another map is being calculated and this one's turn did not come."""
+
+
+class _Run:
+    """One calculation and the requests that wait for it."""
+
+    def __init__(self, slot: Slot, key, work):
+        self.key = key
+        self._slot = slot
+        self._lock = threading.Lock()
+        self._askers: set[_Asker] = set()
+        self._stop = threading.Event()  # the slot knows this calculation by it
+        self.task = asyncio.create_task(asyncio.to_thread(work, self._stop))
+
+    def join(self, asker: _Asker) -> bool:
+        with self._lock:
+            if self._stop.is_set():
+                return False
+            self._askers.add(asker)
+            asker.run = self
+            return True
+
+    def leave(self, asker: _Asker) -> None:
+        with self._lock:
+            self._askers.discard(asker)
+            if self._askers:
+                return
+            self._stop.set()
+        self._slot.cancel(self._stop)
+
+
+class _Asker:
+    """A request, as `slot_owner` sees it: gone means that its run loses one asker."""
+
+    run: _Run | None = None
+
+    def cancel(self, _owner) -> None:
+        if self.run:
+            self.run.leave(self)
+
+
+class _Runs:
+    """One calculation at a time. The same map is shared, another one waits its turn.
+
+    All methods run in the event loop, so waiting holds no worker thread.
+    """
+
+    def __init__(self, slot: Slot):
+        self._slot = slot
+        self._current: _Run | None = None
+        self._waiting = 0
+
+    def _finished(self, task) -> None:
+        self._current = None
+        if not task.cancelled():
+            task.exception()  # read here in case every asker has gone
+
+    async def get(self, request, key, work):
+        """work(stop event) in a thread, once for everyone who asks for `key` meanwhile."""
+        asker = _Asker()
+        async with slot_owner(request, asker) as gone:
+            until = time.monotonic() + WAIT_S
+            while True:
+                if self._current is None:
+                    self._current = _Run(self._slot, key, work)
+                    self._current.task.add_done_callback(self._finished)
+                run = self._current
+                if run.key == key and run.join(asker):
+                    break
+                left = until - time.monotonic()
+                if left <= 0 or self._waiting >= MAX_WAITING:
+                    raise Busy(
+                        "The box is calculating a map for another page. Try again in a moment."
+                    )
+                self._waiting += 1
+                try:
+                    await asyncio.wait([run.task], timeout=min(left, 1.0))
+                finally:
+                    self._waiting -= 1
+                if gone.is_set():
+                    raise PanelError("cancelled")
+            if gone.is_set():  # left at the moment of joining
+                run.leave(asker)
+            return await asyncio.shield(run.task)
 
 
 def make_extension(args, config, manager):
@@ -222,11 +313,13 @@ def make_extension(args, config, manager):
 
         def __init__(self):
             self._cache = _MapCache()
-            # Only the newest map matters: a new request stops the one before.
             self.slot = Slot()
+            self.runs = _Runs(self.slot)
             # Store changes (get an area, import, forget): one at a time.
             self.data_slot = Slot()
             self.terrain_slot = Slot()
+            self.place_gate = threading.Lock()
+            self._place_asked = float("-inf")
             self._terrain_gate = threading.BoundedSemaphore(1)
             self._terrain_generation = 0
             # Reserve before an upload is read, not only when its eventual
@@ -277,6 +370,19 @@ def make_extension(args, config, manager):
                 if not reads and owns_gate:
                     self._data_gate.release()
 
+        def place(self, name: str) -> dict:
+            """Ask the geocoder, not sooner than a second after the last question."""
+            if not self.place_gate.acquire(blocking=False):
+                raise Busy("A place search is running. Try again in a moment.")
+            try:
+                time.sleep(max(0.0, self._place_asked + PLACE_PAUSE_S - time.monotonic()))
+                try:
+                    return sdrdsp_json(["rfmap-place", f"--name={name}"], PLACE_TIMEOUT_S)
+                finally:
+                    self._place_asked = time.monotonic()
+            finally:
+                self.place_gate.release()
+
         def tiles(self, argv: list[str]) -> dict:
             # Keep the reservation until the child is reaped, even on client
             # disconnect. A partial fetch may have installed complete tiles.
@@ -289,7 +395,7 @@ def make_extension(args, config, manager):
                     self._terrain_generation += 1
                 self._terrain_gate.release()
 
-        def compute(
+        def look_up(
             self,
             freq: str,
             radius: str,
@@ -299,9 +405,8 @@ def make_extension(args, config, manager):
             terrain: bool,
             spot: tuple[float, float] | None = None,
             elevation: bool = False,
-            *,
-            owner: threading.Event | None = None,
-        ) -> tuple[bytes, bool]:
+        ) -> tuple[bytes | None, tuple, Callable[[threading.Event], bytes]]:
+            """The remembered map if there is one, its key, and how to calculate it."""
             box = location()
             here = spot or box
             uses_dem = terrain or elevation
@@ -321,9 +426,7 @@ def make_extension(args, config, manager):
                 stamp,
                 self.directory.generation,
             )
-            hit, generation = self._cache.lookup(key)
-            if hit is not None:
-                return hit, True
+            body, generation = self._cache.lookup(key)
             argv = [
                 "rfmap",
                 "--freq",
@@ -345,25 +448,29 @@ def make_extension(args, config, manager):
                 argv.append("--terrain")
             if elevation:
                 argv.append("--elevation")
-            res = sdrdsp_json(argv, TIMEOUT_S, slot=self.slot, replace=True, owner=owner)
-            if (res.get("source") == "demo" and not demo) or "measured_db" not in (
-                res.get("layers") or {}
-            ):
-                raise PanelError(
-                    "The SDR DSP helper returned an older RF map format. Update sdrbox and "
-                    "sdrdsp together, restart the dashboard and reload this page."
-                )
-            res["time"] = time.time()
-            res["spot"] = spot is not None
-            res["has_location"] = box is not None
-            # Encode once off the event loop. An in-flight CLI import or tile
-            # update must not make a mixed snapshot reusable on the next visit.
-            body = json.dumps(
-                res, ensure_ascii=False, allow_nan=False, separators=(",", ":")
-            ).encode()
-            if stamp is not None and stamp == input_stamp(store, terrain=uses_dem):
-                self._cache.remember(key, body, generation)
-            return body, False
+
+            def calculate(stop: threading.Event) -> bytes:
+                res = sdrdsp_json(argv, TIMEOUT_S, slot=self.slot, owner=stop)
+                if (res.get("source") == "demo" and not demo) or "measured_db" not in (
+                    res.get("layers") or {}
+                ):
+                    raise PanelError(
+                        "The SDR DSP helper returned an older RF map format. Update sdrbox and "
+                        "sdrdsp together, restart the dashboard and reload this page."
+                    )
+                res["time"] = time.time()
+                res["spot"] = spot is not None
+                res["has_location"] = box is not None
+                # Encode once off the event loop. An in-flight CLI import or tile
+                # update must not make a mixed snapshot reusable on the next visit.
+                fresh = json.dumps(
+                    res, ensure_ascii=False, allow_nan=False, separators=(",", ":")
+                ).encode()
+                if stamp is not None and stamp == input_stamp(store, terrain=uses_dem):
+                    self._cache.remember(key, fresh, generation)
+                return fresh
+
+            return body, key, calculate
 
         def routes(self, app):
             from fastapi import HTTPException, Request, Response
@@ -394,10 +501,8 @@ def make_extension(args, config, manager):
                 count = max(1, min(int(count), 10))
                 spot = check_spot(lat, lon)
                 try:
-                    body, hit = await _map_for_request(
-                        request,
-                        self.slot,
-                        self.compute,
+                    body, key, calculate = await asyncio.to_thread(
+                        self.look_up,
                         str(int(hz)),
                         radius,
                         cells,
@@ -407,8 +512,14 @@ def make_extension(args, config, manager):
                         spot,
                         elevation,
                     )
+                    hit = body is not None
+                    if not hit:
+                        body = await self.runs.get(request, key, calculate)
                 except PanelError as exc:
-                    raise HTTPException(499 if str(exc) == "cancelled" else 422, str(exc)) from None
+                    code = 409 if isinstance(exc, Busy) else 422
+                    raise HTTPException(
+                        499 if str(exc) == "cancelled" else code, str(exc)
+                    ) from None
                 return Response(
                     body,
                     media_type="application/json",
@@ -599,6 +710,22 @@ def make_extension(args, config, manager):
                 if not isinstance(ident, str) or not re.fullmatch(r"[a-z]{2}-[a-z]{2,20}", ident):
                     raise HTTPException(422, "no such register")
                 return await run_data(["rfmap-register", ident], FETCH_TIMEOUT_S, status=502)
+
+            async def find_place(request: Request, response: Response):
+                name = (await json_body(request)).get("name")
+                name = name.strip() if isinstance(name, str) else ""
+                if not (2 <= len(name) <= 120 and name.isprintable()):
+                    raise HTTPException(422, "type the name of a place, 2 to 120 characters")
+                response.headers["Cache-Control"] = "no-store"
+                try:
+                    return await asyncio.to_thread(self.place, name)
+                except Busy as exc:
+                    raise HTTPException(429, str(exc)) from None
+                except PanelError as exc:
+                    raise HTTPException(502, str(exc)) from None
+
+            find_place.__annotations__.update(request=Request, response=Response)
+            app.post("/api/rfmap/place")(find_place)
 
             fetch_register.__annotations__["request"] = Request
             app.post("/api/rfmap/register")(fetch_register)

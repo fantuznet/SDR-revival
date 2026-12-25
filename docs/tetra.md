@@ -25,6 +25,8 @@ no second decoder has read these recordings
 | --- | --- |
 | Network: mobile country code (MCC), network code (MNC), colour code | BSCH in every synchronisation burst (fixed scrambling, no key) |
 | Cell: main carrier and uplink frequency, location area, services offered, whether air interface encryption is offered, minimum access level | SYSINFO in the BNCH |
+| Security: class 1, 2 or 3 and whether radios must authenticate | extended services in SYSINFO, sent by some cells |
+| Neighbour cells: cell number, main carrier and uplink, location area, network if it is another one, load | D-NWRK-BROADCAST, a message to every radio, sent every few seconds by cells that say so in their synchronisation burst |
 | Timing: timeslot, frame and multiframe numbers, sharing mode | BSCH |
 | Load: the share of slots the base station marks as traffic | access-assignment field of every slot |
 | Encryption in use: the share of signalling PDUs flagged encrypted | encryption-mode field of each MAC-RESOURCE header |
@@ -32,6 +34,8 @@ no second decoder has read these recordings
 
 Never read: voice, short data messages, group or subscriber identities
 (MAC addresses are skipped, never returned), call content of any kind.
+Only one kind of message is opened: the network broadcast, and only when it
+is sent in the clear to the address that means everybody.
 Traffic slots are counted and not decoded at all. There is **no
 decryption** in the box, and a test fails if decryption or speech
 functions appear in `sdrdsp/tetra/`. Decrypting with keys you hold
@@ -50,6 +54,32 @@ protected. The monitor reads only the broadcast system information, not
 content. The dashboard panel shows your region's note. Check your local
 law before you keep or share even this information.
 
+### Security classes
+
+The class says what the cell **offers**. The share of encrypted signalling
+says what is **used**.
+
+| Class | Meaning |
+| --- | --- |
+| 1 | No air interface encryption |
+| 2 | Encryption with a fixed key (SCK) that all radios share |
+| 3 | Encryption with keys that change: one per radio (DCK) and one per area (CCK). Radios always authenticate |
+
+"Clear radios accepted too" means that the cell also serves class 1 radios.
+The bit layout is that of ETSI EN 300 392-7 clause A.8.77. It was checked
+against an independent implementation
+([tetra-bluestation](https://github.com/MidnightBlueLabs/tetra-bluestation)),
+not yet against a real network whose class is known.
+
+### Neighbour cells
+
+One receiver sees the layout of a network, also of cells too far away to
+hear. A neighbour whose band or network is left out in the message shares
+it with the cell that announces it. A long list comes in fragments over
+several frames, which the decoder puts together. A live scan of 2.5 s
+catches the message only now and then, so the panel keeps what it heard
+during the chosen period.
+
 ## How it works
 
 ```mermaid
@@ -59,7 +89,7 @@ flowchart LR
     dem --> grid["slot grid from<br/>training sequences"]
     grid --> bsch["BSCH: Viterbi,<br/>CRC, MCC/MNC/CC"]
     bsch --> seed["scrambling seed<br/>from the identity"]
-    seed --> rest["SYSINFO, slot use,<br/>PDU headers"]
+    seed --> rest["SYSINFO, slot use,<br/>PDU headers,<br/>neighbour cells"]
 ```
 
 * Physical layer: 18 000 symbols/s, 255 symbols (510 bits) per slot,
@@ -83,8 +113,9 @@ flowchart LR
 Budgets: a single-carrier decode reads at most 120 s of a recording, in
 24-slot chunks; a scan decodes at most 16 channels (`--max`, up to 64),
 strongest first, from 4 s; the generator writes at most 60 s and 40 M
-samples; the panel keeps at most 200 carrier rows from the newest 2000
-live scans.
+samples; a message in fragments may have 2048 bits; the panel reads the
+message store one hour at a time (at most 10 000 results per hour, 7 days)
+and keeps at most 200 carrier rows and 200 neighbour cells per network.
 
 ## Use
 
@@ -150,10 +181,16 @@ comparison report for local restrictions before sharing. See the
 The **TETRA networks** panel on the Decoders page:
 
 * **Monitor live**: pick a radio and a centre frequency (default 420 MHz).
-  The radio runs the `tetra` experiment. Its results go into the message
-  store and the panel folds them into one row per carrier.
+  The radio runs the `tetra` experiment, tuned to the middle of the slice.
+  Its results go into the message store and the panel folds them into one
+  row per carrier. "Last day" really covers the day, however many scans
+  were made since. Beside a running monitor the panel shows which slice the
+  radio really received, which depends on its sample rate.
 * **Scan a recording** from the data folder.
-* **Self-test**: two made-up networks, three carriers, one encrypted.
+* **Neighbour cells they announce**: main carrier, location area, load, and
+  whether the box hears that cell too.
+* **Self-test**: two made-up networks, three carriers, one encrypted, and
+  the neighbour cells one of them announces.
 
 API: `GET /api/tetra?hours=24`, `GET /api/tetra/files`,
 `POST /api/tetra/listen` (`{"device": "hackrf", "freq": "420M"}`),
@@ -167,19 +204,20 @@ stations file does the same:
 | Project | What it does | Why the box does not use it directly |
 | --- | --- | --- |
 | [osmo-tetra](https://osmocom.org/projects/tetra/wiki) (Osmocom, AGPL) | Reference lower and upper MAC, GNU Radio demodulators, MM/CMCE parsing; recent versions include TEA ciphers and a key file | Packaged only in Debian testing; prints subscriber addresses, can dump voice, ships cipher code. Used in CI as the reference decoder |
-| telive / osmo-tetra-sq5bpf | Live voice and SDS listening on top of osmo-tetra | Voice and messages are out of scope |
+| telive / osmo-tetra-sq5bpf | Live voice and SDS listening on top of osmo-tetra, neighbour cell lists | Voice and messages are out of scope |
+| [tetra-bluestation](https://github.com/MidnightBlueLabs/tetra-bluestation) (Apache-2.0) | A TETRA base station in Rust, for your own lab network | It transmits. Its PDU definitions served as a second source for the security class |
 | [TETRA-Kit](https://www.rtl-sdr.com/tetra-kit-a-new-open-source-tetra-decoder) | C++ decoder with a recorder for calls and SDS | Same: built around content |
 | SDR# / SDR++ TETRA plugins | Demodulator and network info inside a GUI | Windows/GUI-bound, not scriptable on a headless box |
 
 Ideas taken: osmo-tetra's soft bit stream format for interoperability
-(`--bits`), and showing the network list first.
+(`--bits`), showing the network list first, and the neighbour cells of
+osmo-tetra-sq5bpf. In CI, osmo-tetra's `tetra-rx` takes the same
+neighbour-cell messages, whole and in fragments, out of our signal.
 
 ## Not yet
 
-* Neighbour cells, D-NWRK-BROADCAST
-  ([#201](https://github.com/fantuznet/sdr-revival/issues/201)), and the
-  security class details in the extended services element
-  ([#202](https://github.com/fantuznet/sdr-revival/issues/202)).
+* Neighbour cells and the security class were read from made-up signals
+  only, not yet from a network on the air.
 * Secondary control channels and carriers without sync bursts are reported
   only as "pi/4-DQPSK, no sync burst".
 * DMR has its own decoder and live monitor: [DMR networks](dmr.md).

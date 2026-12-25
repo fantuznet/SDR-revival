@@ -2,7 +2,7 @@
 
 A repeater sends both 30 ms slots without a pause, each burst behind a CACH
 with the slot number and a quarter of a Short LC. Slots carry idle bursts,
-control blocks, data, or voice calls (header, privacy header if the call is
+control blocks (a Tier III site's can announce neighbours and channels), data, or voice calls (header, privacy header if the call is
 flagged as encrypted, speech frames, terminator). A mobile radio keys its
 transmitter for one slot only.
 
@@ -28,6 +28,7 @@ MAX_SAMPLES = 40_000_000
 USES = ("idle", "voice", "encrypted", "data", "control")
 SUPERFRAMES = 4  # of 360 ms in each made-up call
 SAMPLE_ALGORITHM = 0x21
+DUPLEX_HZ = 7_600_000  # made-up channel plans: uplink this much below the downlink
 
 
 @dataclass
@@ -41,6 +42,9 @@ class Channel:
     fid: int = 0  # manufacturer feature set of calls and other control blocks
     mode: str = "repeater"
     level_db: float = 0.0
+    neighbours: tuple[tuple[link.SystemCode, int], ...] = ()  # other sites and their channel
+    plan: tuple[tuple[int, int], ...] = ()  # channel number and downlink frequency
+    trunking: str | None = None  # a vendor system instead of Tier III
 
     def __post_init__(self):
         if not 0 <= self.colour <= 15:
@@ -49,6 +53,10 @@ class Channel:
             raise ValueError(f"the mode is one of {', '.join(link.MODES)}")
         if len(self.slots) != 2 or any(use not in USES for use in self.slots):
             raise ValueError(f"each slot is one of {', '.join(USES)}")
+        if self.trunking and self.trunking not in link.TRUNKING.values():
+            raise ValueError(
+                f"the system is one of {', '.join(dict.fromkeys(link.TRUNKING.values()))}"
+            )
 
 
 def _data_burst(kind: int, payload: np.ndarray, ch: Channel) -> np.ndarray:
@@ -62,15 +70,52 @@ def _checked(info: np.ndarray, kind: str) -> np.ndarray:
     return coding.bptc_encode(np.concatenate([info, coding.crc16(info, kind)]))
 
 
-def _control_block(ch: Channel, r: np.random.Generator) -> np.ndarray:
+def _control_blocks(ch: Channel, r: np.random.Generator) -> list[np.ndarray]:
+    """One round of a control slot. Bits that hold addresses on the air are random."""
     info = r.integers(0, 2, 80).astype(np.uint8)
     info[:2] = 1, 0
-    if ch.system:
-        info[2:16] = coding.int_bits(link.ALOHA << 8, 14)
-        info[40:54] = ch.system.bits()
+    if ch.trunking:
+        codes = [code for code, name in link.TRUNKING.items() if name == ch.trunking]
+        fid, opcode = codes[int(r.integers(len(codes)))]
     else:
-        info[2:16] = coding.int_bits(61 << 8 | ch.fid, 14)
-    return _checked(info, "csbk")
+        fid, opcode = (0, link.ALOHA) if ch.system else (ch.fid, 61)
+    info[2:16] = coding.int_bits(opcode << 8 | fid, 14)
+    if not ch.system:
+        return [_data_burst(link.CSBK, _checked(info, "csbk"), ch)]
+    info[40:54] = ch.system.bits()
+    out = [_data_burst(link.CSBK, _checked(info, "csbk"), ch)]
+
+    def announcement(kind, first, second):
+        block = np.zeros(80, np.uint8)
+        block[0] = kind != link.CHANNEL_FREQUENCY  # else a second block follows
+        block[2:21] = coding.int_bits((link.BROADCAST << 8) << 5 | kind, 19)
+        block[21:35] = first
+        block[35] = 1  # radios must register
+        block[40:54] = ch.system.bits()
+        block[56:] = coding.int_bits(second, 24)
+        return block
+
+    for system, channel in ch.neighbours:
+        block = announcement(link.ADJACENT_SITE, system.bits(), 0b11 << 22 | channel)
+        out.append(_data_burst(link.CSBK, _checked(block, "csbk"), ch))
+    for channel, down in ch.plan:
+        block = announcement(link.CHANNEL_FREQUENCY, 0, link.FOLLOWS)
+        out.append(_data_burst(link.MBC, _checked(block, "mbc"), ch))
+        fields = [
+            (1, 1),
+            (0, 1),
+            (link.BROADCAST, 6),
+            (0, 4),
+            (0, 4),
+            (0, 4),
+            (0, 2),
+            (channel, 12),
+        ]
+        for hz in (down - DUPLEX_HZ, down):
+            fields += [(hz // 1_000_000, 10), (hz % 1_000_000 // 125, 13)]
+        block = np.concatenate([coding.int_bits(value, n) for value, n in fields])
+        out.append(_data_burst(link.MBC_NEXT, _checked(block, "mbc-last"), ch))
+    return out
 
 
 def _voice_call(ch: Channel, encrypted: bool, r: np.random.Generator) -> list[np.ndarray]:
@@ -118,7 +163,7 @@ def _slot_bursts(ch: Channel, use: str, count: int, r: np.random.Generator) -> l
             out += [_data_burst(7, r.integers(0, 2, 196, np.uint8), ch) for _ in range(6)]
             out += [quiet] * 3
         elif use == "control":
-            out.append(_data_burst(link.CSBK, _control_block(ch, r), ch))
+            out += _control_blocks(ch, r)
         else:
             out.append(quiet)
     return out[:count]

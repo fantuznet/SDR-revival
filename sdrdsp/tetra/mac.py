@@ -2,11 +2,12 @@
 
 Only what a monitor needs to describe a network: the SYNC PDU in the BSCH
 (country and network code, colour code, timing), SYSINFO in the BNCH
-(carriers, location area, services, air-encryption flag), the
-access-assignment field (whether a slot carries control or traffic) and
-the MAC-RESOURCE header's encryption mode. Addresses in MAC-RESOURCE are
-skipped, never returned: the monitor counts PDUs, it does not follow who
-talks. ETSI EN 300 392-2 clauses 18 and 21.
+(carriers, location area, services, security class), the access-assignment
+field (whether a slot carries control or traffic) and the MAC-RESOURCE
+header's encryption mode. Addresses in MAC-RESOURCE are skipped, never
+returned: the monitor counts PDUs, it does not follow who talks. The one
+message it opens, the network's broadcast to everybody, is in mle.py. ETSI
+EN 300 392-2 clauses 18 and 21, EN 300 392-7 clause A.8.77.
 """
 
 from __future__ import annotations
@@ -159,6 +160,45 @@ SERVICES = (  # BS service details, first transmitted bit first (18.5.2)
     "advanced link",
 )
 AIR_ENCRYPTION = "air interface encryption"
+EXTENDED_SERVICES = 3  # the SYSINFO option that carries the security information
+
+
+@dataclass
+class Security:
+    """Security information in SYSINFO's extended services.
+
+    The class bits count only on a cell that offers air interface
+    encryption. Class 1 is clear, class 2 uses fixed keys (SCK) and class 3
+    keys that change (DCK, CCK). The key numbers that follow are left out.
+    """
+
+    authentication: bool = False
+    class1: bool = False  # radios without encryption are accepted
+    class3: bool = False  # class 3, otherwise class 2
+
+    def raw(self) -> int:
+        return self.authentication << 19 | self.class1 << 18 | self.class3 << 17
+
+    @classmethod
+    def parse(cls, raw: int) -> Security:
+        return cls(*(bool(raw >> bit & 1) for bit in (19, 18, 17)))
+
+    def describe(self, encrypts: bool) -> dict:
+        if not encrypts:
+            classes, words = [1], ["class 1 (no encryption)"]
+        else:
+            own = 3 if self.class3 else 2
+            classes = [1, own] if self.class1 else [own]
+            words = [f"class {own} ({'changing keys' if own == 3 else 'fixed key'})"]
+            if self.class1:
+                words.append("clear radios accepted too")
+        if self.authentication:
+            words.append("authentication required")
+        return {
+            "authentication_required": self.authentication,
+            "classes": classes,
+            "text": ", ".join(words),
+        }
 
 
 @dataclass
@@ -247,8 +287,13 @@ class SysInfo:
             "ms_max_power_dbm": 10 + 5 * self.ms_txpwr if self.ms_txpwr else None,
             "rx_level_access_min_dbm": -125 + 5 * self.rxlev_min,
             "common_secondary_control_channels": self.num_csch,
-            "extended_services_raw": f"0x{self.option_value:05x}" if self.option == 3 else None,
         }
+
+    def security(self) -> dict | None:
+        """The security class, in the SYSINFOs that carry it (cells alternate the options)."""
+        if self.option != EXTENDED_SERVICES:
+            return None
+        return Security.parse(self.option_value).describe(AIR_ENCRYPTION in self.service_names())
 
 
 def services_mask(names) -> int:
@@ -285,7 +330,7 @@ class AccessAssign:
         return ("unallocated", "control", "control", "reserved")[u] if u < 4 else "traffic"
 
 
-# --- MAC-RESOURCE header (21.4.3.1): encryption mode only -----------------
+# --- MAC-RESOURCE header (21.4.3.1) ----------------------------------------
 
 ENCRYPTION_MODE = ("clear", "encrypted (mode 1)", "encrypted (mode 2)", "encrypted (mode 3)")
 
@@ -297,11 +342,13 @@ class PduSummary:
     extra: dict = field(default_factory=dict)
 
 
-def resource_header(encryption: int, length_ind: int = 0x3F, address_type: int = 1) -> list[int]:
+def resource_header(
+    encryption: int, length_ind: int = 0x3F, address_type: int = 1, fill: int = 0
+) -> list[int]:
     """Start of a MAC-RESOURCE PDU (the rest is up to the caller)."""
     return (
         put(0, 2)  # MAC-RESOURCE
-        + put(0, 1)  # fill bits
+        + put(fill, 1)  # fill bits
         + put(0, 1)  # position of grant
         + put(encryption, 2)
         + put(0, 1)  # random access flag

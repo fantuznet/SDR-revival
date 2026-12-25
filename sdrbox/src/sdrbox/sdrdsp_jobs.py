@@ -51,6 +51,8 @@ INVENT_LIVE: dict[str, tuple[float | None, float, float]] = {
     "trunk-id": (446.00625e6, 96000, 5),
     "tetra": (420e6, 2.4e6, 2.5),
     "dmr": (438.8e6, 2.4e6, 2.5),
+    "radiosonde": (403e6, 2.4e6, 2.5),
+    "fm-stations": (98e6, 2.4e6, 3),
     "doppler-pass": (145.825e6, 48000, 600),
     "sid": (23.4e3, 48000, 300),
     "sferics": (10e3, 96000, 60),
@@ -83,6 +85,8 @@ INVENT_NO_RADIO: dict[str, str] = {
     "trunk-stats": "reads trunk-recorder's call log; trunk-recorder opens the radio itself",
     "aircraft-weather": "reads the ADS-B decoder's aircraft.json: start Aircraft (ADS-B), "
     "then sdrdsp invent live aircraft-weather json:<dir>/aircraft.json",
+    "gps-watch": "reads the ADS-B decoder's aircraft.json: start Aircraft (ADS-B), "
+    "then sdrdsp invent live gps-watch json:<dir>/aircraft.json",
     "passive-radar": "needs two coherent receive channels on one clock (one radio has one)",
     "crystal-tempco": "needs a thermometer log next to the frequency error log",
     "sidereal": "needs two or more days of hydrogen drift scans",

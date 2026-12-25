@@ -1,11 +1,12 @@
 import io
 import subprocess
+import types
 
 import pytest
 from helpers import PY
 from sdrbox.processio import OutputLineTooLong, bounded_communicate, bounded_output_lines
 
-from sdrbox import oscompat
+from sdrbox import oscompat, processio
 
 
 def test_bounded_lines_handles_chunks_final_line_and_invalid_utf8():
@@ -69,3 +70,36 @@ def test_bounded_communicate_kills_an_output_flood():
     assert result.error == "child stdout exceeded 1024 bytes"
     assert len(result.stdout.encode()) == 1024
     assert proc.poll() is not None
+
+
+@pytest.mark.parametrize("stop_takes", [0, 10])
+@pytest.mark.parametrize(
+    ("limits", "said"),
+    [
+        ({"timeout": 0.1}, "child exceeded the 0.1-second limit"),
+        ({"timeout": 0.1, "idle_timeout": 5}, "child exceeded the 0.1-second limit"),
+        ({"timeout": None, "idle_timeout": 0.1}, "child wrote nothing for 0.1 seconds"),
+        ({"timeout": 5, "idle_timeout": 0.1}, "child wrote nothing for 0.1 seconds"),
+    ],
+)
+def test_the_limit_that_ran_out_is_named(monkeypatch, limits, said, stop_takes):
+    """On Windows the clock moves in steps of 1/64 s, so a wait can end before it shows the limit."""
+    now, stopped = 100.0, False
+
+    class Silent:
+        def wait(self, timeout):
+            nonlocal now
+            if stopped:
+                return -9
+            now += timeout
+            raise subprocess.TimeoutExpired("silent", timeout)
+
+    def stop():
+        nonlocal now, stopped
+        now, stopped = now + stop_takes, True
+
+    clock = types.SimpleNamespace(monotonic=lambda: now // (1 / 64) / 64)
+    monkeypatch.setattr(processio, "time", clock)
+    result = bounded_communicate(Silent(), stdout_limit=1, stderr_limit=1, stop=stop, **limits)
+    assert result.timed_out and result.returncode == -9
+    assert result.error == said

@@ -177,9 +177,13 @@ The SoapyAirspy sample-rate readback alone can echo an unsupported request.
 A step is *usable* when nothing clips, peaks keep `headroom_db` (3 dB)
 below full scale, and no intermodulation or compression has started at it
 or below it. At low gain the ADC's own noise sets the floor and every dB
-of gain is a dB of sensitivity. Once antenna and front-end noise lift the
-floor `knee_db` (4 dB) over the lowest step's floor, more gain only eats
-headroom. The tuner picks the first usable step past that knee, or a
+of gain is a dB of sensitivity. Once antenna and front-end noise set the
+floor, more gain only eats headroom. The tuner asks for two things: the
+floor has risen `knee_db` (4 dB) over the lowest step's floor, and the noise
+that does not grow with the gain is less than a tenth of the floor. The
+second needs gains in dB, so it applies to RTL-SDR, HackRF and bladeRF but
+not to an Airspy's register steps. It picks the first usable step that has
+both, or a
 higher usable one if the steady signals reach their best SNR there; if the
 floor never reaches the knee (a deaf antenna, or a band set by the ADC),
 the highest usable step. When even the lowest step overloads, it picks
@@ -295,8 +299,14 @@ never transmits.
 
 ## Limits
 
-- Not yet run on the real radios: the ladders and the knee/headroom
-  defaults are from the driver sources and the model receiver. A first
+- Only the bladeRF ladder has met a real antenna. On an x115 at 1090 MHz the
+  tuner used to stop at `rxvga1 25, rxvga2 0` or `30, 3`, where recordings
+  gave a third to a half of the messages of the best setting, near
+  `30, 15` ([issue 266](https://github.com/fantuznet/SDR-revival/issues/266)).
+  The rule about the radio's own noise was added for that. With the noise
+  levels measured there, a simulated x115 now gets `30, 9` to `30, 12`. A repeat on the
+  radio is open. The other ladders and the headroom
+  default are from the driver sources and the model receiver. A first
   `sdrbox gain tune --full` per radio and band on the real antennas, with
   a look at the chart, is the check.
 - Frequency correction (ppm, `sdrbox calibrate ppm`, GPS) is separate and

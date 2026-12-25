@@ -169,6 +169,12 @@ def facts(kind: str, data: dict) -> list[list[str]]:
         add("label", data.get("label"))
         add("mode", data.get("mode"))
         add("text", data.get("text"))
+    elif data.get("type") == "radiosonde":
+        add("height", _fmt(data.get("alt"), " m"))
+        add("climb", _fmt(data.get("vel_v"), " m/s", 1))
+        wind, to = _fmt(data.get("vel_h"), " m/s", 1), _num(data.get("heading"))
+        add("wind", wind and to is not None and f"{wind} from {(to + 180) % 360:.0f}°")
+        add("temp", _fmt(data.get("temperature_c"), " °C", 1))
     return out[:6]
 
 

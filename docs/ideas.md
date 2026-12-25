@@ -17,6 +17,9 @@ need. Experiments of our own, with code you can run today, are in
 | DAB+ as a calibration source where GSM is gone | [CalibrateSDR](https://www.rtl-sdr.com/?p=49349) | `sdrdsp calibrate dab`, timing and carrier cross-checked |
 | Hyperbola and heat-map views of a fix | KrakenSDR's [web interface](https://github.com/krakenrf/krakensdr_docs/wiki/05.-KrakenSDR-Web-Interface-Controls) | `tdoa.svg`, `tdoa.geojson` |
 | Live map of fixes, repeated fixes on a schedule ("hunt mode") | [Kraken Pro Cloud Mapper](https://github.com/krakenrf/krakensdr_docs/wiki/11.-Kraken-Pro-Cloud-Mapper), KrakenSDR | The dashboard's TDOA panel, `sdrbox tdoa hunt` ([tdoa.md](tdoa.md#hunt-mode-and-the-live-map)) |
+| Weather balloons with positions on the map | [radiosonde_auto_rx](https://github.com/projecthorus/radiosonde_auto_rx), [rs1729/RS](https://github.com/rs1729/RS) | `sdrdsp invent live radiosonde`, own decoder for the RS41 ([inventions.md](inventions.md#radiosonde)); other makes and landing predictions are open |
+| A map of GPS interference from aircraft reports | [gpsjam.org](https://gpsjam.org/faq/) | The dashboard's GPS interference panel, from your own ADS-B receiver ([inventions.md](inventions.md#gps-watch)) |
+| Names of all FM stations, to notice distant reception | [redsea](https://github.com/windytan/redsea), [FMLIST](https://www.fmlist.org/) | The dashboard's FM stations panel, own RDS decoder ([inventions.md](inventions.md#fm-stations)) |
 
 ## Open
 
@@ -27,6 +30,5 @@ need. Experiments of our own, with code you can run today, are in
 | Map tiles under the TDOA track | Kraken Pro Cloud Mapper | The local tile cache now exists (`/api/basemap`, `sdrbox serve --map-tiles`) and the Map page and RF map use it; the TDOA panel still draws on a plain background |
 | Distributed collection from many small nodes into one database | [GammaRF](https://www.rtl-sdr.com/gammarf-distributed-radio-signal-collection-and-analysis-with-rtl-sdr-and-hackrf/) | Edge nodes already stream radios; they could also push decodes to the main box's store |
 | Alerts when a known signal appears; signal fingerprint library | Spectrum loggers on DragonOS | Fingerprints from workbench captures (bandwidth, modulation, burst timing); a matcher on `sdrdsp rx --events`; notifications |
-| Radiosonde tracking with positions on the map | [radiosonde_auto_rx](https://github.com/projecthorus/radiosonde_auto_rx) | The CH region already adds an OpenWebRX+ radiosonde profile; auto_rx as a decoder station on a free RTL stick would add tracks and landing predictions |
 | DAB+ audio and ensemble listing | welle.io (already installed), dablin | A decoder station type; the calibration scan already finds the ensembles |
 | Weather satellite automation | SatNOGS, SatDump | Already partly here (scheduler + satellite passes); SatNOGS network client as an option |

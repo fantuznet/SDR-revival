@@ -119,6 +119,8 @@ operation.
 | Experiment: trunk-id (live) | yes | yes | yes | yes |
 | Experiment: tetra (live) | yes | yes | yes | yes |
 | Experiment: dmr (live) | yes | yes | yes | yes |
+| Experiment: radiosonde (live) | yes | yes | yes | yes |
+| Experiment: fm-stations (live) | yes | yes | yes | with XB-200 |
 | Experiment: doppler-pass (live) | yes | yes | yes | with XB-200 |
 | Experiment: sid (live) | no | with SpyVerter | no | no |
 | Experiment: sferics (live) | no | with SpyVerter | no | no |

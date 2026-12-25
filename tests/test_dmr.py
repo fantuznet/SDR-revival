@@ -7,7 +7,7 @@ from io import BytesIO
 import numpy as np
 import pytest
 
-from sdrdsp import __main__, panel, sigmf_io
+from sdrdsp import __main__, iqscan, panel, sigmf_io
 from sdrdsp.dmr import demo, receiver, recording
 from sdrdsp.inventions import trunk_id
 
@@ -146,7 +146,7 @@ def test_metadata_bounds_and_truncated_samples(tmp_path):
     data.write_bytes(np.array([np.inf + 1j], dtype="<c8").tobytes())
     with pytest.raises(ValueError, match="floating point"):
         recording.scan(meta)
-    meta.write_bytes(b" " * (recording.MAX_METADATA + 1))
+    meta.write_bytes(b" " * (iqscan.MAX_METADATA + 1))
     with pytest.raises(ValueError, match="256 KiB"):
         recording.scan(meta)
     meta.write_text('{"global":{},"captures":[{},{}]}')
@@ -191,7 +191,7 @@ def test_recheck_members_and_close_when_file_changes(tmp_path):
     meta = _pair(tmp_path)
     with (
         pytest.raises(ValueError, match="changed"),
-        recording._pair(meta) as (mf, data, _),
+        iqscan.open_pair(meta) as (mf, data, _),
         meta.open("ab") as out,
     ):
         out.write(b" ")

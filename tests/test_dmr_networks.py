@@ -145,6 +145,145 @@ def test_no_decryption_voice_or_address_code_in_the_package():
     assert len(names) > 300 and not [n for n in names if re.search(banned, n)]
 
 
+# --- announcements and vendor systems --------------------------------------
+
+# Control blocks received off the air, from the tests of ok-dmrlib and SDRTrunk.
+ADJACENT_SITE = _bits(
+    "101010000000000000110110100000001001011011010000"
+    "000001111100000000000000110011101001101100111001"
+)
+CAPACITY_PLUS = ("BE10E1000000000000004E15", "BA10E13B61115100000046BE")
+
+
+def _fields(*pairs):
+    """Bits from (value, width) pairs, as a table in the standard lists them."""
+    return np.concatenate([coding.int_bits(value, n) for value, n in pairs])
+
+
+def test_neighbour_site_received_off_the_air():
+    assert coding.crc16_ok(ADJACENT_SITE, "csbk")
+    got = link.parse_csbk(ADJACENT_SITE)
+    assert got["kind"] == "announcement"
+    assert got["system"].describe() == {"model": "huge", "net": 1, "site": 1}
+    assert got["neighbour"] == link.Neighbour(link.SystemCode(3, 1, 4), 206, True)
+
+
+def test_vendor_systems_received_off_the_air():
+    """The neighbour block names Capacity Plus. The third kind is not in the list of names."""
+    names = []
+    for text in CAPACITY_PLUS:
+        block = np.unpackbits(np.frombuffer(bytes.fromhex(text), np.uint8))
+        assert coding.crc16_ok(block, "csbk")
+        names.append(link.parse_csbk(block)["trunking"])
+    assert names == ["Capacity Plus", None]
+
+
+def test_neighbours_without_a_channel_number_and_other_announcements():
+    own = coding.bits_int(HOME.bits())
+
+    def block(kind, first, second):
+        info = _fields(
+            (0b10, 2), (40, 6), (0, 8), (kind, 5), (first, 14), (1, 1), (0, 4), (own, 14), (0, 2), (second, 24)
+        )  # fmt: skip
+        return link.parse_csbk(np.concatenate([info, coding.crc16(info, "csbk")]))
+
+    # Without a channel number, or with one that follows in a second block.
+    code = coding.bits_int(link.SystemCode(1, 31, 6).bits())
+    assert block(6, code, 0)["neighbour"] == link.Neighbour(link.SystemCode(1, 31, 6), None, None)
+    assert block(2, code, 0x800FFF)["neighbour"].channel is None
+    assert block(2, code, 0x800FFF)["neighbour"].online is False
+    # Control channel changes, timers, the clock, mass registration (it holds an
+    # address), site parameters: nothing is kept but whose block it is.
+    for kind in (0, 1, 3, 4, 7, 8, 31):
+        assert set(block(kind, 0x2AAA, 0xABCDEF)) == {"kind", "fid", "system", "trunking"}
+
+
+def test_channel_frequency_in_a_second_block():
+    def second(channel, up, down, last=1, kind=0):
+        fields = ((last, 1), (0, 1), (40, 6), (0, 4), (5, 4), (kind, 4), (0, 2), (channel, 12))
+        return _fields(*fields, *up, *down, (0, 16))
+
+    up, down = ((410, 10), (1500, 13)), ((420, 10), (1700, 13))
+    assert link.parse_channel(second(206, up, down)) == (206, 420_212_500, 410_187_500)
+    assert link.parse_channel(second(206, up, down, last=0)) is None  # more blocks follow
+    assert link.parse_channel(second(206, up, down, kind=1)) is None  # another layout
+    assert link.parse_channel(second(0, up, down)) is None
+    assert link.parse_channel(second(206, up, ((420, 10), (8001, 13)))) is None  # over 1 MHz
+
+
+NEIGHBOURS = ((link.SystemCode(1, 31, 6), 206), (link.SystemCode(1, 31, 7), 44))
+PLAN = ((206, 438_212_500), (44, 439_400_000), (17, 438_200_000))
+
+
+def test_network_layout_from_one_control_channel():
+    ch = synth.Channel(
+        colour=3, slots=("control", "idle"), system=HOME, neighbours=NEIGHBOURS, plan=PLAN
+    )
+    got = decoder.decode(_noisy(ch, 3.0), 48_000)
+    assert got["control_channel"] and got["failed_checks"] == 0 and got["trunking"] is None
+    assert got["neighbours"] == [
+        {"model": "small", "net": 31, "site": 6, "channel": 206, "online": True},
+        {"model": "small", "net": 31, "site": 7, "channel": 44, "online": True},
+    ]
+    assert got["channel_plan"] == [
+        {"channel": 17, "frequency_hz": 438_200_000, "uplink_hz": 430_600_000},
+        {"channel": 44, "frequency_hz": 439_400_000, "uplink_hz": 431_800_000},
+        {"channel": 206, "frequency_hz": 438_212_500, "uplink_hz": 430_612_500},
+    ]
+
+
+def test_announcements_of_another_network_are_dropped(monkeypatch):
+    """A block whose own identity is not the channel's was misread or belongs elsewhere."""
+    ch = synth.Channel(colour=3, slots=("control", "idle"), system=HOME, neighbours=NEIGHBOURS)
+    real = link.parse_csbk
+
+    def foreign(block):
+        got = real(block)
+        if "neighbour" in got and got["neighbour"].channel == 44:
+            got["system"] = link.SystemCode(1, 30, 1)
+        return got
+
+    monkeypatch.setattr(link, "parse_csbk", foreign)
+    got = decoder.decode(_noisy(ch, 3.0), 48_000)
+    assert got["system"]["net"] == 31 and [n["site"] for n in got["neighbours"]] == [6]
+
+
+@pytest.mark.parametrize(
+    ("name", "maker"),
+    [("Capacity Plus", "Motorola"), ("Connect Plus", "Trident Micro Systems"), ("XPT", "Hytera")],
+)
+def test_vendor_trunking_is_named(name, maker):
+    ch = synth.Channel(colour=4, slots=("control", "voice"), trunking=name)
+    got = decoder.decode(_noisy(ch, 3.0), 48_000)
+    assert (got["type"], got["trunking"], got["system"]) == ("manufacturer", name, None)
+    assert maker in got["makers"] and got["neighbours"] == got["channel_plan"] == []
+
+
+@pytest.mark.parametrize(("votes", "name"), [(2, None), (3, "XPT")])
+def test_vendor_short_lc_needs_three_readings(votes, name):
+    """The Short LC has an 8-bit check only: one false match in 256."""
+    reading = decoder._Reading()
+    reading.short_lc[8] = votes
+    assert decoder._describe("repeater", [(0, 1944.0, 0.0)], reading)["trunking"] == name
+
+
+def test_survey_joins_neighbours_with_the_channel_plan(tmp_path):
+    channels = [
+        synth.Channel(
+            438.2e6, 3, ("control", "idle"), system=HOME, neighbours=NEIGHBOURS, plan=PLAN[:1]
+        ),
+        synth.Channel(438.5e6, 5, ("control", "idle"), system=link.SystemCode(1, 31, 7)),
+    ]
+    x = synth.scene(channels, 438.4e6, 1_024_000, 2.0, 28)
+    (net,) = networks.survey(_write(tmp_path, x, 1_024_000, 438.4e6))["networks"]
+    assert net["sites"] == [5, 7]
+    common = {"model": "small", "net": 31, "online": True}
+    assert net["neighbours"] == [
+        {**common, "site": 6, "channel": 206, "frequency_hz": 438_212_500, "heard": False},
+        {**common, "site": 7, "channel": 44, "frequency_hz": None, "heard": True},
+    ]
+
+
 # --- one channel -----------------------------------------------------------
 
 
@@ -378,6 +517,7 @@ def test_experiment_on_live_blocks(tmp_path):
         "colour_code": 7,
         "system": {"model": "small", "net": 31, "site": 5},
         "control_channel": False,
+        "trunking": None,
         "makers": ["Hytera"],
         "encryption": "mixed",
     }
@@ -396,6 +536,19 @@ def test_experiment_on_live_blocks(tmp_path):
     for bad in ("lots", "0", "65"):
         with pytest.raises(ValueError, match=r"1 to 64|1-64"):
             dmr_monitor.run(str(meta), {"max": bad})
+
+
+def test_live_blocks_carry_the_network_layout_once():
+    ch = synth.Channel(
+        438.7e6, 7, ("control", "idle"), system=HOME, neighbours=NEIGHBOURS, plan=PLAN[:1]
+    )
+    out = []
+    block = (synth.scene([ch], 438.8e6, 1_024_000, 1.5, 25), 1_024_000, 438.8e6)
+    live.run_iq("dmr", dmr_monitor, iter([block]), {}, emit=out.append)
+    (got,) = out[0]["result"]["channels"]
+    assert [(n["site"], n["channel"]) for n in got["neighbours"]] == [(6, 206), (7, 44)]
+    assert got["channel_plan"] == [{"channel": 206, "frequency_hz": 438_212_500}]
+    assert "neighbours" not in out[0]["result"]["networks"][0]
 
 
 def test_failed_self_test_exits_nonzero(monkeypatch):

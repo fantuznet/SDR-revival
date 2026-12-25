@@ -22,8 +22,8 @@ the demo website is this page fed a recording of
 | --- | --- | --- |
 | **Overview** | `/` | Receivers (each radio's card and menu), Stations, Health, Decoded (newest decodes), [GNSS-SDR](gps.md#one-run-from-overview), Schedule, Automation ([recovery, rules, alerts](maintenance.md#recovery-stations-come-back-by-themselves)), OpenWebRX+ bridge |
 | **Decoders** | `/decode` | Message log, Pagers, [TETRA networks](tetra.md#dashboard), [DMR networks](dmr.md#dashboard), Sensors |
-| **Tracking** | `/track` | ADS-B receivers, GPS, TDOA (direction finding and hunting), Gadgets (signal hunter, bestiary), Tracks (senders over time and their links), Fox hunt ([tracks.md](tracks.md)) |
-| **Spectrum & RF** | `/spectrum` | Live spectrum, RF map, Antenna survey, [3D reception map](reception-3d.md), Gain & sensitivity, Calibration, [Clock reference](clock-reference.md) |
+| **Tracking** | `/track` | ADS-B receivers, GPS, TDOA (direction finding and hunting), Gadgets (signal hunter, bestiary), Tracks (senders over time and their links), Fox hunt ([tracks.md](tracks.md)), [GPS interference](#gps-interference-panel) |
+| **Spectrum & RF** | `/spectrum` | Live spectrum, RF map, Antenna survey, [3D reception map](reception-3d.md), [FM stations](#fm-stations-panel), Gain & sensitivity, Calibration, [Clock reference](clock-reference.md) |
 | **Ham radio** | `/ham` | Ham info (space weather, bands), WSPR and APRS, Callsign log |
 | **Lab** | `/lab` | Captures and Runs, Clean up recordings, Benchmarks, Invent |
 | **System** | `/system` | Storage, Backups, Diagnostics report, Bias tee, Alerts, Host ([below](#system-page)) |
@@ -566,6 +566,44 @@ what it hears over hours or days. **Find channels** reads a SigMF file,
 self-test** decodes a made-up band. No voice, messages or radio and
 talkgroup numbers. Details, limits and the API: [dmr.md](dmr.md).
 
+## FM stations panel
+
+The **FM stations** panel (Spectrum & RF page) names the stations on the FM
+band by what they send themselves (RDS). **Find stations** runs the
+`fm-stations` experiment on a radio over a slice of the band (default 98 MHz,
+2.4 MHz wide on most radios). The list keeps one row per station: name,
+country, distance, transmitter, programme type, code, level and when it was
+last heard. Stations from far away stand first with the mark **distant**,
+because that kind of reception can end within the hour. Distances need the
+box's position. They are exact where a [register](rf-map.md#official-registers)
+on the RF map knows the transmitter, and "at least" where only the country is
+known. How it works and its limits:
+[inventions.md](inventions.md#fm-stations).
+
+`GET /api/fm?hours=24` gives the list, `POST /api/fm/listen`
+(`{"device": "rtl", "freq": "98M"}`) starts the finder.
+
+## GPS interference panel
+
+The **GPS interference** panel (Tracking page) shows whether GPS works in the
+sky around the box. Each aircraft reports over ADS-B how accurate its own GPS
+position is, and the box stores those reports with its other decodes. The
+panel counts poor reports per area of 50 km and per hour, for the last hour up
+to the last two days, and says in one sentence what they mean:
+
+| Dot | Meaning |
+| --- | --- |
+| green | GPS works well for the aircraft heard |
+| yellow | some aircraft report poorly, but never did better: old equipment is the usual reason |
+| red | several aircraft lost an accuracy that they had before, or most in an area have none: interference is likely |
+| grey | too few aircraft so far |
+
+It needs a running Aircraft (ADS-B) station and no radio of its own. It counts
+aircraft and names none. A check reads at most the newest 200,000 reports and
+its answer is kept for two minutes. How it decides and what it cannot see:
+[inventions.md](inventions.md#gps-watch). `GET /api/gpswatch?hours=6` gives the
+same as JSON.
+
 ## Gain and sensitivity panel
 
 Each radio's real gain stages with their ranges, what every station runs
@@ -675,6 +713,7 @@ report (Markdown)** to export recent results. See
 Under **Spectrum & RF → Clock reference**, choose **Probe** beside a
 receiver or **Probe idle radios**. The dashboard shows the expected
 clock, available evidence, reading time and any reason a probe was skipped.
+After a radio is plugged in again, its state is unknown until the next probe.
 With editing enabled, save the expected clock after a successful probe.
 The firmware selects the physical input. The GPSDO section reports gpsd,
 PPS and USB observations separately. Follow the
@@ -725,8 +764,10 @@ covers offline use, coverage, storage and privacy. **Terrain shadows**
 uses local elevations to model obstructions between transmitters and
 receivers. Large areas, dense transmitter lists and fine grids take
 longer. **Cancel** stops a calculation. Changing a band or map option
-replaces the current calculation. The controller stops a calculation
-when it detects that its browser request has disconnected. Revisiting an
+replaces the current calculation. The box calculates one map at a time.
+Pages that ask for the same map share the result. A page that asks for
+another map waits up to a minute for its turn, then says so. The controller
+stops a calculation when no page waits for it any more. Revisiting an
 unchanged area can [reuse a computed map](rf-map.md#revisit-a-map).
 `GET /api/rfmap?freq=145M&radius=15k&cells=61&count=5&demo=0&terrain=0`
 (`&lat=..&lon=..` for another spot than the box), `POST /api/rfmap/cancel`.
@@ -752,8 +793,9 @@ many areas, how much of this map they cover and how old the data is.
   by itself (each request is deliberate: Overpass is a shared, free
   service with [fair-use limits](https://wiki.openstreetmap.org/wiki/Overpass_API#Public_Overpass_API_instances),
   and the request tells it where the box is).
-- **Swiss radio and TV transmitters** and **Swiss mobile base stations**,
-  offered for maps in Switzerland, download OFCOM's public
+- **Swiss radio and TV transmitters**, **Swiss mobile base stations** and
+  **Austrian radio and TV transmitters**, offered for maps in these
+  countries, download OFCOM's and RTR's public
   [registers](rf-map.md#official-registers) once: real channels and powers
   instead of guesses. The whole file is fetched, so the server does not
   learn which part interests you.
@@ -877,7 +919,10 @@ place, or type coordinates, a locator or a map link under **Go to**, and
 **Map this spot** draws the RF map around it instead of around
 the box, for a site you plan to visit or a field day. A note says which
 spot is shown; **Back to the box** returns. The box's position does not
-change. Get or import the open data for the spot as for the box.
+change. A name works too: press Enter, then **Search for this name**. Only
+that button asks an outside server, OpenStreetMap's
+[Nominatim](https://nominatim.org/). It gets the name you typed and the box's
+network address, never the box's position, and nothing is kept. Get or import the open data for the spot as for the box.
 
 ### Real map above or below the heatmap
 
@@ -919,7 +964,8 @@ one tile (204 No Content when there is none).
 
 **Pick a spot…** turns the panel into a plain map: drag to move
 it, use the wheel or **+**/**−** to zoom, click a place (or type it under
-**Go to**: coordinates, a Maidenhead locator or a link from a map site; or
+**Go to**: coordinates, a Maidenhead locator, a link from a map site or a
+[name](#surveying-another-spot); or
 **Use this device's position**, which browsers allow only
 over https or on localhost). **Map this spot** surveys it without moving the
 box ([above](#surveying-another-spot)); **Save as position** writes the stations file's
@@ -1168,7 +1214,8 @@ pages open in a LAN browser cannot drive the dashboard.
 | `POST /api/rfmap/terrain/cancel`, `POST /api/rfmap/cancel` | stop a terrain download or map calculation, respectively |
 | `GET /api/rfmap/radios`, `POST /api/rfmap/measure`, `GET /api/rfmap/measurements.csv` | measured points: radios for a reading, one reading here, every reading as CSV ([Measured points](#measured-points-a-real-survey)) |
 | `GET /api/rfmap/data`, `POST /api/rfmap/fetch`, `POST /api/rfmap/import?kind=`, `DELETE /api/rfmap/data/{name}`, `GET /api/rfmap/query` | the RF map's open data: what is kept, get an area once, import a file, forget, the Overpass query for an offline box ([Open data for the area](#open-data-for-the-area)) |
-| `POST /api/rfmap/register` `{"id"}` | download an official transmitter register (`ch-broadcast`, `ch-mobile`) once ([registers](rf-map.md#official-registers)) |
+| `POST /api/rfmap/register` `{"id"}` | download an official transmitter register (`ch-broadcast`, `ch-mobile`, `at-broadcast`) once ([registers](rf-map.md#official-registers)) |
+| `POST /api/rfmap/place` `{"name"}` | find a place by name with OpenStreetMap's Nominatim, at most one question a second. Only the name is sent |
 | `GET /api/rfmap/wifi`, `POST /api/rfmap/wifi` | can the box's WiFi card count networks; count now and keep the number ([WiFi](#wifi-counted-not-guessed)) |
 | `GET`, `POST`, `DELETE /api/rfmap/wigle` | is a WiGLE account remembered; ask WiGLE for this map's counts; forget the account |
 | `GET /api/sensors?window=&min_count=&tpms=&hidden=`, `POST /api/sensors/name` | ISM sensors with readings, min/max, trend and chart; name or hide one ([Sensors panel](#sensors-panel)) |
