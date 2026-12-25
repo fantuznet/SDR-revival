@@ -20,8 +20,9 @@ firmware.probe_clocks and docs/clock-reference.md for the limits):
 
 A radio a program streams from cannot be opened by these tools, so the last
 reading of each radio is kept (CACHE, newest per radio) and shown with its
-time while the radio is busy. Each reading is compared with the stations
-file's `clock:` for that radio.
+time while the radio is busy. A reading from before the radio was last plugged
+in says nothing about now: it becomes `unknown`. Each reading is compared with
+the stations file's `clock:` for that radio.
 
 GPSDO information (gpsd, kernel PPS, known USB devices) comes from gpsdo.py.
 
@@ -359,6 +360,37 @@ class Cache:
 # ---------------------------------------------------------------- readings
 
 
+def plugged_in(usb: Iterable[dict], now: float) -> dict[str, float]:
+    """When each radio on USB was plugged in (Unix time), by Reading.key.
+
+    From the kernel's own counter, so a radio whose time is unknown (another
+    system, a kernel without it) is left out.
+    """
+    out: dict[str, float] = {}
+    for u in usb:
+        ms = u.get("connected_ms") or ""
+        serial = norm_serial(u["serial"].strip().lower().removeprefix("airspy sn:"))
+        if serial and ms.isascii() and ms.isdigit():
+            key = f"{u['kind']}:{serial}"
+            out[key] = max(out.get(key, 0.0), now - int(ms) / 1000)
+    return out
+
+
+def forget_replugged(r: Reading, since: dict[str, float], now: float) -> bool:
+    """Make a reading from before the last replug `unknown`, and say what it was.
+
+    An Airspy picks its clock at power-up and a bladeRF loses its FPGA, so the
+    old answer may be wrong, and cables are moved together with the radio.
+    """
+    plugged = since.get(r.key)
+    if r.live or r.checked is None or plugged is None or r.checked >= plugged:
+        return False
+    was = STATES.get(r.state, r.state)
+    r.detail = f"plugged in again at {when_text(plugged, now)}, after this reading ({was})"
+    r.state = "unknown"
+    return True
+
+
 def _why_unread(r: fw.Radio) -> str:
     if r.users:
         return "radio in use by " + ", ".join(r.users)
@@ -388,6 +420,7 @@ def readings_from(radios: list[fw.Radio], cache: Cache, now: float) -> list[Read
             base.state, base.detail, base.checked = old["state"], old["detail"], old["checked"]
             base.board = base.board or old["board"]
             base.mayhem = base.mayhem if base.mayhem is not None else old["mayhem"]
+            forget_replugged(base, plugged_in([r.usb] if r.usb else [], now), now)
         out.append(base)
     return out
 
@@ -552,6 +585,9 @@ def cmd_clock(
         notes.append(bad)
     if args.cached:
         readings = cached_readings(cache)
+        since = plugged_in(fw.usb_devices(sysfs), now())
+        for r in readings:
+            forget_replugged(r, since, now())
     else:
         radios, found = fw.detect(runner, sysfs, proc)
         notes.extend(found)
@@ -797,9 +833,16 @@ class ClockExtension(Extension):
             return NOT_ANSWERING
         return ""
 
+    def _plugged_in(self) -> dict[str, float]:
+        return plugged_in(fw.usb_devices(self.sysfs), self.now())
+
     def cached_evidence(self):
         """A non-blocking, read-only snapshot for System. Never start a probe."""
+        since = self._plugged_in()
         probes = {} if self._probe_lock.locked() else self._observations.copy()
+        for name, (dev, checked, _) in list(probes.items()):
+            if (checked or 0) < since.get(f"{dev.driver}:{norm_serial(dev.serial)}", 0):
+                del probes[name]  # read before the radio was plugged in again
         gnss = None if self._gpsdo_lock.locked() or self._gnss_lock.locked() else self._gnss
         return probes, gnss
 
@@ -823,6 +866,7 @@ class ClockExtension(Extension):
         sim = self.is_simulated()
         readings = []
         cached = {} if sim else self.cache.load()
+        since = {} if sim else self._plugged_in()
         configured = self._radios()
         devices = []
         for name, r in configured:
@@ -842,6 +886,7 @@ class ClockExtension(Extension):
                     reading.state, reading.detail = old["state"], old["detail"]
                     reading.checked, reading.mayhem = old["checked"], old["mayhem"]
                     reading.board = old["board"]
+                    forget_replugged(reading, since, now)
                 skipped = self._skipped.get(r.device.key) if r.device else ""
                 reading.why_old = (
                     busy or skipped or ("idle: Probe reads it now" if old else "not read yet")
@@ -1205,15 +1250,19 @@ class ClockExtension(Extension):
         out = []
         now = self.now()
         cached = self.cache.load()
+        since = self._plugged_in()
         for name, r in self._radios():
             if r.device and (r.device.remote or r.device.get("node") or r.device.serial_fallback):
                 continue
             serial = r.device.serial if r.device else r.spec.match.get("serial", "")
-            old = cached.get(f"{r.spec.match['driver']}:{norm_serial(serial)}") if serial else None
+            key = f"{r.spec.match['driver']}:{norm_serial(serial)}"
+            old = cached.get(key) if serial else None
             if not r.device or r.device.key in self._skipped:
                 continue
             if not old or not 0 <= now - old["checked"] <= HEALTH_MAX_AGE:
                 continue
+            if old["checked"] < since.get(key, 0):
+                continue  # read before the radio was plugged in again
             agrees, note = agreement(r.spec.clock, old["kind"], old["state"], old["mayhem"])
             if agrees is None:
                 continue

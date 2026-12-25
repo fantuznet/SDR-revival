@@ -180,3 +180,38 @@ def test_clock_table_and_page_order_on_a_phone(page):  # noqa: F811
     cells = rows.first.locator("td")
     assert cells.nth(5).evaluate("e => e.clientWidth") > 250
     assert "Comparison" in cells.nth(4).evaluate("e => getComputedStyle(e, '::before').content")
+
+
+def test_old_comparison_carries_its_time(page):  # noqa: F811
+    def fixture(route):
+        live = "/probe" in route.request.url
+        reading = {
+            "serial": "1",
+            "state": "crystal",
+            "state_text": "on its own crystal",
+            "checked": 1.0,
+            "checked_text": "01:19:47",
+            "live": live,
+        }
+        row = {
+            "name": "hackrf",
+            "driver": "hackrf",
+            "clock": "external",
+            "agrees": False,
+            "note": "is set to `clock: external`, but it is on its own crystal",
+            "reading": reading,
+        }
+        route.fulfill(json={"devices": [row], "observed": int(live), "limits": {"gpsd": ""}})
+
+    page.route("**/api/clock**", fixture)
+    log_in(page)
+    go(page, "spectrum")
+    show(page, "#clk-radios")
+    cells = page.locator("#clk-radios tr:has(td)").first.locator("td")
+    expect(cells.nth(4)).to_have_text("did not match at 01:19:47", timeout=15000)
+    expect(cells.nth(4).locator(".fail")).to_have_count(0)
+    expect(cells.nth(5)).to_contain_text("At 01:19:47: is set to")
+    page.get_by_role("button", name="Probe hackrf").click()
+    expect(cells.nth(4)).to_have_text("does not match")
+    expect(cells.nth(4).locator(".fail")).to_have_count(1)
+    expect(cells.nth(5)).not_to_contain_text("At 01:19:47")
