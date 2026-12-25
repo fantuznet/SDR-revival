@@ -179,8 +179,8 @@ def test_live_traffic_flies_through_the_picture(page):
     opened(page)
     with page.expect_response("**/api/reception/live?trail=900") as first:
         page.check("#r3-live")
-    senders = first.value.json()["senders"]
-    assert len(senders) >= 8 and any(len(s["trail"]) > 10 for s in senders)
+    # How many aircraft the demo hears depends on the time of day (#298).
+    assert any(len(s["trail"]) > 10 for s in first.value.json()["senders"])
     expect(page.locator("#r3-now")).to_contain_text(re.compile(r"Now \d+: .*direct"))
     with page.expect_response("**/api/reception/live?trail=0", timeout=15000):
         pass  # goes on by itself, without asking for the trails again
