@@ -65,7 +65,7 @@ fi
 
 if [ "$1" = purge ]; then
   if command -v deb-systemd-helper >/dev/null 2>&1; then
-    deb-systemd-helper purge 'sdrbox.service' 'sdrbox-firstboot.service' 'sdrbox-profile.service' 'sdrbox-profile-packages.service' 'sdrbox-gpu.service' 'sdrbox-openwebrx-restart.path' 'sdrbox-suite-restart.path' 'sdrbox-clean.timer' 'sdrbox-clean.service' 'sdr-box-firewall.service' 'sdrbox-archive.socket' 'sdrbox-backup.timer' >/dev/null || true
+    deb-systemd-helper purge 'sdrbox.service' 'sdrbox-firstboot.service' 'sdrbox-profile.service' 'sdrbox-profile-packages.service' 'sdrbox-gpu.service' 'sdrbox-openwebrx-restart.path' 'sdrbox-suite-restart.path' 'sdrbox-find-radios.path' 'sdrbox-clean.timer' 'sdrbox-clean.service' 'sdr-box-firewall.service' 'sdrbox-archive.socket' 'sdrbox-backup.timer' >/dev/null || true
   fi
   # Units an admin enables by hand (docs/security.md). deb-systemd-helper
   # removes the links it recorded; a link left dangling by the removed unit

@@ -122,8 +122,24 @@ The OpenWebRX+ image is pinned to a release and digest in
 `adsb/docker-compose.yml` by digest), so an upstream change
 never arrives unannounced. Dependabot proposes the update as a pull request
 every Monday; to update by hand, change the tag and run `docker compose pull
-&& docker compose up -d`. For the OS, enable `unattended-upgrades` for
-security updates.
+&& docker compose up -d`.
+
+For the OS, `unattended-upgrades` installs security updates by itself:
+
+| System | Automatic security updates |
+| --- | --- |
+| Raspberry Pi images, Raspberry Pi OS | on, in images made after release 0.23.0 ([what they cover](raspberry-pi.md#updates)) |
+| Raspberry Pi images, Ubuntu | on |
+| Installed from the live stick (`sdrbox-live install`) | on, with sticks made after release 0.23.0 |
+| Your own Ubuntu | on, unless you turned it off |
+| Your own Debian, and the Debian USB installer image | off: `sudo apt install unattended-upgrades` |
+
+The images take updates only from the distribution's security archive
+(`/etc/apt/apt.conf.d/52sdr-box-security-updates`), at about 6 in the morning,
+and never restart the box. A service can restart, which interrupts a recording
+that uses it. Restart the box yourself when `/var/run/reboot-required` exists.
+SDR box, the decoders built from source and the containers are not part of
+these updates.
 
 ## Verify release downloads
 

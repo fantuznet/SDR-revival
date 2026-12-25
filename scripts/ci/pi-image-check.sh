@@ -62,6 +62,14 @@ check "no SSH host keys baked in (made at first boot)" bash -c "! ls '$R'/etc/ss
 for u in ssh sdr-ssh-hostkeys sdrbox-firstboot sdrbox-profile sdr-box-firewall; do
   check "$u.service enabled" bash -c "ls '$R'/etc/systemd/system/*.wants/$u.service '$R'/etc/systemd/system/*.wants/$u.socket 2>/dev/null | grep -q ."
 done
+check "sdrbox-find-radios.path enabled (the dashboard's Find radios button)" \
+  test -L "$R/etc/systemd/system/multi-user.target.wants/sdrbox-find-radios.path"
+check "security updates install by themselves (unattended-upgrades and its timer)" bash -c \
+  "chroot '$R' apt-config dump | grep -qx 'APT::Periodic::Unattended-Upgrade \"1\";' && test -x '$R/usr/bin/unattended-upgrade' &&
+   test -L '$R/etc/systemd/system/timers.target.wants/apt-daily-upgrade.timer'"
+check "only security updates do (docs/security.md)" bash -c \
+  "chroot '$R' apt-config dump | grep -E '^Unattended-Upgrade::(Origins-Pattern|Allowed-Origins)::' > /tmp/origins.txt; cat /tmp/origins.txt
+   grep -qi security /tmp/origins.txt && ! grep -q 'label=Debian\"' /tmp/origins.txt"
 # networkd on Ubuntu (off, its first boot has no network), NetworkManager on Raspberry Pi OS.
 NET=NetworkManager; grep -q '^ID=ubuntu' "$R/etc/os-release" && NET=systemd-networkd
 check "$NET.service enabled (network on the first boot)" test -L "$R/etc/systemd/system/multi-user.target.wants/$NET.service"

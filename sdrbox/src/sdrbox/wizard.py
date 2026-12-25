@@ -14,7 +14,9 @@ box can use them over the network through SoapyRemote.
 
 Interactive by default (plain questions on the terminal). `--yes` takes the
 default answer to every question, and `--firstboot` is what
-sdrbox-firstboot.service runs on the first boot with radios plugged in.
+sdrbox-firstboot.service runs at every boot until radios were found. Without
+radios it starts the dashboard, whose "Find radios" button runs it again
+(firstrun.py).
 """
 
 from __future__ import annotations
@@ -480,17 +482,33 @@ def _edited_by_admin(path: Path, pristine: Path) -> bool:
     return path.read_bytes() != pristine.read_bytes()
 
 
-def _enable_service(out, runner) -> None:
-    cmd = ["systemctl", "enable", "--now", "--no-block", "sdrbox.service"]
+def _systemctl(out, runner, *args: str) -> bool | None:
+    """Run systemctl for sdrbox.service. None when there is no systemd."""
     try:
-        res = runner(cmd, check=False)
+        res = runner(["systemctl", *args, "sdrbox.service"], check=False)
     except FileNotFoundError:
         out.write("systemctl not found: start sdrbox yourself (sdrbox serve)\n")
-        return
-    if getattr(res, "returncode", 0) != 0:
-        out.write("warning: could not enable sdrbox.service; run: systemctl enable --now sdrbox\n")
-    else:
+        return None
+    return getattr(res, "returncode", 0) == 0
+
+
+def _enable_service(out, runner) -> None:
+    # Restart, not start: the dashboard may run already, without radios
+    # (firstrun.py), and has to read the new stations file.
+    done = _systemctl(out, runner, "enable")
+    if done:
+        done = _systemctl(out, runner, "restart", "--no-block")
+    if done:
         out.write("Enabled and started sdrbox.service\n")
+    elif done is not None:
+        out.write("warning: could not enable sdrbox.service; run: systemctl enable --now sdrbox\n")
+
+
+def _start_without_radios(out, runner) -> None:
+    """Show the dashboard, which has a button for the same setup. Not enabled:
+    until radios are found, each boot comes through here."""
+    if _systemctl(out, runner, "start", "--no-block"):
+        out.write("Started the dashboard: plug radios in and press Find radios there.\n")
 
 
 def run_setup(args, out, ask: Ask | None = None, runner=subprocess.run) -> int:
@@ -518,6 +536,8 @@ def run_setup(args, out, ask: Ask | None = None, runner=subprocess.run) -> int:
         out.write("For another local driver try, for example, sdrbox setup --extra-driver lime.\n")
         if firstboot:
             out.write("First boot setup will try again on the next boot.\n")
+            if not args.dry_run:
+                _start_without_radios(out, runner)
             return 0
         return 1
     out.write(f"Found {len(found)} radio(s):\n")
@@ -599,7 +619,10 @@ def run_setup(args, out, ask: Ask | None = None, runner=subprocess.run) -> int:
         marker.write_text(f"configured by sdrbox setup --firstboot on {datetime.now():%F %T}\n")
         _enable_service(out, runner)
     elif not args.dry_run:
-        out.write("Next: sdrbox check && sudo systemctl enable --now sdrbox\n")
+        # enable --now would leave a dashboard that runs already with the old file.
+        out.write(
+            "Next: sdrbox check && sudo systemctl enable sdrbox && sudo systemctl restart sdrbox\n"
+        )
     return 0
 
 

@@ -75,6 +75,9 @@ for f in usr/bin/sdrbox usr/bin/rtl_433 usr/bin/multimon-ng usr/sbin/sdrbox-live
          usr/local/bin/readsb usr/local/bin/airspy_adsb usr/local/bin/bladeRF_adsb \
          var/lib/sdrbox/bladerf-adsb/adsbx40.rbf var/lib/sdrbox/bladerf-adsb/adsbx115.rbf \
          usr/etc/Nuand/bladeRF/hostedx115.rbf \
+         usr/bin/unattended-upgrade etc/apt/apt.conf.d/52sdr-box-security-updates \
+         etc/systemd/system/timers.target.wants/apt-daily-upgrade.timer \
+         etc/systemd/system/multi-user.target.wants/sdrbox-find-radios.path \
          usr/bin/hackrf_spiflash usr/bin/airspy_spiflash usr/bin/bladeRF-cli usr/bin/dfu-util; do
   chk "rootfs has /$f" grep -qx "squashfs-root/$f" "$W/list"
 done

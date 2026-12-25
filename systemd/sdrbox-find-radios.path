@@ -1,0 +1,14 @@
+[Unit]
+Description=Run the first-boot setup when sdrbox asks (radios plugged in later)
+Documentation=file:///usr/share/doc/sdrbox/README.md
+
+[Path]
+# On a box without radios the dashboard runs all the same. Its "Find radios"
+# button writes this file; sdrbox itself runs as user sdr without the rights to
+# write the stations file or to restart services. The setup does nothing on a
+# box that is configured (ConditionPathExists= in its unit).
+PathChanged=/var/lib/sdrbox/find-radios
+Unit=sdrbox-firstboot.service
+
+[Install]
+WantedBy=multi-user.target

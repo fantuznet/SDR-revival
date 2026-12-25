@@ -32,6 +32,7 @@ case "$1" in
 
     # First-boot setup is enabled; sdrbox.service is enabled by it once a
     # stations file exists for the radios (or by hand: systemctl enable --now sdrbox).
+    # Until then it only starts the dashboard, which can look for radios again.
     deb-systemd-helper unmask 'sdrbox-firstboot.service' >/dev/null || true
     if deb-systemd-helper --quiet was-enabled 'sdrbox-firstboot.service'; then
       deb-systemd-helper enable 'sdrbox-firstboot.service' >/dev/null || true
@@ -41,9 +42,10 @@ case "$1" in
     # Profiles found at boot (sdrbox profile) and the packages they ask for.
     # sdrbox-gpu.service only acts where NVIDIA's driver is installed.
     # sdrbox-openwebrx-restart.path restarts OpenWebRX+ when sdrbox asks;
-    # sdrbox-suite-restart.path restarts the whole suite (dashboard button).
+    # sdrbox-suite-restart.path restarts the whole suite (dashboard button);
+    # sdrbox-find-radios.path runs the first-boot setup again (dashboard button).
     # sdrbox-clean.timer frees disk space when it runs low and fixes file owners.
-    for unit in sdrbox-profile.service sdrbox-profile-packages.service sdrbox-gpu.service sdrbox-openwebrx-restart.path sdrbox-suite-restart.path sdrbox-clean.timer; do
+    for unit in sdrbox-profile.service sdrbox-profile-packages.service sdrbox-gpu.service sdrbox-openwebrx-restart.path sdrbox-suite-restart.path sdrbox-find-radios.path sdrbox-clean.timer; do
       deb-systemd-helper unmask "$unit" >/dev/null || true
       if deb-systemd-helper --quiet was-enabled "$unit"; then
         deb-systemd-helper enable "$unit" >/dev/null || true
@@ -99,17 +101,18 @@ case "$1" in
         echo 'sdrbox: invalid SoapyRemote policy; disabled sdr-soapyremote.service' >&2
       fi
 
-      # The restart requests from the dashboard (OpenWebRX+, the whole suite)
+      # The requests from the dashboard (restart OpenWebRX+ or the suite, find radios)
       # and the housekeeping timer work from now on, not only after a reboot.
       # On install and upgrade; deb-systemd-invoke leaves a disabled unit alone.
-      deb-systemd-invoke start 'sdrbox-openwebrx-restart.path' 'sdrbox-suite-restart.path' 'sdrbox-clean.timer' >/dev/null 2>&1 || true
+      deb-systemd-invoke start 'sdrbox-openwebrx-restart.path' 'sdrbox-suite-restart.path' 'sdrbox-find-radios.path' 'sdrbox-clean.timer' >/dev/null 2>&1 || true
       if [ -n "$2" ]; then
         # Upgrade: restart the controller only if it was running.
         if ! systemctl try-restart sdrbox.service >/dev/null 2>&1; then
           echo 'sdrbox: controller restart failed; check journalctl -u sdrbox (clock, TLS certificate/key and token)' >&2
         fi
       else
-        # Fresh install on a running system: configure now if radios are plugged in.
+        # Fresh install on a running system: configure now if radios are plugged in,
+        # else show the dashboard without them.
         deb-systemd-invoke start 'sdrbox-firstboot.service' >/dev/null 2>&1 || true
       fi
     fi

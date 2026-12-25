@@ -194,9 +194,10 @@ filenames explicitly. Check the installed versions with
 | `sdrbox` | Controller and dashboard (`/usr/bin/sdrbox`, distro `python3-fastapi`/`uvicorn`, no venv), `sdrbox.service` as user `sdr` (group plugdev), first-boot setup, `/etc/sdrbox/stations.yaml`, udev access, `sdr-record`, `sdr-check` |
 | `sdrdsp` | GNU Radio command-line tools (`sdrdsp rx`, `record`, `multi`, `tx-test`) and the flowgraphs in `/usr/share/sdrdsp/flowgraphs` |
 
-On the first boot with radios plugged in, `sdrbox-firstboot.service` runs
-`sdrbox setup --firstboot`: it writes a stations file for the radios it finds,
-then enables the dashboard on port 8080. To choose yourself (SpyVerter on the
+On the first boot, `sdrbox-firstboot.service` runs `sdrbox setup --firstboot`:
+it writes a stations file for the radios it finds, then enables the dashboard
+on port 8080. With no radio plugged in the dashboard starts all the same, with
+a **Find radios** button for later. To choose yourself (SpyVerter on the
 Airspy? XB-200 on the bladeRF? which RTL stick does ADS-B?), run
 `sudo sdrbox setup`; it shows the proposal and a diff and keeps a backup.
 Remove everything with `sudo apt purge sdr-box sdrbox sdrdsp`.

@@ -16,7 +16,7 @@ Description: assign several SDRs to jobs, supervise them, one web dashboard
  one page on port 8080. It does no signal processing and never transmits.
  .
  Includes sdrbox.service (runs as the system user "sdr", group plugdev),
- sdrbox-firstboot.service (runs "sdrbox setup" once radios are plugged in),
+ sdrbox-firstboot.service (runs "sdrbox setup" until radios are found),
  udev access for the supported radios and the sdr-record / sdr-check tools,
  sdrbox-profile.service (applies a box profile found at boot) and the
  external data disk (a filesystem labelled SDRBOX-DATA is mounted on the

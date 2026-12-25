@@ -128,9 +128,11 @@ All options are in [image/README.md](../image/README.md#raspberry-pi-sd-card-ima
    first boot takes a few minutes: it grows the file system, makes the SSH
    host keys and runs the setup wizard, which writes
    `/etc/sdrbox/stations.yaml` for the radios it finds and starts sdrbox.
-   **With no radio plugged in there is no dashboard yet**: the wizard tries
-   again at each boot, so plug the radios in and restart the Pi, or run
-   `sudo sdrbox setup`.
+   With no radio plugged in the dashboard starts all the same: plug the radios
+   in later and press **Find radios** there
+   ([how it works](dashboard.md#no-radios-found-yet)). The images up to release
+   0.23.0 show no dashboard until a radio is found: restart the Pi with the
+   radios plugged in, or run `sudo sdrbox setup`.
    The Ubuntu image of release 0.23.0 has no network until its second start
    ([#338](https://github.com/fantuznet/SDR-revival/issues/338)): give it about
    ten minutes, then switch the Pi off and on once.
@@ -302,9 +304,25 @@ and now and then:
 sudo apt update && sudo apt full-upgrade    # then reboot
 ```
 
-Ubuntu installs security updates by itself (`unattended-upgrades`).
-Raspberry Pi OS does not: run the line above, or
-`sudo apt install unattended-upgrades`.
+Security updates install by themselves (`unattended-upgrades`), on Ubuntu and,
+in images made after release 0.23.0, on Raspberry Pi OS. On a Pi set up from
+an older Raspberry Pi OS image, turn them on with:
+
+```sh
+sudo apt install unattended-upgrades
+```
+
+What to know about them:
+
+- The package lists are refreshed once a week (SD-card low-write mode), and the
+  updates follow, around 6 in the morning. A service can restart then.
+- The Pi never restarts by itself. When `/var/run/reboot-required` exists, an
+  update waits for your restart.
+- On Raspberry Pi OS they cover the packages from Debian. The kernel, the
+  firmware and the packages that Raspberry Pi builds itself come from its own
+  archive, which has no separate security updates: the line above brings them.
+- `/var/log/unattended-upgrades/` says what was installed. Off:
+  `sudo systemctl disable --now apt-daily-upgrade.timer`.
 
 ## Not tested yet
 
@@ -312,8 +330,8 @@ The images are built and inspected in CI (arm64 runners): packages, units,
 user, the wizard in a chroot. Then each one boots on an emulated Pi 3 (QEMU
 `raspi3b`, [scripts/ci/pi-boot-test.sh](../scripts/ci/pi-boot-test.sh)): it
 grows its file system, takes the login from `sdrbox-credentials.txt`, comes up
-with SSH, the firewall and compressed swap, and runs the dashboard with
-simulated radios. An emulator says nothing about the Pi's own firmware, power,
+with SSH, the firewall and compressed swap, and shows the dashboard of a box
+without radios. An emulator says nothing about the Pi's own firmware, power,
 USB ports, Wi-Fi, touch screens or speed.
 **No image has been booted on a real Pi yet.**
 The first boot on your Pi 3 and Pi 4 is part of the hardware bring-up

@@ -143,7 +143,7 @@ EOF
   if unit_exists apt-daily.timer; then
     install -d "$(dirname "$APT_TIMER")"
     printf '# SD-card low-write mode: refresh package lists weekly.\n[Timer]\nOnCalendar=\nOnCalendar=weekly\nRandomizedDelaySec=12h\n' > "$APT_TIMER"
-    if package_installed unattended-upgrades; then ok "apt lists refreshed weekly (security updates follow by themselves within the week)"
+    if package_installed unattended-upgrades; then ok "apt lists refreshed weekly (security updates install by themselves after that)"
     else ok "apt lists refreshed weekly (updates are yours to install: sudo apt upgrade)"; fi
   fi
   if unit_exists man-db.timer; then

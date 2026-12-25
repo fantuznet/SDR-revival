@@ -180,11 +180,17 @@ def cmd_status(args, out) -> int:
 
 
 def cmd_serve(args, out) -> int:
+    from . import firstrun
+
     try:
         conf = cfg.load(args.config)
     except cfg.ConfigError as exc:
         out.write(f"error: {exc}\n")
         return 2
+    args.first_run = firstrun.pending(args.config)
+    if args.first_run:
+        conf = firstrun.blank(conf)
+        out.write("No radios found yet: the dashboard has a button that looks for them.\n")
     import ssl
 
     import uvicorn
@@ -230,7 +236,7 @@ def cmd_serve(args, out) -> int:
             "LAN observers can replay the token or session cookie.\n"
         )
     stations_file = None
-    if args.allow_edit:
+    if args.allow_edit and not args.first_run:
         from .editor import StationsFile
 
         stations_file = StationsFile(Path(args.config), Path(args.backup_dir))

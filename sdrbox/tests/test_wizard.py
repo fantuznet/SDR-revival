@@ -170,10 +170,25 @@ def test_no_radios(tmp_path):
     empty = sim(tmp_path, [])
     assert wizard.run_setup(args(tmp_path, simulate=empty, yes=True), out) == 1
     assert "No radios" in out.getvalue()
-    out = io.StringIO()
-    code = wizard.run_setup(args(tmp_path, simulate=empty, firstboot=True), out)
-    assert code == 0 and "next boot" in out.getvalue()
+
+
+def test_firstboot_without_radios_starts_the_dashboard(tmp_path):
+    out, run = io.StringIO(), Runner()
+    a = args(tmp_path, simulate=sim(tmp_path, []), firstboot=True)
+    assert wizard.run_setup(a, out, runner=run) == 0
+    # Started, not enabled: the next boot tries again until radios are found.
+    assert run.calls == [["systemctl", "start", "--no-block", "sdrbox.service"]]
+    assert "Find radios" in out.getvalue() and "next boot" in out.getvalue()
     assert not (tmp_path / ".configured").exists()
+    assert not (tmp_path / "stations.yaml").exists()
+
+
+@pytest.mark.parametrize("run", [{"code": 1}, {"missing": True}])
+def test_firstboot_without_radios_or_dashboard_is_no_failure(tmp_path, run):
+    out = io.StringIO()
+    a = args(tmp_path, simulate=sim(tmp_path, []), firstboot=True)
+    assert wizard.run_setup(a, out, runner=Runner(**run)) == 0
+    assert "Started the dashboard" not in out.getvalue()
 
 
 def test_single_rtl_and_unknown(tmp_path):
@@ -244,14 +259,18 @@ def test_firstboot_writes_marks_and_enables(tmp_path, example_config_path):
     out = io.StringIO()
     assert wizard.run_setup(args(tmp_path, firstboot=True), out, runner=run) == 0
     assert (tmp_path / ".configured").exists()
-    assert run.calls == [["systemctl", "enable", "--now", "--no-block", "sdrbox.service"]]
+    # Restarted: a dashboard that runs without radios reads the new file.
+    assert run.calls == [
+        ["systemctl", "enable", "sdrbox.service"],
+        ["systemctl", "restart", "--no-block", "sdrbox.service"],
+    ]
     assert "Enabled and started" in out.getvalue()
     assert list(tmp_path.glob("stations.yaml.*.bak"))
     # Second run: the marker stops it.
     out = io.StringIO()
     assert wizard.run_setup(args(tmp_path, firstboot=True), out, runner=run) == 0
     assert "Already configured" in out.getvalue()
-    assert len(run.calls) == 1
+    assert len(run.calls) == 2
 
 
 def test_firstboot_keeps_hand_edited_file(tmp_path, example_config_path):

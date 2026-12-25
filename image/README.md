@@ -344,7 +344,9 @@ has partitions or file systems is refused unless you add
 `--erase-existing`. `sudo sdrbox-live install-candidates` prints the disks
 the installer would offer.
 The installed system keeps hostname `sdrbox`, user `sdr`, SSH, the firewall
-and the first-boot wizard, like a box set up with `01-install.sh`.
+and the first-boot wizard, like a box set up with `01-install.sh`. It installs
+security updates by itself, which the live session never does
+([docs/security.md](../docs/security.md#updates)).
 
 ### Build it yourself
 
@@ -435,7 +437,8 @@ What the script does:
    (readsb, `airspy_adsb`, `bladeRF_adsb` and the bladeRF 1 ADS-B FPGA
    images), then removes the compiler and headers that only the build needed
    ([purge-build-tools.sh](purge-build-tools.sh)). It also enables the
-   first-boot wizard and the firewall, installs SoapyRemote disabled until an
+   first-boot wizard, automatic security updates
+   ([common/security-updates.sh](common/security-updates.sh)) and the firewall, installs SoapyRemote disabled until an
    exact management/VPN peer is configured, and removes the SSH host keys (the
    Pi makes its own at first boot).
 3. Writes `user-data`, `network-config` and `meta-data` for cloud-init to the

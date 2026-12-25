@@ -166,6 +166,9 @@ mapfile -t RECS < <(dpkg-query -W -f='${Recommends}\n' sdr-box sdrbox sdrdsp 2>/
 echo "-- recommended by the SDR box packages"
 try_install "${RECS[@]}"
 systemctl enable sdrbox-firstboot.service sdrbox-profile.service sdrbox-profile-packages.service
+# Security updates by themselves once `sdrbox-live install` put the system on a
+# PC; the live session masks them (files/sdr-box-live-generator).
+bash "$SRC/image/common/security-updates.sh"
 # Every default component of the live platform is here (after the build tools went).
 skip_args=(); [[ "$SDRBOX_IMAGE_DESKTOP" == 1 ]] || skip_args=(--skip desktop)
 sdrbox extras check --platform live "${skip_args[@]}" || { echo "FAIL: a default component is missing"; exit 1; }

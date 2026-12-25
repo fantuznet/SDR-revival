@@ -195,7 +195,7 @@ install -D -m 0644 "$REPO/systemd/sdrbox-firstboot.service" "$R/usr/lib/systemd/
 # Profiles applied at boot, and the external data disk (docs/storage-and-profiles.md).
 for u in sdrbox-profile.service sdrbox-profile-packages.service sdr-box-storage@.service sdrbox-gpu.service \
          sdrbox-openwebrx-restart.path sdrbox-openwebrx-restart.service \
-         sdrbox-suite-restart.path sdrbox-suite-restart.service \
+         sdrbox-suite-restart.path sdrbox-suite-restart.service sdrbox-find-radios.path \
          sdrbox-archive.socket sdrbox-archive@.service sdrbox-clean.service sdrbox-clean.timer; do
   install -D -m 0644 "$REPO/systemd/$u" "$R/usr/lib/systemd/system/$u"
 done
