@@ -59,13 +59,13 @@ Remove-Item -Recurse $App
 
 Write-Output '==> install'
 Install "/DIR=`"$App`"", '/TASKS=desktop,signin'
-Expect ($SetupExit -eq 0) 'the setup program ends well without administrator rights being asked for'
+Expect ($SetupExit -eq 0) 'the setup program ends well'
 Expect (Test-Path "$App\python\.unpacked") "the bundled Python's paths are fixed"
 $links = Get-ChildItem $Menu | ForEach-Object BaseName
 Write-Output "     Start menu: $($links -join ', ')"
 Expect ('SDR box dashboard' -in $links -and 'Radio drivers' -in $links) 'the Start menu has the dashboard and the radio drivers'
 Expect (Test-Path (Join-Path ([Environment]::GetFolderPath('Startup')) 'SDR box dashboard.lnk')) 'it starts at sign-in when asked to'
-$version = (& cmd /d /s /c "`"`"$App\sdrbox.cmd`" --version`"") -replace '^sdrbox '
+$version = (& "$App\sdrbox.cmd" --version) -replace '^sdrbox '
 Expect ((Get-ItemProperty $Entry).DisplayVersion -eq $version) "Windows lists version $version, the one that runs"
 Expect ((Test-Path "$Data\etc\sdrbox\stations.yaml") -and -not (Test-Path "$App\data")) 'personal files are outside the program folder'
 
