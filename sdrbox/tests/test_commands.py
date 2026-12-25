@@ -270,14 +270,40 @@ def test_fm_decoders_refuse_audio_rate_and_unknown_radios():
 
 def test_rtl_433_picks_a_rate_each_radio_can_do():
     st, spec = station(run="decoder", decoder="rtl_433", freq="433.92M")
-    assert commands.build(st, AIR, spec, S)[-2:] == ["-s", "2500000"]
+    air = commands.build(st, AIR, spec, S)
+    assert air[air.index("-s") + 1] == "2500000"
     assert commands.build(st, HACKRF, spec, S)[-2:] == ["-s", "2000000"]
     assert "-s" not in commands.build(st, RTL, spec, S)
     st, spec = station(run="decoder", decoder="rtl_433", freq="433.92M", rate="1M")
     with pytest.raises(commands.CommandError, match=r"2\.5M or 3M"):
         commands.build(st, AIR, spec, S)
     st, spec = station(run="decoder", decoder="rtl_433", freq="868.3M", rate="10M")
-    assert commands.build(st, AIR, spec, S)[-2:] == ["-s", "10000000"]
+    air = commands.build(st, AIR, spec, S)
+    assert air[air.index("-s") + 1] == "10000000"
+
+
+def _rtl_433_gain(dev, **kw):
+    st, spec = station(run="decoder", decoder="rtl_433", freq="433.92M", **kw)
+    argv = commands.build(st, dev, spec, S)
+    return argv[argv.index("-g") + 1] if "-g" in argv else None
+
+
+def test_rtl_433_names_the_gain_stages_of_a_soapy_radio():
+    """rtl_433 hands a plain number to SoapySDR's overall gain, which fills an
+    Airspy's LNA first and leaves its VGA at 0, and drops a HackRF's tuned VGA."""
+    assert _rtl_433_gain(AIR, gain=15) == "LNA=9,MIX=6,VGA=11"
+    assert _rtl_433_gain(AIR, gain=21) == "LNA=14,MIX=12,VGA=13"
+    # What the gain tuner sets for its other table (sensitivity).
+    assert _rtl_433_gain(AIR, gain=15, airspy_preset="sensitivity") == "LNA=14,MIX=10,VGA=7"
+    # Its AGC does not cover the VGA either: without a gain, sdrdsp's step.
+    assert _rtl_433_gain(AIR) == "LNA=9,MIX=6,VGA=11"
+    assert _rtl_433_gain(HACKRF, gain=32, vga_gain=24) == "AMP=0,LNA=32,VGA=24"
+    assert _rtl_433_gain(HACKRF, gain=16, vga_gain=30, amp=True) == "AMP=14,LNA=16,VGA=30"
+    # rtl_433 has a good default of its own there, and an RTL-SDR one stage.
+    assert _rtl_433_gain(HACKRF) is None
+    assert _rtl_433_gain(RTL, gain=33.8) == "33.8"
+    with pytest.raises(commands.CommandError, match="linearity step from 0 to 21"):
+        _rtl_433_gain(AIR, gain=45)
 
 
 def test_rtl_433_on_a_bladerf_stays_beside_the_dc_offset():

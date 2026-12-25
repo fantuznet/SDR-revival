@@ -12,7 +12,7 @@ import sys
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 
-from . import biastee, boxconf, oscompat, sdrdsp_jobs
+from . import biastee, boxconf, gainmodel, oscompat, sdrdsp_jobs
 from .config import DeviceSpec, Station, decoder_name, xb200_filter
 from .inventory import Device
 from .paths import native
@@ -471,6 +471,39 @@ def _rtl_433_bladerf(st: Station, dev: Device, spec: DeviceSpec, s: Settings) ->
     )
 
 
+# An Airspy without a gain: the step sdrdsp and OpenWebRX+ start at.
+RTL433_AIRSPY_STEP = 15
+
+
+def _rtl_433_gain(st: Station, dev: Device) -> list[str]:
+    """rtl_433 -g. It gives SoapySDR a plain number as the overall gain, which
+    fills an Airspy's LNA first and leaves its VGA at 0 (its AGC never sets the
+    VGA either), so weak sensors stay below the ADC's steps. A HackRF's
+    vga_gain and amp would be dropped. Name each stage instead."""
+    if dev.driver == "airspy":
+        step = RTL433_AIRSPY_STEP if st.gain is None else st.gain
+        if not 0 <= step <= 21:
+            raise CommandError(
+                f"station {st.name!r}: on an Airspy, gain is a linearity step from 0 to 21, "
+                f"not {step:g}"
+            )
+        preset = str(st.extra.get("airspy_preset", "linearity"))
+        setting: dict = {"preset": preset, "step": int(step)}
+    elif dev.driver == "hackrf":
+        named = {"LNA": st.gain, "VGA": st.extra.get("vga_gain")}
+        setting = {k: v for k, v in named.items() if v is not None}
+        if not setting and not st.extra.get("amp"):
+            return []  # rtl_433 sets LNA 40, VGA 20 itself
+        setting["AMP"] = 14 if st.extra.get("amp") else 0
+    else:
+        return _gain(st, "-g")
+    try:
+        stages = gainmodel.soapy_elements(dev.driver, setting)
+    except gainmodel.GainError as exc:
+        raise CommandError(f"station {st.name!r}: {exc}") from None
+    return ["-g", gainmodel.elements_env(stages)]
+
+
 def _rtl_433(st: Station, dev: Device, spec: DeviceSpec, s: Settings) -> list[str]:
     # rtl_433 opens RTL sticks by ":serial" and anything else through SoapySDR.
     local_rtl = dev.driver == "rtlsdr" and not dev.remote
@@ -498,7 +531,7 @@ def _rtl_433(st: Station, dev: Device, spec: DeviceSpec, s: Settings) -> list[st
         )
     if rate:
         cmd += ["-s", str(rate)]
-    return cmd + _gain(st, "-g") + _ppm(spec, "-p")
+    return cmd + _rtl_433_gain(st, dev) + _ppm(spec, "-p")
 
 
 # Audio rate each FM decoder reads when sdrdsp demodulates (workbench replay
