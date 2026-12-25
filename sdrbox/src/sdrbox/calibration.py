@@ -61,6 +61,8 @@ VIEW_BYTES = 1024 * 1024
 VIEW_LINES = 2048
 MAX_PENDING = 16
 APPLY_SECONDS = 30 * 60
+DAB_TIMING_PPM = 0.2  # a DAB+ result with a larger timing error is not used
+NO_DAB = "No reliable DAB signal. Check the Band III antenna and try another channel."
 CAPTURE_TIMEOUT = 90
 NOISE_OWNER = "noise calibration"
 SWEEP_BODY_BYTES = 4096
@@ -146,6 +148,10 @@ def drift(entries: Sequence[dict]) -> dict[str, dict]:
             continue
         if not (0 <= t < 1e11 and abs(ppm) <= 1e6):
             continue
+        detail = e.get("detail")
+        error = detail.get("ppm_timing_err") if isinstance(detail, dict) else None
+        if type(error) in (float, int) and error > DAB_TIMING_PPM:
+            continue  # kept by an older version, which did not check it
         by_dev.setdefault(dev, []).append((t, ppm))
         if dev not in latest or t >= latest[dev][0]:
             ref = e.get("reference")
@@ -1172,12 +1178,8 @@ def _measurement(
             raise ValueError(
                 "Several transmitters take turns on this channel. Try another channel."
             )
-        raise ValueError(
-            "No reliable DAB signal. Check the Band III antenna and try another channel."
-        )
+        raise ValueError(NO_DAB)
     ppm = number("ppm")
-    if abs(ppm) > 200:
-        raise ValueError("Implausible clock offset. Check the reference frequency.")
     if dab:
         ref = data.get("channel")
         if (dab == "scan" and ref not in DAB_CHANNELS) or (dab != "scan" and ref != dab):
@@ -1192,9 +1194,11 @@ def _measurement(
             detail["capture_rate"] = data["capture_rate"]
         if not 0.15 <= detail["quality"] <= 1 or detail["frames"] < 4:
             raise ValueError("Weak or short DAB signal. Try a different ensemble.")
+        if detail["ppm_timing_err"] > 1:
+            raise ValueError(NO_DAB)  # frames at random places: a tone or noise
         if (
             data.get("agree") is not True
-            or not 0 <= detail["ppm_timing_err"] <= 0.2
+            or not 0 <= detail["ppm_timing_err"] <= DAB_TIMING_PPM
             or abs(ppm - detail["ppm_timing"]) > max(0.201, 3 * detail["ppm_timing_err"] + 0.003)
             or ppm not in (detail["ppm_timing"], detail["ppm_carrier"])
         ):
@@ -1211,6 +1215,9 @@ def _measurement(
             raise ValueError("No clear carrier on this frequency. Check the reference and antenna.")
         if any(data.get(k) != 0 for k in ("errors", "overflows", "timeouts")):
             raise ValueError("Carrier capture interrupted. Check USB load.")
+    # Last: only a signal that passed the checks says anything about the clock.
+    if abs(ppm) > 200:
+        raise ValueError("Implausible clock offset. Check the reference frequency.")
     return {
         "kind": "ppm",
         "time": round(time.time(), 1),

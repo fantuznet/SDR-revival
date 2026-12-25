@@ -750,10 +750,40 @@ def test_airspy_dab_scan_and_measure_preserve_clock(monkeypatch, capsys, native,
     )  # fmt: skip
     output = last_json(capsys)
     assert probes == ["driver=airspy,serial=123"]
-    assert captures == [178.352e6, 227.36e6, 227.36e6]
+    # The scan, the three gains on the channel it chose, the measurement.
+    assert captures == [178.352e6, *[227.36e6] * 5]
     assert output["channel"] == "12C" and output["capture_rate"] == native
     assert output["agree"] and output["ppm"] == pytest.approx(ppm, abs=0.05)
     assert output["ppm_timing"] == pytest.approx(ppm, abs=0.3)
+
+
+@pytest.mark.parametrize(("level", "best"), [(0.0005, 45), (1.0, 15)])
+@pytest.mark.parametrize("scan", [False, True])
+def test_airspy_dab_finds_a_usable_gain(monkeypatch, capsys, level, best, scan):
+    # A real R2 received only noise on 10B at its default 15 dB, and the
+    # ensemble with a quality of 0.89 at 45 dB. A strong one clips there.
+    from sdrdsp import bench, devices
+
+    signal = pytest.importorskip("scipy.signal")
+    iq = signal.resample(dabcal.synthesize(0.5, 211.648e6, 1.3) * 5, int(2.5e6 * 0.5))
+    used = []
+
+    def stream(driver, freq, rate, gain, settings, secs, keep):
+        used.append(gain)
+        x = iq[:keep] * level * 10 ** ((gain - 30) / 20) * (freq == 211.648e6)
+        x = np.clip(np.round(x.real * 2048), -2048, 2047) + 1j * np.clip(
+            np.round(x.imag * 2048), -2048, 2047
+        )
+        stats = bench.StreamStats(samples=keep, elapsed=secs, rate_configured=rate)
+        return stats, (x / 2048).astype(np.complex64)
+
+    monkeypatch.setattr(devices, "airspy_rate", lambda _: 2.5e6)
+    monkeypatch.setattr(bench, "stream_soapy", stream)
+    pick = ["--scan", "--only", "5C,10B"] if scan else ["10B"]
+    main(["calibrate", "dab", "airspy:serial=123", *pick, "--seconds", "0.5"])
+    out = last_json(capsys)
+    assert out["channel"] == "10B" and out["gain"] == used[-1] == best
+    assert out["agree"] and out["ppm"] == pytest.approx(1.3, abs=0.05)
 
 
 def test_airspy_dab_bounds_before_capture(monkeypatch):

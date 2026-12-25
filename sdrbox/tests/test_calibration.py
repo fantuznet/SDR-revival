@@ -108,6 +108,21 @@ def test_log_drift_and_bad_lines(tmp_path):
     assert "No clock measurements" in cal.log_markdown({})
 
 
+def test_drift_leaves_out_dab_results_without_a_usable_timing(tmp_path):
+    # Logged by an older version, which kept a result with ± 12.9 ppm.
+    def entry(time, ppm, err, device="hackrf"):
+        detail = {"ppm_timing_err": err, "quality": 0.98}
+        return {
+            "kind": "ppm", "time": time, "device": device, "method": "dab",
+            "reference": "12A", "ppm": ppm, "detail": detail,
+        }  # fmt: skip
+
+    old = [entry(1000, 114.259, 17.032), entry(2000, 249.561, 12.854)]
+    assert cal.drift(old) == {}
+    stats = cal.drift([*old, entry(1500, 5.6, 0.004)])["hackrf"]
+    assert stats["latest"] == stats["max"] == 5.6 and stats["count"] == 1
+
+
 def noise(device, antenna, gain, signals, peak, floor, clip=0.0, band=(144e6, 146e6)):
     return {
         "kind": "noise",
@@ -721,6 +736,36 @@ def test_measure_log_apply_and_reload(dashboard, conf):
     after = dashboard().client.get("/api/calibration").json()
     assert after["clocks"]["rtl"]["source"] == "DAB+ 12C"
     assert next(r for r in after["radios"] if r["device"] == "rtl")["ppm"] == 2.345
+
+
+def test_a_dab_result_from_noise_is_not_called_a_clock_offset(dashboard):
+    """An Airspy at too low a gain: tones and noise gave 209.6 ± 100.8 ppm."""
+    ctx = dashboard()
+    good = dict(ctx.result)
+
+    def refusal(**change):
+        ctx.result.clear()
+        ctx.result.update({**good, **change})
+        response = ctx.client.post(MEASURE, json=DAB)
+        assert response.status_code == 422 and not ctx.log.exists()
+        return response.json()["detail"]
+
+    noise = {"ppm": 209.6, "ppm_timing": 209.6, "ppm_carrier": 210.1, "ppm_timing_err": 100.8}
+    assert "No reliable DAB signal" in refusal(**noise, quality=0.39)
+    assert "No reliable DAB signal" in refusal(**noise, quality=0.39, agree=False)
+    assert "Weak or short DAB signal" in refusal(**noise, quality=0.1)
+    assert "disagree" in refusal(agree=False)
+    # A clear signal that far off is a wrong frequency, not a clock.
+    far = {"ppm": 250.0, "ppm_timing": 250.0, "ppm_carrier": 250.0}
+    assert "Implausible clock offset" in refusal(**far)
+
+
+def test_a_weak_carrier_far_off_is_not_called_a_clock_offset(dashboard):
+    ctx = dashboard()
+    ctx.result.clear()
+    ctx.result.update(CARRIER_RESULT, ppm=300.0, carrier_snr_db=4.0)
+    response = ctx.client.post(MEASURE, json=CARRIER)
+    assert response.status_code == 422 and "No clear carrier" in response.json()["detail"]
 
 
 def test_apply_refreshes_the_radio_inventory(dashboard, conf):
