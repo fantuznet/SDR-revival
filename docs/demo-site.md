@@ -48,7 +48,7 @@ redirect page is in the repository
 
 `tools/site_capture.py` runs on a box that has received something. It opens
 the message store and the gain settings read-only, uses no radio, and writes
-two files for `site/captures/`:
+these files for `site/captures/`:
 
 ```sh
 python3 tools/site_capture.py coverage --messages /var/lib/sdrbox/messages.db \
@@ -75,6 +75,29 @@ it does not know, and the build and the tests run it again, so nothing can be
 added by hand unnoticed.
 
 `gain.json` holds the noise floor per gain step, by kind of radio and band.
+
+### A picture of a real signal
+
+`waterfall.json` holds small waterfalls, one per radio and kind of signal. Record
+a minute or more with a free radio, then export the signal:
+
+```sh
+sdr-record airspy 227.36M 2.5M 70 15 dab
+python3 tools/site_capture.py waterfall --recording /srv/sdr/iq/DAY/NAME.sigmf-meta \
+    --radio "Airspy R2" --kind dab --gain "15 dB" --out site/captures/waterfall.json
+```
+
+- Only signals meant for everybody can be exported: `dab`, `fm` and `beacon`
+  (the amateur beacon bands). Any other frequency is refused, so pagers and
+  conversations stay out.
+- The file says how wide and long the picture is, which kind of radio it was, its
+  gain and the month. The frequency, day, time, place and serial number stay
+  on the box.
+- A row lasts half a second or more, so neither Morse nor speech can be read
+  from the picture.
+
+There is no such file yet. **Real measurements** shows the pictures once it is
+there ([#315](https://github.com/fantuznet/SDR-revival/issues/315)).
 
 The 3D view of a capture is the dashboard's own
 [3D reception map](reception-3d.md): `tools/site_real.py` runs

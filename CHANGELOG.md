@@ -57,6 +57,11 @@ cut one: [docs/releasing.md](docs/releasing.md).
 - **`tools/site_capture.py`** makes a box's receptions and gain sweeps fit to
   publish: read-only, without position, times or identities, with the antenna
   drawn at a random spot. It refuses files that hold anything else.
+- **`tools/site_capture.py waterfall`** exports a small picture of a real signal for
+  the website: DAB+, FM broadcast and amateur beacons only, without frequency,
+  day or time. The website shows such pictures once a box has recorded some
+  ([docs/demo-site.md](docs/demo-site.md#a-picture-of-a-real-signal),
+  [#315](https://github.com/fantuznet/SDR-revival/issues/315)).
 - **Demo website: list of decoders** and how far each one is proven: on
   made-up signals, published recordings or a real radio.
 - **Demo website: a tuner to try** on the Waterfall page, with a steady, a
@@ -134,6 +139,11 @@ cut one: [docs/releasing.md](docs/releasing.md).
   ([docs/transmit.md](docs/transmit.md#repeat-it-a-beacon),
   [#161](https://github.com/fantuznet/SDR-revival/issues/161),
   [#340](https://github.com/fantuznet/SDR-revival/issues/340)).
+- **`scripts/airspy-report.py`** reads from OpenWebRX+'s detailed log whether a stalled
+  Airspy stream followed a start, a change of band or a change of sample rate, and
+  counts the stalls that nothing explains. Before, those times had to be written down
+  by hand ([docs/airspy-report.md](docs/airspy-report.md#reading-the-result),
+  [#115](https://github.com/fantuznet/SDR-revival/issues/115)).
 
 ### Changed
 
