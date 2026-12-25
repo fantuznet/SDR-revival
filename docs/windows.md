@@ -144,6 +144,7 @@ tried on real radios under Windows yet ([docs/bringup.md](bringup.md) applies).
 | [Edge IQ](edge-iq.md), [station cgroups](station-limits.md), [private backup socket](security.md#dashboard-backups) | no | These services use Linux facilities |
 | OpenWebRX+ | no | Linux and Docker; Docker Desktop cannot pass USB radios through reliably |
 | readsb, acarsdec | no | no Windows builds; the ADS-B and ACARS stations need them. `dump1090` is there to run by hand (it serves its own map) |
+| GNU Radio Companion (`gnuradio-companion`, `grcc`) | yes | with an accented letter in the folder's path, as in a user name, it needs the short names that Windows keeps on its own drive; on a drive without them choose a folder without such letters. The rest of SDR box works in any folder |
 | Firmware flashing (`sdrbox firmware`) | not yet | the vendor tools are in the bundle (`hackrf_spiflash`, `bladeRF-cli`) |
 | Kiosk, data disk, profiles, `sdrbox tune`, GPU installer, firewall | no | Linux system integration; the dashboard's System page shows free space and says the rest is Linux only (backups and `sdrbox doctor` too) |
 | Starting by itself | when you sign in | an option of the setup program; with the zip, a shortcut to `sdrbox-dashboard.cmd --no-open` in `shell:startup` |

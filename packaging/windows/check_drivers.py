@@ -82,9 +82,12 @@ def sdrbox(*args: str) -> subprocess.CompletedProcess:
 
 
 def behind_the_prompt(verb: str, instance: str) -> int:
-    """What the administrator prompt starts, with as little around it as there."""
+    """What the administrator prompt starts: with the account's settings, but
+    without those of the launchers."""
     windows = os.environ["SYSTEMROOT"]
-    env = {"SYSTEMROOT": windows, "PATH": f"{windows}\\System32;{windows}"}
+    keep = ("SYSTEMROOT", "USERPROFILE", "LOCALAPPDATA", "TEMP")
+    env = {name: os.environ[name] for name in keep if name in os.environ}
+    env["PATH"] = f"{windows}\\System32;{windows}"
     argv = windrivers.apply_argv(verb, [instance])
     return subprocess.run(argv, env=env, cwd=windows, timeout=180, check=False).returncode
 

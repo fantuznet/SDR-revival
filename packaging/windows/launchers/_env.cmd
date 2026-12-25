@@ -10,6 +10,9 @@ set "SDRBOX_PY=%SDRBOX_HOME%python"
 set "PATH=%SDRBOX_PY%;%SDRBOX_PY%\Library\mingw-w64\bin;%SDRBOX_PY%\Library\usr\bin;%SDRBOX_PY%\Library\bin;%SDRBOX_PY%\Scripts;%SDRBOX_HOME%bin;%PATH%"
 for /d %%D in ("%SDRBOX_HOME%bin\decoders\*") do call set "PATH=%%~fD;%%PATH%%"
 set "SOAPY_SDR_ROOT=%SDRBOX_PY%\Library"
+@rem GNU Radio Companion stops on an accented letter in GNU Radio's own path, as in
+@rem C:\Users\Mueller spelt with an umlaut. The short name Windows keeps for such a folder has none.
+for %%D in ("%SDRBOX_PY%\Library") do set "GR_PREFIX=%%~sD"
 set "SDRBOX_SDRDSP_DIR=%SDRBOX_HOME%app"
 set "SDRBOX_SCRIPTS_DIR=%SDRBOX_HOME%app\scripts"
 set "SDRBOX_SDRDSP_PYTHON=%SDRBOX_PY%\python.exe"

@@ -5,7 +5,7 @@
   launchers, GNU Radio, SoapySDR modules, driver tools, a shell pipeline,
   decoders, the dashboard in demo mode, and the sdrdsp test suite.
 #>
-param([Parameter(Mandatory)][string]$Zip, [string]$Dest = (Join-Path ($env:RUNNER_TEMP ?? $env:TEMP) 'sdrbox smoke für Funk'))
+param([Parameter(Mandatory)][string]$Zip, [string]$Dest = (Join-Path $env:LOCALAPPDATA 'Temp\sdrbox smoke für Funk'))
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 $Repo = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
