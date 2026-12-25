@@ -123,9 +123,12 @@ cut one: [docs/releasing.md](docs/releasing.md).
   callsign. Off until the stations file allows it. Every transmission is checked
   again, recordings and scheduled runs go first, and **STOP** ends it. It runs
   unattended, for up to 30 days, only when the stations file names your
-  notification to the regulator. Not yet tried on the air
+  notification to the regulator. A radio of the box can listen first
+  (`sdrdsp listen`), so that the beacon waits while somebody uses the channel.
+  Not yet tried on the air
   ([docs/transmit.md](docs/transmit.md#repeat-it-a-beacon),
-  [#161](https://github.com/fantuznet/SDR-revival/issues/161)).
+  [#161](https://github.com/fantuznet/SDR-revival/issues/161),
+  [#340](https://github.com/fantuznet/SDR-revival/issues/340)).
 
 ### Changed
 
