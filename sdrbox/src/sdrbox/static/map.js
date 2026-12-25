@@ -312,12 +312,12 @@
   }
 
   function heardPoints(layer) {  // none yet with the antenna as it stands now
-    if (!layer?.points) return {rows: [], polygon: [], home: null};
+    if (!layer?.points) return {rows: [], polygon: [], limits: [], home: null};
     const f = Object.fromEntries(layer.points.fields.map((name, i) => [name, i])), order = Object.keys(PATHS);
     const rows = layer.points.rows.map((r) => ({lat: r[f.lat], lon: r[f.lon], alt: r[f.alt_m], n: r[f.n], ts: r[f.ts], lost: r[f.lost_db],
       kind: layer.points.kinds[r[f.kind]], device: layer.points.devices[r[f.device]], path: layer.points.paths[r[f.path]]}));
     // The rare ones last, so they are not covered.
-    return {rows: rows.sort((a, b) => order.indexOf(a.path) - order.indexOf(b.path)), polygon: layer.polygon, home: layer.home};
+    return {rows: rows.sort((a, b) => order.indexOf(a.path) - order.indexOf(b.path)), polygon: layer.polygon, limits: layer.limits || [], terrain: layer.terrain, home: layer.home};
   }
 
   // Every positioned thing at time t: its newest point at or before t.
@@ -512,6 +512,7 @@
     ctx.restore();
   }
 
+  const LIMIT_INK = "#7a5195";
   function drawHeard() {
     if (!heard || !on.reception) return;
     const size = Math.max(1.5, Math.min(4, view.z / 3));
@@ -528,6 +529,17 @@
       ctx.globalAlpha = 0.9; ctx.lineWidth = 1.5; ctx.strokeStyle = LAYERS.reception.colour; ctx.setLineDash([2, 3]);
       pathLatLon(heard.polygon, true); ctx.stroke();
     }
+    // How far the terrain lets aircraft at a height be seen from the antenna.
+    ctx.globalAlpha = 0.85; ctx.strokeStyle = LIMIT_INK; ctx.setLineDash([]); ctx.lineWidth = 1.2;
+    heard.limits.forEach(({alt_m, polygon}, i) => {
+      pathLatLon(polygon, true); ctx.stroke();
+      // Its height where the line is in view, each to its own side.
+      const n = polygon.length, first = Math.round(n * (0.56 + 0.06 * i));
+      for (let k = 0; k < n; k++) {
+        const [lat, lon] = polygon[(first + k) % n], x = sx(lon), y = sy(lat);
+        if (x > 20 && x < W - 110 && y > 20 && y < H - 20) { label(x, y, `${alt_m.toLocaleString("en-US")} m`); break; }
+      }
+    });
     ctx.restore();
   }
 
@@ -660,7 +672,7 @@
   function heardKey() {
     const used = new Set((heard?.rows || []).map((p) => p.path));
     return `<div class="muted small" id="heard-key">${Object.entries(PATHS).filter(([k]) => used.has(k)).map(([, [name, c]]) => `<span style="white-space:nowrap"><span class="dot" style="background:${c}"></span>${name}</span>`).join(" ") || (heard ? "nothing yet with the antenna as it is now" : "loading…")}
-      · <a href="/spectrum#p-3d-reception-map">open in 3D</a></div>`;
+      ${heard?.limits.length ? `<br><span style="display:inline-block;width:14px;height:2px;vertical-align:middle;margin-right:4px;background:${LIMIT_INK}"></span>an aircraft at that height is behind the ${heard.terrain ? "terrain" : "horizon"} beyond this line<br>` : "· "}<a href="/spectrum#p-3d-reception-map">open in 3D</a></div>`;
   }
   function renderSide() {
     const c = counts();

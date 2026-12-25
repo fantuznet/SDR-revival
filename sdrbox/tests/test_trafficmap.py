@@ -454,12 +454,11 @@ def test_live_aircraft_from_adsb_stations(box, monkeypatch):
             }
         )
     )
-    monkeypatch.setattr(box.ext, "_adsb_paths", lambda: {"adsb": path})
+    monkeypatch.setattr("sdrbox.trafficmap.adsb_paths", lambda manager: {"adsb": path})
     res = box.get("/api/map/traffic", params={"layers": "adsb"}).json()
     assert res["layers"]["adsb"][0]["ident"] == "4b1805"
-    paths = trafficmap.make_extension(
-        SimpleNamespace(), box.manager.config, box.manager
-    )._adsb_paths()
+    monkeypatch.undo()
+    paths = trafficmap.adsb_paths(box.manager)
     assert all(p.name == "aircraft.json" for p in paths.values())
 
 

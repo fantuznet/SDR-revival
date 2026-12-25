@@ -22,7 +22,15 @@ height as well as direction.
   near the antenna, grey limited by the terrain. The dashed line is how far
   an antenna that hears evenly all round would reach here.
 - **Points**: one per place, at its furthest reception, coloured by how the
-  signal came (below) or by kind of traffic.
+  signal came (below), by kind of traffic, or by level. Blue is stronger and
+  red weaker than this antenna's usual level at that distance, so a weak
+  direction shows at every height.
+- **Live now**: everything heard in the last minutes with its way of the last
+  quarter of an hour, coloured by path. An aircraft that turns from blue to
+  orange has just gone behind a ridge.
+- **Ground in sight**: the land the antenna looks straight at is lit, and
+  darker land needs that much height above it. It shows where a car, a hiker
+  or a sensor can be heard directly, within 50 km.
 - **Antenna pattern**: the sky seen from the antenna, stronger directions
   blue, weaker ones red, holes where nothing was heard, the terrain as a grey
   rim. With [GPS](gps.md) results, the satellites heard and missed since the
@@ -31,14 +39,20 @@ height as well as direction.
 - **Reach by direction**: the same as a compass, one bar per 10°, and dotted
   the reach before the last antenna change.
 
+![Ground in sight, demo landscape: the west side of a ridge is lit, the land behind it is dark](img/reception-3d-ground.png)
+
 Drag to turn, use the wheel or **+ / −** to zoom, and the arrow keys when the
 picture has the focus. **Heights** stretches the vertical, since 12 km of
 height is nothing next to 400 km of distance. **Every direction** holds all
 numbers in a table. **Period**, **Traffic**, **Radio** and **Antenna setup**
-choose what counts.
+choose what counts. The two buttons under the zoom show the picture on the
+full screen and save it as a PNG file. The file names no position, but a
+street map under it does show the place: switch it off first if that matters.
 
 The Map page has the same points as an optional layer, **Received points (30
-days)**, off at first ([traffic map](traffic-map.md)).
+days)**, off at first ([traffic map](traffic-map.md)). It also draws how far
+the terrain lets an aircraft at 1500, 3000 and 10,000 m be seen. Traffic
+missing inside such a line is the antenna's doing, not the hills'.
 
 ## Direct, bent or reflected
 
@@ -64,6 +78,16 @@ echo, from [`prop reflectors`](propagation.md).
 One receiver cannot prove a reflection. It measures a level, not a direction
 or a delay, so the panel says what fits and what does not. Aircraft differ in
 transmit power by several dB, which is why the limit is 10 dB.
+
+## Cut through one direction
+
+Click a direction in the compass chart, or in **Every direction**. The land is
+cut open that way, with the lowest direct line of sight over the skyline and
+every reception near it. Points under the line came past the terrain. **First
+60 km** enlarges the hills near the antenna, and a click on a point opens its
+own terrain cut.
+
+![Cut toward the east: the ridge, the lowest direct line over it, direct receptions above and others below](img/reception-3d-cut.png)
 
 ## Antenna positioning
 
@@ -91,6 +115,72 @@ starts empty, keeps the old setup for comparison, and says after some traffic
 which directions gained. A box moved by more than 100 m starts a new setup by
 itself. In the antenna survey, **3D** opens one finished survey here.
 
+## Try another height or place
+
+**Try another height or place** answers what a longer mast or another roof
+would bring, before anyone climbs. Type a height above the ground, and
+coordinates, a Maidenhead locator or a map link for another place; or **Pick
+in the view** and click on the land. The terrain is then read from there, up
+to 300 km away, with the round heights from 2 to 30 m in the same go.
+
+![Comparison of antenna heights from 2 to 30 m: area covered for airliners and low aircraft, and ground in sight](img/reception-3d-plan.png)
+
+- **Airliners**, at the height of the traffic heard here, and **low
+  aircraft**, 1000 m above the ground at the antenna. Only the second gains
+  much from height: airliners are nearly always over the hills.
+- **Ground in sight**: the share of the land within 50 km that is seen
+  directly. That is what counts for APRS, sensors and hand-held radios.
+- The green line in the picture and in the compass chart is the new reach.
+- The part of the possible range this antenna really reaches is known from
+  its receptions and applied to both sides. So the comparison is about the
+  place, not about a better antenna.
+
+It knows the terrain, not the roof. When the helper has found an obstacle, the
+answer adds how close it may stand to be cleared by the new height. A longer
+cable costs signal and is not in the numbers.
+
+### Find the best places nearby
+
+**Find the best places** searches the hills around the box, 1 to 20 km far, for
+the widest view with an antenna at the height in the form. The six best stand
+in a table and as numbered pins in the picture, the best for low aircraft first.
+Click a place in the table to compare it with the antenna as it stands.
+
+![Numbered pins on the hills with the widest view around the antenna](img/reception-3d-spots.png)
+
+The search looks at the highest point of every patch of land (a 25th of the
+search width), then reads the terrain around the best ones in full. It counts
+direct sight only: a summit in the list may have no road, no power, or an owner
+who minds.
+
+## File for Google Earth
+
+**File for Google Earth**, under the picture, is the same map as a KML file:
+the covered space in each direction, the received points at their true height
+in folders per path, and the lines behind which the terrain hides aircraft
+(switched off at first). It follows the period, traffic, radio and setup chosen
+in the panel. Other globe and map programs that read KML can open it too.
+
+The file holds the **exact position of the antenna**. sdrbox makes it only on
+that click and sends it nowhere; think of it before passing the file on.
+
+## Over time
+
+**Over time** has one value a day for the level at the same distance, and one
+for the area heard; older days are put together per week and per four weeks.
+A dashed line marks a change of the antenna. The panel warns when both of the
+last two full days are
+
+- at least 3 dB weaker than before: water in a connector, a damaged cable, an
+  amplifier without power, or a gain that was turned down; or
+- down to less than 60 % of the usual area, with at least half the usual
+  traffic: something new stands in the way.
+
+It compares with at least four earlier days of the same setup, and a day
+needs 200 receptions to count. The same check
+is part of the box's health checks as `antenna`, a WARN, so
+[alerts](maintenance.md#alerts) can report it with `level: WARN`.
+
 ## What it needs
 
 - The box's position, set in [RF map](rf-map.md) with **Pick a spot…**.
@@ -112,9 +202,16 @@ not empty on a box that already ran.
 ```text
 sdrbox reception                  reach and advice, per band and radio
 sdrbox reception --days 0 --json  everything kept, as the panel gets it
+sdrbox reception --height 15      what a mast of 15 m would bring here
+sdrbox reception --height 15 --at 46.6,7.1     the same at another place
+sdrbox reception --height 15 --spots 10        the best places within 10 km
+sdrbox reception --kml reception.kml           the file for Google Earth
 ```
 
-It only reads what the running service has collected.
+It only reads what the running service has collected. A period of N days is the
+day that runs, in UTC, and the N days before it. `--at` takes coordinates
+or a Maidenhead locator; write `--at=-33.9,18.4` when the latitude is negative.
+Without `--height` the antenna is as high as now.
 
 ## How it works
 
@@ -131,6 +228,15 @@ The terrain comes from `sdrdsp`: one sight line per degree out to the horizon,
 with the 4/3 Earth radius for radio
 ([propagation](propagation.md#what-the-loss-model-does)). In the picture the
 Earth's curve is bent under the terrain, so a radio ray is a straight line.
+
+Aircraft report a pressure altitude, which is off by up to some hundred metres
+with the weather. Many also send their GPS height. The box learns the
+difference of the last three hours from those, per band of height, and
+corrects the aircraft that send the pressure altitude only. GPS counts from
+an ellipsoid, not from the sea like the terrain. The built-in table for that
+(EGM96, public domain, US National Geospatial-Intelligence Agency, on a 2°
+grid) is right to a few metres. No weather service is asked. The panel says
+how large today's correction is.
 
 A direction counts from two different senders on, so one wrong position does
 not stretch the map. Positions that did not come from their sender by radio
@@ -150,7 +256,14 @@ the compass, the helper and the table still work.
 - The path class uses the single worst ridge. Several ridges cost more, so
   the loss of bending is a lower bound there; the panel of one point adds up
   to three.
-- ADS-B heights are pressure altitudes and can be off by some hundred metres.
+- Until a few aircraft with a GPS height were heard, pressure altitudes count
+  as they were sent. Receptions counted before this correction existed keep
+  the height they had; **Read the stored decodes again** corrects those the
+  message store still has.
+- Radios on [edge nodes](edge-iq.md) stand at another place and are left out.
+  A node that runs its own sdrbox has its own map there. The decoders of
+  aircraft and ships open the USB radio themselves, so they run on the node
+  anyway.
 - Short wave is not covered: positions over 800 km away are dropped.
 - Checked with made-up receptions and stored decodes in tests, not yet with
   an antenna that was moved on a real roof.
@@ -160,18 +273,25 @@ the compass, the helper and the table still work.
 [ADS-B 3D Antenna Range Visualizer](https://github.com/Charan-N15/ADS-B-3D-Antenna-Range-Visualizer)
 draws the furthest aircraft per direction and height band from tar1090 data,
 and [adsb-3d](https://github.com/hook-365/adsb-3d) shows live traffic in 3D.
-tar1090 can overlay a horizon computed by HeyWhatsThat. This map adds other
-bands than ADS-B, the terrain on the way of each signal, levels, the
-comparison between antenna setups and the advice, without an outside service.
+tar1090 can overlay a horizon computed by HeyWhatsThat for some heights, and
+[ADS-B Heatmaps](https://github.com/AD-Wright/ADS-B_heatmaps) plots signal
+strength by angle, distance and altitude. This map adds other bands than
+ADS-B, the terrain on the way of each signal, the comparison between antenna
+setups, the planner and the advice, without an outside service.
 
 ## API
 
 | Request | What |
 | --- | --- |
 | `GET /api/reception?days=30&kind=&device=&setup=&survey=` | points, directions, sky pattern, helper, change. `days=0`: everything kept |
-| `GET /api/reception/site` | terrain relief around the antenna |
+| `GET /api/reception/site` | terrain relief around the antenna, and per antenna height how high above the ground something has to be to be in direct sight |
 | `GET /api/reception/path?lat=&lon=&alt=&kind=&device=` | one place: terrain cut, ridges, ways and their loss, reflecting slopes |
-| `GET /api/reception/layer?days=30` | points and reach for the traffic map; 204 when there are none |
+| `GET /api/reception/plan?height=&lat=&lon=` | another height, here or at another place, against the antenna as it stands |
+| `GET /api/reception/spots?height=&within=5` | the places within that many kilometres (0.5 to 20) with the widest view, against the antenna as it stands |
+| `GET /api/reception/kml?days=30&kind=&device=&setup=` | the map as a file for Google Earth, with the exact position |
+| `GET /api/reception/trend` | level and area per day, and the warning if there is one |
+| `GET /api/reception/live?trail=900` | senders heard in the last minutes with their path, and their way over that many seconds |
+| `GET /api/reception/layer?days=30` | points, reach and terrain limits for the traffic map; 204 when there are none |
 | `POST /api/reception/setup` | `{"label": "On the mast"}`: the antenna changed now |
 | `POST /api/reception/restart` | forget everything and read the stored decodes again |
 

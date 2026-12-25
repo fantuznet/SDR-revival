@@ -354,7 +354,15 @@ def signals(seconds: float = 6.0, rate: float = 1.2e6, centre: float = 145.0e6) 
 # ------------------------------------------------------------------ dashboard
 
 # Asked on every tick of the recording; the rest once, at the end.
-TIMED = ["/api/status", "/api/feed?limit=60", "/api/tdoa?last=200", "/api/messages?limit=200"]
+TIMED = [
+    "/api/status",
+    "/api/feed?limit=60",
+    "/api/tdoa?last=200",
+    "/api/messages?limit=200",
+    "/api/reception/live?trail=0",
+]
+# Asked before the first tick: the trails the live ones above go on from.
+FIRST = ["/api/reception/live?trail=900"]
 ONCE = [
     "/api/auth",
     "/api/config",
@@ -374,9 +382,13 @@ ONCE = [
     "/api/dmr/files",
     "/api/rfmap?freq=145M&radius=15k&cells=61&demo=0&terrain=0",
     "/api/rfmap?freq=145M&radius=15k&cells=61&demo=1&terrain=0",
-    # 3D reception map: its first questions (made-up receptions).
+    # 3D reception map: its first questions (made-up receptions), and the one
+    # comparison and search the planner's form starts with.
     "/api/reception?days=30",
     "/api/reception/site",
+    "/api/reception/trend",
+    "/api/reception/plan?height=15",
+    "/api/reception/spots?height=15&within=5",
     # Sensors, callsign log and cleanup panels, as their scripts ask first.
     "/api/sensors?window=24h",
     "/api/callsigns?window=7d",
@@ -526,12 +538,13 @@ def record_dashboard(seconds: float, tick: float) -> dict:
                     raise SystemExit("sdrbox serve exited:\n" + (tmp / "server.log").read_text())
                 time.sleep(0.1)
             frames = []
+            first = {u: _get(base + u)[1] for u in FIRST}
             t0 = time.time()
             while time.time() - t0 < seconds:
                 t = round(time.time() - t0, 2)
                 frames.append({"t": t, "get": {u: _get(base + u)[1] for u in TIMED}})
                 time.sleep(max(0.0, tick - (time.time() - t0 - t)))
-            once = {u: _get(base + u)[1] for u in ONCE}
+            once = first | {u: _get(base + u)[1] for u in ONCE}
             way = clearest_way(once.get("/api/reception?days=30"))
             if way:  # what "Show the clearest one" asks
                 once[way] = _get(base + way)[1]
