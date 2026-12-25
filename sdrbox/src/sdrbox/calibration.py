@@ -26,6 +26,7 @@ import argparse
 import asyncio
 import hmac
 import json
+import logging
 import math
 import os
 import secrets
@@ -33,7 +34,7 @@ import subprocess
 import threading
 import time
 from collections.abc import Sequence
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -47,6 +48,8 @@ from .leases import DeviceBusy
 from .paths import native
 from .processio import bounded_communicate
 from .units import format_hz, parse_freq
+
+service_log = logging.getLogger(__name__)
 
 DEFAULT_LOG = native("/var/lib/sdrbox/calibration/log.jsonl")
 DEFAULT_BANDS = "88M:108M,144M:146M,430M:440M"
@@ -64,6 +67,8 @@ APPLY_SECONDS = 30 * 60
 DAB_TIMING_PPM = 0.2  # a DAB+ result with a larger timing error is not used
 NO_DAB = "No reliable DAB signal. Check the Band III antenna and try another channel."
 CAPTURE_TIMEOUT = 90
+REFERENCE_HZ = 10e6  # a 10 MHz clock leaves tones on its multiples
+REFERENCE_PPM = 50  # how far off a radio's own crystal may show such a tone
 NOISE_OWNER = "noise calibration"
 SWEEP_BODY_BYTES = 4096
 SWEEP_BODY_SECONDS = 5
@@ -437,6 +442,21 @@ def _json_line(output: str, event: str) -> dict | None:
     return None
 
 
+def _tone_reason(data: dict) -> str:
+    """Why a channel without a DAB result holds a steady tone, or nothing."""
+    hz = data.get("tone_hz")
+    known = type(hz) in (int, float) and 0 < hz < 1e10
+    if data.get("tone") is not True and not known:
+        return ""
+    reason = "A steady tone covers this channel."
+    if known:
+        reason = f"No DAB+ here, only a steady tone at {hz / 1e6:.3f} MHz."
+        multiple = round(hz / REFERENCE_HZ) * REFERENCE_HZ
+        if multiple and abs(hz - multiple) <= multiple * REFERENCE_PPM * 1e-6:
+            reason += " A connected 10 MHz reference clock can cause it, at multiples of 10 MHz."
+    return reason + " Try another channel."
+
+
 def judge_ppm(name: str, spec: cfg.DeviceSpec | None, ppm: float | None) -> tuple[str, str]:
     if ppm is None:
         return "FAIL", "no measurement (signal too weak?)"
@@ -517,7 +537,7 @@ def cmd_ppm(args, out, runner: bench.Runner | None = None) -> int:
         except ValueError as exc:
             detail = str(exc)
             channel = data.get("channel") if data else None
-            other = data and (data.get("tone") is True or data.get("jumped"))
+            other = data and (_tone_reason(data) or data.get("jumped"))
             if dab and channel in DAB_CHANNELS and not other:
                 retry = 10 if o.driver == "airspy" else 20
                 detail += f" Try --dab {channel} --seconds {retry} with a Band III antenna."
@@ -1097,6 +1117,26 @@ def _capture_error(output: str) -> str | None:
     return None
 
 
+def _subject(kind: str, body: dict, known) -> str:
+    """What failed, for one line in the service log.
+
+    Only names from the stations file and references that parse are repeated.
+    The log must not hold text that a browser made up."""
+    name = body.get("device")
+    text = f"{kind} on {_plain(name)}" if isinstance(name, str) and name in known else kind
+    if body.get("method") == "dab" and body.get("channel") in ("scan", *DAB_CHANNELS):
+        return f"{text} against DAB+ {body['channel']}"
+    carrier = body.get("carrier")
+    if body.get("method") == "carrier" and isinstance(carrier, str) and len(carrier) <= 24:
+        with suppress(ValueError, OverflowError):
+            return f"{text} against {format_hz(parse_freq(carrier))}"
+    return text
+
+
+def _plain(name: str) -> str:
+    return "".join(c if c.isprintable() else "?" for c in name[:64])
+
+
 async def _capture(request, argv: list[str]) -> dict:
     """Run the same receive-only helper as the CLI, retaining the lease until reaped."""
     from anyio import CancelScope
@@ -1191,8 +1231,8 @@ def _measurement(
                 "Sample rate mismatch. Check the radio's supported rates and USB load."
             )
     if dab and data.get("ppm") is None:
-        if data.get("tone") is True:
-            raise ValueError("A steady tone covers this channel. Try another channel.")
+        if reason := _tone_reason(data):
+            raise ValueError(reason)
         if data.get("jumped"):
             raise ValueError(
                 "Several transmitters take turns on this channel. Try another channel."
@@ -1539,17 +1579,28 @@ def make_extension(args, config, manager):
                 return r
 
             @contextmanager
-            def calibration_slot():
-                if not busy.acquire(blocking=False):
-                    raise HTTPException(409, "A calibration is already in progress.")
+            def calibration_slot(kind):
+                request = {}  # what was asked for, for the service log
                 try:
-                    yield
-                except DeviceBusy:
-                    raise HTTPException(409, "Radio already in use.") from None
-                except ValueError as exc:
-                    raise HTTPException(422, str(exc)) from None
-                finally:
-                    busy.release()
+                    if not busy.acquire(blocking=False):
+                        raise HTTPException(409, "A calibration is already in progress.")
+                    try:
+                        yield request
+                    except DeviceBusy:
+                        raise HTTPException(409, "Radio already in use.") from None
+                    except ValueError as exc:
+                        raise HTTPException(422, str(exc)) from None
+                    finally:
+                        busy.release()
+                except HTTPException as exc:
+                    known = getattr(manager, "resolved", {})
+                    service_log.warning(
+                        "%s: %s (HTTP %d)",
+                        _subject(kind, request, known),
+                        exc.detail,
+                        exc.status_code,
+                    )
+                    raise
 
             def power_settings(r, body):
                 bias = body.get("bias_tee")
@@ -1572,8 +1623,9 @@ def make_extension(args, config, manager):
                     manager.leases.release(key, owner, lease)
 
             async def sweep(request: Request):
-                with calibration_slot():
+                with calibration_slot("noise sweep") as asked:
                     body = await _sweep_body(request)
+                    asked.update(body)
                     r = idle_radio(body)
                     plan = _sweep_plan(r, body)
                     power, settings = power_settings(r, body)
@@ -1595,7 +1647,8 @@ def make_extension(args, config, manager):
                     return {"simulated": simulated, "saved": saved, "rows": entries}
 
             async def measure(request: Request, body: dict):
-                with calibration_slot():
+                with calibration_slot("clock measurement") as asked:
+                    asked.update(body)
                     r = idle_radio(body)
                     name = r.spec.name
                     dab, carrier, seconds = _reference(r, body)

@@ -34,6 +34,7 @@ from __future__ import annotations
 import argparse
 import json
 import math
+import time
 from dataclasses import asdict, dataclass
 
 import numpy as np
@@ -46,6 +47,10 @@ AIRSPY_MAX_SECONDS = 10  # at most 30 million native complex samples
 # received the ensemble well.
 PROBE_GAINS = {"airspy": (45.0, 30.0, 15.0), "hackrf": (48.0, 40.0, 30.0)}
 PROBE_SECONDS = 0.15
+SCAN_LEVEL = 0.15  # a channel below this prefix correlation holds no ensemble
+SCAN_TRIES = 3  # channels to measure when the best one gives no usable timing
+SCAN_BUDGET = 60.0  # seconds after which a scan starts no further channel
+USABLE_PPM = 0.2  # largest timing uncertainty that still says something
 PRECISE_FRAMES, PRECISE_PPM = 20, 0.02  # from here the timing is the better value
 TU = 2048  # useful symbol (samples at 2.048 MS/s): 1 kHz carrier spacing
 TG = 504  # cyclic prefix
@@ -94,14 +99,20 @@ class DabResult:
     agree: bool | None  # timing and carrier agree, see agreement()
     tone: bool = False  # every frame was covered by a steady tone
     jumped: int = 0  # frames left out: they arrived over another path
+    tone_hz: float | None = None  # no result, and a narrow line stands here
+
+    @property
+    def usable(self) -> bool:
+        return self.ppm is not None and self.ppm_timing_err <= USABLE_PPM and bool(self.agree)
 
     def to_dict(self) -> dict:
         d = asdict(self)
         for k in ("ppm", "ppm_timing", "ppm_carrier", "ppm_timing_err"):
             if d[k] is not None:
                 d[k] = round(d[k], 3) + 0.0
-        if d["offset_hz"] is not None:
-            d["offset_hz"] = round(d["offset_hz"], 1)
+        for k in ("offset_hz", "tone_hz"):
+            if d[k] is not None:
+                d[k] = round(d[k], 1)
         d["timing_rms"] = None if d["timing_rms"] is None else round(d["timing_rms"], 3)
         d["quality"] = round(d["quality"], 3)
         return {"event": "calibration", "method": "dab", **d}
@@ -130,6 +141,48 @@ def cp_metric(x: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
         e[TG + TU : len(gamma) + TG + TU] - e[TU : len(gamma) + TU]
     )
     return gamma, 2 * np.abs(gamma) / np.maximum(energy, 1e-30)
+
+
+# In a frame that starts at its null symbol: the starts whose window holds no prefix.
+BETWEEN = (
+    np.arange(SYMBOLS - 1)[:, None] * TS + np.arange(TNULL + TG + 40, TNULL + TS - TG - 40, 16)
+).ravel()
+
+
+def _without_tone(
+    gamma: np.ndarray, norm: np.ndarray, between: np.ndarray | None = None
+) -> tuple[np.ndarray, np.ndarray]:
+    """The correlation without what is the same at every start.
+
+    A steady tone repeats itself after any delay, so it adds one constant to
+    the whole correlation. The prefixes of DAB only add peaks, and most starts
+    lie between them: the average of those is the tone. Without this a weak
+    tone in noise scores like a weak ensemble, and a tone inside an ensemble
+    pulls its carrier. `between` names those starts where the frame is known.
+    """
+    if between is None:
+        some = gamma[::16]
+        away = np.abs(some - complex(np.median(some.real), np.median(some.imag)))
+        some = some[away <= np.median(away)]
+    else:
+        some = gamma[between]
+    rest = gamma - some.mean()
+    return rest, norm * np.abs(rest) / np.maximum(np.abs(gamma), 1e-30)
+
+
+def tone_offset(x: np.ndarray) -> float | None:
+    """Where a narrow line stands, in Hz from the centre, or None.
+
+    The bins of noise and of DAB vary around their mean by 11 dB at most, over
+    as many bins as this uses. A line 20 dB over it is something else."""
+    x = _without_dc(x[: int(0.25 * RATE)])
+    if len(x) < TS:
+        return None
+    power = np.abs(np.fft.fft(x * np.hanning(len(x)))) ** 2
+    peak = int(np.argmax(power))
+    if power[peak] < 100 * power.mean():
+        return None
+    return float(np.fft.fftfreq(len(x), 1 / RATE)[peak])
 
 
 def null_starts(x: np.ndarray) -> list[int]:
@@ -222,6 +275,7 @@ def measure(x: np.ndarray, freq: float, rate: float = RATE) -> DabResult:
         gamma, norm = cp_metric(x[n0 : n0 + FRAME + 40])
         if _continuous_tone(norm):
             continue
+        gamma, norm = _without_tone(gamma, norm, BETWEEN)
         nulls.append(n0)
         for sym in range(SYMBOLS):
             k = TNULL + sym * TS
@@ -234,10 +288,12 @@ def measure(x: np.ndarray, freq: float, rate: float = RATE) -> DabResult:
     q = float(np.median(quality)) if quality else 0.0
     margin = 200
     usable = [n0 for n0 in nulls if n0 + TNULL - margin >= 0 and n0 + TNULL + TS + margin <= len(x)]
-    if len(usable) < 2 or q < 0.15:
+    if len(usable) < 2 or q < SCAN_LEVEL:
+        line = tone_offset(x)
         return DabResult(
             freq, None, None, None, None, len(nulls), len(phases), None, None, q, None,
             tone=bool(starts) and not nulls,
+            tone_hz=None if line is None else freq + line,
         )  # fmt: skip
     p0 = usable[0] + TNULL
     ref = _without_dc(x[p0 : p0 + TS])
@@ -349,9 +405,10 @@ def _continuous_tone(norm: np.ndarray) -> bool:
 
 def scan_score(x: np.ndarray) -> float:
     """How DAB-like a short recording is: median prefix correlation at symbol peaks."""
-    _, norm = cp_metric(x)
+    gamma, norm = cp_metric(x)
     if len(norm) < TS * 4 or _continuous_tone(norm):
         return 0.0
+    _, norm = _without_tone(gamma, norm)
     n = len(norm) // TS
     peaks = [norm[i * TS : (i + 1) * TS].max() for i in range(n)]
     return float(np.median(peaks))
@@ -440,20 +497,37 @@ def cmd_dab(args) -> int:
     def score(ch, gain):
         return round(scan_score(grab(channel_hz(ch), PROBE_SECONDS, gain)), 3)
 
+    def capture(ch):
+        # Weak signals need the highest gain, strong ones overload the radio there.
+        gain = gains[0] if len(gains) == 1 else max(gains, key=lambda g: score(ch, g))
+        return ch, gain, measure(grab(channel_hz(ch), seconds, gain), channel_hz(ch))
+
+    def rank(taken):
+        r = taken[2]
+        return r.usable, r.ppm is not None, -(r.ppm_timing_err or 0.0)
+
     scores = {}
+    candidates = [channel]
+    started = time.monotonic()
     if names:
         # A pass over Band III takes about 40 s on a HackRF: at most two.
         for gain in dict.fromkeys((gains[0], gains[-1])):
             scores = {ch: score(ch, gain) for ch in names}
-            channel = max(scores, key=scores.get)
-            if scores[channel] >= 0.15:
+            candidates = [ch for ch in names if scores[ch] >= SCAN_LEVEL]
+            if candidates:
                 break
         else:
             raise SystemExit("error: no DAB ensemble found (antenna for Band III connected?)")
-    # Weak signals need the highest gain, strong ones overload the radio there.
-    gain = gains[0] if len(gains) == 1 else max(gains, key=lambda g: score(channel, g))
-    freq = channel_hz(channel)
-    result = measure(grab(freq, seconds, gain), freq)
+        candidates = sorted(candidates, key=scores.get, reverse=True)[:SCAN_TRIES]
+    taken = []
+    for ch in candidates:
+        # The best score can belong to a channel without a usable ensemble.
+        if taken and time.monotonic() - started > SCAN_BUDGET:
+            break
+        taken.append(capture(ch))
+        if taken[-1][2].usable:
+            break
+    channel, gain, result = max(taken, key=rank)
     out = {
         **result.to_dict(),
         "device": args.device,
@@ -464,6 +538,8 @@ def cmd_dab(args) -> int:
         out["gain"] = gain
     if scores:
         out["scan"] = scores
+    if passed := [ch.upper() for ch, _, _ in taken if ch != channel]:
+        out["passed_over"] = passed
     print(json.dumps(out))
     return 0 if result.ppm is not None else 1
 

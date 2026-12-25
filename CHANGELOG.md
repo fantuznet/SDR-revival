@@ -28,6 +28,15 @@ cut one: [docs/releasing.md](docs/releasing.md).
   pulsed and a drifting signal.
 - **Demo website: link previews** with a picture and a text for every page, an
   icon, and a page of its own for addresses that do not exist.
+- **Fox hunt: bearings from a direction finder.** Name a KrakenSDR or a Doppler
+  unit with the Agrelo serial format in the stations file, and the panel takes
+  its bearings with one click or keeps taking them while you drive. Tested
+  against stand-ins, not with a real unit
+  ([docs/tracks.md](docs/tracks.md#bearings-from-a-direction-finder),
+  [#288](https://github.com/fantuznet/SDR-revival/issues/288)).
+- **Clock reference: read by itself.** A free HackRF or Airspy is read shortly
+  after it is plugged in and when the panel opens, so the state is no longer
+  unknown until someone presses **Probe** ([#292](https://github.com/fantuznet/SDR-revival/issues/292)).
 
 ### Changed
 
@@ -49,6 +58,11 @@ cut one: [docs/releasing.md](docs/releasing.md).
   TDOA fix; the fixes near the fox's frequency are listed as intended.
 - **Ham info** shows how many APRS packets the log holds instead of
   `[object Object]`.
+- **DAB+ clock check: a steady tone no longer passes for an ensemble** or pulls
+  the result of a real one. If the strongest channel gives no usable result,
+  the scan tries the next two, and a message names the tone's frequency ([#301](https://github.com/fantuznet/SDR-revival/issues/301)).
+- **Failed calibrations** leave one line with the reason in the service log
+  ([#306](https://github.com/fantuznet/SDR-revival/issues/306)).
 - **Architecture drawing** no longer says that the box never transmits:
   transmitting is off by default and has a guard, but it exists.
 - **Demo website:** the overview no longer calls all its places made up, and

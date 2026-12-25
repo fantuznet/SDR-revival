@@ -8,7 +8,7 @@ dashboard, next to the ADS-B receivers, GPS, TDOA and Gadgets panels.
 | --- | --- | --- |
 | **Decoded** (live feed, Overview page) | every decode with what it is, its sender, signal level, radio and frequency, how often heard, which other stations heard it | `meta` of `/api/feed` and `/api/events` |
 | **Tracks** | every sender in a time window, its timeline and levels per station, and the links between senders | `GET /api/tracks`, `GET /api/tracks/one` |
-| **Fox hunt** | a live level meter with a beep, measured levels by place, bearing lines and their crossing, and what else the box saw on that frequency | `GET /api/fox`, `POST /api/fox/reading` |
+| **Fox hunt** | a live level meter with a beep, measured levels by place, bearing lines and their crossing, and what else the box saw on that frequency | `GET /api/fox`, `POST /api/fox/reading`, `POST /api/fox/bearing` |
 | **Gadgets** | the sensor bestiary and the signal hunter (with what a decoder made of each burst) | `GET /api/gadgets` |
 
 Everything is worked out on the box from the message store and the
@@ -130,6 +130,45 @@ its frequency to the meter.
 In the last metres the meter saturates: add an attenuator, or turn so your
 body shields the antenna and listen for the dip.
 
+### Bearings from a direction finder
+
+None of the box's own radios can measure a direction by itself. If you have a
+unit that can, name it in the stations file and the panel gets two more
+controls: **Take bearing** averages four seconds and keeps the result as a
+reading, and **keep taking bearings** does so by itself whenever the bearing
+turns by 5°, the unit moves by 30 m or five minutes have passed.
+
+```yaml
+# a KrakenSDR: its address (port 8081 unless you give another)
+direction_finder: {kraken: 192.168.1.30}
+```
+
+```yaml
+# a Doppler unit with the Agrelo serial format, %BBB/Q
+direction_finder: {serial: /dev/ttyUSB0, baud: 4800, heading: 90}
+```
+
+| Setting | Meaning |
+| --- | --- |
+| `heading` | How the antenna is mounted: degrees added to every bearing, for example 90 when its front points east |
+| `min_quality` | Weaker bearings are left out. Default 3 for a KrakenSDR (its confidence in dB) and 4 for a Doppler unit (0 is poor, 8 or 9 is best) |
+| `baud` | Speed of the serial port, 4800 unless you give another |
+
+- **KrakenSDR:** choose the output format **Kraken App** in its web page and
+  tune one of its channels within 50 kHz of the fox. The bearing against north
+  is its bearing plus the heading it reports. If it reports no position, the
+  reading gets the box's own.
+- **Doppler unit:** Linux only, and the `sdr` user needs access to the port:
+  `sudo usermod -aG dialout sdr`, then restart sdrbox. A GPS on the same line
+  (`$GPRMC`) gives the place, and the heading while you drive.
+- A reading is refused, with the reason, when no new bearing arrives, all are
+  weak, or they differ by more than 30°.
+- An automatic run ends after two hours or 300 readings.
+- The box only reads. It sends nothing to the unit.
+
+Tested against a stand-in web page written like the KrakenSDR software writes
+it, and a stand-in serial line. No real unit has been tried yet.
+
 ### Level by place
 
 For a walking hunt with an omnidirectional antenna, leave **Bearing** blank.
@@ -197,10 +236,8 @@ for a single survey reading.
 - [AIS-catcher](https://github.com/jvde-github/AIS-catcher)'s web view shows
   signal level and ppm per ship; its `signalpower` is what the feed shows.
 - [KrakenSDR](https://github.com/krakenrf/krakensdr_doa) draws bearing lines
-  from several places on a map and intersects them; the fox hunt does the
-  same with bearings taken by hand, without a coherent receiver.
+  from several places on a map and intersects them. The fox hunt does the
+  same with bearings taken by hand, or [from such a receiver](#bearings-from-a-direction-finder).
 - PortaPack Mayhem's Fox Hunt / Level apps are the model for the meter and
   its beep.
 
-Automatic bearings from a Doppler or coherent receiver remain a
-[separate follow-up](https://github.com/fantuznet/SDR-revival/issues/114).
