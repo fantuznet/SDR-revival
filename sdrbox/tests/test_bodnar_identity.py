@@ -77,3 +77,30 @@ def test_matched_handle_allows_identify_on_same_fd(monkeypatch):
         patch.setattr(bodnar.os, "close", lambda fd: calls.append((fd, "closed")))
         bodnar.identify(clock(), 1)
     assert calls == [(68, 0x80084803), (68, 0x81004808), (68, 0xC03C4806), (68, "closed")]
+
+
+@pytest.mark.parametrize(("opened", "ok"), [(b"0000000000", True), (b"AB123", False)])
+def test_an_only_clock_must_match_the_open_handle(monkeypatch, opened, ok):
+    """The USB list shows no usable serial: the open handle must show the same one."""
+    import fcntl
+
+    unit, sent = clock("0000000000"), []
+
+    def ioctl(fd, request, buffer, *args):
+        if request == 0x80084803:
+            return struct.pack("=IHH", 3, 0x1DD2, 0x2210)
+        if request == 0x81004808:
+            return opened.ljust(len(buffer), b"\0")
+        sent.append(buffer[1:3])
+        return len(buffer)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(fcntl, "ioctl", ioctl)
+        patch.setattr(bodnar.os, "open", lambda path, flags: 68)
+        patch.setattr(bodnar.os, "close", lambda fd: None)
+        if ok:
+            bodnar.identify(unit, 1, only_clock=lambda: [unit])
+        else:
+            with pytest.raises(bodnar.BodnarError, match="identity changed"):
+                bodnar.identify(unit, 1, only_clock=lambda: [unit])
+    assert len(sent) == ok

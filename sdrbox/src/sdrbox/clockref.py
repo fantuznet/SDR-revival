@@ -1147,8 +1147,11 @@ class ClockExtension(Extension):
         ask = body.get("ask", False)
         if set(body) - {"serial", "ask"} or not isinstance(ask, bool):
             raise ClockError("Supply a USB serial number and an optional boolean ask.", 422)
-        if not isinstance(serial, str) or not bodnar.usable_serial(serial):
-            raise ClockError("Supply a valid, nonzero USB serial number.", 422)
+        # 0000000000 names no clock: only the one clock of its model is asked.
+        if not isinstance(serial, str) or not (
+            bodnar.usable_serial(serial) or re.fullmatch(r"0{1,40}", serial)
+        ):
+            raise ClockError("Supply the clock's USB serial number.", 422)
         if self.is_simulated():
             raise ClockError("Simulated radios: no GPS clock is sampled.", 403)
         if not self._gpsdo_lock.acquire(blocking=False):
@@ -1170,7 +1173,9 @@ class ClockExtension(Extension):
             device = select(serial)
             if ask and not bodnar.can_query_receiver(device):
                 raise ClockError("This clock cannot be queried for receiver data.", 422)
-            result = bodnar.telemetry(device, self.bodnar_opener, ask=ask)
+            result = bodnar.telemetry(
+                device, self.bodnar_opener, ask=ask, finder=self.bodnar_finder
+            )
             if select(serial) != device:
                 raise ClockError("GPS clock changed while sampling. Refresh and try again.")
             return result
@@ -1186,10 +1191,11 @@ class ClockExtension(Extension):
             self._gpsdo_lock.release()
 
     def gpsdo_change(self, body: dict) -> dict:
-        allowed = {"serial", "f1", "f2", "out1", "out2", "drive_ma", "dry_run", "confirm_drive"}
+        flags = ("dry_run", "confirm_drive", "only_clock")
+        allowed = {"serial", "f1", "f2", "out1", "out2", "drive_ma", *flags}
         if not body or set(body) - allowed:
             raise ClockError(f"Send only {', '.join(sorted(allowed))}.", 422)
-        for key in ("dry_run", "confirm_drive"):
+        for key in flags:
             if key in body and not isinstance(body[key], bool):
                 raise ClockError(f"{key} must be true or false.", 422)
         try:
@@ -1229,6 +1235,7 @@ class ClockExtension(Extension):
                     feeds=self.gpsdo_conf.feeds,
                     dry_run=body.get("dry_run", False),
                     confirm_drive=body.get("confirm_drive", False),
+                    only_clock=self.bodnar_finder if body.get("only_clock") else None,
                     opener=self.bodnar_opener,
                 )
             finally:
