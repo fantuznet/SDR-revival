@@ -303,6 +303,57 @@ def test_hub_restarts_and_reports_missing_program(tmp_path, monkeypatch):
     assert hub.summary()["restarts"] == 1
 
 
+def test_hub_backs_off_from_the_start_again_after_a_long_run(tmp_path):
+    hub = adsb.Hub(["sh", "-c", "exit 3", str(tmp_path / "j")])
+    now = 0.0
+    for _ in range(6):  # crashes in a row: longer and longer waits
+        hub.ensure(now)
+        hub.proc.wait(5)
+        hub.ensure(now + 1)
+        assert hub.proc is None
+        now += 100
+    assert hub._next_try - (now - 100 + 1) == 60
+    hub.argv = ["sleep", "60", str(tmp_path / "j")]
+    hub.ensure(now)
+    hub.ensure(now + 3600)  # an hour without trouble
+    hub.proc.kill()
+    hub.proc.wait(5)
+    hub.ensure(now + 3601)
+    assert hub._next_try - (now + 3601) == 4  # as after a first crash
+    assert hub.restarts == 7  # the count the panel shows goes on
+
+
+def test_extension_reports_a_map_without_traffic(tmp_path, monkeypatch):
+    from sdrbox.commands import Settings
+    from sdrbox.inventory import SimulatedBackend
+    from sdrbox.manager import Manager
+
+    path = tmp_path / "s.yaml"
+    path.write_text(TWO)
+    conf = cfg.load(path)
+    mgr = Manager(conf, SimulatedBackend([]), Settings(data_dir=tmp_path, demo=True))
+    ext = adsb.make_extension(None, conf, mgr)
+    assert ext.payload()["map"]["state"] == "simulated"
+    monkeypatch.setattr(type(ext), "simulated", False)
+    assert ext.payload()["map"] == {
+        "state": "unknown",
+        "port": 8078,
+        "aircraft": None,
+        "problem": None,
+    }
+    ext.map.state = "no data"
+    assert ext.payload()["map"]["state"] == "no data"
+    (result,) = ext.health()
+    assert result.status == "WARN" and "06-adsb.sh" in result.detail
+    ext.map.state = "off"
+    assert ext.health() == []
+    merged = adsb.live_json_dir(mgr.settings, adsb.HUB_NAME)
+    assert ext.merged_messages() is None
+    merged.mkdir(parents=True)
+    (merged / "aircraft.json").write_text('{"now": 1, "messages": 812, "aircraft": []}')
+    assert ext.merged_messages() == 812
+
+
 def test_hub_stops_an_unterminated_output_flood(tmp_path):
     hub = adsb.Hub(
         [

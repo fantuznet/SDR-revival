@@ -351,6 +351,13 @@ if [[ $WANT_DOCKER == 1 ]] && booted && have docker \
   openwebrx_bridge_login
 fi
 
+# The same for the aircraft map (06-adsb.sh starts it, when it is wanted).
+if [[ $WANT_DOCKER == 1 ]] && booted && have docker \
+   && [[ -n $(docker ps -aq --filter name='^tar1090$' --filter label=com.docker.compose.project 2>/dev/null) ]]; then
+  info "Checking the aircraft map against adsb/docker-compose.yml"
+  adsb_map_apply ../adsb || warn "Could not update the aircraft map; by hand: sudo ./scripts/06-adsb.sh"
+fi
+
 if [[ $WANT_EXTRAS == 1 ]]; then
   info "Components for the $PLATFORM platform (sdrbox/src/sdrbox/components.txt)"
   # Best effort: a component that fails (a download, say) is reported, the
