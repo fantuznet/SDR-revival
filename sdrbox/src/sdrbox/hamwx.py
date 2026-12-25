@@ -175,7 +175,7 @@ def radio_stats(
     lines = tail_lines(aprs_log)
     if lines:
         res = aprs.stations(lines, None)
-        out["aprs"] = {"stations": res["stations"], "packets": res["packets"]}
+        out["aprs"] = {"stations": res["stations"], "packets": sum(res["packets"].values())}
     return out or None
 
 

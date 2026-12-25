@@ -3,6 +3,7 @@
 import json
 import math
 import time
+from datetime import UTC, datetime
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -201,10 +202,16 @@ def test_one_sender_timeline(tmp_path):
     assert ["speed", "7.5 kn"] in res["facts"]
 
 
-def _app(tmp_path, monkeypatch, store, catches=()):
+def _iso(t):
+    return datetime.fromtimestamp(t, UTC).isoformat().replace("+00:00", "Z")
+
+
+def _app(tmp_path, monkeypatch, store, catches=(), fixes=()):
     hunt = tmp_path / "data" / "hunt"
     hunt.mkdir(parents=True)
     (hunt / "hunt.jsonl").write_text("".join(json.dumps(c) + "\n" for c in catches))
+    log = tmp_path / "fixes.jsonl"
+    log.write_text("".join(json.dumps(f) + "\n" for f in fixes))
     st = Station("adsb", "rtl", "decoder", freq=1090_000_000, decoder="readsb")
     cfg = Config(devices={"rtl": DeviceSpec("rtl", {})}, stations={"adsb": st})
     monkeypatch.setenv("SDRBOX_LOCATION_FILE", str(tmp_path / "nowhere.yaml"))
@@ -218,7 +225,7 @@ def _app(tmp_path, monkeypatch, store, catches=()):
     app = FastAPI()
     exts = []
     for mod in (tracks, foxhunt):
-        ext = mod.make_extension(SimpleNamespace(), cfg, manager)
+        ext = mod.make_extension(SimpleNamespace(tdoa_fixes=str(log)), cfg, manager)
         ext.routes(app)
         exts.append(ext)
     return TestClient(app), manager, exts
@@ -337,7 +344,13 @@ def test_fox_api_readings_estimate_related_export(tmp_path, monkeypatch):
         {"time": now - 3, "freq": 433.9e6, "snr_db": 15, "summary": "OOK"},
         {"time": now - 3, "freq": 868e6},
     ]
-    client, _m, _ = _app(tmp_path, monkeypatch, store, catches)
+    fixes = [  # as `sdrdsp tdoa` logs them: the time is text
+        {"time": _iso(now - 7200), "lat": 47.1, "lon": 8.1, "frequency": 433.92e6},
+        {"time": _iso(now - 2), "lat": 47.0, "lon": 8.0, "frequency": 433.92e6, "sigma_m": 12},
+        {"time": _iso(now - 2), "lat": 47.0, "lon": 8.0, "frequency": 868e6},
+        {"time": "yesterday", "lat": 47.0, "lon": 8.0},
+    ]
+    client, _m, _ = _app(tmp_path, monkeypatch, store, catches, fixes)
     assert client.get("/api/fox").json()["readings"] == []
     fox = (47.0, 8.0)
     for b0 in (0, 120):
@@ -364,6 +377,7 @@ def test_fox_api_readings_estimate_related_export(tmp_path, monkeypatch):
     assert abs(v["readings"][0]["to_estimate_m"] - 700) < 20
     assert [c["freq"] for c in v["related"]["catches"]] == [433.9e6]
     assert v["related"]["decodes"][0]["ident"] == "3"
+    assert [(f["sigma_m"], round(f["time"] - now)) for f in v["related"]["tdoa"]] == [(12, -2)]
     assert client.post("/api/fox/reading", json={"hunt": "../x", "freq": 1e6}).status_code == 400
     assert client.post("/api/fox/reading", json={"hunt": "park"}).status_code == 400
     empty = client.post("/api/fox/reading", json={"hunt": "park", "freq": 1e6, "radio": "rtl"})

@@ -11,7 +11,20 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 ## [Unreleased]
 
-- Nothing yet.
+### Changed
+
+- **Demo website: every panel of the dashboard replay has something to show.**
+  The recording now starts from a made-up day of traffic and an owner's first
+  evening (antenna surveys, calibrations, a GPS fix, a fox hunt). The replay
+  gains the Map, Transmit and touch-screen pages, a running live spectrum and
+  working self-tests, and its clock stays at the moment of the recording.
+
+### Fixed
+
+- **Fox hunt** no longer fails with a server error once the box has logged a
+  TDOA fix; the fixes near the fox's frequency are listed as intended.
+- **Ham info** shows how many APRS packets the log holds instead of
+  `[object Object]`.
 
 ## [0.23.0] - 2026-12-25
 

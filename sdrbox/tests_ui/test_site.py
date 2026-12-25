@@ -65,7 +65,11 @@ def open_page(site, request):
         pg.on("pageerror", lambda e: errors.append(str(e)))
         pg.route(
             "https://tile.openstreetmap.org/**",
-            lambda route: route.fulfill(body=BLANK_PNG, content_type="image/png"),
+            lambda route: route.fulfill(
+                body=BLANK_PNG,
+                content_type="image/png",
+                headers={"Access-Control-Allow-Origin": "*"},  # as the real one: Map reads them
+            ),
         )
 
         def go(path):
@@ -147,6 +151,62 @@ def test_dashboard_replay_is_the_real_page(open_page):
     expect(pg.locator("#devices")).to_be_hidden()
 
 
+@pytest.mark.parametrize(
+    "page, shows",
+    [
+        ("index", {"#devices .card": 6, "#stations tr": 5}),
+        ("decode", {"#sn-grid > *": 8, "#tt-carriers tr": 4}),
+        (
+            "track",
+            {"#fx-related *": 1, "#gd-catches tr": 5, "#tk-catches tr": 2, "#tk-table tr": 20},
+        ),
+        ("spectrum", {"#rm-sites tr": 2, "#sv-list tr": 3, "#r3-compass svg": 1}),
+        ("ham", {"#hw-body table": 2}),
+        ("lab", {"#wb-caps tr[data-id]": 3}),
+        ("system", {"#sy-bt tr": 2}),
+        ("map", {}),
+        ("tx", {"#off-why li": 3}),
+        ("kiosk", {}),
+    ],
+)
+def test_dashboard_pages_find_every_answer(open_page, page, shows):
+    """No panel asks for something that tools/site_record.py did not record."""
+    pg = open_page(f"dashboard/{page}.html")
+    for selector, least in shows.items():
+        expect(pg.locator(selector).nth(least - 1)).to_be_attached(timeout=15_000)
+    pg.wait_for_timeout(3000)
+    assert pg.evaluate("[...window.SDRBOX_MISSING]") == []
+    expect(pg.locator("body")).not_to_contain_text("not in this recording")
+    expect(pg.locator("body")).not_to_contain_text("[object Object]")
+
+
+def test_dashboard_replay_keeps_the_time_of_the_recording(open_page, site):
+    """Months later the panels still say "3 min ago", and go on after the last frame."""
+    rec = json.loads((site["dir"] / "data" / "dashboard.json").read_text())
+    pg = open_page("dashboard/")
+    assert abs(pg.evaluate("Date.now() / 1000") - rec["started"]) < 60
+    assert abs(pg.evaluate("new Date().getTime() / 1000") - rec["started"]) < 60
+    assert pg.evaluate("new Date(0).getTime()") == 0
+    pg.evaluate("document.getElementById('replay-speed').value = '4'")
+    pg.locator("#replay-speed").dispatch_event("change")
+    pg.wait_for_function(f"Date.now() / 1000 > {rec['started'] + rec['frames'][-1]['t'] + 8}")
+    newest = pg.evaluate(
+        "fetch('/api/feed?limit=60').then(r => r.json())"
+        ".then(f => Date.now() / 1000 - Math.max(...f.map(m => m.received)))"
+    )
+    assert newest < rec["frames"][-1]["t"] + 5
+
+
+def test_dashboard_replay_plays_the_live_spectrum_and_self_tests(open_page):
+    pg = open_page("dashboard/spectrum.html")
+    expect(pg.locator("#sp-go")).to_have_text("Retune", timeout=15_000)
+    expect(pg.locator("#sp-info")).to_contain_text("simulated", timeout=10_000)
+    pg.goto(pg.url.replace("spectrum.html", "decode.html"))
+    pg.locator("#tt-demo").click(timeout=10_000)
+    expect(pg.locator("#replay-notice")).to_contain_text("Recorded answer")
+    expect(pg.locator("#tt-demores")).to_contain_text("Decoder works")
+
+
 def test_dashboard_lab_replays_capture_waterfall(open_page):
     pg = open_page("dashboard/lab.html")
     pg.locator("#wb-caps tr[data-id]").first.click(timeout=10_000)
@@ -160,9 +220,6 @@ def test_dashboard_spectrum_replays_rfmap_demo(open_page):
     """The replay keeps the empty real view and explicit demo town distinct."""
     pg = open_page("dashboard/spectrum.html")
     expect(pg.locator('#pages a[data-page="spectrum"]')).to_have_attribute("aria-current", "page")
-    expect(pg.locator("#rm-summary")).to_contain_text("no map yet", timeout=10_000)
-
-    pg.locator("#rm-demo").check()
     expect(pg.locator("#rm-note")).to_contain_text("Made-up demo town", timeout=10_000)
     expect(pg.locator("#rm-summary")).to_contain_text("score at map centre")
     assert pg.locator("#rm-sites tr").count() > 1

@@ -2175,5 +2175,7 @@
   // The map is computed on demand (Show, or a change of band), not on every
   // live update: the first time the panel appears it shows the default band.
   let started = false;
+  // The demo website has no open data of a real place: begin with the made-up town.
+  if (window.SDRBOX_REPLAY) $("rm-demo").checked = true;
   sdrbox.panels.push({ render() { if (!started) { started = true; loadBasemap(); load(); } } });
 })();

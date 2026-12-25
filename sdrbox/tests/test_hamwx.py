@@ -234,6 +234,18 @@ def test_saved_offline_and_simulated_passes_do_not_call_satnogs(tmp_path, monkey
     assert client.post("/api/hamwx/downlinks/25544").status_code == 403
 
 
+def test_aprs_packets_are_counted_not_listed_by_kind(tmp_path):
+    pytest.importorskip("sdrdsp.inventions.aprs")
+    log = tmp_path / "packets.log"
+    log.write_text(
+        "[0.5] N0CALL-9>APRS,WIDE1-1:!4630.00N/00700.00E>Car\n"
+        "[0.4] N0CALL-9>APRS,WIDE1-1:!4630.10N/00700.00E>Car\n"
+        "[0.4] N0STA>APRS:>On the air\n"
+    )
+    stats = hamwx.radio_stats(tmp_path / "none", log, time.time())
+    assert stats["aprs"] == {"stations": 2, "packets": 3}
+
+
 def test_directory_snapshot_uses_the_same_recent_wspr_window(tmp_path, monkeypatch):
     from datetime import UTC, datetime
 

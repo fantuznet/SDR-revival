@@ -18,7 +18,7 @@
     ["map", "Map", "Everything decoded with a position, on a map"],
     ["tx", "Transmit", "Transmit (HackRF, bladeRF; licensed amateurs)"],
   ];
-  // The demo website replays the dashboard from files: page.html, no Map or Transmit.
+  // The demo website replays the dashboard from files: page.html.
   const files = !!window.SDRBOX_REPLAY;
   const last = location.pathname.replace(/\/+$/, "").split("/").pop().replace(/\.html$/, "");
   const known = PAGES.some(([k]) => k === last);
@@ -60,7 +60,7 @@
   }
   if (nav) {
     nav.setAttribute("aria-label", "Pages");
-    nav.innerHTML = PAGES.filter(([k]) => !(files && (k === "map" || k === "tx"))).map(([k, label, title]) =>
+    nav.innerHTML = PAGES.map(([k, label, title]) =>
       `<a href="${href(k)}" data-page="${k}" title="${title}"${k === "map" ? ' id="map-link"' : ""}${k === "tx" ? ' id="tx-link"' : ""}${k === current ? ' aria-current="page"' : ""}${k === "tx" && current !== "tx" ? " hidden" : ""}>${label.replace("&", "&amp;")}</a>`).join("");
   }
 
@@ -97,7 +97,7 @@
     },
   };
   // The map page has no status stream: ask once whether to show Transmit.
-  if (current === "map" && !files) {
+  if (current === "map") {
     fetch("/api/tx").then((r) => r.ok ? r.json() : null).then((j) => j && window.sdrboxNav.transmit(j.console)).catch(() => {});
   }
 })();
