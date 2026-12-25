@@ -91,6 +91,16 @@ cut one: [docs/releasing.md](docs/releasing.md).
   the scan tries the next two, and a message names the tone's frequency ([#301](https://github.com/fantuznet/SDR-revival/issues/301)).
 - **Failed calibrations** leave one line with the reason in the service log
   ([#306](https://github.com/fantuznet/SDR-revival/issues/306)).
+- **Radio self-test** (`radio-check`) can pass on a healthy radio. It refuses a
+  station with sound instead of measuring it, no longer counts the normal DC
+  spike of a HackRF or bladeRF as a fault, says `unknown` when the carrier is too
+  weak to tell, and in a live run tunes beside the 100 MHz reference instead of
+  onto it. Tested on made-up signals
+  ([docs/inventions.md](docs/inventions.md#radio-check),
+  [#313](https://github.com/fantuznet/SDR-revival/issues/313)).
+- **APRS: packets received too loud or too quiet** keep their audio level. Dire
+  Wolf prints a warning between the level and such a packet, which lost it
+  ([#313](https://github.com/fantuznet/SDR-revival/issues/313)).
 - **RF map: Austrian stations** listed under two names no longer show both,
   which kept the FM station finder from matching them by name.
 - **RF map docs** no longer say that power lines dominate on short wave: the

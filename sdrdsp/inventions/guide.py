@@ -112,7 +112,7 @@ FREQS: dict[str, list[tuple[float, str]]] = {
     ],
     "johnson-noise": [(100e6, "any frequency: a 50 ohm terminator on the input, nothing else")],
     "radio-check": [
-        (100e6, "the 10th harmonic of the 10 MHz GPSDO, recorded 200 kHz off-centre"),
+        (99.8e6, "the 10th harmonic of the 10 MHz GPSDO, 200 kHz above the centre"),
         (144.3e6, "or the HackRF transmitting into the Airspy through 60 dB of attenuators"),
     ],
     "gain-linearity": [(144.3e6, "a carrier stepped by an attenuator, e.g. 144.3 MHz")],

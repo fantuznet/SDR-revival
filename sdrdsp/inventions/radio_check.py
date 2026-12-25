@@ -14,8 +14,10 @@ From that one recording this module measures what a datasheet promises:
 - the DC spike and other spurs above the noise floor;
 - clipping, when the gain is too high.
 
-Each check says pass or warn, so the same recording made every month
-shows a radio that is ageing or a cable that is failing.
+Each check says pass or warn, or unknown when the carrier was too weak to
+tell the radio from the noise, so the same recording made every month shows
+a radio that is ageing or a cable that is failing. A station that carries
+sound is refused: its own modulation would be measured, not the radio.
 """
 
 from __future__ import annotations
@@ -41,7 +43,9 @@ META = {
     ],
 }
 
-LIMITS = {"ppm": 2.0, "image_rejection_db": 30.0, "dc_spike_db": 20.0, "phase_noise_10k": -80.0}
+LIMITS = {"ppm": 2.0, "image_rejection_db": 30.0, "dc_spike_dbfs": -20.0, "phase_noise_10k": -80.0}
+
+CLEAN_SHARE = 0.5  # of the power within 100 kHz of a carrier that is the carrier itself
 
 
 def spectrum(x: np.ndarray, rate: float, nfft: int = 65536) -> tuple[np.ndarray, np.ndarray, float]:
@@ -60,6 +64,11 @@ def spectrum(x: np.ndarray, rate: float, nfft: int = 65536) -> tuple[np.ndarray,
 def _band_power(f, p, centre, half):
     sel = np.abs(f - centre) <= half
     return float(p[sel].sum()) if sel.any() else 0.0
+
+
+def _grade(good: bool, buried: bool | None = False) -> str:
+    """pass or warn; unknown when the noise, not the radio, set a bad figure."""
+    return "pass" if good else "unknown" if buried else "warn"
 
 
 def check(x: np.ndarray, rate: float, centre: float = 0.0, ref_hz: float | None = None) -> dict:
@@ -83,6 +92,14 @@ def check(x: np.ndarray, rate: float, centre: float = 0.0, ref_hz: float | None 
     carrier = _band_power(f, p, f[k], 4 * df) / bins
     if not floor > 0 or carrier < 100 * floor / bins:
         raise ValueError("no clear carrier in the recording: is the generator on and off-centre?")
+    # Modulation spreads a signal over far more than the line of a carrier.
+    around = (np.abs(f - f[k]) < 100e3) & (np.abs(f) > 20 * df) & (np.abs(f + off) > 20 * df)
+    share = carrier * bins / max(float((p[around] - floor).sum()), 1e-30)
+    if share < CLEAN_SHARE:
+        raise ValueError(
+            f"the strongest signal, {off / 1e3:+.0f} kHz from the centre, is not a clean carrier "
+            "(a station with sound or data?): use a generator or a harmonic of the GPSDO"
+        )
     out = {
         "carrier_offset_hz": off,
         "carrier_dbfs": 10 * math.log10(max(carrier, 1e-30)),
@@ -102,12 +119,15 @@ def check(x: np.ndarray, rate: float, centre: float = 0.0, ref_hz: float | None 
     if image < 4 * img_floor:  # lost in the noise: report the bound
         out["image_rejection_db"] = 10 * math.log10(carrier / img_floor)
         out["image_below_noise"] = True
-    checks["image_rejection_db"] = (
-        "pass" if out["image_rejection_db"] >= LIMITS["image_rejection_db"] else "warn"
+    checks["image_rejection_db"] = _grade(
+        out["image_rejection_db"] >= LIMITS["image_rejection_db"], out.get("image_below_noise")
     )
     dc = float(p[np.abs(f) <= 2 * df].max())
     out["dc_spike_db"] = 10 * math.log10(max(dc / floor, 1e-30))
-    checks["dc_spike_db"] = "pass" if out["dc_spike_db"] <= LIMITS["dc_spike_db"] else "warn"
+    # Every zero-IF radio (HackRF, bladeRF) has a DC spike far above the noise of
+    # one bin. It is a fault when it takes up the converter's range.
+    out["dc_spike_dbfs"] = 10 * math.log10(max(dc, 1e-30))
+    checks["dc_spike_dbfs"] = _grade(out["dc_spike_dbfs"] <= LIMITS["dc_spike_dbfs"])
     pn = {}
     for o in (1e3, 1e4, 1e5):
         if abs(off) + o < rate / 2 * 0.9 and o > 8 * df:
@@ -116,8 +136,9 @@ def check(x: np.ndarray, rate: float, centre: float = 0.0, ref_hz: float | None 
             pn[f"{int(o / 1e3)}k"] = 10 * math.log10(max(level / enbw / carrier, 1e-30))
     out["phase_noise_dbc_hz"] = pn
     if "10k" in pn:
-        checks["phase_noise_10k"] = "pass" if pn["10k"] <= LIMITS["phase_noise_10k"] else "warn"
-        if pn["10k"] < out["noise_floor_dbfs_hz"] - out["carrier_dbfs"] + 3:
+        buried = pn["10k"] < out["noise_floor_dbfs_hz"] - out["carrier_dbfs"] + 3
+        checks["phase_noise_10k"] = _grade(pn["10k"] <= LIMITS["phase_noise_10k"], buried)
+        if buried:
             out["phase_noise_note"] = (
                 "at the noise floor: a stronger carrier would show the real figure"
             )
@@ -142,7 +163,10 @@ def check(x: np.ndarray, rate: float, centre: float = 0.0, ref_hz: float | None 
     out["clipped_percent"] = 100 * clip
     checks["clipping"] = "pass" if clip < 1e-4 else "warn"
     out["checks"] = checks
-    out["verdict"] = "pass" if all(v == "pass" for v in checks.values()) else "warn"
+    found = set(checks.values())
+    out["verdict"] = "warn" if "warn" in found else "incomplete" if "unknown" in found else "pass"
+    if out["verdict"] == "incomplete":
+        out["hint"] = "the noise hides what is marked unknown: use a stronger carrier"
     return out
 
 
@@ -199,5 +223,6 @@ def run(path: str, opts: dict) -> dict:
     ref = float(opts["ref"]) if opts.get("ref") else None
     res = check(iq, rate, centre, ref)
     if ref is None:
-        res["hint"] = "give the carrier's true frequency (--set ref=<Hz>) to get the ppm error"
+        ask = "give the carrier's true frequency (--set ref=<Hz>) to get the ppm error"
+        res["hint"] = f"{res['hint']}; {ask}" if "hint" in res else ask
     return res

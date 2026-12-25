@@ -151,8 +151,8 @@ one of:
 | --- | --- | --- |
 | `ch-broadcast` | FM, DAB+ and TV transmitters in Switzerland: channels, power per site | 444 sites, 0.1 MB |
 | `ch-mobile` | Outdoor mobile base stations in Switzerland: power class, 2G to 5G | 18,505 sites, 1.9 MB |
-| `at-broadcast` | FM, DAB+ and TV transmitters in Austria: frequency or channel and power of each programme | not measured |
-| `fr-transmitters` | FM, DAB+, TV and mobile sites in France, with the bands of each base station | not measured |
+| `at-broadcast` | FM, DAB+ and TV transmitters in Austria: frequency or channel and power of each programme | 1,877 transmitters, 0.4 MB |
+| `fr-transmitters` | FM, DAB+, TV and mobile sites in France, with the bands of each base station | 71,508 sites, 23 MB (a 62 MB download) |
 
 `gb-radio` holds the FM and DAB+ transmitters of the United Kingdom, with
 frequency or block, power, station name and RDS code. Ofcom's site turns

@@ -36,8 +36,9 @@ All of this is built and tested against simulated signals. The TETRA, DMR,
 read published recordings of real signals in CI, and the TETRA and DMR
 monitors have read real networks and the FM station finder real station names
 on the box's own radios. `gps-tof`, `faraday` and `meteors` ran on them and
-found nothing yet; `radio-check`, `ism-census` and `band-music` gave results
-that nobody has checked. The rest has not been run on real radios. The counts
+found nothing yet; `ism-census` and `band-music` gave results that nobody has
+checked. `radio-check` warned on every radio for reasons of its own, which are
+[corrected](#radio-check); a healthy radio has not confirmed that yet. The rest has not been run on real radios. The counts
 are in [Decoders on real signals](support-levels.md#decoders-on-real-signals).
 
 **Everything here only receives.** Nothing decrypts, jams, spoofs or
@@ -1672,9 +1673,18 @@ the power at the mirrored offset; phase noise is the mean level 1, 10 and
 100 kHz away per hertz relative to the carrier; spurs are narrow peaks 15
 dB above their neighbourhood. Each check passes or warns against a
 threshold (2 ppm, 30 dB image rejection, −80 dBc/Hz at 10 kHz, a DC spike
-under 20 dB, no clipping). The simulation with 1.2 ppm, a 0.3 dB / 1.5° IQ
+under −20 dBFS, no clipping). A figure that only shows the noise around a weak
+carrier is `unknown`, and the verdict `incomplete`. The simulation with 1.2 ppm, a 0.3 dB / 1.5° IQ
 imbalance (33.3 dB rejection), known phase noise and a spur gets all of
 them to within 0.02 ppm, 1.5 dB and 2 dB.
+
+A station with sound or data is refused with an error, because its modulation
+would be measured instead of the radio; an FM station in a moment of silence
+can still pass for a carrier. Up to version 0.23.0 the self-test warned on
+every radio: it took such stations for the carrier, counted the normal DC spike
+of a HackRF or bladeRF as a fault, and in a live run tuned the reference to the
+centre, under that spike
+([#313](https://github.com/fantuznet/SDR-revival/issues/313)).
 
 **Use cases.** Accept a second-hand radio; compare the Airspy and the
 HackRF before choosing one for a job; repeat monthly to see a radio
@@ -1687,6 +1697,7 @@ session.
 python3 -m sdrdsp invent demo radio-check
 python3 -m sdrdsp record airspy 99.8M --rate 2.5M --seconds 2        # carrier at 100 MHz
 python3 -m sdrdsp invent run radio-check <recording>.sigmf-meta --set ref=100e6
+python3 -m sdrdsp invent live radio-check hackrf --set ref=100e6     # tunes to 99.8 MHz
 ```
 
 **References.** [Image rejection ratio (Wikipedia)](https://en.wikipedia.org/wiki/Image_response) · [Phase noise (Wikipedia)](https://en.wikipedia.org/wiki/Phase_noise)
