@@ -92,6 +92,11 @@ def set_overall(kind: str, gain: float, set_total, set_named, known=None) -> dic
     return apply(set_named, known=known)
 
 
+def text(stages: dict[str, float]) -> str | None:
+    """The stages in the form of $SDRDSP_GAIN_ELEMENTS, to store with a measurement."""
+    return ",".join(f"{name}={value:g}" for name, value in stages.items()) or None
+
+
 def after_agc(kind: str, set_named) -> None:
     """Set what a radio's AGC leaves alone. Call it after switching the AGC on."""
     if kind == "airspy":

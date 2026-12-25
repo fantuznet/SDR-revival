@@ -792,7 +792,7 @@
     $("rm-profile-table").innerHTML = rows.length
       ? "<table><tr><th>Centre</th><th>Receiver</th><th>Samples</th><th>Median</th><th>Latest</th></tr>" +
         rows.map(r => {
-          const setup = [r.device, r.antenna, r.gain == null ? "" : r.gain + " dB", r.bias_tee == null ? "" : r.bias_tee ? "DC on" : "DC off", r.simulated ? "simulated" : ""].filter(Boolean).join(" · ");
+          const setup = [r.device, r.antenna, r.gain == null ? "" : r.gain_stages ? `gain ${r.gain} (${r.gain_stages.replaceAll(",", " ")})` : r.gain + " dB", r.bias_tee == null ? "" : r.bias_tee ? "DC on" : "DC off", r.simulated ? "simulated" : ""].filter(Boolean).join(" · ");
           return `<tr><td>${frequencyButton(r.freq)}</td><td>${esc(setup)}</td><td>${esc(r.count)}</td><td>${esc(r.median_db)} dBFS</td>
             <td>${esc(r.latest_db)} dBFS${r.clip_pct >= 0.01 ? " · clipping" : ""}<br>${esc(sdrbox.when(r.time))}</td></tr>`;
         }).join("") + "</table>" : "<p>Use Measure here or import measured points to build a profile.</p>";
@@ -974,7 +974,7 @@
     $("rm-m-walk").disabled = !walk && (blocked || !radio?.ok);
     $("rm-m-info").textContent = $("rm-demo").checked ? "Leave demo town to survey a real position." :
       !radio ? "No receiver available for this band." :
-      [radio.driver, "gain " + radio.gain + " dB", power ? "DC on " + (radio.volts || "") : "", radio.why].filter(Boolean).join(" · ");
+      [radio.driver, "gain " + radio.gain + (radio.driver === "airspy" ? "" : " dB"), power ? "DC on " + (radio.volts || "") : "", radio.why].filter(Boolean).join(" · ");
   }
   async function loadRadios() {
     const request = ++radioRequest;

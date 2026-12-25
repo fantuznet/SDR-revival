@@ -30,6 +30,7 @@ import time
 from typing import Any
 
 from . import biastee
+from .gainmodel import stored_stages
 
 OWNER = "rf map survey"
 TIMEOUT_S = 90.0
@@ -100,6 +101,8 @@ def _result(code: int, output: str) -> dict:
         ):
             raise MeasureError(f"the reading failed: invalid {key}", 502)
         fields[key] = int(number) if key == "signals" else number
+    if stages := stored_stages(row.get("gain_stages")):
+        fields["gain_stages"] = stages
     return fields
 
 

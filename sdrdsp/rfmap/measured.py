@@ -7,7 +7,7 @@ A point is one noise-floor reading taken with a radio at a place:
      "source": "device" | "gps" | "picked" | "box" | "import", "acc_m"?}
 
 dBFS depends on the radio and its gain, so readings are compared only within
-a *group* (same radio, same gain, same band): the group's median is its own
+a *group* (same radio, same gain and stages, same band): the group's median is its own
 reference. What a group says is relative: here it is 6 dB noisier than
 where else I measured. That is exactly what the open-data estimate cannot
 know (a plasma TV next door, a quiet valley the land use calls built-up),
@@ -27,6 +27,7 @@ from __future__ import annotations
 import csv
 import io
 import math
+import re
 import statistics
 import time
 
@@ -40,6 +41,7 @@ SHOW_WEIGHT = 0.25  # the measured layer shows only cells this close to readings
 MAX_POINTS = 20_000
 MAX_PROFILE_ROWS = 64
 FIELDS = ("lat", "lon", "freq", "floor_db")
+STAGES = re.compile(r"[A-Za-z0-9]{1,16}=-?\d{1,3}(?:\.\d{1,2})?")
 
 
 def clean(p: dict, now: float | None = None) -> dict:
@@ -69,6 +71,12 @@ def clean(p: dict, now: float | None = None) -> dict:
                 continue
             if math.isfinite(f):
                 out[k] = f
+    # An Airspy reading without its stages is from before a gain was a step of
+    # its preset (docs/gain.md): it is no match for a newer one at the same number.
+    stages = p.get("gain_stages")
+    known = isinstance(stages, str) and len(stages) <= 120
+    if known and all(map(STAGES.fullmatch, stages.split(","))):
+        out["gain_stages"] = stages
     for key in ("simulated", "bias_tee"):
         if p.get(key) in ("", None):
             continue
@@ -103,7 +111,7 @@ def parse_csv(text: str) -> list[dict]:
 
 
 def to_csv(points: list[dict]) -> str:
-    cols = ("time", "lat", "lon", "freq_mhz", "floor_db", "device", "driver", "gain", "source",
+    cols = ("time", "lat", "lon", "freq_mhz", "floor_db", "device", "driver", "gain", "gain_stages", "source",
             "acc_m", "peak_db", "signals", "clip_pct", "antenna", "bias_tee", "simulated")  # fmt: skip
     stream = io.StringIO()
     writer = csv.writer(stream, lineterminator="\n")
@@ -122,6 +130,7 @@ def setup(p: dict) -> tuple:
     return (
         p.get("device") or p.get("driver") or "?",
         p.get("gain"),
+        p.get("gain_stages"),
         p.get("antenna", ""),
         p.get("bias_tee"),
         bool(p.get("simulated")),
@@ -139,13 +148,14 @@ def profile(points: list[dict]) -> dict:
             latest[key] = point
     rows = []
     for key in sorted(groups, key=lambda k: -latest[k]["time"])[:MAX_PROFILE_ROWS]:
-        freq, device, gain, antenna, bias, simulated = key
+        freq, device, gain, stages, antenna, bias, simulated = key
         levels = groups[key]
         rows.append(
             {
                 "freq": freq,
                 "device": device,
                 "gain": gain,
+                "gain_stages": stages,
                 "antenna": antenna,
                 "bias_tee": bias,
                 "simulated": simulated,

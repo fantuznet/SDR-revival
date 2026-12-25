@@ -1043,6 +1043,7 @@ def capture_all(
     """
     import threading
 
+    from . import gainenv
     from .devices import DEVICES, bypass_unused_xb200, rate_problem, soapy_driver
 
     # All radios share one rate: each must take it (checked for real radios;
@@ -1065,10 +1066,19 @@ def capture_all(
         bypass_unused_xb200(sdr, soapy_driver(spec), freq, {})
         sdr.setSampleRate(rx, 0, rate)
         sdr.setFrequency(rx, 0, freq)
-        if gain is not None:
+        kind = soapy_driver(spec)
+        # Left alone, an Airspy keeps the stages of the program before, or none at all.
+        want = DEVICES["airspy"].default_gain if gain is None and kind == "airspy" else gain
+        if want is not None:
             if sdr.hasGainMode(rx, 0):
                 sdr.setGainMode(rx, 0, False)
-            sdr.setGain(rx, 0, float(gain))
+            gainenv.set_overall(
+                kind,
+                want,
+                lambda db, sdr=sdr: sdr.setGain(rx, 0, db),
+                lambda stage, db, sdr=sdr: sdr.setGain(rx, 0, stage, db),
+                known=lambda sdr=sdr: sdr.listGains(rx, 0),
+            )
         devs[name] = (sdr, sdr.setupStream(rx, soapy.SOAPY_SDR_CF32))
     n = int(rate * seconds)
     out = {name: np.zeros(n, np.complex64) for name in devs}

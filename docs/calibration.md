@@ -186,10 +186,13 @@ two ensembles, not on a bladeRF.
 
 On a HackRF and an Airspy the check tries three gains for a moment and keeps
 the one that receives the ensemble best: 48, 40 and 30 dB on a HackRF, with
-the amplifier off, and 45, 30 and 15 dB on an Airspy. A weak ensemble can
-stay below a HackRF's 8-bit steps at its default 30 dB. An Airspy R2 on an
-antenna with weak signals received only noise on 10B at its default 15 dB,
-and the ensemble with a quality of 0.80 at 30 dB and 0.89 at 45 dB.
+the amplifier off, and 45 dB (every stage at its highest) and steps 17 and 9 of
+its [linearity preset](gain.md#an-airspy-has-no-gain-in-db) on an Airspy. A weak
+ensemble can stay below a HackRF's 8-bit steps at its default 30 dB. An Airspy
+R2 on an antenna with weak signals received only noise on 10B at an overall
+15 dB, and the ensemble with a quality of 0.80 at 30 dB and 0.89 at 45 dB. The
+two steps have about the same total gain as the overall 30 and 15 dB of that
+test, shared out over the stages. They are not yet tried on the radio.
 `sdrdsp calibrate dab hackrf 12C --gain 40` sets one gain.
 
 When two transmitters of a network arrive about equally strong, the arrival
@@ -363,13 +366,14 @@ still count. On one HackRF One at 8 MS/s the floor stayed at about -77.5 dBFS
 per bin from 30 to 64 dB of gain and rose only from 72 dB, with the amplifier on.
 
 `sdrbox calibrate noise` runs `sdrdsp noisemap` on the station's radio.
-The Airspy default gains are 0, 5, 10, 15 and 20 dB, a HackRF's 0, 10, 20,
+The Airspy default gains are steps 0, 5, 10, 15 and 20 of its
+[linearity preset](gain.md#an-airspy-has-no-gain-in-db), a HackRF's 0, 10, 20,
 30, 40 and 48 dB. SoapyHackRF switches the amplifier on from 52 dB. The helper queries
 the receiver for its lowest supported native sample rate. Use `--rate`
 to request a specific rate. A mismatch or interrupted capture fails the
 sweep. Compare labelled results at matching sample rates, antenna power
-settings and gains. Older results without power or rate metadata stay
-in separate groups.
+settings and gains. Older results without power or rate metadata, and Airspy
+results from before a gain was a step, stay in separate groups.
 
 Each CLI sweep allows 64 bands, 64 gain settings and up to 1,024 captures.
 The sample limits are 4,194,304 per capture and 268,435,456 per sweep.

@@ -162,7 +162,12 @@ cut one: [docs/releasing.md](docs/releasing.md).
   ([docs/openwebrx-devices.md](docs/openwebrx-devices.md)).
 - **Gain on an Airspy** is a step from 0 to 21 in sdrdsp's receivers, spectrum
   and experiments too, as it was in the stations
-  ([docs/gain.md](docs/gain.md#an-airspy-has-no-gain-in-db)).
+  ([docs/gain.md](docs/gain.md#an-airspy-has-no-gain-in-db)). The same now holds
+  for the noise checks, the antenna survey, the DAB+ calibration, TDOA captures
+  and `sdrdsp bench`: at 15 they left the last stage at 0 and measured the
+  radio's own converter. Results name the stages they were taken with, and older
+  Airspy results are no longer compared with new ones
+  ([#331](https://github.com/fantuznet/SDR-revival/issues/331)).
 - `sudo ./scripts/01-install.sh` also updates the aircraft map where it runs.
 
 ### Fixed

@@ -43,6 +43,7 @@ import yaml
 from . import bench, biastee, clockproof, oscompat, qualification, sdrdsp_jobs
 from . import config as cfg
 from .editor import EditError, StationsFile
+from .gainmodel import stored_stages
 from .inventory import SimulatedBackend
 from .leases import DeviceBusy
 from .paths import native
@@ -224,6 +225,7 @@ def _valid_noise(row: dict) -> bool:
         and type(row.get("signals")) is int
         and 0 <= row["signals"] <= 1024 * 1024
         and (row.get("suggested_gain") is None or _number(row["suggested_gain"], -120, 120))
+        and (row.get("gain_stages") is None or stored_stages(row["gain_stages"]) is not None)
         and (row.get("rate") is None or _number(row["rate"], 1, 100e6))
         and (row.get("bias_tee") is None or isinstance(row["bias_tee"], bool))
         and isinstance(row.get("simulated", False), bool)
@@ -264,10 +266,12 @@ def ranking(entries: Sequence[dict]) -> list[dict]:
         rate = e.get("rate") or 0
         bias = e.get("bias_tee")
         power = int(bias) if isinstance(bias, bool) else -1
-        key = (e["device"], tuple(e["band"]), rate, bool(e.get("simulated")), power)
+        # So does an Airspy gain from before it was a step of the preset.
+        steps = bool(e.get("gain_stages"))
+        key = (e["device"], tuple(e["band"]), rate, bool(e.get("simulated")), power, steps)
         groups.setdefault(key, {}).setdefault(e["antenna"], {})[float(e["gain"])] = e
     out = []
-    for (dev, band, rate, simulated, power), ants in sorted(groups.items()):
+    for (dev, band, rate, simulated, power, _steps), ants in sorted(groups.items()):
         if len(ants) < 2:
             continue
         common = set.intersection(*(set(g) for g in ants.values()))
@@ -610,7 +614,18 @@ def _noise_entry(
         **{k: row[k] for k in NOISE_LEVELS if k in row},
         "suggested_gain": row.get("suggested_gain"),
         **({"adc_limited": True} if row.get("adc_limited") is True else {}),
+        **({"gain_stages": row["gain_stages"]} if row.get("gain_stages") else {}),
     }
+
+
+def _gain_words(entry: dict, gain: float | None) -> str:
+    """A gain as people should read it. On an Airspy it is a step of a preset;
+    results without stages are from before that, when 15 meant far less."""
+    if gain is None:
+        return "-"
+    if entry.get("driver") != "airspy" or entry.get("simulated"):
+        return f"{gain:g} dB"
+    return f"step {gain:g}" if entry.get("gain_stages") else f"{gain:g}, old scale: measure again"
 
 
 def cmd_noise(args, out, runner: bench.Runner | None = None) -> int:
@@ -685,8 +700,10 @@ def cmd_noise(args, out, runner: bench.Runner | None = None) -> int:
         else:
             floor = f"{row['floor_db']} dB"
             peak = f"{row['peak_db']} dB"
+        stages = row.get("gain_stages")
+        gain = f"{row['gain']:g} " + (f"({stages.replace(',', ' ')})" if stages else "dB")
         lines.append(
-            f"| {band} | {row['gain']:g} dB | {floor} | {peak} | "
+            f"| {band} | {gain} | {floor} | {peak} | "
             f"{row['signals']} | {row['clip_pct']} % | {row['suggested_gain']} |"
         )
         if not save:
@@ -786,11 +803,11 @@ def report(conf: cfg.Config, entries: Sequence[dict], host: str) -> str:
             power = {None: "-", True: "on", False: "off"}[e.get("bias_tee")]
             mode = "simulated" if e.get("simulated") else "receiver"
             key = (e["device"], e["antenna"], tuple(e["band"]), rate, power, mode)
-            seen[key] = e.get("suggested_gain")
+            seen[key] = _gain_words(e, e.get("suggested_gain"))
         for (dev, ant, band, rate, power, mode), g in sorted(seen.items()):
             lines.append(
                 f"| {_markdown_label(dev)} | {_markdown_label(ant)} | {format_hz(band[0])}-{format_hz(band[1])} | "
-                f"{'-' if g is None else f'{g:g} dB'} | {rate} | {power} | {mode} |"
+                f"{g} | {rate} | {power} | {mode} |"
             )
         lines.append("")
     lines += [

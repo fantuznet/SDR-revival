@@ -74,9 +74,15 @@ linearity preset everywhere, 15 where nothing is set (LNA 9, MIX 6, VGA 11):
   by name (`-g LNA=9,MIX=6,VGA=11`).
 - OpenWebRX+ bands.
 
-The measuring tools (`sdrdsp bench` and `noisemap`, the antenna survey, the
-DAB+ calibration) still pass on the overall number, so that new results compare
-with stored ones.
+- The measuring tools: `sdrdsp bench`, `noisemap` and `tdoa`, the antenna
+  survey, the RF map and the DAB+ calibration.
+
+Up to version 0.23.0 the measuring tools passed on the overall number, so an
+Airspy's stored noise results at 15 were taken with the VGA at 0. Results now
+name the stages (`gain_stages`, for example `LNA=9,MIX=6,VGA=11`), and the
+antenna ranking and the RF map keep results without them apart. The summary of
+`sdrbox calibrate report` marks an old suggested gain with **measure again**.
+How many dB lie between the two was not measured on a radio.
 
 ## What a station starts with
 

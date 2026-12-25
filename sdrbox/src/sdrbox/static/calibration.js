@@ -138,7 +138,7 @@
     const table = $("cal-noise");
     table.replaceChildren();
     const headings = table.createTHead().insertRow();
-    for (const title of ["Band", "Gain (dB)", "Floor (dBFS/Hz)", "Peak (dBFS)", "Signals", "Clip (%)", "Suggested gain (dB)"]) {
+    for (const title of ["Band", "Gain", "Floor (dBFS/Hz)", "Peak (dBFS)", "Signals", "Clip (%)", "Suggested gain"]) {
       const th = document.createElement("th");
       th.textContent = title;
       headings.appendChild(th);
@@ -146,7 +146,7 @@
     const body = table.createTBody();
     for (const m of data.rows) {
       const row = body.insertRow();
-      for (const value of [m.band.map(hz).join(" – "), m.gain, m.floor_dbfs_hz, m.peak_dbfs, m.signals, m.clip_pct, m.suggested_gain ?? "—"]) {
+      for (const value of [m.band.map(hz).join(" – "), m.gain_stages ? `${m.gain} (${m.gain_stages.replaceAll(",", " ")})` : `${m.gain} dB`, m.floor_dbfs_hz, m.peak_dbfs, m.signals, m.clip_pct, m.suggested_gain == null ? "—" : m.suggested_gain + (m.gain_stages ? "" : " dB")]) {
         row.insertCell().textContent = value;
       }
     }
@@ -269,7 +269,7 @@
           <td class="small">${s.per_day === null ? "-" : s.per_day.toFixed(3)}</td><td>${spark(s.history)}</td></tr>`).join("")
       : '<tr><td class="empty">No measurements yet.</td></tr>';
     $("cal-antennas").innerHTML = res.antennas.length
-      ? res.antennas.map((g) => `<div><b>${esc(hz(g.band[0]))} – ${esc(hz(g.band[1]))}</b> on ${esc(g.device)} at ${esc(g.gain)} dB${g.rate ? " · " + g.rate / 1e6 + " MS/s" : ""}${g.bias_tee == null ? "" : " · bias tee " + (g.bias_tee ? "on" : "off")}${g.simulated ? " (simulated)" : ""}:
+      ? res.antennas.map((g) => `<div><b>${esc(hz(g.band[0]))} – ${esc(hz(g.band[1]))}</b> on ${esc(g.device)} at gain ${esc(g.gain)}${g.rate ? " · " + g.rate / 1e6 + " MS/s" : ""}${g.bias_tee == null ? "" : " · bias tee " + (g.bias_tee ? "on" : "off")}${g.simulated ? " (simulated)" : ""}:
           ${g.antennas.map((a, i) => `${i + 1}. ${esc(a.antenna)} (${esc(a.signals)} signals, +${esc(a.margin_db)} dB${a.floor_dbfs_hz == null ? "" : ", " + esc(a.floor_dbfs_hz) + " dBFS/Hz"})`).join(" · ")}</div>`).join("")
       : '<span class="muted">Choose Noise sweep and measure two labelled antennas on the same radio. Match the bands, sample rate, bias tee and gains. Switch power off before reconnecting equipment.</span>';
   }

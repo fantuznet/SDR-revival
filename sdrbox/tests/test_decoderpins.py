@@ -11,10 +11,9 @@ from pathlib import Path
 
 import pytest
 
-from sdrbox import cli
+from sdrbox import cli, system
 from sdrbox import components as comp
 from sdrbox import decoderpins as dp
-from sdrbox import system
 
 ROOT = Path(__file__).resolve().parents[2]
 linux_only = pytest.mark.skipif(os.name == "nt", reason="a stand-in program and bash")

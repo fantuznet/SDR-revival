@@ -36,6 +36,7 @@ Pure Python: sdrbox imports it without numpy or GNU Radio.
 from __future__ import annotations
 
 import math
+import re
 from dataclasses import dataclass
 from typing import Any
 
@@ -280,6 +281,16 @@ def same(driver: str, a: dict | None, b: dict | None) -> bool:
 def soapy_elements(driver: str, setting: dict[str, Any]) -> dict[str, float]:
     """Per-element gains for SoapySDR (sdrdsp)."""
     return resolved_stages(driver, setting)
+
+
+STAGES_TEXT = re.compile(r"[A-Za-z0-9]{1,16}=-?\d{1,3}(?:\.\d{1,2})?")
+
+
+def stored_stages(value: Any) -> str | None:
+    """The stages a measurement names ("LNA=9,MIX=6,VGA=11"), or None."""
+    if not isinstance(value, str) or len(value) > 120:
+        return None
+    return value if all(map(STAGES_TEXT.fullmatch, value.split(","))) else None
 
 
 def elements_env(elements: dict[str, float]) -> str:

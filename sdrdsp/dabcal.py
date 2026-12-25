@@ -43,9 +43,10 @@ RATE = 2.048e6
 AIRSPY_MAX_SECONDS = 10  # at most 30 million native complex samples
 # Gains to try when none is given. At its default 30 dB an ensemble can stay
 # below the HackRF's 8-bit steps. SoapyHackRF switches the amplifier on from 52.
-# An Airspy R2 heard only noise at its default 15 dB where 45 dB, its highest,
-# received the ensemble well.
-PROBE_GAINS = {"airspy": (45.0, 30.0, 15.0), "hackrf": (48.0, 40.0, 30.0)}
+# An Airspy's 45 is every stage at its end: an R2 received a weak ensemble best
+# there. 17 and 9 are steps of its preset (gainenv.py) with 31 and 15 in all, for
+# stronger ones.
+PROBE_GAINS = {"airspy": (45.0, 17.0, 9.0), "hackrf": (48.0, 40.0, 30.0)}
 PROBE_SECONDS = 0.15
 SCAN_LEVEL = 0.15  # a channel below this prefix correlation holds no ensemble
 SCAN_TRIES = 3  # channels to measure when the best one gives no usable timing
@@ -438,6 +439,7 @@ def cmd_dab(args) -> int:
             raise ValueError("DAB scan exceeds the number of channels in Band III")
     capture_rate = RATE
     gains: tuple = (None,)
+    stages: dict[float, str] = {}  # what a gain meant on this radio, stage by stage
     if args.device == "simulate":
 
         def grab(freq, secs, gain):
@@ -478,6 +480,8 @@ def cmd_dab(args) -> int:
                 secs,
                 keep=int(secs * capture_rate),
             )
+            if stats.gain_stages:
+                stages[gain] = stats.gain_stages
             if stats.errors or stats.overflows or stats.timeouts:
                 raise SystemExit("error: discontinuous DAB capture, check USB load and sample rate")
             if stats.rate_configured is None or not math.isclose(
@@ -536,6 +540,8 @@ def cmd_dab(args) -> int:
     }
     if gain is not None:
         out["gain"] = gain
+        if gain in stages:
+            out["gain_stages"] = stages[gain]
     if scores:
         out["scan"] = scores
     if passed := [ch.upper() for ch, _, _ in taken if ch != channel]:
