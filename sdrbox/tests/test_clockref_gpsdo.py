@@ -293,7 +293,6 @@ def test_receiver_sample_discarded_if_configuration_changes(clock, monkeypatch):
         {"serial": "a" * 41},
         {"serial": "classic\n"},
         {"serial": ["classic"]},
-        {"serial": "0000000000", "ask": True},
         {**SAMPLE, "ask": "true"},
         {**SAMPLE, "ask": 1},
         {**SAMPLE, "ask": None},

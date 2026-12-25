@@ -70,8 +70,10 @@ Review the summary before sharing it.
 
 - [ ] Use one clock and one reader at a time. Run `sdrbox gpsdo status`
   as the regular user. Confirm the expected model and identity locally.
-  If the serial is missing, all zeros, duplicated or unexpected, save the
-  observation and stop. Record USB resets separately.
+  If the serial is missing, duplicated or unexpected, save the observation
+  and stop. For `0000000000`, follow
+  [clocks without a usable serial](clock-reference.md#leo-bodnar-gps-reference-clock).
+  Record USB resets separately.
 - [ ] For an LBE-1418, compare report 9 settings with an independent
   reading, ideally the vendor utility. Close one tool before opening the
   next. Record the configured outputs, drive and enable state before and

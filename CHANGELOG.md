@@ -13,6 +13,13 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 ### Added
 
+- **GPS clock check against DAB+.** The Clock reference panel and `sdrbox
+  clock` now show what each radio measured against a DAB+ transmitter, and
+  whether that fits the 10 MHz reference: follows it, fits but proves nothing,
+  or does not follow it. **Measure** takes a new reading on a free radio, with
+  the elapsed time and a way to cancel. A result from before the radio was
+  plugged in again no longer counts. `sdrbox calibrate ppm` takes `--gain`
+  ([docs/clock-reference.md](docs/clock-reference.md#is-the-10-mhz-right-measure-it-against-dab)).
 - **TETRA networks: neighbour cells and security class.** The monitor reads
   the list of neighbour cells that a network broadcasts to every radio (main
   carrier, location area, load), so one receiver sees the layout of the whole
@@ -82,6 +89,10 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 ### Fixed
 
+- Health check: a bladeRF no longer raises "USB kernel errors" each time a
+  program opens it. libbladeRF resets the board then, which is normal.
+- A clock measurement that misses an external reference is now kept as a miss,
+  so an older good result cannot hide it. It is still never a correction.
 - **bladeRF 1: reception no longer stops after a moment.** The hosted FPGA
   images v0.14.0 to v0.15.3 miscount samples on an x40 or x115, and Debian
   installs v0.14.0. `sdrbox firmware` now picks v0.11.1 for these boards
@@ -118,6 +129,14 @@ cut one: [docs/releasing.md](docs/releasing.md).
   [#280](https://github.com/fantuznet/SDR-revival/issues/280)).
 - For developers: the tests that failed on a real Debian 13 box pass there
   ([#261](https://github.com/fantuznet/SDR-revival/issues/261)).
+- Installing: a short outage of the server that holds Airspy's ADS-B decoder no
+  longer ends the installation. The download is tried again, and if that does
+  not help, the other decoders are installed and a message says how to add this
+  one later ([#290](https://github.com/fantuznet/SDR-revival/issues/290)).
+- Releasing: the job that attaches the Windows and Vulkan packages could
+  cancel the waiting upload of the live images, which stopped the v0.22.0
+  release until its failed jobs ran again. It now comes after both image
+  uploads.
 - 3D reception map: south of the equator the path of APRS stations and sensors
   stayed "height unknown", because the terrain there was never read.
 - 3D reception map: the shortest period was almost empty in the first hours
@@ -130,6 +149,18 @@ cut one: [docs/releasing.md](docs/releasing.md).
   probe. A comparison based on an older reading carries its time
   ([docs/clock-reference.md](docs/clock-reference.md),
   [#291](https://github.com/fantuznet/SDR-revival/issues/291)).
+- **Clock calibration:** an Airspy now tries 45, 30 and 15 dB on DAB+ and keeps
+  the best. At its fixed 15 dB it could receive only noise, and the page then
+  said "Implausible clock offset". A result from noise or a tone now says that
+  there is no reliable signal, and old results of that kind no longer show in
+  the history ([docs/calibration.md](docs/calibration.md),
+  [#300](https://github.com/fantuznet/SDR-revival/issues/300)).
+- **GPS clock:** Leo Bodnar's factory setting with a 6.1 GHz oscillator is no
+  longer called a fault, and its backup can be restored. A clock with the
+  serial `0000000000` can be asked for its fix and backed up when it is the
+  only one of its model. Changing it needs `--only-clock`, or a confirmation
+  in the panel ([docs/clock-reference.md](docs/clock-reference.md),
+  [#299](https://github.com/fantuznet/SDR-revival/issues/299)).
 
 ## [0.22.0] - 2026-12-25
 

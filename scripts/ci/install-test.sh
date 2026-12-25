@@ -136,9 +136,9 @@ case "$MODE" in
     PREV_DIR=/tmp/prev-debs; mkdir -p "$PREV_DIR"
     if [[ "${SDRBOX_PREVIOUS:-self}" == latest ]]; then
       api="https://api.github.com/repos/${GITHUB_REPOSITORY:-fantuznet/sdr-revival}/releases/latest"
-      if urls=$(curl -fsSL "$api" | jq -r '.assets[].browser_download_url | select(endswith("_all.deb"))') \
+      if urls=$(curl -fsSL --retry 5 --retry-all-errors "$api" | jq -r '.assets[].browser_download_url | select(endswith("_all.deb"))') \
          && [[ -n "$urls" ]]; then
-        while read -r u; do curl -fsSL -o "$PREV_DIR/$(basename "$u")" "$u"; done <<<"$urls"
+        while read -r u; do curl -fsSL --retry 5 --retry-all-errors -o "$PREV_DIR/$(basename "$u")" "$u"; done <<<"$urls"
         info "Previous: latest release ($(basename "$(head -n1 <<<"$urls")"))"
       else
         warn "No release to upgrade from yet; using this tree built as an older version"

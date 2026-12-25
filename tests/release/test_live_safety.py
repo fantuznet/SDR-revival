@@ -76,7 +76,8 @@ class LiveSafety(unittest.TestCase):
                 }
                 gh() { [[ $1 == api ]] && echo tagged; }
                 python3() { :; }
-                GITHUB_SHA=tagged GH_REPO=test/repo RELEASE_TAG=v0.7.0 GITHUB_EVENT_NAME=push
+                GITHUB_SHA=tagged GH_REPO=test/repo RELEASE_TAG=v0.7.0
+                GITHUB_WORKFLOW=Release GITHUB_EVENT_NAME=workflow_dispatch  # by Start release
                 mkdir images
                 cd images
                 for f in """

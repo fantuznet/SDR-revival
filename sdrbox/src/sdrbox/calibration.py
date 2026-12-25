@@ -39,7 +39,7 @@ from pathlib import Path
 
 import yaml
 
-from . import bench, biastee, oscompat, qualification, sdrdsp_jobs
+from . import bench, biastee, clockproof, oscompat, qualification, sdrdsp_jobs
 from . import config as cfg
 from .editor import EditError, StationsFile
 from .inventory import SimulatedBackend
@@ -61,6 +61,8 @@ VIEW_BYTES = 1024 * 1024
 VIEW_LINES = 2048
 MAX_PENDING = 16
 APPLY_SECONDS = 30 * 60
+DAB_TIMING_PPM = 0.2  # a DAB+ result with a larger timing error is not used
+NO_DAB = "No reliable DAB signal. Check the Band III antenna and try another channel."
 CAPTURE_TIMEOUT = 90
 NOISE_OWNER = "noise calibration"
 SWEEP_BODY_BYTES = 4096
@@ -72,6 +74,7 @@ SWEEP_SAMPLES = 64 * 1024 * 1024
 SWEEP_DWELL = 0.1
 SWEEP_BINS = 1024
 SWEEP_GAIN_RANGE = {"rtlsdr": (0, 49.6), "airspy": (0, 21), "hackrf": (0, 116), "bladerf": (-6, 60)}
+MIN_GAIN, MAX_GAIN = -6.0, 116.0  # dB, over all radios; the driver limits its own
 REPORT_SLOTS = 2
 REPORT_BYTES = 2 * VIEW_BYTES
 REPORT_RADIOS = 256
@@ -105,6 +108,14 @@ def _append_batch(log: Path, entries: Sequence[dict], *, limit: int | None) -> b
         return True
     except (ValueError, OSError):
         return False
+
+
+def append_miss(log: Path, reading: dict, *, limit: int | None = None) -> bool:
+    """Keep a result that an external reference should not give.
+
+    It is no correction, so it stays out of the clock history and of
+    --from-log, but the clock panel must not go on showing an older match."""
+    return append(log, {**reading, "kind": clockproof.MISS}, limit=limit)
 
 
 def read(log: Path, *, recent: bool = False) -> list[dict]:
@@ -146,6 +157,10 @@ def drift(entries: Sequence[dict]) -> dict[str, dict]:
             continue
         if not (0 <= t < 1e11 and abs(ppm) <= 1e6):
             continue
+        detail = e.get("detail")
+        error = detail.get("ppm_timing_err") if isinstance(detail, dict) else None
+        if type(error) in (float, int) and error > DAB_TIMING_PPM:
+            continue  # kept by an older version, which did not check it
         by_dev.setdefault(dev, []).append((t, ppm))
         if dev not in latest or t >= latest[dev][0]:
             ref = e.get("reference")
@@ -346,6 +361,7 @@ def ppm_plans(
     bias: bool | None = None,
     sdrdsp_dir: Path | None = None,
     python: str | None = None,
+    gain: float | None = None,
 ) -> tuple[list[bench.Plan], list[str]]:
     unknown = [n for n in names if n not in config.devices]
     if unknown:
@@ -360,6 +376,8 @@ def ppm_plans(
         raise ValueError("DAB capture is limited to 20 seconds or 10 seconds on Airspy")
     if carrier is not None and carrier <= 100e3:
         raise ValueError("the carrier must be above the 100 kHz tuning offset")
+    if gain is not None and not (math.isfinite(gain) and MIN_GAIN <= gain <= MAX_GAIN):
+        raise ValueError(f"give a gain between {MIN_GAIN:g} and {MAX_GAIN:g} dB")
     pre = _prefix(sdrdsp_dir, python)
     plans, skipped = [], []
     for name in names or list(config.devices):
@@ -394,6 +412,8 @@ def ppm_plans(
                     continue
             argv = [*pre, "bench", target, f"{freq:.0f}", "--seconds", f"{seconds:g}"]
             argv += ["--carrier", f"{carrier:.0f}"]
+        if gain is not None:
+            argv += ["--gain", f"{gain:g}"]
         if not simulate:
             for key, value in settings.items():
                 argv += ["--setting", f"{key}={value}"]
@@ -449,6 +469,7 @@ def cmd_ppm(args, out, runner: bench.Runner | None = None) -> int:
         seconds=args.seconds,
         simulate=args.simulate is not None,
         bias=args.bias_tee,
+        gain=args.gain,
     )
     if not plans:
         out.write("No radio to measure: " + ("; ".join(skipped) or "none configured") + "\n")
@@ -518,6 +539,9 @@ def cmd_ppm(args, out, runner: bench.Runner | None = None) -> int:
         if status == "FAIL":
             # A reference mismatch is diagnostic, never a correction for --from-log.
             worst = 1
+            if args.simulate is None or log != DEFAULT_LOG:
+                reading["simulated"] = args.simulate is not None
+                append_miss(log, reading)
         elif args.simulate is None or log != DEFAULT_LOG:
             reading["simulated"] = args.simulate is not None
             if append(log, reading):
@@ -800,6 +824,7 @@ def add_commands(sub) -> None:
     pp.add_argument("--dab", help="DAB+ channel (e.g. 12C) or 'scan'")
     pp.add_argument("--carrier", help="frequency of a carrier you trust, e.g. from the GPSDO")
     pp.add_argument("--seconds", type=float, default=10.0)
+    pp.add_argument("--gain", type=float, help="dB (default: chosen by sdrdsp)")
     lg = csub.add_parser("log", help="clock history and drift per radio")
     lg.add_argument("device", nargs="*")
     lg.add_argument("--json", action="store_true")
@@ -1172,12 +1197,8 @@ def _measurement(
             raise ValueError(
                 "Several transmitters take turns on this channel. Try another channel."
             )
-        raise ValueError(
-            "No reliable DAB signal. Check the Band III antenna and try another channel."
-        )
+        raise ValueError(NO_DAB)
     ppm = number("ppm")
-    if abs(ppm) > 200:
-        raise ValueError("Implausible clock offset. Check the reference frequency.")
     if dab:
         ref = data.get("channel")
         if (dab == "scan" and ref not in DAB_CHANNELS) or (dab != "scan" and ref != dab):
@@ -1192,9 +1213,11 @@ def _measurement(
             detail["capture_rate"] = data["capture_rate"]
         if not 0.15 <= detail["quality"] <= 1 or detail["frames"] < 4:
             raise ValueError("Weak or short DAB signal. Try a different ensemble.")
+        if detail["ppm_timing_err"] > 1:
+            raise ValueError(NO_DAB)  # frames at random places: a tone or noise
         if (
             data.get("agree") is not True
-            or not 0 <= detail["ppm_timing_err"] <= 0.2
+            or not 0 <= detail["ppm_timing_err"] <= DAB_TIMING_PPM
             or abs(ppm - detail["ppm_timing"]) > max(0.201, 3 * detail["ppm_timing_err"] + 0.003)
             or ppm not in (detail["ppm_timing"], detail["ppm_carrier"])
         ):
@@ -1211,6 +1234,9 @@ def _measurement(
             raise ValueError("No clear carrier on this frequency. Check the reference and antenna.")
         if any(data.get(k) != 0 for k in ("errors", "overflows", "timeouts")):
             raise ValueError("Carrier capture interrupted. Check USB load.")
+    # Last: only a signal that passed the checks says anything about the clock.
+    if abs(ppm) > 200:
+        raise ValueError("Implausible clock offset. Check the reference frequency.")
     return {
         "kind": "ppm",
         "time": round(time.time(), 1),
@@ -1388,6 +1414,10 @@ def make_extension(args, config, manager):
         page = "spectrum"
         _cache = (None, [])
         _reading = threading.Lock()
+
+        def attach(self, manager) -> None:
+            if manager is not None:
+                manager.calibration_entries = self.entries  # for the clock panel
 
         def entries(self) -> list[dict]:
             """Bound the dashboard working set, leaving the full log for CLI reports."""
@@ -1598,8 +1628,9 @@ def make_extension(args, config, manager):
                     if simulated:
                         why = "Simulation only. No reading logged or applied."
                     elif lock_warning:
+                        append_miss(log, reading, limit=MAX_LOG_BYTES)
                         why = (
-                            "External clock. No reading logged. "
+                            "External clock. Kept as a missed reference, never as a correction. "
                             + judge_ppm(name, r.spec, reading["ppm"])[1]
                         )
                     elif not append(log, reading, limit=MAX_LOG_BYTES):

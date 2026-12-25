@@ -195,4 +195,6 @@ class WorkflowLookup(unittest.TestCase):
     def test_only_two_upload_jobs_can_compete_for_one_pending_slot(self):
         source = (ROOT / ".github/workflows/release.yml").read_text(encoding="utf-8")
         tested = source.split("\n  tested-packages:", 1)[1].split("\n  publish:", 1)[0]
-        self.assertIn("needs: [prepare, ci, pi-images]", tested)
+        # After both image uploads: in v0.22.0 it waited for the Pi one only,
+        # arrived as that ended and cancelled the waiting live-image upload.
+        self.assertIn("needs: [prepare, ci, pi-images, live-images]", tested)

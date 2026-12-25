@@ -42,7 +42,9 @@ RATE = 2.048e6
 AIRSPY_MAX_SECONDS = 10  # at most 30 million native complex samples
 # Gains to try when none is given. At its default 30 dB an ensemble can stay
 # below the HackRF's 8-bit steps. SoapyHackRF switches the amplifier on from 52.
-PROBE_GAINS = {"hackrf": (48.0, 40.0, 30.0)}
+# An Airspy R2 heard only noise at its default 15 dB where 45 dB, its highest,
+# received the ensemble well.
+PROBE_GAINS = {"airspy": (45.0, 30.0, 15.0), "hackrf": (48.0, 40.0, 30.0)}
 PROBE_SECONDS = 0.15
 PRECISE_FRAMES, PRECISE_PPM = 20, 0.02  # from here the timing is the better value
 TU = 2048  # useful symbol (samples at 2.048 MS/s): 1 kHz carrier spacing
@@ -475,7 +477,9 @@ def add_parser(sub) -> None:
     d.add_argument("--scan", action="store_true", help="measure on the strongest ensemble")
     d.add_argument("--only", help="channels to scan, e.g. 7D,12C,12D")
     d.add_argument("--seconds", type=float, default=5.0, help="up to 20 s (10 s on Airspy)")
-    d.add_argument("--gain", type=float, help="dB (default: the radio's; a HackRF tries three)")
+    d.add_argument(
+        "--gain", type=float, help="dB (default: the radio's; Airspy and HackRF try three)"
+    )
     d.add_argument("--setting", action="append", metavar="KEY=VALUE", help="Soapy setting")
     d.add_argument("--simulate-ppm", type=float, default=0.0, help=argparse.SUPPRESS)
     d.set_defaults(fn=cmd_dab)

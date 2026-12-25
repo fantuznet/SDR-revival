@@ -229,7 +229,7 @@ verify_sha() { # verify_sha <file> <sha256>
 debian_signed_sha() { # print the sha256 of $DEBIAN_ISO from the signed SHA256SUMS
   local gh base; gh="$(mktemp -d)"
   for base in "${DEBIAN_BASES[@]}"; do
-    if curl -fsSL -o "$gh/SHA256SUMS" "$base/SHA256SUMS" && curl -fsSL -o "$gh/SHA256SUMS.sign" "$base/SHA256SUMS.sign"; then
+    if curl -fsSL --retry 3 -o "$gh/SHA256SUMS" "$base/SHA256SUMS" && curl -fsSL --retry 3 -o "$gh/SHA256SUMS.sign" "$base/SHA256SUMS.sign"; then
       break
     fi
   done

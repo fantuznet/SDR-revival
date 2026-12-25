@@ -8,7 +8,7 @@ measures, where it shows up and how to act on it.
 | Signal | Source | Health check | Metric |
 | --- | --- | --- | --- |
 | Dropped samples | job output lines such as `O`, `overflow`, `lost N samples`, `async read failed` | WARN for each station with new drops | `sdrbox_stream_overflows_total{station}` |
-| USB errors | the kernel log (`journalctl -k -f`): resets, disconnects, xHCI errors, over-current | WARN with the last kernel line | `sdrbox_usb_errors_total` |
+| USB errors | the kernel log (`journalctl -k -f`): resets, disconnects, xHCI errors, over-current. libbladeRF resets a bladeRF each time a program opens it, so those resets do not count | WARN with the last kernel line | `sdrbox_usb_errors_total` |
 | Free disk | the data folder (`SDR_DATA`, `/srv/sdr` by default) | WARN below what `sdrbox clean` keeps free (`MIN_FREE_GB`, 20 GB, at most 15 % of a small disk) or below `--min-free-gb` when given, FAIL below a quarter of it | `sdrbox_disk_free_bytes` |
 | Job CPU and memory | `/proc`, the job's whole process group | | `sdrbox_job_cpu_seconds_total`, `sdrbox_job_memory_bytes` |
 | Temperature | hottest sensor in `/sys/class/thermal` and `hwmon` | | `sdrbox_temperature_celsius` |

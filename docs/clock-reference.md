@@ -75,6 +75,49 @@ A reading does not outlive the USB connection it was made on. An Airspy R2 picks
 
 SoapyHackRF's `getHardwareInfo()` also has a "clock source" entry. It reads the Si5351C status register once, when a program opens the radio. It is not a sensor, and another program cannot read it while a stream runs, so sdrbox does not use it.
 
+## Is the 10 MHz right? Measure it against DAB+
+
+The states above show which input a radio uses. They do not show whether the
+10 MHz on it is correct. DAB+ transmitters run on GPS time, so a radio that
+follows a GPS clock reads 0.00 ppm against them. One measurement checks the
+whole chain: GPS clock, cable, level and radio.
+
+In **Clock reference → Measured against DAB+**, choose a channel, or **Search
+all**, and press **Measure** beside a free radio. A known channel takes about
+10 seconds, a search up to 90. **Cancel measurement** stops it. The same on
+the command line:
+
+```sh
+sudo sdrbox calibrate ppm airspy --dab 10B --gain 36 --seconds 5
+sudo sdrbox calibrate ppm hackrf --dab 10B --gain 48 --seconds 5
+sdrbox clock --cached      # shows the results again, opens no radio
+```
+
+Use a channel you can receive. `sdrdsp calibrate dab airspy 10B --gain 36`
+makes the same measurement but only prints it. The panel shows what
+`sdrbox calibrate ppm` and the dashboard saved.
+
+| Result | Meaning |
+| --- | --- |
+| follows the reference | Error and uncertainty together stay within ±0.05 ppm, and the radio reported a signal on its clock input. |
+| fits, but no proof | Within ±0.2 ppm, but a good crystal can do that too, or the clock input was not read, or it reported no reference. |
+| does not follow the reference | More than 0.2 ppm off although the radio should use the reference. The health check warns as well. |
+| own crystal | The radio is set to `clock: internal`. Its error is shown for comparison. |
+| too uncertain | The timing is uncertain by more than 0.2 ppm. Try another channel, more gain or a longer capture. |
+| out of date | Measured before the radio was last plugged in, or more than a day ago. |
+
+The 0.05 ppm limit is a tenth of the 0.5 ppm that the Airspy R2's own
+oscillator is specified for. A crystal can still land there by chance, so
+repeat the measurement: the panel lists how many results there are and their
+range. A GPS clock that lost its GPS signal a moment ago can also stay this
+close for a while. The measurement therefore supports the clock's lock
+indicator and does not replace it. It is most useful where that indicator is
+known to be wrong ([#207](https://github.com/fantuznet/SDR-revival/issues/207)).
+
+On the Debian box described below, an Airspy R2 and a HackRF One on the same
+LBE-1418 read 0.000, +0.001 and -0.001, +0.002 ppm (± 0.002) against DAB+ 10B.
+A bladeRF x115 on its own crystal read -0.252 ppm.
+
 ## The GPSDO and GNSS receiver
 
 | Source | What sdrbox reads | Limits |
@@ -143,8 +186,11 @@ that oscillator too, so not every pair works. `sdrbox gpsdo plan` searches
 for dividers that give each output exactly, in whole hertz. The planner
 keeps the GPS frequency already in the device when it can, and prefers
 the fastest allowed phase detector. Changing
-only output 1 keeps output 2's frequency when it can. The limits are the
-ones lbgpsdo uses: GPS frequency 10 kHz to 16 MHz, phase detector 10 kHz to
+only output 1 keeps output 2's frequency when it can. One frequency outside
+the oscillator range is accepted: exactly 6.1 GHz, Leo Bodnar's own setting
+for 10 MHz, which a clock can have after a firmware flash. The planner never
+picks it. The manual of the PLL chip does not cover it, so rely on the PLL
+lock. The limits are the ones lbgpsdo uses: GPS frequency 10 kHz to 16 MHz, phase detector 10 kHz to
 2 MHz, outputs 450 Hz to 808 MHz. Both sdrbox and lbgpsdo 0.4.7 accept
 an output divider of 1 or an even integer, as specified for the Si5328.
 An 800 MHz plan remains unverified on physical hardware.
@@ -201,20 +247,40 @@ LED changes require a valid, nonempty stations file (up to 1 MiB).
 Use the clock's serial in `gpsdo.serial`, especially with multiple clocks.
 On Linux, the open USB handle must also match the detected vendor,
 product and unique serial before a settings change, LED command or
-receiver poll. If the serial is missing, all zeros or duplicated, or the
-inventory is incomplete, stop and verify the hardware identity. If a
-clock is unplugged, refresh status before proceeding.
-Status and offline planning remain available for diagnosis.
+receiver poll. If the serial is duplicated or the inventory is incomplete,
+stop and verify the hardware identity. If a clock is unplugged, refresh
+status before proceeding. Status and offline planning remain available for
+diagnosis.
+
+**Clocks without a usable serial.** An LBE-1418 on firmware 1.17 can report
+the serial `0000000000`. sdrbox follows the rule of lbgpsdo 0.4.10 for a
+missing or all-zero serial. The clock has to be the only connected one of its
+model, at the USB path where it was selected, and still without a usable
+serial. sdrbox checks this again before every command.
+
+- `sdrbox gpsdo telemetry --ask` and `backup` change no setting and work
+  under this rule.
+- `set`, `restore` and `identify` also need `--only-clock`. The panel asks you
+  to confirm that this is the clock you want to change.
+- With a second clock of the model connected, all of these are refused.
+- A `gpsdo.serial` in the stations file still has to match.
+
+The rule cannot tell one clock from another that was swapped in before you
+selected it. Look at the clock you are about to change. This was tested with
+simulated clocks only ([#299](https://github.com/fantuznet/SDR-revival/issues/299)).
 
 **Backups.** Keep backups private. New sdrbox backups include the clock's
-USB model and serial, even when printed to standard output. To inspect a
+USB model and serial, even when printed to standard output. The backup of a
+clock without a usable serial names only the model, so it still fits when the
+clock reports its serial again. To inspect a
 backup offline, use `lbgpsdo inspect-backup gpsdo.json`. To check it against
 the connected clock without changing settings, use
 `sdrbox gpsdo restore gpsdo.json --dry-run`.
 
 Restore accepts a regular JSON file up to 16 KiB. Classic and Mini backups
 from lbgpsdo 0.4.7 must match the selected clock's USB ID and unique serial
-exactly. A file with `meta` must contain all settings and both identifiers.
+exactly. A file with `meta` must contain all settings and both identifiers, or
+the USB ID and the model name if the clock reported no usable serial.
 Duplicate fields, conflicting output frequencies, unknown metadata and any
 `restore_warning` block restore even with `--force`. Keep a warned backup
 for diagnosis. Never remove metadata to bypass these checks.
@@ -388,11 +454,11 @@ The periodic health check uses these readings. A radio whose last reading (at mo
 
 | Endpoint | What it does |
 | --- | --- |
-| `GET /api/clock` | Each configured HackRF, Airspy and bladeRF with its last reading, whether it is busy, and whether it agrees with `clock:`. Also gpsd, kernel PPS, USB devices and these limits. Opens no radio. |
+| `GET /api/clock` | Each configured HackRF, Airspy and bladeRF with its last reading, whether it is busy, and whether it agrees with `clock:`. Also gpsd, kernel PPS, USB devices and these limits. `proof` is each radio's last measurement against DAB+, a carrier or GPS, with its `verdict`. `measure` is empty when the radio can be measured now, else the reason. Opens no radio. |
 | `POST /api/clock/probe` | Checks idle configured radios, or one with `?device=airspy`. A concurrent probe gets 409. The response counts new readings in `observed`. |
 | `POST /api/clock/expectation` | With editing enabled, send JSON containing `device`, `serial`, `previous` and `clock` after a successful probe. Both clock values must be `internal` or `external`. |
 | `POST /api/gpsdo/telemetry` | Send the clock's USB `serial` for a passive satellite sample. Add `"ask": true` to explicitly poll a compatible receiver once with editing enabled. The optional field must be a JSON boolean. Both modes share a five-second cooldown (429). A busy reader returns 409. |
-| `POST /api/gpsdo/settings` | With editing enabled, change a Leo Bodnar clock: JSON with any of `f1`, `f2` (frequencies such as `"10M"`), `out1`, `out2` (true or false), `drive_ma`, plus optional `serial`, `dry_run` and `confirm_drive`. A shared drive change on a configured feed requires `confirm_drive: true`. Refused with 422 when the plan is impossible or `gpsdo: feeds:` protects the output. |
+| `POST /api/gpsdo/settings` | With editing enabled, change a Leo Bodnar clock: JSON with any of `f1`, `f2` (frequencies such as `"10M"`), `out1`, `out2` (true or false), `drive_ma`, plus optional `serial`, `dry_run`, `confirm_drive` and `only_clock`. A shared drive change on a configured feed requires `confirm_drive: true`. A clock without a usable serial requires `only_clock: true`. Refused with 422 when the plan is impossible or `gpsdo: feeds:` protects the output. |
 | `POST /api/gpsdo/identify?output=1` | With editing enabled, blink an output's LED. `output=0` stops it. |
 
 **Probe idle radios** checks one configured local radio at a time. The
