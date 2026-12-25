@@ -65,7 +65,8 @@ def messages(tmp_path):
 def stations(tmp_path):
     path = tmp_path / "stations.yaml"
     path.write_text(
-        f"location: {{lat: {HOME[0]}, lon: {HOME[1]}}}\ndevices: {{}}\nstations: {{}}\n"
+        f"location: {{lat: {HOME[0]}, lon: {HOME[1]}}}\ndevices: {{}}\nstations: {{}}\n",
+        encoding="utf-8",
     )
     return path
 
@@ -82,13 +83,13 @@ def made(messages, stations, tmp_path):
 
 def test_the_file_holds_squares_and_nothing_else(messages, stations, tmp_path, capsys):
     out = made(messages, stations, tmp_path)
-    doc = json.loads(out.read_text())
+    doc = json.loads(out.read_text(encoding="utf-8"))
     assert set(doc) == site_capture.COVERAGE
     assert [c["radio"] for c in doc["captures"]] == ["RTL-SDR", "bladeRF x115"]
     rtl, blade = doc["captures"]
     assert rtl["days"] == 4 and rtl["month"] == "2026-12"
     assert rtl["receptions"] > blade["receptions"]
-    text = out.read_text() + capsys.readouterr().out
+    text = out.read_text(encoding="utf-8") + capsys.readouterr().out
     for secret in (str(HOME[0]), str(HOME[1]), "4b00", "SWR", "N0CALL", "adsb", "rssi"):
         assert secret not in text, secret
     for la, lo, layer, step in rtl["squares"] + blade["squares"]:
@@ -147,15 +148,15 @@ def test_gain_sweeps_lose_the_serial_number(tmp_path, capsys):
         "applied": {"adsb": {"label": "15 dB"}},
     }
     source, out = tmp_path / "tuning.json", tmp_path / "gain.json"
-    source.write_text(json.dumps(tuning))
+    source.write_text(json.dumps(tuning), encoding="utf-8")
     assert site_capture.main(["gain", "--tuning", str(source), "--out", str(out)]) == 0
-    doc = json.loads(out.read_text())
+    doc = json.loads(out.read_text(encoding="utf-8"))
     assert [(t["radio"], t["band"], t["through"], len(t["steps"])) for t in doc["tunes"]] == [
         ("Airspy R2", "2m", "", 10),
         ("Airspy R2", "70cm", "xb200", 10),
     ]
     assert doc["tunes"][0]["steps"][0] == ["0 dB", -130.0, True]
-    assert "a740" not in out.read_text() + capsys.readouterr().out
+    assert "a740" not in out.read_text(encoding="utf-8") + capsys.readouterr().out
     doc["tunes"][0]["steps"][0][0] = "a74068c82f531693"
     with pytest.raises(site_capture.CaptureError, match="name"):
         site_capture.check(doc)
@@ -177,7 +178,7 @@ def test_gain_sweeps_lose_the_serial_number(tmp_path, capsys):
     ],
 )
 def test_anything_else_is_refused(messages, stations, tmp_path, change, why):
-    doc = json.loads(made(messages, stations, tmp_path).read_text())
+    doc = json.loads(made(messages, stations, tmp_path).read_text(encoding="utf-8"))
     change(doc)
     with pytest.raises(site_capture.CaptureError, match=why):
         site_capture.check(doc)
@@ -188,4 +189,4 @@ def test_the_published_files_are_fit_to_publish():
     if not files:
         pytest.skip("no real captures on the website yet")
     for path in files:
-        site_capture.check(json.loads(path.read_text()))
+        site_capture.check(json.loads(path.read_text(encoding="utf-8")))

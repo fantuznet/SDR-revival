@@ -9,7 +9,7 @@ import pytest
 ROOT = Path(__file__).resolve().parents[2]
 SITE = ROOT / "site"
 PAGES = sorted(SITE.glob("*.html"))
-MEASURED = json.loads((SITE / "assets" / "measured.json").read_text())
+MEASURED = json.loads((SITE / "assets" / "measured.json").read_text(encoding="utf-8"))
 
 
 def flat(text: str) -> str:
@@ -18,7 +18,7 @@ def flat(text: str) -> str:
 
 def anchors(doc: Path) -> set[str]:
     """The headings of a document as GitHub links them, and its own anchors."""
-    text = doc.read_text()
+    text = doc.read_text(encoding="utf-8")
     heads = re.findall(r"^#{1,6} +(.+?) *$", text, re.M)
     slugs = {re.sub(r"[^\w\- ]", "", h.lower()).replace(" ", "-") for h in heads}
     return slugs | set(re.findall(r'<a id="([^"]+)"', text))
@@ -27,7 +27,7 @@ def anchors(doc: Path) -> set[str]:
 @pytest.mark.parametrize("name", sorted(MEASURED))
 def test_measured_figures_are_quoted_from_the_docs(name):
     figure = MEASURED[name]
-    text = flat((ROOT / figure["doc"].split("#")[0]).read_text())
+    text = flat((ROOT / figure["doc"].split("#")[0]).read_text(encoding="utf-8"))
     assert figure["quotes"]
     for quote in figure["quotes"]:
         assert flat(quote) in text, f"{figure['doc']} no longer says: {quote}"
@@ -36,7 +36,7 @@ def test_measured_figures_are_quoted_from_the_docs(name):
 def test_links_into_the_docs_lead_somewhere():
     found = {m["doc"] for m in MEASURED.values()}
     for path in [*PAGES, *(SITE / "assets").glob("*.js")]:
-        text = path.read_text()
+        text = path.read_text(encoding="utf-8")
         found |= set(re.findall(r"SDR-revival/blob/main/([\w./#-]+)", text))
         if path.name == "decoders.html":
             rows = re.findall(r'"([\w-]+\.md(?:#[\w-]+)?)", "', text)
@@ -51,11 +51,13 @@ def test_links_into_the_docs_lead_somewhere():
 
 
 def test_overview_pictures_are_the_ones_the_build_takes():
-    page = set(re.findall(r'data-card="(\w+)"', (SITE / "index.html").read_text()))
-    tool = (ROOT / "tools" / "site_screenshots.py").read_text()
+    page = set(re.findall(r'data-card="(\w+)"', (SITE / "index.html").read_text(encoding="utf-8")))
+    tool = (ROOT / "tools" / "site_screenshots.py").read_text(encoding="utf-8")
     assert page == set(re.findall(r'^    Card\("(\w+)"', tool, re.M))
 
 
 def test_every_own_page_is_in_the_menu():
-    menu = set(re.findall(r'\["([\w/.]*)", "', (SITE / "assets" / "common.js").read_text()))
+    menu = set(
+        re.findall(r'\["([\w/.]*)", "', (SITE / "assets" / "common.js").read_text(encoding="utf-8"))
+    )
     assert {p.name for p in PAGES} <= menu

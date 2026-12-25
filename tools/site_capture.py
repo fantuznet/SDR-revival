@@ -355,7 +355,7 @@ def main(argv: list[str] | None = None) -> int:
     try:
         if args.what == "check":
             for name in args.files:
-                _tell(check(json.loads(Path(name).read_text())))
+                _tell(check(json.loads(Path(name).read_text(encoding="utf-8"))))
             return 0
         if args.what == "coverage":
             by_radio = {}
@@ -366,8 +366,8 @@ def main(argv: list[str] | None = None) -> int:
                 by_radio[radio] = heard_by(args.messages, names.split(","))
             doc = coverage(by_radio, home_of(args.stations), args.place)
         else:
-            doc = gain(json.loads(Path(args.tuning).read_text()))
-        Path(args.out).write_text(json.dumps(doc, separators=(",", ":")) + "\n")
+            doc = gain(json.loads(Path(args.tuning).read_text(encoding="utf-8")))
+        Path(args.out).write_text(json.dumps(doc, separators=(",", ":")) + "\n", encoding="utf-8")
         _tell(doc)
     except (CaptureError, OSError, sqlite3.Error) as exc:
         print(f"site_capture: {exc}", file=sys.stderr)

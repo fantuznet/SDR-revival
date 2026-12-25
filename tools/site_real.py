@@ -28,7 +28,7 @@ PER_SQUARE = 4  # dots drawn in a square at most: its real count is rounded anyw
 def load() -> dict[str, dict]:
     """The captures there are, by name: coverage, gain."""
     return {
-        p.stem: site_capture.check(json.loads(p.read_text()))
+        p.stem: site_capture.check(json.loads(p.read_text(encoding="utf-8")))
         for p in sorted(CAPTURES.glob("*.json"))
     }
 
