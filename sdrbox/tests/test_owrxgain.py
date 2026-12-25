@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import time
 from dataclasses import replace
 
@@ -155,6 +156,8 @@ def test_gains_compare_by_meaning(a, b, same):
 
 @pytest.fixture
 def box(example_config_path, tmp_path):
+    if os.name == "nt":  # like test_openwebrx.py; the tests without a bridge run everywhere
+        pytest.skip("OpenWebRX+ is not in the Windows bundle")
     conf = cfg.load(example_config_path)
     manager = Manager(conf, SimulatedBackend(DEMO_DEVICES), Settings(demo=True))
     settings = tmp_path / "settings.json"
