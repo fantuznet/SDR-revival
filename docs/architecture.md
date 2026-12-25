@@ -193,10 +193,10 @@ of the band from `sdrdsp iq` ([ais-acars.md](ais-acars.md)).
 rtl_433 looks for pulses in the level of everything it is given. All 2 to
 2.5 MHz of an Airspy or a HackRF hold ten times the noise of the 250 kHz it gets
 from an RTL-SDR, so these radios give it a 250 kHz slice too. On made-up
-sensors it then decoded signals 12 dB weaker, for the same CPU time. Two cases
-keep the wide view: a station with `rate:` (`rate: 2.5M` hears sensors spread
-over the whole band), and a computer without GNU Radio, where rtl_433 opens the
-radio itself and the log says so.
+sensors it then decoded signals 12 dB weaker, for about the same CPU time. Two
+cases keep the wide view: a station with `rate:` (`rate: 2.5M` hears sensors
+spread over the whole band), and a computer without GNU Radio, where rtl_433
+opens the radio itself and the log says so.
 
 The dashboard's station editor checks this table when a station is saved:
 a decoder the radio cannot run is refused with the reason, before the file

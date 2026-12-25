@@ -313,7 +313,7 @@ def test_hub_backs_off_from_the_start_again_after_a_long_run(tmp_path):
         assert hub.proc is None
         now += 100
     assert hub._next_try - (now - 100 + 1) == 60
-    hub.argv = ["sleep", "60", str(tmp_path / "j")]
+    hub.argv = ["sh", "-c", "exec sleep 60", str(tmp_path / "j")]
     hub.ensure(now)
     hub.ensure(now + 3600)  # an hour without trouble
     hub.proc.kill()
