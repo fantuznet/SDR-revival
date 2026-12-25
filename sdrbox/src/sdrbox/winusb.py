@@ -284,7 +284,7 @@ def usb_nodes() -> list[UsbNode]:  # pragma: no cover - Windows only
 
 
 def winusb_inf() -> str:
-    return os.path.join(os.environ.get("SystemRoot", r"C:\Windows"), "INF", "winusb.inf")
+    return os.path.join(os.environ.get("SYSTEMROOT", r"C:\Windows"), "INF", "winusb.inf")
 
 
 def _pick_winusb(api, devs, info) -> DriverInfo:  # pragma: no cover - Windows only
@@ -383,7 +383,7 @@ def _restart(api, devs, info) -> None:  # pragma: no cover - Windows only
 
 def forget(instance: str) -> bool:  # pragma: no cover - Windows only
     """Take a device out and let Windows find its usual driver again (administrator)."""
-    tool = os.path.join(os.environ.get("SystemRoot", r"C:\Windows"), "System32", "pnputil.exe")
+    tool = os.path.join(os.environ.get("SYSTEMROOT", r"C:\Windows"), "System32", "pnputil.exe")
     reboot = False
     for args in (["/remove-device", instance], ["/scan-devices"]):
         code = subprocess.run([tool, *args], check=False, timeout=120).returncode

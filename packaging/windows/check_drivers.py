@@ -1,7 +1,7 @@
 """Check `sdrbox drivers` on a Windows machine without a radio (needs administrator).
 
-Windows can make a device in software (SwDeviceCreate) with any hardware ID.
-This makes one that looks like the sample function of an RTL-SDR, runs
+Windows' setup API can make a device entry with any hardware ID. This makes one
+that looks like the sample function of an RTL-SDR, runs
 `sdrbox drivers install` and `restore` on it, and reads back what Windows did.
 WinUSB cannot start on it, as there is no USB behind it: what is checked is
 that Windows accepts the choice of its own driver, binds it to the device and
@@ -13,71 +13,58 @@ for the rest (issue 336).
 
 from __future__ import annotations
 
+import contextlib
 import ctypes
 import subprocess
 import sys
-import threading
 import time
-from ctypes import wintypes as w
 
 from sdrbox import windrivers, winusb
 
 HARDWARE_IDS = ("USB\\VID_0BDA&PID_2838&REV_0100&MI_00", "USB\\VID_0BDA&PID_2838&MI_00")
 
 
-class CreateInfo(ctypes.Structure):  # SW_DEVICE_CREATE_INFO
-    _fields_ = [
-        ("cbSize", w.ULONG),
-        ("pszInstanceId", w.LPCWSTR),
-        ("pszzHardwareIds", ctypes.c_void_p),
-        ("pszzCompatibleIds", ctypes.c_void_p),
-        ("pContainerId", ctypes.c_void_p),
-        ("CapabilityFlags", w.ULONG),
-        ("pszDeviceDescription", w.LPCWSTR),
-        ("pszDeviceLocation", w.LPCWSTR),
-        ("pSecurityDescriptor", ctypes.c_void_p),
-    ]
+DIF_REMOVE, DIF_REGISTERDEVICE, DICD_GENERATE_ID = 0x05, 0x19, 0x01
+OTHER_DEVICES = "{4D36E97E-E325-11CE-BFC1-08002BE10318}"  # the class of a device without driver
 
 
-CREATED = ctypes.WINFUNCTYPE(None, ctypes.c_void_p, ctypes.c_long, ctypes.c_void_p, w.LPCWSTR)
+class MadeUpRadio:
+    """A device entry with a radio's hardware IDs, as the `devcon install` tool
+    makes one. It is there while this object is open."""
 
-
-class SoftwareRadio:
-    """A device that is there while this object is open."""
-
-    def __enter__(self) -> SoftwareRadio:
-        done, self.instance = threading.Event(), ""
-        self.result = 0
-
-        def created(_dev, result, _context, instance):
-            self.result, self.instance = result, instance or ""
-            done.set()
-
-        self._callback = CREATED(created)
-        ids = ctypes.create_unicode_buffer("\0".join(HARDWARE_IDS) + "\0\0")
-        info = CreateInfo(
-            cbSize=ctypes.sizeof(CreateInfo),
-            pszInstanceId="check",
-            pszzHardwareIds=ctypes.cast(ids, ctypes.c_void_p),
-            pszDeviceDescription="Bulk-In, Interface (made up)",
-        )
-        self._api, self._handle = ctypes.WinDLL("cfgmgr32"), ctypes.c_void_p()
-        code = self._api.SwDeviceCreate(
+    def __enter__(self) -> MadeUpRadio:
+        self._api = api = winusb._setupapi()
+        guid = winusb.GUID()
+        ctypes.WinDLL("ole32").CLSIDFromString(OTHER_DEVICES, ctypes.byref(guid))
+        self._devs = ctypes.c_void_p(api.SetupDiCreateDeviceInfoList(ctypes.byref(guid), None))
+        self._info = winusb.DevInfo(cbSize=ctypes.sizeof(winusb.DevInfo))
+        name = "Bulk-In, Interface (made up)"
+        made = api.SetupDiCreateDeviceInfoW(
+            self._devs,
             "SDRBOXCHECK",
-            "HTREE\\ROOT\\0",
-            ctypes.byref(info),
-            0,
+            ctypes.byref(guid),
+            name,
             None,
-            self._callback,
-            None,
-            ctypes.byref(self._handle),
+            DICD_GENERATE_ID,
+            ctypes.byref(self._info),
         )
-        if code or not done.wait(30) or self.result < 0:
-            raise OSError(f"SwDeviceCreate: 0x{(code or self.result) & 0xFFFFFFFF:08X}")
+        winusb._check(made, "make a device")
+        ids = ctypes.create_unicode_buffer("\0".join(HARDWARE_IDS) + "\0")
+        args = (self._devs, ctypes.byref(self._info), winusb.SPDRP_HARDWAREID)
+        named = api.SetupDiSetDeviceRegistryPropertyW(*args, ids, ctypes.sizeof(ids))
+        winusb._check(named, "name its hardware")
+        self._call(DIF_REGISTERDEVICE, "register it")
+        self.instance = winusb._instance_id(self._info.DevInst)
         return self
 
+    def _call(self, function: int, what: str) -> None:
+        done = self._api.SetupDiCallClassInstaller(function, self._devs, ctypes.byref(self._info))
+        winusb._check(done, what)
+
     def __exit__(self, *_exc) -> None:
-        self._api.SwDeviceClose(self._handle)
+        with contextlib.suppress(winusb.WinError):  # `restore` took it out already
+            self._call(DIF_REMOVE, "remove it")
+        self._api.SetupDiDestroyDeviceInfoList(self._devs)
 
     def node(self) -> winusb.UsbNode:
         found = [r.node for r in windrivers.plugged_in() if r.node.instance == self.instance]
@@ -101,7 +88,7 @@ def expect(ok: bool, what: str) -> None:
 
 def main() -> None:
     expect(winusb.is_admin(), "this runs as administrator")
-    with SoftwareRadio() as radio:
+    with MadeUpRadio() as radio:
         node = radio.node()
         print(node)
         expect(not node.service, "Windows has no driver for the made-up RTL-SDR")
