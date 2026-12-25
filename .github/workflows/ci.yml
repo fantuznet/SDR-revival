@@ -436,8 +436,9 @@ jobs:
   dmr-reference:
     # The DMR monitor against an independent decoder: DSDcc (the distribution's
     # package) reads sdrdsp's made-up signal, and both agree on the off-air
-    # sample in DSDcc's source package.
-    name: DMR vs DSDcc (${{ matrix.image }})
+    # sample in DSDcc's source package. Then the weather balloon decoder
+    # against published recordings of real balloons.
+    name: DMR vs DSDcc, real balloons (${{ matrix.image }})
     strategy:
       fail-fast: false
       matrix:
@@ -454,6 +455,8 @@ jobs:
         uses: ./.github/actions/harden
       - name: Compare with DSDcc
         run: scripts/ci/dmr-reference.sh
+      - name: Read published balloon recordings
+        run: scripts/ci/sonde.sh
 
   adsb-map:
     # The real readsb accepts the command line sdrbox gives it, and the pinned

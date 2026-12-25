@@ -71,6 +71,8 @@ def classify(data: dict, decoder: str | None = None) -> tuple[str, str | None, s
     address, sensor id) and label its human name or text (flight, ship
     name, APRS comment, page text, sensor model).
     """
+    if data.get("type") == "radiosonde":  # sdrdsp invent live radiosonde
+        return "other", _s(data.get("serial")), _s(data.get("model"))
     kind = DECODER_KIND.get(decoder or "")
     if kind is None:
         if "mmsi" in data:

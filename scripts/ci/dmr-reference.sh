@@ -16,7 +16,7 @@ trap 'rm -rf "$tmp"' EXIT
 sed -i 's/^Types: deb$/Types: deb deb-src/' /etc/apt/sources.list.d/*.sources
 apt-get update -qq
 DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends \
-  dsdcc python3 python3-numpy python3-pytest python3-hypothesis >/dev/null
+  ca-certificates curl dsdcc python3 python3-numpy python3-pytest python3-hypothesis >/dev/null
 chmod 0755 "$tmp"
 (cd "$tmp" && apt-get source -qq --download-only dsdcc)
 tar -xzf "$tmp"/dsdcc_*.orig.tar.gz -C "$tmp" --strip-components=2 --wildcards '*/samples/dmr_it_8.dis'

@@ -130,9 +130,9 @@ def read_jsonl(path: str | Path) -> list[dict]:
 
 
 def rounded(obj, digits: int = 3):
-    """JSON-friendly copy: numpy scalars to Python, floats rounded."""
+    """JSON-friendly copy: numpy scalars to Python, floats rounded (a position to a metre)."""
     if isinstance(obj, dict):
-        return {k: rounded(v, digits) for k, v in obj.items()}
+        return {k: rounded(v, max(digits, 5 * (k in ("lat", "lon")))) for k, v in obj.items()}
     if isinstance(obj, list | tuple):
         return [rounded(v, digits) for v in obj]
     if isinstance(obj, np.ndarray):

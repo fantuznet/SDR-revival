@@ -38,6 +38,7 @@ MODULES = (
     "trunk_stats",
     "tetra_monitor",
     "dmr_monitor",
+    "radiosonde",
     "pmr446",
     "sidereal",
     "refraction",

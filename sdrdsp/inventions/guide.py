@@ -47,6 +47,11 @@ FREQS: dict[str, list[tuple[float, str]]] = {
         (145.7e6, "145.6-145.8 MHz: amateur 2 m repeater outputs"),
         (460e6, "440-470 MHz: company networks"),
     ],
+    "radiosonde": [
+        (403e6, "the middle of 400-406 MHz: most services use 402 to 405 MHz"),
+        (401.5e6, "400.2-402.8 MHz with a 2.4 MS/s receiver"),
+        (405e6, "403.8-406.2 MHz with a 2.4 MS/s receiver"),
+    ],
     "doppler-pass": [
         (145.825e6, "ISS APRS digipeater"),
         (437.8e6, "amateur satellite beacons (435-438 MHz)"),
@@ -125,6 +130,7 @@ GET: dict[str, str] = {
     "trunk-id": "python3 -m sdrdsp record rtlsdr 446.00625M --rate 1.024M --channel 96k --seconds 30",
     "tetra": "python3 -m sdrdsp record hackrf 420M --rate 10M --seconds 4",
     "dmr": "python3 -m sdrdsp record rtlsdr 438.8M --rate 2.4M --seconds 4",
+    "radiosonde": "python3 -m sdrdsp record hackrf 403M --rate 8M --seconds 10",
     "doppler-pass": "python3 -m sdrdsp record rtlsdr 145.825M --rate 1.024M --channel 48k --seconds 600",
     "sid": "python3 -m sdrdsp record rtlsdr 23.4k --setting direct_samp=2 --rate 1.024M --channel 48k --seconds 3600",
     "sferics": "python3 -m sdrdsp record rtlsdr 10k --setting direct_samp=2 --rate 1.024M --channel 96k --seconds 600",
@@ -173,6 +179,9 @@ TIPS: dict[str, str] = {
     "dmr": "Never content: no voice, no messages, no radio or talkgroup numbers, no decryption. "
     "Many repeaters transmit only while somebody talks: let it run for a while, or record "
     "during a conversation.",
+    "radiosonde": "Most stations launch about an hour before 00 and 12 UTC. A balloon at 30 km is "
+    "heard over 300 km away. The temperature needs calibration values the sonde sends over 51 "
+    "seconds. sondehub.org shows what is in the air now.",
     "wspr": "HF: the HackRF tunes it directly (a long wire, an HF filter helps); the Airspy R2 "
     "needs a SpyVerter. Add --set rx_loc=<your locator> for distances. Spots are public: "
     "`sdrdsp hub fetch wspr` gets them without a receiver.",
