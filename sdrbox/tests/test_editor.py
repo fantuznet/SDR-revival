@@ -12,6 +12,7 @@ from sdrbox.supervisor import Supervisor
 from sdrbox.web import create_app
 
 from sdrbox import config as cfg
+from sdrbox import oscompat
 
 
 @pytest.fixture
@@ -168,12 +169,13 @@ def test_api_adds_aprs_ais_and_acars_on_airspy_and_bladerf(edit_client):
         assert start.status_code == 200, start.text
 
 
-@pytest.mark.usefixtures("as_linux")
-def test_api_refuses_a_decoder_the_radio_cannot_run_before_saving(edit_client, sf):
+def test_api_refuses_a_decoder_the_radio_cannot_run_before_saving(edit_client, sf, monkeypatch):
     c = edit_client
     text = sf.path.read_text()
     st = {"device": "airspy", "run": "decoder", "decoder": "dump1090", "freq": "1090M"}
-    r = c.put("/api/stations/x", json={"station": {**st, "autostart": False}})
+    with monkeypatch.context() as linux:  # on Windows sdrdsp decodes them on any radio
+        linux.setattr(oscompat, "WINDOWS", False)
+        r = c.put("/api/stations/x", json={"station": {**st, "autostart": False}})
     assert r.status_code == 422 and "use decoder: readsb" in r.json()["detail"]
     st = {"device": "airspy", "run": "decoder", "decoder": "nope", "freq": "1M"}
     r = c.put("/api/stations/x", json={"station": {**st, "autostart": False}})
