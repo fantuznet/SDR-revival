@@ -271,6 +271,7 @@ def soapy_sweep_lines(
     if soapy is None:
         import SoapySDR as soapy
 
+    from .. import gainenv
     from ..devices import DEVICES, bypass_unused_xb200, driver_settings
 
     dev = DEVICES[spec.kind]
@@ -286,7 +287,13 @@ def soapy_sweep_lines(
     gain = dev.default_gain if hw.get("gain") is None else float(hw["gain"])
     if sdr.hasGainMode(rx, 0):
         sdr.setGainMode(rx, 0, False)
-    sdr.setGain(rx, 0, gain)
+    gainenv.set_overall(
+        spec.kind,
+        gain,
+        lambda db: sdr.setGain(rx, 0, db),
+        lambda name, db: sdr.setGain(rx, 0, name, db),
+        known=lambda: sdr.listGains(rx, 0),
+    )
     if hw.get("ppm") and sdr.hasFrequencyCorrection(rx, 0):
         sdr.setFrequencyCorrection(rx, 0, float(hw["ppm"]))
     stream = sdr.setupStream(rx, soapy.SOAPY_SDR_CF32)

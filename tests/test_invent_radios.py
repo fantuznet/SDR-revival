@@ -149,7 +149,10 @@ class FakeSoapy:
                 return True
 
             def setGainMode(self, d, c, on): ...
-            def setGain(self, d, c, g): ...
+            def setGain(self, d, c, *gain): ...
+            def listGains(self, d, c):
+                return ["LNA", "MIX", "VGA"]
+
             def hasFrequencyCorrection(self, d, c):
                 return False
 

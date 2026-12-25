@@ -58,6 +58,7 @@ import time
 
 import numpy as np
 
+from . import gainenv
 from .spectrum import MAX_BINS, MIN_BINS, confirm_rate, enbw_bins, levels
 
 NFFT = 1024
@@ -343,6 +344,11 @@ class SimRadio:
 def default_ladder(kind: str) -> list[dict]:
     if kind == "simulate":
         lo, hi = 0.0, 60.0
+    elif kind == "airspy":  # steps of its linearity preset: register steps, not dB
+        stages = [(n, gainenv.airspy_stages(n)) for n in range(gainenv.AIRSPY_TOP + 1)]
+        return [
+            {"elements": s, "total": sum(s.values()), "label": f"linearity {n}"} for n, s in stages
+        ]
     else:
         from .devices import DEVICES
 
@@ -350,9 +356,7 @@ def default_ladder(kind: str) -> list[dict]:
         hi = min(hi, 62.0)
     out, g = [], float(lo)
     while g <= hi + 1e-9:
-        out.append({"gain": g, "total": g, "label": f"{g:g} dB"})
-        if kind != "airspy":  # its overall gain is a sum of register steps, not dB
-            out[-1]["gain_db"] = g
+        out.append({"gain": g, "gain_db": g, "total": g, "label": f"{g:g} dB"})
         g += 3.0
     return out
 
