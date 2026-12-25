@@ -230,6 +230,7 @@ def test_api_features(client):
     assert set(menu) == set(client.manager.config.devices)
 
 
+@pytest.mark.usefixtures("as_linux")
 def test_a_radio_specific_program_that_is_missing_is_named():
     from sdrbox import capabilities as cap
 

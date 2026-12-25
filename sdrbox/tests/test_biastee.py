@@ -102,6 +102,7 @@ def test_fm_pipe_ais_acars_through_sdrdsp_get_it():
 # -- programs that switch it themselves -------------------------------------------------
 
 
+@pytest.mark.usefixtures("as_linux")
 def test_decoder_flags_follow_the_radio_setting():
     st, spec = station("rtlsdr", {"bias_tee": True}, run="decoder", decoder="readsb", freq="1090M")
     assert "--enable-biastee" in commands.build(st, RTL, spec, S)
@@ -127,6 +128,7 @@ def test_recorder_passes_it_to_the_script():
     assert '-b "$bias"' in script and '-p "$bias"' in script
 
 
+@pytest.mark.usefixtures("as_linux")
 def test_bladerf_adsb_and_unknown_radios_refuse_it():
     st, spec = station("bladerf", run="decoder", decoder="readsb", freq="1090M", bias_tee=True)
     with pytest.raises(commands.CommandError, match="cannot keep a bias tee on"):

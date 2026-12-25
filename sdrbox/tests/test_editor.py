@@ -168,6 +168,7 @@ def test_api_adds_aprs_ais_and_acars_on_airspy_and_bladerf(edit_client):
         assert start.status_code == 200, start.text
 
 
+@pytest.mark.usefixtures("as_linux")
 def test_api_refuses_a_decoder_the_radio_cannot_run_before_saving(edit_client, sf):
     c = edit_client
     text = sf.path.read_text()

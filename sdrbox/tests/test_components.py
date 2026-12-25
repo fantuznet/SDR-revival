@@ -60,6 +60,7 @@ def test_state_first_program_decides():
     assert comp.state(c, fake_which({"acarsdec"}))[0] == "missing"
 
 
+@pytest.mark.usefixtures("as_linux")
 def test_problems_list_only_missing_defaults():
     everything = {p for c in comp.load() for p in c.proves}
     assert comp.problems("pi", fake_which(everything)) == []

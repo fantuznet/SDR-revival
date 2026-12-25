@@ -13,6 +13,7 @@ from sdrbox.manager import Manager
 from sdrbox.supervisor import Supervisor
 from sdrbox.web import create_app
 
+from sdrbox import components, oscompat
 from sdrbox import config as cfg
 
 # Property tests: fixed examples in pull requests (a red build is never luck),
@@ -66,6 +67,14 @@ def client(example_config_path, tmp_path):
         c.manager = m
         c.log = tmp_path / "health.log"
         yield c
+
+
+@pytest.fixture
+def as_linux(monkeypatch):
+    """Station commands and components as on Linux: Windows starts sdrdsp for
+    aircraft and puts a named pipe before some decoders."""
+    monkeypatch.setattr(oscompat, "WINDOWS", False)
+    monkeypatch.setattr(components, "_windows", lambda: False)
 
 
 # -- Windows ---------------------------------------------------------------
