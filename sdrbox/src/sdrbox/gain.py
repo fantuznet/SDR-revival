@@ -63,7 +63,7 @@ from dataclasses import asdict, fields, replace
 from pathlib import Path
 from typing import Any
 
-from . import biastee, dccal, gainmodel, gainstore, oscompat, sdrdsp_jobs
+from . import biastee, dccal, gainmodel, gainstore, netplan, oscompat, sdrdsp_jobs
 from .config import ConfigError, DeviceSpec, Station
 from .extensions import Extension
 from .inventory import Device, SimulatedBackend
@@ -106,6 +106,9 @@ def station_freq(st: Station) -> float | None:
         cmd = st.extra.get("command")
         if cmd == "hunt":
             return HUNT_FREQ.get(str(st.extra.get("band", "433")))
+        if cmd == "netwatch":  # tuned for the slice it visits first
+            slices = netplan.station_slices(st.extra)
+            return slices[0].hz if slices else None
         if cmd == "invent":
             name = str(st.extra.get("name"))
             if name in sdrdsp_jobs.INVENT_LIVE:

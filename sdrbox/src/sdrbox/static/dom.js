@@ -282,12 +282,14 @@ window.sdrboxTable = (el, heads, rows) => {
 // panels share. index.html exposes it as sdrbox.monitor.
 //   show({radio, start, stop, live}, res, what)  fills the panel's controls
 //                                                from its API answer
-//   stop(res)                                    stops every monitor in it
+//   stop(res)                                    stops every monitor in it, but not
+//                                                a watch over several radios
+//                                                (netwatch.js), which has its own Stop
 window.sdrboxMonitor = (() => {
   const LIVE = ["running", "starting", "restarting"];
   const mhz = (f) => (f / 1e6).toFixed(2);
   const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
-  const active = (res) => res.running.filter((r) => LIVE.includes(r.state)).map((r) => r.station);
+  const active = (res) => res.running.filter((r) => LIVE.includes(r.state) && !r.watch).map((r) => r.station);
 
   // What it really receives (a radio may cover less than asked), or why it does not.
   function line(r, latest) {
@@ -295,7 +297,7 @@ window.sdrboxMonitor = (() => {
     dot.className = "dot " + (r.state === "running" ? "ok" : r.state === "failed" ? "fail" : "warn");
     const word = LIVE.includes(r.state) && (latest || {})[r.station];
     const at = word && sdrbox.when(word.time, {seconds: true});
-    el.append(dot, `${r.station} · ${sdrbox.hz(r.freq)} · ${r.state}` + (!word ? ""
+    el.append(dot, `${r.station} · ${r.watch ? "networks across radios" : sdrbox.hz(r.freq)} · ${r.state}` + (!word ? ""
       : word.note ? ` · no scan at ${at}: ${word.note}`
         : ` · hears ${mhz(word.low_hz)}-${mhz(word.high_hz)} MHz, last scan ${at}`));
     return el;

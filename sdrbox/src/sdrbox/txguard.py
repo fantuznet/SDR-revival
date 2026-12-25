@@ -108,6 +108,12 @@ def station_ranges(st: Station, config: Config) -> list[tuple[int, int]] | None:
     # An edge IQ output rate describes its channel, not the radio's input.
     if st.manual_only or (st.run == "sdrdsp" and st.extra.get("command") == "multi"):
         return None
+    if st.run == "sdrdsp" and st.extra.get("command") == "netwatch":
+        from . import netplan
+
+        half = int(st.rate or max(netplan.RATES.values())) // 2
+        slices = netplan.station_slices(st.extra)
+        return [(int(s.hz) - half, int(s.hz) + half) for s in slices]
     center = st.freq
     rate = st.rate
     if st.run == "sdrdsp" and st.extra.get("command") == "invent" and center is None:
