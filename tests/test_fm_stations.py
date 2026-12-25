@@ -110,6 +110,12 @@ def test_countries_without_an_extended_code_take_the_nearest():
     assert near["distant"] is False
 
 
+def test_no_distance_is_better_than_at_least_0_km():
+    said = {"frequency_hz": 98e6, "pi": "F123", "name": "X", "countries": ["FR"]}
+    near = fmscan.origin(said, HOME, [])
+    assert (near["km"], near["at_least"], near["distant"]) == (None, False, False)
+
+
 def test_countries_reach_at_least_to_their_capitals():
     """The circle of every country holds a few of its far corners."""
     corners = {

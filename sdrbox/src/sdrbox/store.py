@@ -750,17 +750,27 @@ class Store:
             ).fetchall()
         return [dict(r) for r in rows]
 
-    def rows(self, kind: str, since: float, limit: int = MAX_PANEL_ROWS) -> list[tuple]:
-        """(ts, station, ident, label, data JSON) of one kind since `since`, oldest first.
+    def rows(
+        self,
+        kind: str,
+        since: float,
+        limit: int = MAX_PANEL_ROWS,
+        until: float = math.inf,
+        newest: bool = False,
+    ) -> list[tuple]:
+        """(ts, station, ident, label, data JSON) of one kind from `since` until
+        before `until`, oldest first (newest: the other way round, so that the
+        limit drops the oldest).
 
         For panels that summarise a kind (sensors, callsigns): the raw JSON
         text, so the caller only parses what it needs.
         """
+        order = "ts DESC, id DESC" if newest else "ts, id"
         with self._lock:
             return self._db.execute(
                 "SELECT ts, station, ident, label, data FROM messages"
-                " WHERE kind = ? AND ts >= ? ORDER BY ts, id LIMIT ?",
-                (kind, since, max(1, min(int(limit), MAX_PANEL_ROWS))),
+                f" WHERE kind = ? AND ts >= ? AND ts < ? ORDER BY {order} LIMIT ?",
+                (kind, since, until, max(1, min(int(limit), MAX_PANEL_ROWS))),
             ).fetchall()
 
     def scan(self, after: int, span: int, kinds: Iterable[str]) -> tuple[list[tuple], int, int]:

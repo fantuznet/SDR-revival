@@ -227,7 +227,7 @@ def seed_text(name: str) -> tuple[str, str, dict]:
         "trunk-stats": "trunk_stats", "pmr446": "pmr446", "sidereal": "sidereal", "refraction": "refraction",
         "johnson-noise": "johnson_noise", "gain-linearity": "gain_linearity", "sky-bingo": "sky_bingo",
         "band-music": "band_music", "faraday": "faraday", "clocks": "clocks", "sid": "sid",
-        "doppler-pass": "doppler_pass", "presence": "presence",
+        "doppler-pass": "doppler_pass", "presence": "presence", "gps-watch": "gps_watch",
     }  # fmt: skip
     m = load(mods[name])
     home = {"home": "46.5:7.0"}
@@ -282,6 +282,8 @@ def seed_text(name: str) -> tuple[str, str, dict]:
     if name == "gain-linearity":
         rows, _ = m.simulate(1)
         return _lines(f"{a},{b:.2f},{g}" for a, b, g in rows), ".csv", {}
+    if name == "gps-watch":
+        return _jl(m.simulate(1, planes=20)[0][::8]), ".jsonl", home
     if name == "sky-bingo":
         snaps, *_ = m.simulate(1)
         return _jl(snaps), ".jsonl", {"card": "20261216"}
@@ -311,7 +313,7 @@ TEXT_SEEDS = (
     "aircraft-weather", "remote-id", "ism-census", "spectrum-watch", "coax-light", "band-music",
     "wifi-census", "wspr", "aprs", "inmarsat", "crystal-tempco", "trunk-stats", "pmr446",
     "sidereal", "refraction", "johnson-noise", "gain-linearity", "sky-bingo", "faraday",
-    "clocks", "sid", "doppler-pass",
+    "clocks", "sid", "doppler-pass", "gps-watch",
 )  # fmt: skip
 
 

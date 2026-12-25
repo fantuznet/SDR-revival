@@ -183,10 +183,6 @@ def make_extension(args, config, manager):
             carriers = [{k: v for k, v in r.items() if k != "neighbours"} for r in rows]
             return {"store": True, **found, "carriers": carriers, "networks": nets}
 
-        def listen(self, device: str, freq: Any) -> dict:
-            hz = parse_freq(freq if freq not in (None, "") else DEFAULT_HZ)
-            return monitors.listen(manager, NAME, device, hz)
-
         def scan(self, rel: str) -> dict:
             path = inside(data_dir, rel)
             res = sdrdsp_json(["tetra-scan", str(path)], SCAN_TIMEOUT_S, slot=self.slot)
@@ -204,9 +200,6 @@ def make_extension(args, config, manager):
             import asyncio
 
             from fastapi import Body, HTTPException
-
-            from .leases import DeviceBusy
-            from .manager import StationError
 
             def answer(fn, *a):
                 try:
@@ -239,13 +232,12 @@ def make_extension(args, config, manager):
 
             @app.post("/api/tetra/listen")
             def listen(b: dict = Body(default={})):  # noqa: B008
+                freq = b.get("freq")
                 try:
-                    return self.listen(str(b.get("device") or ""), b.get("freq"))
+                    hz = parse_freq(freq if freq not in (None, "") else DEFAULT_HZ)
                 except ValueError as exc:
-                    msg = str(exc)
-                    raise HTTPException(404 if msg.startswith("unknown d") else 409, msg) from None
-                except (StationError, DeviceBusy) as exc:
                     raise HTTPException(409, str(exc)) from None
+                return monitors.listen_or_refuse(manager, NAME, b.get("device"), hz)
 
             @app.post("/api/tetra/scan")
             async def scan(b: dict = Body(default={})):  # noqa: B008

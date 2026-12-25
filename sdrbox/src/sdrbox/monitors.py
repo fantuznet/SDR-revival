@@ -1,4 +1,4 @@
-"""What the TETRA and DMR panels share: an experiment that monitors a band slice live.
+"""What the TETRA, DMR and FM stations panels share: an experiment that monitors a band slice live.
 
 A radio runs `sdrdsp invent live NAME` as a quick station (or as a station
 from the config file), every block's result lands in the message store, and
@@ -149,6 +149,23 @@ def listen(manager: Any, name: str, device: str, hz: int) -> dict:
 
     st = station_for(device, f"invent-{name}", manager, freq=hz)
     return manager.start_quick(replace(st, freq=hz)).summary()
+
+
+def listen_or_refuse(manager: Any, name: str, device: Any, hz: int) -> dict:
+    """`listen` for a dashboard request: what stands in the way becomes its answer."""
+    from fastapi import HTTPException
+
+    from .leases import DeviceBusy
+    from .manager import StationError
+
+    try:
+        return listen(manager, name, str(device or ""), hz)
+    except ValueError as exc:
+        message = str(exc)
+        unknown = message.startswith("unknown device")
+        raise HTTPException(404 if unknown else 409, message) from None
+    except (StationError, DeviceBusy) as exc:
+        raise HTTPException(409, str(exc)) from None
 
 
 def status(manager: Any, name: str) -> dict | None:

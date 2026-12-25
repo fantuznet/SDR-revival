@@ -16,6 +16,8 @@ from __future__ import annotations
 
 from pathlib import Path
 
+from ._common import home_of
+
 META = {
     "name": "fm-stations",
     "title": "FM station finder: names, and distant stations when the band opens",
@@ -32,24 +34,6 @@ META = {
         ("FMLIST (stations and distant reception)", "https://www.fmlist.org/"),
     ],
 }
-
-
-def _home(opts: dict) -> tuple[float, float] | None:
-    from .. import site
-
-    text = opts.get("home")
-    if text is None:
-        try:
-            return site.resolve()
-        except (SystemExit, ValueError):
-            return None  # names and countries still work
-    try:
-        lat, lon = (float(v) for v in str(text).split(":"))
-    except ValueError:
-        raise ValueError("home must be LAT:LON in degrees, such as 46.5:7.0") from None
-    if not (-90 <= lat <= 90 and -180 <= lon <= 180):
-        raise ValueError("home must be LAT:LON in degrees, such as 46.5:7.0")
-    return lat, lon
 
 
 def _registers(opts: dict) -> list[dict]:
@@ -110,5 +94,5 @@ def run(path: str, opts: dict) -> dict:
         raise ValueError("far must be a distance in km")
     # The reader refuses links. The folder may be one (a linked /tmp or data disk).
     p = Path(path)
-    res = fmscan.survey(p.parent.resolve() / p.name, most, _home(opts), _registers(opts), far)
+    res = fmscan.survey(p.parent.resolve() / p.name, most, home_of(opts), _registers(opts), far)
     return {"frequency_hz": res.pop("centre_hz"), "count": len(res["stations"]), **res}

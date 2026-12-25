@@ -216,6 +216,14 @@ LIVE: dict[str, Live] = {
         radio_why="reads the ADS-B decoder's aircraft.json: start Aircraft (ADS-B) on the "
         "radio, then sdrdsp invent live sky-bingo json:<dir>/aircraft.json",
     ),
+    "gps-watch": Live(
+        "lines",
+        suffix=".jsonl",
+        window=720,
+        hint="aircraft.json snapshots",
+        radio_why="reads the ADS-B decoder's aircraft.json: start Aircraft (ADS-B) on the "
+        "radio, then sdrdsp invent live gps-watch json:<dir>/aircraft.json",
+    ),
     # -- not live ---------------------------------------------------------
     "passive-radar": Live(
         None,

@@ -146,6 +146,46 @@ def rounded(obj, digits: int = 3):
     return obj
 
 
+def aircraft_snapshots(path: str | Path) -> list[dict]:
+    """readsb's aircraft.json: one file, a folder of them, or a log with one per line."""
+    p = Path(path)
+    files = sorted(p.glob("*.json")) if p.is_dir() else [p]
+    snaps = []
+    for f in files:
+        text = f.read_text(errors="replace")
+        lines = text.splitlines() if f.suffix != ".json" else [text]
+        for line in lines:
+            line = line.strip()
+            if not line.startswith("{"):
+                continue
+            try:
+                snap = json.loads(line)
+            except json.JSONDecodeError:
+                continue
+            if isinstance(snap, dict) and isinstance(snap.get("aircraft"), list):
+                snaps.append(snap)
+    return snaps
+
+
+def home_of(opts: dict) -> tuple[float, float] | None:
+    """The antenna's place: the option home=LAT:LON, else the box's own, else None."""
+    from .. import site
+
+    text = opts.get("home")
+    if text is None:
+        try:
+            return site.resolve()
+        except (SystemExit, ValueError):
+            return None
+    try:
+        lat, lon = (float(v) for v in str(text).split(":"))
+    except ValueError:
+        raise ValueError("home must be LAT:LON in degrees, such as 46.5:7.0") from None
+    if not (-90 <= lat <= 90 and -180 <= lon <= 180):
+        raise ValueError("home must be LAT:LON in degrees, such as 46.5:7.0")
+    return lat, lon
+
+
 def read_csv2(path: str | Path) -> tuple[np.ndarray, np.ndarray]:
     """First two numeric columns of a CSV (header and comment lines skipped)."""
     rows = []

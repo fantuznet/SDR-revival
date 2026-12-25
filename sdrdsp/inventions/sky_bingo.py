@@ -14,13 +14,11 @@ Receive only: ADS-B is a public broadcast meant to be read by anyone.
 
 from __future__ import annotations
 
-import json
 from datetime import UTC, datetime
-from pathlib import Path
 
 import numpy as np
 
-from ._common import haversine_m, rng
+from ._common import aircraft_snapshots, haversine_m, rng
 
 META = {
     "name": "sky-bingo",
@@ -203,26 +201,6 @@ def mark(snapshots: list[dict], squares: list[str], home=None) -> dict:
     }
 
 
-def load(path: str) -> list[dict]:
-    p = Path(path)
-    files = sorted(p.glob("*.json")) if p.is_dir() else [p]
-    snaps = []
-    for f in files:
-        text = f.read_text(errors="replace")
-        lines = text.splitlines() if f.suffix != ".json" else [text]
-        for line in lines:
-            line = line.strip()
-            if not line.startswith("{"):
-                continue
-            try:
-                snap = json.loads(line)
-            except json.JSONDecodeError:
-                continue
-            if isinstance(snap, dict) and isinstance(snap.get("aircraft"), list):
-                snaps.append(snap)
-    return snaps
-
-
 # -- simulation ----------------------------------------------------------------
 
 BASE = {"hex": "a00001", "flight": "TST123", "alt_baro": 25300, "gs": 420.0, "track": 123.0,
@@ -278,7 +256,7 @@ def run(path: str, opts: dict) -> dict:
         a, _, b = str(opts["home"]).replace(",", ":").partition(":")
         home = (float(a), float(b))
     seed = int(opts.get("card", 0)) or int(datetime.now(UTC).strftime("%Y%m%d"))
-    snaps = load(path)
+    snaps = aircraft_snapshots(path)
     if not snaps:
         raise ValueError(f"no aircraft.json snapshots in {path}")
     res = mark(snaps, card(seed, home is not None), home)

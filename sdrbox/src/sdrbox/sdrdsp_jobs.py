@@ -85,6 +85,8 @@ INVENT_NO_RADIO: dict[str, str] = {
     "trunk-stats": "reads trunk-recorder's call log; trunk-recorder opens the radio itself",
     "aircraft-weather": "reads the ADS-B decoder's aircraft.json: start Aircraft (ADS-B), "
     "then sdrdsp invent live aircraft-weather json:<dir>/aircraft.json",
+    "gps-watch": "reads the ADS-B decoder's aircraft.json: start Aircraft (ADS-B), "
+    "then sdrdsp invent live gps-watch json:<dir>/aircraft.json",
     "passive-radar": "needs two coherent receive channels on one clock (one radio has one)",
     "crystal-tempco": "needs a thermometer log next to the frequency error log",
     "sidereal": "needs two or more days of hydrogen drift scans",

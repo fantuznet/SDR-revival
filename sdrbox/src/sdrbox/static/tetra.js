@@ -7,7 +7,7 @@
 // The controls are built once; refreshes only rewrite the tables (radio and
 // file lists go through sdrbox.patch, which leaves a select alone in use).
 (() => {
-  const {esc, api, hz} = sdrbox;
+  const {esc, api} = sdrbox;
   const patch = (el, html) => (sdrbox.patch ? sdrbox.patch(el, html) : (el.innerHTML = html));
   const box = document.createElement("div");
   box.innerHTML = `<h2>TETRA networks <span class="sub">network, cell, load and encryption flags, receive only</span></h2>
@@ -102,15 +102,6 @@
         neighbours: (n.neighbours || []).map((c) => ({...c, heard: n.main_carriers.includes(c.main_carrier_hz)}))})));
   }
 
-  // What a running monitor really receives (a radio may cover less than asked), or why it does not.
-  function word(r, latest) {
-    const w = ["running", "starting", "restarting"].includes(r.state) && (latest || {})[r.station];
-    if (!w) return "";
-    const at = when(w.time, {seconds: true});
-    return w.note ? ` · no scan at ${at}: ${w.note}`
-      : ` · hears ${(w.low_hz / 1e6).toFixed(2)}-${(w.high_hz / 1e6).toFixed(2)} MHz, last scan ${at}`;
-  }
-
   function render(res) {
     state = res;
     if (!freqSet) { $("tt-freq").value = (res.default_hz / 1e6) + "M"; freqSet = true; }
@@ -118,16 +109,7 @@
       "Reads only what TETRA networks broadcast so that terminals can find them: network and cell identity, neighbour cells, load and encryption. Never voice, messages or who is talking.",
       ...res.notes,
     ].map((n) => `<div class="muted">${esc(n)}</div>`).join("");
-    const radios = res.receivers.filter((r) => r.device);
-    patch($("tt-radio"), radios.length
-      ? radios.map((r) => `<option value="${esc(r.device)}" ${r.ok ? "" : "disabled"} title="${esc(r.why || "")}">${esc(r.device)}${r.ok ? "" : " · " + esc(r.why || "")}</option>`).join("")
-      : `<option disabled>${esc((res.receivers[0] || {}).why || "no radios configured")}</option>`);
-    const live = res.running.filter((r) => ["running", "starting", "restarting"].includes(r.state));
-    $("tt-live").innerHTML = res.running.length
-      ? res.running.map((r) => `<div><span class="dot ${r.state === "running" ? "ok" : r.state === "failed" ? "fail" : "warn"}"></span>
-          ${esc(r.station)} · ${esc(hz(r.freq))} · ${esc(r.state + word(r, res.latest))}</div>`).join("")
-      : `<span class="muted">No TETRA monitor running.</span>`;
-    $("tt-stop").disabled = !live.length;
+    sdrbox.monitor.show({radio: $("tt-radio"), start: $("tt-start"), stop: $("tt-stop"), live: $("tt-live")}, res, "TETRA monitor");
     $("tt-cancel").hidden = !res.scanning;
     if (!res.store) {
       $("tt-count").textContent = "";
@@ -184,10 +166,7 @@
     $("tt-err").textContent = "";
     const done = sdrbox.running($("tt-stop"), "Stopping");
     try {
-      for (const r of (state ? state.running : []).filter((x) => ["running", "starting", "restarting"].includes(x.state))) {
-        const res = await api(`/api/stations/${encodeURIComponent(r.station)}/stop`, {method: "POST"});
-        if (!res.ok) $("tt-err").textContent = await detail(res);
-      }
+      await sdrbox.monitor.stop(state);
     } catch (e) {
       if (e.message !== "login required") $("tt-err").textContent = String(e.message || e);
     } finally { done(); }

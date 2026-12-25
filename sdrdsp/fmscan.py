@@ -126,7 +126,10 @@ def origin(
     known = [km for c in station["countries"] if (km := at_least_km(home, c)) is not None]
     if not known or len(known) < len(station["countries"]):
         return out
-    return {**out, "km": round(min(known)), "at_least": True, "distant": min(known) >= far_km}
+    near = round(min(known))
+    if not near:
+        return {**out, "distant": False}  # next door, or in the same country: no figure to give
+    return {**out, "km": near, "at_least": True, "distant": near >= far_km}
 
 
 def _candidates(power: np.ndarray, bin_hz: float, centre: float) -> list[tuple[float, float]]:
