@@ -244,9 +244,10 @@ jobs:
     # Full CI already built, installed and smoke-tested these. Promote those
     # exact artifacts instead of spending another Windows/Vulkan build cycle.
     name: Attach tested Windows and Vulkan packages to the draft
-    # The publication group has one pending slot. Wait for the Pi upload so
-    # the Windows, Pi and live-image jobs can never all compete for it at once.
-    needs: [prepare, ci, pi-images]
+    # The publication group has one pending slot, and a job that arrives there
+    # cancels the one that waits. So come after both image uploads: with only
+    # the Pi upload done, this job cancelled the live images of v0.22.0.
+    needs: [prepare, ci, pi-images, live-images]
     if: needs.prepare.outputs.already_published != 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 20

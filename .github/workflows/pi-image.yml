@@ -157,7 +157,7 @@ jobs:
           python3 scripts/ci/release.py check --tag "$RELEASE_TAG"
           cd images
           ls -l
-          if [[ "$GITHUB_EVENT_NAME" == push ]]; then
+          if [[ "$GITHUB_WORKFLOW" == Release ]]; then  # the caller's name
             for d in raspios ubuntu; do
               compgen -G "*-pi-$d-*.img.xz" >/dev/null || { echo "::error::missing $d Pi image"; exit 1; }
             done

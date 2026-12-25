@@ -42,6 +42,10 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 ### Fixed
 
+- Releasing: the job that attaches the Windows and Vulkan packages could
+  cancel the waiting upload of the live images, which stopped the v0.22.0
+  release until its failed jobs ran again. It now comes after both image
+  uploads.
 - 3D reception map: south of the equator the path of APRS stations and sensors
   stayed "height unknown", because the terrain there was never read.
 - 3D reception map: the shortest period was almost empty in the first hours

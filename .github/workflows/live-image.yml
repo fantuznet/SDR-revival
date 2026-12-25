@@ -243,7 +243,7 @@ jobs:
           python3 scripts/ci/release.py check --tag "$RELEASE_TAG"
           cd images
           ls -l
-          if [[ "$GITHUB_EVENT_NAME" == push ]]; then
+          if [[ "$GITHUB_WORKFLOW" == Release ]]; then  # the caller's name
             for d in debian ubuntu; do
               for arch in amd64 arm64; do
                 compgen -G "*-live-$d-*-$arch.iso" >/dev/null || { echo "::error::missing $d $arch live image"; exit 1; }

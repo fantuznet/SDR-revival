@@ -144,10 +144,13 @@ caught before release day.
 
 Every job that writes release metadata or assets serialises on one repository
 publication lock and re-resolves the remote tag immediately before and after
-its writes. GitHub does not offer a transaction that combines a tag lookup and
-a release-asset upload, so a very small per-API-call race cannot be eliminated
-in workflow code. Protect release tags from updates and deletion in the
-repository ruleset; never move a published release tag.
+its writes. That lock has one waiting place, and GitHub cancels the job that
+waits there when another one arrives, so the uploads follow each other: the Pi
+and live images first, then the Windows and Vulkan packages. GitHub does not
+offer a transaction that combines a tag lookup and a release-asset upload, so
+a very small per-API-call race cannot be eliminated in workflow code. Protect
+release tags from updates and deletion in the repository ruleset; never move a
+published release tag.
 
 ## Change the notes of a published release
 
