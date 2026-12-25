@@ -29,6 +29,18 @@ cut one: [docs/releasing.md](docs/releasing.md).
 - **Demo website: link previews** with a picture and a text for every page, an
   icon, and a page of its own for addresses that do not exist.
 
+- **Map: FT8 and FT4 stations heard by WSJT-X.** The map reads WSJT-X's
+  `ALL.TXT` and draws the stations that sent their locator, one square per
+  locator, next to the WSPR spots
+  ([docs/traffic-map.md](docs/traffic-map.md#ft8-and-ft4-spots)). Pointing
+  anywhere in a square now names the stations in it.
+- **TDOA panel: the street map under the nodes and fixes**, from the box's own
+  tile cache, with a switch to turn it off ([docs/tdoa.md](docs/tdoa.md#hunt-mode-and-the-live-map)).
+- **Kiosk: a real map.** Everything placed in the last hour with its course and
+  trail on a dark street map, buttons for how far it reaches, and a tap on a
+  marker for its details. Before, only plain APRS and slow aircraft positions
+  were shown ([docs/kiosk.md](docs/kiosk.md)).
+
 ### Changed
 
 - **Scans for FM stations and DMR and TETRA networks are faster**, with the

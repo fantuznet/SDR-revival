@@ -131,8 +131,12 @@ turn a small request into an unbounded download.
 The dashboard then has a **TDOA** panel on the **Tracking** page (`/track#p-tdoa`): a map of the nodes, the reference
 transmitters and the last 50 fixes (newest largest, with its 1-sigma
 ellipse), **Check nodes** (the same report as `sdrbox tdoa nodes`), a **Locate once** button, and **Start hunting** / **Stop
-hunting**. The map is drawn in the page with no map tiles, so nothing
-leaves the network; the latest fix has an "open in OpenStreetMap" link.
+hunting**. Under it lies the street map, whose tiles come through the box and
+stay cached there, as on the [Map page](traffic-map.md): the box asks its tile
+source for the area around the nodes. Clear **Street map** for the drawing
+alone, or start sdrbox with `--map-tiles off` or a folder of your own tiles to
+ask nobody. Without internet the panel draws on a plain background. The latest
+fix has an "open in OpenStreetMap" link.
 Each fix also appears in the live feed (station `tdoa`) and is appended to
 `/var/lib/sdrbox/tdoa/fixes.jsonl`, which `sdrbox backup` keeps. Each
 run's folder under `/srv/sdr/tdoa/` keeps `tdoa.svg`, `tdoa.geojson` and the
