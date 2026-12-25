@@ -189,10 +189,9 @@ whole chain with the real decoders on three simulated radios with clock errors o
 their own. Starting from the control channels alone, they found the other channels
 of the networks. For TETRA, osmo-tetra reads the same carriers handed out, equally
 often, from the same made-up signal (a CI job). The DMR fields follow dsd-fme's
-source; no second program has read them here. Not yet run on several real radios,
-nor were the channels handed out compared with a real network
-([#235](https://github.com/fantuznet/SDR-revival/issues/235),
-[#296](https://github.com/fantuznet/SDR-revival/issues/296)).
+source; no second program has read them here ([#355](https://github.com/fantuznet/SDR-revival/issues/355)). Not yet run on
+several real radios, nor were the channels handed out compared with a real network
+([#354](https://github.com/fantuznet/SDR-revival/issues/354)).
 
 ## Compared with other open-source projects
 
