@@ -140,6 +140,12 @@ cut one: [docs/releasing.md](docs/releasing.md).
   there is no reliable signal, and old results of that kind no longer show in
   the history ([docs/calibration.md](docs/calibration.md),
   [#300](https://github.com/fantuznet/SDR-revival/issues/300)).
+- **GPS clock:** Leo Bodnar's factory setting with a 6.1 GHz oscillator is no
+  longer called a fault, and its backup can be restored. A clock with the
+  serial `0000000000` can be asked for its fix and backed up when it is the
+  only one of its model. Changing it needs `--only-clock`, or a confirmation
+  in the panel ([docs/clock-reference.md](docs/clock-reference.md),
+  [#299](https://github.com/fantuznet/SDR-revival/issues/299)).
 
 ## [0.22.0] - 2026-12-25
 

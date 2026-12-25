@@ -305,8 +305,11 @@
       const validSerial = /^[!-~]{1,40}$/.test(g.serial || "") && !/[\\/]/.test(g.serial) && !/^0+$/.test(g.serial);
       const unique = validSerial && g.identity_ok !== false && supported.filter(c => serial(c) === serial(g)).length === 1
         && (!g.supported || g.command_identity_ok !== false);
-      const selected = (g.supported || g.read_only) && unique && !ambiguous && (!configured || serial(g) === configured);
-      if (!unique && (g.supported || g.read_only)) block.appendChild(el("div", "Cannot identify this clock by serial number. Check USB identity before sending commands.", "warn-text"));
+      // The server checks again before a command that it is still the only one.
+      const only = g.only_clock === true && g.supported && /^0+$/.test(g.serial || "");
+      const selected = (g.supported || g.read_only) && (unique || only) && !ambiguous && (!configured || serial(g) === configured);
+      if (only) block.appendChild(el("div", "This clock reports no serial number. It is the only connected clock of its model.", "muted"));
+      else if (!unique && (g.supported || g.read_only)) block.appendChild(el("div", "Cannot identify this clock by serial number. Check USB identity before sending commands.", "warn-text"));
       const cables = selected ? feeds : {};
       const s = g.settings;
       for (const o of s?.outputs || []) {
@@ -323,7 +326,7 @@
         if (g.outputs === 2 && Number.isFinite(s.drive_dbm) && s.outputs.some(o => o.enabled && o.hz === 10e6))
           drive += `, about ${s.drive_dbm.toFixed(1)} dBm into 50 Ω at 10 MHz`;
         block.appendChild(el("div", drive, "muted"));
-        if (selected && !sim && (res.gpsdo_editing ?? res.editing)) block.appendChild(bodnarForm(g, cables));
+        if (selected && !sim && (res.gpsdo_editing ?? res.editing)) block.appendChild(bodnarForm(g, cables, only));
       }
       if (selected && !sim) {
         if (g.can_query_receiver === false && ["1.05", "1.5"].includes(g.firmware))
@@ -333,7 +336,7 @@
     }
   }
 
-  function bodnarForm(g, feeds) {
+  function bodnarForm(g, feeds, only) {
     const s = g.settings;
     const form = el("div", "", "row");
     form.style.cssText = "align-items:center;gap:6px;flex-wrap:wrap;margin-top:4px";
@@ -357,6 +360,11 @@
     const acknowledge = el("input");
     acknowledge.type = "checkbox";
     warning.append(acknowledge, `I checked the new drive level for ${affected.join(" and ")}.`);
+    const identity = el("label", "", "warn-text");
+    const identified = el("input");
+    identified.type = "checkbox";
+    identity.append(identified, "This is the clock I want to change. It has no serial number to check.");
+    identity.hidden = !only;
     const check = el("button", "Check plan", "small");
     const write = el("button", "Write to GPS clock", "small");
     const status = $("clk-gpsdo-status");
@@ -365,18 +373,19 @@
     function update() {
       warning.hidden = !needsConfirmation();
       const changed = changingDrive() || f1.value !== s.outputs[0].text || (f2 && f2.value !== s.outputs[1].text);
-      check.disabled = write.disabled = !changed || (needsConfirmation() && !acknowledge.checked);
+      check.disabled = write.disabled = !changed || (needsConfirmation() && !acknowledge.checked) || (only && !identified.checked);
     }
     form.oninput = e => {
-      if (e.target !== acknowledge) acknowledge.checked = false;
+      if (e.target !== acknowledge && e.target !== identified) acknowledge.checked = false;
       if (status.dataset.preview) status.textContent = "";
       update();
     };
     const send = async (dry) => {
-      if (pending || sim || (needsConfirmation() && !acknowledge.checked)) return;
+      if (pending || sim || (needsConfirmation() && !acknowledge.checked) || (only && !identified.checked)) return;
       const body = {serial: g.serial, dry_run: dry};
       if (changingDrive()) body.drive_ma = Number(drive.value);
       if (needsConfirmation()) body.confirm_drive = true;
+      if (only) body.only_clock = true;
       if (f1.value !== s.outputs[0].text) body.f1 = f1.value;
       if (f2 && f2.value !== s.outputs[1].text) body.f2 = f2.value;
       pending = true;
@@ -421,7 +430,7 @@
     check.onclick = () => send(true);
     write.type = "button";
     write.onclick = () => send(false);
-    form.append(warning, check, write);
+    form.append(warning, identity, check, write);
     update();
     return form;
   }

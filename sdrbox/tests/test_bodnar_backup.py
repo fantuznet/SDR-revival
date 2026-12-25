@@ -137,8 +137,8 @@ def test_reject_invalid_settings_before_usb(tmp_path, bad):
 @pytest.mark.parametrize(
     "clock",
     [
-        device(serial="0000"),
         replace(device(), inventory_complete=False),
+        replace(device(serial="0000"), inventory_complete=False),
         device("2443"),
     ],
 )

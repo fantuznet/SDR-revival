@@ -391,3 +391,39 @@ def test_incompatible_or_unidentified_clocks_never_offer_queries(dashboard_page)
     expect(box.get_by_role("button", name="Read satellites")).to_have_count(0)
     expect(box.get_by_role("button", name="Write to GPS clock")).to_have_count(1)
     expect(box.get_by_text("GPS locked", exact=True)).to_have_count(5)
+
+
+def test_an_only_clock_without_a_serial_is_confirmed_before_a_change(dashboard_page):  # noqa: F811
+    page = dashboard_page
+    unit = clock("0000000000")
+    unit.update(only_clock=True, identity_ok=False, command_identity_ok=False)
+    unit.update(can_query_receiver=True, firmware="1.17")
+    response = {
+        "devices": [],
+        "gpsdo_editing": True,
+        "limits": {"bodnar": "Output limits"},
+        "bodnar": [unit],
+    }
+    requests = []
+
+    def change(route):
+        requests.append(route.request.post_data_json)
+        route.fulfill(json={**response, "result": {"new": unit["settings"], "sent": []}})
+
+    page.route("**/api/gpsdo/settings", change)
+    box = panel(page, response)
+    expect(box).to_contain_text("This clock reports no serial number")
+    expect(box).not_to_contain_text("Cannot identify this clock")
+    expect(box.get_by_role("button", name="Ask receiver once")).to_have_count(1)
+    write = box.get_by_role("button", name="Write to GPS clock")
+    box.get_by_label("Drive strength").select_option("16")
+    expect(write).to_be_disabled()
+    box.get_by_role("checkbox", name="This is the clock I want to change").check()
+    expect(write).to_be_enabled()
+    # Another value does not change which clock it is.
+    box.get_by_label("Drive strength").select_option("24")
+    expect(write).to_be_enabled()
+    write.click()
+    expect(page.locator("#clk-gpsdo-status")).to_contain_text("Nothing changed")
+    want = {"serial": "0000000000", "dry_run": False, "drive_ma": 24, "only_clock": True}
+    assert requests == [want]

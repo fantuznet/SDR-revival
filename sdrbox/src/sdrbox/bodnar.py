@@ -93,6 +93,10 @@ LEVEL_DBM = {8: 7.7, 16: 11.4, 24: 12.7, 32: 13.3}
 FIN_MIN, FIN_MAX = 10_000, 16_000_000
 F3_MIN, F3_MAX = 10_000, 2_000_000
 FOSC_MIN, FOSC_MAX = 4_850_000_000, 5_670_000_000
+# Leo Bodnar's own setting for 10 MHz (GPS 97.6 kHz, N2 10*6250, N1_HS 5, NC1
+# 122) runs above that range. Clocks have it after a firmware flash and lock
+# with it, so this one frequency is no fault. The planner never picks it.
+FACTORY_FOSC = 6_100_000_000
 FOUT_MIN, FOUT_MAX = 450, 808_000_000
 N3_MAX, N2LS_MAX, NCLS_MAX = 2**19, 2**20, 2**20
 HS_RANGE = range(4, 12)
@@ -224,7 +228,7 @@ class Settings:
             F3_MIN <= self.f3 <= F3_MAX, f"phase detector {_hz(self.f3)} is outside 10 kHz to 2 MHz"
         )
         need(
-            FOSC_MIN <= self.fosc <= FOSC_MAX,
+            FOSC_MIN <= self.fosc <= FOSC_MAX or self.fosc == FACTORY_FOSC,
             f"oscillator {_hz(self.fosc)} is outside 4.85 to 5.67 GHz",
         )
         need(
@@ -447,19 +451,55 @@ def usable_serial(serial: str) -> bool:
 
 
 def can_query_receiver(device: DeviceInfo) -> bool:
+    """Whether the model and firmware answer. `_require_identity` checks which clock it is."""
     return (
         device.supported
         and device.inventory_complete
-        and usable_serial(device.serial)
         and not (device.product_id == CLASSIC and device.firmware in ("1.05", "1.5"))
     )
 
 
-def _require_identity(device: DeviceInfo) -> None:
+Finder = Callable[[], list[DeviceInfo]]
+
+
+def is_only_clock(device: DeviceInfo, devices: list[DeviceInfo]) -> bool:
+    """No serial identifies this clock, but USB shows no other one of its model.
+
+    The whole entry has to match: another path, or a serial that came back, is
+    not the clock that was selected."""
+    return (
+        device.supported
+        and device.inventory_complete
+        and not usable_serial(device.serial)
+        and [d for d in devices if d.product_id == device.product_id] == [device]
+    )
+
+
+def _require_identity(device: DeviceInfo, only_clock: Finder | None = None) -> None:
+    """`only_clock` lists the clocks again, to accept one without a usable
+    serial while it is the only one of its model. It never relaxes the checks
+    of a clock that has a serial."""
     if not device.inventory_complete:
         raise BodnarError("GPS clock inventory truncated. Check the connected clocks.")
-    if not usable_serial(device.serial):
-        raise BodnarError("Missing, all-zero or invalid USB serial. Clock commands disabled.")
+    if usable_serial(device.serial):
+        return
+    if only_clock is None:
+        raise BodnarError(
+            "Missing, all-zero or invalid USB serial. Clock commands disabled. "
+            "If it is the only clock of its model, --only-clock allows them."
+        )
+    if not is_only_clock(device, only_clock()):
+        raise BodnarError(
+            "No usable USB serial, and this is not or no longer the only GPS clock of its "
+            "model at this USB path. Unplug the others and check status again."
+        )
+
+
+def _verify_target(t: Transport, device: DeviceInfo, only_clock: Finder | None = None) -> None:
+    """Identify the clock and its open USB handle before any command."""
+    _require_identity(device, only_clock)
+    if isinstance(t, HidrawTransport):
+        t.verify_writer(device)
 
 
 def _unique(device: DeviceInfo, devices: list[DeviceInfo]) -> bool:
@@ -556,7 +596,6 @@ class HidrawTransport:
         """Check the opened USB handle, since a hidraw path can be reused."""
         import fcntl
 
-        _require_identity(device)
         # linux/hidraw.h: HIDIOCGRAWINFO and HIDIOCGRAWUNIQ are _IOR,
         # unlike the bidirectional feature-report ioctls.
         read = (2 << 30) | (ord("H") << 8)
@@ -745,16 +784,19 @@ def _reader(opener: Opener, path: str) -> Transport:
     return opener(path)
 
 
-def telemetry(device: DeviceInfo, opener: Opener = HidrawTransport, ask: bool = False) -> dict:
+def telemetry(
+    device: DeviceInfo, opener: Opener = HidrawTransport, ask: bool = False, finder: Finder = find
+) -> dict:
     """Sample the existing input stream. `ask` polls the receiver once per message.
 
-    A poll reads a value. No enable or configuration command is ever sent."""
+    A poll reads a value. No enable or configuration command is ever sent, so
+    the only clock of its model can be asked without a usable serial."""
     from .bodnar_ubx import read_telemetry
 
     if not device.supported:
         raise BodnarError("satellite telemetry needs an LBE-1418 or Mini")
     if ask:
-        _require_identity(device)
+        _require_identity(device, finder)
         if not can_query_receiver(device):
             raise BodnarError("Firmware 1.05 cannot return receiver data. Use gpsdo status.")
     if not _open_lock.acquire(blocking=False):
@@ -762,8 +804,8 @@ def telemetry(device: DeviceInfo, opener: Opener = HidrawTransport, ask: bool = 
     try:
         t = opener(device.path) if ask else _reader(opener, device.path)
         try:
-            if ask and isinstance(t, HidrawTransport):
-                t.verify_writer(device)
+            if ask:
+                _verify_target(t, device, finder)
             return read_telemetry(t, ask=(lambda m: t.set_feature(_ubx_poll(m))) if ask else None)
         finally:
             t.close()
@@ -803,11 +845,14 @@ def snapshot(
     devices = find() if devices is None else devices
     out = []
     for d in devices:
-        unique = d.inventory_complete and usable_serial(d.serial) and _unique(d, devices)
+        alone = _unique(d, devices)
+        unique = alone and d.inventory_complete and usable_serial(d.serial)
+        only = alone and is_only_clock(d, devices)
         row: dict[str, Any] = {
             "command_identity_ok": unique and d.supported,
-            "can_query_receiver": unique and can_query_receiver(d),
+            "can_query_receiver": (unique or only) and can_query_receiver(d),
             "identity_ok": unique,
+            "only_clock": only,
             "path": d.path,
             "product_id": d.product_id,
             "model": d.model,
@@ -919,6 +964,7 @@ def apply(
     force: bool = False,
     confirm_drive: bool = False,
     dry_run: bool = False,
+    only_clock: Finder | None = None,
     opener: Opener = HidrawTransport,
     sleep: Callable[[float], None] = time.sleep,
 ) -> dict:
@@ -930,9 +976,7 @@ def apply(
         try:
             # Even a restore preview must identify the open handle used to read the plan.
             if not dry_run or change.raw is not None:
-                _require_identity(device)
-                if isinstance(t, HidrawTransport):
-                    t.verify_writer(device)
+                _verify_target(t, device, only_clock)
             old = read_settings(t)
             new = proposed(old, change, device.outputs)
             feeds = feeds or {}
@@ -965,7 +1009,12 @@ def apply(
     }
 
 
-def identify(device: DeviceInfo, output: int, opener: Opener = HidrawTransport) -> None:
+def identify(
+    device: DeviceInfo,
+    output: int,
+    opener: Opener = HidrawTransport,
+    only_clock: Finder | None = None,
+) -> None:
     """Blink the LED of output 1 or 2; 0 stops blinking."""
     if not device.supported:
         raise BodnarError("this clock does not support identification")
@@ -974,9 +1023,7 @@ def identify(device: DeviceInfo, output: int, opener: Opener = HidrawTransport) 
     with _open_lock:
         t = opener(device.path)
         try:
-            _require_identity(device)
-            if isinstance(t, HidrawTransport):
-                t.verify_writer(device)
+            _verify_target(t, device, only_clock)
             t.set_feature(_command(CMD_IDENTIFY, output))
         finally:
             t.close()
@@ -1077,7 +1124,9 @@ def summary(
             lines.append(f"{head}: GPS {gps}, PLL {pll}{extra}")
         else:
             lines.append(f"{head}: {r['error'] or 'status not read'}")
-        if r.get("identity_ok") is False:
+        if r.get("only_clock"):
+            lines.append("  No usable USB serial. Commands disabled without --only-clock.")
+        elif r.get("identity_ok") is False:
             lines.append("  USB identity missing or ambiguous. Commands disabled.")
         s = r["settings"]
         if s:
@@ -1174,8 +1223,8 @@ MAX_STATIONS_BYTES = 1024 * 1024
 MAX_BACKUP_BYTES = 16 * 1024
 
 
-# The human-readable labels in lbgpsdo 0.4.7 are optional. USB ID and serial
-# are always required together when a file declares any metadata.
+# When a file declares any metadata, the USB ID is required, and the serial or,
+# for a clock that reported no usable one, the model. Other labels are optional.
 _BACKUP_MODELS = {
     CLASSIC: "GPS Reference Clock (dual output, LBE-1418 family)",
     MINI: "Mini GPS Reference Clock (single output)",
@@ -1191,10 +1240,10 @@ def _unique_fields(pairs: list[tuple[str, Any]]) -> dict:
     return data
 
 
-def _restore_settings(path: Path, device: DeviceInfo) -> Settings:
+def _restore_settings(path: Path, device: DeviceInfo, only_clock: Finder | None = None) -> Settings:
     from .fileio import read_regular_bytes
 
-    _require_identity(device)
+    _require_identity(device, only_clock)
     data = json.loads(
         read_regular_bytes(path, MAX_BACKUP_BYTES).data, object_pairs_hook=_unique_fields
     )
@@ -1205,7 +1254,8 @@ def _restore_settings(path: Path, device: DeviceInfo) -> Settings:
         raise BodnarError("invalid GPS clock backup metadata")
     if "restore_warning" in meta:
         raise BodnarError("backup contains a restore warning. Inspect the saved plan offline.")
-    if meta.get("usb_id") != f"{VENDOR}:{device.product_id}" or meta.get("serial") != device.serial:
+    bound = meta["serial"] == device.serial if "serial" in meta else "model" in meta
+    if meta.get("usb_id") != f"{VENDOR}:{device.product_id}" or not bound:
         raise BodnarError("backup USB model or serial missing or different from the selected clock")
     if "model" in meta and meta["model"] != _BACKUP_MODELS[device.product_id]:
         raise BodnarError("backup model conflicts with the USB identity")
@@ -1356,7 +1406,7 @@ def cmd_gpsdo(
 
             return bodnar_compare.cmd_compare(args, out, device, opener)
         if action == "telemetry":
-            report = telemetry(device, opener, ask=args.ask)
+            report = telemetry(device, opener, ask=args.ask, finder=finder)
             if args.json:
                 out.write(json.dumps(report, indent=2) + "\n")
             else:
@@ -1381,8 +1431,9 @@ def cmd_gpsdo(
                         status = "used" if sat["used"] else "unused"
                         out.write(f"{sat['gnss']} {sat['sv']}: {sat['cno']} dB-Hz ({status})\n")
             return 0 if report["available"] else 3
+        only_clock = finder if getattr(args, "only_clock", False) else None
         if action == "identify":
-            identify(device, 0 if args.output == "off" else int(args.output), opener)
+            identify(device, 0 if args.output == "off" else int(args.output), opener, only_clock)
             out.write(
                 "stopped blinking\n"
                 if args.output == "off"
@@ -1390,16 +1441,19 @@ def cmd_gpsdo(
             )
             return 0
         if action == "backup":
-            _require_identity(device)
+            _require_identity(device, finder)
             with _open_lock:
                 t = _reader(opener, device.path)
                 try:
-                    if isinstance(t, HidrawTransport):
-                        t.verify_writer(device)  # read-only identity ioctls
+                    _verify_target(t, device, finder)  # read-only identity ioctls
                     s = read_settings(t)
                 finally:
                     t.close()
-            meta = {"usb_id": f"{VENDOR}:{device.product_id}", "serial": device.serial}
+            meta = {"usb_id": f"{VENDOR}:{device.product_id}"}
+            if usable_serial(device.serial):
+                meta["serial"] = device.serial
+            else:  # still fits once the clock reports its serial again
+                meta["model"] = _BACKUP_MODELS[device.product_id]
             if problems := s.problems():
                 meta["restore_warning"] = ". ".join(problems)
             text = json.dumps({**s.to_json(), "meta": meta}, indent=2) + "\n"
@@ -1414,7 +1468,7 @@ def cmd_gpsdo(
                     )
             return 0
         if action == "restore":
-            change = Change(raw=_restore_settings(Path(args.file), device))
+            change = Change(raw=_restore_settings(Path(args.file), device, only_clock))
         else:  # set
             change = Change(
                 f1=_freq(args.out1) if args.out1 else None,
@@ -1432,6 +1486,7 @@ def cmd_gpsdo(
             force=args.force,
             confirm_drive=args.confirm_drive,
             dry_run=args.dry_run,
+            only_clock=only_clock,
             opener=opener,
         )
     except (BodnarError, OSError, ValueError, RecursionError) as exc:
@@ -1508,4 +1563,10 @@ def add_commands(sub) -> None:
     bk.add_argument("file", help="file, or - for standard output")
     idf = s.add_parser("identify", help="blink an output's LED")
     idf.add_argument("output", choices=("1", "2", "off"))
+    for q in (st, rs, idf):
+        q.add_argument(
+            "--only-clock",
+            action="store_true",
+            help="accept a clock without a usable serial while it is the only one of its model",
+        )
     p.set_defaults(func=cmd_gpsdo)

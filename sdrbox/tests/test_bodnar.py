@@ -623,7 +623,7 @@ def test_invalid_identity_keeps_status_but_blocks_commands(serial):
     fake = FakeHid(SETTINGS)
     rows = bodnar.snapshot([clock], fake)
     assert rows[0]["status"]["locked"]
-    assert not rows[0]["command_identity_ok"] and not rows[0]["can_query_receiver"]
+    assert not rows[0]["command_identity_ok"] and rows[0]["only_clock"]
     assert "Commands disabled" in " ".join(bodnar.summary(rows))
     assert bodnar.health_lines(rows, bodnar.GpsdoConf(), [])[0][0] == "WARN"
     with pytest.raises(bodnar.BodnarError, match="USB serial"):
