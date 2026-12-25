@@ -19,7 +19,7 @@ when they are not needed.
 | RTL-SDR #3 | | | (none) | measured | | qualification pending | |
 | Airspy R2 | | R2 | (`airspy_info`) | 10 MHz MCX input, used with the GPSDO | | initial Debian evidence; full record pending | |
 | SpyVerter R2 | (none) | R2 | (none) | own oscillator; 10 MHz u.FL input inside, not tried | | qualification pending | |
-| bladeRF x115 | | bladeRF 1 | (`bladeRF-cli -e version`) | VCTCXO, tamer | | qualification pending | |
+| bladeRF x115 | | bladeRF 1 | (`bladeRF-cli -e version`) | VCTCXO, tamer | | initial Debian evidence; full record pending | |
 | XB-200 | (none) | | (none) | | | qualification pending | |
 | XB-300 | (none) | | (none) | | | qualification pending | |
 | HackRF One + PortaPack | | r1–r8 (`hackrf_info`) | Mayhem (version) | CLKIN 10 MHz, used with the GPSDO | | initial Debian evidence; full record pending | |

@@ -43,7 +43,7 @@
   <a href="docs/support-levels.md"><img src="https://img.shields.io/badge/RTL--SDR-implemented%20%C2%B7%20bring--up%20in%20progress-0A7BBB" alt="RTL-SDR implemented; physical bring-up in progress" height="20"></a>
   <a href="docs/support-levels.md"><img src="https://img.shields.io/badge/Airspy_R2-implemented%20%C2%B7%20bring--up%20in%20progress-0A7BBB" alt="Airspy R2 implemented; physical bring-up in progress" height="20"></a>
   <a href="docs/support-levels.md"><img src="https://img.shields.io/badge/HackRF_One-implemented%20%C2%B7%20bring--up%20in%20progress-0A7BBB" alt="HackRF One implemented; physical bring-up in progress" height="20"></a>
-  <a href="docs/support-levels.md"><img src="https://img.shields.io/badge/bladeRF_x115-implemented%20%C2%B7%20qualification%20pending-6C757D" alt="bladeRF x115 implemented; physical qualification pending" height="20"></a>
+  <a href="docs/support-levels.md"><img src="https://img.shields.io/badge/bladeRF_x115-implemented%20%C2%B7%20bring--up%20in%20progress-0A7BBB" alt="bladeRF x115 implemented; physical bring-up in progress" height="20"></a>
   <a href="LICENSE"><img src="https://img.shields.io/github/license/fantuznet/sdr-revival" alt="License: MIT" height="20"></a>
 </p>
 <!-- project-badges:end -->
@@ -140,11 +140,11 @@ permanent install or Raspberry Pi card. Import from a data disk is opt-in
 On a Debian 13 or Ubuntu 26.04 PC, install from a reviewed release tag rather
 than mutable `main`. Check the latest stable tag on the
 [Releases page](https://github.com/fantuznet/SDR-revival/releases); replace
-`v0.22.0` below when a newer release is available. On Ubuntu, enable universe
+`v0.23.0` below when a newer release is available. On Ubuntu, enable universe
 first with `sudo add-apt-repository universe`.
 
 ```bash
-git clone --branch v0.22.0 --depth 1 https://github.com/fantuznet/sdr-revival.git ~/sdr-box && cd ~/sdr-box
+git clone --branch v0.23.0 --depth 1 https://github.com/fantuznet/sdr-revival.git ~/sdr-box && cd ~/sdr-box
 sudo ./scripts/01-install.sh --with-debs   # drivers, Docker, blacklist, the three packages below, decoders
 sudo reboot                                # applies the kernel blacklist and your new groups
 cd ~/sdr-box
@@ -157,7 +157,7 @@ to that tag, then rerun the installer:
 
 ```bash
 cd ~/sdr-box
-SDRBOX_RELEASE=v0.22.0          # replace with the reviewed newer release tag
+SDRBOX_RELEASE=v0.23.0          # replace with the reviewed newer release tag
 git fetch --depth 1 origin tag "$SDRBOX_RELEASE"
 git switch --detach "$SDRBOX_RELEASE"
 sudo ./scripts/01-install.sh --with-debs
@@ -365,10 +365,10 @@ and confirm step and a STOP button ([docs/transmit.md](docs/transmit.md)).
 
 The controller, packages, portable bundle and images have broad automated
 coverage against simulated radios, recordings and containers. Initial Debian
-13 runs with an RTL-SDR and Airspy R2 have produced useful evidence and fixes;
-that does not yet qualify every operation on those devices. The bladeRF and
-HackRF reference paths, all-radio endurance, physical Windows use, Pi boots and
-arm64 live boots still need recorded results.
+13 runs with an RTL-SDR, an Airspy R2, a HackRF One and a bladeRF x115 have
+produced useful evidence and fixes; that does not yet qualify every operation
+on those devices. Transmitting, all-radio endurance, physical Windows use, Pi
+boots and arm64 live boots still need recorded results.
 
 The current evidence and the exact meaning of each status are in
 [Support and qualification levels](docs/support-levels.md). The
