@@ -17,6 +17,8 @@ from collections import Counter
 
 import numpy as np
 
+from . import fastfft
+
 BIT_RATE = 1187.5
 SUBCARRIER, PILOT = 57_000, 19_000
 BASE_RATE = 38_000  # what the subcarrier is brought to: 32 samples per bit
@@ -239,7 +241,7 @@ def bits(mpx: np.ndarray, rate: float) -> tuple[np.ndarray, bool]:
     n = fast_length(max(1, len(mpx)))
     if rate < 2 * (SUBCARRIER + 2 * BIT_RATE) or n < rate / 2:
         return np.zeros(0, np.uint8), False
-    spectrum = np.fft.rfft(mpx[:n])
+    spectrum = fastfft.rfft(mpx[:n])
     bin_hz = rate / n
     around = np.abs(spectrum[round((PILOT - 200) / bin_hz) : round((PILOT + 200) / bin_hz)])
     middle = len(around) // 2

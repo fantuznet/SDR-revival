@@ -39,24 +39,31 @@ EMB = np.r_[132:140, 172:180]
 EMBEDDED = slice(140, 172)
 
 
-def _hits(hz: np.ndarray, pattern: np.ndarray) -> list[tuple[int, float, float]]:
+def _symbol_means(hz: np.ndarray, count: int) -> tuple[np.ndarray, np.ndarray]:
+    """Mean and variance of the `count` symbols from every sample on, SPS samples apart."""
+
+    def mean(x):
+        total = np.zeros(len(x) + SPS)
+        for k in range(SPS):
+            np.cumsum(x[k::SPS], out=total[SPS + k :: SPS])
+        return (total[count * SPS :] - total[: len(x) - (count - 1) * SPS]) / count
+
+    centre = mean(hz)
+    return centre, mean(hz**2) - centre**2
+
+
+def _hits(
+    hz: np.ndarray, pattern: np.ndarray, mean: np.ndarray, variance: np.ndarray
+) -> list[tuple[int, float, float]]:
     """(sample, level, frequency offset) of every sync word, either polarity."""
-    span = (len(pattern) - 1) * SPS + 1
-    if len(hz) < span:
-        return []
-
-    def comb(x, weights):
-        kernel = np.zeros(span)
-        kernel[::SPS] = weights
-        return np.correlate(x, kernel, "valid")
-
     n = len(pattern)
     p = pattern - pattern.mean()
-    mean = comb(hz, np.full(n, 1 / n))
-    level = comb(hz, p) / (p @ p)
+    level = np.empty(len(mean))
+    for k in range(SPS):  # one timing phase at a time: a symbol is SPS samples
+        level[k::SPS] = np.correlate(hz[k::SPS], p, "valid")
+    level /= p @ p
     centre = mean - pattern.mean() * level
-    power = comb(hz**2, np.full(n, 1 / n)) - mean**2
-    error = np.sqrt(np.maximum(power - level**2 * (p @ p) / n, 0))
+    error = np.sqrt(np.maximum(variance - level**2 * (p @ p) / n, 0))
     size = np.abs(level)
     good = (size > 1250) & (size < 2700) & (np.abs(centre) < 2500) & (error < size / 3)
     quality = np.where(good, 1 - error / np.maximum(size, 1), 0)
@@ -369,7 +376,11 @@ def _describe(mode: str, hits: list, r: _Reading) -> dict:
 
 
 def _read(hz: np.ndarray) -> dict | None:
-    found = {name: _runs(_hits(hz, p)) for name, p in link.SYNC.items()}
+    length = len(next(iter(link.SYNC.values())))  # every sync word has 24 symbols
+    if len(hz) < length * SPS:
+        return None
+    mean, variance = _symbol_means(hz, length)
+    found = {name: _runs(_hits(hz, p, mean, variance)) for name, p in link.SYNC.items()}
     mode = max(found, key=lambda name: sum(map(len, found[name])))
     if not found[mode]:
         return None

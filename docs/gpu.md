@@ -146,9 +146,9 @@ Other settings, all environment variables:
 - `SDRDSP_VK_LIB=/path/libsdrdsp-vk.so` uses another build of the library.
 - `SDRDSP_FASTCONV_MIN=N`: without a GPU, `auto` shares the CPU
   channelizer from N channels on one receiver (default 12).
-- `SDRDSP_FFT_THREADS=N`: threads for the CPU channelizer's FFT (default:
-  up to 4). It uses scipy's FFT (single precision) when python3-scipy is
-  installed, else numpy's.
+- `SDRDSP_FFT_THREADS=N`: threads for the FFTs of the CPU channelizer and of
+  the FM, DMR and TETRA scans (default: up to 4). They use scipy's FFT
+  (single precision) when python3-scipy is installed, else numpy's.
 
 ## When the GPU fails
 

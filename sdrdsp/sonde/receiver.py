@@ -12,6 +12,7 @@ from typing import NamedTuple
 
 import numpy as np
 
+from .. import fastfft
 from . import rs41
 
 BIT_RATE = 4800
@@ -36,7 +37,7 @@ def discriminate(iq: np.ndarray, rate: float) -> np.ndarray:
     """Frequency over time (Hz) of one signal around 0 Hz."""
     n = round(rate / 2000)
     taps = np.sinc((2 * HALF_HZ / rate) * np.arange(-n, n + 1)) * np.hamming(2 * n + 1)
-    x = np.convolve(iq, taps / taps.sum(), mode="same")
+    x = fastfft.filter_same(iq, taps / taps.sum())
     return np.angle(x[1:] * x[:-1].conj()) * (rate / (2 * np.pi))
 
 

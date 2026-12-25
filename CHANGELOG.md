@@ -31,6 +31,10 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 ### Changed
 
+- **Scans for FM stations and DMR and TETRA networks are faster**, with the
+  same results: 3 s of the FM band at 10 MS/s takes 2.1 s to read instead of
+  4.3 s, 2.5 s with 32 DMR channels 1.4 s instead of 4.8 s
+  ([docs/benchmarks.md](docs/benchmarks.md#scans-of-a-whole-band)).
 - **Demo website: new front page** with pictures of the maps, calibration,
   decoders, experiments and tools, taken from the site itself at every build.
 - **Docs: what the radios really received** is now on record: ACARS, APRS,

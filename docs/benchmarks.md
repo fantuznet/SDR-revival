@@ -239,6 +239,25 @@ and 1.3–2.2× at 32. The shared FFT avoids repeating the full-rate forward
 transform for each channel. The cost of demodulation still grows with
 channel count.
 
+### Scans of a whole band
+
+A scan for FM stations, DMR channels or TETRA carriers reads a short
+recording of a whole band, so the wait after pressing Scan is the recording
+plus the reading. These times are for the reading alone, on the same
+four-core x86-64 machine with old and new code taking turns, best of two.
+The scans report the same stations, channels and fields as before.
+
+| Scan | Before | After |
+| --- | --- | --- |
+| FM stations: 3 s at 10 MS/s, 16 stations | 4.3 s | 2.1 s |
+| DMR networks: 2.5 s at 10 MS/s, 32 channels | 4.8 s | 1.4 s |
+| TETRA networks: 2 s at 2.048 MS/s, 4 carriers | 1.05 s | 0.8 s |
+
+The time went into FFTs in double precision on one core, one block after the
+other, and into a sync-word search that multiplied mostly by zero. Now
+several blocks share the cores in single precision (`sdrdsp/fastfft.py`),
+and the search reads one timing phase at a time.
+
 <!-- /perf-results -->
 
 ## Suggestions

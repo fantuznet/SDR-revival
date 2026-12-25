@@ -8,39 +8,22 @@ the same sample with no gap: the GPU result for that batch is recomputed.
 from __future__ import annotations
 
 import logging
-import os
 import sys
 
 import numpy as np
 
+from .. import fastfft
 from .plan import FastConvPlan
 
 log = logging.getLogger("sdrdsp.accel")
 
 
 def _fft_module():
-    """scipy.fft when installed (complex64 maths, threads), else numpy.fft."""
-    try:
-        import scipy.fft as sfft
-    except ImportError:
-        return np.fft, {}
-    return sfft, {"workers": fft_threads(), "overwrite_x": True}
-
-
-def fft_threads() -> int:
-    """Threads for the shared forward FFT: $SDRDSP_FFT_THREADS, else up to 4.
+    """scipy.fft when installed (complex64 maths, threads), else numpy.fft.
 
     The receive chains after the channelizer run in their own GNU Radio
-    threads, so the FFT leaves them some cores.
-    """
-    env = os.environ.get("SDRDSP_FFT_THREADS", "").strip()
-    if env:
-        return max(1, int(env))
-    try:  # the cores this process may use (taskset, containers), not all of them
-        cores = len(os.sched_getaffinity(0))
-    except (AttributeError, OSError):
-        cores = os.cpu_count() or 1
-    return max(1, min(4, cores))
+    threads, so the shared forward FFT leaves them some cores."""
+    return fastfft.backend()
 
 
 class CpuBackend:
