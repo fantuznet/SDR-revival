@@ -103,8 +103,9 @@ Check 'sdrdsp simulated receive through GNU Radio' {
 Check 'install pytest into the unpacked copy (not shipped)' { InEnv 'python -m pip install --quiet pytest pytest-xdist hypothesis httpx' }
 Check 'sdrdsp test suite with the bundled Python' {
   Push-Location $Repo
-  # Its last lines: what was skipped and why, and the count.
-  try { InEnv "python -m pytest -q -n auto -p no:cacheprovider -rfs --tb=short --durations=5 tests" | Select-Object -Last 30 } finally { Pop-Location }
+  try { $out = InEnv "python -m pytest -q -n auto -p no:cacheprovider -rfs --tb=short --durations=5 tests" } finally { Pop-Location }
+  # Passed: only the last lines, what was skipped and why, and the count.
+  if ($LASTEXITCODE) { $out } else { $out | Select-Object -Last 30 }
 }
 Check 'an aircraft station decodes a recording' {
   Push-Location $Repo
