@@ -26,7 +26,7 @@
       <div id="nw-watch" hidden>
         <h3>Who listens where <span class="sub" id="nw-state"></span></h3>
         <div id="nw-strips"></div>
-        <div style="overflow:auto"><table id="nw-jobs" aria-label="What each radio does"></table></div>
+        <div style="overflow:auto;white-space:nowrap"><table id="nw-jobs" aria-label="What each radio does"></table></div>
         <div class="small" id="nw-left"></div>
       </div>
       <h3>Networks <span class="sub" id="nw-count"></span></h3>
@@ -173,7 +173,7 @@
   }
 
   function does(r) {
-    const cell = el("div");
+    const cell = el("div", null, null, "white-space:normal;min-width:220px");
     for (const role of ["stay", "follow", "search"]) {
       const looks = r.looks.filter((x) => x.role === role);
       if (!looks.length) continue;
@@ -207,7 +207,7 @@
     $("state").textContent = preview ? "a proposal, nothing is started" : `since ${sdrbox.when(plan.started)}, planned ${sdrbox.when(plan.planned)}`;
     $("strips").replaceChildren(...strips(plan, bands).map((s) => strip(s, plan, channels)), legend());
     sdrbox.table($("jobs"), ["Radio", "Does", preview ? "" : "Now", "How often"],
-      plan.radios.map((r) => [el("span", r.device, null, "white-space:nowrap"), does(r), hears(r), round(r)]));
+      plan.radios.map((r) => [r.device, does(r), hears(r), round(r)]));
     $("left").replaceChildren(...[
       ...(plan.left || []).map((x) => `${x.device} is not part of it: ${x.why}.`),
       ...plan.missed.map((m) => `No radio reaches ${m.label}.`),
@@ -248,7 +248,7 @@
   }
 
   function channelTable(heads, rows, label) {
-    const wrap = el("div", null, null, "max-height:320px;overflow:auto"), t = el("table");
+    const wrap = el("div", null, null, "max-height:320px;overflow:auto;white-space:nowrap"), t = el("table");
     t.setAttribute("aria-label", label);
     sdrbox.table(t, heads, rows);
     wrap.append(t);
