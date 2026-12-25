@@ -19,11 +19,20 @@ A website shows what the box does without a radio or an install:
 | [Decoders](https://fantuznet.github.io/SDR-revival/decoders.html) | Every decoder and whether it was proven on a made-up signal, a published recording or a real radio ([support-levels.md](support-levels.md#decoders-on-real-signals)). | `site/decoders.html` |
 | [Locate](https://fantuznet.github.io/SDR-revival/tdoa.html) | A car with a transmitter drives a loop; four nodes record it once a minute and `sdrdsp tdoa locate` finds it. Hyperbolas, 1-sigma ellipses, true route, the expected-error map, the measured delays and clock offsets. | `tdoa.simulate` + `tdoa.locate` + `tdoa.plan` |
 | [Aircraft](https://fantuznet.github.io/SDR-revival/adsb.html) | Made-up flights encoded as Mode S position frames, decoded back by `sdrdsp.modes`; the nodes' clocks fitted from the aircraft (`adsb-sync`) and the multilateration error by range. | `mlat.simulate` + `modes.Tracker` + `mlat.analyse` |
-| [Waterfall](https://fantuznet.github.io/SDR-revival/signals.html) | A 2 m band scene (CW beacon, APRS, 1750 Hz tone, weak carrier, wideband FM burst) scrolling as a waterfall. | `testsignal.make_iq` + `waterfall.compute` |
+| [Waterfall](https://fantuznet.github.io/SDR-revival/signals.html) | A 2 m band scene (CW beacon, APRS, 1750 Hz tone, weak carrier, wideband FM burst) scrolling as a waterfall, and a tuner over three simple signals: steady, pulsed and drifting. | `testsignal.make_iq` + `waterfall.compute`; the tuner is drawn by `site/assets/signals.js` |
 | [Experiments](https://fantuznet.github.io/SDR-revival/inventions.html) | Every `sdrdsp invent demo`, with charts; the ISM census (estimated and true positions) and drone Remote ID on a map. New experiments appear by themselves. | `sdrdsp.inventions` |
 
 Maps use OpenStreetMap tiles when the browser can reach them and a plain
 grid otherwise (Leaflet 1.9.4 is in `site/vendor/`, no CDN).
+
+Each page needs a `<title>` and a description. The build adds the rest from
+them: the icon, the page's address for search engines and the preview that a
+shared link shows, with one of the overview's pictures. GitHub Pages shows
+`site/404.html` for an address that does not exist.
+
+The former address <https://fantuz.github.io/SDR-revival/> forwards here. Its
+redirect page is in the repository
+[fantuz/fantuz.github.io](https://github.com/fantuz/fantuz.github.io).
 
 | Real antenna, on a map | The same antenna in 3D |
 | --- | --- |

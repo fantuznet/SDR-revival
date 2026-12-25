@@ -8,7 +8,8 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[2]
 SITE = ROOT / "site"
-PAGES = sorted(SITE.glob("*.html"))
+MISSING = SITE / "404.html"  # what GitHub Pages shows for an address that is not there
+PAGES = sorted(set(SITE.glob("*.html")) - {MISSING})
 MEASURED = json.loads((SITE / "assets" / "measured.json").read_text(encoding="utf-8"))
 
 
@@ -61,3 +62,30 @@ def test_every_own_page_is_in_the_menu():
         re.findall(r'\["([\w/.]*)", "', (SITE / "assets" / "common.js").read_text(encoding="utf-8"))
     )
     assert {p.name for p in PAGES} <= menu
+
+
+@pytest.mark.parametrize("page", PAGES, ids=lambda p: p.name)
+def test_every_page_says_what_it_is(page):
+    """The build makes the link previews out of these two."""
+    text = page.read_text(encoding="utf-8")
+    assert re.search(r"<title>SDR box: .+</title>", text)
+    about = re.search(r'<meta name="description" content="([^"]+)">', text)
+    assert about and 60 < len(about[1]) < 200
+
+
+def test_the_missing_page_works_at_any_depth():
+    links = re.findall(r'(?:href|src)="([^"]+)"', MISSING.read_text(encoding="utf-8"))
+    assert len(links) >= 4
+    for link in links:
+        assert link.startswith(("/SDR-revival/", "https://")), link
+        file = link.removeprefix("/SDR-revival/")
+        if file != link and file and not file.startswith("dashboard/"):  # made by the build
+            assert (SITE / file).exists(), link
+
+
+def test_share_pictures_are_taken_by_the_build():
+    make = (ROOT / "tools" / "make_site.py").read_text(encoding="utf-8")
+    shown = set(re.findall(r'^    "[\w/]+\.html": "(\w+)",$', make, re.M))
+    tool = (ROOT / "tools" / "site_screenshots.py").read_text(encoding="utf-8")
+    assert len(shown) > 10
+    assert shown <= set(re.findall(r'^    Card\("(\w+)"', tool, re.M))

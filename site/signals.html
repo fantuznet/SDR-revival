@@ -3,7 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>SDR box: signals and waterfall</title>
+<title>SDR box: read a waterfall</title>
+<meta name="description" content="A scrolling waterfall of the 2 m band with five signals explained, and a small tuner to try. Runs in the browser, no radio needed.">
 <link rel="stylesheet" href="assets/site.css">
 <script src="assets/common.js"></script>
 </head>
@@ -33,6 +34,23 @@
     <div class="card"><b>Short bright bars</b><br>Packet bursts, here APRS at 1200 baud on narrowband FM. A decoder (direwolf) turns them into position reports.</div>
     <div class="card"><b>Fuzzy wide block</b><br>Wideband FM: 75 kHz deviation, like broadcast radio. Width tells the modulation before you listen.</div>
     <div class="card"><b>Thin steady line</b><br>A carrier that never stops: a beacon, a data link, or a birdie from your own PC (check by unplugging things).</div>
+  </div>
+  <h2 id="tuner">Tune it yourself</h2>
+  <div class="split">
+    <div>
+      <canvas id="tune-plot" class="wf" width="1000" height="430" role="img" aria-label="Signal strength over 1,000 kHz with three peaks. Below it, their history: a solid vertical stripe, a dotted one and a slanted one."></canvas>
+      <div class="small muted" style="display:flex;justify-content:space-between"><span>0</span><span>250</span><span>500</span><span>750</span><span>1,000 kHz</span></div>
+    </div>
+    <div class="card">
+      <label for="tune"><b>Frequency</b> <output id="tune-khz" for="tune"></output></label>
+      <input type="range" id="tune" min="0" max="1000" step="5" value="240" style="width:100%;margin:12px 0">
+      <div role="group" aria-label="Example signals" style="display:flex;flex-wrap:wrap;gap:8px">
+        <button data-tune="240">Steady</button><button data-tune="650">Pulsed</button><button data-tune="830">Drifting</button>
+      </div>
+      <p aria-live="polite"><b id="tune-name"></b><br><span id="tune-about"></span></p>
+      <p class="small muted">Ten made-up seconds. Above: the strength now. Below: the past, newest at the top.
+        Tap a peak or pick an example.</p>
+    </div>
   </div>
   <h2>Do it yourself</h2>
   <pre>python3 -m sdrdsp testsignal /tmp/aprs --mode nbfm --center 144.8M --aprs 3

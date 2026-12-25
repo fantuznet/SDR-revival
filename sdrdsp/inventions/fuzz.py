@@ -678,6 +678,9 @@ def demo(seed: int = 1) -> dict:
     kinds = {c["error"].split(":")[0] for c in res["crashes"]}
     res["planted"] = ["IndexError", "ZeroDivisionError"]
     res["ok"] = bool({"IndexError", "ZeroDivisionError"} <= kinds and res["counts"]["refused"] > 0)
+    res["verdict"] = (
+        "found both bugs planted in a practice parser" if res["ok"] else "missed a planted bug"
+    )
     return res
 
 

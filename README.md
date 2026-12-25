@@ -72,10 +72,10 @@ for packages. Checksums detect download corruption; they are not signatures.
 archives are for building the software yourself, not prebuilt installations.
 
 <p align="center">
-  <a href="https://fantuznet.github.io/SDR-revival/signals.html"><img src="docs/img/guide-tuner.png" width="48%" alt="Tune the simulated waterfall to a pulsed signal at 650 kHz"></a>
+  <a href="https://fantuznet.github.io/SDR-revival/signals.html#tuner"><img src="docs/img/demo-tuner.png" width="48%" alt="Tune the simulated waterfall to a pulsed signal at 650 kHz"></a>
   <a href="https://fantuznet.github.io/SDR-revival/inventions.html"><img src="docs/img/experiment-cards.png" width="48%" alt="Coax measurements and a chart showing six simulated meteor echoes"></a>
   <br>
-  <a href="https://fantuznet.github.io/SDR-revival/signals.html">Explore the waterfall</a> · <a href="https://fantuznet.github.io/SDR-revival/inventions.html">Explore 40 radio experiments</a>
+  <a href="https://fantuznet.github.io/SDR-revival/signals.html#tuner">Tune a waterfall</a> · <a href="https://fantuznet.github.io/SDR-revival/inventions.html">Explore 40 radio experiments</a>
 </p>
 
 SDR box is a local-first controller that assigns several software-defined

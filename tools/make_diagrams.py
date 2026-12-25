@@ -96,7 +96,7 @@ def architecture() -> str:
                 "stations.yaml, schedules",
                 "health checks, restarts",
                 "TDOA hunts, calibration",
-                "never transmits",
+                "transmits only if allowed",
             ],
             ACCENT,
         )
@@ -126,8 +126,8 @@ def architecture() -> str:
     b.append(box(680, 400, 260, 52, "Message store, captures", [], MUTED, size=13))
     b.append(arrow(810, 370, 810, 400, MUTED))
     b.append(arrow(680, 426, 580, 390, MUTED, dashed=True))
-    b.append(text(24 + 100, 420, "receive only: TX stays a manual,", 11, MUTED))
-    b.append(text(24 + 100, 436, "guarded bench test (sdrdsp tx-test)", 11, MUTED))
+    b.append(text(24 + 100, 420, "TX is off by default: licensed bands,", 11, MUTED))
+    b.append(text(24 + 100, 436, "by hand, with a guard and a time limit", 11, MUTED))
     return svg(980, 470, "".join(b), "SDR box architecture")
 
 

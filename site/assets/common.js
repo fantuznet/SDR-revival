@@ -28,9 +28,11 @@ function chrome() {
   const nav = top.querySelector("nav"), now = nav.querySelector(".here");  // on a phone the row scrolls
   if (now) nav.scrollLeft = now.offsetLeft - nav.offsetLeft - 40;
   const foot = document.createElement("footer");
-  foot.innerHTML = (here === "measured.html"
-    ? "Measured on real radios; each figure names its record in the repository."
-    : "Everything on this page is simulated by this repository's code, or says so. All places are made up.")
+  foot.innerHTML = ({
+    "index.html": "Marked “real”: measured on real radios. Everything else is simulated by this repository's code, in made-up places.",
+    "measured.html": "Measured on real radios; each figure names its record in the repository.",
+    "decoders.html": "Each decoder links to its record in the repository.",
+  }[here] || "Everything on this page is simulated by this repository's code. All places are made up.")
     + ' <span id="build"></span>';
   document.body.append(foot);
   loadJSON("data/build.json").then((b) => {
