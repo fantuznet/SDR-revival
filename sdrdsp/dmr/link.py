@@ -3,7 +3,7 @@
 ETSI TS 102 361-1 (bursts, sync, slot types), -2 (link control) and -4
 (Tier III trunking). The parsers take decoded, checked blocks and return the
 fields that describe a network: system identity, neighbour sites and channel
-numbers, the kind of signalling, the manufacturer, whether a call is flagged as
+numbers, the channel a grant sends radios to, the kind of signalling, the manufacturer, whether a call is flagged as
 encrypted. The blocks also hold
 radio and talkgroup addresses, talker aliases and positions. Those bits are
 dropped here and appear in no result.
@@ -67,7 +67,8 @@ MANUFACTURERS = {
 
 ALOHA, BROADCAST = 25, 40
 _CONTROL = {ALOHA: "aloha", BROADCAST: "announcement", 61: "preamble"}
-_CONTROL |= dict.fromkeys(range(48, 56), "channel grant")
+GRANTS = range(48, 56)
+_CONTROL |= dict.fromkeys(GRANTS, "channel grant")
 
 SYS_PARMS, PAYLOAD_PARMS = 2, 3  # Short LC opcodes that carry the system identity
 
@@ -147,6 +148,9 @@ def parse_csbk(block: np.ndarray) -> dict:
         "fid": fid,
         "trunking": TRUNKING.get((fid, opcode)),
     }
+    if fid == 0 and opcode in GRANTS:
+        channel = bits_int(block[16:28])  # who is sent there follows, and stays unread
+        out["granted"] = channel if 0 < channel < FOLLOWS else None
     if fid == 0 and opcode in (ALOHA, BROADCAST):
         out["system"] = SystemCode.parse(block[40:54])
     if fid == 0 and opcode == BROADCAST:

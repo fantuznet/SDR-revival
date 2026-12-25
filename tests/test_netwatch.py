@@ -1,0 +1,350 @@
+"""One radio on several DMR and TETRA slices (sdrdsp netwatch), and what a control
+channel says about the channels it hands out, without who is sent there."""
+
+import json
+from types import SimpleNamespace
+
+import numpy as np
+import pytest
+
+from sdrdsp import netwatch, netwatch_sim
+from sdrdsp.__main__ import main
+from sdrdsp.dmr import coding, link
+from sdrdsp.netwatch import Captures, News, RadioError, Slice, WatchError, visits, watch
+from sdrdsp.tetra import coding as tetra_coding
+from sdrdsp.tetra import mac, mle
+
+HF = {"settings": {}, "upconverter": 0.0}
+
+
+# --- channels a control channel hands out -----------------------------------
+
+
+def _grant(opcode=49, channel=206, fid=0):
+    block = np.random.default_rng(3).integers(0, 2, 80).astype(np.uint8)
+    block[:28] = coding.int_bits(((1 << 7 | opcode) << 8 | fid) << 12 | channel, 28)
+    return block
+
+
+def test_dmr_grant_gives_the_channel_and_nobody():
+    for opcode in link.GRANTS:
+        block = _grant(opcode)
+        got = link.parse_csbk(block)
+        assert got["kind"] == "channel grant" and got["granted"] == 206
+        block[28:] ^= 1  # time slot, flags and both addresses
+        assert link.parse_csbk(block) == got
+    assert link.parse_csbk(_grant(channel=0))["granted"] is None
+    assert link.parse_csbk(_grant(channel=link.FOLLOWS))["granted"] is None  # in a second block
+    assert "granted" not in link.parse_csbk(_grant(fid=0x10))
+
+
+@pytest.mark.parametrize("to", range(1, 8))
+def test_tetra_allocation_is_read_behind_any_address_but_not_the_address(to):
+    bits = tetra_coding.SCH_F.n_type1
+    seen = []
+    for fill in (0, 1):
+        pdu = mac.resource_header(0, length_ind=33, address_type=to)
+        pdu += [fill] * mle._ADDRESS_BITS[to] + [0, 0, 1] + mle.allocation(1069, band=4, offset=3)
+        a = mle.Assembler()
+        assert a.push(1, 0, pdu + [0] * (bits - len(pdu))) == []
+        seen.append(dict(a.granted))
+    assert seen[0] == seen[1] == {(1069, 4, 3): 1}
+
+
+def test_tetra_allocation_of_an_encrypted_pdu_is_left_alone():
+    pdu = mac.resource_header(2, length_ind=33) + [0] * 24 + [0, 0, 1] + mle.allocation(1069)
+    a = mle.Assembler()
+    a.push(1, 0, pdu + [0] * (268 - len(pdu)))
+    assert not a.granted
+
+
+def test_tetra_pdu_cut_short_does_not_hide_the_next_one():
+    a = mle.Assembler()
+    short = mac.resource_header(0, length_ind=3, address_type=2) + [0] * 8
+    near = mle.resource(mle.sdu(mle.Broadcast(neighbours=[mle.Neighbour(1, 900)])), 268 - 24)
+    (got,) = a.push(1, 0, short + near)
+    assert got.neighbours[0].main_carrier == 900
+
+
+# --- the plan of one radio --------------------------------------------------
+
+
+def test_slices_are_read_and_written():
+    s = Slice.parse("dmr+tetra:460M")
+    assert s == Slice(("tetra", "dmr"), 460e6) and str(s) == "tetra+dmr:460M"
+    assert str(Slice.parse("tetra:420.1125M")) == "tetra:420.1125M"
+    for bad in ("420M", "p25:420M", "tetra:lots", "tetra:20M", "tetra:2.4G", "tetra+x:420M", ""):
+        with pytest.raises(WatchError):
+            Slice.parse(bad)
+
+
+def test_a_round_visits_every_slice_and_one_to_search():
+    a, b, x, y = (Slice(("dmr",), f * 1e6) for f in (440, 441, 450, 451))
+    got = list(visits([a, b], [x, y], dwell=5.0, rounds=3))
+    assert [s for s, _ in got[::2]] == [a, b, x, a, b, y, a, b, x]
+    assert got[::2] == got[1::2]  # 5 s are two blocks
+    assert [searching for _, searching in got[:6]] == [False] * 4 + [True] * 2
+    assert list(visits([], [x, y], dwell=1.0, rounds=2)) == [(x, True), (y, True)]
+
+
+class FakeRadio:
+    """Says which frequency each sample was taken at."""
+
+    rate = 10.0
+
+    def __init__(self, fail_at=None):
+        self.hz, self.tuned, self.skipped, self.closed, self.reads = 0.0, [], 0, False, 0
+        self.fail_at = fail_at
+
+    def tune(self, hz):
+        self.hz = hz
+        self.tuned.append(hz)
+
+    def read(self, n):
+        self.reads += 1
+        if self.reads == self.fail_at:
+            raise OSError("unplugged")
+        return np.full(n, self.hz, np.complex64)
+
+    def skip(self, n):
+        self.skipped += n
+
+    def close(self):
+        self.closed = True
+
+
+def test_captures_tune_only_when_the_slice_changes_and_drop_old_samples():
+    a, b = Slice(("dmr",), 440e6), Slice(("dmr",), 441e6)
+    radio = FakeRadio()
+    radio.rate = 100.0
+    got = [(s, x) for s, _, x, _ in Captures(radio, visits([a, b], [], 5.0, rounds=2))]
+    assert radio.tuned == [440e6, 441e6, 440e6, 441e6]
+    assert len(got) == 8 and all((x == s.hz).all() and len(x) == 250 for s, x in got)
+    assert radio.skipped >= 4 * int(netwatch.SETTLE_S * 100) and radio.closed
+
+
+def test_captures_wait_for_the_decoders_and_stop_with_them():
+    radio = FakeRadio()
+    it = iter(Captures(radio, visits([Slice(("dmr",), 440e6)], [], 2.5)))
+    next(it)
+    for _ in range(200):
+        if radio.skipped > 1 << 16:
+            break
+        netwatch.time.sleep(0.01)
+    # One block waits, one is in the thread's hand, and the rest is thrown away.
+    assert radio.reads <= 3 and radio.skipped > 1 << 16
+    it.close()
+    assert radio.closed
+
+
+def test_a_radio_that_goes_away_ends_the_job():
+    radio = FakeRadio(fail_at=2)
+    with pytest.raises(OSError, match="unplugged"):
+        list(Captures(radio, visits([Slice(("dmr",), 440e6)], [], 2.5)))
+    assert radio.closed
+
+
+# --- which blocks are printed -----------------------------------------------
+
+
+def _tetra(hz=420_112_500, **more):
+    row = dict.fromkeys(("location_area", "cell_hz", "encryption", "security", "radio_error_ppm"))
+    row |= {"frequency_hz": hz, "tetra": True, "network": "901-1", "neighbours": [], "granted": []}
+    return {"carriers": [row | more]}
+
+
+def _dmr(voice=0, hz=438_700_000, **more):
+    slot = {"slot": "1", "voice_bursts": voice, "data_bursts": 0, "encryption": None}
+    row = {"frequency_hz": hz, "type": "conventional", "colour_code": 1, "system": None}
+    row |= {"trunking": None, "makers": [], "encryption": None, "slots": [slot]}
+    return {"channels": [row | more]}
+
+
+def test_only_news_calls_and_a_sign_of_life_are_printed():
+    now = [100.0]
+    news, s = News(lambda: now[0]), Slice(("tetra", "dmr"), 420e6)
+    grant = {"granted": [{"carrier_hz": 421_500_000, "times": 2}]}
+    said = []
+    for step, (system, result) in enumerate([
+        ("tetra", _tetra()), ("tetra", _tetra()), ("tetra", _tetra(**grant)), ("tetra", _tetra(**grant)),
+        ("dmr", _dmr()), ("dmr", _dmr()), ("dmr", _dmr(voice=3)), ("dmr", _dmr(voice=3)),
+    ]):  # fmt: skip
+        now[0] += 2.5
+        if news.worth(s, system, result):
+            said.append(step)
+    assert said == [0, 2, 4, 6, 7]  # every block with a call: its seconds are added up
+    now[0] += netwatch.QUIET_S
+    assert news.worth(s, "tetra", _tetra()) and not news.worth(s, "tetra", _tetra())
+    empty = Slice(("tetra",), 412e6)
+    assert news.worth(empty, "tetra", {"carriers": []})
+    assert not news.worth(empty, "tetra", {"carriers": []})
+
+
+def test_known_facts_stay_bounded(monkeypatch):
+    now = [0.0]
+    monkeypatch.setattr(netwatch, "FACTS_MAX", 50)
+    news = News(lambda: now[0])
+    for k in range(400):
+        now[0] += 2.5
+        news.worth(Slice(("tetra",), 420e6), "tetra", _tetra(420e6 + k * 25e3))
+    assert len(news.known) <= 60
+
+
+def test_radio_error_moves_dmr_channels_until_it_is_old():
+    now = [0.0]
+    e = RadioError(lambda: now[0])
+    fresh = _dmr(hz=438_700_877)
+    e.correct(fresh)
+    assert "radio_error_ppm" not in fresh
+    e.learn(_tetra(radio_error_ppm=2.0))
+    e.learn(_tetra())  # a block without a main carrier keeps it
+    e.correct(fresh)
+    assert fresh["channels"][0]["frequency_hz"] == 438_700_000 and fresh["radio_error_ppm"] == 2.0
+    now[0] = netwatch.ERROR_VALID_S + 1
+    late = _dmr(hz=438_700_877)
+    e.correct(late)
+    assert late["channels"][0]["frequency_hz"] == 438_700_877
+
+
+def test_watch_pauses_near_a_transmission_and_survives_a_bad_block(monkeypatch):
+    def run(path, opts):
+        raise ValueError("broken block")
+
+    both = Slice(("tetra", "dmr"), 420e6)
+    good = {"run": lambda path, opts: {"carriers": []}}
+    monkeypatch.setattr(
+        netwatch,
+        "_decoders",
+        lambda: {"tetra": SimpleNamespace(**good), "dmr": SimpleNamespace(run=run)},
+    )
+    x = np.zeros(100, np.complex64)
+    lines: list[dict] = []
+    why = iter(["we transmit", None])
+    n = watch(
+        [(both, False, x, 1.0), (both, True, x, 2.0)], 1e6, lines.append, lambda hz: next(why)
+    )
+    assert n == 1
+    assert [(m["name"], m.get("why") or m.get("error")) for m in lines] == [
+        ("tetra", "we transmit"), ("dmr", "we transmit"), ("tetra", None), ("dmr", "broken block"),
+    ]  # fmt: skip
+    assert lines[2]["watch"] == {"slice": "tetra+dmr:420M", "search": True}
+    assert lines[2]["freq"] == 420e6 and lines[2]["rate"] == 1e6
+
+
+# --- a real radio, as far as a fake SoapySDR goes ---------------------------
+
+
+class FakeSoapy:
+    SOAPY_SDR_RX, SOAPY_SDR_CF32 = 0, "CF32"
+
+    def __init__(self, rates=(), ret=None):
+        self.log, self.ret, outer = [], ret, self
+
+        class Device:
+            def __init__(self, args):
+                self.rate = 0.0
+
+            def __getattr__(self, name):  # everything not spelt out: remember the call
+                return lambda *a: outer.log.append((name, *a))
+
+            def listSampleRates(self, d, c):
+                return rates
+
+            def setSampleRate(self, d, c, r):
+                self.rate = r
+
+            def getSampleRate(self, d, c):
+                return self.rate
+
+            def hasGainMode(self, d, c):
+                return False
+
+            def hasFrequencyCorrection(self, d, c):
+                return True
+
+            def listGains(self, d, c):
+                return ["LNA"]
+
+            def readStream(self, s, bufs, n, timeoutUs=0):
+                bufs[0][:n] = 1
+                return SimpleNamespace(ret=min(n, 1000) if outer.ret is None else outer.ret)
+
+        self.Device = Device
+
+
+def _spec(kind):
+    return SimpleNamespace(kind=kind, args="", soapy_args=lambda: f"driver={kind}")
+
+
+@pytest.mark.parametrize(
+    ("kind", "offered", "rate"),
+    [("rtlsdr", (), 2.4e6), ("hackrf", (), 4e6), ("bladerf", (), 5e6),
+     ("airspy", (10e6, 2.5e6), 2.5e6), ("airspy", (6e6, 3e6), 3e6)],
+)  # fmt: skip
+def test_radio_rate_tuning_and_reading(kind, offered, rate):
+    soapy = FakeSoapy(offered)
+    radio = netwatch.SoapyRadio(_spec(kind), 438.8e6, {**HF, "ppm": 1.5}, soapy=soapy)
+    assert radio.rate == rate
+    radio.tune(440e6)
+    tuned = [c[-1] for c in soapy.log if c[0] == "setFrequency"]
+    assert tuned == [438.8e6, 440e6]
+    assert ("setFrequencyCorrection", 0, 0, 1.5) in soapy.log
+    assert (radio.read(2500) == 1).all()
+    radio.skip(70_000)
+    radio.close()
+    assert soapy.log[-1][0] == "closeStream"
+
+
+def test_radio_refuses_what_it_cannot_do(monkeypatch):
+    with pytest.raises(ValueError, match=r"2\.5 or 10"):
+        netwatch.SoapyRadio(
+            _spec("airspy"), 440e6, {**HF, "rate": 6e6}, soapy=FakeSoapy((2.5e6, 10e6))
+        )
+    with pytest.raises(ValueError, match="at most 10"):
+        netwatch.SoapyRadio(_spec("hackrf"), 440e6, {**HF, "rate": 20e6}, soapy=FakeSoapy())
+    with pytest.raises(ValueError, match="outside"):
+        netwatch.SoapyRadio(_spec("bladerf"), 145e6, HF, soapy=FakeSoapy())
+    monkeypatch.setattr(netwatch, "NO_SAMPLES_S", 0.05)
+    silent = netwatch.SoapyRadio(_spec("rtlsdr"), 440e6, HF, soapy=FakeSoapy(ret=-1))
+    with pytest.raises(WatchError, match="no samples"):
+        silent.read(10)
+
+
+# --- the command ------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("args", "why"),
+    [
+        (["sim"], "say what to watch"),
+        (["sim", "--slice", "tetra"], "bad slice"),
+        (["sim", "--slice", "dmr:440M", "--dwell", "1"], "--dwell"),
+        (["sim:loud=1", "--slice", "dmr:440M"], "sim takes"),
+        (["file:x.sigmf-meta", "--slice", "dmr:440M"], "a recording has one slice"),
+        (["bladerf", "--slice", "dmr:160M"], "outside"),
+        (["sim", *["--slice", "dmr:440M"] * 65], "at most 64"),
+    ],
+)
+def test_command_refuses(args, why, capsys):
+    with pytest.raises(SystemExit) as stop:
+        main(["netwatch", *args])
+    assert stop.value.code == 2 and why in capsys.readouterr().err
+
+
+def test_command_follows_a_grant_to_another_slice(capsys):
+    main(["netwatch", "sim:rate=1.024M", "--slice", "dmr:456.4M", "--search", "dmr:460.4M",
+          "--dwell", "2.5", "--rounds", "1"])  # fmt: skip
+    first, second = map(json.loads, capsys.readouterr().out.splitlines())
+    assert first["event"] == "invent" and first["name"] == "dmr" and not first["watch"]["search"]
+    (control,) = first["result"]["channels"]
+    assert control["control_channel"] and control["granted"][0]["channel"] == 206
+    plan = {p["channel"]: p["frequency_hz"] for p in control["channel_plan"]}
+    (told,) = second["result"]["channels"]
+    assert abs(told["frequency_hz"] - plan[206]) < 100 and told["encryption"] == "encrypted"
+    assert second["watch"] == {"slice": "dmr:460.4M", "search": True}
+    assert "source" not in json.dumps(first) and "target" not in json.dumps(first)
+
+
+def test_self_test():
+    res = netwatch_sim.demo()
+    assert res["ok"], res["checks"]

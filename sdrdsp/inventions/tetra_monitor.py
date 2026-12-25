@@ -6,8 +6,8 @@ TETRA base station sends in the clear so that terminals can find it. From
 a wideband block it finds every TETRA downlink and reports, per carrier,
 the network (country and network code, colour code), the cell (its main
 carrier and uplink, location area, services offered, security class),
-the neighbour cells it announces, the share of slots carrying traffic
-and the share of signalling PDUs flagged encrypted.
+the neighbour cells it announces, the carriers it sends radios to, the
+share of slots carrying traffic and the share of signalling PDUs flagged encrypted.
 
 It never decodes voice or data messages, never reads who is talking
 (MAC addresses are skipped), and contains no decryption. The decoder is
@@ -58,7 +58,9 @@ def _compact(scan: dict) -> dict:
                 "main_carrier": bool(cell.get("is_main_carrier")),
                 "air_encryption": cell.get("air_encryption"),
                 "security": (cell.get("security") or {}).get("text"),
+                "cell_hz": cell.get("main_carrier_hz"),
                 "neighbours": _near(c.get("neighbours", [])),
+                "granted": c.get("granted", []),
                 "encryption": c.get("encryption"),
                 "traffic_share": c.get("traffic_share"),
                 "radio_error_ppm": c.get("radio_error_ppm"),

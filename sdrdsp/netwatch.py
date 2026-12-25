@@ -1,0 +1,481 @@
+"""Watch DMR and TETRA networks on more than one band slice with one radio.
+
+`sdrdsp invent live tetra` keeps a radio on one slice and reads one system. A
+network is wider than that: its cells, sites and traffic channels are spread
+over several slices, and DMR and TETRA share bands. This job reads both
+systems from the same samples and moves between slices, so several radios
+can divide a network between them (sdrbox plans who takes what):
+
+    python3 -m sdrdsp netwatch hackrf --slice tetra:420M
+    python3 -m sdrdsp netwatch rtlsdr --slice tetra:424M --slice dmr:438.8M
+    python3 -m sdrdsp netwatch airspy --slice tetra+dmr:460M --search tetra+dmr:452M \\
+        --search tetra+dmr:454M --dwell 10
+    python3 -m sdrdsp netwatch sim --slice tetra:420.4M --rounds 1    # made-up networks
+    python3 -m sdrdsp netwatch demo                                   # self-test
+
+A round visits every --slice and then one --search slice, the next one each
+time, for --dwell seconds each. Each block of 2.5 s goes to the decoders of
+that slice (sdrdsp.tetra, sdrdsp.dmr) and gives one JSON line per system, the
+same line that `invent live` prints, so the dashboard's TETRA and DMR panels
+show it too. A block that adds nothing new is not printed more than twice a
+minute, or a week on several radios would fill the message store.
+
+A TETRA main carrier says its own frequency, which gives the radio's error.
+The DMR channels of the same radio are corrected with it, so that several
+radios agree on where a channel is.
+
+Receive only, and only what networks broadcast about themselves: no voice, no
+messages, no radio or talkgroup numbers, no decryption.
+
+Budgets: MAX_SLICES slices of each sort, MAX_RATE, blocks of BLOCK_S seconds,
+at most three of them in memory. A radio that captures faster than the
+computer decodes waits, and its samples are thrown away meanwhile.
+"""
+
+from __future__ import annotations
+
+import argparse
+import contextlib
+import json
+import os
+import queue
+import statistics
+import sys
+import tempfile
+import threading
+import time
+from collections.abc import Callable, Iterable, Iterator
+from dataclasses import dataclass
+from pathlib import Path
+
+import numpy as np
+
+from .units import parse_hz
+
+SYSTEMS = ("tetra", "dmr")
+BLOCK_S = 2.5
+SETTLE_S = 0.1  # thrown away after tuning: old samples are still on their way
+MAX_RATE = 10e6
+WANTED_RATE = 2.4e6
+MAX_SLICES = 64
+DWELL_S = (BLOCK_S, 3600.0)
+NO_SAMPLES_S = 5.0  # a radio that sends nothing for this long is gone
+QUIET_S = 30.0  # a block with nothing new is still printed this often
+FRESH_S = 60.0  # a fact is new again after this long
+ERROR_VALID_S = 1800.0  # the radio's error, measured on TETRA, counts this long
+FACTS_MAX = 5000
+
+
+class WatchError(ValueError):
+    pass
+
+
+@dataclass(frozen=True)
+class Slice:
+    """One tuning and the systems to look for there, written tetra+dmr:460M."""
+
+    systems: tuple[str, ...]
+    hz: float
+
+    @classmethod
+    def parse(cls, text: str) -> Slice:
+        names, sep, freq = str(text).partition(":")
+        systems = tuple(s for s in SYSTEMS if s in names.split("+"))
+        if not sep or len(systems) != len(names.split("+")):
+            raise WatchError(f"bad slice {text!r}: write tetra:420M, dmr:438.8M or tetra+dmr:460M")
+        try:
+            hz = parse_hz(freq)
+        except ValueError:
+            raise WatchError(f"bad frequency in slice {text!r}") from None
+        if not 30e6 <= hz <= 1e9:
+            raise WatchError(f"slice {text!r}: DMR and TETRA live between 30 MHz and 1 GHz")
+        return cls(systems, hz)
+
+    def __str__(self) -> str:
+        return f"{'+'.join(self.systems)}:{self.hz / 1e6:.10g}M"
+
+
+def visits(
+    slices: list[Slice], search: list[Slice], dwell: float, rounds: int = 0
+) -> Iterator[tuple[Slice, bool]]:
+    """(slice, searching) for every block to take, round after round."""
+    blocks = max(1, round(dwell / BLOCK_S))
+    done, at = 0, 0
+    while not rounds or done < rounds:
+        for s in slices:
+            yield from [(s, False)] * blocks
+        if search:
+            yield from [(search[at % len(search)], True)] * blocks
+            at += 1
+        done += 1
+
+
+# -- radios: .rate, tune(hz), read(n), skip(n), close() -------------------------------
+
+
+class SoapyRadio:
+    """A radio through SoapySDR, tuned again and again."""
+
+    def __init__(self, spec, first_hz: float, hw: dict, soapy=None):
+        if soapy is None:  # pragma: no cover - needs a radio
+            import SoapySDR as soapy
+
+        from . import gainenv
+        from .devices import DEVICES, airspy_native_rate, check_tuning, driver_settings
+        from .inventions.live import pick_rate
+        from .spectrum import confirm_rate
+
+        self.kind, self.up = spec.kind, float(hw.get("upconverter") or 0)
+        self.settings = driver_settings({**DEVICES[spec.kind].settings, **hw["settings"]})
+        self.rx = rx = soapy.SOAPY_SDR_RX
+        rate = float(hw.get("rate") or 0)
+        self.dev = dev = soapy.Device(spec.soapy_args())
+        if spec.kind == "airspy":  # an R2 and a Mini differ
+            rate = airspy_native_rate(dev, rx, rate or None)
+        self.rate = rate = rate or pick_rate(spec.kind, WANTED_RATE)
+        if rate > MAX_RATE:
+            raise WatchError(f"at most {MAX_RATE / 1e6:g} MS/s")
+        check_tuning(spec.kind, first_hz + self.up, rate, self.settings)
+        for key, value in self.settings.items():
+            dev.writeSetting(key, str(value))
+        dev.setSampleRate(rx, 0, rate)
+        confirm_rate(dev, rx, rate)
+        self.tune(first_hz)
+        if hw.get("ppm") and dev.hasFrequencyCorrection(rx, 0):
+            dev.setFrequencyCorrection(rx, 0, float(hw["ppm"]))
+        if dev.hasGainMode(rx, 0):
+            dev.setGainMode(rx, 0, False)
+        gain = DEVICES[spec.kind].default_gain if hw.get("gain") is None else float(hw["gain"])
+        gainenv.set_overall(
+            spec.kind,
+            gain,
+            lambda db: dev.setGain(rx, 0, db),
+            lambda name, db: dev.setGain(rx, 0, name, db),
+            known=lambda: dev.listGains(rx, 0),
+        )
+        self.stream = dev.setupStream(rx, soapy.SOAPY_SDR_CF32)
+        dev.activateStream(self.stream)
+        self.description = f"{DEVICES[spec.kind].label}, {rate / 1e6:g} MS/s, gain {gain:g}"
+
+    def tune(self, hz: float) -> None:
+        from .devices import bypass_unused_xb200, check_tuning
+
+        check_tuning(self.kind, hz + self.up, self.rate, self.settings)
+        bypass_unused_xb200(self.dev, self.kind, hz + self.up, self.settings)
+        self.dev.setFrequency(self.rx, 0, hz + self.up)
+
+    def _fill(self, out: np.ndarray) -> None:
+        got, last = 0, time.monotonic()
+        while got < len(out):
+            part = out[got : got + (1 << 16)]
+            sr = self.dev.readStream(self.stream, [part], len(part), timeoutUs=500_000)
+            if sr.ret > 0:
+                got, last = got + sr.ret, time.monotonic()
+            elif time.monotonic() - last > NO_SAMPLES_S:
+                raise WatchError("the radio sends no samples")
+
+    def read(self, n: int) -> np.ndarray:
+        x = np.empty(n, np.complex64)
+        self._fill(x)
+        return x
+
+    def skip(self, n: int) -> None:
+        """Take samples off the radio and forget them."""
+        spare = np.empty(1 << 16, np.complex64)
+        while n > 0:
+            self._fill(spare[: min(n, len(spare))])
+            n -= len(spare)
+
+    def close(self) -> None:
+        self.dev.deactivateStream(self.stream)
+        self.dev.closeStream(self.stream)
+
+
+class Captures:
+    """Blocks from a radio, taken in a thread while the last one is decoded."""
+
+    def __init__(self, radio, plan: Iterable[tuple[Slice, bool]]):
+        self.radio, self.plan = radio, plan
+        self.ready: queue.Queue = queue.Queue(maxsize=1)
+        self.stopping = threading.Event()
+        self.thread = threading.Thread(target=self._run, name="netwatch capture", daemon=True)
+
+    def _hand_over(self, item) -> None:
+        """Wait for the decoders without letting the driver's buffers fill up."""
+        while not self.stopping.is_set():
+            try:
+                self.ready.put_nowait(item)
+                return
+            except queue.Full:
+                self.radio.skip(1 << 16)
+
+    def _capture(self) -> None:
+        at = None
+        for s, searching in self.plan:
+            if self.stopping.is_set():
+                return
+            if s.hz != at:
+                self.radio.tune(s.hz)
+                self.radio.skip(int(SETTLE_S * self.radio.rate))
+                at = s.hz
+            x = self.radio.read(int(BLOCK_S * self.radio.rate))
+            self._hand_over((s, searching, x, time.time()))
+
+    def _run(self) -> None:
+        end: object = None
+        try:
+            self._capture()
+        except Exception as exc:  # the main thread reports it and ends the job
+            end = exc
+        while not self.stopping.is_set():
+            with contextlib.suppress(queue.Full):
+                self.ready.put(end, timeout=0.2)
+                break
+
+    def __iter__(self) -> Iterator[tuple[Slice, bool, np.ndarray, float]]:
+        self.thread.start()
+        try:
+            while isinstance(item := self.ready.get(), tuple):
+                yield item
+            if item is not None:
+                raise item
+        finally:
+            self.stopping.set()
+            self.thread.join(timeout=NO_SAMPLES_S + 1)
+            self.radio.close()
+
+
+# -- what is worth a line ------------------------------------------------------------
+
+
+def facts(system: str, result: dict) -> set[tuple]:
+    """What a result says that a later one may repeat."""
+    out: set[tuple] = set()
+    if system == "tetra":
+        for c in result["carriers"]:
+            if not c.get("tetra"):
+                continue
+            at = round(c["frequency_hz"] / 6250)
+            out.add((at, c["network"], c["location_area"], c["cell_hz"], c["encryption"]))
+            if c["security"]:
+                out.add((at, c["security"]))
+            out |= {(at, "near", n["main_carrier_hz"], n["load"]) for n in c["neighbours"]}
+            out |= {(at, "granted", g["carrier_hz"]) for g in c["granted"]}
+        return out
+    for c in result["channels"]:
+        at = round(c["frequency_hz"] / 6250)
+        site = tuple((c["system"] or {}).values())
+        out.add((at, c["type"], c["colour_code"], c["trunking"], site, c["encryption"]))
+        out |= {(at, "maker", maker) for maker in c["makers"]}
+        out |= {(at, "near", n["net"], n["site"]) for n in c.get("neighbours", [])}
+        out |= {(at, "plan", p["channel"]) for p in c.get("channel_plan", [])}
+        out |= {(at, "granted", g["channel"]) for g in c.get("granted", [])}
+    return out
+
+
+class News:
+    """Lets a result through if it says something new, counts a call, or is due."""
+
+    def __init__(self, clock: Callable[[], float] = time.monotonic):
+        self.clock = clock
+        self.known: dict[tuple, float] = {}
+        self.last: dict[tuple, float] = {}
+
+    def worth(self, where: Slice, system: str, result: dict) -> bool:
+        now = self.clock()
+        if len(self.known) > FACTS_MAX:
+            self.known = {f: t for f, t in self.known.items() if now - t < FRESH_S}
+        said = {(system, *f) for f in facts(system, result)}
+        new = any(now - self.known.get(f, -FRESH_S) >= FRESH_S for f in said)
+        # Seconds of calls are added up from the DMR lines: none may be missing.
+        busy = system == "dmr" and any(
+            s["voice_bursts"] or s["data_bursts"] for c in result["channels"] for s in c["slots"]
+        )
+        due = now - self.last.get((where.hz, system), -QUIET_S) >= QUIET_S
+        if not (new or busy or due):
+            return False
+        self.known.update(dict.fromkeys(said, now))
+        self.last[where.hz, system] = now
+        return True
+
+
+class RadioError:
+    """The radio's frequency error, from the main carriers TETRA cells announce."""
+
+    def __init__(self, clock: Callable[[], float] = time.monotonic):
+        self.clock, self.ppm, self.at = clock, None, 0.0
+
+    def learn(self, result: dict) -> None:
+        seen = [c["radio_error_ppm"] for c in result["carriers"]]
+        if seen := [ppm for ppm in seen if ppm is not None]:
+            self.ppm, self.at = round(statistics.median(seen), 2), self.clock()
+
+    def correct(self, result: dict) -> None:
+        if self.ppm is None or self.clock() - self.at > ERROR_VALID_S:
+            return
+        for c in result["channels"]:
+            c["frequency_hz"] = round(c["frequency_hz"] / (1 + self.ppm * 1e-6))
+        result["radio_error_ppm"] = self.ppm
+
+
+# -- the job ---------------------------------------------------------------------------
+
+
+def _decoders() -> dict:
+    from .inventions import dmr_monitor, tetra_monitor
+
+    return {"tetra": tetra_monitor, "dmr": dmr_monitor}
+
+
+def _emit(obj: dict) -> None:
+    from .inventions._common import rounded
+
+    print(json.dumps(rounded(obj), ensure_ascii=False), flush=True)
+
+
+def watch(
+    captures: Iterable[tuple[Slice, bool, np.ndarray, float]],
+    rate: float,
+    emit: Callable[[dict], None] = _emit,
+    tx_check: Callable[[float], str | None] = lambda hz: None,
+    every_block: bool = False,
+) -> int:
+    """Decode the blocks and print what they say. Returns how many were read."""
+    from . import sigmf_io
+
+    decoders, news, error, count = _decoders(), News(), RadioError(), 0
+    with tempfile.TemporaryDirectory(prefix="netwatch-") as tmp:
+        for block, (s, searching, x, t) in enumerate(captures):
+            head = {"event": "invent", "block": block}
+            tail = {
+                "t": t, "freq": s.hz, "rate": rate, "seconds": len(x) / rate,
+                "watch": {"slice": str(s), "search": searching},
+            }  # fmt: skip
+            if why := tx_check(s.hz):
+                for system in s.systems:
+                    emit({**head, "name": system, "state": "paused", "why": why, **tail})
+                continue
+            meta = sigmf_io.write_samples(Path(tmp) / "block", x, rate, s.hz)
+            for system in s.systems:
+                try:
+                    result = decoders[system].run(str(meta), {})
+                except Exception as exc:  # one bad block must not end a night's watch
+                    emit({**head, "name": system, "error": str(exc), **tail})
+                    continue
+                error.learn(result) if system == "tetra" else error.correct(result)
+                if every_block or news.worth(s, system, result):
+                    emit({**head, "name": system, **tail, "result": result})
+            count += 1
+    return count
+
+
+def _parse_plan(args) -> tuple[list[Slice], list[Slice]]:
+    slices = [Slice.parse(s) for s in args.slice or []]
+    search = [Slice.parse(s) for s in args.search or []]
+    if not slices and not search:
+        raise WatchError("say what to watch: --slice tetra:420M (more than one is fine)")
+    if max(len(slices), len(search)) > MAX_SLICES:
+        raise WatchError(f"at most {MAX_SLICES} slices and {MAX_SLICES} to search")
+    if not DWELL_S[0] <= args.dwell <= DWELL_S[1]:
+        raise WatchError(f"--dwell is {DWELL_S[0]:g} to {DWELL_S[1]:g} seconds")
+    return slices, search
+
+
+def _check_reach(spec, plan: list[Slice], hw: dict) -> None:
+    from .inventions.live import radio_check
+
+    for s in plan:
+        why = radio_check(s.systems[0], spec.kind, hw["upconverter"], hw["settings"], s.hz)
+        if why:
+            raise WatchError(f"slice {s}: {why}")
+
+
+def _open(args, slices: list[Slice], search: list[Slice], url: str):
+    """(radio, tx_check), or an exit code when sdrbox holds the radio."""
+    from .devices import parse_spec
+    from .inventions import live
+
+    first = (slices or search)[0]
+    if args.radio.partition(":")[0] == "sim":
+        from . import netwatch_sim
+
+        return netwatch_sim.Radio.parse(args.radio), lambda hz: None
+    spec = parse_spec(args.radio)
+    if spec.kind == "file":
+        raise WatchError("a recording has one slice: use sdrdsp tetra scan or sdrdsp dmr networks")
+    hw = {**live._hw(args), "rate": parse_hz(args.rate) if args.rate else None}
+    _check_reach(spec, [*slices, *search], hw)
+    if not live._lease_ok(spec, args, url):
+        return 3
+    radio = SoapyRadio(spec, first.hz, hw)
+    return radio, lambda hz: live.tx_blocks(live._get(url, "/api/tx"), spec.kind, hz)
+
+
+def cmd_netwatch(args) -> int:
+    from .inventions.live import DEFAULT_SDRBOX
+
+    if args.radio == "demo":
+        from .netwatch_sim import demo
+
+        res = demo()
+        _emit(res)
+        return 0 if res["ok"] else 1
+    url = args.sdrbox or os.environ.get("SDRBOX_URL") or DEFAULT_SDRBOX
+    try:
+        slices, search = _parse_plan(args)
+        opened = _open(args, slices, search, url)
+        if isinstance(opened, int):
+            return opened
+        radio, tx_check = opened
+        print(
+            f"{radio.description}: {len(slices)} slices, {len(search)} to search", file=sys.stderr
+        )
+        blocks = Captures(radio, visits(slices, search, args.dwell, args.rounds))
+        n = watch(iter(blocks), radio.rate, tx_check=tx_check, every_block=args.all)
+    except ImportError as exc:  # pragma: no cover - depends on the machine
+        print(
+            f"cannot open the radio: {exc}. It needs SoapySDR (scripts/01-install.sh)",
+            file=sys.stderr,
+        )
+        return 2
+    except ValueError as exc:
+        print(f"netwatch: {exc}", file=sys.stderr)
+        return 2
+    except (RuntimeError, OSError) as exc:
+        print(
+            f"cannot use the radio {args.radio}: {exc}\n  is it plugged in and free? "
+            "`sdrdsp devices` lists what is attached",
+            file=sys.stderr,
+        )
+        return 3
+    return 0 if n else 1
+
+
+def add_parser(sub) -> None:
+    p = sub.add_parser(
+        "netwatch",
+        help="DMR and TETRA networks on several band slices with one radio",
+        description=__doc__,
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+    )
+    p.add_argument("radio", help="rtlsdr, airspy, hackrf, bladerf (:serial=...), sim, or demo")
+    p.add_argument("--slice", action="append", help="visit every round, e.g. tetra+dmr:460M")
+    p.add_argument("--search", action="append", help="visit in turn, one per round")
+    p.add_argument("--dwell", type=float, default=10.0, help="seconds per visit (default 10)")
+    p.add_argument("--rounds", type=int, default=0, help="stop after N rounds (0: run on)")
+    p.add_argument("--rate", help="sample rate (default: the radio's slowest from 2.4 MS/s)")
+    p.add_argument("--gain", type=float, help="radio gain (dB)")
+    p.add_argument("--setting", action="append", help="Soapy setting key=value (biastee=true)")
+    p.add_argument("--upconverter", help="upconverter LO, e.g. 120M for a SpyVerter")
+    p.add_argument("--ppm", type=float, default=0.0, help="radio clock correction")
+    p.add_argument("--all", action="store_true", help="print every block, also without news")
+    p.add_argument("--sdrbox", help="sdrbox URL for leases and the TX guard")
+    p.add_argument(
+        "--leased", action="store_true", help="sdrbox started this and holds the radio's lease"
+    )
+    p.set_defaults(fn=run_cli)
+
+
+def run_cli(args) -> None:
+    if code := cmd_netwatch(args):
+        raise SystemExit(code)
