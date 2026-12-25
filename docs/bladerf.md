@@ -187,6 +187,12 @@ keeps the offset out of the channel:
 | AIS, ACARS | tunes 250 kHz or more beside the slice with the channels |
 | Sensors (rtl_433) | tunes 250 kHz beside a 250 kHz slice, with rtl_433's automatic level |
 | DMR networks | removes the constant in software |
+| OpenWebRX+ bands | tunes beside the band or its opening frequency; ADS-B samples at 10 MS/s to get its whole channel beside the offset |
+| Recordings with `sdr-record` | sets the radio's own correction (`cal dc rx`) for the recording's frequency and gain |
+
+A recording says in its metadata whether the offset was removed. It goes on when
+the correction fails, with a warning. The last two rows were tested without a
+radio ([#268](https://github.com/fantuznet/SDR-revival/issues/268)).
 
 The sensor path was checked with artificial Nexus sensors and the offset
 measured on the radio. Tuned on the sensors, rtl_433 found none, up to a level

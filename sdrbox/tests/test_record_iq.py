@@ -1,0 +1,89 @@
+"""scripts/record-iq.sh on a stand-in for bladeRF-cli."""
+
+import json
+import os
+import subprocess
+from pathlib import Path
+
+import pytest
+
+SCRIPT = Path(__file__).parents[2] / "scripts" / "record-iq.sh"
+INFO = {
+    "x115": "  Board:                    Nuand bladeRF (bladerf1)\n  FPGA size:                115 KLE",
+    "x40": "  Board:                    Nuand bladeRF (bladerf1)\n  FPGA size:                40 KLE",
+    "micro": "  Board:                    Nuand bladeRF 2.0 (bladerf2)\n"
+    "  FPGA size:                49 KLE",
+}
+CAL = "  RX DC I: Value = -12, Error = 0.250\n  RX DC Q: Value =  31, Error = -1.125"
+FAKE = r"""#!/usr/bin/env bash
+printf '%s\n' "$*" >> "$FAKE_DIR/calls"
+case "$*" in
+  *"-e info"*) cat "$FAKE_DIR/info" ;;
+  *"cal dc"*) cat "$FAKE_DIR/cal"; exit "$(cat "$FAKE_DIR/cal-exit")" ;;
+  *"rx config file="*)
+    line="$*"; out=${line#*file=}; n=${line##*n=}
+    head -c "$(( ${n%%;*} * 4 ))" /dev/zero > "${out%% *}" ;;
+esac
+"""
+
+
+@pytest.fixture
+def record(tmp_path):
+    fake = tmp_path / "bin"
+    fake.mkdir()
+    (fake / "bladeRF-cli").write_text(FAKE)
+    (fake / "bladeRF-cli").chmod(0o755)
+
+    def run(board, cal=CAL, cal_exit=0):
+        for name, text in (("info", INFO.get(board, board)), ("cal", cal), ("cal-exit", cal_exit)):
+            (fake / name).write_text(f"{text}\n")
+        (fake / "calls").write_text("")
+        env = {
+            **os.environ,
+            "PATH": f"{fake}:{os.environ['PATH']}",
+            "FAKE_DIR": str(fake),
+            "SDR_DATA": str(tmp_path / "data"),
+            "SDRBOX_CONF": str(tmp_path / "none.conf"),
+            "SDRBOX_LOG_DIR": str(tmp_path),
+            "MIN_FREE_GB": "0",
+        }
+        cmd = [str(SCRIPT), "bladerf:0123456789abcdef", "433.92M", "1M", "1", "35"]
+        res = subprocess.run(cmd, env=env, capture_output=True, text=True, timeout=30, check=False)
+        assert res.returncode == 0, res.stderr
+        metas = sorted((tmp_path / "data").rglob("*.sigmf-meta"))
+        assert metas[-1].with_suffix(".sigmf-data").stat().st_size == 4_000_000
+        about = json.loads(metas[-1].read_text())["global"]["core:description"]
+        return (fake / "calls").read_text().splitlines(), res.stdout + res.stderr, about
+
+    return run
+
+
+@pytest.mark.parametrize("board", ["x115", "x40"])
+def test_a_bladerf_1_removes_its_dc_offset_first(record, board):
+    calls, text, about = record(board)
+    assert [("info" in c, "cal dc rx" in c, "rx start" in c) for c in calls] == [
+        (True, False, False),
+        (False, True, False),
+        (False, False, True),
+    ]
+    assert all("-d *:serial=0123456789abcdef" in c for c in calls)
+    # The correction holds for one frequency and gain: the recording's own.
+    tuned = "set frequency rx 433920000; set samplerate rx 1000000; set gain rx 35"
+    assert tuned in calls[1] and tuned in calls[2]
+    # `cal lms`, `cal dc tx` and `cal dc rxtx` transmit.
+    assert "tx" not in calls[1].replace("rxtx", "tx") and "lms" not in calls[1]
+    assert "DC offset removed" in text and "DC offset removed" in about
+
+
+def test_other_bladerfs_are_not_calibrated(record):
+    for board in ("micro", "  Board:   something new"):
+        calls, text, about = record(board)
+        assert len(calls) == 2 and not any("cal" in c.split() for c in calls)
+        assert "DC offset" not in text + about
+
+
+@pytest.mark.parametrize("cal, code", [("Error: timed out", 0), (CAL, 1), ("", 0)])
+def test_a_failed_calibration_never_stops_the_recording(record, cal, code):
+    calls, text, about = record("x115", cal, code)
+    assert "rx start" in calls[-1]
+    assert "DC offset stays at the centre" in text and "DC offset" not in about

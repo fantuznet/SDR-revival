@@ -196,6 +196,37 @@ class LiveSafety(unittest.TestCase):
             ok=True,
         )
 
+    def test_selftest_that_runs_too_long_says_so_and_powers_off(self):
+        self.shell(
+            """
+            systemctl() { echo "systemctl $*" >> calls; }
+            printf 'boot=live sdrbox.selftest=install-efi sdrbox.selftest-limit=1\\n' > cmdline
+            step=install-efi out=console
+            selftest_limit cmdline; wait
+            grep -qx 'SDRBOX-SELFTEST install-efi: FAIL (still running 1 s after the start of the system)' console
+            grep -qx 'systemctl --no-block poweroff' calls
+            """,
+            ok=True,
+        )
+
+    def test_selftest_without_a_limit_runs_on(self):
+        self.shell(
+            """
+            systemctl() { echo "UNSAFE $*"; }
+            printf 'boot=live sdrbox.selftest=boot\\n' > cmdline
+            step=boot out=console
+            selftest_limit cmdline; wait
+            [[ ! -e console ]]
+            """,
+            ok=True,
+        )
+
+    def test_the_boot_test_sets_the_only_limit(self):
+        unit = (ROOT / "image/live/files/sdr-live-selftest.service").read_text(encoding="utf-8")
+        script = (ROOT / "scripts/ci/live-boot-test.sh").read_text(encoding="utf-8")
+        self.assertIn("\nTimeoutStartSec=infinity\n", unit)
+        self.assertIn("sdrbox.selftest-limit=", script)
+
     def test_data_and_persistence_disks_are_never_targets(self):
         for label in ("SDRBOX-DATA", "persistence", "SDRBOX_LIVE", "SDRBOXCFG"):
             self.shell(

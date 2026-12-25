@@ -101,6 +101,16 @@ class Player {
   }
 }
 
+// Waterfall colours, 0 to 255. Dark noise floor, signals from blue through yellow to white.
+const STOPS = [[0, [0, 0, 16]], [0.35, [11, 42, 107]], [0.6, [31, 155, 209]], [0.8, [245, 215, 66]], [1, [255, 255, 255]]];
+function colour(v) {
+  const t = v / 255;
+  let k = 1;
+  while (k < STOPS.length - 1 && STOPS[k][0] < t) k++;
+  const [t0, c0] = STOPS[k - 1], [t1, c1] = STOPS[k], f = (t - t0) / (t1 - t0);
+  return c0.map((c, i) => c + f * (c1[i] - c));
+}
+
 // OpenStreetMap tiles, with a plain background as the fallback (offline, or
 // tiles refused): the overlays carry the information, the tiles only context.
 function makeMap(el, centre, zoom) {

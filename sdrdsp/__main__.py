@@ -818,11 +818,13 @@ def build_parser() -> argparse.ArgumentParser:
     add_spectrum(sub)
 
     from .dabcal import add_parser as add_calibrate
+    from .listen import add_parser as add_listen
     from .mlat import add_parser as add_adsb_sync
     from .noisemap import add_parser as add_noisemap
     from .tdoa import add_parser as add_tdoa
 
     add_calibrate(sub)
+    add_listen(sub)
     add_noisemap(sub)
     from .autotune import add_parser as add_autotune
 

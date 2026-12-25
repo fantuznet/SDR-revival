@@ -5,7 +5,7 @@
 # Safe to re-run. Touches no device firmware.
 #
 # Usage: sudo ./01-install.sh [--no-docker] [--no-gui] [--with-debs] [--gpu] [--nvidia] [--edge]
-#                              [--no-extras] [--skip-extras ID,ID]
+#                              [--no-extras] [--skip-extras ID,ID] [--rebuild|--no-rebuild]
 #        ./01-install.sh --dry-run | --check   [same options]
 #   --edge       Raspberry Pi edge node (Pi 3 / Pi 4, Raspberry Pi OS or Ubuntu
 #                arm64): the slim config/packages/edge.list, no desktop tools or
@@ -32,6 +32,9 @@
 #                with: sudo sdrbox extras install <id>   (docs/platforms.md)
 #   --no-extras  base install only, no components
 #   --skip-extras ID,ID  leave these components out (also SDRBOX_SKIP_EXTRAS)
+#   --no-rebuild  keep decoders built from source (readsb, AIS-catcher, acarsdec)
+#                that are older than this release wants. An update builds them
+#                again; on a Pi, which needs much longer, only with --rebuild
 #   --dry-run    show what an install would add or change; changes nothing,
 #                needs no sudo
 #   --check      the same comparison, exit 1 if anything is missing (for after
@@ -44,7 +47,7 @@ cd "$(dirname "$(readlink -f "$0")")" || exit 1
 source ./lib.sh
 
 WANT_DOCKER=1; WANT_GUI=1; WANT_DEBS=0; WANT_EDGE=0; WANT_GPU=0; WANT_NVIDIA=0; MODE=install
-WANT_EXTRAS=1; SKIP_EXTRAS="${SDRBOX_SKIP_EXTRAS:-}"; next_skip=0
+REBUILD=(); WANT_EXTRAS=1; SKIP_EXTRAS="${SDRBOX_SKIP_EXTRAS:-}"; next_skip=0
 for a in "$@"; do
   if [[ $next_skip == 1 ]]; then
     [[ $a != -* ]] || die "--skip-extras needs a list of component ids before $a (e.g. --skip-extras adsb,desktop)"
@@ -52,6 +55,7 @@ for a in "$@"; do
   fi
   case "$a" in
     --no-extras) WANT_EXTRAS=0 ;;
+    --rebuild|--no-rebuild) REBUILD=("$a") ;;
     --skip-extras) next_skip=1 ;;
     --skip-extras=*) SKIP_EXTRAS="${SKIP_EXTRAS:+$SKIP_EXTRAS,}${a#*=}" ;;
     --no-docker) WANT_DOCKER=0 ;;
@@ -74,6 +78,7 @@ if [[ $WANT_EDGE == 1 ]]; then WANT_GUI=0; WANT_DOCKER=0; LIST=edge; else LIST=b
 FULL_DEBS=0; [[ $WANT_DEBS == 1 && $WANT_EDGE == 0 ]] && FULL_DEBS=1
 # Components (components.txt): this script brings Docker and the desktop itself.
 PLATFORM=pc; [[ $WANT_EDGE == 1 ]] && PLATFORM=pi
+[[ ${#REBUILD[@]} -gt 0 ]] || { [[ $PLATFORM == pi ]] && REBUILD=(--no-rebuild) || REBUILD=(--rebuild); }
 SKIP_EXTRAS="openwebrx${SKIP_EXTRAS:+,$SKIP_EXTRAS}"
 [[ $WANT_GUI == 1 ]] || SKIP_EXTRAS="$SKIP_EXTRAS,desktop"
 # The user may not exist yet: the Pi images create it with cloud-init at first boot.
@@ -162,7 +167,11 @@ if [[ $MODE != install ]]; then
     while read -r id lv st; do
       [[ $lv == base ]] || continue
       [[ ",$SKIP_EXTRAS," == *",$id,"* ]] && continue
-      chk "component $id (sudo sdrbox extras install $id)" test "$st" = installed
+      if [[ $st == update && ${REBUILD[0]} == --no-rebuild ]]; then
+        warn "component $id has an update (not counted): sudo sdrbox extras install $id"; continue
+      fi
+      d="component $id (sudo sdrbox extras install $id)"; [[ $st != update ]] || d="newer version of $d"
+      chk "$d" test "$st" = installed
     done < <(./components.sh status "$PLATFORM" || true)
   fi
   # The install only warns about this one too (the image comes from nuand.com).
@@ -376,7 +385,7 @@ if [[ $WANT_EXTRAS == 1 ]]; then
   info "Components for the $PLATFORM platform (sdrbox/src/sdrbox/components.txt)"
   # Best effort: a component that fails (a download, say) is reported, the
   # install still finishes; add it later with: sudo sdrbox extras install <id>
-  SDRBOX_IN_INSTALL=1 ./components.sh install-defaults --skip "$SKIP_EXTRAS" "$PLATFORM" \
+  SDRBOX_IN_INSTALL=1 ./components.sh install-defaults --skip "$SKIP_EXTRAS" "${REBUILD[@]}" "$PLATFORM" \
     || warn "Some components did not install; see above (retry: sudo sdrbox extras install <id>)"
 fi
 

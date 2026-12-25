@@ -138,7 +138,7 @@ function coverage(data) {
         .bindTooltip(`about ${num(Number(n.toPrecision(1)))} receptions`).addTo(squares);
     }
     const top = Math.max(...c.squares.map((s) => s[2])) + 1;
-    $("coverage-facts").textContent = `${c.radio}, ${c.days} ${c.days === 1 ? "day" : "days"} in ${new Date(`${c.month}-01T12:00Z`).toLocaleString("en", {month: "long", year: "numeric", timeZone: "UTC"})}: `
+    $("coverage-facts").textContent = `${c.radio}, ${c.days} ${c.days === 1 ? "day" : "days"} in ${month(c.month)}: `
       + `about ${num(c.receptions)} aircraft positions up to ${top * (dm / 1000)} km high.`;
     $("coverage-3d").href = `dashboard/spectrum.html?capture=coverage-${radio.value}`;
   };
@@ -146,6 +146,31 @@ function coverage(data) {
   radio.onchange = layer.onchange = draw;
   draw();
 }
+
+// Pictures of real signals: site_capture.py leaves out where and exactly when.
+const KINDS = {dab: "DAB+ ensemble", fm: "FM broadcast station", beacon: "Amateur beacon"};
+function waterfalls(doc) {
+  const lut = Array.from({length: 256}, (_, i) => colour(i));
+  for (const w of doc.waterfalls) {
+    const raw = Uint8Array.from(atob(w.data), (c) => c.charCodeAt(0));
+    const card = document.createElement("div"), name = KINDS[w.kind] || w.kind;
+    card.className = "card";
+    card.innerHTML = `<h3>${esc(name)}</h3><canvas width="${w.cols}" height="${w.rows}" role="img"
+        aria-label="${esc(`Waterfall of a ${name} with the ${w.radio}`)}" style="width:100%;height:220px;image-rendering:pixelated"></canvas>
+      <div class="legend" style="justify-content:space-between"><span>${-w.khz / 2} kHz</span><span>middle</span><span>+${w.khz / 2} kHz</span></div>
+      <p class="small">${esc(w.radio)}, gain ${esc(w.gain)}, ${month(w.month)}, ${w.seconds} s.</p>
+      <p class="small muted">Dark is ${num(w.low_db)} dBFS, white ${num(w.high_db)} dBFS.</p>`;
+    const g = card.querySelector("canvas").getContext("2d"), img = g.createImageData(w.cols, w.rows);
+    for (let y = 0; y < w.rows; y++)
+      for (let x = 0; x < w.cols; x++)
+        img.data.set([...lut[raw[(w.rows - 1 - y) * w.cols + x]], 255], 4 * (y * w.cols + x));
+    g.putImageData(img, 0, 0);
+    $("waterfall-cards").append(card);
+  }
+  $("waterfalls").hidden = false;
+}
+
+const month = (text) => new Date(`${text}-01T12:00Z`).toLocaleString("en", {month: "long", year: "numeric", timeZone: "UTC"});
 
 document.addEventListener("DOMContentLoaded", async () => {
   tips();
@@ -171,6 +196,7 @@ document.addEventListener("DOMContentLoaded", async () => {
   draw();
   let wait = 0;
   addEventListener("resize", () => { clearTimeout(wait); wait = setTimeout(draw, 150); });
+  if (have.includes("waterfall")) waterfalls(await loadJSON("captures/waterfall.json"));
   if (have.includes("coverage")) coverage(await loadJSON("captures/coverage.json"));
   if (location.hash) document.getElementById(location.hash.slice(1))?.scrollIntoView();
 });

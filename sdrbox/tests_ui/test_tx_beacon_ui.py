@@ -23,8 +23,13 @@ def test_a_beacon_from_arm_to_stop(tx):
     tx.click("#arm")
     expect(tx.locator("#arm-err")).to_contain_text("stay at the station")
     tx.check("#b-present")
+    expect(tx.locator("#b-listen option").first).to_have_text("no, send without listening")
+    expect(tx.locator("#b-listen")).to_contain_text("with hackrf (busy with explore)")
+    tx.select_option("#t-device", "hackrf")  # its own station pauses anyway
+    tx.select_option("#b-listen", "hackrf")
     tx.click("#arm")
     expect(tx.locator("#armed")).to_be_visible(timeout=30000)
+    expect(tx.locator("#plan")).to_contain_text("listens with hackrf first")
     expect(tx.locator("#plan")).to_contain_text("every 10 minutes")
     expect(tx.locator("#plan")).to_contain_text("1.5 h")
     expect(tx.locator("#fire")).to_have_text("Start beacon")

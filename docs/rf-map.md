@@ -217,7 +217,8 @@ file…**:
 1. **This box's WiFi card.** The box asks NetworkManager (`nmcli`) or `iw`
    what the card hears and keeps the number at the box's position, this
    device's position or a place you click. It sends nothing over the
-   network, though the card itself may look for networks to answer.
+   network, though the card itself may look for networks to answer
+   ([allow it to](#let-the-card-look-again)).
 2. **A WiGLE export** from the phone app, packed (`.csv.gz`) or plain. Each
    network counts once, where it was heard strongest.
 3. **Your WiGLE account.** The box asks wigle.net for the total in each of
@@ -238,6 +239,25 @@ box** saves a new account only after WiGLE answers at least one tile request.
 If every tile came from the cache, any existing account stays unchanged.
 Only the sdrbox user can read `/var/lib/sdrbox/wigle.json`
 (`$SDRBOX_WIGLE_FILE`). Backups exclude it. **Forget the account** deletes it.
+
+#### Let the card look again
+
+NetworkManager lets people who are logged in at the box start a scan, and no
+service. sdrbox then counts the card's last list and says that it is some minutes
+old. A list with only the network the box is connected to is refused, because it
+says nothing about the place. To let sdrbox start a scan:
+
+```sh
+sudo tee /etc/polkit-1/rules.d/50-sdrbox-wifi.rules >/dev/null <<'EOF'
+polkit.addRule(function (action, subject) {
+  if (action.id === "org.freedesktop.NetworkManager.wifi.scan" && subject.user === "sdr")
+    return polkit.Result.YES;
+});
+EOF
+```
+
+The rule allows this one action. Without NetworkManager (`iw` only) the kernel
+lists what the card heard in the last half minute, and only root can start a scan.
 
 The card count and the WiGLE account are tested with saved answers, and not yet
 on a real card or account
@@ -370,7 +390,7 @@ OpenStreetMap, then HearHam. Different outputs at a shared site stay separate.
 Open data says where noise *should* be; readings say where it *is*.
 `sdrdsp.rfmap.measured` keeps noise-floor readings (dBFS from `sdrdsp
 noisemap`, with radio, gain, place and time) in `rfmap/measurements.json`
-and bends the estimate towards them: per group (same radio, gain, antenna label, power state and band)
+and bends the estimate towards them: per group (same radio, gain and gain stages, antenna label, power state and band)
 each reading's residual against the estimate, minus the group's median,
 is spread with a Gaussian of a few cells (at least 700 m) and added to
 `noise_db`; the score is recomputed from it. A group needs two readings to
@@ -386,13 +406,45 @@ All layers are for one receive frequency (`--freq`):
 | Layer | How |
 | --- | --- |
 | `manmade_db` | ITU-R P.372 man-made noise for the environment category (city, residential, rural, quiet rural) derived from land use around each cell, in dB above thermal noise |
-| `lines_db` | Corona noise near power lines (by voltage), arcing near electrified railways, trams and substations, converters of wind turbines and solar plants, falling about 20 dB per decade of frequency and with distance. The levels are a rough guess, and too low for power lines below about 10 MHz ([#333](https://github.com/fantuznet/SDR-revival/issues/333)) |
+| `lines_db` | Corona noise near power lines (by voltage), arcing near electrified railways, trams and substations, converters of wind turbines and solar plants ([what the levels rest on](#power-lines-railways-and-plants)) |
 | `noise_db` | Power sum of man-made, line and galactic noise |
 | `inband_dbm` | Strongest transmitter whose band covers the frequency, at an isotropic antenna; with `--terrain` the DEM shadows it |
 | `overload_dbm` | Total power of strong transmitters in any band a wideband SDR sees (FM, DAB, TV, mobile): above about -30 dBm an RTL-SDR or HackRF starts making intermodulation products |
 | `wifi_per_km2` | WiFi networks per km², counted or typical of the land use ([WiFi networks](#wifi-networks)) |
 | `wifi_counted` | The same, only where somebody counted |
 | `score` | 0 (bad) to 1 (quiet), from the noise above the quietest possible at this frequency, overload and in-band occupancy |
+
+### Power lines, railways and plants
+
+For lines from 200 kV up the map uses the CIGRÉ formula quoted in
+[CISPR TR 18-3](https://cdn.standards.iteh.ai/samples/16820/66748a6724584166a916836e12560971/CISPR-TR-18-3-2010.pdf)
+(2010, section 5.3): `E = 3.5 g + 12 r - 30` dBµV/m, quasi-peak, at 0.5 MHz and
+20 m from the nearest conductor in fair weather, with the highest gradient `g`
+in kV/cm and the conductor radius `r` in cm. It assumes usual lines: 15.5 kV/cm and
+1.6 cm at 380 kV, 14.5 kV/cm and 1.4 cm at 220 kV. The step from quasi-peak to rms
+(10 dB) and the fall with frequency and distance follow
+[LWA memo 168](https://leo.phys.unm.edu/~lwa/memos/memo/lwa0168.pdf).
+
+| Beside a 380 kV line, dB above thermal | 1.8 MHz | 3.6 MHz | 7 MHz | 14 MHz |
+| --- | --- | --- | --- | --- |
+| at 30 m | 68 | 53 | 38 | 23 |
+| at 100 m | 50 | 36 | 20 | 5 |
+| rural surroundings (P.372) | 60 | 52 | 44 | 35 |
+
+So such a line drowns medium wave, 160 m and 80 m close by, and disappears in the
+rural noise a few hundred metres away and on higher bands. Not in the map:
+
+- Heavy rain adds 17 to 25 dB (CISPR TR 18-3, section 5.2).
+- A cracked insulator or a loose fitting can be much louder than the line, also
+  on VHF. No open data knows where they are.
+- Below 200 kV conductors are quiet and fittings make the noise. Those levels, and
+  the ones of railways, trams, substations, wind turbines and solar plants, are a
+  rough guess: no published measurement with a level and a distance was found.
+  Trams, trains and inverters also come and go.
+
+A [measured walk](#measured-points) settles it for your place.
+
+### Towns
 
 At HF, man-made noise dominates: a quiet rural site is about 20-25 dB
 quieter than a town at 7 MHz. Expect towns to be noisier on HF than the map

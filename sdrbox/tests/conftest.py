@@ -85,6 +85,7 @@ WINDOWS_SKIP_MODULES = {
     "test_backup.py": "backup and restore keep Linux owners and modes",
     "test_integrity.py": "backup archives keep Linux owners and modes",
     "test_faults.py": "sh children that trap signals, /proc/self/fd",
+    "test_record_iq.py": "record-iq.sh is a bash script; Windows records with sdrdsp",
     "test_tdoa_node.py": "fixtures write Windows paths into TOML strings",
 }
 WINDOWS_SKIP_TESTS = {

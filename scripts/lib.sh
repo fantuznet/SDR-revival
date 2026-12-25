@@ -19,6 +19,15 @@ die()   { fail "$*"; exit 1; }
 need_root() { [[ $EUID -eq 0 ]] || die "Run this with sudo."; }
 have()      { command -v "$1" >/dev/null 2>&1; }
 
+# decoder_pin PROGRAM version|commit: from the list of decoders built from source.
+decoder_pin() {
+  local table col
+  table="$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../sdrbox/src/sdrbox/decoder-pins.txt"
+  case "$2" in version) col=3 ;; commit) col=4 ;; *) return 2 ;; esac
+  awk -F'|' -v p="$1" -v c="$col" '!/^#/ { gsub(/ /, ""); if ($1 == p) { print $c; n = 1 } } END { exit !n }' "$table" \
+    || die "$1 is not in $table"
+}
+
 # Read the data-only settings shared by the root-run setup/firewall scripts and
 # the recording helper.  This file used to be sourced as shell code.  Besides
 # making a typo surprisingly powerful, that meant a writable or restored

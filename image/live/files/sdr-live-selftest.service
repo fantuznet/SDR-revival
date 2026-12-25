@@ -11,7 +11,8 @@ Type=oneshot
 ExecStart=/usr/sbin/sdrbox-live selftest
 StandardOutput=journal+console
 StandardError=journal+console
-TimeoutStartSec=900
+# The boot test sets the limit (sdrbox.selftest-limit=), which reports and powers off.
+TimeoutStartSec=infinity
 
 [Install]
 WantedBy=multi-user.target

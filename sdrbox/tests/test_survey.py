@@ -1016,6 +1016,15 @@ def test_survey_noise_keeps_only_checked_readings(box):
     eng._noise(run, rx)
     (row,) = run["noise"]["airspy"]
     assert row["floor_db"] == -80.5 and row["rate"] is None and row["driver"] == "airspy"
+    assert "gain_stages" not in row
+    stages = [json.dumps({**good, "gain_stages": s}) for s in ("LNA=9,MIX=6,VGA=11", "<i>", 7)]
+    eng.runner = lambda *_: (0, "\n".join(stages) + "\n")
+    eng._noise(run, rx)
+    assert [r.get("gain_stages") for r in run["noise"]["airspy"]] == [
+        "LNA=9,MIX=6,VGA=11",
+        None,
+        None,
+    ]
     json.dumps(run["noise"], allow_nan=False)
     eng.runner = lambda *_: (0, lines[0] + "\n")
     eng._noise(run, rx)

@@ -1,16 +1,6 @@
 // Waterfall replay: data/signals.json (tools/make_site.py), rows scroll in at the top.
 "use strict";
 
-// Dark noise floor, signals from blue through yellow to white.
-const STOPS = [[0, [0, 0, 16]], [0.35, [11, 42, 107]], [0.6, [31, 155, 209]], [0.8, [245, 215, 66]], [1, [255, 255, 255]]];
-function colour(v) {
-  const t = v / 255;
-  let k = 1;
-  while (k < STOPS.length - 1 && STOPS[k][0] < t) k++;
-  const [t0, c0] = STOPS[k - 1], [t1, c1] = STOPS[k], f = (t - t0) / (t1 - t0);
-  return c0.map((c, i) => c + f * (c1[i] - c));
-}
-
 (async () => {
   const d = await loadJSON("data/signals.json");
   const wf = d.waterfall;
