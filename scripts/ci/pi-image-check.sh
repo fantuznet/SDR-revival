@@ -62,6 +62,9 @@ check "no SSH host keys baked in (made at first boot)" bash -c "! ls '$R'/etc/ss
 for u in ssh sdr-ssh-hostkeys sdrbox-firstboot sdrbox-profile sdr-box-firewall; do
   check "$u.service enabled" bash -c "ls '$R'/etc/systemd/system/*.wants/$u.service '$R'/etc/systemd/system/*.wants/$u.socket 2>/dev/null | grep -q ."
 done
+# networkd on Ubuntu (off, its first boot has no network), NetworkManager on Raspberry Pi OS.
+NET=NetworkManager; grep -q '^ID=ubuntu' "$R/etc/os-release" && NET=systemd-networkd
+check "$NET.service enabled (network on the first boot)" test -L "$R/etc/systemd/system/multi-user.target.wants/$NET.service"
 check "SoapyRemote disabled until an exact management peer is configured" bash -c \
   "! ls '$R'/etc/systemd/system/*.wants/sdr-soapyremote.service 2>/dev/null | grep -q ."
 check "SoapyRemote exact-peer guard installed and default policy refuses activation" bash -c \

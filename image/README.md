@@ -465,7 +465,12 @@ CI: every pull request renders the cloud-init files and validates them with
 runs `01-install.sh --edge` natively on arm64 ("Pi edge install"). The
 [Pi image workflow](../.github/workflows/pi-image.yml) builds both images on
 an arm64 runner and checks what is inside them
-([scripts/ci/pi-image-check.sh](../scripts/ci/pi-image-check.sh)). It runs
+([scripts/ci/pi-image-check.sh](../scripts/ci/pi-image-check.sh)). It then
+boots each one on QEMU's emulated Pi 3 and logs in over SSH with a password
+from `sdrbox-credentials.txt`
+([scripts/ci/pi-boot-test.sh](../scripts/ci/pi-boot-test.sh); it works on a
+downloaded image too, on any Linux PC). The emulator has no Pi firmware,
+radios, Wi-Fi or touch screen, so those still need a real Pi. The workflow runs
 for pull requests that touch them (test build of the release variant,
 nothing kept), for every release (called by release.yml, built with
 `--first-boot-credentials` and attached to the release), and on demand

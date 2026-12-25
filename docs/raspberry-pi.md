@@ -131,6 +131,9 @@ All options are in [image/README.md](../image/README.md#raspberry-pi-sd-card-ima
    **With no radio plugged in there is no dashboard yet**: the wizard tries
    again at each boot, so plug the radios in and restart the Pi, or run
    `sudo sdrbox setup`.
+   The Ubuntu image of release 0.23.0 has no network until its second start
+   ([#338](https://github.com/fantuznet/SDR-revival/issues/338)): give it about
+   ten minutes, then switch the Pi off and on once.
 4. `ssh sdr@sdrbox-pi.local`. A generated password (a release image left
    untouched, or a local build without `--password-hash`) must be changed at
    the first login. Then run
@@ -304,12 +307,12 @@ Raspberry Pi OS does not: run the line above, or
 ## Not tested yet
 
 The images are built and inspected in CI (arm64 runners): packages, units,
-user, the wizard in a chroot. On 25 December 2026 the 0.23.0 Raspberry Pi OS
-image was also booted by hand on an emulated Pi 3 (QEMU `raspi3b`). It grew
-its file system, set the login from `sdrbox-credentials.txt`, and came up with
-SSH, the firewall and compressed swap; the wizard found no radio, as expected,
-and the dashboard ran with simulated radios. An emulator says nothing about
-the Pi's own firmware, power, USB ports, Wi-Fi, touch screens or speed.
+user, the wizard in a chroot. Then each one boots on an emulated Pi 3 (QEMU
+`raspi3b`, [scripts/ci/pi-boot-test.sh](../scripts/ci/pi-boot-test.sh)): it
+grows its file system, takes the login from `sdrbox-credentials.txt`, comes up
+with SSH, the firewall and compressed swap, and runs the dashboard with
+simulated radios. An emulator says nothing about the Pi's own firmware, power,
+USB ports, Wi-Fi, touch screens or speed.
 **No image has been booted on a real Pi yet.**
 The first boot on your Pi 3 and Pi 4 is part of the hardware bring-up
 ([bringup.md](bringup.md)), and the rates above become measured values then.

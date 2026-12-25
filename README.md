@@ -133,9 +133,10 @@ each decoder is proven. How the site is built:
 ## Try it from a USB stick
 
 Each published [release](https://github.com/fantuznet/sdr-revival/releases/latest)
-includes verified live USB images of the whole box for Debian 13 and Ubuntu
-26.04 (amd64 and arm64): write one to a stick,
-boot, plug in the radios and open the dashboard. Keep changes on the stick
+includes live USB images of the whole box for Debian 13 and Ubuntu 26.04, for
+amd64 (each one booted and installed in a virtual machine before it is
+published) and arm64 (built and inspected, not booted yet): write one to a
+stick, boot, plug in the radios and open the dashboard. Keep changes on the stick
 if you like, and install to a disk from the boot menu when you are happy.
 No password is baked in; see [image/README.md](image/README.md#live-usb-image).
 The GPU accelerator (Vulkan) is built in. Plug in a disk labelled
