@@ -1,0 +1,33 @@
+name: Windows lab (temporary)
+on:
+  push:
+    branches: [claude/project-thread-8d7sx4]
+permissions:
+  contents: read
+jobs:
+  lab:
+    runs-on: windows-2025
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.13'
+      - run: python -m pip install -q -e "./sdrbox[web,test,sat]" numpy
+      - name: winusb.inf
+        shell: pwsh
+        run: |
+          Get-Content C:\Windows\INF\winusb.inf
+          Get-ChildItem 'C:\Program Files (x86)\Inno Setup 6' -ErrorAction SilentlyContinue | Select-Object Name, Length
+          (Get-Item 'C:\Program Files (x86)\Inno Setup 6\ISCC.exe').VersionInfo.FileVersion
+      - name: Sample pipe
+        run: python -m pytest -q -p no:cacheprovider tests/test_winpipe.py
+      - name: Drivers
+        if: always()
+        run: python packaging/windows/check_drivers.py
+      - name: Device setup log
+        if: always()
+        shell: pwsh
+        run: Get-Content C:\Windows\INF\setupapi.dev.log -Tail 250

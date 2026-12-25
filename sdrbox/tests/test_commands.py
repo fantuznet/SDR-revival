@@ -271,25 +271,38 @@ def test_fm_decoders_refuse_audio_rate_and_unknown_radios():
 
 @pytest.fixture
 def pipes(monkeypatch):
-    """These commands as on Linux: rtl_433 for Windows cannot read samples from a pipe."""
+    """These commands as on Linux: on Windows a named pipe stands before the decoder."""
     monkeypatch.setattr(commands.oscompat, "WINDOWS", False)
 
 
-@pytest.mark.parametrize(("dev", "rate"), [(AIR, "2500000"), (HACKRF, "2000000")])
-def test_rtl_433_on_windows_opens_a_wide_radio_itself(monkeypatch, dev, rate):
+@pytest.mark.parametrize("dev", [AIR, HACKRF, BLADE], ids=lambda d: d.driver)
+@pytest.mark.parametrize(
+    ("decoder", "freq", "by_name"),
+    [
+        ("rtl_433", "433.92M", "rtl_433 -r cs16:@samples@ "),
+        ("ais-catcher", "162M", "AIS-catcher -r CS16 @samples@ "),
+    ],
+)
+def test_windows_decoders_get_their_samples_by_name(monkeypatch, dev, decoder, freq, by_name):
+    """Their Windows builds read standard input as text: a byte 0x1A ends it."""
     monkeypatch.setattr(commands.oscompat, "WINDOWS", True)
-    st, spec = station(run="decoder", decoder="rtl_433", freq="433.92M")
-    argv = commands.build(st, dev, spec, S)
-    assert argv[:3] == ["rtl_433", "-d", dev.soapy_args()]
-    assert argv[argv.index("-s") + 1] == rate
+    monkeypatch.setattr(commands.oscompat, "shell_argv", lambda line: ["sh", "-c", line])
+    st, spec = station(run="decoder", decoder=decoder, freq=freq)
+    if decoder == "ais-catcher" and dev is not BLADE:
+        st = replace(st, offset=1000)  # these two radios it opens itself otherwise
+    line = commands.build(st, dev, spec, S)[2]
+    before, after = line.rsplit(" | ", 1)
+    assert after.startswith(shlex.join(["env", f"PYTHONPATH={S.sdrdsp_dir}"]) + " ")
+    assert f" -m sdrdsp.winpipe {by_name}" in after
+    assert "--out fd:" in before and "@samples@" not in before
 
 
-def test_rtl_433_on_windows_refuses_a_bladerf(monkeypatch):
-    """Only a pipe avoids its DC offset, and there rtl_433 would hear nothing."""
-    monkeypatch.setattr(commands.oscompat, "WINDOWS", True)
+@pytest.mark.usefixtures("pipes")
+def test_linux_decoders_read_samples_from_standard_input():
     st, spec = station(run="decoder", decoder="rtl_433", freq="433.92M")
-    with pytest.raises(commands.CommandError, match="Windows"):
-        commands.build(st, BLADE, spec, S)
+    assert " | rtl_433 -r cs16:- " in commands.build(st, BLADE, spec, S)[2]
+    st, spec = station(run="decoder", decoder="ais-catcher", freq="162M")
+    assert " | AIS-catcher -r CS16 . " in commands.build(st, BLADE, spec, S)[2]
 
 
 @pytest.mark.usefixtures("pipes")
