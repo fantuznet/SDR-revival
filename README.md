@@ -122,7 +122,7 @@ each decoder is proven. How the site is built:
 
 | [**Real antenna, on a map**](https://fantuznet.github.io/SDR-revival/measured.html#coverage) | [**The same antenna in 3D**](https://fantuznet.github.io/SDR-revival/dashboard/spectrum.html?capture=coverage-0) |
 | --- | --- |
-| ![Squares where a real RTL-SDR heard aircraft, around an antenna drawn away from its real place](docs/img/demo-real-map.png) | ![The space a real antenna covers, by direction and height, with the directions something blocks in red](docs/img/demo-real-3d.png) |
+| ![Squares where a real RTL-SDR heard aircraft, around an antenna drawn away from its real place](docs/img/demo-real-map.png) | ![The space a real antenna covers, by direction and height; red where it reaches much less far](docs/img/demo-real-3d.png) |
 
 | [Dashboard replay](https://fantuznet.github.io/SDR-revival/dashboard/) | [TDOA hunt on a map](https://fantuznet.github.io/SDR-revival/tdoa.html) |
 | --- | --- |
