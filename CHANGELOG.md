@@ -22,6 +22,27 @@ cut one: [docs/releasing.md](docs/releasing.md).
   look or also start and stop its stations, and never hands over its login
   ([docs/fleet.md](docs/fleet.md)). Tried with simulated radios, not yet on
   real Pis.
+- **Updates of the decoders built from source.** An update of SDR box builds readsb,
+  AIS-catcher and acarsdec again when their version changed; before, a box
+  kept the one from its first install. `sdrbox extras` and the **Host** panel
+  name a decoder that is behind. A Raspberry Pi only says so, because building
+  takes long there
+  ([docs/platforms.md](docs/platforms.md#decoders-built-from-source),
+  [#332](https://github.com/fantuznet/SDR-revival/issues/332)).
+- **OpenWebRX+ bands start at the tuned gain.** The gain pinned or tuned for a
+  radio and band now also reaches that band in OpenWebRX+. A new gain never cuts
+  off a listener, and a gain changed in OpenWebRX+'s own settings stays
+  ([docs/openwebrx-devices.md](docs/openwebrx-devices.md#gain),
+  [#330](https://github.com/fantuznet/SDR-revival/issues/330)).
+- **`sdrdsp adsb-sync echoes`** finds aircraft that one of two receivers heard by a
+  longer way than the straight line, from the arrival times, and says how much
+  longer. This proves a reflection, which one receiver cannot. Tested on made-up
+  flights ([docs/tdoa.md](docs/tdoa.md#prove-a-reflection),
+  [#275](https://github.com/fantuznet/SDR-revival/issues/275)).
+- **A weekly check for newer base images** of Raspberry Pi OS, Ubuntu and Debian
+  opens an issue with the new file name and checksum
+  ([image/README.md](image/README.md#updating-the-pins),
+  [#322](https://github.com/fantuznet/SDR-revival/issues/322)).
 - **The dashboard starts without radios.** On a new box it used to stay off until
   the first-boot setup found a radio. It now says **No radios found yet** and
   has a **Find radios** button that runs that setup, so nobody has to restart
@@ -45,6 +66,11 @@ cut one: [docs/releasing.md](docs/releasing.md).
 - **`tools/site_capture.py`** makes a box's receptions and gain sweeps fit to
   publish: read-only, without position, times or identities, with the antenna
   drawn at a random spot. It refuses files that hold anything else.
+- **`tools/site_capture.py waterfall`** exports a small picture of a real signal for
+  the website: DAB+, FM broadcast and amateur beacons only, without frequency,
+  day or time. The website shows such pictures once a box has recorded some
+  ([docs/demo-site.md](docs/demo-site.md#a-picture-of-a-real-signal),
+  [#315](https://github.com/fantuznet/SDR-revival/issues/315)).
 - **Demo website: list of decoders** and how far each one is proven: on
   made-up signals, published recordings or a real radio.
 - **Demo website: a tuner to try** on the Waterfall page, with a steady, a
@@ -116,9 +142,17 @@ cut one: [docs/releasing.md](docs/releasing.md).
   callsign. Off until the stations file allows it. Every transmission is checked
   again, recordings and scheduled runs go first, and **STOP** ends it. It runs
   unattended, for up to 30 days, only when the stations file names your
-  notification to the regulator. Not yet tried on the air
+  notification to the regulator. A radio of the box can listen first
+  (`sdrdsp listen`), so that the beacon waits while somebody uses the channel.
+  Not yet tried on the air
   ([docs/transmit.md](docs/transmit.md#repeat-it-a-beacon),
-  [#161](https://github.com/fantuznet/SDR-revival/issues/161)).
+  [#161](https://github.com/fantuznet/SDR-revival/issues/161),
+  [#340](https://github.com/fantuznet/SDR-revival/issues/340)).
+- **`scripts/airspy-report.py`** reads from OpenWebRX+'s detailed log whether a stalled
+  Airspy stream followed a start, a change of band or a change of sample rate, and
+  counts the stalls that nothing explains. Before, those times had to be written down
+  by hand ([docs/airspy-report.md](docs/airspy-report.md#reading-the-result),
+  [#115](https://github.com/fantuznet/SDR-revival/issues/115)).
 
 ### Changed
 
@@ -160,7 +194,12 @@ cut one: [docs/releasing.md](docs/releasing.md).
   ([docs/openwebrx-devices.md](docs/openwebrx-devices.md)).
 - **Gain on an Airspy** is a step from 0 to 21 in sdrdsp's receivers, spectrum
   and experiments too, as it was in the stations
-  ([docs/gain.md](docs/gain.md#an-airspy-has-no-gain-in-db)).
+  ([docs/gain.md](docs/gain.md#an-airspy-has-no-gain-in-db)). The same now holds
+  for the noise checks, the antenna survey, the DAB+ calibration, TDOA captures
+  and `sdrdsp bench`: at 15 they left the last stage at 0 and measured the
+  radio's own converter. Results name the stages they were taken with, and older
+  Airspy results are no longer compared with new ones
+  ([#331](https://github.com/fantuznet/SDR-revival/issues/331)).
 - `sudo ./scripts/01-install.sh` also updates the aircraft map where it runs.
 
 ### Fixed
@@ -168,6 +207,10 @@ cut one: [docs/releasing.md](docs/releasing.md).
 - **Prometheus example** in [docs/monitoring.md](docs/monitoring.md#prometheus-and-grafana)
   asked the packaged dashboard over plain HTTP, which it does not speak. It now
   uses HTTPS with the box's certificate.
+- **Boot test of the arm64 live images:** installing Ubuntu in emulation no longer
+  stops after 15 minutes without a word. The test sets the limit and the image
+  says on the console when it is over
+  ([#341](https://github.com/fantuznet/SDR-revival/issues/341)).
 - **bladeRF x115 on the live and Raspberry Pi images, and after
   `01-install.sh`:** they carried the distribution's FPGA image v0.14.0, which
   stops a bladeRF 1 receiving within a second (issue 256). They now install a
@@ -203,10 +246,14 @@ cut one: [docs/releasing.md](docs/releasing.md).
   ([#313](https://github.com/fantuznet/SDR-revival/issues/313)).
 - **RF map: Austrian stations** listed under two names no longer show both,
   which kept the FM station finder from matching them by name.
-- **RF map docs** no longer say that power lines dominate on short wave: the
-  model's levels for them are too low
-  ([#333](https://github.com/fantuznet/SDR-revival/issues/333)), and towns are
-  noisier there than its curves
+- **RF map: noise of high-voltage lines** follows the published corona formula of
+  CISPR TR 18-3 instead of a guess that was about 40 dB too low at 1 MHz. A 380 kV
+  line now shows beside the pylons on medium wave, 160 m and 80 m, and falls off
+  within a few hundred metres
+  ([docs/rf-map.md](docs/rf-map.md#power-lines-railways-and-plants),
+  [#333](https://github.com/fantuznet/SDR-revival/issues/333)).
+- **RF map docs** no longer say that power lines dominate on short wave, and say
+  that towns are noisier there than the model's curves
   ([docs/rf-map.md](docs/rf-map.md#layers),
   [#279](https://github.com/fantuznet/SDR-revival/issues/279)).
 - **Architecture drawing** no longer says that the box never transmits:
@@ -231,6 +278,20 @@ cut one: [docs/releasing.md](docs/releasing.md).
 - **rtl_433 on Windows** cannot read samples from another program. A sensor
   station on a bladeRF and the live sensor census say so now instead of hearing
   nothing.
+- **WiFi count of the RF map** no longer takes the card's old list for a new one.
+  `nmcli` shows the old list without a word when a service asks for a scan. The
+  panel now says so, and refuses a list with only the box's own network
+  ([docs/rf-map.md](docs/rf-map.md#let-the-card-look-again),
+  [#276](https://github.com/fantuznet/SDR-revival/issues/276)).
+- **Kiosk map**: 50 aircraft are drawn about three times faster, because trail points
+  that fall on the same pixel are left out
+  ([#337](https://github.com/fantuznet/SDR-revival/issues/337)).
+- **ADS-B in OpenWebRX+ on a bladeRF or HackRF** no longer has the radio's own DC
+  offset in its channel: the band samples faster, with the centre beside it. A
+  bladeRF 1 also removes the offset before a recording with `sdr-record`. Both
+  tested without a radio
+  ([docs/bladerf.md](docs/bladerf.md#why-decoders-tune-beside-the-signal),
+  [#268](https://github.com/fantuznet/SDR-revival/issues/268)).
 - **OpenWebRX+ on a HackRF** tunes beside the signal, away from the radio's own
   spike in the middle.
 - **Merged ADS-B** recovers faster after a crash that follows a long good run.

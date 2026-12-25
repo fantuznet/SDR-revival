@@ -74,7 +74,10 @@ directly and do not compensate for an external upconverter's oscillator.
 Noise comparisons match the driver, band, gain, sample rate and requested
 antenna power. A HackRF is measured at 48 dB, the highest round gain with
 its amplifier off. Earlier versions used 30 dB, so old and new HackRF floors
-do not compare.
+do not compare. An Airspy is measured at step 15 of its
+[linearity preset](gain.md#an-airspy-has-no-gain-in-db), named beside the gain.
+Up to version 0.23.0 the same 15 left its last stage at 0, so older Airspy
+floors are lower and do not compare either.
 
 A radio set to **only a noise check** needs the noise check on and at least
 one band, or the result says that nothing was measured. A radio that is not

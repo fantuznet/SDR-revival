@@ -45,6 +45,7 @@ from pathlib import Path
 from typing import Any
 
 from . import coverage
+from .gainmodel import stored_stages
 from .paths import native
 
 OWNER = "antenna survey"
@@ -229,6 +230,7 @@ def noise_row(line: str) -> dict | None:
         "signals": int(row["signals"]),
         "clip_pct": row["clip_pct"],
         **({"adc_limited": row["adc_limited"]} if type(row.get("adc_limited")) is bool else {}),
+        **({"gain_stages": stages} if (stages := stored_stages(row.get("gain_stages"))) else {}),
     }
 
 

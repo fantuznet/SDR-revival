@@ -30,6 +30,9 @@
         (h.stale ? `Metrics unavailable. The last count was ${esc(String(h.listeners))}. `
           : `${esc(String(h.listeners))} listener(s) connected. `) +
         "Sync now applies the change immediately.</div>" : "";
+      // Issue 330: gains per band. A new one waits as long as somebody listens.
+      const gains = (b.gains_waiting ? '<div class="small" style="margin-top:6px">New gains wait until nobody is listening. Sync now applies them and restarts OpenWebRX+.</div>' : "") +
+        (b.gains_by_hand?.length ? `<div class="small muted" style="margin-top:6px">Gain set in OpenWebRX+, left alone: ${esc(b.gains_by_hand.join(", "))}</div>` : "");
       const l = b.last_live;
       const live = !b.live_removal ? '<span class="muted">off (restart instead; see docs)</span>'
         : !l ? "on, not used yet"
@@ -48,7 +51,7 @@
           <tr><td class="muted">Live removal</td><td>${live}</td></tr>
           <tr><td class="muted">Hold for listeners</td><td>${b.hold ? esc((b.hold % 60 ? b.hold + " s" : b.hold / 60 + " min") + " at most") : "off"}</td></tr>
         </table>
-        ${held}
+        ${held}${gains}
         ${problems ? `<div class="small" style="margin-top:6px">${problems}</div>` : ""}
         <div class="row"><button onclick="sdrbox.post('/api/openwebrx/sync')">Sync now</button>
           <a href="/api/openwebrx/continuity.json" download="sdrbox-openwebrx.json">Download listener report</a>

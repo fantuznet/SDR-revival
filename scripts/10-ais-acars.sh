@@ -16,16 +16,17 @@ cd "$(dirname "$(readlink -f "$0")")" || exit 1
 # shellcheck source=lib.sh
 source ./lib.sh
 
-# Pinned: tag and the commit it must point at (checked after the clone).
+# Pinned in sdrbox/src/sdrbox/decoder-pins.txt: tag and the commit it must point
+# at (checked after the clone).
 AIS_URL="https://github.com/jvde-github/AIS-catcher"
-AIS_TAG="v0.71"
-AIS_COMMIT="a3cb3bf8f30b462dff58c9b874dd9d932b45406a"
+AIS_TAG="$(decoder_pin AIS-catcher version)"
+AIS_COMMIT="$(decoder_pin AIS-catcher commit)"
 LIBACARS_URL="https://github.com/szpajder/libacars"
-LIBACARS_TAG="v2.2.3"
-LIBACARS_COMMIT="88402846bd0521627503e13c7c69e513f37979a0"
+LIBACARS_TAG="$(decoder_pin libacars version)"
+LIBACARS_COMMIT="$(decoder_pin libacars commit)"
 ACARSDEC_URL="https://github.com/f00b4r0/acarsdec"
-ACARSDEC_TAG="v4.7"
-ACARSDEC_COMMIT="4f0e5541240f930bc3b5d206e8a4033391120a5d"
+ACARSDEC_TAG="$(decoder_pin acarsdec version)"
+ACARSDEC_COMMIT="$(decoder_pin acarsdec commit)"
 
 BUILD_DEPS=(git build-essential cmake pkg-config libusb-1.0-0-dev librtlsdr-dev
             libairspy-dev libhackrf-dev zlib1g-dev)

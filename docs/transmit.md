@@ -192,8 +192,16 @@ and whatever is on air.
   the TX guard would pause is not interrupted, and neither is another
   transmission. That turn is left out, not made up. Other receivers near the
   frequency are paused each time, as for a single transmission.
-- **It does not listen first.** sdrbox cannot tell whether somebody else is
-  using the frequency. Choose a free one, and keep an ear on it.
+- **It listens first if you ask it to.** Under **Listen first** choose a radio of
+  this box, which can be the transmitting one. Before each transmission it
+  listens to the channel for a second (`sdrdsp listen`). If somebody is on it, the
+  beacon listens again until the channel is free. After 30 seconds it leaves the
+  turn out. The radio must be free, or held by a station that the transmission
+  pauses anyway: that one then pauses while the beacon listens. A radio that
+  fails to listen three times in a row ends the beacon. It hears what its antenna hears: into a dummy load that is
+  nothing, and a station behind a hill can be on the air unheard.
+- **Without that it cannot tell** whether somebody else is using the frequency.
+  Choose a free one, and keep an ear on it.
 - **Limits.** On air a quarter of the time at most, an APRS packet every
   10 minutes at most, never with the HackRF amplifier.
 - **It ends by itself** when its time is up, after three failures in a row (the
@@ -354,7 +362,7 @@ All need the login (cookie or `Authorization: Bearer <token>`) and POSTs the
 | Call | Does |
 | --- | --- |
 | `GET /api/tx/console` | state: enabled and why not, radios, modes, bands, recordings, armed request, what is on air |
-| `POST /api/tx/arm` | `{"device": "hackrf", "mode": "cw", "freq": "432.5M", "gain": 5, "amp": false, "text": "", "aprs_text": "", "packets": 1, "recording": "<capture id>", "dummy_load": true}`; for a beacon also `"beacon": {"every": 10, "minute": 0, "hours": 2, "present": true}` or `{"every": 30, "unattended": true, "days": 7, "from": "08:00", "to": "20:00"}` |
+| `POST /api/tx/arm` | `{"device": "hackrf", "mode": "cw", "freq": "432.5M", "gain": 5, "amp": false, "text": "", "aprs_text": "", "packets": 1, "recording": "<capture id>", "dummy_load": true}`; for a beacon also `"beacon": {"every": 10, "minute": 0, "hours": 2, "present": true, "listen": "nesdr"}` or `{"every": 30, "unattended": true, "days": 7, "from": "08:00", "to": "20:00"}` |
 | `POST /api/tx/fire` | `{"arm_id": "...", "confirm": "HB9GUS"}`: sends, or starts the beacon |
 | `POST /api/tx/stop` | stops what is on air and the beacon |
 | `POST /api/tx/disarm` | drops the armed request |

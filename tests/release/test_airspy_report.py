@@ -90,6 +90,55 @@ class AirspyReport(unittest.TestCase):
         )
         self.assertEqual(report["timeout_messages_per_hour"], 6)
 
+    def test_openwebrx_own_log_tells_what_came_before_a_timeout(self):
+        def line(second, level, text, name="airspy"):
+            source = f"owrx.source.sdrbox-{name} - {level} - {text}"
+            return f"2026-12-19T16:{second // 60:02}:{second % 60:02}Z 16:00:00,123 - {source}\n"
+
+        change = "sending property change over control socket: "
+        timeout = "STDERR: WARNING: SoapySDR::Device::readStream timeout!"
+        log = [
+            line(0, "INFO", "Started sdr source: soapy_connector -p 4951"),
+            line(5, "WARNING", timeout),
+            line(100, "DEBUG", 'activating profile "2 m" for "private"'),
+            line(100, "DEBUG", change + "center_freq changed to 145000000"),
+            line(100, "DEBUG", change + "samp_rate changed to 2500000"),
+            line(102, "WARNING", timeout),
+            line(200, "DEBUG", 'activating profile "70 cm" for "private"'),
+            line(200, "DEBUG", change + "center_freq changed to 435000000"),
+            line(203, "WARNING", timeout),
+            line(400, "WARNING", timeout),
+            line(401, "WARNING", "STDERR: ERROR: Soapy error 0"),
+            line(398, "DEBUG", change + "samp_rate changed to 10000000", name="airspy-two"),
+        ]
+        self.stream.write_text("".join(sorted(log)))
+        got = self.summary()["openwebrx_log"]
+        self.assertTrue(got["detailed"])
+        self.assertEqual(
+            got["messages"], dict(source_start=1, profile=2, sample_rate=1, frequency=2)
+        )
+        self.assertEqual(
+            got["timeouts_after"], dict(source_start=1, profile=2, sample_rate=1, frequency=2)
+        )
+        self.assertEqual(got["timeouts_with_nothing_near"], 1)
+        # A USB message beside the last one explains it.
+        self.usb.write_text("2026-12-19T16:06:41Z kernel: usb 1-4: USB disconnect\n")
+        self.assertEqual(self.summary()["openwebrx_log"]["timeouts_with_nothing_near"], 0)
+
+    def test_without_the_detailed_log_nothing_is_said_about_the_sample_rate(self):
+        self.stream.write_text(
+            f"{START} x - owrx.source.sdrbox-airspy - INFO - Started sdr source: x\n"
+            f"2026-12-19T16:00:04Z {TIMEOUT}\n2026-12-19T16:09:00Z {TIMEOUT}\n"
+        )
+        got = self.summary()["openwebrx_log"]
+        self.assertFalse(got["detailed"])
+        self.assertEqual(
+            got["timeouts_after"],
+            dict(source_start=1, profile=None, sample_rate=None, frequency=None),
+        )
+        self.assertIsNone(got["timeouts_with_nothing_near"])
+        self.assertNotIn("openwebrx_log", self.summary("--source", "native"))
+
     def test_startup_errors_without_stream_do_not_give_a_rate(self):
         self.usb.write_text(f"{START} kernel: usb 1-4-port2: unable to enumerate USB device\n")
         self.stream.write_text(f"{START} native readStream timeout\n")

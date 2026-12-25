@@ -12,7 +12,8 @@ then repeats that request, and nothing else. Off until the stations file says
 Before every transmission the whole request is checked again as if it were
 new: TX switch, token, callsign, band limits, gain ceiling, the radio. A
 recording, a scheduled run or another transmission goes first; that slot is
-left out and not made up. The beacon ends when its time is up, with Stop, when
+left out and not made up. With `listen`, a receiver of this box checks the
+channel first, and the beacon waits for a free one. The beacon ends when its time is up, with Stop, when
 sdrbox stops, when a check refuses it, or after GIVE_UP failures in a row. It
 is never started again by itself, not after a restart either.
 
@@ -124,6 +125,7 @@ class Plan:
     seconds: float  # how long the whole run may last
     window: tuple[int, int] | None = None
     unattended: str = ""
+    listen: str = ""  # the radio that checks the channel first
 
 
 class Refused(ValueError):
@@ -165,6 +167,9 @@ def parse_plan(body: Any, conf: BeaconConfig | None, request: dict, seconds: flo
             f"it takes {seconds:.0f} s to send: a beacon may be on air a quarter of the time "
             "at most, so send it less often or make it shorter"
         )
+    listen = body.get("listen") or ""
+    if not isinstance(listen, str):
+        raise Refused(f"{listen!r} is not a receiver of this box")
     if body.get("unattended") is True:
         if not conf.unattended:
             raise Refused(
@@ -182,13 +187,13 @@ def parse_plan(body: Any, conf: BeaconConfig | None, request: dict, seconds: flo
             window = (_clock_minutes(begin), _clock_minutes(end))
             if window[0] == window[1]:
                 raise Refused("daily hours: from and to must differ")
-        return Plan(every, minute, days * 86400, window, conf.unattended)
+        return Plan(every, minute, days * 86400, window, conf.unattended, listen)
     if body.get("present") is not True:
         raise Refused("confirm that you stay at the station while the beacon runs")
     hours = _number(body.get("hours", conf.hours))
     if hours is None or not 0 < hours <= conf.hours:
         raise Refused(f"hours: up to {conf.hours:g} hours for each confirmation")
-    return Plan(every, minute, hours * 3600)
+    return Plan(every, minute, hours * 3600, listen=listen)
 
 
 # -- the run --------------------------------------------------------------------
@@ -251,7 +256,7 @@ class Beacon:
             if now - due > LATE:
                 self._skip(f"{now - due:.0f} s late: the computer slept or was busy")
             else:
-                self._send()
+                self._send(due)
             if self.on and (self.next is None or self.next >= self.until) and self._tx is None:
                 self.end("its time is up")
 
@@ -266,11 +271,11 @@ class Beacon:
             else:
                 self.failed, self._row = self.failed + 1, self._row + 1
 
-    def _send(self) -> None:
+    def _send(self, due: float) -> None:
         from .txconsole import ConsoleError
 
         try:
-            self._tx = self.console.beacon_fire(self)
+            self._tx = self.console.beacon_fire(self, due)
         except ConsoleError as exc:
             if exc.status in (400, 403, 422):  # a check refuses it: the next one would too
                 self.end(str(exc), broken=exc.status != 403)  # 403: switched off on purpose
@@ -284,6 +289,12 @@ class Beacon:
         self.skipped += count
         self.last_skip = why
         self.console.beacon_note("beacon-skipped", self, reason=why)
+
+    def wait(self, due: float) -> bool:
+        """Before listening once more for the turn of `due`: is there still time?"""
+        self._wake.wait(POLL)
+        now = self.console.clock()
+        return self.on and now - due <= LATE and now < self.until
 
     def end(self, why: str, *, broken: bool = False) -> None:
         with self.console._lock:
@@ -309,6 +320,7 @@ class Beacon:
             "minute": p.minute,
             "window": hhmm or None,
             "unattended": p.unattended or None,
+            "listen": p.listen or None,
             "started": self.started,
             "until": self.until,
             "next": self.next if self.on else None,

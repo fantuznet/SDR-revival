@@ -442,7 +442,7 @@
   // ---- result text ----
   function noiseRows(noise) {
     return (noise || []).map((n) => n.error ? `<div class="muted">noise: ${esc(n.error)}</div>`
-      : `<div>noise ${(n.band[0] / 1e6).toFixed(1)}-${(n.band[1] / 1e6).toFixed(1)} MHz: floor ${esc(n.floor_db)} dBFS · ${esc(n.signals)} signals · gain ${esc(n.gain)}${n.rate ? " · " + n.rate / 1e6 + " MS/s" : ""}${n.bias_tee == null ? "" : " · bias tee " + (n.bias_tee ? "on" : "off")}${n.adc_limited ? ` · <span class="muted">the radio's own floor, not the antenna's</span>` : ""}${n.clip_pct >= 0.01 ? ` · <b style="color:var(--fail)">clipping ${esc(n.clip_pct)} %</b>` : ""}</div>`).join("");
+      : `<div>noise ${(n.band[0] / 1e6).toFixed(1)}-${(n.band[1] / 1e6).toFixed(1)} MHz: floor ${esc(n.floor_db)} dBFS · ${esc(n.signals)} signals · gain ${esc(n.gain)}${n.gain_stages ? ` (${esc(n.gain_stages.replaceAll(",", " "))})` : ""}${n.rate ? " · " + n.rate / 1e6 + " MS/s" : ""}${n.bias_tee == null ? "" : " · bias tee " + (n.bias_tee ? "on" : "off")}${n.adc_limited ? ` · <span class="muted">the radio's own floor, not the antenna's</span>` : ""}${n.clip_pct >= 0.01 ? ` · <b style="color:var(--fail)">clipping ${esc(n.clip_pct)} %</b>` : ""}</div>`).join("");
   }
 
   function receiverCard(r, noise) {

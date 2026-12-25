@@ -3,7 +3,8 @@
 For the RF map: NetworkManager (`nmcli`) or, without it, `iw` lists what the
 card heard; sdrbox counts the distinct networks and forgets the list. Neither
 names nor addresses leave this module. Reading the list needs no privileges.
-Asking the card to look again may; then the list of its last look counts.
+Asking the card to look again does: NetworkManager allows it to people logged in
+at the box, not to a service. Then the list of its last look counts, and says so.
 """
 
 from __future__ import annotations
@@ -19,6 +20,8 @@ from .processio import bounded_run
 
 TIMEOUT_S = 20.0
 MAX_BYTES = 1 << 20
+# NetworkManager's reasons not to look again that mean it has just done so.
+JUST_LOOKED = re.compile(r"(?i)previous scan|already scanning")
 _ADDRESS = "[0-9A-Fa-f]{2}(?::[0-9A-Fa-f]{2}){5}"
 
 
@@ -56,37 +59,57 @@ class Counter:
             return "counting needs nmcli or iw on the box (sudo apt install iw)"
         return None
 
-    def _output(self, argv: list[str]) -> str | None:
+    def _ask(self, *argv: str):
+        """(whether it worked, what it printed, what it complained about)"""
         try:
-            result = self._run(argv, TIMEOUT_S)
+            result = self._run(list(argv), TIMEOUT_S)
         except OSError:
-            return None
+            return False, "", ""
         failed = result.returncode or result.error or result.timed_out
-        return None if failed else result.stdout
+        return not failed, result.stdout, getattr(result, "stderr", "") or ""
 
     def _lists(self):
-        """(tool, its list or None), the best first."""
+        """(tool, the addresses it lists, whether the card heard them just now), the best first."""
         if nmcli := self._which("nmcli"):
-            show = [nmcli, "-t", "-f", "BSSID", "device", "wifi", "list", "--rescan"]
-            for again in ("yes", "no"):
-                text = self._output([*show, again])
-                # Terse output escapes the colons inside a field.
-                yield "nmcli", text if text is None else text.replace("\\:", ":")
+            # `list --rescan yes` shows the old list, and calls it a success, when
+            # this user may not have the card look again: so ask for that first.
+            looked, _, why = self._ask(nmcli, "device", "wifi", "rescan")
+            fresh = looked or JUST_LOOKED.search(why) is not None
+            again = "yes" if fresh else "no"
+            show = ("-t", "-f", "BSSID", "device", "wifi", "list", "--rescan", again)
+            worked, text, _ = self._ask(nmcli, *show)
+            if worked:  # terse output escapes the colons inside a field
+                yield "nmcli", re.findall(rf"(?m)^{_ADDRESS}", text.replace("\\:", ":")), fresh
         if iw := self._which("iw"):
             for card in self._cards():
-                text = self._output([iw, "dev", card, "scan", "dump"])
-                yield "iw", text if text is None else re.sub(r"(?m)^BSS ", "", text)
+                fresh, text, _ = self._ask(iw, "dev", card, "scan")  # as root only
+                worked = fresh
+                if not fresh:
+                    worked, text, _ = self._ask(iw, "dev", card, "scan", "dump")
+                    # The kernel forgets a network half a minute after it was last
+                    # heard. Only the one the card is connected to stays.
+                    fresh = re.search(rf"(?m)^BSS {_ADDRESS}(?!.*associated)", text) is not None
+                if worked:
+                    yield "iw", re.findall(rf"(?m)^BSS ({_ADDRESS})", text), fresh
 
     def count(self) -> dict:
+        """{"networks", "tool", "fresh": False when it is the card's last list}"""
         if why := self.unavailable():
             raise WifiError(why)
         if not self._counting.acquire(blocking=False):
             raise WifiError("a count is under way: wait for it")
+        old = False
         try:
-            for tool, text in self._lists():
-                if text is not None:
-                    heard = {a.lower() for a in re.findall(rf"(?m)^{_ADDRESS}", text)}
-                    return {"networks": len(heard), "tool": tool}
+            for tool, addresses, fresh in self._lists():
+                heard = {a.lower() for a in addresses}
+                if fresh or len(heard) > 1:
+                    return {"networks": len(heard), "tool": tool, "fresh": fresh}
+                old = True  # nothing, or only the network the card is connected to
         finally:
             self._counting.release()
+        if old:
+            raise WifiError(
+                "sdrbox may not ask the card to look again, and its last list is empty or only "
+                "holds the network it is connected to (docs/rf-map.md, WiFi networks)"
+            )
         raise WifiError("the WiFi card could not be asked (is it switched off or in use?)")

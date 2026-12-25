@@ -3,7 +3,9 @@
 # Imported pytest fixtures intentionally share names with test parameters.
 # ruff: noqa: F811
 
+import itertools
 import json
+import math
 import re
 import time
 
@@ -178,3 +180,49 @@ def test_map_slide_of_the_screensaver(page, server):
     open_kiosk(page, server, "idle=1&slide=30&slides=map")
     expect(page.locator("#saver")).to_be_visible(timeout=10000)
     expect(page.locator("#saver [data-map]")).to_contain_text("SWR123", timeout=10000)
+
+
+def flights(count=50, points=400):
+    """A busy hour: as many aircraft and trail points as the box sends."""
+    out = []
+    for i in range(count):
+        a, r = 2 * math.pi * i / count, 0.3 + 1.5 * (i % 7) / 7
+        lat, lon = 47.37 + r * math.cos(a), 8.54 + 1.4 * r * math.sin(a)
+        trail = [[lat + 0.0008 * k, lon + 0.0011 * k, 9000] for k in range(points)]
+        out.append(track(f"4c{i:04x}", "adsb", trail, label=f"SWR{i:03}", course=39))
+    return out
+
+
+def test_fifty_aircraft_are_drawn_without_points_nobody_sees(page, server):
+    with_traffic(page, near_only=True, extra=flights())
+    open_map(page, server)
+    expect(page.locator("#map [data-id]")).to_have_count(52)
+    trails = page.locator("#map polyline").evaluate_all(
+        "all => all.map((l) => l.getAttribute('points').split(' ').map((p) => p.split(',').map(Number)))"
+    )
+    assert len(trails) == 51
+    assert sum(map(len, trails)) < 5_000  # of 20,000: a Raspberry Pi draws them in time
+    for trail in trails:  # still the whole way, up to the marker
+        steps = [math.dist(a, b) for a, b in itertools.pairwise(trail)]
+        assert min(steps[:-1], default=2) >= 1.9
+    ends = {tuple(t[-1]) for t in trails}
+    x, y = re.search(r"translate\((\S+) (\S+)\)", spot(page, "adsb:4c0000")).groups()
+    assert (float(x), float(y)) in ends
+
+
+def test_a_night_of_redraws_leaves_nothing_behind(page, server):
+    with_traffic(page, extra=flights())
+    open_map(page, server)
+    expect(page.locator("#map [data-id]")).to_have_count(53)
+    cdp = page.context.new_cdp_session(page)
+    cdp.send("Performance.enable")
+
+    def left_after(redraws):
+        page.evaluate("(n) => { for (let i = 0; i < n; i++) drawMapTab(); }", redraws)
+        cdp.send("HeapProfiler.collectGarbage")
+        got = {m["name"]: m["value"] for m in cdp.send("Performance.getMetrics")["metrics"]}
+        return got["JSHeapUsedSize"], got["Nodes"], got["JSEventListeners"]
+
+    heap, nodes, listeners = left_after(50)
+    heap2, nodes2, listeners2 = left_after(1_000)  # a redraw every ten seconds: three hours
+    assert heap2 - heap < 500_000 and nodes2 - nodes < 50 and listeners2 == listeners

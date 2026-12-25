@@ -18,6 +18,7 @@ without GPS at each site, and it gives a free truth source:
     sdrdsp adsb-sync simulate nodes.toml frames.jsonl     synthetic frames, known clocks
     sdrdsp adsb-sync record   nodes.toml frames.jsonl     read each node's Beast port
     sdrdsp adsb-sync analyse  nodes.toml frames.jsonl     sync + validation report
+    sdrdsp adsb-sync echoes   nodes.toml frames.jsonl     who was heard by a longer way
 
 The nodes file is the TDOA one (sdrdsp/tdoa.py); for ADS-B each node also
 names its Beast port: beast = "192.168.1.20:30005". Three nodes are the
@@ -57,6 +58,7 @@ class Sighting:
     address: str
     position: np.ndarray  # ENU metres
     times: dict[str, float]  # node -> arrival counter (s)
+    host: float = 0.0  # wall clock of the first arrival (s)
 
 
 @dataclass
@@ -172,7 +174,7 @@ def sightings(heard: list[Heard], frame: geo.Frame, window_s: float = 2.0) -> li
         if pos is None or alt is None or len(by_node) < 2:
             continue
         enu = frame.enu(pos[0], pos[1], alt * modes.FT)
-        out.append(Sighting(modes.icao(msg), enu, by_node))
+        out.append(Sighting(modes.icao(msg), enu, by_node, t0))
     return out
 
 
@@ -335,6 +337,9 @@ def simulate(
     jitter_ns: float = 80.0,
     seed: int = 3,
     radius_km: tuple[float, float] = (5.0, 60.0),
+    echo: dict[str, tuple[int, float, float, float]] | None = None,
+    position_error_m: tuple[float, float, float] = (0.0, 0.0, 0.0),
+    warming_ppm: float = 0.0,
 ) -> tuple[list[Heard], dict[str, tuple[float, float]]]:
     """Frames as each node would timestamp them, and the true (offset, drift).
 
@@ -342,6 +347,11 @@ def simulate(
     position frame every 0.5 s, even and odd in turn. Every node's counter
     starts at a random moment and runs drift_ppm fast; arrival times get
     jitter_ns of noise and are rounded to the 12 MHz tick.
+
+    `echo` names nodes that hear one aircraft by a longer way: (address, from,
+    to in seconds, extra metres). `position_error_m` is what aircraft report
+    beside where they are. `warming_ppm` is how far the rate of every counter
+    but the first one's moves over the recording.
     """
     rng = np.random.default_rng(seed)
     frame = setup.frame()
@@ -370,11 +380,17 @@ def simulate(
             alt_ft = round(p[2] / modes.FT / 25) * 25
             msg = modes.encode_position(addr, lat, lon, alt_ft, odd)
             # The receiver sees the altitude as encoded; keep geometry consistent.
-            p_tx = frame.enu(lat, lon, alt_ft * modes.FT)
+            p_tx = frame.enu(lat, lon, alt_ft * modes.FT) - np.array(position_error_m)
             for n, q in nodes.items():
                 arrival = t + np.linalg.norm(p_tx - q) / C + rng.normal(0, jitter_ns * 1e-9)
+                who, since, until, extra = (echo or {}).get(n, (None, 0, 0, 0))
+                if who == addr and since <= t <= until:
+                    arrival += extra / C
                 e = drift_ppm.get(n, 0.0) * 1e-6
-                ticks = round((arrival + starts[n]) * (1 + e) * modes.BEAST_TICKS)
+                count = (arrival + starts[n]) * (1 + e)
+                if n != ref:
+                    count += warming_ppm * 1e-6 * t * t / (2 * seconds)
+                ticks = round(count * modes.BEAST_TICKS)
                 heard.append(Heard(n, t + rng.uniform(0.005, 0.08), ticks, msg))
             t += 0.5
             odd ^= 1
@@ -398,13 +414,31 @@ def _beasts(setup: tdoa.Setup, path) -> dict[str, str]:
     return out
 
 
+def _echo_of(text: str | None, setup: tdoa.Setup, seconds: float) -> dict | None:
+    """--echo NODE:METRES: the first aircraft, in the middle third of the recording."""
+    if not text:
+        return None
+    node, _, metres = text.rpartition(":")
+    try:
+        extra = float(metres)
+    except ValueError:
+        extra = 0.0
+    if node not in [n.name for n in setup.nodes] or not 0 < extra < 1e6:
+        raise ValueError(f"--echo is NODE:METRES with a node of the file, got {text!r}")
+    return {node: (0x4B0000, seconds / 3, seconds * 2 / 3, extra)}
+
+
 def cmd(args) -> int:
-    setup = tdoa.load_setup(args.nodes)
+    setup = tdoa.load_setup(args.nodes, least=2)
     path = Path(args.frames)
     if args.adsb_cmd == "simulate":
         lo, _, hi = args.radius_km.partition(":")
         heard, truth = simulate(
-            setup, args.seconds, args.aircraft, radius_km=(float(lo), float(hi or lo))
+            setup,
+            args.seconds,
+            args.aircraft,
+            radius_km=(float(lo), float(hi or lo)),
+            echo=_echo_of(args.echo, setup, args.seconds),
         )
         save(heard, path)
         print(json.dumps({"event": "adsb_simulate", "frames": len(heard), "truth": truth}))
@@ -413,6 +447,12 @@ def cmd(args) -> int:
         heard = record(_beasts(setup, args.nodes), args.seconds)
         save(heard, path)
         print(json.dumps({"event": "adsb_record", "frames": len(heard)}))
+        return 0
+    if args.adsb_cmd == "echoes":
+        from . import echoes
+
+        found = echoes.find(load(path), setup, args.reference)
+        print(found.markdown() if args.markdown else json.dumps(found.to_dict()))
         return 0
     rep = analyse(load(path), setup, args.reference)
     print(rep.markdown() if args.markdown else json.dumps(rep.to_dict()))
@@ -426,18 +466,24 @@ def add_parser(sub) -> None:
         ("simulate", "write synthetic frames from nodes with known clocks"),
         ("record", "read each node's Beast port (readsb, port 30005)"),
         ("analyse", "fit each node's clock and test TDOA on held-out aircraft"),
+        ("echoes", "aircraft that one node heard by a longer way (a reflection)"),
     ):
         sp = asub.add_parser(name, help=helptext)
         sp.add_argument("nodes", help="nodes file (TOML), as for sdrdsp tdoa")
         sp.add_argument("frames", help="frames file (JSON lines)")
-        if name != "analyse":
+        if name in ("simulate", "record"):
             sp.add_argument("--seconds", type=float, default=120.0)
         if name == "simulate":
             sp.add_argument("--aircraft", type=int, default=10)
             sp.add_argument(
                 "--radius-km", default="5:60", help="aircraft distance from the nodes, min:max"
             )
-        if name == "analyse":
+            sp.add_argument(
+                "--echo",
+                metavar="NODE:METRES",
+                help="let this node hear the first aircraft by a longer way for a while",
+            )
+        if name in ("analyse", "echoes"):
             sp.add_argument("--reference", help="node whose clock is the time line")
             sp.add_argument("--markdown", action="store_true", help="table instead of JSON")
         sp.set_defaults(fn=cmd)

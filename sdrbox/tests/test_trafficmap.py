@@ -594,6 +594,26 @@ def test_ft8_layer(box, tmp_path):
     assert res["layers"]["ft8"] == [] and "FT8" in res["notes"][0]
 
 
+def test_a_huge_ft8_log_is_read_from_its_end_only(tmp_path):
+    from sdrbox.radiolog import TAIL_BYTES, tail_lines
+
+    log = tmp_path / "ALL.TXT"
+    lines = "".join(
+        f"261225_12{m:02}{s:02}    14.074 Rx FT8    -12  0.3 {500 + k} CQ K{k}ABC FN42\n"
+        for m in range(60)
+        for s in (0, 15, 30, 45)
+        for k in range(9)
+    )
+    with log.open("wb") as fh:
+        fh.seek(150_000_000)  # years of messages; a hole takes no space
+        fh.write(b"\n" + lines.encode())
+    got = tail_lines(log)
+    assert sum(map(len, got)) <= TAIL_BYTES and got[-1].endswith("CQ K8ABC FN42")
+    noon = datetime(2026, 12, 25, 12, tzinfo=UTC).timestamp()
+    spots = trafficmap.ft8_spots(got, noon, noon + 3600)
+    assert len(spots) == 9 * 4  # nine stations, one spot a quarter of an hour
+
+
 def test_wspr_without_sdrdsp_reads_the_same_spots():
     sys.path.insert(0, str(ROOT))
     full = pytest.importorskip("sdrdsp.inventions.wspr")

@@ -104,6 +104,7 @@
         <label for="t-rec" class="m-playback">Recording</label><select id="t-rec" class="m-playback"></select>
         <label for="b-every" class="b-row">Repeat</label><select id="b-every" class="b-row"></select>
         <label for="b-minute" class="b-on">First at minute</label><input id="b-minute" class="b-on" type="number" min="0" value="0" title="Counted from midnight UTC. Stations that share a frequency each take another minute.">
+        <label for="b-listen" class="b-on">Listen first</label><select id="b-listen" class="b-on" title="The radio listens for a second before each transmission. While somebody uses the channel the beacon waits, up to 30 seconds."></select>
         <label for="b-who" class="b-on b-choice">Who is there</label>
         <select id="b-who" class="b-on b-choice"><option value="present">I am at the station</option><option value="unattended">Nobody (unattended, notified)</option></select>
         <label for="b-hours" class="b-on b-att">For how many hours</label><input id="b-hours" class="b-on b-att" type="number" min="0.5" step="0.5" value="1">
@@ -252,13 +253,21 @@ function syncBeacon() {
   for (const el of document.querySelectorAll(".b-on")) el.hidden = !on
     || (el.classList.contains("b-choice") && !rules.unattended)
     || (el.classList.contains("b-att") && alone) || (el.classList.contains("b-un") && !alone);
+  const ears = (rules?.listeners || []).filter((r) => r.ok), ear = $("b-listen"), was = ear.value;
+  const words = JSON.stringify(ears);
+  if (ear.dataset.list !== words) {
+    ear.dataset.list = words;
+    ear.replaceChildren(new Option("no, send without listening", ""),
+      ...ears.map((r) => new Option(`with ${r.name}${r.busy ? ` (busy with ${r.busy})` : ""}`, r.name)));
+    ear.value = ears.some((r) => r.name === was) ? was : "";
+  }
   $("b-minute").max = Math.max(0, +pick.value - 1);
   if (rules?.on) { $("b-hours").max = rules.hours; $("b-days").max = rules.days; }
 }
 function beaconBody() {
   const every = +$("b-every").value;
   if (!every || $("b-every").hidden) return undefined;
-  const plan = {every, minute: +$("b-minute").value};
+  const plan = {every, minute: +$("b-minute").value, listen: $("b-listen").value};
   if ($("b-hours").hidden)
     return {...plan, unattended: true, days: +$("b-days").value, from: $("b-from").value, to: $("b-to").value};
   return {...plan, hours: +$("b-hours").value, present: $("b-present").checked};
@@ -266,7 +275,7 @@ function beaconBody() {
 function beaconText(b) {
   const h = (b.until - b.started) / 3600;
   return `${everyText(b.every)}${b.window ? ` from ${b.window[0]} to ${b.window[1]}` : ""}, for ${h < 24 ? +h.toFixed(1) + " h" : +(h / 24).toFixed(1) + " days"}` +
-    (b.unattended ? ", unattended" : "");
+    (b.listen ? `, listens with ${b.listen} first` : "") + (b.unattended ? ", unattended" : "");
 }
 function renderBeacon(b) {
   const el = $("beacon-line");
