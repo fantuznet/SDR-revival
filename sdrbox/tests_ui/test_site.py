@@ -208,6 +208,37 @@ def test_signals_waterfall_scrolls(open_page):
     assert lit > 100
 
 
+def test_signals_tuner(open_page):
+    pg = open_page("signals.html#tuner")
+    expect(pg.locator("#tune-name")).to_have_text("Steady signal")
+    pg.locator("[data-tune='650']").click()
+    expect(pg.locator("#tune-khz")).to_have_text("650 kHz")
+    expect(pg.locator("#tune-name")).to_have_text("Pulsed signal")
+    expect(pg.locator("[data-tune='650']")).to_have_attribute("aria-pressed", "true")
+    box = pg.locator("#tune-plot").bounding_box()
+    pg.locator("#tune-plot").click(position={"x": box["width"] * 0.83, "y": 60})
+    expect(pg.locator("#tune-name")).to_have_text("Drifting signal")
+    pg.locator("#tune").fill("400")
+    expect(pg.locator("#tune-name")).to_have_text("Between the peaks")
+
+
+def test_every_page_has_a_link_preview(site):
+    pages = [p for p in site["dir"].rglob("*.html") if p.name != "404.html"]
+    assert len(pages) > 15
+    addresses = set()
+    for page in pages:
+        text = page.read_text(encoding="utf-8")
+        for tag in (
+            'name="description"',
+            'property="og:title"',
+            'property="og:image"',
+            'rel="icon"',
+        ):
+            assert text.count(tag) == 1, (page, tag)
+        addresses.add(re.search(r'<link rel="canonical" href="([^"]+)">', text)[1])
+    assert len(addresses) == len(pages)
+
+
 def test_inventions_every_demo_has_a_card(open_page, site):
     pg = open_page("inventions.html")
     inventions = json.loads((site["dir"] / "data" / "inventions.json").read_text())

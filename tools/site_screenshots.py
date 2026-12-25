@@ -37,6 +37,7 @@ SHOTS = [
     ("demo-tdoa", "tdoa.html", 610, ["#show-plan"]),
     ("demo-adsb", "adsb.html", 300, []),
     ("demo-signals", "signals.html", 1000, []),
+    ("demo-tuner", "signals.html#tuner", None, []),
     ("demo-inventions", "inventions.html", None, []),
 ]
 
@@ -84,7 +85,7 @@ CARDS = (
     Card("tdoa", "tdoa.html", "#map", 720, ".leaflet-overlay-pane path", seek=610),
     Card("adsb", "adsb.html", "#map", 720, ".leaflet-marker-pane svg"),
     Card("signals", "signals.html", "#wf", 760, "#wf", seek=1000),
-    Card("inventions", "inventions.html", "#cards", 900, "#cards .card"),
+    Card("inventions", "inventions.html", "#cards .card:has(svg)", 900, "#cards .card svg"),
 )
 
 
@@ -212,10 +213,15 @@ def main() -> None:
                 page.locator(".player input[type=range]").fill(str(pos))
             for sel in clicks:
                 page.locator(sel).check()
-            page.evaluate("window.scrollTo(0, 0)")
-            page.wait_for_timeout(800)
             png = OUT / f"{name}.png"
-            page.screenshot(path=str(png))
+            if "#" in path:  # this part of the page alone
+                part = page.locator("#" + path.split("#")[1] + " + *")
+                part.get_by_role("button", name="Pulsed").click()
+                part.screenshot(path=str(png))
+            else:
+                page.evaluate("window.scrollTo(0, 0)")
+                page.wait_for_timeout(800)
+                page.screenshot(path=str(png))
             shrink(png)
             print(OUT / f"{name}.png")
         browser.close()

@@ -46,3 +46,49 @@ function colour(v) {
   const player = new Player($("player"), wf.seconds, draw, {speed: 1, speeds: [0.25, 0.5, 1, 2]});
   player.play();
 })();
+
+// The tuner: three made-up signals over 1,000 kHz and ten seconds.
+(() => {
+  const PEAKS = [
+    [240, "Steady signal", "The stripe is bright from top to bottom: the signal stayed on one frequency for all ten seconds."],
+    [650, "Pulsed signal", "Each bright dash is a burst. The dark gaps are the pauses between them."],
+    [830, "Drifting signal", "Read the slant from the bottom to the top: the signal moved from 750 to 830 kHz in ten seconds."],
+  ];
+  const NONE = [0, "Between the peaks", "Only noise here. Move the dial to a peak."];
+  const cv = $("tune-plot"), g = cv.getContext("2d"), W = cv.width, H = cv.height, TOP = 150;
+  const bell = (d, width) => Math.exp(-((d / width) ** 2));
+  function strength(x, t) {  // 0 to 1, at x kHz, t seconds ago
+    const noise = 0.03 + 0.1 * ((Math.sin(x * 142.17 + t * 57.7) * 43904.67) % 1 + 1) / 2;
+    return noise + 0.82 * bell(x - 240, 9) + 0.68 * bell(x - 650, 14) * (t % 1.5 < 0.72) + 0.8 * bell(x - 830 + 8 * t, 9);
+  }
+  const past = g.createImageData(W, H - TOP);
+  for (let y = 0; y < H - TOP; y++) for (let x = 0; x < W; x++) {
+    const c = colour(255 * Math.min(1, strength(x, y / (H - TOP) * 10))), o = 4 * (y * W + x);
+    past.data[o] = c[0]; past.data[o + 1] = c[1]; past.data[o + 2] = c[2]; past.data[o + 3] = 255;
+  }
+  function tune(khz) {
+    $("tune").value = khz;
+    const at = Number($("tune").value);
+    const [, name, about] = PEAKS.find(([p]) => Math.abs(p - at) <= 10) || NONE;
+    $("tune-khz").textContent = `${at} kHz`;
+    $("tune").setAttribute("aria-valuetext", `${at} kHz`);
+    $("tune-name").textContent = name; $("tune-about").textContent = about;
+    for (const b of document.querySelectorAll("[data-tune]")) {
+      const on = Number(b.dataset.tune) === at;
+      b.classList.toggle("primary", on); b.setAttribute("aria-pressed", on);
+    }
+    g.fillStyle = "#000014"; g.fillRect(0, 0, W, TOP);
+    g.putImageData(past, 0, TOP);
+    g.beginPath();
+    for (let x = 0; x < W; x++) g.lineTo(x, TOP - 6 - 140 * strength(x, 0));
+    g.strokeStyle = "#1f9bd1"; g.lineWidth = 3; g.stroke();
+    g.fillStyle = "#ff7f0e"; g.fillRect(at - 2, 0, 4, H);
+  }
+  $("tune").addEventListener("input", (e) => tune(e.target.value));
+  for (const b of document.querySelectorAll("[data-tune]")) b.addEventListener("click", () => tune(b.dataset.tune));
+  cv.addEventListener("click", (e) => {
+    const r = cv.getBoundingClientRect();
+    tune(Math.round((e.clientX - r.left) / r.width * 200) * 5);
+  });
+  tune(240);
+})();

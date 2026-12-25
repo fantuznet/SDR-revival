@@ -33,6 +33,7 @@ import argparse
 import json
 import math
 import os
+import re
 import shutil
 import sys
 import tempfile
@@ -55,6 +56,31 @@ PAGES = ("home", "decode", "track", "spectrum", "ham", "lab", "system")
 OWN_PAGES = ("map", "tx", "kiosk")  # pages of their own, not panels of index.html
 
 SITE_IMAGES = ["architecture.svg"]
+
+SITE_URL = "https://fantuznet.github.io/SDR-revival/"
+# The picture a shared link shows, from img/cards (site_screenshots.py CARDS).
+SHARE_PICTURES = {
+    "measured.html": "real3d",
+    "tdoa.html": "tdoa",
+    "adsb.html": "adsb",
+    "signals.html": "signals",
+    "inventions.html": "inventions",
+    "dashboard/index.html": "spectrum",
+    "dashboard/decode.html": "sensors",
+    "dashboard/track.html": "foxhunt",
+    "dashboard/spectrum.html": "reception",
+    "dashboard/ham.html": "ham",
+    "dashboard/lab.html": "captures",
+    "dashboard/system.html": "system",
+    "dashboard/map.html": "traffic",
+    "dashboard/tx.html": "transmit",
+    "dashboard/kiosk.html": "kiosk",
+}
+DASHBOARD_TITLE = "SDR box: the dashboard, replayed"
+DASHBOARD_ABOUT = (
+    "The real SDR box dashboard in the browser, playing back a recorded session of simulated "
+    "radios: maps, decoders, calibration and live spectrum."
+)
 
 
 def rnd(x, n=6):
@@ -377,6 +403,41 @@ def build_dashboard(out: Path, seconds: float, tick: float) -> None:
     (out / "data" / "dashboard.json").write_text(json.dumps(rec, separators=(",", ":")))
 
 
+# ------------------------------------------------------------- search and sharing
+
+
+def head_tags(out: Path) -> None:
+    """Icon, address and link preview of every page, from its title and description."""
+    for path in sorted([*out.glob("*.html"), *out.glob("dashboard/*.html")]):
+        name = path.relative_to(out).as_posix()
+        if name == "404.html":
+            continue
+        page = path.read_text(encoding="utf-8")
+        title = re.search(r"<title>(.*?)</title>", page)[1]
+        about = re.search(r'<meta name="description" content="([^"]*)">', page)
+        tags = []
+        if name.startswith("dashboard/"):
+            title = DASHBOARD_TITLE
+            tags.append(f'<meta name="description" content="{DASHBOARD_ABOUT}">')
+        elif not about:
+            raise SystemExit(f"site/{name} has no description")
+        address = SITE_URL + re.sub(r"(^|/)index\.html$", r"\1", name)
+        picture = f"{SITE_URL}img/cards/{SHARE_PICTURES.get(name, 'hero')}.jpg"
+        tags += [
+            f'<link rel="canonical" href="{address}">',
+            f'<link rel="icon" href="{"../" if "/" in name else ""}assets/icon.svg">',
+            f'<meta property="og:title" content="{title}">',
+            f'<meta property="og:description" content="{about[1] if about else DASHBOARD_ABOUT}">',
+            f'<meta property="og:url" content="{address}">',
+            '<meta property="og:type" content="website">',
+            f'<meta property="og:image" content="{picture}">',
+            '<meta name="twitter:card" content="summary_large_image">',
+        ]
+        page = page.replace('<link rel="icon" href="data:,">\n', "", 1)
+        page = page.replace("</title>\n", "</title>\n" + "\n".join(tags) + "\n", 1)
+        path.write_text(page, encoding="utf-8")
+
+
 # ----------------------------------------------------------------------- main
 
 
@@ -417,6 +478,7 @@ def main(argv=None) -> int:
         print(
             f"dashboard.json       {(out / 'data' / 'dashboard.json').stat().st_size / 1024:7.1f} KiB"
         )
+    head_tags(out)
     captures = site_real.load()
     build = {
         "commit": os.environ.get("GITHUB_SHA", "local"),

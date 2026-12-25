@@ -24,6 +24,10 @@ cut one: [docs/releasing.md](docs/releasing.md).
   drawn at a random spot. It refuses files that hold anything else.
 - **Demo website: list of decoders** and how far each one is proven: on
   made-up signals, published recordings or a real radio.
+- **Demo website: a tuner to try** on the Waterfall page, with a steady, a
+  pulsed and a drifting signal.
+- **Demo website: link previews** with a picture and a text for every page, an
+  icon, and a page of its own for addresses that do not exist.
 
 ### Changed
 
@@ -45,6 +49,10 @@ cut one: [docs/releasing.md](docs/releasing.md).
   TDOA fix; the fixes near the fox's frequency are listed as intended.
 - **Ham info** shows how many APRS packets the log holds instead of
   `[object Object]`.
+- **Architecture drawing** no longer says that the box never transmits:
+  transmitting is off by default and has a guard, but it exists.
+- **Demo website:** the overview no longer calls all its places made up, and
+  the fuzzer experiment says that the two bugs it finds are planted.
 
 ## [0.23.0] - 2026-12-25
 
