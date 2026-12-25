@@ -20,7 +20,7 @@ from collections.abc import Callable, Iterable
 from typing import Any
 
 from . import coverage
-from .positions import heard_direct, position_of
+from .positions import FT_TO_M, heard_direct, position_of
 
 KINDS = ("adsb", "ais", "aprs", "ism", "acars", "other")
 LABELS = {
@@ -117,6 +117,18 @@ class Sight:
             return -90.0, 0.0
         return self._deg[i][k], self._km[i][k]
 
+    def reach(self, azimuth: float, rise_m: float) -> float:
+        """How far (km) something that keeps rise_m above the antenna is in
+        direct sight that way."""
+        i = round(azimuth * len(self._km) / 360) % len(self._km)
+        upto = math.inf
+        for km, deg in zip(reversed(self._km[i]), reversed(self._deg[i]), strict=True):
+            far = coverage.reach_km(deg, rise_m)
+            if far > km:  # it rises over this edge, and is hidden from `far` on
+                return min(far, upto)
+            upto = km  # in front of the edge it cannot be hidden by it
+        return upto
+
     def skyline(self) -> list[list[float]]:
         """[angle, distance of the edge] for each of 360 azimuths."""
         return [[round(v, 3) for v in self.limit(a)] for a in range(360)]
@@ -155,13 +167,18 @@ def received(kind: str, data: dict) -> dict | None:
     level = coverage._num(data.get(LEVEL_KINDS[kind])) if kind in LEVEL_KINDS else None
     from .tracks import freq_of
 
-    return {
+    out = {
         "lat": pos["lat"],
         "lon": pos["lon"],
         "alt_m": None if alt is None else float(alt),
         "level": level,
         "freq": freq_of(data),
     }
+    if kind == "adsb":  # both heights as sent, for airheight.AirHeights
+        for name, key in (("baro_m", "alt_baro"), ("geom_m", "alt_geom")):
+            feet = coverage._num(data.get(key))
+            out[name] = None if feet is None else feet * FT_TO_M
+    return out
 
 
 def ground_key(kind: str, lat: float, lon: float) -> tuple[float, float]:
@@ -312,6 +329,21 @@ def reach_of(cells: list[list], who: int = 2) -> float | None:
     return None
 
 
+def ceiling_of(cells: dict[tuple, list], kind: str, sight: Sight, ground_m: float) -> float | None:
+    """How high the traffic of this kind is, metres above the sea."""
+    if kind in ("adsb", "other", "acars"):
+        return _weighted_quantile([(v[ALT], v[N]) for v in cells.values() if v[ALT] > 0], 0.9)
+    return (0.0 if sight.terrain else ground_m) + SHIP_AGL if kind == "ais" else None
+
+
+def share_of(sectors: list[dict]) -> float | None:
+    """The part of the possible range a good direction of this antenna reaches."""
+    for s in sectors:
+        if s["ideal_km"] and s["possible_km"]:
+            return s["ideal_km"] / s["possible_km"]
+    return None
+
+
 def sectors_of(cells: dict[tuple, list], kind: str, sight: Sight, agl: float,
                ground_m: float) -> list[dict]:  # fmt: skip
     """36 directions of one radio and band: reach, what the terrain allows,
@@ -321,18 +353,14 @@ def sectors_of(cells: dict[tuple, list], kind: str, sight: Sight, agl: float,
     groups: list[list[tuple[str, list]]] = [[] for _ in range(n)]
     for (_, _, az, _, _, path), v in cells.items():
         groups[az * AZ_STEP // step].append((path, v))
-    ceiling = None
-    if kind in ("adsb", "other", "acars"):
-        ceiling = _weighted_quantile([(v[ALT], v[N]) for v in cells.values() if v[ALT] > 0], 0.9)
-    elif kind == "ais":
-        ceiling = (0.0 if sight.terrain else ground_m) + SHIP_AGL
+    ceiling = ceiling_of(cells, kind, sight, ground_m)
     rise = None if ceiling is None else ceiling - ground_m - agl
     out = []
     for i, group in enumerate(groups):
         lines = [sight.limit(a)[0] for a in range(i * step, (i + 1) * step)]
         possible = None
         if rise is not None:
-            possible = sum(coverage.reach_km(a, rise) for a in lines) / len(lines) or None
+            possible = sum(sight.reach(a, rise) for a in range(i * step, (i + 1) * step)) / step
         paths = {p: 0 for p in PATHS}
         mask = 0
         for path, v in group:
@@ -676,14 +704,16 @@ def points_of(cells: dict[tuple, list], base: dict[tuple[str, str], float | None
     rows = []
     for k, v in (*direct, *rest):
         kind, device, _, _, _, path = k
-        lost = None if path == "direct" else measured(kind, device, v)
+        level = measured(kind, device, v)
+        lost = None if path == "direct" else level
         rows.append(
             [round(v[LAT], 5), round(v[LON], 5), round(v[ALT]), round(v[KM], 2),
              round(coverage.bearing_deg(*home, v[LAT], v[LON]), 1), round(v[DEG], 2), v[N],
              kinds.index(kind), devices.index(device), PATHS.index(path),
              None if lost is None else round(lost, 1),
              # How much stronger than bending over the one worst edge allows.
-             None if lost is None else round(v[LOSS] / v[N] - lost, 1), round(v[TS])]
+             None if lost is None else round(v[LOSS] / v[N] - lost, 1), round(v[TS]),
+             None if level is None else round(-level, 1)]
         )  # fmt: skip
     strong = 0
     for (kind, device, _, _, _, path), v in cells.items():
@@ -693,7 +723,7 @@ def points_of(cells: dict[tuple, list], base: dict[tuple[str, str], float | None
                 strong += v[N]
     return {
         "fields": ["lat", "lon", "alt_m", "km", "azimuth", "elevation", "n", "kind", "device",
-                   "path", "lost_db", "stronger_db", "ts"],
+                   "path", "lost_db", "stronger_db", "ts", "against_db"],
         "kinds": kinds,
         "devices": devices,
         "paths": list(PATHS),
@@ -725,6 +755,7 @@ def analyse(cells: dict[tuple, list], place: Place, antenna_of: Callable[[str], 
                 "furthest_km": round(max(v[KM] for v in part.values()), 1),
                 "paths": paths,
                 "levels": base[(kind, device)] is not None,
+                "usual_db": base[(kind, device)],  # brought to 1 km
                 "directions": len({k[2] for k in part}),
             }
         )
@@ -751,6 +782,8 @@ def analyse(cells: dict[tuple, list], place: Place, antenna_of: Callable[[str], 
         out["judged"] = {"kind": kind, "device": device, "label": LABELS[kind], "antenna": ant,
                          "terrain": sight.terrain}  # fmt: skip
         out["sectors"] = sectors_of(part, kind, sight, agl, place.ground_m)
+        ceiling = ceiling_of(part, kind, sight, place.ground_m)
+        out["judged"]["ceiling_m"] = None if ceiling is None else round(ceiling)
         out["dome"] = dome_of(part, out["sectors"])
         out["helper"] = helper(out["sectors"], out["dome"], ant, sight.terrain)
     return out

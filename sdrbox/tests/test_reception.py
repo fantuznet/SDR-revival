@@ -6,6 +6,7 @@ import itertools
 import json
 import math
 import random
+import re
 import time
 from types import SimpleNamespace
 
@@ -259,16 +260,27 @@ class Terrain:
         self.calls.append(args)
         if not self.on:
             raise PanelError("No terrain tiles for this place.")
-        opt = dict(itertools.pairwise(args))
+        opt = dict(itertools.pairwise(args)) | dict(a.split("=", 1) for a in args if "=" in a)
         if args[0] == "reception-heights":
             return {"heights": [600.0 for _ in opt["--points"].split(";")]}
         if args[0] == "reception-path":
             return {"km": 1.0, "asked": opt}
+        if args[0] == "reception-spots":
+            lat, lon = float(opt["--lat"]), float(opt["--lon"])
+            return {
+                "spots": [
+                    {"lat": lat + north, "lon": lon, "ground_m": ground, "cover": [0, 0, 9, None],
+                     "sight": wall(first=0, last=blocked)}
+                    for north, ground, blocked in ((0.01, 510.0, 60), (0.03, 505.0, 0))
+                ],
+                "missing_tiles": 2,
+            }  # fmt: skip
         return {
             "ground_m": 500.0,
             "radius_km": 50.0,
             "sight": {h: self.lines for h in opt["--agl"].split(",")},
             "relief": {"cells": 3, "radius_km": 50.0, "heights": [500] * 9},
+            "cover": {h: [None, 9, 0, 0, 0, 300, 0, 0, None] for h in opt["--agl"].split(",")},
             "dem_dir": None if self.folder is None else str(self.folder),
             "missing_tiles": 0,
             "available_tiles": 1,
@@ -324,9 +336,25 @@ def test_reads_every_stored_decode_once():
     aircraft(store, 5, now - 500, seed=2)
     eng.tick()
     assert eng.history().setups()[0]["receptions"] == 125 and eng.note is None
-    assert eng.answer(1)["collecting"] == {"on": True, "note": None, "caught_up": True}
+    assert eng.answer(1)["collecting"] == {
+        "on": True, "note": None, "caught_up": True, "air": None,
+    }  # fmt: skip
     eng.note = "a full disk"  # shown at once, although the answer is a kept one
     assert eng.answer(1)["collecting"]["note"] == "a full disk"
+
+
+def test_a_period_of_one_day_is_not_empty_after_midnight():
+    midnight = time.time() // DAY * DAY
+    clock = SimpleNamespace(now=midnight + 60)
+    store = Store(":memory:")
+    aircraft(store, 5, midnight - 1.5 * DAY)
+    aircraft(store, 7, midnight - 3600)
+    eng = reception.Reception(box(store), panel=Terrain(), clock=lambda: clock.now)
+    eng.tick()
+    heard = lambda days: eng.answer(days)["sources"][0]["receptions"]  # noqa: E731
+    assert (heard(1), heard(2)) == (7, 12)
+    clock.now = midnight + DAY - 60  # still "since yesterday" at the end of the day
+    assert (heard(1), heard(2)) == (7, 12)
 
 
 def test_another_message_database_is_not_counted_twice():
@@ -654,6 +682,244 @@ def test_gps_results_count_since_the_last_antenna_change(tmp_path):
     assert eng.answer(30)["sky"] is None
 
 
+# ---------------------------------------------------------------- true heights
+
+
+def test_reach_over_edges_at_different_distances():
+    # A low hill near by and a high one far away in the same direction.
+    lines = [[[5.0, 1.0], [40.0, 4.0]]] * 360
+    sight = reach3d.Sight(lines, 10)
+    # 1000 m up is over the first edge until 45 km or so, but the second one
+    # hides it only from where it stands.
+    assert coverage.reach_km(4.0, 1000) < 40 < coverage.reach_km(1.0, 1000)
+    assert sight.reach(0, 1000) == 40.0
+    assert sight.reach(0, 300) == pytest.approx(coverage.reach_km(1.0, 300), abs=0.1)
+    assert sight.reach(0, 9000) == pytest.approx(coverage.reach_km(4.0, 9000), abs=0.1)
+    assert sight.reach(359.9, 50) == 5.0  # lower than the first hill: hidden from there on
+
+
+def test_aircraft_heights_are_brought_to_the_terrain_of_the_map():
+    """Pressure altitudes against GPS ones: the day's difference is learned."""
+    store, now = Store(":memory:"), time.time()
+    feet = lambda m: round(m / FT)  # noqa: E731
+    for i in range(30):  # both heights: the air is 250 m "thicker" today
+        lat, lon = coverage.destination(*HOME, i * 12, 80)
+        store.add("adsb", {"hex": f"4a{i:04x}", "lat": lat, "lon": lon, "rssi": -9.0,
+                           "alt_baro": feet(10_000), "alt_geom": feet(10_250)},
+                  now - 900 + i, "readsb", )  # fmt: skip
+    at = coverage.destination(*HOME, 200, 60)
+    store.add("adsb", {"hex": "3c0001", "lat": at[0], "lon": at[1], "rssi": -9.0,
+                       "alt_baro": feet(10_000)}, now - 100, "readsb")  # fmt: skip
+    eng = reception.Reception(box(store), panel=Terrain())
+    assert eng.collecting()["air"] is None
+    eng.tick()
+    points = eng.answer(1)["points"]
+    row = max(points["rows"], key=lambda r: r[points["fields"].index("ts")])
+    # The sea is 50 m above the ellipsoid GPS heights count from here.
+    assert row[points["fields"].index("alt_m")] == pytest.approx(10_200, abs=8)
+    air = eng.collecting()["air"]
+    assert air["samples"] == 30 and air["at_10km_m"] == pytest.approx(200, abs=8)
+
+
+# ---------------------------------------------------------------- another height or place
+
+
+def filled(n=400, **more):
+    store = Store(":memory:")
+    aircraft(store, n, time.time() - 900)
+    eng = reception.Reception(box(store, **more), panel=Terrain())
+    eng.tick()
+    return eng
+
+
+def test_plan_compares_heights_with_one_terrain_run():
+    eng = filled()
+    before = len(eng.panel.calls)
+    out = eng.plan(12)
+    [call] = eng.panel.calls[before:]
+    assert call[call.index("--agl") + 1] == "2,5,10,12,15,20,30"
+    assert out["away_km"] == 0 and out["azimuth"] is None and out["cells"] == 3
+    assert [r["height_m"] for r in out["ladder"]] == [2, 5, 10, 12, 15, 20, 30]
+    assert out["now"]["height_m"] == 5 and out["then"]["height_m"] == 12
+    assert out["then"]["ground_pct"] == pytest.approx(100 * 5 / 7, abs=0.1)
+    assert out["high_m"] == pytest.approx(35_000 * FT, abs=60) and out["low_m"] == 1500
+    assert 0 < out["share_pct"] <= 100 and out["verdict"]
+    assert eng.plan(12) is out and len(eng.panel.calls) == before + 1  # asked before
+    # A few steps away is the same place for the terrain.
+    assert eng.plan(12, HOME[0] + 0.0001, HOME[1]) is out
+
+
+def test_plan_for_another_place_uses_the_terrain_there():
+    eng = filled()
+    there = Terrain(lines=wall(first=0, last=360, deg=12.0))
+    eng.panel = there
+    lat, lon = coverage.destination(*HOME, 90, 20)
+    out = eng.plan(10, lat, lon)
+    [call] = there.calls
+    assert float(call[call.index("--lat") + 1]) == pytest.approx(lat, abs=1e-5)
+    assert out["away_km"] == pytest.approx(20, abs=0.05) and out["azimuth"] == 90
+    assert out["verdict"].startswith("Worse in total: from that place")
+    assert out["high_pct"] < -50
+
+
+def test_plan_explains_what_it_cannot_do():
+    eng = filled(n=20)
+    for args, words in [
+        ((0.1,), "0.5 to 200 m"),
+        ((500,), "0.5 to 200 m"),
+        ((10, 50.0, 7.0), "more than 300 km away"),
+    ]:
+        with pytest.raises(reception.ReceptionError, match=words):
+            eng.plan(*args)
+    with eng._planning, pytest.raises(reception.ReceptionError, match="still running"):
+        eng.plan(10)
+    eng.panel.on = False
+    with pytest.raises(PanelError):
+        eng.plan(10)
+    eng.panel.on = True
+    assert eng.plan(10)["now"]  # the failed one does not block the next
+    flat = reception.Reception(box(Store(":memory:")), panel=Terrain())
+    flat.panel.on = False
+    with pytest.raises(reception.ReceptionError, match="No terrain"):
+        flat.plan(10)
+
+
+def test_plan_works_before_anything_was_heard():
+    eng = reception.Reception(box(Store(":memory:")), panel=Terrain())
+    out = eng.plan(20)
+    assert out["high_m"] == 10_700 and out["share_pct"] == 100
+
+
+def test_the_best_places_nearby_against_the_antenna_as_it_stands():
+    eng = filled()
+    out = eng.spots(10, 5)
+    assert out["now"]["height_m"] == 5 and out["height_m"] == 10 and out["low_m"] == 1500
+    best, second = out["spots"]  # the one without a hill in the way first
+    assert best["ground_m"] == 505 and best["low_km2"] > second["low_km2"]
+    assert best["km"] == pytest.approx(3.34, abs=0.02) and best["azimuth"] == 0
+    assert best["low_pct"] > 0 and best["ground_pct"] == pytest.approx(66.7, abs=0.1)
+    assert "2 terrain tiles" in out["terrain_note"]
+    call = next(c for c in eng.panel.calls if c[0] == "reception-spots")
+    assert call[call.index("--within") + 1] == "5" and call[call.index("--alt") + 1] == "1500"
+    assert eng.spots(10, 5) is out and eng.panel.count("reception-spots") == 1
+    for args, words in [((0, 5), "0.5 to 200 m"), ((10, 50), "0.5 to 20 km"),
+                        ((10, math.nan), "0.5 to 20 km")]:  # fmt: skip
+        with pytest.raises(reception.ReceptionError, match=words):
+            eng.spots(*args)
+    with eng._planning, pytest.raises(reception.ReceptionError, match="still running"):
+        eng.spots(20, 5)
+    flat = reception.Reception(box(Store(":memory:")), panel=Terrain())
+    flat.panel.on = False
+    with pytest.raises(reception.ReceptionError, match="No terrain"):
+        flat.spots(10, 5)
+
+
+def test_a_place_south_of_the_equator_and_west_of_greenwich():
+    store = Store(":memory:")
+    at = (-33.9, -18.4)
+    store.add("aprs", {"src": "ZS1AA", "path": [], "info": "!3348.00S/01824.00W>car"},
+              time.time() - 50, "direwolf")  # fmt: skip
+    eng = reception.Reception(box(store, home=at), panel=Terrain())
+    eng.tick()
+    # argparse takes a value that starts with a minus for an option.
+    for call in eng.panel.calls:
+        for a, b in itertools.pairwise(call):
+            if a == "--points" or a == "--demo-at":
+                raise AssertionError(f"{a} {b} needs the = form")
+    assert eng.panel.count("reception-heights") == 1
+    assert {k[0]: k[5] for k in eng.history().cells(1)} == {"aprs": "direct"}
+
+
+# ---------------------------------------------------------------- over time
+
+
+def test_trend_and_health_over_the_days(tmp_path):
+    store, now = Store(":memory:"), (time.time() // DAY - 0.5) * DAY  # noon, not near midnight
+    for day in range(8):
+        # The last three days arrive 7 dB weaker.
+        rssi = -22.0 if day >= 5 else -15.0
+        store.add_many([
+            ("adsb", {"hex": f"4b{i:04x}", "lat": la, "lon": lo, "alt_baro": 35000, "rssi": rssi},
+             now - (7 - day) * DAY - 3600 + i, "readsb")
+            for i in range(300)
+            for la, lo in [coverage.destination(*HOME, i * 7 % 360, 30 + i % 200)]
+        ])  # fmt: skip
+    eng = reception.Reception(box(store), panel=Terrain(), clock=lambda: now)
+    assert eng.health() == []  # not before everything was read
+    eng.tick()
+    out = eng.trend()
+    assert [b["open"] for b in out["blocks"]][-1] and out["judged"]["device"] == "rtl"
+    assert out["warning"]["what"] == "level" and out["warning"]["db"] == pytest.approx(7, abs=0.5)
+    assert out["setups"] == [{"id": 1, "label": "First setup", "started": 0.0}]
+    assert eng.trend() is out  # kept for a while
+    [check] = eng.health()
+    assert (check.device, check.check, check.status) == ("rtl", "antenna", "WARN")
+    assert "7 dB weaker" in check.detail
+    # Marking a change ends the warning: the new antenna has its own history.
+    eng.new_setup("new cable")
+    assert eng.health() == []  # nothing heard with it yet
+    store.add_many([
+        ("adsb", {"hex": f"4c{i:04x}", "lat": la, "lon": lo, "alt_baro": 35000, "rssi": -22.0},
+         now + 60 + i / 100, "readsb")
+        for i in range(300)
+        for la, lo in [coverage.destination(*HOME, i * 7 % 360, 30 + i % 200)]
+    ])  # fmt: skip
+    eng.clock = lambda: now + 120
+    eng.tick()
+    [check] = eng.health()
+    assert check.status == "PASS" and len(eng.trend()["setups"]) == 2
+
+
+def test_no_trend_without_receptions():
+    eng = reception.Reception(box(Store(":memory:")), panel=Terrain())
+    eng.tick()
+    assert eng.trend() == {"judged": None, "blocks": [], "setups": [], "warning": None}
+    assert eng.health() == []
+
+
+# ---------------------------------------------------------------- right now
+
+
+def test_live_senders_are_placed_like_the_history(monkeypatch):
+    from sdrbox import trafficmap
+
+    eng = filled()
+    now = time.time()
+    store = eng.manager.message_store
+    lat, lon = coverage.destination(*HOME, 90, 60)
+    plane = {"hex": "3c1234", "lat": lat, "lon": lon, "rssi": -30.0, "alt_baro": 9000}
+    for k in range(5):  # flew from north to east, the last time a minute ago
+        la, lo = coverage.destination(*HOME, 60 + 6 * k, 60)
+        store.add("adsb", {**plane, "lat": la, "lon": lo}, now - 300 + 50 * k, "readsb")
+    store.add("aprs", {"src": "HB9AA", "path": [], "info": "!4630.00N/00718.00E>car"},
+              now - 600, "direwolf")  # fmt: skip
+    assert {s["kind"]: s["path"] for s in eng.live()["senders"]} == {"aprs": "unknown"}
+    eng.tick()  # the ground under a sender is looked up when the history reads it
+    item = {"kind": "adsb", "data": plane, "time": now - 2, "ident": "3c1234", "label": "DLH1",
+            "station": "adsb"}  # fmt: skip
+    monkeypatch.setattr(trafficmap, "live_aircraft", lambda paths, t: [item])
+    monkeypatch.setattr(trafficmap, "adsb_paths", lambda manager: [])
+    out = eng.live()
+    by = {s["kind"]: s for s in out["senders"]}
+    assert out["heard"] == 2 and set(by) == {"adsb", "aprs"}
+    p = by["adsb"]
+    assert p["label"] == "DLH1" and p["path"] == "beyond" and p["trail"] == []  # behind the wall
+    assert p["azimuth"] == pytest.approx(90, abs=0.2) and p["km"] == pytest.approx(60, abs=0.5)
+    assert p["against_db"] < -15  # that much under this antenna's usual level
+    assert out["paths"]["beyond"] == 2
+    trail = next(s for s in eng.live(900)["senders"] if s["kind"] == "adsb")["trail"]
+    assert len(trail) == 6 and trail[0][0] == pytest.approx(60, abs=0.2)
+    assert trail[-1][0] == pytest.approx(90, abs=0.2)
+
+
+def test_an_aircraft_that_left_is_gone(monkeypatch):
+    from sdrbox import trafficmap
+
+    eng = filled(n=60)  # the newest is a quarter of an hour old
+    monkeypatch.setattr(trafficmap, "live_aircraft", lambda paths, t: [])
+    assert eng.live(3600)["senders"] == []
+
+
 # ---------------------------------------------------------------- demo and API
 
 
@@ -716,11 +982,52 @@ def test_api(client):
     assert site["terrain"] and site["relief"]["cells"] == 3 and len(got["skyline"]) == 360
     layer = client.get("/api/reception/layer").json()
     assert layer["polygon"][0] == layer["polygon"][-1] and layer["points"]["rows"]
+    assert [r["alt_m"] for r in layer["limits"]] == [1500, 3000, 10_000]
+    wide = [max(coverage.distance_km(*HOME, *p) for p in r["polygon"]) for r in layer["limits"]]
+    assert wide[0] < wide[1] < wide[2] < 500 and layer["terrain"]
+    assert site["cover"] and all(len(v) == 9 for v in site["cover"].values())
     p = client.get(
         "/api/reception/path", params={"lat": 46.6, "lon": 7.1, "alt": 3000, "kind": "aprs"}
     )
     assert p.json()["asked"]["--freq"] == "144800000" and p.json()["asked"]["--to-alt"] == "3000.0"
     assert client.get("/api/reception/path", params={"lat": 99, "lon": 7}).status_code == 409
+
+
+def test_api_for_plans_trend_and_live(client):
+    got = client.get("/api/reception/plan", params={"height": 25})
+    assert got.status_code == 200 and got.json()["then"]["height_m"] == 25
+    for bad in ({}, {"height": 0}, {"height": 201}, {"height": 10, "lat": 95, "lon": 7}):
+        assert client.get("/api/reception/plan", params=bad).status_code == 422
+    far = client.get("/api/reception/plan", params={"height": 10, "lat": 40, "lon": 7})
+    assert far.status_code == 409 and "300 km" in far.json()["detail"]
+    trend = client.get("/api/reception/trend").json()
+    assert len(trend["setups"]) == 2 and len(trend["blocks"]) >= 13 and trend["warning"] is None
+    live = client.get("/api/reception/live", params={"trail": 900}).json()
+    assert live["demo"] and live["heard"] == len(live["senders"]) >= 8
+    assert sum(live["paths"].values()) == live["heard"]
+    assert all(len(s["trail"]) <= 61 for s in live["senders"])
+    assert client.get("/api/reception/live", params={"trail": 9e9}).status_code == 422
+
+
+def test_api_for_places_nearby_and_the_file_for_google_earth(client):
+    got = client.get("/api/reception/spots", params={"height": 15, "within": 10}).json()
+    assert got["within_km"] == 10 and len(got["spots"]) == 2
+    for bad in ({}, {"height": 0}, {"height": 10, "within": 21}, {"height": 10, "within": "x"}):
+        assert client.get("/api/reception/spots", params=bad).status_code == 422
+    r = client.get("/api/reception/kml", params={"days": 7, "kind": "adsb"})
+    assert r.status_code == 200 and "google-earth.kml" in r.headers["content-type"]
+    assert re.search(r'attachment; filename="reception-3d-[\d-]+\.kml"',
+                     r.headers["content-disposition"])  # fmt: skip
+    assert client.get("/api/reception/kml", params={"kind": "wifi"}).status_code == 400
+    assert client.get("/api/reception/kml", params={"setup": 99}).status_code == 409
+    assert client.get("/api/reception/kml", params={"days": -1}).status_code == 422
+
+
+def test_the_antenna_check_joins_the_health_checks():
+    manager = box(Store(":memory:"), health_checks=[])
+    ext = reception.make_extension(SimpleNamespace(), None, manager)
+    ext.attach(manager)
+    assert [f() for f in manager.health_checks] == [[]]
 
 
 def test_a_box_without_a_position_is_told_what_to_do(monkeypatch):
@@ -812,4 +1119,29 @@ def test_cli_reads_what_the_service_collected(tmp_path, monkeypatch):
     assert code == 0 and "Aircraft (ADS-B 1090 MHz) on rtl: 2,500 receptions" in text
     code, text = run("--json")
     assert code == 0 and json.loads(text)["terrain"] is True
+
+    # Another height, another place, the best places and the file: with the
+    # terrain read again, by this process.
+    monkeypatch.setattr("sdrbox.invent.sdrdsp_json", Terrain())
+    code, text = run("--height", "12")
+    assert code == 0 and "12 m" in text and "ground in sight" in text
+    code, text = run("--at", "46.6,7.1", "--json")
+    assert code == 0 and json.loads(text)["then"]["height_m"] == 5  # as high as now
+    code, text = run("--at", "JN36mo", "--json")
+    assert code == 0 and json.loads(text)["lat"] == pytest.approx(46.604, abs=0.001)
+    code, text = run("--spots", "5", "--height", "12")
+    assert code == 0 and "46.53000, 7.00000" in text and "3.3 km N" in text
+    kml = tmp_path / "map.kml"
+    code, text = run("--kml", str(kml))
+    assert code == 0 and "exact position" in text and kml.read_text().startswith("<?xml")
+    for argv, words in [
+        (["--at", "home"], "not a place"),
+        (["--at", "95,7"], "not a place"),
+        (["--height", "999"], "0.5 to 200 m"),
+        (["--spots", "99"], "0.5 to 20 km"),
+        (["--kml", str(tmp_path / "none" / "x.kml")], "No such file"),
+    ]:
+        code, text = run(*argv)
+        assert code == 1 and text.startswith("error: ") and words in text
+    assert run("--spots", "5", "--at", "46.6,7.1")[0] == 2
     eng.stop()

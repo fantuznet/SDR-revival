@@ -8,7 +8,9 @@
 //   Antenna pattern  the level over the sky, against an even antenna (a sphere)
 // Next to it: reach per direction, what limits it, and what to do about it.
 // A click on a point shows its elevation profile: direct, bent over a ridge,
-// or stronger than bending allows (reflected).
+// or stronger than bending allows (reflected). A click on a direction cuts the
+// land open that way. "Live now" adds what is in the air at this moment, "Try
+// another height or place" asks the terrain before anyone climbs the roof.
 //
 // Heights are drawn with the Earth's curve (4/3 radius for radio) taken off,
 // so a radio path is a straight line in the picture. Draws only on demand.
@@ -20,7 +22,7 @@
   const KIND = {adsb: ["Aircraft", "#1c7ed6"], ais: ["Ships", "#0b7285"], aprs: ["APRS", "#e8590c"], ism: ["Sensors", "#2f9e44"], acars: ["ACARS", "#9c36b5"], other: ["Sondes, other", "#9c36b5"]};
   const PATH_LABEL = {direct: "direct line of sight", edge: "over an edge (bent)", beyond: "beyond the terrain", unknown: "height unknown"};
   const LIMIT = {even: "as far as an even antenna", blocked: "blocked near the antenna", terrain: "limited by the terrain", quiet: "too little traffic"};
-  const DAYS = [[1, "24 hours"], [7, "7 days"], [30, "30 days"], [90, "90 days"], [0, "everything kept"]];
+  const DAYS = [[1, "since yesterday"], [7, "7 days"], [30, "30 days"], [90, "90 days"], [0, "everything kept"]];
   const box = document.createElement("div");
   box.innerHTML = `<h2>3D reception map <span class="sub">where this antenna really hears, and what is in the way · receive only</span></h2>
     <div class="card" id="r3-card" style="overflow-wrap:anywhere">
@@ -42,20 +44,24 @@
             <canvas id="r3-over" aria-hidden="true" style="position:absolute;inset:0;width:100%;height:100%;pointer-events:none"></canvas>
             <div id="r3-tip" class="small" hidden style="position:absolute;pointer-events:none;background:var(--card);border:1px solid var(--line);border-radius:6px;padding:6px 8px;max-width:260px;box-shadow:0 2px 6px rgb(0 0 0 / .15)"></div>
             <div id="r3-nogl" class="empty" hidden style="position:absolute;inset:0;display:grid;place-items:center;padding:20px;text-align:center"></div>
-            <div style="position:absolute;right:8px;top:8px;display:grid;gap:4px"><button class="small" id="r3-in" aria-label="Zoom in" title="Zoom in (or click the view and use the wheel)">+</button><button class="small" id="r3-out" aria-label="Zoom out">−</button></div>
+            <div style="position:absolute;right:8px;top:8px;display:grid;gap:4px"><button class="small" id="r3-in" aria-label="Zoom in" title="Zoom in (or click the view and use the wheel)">+</button><button class="small" id="r3-out" aria-label="Zoom out">−</button><button class="small" id="r3-full" aria-label="Full screen" title="Full screen">⛶</button><button class="small" id="r3-save" aria-label="Save the picture" title="Save the picture (PNG)">⤓</button></div>
           </div>
           <div class="row small" style="flex-wrap:wrap;align-items:center;gap:10px;margin-top:6px">
             <span role="group" aria-label="Look">Look <button class="small" data-look="tilt">angled</button> <button class="small" data-look="top">from above</button> <button class="small" data-look="side">from the side</button> <button class="small" data-look="near" id="r3-near">at the terrain</button></span>
             <label id="r3-stretch-box" title="Heights are drawn larger than distances, or 11 km would vanish next to 400 km">Heights ×<output id="r3-stretch-n"></output> <input type="range" id="r3-stretch" min="1" max="30" step="1" style="width:90px" aria-label="Height stretch"></label>
-            <label id="r3-colour-box">Colour <select id="r3-colour"><option value="path">by path</option><option value="kind">by traffic</option></select></label>
+            <label id="r3-colour-box">Colour <select id="r3-colour"><option value="path">by path</option><option value="kind">by traffic</option><option value="level">by level</option></select></label>
+            <label id="r3-live-box" title="Everything heard in the last minutes, with its way of the last quarter of an hour"><input type="checkbox" id="r3-live"> live now</label>
             <label id="r3-cone-box"><input type="checkbox" id="r3-cone" checked> covered space</label>
+            <label id="r3-seen-box" title="Lit: the antenna looks straight at the ground there"><input type="checkbox" id="r3-seen"> ground in sight</label>
             <label id="r3-map-box"><input type="checkbox" id="r3-map" checked> street map</label>
           </div>
+          <div id="r3-now" class="small" style="margin-top:6px" role="status"></div>
           <div id="r3-legend" class="small" style="margin-top:6px;display:flex;flex-wrap:wrap;gap:4px 14px"></div>
-          <div id="r3-attrib" class="muted small" style="text-align:right"></div>
+          <div class="muted small" style="display:flex;flex-wrap:wrap;justify-content:space-between;gap:4px 14px"><a id="r3-kml" download hidden title="Points, covered space and terrain limits (KML). The file holds the exact position of the antenna.">File for Google Earth</a><span id="r3-attrib"></span></div>
           <div id="r3-point"></div>
           <h3>How signals arrive <span class="sub">against the terrain skyline</span></h3>
           <div id="r3-paths" class="small" style="max-width:560px"></div>
+          <div id="r3-trend"></div>
         </div>
         <div style="flex:1 1 320px;min-width:min(100%,300px)">
           <h3 style="margin-top:0">Reach by direction <span class="sub" id="r3-judged"></span></h3>
@@ -63,6 +69,21 @@
           <div id="r3-compass-key" class="small muted" style="display:flex;flex-wrap:wrap;gap:2px 12px"></div>
           <h3>Antenna positioning</h3>
           <div id="r3-helper"></div>
+          <div id="r3-plan">
+            <h3>Try another height or place <span class="sub">before climbing the roof</span></h3>
+            <form id="r3-try" class="row small" style="flex-wrap:wrap;align-items:center;gap:8px">
+              <label>Height <input id="r3-h" type="number" min="0.5" max="200" step="0.5" value="15" required style="width:70px"> m above the ground</label>
+              <label>Place <input id="r3-at" maxlength="200" placeholder="here, or coordinates, locator, map link" style="width:250px;max-width:100%"></label>
+              <button type="button" class="small" id="r3-pick" aria-pressed="false">Pick in the view</button>
+              <button class="primary small" id="r3-go">Compare</button>
+            </form>
+            <div id="r3-planned" class="small" role="status"></div>
+            <div class="row small" style="flex-wrap:wrap;align-items:center;gap:8px;margin-top:8px">
+              <button type="button" class="small" id="r3-find" title="Searches the hills around for the widest view, with the height above">Find the best places</button>
+              <label>within <select id="r3-within">${[1, 2, 5, 10, 20].map((km) => `<option value="${km}"${km === 5 ? " selected" : ""}>${km} km</option>`).join("")}</select></label>
+            </div>
+            <div id="r3-spots" class="small" role="status"></div>
+          </div>
         </div>
       </div>
       <details style="margin-top:10px" id="r3-every"><summary class="small">Every direction <span class="muted">reach, terrain and level in a table</span></summary>
@@ -83,6 +104,7 @@
   const error = (text) => { $("r3-err").textContent = text; $("r3-err").hidden = !text; };
 
   let data = null, site = null, pts = [], survey = null, view = "space", chosen = null, report = null, last = 0, asked = "";
+  let live = null, plan = null, spots = null, cut = null, trend = null, picking = false;
   const hidden = new Set();  // paths switched off in the legend
 
   // ---- colours: from the page, so the view follows light and dark ----
@@ -98,9 +120,11 @@
       limit: d ? {even: "#5b9cf0", blocked: "#f2665a", terrain: "#98a2b3", quiet: "#4a5160"} : {even: "#2a78d6", blocked: "#c4321b", terrain: "#7b8494", quiet: "#c3c8d1"},
       low: d ? "#2f3640" : "#e9ebe4", high: d ? "#8c8f8e" : "#a69f8f", sea: d ? "#20262f" : "#eef1f4",
       ideal: d ? "#e6e9ef" : "#1d2330", weak: d ? "#f2665a" : "#c4321b", strong: d ? "#5b9cf0" : "#2a78d6", mid: d ? "#5a6170" : "#d5d8de",
+      plan: d ? "#3fc28c" : "#0f8a5f", lit: d ? "#d9b45b" : "#ffd980", half: d ? "#6b6350" : "#d9d2c0", shade: d ? "#23272e" : "#8b909a",
     };
   }
   theme();
+  const hex = (c) => "#" + c.map((v) => Math.round(255 * Math.max(0, Math.min(1, v))).toString(16).padStart(2, "0")).join("");
   const mix = (a, b, t) => a.map((v, i) => v + (b[i] - v) * t);
 
   // ---- geometry: x east, y north, z up, in km from the antenna ----
@@ -131,10 +155,19 @@
     const h = (a, b) => r.heights[b * n + a] ?? floor;
     return floor * (1 - w) + w * ((h(i, j) * (1 - fu) + h(i + 1, j) * fu) * (1 - fv) + (h(i, j + 1) * (1 - fu) + h(i + 1, j + 1) * fu) * fv);
   }
+  // From how high above the ground something there is in direct sight, m.
+  function hidden_m(deg, km) {
+    const far = plan && plan.cover, need = far ? plan.cover : site && site.cover && data ? site.cover[String(data.antenna_m)] : null;
+    if (!need || !relief()) return null;
+    const n = far ? plan.cells : relief().cells, r = far ? plan.radius_km : relief().radius_km, from = far && plan.away_km ? at(plan.azimuth, plan.away_km, 0) : [0, 0];
+    const p = at(deg, km, 0), i = Math.round(((p[0] - from[0]) / r + 1) / 2 * (n - 1)), j = Math.round((1 - (p[1] - from[1]) / r) / 2 * (n - 1));
+    return i < 0 || j < 0 || i >= n || j >= n ? null : need[j * n + i];
+  }
   const scale = () => {  // the furthest thing to show, km, a round number
     let far = 60;
     for (const s of data ? data.sectors : []) far = Math.max(far, s.reach_km || 0, s.ideal_km || 0);
     for (const p of pts) far = Math.max(far, p.km);
+    far = Math.max(far, ...plannedReach());
     const step = far > 250 ? 50 : far > 100 ? 25 : 10;
     return Math.ceil(far / step) * step;
   };
@@ -270,8 +303,9 @@
   }
 
   // ---- what stands in the scene ----
-  function groundMesh(name, radii, map) {
-    const n = 180, asl = eye(), low = rgb(T.low), high = rgb(T.high), sea = rgb(T.sea), out = [], rows = [];
+  const SEEN_M = 2;  // a car or a hand-held on the ground
+  function groundMesh(name, radii, map, seen) {
+    const n = seen ? 360 : 180, asl = eye(), low = rgb(T.low), high = rgb(T.high), sea = rgb(T.sea), out = [], rows = [];
     let top = 1;
     if (relief()) for (const h of site.relief.heights) top = Math.max(top, h || 0);
     for (const km of radii) {
@@ -280,7 +314,9 @@
         const deg = i * 360 / n, h = ground(deg, km);
         // Light from the north-west, as on a paper map.
         const slope = (ground(deg, km) - (km < 1 ? h : ground(deg + 57 * Math.cos((315 - deg) * RAD + Math.PI / 2) / km, km + Math.cos((315 - deg) * RAD)))) / 1000;
-        const c = h < 1 && relief() ? sea : mix(sea, mix(low, high, Math.min(1, h / top)), known(km));
+        let c = h < 1 && relief() ? sea : mix(sea, mix(low, high, Math.min(1, h / top)), known(km));
+        const need = seen ? hidden_m(deg, km) : null;
+        if (need !== null) c = mix(c, rgb(need <= SEEN_M ? T.lit : need <= 300 ? T.half : T.shade), 0.85 * known(km));
         const shade = 1 + Math.max(-0.35, Math.min(0.3, 1.6 * slope));
         const [la, lo] = map ? dest(data.home, deg, km) : [0, 0];
         row.push([at(deg, km, (h - asl) / 1000 - drop(km)), c.map((v) => Math.min(1, v * shade)), uvOf(map, la, lo)]);
@@ -304,10 +340,10 @@
     R = scale(); floor = lowest();
     const top = ceiling();
     if (stretch === null) heights(fitting());
-    const rim = relief() ? relief().radius_km : 50, near = [], far = [];
-    for (let k = 0; k <= 44; k++) near.push(rim * (k / 44) ** 1.25);
+    const rim = relief() ? relief().radius_km : 50, near = [], far = [], seen = $("r3-seen").checked && !!relief(), rings = seen ? 72 : 44;
+    for (let k = 0; k <= rings; k++) near.push(rim * (k / rings) ** 1.25);
     for (let k = 0; k <= 26; k++) far.push(rim * 1.0001 + (R * 1.02 - rim) * (k / 26));
-    groundMesh("near", near, street("near", rim * 1.02));
+    groundMesh("near", near, seen ? null : street("near", rim * 1.02), seen);
     groundMesh("far", far, street("far", R * 1.04));
 
     // The covered space: a bowl along the skyline, out to where this antenna
@@ -353,6 +389,7 @@
     }
     vert(grid, [0, 0, 0], rgb(T.text)); vert(grid, [0, 0, 0.09 * R / stretch], rgb(T.text));
     upload("grid", "line", grid);
+    planned();
     points();
     dome();
   }
@@ -363,20 +400,60 @@
   };
   const px = () => Math.min(2, window.devicePixelRatio || 1);
   const shownPoint = (p) => !hidden.has(p.path);
+  function colour(p) {
+    const by = $("r3-colour").value;
+    if (by === "level") return p.against == null ? rgb(T.path.unknown) : tint(p.against);
+    return rgb(by === "path" ? T.path[p.path] : KIND[p.kind][1]);
+  }
+  // Where the antenna would reach from the height or place that was tried.
+  function planned() {
+    const out = [], c = rgb(T.plan);
+    if (plan) {
+      const from = plan.away_km ? at(plan.azimuth, plan.away_km, 0) : [0, 0, 0], step = 360 / plan.then.high_km.length;
+      const p = (deg, km) => {
+        const q = at(deg, km, 0), x = q[0] + from[0], y = q[1] + from[1];
+        return [x, y, (plan.high_m - eye()) / 1000 - drop(Math.hypot(x, y))];
+      };
+      plan.then.high_km.forEach((km, i) => {
+        for (let k = 0; k < 4; k++) { vert(out, p((i + k / 4) * step, km), c); vert(out, p((i + (k + 1) / 4) * step, km), c); }
+        const next = plan.then.high_km[(i + 1) % plan.then.high_km.length];
+        vert(out, p((i + 1) * step, km), c); vert(out, p((i + 1) * step, next), c);
+      });
+      const foot = (ground(plan.azimuth || 0, plan.away_km) - eye()) / 1000 - drop(plan.away_km);
+      vert(out, [from[0], from[1], foot], c); vert(out, [from[0], from[1], foot + 0.14 * R / stretch], c);
+    }
+    upload("plan", "line", out);
+  }
+  // How far from here the outline of the height or place tried goes, km.
+  function plannedReach() {
+    if (!plan) return [];
+    const from = plan.away_km ? at(plan.azimuth, plan.away_km, 0) : [0, 0], n = plan.then.high_km.length;
+    return plan.then.high_km.map((km, i) => { const q = at((i + 0.5) * 360 / n, km, 0); return Math.hypot(q[0] + from[0], q[1] + from[1]); });
+  }
+  const plannedName = () => `from ${num(plan.then.height_m, plan.then.height_m % 1 ? 1 : 0)} m${plan.away_km ? ` at the place ${num(plan.away_km, 1)} km ${compass(plan.azimuth)}` : ""}`;
+  function liveMesh() {
+    const dots = [], lines = [];
+    for (const p of live ? live.list : []) {
+      if (!shownPoint(p)) continue;
+      const c = colour(p);
+      vert(lines, p.pos, rgb(T.muted), 0.5); vert(lines, at(p.az, p.km, (ground(p.az, p.km) - eye()) / 1000 - drop(p.km)), rgb(T.muted), 0.15);
+      vert(dots, p.pos, c, 1, undefined, px() * 11);
+    }
+    upload("live", "point", dots); upload("stems", "line", lines);
+  }
   function points() {
     if (!gl) return;
-    const out = [], by = $("r3-colour").value, dpr = px();
+    const out = [], dpr = px(), old = live ? 0.25 : 1;  // the history steps back behind live traffic
     // Rare paths last, so they are never under the many direct ones.
     for (const p of pts) {
       if (!shownPoint(p)) continue;
-      const c = rgb(by === "path" ? T.path[p.path] : KIND[p.kind][1]);
-      const direct = p.path === "direct";
-      vert(out, p.pos, c, direct && p !== chosen ? 0.6 : 1, undefined, dpr * (p === chosen ? 13 : (direct ? 2 : 3.6) + Math.min(3.5, 0.9 * Math.log2(p.n))));
+      const c = colour(p), direct = p.path === "direct";
+      vert(out, p.pos, c, p === chosen ? 1 : (direct ? 0.6 : 1) * old, undefined, dpr * (p === chosen ? 13 : (direct ? 2 : 3.6) + Math.min(3.5, 0.9 * Math.log2(p.n))));
     }
     upload("points", "point", out);
     const ray = [];
     if (chosen) {
-      const c = rgb(by === "path" ? T.path[chosen.path] : KIND[chosen.kind][1]), t = rgb(T.text);
+      const c = colour(chosen), t = rgb(T.text);
       vert(ray, [0, 0, 0], c); vert(ray, chosen.pos, c);
       vert(ray, chosen.pos, t, 0.6); vert(ray, at(chosen.az, chosen.km, (ground(chosen.az, chosen.km) - eye()) / 1000 - drop(chosen.km)), t, 0.6);
       for (const f of report && report.faces ? report.faces.slice(0, 3) : []) {
@@ -385,6 +462,7 @@
       }
     }
     upload("ray", "line", ray);
+    liveMesh();
   }
 
   // The dome: elevation spread out near the horizon, where it matters most.
@@ -421,7 +499,7 @@
     upload("d-tri", "solid", tri); upload("d-wire", "line", wire); upload("d-land", "blend", land); upload("d-dots", "point", dots);
   }
 
-  const SCENES = {space: ["near", "far", "grid", "points", "ray", "reach", "ideal", "skin"], dome: ["d-tri", "d-wire", "d-dots", "d-land"]};
+  const SCENES = {space: ["near", "far", "grid", "points", "stems", "ray", "plan", "reach", "ideal", "skin", "live"], dome: ["d-tri", "d-wire", "d-dots", "d-land"]};
   function render3d() {
     const w = Math.round(cv.clientWidth * px()), h = Math.round(cv.clientHeight * px());
     if (!w || !h) return;
@@ -439,9 +517,11 @@
     for (const name of SCENES[view]) {
       const m = meshes[name];
       if (!m || (!cone && ["skin", "reach", "ideal"].includes(name))) continue;
+      if (name === "skin" && $("r3-colour").value === "level") continue;  // its red and blue mean something else
       gl.bindBuffer(gl.ARRAY_BUFFER, m.buf);
       [[3, 0], [4, 3], [2, 7], [1, 9]].forEach(([size, off], i) => { gl.enableVertexAttribArray(i); gl.vertexAttribPointer(i, size, gl.FLOAT, false, STRIDE * 4, off * 4); });
       gl.depthMask(m.kind !== "blend");
+      if (name === "live") gl.disable(gl.DEPTH_TEST); else gl.enable(gl.DEPTH_TEST);
       gl.uniform1f(prog.u.mode, m.kind === "point" ? 2 : m.map && $("r3-map").checked && texture(m.map) ? 1 : 0);
       gl.drawArrays(m.kind === "point" ? gl.POINTS : m.kind === "line" ? gl.LINES : gl.TRIANGLES, 0, m.n);
     }
@@ -467,6 +547,41 @@
     const close = cam.space.zoom >= 4;
     for (const [t, d] of [["N", 0], ["E", 90], ["S", 180], ["W", 270]]) put(t, flat(d, close ? 0.9 * R / cam.space.zoom : R * 1.07), bold, T.text);
     if (!close) for (const km of ringKm()) put(`${km} km`, flat(cam.space.yaw + 180 - 35, km));
+    (spots ? spots.spots : []).forEach((p, i) => {  // numbered pins of the places found
+      const s = project(at(p.azimuth, p.km, (p.ground_m - eye()) / 1000 - drop(p.km)));
+      if (!s) return;
+      g.strokeStyle = T.plan; g.lineWidth = 2; g.beginPath(); g.moveTo(s[0], s[1]); g.lineTo(s[0], s[1] - 18); g.stroke();
+      g.fillStyle = T.plan; g.beginPath(); g.arc(s[0], s[1] - 26, 9, 0, 7); g.fill();
+      g.font = "600 11px system-ui, sans-serif"; g.fillStyle = T.card; g.fillText(i + 1, s[0], s[1] - 25.5);
+    });
+    // The ways of the live ones: WebGL lines are one pixel thin, these are not.
+    const byPath = $("r3-colour").value === "path";
+    g.lineWidth = 2; g.lineCap = "round";
+    for (const p of live ? live.list.filter(shownPoint) : []) {
+      const t = p.trail.map((x) => project(x.pos)), own = hex(colour(p));
+      let ink = "";
+      for (let i = 1; i < t.length; i++) {  // one stroke per colour and third of the way
+        const third = Math.ceil(3 * i / t.length), next = (byPath ? T.path[p.trail[i].path] : own) + third;
+        if (!t[i - 1] || !t[i]) { if (ink) g.stroke(); ink = ""; continue; }
+        if (next !== ink) {
+          if (ink) g.stroke();
+          ink = next; g.strokeStyle = ink.slice(0, 7); g.globalAlpha = 0.25 * third + 0.1;
+          g.beginPath(); g.moveTo(t[i - 1][0], t[i - 1][1]);
+        }
+        g.lineTo(t[i][0], t[i][1]);
+      }
+      if (ink) g.stroke();
+    }
+    g.globalAlpha = 1;
+    // Names of the live ones, the ones in front first, none over another.
+    const taken = [];
+    g.textAlign = "left";
+    for (const [p, q] of (live ? live.list : []).filter(shownPoint).map((x) => [x, project(x.pos)]).filter((x) => x[1]).sort((a, b) => a[1][2] - b[1][2]).slice(0, 80)) {
+      const x = q[0] + 9, y = q[1] - 9, wide = 7.5 * p.name.length;
+      if (taken.length >= 40 || taken.some((b) => Math.abs(b[1] - y) < 14 && x < b[0] + b[2] && b[0] < x + wide)) continue;
+      taken.push([x, y, wide]);
+      g.font = "12px system-ui, sans-serif"; g.lineWidth = 3; g.strokeStyle = T.bg; g.strokeText(p.name, x, y); g.fillStyle = T.text; g.fillText(p.name, x, y);
+    }
   }
   let frame = 0;
   const visible = () => box.isConnected && cv.clientWidth > 0;
@@ -554,15 +669,16 @@
     if (!M || view !== "space") return null;
     const r = cv.getBoundingClientRect(), x = e.clientX - r.left, y = e.clientY - r.top;
     let best = null, d = 144;  // within 12 px
-    for (const p of pts) {
+    for (const p of [...(live ? live.list : []), ...pts]) {
       if (!shownPoint(p)) continue;
       const s = project(p.pos);
       if (!s) continue;
-      const q = (s[0] - x) ** 2 + (s[1] - y) ** 2 - (p.path === "direct" ? 0 : 6);
+      const q = (s[0] - x) ** 2 + (s[1] - y) ** 2 - (p.now ? 60 : p.path === "direct" ? 0 : 6);
       if (q < d) { d = q; best = p; }
     }
     return best;
   }
+  const signed = (v) => (v > 0 ? "+" : "") + v.toFixed(1);
   const seen = (n) => `${num(n)} ${n === 1 ? "reception" : "receptions"}`;
   const where = (p) => `${num(p.km, p.km < 20 ? 1 : 0)} km, ${Math.round(p.az)}° ${compass(p.az)}, ${num(p.alt)} m, elevation ${p.el.toFixed(1)}°`;
   let hovering = 0;
@@ -574,7 +690,8 @@
       if (view === "dome") return domeTip(e, r);
       tip.hidden = !p;
       if (!p) return;
-      tip.innerHTML = `<b>${esc(KIND[p.kind][0])}</b> on ${esc(p.device)}<br>${where(p)}<br><span class="dot" style="background:${T.path[p.path]}"></span>${PATH_LABEL[p.path]}<br><span class="muted">${seen(p.n)} in this cell · click for the profile</span>`;
+      const level = p.against == null ? "" : `<br>${signed(p.against)} dB against the usual level there`;
+      tip.innerHTML = `<b>${esc(p.now ? p.name : KIND[p.kind][0])}</b> on ${esc(p.device)}<br>${where(p)}<br><span class="dot" style="background:${T.path[p.path]}"></span>${PATH_LABEL[p.path]}${level}<br><span class="muted">${p.now ? "now" : seen(p.n) + " in this cell"} · click for the profile</span>`;
       place(tip, e.clientX - r.left, e.clientY - r.top);
     });
   }
@@ -600,9 +717,14 @@
     place(tip, x, y);
   }
   let ticket = 0;
-  function pick(e) { cv.focus({preventScroll: true}); choose(nearest(e)); }
+  function choosing(p) { ticket++; chosen = p; report = null; pointCard(); }
+  function pick(e) {
+    cv.focus({preventScroll: true});
+    if (picking) return pickPlace(e);
+    choose(nearest(e));
+  }
   async function choose(p) {
-    chosen = p; report = null;
+    chosen = p; report = null; cut = null;
     const mine = ++ticket;
     points(); draw(); pointCard();
     if (!p) return;
@@ -629,8 +751,9 @@
   }
   function pointCard() {
     const el = $("r3-point"), p = chosen;
-    if (!p) { el.innerHTML = `<div class="empty">Click a point for the terrain on its way here: direct, bent over a ridge, or reflected.</div>`; return; }
-    const head = `<h3>${esc(KIND[p.kind][0])} on ${esc(p.device)} <span class="sub">${where(p)} · ${seen(p.n)}, last ${sdrbox.when(p.ts)}</span></h3>`;
+    if (!p && cut !== null) return cutCard();
+    if (!p) { el.innerHTML = `<div class="empty">Click a point for the terrain on its way here: direct, bent over a ridge, or reflected. Click a direction in the compass chart to cut the land open that way.</div>`; return; }
+    const head = `<h3>${esc(p.now ? p.name : KIND[p.kind][0])} on ${esc(p.device)} <span class="sub">${where(p)} · ${p.now ? "heard" : `${seen(p.n)}, last`} ${sdrbox.when(p.ts)}</span></h3>`;
     if (!report) { el.innerHTML = head + `<div class="empty">Reading the terrain on the way…</div>`; return; }
     if (report.error || !report.profile) { el.innerHTML = head + `<div class="empty">${esc(report.error || "This recorded demo has no profile for it.")}</div>`; return; }
     const r = report;
@@ -670,11 +793,72 @@
       <div class="muted small">Metres above the sea, with the Earth's curve for radio (4/3) put under the terrain. Shaded: the space a signal needs free (60 % of the first Fresnel zone).</div>`;
   }
 
+  // ---- one direction, cut open ----
+  // Heights against the level of the antenna, the Earth falling away under
+  // them, so every straight radio path is a straight line in the picture.
+  let cutNear = false;
+  function cutCard() {
+    const el = $("r3-point"), s = data.sectors[cut];
+    if (!s) { cut = null; pointCard(); return; }
+    const mid = s.from_deg + data.az_step / 2, inside = pts.filter((p) => Math.abs(((p.az - mid + 540) % 360) - 180) <= data.az_step / 2 && shownPoint(p));
+    const airborne = (live ? live.list : []).filter((p) => Math.abs(((p.az - mid + 540) % 360) - 180) <= data.az_step / 2);
+    const all = Math.max(30, 1.04 * Math.max(s.reach_km || 0, s.ideal_km || 0, ...inside.map((p) => p.km))), D = cutNear ? Math.min(60, all) : all;
+    const W = Math.max(300, Math.min(900, el.clientWidth || 640)), H = 280, L = 46, B = 26, top = 10;
+    const flat = (alt, km) => alt - eye() - drop(km) * 1000;  // m against the antenna's level
+    const X = (km) => L + (W - L - 8) * km / D, steps = [...Array(161).keys()].map((k) => D * k / 160), slope = Math.tan(data.skyline[Math.round(mid) % 360][0] * RAD) * 1000;
+    const land = steps.map((km) => [km, flat(ground(mid, km), km)]), lid = 1.3 * ceiling();  // a balloon at 30 km would flatten the rest
+    const reached = [...inside, ...airborne].filter((p) => p.km <= D), dots = reached.filter((p) => p.alt <= lid), above = reached.length - dots.length;
+    const hi = 1.06 * Math.max(300, ...dots.map((p) => flat(p.alt, p.km)), ...land.map((q) => q[1])), lo = Math.min(...land.map((q) => q[1]), ...dots.map((p) => flat(p.alt, p.km))) - 0.03 * hi;
+    const Y = (m) => top + (H - B - top) * (1 - (m - lo) / (hi - lo)), pt = (km, m) => `${X(km).toFixed(1)},${Math.max(top, Math.min(H - B, Y(m))).toFixed(1)}`;
+    const nice = (span, most) => { const e = 10 ** Math.floor(Math.log10(span)); return [1, 2, 5, 10].map((m) => m * e).find((v) => span / v <= most) || 10 * e; };
+    const xs = nice(D, 6), up = nice((hi - lo) / 1000, 6) * 1000;
+    let axes = "";
+    for (let k = 0; k <= D; k += xs) axes += `<text x="${Math.min(X(k), W - 24)}" y="${H - 8}" text-anchor="middle">${num(k)}${k + xs > D ? " km" : ""}</text>`;
+    // Lines of equal height above the sea bend down with the Earth.
+    for (let a = 0; a <= hi + eye() + drop(D) * 1000; a += up) {
+      const line = steps.filter((km) => { const m = flat(a, km); return m >= lo && m <= hi; });
+      if (line.length < 2) continue;
+      axes += `<polyline points="${line.map((km) => pt(km, flat(a, km))).join(" ")}" fill="none" stroke="${T.line}"/>`;
+      if (line[0] === 0) axes += `<text x="${L - 5}" y="${Y(flat(a, 0)) + 4}" text-anchor="end">${num(a)}</text>`;
+    }
+    // Two distances, two rows of words, each on its outer side.
+    const mark = (km, other, colour, dash, text, y) => {
+      if (!km || km >= D) return "";
+      const x = X(km), left = x > L + 90 && (km < other || x > W - 88);
+      return `<line x1="${x}" x2="${x}" y1="${y - 8}" y2="${H - B}" stroke="${colour}" stroke-width="1.5" ${dash ? 'stroke-dasharray="6 4"' : ""}/><text x="${x + (left ? -5 : 5)}" y="${y}" text-anchor="${left ? "end" : "start"}" fill="${T.text}" stroke="${T.card}" stroke-width="3" paint-order="stroke">${text}</text>`;
+    };
+    const n = {direct: 0, edge: 0, beyond: 0, unknown: 0};
+    for (const p of inside) n[p.path] += p.n;
+    const rest = [["edge", "bent over an edge"], ["beyond", "from beyond the terrain"], ["unknown", "of unknown height"]].filter(([k]) => n[k]).map(([k, t]) => `${num(n[k])} ${t}`).join(", ");
+    const words = {
+      even: `As good as this antenna gets: heard to ${num(s.reach_km)} km.`,
+      blocked: `Something close to the antenna is in the way: heard to ${num(s.reach_km)} km, where the terrain allows ${num(s.possible_km)} km.`,
+      terrain: `The terrain rises to ${s.skyline_deg.toFixed(1)}° and limits this direction: heard to ${num(s.reach_km)} km.`,
+      quiet: "Too little traffic here to judge the antenna.",
+    }[s.limit];
+    el.innerHTML = `<h3>Cut toward ${Math.round(mid)}° ${compass(mid)} <span class="sub">receptions within ${data.az_step / 2}° of it · <button class="link" id="r3-cut-near">${cutNear ? "whole range" : "first 60 km"}</button> · <button class="link" id="r3-cut-close">close</button></span></h3>
+      <p class="small" style="margin:4px 0" id="r3-cut-words">${words} ${num(n.direct)} receptions came directly${rest ? `, ${rest}` : ""}.</p>
+      <svg viewBox="0 0 ${W} ${H}" id="r3-cut" role="img" aria-label="Cut through the land toward ${Math.round(mid)} degrees: terrain, the lowest direct line and the received points" style="width:100%;height:auto;font-size:11px;fill:${T.muted}">
+        <polygon points="${pt(0, 0)} ${pt(D, slope * D)} ${steps.slice().reverse().map((km) => pt(km, Math.min(slope * km, flat(ground(mid, km), km)))).join(" ")}" fill="${T.path.unknown}" opacity=".16"/>${axes}
+        <polygon points="${X(0)},${H - B} ${land.map((q) => pt(...q)).join(" ")} ${X(D)},${H - B}" fill="${T.high}" opacity=".85"/>
+        <line x1="${X(0)}" y1="${Y(0)}" x2="${X(D)}" y2="${Y(slope * D)}" stroke="${T.path.direct}" stroke-width="1.5"/>
+        ${mark(s.ideal_km, s.reach_km, T.ideal, true, "even antenna", top + 22)}${mark(s.reach_km, s.ideal_km, T.limit[s.limit], false, "heard to here", top + 8)}
+        ${dots.filter((p) => !p.now).slice(-700).map((p) => `<circle data-p="${pts.indexOf(p)}" cx="${X(p.km).toFixed(1)}" cy="${Y(flat(p.alt, p.km)).toFixed(1)}" r="${p.path === "direct" ? 2.5 : 3.5}" fill="${hex(colour(p))}" opacity="${p.path === "direct" ? 0.6 : 0.95}" style="cursor:pointer"/>`).join("")}
+        ${dots.filter((p) => p.now).map((p) => `<circle cx="${X(p.km)}" cy="${Y(flat(p.alt, p.km))}" r="5" fill="${hex(colour(p))}" stroke="${T.card}" stroke-width="2"/><text x="${X(p.km) + 8}" y="${Y(flat(p.alt, p.km)) - 6}" fill="${T.text}">${esc(p.name)}</text>`).join("")}
+        <circle cx="${X(0)}" cy="${Y(0)}" r="4" fill="${T.text}"/></svg>
+      <div class="muted small">Blue line: the lowest direct line of sight over the skyline. Below it (shaded) nothing arrives directly. Metres above the sea; the curved lines follow the Earth.${above ? ` ${num(above)} points are higher than the picture.` : ""}${relief() ? ` Terrain is known for ${num(relief().radius_km)} km.` : ""}</div>`;
+  }
+  $("r3-point").addEventListener("click", (e) => {
+    if (e.target.id === "r3-cut-near") { cutNear = !cutNear; cutCard(); }
+    if (e.target.id === "r3-cut-close") { cut = null; pointCard(); compassChart(); }
+    if (e.target.dataset.p) choose(pts[e.target.dataset.p]);
+  });
+
   // ---- the compass chart and the words ----
   function compassChart() {
     const el = $("r3-compass");
     if (!data.sectors.length) { el.innerHTML = `<div class="empty">Nothing received here yet.</div>`; return; }
-    const S = 400, C = S / 2, far = Math.max(1, ...data.sectors.map((s) => Math.max(s.reach_km || 0, s.ideal_km || 0))), k = (C - 24) / far;
+    const S = 400, C = S / 2, far = Math.max(1, ...data.sectors.map((s) => Math.max(s.reach_km || 0, s.ideal_km || 0)), ...plannedReach()), k = (C - 24) / far;
     const pt = (deg, km) => `${(C + Math.sin(deg * RAD) * km * k).toFixed(1)},${(C - Math.cos(deg * RAD) * km * k).toFixed(1)}`;
     const arc = (a, b, km) => [0, 1, 2, 3, 4].map((i) => pt(a + (b - a) * i / 4, km)).join(" ");
     const step = far > 250 ? 100 : far > 100 ? 50 : far > 40 ? 20 : 10;
@@ -684,15 +868,18 @@
       marks += `<text x="${C}" y="${C - km * k + 4}" text-anchor="middle" fill="${T.text}" stroke="${T.card}" stroke-width="3" paint-order="stroke">${km}</text>`;
     }
     const before = data.change ? `<polygon points="${data.change.reach_before.map((km, i) => arc(i * 10, i * 10 + 10, km || 0)).join(" ")}" fill="none" stroke="${T.muted}" stroke-width="1.5" stroke-dasharray="2 3"/>` : "";
+    const from = plan && plan.away_km ? at(plan.azimuth, plan.away_km, 0) : [0, 0];
+    const tried = plan ? `<polygon points="${plan.then.high_km.flatMap((km, i) => [0, 1, 2, 3, 4].map((j) => { const q = at((i + j / 4) * 360 / plan.then.high_km.length, km, 0); return `${(C + (q[0] + from[0]) * k).toFixed(1)},${(C - (q[1] + from[1]) * k).toFixed(1)}`; })).join(" ")}" fill="none" stroke="${T.plan}" stroke-width="2"/>` : "";
+    const open = cut === null || !data.sectors[cut] ? "" : `<polygon points="${C},${C} ${arc(data.sectors[cut].from_deg, data.sectors[cut].to_deg, far)}" fill="none" stroke="${T.text}" stroke-width="1.5"/>`;
     el.innerHTML = `<svg viewBox="0 0 ${S} ${S}" role="img" aria-label="Reach in every direction; the table Every direction holds the numbers" style="width:100%;height:auto;font-size:11px;fill:${T.muted}">${rings}
       ${data.sectors.map((s, i) => `<polygon data-i="${i}" points="${C},${C} ${arc(s.from_deg + 0.4, s.to_deg - 0.4, s.reach_km || 0)}" fill="${T.limit[s.limit]}" opacity=".75"/>`).join("")}
-      <polygon points="${data.sectors.map((s) => arc(s.from_deg, s.to_deg, s.ideal_km || 0)).join(" ")}" fill="none" stroke="${T.ideal}" stroke-width="1.5" stroke-dasharray="6 4"/>${before}${marks}
+      <polygon points="${data.sectors.map((s) => arc(s.from_deg, s.to_deg, s.ideal_km || 0)).join(" ")}" fill="none" stroke="${T.ideal}" stroke-width="1.5" stroke-dasharray="6 4"/>${before}${tried}${marks}
       ${[["N", 0], ["E", 90], ["S", 180], ["W", 270]].map(([t, d]) => `<text x="${C + Math.sin(d * RAD) * (C - 9)}" y="${C - Math.cos(d * RAD) * (C - 9) + 4}" text-anchor="middle" style="font-weight:600;font-size:13px" fill="${T.text}">${t}</text>`).join("")}
-      ${data.sectors.map((s, i) => `<polygon data-i="${i}" points="${C},${C} ${arc(s.from_deg, s.to_deg, far)}" fill="transparent" style="cursor:pointer"/>`).join("")}</svg>
+      ${data.sectors.map((s, i) => `<polygon data-i="${i}" points="${C},${C} ${arc(s.from_deg, s.to_deg, far)}" fill="transparent" style="cursor:pointer"/>`).join("")}${open}</svg>
       <div class="small" id="r3-ctip" hidden style="position:absolute;pointer-events:none;background:var(--card);border:1px solid var(--line);border-radius:6px;padding:6px 8px;max-width:240px;box-shadow:0 2px 6px rgb(0 0 0 / .15);left:8px;top:8px"></div>`;
     const used = new Set(data.sectors.map((s) => s.limit));
     patch($("r3-compass-key"), Object.keys(LIMIT).filter((l) => used.has(l)).map((l) => `<span><span class="dot" style="background:${T.limit[l]}"></span>${LIMIT[l]}</span>`).join("") +
-      `<span>dashed: an even antenna here</span>${data.change ? `<span>dotted: ${esc(data.change.label)}</span>` : ""}<span>km</span>`);
+      `<span>dashed: an even antenna here</span>${data.change ? `<span>dotted: ${esc(data.change.label)}</span>` : ""}${plan ? `<span>green line: ${esc(plannedName())}</span>` : ""}<span>km · click a direction for a cut</span>`);
   }
   const compassSector = (e) => { const p = e.target.closest?.("polygon[data-i]"); return p ? data.sectors[p.dataset.i] : null; };
   $("r3-compass").addEventListener("pointermove", (e) => {
@@ -702,8 +889,14 @@
     if (s) tip.innerHTML = `<b>${s.from_deg}-${s.to_deg}° ${compass(s.from_deg + 5)}</b>: ${LIMIT[s.limit]}<br>reaches ${num(s.reach_km)} km${s.ideal_km ? `, an even antenna ${num(s.ideal_km)} km` : ""}<br>terrain rises to ${s.skyline_deg.toFixed(1)}°${s.level_db != null ? `<br>${s.level_db > 0 ? "+" : ""}${s.level_db} dB against the usual level` : ""}`;
   });
   $("r3-compass").addEventListener("pointerleave", () => { const t = $("r3-ctip"); if (t) t.hidden = true; });
-  // A click turns the 3D view that way.
-  $("r3-compass").addEventListener("click", (e) => { const s = data && compassSector(e); if (s) { cam[view].yaw = (s.from_deg + 5) % 360; if (cam[view].pitch > 60) cam[view].pitch = 24; draw(); } });
+  // A click turns the 3D view that way and cuts the land open.
+  function openCut(i) {
+    const s = data.sectors[i];
+    cut = i; cam[view].yaw = (s.from_deg + 5) % 360; if (cam[view].pitch > 60) cam[view].pitch = 24;
+    choosing(null); compassChart(); draw(true);
+  }
+  $("r3-compass").addEventListener("click", (e) => { const s = data && compassSector(e); if (s) openCut(data.sectors.indexOf(s)); });
+  $("r3-table").addEventListener("click", (e) => { if (e.target.dataset.cut) { openCut(+e.target.dataset.cut); $("r3-point").scrollIntoView({block: "nearest"}); } });
 
   function helperBox() {
     const h = data.helper, c = data.change;
@@ -713,6 +906,196 @@
     const tips = h.even_pct == null ? h.tips : h.tips.slice(data.judged.antenna.pattern === "omni" ? 1 : 0);  // the first one says the same as the number
     return `${big}${diff}<ul class="small" style="margin:8px 0;padding-left:18px">${tips.map((t) => `<li style="margin:3px 0">${esc(t)}</li>`).join("")}</ul>`;
   }
+  // ---- another height or place ----
+  function planBox() {
+    const el = $("r3-planned");
+    if (!plan) { el.innerHTML = ""; return; }
+    const p = plan, km2 = (v) => num(v / 1000, v < 20000 ? 1 : 0), pct = (v, was) => (was ? ` <span class="muted">${v >= was ? "+" : "−"}${num(Math.abs(100 * (v - was) / was))} %</span>` : "");
+    const row = (v, name, on, same) => `<tr${on ? ' style="font-weight:600"' : ""}><td>${name}</td><td>${km2(v.high_km2)}${same ? "" : pct(v.high_km2, p.now.high_km2)}</td><td>${km2(v.low_km2)}${same ? "" : pct(v.low_km2, p.now.low_km2)}</td><td>${v.ground_pct == null ? "—" : num(v.ground_pct, 1) + " %"}</td></tr>`;
+    const here = !p.away_km;
+    const turns = p.directions.map((d) => `${(d.to_deg - d.from_deg + 360) % 360 === 0 ? "all round" : `${d.from_deg}-${d.to_deg % 360 || 360}° (${d.toward})`} ${d.km > 0 ? "+" : "−"}${num(Math.abs(d.km))} km`).join(", ");
+    el.innerHTML = `<p style="margin:8px 0" id="r3-verdict2">${esc(p.verdict)}${turns ? ` Airliners: ${esc(turns)}.` : ""}</p>
+      <div style="overflow:auto"><table><tr><th>Antenna at</th><th>Airliners, ${num(p.high_m / 1000, 1)} km up<br><span class="muted">1000 km²</span></th><th>Low aircraft, ${num(p.low_m)} m<br><span class="muted">1000 km²</span></th><th>Ground in sight<br><span class="muted">within ${num(p.radius_km)} km</span></th></tr>
+      ${here ? "" : row(p.now, `${num(p.now.height_m)} m here, as now`, false, true)}${p.ladder.map((v) => row(v, `${num(v.height_m, v.height_m % 1 ? 1 : 0)} m${here ? (v.height_m === p.now.height_m ? ", as now" : "") : " there"}`, v.height_m === p.then.height_m, here && v.height_m === p.now.height_m)).join("")}</table></div>
+      <p class="muted" style="margin:6px 0">${p.share_pct < 100 ? `Counted with the ${p.share_pct} % of the possible range this antenna reaches. ` : ""}Terrain only, in cells of 30 m: walls, trees and roofs beside the antenna are not in it, and a longer cable costs signal.${p.terrain_note ? " " + esc(p.terrain_note) : ""} <button type="button" class="link" id="r3-unplan">Clear</button></p>`;
+  }
+  async function tryPlan() {
+    const text = $("r3-at").value.trim(), here = !text || /^here$/i.test(text), spot = here ? null : window.sdrboxPlace.parse(text), out = $("r3-planned");
+    if (!here && !spot) { out.innerHTML = `<div class="err">Not a place: type coordinates (46.51, 7.02), a locator (JN36) or a map link, or leave it empty.</div>`; return; }
+    const q = new URLSearchParams({height: $("r3-h").value});
+    if (spot) { q.set("lat", spot[0]); q.set("lon", spot[1]); }
+    const done = sdrbox.running($("r3-go"), "Reading the terrain");
+    try {
+      const r = await api(`/api/reception/plan?${q}`);
+      if (r.ok) { plan = await r.json(); planBox(); } else { plan = null; out.innerHTML = `<div class="err">${esc(window.SDRBOX_REPLAY ? "This recorded demo has one comparison only: 15 m, here." : await detail(r))}</div>`; }
+      compassChart(); show(); draw(true);
+    } catch (e) { fail(e); } finally { done(); }
+  }
+  $("r3-try").addEventListener("submit", (e) => { e.preventDefault(); tryPlan(); });
+  $("r3-planned").addEventListener("click", (e) => { if (e.target.id === "r3-unplan") { plan = null; planBox(); show(); draw(true); } });
+  // The hills nearby with the widest view: a table, and numbers in the picture.
+  function spotsBox() {
+    const s = spots;
+    if (!s) { $("r3-spots").innerHTML = ""; return; }
+    const gain = (v) => (v >= 200 ? `${num(1 + v / 100)} times` : `${v >= 0 ? "+" : "−"}${num(Math.abs(v))} %`);
+    $("r3-spots").innerHTML = `<p style="margin:8px 0">The widest views within ${num(s.within_km, s.within_km % 1 ? 1 : 0)} km with the antenna ${num(s.height_m, s.height_m % 1 ? 1 : 0)} m up, against ${num(s.now.height_m, s.now.height_m % 1 ? 1 : 0)} m here. Best for low aircraft first; click a place to compare it.</p>
+      <div style="overflow:auto"><table style="white-space:nowrap"><tr><th></th><th>Place</th><th>Ground m</th><th>Airliners</th><th>Low aircraft</th><th>Ground in sight</th></tr>
+      ${s.spots.map((p, i) => `<tr><td><b>${i + 1}</b></td><td><button type="button" class="link" data-spot="${i}" title="Compare it with the antenna as it stands">${num(p.km, 1)} km ${compass(p.azimuth)}</button></td><td>${num(p.ground_m)}</td><td>${gain(p.high_pct)}</td><td>${gain(p.low_pct)}</td><td>${p.ground_pct == null ? "—" : num(p.ground_pct, 1) + " %"}</td></tr>`).join("")}</table></div>
+      <p class="muted" style="margin:6px 0">Only the terrain is known, not roads, trees, masts or who owns the land.${s.terrain_note ? " " + esc(s.terrain_note) : ""} <button type="button" class="link" id="r3-nospots">Clear</button></p>`;
+  }
+  $("r3-find").addEventListener("click", async () => {
+    if (!$("r3-h").reportValidity()) return;
+    const done = sdrbox.running($("r3-find"), "Searching the hills");
+    try {
+      const r = await api(`/api/reception/spots?${new URLSearchParams({height: $("r3-h").value, within: $("r3-within").value})}`);
+      spots = r.ok ? await r.json() : null; spotsBox();
+      if (!r.ok) $("r3-spots").innerHTML = `<div class="err">${esc(window.SDRBOX_REPLAY ? "This recorded demo has one search only: 15 m, within 5 km." : await detail(r))}</div>`;
+      else {  // the pins are close together: go near
+        look("space"); heights(Math.min(4, fitting()));
+        Object.assign(cam.space, {pitch: 38, zoom: Math.max(1, R / Math.max(8, 2.5 * spots.within_km))});
+      }
+      draw(true);
+    } catch (e) { fail(e); } finally { done(); }
+  });
+  $("r3-spots").addEventListener("click", (e) => {
+    if (e.target.id === "r3-nospots") { spots = null; spotsBox(); draw(); }
+    const p = spots && spots.spots[e.target.dataset.spot];
+    if (!p) return;
+    $("r3-at").value = `${p.lat.toFixed(5)}, ${p.lon.toFixed(5)}`; $("r3-h").value = spots.height_m;
+    tryPlan();
+  });
+  function pickMode(on) {
+    picking = on;
+    $("r3-pick").setAttribute("aria-pressed", on); $("r3-pick").classList.toggle("primary", on);
+    $("r3-pick").textContent = on ? "Click a place in the 3D view" : "Pick in the view";
+    cv.style.cursor = on ? "crosshair" : "grab";
+  }
+  $("r3-pick").addEventListener("click", () => { if (!picking) look("space"); pickMode(!picking); if (picking) $("r3-stage").scrollIntoView({block: "nearest"}); });
+  // The place on the land under the pointer: the closest of many, then refined.
+  function landAt(e) {
+    const r = cv.getBoundingClientRect(), x = e.clientX - r.left, y = e.clientY - r.top;
+    const spot = (a, b) => { const km = Math.hypot(a, b), deg = Math.atan2(a, b) / RAD; return [a, b, (ground((deg + 360) % 360, km) - eye()) / 1000 - drop(km)]; };
+    const off = (a, b) => { const q = project(spot(a, b)); return q && [q[0] - x, q[1] - y, q[2]]; };
+    let best = null;
+    for (let km = 0.5; km < Math.min(300, 1.05 * R); km *= 1.12) for (let deg = 0; deg < 360; deg += 4) {
+      const a = Math.sin(deg * RAD) * km, b = Math.cos(deg * RAD) * km, q = off(a, b), d = q && Math.hypot(q[0], q[1]);
+      if (q && (!best || d < best.d)) best = {a, b, d};
+    }
+    for (let i = 0; best && i < 12; i++) {  // Newton on the two screen distances
+      const {a, b} = best, h = 0.01 + 0.002 * Math.hypot(a, b), q = off(a, b), u = off(a + h, b), v = off(a, b + h);
+      if (!q || !u || !v) break;
+      const m = [(u[0] - q[0]) / h, (v[0] - q[0]) / h, (u[1] - q[1]) / h, (v[1] - q[1]) / h], det = m[0] * m[3] - m[1] * m[2];
+      if (Math.abs(det) < 1e-9) break;
+      const na = a - (m[3] * q[0] - m[1] * q[1]) / det, nb = b - (m[0] * q[1] - m[2] * q[0]) / det, nq = off(na, nb), d = nq && Math.hypot(nq[0], nq[1]);
+      if (!nq || d >= best.d) break;
+      best = {a: na, b: nb, d};
+    }
+    return best && best.d < 25 ? [Math.hypot(best.a, best.b), (Math.atan2(best.a, best.b) / RAD + 360) % 360] : null;
+  }
+  function pickPlace(e) {
+    const p = landAt(e);
+    if (!p) return;
+    pickMode(false);
+    $("r3-at").value = dest(data.home, p[1], p[0]).map((v) => v.toFixed(5)).join(", ");
+    tryPlan();
+  }
+
+  // ---- over time: two small charts under each other's time axis ----
+  function trendBox() {
+    const el = $("r3-trend"), rows = trend ? trend.blocks : [];
+    if (rows.length < 3 || survey) { el.innerHTML = ""; return; }
+    const from = rows[0].start, to = Math.max(...rows.map((r) => r.start + r.days * 86400)), W = Math.max(260, Math.min(440, el.clientWidth || 440)), H = 130, L = 36, B = 20, top = 8;
+    const X = (t) => L + (W - L - 6) * (t - from) / (to - from), day = (t) => new Date(t * 1000).toLocaleDateString(undefined, {day: "numeric", month: "short"});
+    const changes = trend.setups.slice(1).map((s) => `<line x1="${X(s.started)}" x2="${X(s.started)}" y1="${top}" y2="${H - B}" stroke="${T.text}" stroke-dasharray="3 3"><title>${esc(s.label)}</title></line>`).join("");
+    const chart = (title, unit, get, lo, hi, text) => {
+      const Y = (v) => top + (H - B - top) * (1 - (v - lo) / (hi - lo)), some = rows.filter((r) => get(r) != null);
+      if (some.length < 3) return "";
+      const mid = (r) => X(r.start + r.days * 43200);
+      let line = "";
+      some.forEach((r, i) => { line += `${i && some[i - 1].setup === r.setup ? "L" : "M"}${mid(r).toFixed(1)} ${Y(get(r)).toFixed(1)}`; });
+      return `<figure style="margin:0;flex:0 1 ${W}px"><figcaption class="small"><b>${title}</b> <span class="muted">${unit}</span></figcaption><svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${title} over time: ${text(some[0])} on ${day(some[0].start)}, ${text(some.at(-1))} on ${day(some.at(-1).start)}" style="width:100%;height:auto;font-size:11px;fill:${T.muted}">
+        ${[lo, (lo + hi) / 2, hi].map((v) => `<line x1="${L}" x2="${W - 6}" y1="${Y(v)}" y2="${Y(v)}" stroke="${T.line}"/><text x="${L - 4}" y="${Y(v) + 3}" text-anchor="end">${num(v, Math.abs(hi - lo) < 4 ? 1 : 0)}</text>`).join("")}${changes}
+        <path d="${line}" fill="none" stroke="${T.path.direct}" stroke-width="2"/>
+        ${some.map((r) => `<circle cx="${mid(r).toFixed(1)}" cy="${Y(get(r)).toFixed(1)}" r="4" fill="${r.open ? T.card : T.path.direct}" stroke="${T.path.direct}" stroke-width="1.5"><title>${day(r.start)}${r.days > 1 ? `, ${r.days} days` : r.open ? ", still running" : ""}: ${text(r)}, ${num(r.receptions)} receptions</title></circle>`).join("")}
+        <text x="${L}" y="${H - 5}">${day(from)}</text><text x="${W - 6}" y="${H - 5}" text-anchor="end">${day(to - 1)}</text></svg></figure>`;
+    };
+    const deepest = Math.max(3, ...rows.map((r) => Math.abs(r.level_db ?? 0))), widest = Math.max(1, ...rows.map((r) => r.km2 / 1000)), e = 10 ** Math.floor(Math.log10(widest)), roof = [1, 2, 4, 5, 10].map((m) => m * e).find((v) => v >= widest);
+    const text = chart("Level", "dB against the usual one", (r) => r.level_db, -Math.ceil(deepest), Math.ceil(deepest), (r) => `${signed(r.level_db)} dB`) + chart("Area heard", "1000 km²", (r) => r.km2 / 1000, 0, roof, (r) => `${num(r.km2)} km²`);
+    el.innerHTML = `<h3>Over time <span class="sub">${esc(KIND[trend.judged.kind][0].toLowerCase())} on ${esc(trend.judged.device)}, per day, older ones per week and per four weeks${trend.setups.length > 1 ? " · dashed: the antenna was changed" : ""}</span></h3>
+      ${trend.warning ? `<div class="note small warn" id="r3-worse">Since ${day(trend.warning.since)}: ${esc(trend.warning.text)}</div>` : ""}<div style="display:flex;flex-wrap:wrap;gap:8px 18px">${text}</div>`;
+  }
+  let trended = 0;
+  async function loadTrend() {
+    if (Date.now() - trended < 600000 && trend && trend.for === data.setups.length) return;
+    trended = Date.now();
+    const n = data.setups.length, r = await api("/api/reception/trend");
+    trend = r.ok ? {...await r.json(), for: n} : null;
+    trendBox();
+  }
+
+  // ---- what is received right now ----
+  const inView = () => { const r = $("r3-stage").getBoundingClientRect(); return document.visibilityState === "visible" && r.bottom > 0 && r.top < innerHeight && r.width > 0; };
+  let polling = false;
+  async function loadLive() {
+    if (!data || polling || !$("r3-live").checked || (live && !inView() && !document.fullscreenElement)) return;
+    polling = true;
+    try {
+      const r = await api(`/api/reception/live?trail=${live ? 0 : 900}`);
+      if (!r.ok || !$("r3-live").checked) return;
+      const got = await r.json(), old = new Map(live && got.time >= live.time ? live.list.map((p) => [p.id, p]) : []);
+      const spot = ([az, km, alt, path]) => ({path, pos: at(az, km, (alt - eye()) / 1000 - drop(km))});
+      live = {time: got.time, heard: got.heard, list: got.senders.map((q) => {
+        const p = {now: true, id: q.id, name: q.label || q.ident, lat: q.lat, lon: q.lon, alt: q.alt_m, km: q.km, az: q.azimuth, el: q.elevation, n: 1, kind: q.kind, device: q.device, path: q.path, against: q.against_db, lost: q.path === "direct" || q.against_db == null ? null : -q.against_db, ts: q.ts};
+        Object.assign(p, spot([p.az, p.km, p.alt, p.path]));
+        const before = old.get(p.id), last = before && before.trail.at(-1);
+        p.trail = q.trail.length ? q.trail.map(spot) : before ? before.trail : [];
+        if (!last || last.pos[0] !== p.pos[0] || last.pos[1] !== p.pos[1]) p.trail = [...p.trail, {path: p.path, pos: p.pos}].slice(-240);
+        return p;
+      })};
+      if (chosen && chosen.now) chosen = live.list.find((p) => p.id === chosen.id) || chosen;
+      liveWords(); if (gl) points(); draw();
+      if (cut !== null && !chosen) cutCard();
+    } catch (e) { fail(e); } finally { polling = false; }
+  }
+  function liveWords() {
+    const n = {};
+    for (const p of live ? live.list : []) n[p.path] = (n[p.path] || 0) + 1;
+    patch($("r3-now"), !live ? "" : live.list.length ? `Now ${num(live.heard)}: ${Object.keys(PATH_LABEL).filter((k) => n[k]).map((k) => `<span class="dot" style="background:${T.path[k]}"></span>${n[k]} ${PATH_LABEL[k]}`).join(", ")}` : "Nothing with a position in the last minutes");
+  }
+  $("r3-live").addEventListener("change", () => {
+    live = null; liveWords();
+    if ($("r3-live").checked) { if (view !== "space") look("space"); loadLive(); } else { if (chosen && chosen.now) choosing(null); if (gl) points(); draw(); }
+  });
+  setInterval(loadLive, 5000);
+
+  // ---- full screen, and the picture as a file ----
+  if (!document.fullscreenEnabled) $("r3-full").hidden = true;
+  $("r3-full").addEventListener("click", () => (document.fullscreenElement ? document.exitFullscreen() : $("r3-stage").requestFullscreen()).catch(() => {}));
+  document.addEventListener("fullscreenchange", () => {
+    const on = document.fullscreenElement === $("r3-stage");
+    Object.assign($("r3-stage").style, {maxHeight: on ? "none" : "80vh", aspectRatio: on ? "auto" : "16/10", borderRadius: on ? "0" : "8px"});
+    $("r3-full").title = on ? "Leave full screen" : "Full screen";
+    if (on) cv.focus({preventScroll: true});
+    draw();
+  });
+  // Words under it say what it shows; the position of the box is not in it.
+  $("r3-save").addEventListener("click", () => {
+    if (!gl || lost || !data) return;
+    render3d();  // the drawing buffer holds the picture until the next frame
+    const c = document.createElement("canvas"), k = px(), bar = 30 * k, g = c.getContext("2d");
+    c.width = cv.width; c.height = cv.height + bar;
+    g.fillStyle = T.bg; g.fillRect(0, 0, c.width, c.height);
+    g.drawImage(cv, 0, 0); g.drawImage(over, 0, 0, cv.width, cv.height);
+    g.font = `${12 * k}px system-ui, sans-serif`; g.textBaseline = "middle"; g.fillStyle = T.text;
+    const credit = $("r3-attrib").textContent;
+    g.fillText(`sdrbox · ${view === "dome" ? "antenna pattern" : "3D reception map"} · ${DAYS.find(([d]) => d === data.days)?.[1] ?? ""}${data.demo ? " · demo" : ""}${credit ? " · " + credit : ""}`, 10 * k, cv.height + bar / 2, c.width - 20 * k);
+    c.toBlob((blob) => {
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(blob); a.download = `reception-3d-${new Date().toISOString().slice(0, 10)}.png`;
+      a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+    }, "image/png");
+  });
+
   function pathsBox() {
     const sums = {direct: 0, edge: 0, beyond: 0, unknown: 0};
     for (const s of data.sources) for (const k in sums) sums[k] += s.paths[k];
@@ -722,13 +1105,14 @@
     const row = (k) => (sums[k] ? `<tr><td><span class="dot" style="background:${T.path[k]}"></span>${PATH_LABEL[k]}</td><td style="text-align:right">${num(sums[k])}</td><td style="text-align:right">${share(sums[k])} %</td></tr>` : "");
     return `<table>${["direct", "edge", "beyond", "unknown"].map(row).join("")}</table>
       ${data.points.strong ? `<p style="margin:6px 0">${num(data.points.strong)} of those beyond the terrain were at least 10 dB stronger than bending over one ridge allows: reflected off a slope or a building, or carried by a layer of warm air. One receiver cannot tell which. <button class="link" id="r3-best">Show the clearest one</button></p>` : ""}
+      ${data.collecting.air ? `<p class="muted" style="margin:6px 0">Aircraft report heights by air pressure, today ${num(Math.abs(data.collecting.air.at_10km_m))} m too ${data.collecting.air.at_10km_m > 0 ? "low" : "high"} at cruise height. Corrected here from ${num(data.collecting.air.samples)} positions that carried a GPS height too.</p>` : ""}
       ${data.terrain ? "" : `<p class="muted" style="margin:6px 0">Without terrain tiles only the smooth Earth counts as an obstacle.</p>`}`;
   }
   function table() {
     if (!data.sectors.length) return `<tr><td class="empty">Nothing received here yet.</td></tr>`;
     const col = data.change;
     return `<tr><th>Direction</th><th>Receptions</th><th>Senders</th><th>Reach</th><th>Direct reach</th><th>Even antenna</th><th>Terrain allows</th><th>Terrain rises to</th><th>Level</th>${col ? "<th>Against the setup before</th>" : ""}<th>What limits it</th></tr>` + data.sectors.map((s, i) =>
-      `<tr><td>${s.from_deg}-${s.to_deg}° ${compass(s.from_deg + 5)}</td><td>${num(s.n)}</td><td>${s.targets >= 250 ? "250+" : s.targets}</td><td>${num(s.reach_km)} km</td><td>${num(s.direct_km)} km</td><td>${num(s.ideal_km)} km</td><td>${num(s.possible_km)} km</td><td>${s.skyline_deg.toFixed(1)}°</td><td>${s.level_db == null ? "—" : (s.level_db > 0 ? "+" : "") + s.level_db + " dB"}</td>${col ? `<td>${col.by_sector_km[i] == null ? "—" : (col.by_sector_km[i] > 0 ? "+" : "") + num(col.by_sector_km[i]) + " km"}</td>` : ""}<td><span class="dot" style="background:${T.limit[s.limit]}"></span>${LIMIT[s.limit]}</td></tr>`).join("");
+      `<tr><td><button type="button" class="link" data-cut="${i}" title="Cut the land open that way">${s.from_deg}-${s.to_deg}° ${compass(s.from_deg + 5)}</button></td><td>${num(s.n)}</td><td>${s.targets >= 250 ? "250+" : s.targets}</td><td>${num(s.reach_km)} km</td><td>${num(s.direct_km)} km</td><td>${num(s.ideal_km)} km</td><td>${num(s.possible_km)} km</td><td>${s.skyline_deg.toFixed(1)}°</td><td>${s.level_db == null ? "—" : (s.level_db > 0 ? "+" : "") + s.level_db + " dB"}</td>${col ? `<td>${col.by_sector_km[i] == null ? "—" : (col.by_sector_km[i] > 0 ? "+" : "") + num(col.by_sector_km[i]) + " km"}</td>` : ""}<td><span class="dot" style="background:${T.limit[s.limit]}"></span>${LIMIT[s.limit]}</td></tr>`).join("");
   }
   function legend() {
     if (view === "dome") {
@@ -738,9 +1122,12 @@
     }
     const n = {};
     for (const p of pts) n[p.path] = (n[p.path] || 0) + 1;
-    const byKind = $("r3-colour").value === "kind";
-    return Object.keys(PATH_LABEL).filter((k) => n[k]).map((k) => `<label><input type="checkbox" data-path="${k}" ${hidden.has(k) ? "" : "checked"}>${byKind ? "" : `<span class="dot" style="background:${T.path[k]}"></span>`}${PATH_LABEL[k]}</label>`).join("") +
+    const by = $("r3-colour").value, byKind = by === "kind", lit = $("r3-seen").checked && relief();
+    const scale = by !== "level" ? "" : `<span>weaker than usual ${[-12, -6, 0, 6, 12].map((d) => `<span style="display:inline-block;width:18px;height:10px;background:${hex(tint(d))}"></span>`).join("")} stronger (±12 dB, at the same distance)</span><span><span class="dot" style="background:${T.path.unknown}"></span>no level</span>`;
+    return Object.keys(PATH_LABEL).filter((k) => n[k]).map((k) => `<label><input type="checkbox" data-path="${k}" ${hidden.has(k) ? "" : "checked"}>${by !== "path" ? "" : `<span class="dot" style="background:${T.path[k]}"></span>`}${PATH_LABEL[k]}</label>`).join("") +
       (byKind ? data.points.kinds.map((k) => `<span><span class="dot" style="background:${KIND[k][1]}"></span>${KIND[k][0]}</span>`).join("") : "") +
+      scale + (lit ? `<span><span class="dot" style="background:${T.lit}"></span>ground in sight${plan ? " " + esc(plannedName()) : ""}</span><span><span class="dot" style="background:${T.half}"></span>in sight from 300 m above it</span><span><span class="dot" style="background:${T.shade}"></span>hidden</span>` : "") +
+      (plan ? `<span><span class="dot" style="background:${T.plan}"></span>reach ${esc(plannedName())}</span>` : "") +
       ($("r3-cone").checked && data.sectors.length ? `<span class="muted">shaded: space really covered, by what limits it · dashed: an even antenna</span>` : "");
   }
 
@@ -768,8 +1155,11 @@
     patch($("r3-table"), table());
     patch($("r3-legend"), legend());
     $("r3-near").hidden = view === "dome" || !d.terrain;
-    for (const id of ["r3-stretch-box", "r3-colour-box", "r3-cone-box", "r3-map-box"]) $(id).hidden = view === "dome";
+    for (const id of ["r3-stretch-box", "r3-colour-box", "r3-live-box", "r3-cone-box", "r3-seen-box", "r3-map-box"]) $(id).hidden = view === "dome";
     if (!(basemap && basemap.enabled)) $("r3-map-box").hidden = true;
+    if (!d.terrain) $("r3-seen-box").hidden = true;
+    $("r3-plan").hidden = !d.terrain || !!survey;
+    $("r3-kml").hidden = !!survey || !!window.SDRBOX_REPLAY || !pts.length; $("r3-kml").href = `/api/reception/kml?${asked}`;
     patch($("r3-attrib"), view === "space" && basemap && basemap.enabled && $("r3-map").checked && basemap.attribution ? "Map " + basemap.attribution : "");
     $("r3-space").setAttribute("aria-pressed", view === "space"); $("r3-dome").setAttribute("aria-pressed", view === "dome");
     for (const id of ["r3-space", "r3-dome"]) $(id).classList.toggle("primary", $(id).getAttribute("aria-pressed") === "true");
@@ -777,7 +1167,7 @@
   }
   function unpack() {
     const f = Object.fromEntries(data.points.fields.map((n, i) => [n, i])), order = {direct: 0, unknown: 1, edge: 2, beyond: 3}, paths = data.points.paths;
-    pts = data.points.rows.map((r) => ({lat: r[f.lat], lon: r[f.lon], alt: r[f.alt_m], km: r[f.km], az: r[f.azimuth], el: r[f.elevation], n: r[f.n], kind: data.points.kinds[r[f.kind]], device: data.points.devices[r[f.device]], path: paths[r[f.path]], lost: r[f.lost_db], better: r[f.stronger_db], ts: r[f.ts],
+    pts = data.points.rows.map((r) => ({lat: r[f.lat], lon: r[f.lon], alt: r[f.alt_m], km: r[f.km], az: r[f.azimuth], el: r[f.elevation], n: r[f.n], kind: data.points.kinds[r[f.kind]], device: data.points.devices[r[f.device]], path: paths[r[f.path]], lost: r[f.lost_db], better: r[f.stronger_db], against: r[f.against_db], ts: r[f.ts],
       pos: at(r[f.azimuth], r[f.km], (r[f.alt_m] - eye()) / 1000 - drop(r[f.km]))})).sort((a, b) => order[a.path] - order[b.path]);
   }
   let loads = 0;
@@ -806,13 +1196,15 @@
     const moved3 = !data || data.home.lat !== next.home.lat || data.home.lon !== next.home.lon;
     asked = q.toString(); data = next;
     unpack();
-    if (chosen) chosen = pts.find((p) => p.lat === chosen.lat && p.lon === chosen.lon && p.kind === chosen.kind && p.device === chosen.device) || null;
+    if (chosen && !chosen.now) chosen = pts.find((p) => p.lat === chosen.lat && p.lon === chosen.lon && p.kind === chosen.kind && p.device === chosen.device) || null;
+    if (moved3) { plan = spots = null; planBox(); spotsBox(); }
     if (!chosen) { report = null; pointCard(); }
     show(); draw(true);
     if (moved3 || !site || (!site.terrain && data.terrain)) {
       const s = await api("/api/reception/site");
       if (s.ok) { site = await s.json(); unpack(); draw(true); }
     }
+    trendBox(); loadTrend().catch(() => {}); loadLive();
     if (basemap === null) {
       try { basemap = await (await api("/api/basemap")).json(); } catch { basemap = {enabled: false}; }
       show(); draw(true);
@@ -830,6 +1222,10 @@
   $("r3-colour").addEventListener("change", () => { show(); if (gl) points(); draw(); });
   $("r3-cone").addEventListener("change", () => { show(); draw(); });
   $("r3-map").addEventListener("change", () => { show(); draw(true); });
+  $("r3-seen").addEventListener("change", () => {
+    if ($("r3-seen").checked && cam.space.zoom < 2) $("r3-near").click();  // the land is 50 km of 400
+    show(); draw(true);
+  });
   $("r3-legend").addEventListener("change", (e) => {
     const k = e.target.dataset.path;
     if (!k) return;
