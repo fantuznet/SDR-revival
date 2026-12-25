@@ -144,7 +144,7 @@ def fake_helper(monkeypatch, answer=None):
     calls = []
 
     def run(argv, timeout, slot=None, env=None, **kw):
-        calls.append((argv, env))
+        calls.append((argv, env, timeout))
         return answer or {
             "wigle": {"tiles": 9, "asked": 9, "wanted": 9, "networks": 5, "error": None}
         }
@@ -159,7 +159,7 @@ def test_wigle_token_travels_in_the_environment_and_is_not_kept(tmp_path, monkey
     body = {"lat": 46.5, "lon": 7.0, "radius": "5k", "name": "AIDx", "token": "s3cret"}
     r = c.post("/api/rfmap/wigle", json=body, headers=CSRF)
     assert r.status_code == 200, r.text
-    argv, env = calls[0]
+    argv, env, _ = calls[0]
     assert argv[0] == "rfmap-wigle" and "s3cret" not in " ".join(argv)
     assert env == {"WIGLE_API_NAME": "AIDx", "WIGLE_API_TOKEN": "s3cret"}
     assert "s3cret" not in r.text and not (tmp_path / "wigle.json").exists()
@@ -251,6 +251,7 @@ def test_a_register_is_fetched_by_name_only(tmp_path, monkeypatch):
     assert r.status_code == 200 and r.json()["register"]["sites"] == 1
     assert calls[0][0][:2] == ["rfmap-register", "ch-broadcast"]
     assert "46.5" not in " ".join(calls[0][0])  # the box's place is nobody's business
+    assert calls[0][2] >= 900  # the French one is 62 MB, on a slow line
     for bad in ("../x", "", None, "--dir"):
         assert c.post("/api/rfmap/register", json={"id": bad}, headers=CSRF).status_code == 422
     assert len(calls) == 1
@@ -259,8 +260,16 @@ def test_a_register_is_fetched_by_name_only(tmp_path, monkeypatch):
 def test_register_offers_come_with_the_data(tmp_path):
     _, c = app(tmp_path)
     d = c.get("/api/rfmap/data").json()
-    here = {r["id"]: r["here"] for r in d["registers"]}  # the box stands in Switzerland
-    assert here == {"ch-broadcast": True, "ch-mobile": True, "at-broadcast": False}
+    here = {
+        r["id"]: r["here"] for r in d["registers"]
+    }  # the box stands in Switzerland, 25 km from France
+    assert here == {
+        "ch-broadcast": True,
+        "ch-mobile": True,
+        "at-broadcast": False,
+        "gb-radio": False,
+        "fr-transmitters": True,
+    }
 
 
 def test_one_count_at_a_time():

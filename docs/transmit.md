@@ -94,8 +94,44 @@ For playback the estimate covers the recording's entire sample rate.
 
 The preview works in the browser without sending a request, running a DSP
 command or arming the radio. As before, editing an armed form disarms it.
-This diagram does not measure emissions, predict filter images or authorize
-a transmission. The existing checks still run when arming and transmitting.
+This diagram does not measure anything or authorize a transmission: for the
+signal itself see the next section. The existing checks still run when arming and transmitting.
+
+## Preview the signal
+
+An armed request can be looked at before it is sent. **Preview the signal** in
+the armed card runs `sdrdsp tx-test --preview` for exactly that request: the
+same samples that would go to the radio go into a meter instead. No radio is
+opened and no receiver pauses. It needs GNU Radio, as transmitting does, and
+is refused while a transmission is on air.
+
+The card then shows, for the first 10 s (less for a playback above
+2.4 MS/s):
+
+- the spectrum around the signal, 100 dB high, with the width that the band
+  check counts with shaded, and a waterfall with the start at the top;
+- the width that holds 99 % of the power, and how far below the signal
+  everything outside the shaded width adds up to;
+- the peak and average level of the samples, and how far the chosen gain and
+  that average are below the most the radio can send. This is a relative
+  figure: only a power meter tells milliwatts.
+
+These are the numbers handed to the radio. What the radio adds is not in them:
+harmonics, LO leakage, and the noise of the converter, which on the 8-bit
+HackRF is far stronger than any fault of the samples. Calculated for 8 bits,
+its strongest line is 51 to 58 dB below a steady carrier and 66 to 72 dB below
+an FM signal.
+
+### Images of the resamplers
+
+The samples are made at 48 kHz and brought to the radio's rate in steps, which
+can leave faint copies of the signal at multiples of 48 and 240 kHz. The band
+check does not look at them, so they are measured: for CW, NBFM and APRS at 2,
+2.4 and 8 MS/s and for a gadget at 2 MS/s they stay more than 80 dB below the
+signal (about 90 dB, `tests/test_txpreview.py`). That is less than the
+converter adds, so the band check needs no margin for them. This is a
+measurement of the samples; nobody has compared it with a spectrum analyser on
+a real radio yet.
 
 ## Arm, confirm, stop
 
@@ -108,7 +144,7 @@ a transmission. The existing checks still run when arming and transmitting.
    signal and the LO (which leaks) both sit inside one band. A refusal is
    shown under the form.
 2. The armed card shows what will go out: band, LO, length, and the receive
-   stations the guard will pause. Type your callsign and press
+   stations the guard will pause, and [on request the signal itself](#preview-the-signal). Type your callsign and press
    **Transmit** within `arm_seconds` (60 s by default); the button stays
    grey until the callsign matches. One armed request at a time; arming
    again replaces it, and changing the form drops it. Editing the frequency

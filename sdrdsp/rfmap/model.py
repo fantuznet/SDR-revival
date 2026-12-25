@@ -7,7 +7,7 @@ receive frequency:
                      rural, quiet rural) from OpenStreetMap land use, as dB
                      above thermal noise (Fam)
     lines            power lines and electrified railways: corona and arcing
-                     noise, falling with distance and frequency (CISPR 18 trend)
+                     noise, falling with distance and frequency (rough levels, issue #333)
     in-band signals  transmitters whose band covers the frequency, received
                      power with terrain shadowing when a DEM is given
     overload         total power of strong transmitters in any band an SDR
@@ -324,11 +324,11 @@ def _seg_dist(px, py, ax, ay, bx, by) -> np.ndarray:
 
 
 def line_noise_db(kind: str, kv: float, dist_m, freq: float) -> np.ndarray:
-    """Excess noise (dB above thermal) near a power line or electrified railway.
+    """Noise (dB above thermal) near a power line or electrified railway.
 
     Corona and gap discharges radiate an impulsive spectrum falling about
-    20 dB per decade of frequency and roughly with distance^1.6 (CISPR 18
-    trends). Levels are typical fair-weather values; rain raises them.
+    20 dB per decade of frequency. The levels are a rough guess, and too low
+    for power lines on the short-wave bands: issue #333.
     """
     d = np.maximum(np.asarray(dist_m, float), 15.0)
     if kind == "railway":

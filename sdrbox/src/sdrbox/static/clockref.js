@@ -5,7 +5,8 @@
   const box = document.createElement("div");
   box.innerHTML = `<h2>Clock reference</h2>
     <div class="card">
-      <div class="muted small">Probe an idle radio to compare its clock input with the stations file.
+      <div class="muted small">Probe an idle radio to compare its clock input with the stations file. An idle
+        HackRF or Airspy is also read by itself after it was plugged in.
         Saving an expectation changes the comparison and calibration policy only.
         It cannot switch a physical clock, change bias power or establish GPS lock.
         <span id="clk-edit-note"></span></div>
@@ -591,9 +592,29 @@
   }
   $("clk-probe").onclick = () => run();
 
+  // Opening the panel reads idle radios whose last reading is old: a clock
+  // cable can be moved without a replug. The server decides which, if any.
+  let opened = false, asked = false;
+  async function freshen() {
+    if (asked || !opened || !last || pending || sim) return;
+    asked = true;
+    const r = await api("/api/clock/probe?stale=true", {method: "POST"});
+    if (!r.ok || pending || box.contains(document.activeElement)) return;
+    const res = await r.json();
+    if (!res.observed) return;  // nothing was old: leave what is on screen
+    show(res);
+    $("clk-status").textContent = `Read ${res.observed} idle just now, the last reading was old.`;
+  }
+  new IntersectionObserver((seen, watch) => {
+    if (!seen.some(e => e.isIntersecting)) return;
+    watch.disconnect();
+    opened = true;
+    freshen();
+  }).observe(box);
+
   sdrbox.panels.push({ async render() {
     if (pending || loading || box.contains(document.activeElement) || Date.now() - last < 15000) return;
     loading = true;
-    try { await load(); } finally { loading = false; }
+    try { await load(); await freshen(); } finally { loading = false; }
   } });
 })();

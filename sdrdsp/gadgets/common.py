@@ -184,6 +184,7 @@ def radio_blocks(spec_text, freq, rate, gain, block, settings=(), seconds=None):
         from SoapySDR import SOAPY_SDR_CF32, SOAPY_SDR_RX  # type: ignore[import-not-found]
     except ImportError as exc:
         raise GadgetError("a radio needs SoapySDR's Python module (python3-soapysdr)") from exc
+    from .. import gainenv
     from ..devices import bypass_unused_xb200, driver_settings, parse_spec
 
     spec = parse_spec(spec_text)
@@ -194,10 +195,21 @@ def radio_blocks(spec_text, freq, rate, gain, block, settings=(), seconds=None):
     bypass_unused_xb200(dev, spec.kind, freq, dict(settings))
     dev.setSampleRate(SOAPY_SDR_RX, 0, rate)
     dev.setFrequency(SOAPY_SDR_RX, 0, freq)
+
+    def set_stage(name, db):
+        dev.setGain(SOAPY_SDR_RX, 0, name, db)
+
     if gain is None:
         dev.setGainMode(SOAPY_SDR_RX, 0, True)
+        gainenv.after_agc(spec.kind, set_stage)
     else:
-        dev.setGain(SOAPY_SDR_RX, 0, float(gain))
+        gainenv.set_overall(
+            spec.kind,
+            gain,
+            lambda db: dev.setGain(SOAPY_SDR_RX, 0, db),
+            set_stage,
+            known=lambda: dev.listGains(SOAPY_SDR_RX, 0),
+        )
     st = dev.setupStream(SOAPY_SDR_RX, SOAPY_SDR_CF32)
     dev.activateStream(st)
     buf = np.empty(block, np.complex64)

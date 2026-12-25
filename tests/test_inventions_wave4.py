@@ -168,11 +168,46 @@ def test_radio_check_run_and_no_carrier(tmp):
     p = _sigmf(tmp, "carrier", x, rate, centre)
     res = radio_check.run(p, {"ref": str(true)})
     assert res["ppm"] == pytest.approx(1.2, abs=0.05)
-    assert res["checks"]["dc_spike_db"] == "warn" and res["verdict"] == "warn"
+    # The simulated radio has the DC spike of any zero-IF receiver: no fault.
+    assert res["dc_spike_dbfs"] == pytest.approx(-39.4, abs=0.5)
+    assert set(res["checks"].values()) == {"pass"} and res["verdict"] == "pass"
     assert "hint" in radio_check.run(p, {})
     quiet = _sigmf(tmp, "quiet", 1e-3 * np.random.default_rng(1).normal(size=200_000), rate, centre)
     with pytest.raises(ValueError, match="no clear carrier"):
         radio_check.run(quiet, {})
+
+
+def _carrier(level_db, noise=1e-7, dc_db=None, rate=2.5e6, seconds=0.5, seed=1):
+    r = np.random.default_rng(seed)
+    n = int(rate * seconds)
+    x = 10 ** (level_db / 20) * np.exp(2j * np.pi * 200e3 * np.arange(n) / rate)
+    if dc_db is not None:
+        x = x + 10 ** (dc_db / 20)
+    return x + math.sqrt(noise / 2) * (r.normal(size=n) + 1j * r.normal(size=n)), rate
+
+
+@pytest.mark.parametrize(("dc_db", "verdict"), [(-60, "pass"), (-30, "pass"), (-10, "warn")])
+def test_radio_check_counts_the_dc_spike_against_full_scale(dc_db, verdict):
+    # Issue 313: against the noise of one 38 Hz bin every HackRF warned.
+    res = radio_check.check(*_carrier(-20, dc_db=dc_db), 100e6)
+    assert res["dc_spike_dbfs"] == pytest.approx(dc_db, abs=0.5)
+    assert res["checks"]["dc_spike_dbfs"] == res["verdict"] == verdict
+
+
+def test_radio_check_says_what_a_weak_carrier_cannot_show():
+    # The noise, not the radio, sets both figures here: neither a pass nor a warning.
+    res = radio_check.check(*_carrier(-70, noise=1e-6), 100e6)
+    assert res["checks"]["phase_noise_10k"] == res["checks"]["image_rejection_db"] == "unknown"
+    assert res["verdict"] == "incomplete" and "stronger" in res["hint"]
+
+
+def test_radio_check_refuses_a_station_that_carries_sound():
+    rate, n = 2.5e6, 1_250_000
+    sound = np.random.default_rng(2).normal(size=n // 100).repeat(100)
+    phase = 2 * np.pi * np.cumsum(200e3 + 22e3 * sound) / rate
+    noise = _carrier(-200)[0]
+    with pytest.raises(ValueError, match="not a clean carrier"):
+        radio_check.check(0.1 * np.exp(1j * phase) + noise, rate, 100e6)
 
 
 def test_gain_linearity_csv(tmp):

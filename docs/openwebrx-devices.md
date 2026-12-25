@@ -103,7 +103,7 @@ more folders with it, write only the changes to `/etc/sdrbox/openwebrx.yml`:
 ```yaml
 services:
   openwebrx:
-    image: my-openwebrxplus:1.2.133
+    image: my-openwebrxplus:1.2.134
     pull_policy: never          # the image exists only on this box
 ```
 
@@ -289,11 +289,8 @@ openwebrx:
 `sdrbox serve --openwebrx-settings FILE` overrides the path;
 `--no-openwebrx-bridge` turns the bridge off.
 
-A station's `gain` becomes `rf_gain`. Without one, a bladeRF gets a fixed
-30 dB, because a bladeRF 1 with an FPGA image older than 0.7.0 has no
-automatic gain and OpenWebRX+ then gives up on the device.
-`gain: agc` asks for automatic gain anyway. Also, `direct_sampling` (on the station
-or in the device's `options`) becomes the OpenWebRX+ field of the same name.
+A station's `direct_sampling` (or the one in the device's `options`) becomes
+the OpenWebRX+ field of the same name.
 `bias_tee` (on the station, or on the device as `bias_tee:` or the old
 `options: {biastee: true}`) becomes OpenWebRX+'s `bias_tee` field; on an
 Airspy or a HackRF it is written as `false` when off, so a port an earlier
@@ -301,6 +298,46 @@ job left powered is switched off. OpenWebRX+ has no bias tee switch for the
 bladeRF: the bridge refuses `bias_tee: true` there ([bias-tee.md](bias-tee.md)).
 Other device `options` (for example `xb200: auto`) are added to the SoapySDR
 device string.
+
+### Gain
+
+`gain:` and `gain_stages:` on the station become OpenWebRX+'s `rf_gain`. They
+mean the same as in every other station ([gain.md](gain.md)): on an Airspy
+`gain: 14` is step 14 of the linearity preset, and `gain_stages: {LNA: 32,
+VGA: 20, AMP: 0}` sets the stages one by one. An Airspy `gain:` above 21 and
+any `gain:` on a HackRF or bladeRF is the overall gain in dB. From 52 dB
+SoapyHackRF also turns on the HackRF's RF amplifier.
+
+Without either, sdrbox chooses a start that receives something:
+
+| Radio | Start | Why not automatic gain |
+| --- | --- | --- |
+| RTL-SDR | the tuner's automatic gain | |
+| Airspy | linearity step 15 (LNA 9, MIX 6, VGA 11) | It covers LNA and mixer only. The VGA stays where the last program left it, at 0 after power-up, and weak signals are lost |
+| HackRF | LNA 24, VGA 20, amplifier off | The HackRF has none, and SoapyHackRF's own start of 32 dB is low for 8 bits |
+| bladeRF | 30 dB | A bladeRF 1 with an FPGA image older than 0.7.0 refuses it, and OpenWebRX+ gives up on the device |
+
+These starts suit most antennas, not all. If strong broadcast stations appear
+in the wrong place, lower the gain. `gain: agc` asks for automatic gain anyway
+(the HackRF ignores it, with a warning).
+
+### Clock error (ppm)
+
+The device's `ppm:` is applied on every radio. OpenWebRX+ corrects an RTL-SDR
+or an SDRplay in whole ppm. It has no correction for the Airspy, HackRF and
+bladeRF. For those, and for the rest of a ppm, sdrbox moves the tuning of each
+band by the error (`lfo_offset`). A radio locked to a GPS clock needs `ppm: 0`.
+
+### Radios on another computer
+
+A radio on an [edge node](raspberry-pi.md) uses OpenWebRX+'s `soapy_remote`
+type, which has fewer switches than the local ones:
+
+- Direct sampling can't follow the band, so an RTL-SDR Blog V3 offers no HF.
+- The bias tee is set once, when the radio is opened, and only on an Airspy. On
+  other radios sdrbox warns you to switch it on at the other computer.
+- A SpyVerter can't be powered per band. `bias_tee: true` offers HF only,
+  otherwise only the bands above it are offered.
 
 ## Profiles
 
@@ -336,12 +373,17 @@ European allocations, listed by frequency:
 | `satellite` | `wxsat 2m-sat 70cm-sat lband-wx` |
 | `utility` | from the regions: `radiosonde`, `dcf77` (CH), `als162` (FR) |
 
-Each band has edges, a start frequency, a start mode (`am`, `nfm`, `wfm`,
-`usb`, `lsb`) and a tuning step; OpenWebRX+'s decoders (FT8, packet, AIS,
-ADS-B, DAB, ...) are chosen in the receiver. A profile under `openwebrx:
+Each band has edges, a start frequency, a start mode and a tuning step.
+`aprs`, `acars`, `dab` and `adsb` start with their decoder on. The other
+decoders (FT8, AIS, ISM, ...) are chosen in the receiver. An OpenWebRX+ of your
+own may lack one of these decoders, and its page then can't open the band: set
+`start_mod: nfm` for it under `openwebrx: profiles:`. OpenWebRX+ keeps the
+frequency and mode you listen to when the next band also shows that frequency,
+so `aprs` opened after `2m` can stay on 145.5 MHz. A profile under `openwebrx:
 profiles:` may add `group:` to join a group. For each device sdrbox picks
 the smallest of the device's good sample rates that covers the band (at most
-10 MS/s, which a small box can still compute waterfalls for). A band wider
+10 MS/s, which a small box can still compute waterfalls for). A station's
+`rate:` lowers that limit, for a slow computer or network. A band wider
 than that is covered around the start frequency, kept inside the band
 edges. On a radio that does 10 MS/s, `fm-low`, `fm` and `fm-high` together
 cover 87.5-108 MHz, and `airband` with `airband-high` and `acars` covers
@@ -349,13 +391,14 @@ cover 87.5-108 MHz, and `airband` with `airband-high` and `acars` covers
 `center` and `rate`. Any other key in a profile (`initial_squelch_level`,
 `waterfall_levels`, ...) is copied into OpenWebRX+ as it is.
 
-On a bladeRF, sdrbox tunes beside the frequency a band opens on. The radio
-adds a constant (a DC offset) at its centre, which hides weak signals there.
+On a bladeRF and a HackRF, sdrbox tunes beside the frequency a band opens on.
+These radios add a constant (a DC offset) at their centre, which hides weak
+signals there.
 Where the band is narrow enough, the centre sits outside it, else 250 kHz away.
 `ism433` samples at 4 MS/s for this. `adsb`, `dab` and `fm-low` fill the whole
 view and stay centred. A `center` you set is kept.
 
-Take your time when browsing many bands. OpenWebRX+ (1.2.133) counts band
+Take your time when browsing many bands. OpenWebRX+ (1.2.134) counts band
 changes less than 10 seconds apart, and four or five quick ones in a row make
 it treat you as a robot: it bans your address for 12 hours. Restarting the
 container lifts the ban. On a receiver that only you can reach, you can turn
@@ -384,10 +427,18 @@ applies to every band of that station.
 | Device | `type` written | `device` written | Rates used | Reaches |
 | --- | --- | --- | --- | --- |
 | RTL-SDR Blog V3, NooElec NESDR | `rtl_sdr` | the serial, e.g. `00000002` | 1.024, 2.048, 2.4 MS/s | 24 MHz-1.766 GHz; HF on the Blog V3 with `options: {direct_sampling: 2}` on the device (set on the HF bands only) |
-| Airspy R2 / Mini | `airspy` | `serial=<hex serial>` | 2.5, 10 MS/s | 24 MHz-1.8 GHz; HF only with `upconverter: spyverter` on the device |
+| Airspy R2 / Mini | `airspy` | `serial=<hex serial>` | R2: 2.5, 10 MS/s. Mini: 3, 6 MS/s with `rate: 6M` on the station | 24 MHz-1.8 GHz; HF only with `upconverter: spyverter` on the device |
 | bladeRF x115 | `bladerf` | `serial=...,xb200=auto` | 2, 4, 5, 10 MS/s | 300 MHz-3.8 GHz; down to 60 kHz with the XB-200 (`options: {xb200: auto}`) |
 | HackRF + PortaPack | `hackrf` | `serial=...` | 2, 4, 8, 10 MS/s | 1 MHz-6 GHz; usually kept `free` for SDR++ and TX, PortaPack in HackRF mode |
 | Airspy HF+, SDRplay | `airspyhf`, `sdrplay` | `serial=...` | per device | Not in this box, but rendered if added |
+
+An Airspy Mini needs `rate: 6M` (or `3M`) on its station. sdrbox can't tell it
+from an R2, and a Mini given an R2's rate keeps its old one without a word: every
+frequency on the page is then wrong.
+
+CI checks every band of every radio type above against the pinned OpenWebRX+
+(`scripts/ci/owrx-profiles.py`): field names, sample rates, tuning steps, start
+modes and device types.
 
 The field names and type names come from the OpenWebRX+ source
 (`owrx/source/*.py` and `owrx/config/` in

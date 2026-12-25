@@ -34,7 +34,6 @@ CHANNEL_RATE = 48_000  # what each signal is brought to
 MAX_SIGNALS = 64
 THRESHOLD_DB = 8.0
 GAP_RATIO = 10 ** (-4 / 10)  # the gaps beside a 12.5 kHz channel are 4 dB down
-MIN_SPACING_HZ = 9_000
 SEGMENTS = 64  # looks at the spectrum, spread over the recording
 FRAMES = 8  # FFT frames in each
 MAX_STACK = 1 << 22  # samples transformed at once while cutting signals out (32 MB)
@@ -172,17 +171,20 @@ def _smooth(power: np.ndarray, width: int) -> np.ndarray:
     return np.convolve(power, np.ones(width) / width, mode="same")
 
 
-def signals(power: np.ndarray, bin_hz: float) -> list[tuple[float, float]]:
+def signals(
+    power: np.ndarray, bin_hz: float, half_hz: float = CHANNEL_HALF_HZ
+) -> list[tuple[float, float]]:
     """[(offset Hz, dB over the noise)] of narrow signals, strongest first.
 
-    A 12.5 kHz channel leaves gaps 6.25 kHz to either side of its centre,
-    even between two occupied neighbours. Wider signals fill them.
+    A 12.5 kHz channel leaves gaps 6.25 kHz (`half_hz`) to either side of its
+    centre, even between two occupied neighbours. Wider signals fill them.
     """
     n = len(power)
-    wide = _smooth(power, max(1, round(8_000 / bin_hz)))
-    narrow = _smooth(power, max(1, round(4_000 / bin_hz)))
+    wide = _smooth(power, max(1, round(1.28 * half_hz / bin_hz)))
+    narrow = _smooth(power, max(1, round(0.64 * half_hz / bin_hz)))
     floor = float(np.median(wide)) or 1e-30
-    gap, edge = round(6_250 / bin_hz), math.ceil(CHANNEL_HALF_HZ / bin_hz)
+    gap = round(half_hz / bin_hz)
+    edge = math.ceil(half_hz / bin_hz)
     at = np.arange(edge, n - edge)
     level = wide[at]
     loud = level >= floor * 10 ** (THRESHOLD_DB / 10)
@@ -191,7 +193,7 @@ def signals(power: np.ndarray, bin_hz: float) -> list[tuple[float, float]]:
     found = at[loud & below & above]
     kept: list[int] = []
     for i in found[np.argsort(-wide[found], kind="stable")]:
-        if all(abs(int(i) - k) * bin_hz >= MIN_SPACING_HZ for k in kept):
+        if all(abs(int(i) - k) * bin_hz >= 1.44 * half_hz for k in kept):
             kept.append(int(i))
             if len(kept) > MAX_SIGNALS:
                 break

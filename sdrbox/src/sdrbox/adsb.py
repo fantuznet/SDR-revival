@@ -43,6 +43,7 @@ from pathlib import Path
 from . import config as cfg
 from . import oscompat
 from .adsbcompare import Comparison, format_table
+from .adsbmap import MapWatch
 from .commands import BEAST_PORT, FEEDER_PORT, beast_port, live_json_dir, location_of
 from .fileio import FileBoundaryError, read_json_object
 from .processio import OutputLineTooLong, bounded_output_lines
@@ -50,6 +51,7 @@ from .processio import OutputLineTooLong, bounded_output_lines
 ADSB_DECODERS = ("readsb", "dump1090")
 MAP_PORT = 8078
 HUB_IN_PORT = 30004
+STABLE_S = 600.0  # a merged readsb that ran this long starts again quickly
 HUB_NAME = "adsb-merged"  # its aircraft.json: live_json_dir(settings, HUB_NAME)
 # Radios a local ADS-B decoder can drive (commands._readsb / _dump1090).
 ADSB_DRIVERS = ("rtlsdr", "airspy", "hackrf", "bladerf")
@@ -377,12 +379,15 @@ class Hub:
         self.problem: str | None = None
         self.exit_reason: str | None = None  # readsb's own words, last exit
         self._next_try = 0.0
+        self._failures = 0  # in a row: how long to wait before the next try
 
     @property
     def running(self) -> bool:
         return self.proc is not None and self.proc.poll() is None
 
     def ensure(self, now: float) -> None:
+        if self.running and now - self.started_at > STABLE_S:
+            self._failures = 0
         if self.running or now < self._next_try:
             return
         if self.proc is not None:  # it exited: back off, then try again
@@ -396,8 +401,9 @@ class Hub:
                 flush=True,
             )
             self.restarts += 1
+            self._failures += 1
             self.proc = None
-            self._next_try = now + min(60.0, 2.0 * 2 ** min(self.restarts, 5))
+            self._next_try = now + min(60.0, 2.0 * 2 ** min(self._failures, 5))
             return
         if shutil.which(self.argv[0]) is None:
             self.problem = f"{self.argv[0]} is not installed (sudo scripts/06-adsb.sh)"
@@ -559,6 +565,8 @@ def make_extension(args, config, manager):
             self.idle_since = 0.0
             self._stop = threading.Event()
             self._thread: threading.Thread | None = None
+            self.map = MapWatch(MAP_PORT)
+            self._map_thread: threading.Thread | None = None
             self._lock = threading.Lock()
             self.report: dict = self.comparison.report(time.time())
             self.errors = 0
@@ -648,15 +656,37 @@ def make_extension(args, config, manager):
                 except Exception:
                     self.errors += 1
 
+        def merged_messages(self) -> float | None:
+            """What the merged readsb has received since it started."""
+            doc = read_json(live_json_dir(manager.settings, HUB_NAME) / "aircraft.json")
+            count = (doc or {}).get("messages")
+            return count if isinstance(count, int | float) else None
+
+        def _watch_map(self) -> None:
+            # Its own thread: a slow web server must not delay the merged readsb.
+            while not self._stop.wait(2.0):
+                try:
+                    self.map.poll(
+                        time.time(), lambda: self.merged_messages() if self.running() else None
+                    )
+                except Exception:
+                    self.errors += 1
+
         def start(self) -> None:
             assign_slots(manager.config, manager.settings)
+            if not self.simulated:
+                self._map_thread = threading.Thread(
+                    target=self._watch_map, name="adsb-map", daemon=True
+                )
+                self._map_thread.start()
             self._thread = threading.Thread(target=self._loop, name="adsb-merge", daemon=True)
             self._thread.start()
 
         def stop(self) -> None:
             self._stop.set()
-            if self._thread:
-                self._thread.join(5)
+            for thread in (self._thread, self._map_thread):
+                if thread:
+                    thread.join(5)
             with self._lock:
                 if self.hub is not None:
                     self.hub.stop()
@@ -671,19 +701,31 @@ def make_extension(args, config, manager):
             return "running" if self.hub.running else "restarting"
 
         def status(self) -> dict:
-            return {"hub": self.hub_state(), "receivers": len(self.report["receivers"])}
+            return {
+                "hub": self.hub_state(),
+                "map": self.map_report()["state"],
+                "receivers": len(self.report["receivers"]),
+            }
+
+        def map_report(self) -> dict:
+            report = self.map.report()
+            return {**report, "state": "simulated"} if self.simulated else report
 
         def health(self) -> list:
             from .health import Result
 
+            results = []
+            problem = None if self.simulated else self.map.problem()
+            if problem:
+                results.append(Result("adsb", "aircraft map", "WARN", problem))
             state = self.hub_state()
             if state in ("idle", "simulated", "running"):
-                return []
+                return results
             hub = self.hub
             detail = (hub.problem if hub else None) or "the merged readsb keeps exiting"
             if hub and not hub.problem and hub.exit_reason:
                 detail += f": {hub.exit_reason}"
-            return [Result("adsb", "merged readsb", "WARN", detail)]
+            return [*results, Result("adsb", "merged readsb", "WARN", detail)]
 
         def payload(self) -> dict:
             with self._lock:
@@ -697,6 +739,7 @@ def make_extension(args, config, manager):
                         "map_port": MAP_PORT,
                         **({"detail": self.hub.summary()} if self.hub else {}),
                     },
+                    "map": {**self.map_report(), "problem": self.map.problem()},
                     "ports": ports,
                     "stations": [st.name for st in adsb_stations(manager.config)],
                 }

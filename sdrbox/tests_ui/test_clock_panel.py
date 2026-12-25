@@ -118,7 +118,7 @@ def test_probe_only_selected_receiver_and_save_policy(page):  # noqa: F811
 
     def fixture(route):
         url = route.request.url
-        probe = "/probe" in url
+        probe = "/probe" in url and "stale" not in url  # not the panel's own question
         if probe:
             observations.append(url)
         if "/expectation" in url:
@@ -182,9 +182,42 @@ def test_clock_table_and_page_order_on_a_phone(page):  # noqa: F811
     assert "Comparison" in cells.nth(4).evaluate("e => getComputedStyle(e, '::before').content")
 
 
+def test_opening_the_panel_reads_what_is_old_once(page):  # noqa: F811
+    asked = []
+
+    def fixture(route):
+        if route.request.method == "POST":
+            asked.append(route.request.url)
+        row = {
+            "name": "r2",
+            "driver": "airspy",
+            "clock": "external",
+            "agrees": True if asked else None,
+            "reading": {
+                "serial": "1",
+                "live": bool(asked),
+                "why_old": "",
+                "state_text": "external",
+            },
+        }
+        route.fulfill(json={"devices": [row], "observed": len(asked), "limits": {"gpsd": ""}})
+
+    page.route("**/api/clock**", fixture)
+    log_in(page)
+    go(page, "spectrum")
+    page.wait_for_timeout(1500)
+    assert asked == []  # the panel is further down: nobody looks at it yet
+    show(page, "#clk-probe")
+    expect(page.locator("#clk-status")).to_contain_text("Read 1 idle just now", timeout=20000)
+    page.locator("#p-rf-map").scroll_into_view_if_needed()
+    show(page, "#clk-probe")
+    page.wait_for_timeout(1500)
+    assert len(asked) == 1 and asked[0].endswith("/api/clock/probe?stale=true")
+
+
 def test_old_comparison_carries_its_time(page):  # noqa: F811
     def fixture(route):
-        live = "/probe" in route.request.url
+        live = "/probe?device" in route.request.url  # not the panel's own question
         reading = {
             "serial": "1",
             "state": "crystal",

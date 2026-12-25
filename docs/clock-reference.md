@@ -5,9 +5,16 @@ its expected input. Select **Probe** beside one radio, or **Probe idle
 radios** to check the configured local receivers in sequence. The dashboard
 counts new readings and labels older results with their time. A skipped or
 failed check cannot validate the previous observation. After a radio is
-plugged in again its state is **unknown** until the next probe, and a
+plugged in again its state is **unknown** until the next reading, and a
 comparison based on an older reading carries its time, such as
 **did not match at 01:19:47**. Probe again after connecting a clock cable.
+
+The service reads a HackRF or an Airspy by itself about 20 seconds after it
+appears, if no program has it open. It tries twice, then leaves it to the
+**Probe** button. Opening the panel also reads the ones whose last reading is
+more than 10 minutes old. A bladeRF is only read when you press the button,
+because that opens its command line tool. `sdrbox serve --no-clock-watch`
+switches the reading after plugging in off.
 
 The receiver, GPS-disciplined oscillator (GPSDO) and GNSS receiver provide
 different evidence. A signal at an input cannot establish its frequency
@@ -455,7 +462,7 @@ The periodic health check uses these readings. A radio whose last reading (at mo
 | Endpoint | What it does |
 | --- | --- |
 | `GET /api/clock` | Each configured HackRF, Airspy and bladeRF with its last reading, whether it is busy, and whether it agrees with `clock:`. Also gpsd, kernel PPS, USB devices and these limits. `proof` is each radio's last measurement against DAB+, a carrier or GPS, with its `verdict`. `measure` is empty when the radio can be measured now, else the reason. Opens no radio. |
-| `POST /api/clock/probe` | Checks idle configured radios, or one with `?device=airspy`. A concurrent probe gets 409. The response counts new readings in `observed`. |
+| `POST /api/clock/probe` | Checks idle configured radios, or one with `?device=airspy`. With `?stale=true` only a HackRF or Airspy without a reading from the last 10 minutes. A concurrent probe gets 409. The response counts new readings in `observed`. |
 | `POST /api/clock/expectation` | With editing enabled, send JSON containing `device`, `serial`, `previous` and `clock` after a successful probe. Both clock values must be `internal` or `external`. |
 | `POST /api/gpsdo/telemetry` | Send the clock's USB `serial` for a passive satellite sample. Add `"ask": true` to explicitly poll a compatible receiver once with editing enabled. The optional field must be a JSON boolean. Both modes share a five-second cooldown (429). A busy reader returns 409. |
 | `POST /api/gpsdo/settings` | With editing enabled, change a Leo Bodnar clock: JSON with any of `f1`, `f2` (frequencies such as `"10M"`), `out1`, `out2` (true or false), `drive_ma`, plus optional `serial`, `dry_run`, `confirm_drive` and `only_clock`. A shared drive change on a configured feed requires `confirm_drive: true`. A clock without a usable serial requires `only_clock: true`. Refused with 422 when the plan is impossible or `gpsdo: feeds:` protects the output. |

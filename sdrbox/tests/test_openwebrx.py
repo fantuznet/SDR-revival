@@ -62,22 +62,26 @@ def test_fit_fixed_values():
     assert ow.fit(prof, ow.DEVICE_TYPES["hackrf"]) == (100_000_000, 1_000_000)
 
 
-def test_fit_keeps_a_bladerf_off_its_own_dc_offset():
+def test_fit_keeps_a_zero_if_radio_off_its_own_dc_offset():
     blade, airspy = ow.DEVICE_TYPES["bladerf"], ow.DEVICE_TYPES["airspy"]
+    hackrf = ow.DEVICE_TYPES["hackrf"]
     assert ow.fit(ow.CATALOGUE["aprs"], blade) == (144_910_000, 2_000_000)  # outside the band
     assert ow.fit(ow.CATALOGUE["ism433"], blade) == (434_170_000, 4_000_000)  # 2 MS/s: no room
+    assert ow.fit(ow.CATALOGUE["aprs"], hackrf) == (144_910_000, 2_000_000)
+    assert ow.fit(ow.CATALOGUE["40m"], hackrf) == (7_300_000, 2_000_000)
     assert ow.fit(ow.CATALOGUE["aprs"], airspy)[0] == 144_800_000
     fixed = ow.Profile("x", "X", 1, 2, 1, "am", 1, center=100_000_000)
     assert ow.fit(fixed, blade)[0] == 100_000_000  # chosen by the user
-    for prof in ow.CATALOGUE.values():
-        # fm-low fills the whole view; ADS-B and DAB+ are wider than a shift.
-        if prof.center is not None or prof.id in ("fm-low", *ow.DC_WIDE):
-            continue
-        center, rate = ow.fit(prof, blade)
-        assert abs(center - prof.start_freq) >= 100_000, prof.id
-        if prof.high - prof.low <= rate * 0.9:  # still the whole band
-            assert center - rate * 0.45 <= prof.low, prof.id
-            assert prof.high <= center + rate * 0.45, prof.id
+    for dtype in (blade, hackrf):
+        for prof in ow.CATALOGUE.values():
+            # fm-low fills the whole view; ADS-B and DAB+ are wider than a shift.
+            if prof.center is not None or prof.id in ("fm-low", *ow.DC_WIDE):
+                continue
+            center, rate = ow.fit(prof, dtype)
+            assert abs(center - prof.start_freq) >= 100_000, prof.id
+            if prof.high - prof.low <= rate * 0.9:  # still the whole band
+                assert center - rate * 0.45 <= prof.low, prof.id
+                assert prof.high <= center + rate * 0.45, prof.id
 
 
 def test_catalogue_is_sane_on_every_device():
@@ -348,16 +352,168 @@ def test_render_bladerf_keeps_a_custom_band_at_the_tuning_limit():
     assert entry["profiles"]["edge"]["center_freq"] == 3_799_800_000
 
 
-def test_render_bladerf_starts_with_a_fixed_gain():
-    # No gain means AGC to the connector, which an old bladeRF FPGA refuses.
-    def gain(match="bladerf", dev=BLADE, **kw):
-        st, spec = station({"driver": match}, **owrx(["70cm"], **kw))
-        return ow.render_device(st, spec, dev, ow.BridgeConfig())[0].get("rf_gain")
+def rendered(driver, profiles=("70cm",), options=None, dev=None, **kw):
+    dev = dev or {"airspy": AIRSPY, "rtlsdr": RTL, "bladerf": BLADE}.get(driver)
+    spec_only = {k: kw.pop(k) for k in ("ppm", "bias_tee") if k in kw}
+    conf = cfg.parse(
+        {
+            "devices": {
+                "dev": {"match": {"driver": driver}, "options": options or {}, **spec_only}
+            },
+            "stations": {"s": {"device": "dev", **owrx(list(profiles), **kw)}},
+        }
+    )
+    dev = dev or Device(driver, "1")
+    return ow.render_device(conf.stations["s"], conf.devices["dev"], dev, ow.BridgeConfig())
 
-    assert gain() == ow.BLADERF_GAIN == 30
-    assert gain(gain=42) == 42
-    assert gain(gain="agc") is None
-    assert gain("airspy", AIRSPY) is None
+
+def test_radios_without_a_useful_agc_start_with_a_fixed_gain():
+    # No gain means AGC to the connector. An old bladeRF FPGA refuses it, a
+    # HackRF has none, and an Airspy's leaves the VGA at 0.
+    assert rendered("bladerf")[0]["rf_gain"] == ow.BLADERF_GAIN == 30
+    assert rendered("hackrf")[0]["rf_gain"] == "AMP=0,LNA=24,VGA=20"
+    assert rendered("airspy")[0]["rf_gain"] == "LNA=9,MIX=6,VGA=11"
+    assert "rf_gain" not in rendered("rtlsdr")[0]  # its tuner AGC works
+
+
+def test_gain_agc_is_honoured_where_the_radio_has_one():
+    for driver in ("bladerf", "airspy", "rtlsdr"):
+        entry, _ = rendered(driver, gain="agc")
+        assert "rf_gain" not in entry, driver
+    entry, warnings = rendered("hackrf", gain="agc")
+    assert entry["rf_gain"] == "AMP=0,LNA=24,VGA=20"
+    assert any("no automatic gain" in w for w in warnings)
+    _, warnings = rendered("airspy", gain="agc")
+    assert any("VGA" in w for w in warnings)
+
+
+def test_an_airspy_gain_is_the_same_preset_step_as_in_every_other_station():
+    assert rendered("airspy", gain=14)[0]["rf_gain"] == "LNA=9,MIX=6,VGA=10"
+    assert rendered("airspy", gain=30)[0]["rf_gain"] == 30  # more than the preset has: a sum
+    assert rendered("bladerf", gain=42)[0]["rf_gain"] == 42
+
+
+@pytest.mark.parametrize(
+    ("driver", "stages", "want"),
+    [
+        ("hackrf", {"LNA": 32, "VGA": 20, "AMP": 14}, "AMP=14,LNA=32,VGA=20"),
+        ("airspy", {"preset": "linearity", "step": 14}, "LNA=9,MIX=6,VGA=10"),
+        ("bladerf", {"lna": 6, "rxvga1": 30, "rxvga2": 9}, "lna=6,rxvga1=30,rxvga2=9"),
+        ("rtlsdr", {"TUNER": 33.8}, 33.8),
+        ("sdrplay", {"IFGR": 40, "RFGR": 2}, "IFGR=40,RFGR=2"),
+    ],
+)
+def test_gain_stages_reach_openwebrx(driver, stages, want):
+    assert rendered(driver, gain_stages=stages)[0]["rf_gain"] == want
+
+
+@pytest.mark.parametrize(
+    ("driver", "stages"),
+    [("hackrf", {"MIX": 3}), ("hackrf", {"LNA": 99}), ("sdrplay", {"IFGR,x=1": 3})],
+)
+def test_gain_stages_a_radio_does_not_have_are_refused(driver, stages):
+    with pytest.raises(ow.RenderError, match="gain"):
+        rendered(driver, gain_stages=stages)
+
+
+def test_ppm_is_applied_by_retuning_where_openwebrx_cannot_correct():
+    # OpenWebRX+ has no ppm field for these, so the correction moves the tuning.
+    for driver in ("airspy", "hackrf", "bladerf"):
+        entry, _ = rendered(driver, ppm=2.0)
+        assert "ppm" not in entry, driver
+        prof = entry["profiles"]["70cm"]
+        assert prof["lfo_offset"] == pytest.approx(-prof["center_freq"] * 2e-6, abs=1), driver
+
+
+def test_ppm_through_a_converter_counts_the_radio_not_the_converter():
+    conf = cfg.parse(
+        {
+            "devices": {
+                "dev": {"match": {"driver": "airspy"}, "upconverter": "spyverter", "ppm": 1.0}
+            },
+            "stations": {"s": {"device": "dev", **owrx(["40m", "2m"])}},
+        }
+    )
+    entry, _ = ow.render_device(conf.stations["s"], conf.devices["dev"], AIRSPY, ow.BridgeConfig())
+    assert entry["profiles"]["40m"]["lfo_offset"] == 120_000_000 - 127  # tuned to 127.1 MHz
+    assert entry["profiles"]["2m"]["lfo_offset"] == -145
+
+
+def test_ppm_on_an_rtl_keeps_the_part_openwebrx_would_round_away():
+    entry, _ = rendered("rtlsdr", ppm=1.4)
+    prof = entry["profiles"]["70cm"]
+    assert entry["ppm"] == 1
+    assert prof["lfo_offset"] == pytest.approx(-prof["center_freq"] * 0.4e-6, abs=1)
+    entry, _ = rendered("rtlsdr", ppm=2)
+    assert entry["ppm"] == 2 and "lfo_offset" not in entry["profiles"]["70cm"]
+    # A key only some bands have would be sent to the radio as "None" on a switch.
+    entry, _ = rendered("rtlsdr", ["40m", "70cm"], {"direct_sampling": "2"}, ppm=0.04)
+    assert all("lfo_offset" in p for p in entry["profiles"].values())
+
+
+def remote_radio(driver):
+    return Device(driver, "7", extra=(("node", "pi"), ("remote", "tcp://192.0.2.7:55132")))
+
+
+def test_a_remote_rtl_offers_no_band_that_needs_direct_sampling():
+    # OpenWebRX+'s SoapyRemote source has no direct_sampling field: HF was noise.
+    entry, warnings = rendered(
+        "rtlsdr", ["ham"], {"direct_sampling": "2"}, dev=remote_radio("rtlsdr")
+    )
+    assert "40m" not in entry["profiles"] and "2m" in entry["profiles"]
+    assert all("direct_sampling" not in p for p in entry["profiles"].values())
+    _, warnings = rendered(
+        "rtlsdr", ["40m", "2m"], {"direct_sampling": "2"}, dev=remote_radio("rtlsdr")
+    )
+    assert any("'40m'" in w and "network" in w for w in warnings)
+
+
+def test_a_remote_airspy_gets_its_bias_tee_when_it_is_opened():
+    # No bias_tee field either. SoapyAirspy takes the setting in the device string.
+    entry, warnings = rendered("airspy", dev=remote_radio("airspy"), bias_tee=True)
+    assert "bias_tee" not in entry and entry["device"] == "serial=7,biastee=true"
+    assert warnings == []
+    entry, _ = rendered("airspy", dev=remote_radio("airspy"))
+    assert entry["device"] == "serial=7,biastee=false"
+
+
+@pytest.mark.parametrize(("bias", "got"), [(None, "2m"), (False, "2m"), (True, "40m")])
+def test_a_remote_spyverter_offers_the_bands_its_power_allows(bias, got):
+    # Its power (the bias tee) cannot follow the band over the network. Powered,
+    # the SpyVerter passes HF only. Unpowered, it passes VHF only.
+    st, spec = spyverter_station(["40m", "2m"], **({} if bias is None else {"bias_tee": bias}))
+    entry, warnings = ow.render_device(st, spec, remote_radio("airspy"), ow.BridgeConfig())
+    assert list(entry["profiles"]) == [got]
+    assert all("bias_tee" not in p for p in entry["profiles"].values())
+    assert any("left out" in w and "bias_tee" in w for w in warnings)
+
+
+@pytest.mark.parametrize("driver", ["hackrf", "rtlsdr"])
+def test_a_remote_bias_tee_openwebrx_cannot_switch_is_reported(driver):
+    entry, warnings = rendered(driver, dev=remote_radio(driver), bias_tee=True)
+    assert "bias_tee" not in entry
+    assert any("bias tee" in w for w in warnings)
+
+
+def test_a_station_rate_is_the_widest_view():
+    entry, _ = rendered("hackrf", ["70cm", "2m"], rate="4M")
+    assert entry["profiles"]["70cm"]["samp_rate"] == 4_000_000
+    entry, warnings = rendered("hackrf", rate="1M")
+    assert entry["profiles"]["70cm"]["samp_rate"] == 2_000_000
+    assert any("rate" in w and "2 MHz" in w for w in warnings)
+
+
+def test_a_mini_rate_gives_an_airspy_the_minis_rates():
+    # An Airspy Mini has 3 and 6 MS/s and ignores the R2's rates without a word.
+    entry, _ = rendered("airspy", ["70cm", "2m"], rate="6M")
+    assert entry["profiles"]["70cm"]["samp_rate"] == 6_000_000
+    assert entry["profiles"]["2m"]["samp_rate"] == 3_000_000
+
+
+def test_one_purpose_bands_open_with_their_decoder_on():
+    got = {p: ow.CATALOGUE[p].start_mod for p in ("aprs", "adsb", "dab", "acars")}
+    assert got == {"aprs": "packet", "adsb": "adsb", "dab": "dab", "acars": "acars"}
+    assert not any("pick" in p.name for p in ow.CATALOGUE.values())
 
 
 def test_render_options_antenna_ppm_and_hackrf():
@@ -366,7 +522,8 @@ def test_render_options_antenna_ppm_and_hackrf():
     )
     entry, _ = ow.render_device(st, spec, Device("hackrf", "457863"), ow.BridgeConfig())
     assert entry["type"] == "hackrf" and entry["device"] == "serial=457863"
-    assert entry["antenna"] == "TX/RX" and entry["ppm"] == 3 and entry["bias_tee"] is False
+    assert entry["antenna"] == "TX/RX" and entry["bias_tee"] is False
+    assert "ppm" not in entry and entry["profiles"]["70cm"]["lfo_offset"] < 0
 
 
 def test_render_without_plugged_device_uses_match_and_warns_without_serial():

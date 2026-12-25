@@ -137,7 +137,7 @@ configured [`remotes`](../docs/raspberry-pi.md) are queried for edge radios.
 | --- | --- | --- |
 | `readsb` | readsb (ADS-B; Beast on 30005 for the map, `bias_tee`, `beast_port`) | RTL-SDR, Airspy (airspy_adsb), HackRF, bladeRF (bladeRF_adsb, or bladeRF-cli with FX3 2.5.0 and later) |
 | `dump1090` | dump1090-fa (ADS-B) | RTL-SDR |
-| `rtl_433` | rtl_433 (ISM sensors) | any (RTL directly, others via SoapySDR) |
+| `rtl_433` | rtl_433 (ISM sensors) | any (RTL directly, others as a 250 kHz slice from sdrdsp, or all of the band with `rate:`) |
 | `direwolf` | rtl_fm (RTL) or sdrdsp (others) into Direwolf (APRS) | any |
 | `multimon` | rtl_fm (RTL) or sdrdsp (others) into multimon-ng (POCSAG 512/1200/2400 by default; `modes:` for others such as FLEX) | any |
 | `ais-catcher` | AIS-catcher (ships, map on :8100) | any ([docs/ais-acars.md](../docs/ais-acars.md)) |

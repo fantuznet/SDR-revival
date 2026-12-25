@@ -20,7 +20,7 @@
   <a href=".github/workflows/ci.yml"><img src="https://img.shields.io/badge/shell-ShellCheck-4EAA25?logo=gnubash&amp;logoColor=white" alt="ShellCheck" height="20"></a>
   <a href="CHANGELOG.md"><img src="https://img.shields.io/badge/changelog-Keep_a_Changelog-E05735?logo=keepachangelog&amp;logoColor=white" alt="Keep a Changelog" height="20"></a>
   <a href="https://semver.org/"><img src="https://img.shields.io/badge/versioning-SemVer-3F4551?logo=semver&amp;logoColor=white" alt="SemVer" height="20"></a>
-  <a href="openwebrx/docker-compose.yml"><img src="https://img.shields.io/badge/OpenWebRX%2B-1.2.133_pinned-1F6FEB?logo=docker&amp;logoColor=white" alt="OpenWebRX+ 1.2.133 pinned" height="20"></a>
+  <a href="openwebrx/docker-compose.yml"><img src="https://img.shields.io/badge/OpenWebRX%2B-1.2.134_pinned-1F6FEB?logo=docker&amp;logoColor=white" alt="OpenWebRX+ 1.2.134 pinned" height="20"></a>
   <br>
   <a href="docs/install.md"><img src="https://img.shields.io/badge/Debian-13_trixie-A81D33?logo=debian&amp;logoColor=white" alt="Debian 13" height="20"></a>
   <a href="docs/install.md"><img src="https://img.shields.io/badge/Ubuntu-26.04_LTS-E95420?logo=ubuntu&amp;logoColor=white" alt="Ubuntu 26.04" height="20"></a>
@@ -244,9 +244,9 @@ has completed physical qualification; follow the linked support record above.
 
 | Device | Reference role |
 | --- | --- |
-| RTL-SDR Blog V3 | OpenWebRX+: ADS-B 1090 MHz, 24 hours |
+| RTL-SDR Blog V3 | ADS-B 1090 MHz with readsb, 24 hours |
 | NooElec NESDR | OpenWebRX+: airband or marine VHF |
-| Airspy R2 + SpyVerter R2 | OpenWebRX+: HF via SpyVerter, or 2 m / 70 cm |
+| Airspy R2 (+ SpyVerter R2 for HF) | OpenWebRX+: 2 m / 70 cm, or HF with the SpyVerter |
 | [bladeRF x115 + XB-200](docs/bladerf.md) (XB-300 spare) | OpenWebRX+: 6 m, 2 m, 1.25 m; TX bench |
 | HackRF One + PortaPack (Mayhem) | Free for SDR++ exploring and GNU Radio TX |
 
@@ -330,7 +330,7 @@ Detailed reference:
 | [docs/ham-info.md](docs/ham-info.md) | **Ham info** (`sdrdsp spacewx`, dashboard panel): solar flux, sunspots, Kp, flares, protons, NOAA scales and alerts, 3-day forecast, band outlook and MUF, grey line, aurora odds, satellite passes with optional SatNOGS downlinks, nearby repeaters from HearHam and local directories, APRS and WSPR matches, local noise readings, and checked references (IARU R1 band plans, Swiss rules, SWPC) |
 | [docs/antenna-survey.md](docs/antenna-survey.md) | **Antenna survey**: coverage per antenna and direction from ADS-B, AIS and APRS positions, gaps, horizon, composite of all radios, before/after; noise check on ticked bands (satellite downlinks too) and a GPS sky view |
 | [docs/reception-3d.md](docs/reception-3d.md) | **3D reception map**: the space the antenna really covers over the terrain, every place a signal came from in the kept history, direct against bent or reflected per point, live traffic, antenna positioning advice, what another height or place would bring, the best places nearby, a file for Google Earth, before/after an antenna change and over time |
-| [docs/rf-map.md](docs/rf-map.md) | **RF-pollution map** (`sdrdsp rfmap`): noisy and quiet places from OpenStreetMap, the Swiss transmitter registers, your own lists, OpenCelliD and WiFi counts, got from the panel; zoom, move and pick any spot; [automatic repeater overlays](docs/rf-map.md#find-nearby-repeaters-without-a-csv); measured points from a radio on a walk; quiet sites and TDOA node layouts |
+| [docs/rf-map.md](docs/rf-map.md) | **RF-pollution map** (`sdrdsp rfmap`): noisy and quiet places from OpenStreetMap, the transmitter registers of Switzerland, Austria, France and the UK, your own lists, OpenCelliD and WiFi counts, got from the panel; zoom, move and pick any spot; [automatic repeater overlays](docs/rf-map.md#find-nearby-repeaters-without-a-csv); measured points from a radio on a walk; quiet sites and TDOA node layouts |
 | [docs/ideas.md](docs/ideas.md) | Techniques from other SDR projects: what was taken, what is still open |
 | [docs/inventory.md](docs/inventory.md) | Inventory per item (serials, revisions, firmware, photos) and what is still to get |
 | [docs/gpu.md](docs/gpu.md) | **GPU acceleration** (Vulkan, optional): many channels from one stream through one shared FFT, on an old GTX 750, Intel/AMD graphics or a Pi 4; automatic CPU fallback |
@@ -369,6 +369,8 @@ frequency and resumes them afterwards (the TX guard,
 [docs/rf-frontend.md](docs/rf-frontend.md#transmitting-in-the-same-box)).
 The dashboard's TX page runs the same `tx-test` behind a token login, an arm
 and confirm step and a STOP button ([docs/transmit.md](docs/transmit.md)).
+`tx-test --preview`, or **Preview the signal** on that page, works out the
+signal's spectrum and width first and sends nothing.
 
 ## Status
 

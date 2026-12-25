@@ -112,7 +112,7 @@ FREQS: dict[str, list[tuple[float, str]]] = {
     ],
     "johnson-noise": [(100e6, "any frequency: a 50 ohm terminator on the input, nothing else")],
     "radio-check": [
-        (100e6, "the 10th harmonic of the 10 MHz GPSDO, recorded 200 kHz off-centre"),
+        (99.8e6, "the 10th harmonic of the 10 MHz GPSDO, 200 kHz above the centre"),
         (144.3e6, "or the HackRF transmitting into the Airspy through 60 dB of attenuators"),
     ],
     "gain-linearity": [(144.3e6, "a carrier stepped by an attenuator, e.g. 144.3 MHz")],
@@ -188,8 +188,8 @@ TIPS: dict[str, str] = {
     "Many repeaters transmit only while somebody talks: let it run for a while, or record "
     "during a conversation.",
     "radiosonde": "Most stations launch about an hour before 00 and 12 UTC. A balloon at 30 km is "
-    "heard over 300 km away. The temperature needs calibration values the sonde sends over 51 "
-    "seconds. sondehub.org shows what is in the air now.",
+    "heard over 300 km away. The temperature of a Vaisala RS41 needs calibration values that "
+    "arrive over 51 seconds. sondehub.org shows what is in the air now.",
     "fm-stations": "A strong local station can overload the receiver: lower the gain if names are "
     "missing. Fetch the transmitter register on the RF map for the distance to each site. "
     "--set far=250 is the distance (km) from which a station counts as distant.",

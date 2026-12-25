@@ -44,6 +44,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
+from . import landing
 from .adsb import read_json
 from .paths import native
 from .positions import bearing_deg, distance_km, maidenhead, position_ident, position_of
@@ -113,7 +114,8 @@ def build_tracks(
 
     A track: id, kind, ident, label, stations, first, last, count, points
     [[t, lat, lon, alt_m|None], ...] oldest first, the newest position's
-    fields (course, speed_kmh, symbol, ...), and km / bearing from home.
+    fields (course, speed_kmh, symbol, ...), and km / bearing from home. A
+    weather balloon also gets `landing`, where it will come down (landing.py).
     """
     groups: dict[tuple[str, str], dict] = {}
     for it in sorted(items, key=lambda i: i.get("time") or 0):
@@ -152,6 +154,8 @@ def build_tracks(
         if label:
             g["label"] = str(label)[:120]
         g["points"].append([t, round(pos["lat"], 5), round(pos["lon"], 5), pos.get("alt_m")])
+        if data.get("type") == "radiosonde":
+            g["sonde"] = True
         for f in LAST_FIELDS:
             if f in pos:
                 g[f] = pos[f]
@@ -159,6 +163,11 @@ def build_tracks(
     for g in groups.values():
         if g.pop("killed", False):  # an APRS object or item its owner deleted
             continue
+        if g.pop("sonde", False) and (fall := landing.predict(g["points"])):
+            g["landing"] = fall
+            if home:
+                fall["km"] = round(distance_km(home, (fall["lat"], fall["lon"])), 1)
+                fall["bearing"] = round(bearing_deg(home, (fall["lat"], fall["lon"])))
         g["points"] = _thin(g["points"])
         last = g["points"][-1]
         if home:

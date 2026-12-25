@@ -685,6 +685,7 @@ def replay_plan(st, capture: dict, settings: Any, realtime: bool = False) -> tup
             str(int(capture["sample_rate"])),
             "-f",
             str(int(capture["frequency"])),
+            *commands.RTL433_LEVEL,
             "-M",
             "time:off",
             "-M",

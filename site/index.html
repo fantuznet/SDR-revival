@@ -24,9 +24,9 @@
       <p class="small muted">Free software under the MIT license, for Debian, Ubuntu, Raspberry Pi and Windows.
         It works without the cloud, and receives only until you allow it to transmit.</p>
     </div>
-    <a class="hero-shot" href="dashboard/spectrum.html#p-3d-reception-map">
-      <img data-card="hero" alt="3D map of the space around an antenna: dots where aircraft were heard, and the covered space as a shell with a gap towards the south-east">
-      <span class="small">The 3D reception map, here with made-up receptions. Open it and turn it.</span>
+    <a class="hero-shot" href="dashboard/spectrum.html?capture=coverage-0">
+      <img data-card="hero" alt="3D map of the space around a real antenna: dots where aircraft were heard, and the covered space as a wall, red where it reaches much less far">
+      <span class="small">Where a real antenna heard aircraft in three days, in the dashboard's 3D view. Open it and turn it.</span>
     </a>
   </section>
 
@@ -54,17 +54,17 @@
     </a>
   </div>
 
-  <div class="grid" id="real-pictures" style="margin-top:14px" hidden>
+  <div class="grid row" id="real-pictures" style="margin-top:14px" hidden>
     <a class="card demo-card" href="measured.html#coverage">
       <img data-card="realmap" alt="Blue squares around a mark: darker where a real antenna heard more aircraft">
       <b>Where an antenna hears aircraft</b>
       <span class="small muted">Three days of receptions with an RTL-SDR, added up in squares of 11 km.</span>
     </a>
-    <a class="card demo-card" href="dashboard/spectrum.html?capture=coverage-0">
-      <img data-card="real3d" alt="The same receptions as a wall of covered space around the antenna, red where it reaches much less far">
-      <b>The same antenna in 3D</b>
-      <span class="small muted">In the dashboard's own view, with what limits each direction: turn it, look from
-        above or from the side.</span>
+    <a class="card demo-card" href="measured.html#clocks">
+      <img class="whole" data-card="realclock" alt="Clock errors on a scale: an Airspy R2 and a HackRF One on a GPS clock at zero, a bladeRF on its own crystal 0.25 ppm off">
+      <b>GPS clock</b>
+      <span class="small muted">Two radios on one GPS clock and one on its own crystal, checked against digital
+        radio.</span>
     </a>
     <a class="card demo-card" href="measured.html#sweep">
       <img data-card="realgain" alt="Noise floor of three radios rising with their gain">
@@ -75,9 +75,9 @@
   </div>
 
   <h2>Maps in 2D and 3D <span class="tag">simulated</span></h2>
-  <div class="grid">
+  <div class="grid row">
     <a class="card demo-card" href="dashboard/spectrum.html#p-3d-reception-map">
-      <img data-card="reception" alt="3D reception map with the reach by direction beside it">
+      <img data-card="reception" alt="3D map of the space around an antenna: dots where aircraft were heard, and the covered space as a shell with a gap towards the south-east">
       <b>3D reception map</b>
       <span class="small muted">Where the antenna really hears, how high and how far, what the terrain hides,
         and what another height or place would bring.</span>
@@ -107,33 +107,28 @@
         give its position.</span>
     </a>
     <a class="card demo-card" href="dashboard/track.html#p-fox-hunt">
-      <img data-card="foxhunt" alt="Bearings that cross at a hidden transmitter">
+      <img class="whole" data-card="foxhunt" alt="Bearings that cross at a hidden transmitter">
       <b>Fox hunt</b>
       <span class="small muted">A level meter and bearings that cross at the hidden transmitter.</span>
     </a>
   </div>
 
   <h2>Clocks and calibration <span class="tag">simulated</span></h2>
-  <div class="grid four">
+  <div class="grid row">
     <a class="card demo-card" href="dashboard/spectrum.html#p-calibration">
-      <img data-card="calibration" alt="Table of frequency errors per radio and an antenna ranking">
+      <img data-card="calibration" alt="Frequency error of each radio with a small curve of its drift">
       <b>Calibration log</b>
       <span class="small muted">The frequency error of each radio against DAB+ or a known carrier, and its
         drift over time.</span>
     </a>
-    <a class="card demo-card" href="dashboard/spectrum.html#p-clock-reference">
-      <img data-card="clock" alt="Clock reference panel: expected clock and probe result per radio">
-      <b>GPS clock</b>
-      <span class="small muted">Is the 10 MHz reference locked, and does each radio follow it?</span>
-    </a>
     <a class="card demo-card" href="dashboard/spectrum.html#p-gain-sensitivity">
-      <img data-card="gain" alt="Gain stages per radio and band">
+      <img class="whole" data-card="gain" alt="Curves of the noise and of the signal's strength over it for each gain step, with the chosen step marked">
       <b>Gain per radio and band</b>
       <span class="small muted">Tunes each gain stage before a station starts, then learns from what it
         decodes.</span>
     </a>
     <a class="card demo-card" href="dashboard/track.html#p-gps">
-      <img data-card="gps" alt="Sky view of GPS satellites and clock error per radio">
+      <img class="whole" data-card="gps" alt="Sky view of GPS satellites, filled where the radio heard them">
       <b>GPS receiver</b>
       <span class="small muted">Position and clock error from the satellites themselves, and a watch for
         interference.</span>
@@ -141,7 +136,7 @@
   </div>
 
   <h2>Signals and decoders <span class="tag">simulated</span></h2>
-  <div class="grid">
+  <div class="grid row">
     <a class="card demo-card" href="dashboard/spectrum.html#p-live-spectrum">
       <img data-card="spectrum" alt="Live spectrum and waterfall">
       <b>Live spectrum</b>
@@ -170,7 +165,7 @@
         messages.</span>
     </a>
     <a class="card demo-card" href="dashboard/ham.html">
-      <img data-card="ham" alt="Space weather and band outlook">
+      <img data-card="ham" alt="Band outlook: for each hour of the next day, which short-wave bands are open">
       <b>Ham radio</b>
       <span class="small muted">WSPR and APRS logs, space weather, band outlook and satellite passes.</span>
     </a>
@@ -178,7 +173,7 @@
   <p><a href="decoders.html">All decoders, and how far each one has been proven</a></p>
 
   <h2>Experiments and tools <span class="tag">simulated</span></h2>
-  <div class="grid">
+  <div class="grid row">
     <a class="card demo-card" href="inventions.html">
       <img data-card="inventions" alt="Result cards of several experiments">
       <b><span id="experiments">40</span> radio experiments</b>
@@ -192,12 +187,12 @@
         signals.</span>
     </a>
     <a class="card demo-card" href="dashboard/lab.html">
-      <img data-card="captures" alt="List of recordings and runs">
+      <img data-card="captures" alt="Waterfall of a recorded Morse beacon">
       <b>Lab</b>
       <span class="small muted">Recordings with their waterfalls, replays, comparisons and speed tests.</span>
     </a>
-    <a class="card demo-card" href="dashboard/system.html">
-      <img data-card="system" alt="Storage, backups and host state">
+    <a class="card demo-card" href="dashboard/index.html#p-schedule">
+      <img data-card="system" alt="Schedule of the next satellite passes and an evening of airband">
       <b>Runs by itself</b>
       <span class="small muted">Schedules, restarts after a fault, alerts, backups and a report for bug
         hunts.</span>
@@ -208,7 +203,7 @@
       <span class="small muted">The box on a small screen, on a Raspberry Pi or any monitor.</span>
     </a>
     <a class="card demo-card" href="dashboard/tx.html">
-      <img data-card="transmit" alt="Transmit page with a large stop button; transmitting is off">
+      <img data-card="transmit" alt="Transmit page: transmitting is off, and what an administrator must do to turn it on">
       <b>Transmit, off by default</b>
       <span class="small muted">Beacon, APRS and test tones for licensed amateurs, within the allowed bands,
         with a log and a stop button.</span>

@@ -48,3 +48,19 @@ def peak_hz(x, rate=48000):
 @pytest.fixture
 def tmp(tmp_path):
     return tmp_path
+
+
+def sensor_iq(rate: float, amplitude: float, noise: float) -> np.ndarray:
+    """A made-up thermometer: 36 bits, on-off keyed, twelve times over, as Nexus
+    sensors send them (a 0.5 ms pulse, then 1 ms for a 0 and 2 ms for a 1)."""
+    house, channel, tenths, humidity = 0x5A, 1, 215, 48
+    bits = f"{house:08b}10{channel - 1:02b}{tenths:012b}1111{humidity:08b}"
+    gaps = [2.0 if b == "1" else 1.0 for b in bits] + [4.0]
+    burst = [part for gap in gaps for part in ((1, 0.5), (0, gap))]
+    keyed = [(0, 1200.0), *burst * 12, (0, 300.0)]
+    key = np.concatenate([np.full(int(ms * rate / 1000), on, np.float32) for on, ms in keyed])
+    r = np.random.default_rng(1)
+    hiss = r.normal(0, noise, (key.size, 2)) @ [1, 1j]
+    return (amplitude * key * np.exp(2j * np.pi * 20e3 / rate * np.arange(key.size)) + hiss).astype(
+        np.complex64
+    )

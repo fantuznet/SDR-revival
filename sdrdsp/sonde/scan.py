@@ -1,8 +1,9 @@
-"""Find every RS41 balloon in a wideband recording and describe its flight.
+"""Find every weather balloon in a wideband recording and describe its flight.
 
 sdrdsp.iqscan finds the narrow signals of the band slice and cuts them out, and
-each one goes to the frame decoder. A long recording is read in pieces, so
-memory follows the number of signals and not the length.
+each one goes to the decoder of every make until one understands it. A long
+recording is read in pieces, so memory follows the number of signals and not
+the length.
 """
 
 from __future__ import annotations
@@ -11,7 +12,7 @@ import math
 from pathlib import Path
 
 from .. import iqscan
-from . import receiver, rs41
+from . import dfm, meteomodem, receiver, rs41
 
 DEFAULT_SIGNALS, MAX_SIGNALS = 16, 32
 MIN_SECONDS, MAX_SECONDS = 2.0, 1200.0
@@ -30,34 +31,104 @@ def _pieces(count: int, rate: float) -> list[tuple[int, int]]:
     return [(at, min(size + more, count - at)) for at in range(0, max(1, count - more), size)]
 
 
+def _listen_rs41(signal: receiver.Signal) -> list[tuple[float, float, rs41.Frame]]:
+    bursts = receiver.frames_in(signal.frequency(receiver.RS41.half_hz), signal.rate)
+    return [(b.at, b.centre, frame) for b in bursts if (frame := rs41.read(b.raw))]
+
+
+LISTEN = {"rs41": _listen_rs41, "dfm": dfm.listen, "meteomodem": meteomodem.listen}
+WIDE_HALF_HZ = 12_500  # an M10 or M20 takes 20 kHz
+SAME_HZ = 3_000
+MAX_DFM = 32  # whose settings a long watch keeps
+
+
+class _Heard:
+    """The frames of one signal, in the order they came."""
+
+    def __init__(self) -> None:
+        self.make: str | None = None
+        self.frames: list[tuple[float, float, object]] = []
+
+    def add(self, signal: receiver.Signal, began: float) -> None:
+        for make in [self.make] if self.make else LISTEN:
+            if got := LISTEN[make](signal):
+                self.make = make
+                # What the last piece ended with is heard again in this one.
+                last = self.frames[-1][0] + 0.01 if self.frames else -1.0
+                self.frames += [(began + at, hz, f) for at, hz, f in got if began + at > last]
+                return
+
+
+def _dfm_state(memory: dict | None, hz: float) -> dict:
+    """What a watch knows of the DFM on this frequency. Its frames name no serial number."""
+    if memory is None:
+        return {}
+    known: list = memory.setdefault("dfm", [])
+    near = [k for k in known if abs(k[0] - hz) < SAME_HZ]
+    entry = [hz, near[0][1] if near else {}]
+    known[:] = [*[k for k in known if k not in near][1 - MAX_DFM :], entry]
+    return entry[1]
+
+
+def _flights(heard: _Heard, centre: float, memory: dict | None) -> list[tuple[float, dict]]:
+    """(centre Hz, flight) of each sonde in one signal."""
+
+    def middle(frames) -> float:
+        return sorted(hz for _, hz, _ in frames)[len(frames) // 2]
+
+    if not heard.frames:
+        return []
+    if heard.make == "dfm":
+        hz = middle(heard.frames)
+        state = _dfm_state(memory, centre + hz)
+        return [(hz, dfm.flight([(at, f) for at, _, f in heard.frames], state))]
+    out = []
+    for serial in dict.fromkeys(f.serial for *_, f in heard.frames):
+        mine = [v for v in heard.frames if v[2].serial == serial]
+        frames = [f for *_, f in mine]
+        if heard.make == "rs41":
+            known = None if memory is None else memory.setdefault("rs41", {})
+            out.append((middle(mine), rs41.flight(frames, known)))
+        else:
+            out.append((middle(mine), meteomodem.flight(frames)))
+    return out
+
+
+def _signals(power, bin_hz: float) -> list[tuple[float, float]]:
+    """Signals as wide as an RS41 and as wide as an M10, strongest first."""
+    found = iqscan.signals(power, bin_hz)
+    wide = iqscan.signals(power, bin_hz, WIDE_HALF_HZ)
+    found += [w for w in wide if all(abs(w[0] - f[0]) > SAME_HZ for f in found)]
+    return sorted(found, key=lambda f: -f[1])
+
+
 def _survey(f, count, bps, datatype, rate, centre, limit, memory) -> dict:
     if count < MIN_SECONDS * rate:
         raise ValueError(f"Need at least {MIN_SECONDS:g} s: a balloon sends one frame each second")
     start = f.tell()
     power, bin_hz, constant = iqscan.spectrum(f, start, count, bps, datatype, rate)
-    found = iqscan.signals(power, bin_hz)
+    found = _signals(power, bin_hz)
     offsets = [offset for offset, _ in found[:limit]]
-    heard: list[dict[tuple, tuple]] = [{} for _ in offsets]
+    heard = [_Heard() for _ in offsets]
     for at, size in _pieces(count, rate) if offsets else ():
         iq, out_rate, exact = iqscan.extract(
             f, start + at * bps, size, datatype, rate, offsets, constant
         )
-        for frames, x, offset in zip(heard, iq, exact, strict=True):
-            for burst in receiver.frames(x, out_rate):
-                if frame := rs41.read(burst.raw):
-                    frames.setdefault((frame.serial, frame.number), (frame, offset + burst.centre))
-    sondes: dict[str, dict] = {}
-    for frames, (_, level) in zip(heard, found, strict=False):
-        for serial in dict.fromkeys(serial for serial, _ in frames):
-            mine = [v for (s, _), v in frames.items() if s == serial]
-            if serial in sondes:
-                continue  # its weaker image beside a strong signal
-            hz = sorted(offset for _, offset in mine)[len(mine) // 2]
-            sondes[serial] = {
-                "frequency_hz": round(centre + hz),
-                "level_db": round(level, 1),
-                **rs41.flight([frame for frame, _ in mine], memory),
-            }
+        for one, x in zip(heard, iq, strict=True):
+            one.add(receiver.Signal(x, out_rate), at / rate)
+    sondes: dict[object, dict] = {}
+    for one, offset, (_, level) in zip(heard, exact if offsets else (), found, strict=False):
+        for hz, flight in _flights(one, centre + offset, memory):
+            # A weaker image beside a strong signal has the same number.
+            key = flight["serial"] or round((offset + hz) / (4 * SAME_HZ))
+            sondes.setdefault(
+                key,
+                {
+                    "frequency_hz": round(centre + offset + hz),
+                    "level_db": round(level, 1),
+                    **flight,
+                },
+            )
     return {
         "centre_hz": centre,
         "rate": rate,

@@ -28,6 +28,49 @@ cut one: [docs/releasing.md](docs/releasing.md).
   pulsed and a drifting signal.
 - **Demo website: link previews** with a picture and a text for every page, an
   icon, and a page of its own for addresses that do not exist.
+- **Fox hunt: bearings from a direction finder.** Name a KrakenSDR or a Doppler
+  unit with the Agrelo serial format in the stations file, and the panel takes
+  its bearings with one click or keeps taking them while you drive. Tested
+  against stand-ins, not with a real unit
+  ([docs/tracks.md](docs/tracks.md#bearings-from-a-direction-finder),
+  [#288](https://github.com/fantuznet/SDR-revival/issues/288)).
+- **Clock reference: read by itself.** A free HackRF or Airspy is read shortly
+  after it is plugged in and when the panel opens, so the state is no longer
+  unknown until someone presses **Probe** ([#292](https://github.com/fantuznet/SDR-revival/issues/292)).
+- **Weather balloons: more makes and measurements.** The `radiosonde`
+  experiment now also reads Graw DFM and Meteomodem M10 and M20 sondes, tested
+  on published recordings of real balloons. The Vaisala RS41 gains humidity
+  and pressure ([docs/inventions.md](docs/inventions.md#radiosonde),
+  [#295](https://github.com/fantuznet/SDR-revival/issues/295)).
+- **Weather balloons: where they land.** The map draws the expected landing of
+  a balloon with its uncertainty, from the winds the balloon measured itself.
+  Tested on made-up flights only
+  ([docs/traffic-map.md](docs/traffic-map.md#weather-balloons),
+  [#295](https://github.com/fantuznet/SDR-revival/issues/295)).
+- **Transmit: look at the signal before it is sent.** The armed card shows the
+  spectrum, a waterfall, the occupied width, the level and the relative power
+  of the samples that would go to the radio, without opening it
+  (`sdrdsp tx-test --preview`,
+  [docs/transmit.md](docs/transmit.md#preview-the-signal),
+  [#161](https://github.com/fantuznet/SDR-revival/issues/161)). A test keeps the
+  images of the resamplers 80 dB below the signal
+  ([#159](https://github.com/fantuznet/SDR-revival/issues/159)).
+- **RF map: French and British transmitters.** `rfmap register
+  fr-transmitters` reads every radio, TV and mobile site in France (the
+  register has no power). `rfmap import ofcom` reads the FM and DAB+
+  transmitters of the United Kingdom from the two files that Ofcom offers in
+  the browser, with power, station names and RDS codes. The FM station finder
+  uses those names and codes too
+  ([docs/rf-map.md](docs/rf-map.md#official-registers),
+  [#277](https://github.com/fantuznet/SDR-revival/issues/277)).
+- **Aircraft map watch.** The ADS-B receivers panel and the health check warn
+  when the map runs without the aircraft the box receives, or when its list
+  stands still ([docs/adsb.md](docs/adsb.md)).
+- **CI opens every OpenWebRX+ band of 15 radio setups in the pinned image** and
+  fails when OpenWebRX+ ignores or refuses a setting.
+- **CI decodes real aircraft messages (ACARS)**: the seven messages of
+  acarsdec's own recording, as the IQ slice sdrbox gives it. Before, it only
+  read silence.
 
 - **Map: FT8 and FT4 stations heard by WSJT-X.** The map reads WSJT-X's
   `ALL.TXT` and draws the stations that sent their locator, one square per
@@ -52,6 +95,8 @@ cut one: [docs/releasing.md](docs/releasing.md).
   taking turns with them, and the live status keeps the message count instead
   of counting every second. A search for a common word in a million messages
   takes 0.08 s instead of 1.8 s, a callsign prefix 0.04 s instead of 0.27 s.
+- **RF map: registers** no longer load a whole country into memory for one
+  map: transmitters are picked while the file is read.
 - **Demo website: new front page** with pictures of the maps, calibration,
   decoders, experiments and tools, taken from the site itself at every build.
 - **Docs: what the radios really received** is now on record: ACARS, APRS,
@@ -63,6 +108,18 @@ cut one: [docs/releasing.md](docs/releasing.md).
   evening (antenna surveys, calibrations, a GPS fix, a fox hunt). The replay
   gains the Map, Transmit and touch-screen pages, a running live spectrum and
   working self-tests, and its clock stays at the moment of the recording.
+- **OpenWebRX+ 1.2.134.** It stops received sensor and Meshtastic messages from
+  putting their own code into the web page.
+- **OpenWebRX+ bands fit each radio.** `gain:` and `gain_stages:` mean the same
+  as in every other station, `ppm:` works on every radio, an Airspy Mini gets
+  its own sample rates, `rate:` caps the bandwidth, and radios on another
+  computer get only the bands they can tune. APRS, ACARS, DAB+ and ADS-B bands
+  open with their decoder on
+  ([docs/openwebrx-devices.md](docs/openwebrx-devices.md)).
+- **Gain on an Airspy** is a step from 0 to 21 in sdrdsp's receivers, spectrum
+  and experiments too, as it was in the stations
+  ([docs/gain.md](docs/gain.md#an-airspy-has-no-gain-in-db)).
+- `sudo ./scripts/01-install.sh` also updates the aircraft map where it runs.
 
 ### Fixed
 
@@ -70,10 +127,56 @@ cut one: [docs/releasing.md](docs/releasing.md).
   TDOA fix; the fixes near the fox's frequency are listed as intended.
 - **Ham info** shows how many APRS packets the log holds instead of
   `[object Object]`.
+- **DAB+ clock check: a steady tone no longer passes for an ensemble** or pulls
+  the result of a real one. If the strongest channel gives no usable result,
+  the scan tries the next two, and a message names the tone's frequency ([#301](https://github.com/fantuznet/SDR-revival/issues/301)).
+- **Failed calibrations** leave one line with the reason in the service log
+  ([#306](https://github.com/fantuznet/SDR-revival/issues/306)).
+- **Radio self-test** (`radio-check`) can pass on a healthy radio. It refuses a
+  station with sound instead of measuring it, no longer counts the normal DC
+  spike of a HackRF or bladeRF as a fault, says `unknown` when the carrier is too
+  weak to tell, and in a live run tunes beside the 100 MHz reference instead of
+  onto it. Tested on made-up signals
+  ([docs/inventions.md](docs/inventions.md#radio-check),
+  [#313](https://github.com/fantuznet/SDR-revival/issues/313)).
+- **APRS: packets received too loud or too quiet** keep their audio level. Dire
+  Wolf prints a warning between the level and such a packet, which lost it
+  ([#313](https://github.com/fantuznet/SDR-revival/issues/313)).
+- **RF map: Austrian stations** listed under two names no longer show both,
+  which kept the FM station finder from matching them by name.
+- **RF map docs** no longer say that power lines dominate on short wave: the
+  model's levels for them are too low
+  ([#333](https://github.com/fantuznet/SDR-revival/issues/333)), and towns are
+  noisier there than its curves
+  ([docs/rf-map.md](docs/rf-map.md#layers),
+  [#279](https://github.com/fantuznet/SDR-revival/issues/279)).
 - **Architecture drawing** no longer says that the box never transmits:
   transmitting is off by default and has a guard, but it exists.
+- **Demo website:** the front page opens with a real antenna in 3D, its
+  pictures show one chart or a few values large enough to read, and on a phone
+  they stand in rows to swipe
+  ([#316](https://github.com/fantuznet/SDR-revival/issues/316)). The GNSS-SDR
+  panel of the dashboard replay shows the recorded fix instead of empty fields
+  ([#317](https://github.com/fantuznet/SDR-revival/issues/317)).
 - **Demo website:** the overview no longer calls all its places made up, and
   the fuzzer experiment says that the two bugs it finds are planted.
+- **Weak signals on an Airspy.** With the default gain in sdrdsp, OpenWebRX+
+  and rtl_433 its last amplifier stage stayed at zero, so weak signals were
+  lost. All three stages are set now. Not yet confirmed on the radio.
+- **Weak sensors on 433 and 868 MHz.** rtl_433 ignored every sensor below 6 % of
+  full scale; it now follows the noise level on every radio, not only on a
+  bladeRF. On an Airspy or a HackRF it also gets a 250 kHz slice instead of the
+  whole band, and decodes signals about 12 dB weaker (measured on made-up
+  sensors). `rate:` on the station brings the whole band back
+  ([docs/architecture.md](docs/architecture.md#which-radio-runs-which-decoder)).
+- **rtl_433 on Windows** cannot read samples from another program. A sensor
+  station on a bladeRF and the live sensor census say so now instead of hearing
+  nothing.
+- **OpenWebRX+ on a HackRF** tunes beside the signal, away from the radio's own
+  spike in the middle.
+- **Merged ADS-B** recovers faster after a crash that follows a long good run.
+- **Docs:** OpenWebRX+ does have a TETRA mode, its digital voice modes need a
+  voice chip, and ADS-B runs in readsb, not in OpenWebRX+.
 
 ## [0.23.0] - 2026-12-25
 

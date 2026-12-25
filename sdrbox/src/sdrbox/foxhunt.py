@@ -23,6 +23,8 @@ signal-hunter catches, decoded senders (tracks.py) and TDOA fixes.
     GET  /api/fox?hunt=NAME                       readings, estimate, related
     POST /api/fox/reading {hunt, freq, radio, bandwidth_hz, level, floor, peak, bearing, lat, lon, note}
     POST /api/fox/forget  {hunt, index}           drop one reading (index) or the hunt
+    POST /api/fox/bearing {hunt, freq}            a reading from the direction finder
+    POST /api/fox/auto    {hunt, freq, on}        ... one every few seconds (dirfinder.py)
     GET  /api/fox/export?hunt=NAME&format=geojson|csv
 
 Receive-only: nothing here transmits.
@@ -40,7 +42,7 @@ import time
 from pathlib import Path
 from typing import Any
 
-from . import boxconf, positions
+from . import boxconf, dirfinder, positions
 
 NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.\-]{0,39}$")
 MAX_READINGS = 2000
@@ -90,7 +92,7 @@ def clean(r: dict, now: float | None = None) -> dict:
         raise FoxError("give both lat and lon, or neither")
     if lat is not None:
         out["lat"], out["lon"] = round(lat, 6), round(lon, 6)
-        if r.get("where") in ("typed", "phone", "box", "map"):
+        if r.get("where") in ("typed", "phone", "box", "map", "finder"):
             out["where"] = r["where"]
     for k in ("note", "radio"):
         v = r.get(k)
@@ -227,6 +229,9 @@ class Hunts:
         if not NAME.match(hunt or ""):
             raise FoxError("hunt names: letters, digits, . _ - (up to 40)")
         return self.folder / f"{hunt}.jsonl"
+
+    def check(self, hunt: str) -> None:
+        self._path(hunt)
 
     def names(self) -> list[dict]:
         out = []
@@ -416,6 +421,9 @@ def make_extension(args, config, manager):
         def __init__(self):
             self.manager = manager
             self.hunts = hunts
+            self._finder_lock = threading.Lock()  # one reader of the unit at a time
+            self._auto: dirfinder.Auto | None = None
+            self._auto_hunt = ""
 
         def attach(self, m):
             self.manager = m
@@ -425,6 +433,50 @@ def make_extension(args, config, manager):
                 return Path(args.hunt_dir)
             s = getattr(self.manager, "settings", None)
             return Path(s.data_dir) / "hunt" if s else boxconf.data_dir() / "hunt"
+
+        def stop(self):
+            if self._auto:
+                self._auto.stop()
+
+        def finder(self) -> dirfinder.Finder | None:
+            conf = getattr(self.manager, "config", None) or config
+            sections = getattr(conf, "sections", None) or {}
+            try:
+                return dirfinder.parse(sections.get(dirfinder.SECTION))
+            except ValueError:
+                return None  # `sdrbox check` names it
+
+        def bearing(self, freq: float, stop: threading.Event | None = None) -> dict:
+            finder = self.finder()
+            if finder is None:
+                raise dirfinder.FinderError("No direction_finder: in the stations file.")
+            if not self._finder_lock.acquire(blocking=False):
+                raise dirfinder.FinderError("The direction finder is being read.")
+            try:
+                return dirfinder.take(finder, freq, _home(config), stop=stop)
+            finally:
+                self._finder_lock.release()
+
+        def auto(self, hunt: str, freq: float, on: bool) -> None:
+            if self._auto:
+                self._auto.stop()
+            if not on:
+                return
+            if self.finder() is None:
+                raise dirfinder.FinderError("No direction_finder: in the stations file.")
+            hunts.check(hunt)
+            clean({"freq": freq, "bearing": 0})
+            self._auto_hunt = hunt
+            self._auto = dirfinder.Auto(
+                lambda stop: self.bearing(freq, stop), lambda r: hunts.add(hunt, r)
+            )
+
+        def finder_state(self) -> dict | None:
+            finder = self.finder()
+            if finder is None:
+                return None
+            auto = {**self._auto.state(), "hunt": self._auto_hunt} if self._auto else {"on": False}
+            return {"name": finder.name, "auto": auto}
 
         def view(self, hunt: str | None) -> dict:
             names = hunts.names()
@@ -437,6 +489,7 @@ def make_extension(args, config, manager):
                 "hunts": names,
                 "readings": readings,
                 "home": home,
+                "finder": self.finder_state(),
                 **summary(readings, home),
             }
             if readings:
@@ -468,6 +521,14 @@ def make_extension(args, config, manager):
                     raise HTTPException(422, str(exc)) from None
                 except FoxError as exc:
                     raise HTTPException(400, str(exc)) from None
+                except dirfinder.FinderError as exc:
+                    raise HTTPException(409, str(exc)) from None
+
+            def fox_freq(body):
+                freq = guard(_num, body.get("freq"), 1e3, 7e9)
+                if freq is None:
+                    raise HTTPException(400, "give the fox's frequency (Hz)")
+                return freq
 
             @app.get("/api/fox")
             def fox(hunt: str | None = None):
@@ -478,6 +539,21 @@ def make_extension(args, config, manager):
                 hunt = str(body.get("hunt") or "fox")
                 r = guard(hunts.add, hunt, body)
                 return {"saved": r, **guard(self.view, hunt)}
+
+            @app.post("/api/fox/bearing")
+            def fox_bearing(body: dict = Body(...)):  # noqa: B008
+                hunt = str(body.get("hunt") or "fox")
+                guard(hunts.check, hunt)
+                r = guard(hunts.add, hunt, guard(self.bearing, fox_freq(body)))
+                return {"saved": r, **guard(self.view, hunt)}
+
+            @app.post("/api/fox/auto")
+            def fox_auto(body: dict = Body(...)):  # noqa: B008
+                hunt, on = str(body.get("hunt") or "fox"), body.get("on")
+                if not isinstance(on, bool):
+                    raise HTTPException(400, "on: true or false")
+                guard(self.auto, hunt, fox_freq(body) if on else 0.0, on)
+                return guard(self.view, hunt)
 
             @app.post("/api/fox/forget")
             def fox_forget(body: dict = Body(...)):  # noqa: B008
