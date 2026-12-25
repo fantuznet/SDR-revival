@@ -25,6 +25,9 @@ def box(tmp_path, monkeypatch, example_config_path):
     pristine.write_text(text)
     unit = tmp_path / "sdrbox-find-radios.path"
     unit.write_text("")
+    # A Linux box, on whatever system the tests run; `windows` below is the other.
+    monkeypatch.setattr(firstrun, "WINDOWS", False)
+    monkeypatch.setattr(wizard, "WINDOWS", False)
     monkeypatch.setattr(cfg, "DEFAULT_PATH", stations)
     monkeypatch.setattr(wizard, "PRISTINE", pristine)
     monkeypatch.setattr(wizard, "MARKER", tmp_path / ".configured")
