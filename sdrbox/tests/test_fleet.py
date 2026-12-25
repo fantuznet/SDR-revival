@@ -200,6 +200,8 @@ def test_decodes_become_plain_words():
         {"station": "ism", "received": 1.0, "data": {"a": 1}, "meta": {"facts": [["temp", "4 °C"]]}}
     )
     assert row["text"] == "temp 4 °C" and row["ident"] == ""
+    fix = {"station": "tdoa", "data": {"text": "TDOA fix", "lat": 1.0}, "meta": {}}
+    assert fleetnode.decode_row(fix)["text"] == "TDOA fix"
     assert fleetnode.decode_row({"station": "x", "data": {"t": "a\nb\u202ec"}})["text"] == "t=a b c"
 
 

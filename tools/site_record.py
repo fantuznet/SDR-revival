@@ -49,7 +49,7 @@ TIMED = [
     "/api/reception/live?trail=0",
 ]
 # Changes slowly and is large: on every fifth tick.
-SLOW = ["/api/map/traffic?window=3600"]
+SLOW = ["/api/map/traffic?window=3600", "/api/fleet"]
 # Asked before the first tick: the trails the live ones above go on from.
 FIRST = ["/api/reception/live?trail=900"]
 HERE = f"lat={site_day.HOME[0]}&lon={site_day.HOME[1]}"
@@ -400,7 +400,9 @@ def record(seconds: float, tick: float) -> dict:
         text = json.dumps({"frames": frames, "once": once, "posts": posts})
         text = text.replace(str(tmp / "data"), "/srv/sdr").replace(str(tmp), "/var/lib/sdrbox")
         text = text.replace(str(ROOT), "/opt/sdr-revival")
-        text = text.replace(f'"host": {json.dumps(platform.node())}', '"host": "sdrbox"')
+        node = json.dumps(platform.node())
+        for key in ("host", "name", "box"):  # the last two: the Fleet page's row of this box
+            text = text.replace(f'"{key}": {node}', f'"{key}": "sdrbox"')
         rec = json.loads(text)
     # Panels load from /static/ on a box; on the site they sit next to the page.
     for f in rec["frames"]:

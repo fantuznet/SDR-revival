@@ -207,6 +207,8 @@ cut one: [docs/releasing.md](docs/releasing.md).
 - **Prometheus example** in [docs/monitoring.md](docs/monitoring.md#prometheus-and-grafana)
   asked the packaged dashboard over plain HTTP, which it does not speak. It now
   uses HTTPS with the box's certificate.
+- **`apt purge sdrbox`** left the dashboard's login token in `/etc/sdrbox`. It now
+  goes too, with the keys of paired boxes.
 - **Boot test of the arm64 live images:** installing Ubuntu in emulation no longer
   stops after 15 minutes without a word. The test sets the limit and the image
   says on the console when it is over

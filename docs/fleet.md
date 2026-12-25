@@ -143,6 +143,7 @@ other.
   each.
 - Settings, stations files and updates stay on each box: use **Open**.
 - Decodes from other boxes are listed, not stored here, and not on the
-  [map](traffic-map.md).
+  [map](traffic-map.md) ([#351](https://github.com/fantuznet/SDR-revival/issues/351)).
 - Tested with several sdrbox processes and simulated radios, over real HTTPS
-  connections. Not yet tried with real Pis on a real network.
+  connections. Not yet tried with real Pis on a real network
+  ([#349](https://github.com/fantuznet/SDR-revival/issues/349)).

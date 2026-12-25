@@ -38,7 +38,9 @@ sequenceDiagram
 ```
 
 The same tunnel also carries the [Fleet page](fleet.md#boxes-at-other-sites),
-which shows the health and stations of every node on the PC's dashboard.
+which shows the health and stations of every node on the PC's dashboard. For
+that a node hands out a narrow key; TDOA still uses its full login token
+([#350](https://github.com/fantuznet/SDR-revival/issues/350)).
 
 ## 1. WireGuard: the PC as hub
 

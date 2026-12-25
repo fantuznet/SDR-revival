@@ -157,7 +157,9 @@ def decode_row(item: dict) -> dict:
     meta = item.get("meta") or {}
     data = item.get("data") or {}
     facts = [f"{k} {v}" for k, v in meta.get("facts") or []]
-    text = " · ".join(facts) or "  ".join(f"{k}={v}" for k, v in data.items())
+    own = data.get("text")  # what a decoder or job says in its own words
+    text = own if isinstance(own, str) and own else "  ".join(f"{k}={v}" for k, v in data.items())
+    text = " · ".join(facts) or text
     return {
         "station": clip(item.get("station"), 80),
         "received": item.get("received"),

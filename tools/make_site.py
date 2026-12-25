@@ -71,6 +71,7 @@ SHARE_PICTURES = {
     "dashboard/spectrum.html": "reception",
     "dashboard/ham.html": "ham",
     "dashboard/lab.html": "captures",
+    "dashboard/fleet.html": "fleet",
     "dashboard/system.html": "system",
     "dashboard/map.html": "traffic",
     "dashboard/tx.html": "transmit",

@@ -327,6 +327,7 @@ def test_dashboard_replay_is_the_real_page(open_page):
         ("spectrum", {"#rm-sites tr": 2, "#sv-list tr": 3, "#r3-compass svg": 1}),
         ("ham", {"#hw-body table": 2}),
         ("lab", {"#wb-caps tr[data-id]": 3}),
+        ("fleet", {"#fl-boxes .fl-box": 4, "#fl-stations tr": 5, "#fl-heard .msg": 3}),
         ("system", {"#sy-bt tr": 2}),
         ("map", {}),
         ("tx", {"#off-why li": 3}),

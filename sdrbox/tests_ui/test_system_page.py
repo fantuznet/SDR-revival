@@ -14,9 +14,9 @@ def test_system_page_panels_backup_and_report(page, server):  # noqa: F811
     expect(tab).to_have_attribute(
         "title", "Storage, backups, diagnostics, bias tee, alerts, host limits"
     )
-    # Between Lab and Map in the top row.
+    # After Fleet, before Map in the top row.
     order = page.locator("#pages a").evaluate_all("els => els.map((e) => e.dataset.page)")
-    assert order.index("system") == order.index("lab") + 1 < order.index("map")
+    assert order.index("system") == order.index("fleet") + 1 < order.index("map")
     for box in ("storage", "backups", "report", "bias", "alerts", "host"):
         panel = page.locator(f"#p-sys-{box}")
         panel.scroll_into_view_if_needed()
