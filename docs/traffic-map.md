@@ -10,7 +10,7 @@ traffic:
 | Aircraft | readsb / dump1090: the live `aircraft.json` plus the store's history for trails | arrow along the track, coloured by altitude |
 | Ships | AIS-catcher | boat shape along the heading |
 | Sensors with GPS | rtl_433 decodes that carry `lat`/`lon` (most sensors have none and stay off the map) | square |
-| Sondes and other | any other decode with `lat`/`lon` (radiosondes, ACARS position reports, future decoders) | star |
+| Sondes and other | [weather balloons](inventions.md#radiosonde) (`sdrdsp invent live radiosonde`, or a radio's menu), ACARS position reports, any other decode with `lat`/`lon` | star |
 | WSPR spots | the WSPR log (`--wspr-log`, the same file as the WSPR and APRS panel) | the sender's locator square, green (strong) to red (weak); the path from the box when zoomed out |
 | Satellites | the satellites in `schedules:` plus `map: satellites:` (default ISS) | where it is, its footprint (where it is above the horizon) and its ground track 30 min back, 90 min ahead |
 | Receivers | the box, edge nodes and TDOA nodes (`/api/location`, set on the RF map) | triangle |
@@ -127,8 +127,7 @@ followed by the object name.
 
 ## Ideas not built yet
 
-- A radiosonde decoder station (radiosonde_auto_rx) with a landing
-  prediction on the map.
+- A landing prediction for [weather balloons](inventions.md#radiosonde).
 - FT8 / FT4 spots from WSJT-X's `ALL.TXT`, drawn like WSPR.
 - Meshtastic and LoRa APRS nodes.
 - APRS-IS or other internet sources as a second, clearly marked layer.

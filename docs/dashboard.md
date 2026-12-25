@@ -22,8 +22,8 @@ the demo website is this page fed a recording of
 | --- | --- | --- |
 | **Overview** | `/` | Receivers (each radio's card and menu), Stations, Health, Decoded (newest decodes), [GNSS-SDR](gps.md#one-run-from-overview), Schedule, Automation ([recovery, rules, alerts](maintenance.md#recovery-stations-come-back-by-themselves)), OpenWebRX+ bridge |
 | **Decoders** | `/decode` | Message log, Pagers, [TETRA networks](tetra.md#dashboard), [DMR networks](dmr.md#dashboard), Sensors |
-| **Tracking** | `/track` | ADS-B receivers, GPS, TDOA (direction finding and hunting), Gadgets (signal hunter, bestiary), Tracks (senders over time and their links), Fox hunt ([tracks.md](tracks.md)) |
-| **Spectrum & RF** | `/spectrum` | Live spectrum, RF map, Antenna survey, [3D reception map](reception-3d.md), Gain & sensitivity, Calibration, [Clock reference](clock-reference.md) |
+| **Tracking** | `/track` | ADS-B receivers, GPS, TDOA (direction finding and hunting), Gadgets (signal hunter, bestiary), Tracks (senders over time and their links), Fox hunt ([tracks.md](tracks.md)), [GPS interference](#gps-interference-panel) |
+| **Spectrum & RF** | `/spectrum` | Live spectrum, RF map, Antenna survey, [3D reception map](reception-3d.md), Gain & sensitivity, Calibration, [Clock reference](clock-reference.md), [FM stations](#fm-stations-panel) |
 | **Ham radio** | `/ham` | Ham info (space weather, bands), WSPR and APRS, Callsign log |
 | **Lab** | `/lab` | Captures and Runs, Clean up recordings, Benchmarks, Invent |
 | **System** | `/system` | Storage, Backups, Diagnostics report, Bias tee, Alerts, Host ([below](#system-page)) |
@@ -565,6 +565,44 @@ what it hears over hours or days. **Find channels** reads a SigMF file,
 **Check one channel** looks at a single frequency in it, and **Run
 self-test** decodes a made-up band. No voice, messages or radio and
 talkgroup numbers. Details, limits and the API: [dmr.md](dmr.md).
+
+## FM stations panel
+
+The **FM stations** panel (Spectrum & RF page) names the stations on the FM
+band by what they send themselves (RDS). **Find stations** runs the
+`fm-stations` experiment on a radio over a slice of the band (default 98 MHz,
+2.4 MHz wide on most radios). The list keeps one row per station: name,
+country, distance, transmitter, programme type, code, level and when it was
+last heard. Stations from far away stand first with the mark **distant**,
+because that kind of reception can end within the hour. Distances need the
+box's position. They are exact where a [register](rf-map.md#official-registers)
+on the RF map knows the transmitter, and "at least" where only the country is
+known. How it works and its limits:
+[inventions.md](inventions.md#fm-stations).
+
+`GET /api/fm?hours=24` gives the list, `POST /api/fm/listen`
+(`{"device": "rtl", "freq": "98M"}`) starts the finder.
+
+## GPS interference panel
+
+The **GPS interference** panel (Tracking page) shows whether GPS works in the
+sky around the box. Each aircraft reports over ADS-B how accurate its own GPS
+position is, and the box stores those reports with its other decodes. The
+panel counts poor reports per area of 50 km and per hour, for the last hour up
+to the last two days, and says in one sentence what they mean:
+
+| Dot | Meaning |
+| --- | --- |
+| green | GPS works well for the aircraft heard |
+| yellow | some aircraft report poorly, but never did better: old equipment is the usual reason |
+| red | several aircraft lost an accuracy that they had before, or most in an area have none: interference is likely |
+| grey | too few aircraft so far |
+
+It needs a running Aircraft (ADS-B) station and no radio of its own. It counts
+aircraft and names none. A check reads at most the newest 200,000 reports and
+its answer is kept for two minutes. How it decides and what it cannot see:
+[inventions.md](inventions.md#gps-watch). `GET /api/gpswatch?hours=6` gives the
+same as JSON.
 
 ## Gain and sensitivity panel
 

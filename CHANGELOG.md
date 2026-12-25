@@ -38,6 +38,21 @@ cut one: [docs/releasing.md](docs/releasing.md).
   data, with real frequencies and powers, next to the Swiss registers
   ([docs/rf-map.md](docs/rf-map.md#official-registers),
   [#277](https://github.com/fantuznet/SDR-revival/issues/277)).
+- **Weather balloons.** `sdrdsp invent live radiosonde` finds every Vaisala
+  RS41 radiosonde in a slice of 400-406 MHz and reads its position, height,
+  climb, wind and temperature. The balloon moves on the Map and stands in
+  Tracks. Tested on published recordings of real balloons. Encrypted military
+  sondes are named as such and not opened
+  ([docs/inventions.md](docs/inventions.md#radiosonde)).
+- **FM stations by name, and distant reception.** The new **FM stations** panel
+  (Spectrum & RF page) lists each station with its country and distance, from
+  its RDS signal and the transmitter registers. Stations from far away come
+  first, so a radio left on shows when the band opens
+  ([docs/dashboard.md](docs/dashboard.md#fm-stations-panel)).
+- **GPS interference watch.** Aircraft report how good their own GPS is. The
+  new **GPS interference** panel (Tracking page) shows where and when that
+  accuracy collapses, from the aircraft the box already stores, without another
+  radio ([docs/dashboard.md](docs/dashboard.md#gps-interference-panel)).
 
 ### Fixed
 
