@@ -72,6 +72,7 @@ tried on real radios under Windows yet ([docs/bringup.md](bringup.md) applies).
 | Decoders with official Windows builds | yes | rtl_433, multimon-ng, Dire Wolf, AIS-catcher, dump1090 (Windows port); pinned in `packaging/windows/decoders.json` |
 | Dire Wolf (APRS) | yes, with a sound card | Dire Wolf for Windows insists on an output device: the bundle's config names the first sound card (`ADEVICE stdin 0`); it never plays or keys anything. CI has no sound card, so it is not decoded there |
 | AIS through sdrdsp (bladeRF, radios on an edge node, recordings) | not yet | AIS-catcher decodes nothing from IQ on a pipe on Windows; on an RTL-SDR, Airspy or HackRF it opens the radio itself |
+| Sensors (rtl_433) | yes, not on a bladeRF | rtl_433 for Windows (25.12) reads samples from a pipe as text and stops at the first byte 0x1A. So it opens an Airspy or a HackRF itself and hears weak sensors less well than on Linux ([architecture.md](architecture.md#which-radio-runs-which-decoder)). A bladeRF needs the pipe and is refused |
 | TX page and `sdrdsp tx-test` | yes | same allowlist, guard and audit log |
 | [Edge IQ](edge-iq.md), [station cgroups](station-limits.md), [private backup socket](security.md#dashboard-backups) | no | These services use Linux facilities |
 | OpenWebRX+ | no | Linux and Docker; Docker Desktop cannot pass USB radios through reliably |

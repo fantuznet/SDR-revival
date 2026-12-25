@@ -53,11 +53,30 @@ gain_stages: {lna: 6, rxvga1: 30, rxvga2: 9} # bladeRF
 
 Values snap to the radio's steps. Stages left out keep the programs'
 usual defaults. Every program gets the same setting: the tools that open
-the radio themselves get their own flags (rtl_433 `-g` except on a bladeRF,
-where sdrdsp opens the radio for it, readsb `--gain`,
+the radio themselves get their own flags (rtl_433 `-g` where it opens the
+radio itself, readsb `--gain`,
 `--hackrf-vgagain`, AIS-catcher `-gr`/`-gm`/`-gf`, bladeRF_adsb lna and
 VGAs, airspy_adsb and acarsdec the nearest linearity step), and sdrdsp
 sets each SoapySDR gain element from `$SDRDSP_GAIN_ELEMENTS`.
+
+### An Airspy has no gain in dB
+
+SoapySDR offers one overall gain for every radio. On an Airspy its driver
+fills the LNA first, then the mixer, then the VGA, so an overall 15 leaves the
+VGA at 0 and weak signals below the converter's steps. The Airspy's automatic
+gain has the same gap: it covers LNA and mixer, and the VGA stays where the
+last program left it (0 after power-up). So 0 to 21 means a step of libairspy's
+linearity preset everywhere, 15 where nothing is set (LNA 9, MIX 6, VGA 11):
+
+- sdrdsp by hand (`--gain 15`), its spectrum, experiments and gadgets. Above
+  21 a number is still SoapySDR's overall gain.
+- rtl_433 with a `rate:`, where it opens the radio itself and gets each stage
+  by name (`-g LNA=9,MIX=6,VGA=11`).
+- OpenWebRX+ bands.
+
+The measuring tools (`sdrdsp bench` and `noisemap`, the antenna survey, the
+DAB+ calibration) still pass on the overall number, so that new results compare
+with stored ones.
 
 ## What a station starts with
 
@@ -89,7 +108,9 @@ their own setting. A station moved to another band is tuned for that band
 the next time it starts, and gets its old setting back when it returns.
 
 The store is `/var/lib/sdrbox/gain/tuning.json` (in backups). OpenWebRX+
-stations keep setting their gain per profile in OpenWebRX+.
+stations do not use it yet: they start every band at the station's `gain:`, or
+at a value that suits the radio
+([openwebrx-devices.md](openwebrx-devices.md#gain)).
 
 ## Remove the bladeRF's DC offset
 

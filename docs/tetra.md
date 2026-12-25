@@ -4,7 +4,9 @@ The box can tell which TETRA networks and cells are on the air around it,
 how busy each carrier is and how much of its signalling is encrypted. It
 reads only what every TETRA base station broadcasts in the clear so that
 terminals can find and join it. The decoder is the box's own
-(`sdrdsp/tetra/`, numpy only). OpenWebRX+ has no TETRA decoder.
+(`sdrdsp/tetra/`, numpy only). OpenWebRX+ has a TETRA mode as well
+(dxlAPRS). It plays the speech of one unencrypted carrier and does not list
+networks or cells.
 
 Evidence level (see [support-levels.md](support-levels.md)): tested on
 synthetic signals, whose bit stream

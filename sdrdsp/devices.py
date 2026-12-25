@@ -52,7 +52,8 @@ DEVICES = {
         default_rate=2.5e6,
         default_gain=15,
         gain_range=(0, 21),
-        notes="SpyVerter R2 for HF: --upconverter 120M --setting biastee=true.",
+        notes="Gain is a step of libairspy's linearity preset, not dB. "
+        "SpyVerter R2 for HF: --upconverter 120M --setting biastee=true.",
     ),
     "hackrf": Device(
         driver="hackrf",

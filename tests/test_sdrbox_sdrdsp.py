@@ -266,6 +266,40 @@ def test_ais_station_through_sdrdsp_iq_decodes(tmp_path):
     assert mmsi == [aisgen.TEST_MMSI + i for i in range(6)], p.stdout[-2000:] + p.stderr[-2000:]
 
 
+@pytest.mark.parametrize(
+    ("driver", "rate", "datatype"),
+    [("airspy", 2.5e6, "ci16_le"), ("hackrf", 2e6, "ci8"), ("bladerf", 2e6, "ci16_le")],
+)
+def test_sensor_station_reads_a_weak_sensor(tmp_path, driver, rate, datatype):
+    """The station's own command on a sensor 14 dB above the noise in 250 kHz.
+    rtl_433 alone, reading all 2 to 2.5 MHz of the same recording, misses it."""
+    import shutil
+
+    import numpy as np
+    from conftest import sensor_iq
+
+    from sdrdsp.sigmf_io import write_samples
+
+    if not shutil.which("rtl_433"):
+        pytest.skip("rtl_433 not installed")
+    if sys.platform == "win32":
+        pytest.skip("rtl_433 for Windows cannot read samples from a pipe")
+    noise = 0.02
+    level = noise * np.sqrt(2 * 250e3 / rate) * 10 ** (14 / 20)
+    iq = sensor_iq(rate, level, noise)
+    if driver != "airspy":  # tuned beside the sensor, with the radio's constant in the middle
+        iq = iq * np.exp(2j * np.pi * -250e3 / rate * np.arange(iq.size)) + 0.05
+    centre = 433.92e6 + (0 if driver == "airspy" else 250e3)
+    meta = write_samples(tmp_path / driver, iq, rate, centre, datatype=datatype)
+    extra = {"decoder": "rtl_433", "freq": "433.92M", "source": f"file:{meta}"}
+    argv = _station_command(driver, extra)
+    p = subprocess.run(argv, cwd=ROOT, capture_output=True, text=True, timeout=120)
+    heard = [json.loads(line) for line in p.stdout.splitlines() if line.startswith("{")]
+    assert [(m["id"], m["temperature_C"], m["humidity"]) for m in heard] == [(0x5A, 21.5, 48)], (
+        p.stdout[-1000:] + p.stderr[-1000:]
+    )
+
+
 def test_acars_station_through_sdrdsp_iq_runs(tmp_path):
     """acarsdec reads the sdrdsp slice on stdin and ends cleanly with it."""
     import shutil

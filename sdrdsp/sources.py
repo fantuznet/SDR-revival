@@ -127,14 +127,20 @@ def open_source(
         src.set_frequency_correction(0, ppm)
     if src.has_gain_mode(0):
         src.set_gain_mode(0, bool(agc))
-    if not agc:
-        src.set_gain(0, float(gain))
     from . import gainenv
 
     stages = {}
-    if not agc:  # per-stage gains from sdrbox's tuner win over the overall gain
-        stages = gainenv.apply(lambda name, db: src.set_gain(0, name, db))
-    desc = f"{dev.label} at {tuned / 1e6:.4f} MHz, {rate / 1e6:g} MS/s, gain {gain} dB"
+
+    def set_stage(name, db):
+        src.set_gain(0, name, db)
+
+    if agc:
+        gainenv.after_agc(spec.kind, set_stage)
+    else:  # per-stage gains from sdrbox's tuner win over the overall gain
+        stages = gainenv.set_overall(spec.kind, gain, lambda db: src.set_gain(0, db), set_stage)
+    step = spec.kind == "airspy" and gain <= gainenv.AIRSPY_TOP
+    level = "AGC" if agc else f"step {gain:g}" if step else f"{gain:g} dB"
+    desc = f"{dev.label} at {tuned / 1e6:.4f} MHz, {rate / 1e6:g} MS/s, gain {level}"
     if stages:
         desc += " (" + ", ".join(f"{k} {v:g}" for k, v in stages.items()) + ")"
     if upconverter:

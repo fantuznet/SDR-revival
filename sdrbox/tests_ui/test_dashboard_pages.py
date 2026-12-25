@@ -66,6 +66,27 @@ def test_adsb_reset_keeps_the_running_receivers(page):
     expect(page.locator("#ab-polar circle").first).to_be_attached()
 
 
+def test_adsb_panel_says_when_the_map_is_missing_or_empty(page):
+    answer = {}
+
+    def compare(route):
+        body = route.fetch().json()
+        route.fulfill(json={**body, "map": answer or body["map"]})
+
+    page.route("**/api/adsb/compare", compare)
+    log_in(page)
+    go(page, "track")
+    show(page, "#ab-reset")
+    notes = page.locator("#ab-notes")
+    expect(notes.get_by_role("link", name="open the map")).to_be_visible(timeout=15000)
+    answer.update(state="off", port=8078, aircraft=None, problem=None)
+    expect(notes).to_contain_text("no map on port 8078", timeout=15000)
+    expect(notes.get_by_role("link", name="open the map")).to_have_count(0)
+    answer.update(state="no data", problem="the map runs but gets <b>none</b>")
+    expect(notes).to_contain_text("Map: the map runs but gets <b>none</b>", timeout=15000)
+    expect(notes.get_by_role("link", name="open the map")).to_be_visible()
+
+
 def test_spectrum_placeholder_gain_folds_and_survey_direction(page):
     log_in(page)
     go(page, "spectrum")
