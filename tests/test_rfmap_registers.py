@@ -1,10 +1,12 @@
 """Official transmitter registers and OpenStreetMap: what is read, kept and drawn."""
 
+import csv
 import gzip
 import io
 import json
 import math
 import urllib.error
+import zipfile
 
 import numpy as np
 import pytest
@@ -160,6 +162,228 @@ def test_austrian_register_is_a_table_not_geojson(tmp_path):
     assert here == ["at-broadcast"]
 
 
+# Ofcom's tables: one row per station (FM) or multiplex (DAB+) and site.
+FM_ROW = {
+    "Date": "28/03/2017", "Station": "Made-up FM", "Area": "Coast", "Site": "Race Course",
+    "Licence": "CR1", "Frequency": "101.4", "NGR": "TQ33000499", "RDS PS": "MADE UP",
+    "RDS PI": "C0AC", "In-UseERP/HP": "0.025,000", "In-Use ERP/VP": "0.075,000", "0": "0",
+    "Lat": "50.8287", "Long": "-0.1131",
+}  # fmt: skip
+DAB_ROW = {
+    "Date": "31/07/2026", "Ensemble": "Made-up Mux", "Site": "Farm", "Freq.": "195.936",
+    "Block": "8A", "Longitude/Latitude": "000W58 52 51N10 04", "In-Use ERP Total": "1.189,800",
+    "Lat": "51.167766", "Long": "-0.981178",
+}  # fmt: skip
+
+
+def quoted(*rows):
+    out = io.StringIO()
+    w = csv.DictWriter(out, rows[0])
+    w.writeheader()
+    w.writerows(rows)
+    return out.getvalue().encode("cp1252")
+
+
+def served(files):
+    """Answers by the end of the address, and notes what was asked."""
+    asked = []
+
+    def answer(req, timeout=0):
+        asked.append(req.full_url)
+        for end, data in files.items():
+            if req.full_url.endswith(end):
+                return Reply(data)
+        raise urllib.error.HTTPError(req.full_url, 404, "gone", {}, None)
+
+    answer.asked = asked
+    return answer
+
+
+def test_british_radio_comes_from_two_tables(tmp_path):
+    files = {
+        "txparamsvhf.csv": quoted(
+            FM_ROW,
+            FM_ROW | {"Station": "Radio nan Gàidheal", "RDS PI": ""},
+            FM_ROW | {"In-UseERP/HP": "0.000,000", "In-Use ERP/VP": ""},  # not on the air
+            FM_ROW | {"Lat": "", "Long": ""},
+        ),
+        "txparamsdab.csv": quoted(DAB_ROW),
+    }
+    got = registers.fetch(tmp_path, "gb-radio", served(files))
+    assert got["sites"] == 3
+    one, two, dab = registers.emitters(tmp_path)
+    assert (one["kind"], one["lat"], one["lon"], one["name"]) == (
+        "fm", 50.8287, -0.1131, "Race Course",
+    )  # fmt: skip
+    assert one["eirp_dbm"] == pytest.approx(50 + 2.15, abs=0.1)  # 100 W in both polarisations
+    assert one["stations"] == [[101_400_000, "Made-up FM", "C0AC"]]
+    assert two["stations"] == [[101_400_000, "Radio nan Gàidheal", None]]
+    assert dab["kind"] == "dab" and dab["info"] == "Made-up Mux, 8A"
+    assert dab["eirp_dbm"] == pytest.approx(60.75 + 2.15, abs=0.1)
+    assert dab["bands"] == [[195_936_000 - 768_000, 195_936_000 + 768_000]]
+
+
+def test_a_table_without_its_columns_is_not_the_register(tmp_path):
+    with pytest.raises(ValueError, match="not the register"):
+        registers.fetch(tmp_path, "gb-radio", served({".csv": b"a,b\r\n1,2\r\n"}))
+    with pytest.raises(ValueError, match="too large"):
+        registers.fetch(tmp_path, "gb-radio", served({".csv": b"x" * 400_000}))
+
+
+FR = "https://static.data.gouv.fr/resources/installations/9e/20261206-083024/"
+
+
+def french_index(*names):
+    return json.dumps({"id": "551d", "resources": [{"title": n, "url": FR + n} for n in names]})
+
+
+def french_zip(bands, supports, folder=""):
+    out = io.BytesIO()
+    with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as z:
+        head = "STA_NM_ANFR;BAN_ID;EMR_ID;BAN_NB_F_DEB;BAN_NB_F_FIN;BAN_FG_UNITE\r\n"
+        rows = [
+            f"{sta};{i};{i};{lo};{hi};{unit}\r\n" for i, (sta, lo, hi, unit) in enumerate(bands)
+        ]
+        z.writestr(folder + "SUP_BANDE.txt", head + "".join(rows))
+        head = (
+            "SUP_ID;STA_NM_ANFR;NAT_ID;COR_NB_DG_LAT;COR_NB_MN_LAT;COR_NB_SC_LAT;COR_CD_NS_LAT;"
+            "COR_NB_DG_LON;COR_NB_MN_LON;COR_NB_SC_LON;COR_CD_EW_LON;SUP_NM_HAUT;TPO_ID;"
+            "ADR_LB_LIEU;ADR_LB_ADD1\r\n"
+        )
+        rows = [
+            f"{i};{sta};23;{place};{high};1;{name};\r\n"
+            for i, (sta, place, high, name) in enumerate(supports)
+        ]
+        z.writestr(folder + "SUP_SUPPORT.txt", (head + "".join(rows)).encode("latin-1"))
+        z.writestr(folder + "SUP_STATION.txt", "not needed")
+    return out.getvalue()
+
+
+HILL, TOWN = "46;9;1;N;6;10;50;E", "48;51;30;N;2;17;40;W"
+
+
+def french_files():
+    data = french_zip(
+        [
+            ("0740000001", "95.55", "95.75", "M"),
+            ("0740000001", "101,7", "101,9", "M"),
+            ("0740000001", "477", "485", "M"),
+            ("0740000001", "223.168", "224.704", "M"),
+            ("0750000002", "935", "939.9", "M"),
+            ("0750000002", "890", "894.9", "M"),  # what the phones send
+            ("0750000002", "791", "801", "M"),
+            ("0750000003", "796", "811", "M"),
+            ("0750000003", "3.49", "3.57", "G"),
+            ("0750000004", "23", "23.1", "G"),  # a fixed link
+            ("9740000005", "95.55", "95.75", "M"),
+        ],
+        [
+            ("0740000001", HILL, 80, "MONT DÉMO"),
+            ("0740000001", TOWN, 20, "a second mast of the same station"),
+            ("0750000002", TOWN, 20, ""),
+            ("0750000003", TOWN, 20, ""),
+            ("0750000004", TOWN, 20, ""),
+            ("9740000005", "20;52;0;S;55;27;0;E", 60, "far away"),
+        ],
+    )
+    index = french_index(
+        "20261031-export-etalab-data.zip", "20261130-export-etalab-ref.zip",
+        "20261130-export-etalab-data.zip", "20260930-export-etalab-data.zip",
+    )  # fmt: skip
+    return {
+        "/datasets/551d4ff3c751df55da0cd89f/": index.encode(),
+        "20261130-export-etalab-data.zip": data,
+    }
+
+
+def test_the_newest_french_register_is_found_and_read(tmp_path):
+    files = served(french_files())
+    got = registers.fetch(tmp_path, "fr-transmitters", files)
+    assert files.asked[-1] == FR + "20261130-export-etalab-data.zip" and len(files.asked) == 2
+    assert got["sites"] == 2
+    assert [p.name for p in tmp_path.iterdir()] == ["register_fr-transmitters.json"]
+    by = {e["kind"]: e for e in registers.emitters(tmp_path)}
+    assert set(by) == {"fm", "dab", "tv", "mobile"}
+    assert (by["fm"]["lat"], by["fm"]["lon"]) == (46.15028, 6.18056)
+    assert by["fm"]["name"] == "MONT DÉMO"
+    assert by["fm"]["bands"] == [[95.5e6, 95.8e6], [101.65e6, 101.95e6]]
+    assert by["fm"]["info"] == "95.65 MHz, 101.8 MHz" and "stations" not in by["fm"]
+    assert by["tv"]["info"] == "channel 22" and by["dab"]["info"] == "12A"
+    town = by["mobile"]
+    assert (town["lat"], town["lon"]) == (48.85833, -2.29444)
+    assert town["bands"] == [[791e6, 811e6], [935e6, 939.9e6], [3490e6, 3570e6]]
+    assert town["info"] == "800, 900, 3500 MHz"
+    # The register has no power. Two operators on one mast send twice as much as one.
+    assert town["eirp_dbm"] == sources.EIRP_DBM["mobile"] + 3.0
+    assert by["fm"]["eirp_dbm"] == sources.EIRP_DBM["fm"]
+
+
+def test_a_low_french_mast_is_taken_as_a_small_transmitter(tmp_path):
+    data = french_zip([("1", "95.55", "95.75", "M")], [("1", HILL, 30, "")], folder="export/")
+    files = french_files() | {"20261130-export-etalab-data.zip": data}
+    registers.fetch(tmp_path, "fr-transmitters", served(files))
+    (fm,) = registers.emitters(tmp_path)
+    assert fm["eirp_dbm"] == sources.EIRP_DBM["fm"] - 10
+
+
+@pytest.mark.parametrize(
+    ("change", "says"),
+    [
+        ({"cd89f/": b'{"resources": []}'}, "no current file"),
+        ({"cd89f/": b"<html>"}, "not the register"),
+        ({"cd89f/": french_index("20261130-export-etalab-data.zip")
+            .replace("static.data.gouv.fr", "static.data.gouv.fr.example").encode()}, "no current file"),
+        ({"etalab-data.zip": b"PK not a zip"}, "not the register"),
+        ({"etalab-data.zip": french_zip([], [])}, "no usable"),
+    ],
+)  # fmt: skip
+def test_a_bad_french_answer_leaves_no_trace(tmp_path, change, says):
+    with pytest.raises(ValueError, match=says):
+        registers.fetch(tmp_path, "fr-transmitters", served(change | french_files()))
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_a_french_file_has_size_limits(tmp_path, monkeypatch):
+    monkeypatch.setattr(registers, "MAX_BYTES", 300)
+    with pytest.raises(ValueError, match="larger than"):
+        registers.fetch(tmp_path, "fr-transmitters", served(french_files()))
+    monkeypatch.undo()
+    monkeypatch.setattr(registers, "MAX_TABLE", 200)
+    with pytest.raises(ValueError, match="larger than"):
+        registers.fetch(tmp_path, "fr-transmitters", served(french_files()))
+
+
+def test_only_the_transmitters_asked_for_are_kept_in_memory(tmp_path):
+    registers.fetch(tmp_path, "fr-transmitters", served(french_files()))
+    near = registers.emitters(tmp_path, lambda e: e["lat"] < 47)
+    assert {e["kind"] for e in near} == {"fm", "dab", "tv"}
+
+
+def test_a_damaged_copy_is_no_register(tmp_path):
+    registers.fetch(tmp_path, "fr-transmitters", served(french_files()))
+    path = tmp_path / "register_fr-transmitters.json"
+    path.write_text(path.read_text()[:-40])
+    assert registers.emitters(tmp_path) == []
+    path.write_text("[]")
+    assert not any(r["kept"] for r in registers.status(tmp_path))
+
+
+@pytest.mark.parametrize(
+    ("place", "offered"),
+    [
+        ((46.2, 6.15), {"ch-broadcast", "ch-mobile", "fr-transmitters"}),  # Geneva
+        ((48.86, 2.35), {"fr-transmitters"}),
+        ((42.0, 9.1), {"fr-transmitters"}),  # Corsica
+        ((51.5, -0.1), {"gb-radio"}),
+        ((57.5, -7.3), {"gb-radio"}),
+        ((53.35, -6.26), set()),  # Dublin
+        ((45.07, 7.95), set()),  # Turin, a little to the east
+    ],
+)
+def test_each_country_is_offered_its_own_registers(tmp_path, place, offered):
+    assert {r["id"] for r in registers.status(tmp_path, *place) if r["here"]} == offered
+
+
 def test_download_keeps_a_compact_copy(tmp_path):
     data = geojson(
         feature(2_600_000, 1_200_000, **broadcast()),
@@ -285,6 +509,8 @@ def test_panel_downloads_and_forgets_a_register(tmp_path, monkeypatch, capsys):
         "ch-broadcast": True,
         "ch-mobile": False,
         "at-broadcast": False,
+        "gb-radio": False,
+        "fr-transmitters": False,
     }
     rc, res = run("rfmap", *here, "--freq", "106M", "--cells", "21", "--radius", "5k")
     assert res["emitters"][0]["inband"] and "106 MHz" in res["emitters"][0]["info"]

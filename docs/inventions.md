@@ -1140,7 +1140,7 @@ no loops that take time to lock, and a second of signal is enough for the code.
 
 | Known | Distance shown |
 | --- | --- |
-| The transmitter is in a [register](rf-map.md#official-registers) of the RF map (Switzerland, Austria) by its code, name or channel | kilometres and direction to that transmitter |
+| The transmitter is in a [register](rf-map.md#official-registers) of the RF map (Switzerland, Austria, United Kingdom) by its code, name or channel | kilometres and direction to that transmitter |
 | Only the country is known from the code | "at least" the distance to the nearest point of a circle round that country |
 | Nothing | no distance |
 

@@ -48,8 +48,18 @@ cut one: [docs/releasing.md](docs/releasing.md).
   ([docs/traffic-map.md](docs/traffic-map.md#weather-balloons),
   [#295](https://github.com/fantuznet/SDR-revival/issues/295)).
 
+- **RF map: French and British transmitters.** `rfmap register
+  fr-transmitters` reads every radio, TV and mobile site in France with its
+  exact bands (the register has no power), `gb-radio` the FM and DAB+
+  transmitters of the United Kingdom with power, station names and RDS codes.
+  The FM station finder uses the British names and codes too
+  ([docs/rf-map.md](docs/rf-map.md#official-registers),
+  [#277](https://github.com/fantuznet/SDR-revival/issues/277)).
+
 ### Changed
 
+- **RF map: registers** no longer load a whole country into memory for one
+  map: transmitters are picked while the file is read.
 - **Demo website: new front page** with pictures of the maps, calibration,
   decoders, experiments and tools, taken from the site itself at every build.
 - **Docs: what the radios really received** is now on record: ACARS, APRS,

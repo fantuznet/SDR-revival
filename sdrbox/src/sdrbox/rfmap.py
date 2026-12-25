@@ -102,6 +102,8 @@ PLACE_PAUSE_S = 1.0
 PLACE_TIMEOUT_S = 25.0
 # Overpass retries busy answers with pauses: up to about three minutes.
 FETCH_TIMEOUT_S = 300.0
+# The French register is a download of 62 MB, then a minute of work on a small box.
+REGISTER_TIMEOUT_S = 1200.0
 MAX_IMPORT_BYTES = 64 * 1024 * 1024
 MAX_REPEATER_BYTES = 2 << 20
 IMPORT_KINDS = ("repeaters", "transmitters", "opencellid", "wigle", "overpass", "measurements")
@@ -709,7 +711,7 @@ def make_extension(args, config, manager):
                 ident = (await json_body(request)).get("id")
                 if not isinstance(ident, str) or not re.fullmatch(r"[a-z]{2}-[a-z]{2,20}", ident):
                     raise HTTPException(422, "no such register")
-                return await run_data(["rfmap-register", ident], FETCH_TIMEOUT_S, status=502)
+                return await run_data(["rfmap-register", ident], REGISTER_TIMEOUT_S, status=502)
 
             async def find_place(request: Request, response: Response):
                 name = (await json_body(request)).get("name")

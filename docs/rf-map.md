@@ -130,6 +130,8 @@ cannot update the DSP helper.
 | [OpenStreetMap](https://www.openstreetmap.org/copyright) via [Overpass](https://overpass-api.de/) (`rfmap fetch`) | Masts and towers with their communication tags (FM, DAB, TV, mobile), airports, navaids, radars, power lines with voltage, substations, electrified railways, trams and trolleybus wires above ground, wind turbines, solar plants, industrial, commercial and residential land use | ODbL, credit "© OpenStreetMap contributors"; keep queries to your area; `$SDRDSP_OVERPASS` selects another instance |
 | [OFCOM registers](https://opendata.swiss/en/organization/bundesamt-fur-kommunikation-bakom) (`rfmap register ID`) | Switzerland: radio and TV transmitters with channels and power, mobile base stations with power class ([details](#official-registers)) | Open use, credit "OFCOM, opendata.swiss" |
 | [RTR open data](https://www.rtr.at/rtr/service/opendata/Open_Data.en.html) (`rfmap register at-broadcast`) | Austria: radio and TV transmitters with channels and power ([details](#official-registers)) | Free to reuse, credit "RTR, `www.rtr.at`" |
+| [Ofcom TxParams](https://www.ofcom.org.uk/tv-radio-and-on-demand/coverage-and-transmitters/radio-tech-parameters) (`rfmap register gb-radio`) | United Kingdom: FM and DAB+ transmitters with frequency, power, station names and RDS codes ([details](#official-registers)) | Free to reproduce, credit "© Ofcom" with the title of the document |
+| [ANFR installations over 5 W](https://www.data.gouv.fr/datasets/551d4ff3c751df55da0cd89f) (`rfmap register fr-transmitters`) | France: FM, DAB+, TV and mobile sites with their exact bands, no power ([details](#official-registers)) | Licence Ouverte 2.0, credit "ANFR, `data.gouv.fr`" |
 | Transmitter list CSV (`rfmap import transmitters`) | `name,lat,lon,freq_mhz,erp_kw,kind`: your own list, or a regulator's rewritten to these columns | As published |
 | [OpenCelliD](https://opencellid.org/) CSV (`rfmap import opencellid`) | Mobile cell sites | CC BY-SA 4.0, download with your token |
 | [WiGLE](https://wigle.net/) (`rfmap import wigle` or `rfmap wigle-api`) | Counted WiFi networks ([details](#wifi-networks)) | Your account, non-commercial |
@@ -145,23 +147,37 @@ OpenStreetMap knows that a mast stands somewhere. A regulator knows what it
 radiates. **Open data → Get** in the panel, or `rfmap register ID`, downloads
 one of:
 
-| ID | Holds | Size on 2026-12-24 |
+| ID | Holds | Kept on the box, 2026-12-25 |
 | --- | --- | --- |
 | `ch-broadcast` | FM, DAB+ and TV transmitters in Switzerland: channels, power per site | 444 sites, 0.1 MB |
 | `ch-mobile` | Outdoor mobile base stations in Switzerland: power class, 2G to 5G | 18,505 sites, 1.9 MB |
 | `at-broadcast` | FM, DAB+ and TV transmitters in Austria: frequency or channel and power of each programme | not measured |
+| `gb-radio` | FM and DAB+ transmitters in the United Kingdom: frequency or block, power, station name, RDS code | not measured |
+| `fr-transmitters` | FM, DAB+, TV and mobile sites in France: every band they send on, no power | not measured |
 
-Each is one file for the whole country, so the server (`data.geo.admin.ch`
-or `data.rtr.at`) learns the box's network address and not its place. The
+Each covers the whole country, so the server (`data.geo.admin.ch`,
+`data.rtr.at`, `www.ofcom.org.uk` or `data.gouv.fr`) learns the box's network
+address and not its place. The
 box keeps it until you **Refresh** or **Forget** it (`rfmap forget
 ch-mobile`), and the panel marks it as old after 180 days. The panel offers
-a register only where it applies, and the map credits OFCOM or RTR when it uses one.
+a register only where it applies, and the map credits the regulator when it uses one.
 
 - A register replaces the guesses around it: OpenStreetMap and OpenCelliD
   masts within 500 m of an official broadcast site or 150 m of an official
   mobile site are left out if they are of the same kind or of unknown use.
 - The mobile register gives a power class and no frequencies. The map uses
   half the class limit and the usual European downlink bands.
+- The French register gives the exact bands of every site and no power. The
+  map takes a broadcast site on a mast of 50 m or more as one of the usual big
+  ones (FM and TV 70 dBm, DAB+ 67 dBm EIRP) and a lower one as ten times
+  weaker. Mobile operators on the same mast count as one site, stronger by
+  their number. Around French towns the levels are therefore a rough guess,
+  the frequencies are not.
+- The French file is a 62 MB download with a new address each month: the box
+  looks the address up, reads the tables line by line and keeps a few per
+  cent of them.
+- British television is not in: Ofcom's list of it is a separate spreadsheet
+  from 2024. Mapped TV masts still count.
 - Beyond their near surroundings, base stations fade by 35 dB per decade of
   distance instead of 20: they are low and tilted towards the ground. **Terrain
   shadows** does not trace them one by one.
@@ -169,12 +185,12 @@ a register only where it applies, and the map credits OFCOM or RTR when it uses 
   calculation. The map draws the strongest 400, mobile sites as small dots,
   and says how many weaker ones it counted without drawing them.
 
-Other countries: import a [transmitter list CSV](#data). Looked at so far
-([#277](https://github.com/fantuznet/sdr-revival/issues/277)): France
-publishes [all installations over 5 W](https://www.data.gouv.fr/datasets/551d4ff3c751df55da0cd89f)
-each month, 62 MB packed and with a new address every time. The United
-Kingdom publishes its broadcast transmitters as a spreadsheet under the Open
-Government Licence.
+Other countries: import a [transmitter list CSV](#data). Two neighbours have
+nothing open to read. Germany's regulator gives its
+[transmitter data](https://www.bundesnetzagentur.de/DE/Fachthemen/Telekommunikation/Frequenzen/OeffentlicheNetze/Rundfunk/start.html)
+to a closed group of users who apply for it. Italy's
+[register](https://www.agcom.it/registro-degli-operatori-di-comunicazione-e-postali-0/catasto-nazionale-delle-frequenze/documenti-utili)
+is for looking things up online: no file to download was found.
 
 ### WiFi networks
 
