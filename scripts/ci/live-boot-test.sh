@@ -16,7 +16,7 @@
 #
 # arm64 (file name with "arm64"): emulated, as GitHub's arm64 runners have no
 # KVM, so the short list only: UEFI menu, UEFI menu with Secure Boot and live
-# boot. SDRBOX_TEST_INSTALL=1 adds the UEFI install, 15 minutes and more.
+# boot. SDRBOX_TEST_INSTALL=1 adds the UEFI install, 15 minutes to an hour and more.
 #
 #   sudo scripts/ci/live-boot-test.sh <image.iso> [workdir]
 #
@@ -81,11 +81,14 @@ until_seen() {
 # selftest <step> <extra kernel args> <qemu args...>: direct kernel boot of
 # the live system with sdrbox.selftest=<step>; passes on its PASS line.
 selftest() {
-  local step=$1 extra=$2 t0; shift 2
+  local step=$1 extra=$2 t0 t=900; shift 2
   [[ $SLOW == 1 ]] || extra+=" systemd.default_timeout_start_sec=900"
+  # Copying Ubuntu to the disk takes far longer in emulation than booting it.
+  [[ $SLOW == 1 || $step != install-* ]] || t=1800
+  extra+=" sdrbox.selftest-limit=$((t * SLOW - 60))"   # it reports before the VM is stopped
   say "live self-test: $step"
   t0=$(date +%s)
-  vm "selftest-$step" 900 -kernel "$W/vmlinuz" -initrd "$W/initrd.img" \
+  vm "selftest-$step" "$t" -kernel "$W/vmlinuz" -initrd "$W/initrd.img" \
     -append "boot=live $extra console=$CONSOLE,115200n8 systemd.unit=multi-user.target sdrbox.selftest=$step" "$@"
   printf 'SDRBOX-METRIC vm_wall_s=%s\n' "$(( $(date +%s) - t0 ))" >> "$W/selftest-$step.log"
   grep -a 'SDRBOX-SELFTEST\|^  \(ok\|FAIL\) ' "$W/selftest-$step.log" | sed 's/^/    /' || true
