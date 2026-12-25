@@ -34,6 +34,7 @@ made-up signals only.
 | Colour code (0-15) | slot type and embedded signalling of most bursts |
 | Use of each slot: voice, data, control or idle | slot types and sync, with the slot number from the repeater's announcement channel (CACH) |
 | Tier III network size, network number and site, control channel or not | Short LC and the control blocks C_ALOHA and C_BCAST |
+| Channels handed out: the channel number a Tier III control channel sends radios to, and how often | channel grants (the numbers of who calls whom are stepped over) |
 | Neighbour sites, their channel number and whether they are connected | announcements of a Tier III control channel (C_BCAST, types Adjacent Site and Vote Now) |
 | Channel plan: the frequency behind a channel number | two-block announcements (type Chan_Freq) |
 | Equipment maker | feature set ID in calls and vendor control blocks |
@@ -138,6 +139,10 @@ A scan covers the width the radio delivers by default: 2.4 MHz with an
 RTL-SDR, 2.5 MHz with an Airspy R2, 4 MHz with a HackRF, 5 MHz with a
 bladeRF, a little less at the edges.
 While the box transmits near the slice, scans pause.
+
+To give a network with several channels or sites more than one radio, use
+**Networks across radios** ([network-watch.md](network-watch.md)). It divides
+the channels between them and fills this list too.
 
 ## Read a result
 

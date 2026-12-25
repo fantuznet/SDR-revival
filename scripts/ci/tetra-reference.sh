@@ -1,10 +1,11 @@
 #!/usr/bin/env bash
 # CI check for the TETRA monitor (docs/tetra.md) against an independent
 # decoder: osmo-tetra's tetra-rx, built from a pinned commit, must read the
-# network identity, SYSINFO frequencies, service bits and encryption modes
-# from the bit stream sdrdsp's generator writes (tests/test_tetra.py,
-# test_osmo_tetra_reads_our_signal). Only tetra-rx is built and run on a
-# synthetic file; nothing is received and nothing is decrypted.
+# network identity, SYSINFO frequencies, service bits, encryption modes,
+# neighbour cells and the carriers handed out from the bit stream sdrdsp's
+# generator writes (tests/test_tetra.py, test_osmo_tetra_reads_our_signal).
+# Only tetra-rx is built and run on a synthetic file; nothing is received and
+# nothing is decrypted.
 # Run as root in a debian:trixie or ubuntu:26.04 container.
 set -euo pipefail
 cd "$(dirname "$(readlink -f "$0")")/../.." || exit 1

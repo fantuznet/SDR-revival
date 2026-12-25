@@ -29,6 +29,7 @@ no second decoder has read these recordings
 | Cell: main carrier and uplink frequency, location area, services offered, whether air interface encryption is offered, minimum access level | SYSINFO in the BNCH |
 | Security: class 1, 2 or 3 and whether radios must authenticate | extended services in SYSINFO, sent by some cells |
 | Neighbour cells: cell number, main carrier and uplink, location area, network if it is another one, load | D-NWRK-BROADCAST, a message to every radio, sent every few seconds by cells that say so in their synchronisation burst |
+| Carriers handed out: where the cell sends radios for a call, and how often | channel allocation in the header of clear MAC-RESOURCE messages |
 | Timing: timeslot, frame and multiframe numbers, sharing mode | BSCH |
 | Load: the share of slots the base station marks as traffic | access-assignment field of every slot |
 | Encryption in use: the share of signalling PDUs flagged encrypted | encryption-mode field of each MAC-RESOURCE header |
@@ -37,7 +38,9 @@ no second decoder has read these recordings
 Never read: voice, short data messages, group or subscriber identities
 (MAC addresses are skipped, never returned), call content of any kind.
 Only one kind of message is opened: the network broadcast, and only when it
-is sent in the clear to the address that means everybody.
+is sent in the clear to the address that means everybody. Of a clear message that
+sends radios to another carrier, the carrier number is counted. Who is sent there
+is stepped over.
 Traffic slots are counted and not decoded at all. There is **no
 decryption** in the box, and a test fails if decryption or speech
 functions appear in `sdrdsp/tetra/`. Decrypting with keys you hold
@@ -135,8 +138,9 @@ python3 -m sdrdsp invent live tetra hackrf --freq 420M
 Frame 18, which carries the synchronisation bursts, comes once per
 multiframe (1.02 s), so record at least 1.1 s; 3-4 s gives several bursts.
 Any radio works. A 2.4 MS/s RTL-SDR sees about 2 MHz, an Airspy R2 9 MHz,
-a HackRF about 18 MHz and a bladeRF up to 30 MHz. To cover several bands,
-give each radio its own slice.
+a HackRF about 18 MHz and a bladeRF up to 30 MHz. To cover a network or a
+band with several radios, let the box divide it between them:
+[network-watch.md](network-watch.md).
 
 `sdrdsp tetra synth OUT --freq F [--encrypted 0.3 --traffic 0.2]` writes a
 made-up carrier (SigMF). With `--bits FILE` it also writes the bit stream
@@ -209,6 +213,7 @@ stations file does the same:
 | telive / osmo-tetra-sq5bpf | Live voice and SDS listening on top of osmo-tetra, neighbour cell lists | Voice and messages are out of scope |
 | [tetra-bluestation](https://github.com/MidnightBlueLabs/tetra-bluestation) (Apache-2.0) | A TETRA base station in Rust, for your own lab network | It transmits. Its PDU definitions served as a second source for the security class |
 | [TETRA-Kit](https://www.rtl-sdr.com/tetra-kit-a-new-open-source-tetra-decoder) | C++ decoder with a recorder for calls and SDS | Same: built around content |
+| [sdrtrunk](https://github.com/DSheirer/sdrtrunk) (Java, GPL-3.0) | Trunked radio on a pool of radios; its README now lists TETRA (and TETRAPOL) decoders with audio | A desktop application built around calls |
 | SDR# / SDR++ TETRA plugins | Demodulator and network info inside a GUI | Windows/GUI-bound, not scriptable on a headless box |
 
 Ideas taken: osmo-tetra's soft bit stream format for interoperability
@@ -222,4 +227,5 @@ neighbour-cell messages, whole and in fragments, out of our signal.
   only, not yet from a network on the air.
 * Secondary control channels and carriers without sync bursts are reported
   only as "pi/4-DQPSK, no sync burst".
-* DMR has its own decoder and live monitor: [DMR networks](dmr.md).
+* DMR has its own decoder and live monitor: [DMR networks](dmr.md). Several
+  radios can watch both together: [network-watch.md](network-watch.md).
