@@ -10,9 +10,6 @@ from pathlib import Path
 
 import pytest
 
-from sdrbox.reach3d import Place, received
-from sdrbox.reception import History
-
 ROOT = Path(__file__).resolve().parents[2]
 spec = importlib.util.spec_from_file_location("site_capture", ROOT / "tools" / "site_capture.py")
 site_capture = importlib.util.module_from_spec(spec)
@@ -48,8 +45,9 @@ def messages(tmp_path):
         " ident TEXT, label TEXT, text TEXT, data TEXT)"
     )
     rows = [
-        ((DAY + i % 4) * 86400.0 + i, "adsb", "adsb", d["hex"], d["flight"], "", json.dumps(d))
-        for i, d in enumerate(f for seed in range(12) for f in flights(seed=seed))
+        ((DAY + i % 4) * 86400.0 + i, name, "adsb", d["hex"], d["flight"], "", json.dumps(d))
+        for name, seeds in (("adsb", range(12)), ("adsb-blade", range(20, 25)))
+        for i, d in enumerate(f for seed in seeds for f in flights(seed=seed))
     ]
     rows.append((DAY * 86400.0, "aprs", "aprs", "N0CALL", "", "", '{"lat": 46.3, "lon": 6.2}'))
     rows.append((DAY * 86400.0, "adsb", "adsb", "4b0001", "", "", "not json"))
@@ -75,8 +73,9 @@ def stations(tmp_path):
 def made(messages, stations, tmp_path):
     out = tmp_path / "coverage.json"
     before = messages.read_bytes()
-    args = ["--messages", str(messages), "--stations", str(stations)]
-    assert site_capture.main([*args, "--radio", "Airspy R2", "--out", str(out)]) == 0
+    args = ["coverage", "--messages", str(messages), "--stations", str(stations)]
+    heard = ["--heard", "RTL-SDR=adsb,other", "--heard", "bladeRF x115=adsb-blade"]
+    assert site_capture.main([*args, *heard, "--out", str(out)]) == 0
     assert messages.read_bytes() == before
     return out
 
@@ -84,17 +83,20 @@ def made(messages, stations, tmp_path):
 def test_the_file_holds_squares_and_nothing_else(messages, stations, tmp_path, capsys):
     out = made(messages, stations, tmp_path)
     doc = json.loads(out.read_text())
-    assert set(doc) == site_capture.KEYS
-    assert doc["days"] == 4 and doc["month"] == "2026-12"
+    assert set(doc) == site_capture.COVERAGE
+    assert [c["radio"] for c in doc["captures"]] == ["RTL-SDR", "bladeRF x115"]
+    rtl, blade = doc["captures"]
+    assert rtl["days"] == 4 and rtl["month"] == "2026-12"
+    assert rtl["receptions"] > blade["receptions"]
     text = out.read_text() + capsys.readouterr().out
     for secret in (str(HOME[0]), str(HOME[1]), "4b00", "SWR", "N0CALL", "adsb", "rssi"):
         assert secret not in text, secret
-    for la, lo, layer, step in doc["squares"]:
+    for la, lo, layer, step in rtl["squares"] + blade["squares"]:
         assert layer >= 3  # nothing low
         assert step >= 0
         spot = tuple(doc["spot"])
         assert site_capture.distance_km(spot, site_capture.middle_of([la, lo])) >= 25
-    assert site_capture.main(["--check", str(out)]) == 0
+    assert site_capture.main(["check", str(out)]) == 0
 
 
 def test_the_spot_is_in_its_district_and_away_from_the_antenna():
@@ -109,34 +111,54 @@ def test_the_spot_is_in_its_district_and_away_from_the_antenna():
     assert "47" not in str(err.value) and "km" not in str(err.value)
 
 
-def test_a_square_needs_three_aircraft():
-    heard = [(47.0 + i / 10, 7.0, 11_000.0, 50, 0b11, DAY) for i in range(60)]
+def test_a_square_needs_two_aircraft():
+    spot = [46.224, 6.12]
+    alone = [(47.0 + i / 10, 7.0, 11_000.0, "a", DAY) for i in range(60)]
     with pytest.raises(site_capture.CaptureError, match="too little"):
-        site_capture.make(heard, HOME, PLACE, "Airspy R2", random.Random(1))
-    heard = [(45.0 + i / 40, 7.0 + i % 3, 11_000.0, 50, 0b111, DAY) for i in range(200)]
-    doc = site_capture.make(heard, HOME, PLACE, "Airspy R2", random.Random(1))
-    assert {s[3] for s in doc["squares"]} <= {3, 4, 5}
+        site_capture.capture(alone * 50, spot, "Airspy R2")
+    pairs = [
+        (45.0 + i / 40, 7.0 + i % 3, 11_000.0, who, DAY) for i in range(200) for who in "ab" * 5
+    ]
+    got = site_capture.capture(pairs, spot, "Airspy R2")
+    assert {s[3] for s in got["squares"]} <= {2, 3}
 
 
-def test_the_reception_summary_gives_the_same_kind_of_file(tmp_path):
-    path = tmp_path / "reception.db"
-    hist = History(path)
-    sid = hist.add_setup(0.0, "First setup", HOME)
-    place = Place(HOME, 400.0, {}, lambda device: 5.0)
-    for seed in range(12):
-        for d in flights(seed=seed):
-            r = received("adsb", d)
-            got = r and place.cell(r, "adsb", "airspy", d["hex"], DAY * 86400.0 + seed, None)
-            if got:
-                key, values = got
-                hist.add({sid: {(DAY + seed % 3, *key): values}})
-    hist.close()
-    out = tmp_path / "coverage.json"
-    args = ["--reception", str(path), "--radio", "Airspy R2", "--out", str(out)]
-    # A cell of the summary seldom holds three of these few aircraft: the
-    # squares add the days and the cells up.
-    assert site_capture.main(args) == 0
-    assert site_capture.check(json.loads(out.read_text()))["days"] == 3
+def step(label, floor, usable=True, **more):
+    return {"label": label, "floor_dbfs_hz": floor, "usable": usable, "peak_dbfs": -20.0, **more}
+
+
+def test_gain_sweeps_lose_the_serial_number(tmp_path, capsys):
+    sweep = [step(f"{g} dB", -130.0 + g / 2, g < 40) for g in range(0, 50, 5)]
+    tuned = {"steps": sweep, "label": "35 dB", "tuned_at": DAY * 86400.0}
+    tuning = {
+        "policy": {},
+        "radios": {
+            "airspy:a74068c82f531693": {
+                "bands": {
+                    "2m": tuned | {"traffic": {"15 dB": {}}},
+                    "70cm|xb200": tuned,
+                    "~300M": tuned,
+                    "hf|up120M": tuned,
+                    "fm": tuned | {"steps": sweep[:2]},
+                }
+            },
+            "sdrplay:123": {"bands": {"2m": {"steps": sweep}}},
+        },
+        "applied": {"adsb": {"label": "15 dB"}},
+    }
+    source, out = tmp_path / "tuning.json", tmp_path / "gain.json"
+    source.write_text(json.dumps(tuning))
+    assert site_capture.main(["gain", "--tuning", str(source), "--out", str(out)]) == 0
+    doc = json.loads(out.read_text())
+    assert [(t["radio"], t["band"], t["through"], len(t["steps"])) for t in doc["tunes"]] == [
+        ("Airspy R2", "2m", "", 10),
+        ("Airspy R2", "70cm", "xb200", 10),
+    ]
+    assert doc["tunes"][0]["steps"][0] == ["0 dB", -130.0, True]
+    assert "a740" not in out.read_text() + capsys.readouterr().out
+    doc["tunes"][0]["steps"][0][0] = "a74068c82f531693"
+    with pytest.raises(site_capture.CaptureError, match="name"):
+        site_capture.check(doc)
 
 
 @pytest.mark.parametrize(
@@ -145,12 +167,13 @@ def test_the_reception_summary_gives_the_same_kind_of_file(tmp_path):
         (lambda d: d.update(home=[46.2, 6.1]), "unknown"),
         (lambda d: d.update(spot=[46.22173, 6.11231]), "spot"),
         (lambda d: d.update(spot=[46.19, 6.15]), "outside"),
-        (lambda d: d.update(receptions=123_456), "rounded"),
-        (lambda d: d.update(radio="airspy:a74068c82f531693"), "radio"),
-        (lambda d: d["squares"].append([462, 40, 10, 3]), "distance"),
-        (lambda d: d["squares"].append([475, 46, 0, 3]), "height"),
-        (lambda d: d["squares"].append([475.21, 46, 5, 3]), "square"),
-        (lambda d: d["squares"].append([475, 46, 5, 3, "SWR12"]), "square"),
+        (lambda d: d["captures"][0].update(receptions=123_456), "rounded"),
+        (lambda d: d["captures"][0].update(radio="airspy:a74068c82f531693"), "radio"),
+        (lambda d: d["captures"][0].update(seen="12:31"), "unknown"),
+        (lambda d: d["captures"][1]["squares"].append([462, 40, 10, 3]), "distance"),
+        (lambda d: d["captures"][1]["squares"].append([475, 46, 0, 3]), "height"),
+        (lambda d: d["captures"][1]["squares"].append([475.21, 46, 5, 3]), "square"),
+        (lambda d: d["captures"][1]["squares"].append([475, 46, 5, 3, "SWR12"]), "square"),
     ],
 )
 def test_anything_else_is_refused(messages, stations, tmp_path, change, why):
@@ -160,8 +183,9 @@ def test_anything_else_is_refused(messages, stations, tmp_path, change, why):
         site_capture.check(doc)
 
 
-def test_the_published_file_is_fit_to_publish():
-    path = ROOT / "site" / "captures" / "coverage.json"
-    if not path.exists():
-        pytest.skip("no real coverage on the website yet")
-    site_capture.check(json.loads(path.read_text()))
+def test_the_published_files_are_fit_to_publish():
+    files = sorted((ROOT / "site" / "captures").glob("*"))
+    if not files:
+        pytest.skip("no real captures on the website yet")
+    for path in files:
+        site_capture.check(json.loads(path.read_text()))
