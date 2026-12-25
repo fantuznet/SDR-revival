@@ -1,0 +1,56 @@
+name: Base images
+
+# The images are built from pinned base systems: Raspberry Pi OS and Ubuntu for
+# the Pi (image/build-pi.sh), Ubuntu Server and Debian for the USB installer
+# (image/build-iso.sh). This reads the vendors' release lists every week and
+# opens one issue, or updates the open one, when a newer image is out. The new
+# file name and checksum go in by pull request, so that the image is built and
+# checked before anyone uses it. Not in the CI gate: a vendor outage must not
+# block unrelated pull requests.
+on:
+  pull_request:
+    paths:
+      - image/build-pi.sh
+      - image/build-iso.sh
+      - scripts/ci/base_images.py
+      - .github/workflows/base-images.yml
+  schedule:
+    - cron: "17 5 * * 1"   # Mondays 05:17 UTC
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+
+concurrency:
+  group: base-images-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    name: Base images
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Compare the pins with the vendors' lists
+        run: python3 scripts/ci/base_images.py --report report.md
+      - name: Open or update the "base-image" issue
+        # After a list that could not be read too: what the others say still counts.
+        if: ${{ !cancelled() && github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && hashFiles('report.md') != '' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          gh label create base-image --color 1D76DB --description "A newer base image is out" --force
+          num=$(gh issue list --label base-image --state open --json number --jq '.[0].number // empty')
+          if [ -n "$num" ]; then
+            gh issue edit "$num" --body-file report.md
+          else
+            gh issue create --label base-image --title "Newer base images are out" --body-file report.md
+          fi

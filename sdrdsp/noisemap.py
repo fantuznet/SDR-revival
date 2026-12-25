@@ -244,6 +244,7 @@ def cmd_noisemap(args) -> int:
         gains = [float(g) for g in args.gains.split(",")]
     rate = parse_hz(args.rate) if args.rate is not None else None
     bits = None
+    stages: dict[float, str] = {}  # what a gain meant on this radio, stage by stage
     if args.device == "simulate":
         if rate is None:
             rate = 2.4e6
@@ -295,6 +296,8 @@ def cmd_noisemap(args) -> int:
                 )
             except (RuntimeError, OSError, ImportError) as exc:
                 raise ValueError(f"Noise capture failed at {f / 1e6:g} MHz: {exc}{hint}") from None
+            if stats.gain_stages:
+                stages[g] = stats.gain_stages
             actual = stats.rate_configured
             if actual is None or not abs(actual - rate) <= 1:
                 raise ValueError(f"Requested {rate:g} S/s, driver reported {actual} S/s.{hint}")
@@ -308,6 +311,8 @@ def cmd_noisemap(args) -> int:
 
     for row in sweep(grab, bands, gains, rate, args.dwell, bits=bits):
         row.update(device=args.device, antenna=args.antenna, rate=rate)
+        if row["gain"] in stages:
+            row["gain_stages"] = stages[row["gain"]]
         print(json.dumps(row, allow_nan=False), flush=True)
     return 0
 
@@ -318,7 +323,7 @@ def add_parser(sub) -> None:
     p.add_argument("--bands", required=True, help="start:stop list, e.g. 88M:108M,144M:146M")
     p.add_argument(
         "--gains",
-        help="gains to try in dB (Airspy 0,5,10,15,20, others 0,10,20,30,40, HackRF also 48)",
+        help="gains to try in dB (Airspy: steps 0 to 21, by default 0,5,10,15,20; others 0,10,20,30,40, HackRF also 48)",
     )
     p.add_argument("--rate", help="native rate by default, e.g. 2.5M on Airspy R2, 3M on Mini")
     p.add_argument("--dwell", type=float, default=0.1, help="seconds per step")

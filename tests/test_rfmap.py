@@ -103,12 +103,35 @@ def test_p372_and_line_noise_levels():
     assert model.fam_db("quiet rural", 10e6) == pytest.approx(25.0)
     assert model.fam_db("rural", 1e9) == 0.0
     assert model.galactic_db(100e6) == pytest.approx(6.0)
-    near = model.line_noise_db("power_line", 380, 30.0, 7e6)
-    far = model.line_noise_db("power_line", 380, 3000.0, 7e6)
-    assert near > far and model.line_noise_db("power_line", 20, 30.0, 1e9) == -200
+    assert model.line_noise_db("power_line", 20, 30.0, 1e9) == -200
     assert model.line_noise_db("railway", 15, 30, 1e6) == pytest.approx(32.0)
     assert model.line_noise_db("substation", 110, 30, 1e6) == pytest.approx(30.0)
-    assert model.line_noise_db("power_line", 132, 30, 1e6) == pytest.approx(34.0)
+
+
+def test_power_line_noise_follows_the_published_corona_formula():
+    """CISPR TR 18-3, 5.3: E = 3.5 g + 12 r - 30 dBuV/m quasi-peak in 9 kHz, at
+    0.5 MHz and 20 m, in fair weather. 15.5 kV/cm on 1.6 cm conductors: 43."""
+
+    def field(kv, dist, freq):  # back from dB above thermal to quasi-peak dBuV/m
+        fa = float(model.line_noise_db("power_line", kv, dist, freq))
+        return fa + 20 * np.log10(freq / 1e6) + 10 * np.log10(9e3) - 95.5 + 10
+
+    assert field(380, 20, 0.5e6) == pytest.approx(43.5, abs=0.5)
+    assert field(380, 20, 1e6) == pytest.approx(43.5 - 5, abs=0.5)
+    # The formula for the television bands (LWA memo 168) gives -7 dBuV/m at 30 MHz
+    # in 120 kHz at 61 m in fair weather: -8 to +1 at 20 m in 9 kHz.
+    assert -8 <= field(380, 20, 30e6) <= 1
+    assert field(380, 200, 0.5e6) == pytest.approx(43.5 - 33, abs=0.5)
+    levels = [field(kv, 20, 0.5e6) for kv in (380, 220, 110, 20)]
+    assert levels == sorted(levels, reverse=True)
+
+
+def test_a_high_voltage_line_drowns_low_bands_and_nothing_else():
+    rural = model.fam_db("rural", 1.8e6)
+    assert model.line_noise_db("power_line", 380, 30, 1.8e6) > rural + 5
+    assert model.line_noise_db("power_line", 380, 1000, 1.8e6) < rural - 20
+    assert model.line_noise_db("power_line", 380, 30, 145e6) < 6
+    assert model.line_noise_db("power_line", 380, 30, 1090e6) == -200
 
 
 def test_polygon_and_blur_helpers():

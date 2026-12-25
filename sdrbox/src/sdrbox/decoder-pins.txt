@@ -1,0 +1,22 @@
+# Decoders that sdr-box builds or downloads itself, and the version it wants.
+#
+# The ONE list: scripts/06-adsb.sh and scripts/10-ais-acars.sh build from it,
+# scripts/01-install.sh rebuilds what is older (scripts/components.sh), and
+# `sdrbox extras` and the dashboard's Host panel say that an update is there
+# (sdrbox/decoderpins.py).
+#
+# Columns, separated by |:
+#   program    file in /usr/local/bin (libacars is a library of acarsdec)
+#   component  id in components.txt that installs it
+#   version    release, as people know it
+#   commit     what that release must point at, checked before the build;
+#              for a download: arch=sha256, one for each build
+#   stamp      file in /usr/local/share/sdr-box with the commit that is
+#              installed. Rows with the same stamp share it, joined by "-".
+#
+readsb       | adsb      | v3.16.22 | a56e7979b9adbecff1a28954da7618c639ead2ac | readsb.version
+airspy_adsb  | adsb      | 7f07ea9  | x86_64=ba47cd9e666fec5821eb7e59d9fb5515b03ee8d480da0e4cd381e7363f6c42f9,nehalem=1176921304d8a338b3d0a83d6e9375397b25dcd9ed904aaa572993b1400b1431,arm64=97314755c8e34157184e4ce939b776b5349217c5a91bf3b7874e0e87083a3192 | airspy_adsb.sha256
+bladeRF_adsb | adsb      | 40b7599  | 40b759926e03b29471707a8cced16196ac823fdb | bladeRF_adsb.version
+AIS-catcher  | ais-acars | v0.71    | a3cb3bf8f30b462dff58c9b874dd9d932b45406a | ais-catcher.version
+acarsdec     | ais-acars | v4.7     | 4f0e5541240f930bc3b5d206e8a4033391120a5d | acarsdec.version
+libacars     | ais-acars | v2.2.3   | 88402846bd0521627503e13c7c69e513f37979a0 | acarsdec.version

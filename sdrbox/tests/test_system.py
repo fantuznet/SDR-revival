@@ -357,6 +357,7 @@ def test_bad_alerts_section(example_config_path, tmp_path):
 def test_host_in_simulation(client):
     d = client.get("/api/system/host").json()
     assert d["simulate"] is True and d["gpus"] == [] and d["throttled"] is None
+    assert d["updates"] == []
     assert d["tune"] and {"id", "kind", "state", "current", "want"} <= set(d["tune"][0])
     assert d["board"]["key"] in ("pc", "pi3", "pi4")
     assert d["commands"]["apply"] == "sudo sdrbox tune apply ID"

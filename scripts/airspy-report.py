@@ -19,6 +19,14 @@ MAX_LINE = 16 * 1024
 MAX_EVENTS = 20_000
 MAX_LINES = 200_000
 TIMEOUT = re.compile(rb"\breadStream\s+timeout\b", re.I)
+# What OpenWebRX+ itself logs about a radio. All but the first need its detailed
+# log (log_level = DEBUG).
+OWN = {
+    "source_start": re.compile(rb" - Started sdr source: "),
+    "profile": re.compile(rb' - activating profile "'),
+    "sample_rate": re.compile(rb"control socket: samp_rate changed to "),
+    "frequency": re.compile(rb"control socket: center_freq changed to "),
+}
 STARTUP = re.compile(rb"device descriptor read|not accepting address|unable to enumerate", re.I)
 
 
@@ -90,6 +98,8 @@ def report(args):
     end = start + timedelta(seconds=args.seconds)
     gap = timedelta(seconds=args.window)
     events = {k: [] for k in ("timeout", "disconnect", "enumeration_error", "profile", "restart")}
+    own = {k: [] for k in OWN}
+    detailed = False
     rows = {}
     total = 0
     count = 0
@@ -121,6 +131,12 @@ def report(args):
                     continue
                 if TIMEOUT.search(message):
                     kind = "timeout"
+                elif args.source == "openwebrx":
+                    detailed = detailed or b" - DEBUG - " in message
+                    for key, pattern in OWN.items():
+                        if pattern.search(message):
+                            own[key].append(when)
+                            count += 1
             elif source == "kernel":
                 if not usb.search(message):
                     continue
@@ -135,9 +151,18 @@ def report(args):
             rows[source] += 1
             if kind:
                 count += 1
-                if count > MAX_EVENTS:
-                    raise InputError("more than 20000 events")
                 events[kind].append(when)
+            if count > MAX_EVENTS:
+                raise InputError("more than 20000 events")
+
+    def near(items, future):
+        """The timeouts with one of `items` in the window before them, or `future` after."""
+        items = sorted(items)
+        return {
+            i
+            for i, t in enumerate(events["timeout"])
+            if bisect.bisect_left(items, t - gap) < bisect.bisect_right(items, t + future)
+        }
 
     # Count each timeout at most once per category, even amid retries.
     counts = {}
@@ -147,13 +172,9 @@ def report(args):
         if key in ("profile", "restart") and not args.markers:
             counts[key] = None
             continue
-        items.sort()
         future = gap if key in ("disconnect", "enumeration_error") else timedelta()
-        counts[key] = sum(
-            bisect.bisect_left(items, t - gap) < bisect.bisect_right(items, t + future)
-            for t in events["timeout"]
-        )
-    return {
+        counts[key] = len(near(items, future))
+    result = {
         "source": args.source,
         "duration_seconds": args.seconds,
         "window_seconds": args.window,
@@ -168,6 +189,19 @@ def report(args):
         ),
         "timeouts_near_usb_or_after_marker": counts,
     }
+    if args.source == "openwebrx":
+        after = {key: near(items, timedelta()) for key, items in own.items()}
+        known = set().union(*after.values(), near(events["restart"], timedelta()))
+        known |= near(events["disconnect"] + events["enumeration_error"], gap)
+        seen = {key: detailed or key == "source_start" for key in OWN}
+        result["openwebrx_log"] = {
+            "detailed": detailed,
+            "messages": {k: len(v) if seen[k] else None for k, v in own.items()},
+            "timeouts_after": {k: len(v) if seen[k] else None for k, v in after.items()},
+            # Without the detailed log a change of sample rate goes unseen.
+            "timeouts_with_nothing_near": len(events["timeout"]) - len(known) if detailed else None,
+        }
+    return result
 
 
 def main():

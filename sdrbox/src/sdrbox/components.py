@@ -31,6 +31,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
+from . import decoderpins
 from .processio import run_control
 
 TABLE = Path(__file__).with_name("components.txt")
@@ -221,6 +222,7 @@ def add_hint(cid: str) -> str:
 
 def rows(platform: str, which=shutil.which) -> list[dict]:
     out = []
+    updates = decoderpins.outdated()
     for c in load():
         st, missing = state(c, which)
         out.append(
@@ -231,6 +233,8 @@ def rows(platform: str, which=shutil.which) -> list[dict]:
                 "state": st,
                 "missing": missing,
                 "install": c.install,
+                # decoders built from source that are older than this release wants
+                "updates": [str(u) for u in updates if u.component == c.id],
             }
         )
     return out
@@ -257,9 +261,15 @@ def cmd_list(args, out) -> int:
     mark = {"installed": "yes", "partial": "partly", "missing": "no"}
     out.write(f"Platform: {platform}  (installed / default here / what it gives you)\n\n")
     for r in rs:
-        out.write(f"  {r['id']:<14} {mark[r['state']]:<7} {r['default']:<5} {r['label']}\n")
+        word = "update" if r["updates"] else mark[r["state"]]
+        out.write(f"  {r['id']:<14} {word:<7} {r['default']:<5} {r['label']}\n")
+        for update in r["updates"]:
+            out.write(f"  {'':<14} {update}\n")
         if r["state"] == "partial" and r["default"] != "no":
             out.write(f"  {'':<14} not found: {', '.join(r['missing'])}\n")
+    old = [r["id"] for r in rs if r["updates"]]
+    if old:
+        out.write(f"\nBuild the newer version with: {add_hint(' '.join(old))}\n")
     todo = [r for r in rs if r["state"] == "missing" and r["default"] != "no"]
     if todo:
         out.write(

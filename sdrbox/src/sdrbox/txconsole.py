@@ -111,6 +111,8 @@ TX_CONTROL_STDERR_BYTES = 16 * 1024
 TX_CONTROL_ERROR_BYTES = 4 * 1024
 TX_BANDS_TIMEOUT = 30.0
 TX_CHECK_TIMEOUT = 60.0
+LISTEN_TIMEOUT = 20.0  # opening the radio and one second of listening
+CHANNEL = {"cw": 1_000, "aprs": 12_500}  # Hz a beacon's mode needs free
 TX_CONTROL_JOBS = 2
 
 # Stand-in for sdrdsp under --simulate: says what it would do, sends nothing.
@@ -134,6 +136,10 @@ class ConsoleError(Exception):
     def __init__(self, message: str, status: int = 409):
         super().__init__(message)
         self.status = status
+
+
+class ChannelBusy(ConsoleError):
+    """Somebody uses the channel now."""
 
 
 class _ControlBusy(RuntimeError):
@@ -776,6 +782,10 @@ class TxConsole:
                 except txbeacon.Refused as exc:
                     raise ConsoleError(str(exc), exc.status) from None
                 first = self._beacon(request, repeat).view()
+                if repeat.listen and self._ears_free(repeat.listen, request, plan):
+                    # Now rather than at the first turn. A busy channel is no reason to refuse.
+                    with contextlib.suppress(ChannelBusy):
+                        self._listen(repeat.listen, request, failed=422)
         except ConsoleError as exc:
             self._audit_refusal("refused", client, body, str(exc))
             raise
@@ -913,7 +923,7 @@ class TxConsole:
             self._audit_refusal("refused", client, armed.request, str(exc))
             raise
         view = beacon.view()
-        keep = ("every", "minute", "window", "unattended")
+        keep = ("every", "minute", "window", "unattended", "listen")
         # The audit line comes first, as for a single transmission.
         self.audit(
             "beacon",
@@ -938,7 +948,7 @@ class TxConsole:
         except txbeacon.Refused as exc:
             return {"why": str(exc)}
 
-    def beacon_fire(self, beacon: txbeacon.Beacon) -> Transmission | None:
+    def beacon_fire(self, beacon: txbeacon.Beacon, due: float) -> Transmission | None:
         """One transmission of a beacon, checked like a new request."""
         body = {**beacon.request, "dummy_load": True}
         request, argv, r = self._validate(body)
@@ -960,13 +970,39 @@ class TxConsole:
             client="beacon",
             expires=self.clock(),
         )
-        with self._transition_lock:
-            if not beacon.on:  # Stop came while it was checked
-                return None
-            if self.current is not None or self.guard.session is not None:
-                raise ConsoleError("another transmission goes first", 409)
-            self._start(armed, "beacon")
-            return self.current
+        ears = beacon.plan.listen
+        guarded = bool(ears) and not self._ears_free(ears, request, plan)
+        if guarded:  # the station on that radio pauses now instead of a second later
+            with self._transition_lock:
+                if not self._may_send(beacon):
+                    return None
+                try:
+                    self._guard(armed, txbeacon.LATE + START_SLACK)
+                except (DeviceBusy, GuardBusy) as exc:
+                    raise ConsoleError(str(exc), 409) from None
+        try:
+            while ears:
+                try:
+                    self._listen(ears, request)
+                    break
+                except ChannelBusy:
+                    if not beacon.wait(due):
+                        raise
+            with self._transition_lock:
+                if not self._may_send(beacon, listening=guarded):
+                    return None
+                started, guarded = guarded, False  # from here on _start() ends it
+                self._start(armed, "beacon", guarded=started)
+                return self.current
+        finally:
+            if guarded:
+                self.guard.end("TX console: nothing was sent", console_arm_id=armed.id)
+
+    def _may_send(self, beacon: txbeacon.Beacon, listening: bool = False) -> bool:
+        """Under _transition_lock: False when Stop came meanwhile."""
+        if beacon.on and (self.current is not None or (self.guard.session and not listening)):
+            raise ConsoleError("another transmission goes first", 409)
+        return beacon.on
 
     def _goes_first(self, request: dict, plan: dict) -> str | None:
         """A receiver that a beacon must not interrupt: a recording or a scheduled run."""
@@ -978,6 +1014,89 @@ class TxConsole:
                 return name
         return None
 
+    def listeners(self) -> list[dict]:
+        """The radios that can check a channel, the transmitting one included."""
+        from .survey import NOISE_GAIN
+
+        out = []
+        for name, r in self.manager.resolved.items():
+            driver = self._driver(r)
+            if driver not in NOISE_GAIN:
+                continue
+            why = busy = None
+            if r.device is None:
+                why = r.problem or "not connected"
+            elif r.device.remote:
+                why = "a radio of another computer"
+            elif jobs := self.manager.supervisor.active_on(r.device.key):
+                busy = jobs[0].name
+            out.append(
+                {"name": name, "driver": driver, "ok": why is None, "why": why, "busy": busy}
+            )
+        return out
+
+    def _ears_free(self, name: str, request: dict, plan: dict) -> bool:
+        """Whether that radio can listen as it is. False: once the TX guard has
+        paused the station on it, as it does for this transmission anyway."""
+        radio = {x["name"]: x for x in self.listeners()}.get(name)
+        if radio is None:
+            raise ConsoleError(f"{name!r} is not a receiver of this box", 422)
+        if not radio["ok"]:
+            raise ConsoleError(f"cannot listen first: {name}: {radio['why']}", 409)
+        busy = radio["busy"]
+        if busy and busy not in self._will_pause(
+            request["freq"], request["device"], plan_span(plan)
+        ):
+            raise ConsoleError(
+                f"cannot listen first: {name} is busy with {busy}, which this transmission does "
+                "not pause: choose another radio or stop that station",
+                409,
+            )
+        return not busy
+
+    def _listen(self, name: str, request: dict, failed: int = 503) -> None:
+        """Raise ChannelBusy while somebody uses the request's channel, and
+        ConsoleError when `name` cannot tell (`failed`: the radio said so)."""
+        from . import biastee
+        from .gain import sdrdsp_target
+        from .survey import NOISE_GAIN
+
+        r = self.manager.resolved.get(name)
+        if r is None or r.device is None:
+            raise ConsoleError(f"cannot listen first: {name} is not connected", 409)
+        driver = self._driver(r)
+        base, cwd = self._sdrdsp()
+        target = "simulate" if self.simulated else sdrdsp_target(r.device)
+        freq = request["freq"] + int(r.spec.upconverter or 0)
+        argv = [*base, "listen", target, str(freq), "--width", str(CHANNEL[request["mode"]])]
+        argv += ["--gain", f"{NOISE_GAIN[driver]:g}"]
+        for k, v in biastee.device_settings(r.spec, driver).items():
+            argv += ["--setting", f"{k}={v}"]
+        lease = None
+        try:
+            if not self.simulated:
+                lease = self.manager.leases.acquire(r.device.key, OWNER)
+            res = self._control(argv, cwd, LISTEN_TIMEOUT)
+        except (DeviceBusy, _ControlBusy) as exc:
+            raise ConsoleError(f"cannot listen first: {exc}", 409) from None
+        except (OSError, RuntimeError) as exc:
+            detail = _bounded_utf8(str(exc) or type(exc).__name__, TX_CONTROL_ERROR_BYTES)
+            raise ConsoleError(f"cannot listen first: {detail}", failed) from None
+        finally:
+            if lease is not None:
+                self.manager.leases.release(r.device.key, OWNER, lease)
+        try:
+            got = json.loads(res.stdout.strip().splitlines()[-1])
+            busy, over = got["busy"], float(got["over_db"])
+        except (ValueError, IndexError, KeyError, TypeError):
+            raise ConsoleError(
+                f"cannot listen first: {name}: {self._control_detail(res)}", failed
+            ) from None
+        if busy is not False:
+            raise ChannelBusy(
+                f"the channel is in use ({over:.0f} dB over the noise on {name})", 409
+            )
+
     def beacon_note(self, event: str, beacon: txbeacon.Beacon, **data) -> None:
         """Best effort: a transmission itself is never sent without its audit line."""
         req = {k: beacon.request[k] for k in ("device", "driver", "freq", "mode")}
@@ -988,23 +1107,34 @@ class TxConsole:
                 "sdrbox", {"event": "tx", "state": "beacon off", "why": beacon.ended_why}
             )
 
-    def _start(self, armed: Armed, client: str) -> dict:
+    def _guard(self, armed: Armed, seconds: float) -> dict:
+        """Pause the receivers for an armed request."""
+        return self.guard.begin(
+            armed.request["freq"],
+            armed.device,
+            seconds,
+            plan_span(armed.plan),
+            console_arm_id=armed.id,
+        )
+
+    def _start(self, armed: Armed, client: str, guarded: bool = False) -> dict:
+        """guarded: _guard() has paused the receivers already."""
         req = armed.request
         seconds = float(armed.plan.get("seconds") or self.conf.max_seconds)
         r = self.manager.resolved[armed.device]
         argv = self._run_argv(armed.argv, req, r, seconds)
         # The audit line comes first: if it cannot be written, nothing is sent.
-        self.audit("fire", client=client, arm_id=armed.id, argv=argv, **req)
-        guard_view = None
+        try:
+            self.audit("fire", client=client, arm_id=armed.id, argv=argv, **req)
+        except ConsoleError:
+            if guarded:
+                self.guard.end("TX console: no audit log", console_arm_id=armed.id)
+            raise
+        guard_view = self.guard.session.view() if guarded and self.guard.session else None
         leased: Lease | None = None
         try:
-            guard_view = self.guard.begin(
-                req["freq"],
-                armed.device,
-                seconds + START_SLACK + 30,
-                plan_span(armed.plan),
-                console_arm_id=armed.id,
-            )
+            if guard_view is None:
+                guard_view = self._guard(armed, seconds + START_SLACK + 30)
             if not self.simulated:
                 leased = self.manager.leases.acquire(armed.device_key, OWNER)
             proc = self.popen(
@@ -1288,7 +1418,10 @@ class TxConsole:
             ),
             "on_air": cur.view(now) if cur else None,
             "beacon": self.beacon.view() if self.beacon else None,
-            "beacon_rules": txbeacon.rules(self.conf.beacon),
+            "beacon_rules": {
+                **txbeacon.rules(self.conf.beacon),
+                "listeners": self.listeners() if self.conf.beacon else [],
+            },
             "last": last.view(now) if last else None,
             "external": (
                 self.guard.session.view()

@@ -42,12 +42,26 @@ sudo docker logs --timestamps --since "$first" --until "$last" openwebrx \
   >"$folder/stream.log" 2>&1
 ```
 
+OpenWebRX+ names the changes of band and sample rate in its detailed log. Switch
+that on before the session; the container restarts, which cuts off listeners:
+
+```bash
+sudo docker exec openwebrx sh -c 'mkdir -p /etc/openwebrx/openwebrx.conf.d &&
+  printf "[core]\nlog_level = DEBUG\n" >/etc/openwebrx/openwebrx.conf.d/sdrbox-debug.conf'
+sudo docker restart openwebrx
+```
+
+Remove that file and restart again to switch it off. The detailed log grows
+quickly and the container keeps its last 30 MB, so export it right after the
+session.
+
 Check that both commands succeeded and the logs cover the interval. For
 a previous boot, add `-b -1` to `journalctl` if that boot is still retained.
 
 To record changes as they happen, use the following commands in a private
 folder during the session, one per observed event. For a completed session
-supply equivalent timestamps from your notes. Omit `--markers` if unknown.
+supply equivalent timestamps from your notes. Omit `--markers` if unknown. With
+the detailed log they are only needed for what OpenWebRX+ cannot know.
 
 ```bash
 date -u '+%FT%TZ profile' >>"$folder/markers"
@@ -77,6 +91,15 @@ which radio produced an unlabelled timeout. Do not supply IQ or audio.
   either side of a USB message or up to ten seconds **after** a marker.
   A timeout can match several categories. Missing marker data gives null
   associations. Timing alone cannot determine the cause.
+- `openwebrx_log` compares the timeouts with what OpenWebRX+ logged up to ten
+  seconds before: the start of the radio's program, another band
+  (`profile`), another sample rate or frequency. Without the detailed log only
+  the start is known and the rest is null.
+- `timeouts_with_nothing_near` are the timeouts that follow none of these and
+  have no USB message beside them. Many of them point to single bad USB
+  transfers, so try another cable or port. Timeouts that come after
+  `sample_rate` point to the restart of the stream at the new rate: `rate: 2.5M`
+  on the station avoids those.
 - Share the aggregate report and reviewed software versions only. The
   helper accepts regular files up to 16 MiB each, lines up to 16 KiB,
   200,000 lines and 20,000 events total. Use shorter intervals if needed.

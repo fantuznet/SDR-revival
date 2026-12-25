@@ -95,3 +95,25 @@ def test_private_snapshot_summary(page):  # noqa: F811
     expect(page.locator("#sy-bk-cli")).to_contain_text(name + " --dry-run")
     page.click("#sy-bk-list button[data-verify]")
     expect(page.locator("#sy-bk-job")).to_contain_text("Archive verification failed")
+
+
+def test_host_panel_names_an_old_decoder(page):  # noqa: F811
+    def intercept(route):
+        data = route.fetch().json()
+        data["updates"] = [
+            {
+                "program": "readsb",
+                "installed": "3.16.9",
+                "pinned": "v3.16.22",
+                "command": "sudo sdrbox extras install adsb",
+            }
+        ]
+        route.fulfill(json=data)
+
+    page.route("**/api/system/host", intercept)
+    log_in(page)
+    go(page, "system")
+    page.locator("#p-sys-host").scroll_into_view_if_needed()
+    note = page.locator("#sy-ho .note.warn")
+    expect(note).to_contain_text("readsb 3.16.9 is older than the v3.16.22")
+    expect(note.locator("code")).to_have_text("sudo sdrbox extras install adsb")

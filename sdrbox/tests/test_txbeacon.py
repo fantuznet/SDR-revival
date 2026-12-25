@@ -3,6 +3,7 @@
 No radio and no wait: the transmitter is a fake process and the test moves the clock.
 """
 
+import json
 import signal
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
@@ -348,6 +349,152 @@ def test_a_recording_or_a_scheduled_run_goes_first(box):
     b.step(at("12:30"))
     assert len(b.procs) == 1 and "uhf" in b.c.state()["beacon"]["last_skip"]
     assert "tape" in b.events("beacon-skipped")[0]["reason"]
+
+
+class Ears:
+    """Stands in for `sdrdsp listen`: what each check of the channel hears."""
+
+    def __init__(self, b, monkeypatch, *answers):
+        self.answers, self.calls = list(answers), []
+        real = b.c._control
+
+        def control(argv, *rest):
+            if "listen" not in argv:
+                return real(argv, *rest)
+            self.calls.append(argv)
+
+            b.now += 4
+            answer = self.answers.pop(0) if self.answers else False
+            if isinstance(answer, str):
+                return SimpleNamespace(returncode=1, stdout="", stderr=f"error: {answer}")
+            line = json.dumps({"event": "listen", "busy": answer, "over_db": 14.2 if answer else 0})
+            return SimpleNamespace(returncode=0, stdout=line + "\n", stderr="")
+
+        monkeypatch.setattr(b.c, "_control", control)
+
+
+def test_it_listens_first_and_waits_for_a_free_channel(box, monkeypatch):
+    b = box()
+    ears = Ears(b, monkeypatch, False, True, True, False)  # the first answer is for arming
+    assert b.ask(listen="nesdr")["listen"] == "nesdr"
+    argv = ears.calls[0]
+    assert argv[argv.index("listen") + 1 :][:2] == ["rtlsdr:serial=00000002", "432500000"]
+    assert argv[argv.index("--width") + 1] == "1000"
+    assert b.events("beacon")[0]["listen"] == "nesdr"
+    b.step(at("12:10"))
+    assert len(b.procs) == 1 and len(ears.calls) == 4
+    assert b.c.state()["beacon"]["skipped"] == 0
+    assert b.m.leases.holder(b.m.device_key("nesdr")) is None  # the receiver is free again
+    b.finish()
+    b.step(at("12:11"))
+    assert b.c.state()["beacon"]["next"] == at("12:20")
+
+
+def test_a_channel_in_use_leaves_the_turn_out(box, monkeypatch):
+    b = box()
+    ears = Ears(b, monkeypatch, False, *[True] * 20)
+    b.ask(listen="nesdr")
+    b.step(at("12:10"))
+    assert len(ears.calls) == 1 + 8  # every 4 s until 30 s are over
+    st = b.c.state()["beacon"]
+    assert not b.procs and st["on"] and st["skipped"] == 1 and st["failed"] == 0
+    assert "in use" in st["last_skip"] and "14" in st["last_skip"] and st["next"] == at("12:20")
+
+
+def test_no_ears_no_transmission(box, monkeypatch):
+    """A receiver that is busy leaves the turn out, one that fails ends the beacon."""
+    b = box()
+    Ears(b, monkeypatch, False, *["cannot listen on 432.5 MHz: usb"] * 3)
+    b.ask(listen="nesdr", hours=2)
+    b.m.start_station("aprs")  # far from 432.5 MHz: the TX guard leaves it alone
+    b.step(at("12:10"))
+    st = b.c.state()["beacon"]
+    assert not b.procs and st["skipped"] == 1 and "aprs" in st["last_skip"]
+    b.m.stop_station("aprs")
+    for when in ("12:20", "12:30", "12:40"):
+        b.step(at(when))
+    b.step(at("12:41"))
+    st = b.c.state()["beacon"]
+    assert not b.procs and not st["on"] and st["failed"] == 3
+    assert "usb" in b.events("beacon-skipped")[-1]["reason"]
+
+
+def test_a_radio_whose_station_pauses_anyway_can_listen(box, monkeypatch):
+    """The transmitter's own station, or a receiver near the frequency."""
+    b = box()
+    ears = Ears(b, monkeypatch, True, False)
+    b.m.start_station("explore")  # holds the HackRF
+    b.m.start_station("uhf")  # bladeRF, 70 cm
+    b.m.start_station("aprs")
+
+    def running():
+        jobs = b.m.supervisor.jobs().items()
+        return {n for n, j in jobs if j.state in ("running", "held")}
+
+    before = {"explore", "uhf", "aprs"}
+    assert wait_for(lambda: running() == before)
+    assert b.ask(listen="hackrf")["listen"] == "hackrf"
+    assert not ears.calls and running() == before  # arming interrupts nobody
+    b.step(at("12:10"))
+    assert len(ears.calls) == 2 and len(b.procs) == 1
+    assert "aprs" in running() and not {"explore", "uhf"} & running()
+    b.finish()
+    assert wait_for(lambda: running() == before) and b.guard.session is None
+    # Nobody answers: everything runs again, and nothing was sent.
+    ears.answers = [True] * 20
+    b.step(at("12:20"))
+    assert len(b.procs) == 1 and b.c.state()["beacon"]["skipped"] == 1
+    assert running() == before and b.guard.session is None
+
+
+def test_stop_while_a_paused_radio_listens(box, monkeypatch):
+    b = box()
+    Ears(b, monkeypatch)
+    b.m.start_station("explore")
+    b.ask(listen="hackrf")
+    real = b.c._listen
+    monkeypatch.setattr(b.c, "_listen", lambda *a: (real(*a), b.c.stop("x")))
+    b.step(at("12:10"))
+    assert not b.procs and not b.c.state()["beacon"]["on"] and b.guard.session is None
+    assert b.m.supervisor.active_on(b.m.device_key("hackrf"))
+
+
+def test_stop_while_it_listens(box, monkeypatch):
+    b = box()
+    Ears(b, monkeypatch)
+    b.ask(listen="nesdr")
+    real = b.c._listen
+
+    def listen(*a):
+        real(*a)
+        b.c.stop("x")
+
+    monkeypatch.setattr(b.c, "_listen", listen)
+    b.step(at("12:10"))
+    assert not b.procs and not b.c.state()["beacon"]["on"]
+
+
+def test_what_can_listen(box, monkeypatch):
+    b = box()
+    Ears(b, monkeypatch, "rtlsdr cannot tune 432.5 MHz")
+    rules = {r["name"]: r for r in b.c.state()["beacon_rules"]["listeners"]}
+    assert rules["nesdr"]["ok"] and rules["hackrf"]["ok"]  # the transmitter's own receiver too
+    for name, why, status in (
+        ("tv", "not a receiver of this box", 422),
+        (7, "not a receiver of this box", 422),
+        ("nesdr", "cannot tune", 422),  # refused before anything is armed
+    ):
+        with pytest.raises(txconsole.ConsoleError, match=why) as exc:
+            b.ask(listen=name)
+        assert exc.value.status == status
+    b.m.start_station("aprs")
+    rules = {r["name"]: r for r in b.c.state()["beacon_rules"]["listeners"]}
+    assert rules["nesdr"]["busy"] == "aprs"
+    with pytest.raises(txconsole.ConsoleError, match="aprs") as exc:
+        b.ask(listen="nesdr")
+    assert exc.value.status == 409 and "does not pause" in str(exc.value)
+    b.m.stop_station("aprs")
+    assert b.ask(listen="")["listen"] is None
 
 
 def test_another_transmission_goes_first(box):

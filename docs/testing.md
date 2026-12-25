@@ -12,6 +12,7 @@ synthetic recordings. Hardware checks are a separate, manual step
 | --- | --- | --- |
 | Every pull request | [ci.yml](../.github/workflows/ci.yml), the **CI gate** | lint, both test suites on Debian 13 and Ubuntu 26.04 with coverage floors, packages, installer, upgrade, the dashboard in a browser, Vulkan on lavapipe (x86-64 and ARM64), quick benchmarks. The full list: [CONTRIBUTING.md](../CONTRIBUTING.md#checks-ci) |
 | Every night, 02:41 UTC | [nightly.yml](../.github/workflows/nightly.yml) | the heavy suites below; a failed night opens an issue labelled `nightly` |
+| Mondays | [firmware-pins.yml](../.github/workflows/firmware-pins.yml), [base-images.yml](../.github/workflows/base-images.yml) | pinned firmware still matches the vendors' files; a newer Raspberry Pi OS, Ubuntu or Debian base image opens an issue labelled `base-image` |
 | Mondays and pushes to main | [perf.yml](../.github/workflows/perf.yml) | full benchmarks ([benchmarks.md](benchmarks.md)) |
 | Weekly | [links.yml](../.github/workflows/links.yml) | external links in the docs |
 

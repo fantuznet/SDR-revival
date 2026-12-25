@@ -74,14 +74,38 @@ def test_fit_keeps_a_zero_if_radio_off_its_own_dc_offset():
     assert ow.fit(fixed, blade)[0] == 100_000_000  # chosen by the user
     for dtype in (blade, hackrf):
         for prof in ow.CATALOGUE.values():
-            # fm-low fills the whole view; ADS-B and DAB+ are wider than a shift.
-            if prof.center is not None or prof.id in ("fm-low", *ow.DC_WIDE):
+            # fm-low fills the whole view; ADS-B and DAB+ have a test of their own.
+            if prof.center is not None or prof.id in ("fm-low", "adsb", "dab"):
                 continue
             center, rate = ow.fit(prof, dtype)
             assert abs(center - prof.start_freq) >= 100_000, prof.id
             if prof.high - prof.low <= rate * 0.9:  # still the whole band
                 assert center - rate * 0.45 <= prof.low, prof.id
                 assert prof.high <= center + rate * 0.45, prof.id
+
+
+def test_adsb_gets_its_whole_channel_beside_the_dc_offset():
+    """OpenWebRX+ cuts 2.4 MS/s around 1090 MHz out for its decoder."""
+    adsb = ow.CATALOGUE["adsb"]
+    for driver, rate in (("bladerf", 10_000_000), ("hackrf", 8_000_000)):
+        dtype = ow.DEVICE_TYPES[driver]
+        center, got = ow.fit(adsb, dtype)
+        assert got == rate and center == 1_091_300_000
+        assert center - 1_090_000_000 > 1_200_000  # the offset is outside
+        assert center - rate * 0.45 <= 1_088_800_000  # the channel is inside
+        # Capped by `rate:` there is no room beside it.
+        slow = replace(dtype, rates=(2_000_000, 4_000_000))
+        assert ow.fit(adsb, slow) == (1_090_000_000, 4_000_000)
+        # A converter's limits hold.
+        assert ow.fit(adsb, dtype, limits=(1_000_000, 1_091_000_000))[0] == 1_088_700_000
+    assert ow.fit(adsb, ow.DEVICE_TYPES["airspy"]) == (1_090_000_000, 2_500_000)
+    chosen = replace(adsb, rate=4_000_000)
+    assert ow.fit(chosen, ow.DEVICE_TYPES["bladerf"]) == (1_090_000_000, 4_000_000)
+
+
+def test_dab_stays_centred_because_its_middle_carrier_is_empty():
+    dab = ow.CATALOGUE["dab"]
+    assert ow.fit(dab, ow.DEVICE_TYPES["hackrf"]) == (dab.start_freq, 10_000_000)
 
 
 def test_catalogue_is_sane_on_every_device():

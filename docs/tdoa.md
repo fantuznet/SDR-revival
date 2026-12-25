@@ -317,6 +317,34 @@ the error grows quickly further out: geometry, not timing, dominates.
 
 Each node's beast port goes in the nodes file: `beast = "192.0.2.20:30005"`.
 
+### Prove a reflection
+
+An aircraft behind a mountain is sometimes heard all the same. Its level cannot
+tell why, but its arrival time can: a reflected signal comes later than the
+straight line allows. `adsb-sync` takes a nodes file with two nodes for this:
+
+```sh
+python3 -m sdrdsp adsb-sync record nodes.toml frames.jsonl --seconds 600
+python3 -m sdrdsp adsb-sync echoes nodes.toml frames.jsonl --markdown
+# To see what it finds: one made-up aircraft reaches the node "pc" 900 m late
+python3 -m sdrdsp adsb-sync simulate nodes.toml sim.jsonl --echo pc:900
+```
+
+The other aircraft of the same quarter minute show how the two clocks stand to
+each other, so at least two more must be in the air. An aircraft is listed when
+five or more messages in a row come late at one node, by more than the timing
+noise and more than a wrong position report could cause (100 m to the side and
+500 m in height are allowed for). For each it names the late node, how much
+longer the way was, and where the aircraft was.
+
+- The extra way is a lower limit: when both nodes heard an echo, only the
+  difference shows.
+- A time does not say where the reflector is, only that it is at least half the
+  extra way from the antenna. [`prop reflectors`](propagation.md) lists slopes
+  with their extra delay to compare.
+- Tested on made-up flights, not yet with two real receivers
+  ([#275](https://github.com/fantuznet/SDR-revival/issues/275)).
+
 ## What limits accuracy
 
 | Factor | Effect | What helps |

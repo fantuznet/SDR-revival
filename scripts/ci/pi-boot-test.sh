@@ -122,9 +122,16 @@ check "a request from the dashboard starts the setup wizard" \
    for i in \$(seq 30); do [ \"\$(systemctl show -P ExecMainStartTimestampMonotonic sdrbox-firstboot.service)\" != \"\$before\" ] && exit 0; sleep 2; done; exit 1"
 check "security updates install by themselves" "systemctl is-active --quiet apt-daily-upgrade.timer"
 remote "systemctl --failed --no-legend --plain" | sed 's/^/    failed unit: /' || true
-# No board revision in the emulator and no radios, so these two fail here.
+# No board revision in the emulator and no radios, so these two fail here. Any
+# other unit is shown with its own words: the console says only that it failed.
 others=$(remote "systemctl --failed --no-legend --plain" | awk '{print $1}' | grep -vxE '(rpi-eeprom-update|sdr-healthcheck).service' || true)
-[[ -z "$others" ]] || warn "failed in the emulator, worth a look: $(tr '\n' ' ' <<<"$others")"
+if [[ -n "$others" ]]; then
+  warn "failed in the emulator, worth a look: $(tr '\n' ' ' <<<"$others")"
+  for u in $others; do
+    remote "systemctl show -p Result -p ExecMainStatus -p ExecStart -p ExecStartPost '$u'; systemctl status --no-pager -n 0 '$u'; journalctl -b --no-pager -o short-monotonic -n 25 -u '$u'" 2>&1 \
+      | sed 's/^/    /' || true
+  done
+fi
 
 echo
 [[ $FAILS == 0 ]] || { console 40; die "$FAILS check(s) failed"; }

@@ -425,6 +425,19 @@ function mapScale(svg, tracks, home) {
     bounds: {west: lon(0), east: lon(W), north: Math.min(85, lat(0)), south: Math.max(-85, lat(H))},
   };
 }
+// A trail without the points that would land on the pixel before them: 50
+// aircraft have up to 20,000 points, which a Raspberry Pi would take long to draw.
+function trailOf(points, m) {
+  const out = [];
+  let px = Infinity, py = Infinity;
+  points.forEach((q, i) => {
+    const [x, y] = m.at({lat: q[1], lon: q[2]});
+    if (i < points.length - 1 && Math.abs(x - px) < 2 && Math.abs(y - py) < 2) return;
+    out.push(`${x.toFixed(1)},${y.toFixed(1)}`);
+    px = x; py = y;
+  });
+  return out;
+}
 // svg: the drawing; tiles: the <svg> behind it; page: also the legend and so on of the Map tab.
 function drawMap(svg, tiles, page) {
   const tracks = mapTracks(), home = S.traffic && S.traffic.home;
@@ -450,7 +463,7 @@ function drawMap(svg, tiles, page) {
     const p = heard(tr), [x, y] = m.at({lat: p[1], lon: p[2]});
     if (x < 0 || y < 0 || x > W || y > H) continue;
     const col = mapColour(tr), op = (1 - 0.7 * Math.min(1, (now - p[0]) / 3600)).toFixed(2), picked = tr.id === mapPick;
-    const trail = tr.points.map((q) => m.at({lat: q[1], lon: q[2]}).map(f).join(","));
+    const trail = trailOf(tr.points, m);
     if (trail.length > 1) out.push(`<polyline points="${trail.join(" ")}" fill="none" stroke="${col}" stroke-width="${picked ? 3 : 1.5}" stroke-opacity="${picked ? 1 : 0.5 * op}"/>`);
     const turn = Number.isFinite(tr.course) ? ` rotate(${Math.round(tr.course)})` : "";
     const shape = tr.kind === "adsb" ? "M0 -10 l7 17 l-7 -4 l-7 4z" : tr.kind === "ais" && turn ? "M0 -10 l5 7 v11 h-10 v-11z" : "M-7 0 a7 7 0 1 0 14 0 a7 7 0 1 0 -14 0z";
