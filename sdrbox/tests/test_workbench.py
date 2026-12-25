@@ -209,6 +209,7 @@ def test_replay_plans(tmp_path, conf):
     argv, dec = wb.replay_plan(st["ism"], cap, SETTINGS)
     assert argv[:3] == ["rtl_433", "-r", f"cs16:{cap['path'][:-11]}.sigmf-data"]
     assert argv[argv.index("-f") + 1] == "144600000"
+    assert argv[argv.index("-Y") + 1] == "autolevel"  # reads what the live station reads
     for name, why in (("rec", "only sdrdsp rx"), ("adsb", "cannot replay"), ("far", "outside")):
         with pytest.raises(wb.WorkbenchError, match=why):
             wb.replay_plan(st[name], cap, SETTINGS)

@@ -18,6 +18,7 @@ from types import SimpleNamespace
 
 import numpy as np
 import pytest
+from conftest import sensor_iq
 
 from sdrdsp import sigmf_io
 from sdrdsp.inventions import aprs, feeds, guide, live, pmr446, registry, spectrum_watch, wspr
@@ -369,16 +370,20 @@ def test_aprs_live_through_direwolf_at_the_radio_rate(tmp_path, driver):
 
 
 @pytest.mark.parametrize("driver", list(RADIOS))
-def test_ism_census_live_runs_rtl_433_on_the_iq_slice(tmp_path, driver):
+def test_ism_census_live_reads_a_weak_sensor(tmp_path, driver):
+    """The slice sdrdsp cuts out and rtl_433 behind it, on a sensor at 3 % of
+    full scale and 20 dB above the noise in the slice: rtl_433's fixed level
+    starts at 6 %, so this one shows only when it follows the noise."""
     pytest.importorskip("gnuradio.gr")
     if not shutil.which("rtl_433"):
         pytest.skip("rtl_433 not installed")
     rate, dtype = RADIOS[driver]
-    x = (np.random.default_rng(1).normal(0, 0.01, (int(rate), 2)) @ [1, 1j]).astype(np.complex64)
+    noise = 0.03 / 10 ** (20 / 20) / np.sqrt(2) * np.sqrt(rate / 250e3)
+    x = sensor_iq(rate, 0.03, noise)
     meta = sigmf_io.write_samples(tmp_path / driver, x, rate, 433.92e6, datatype=dtype)
     p = _live_cli("ism-census", f"file:{meta}", "--every", "3600")
     assert p.returncode == 0, p.stderr[-2000:]
-    assert "rtl_433" in p.stderr or p.stdout  # it ran; noise decodes to nothing
+    assert "Nexus" in p.stdout, p.stdout[-1500:] + p.stderr[-1500:]
 
 
 def test_feed_pipes_are_receive_only_sdrdsp_commands(tmp_path):

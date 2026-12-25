@@ -112,7 +112,8 @@ def pipe_command(
         rx = [*prefix, "iq", source, f"{freq:.0f}", "--channel", str(RTL433_RATE)]
         rx += ["--out", f"fd:{SAMPLE_FD}", *centre, *hw_flags(hw, rate)]
         consumer = ["rtl_433", "-r", "cs16:-", "-s", str(RTL433_RATE), "-f", f"{freq:.0f}"]
-        consumer += ["-M", "level", "-M", "time:unix", "-F", "json"]
+        # autolevel: its fixed limit (-12 dB) misses weak sensors, however clean
+        consumer += ["-Y", "autolevel", "-M", "level", "-M", "time:unix", "-F", "json"]
     else:
         raise FeedError(f"no pipe for feed {feed!r}")
     # The sample fd carries the samples; sdrdsp's own messages go to stderr.

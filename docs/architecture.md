@@ -170,7 +170,7 @@ flowchart LR
 | --- | --- | --- | --- | --- | --- |
 | readsb (ADS-B) | readsb's RTL driver | airspy_adsb into readsb | readsb's HackRF driver | Nuand's ADS-B FPGA into readsb | no: run it on the node |
 | dump1090 | yes | no (use readsb) | no (use readsb) | no (use readsb) | no |
-| rtl_433 | its RTL driver | SoapySDR, 2.5 MS/s | SoapySDR, 2 MS/s | SoapySDR | SoapyRemote |
+| rtl_433 | its RTL driver | `sdrdsp iq` slice | `sdrdsp iq` slice | `sdrdsp iq` slice | RTL-SDR: SoapyRemote, others: `sdrdsp iq` over it |
 | direwolf (APRS) | rtl_fm | `sdrdsp rx` NBFM | `sdrdsp rx` NBFM | `sdrdsp rx` NBFM | `sdrdsp rx` over SoapyRemote |
 | multimon (pagers) | rtl_fm | `sdrdsp rx` NBFM | `sdrdsp rx` NBFM | `sdrdsp rx` NBFM | `sdrdsp rx` over SoapyRemote |
 | ais-catcher (AIS) | its RTL driver | its Airspy driver | its HackRF driver | `sdrdsp iq` slice | `sdrdsp iq` over SoapyRemote |
@@ -189,6 +189,14 @@ DC spike stays out of it (`center:` to choose another tuning). The same
 `sdrdsp rx` reads `source: file:<rec>.sigmf-meta` to replay a recording into
 the station's decoder. AIS-catcher and acarsdec get raw IQ instead, a slice
 of the band from `sdrdsp iq` ([ais-acars.md](ais-acars.md)).
+
+rtl_433 looks for pulses in the level of everything it is given. All 2 to
+2.5 MHz of an Airspy or a HackRF hold ten times the noise of the 250 kHz it gets
+from an RTL-SDR, so these radios give it a 250 kHz slice too. On made-up
+sensors it then decoded signals 12 dB weaker, for the same CPU time. Two cases
+keep the wide view: a station with `rate:` (`rate: 2.5M` hears sensors spread
+over the whole band), and a computer without GNU Radio, where rtl_433 opens the
+radio itself and the log says so.
 
 The dashboard's station editor checks this table when a station is saved:
 a decoder the radio cannot run is refused with the reason, before the file

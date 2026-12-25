@@ -428,38 +428,53 @@ def _dump1090(st: Station, dev: Device, spec: DeviceSpec, s: Settings) -> list[s
     ]
 
 
-# rtl_433 asks for 250 kS/s, which only an RTL-SDR can do directly:
-# the slowest rate each other radio runs at. Airspy R2 2.5M (Mini: 3M), HackRF
-# 2M (its lowest with the baseband filter), set `rate:` to change it.
-RTL433_RATE = {"airspy": 2_500_000, "hackrf": 2_000_000}
-RTL433_RATES = {"airspy": (2_500_000, 3_000_000, 6_000_000, 10_000_000)}
+# rtl_433 looks for pulses above a fixed -12 dB, about 6 % of full scale, and
+# misses any sensor below it. This lowers the limit to just above the noise it
+# measures (its own documentation recommends it).
+RTL433_LEVEL = ("-Y", "autolevel")
 
-
-# On a bladeRF, rtl_433 reads a slice cut out beside the radio's DC offset.
+# rtl_433 asks for 250 kS/s, which only an RTL-SDR can do directly. The others
+# give it a slice of that width. `rate:` on an Airspy or a HackRF makes rtl_433
+# open the radio itself and listen to all of that band instead.
 RTL433_SLICE, RTL433_SLICE_MAX = 250_000, 2_000_000
+RTL433_RATES = {"airspy": (2_500_000, 3_000_000, 6_000_000, 10_000_000)}
+# Without GNU Radio (a small edge node) it opens these itself, at their lowest rate.
+RTL433_ALONE = {"airspy": 2_500_000, "hackrf": 2_000_000}
 
 
-def _rtl_433_bladerf(st: Station, dev: Device, spec: DeviceSpec, s: Settings) -> list[str]:
-    """`sdrdsp iq | rtl_433`. rtl_433 looks for pulses in the signal's level and
-    tunes right on the sensors, where a bladeRF adds a constant about ten times
-    its noise: weak and medium signals vanish in it. So tune beside them, as for
-    AIS and ACARS. Automatic level: rtl_433's fixed one misses weak sensors."""
-    width = st.rate or RTL433_SLICE  # what rtl_433 reads, as on the other radios
+def _rtl_433_sliced(st: Station, dev: Device) -> bool:
+    return dev.driver == "bladerf" or (dev.driver in ("airspy", "hackrf") and st.rate is None)
+
+
+def _rtl_433_slice(st: Station, dev: Device, spec: DeviceSpec, s: Settings) -> list[str]:
+    """`sdrdsp iq | rtl_433`. rtl_433 looks for pulses in the level of everything
+    it is given. All 2 to 2.5 MHz these radios sample hold ten times the noise of
+    a 250 kHz slice, which hides sensors up to 12 dB above what the slice needs.
+    A bladeRF adds a constant about ten times its noise at the tuned frequency,
+    a HackRF a smaller one: so tune beside the sensors, as for AIS and ACARS."""
+    width = st.rate or RTL433_SLICE  # what rtl_433 reads (only a bladeRF sets it here)
     if width > RTL433_SLICE_MAX:
         raise CommandError(
             f"station {st.name!r}: on a bladeRF rtl_433 reads up to "
             f"{RTL433_SLICE_MAX / 1e6:g}M, not {width}"
         )
     beside = max(DC_OFFSET_HZ, width // 2 + 100_000)
-    # The slice has to end within 80 % of the sampled band: the filter's edges.
-    need = max(FM_PIPE_RATE["bladerf"], int((beside + width / 2) / 0.4))
+    rate = None  # an Airspy: the lowest rate it has, 2.5M or 3M
+    if dev.driver in FM_PIPE_RATE:
+        # The slice has to end within 80 % of the sampled band: the filter's edges.
+        need = max(FM_PIPE_RATE[dev.driver], int((beside + width / 2) / 0.4))
+        rate = -(-need // width) * width
+    extra = [str(a) for a in st.extra.get("args", [])]
     consumer = [
-        *("rtl_433", "-r", "cs16:-", "-f", str(st.freq), "-s", str(width), "-Y", "autolevel"),
+        *("rtl_433", "-r", "cs16:-", "-f", str(st.freq), "-s", str(width), *RTL433_LEVEL),
         *("-M", "time:iso", "-M", "level", "-F", "json"),
-        *(str(a) for a in st.extra.get("args", [])),
+        *extra,
     ]
+    alone = None
+    if dev.driver in RTL433_ALONE and st.extra.get("source") is None:
+        alone = _rtl_433(replace(st, rate=RTL433_ALONE[dev.driver]), dev, spec, s) + extra
     return _sdrdsp_pipe(
-        replace(st, rate=-(-need // width) * width),
+        replace(st, rate=rate),
         dev,
         spec,
         s,
@@ -468,6 +483,7 @@ def _rtl_433_bladerf(st: Station, dev: Device, spec: DeviceSpec, s: Settings) ->
         tail=["--channel", str(width), "--out", oscompat.sample_out()],
         consumer=shlex.join(consumer),
         dc_offset=beside,
+        alone=alone,
     )
 
 
@@ -482,11 +498,8 @@ def _rtl_433_gain(st: Station, dev: Device) -> list[str]:
     vga_gain and amp would be dropped. Name each stage instead."""
     if dev.driver == "airspy":
         step = RTL433_AIRSPY_STEP if st.gain is None else st.gain
-        if not 0 <= step <= 21:
-            raise CommandError(
-                f"station {st.name!r}: on an Airspy, gain is a linearity step from 0 to 21, "
-                f"not {step:g}"
-            )
+        if step > 21:  # an overall gain, as in sdrdsp
+            return _gain(st, "-g")
         preset = str(st.extra.get("airspy_preset", "linearity"))
         setting: dict = {"preset": preset, "step": int(step)}
     elif dev.driver == "hackrf":
@@ -515,6 +528,7 @@ def _rtl_433(st: Station, dev: Device, spec: DeviceSpec, s: Settings) -> list[st
         target,
         "-f",
         str(st.freq),
+        *RTL433_LEVEL,
         "-M",
         "time:iso",
         "-M",
@@ -522,15 +536,14 @@ def _rtl_433(st: Station, dev: Device, spec: DeviceSpec, s: Settings) -> list[st
         "-F",
         "json",
     ]
-    rate = st.rate or RTL433_RATE.get(dev.driver)
     allowed = RTL433_RATES.get(dev.driver)
     if st.rate and allowed and st.rate not in allowed:
         raise CommandError(
             f"station {st.name!r}: an {dev.driver} samples at "
             f"{' or '.join(f'{r / 1e6:g}M' for r in allowed)}, not {st.rate}"
         )
-    if rate:
-        cmd += ["-s", str(rate)]
+    if st.rate:
+        cmd += ["-s", str(st.rate)]
     return cmd + _rtl_433_gain(st, dev) + _ppm(spec, "-p")
 
 
@@ -576,10 +589,12 @@ def _sdrdsp_pipe(
     consumer: str,
     dc_offset: int = DC_OFFSET_HZ,
     dd: bool = False,
+    alone: list[str] | None = None,
 ) -> list[str]:
     """`sdrdsp <command> <radio> <freq> ... --out fd:3 | consumer`: sdrdsp
     opens the radio (any of the four, local or on an edge node) and hands the
-    decoder FM audio (rx) or a slice of raw IQ (iq) on fd 3."""
+    decoder FM audio (rx) or a slice of raw IQ (iq) on fd 3. `alone` is what
+    runs instead where GNU Radio is missing, for a decoder that can do without."""
     decoder = st.decoder or ""
     if dev.driver not in sdrdsp_jobs.DRIVERS:
         raise CommandError(
@@ -617,11 +632,17 @@ def _sdrdsp_pipe(
         f"{decoder} on {dev.driver} needs sdrdsp with GNU Radio (package sdrdsp); "
         "an edge node without it can lend the radio to the main box instead"
     )
+    otherwise = "exit 1"
+    if alone:
+        missing = (
+            f"no sdrdsp with GNU Radio: {decoder} opens the radio itself, hears weak signals less"
+        )
+        otherwise = f"exec {shlex.join(alone)}"
     # fd 3 carries the samples; sdrdsp's own messages on stdout go to stderr.
     # dd regroups the audio into whole blocks: multimon-ng loses sync on odd reads.
     regroup = "dd bs=4096 iflag=fullblock status=none | " if dd else ""
     script = (
-        f"{py} -c 'import gnuradio' 2>/dev/null || {{ echo {shlex.quote(missing)} >&2; exit 1; }}; "
+        f"{py} -c 'import gnuradio' 2>/dev/null || {{ echo {shlex.quote(missing)} >&2; {otherwise}; }}; "
         f"{shlex.join(argv)}{oscompat.SAMPLE_REDIRECT} | {regroup}{consumer}"
     )
     return oscompat.shell_argv(script)
@@ -986,8 +1007,8 @@ def _build(st: Station, dev: Device, spec: DeviceSpec, s: Settings) -> list[str]
         ) from None
     if st.decoder != decoder_name(st.decoder):
         st = replace(st, decoder=decoder_name(st.decoder))
-    if builder is _rtl_433 and dev.driver == "bladerf":
+    if builder is _rtl_433 and _rtl_433_sliced(st, dev):
         # The pipeline already quotes extra arguments for the decoder. Do
         # not also pass them as positional arguments to the outer shell.
-        return _rtl_433_bladerf(st, dev, spec, s)
+        return _rtl_433_slice(st, dev, spec, s)
     return builder(st, dev, spec, s) + extra
