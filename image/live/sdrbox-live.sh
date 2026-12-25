@@ -746,7 +746,11 @@ EOF
 
   # 6. Boot loader.
   say "Installing GRUB ($([[ $efi == 1 ]] && echo UEFI || echo BIOS))"
-  [[ $serial == 1 ]] && kernel_cmdline="console=tty0 console=ttyS0,115200n8"
+  if [[ $serial == 1 ]]; then
+    kernel_cmdline="console=tty0 console=ttyS0,115200n8"
+    # The first port of most arm64 machines is a PL011; the kernel uses what exists.
+    [[ "$(uname -m)" == aarch64 ]] && kernel_cmdline+=" console=ttyAMA0,115200n8"
+  fi
   cat > "$TARGET/etc/default/grub" <<EOF
 # Written by the SDR box installer. Run update-grub after changing it.
 GRUB_DEFAULT=0

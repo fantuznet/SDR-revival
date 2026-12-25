@@ -32,7 +32,7 @@ and linked records are authoritative for physical results.
 | --- | --- | --- | --- |
 | sdrbox controller and dashboard | implemented | Linux and Windows tests; simulated radios and browser tests | in progress |
 | Debian 13 / Ubuntu 26.04 packages | implemented | clean install, upgrade and purge in containers | initial Debian 13 host operation; full workstation record pending ([#8](https://github.com/fantuznet/SDR-revival/issues/8)) |
-| Live USB images | implemented | build and configuration checks; QEMU boot and install on amd64, no boot on arm64 | boot, installer and device records required |
+| Live USB images | implemented | build and configuration checks; boot in QEMU, on amd64 also install | boot, installer and device records required |
 | Raspberry Pi images | implemented | build and image-configuration checks, first boot on an emulated Pi 3 | Pi 3/4 boot, thermal and USB records required ([#324](https://github.com/fantuznet/SDR-revival/issues/324)) |
 | Windows portable bundle | implemented | build and headless smoke tests | real-radio Windows records required |
 | RTL-SDR paths | implemented | synthetic/recorded paths in CI | initial Debian 13 evidence; complete [#9](https://github.com/fantuznet/SDR-revival/issues/9) and [#13](https://github.com/fantuznet/SDR-revival/issues/13) |

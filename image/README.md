@@ -169,9 +169,10 @@ ISO private. The public live images below are ready to download.
 box without touching the PC's disk, keep your changes on the stick if you
 like, and install it to a disk from there once you are happy. One image per
 distribution and architecture; releases carry all four, built by the
-[live image workflow](../.github/workflows/live-image.yml). It boots the
-amd64 images in a virtual machine and looks inside the arm64 ones without
-booting them:
+[live image workflow](../.github/workflows/live-image.yml), which also
+boots each one. The amd64 images are installed to an empty disk there too; the
+arm64 ones run in slow emulation, and a failure of that on a release run is
+reported but does not hold back the image:
 
 | Image | Boots on |
 | --- | --- |
@@ -388,8 +389,9 @@ on it, a fresh RAM-only boot that gets the profile back, and a boot that
 uses the persistence file; a boot copied to RAM (toram); the installer
 refusing the boot stick and the data disk; and installs to an empty disk
 under BIOS and UEFI that carry the live session's settings over, each
-booted to its login prompt. The arm64 images are not booted: GitHub's arm64
-runners have no KVM.
+booted to its login prompt. GitHub's arm64 runners have no KVM, so the arm64
+images run in plain emulation, with the short list only: the GRUB menu under
+UEFI and Secure Boot, and the live session.
 
 Each run also writes a performance report to the job summary
 ([`live-perf-report.sh`](../scripts/ci/live-perf-report.sh)): ISO, root

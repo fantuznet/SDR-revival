@@ -32,9 +32,11 @@ cut one: [docs/releasing.md](docs/releasing.md).
   pulsed and a drifting signal.
 - **Demo website: link previews** with a picture and a text for every page, an
   icon, and a page of its own for addresses that do not exist.
-- **The Raspberry Pi images are booted before they are published**, on an
-  emulated Pi 3: file system growth, login from `sdrbox-credentials.txt` over
-  SSH, services, setup wizard and dashboard. A real Pi is still untested.
+- **CI boots the Raspberry Pi images**, on an emulated Pi 3: file system
+  growth, login from `sdrbox-credentials.txt` over SSH, services, setup wizard
+  and dashboard. A real Pi is still untested.
+- **CI boots the arm64 live images** in emulation: boot menu (also with Secure
+  Boot) and live session. Before, it only looked inside them.
 - **Aircraft map watch.** The ADS-B receivers panel and the health check warn
   when the map runs without the aircraft the box receives, or when its list
   stands still ([docs/adsb.md](docs/adsb.md)).
@@ -88,6 +90,8 @@ cut one: [docs/releasing.md](docs/releasing.md).
   image left the network service off, so the box stayed unreachable until a
   restart ([#338](https://github.com/fantuznet/SDR-revival/issues/338)). With
   the 0.23.0 image, switch the Pi off and on once after about ten minutes.
+- **Live installer on arm64:** `--serial-console` also covers the serial port
+  that most arm64 machines have (`ttyAMA0`), not only the PC one.
 - **Raspberry Pi OS image:** SSH no longer greets with "SSH may not work until a
   valid user has been set up".
 - **SD-card mode** no longer says that security updates install by themselves on
