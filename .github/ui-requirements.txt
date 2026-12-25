@@ -2,5 +2,7 @@
 # Dependabot keeps it current.
 playwright==1.66.0
 pytest==9.2.0
+# One browser per CPU core.
+pytest-xdist==3.9.0
 # The capture browser's waterfall (sdrdsp waterfall) runs with numpy alone.
 numpy==2.5.5

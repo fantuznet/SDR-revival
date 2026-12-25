@@ -60,7 +60,7 @@ def test_to_complex_scales():
 def test_quick_run_every_area(capsys):
     report = perf.run(quick=True, log=lambda _m: None)
     names = {(r["area"], r["name"]) for r in report["results"]}
-    assert {"stream", "dsp", "decoders", "tx", "memory"} == {a for a, _ in names}
+    assert {"stream", "dsp", "scans", "decoders", "tx", "memory"} == {a for a, _ in names}
     errors = [r for r in report["results"] if r.get("error")]
     assert not errors, errors
     rx = [r for r in report["results"] if r["name"].startswith("NBFM receiver at 2.4")]
@@ -73,6 +73,27 @@ def test_quick_run_every_area(capsys):
     assert report["env"]["gnuradio"]
     assert report["env"]["speed_index"] > 0
     assert any(r["name"].startswith("peak memory") and r["value"] > 10 for r in report["results"])
+
+
+def test_scans_of_a_band_are_timed_and_find_everything(tmp_path):
+    rows = {r["name"].split(",")[0]: r for r in perf.bench_scans(0.2, tmp_path)}
+    assert set(rows) == {"FM stations", "DMR networks", "TETRA networks"}
+    for name, r in rows.items():
+        assert r["area"] == "scans" and r["unit"] == "s"
+        assert r["realtime_x"] > 0.2, name
+        # A faster scan that misses a sender is no gain: the guard holds both.
+        assert r["decoded"] == r["expected"] >= 4, name
+        assert r["guard"]["decoded"] == {"kind": "min"}
+        assert r["guard"]["realtime_x"]["kind"] == "min"
+
+
+def test_a_scan_that_misses_a_sender_shows_in_its_row(tmp_path, monkeypatch):
+    from sdrdsp import fmscan
+
+    real = fmscan.survey
+    monkeypatch.setattr(fmscan, "survey", lambda path, **kw: real(path, max_stations=2))
+    row = next(r for r in perf.bench_scans(0.2, tmp_path) if r["name"].startswith("FM"))
+    assert row["decoded"] < row["expected"]
 
 
 def test_cli_prints_only_json_on_stdout(tmp_path):

@@ -61,6 +61,14 @@ How the combinations are handled:
   calibration matrix, such as `-1 0 1 0 1 0` to mirror left-right) for USB
   touch.
 
+The **Map** tab shows everything the box placed in the last hour, the same
+tracks as the dashboard's [Map page](traffic-map.md): aircraft and ships
+pointing where they go, APRS stations, sensors and weather balloons, each with
+its trail. **+** and **−** change how far it reaches, the third button shows
+everything again, and a tap on a marker tells its name, height, speed, distance
+and age. Where markers crowd, only the names that fit are written. Positions
+refresh every 10 seconds while the map is on the screen.
+
 The **Spectrum** tab has a **Live** card: tap a free radio to see its band
 and waterfall as it is now, step a quarter of the span up or down, **Stop**
 to let go. It runs only while that tab is open and the screen is awake (the
@@ -162,8 +170,10 @@ puts a bearer token there.
   dashboard is not up and reloads if the page crashes.
 - The page is `/kiosk` of the sdrbox dashboard (`sdrbox serve`). It uses the
   same API as the dashboard, plus `/api/kiosk` for the host name,
-  temperature, load, memory, disk and addresses. The map is drawn on the box
-  (no map tiles), so it works without internet and nothing leaves the LAN.
+  temperature, load, memory, disk and addresses. The street map under the
+  Map tab comes through the box, which keeps the tiles it fetched; without
+  internet the positions are drawn on a plain background, and `sdrbox serve
+  --map-tiles off` asks nobody.
 
 The same stack on Raspberry Pi OS, Debian and Ubuntu: cage, wlr-randr and
 WebKitGTK from the distribution. Ubuntu's Chromium is a snap, which cannot go

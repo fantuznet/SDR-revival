@@ -6,6 +6,8 @@ A downlink slot spans 144 symbols, including the common announcement channel.
 
 import numpy as np
 
+from .. import fastfft
+
 SYMBOL_RATE = 4800
 SPS = 8
 SLOT = 144 * SPS
@@ -60,7 +62,7 @@ def _discriminator(iq: np.ndarray, rate: float) -> np.ndarray:
     # limits the input to <96 kS/s and two seconds, including filter taps.
     n = round(rate / 1600)
     taps = np.sinc((11_000 / rate) * np.arange(-n, n + 1)) * np.hamming(2 * n + 1)
-    x = np.convolve(iq, taps / taps.sum(), mode="same")
+    x = fastfft.filter_same(iq, taps / taps.sum())
     hz = np.angle(x[1:] * x[:-1].conj()) * (rate / (2 * np.pi))
     filtered = np.convolve(hz, _matched_filter(rate), mode="same")
     times = np.arange(0, len(filtered), rate / (SYMBOL_RATE * SPS))

@@ -50,6 +50,8 @@ def server(tmp_path_factory):
     data["satellites"] = {"tle_file": str(EXAMPLE.parents[1] / "tests" / "data" / "sats.tle")}
     data["licence"] = {"country": "CH", "callsign": "HB9GUS"}  # the TX page needs it
     data["tx_console"] = {"allow_amp": True}  # exercise the opt-in HackRF amplifier control
+    nodes = EXAMPLE.parents[2] / "config" / "tdoa-nodes.example.toml"
+    data["tdoa"] = {"nodes": str(nodes), "freq": "227.0M", "rate": "2.4M", "seconds": 1}
     # Edge nodes for the RF map: one at the box's own spot, one with no place
     # yet (nothing listens there: --simulate never opens them).
     data["remotes"] = {
@@ -96,6 +98,8 @@ def server(tmp_path_factory):
             str(tmp / "survey"),
             "--rfmap-dir",
             str(tmp / "rfmap"),
+            "--tdoa-fixes",
+            str(tmp / "fixes.jsonl"),
             # Exercise offline maps. The overlay test supplies synthetic tiles.
             "--map-tiles",
             str(tmp / "tiles"),
@@ -479,8 +483,8 @@ def test_kiosk_tabs(page, server):
     page.click("#tabs button[data-tab=decodes]")
     expect(page.locator("#decodes .msg").first).to_be_visible(timeout=15000)
     page.click("#tabs button[data-tab=map]")
-    # The demo ADS-B decoder reports a position; the antenna is in the stations file.
-    expect(page.locator("#map path[fill='var(--k-adsb)']").first).to_be_attached(timeout=15000)
+    # The demo's aircraft; the antenna is in the stations file.
+    expect(page.locator("#map [data-id^='adsb:']").first).to_be_attached(timeout=15000)
     expect(page.locator("#map-legend")).to_contain_text("adsb")
     page.click("#tabs button[data-tab=system]")
     expect(page.locator("#sys")).to_contain_text("Host")
@@ -1469,7 +1473,7 @@ def test_traffic_map_page(page, server):
     expect(page.locator("#list-body tr", has_text="HB9DMO-9")).to_have_count(1)
     counts = page.evaluate("sdrmap.state().counts")
     assert counts["aprs"] >= 2 and counts["adsb"] >= 3 and counts["ais"] >= 2
-    assert counts["wspr"] > 0 and counts["sats"] == 1
+    assert counts["wspr"] > 0 and counts["ft8"] > 0 and counts["sats"] == 1
     # The car's details: distance from the box, heard direct.
     page.locator("#list-body tr", has_text="HB9DMO-9").click()
     detail = page.locator("#detail")
@@ -1496,6 +1500,28 @@ def test_traffic_map_page(page, server):
     assert home["z"] > 2
     page.mouse.move(box["x"] + box["width"] / 2, box["y"] + box["height"] / 2)
     expect(page.locator("#where")).to_contain_text("JN")
+
+
+def test_map_shows_who_was_heard_on_ft8(page, server):
+    """The locator square of an FT8 station: who, how strong and from where."""
+    log_in(page)
+    page.goto(server["url"] + "/map#45.5,9.0,7")  # the middle of square JN45
+    expect(page.locator("#layers")).to_contain_text("FT8 and FT4 spots")
+    page.wait_for_function("() => window.sdrmap?.state().counts.ft8 > 0")
+    area = page.locator("#map").bounding_box()
+    # Anywhere in the square will do; it is about 180 pixels wide here.
+    middle = area["x"] + area["width"] / 2 + 50, area["y"] + area["height"] / 2 + 30
+    page.mouse.move(*middle)
+    tip = page.locator("#tip")
+    expect(tip).to_contain_text("I2ABC")
+    expect(tip).to_contain_text("FT8 20m")
+    expect(tip).to_contain_text("JN45")
+    expect(tip).to_contain_text("-3 dB")
+    page.mouse.move(area["x"] + 5, area["y"] + 5)
+    page.locator("input[data-layer=ft8]").uncheck()
+    page.wait_for_timeout(200)
+    page.mouse.move(*middle)
+    expect(tip).to_be_hidden()
 
 
 # What every page and panel shares (static/base.css). These catch the drift

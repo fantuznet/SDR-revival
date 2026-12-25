@@ -4,7 +4,7 @@ TDOA needs nodes kilometres apart ([why](tdoa.md#one-pc-or-several-sites)),
 and a node in a friend's house or a club station is not on your LAN. This
 guide joins such nodes to the PC over a WireGuard VPN, keeps their clocks
 together, and lets sdrbox run TDOA with them. Built and tested against
-simulated recordings; not yet run on real nodes.
+simulated recordings; not yet run on real nodes ([#334](https://github.com/fantuznet/SDR-revival/issues/334)).
 
 ## Which way a node takes part
 

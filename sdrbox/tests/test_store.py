@@ -1,6 +1,8 @@
+import contextlib
 import io
 import json
 import os
+import random
 import sqlite3
 import threading
 import time
@@ -175,6 +177,129 @@ def test_concurrent_inserts_and_reads(store):
     assert not errors
     assert store.count() == 1600
     assert store.stats()["stations"]["st3"]["count"] == 200
+
+
+def in_thread(work, seconds=10.0):
+    """The result of work(), or a failure when it is still waiting after `seconds`."""
+    done = []
+    thread = threading.Thread(target=lambda: done.append(work()), daemon=True)
+    thread.start()
+    thread.join(seconds)
+    assert done, "still waiting"
+    return done[0]
+
+
+def test_reads_do_not_wait_for_a_write(store):
+    store.add("ism", ISM, 100.0)
+    with store._lock:  # a decoder is storing
+        assert in_thread(lambda: store.search(q="acurite"))["total"] == 1
+        assert in_thread(lambda: store.rows("ism", 0.0))[0][2] == "1234"
+        assert in_thread(lambda: store.stats())["total"] == 1
+
+
+def test_a_slow_read_holds_up_neither_writes_nor_other_reads(store):
+    store.add("ism", ISM, 100.0)
+    with store._reading() as db:
+        rows = db.execute("SELECT id FROM messages")  # a search in the middle of its work
+        in_thread(lambda: store.add("ism", ISM, 200.0))
+        assert in_thread(store.count) == 2
+        assert in_thread(lambda: store.search(q="acurite"))["total"] == 2
+        assert len(rows.fetchall()) == 1  # and it still sees what was there when it began
+
+
+def test_more_readers_than_connections_take_turns(store):
+    store.add("ism", ISM, 100.0)
+    totals = []
+    late = threading.Thread(target=lambda: totals.append(store.search(q="acurite")["total"]))
+    with contextlib.ExitStack() as busy:
+        for _ in range(store_mod.READERS):
+            busy.enter_context(store._reading())
+        late.start()
+        late.join(0.2)
+        assert totals == []  # waits for one of them
+    late.join(10)
+    assert totals == [1]
+
+
+def test_count_is_kept_without_counting_again(store, tmp_path):
+    statements = []
+    store._db.set_trace_callback(statements.append)
+    assert store.count() == 0
+    store.add_many([("ism", ISM, float(t), None) for t in range(10)])
+    with pytest.raises(TypeError):
+        store.add_many([("a", ISM, 1.0, None), (None, {}, 1, None)])
+    assert store.count() == 10
+    assert store.purge(4.0) == 4
+    assert store.count() == 6
+    assert sum("count(*)" in s for s in statements) == 1
+    # `sdrbox replay` stores from its own process: counted again, then kept again.
+    other = Store(tmp_path / "m.db")
+    other.add("ism", ISM, 50.0)
+    other.close()
+    assert store.count() == store.count() == 7
+    assert sum("count(*)" in s for s in statements) == 2
+
+
+def test_reading_a_closed_store_is_an_error(store):
+    store.add("ism", ISM, 100.0)
+    assert store.search()["total"] == 1
+    with store._reading() as db:
+        store.close()
+        assert db.execute("SELECT count(*) FROM messages").fetchone()[0] == 1
+    with pytest.raises(sqlite3.ProgrammingError):  # the last reader closed its own
+        db.execute("SELECT 1")
+    with pytest.raises(sqlite3.ProgrammingError):
+        store.search()
+
+
+def test_store_without_wal_reads_on_the_writing_connection(tmp_path, monkeypatch):
+    # Some network shares have no shared memory: a second connection would block writes.
+    monkeypatch.setattr(Store, "_use_wal", lambda self: False)
+    store = Store(tmp_path / "plain.db")
+    store.add("ism", ISM, 100.0)
+    with store._reading() as db:
+        assert db is store._db
+    assert store.search(q="acurite")["total"] == store.count() == 1
+    store.close()
+
+
+@pytest.mark.parametrize("newest", [1, 40, 100_000])
+def test_search_is_exact_however_far_back_the_matches_are(store, monkeypatch, newest):
+    # The newest matches are looked for among the newest rows first. Times are
+    # not in the order of storing: replays and late aircraft come in between.
+    monkeypatch.setattr(store_mod, "NEWEST_ROWS", newest)
+    rng = random.Random(7)
+    rows = []
+    for n in range(400):
+        word = rng.choice(["alpha", "bravo", "charlie"] if n < 350 else ["alpha", "bravo"])
+        station = rng.choice(["one", "two"])
+        rows.append((station, {"model": word, "id": n}, float(rng.randrange(150)), "rtl_433"))
+    store.add_many(rows)
+    ids = store.add_many([("one", {"mmsi": 1, "shipname": "alpha"}, 75.0, None)])
+
+    def expected(word, station=None, since=0.0, kind=None):
+        hits = [
+            (ts, n + 1)
+            for n, (st, data, ts, _) in enumerate(rows)
+            if data["model"] == word and st == (station or st) and ts >= since and kind != "ais"
+        ]
+        if word == "alpha" and station != "two" and since <= 75 and kind != "ism":
+            hits.append((75.0, ids[0]))
+        return [i for _, i in sorted(hits, reverse=True)]
+
+    for filters in (
+        {},
+        {"station": "two"},
+        {"since": 100.0},
+        {"kind": "ais"},
+        {"kind": "ism", "station": "one", "since": 20.0},
+    ):
+        for word in ("alpha", "charlie", "nothing"):
+            want = expected(word, **filters)
+            for limit, offset in ((10, 0), (10, 25), (1000, 0), (0, 0)):
+                got = store.search(q=word, limit=limit, offset=offset, **filters)
+                assert got["total"] == len(want), (filters, word)
+                assert [m["id"] for m in got["items"]] == want[offset : offset + limit]
 
 
 def test_failed_batch_rolls_back(store):

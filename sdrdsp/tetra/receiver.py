@@ -203,8 +203,9 @@ def _signalling(acc: _Slots, keys: list[int], seed: int, report: dict) -> None:
         bbs.append(s[phy.SB_BB] if kind == "sb" else np.concatenate([s[phy.ND_BB1], s[phy.ND_BB2]]))
     aach: dict[int, mac.AccessAssign] = {}
     for i in range(0, len(keys), RM_BATCH):
-        for k, soft in zip(keys[i : i + RM_BATCH], bbs[i : i + RM_BATCH], strict=True):
-            bits, errs = coding.rm3014_decode(coding.descramble_soft(soft, seed))
+        soft = coding.descramble_soft(bbs[i : i + RM_BATCH], seed)
+        decoded = coding.rm3014_decode_many(soft)
+        for k, bits, errs in zip(keys[i : i + RM_BATCH], *decoded, strict=True):
             if errs <= 6:
                 aach[k] = mac.AccessAssign.parse(bits)
     half: list[tuple[int, np.ndarray]] = []

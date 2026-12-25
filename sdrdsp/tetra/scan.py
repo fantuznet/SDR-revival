@@ -17,6 +17,7 @@ import math
 
 import numpy as np
 
+from .. import fastfft
 from . import mac, phy, receiver
 
 MAX_CARRIERS = 16
@@ -47,7 +48,7 @@ def candidates(x: np.ndarray, rate: float, centre_hz: float) -> list[tuple[float
     if frames < 4:
         return []
     seg = x[: frames * nfft].reshape(frames, nfft) * np.hanning(nfft)
-    p = np.fft.fftshift((np.abs(np.fft.fft(seg, axis=1)) ** 2).mean(axis=0))
+    p = np.fft.fftshift(fastfft.power(seg).mean(axis=0))
     f = np.fft.fftshift(np.fft.fftfreq(nfft, 1 / rate))
     bin_hz = rate / nfft
     width = max(1, round(18_000 / bin_hz))
@@ -83,7 +84,7 @@ def scan_iq(x: np.ndarray, rate: float, centre_hz: float, max_carriers: int = MA
         x = x - np.complex64(x.mean(dtype=complex))
     cands = candidates(x, rate, centre_hz)
     piece = x[: int(DECODE_SECONDS * rate)]
-    spec = np.fft.fft(piece) if len(piece) else piece
+    spec = fastfft.fft(piece) if len(piece) else piece
     carriers = []
     ppm = None  # the radio's error, once a main carrier has told us
     for rel, db in cands[:max_carriers]:

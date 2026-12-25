@@ -72,8 +72,29 @@ cut one: [docs/releasing.md](docs/releasing.md).
   acarsdec's own recording, as the IQ slice sdrbox gives it. Before, it only
   read silence.
 
+- **Map: FT8 and FT4 stations heard by WSJT-X.** The map reads WSJT-X's
+  `ALL.TXT` and draws the stations that sent their locator, one square per
+  locator, next to the WSPR spots
+  ([docs/traffic-map.md](docs/traffic-map.md#ft8-and-ft4-spots)). Pointing
+  anywhere in a square now names the stations in it.
+- **TDOA panel: the street map under the nodes and fixes**, from the box's own
+  tile cache, with a switch to turn it off ([docs/tdoa.md](docs/tdoa.md#hunt-mode-and-the-live-map)).
+- **Kiosk: a real map.** Everything placed in the last hour with its course and
+  trail on a dark street map, buttons for how far it reaches, and a tap on a
+  marker for its details. Before, only plain APRS and slow aircraft positions
+  were shown ([docs/kiosk.md](docs/kiosk.md)).
+
 ### Changed
 
+- **Scans for FM stations and DMR and TETRA networks are faster**, with the
+  same results: 3 s of the FM band at 10 MS/s takes 2.1 s to read instead of
+  4.3 s, 2.5 s with 32 DMR channels 1.4 s instead of 4.8 s
+  ([docs/benchmarks.md](docs/benchmarks.md#scans-of-a-whole-band)).
+- **Message log: a search no longer holds up anything else.** Searches and
+  panels read the database beside the decoders that write to it, instead of
+  taking turns with them, and the live status keeps the message count instead
+  of counting every second. A search for a common word in a million messages
+  takes 0.08 s instead of 1.8 s, a callsign prefix 0.04 s instead of 0.27 s.
 - **RF map: registers** no longer load a whole country into memory for one
   map: transmitters are picked while the file is read.
 - **Demo website: new front page** with pictures of the maps, calibration,

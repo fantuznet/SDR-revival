@@ -29,6 +29,7 @@ outside the report folder. No radio is opened and nothing is transmitted.
 | --- | --- | --- |
 | stream | cu8/ci8/ci16 to complex float, a process pipe, the GNU Radio scheduler | Sample conversion and decoder pipelines |
 | dsp | FFTs at 4,096 and 65,536 points, NBFM at 2.4, 10 and 20 MS/s, WBFM and AM at 2.4 MS/s, 8–32 NBFM channels at 10 MS/s | Spectrum, waterfall, channelizers, `sdrdsp rx` and `multi` |
+| scans | One recording of a whole band read by the FM station, DMR and TETRA scans, with every sender found | The wait after pressing Scan |
 | decoders | Signal and Morse events, multimon-ng and Dire Wolf on synthetic APRS packets | Decoder stations and replays |
 | tx | Morse timing and rise time, APRS bit and tone accuracy, CW and NBFM flowgraphs at 2 and 4 MS/s, gadget path at 2 MS/s | Waveform timing, peak level, CPU demand and underruns with a simulated 50 ms output buffer |
 | api | Loopback HTTP requests to status, search and metrics, including eight simultaneous status clients | Dashboard refresh and Prometheus scrapes |
@@ -239,6 +240,30 @@ and 1.3–2.2× at 32. The shared FFT avoids repeating the full-rate forward
 transform for each channel. The cost of demodulation still grows with
 channel count.
 
+### Scans of a whole band
+
+A scan for FM stations, DMR channels or TETRA carriers reads a short
+recording of a whole band, so the wait after pressing Scan is the recording
+plus the reading. These times are for the reading alone, on the same
+four-core x86-64 machine with old and new code taking turns, best of two.
+The scans report the same stations, channels and fields as before.
+
+| Scan | Before | After |
+| --- | --- | --- |
+| FM stations: 3 s at 10 MS/s, 16 stations | 4.3 s | 2.1 s |
+| DMR networks: 2.5 s at 10 MS/s, 32 channels | 4.8 s | 1.4 s |
+| TETRA networks: 2 s at 2.048 MS/s, 4 carriers | 1.05 s | 0.8 s |
+
+The time went into FFTs in double precision on one core, one block after the
+other, and into a sync-word search that multiplied mostly by zero. Now
+several blocks share the cores in single precision (`sdrdsp/fastfft.py`),
+and the search reads one timing phase at a time.
+
+The `scans` rows of `sdrbox perf` keep it that way: shorter recordings, the
+same three scans, and a row fails when a scan gets much slower or misses a
+sender. On the machine above the old code took 1.25 s (FM), 1.67 s (DMR) and
+1.26 s (TETRA) for them, the new code 0.75 s, 0.47 s and 1.0 s.
+
 <!-- /perf-results -->
 
 ## Suggestions
@@ -284,7 +309,7 @@ bound for CPU use per channel.
 
 | Kind | Examples | Fails when |
 | --- | --- | --- |
-| `min` | RX, channelizer, decoder and TX speed | Below 60% of baseline by default, 50% for event decoders, 40% for whole-process decoders, 25% for the pipe and GNU Radio scheduler |
+| `min` | RX, channelizer, band scan, decoder and TX speed; packets decoded and senders found | Any packet or sender fewer. Speed below 60% of baseline by default, 50% for event decoders, 40% for whole-process decoders, 25% for the pipe and GNU Radio scheduler |
 | `max` | CPU and memory costs | Above baseline by more than 60% for TX CPU, 80% for RX CPU per channel, 25% plus 40 MB for peak memory, or 10% for GPU plan memory |
 | `max` | GPU channelizer error against CPU, CW key edge error, AFSK bit timing error, TX peak level and underruns | GPU error exceeds twice the baseline plus 5 ppm of peak. Other limits are the baseline plus 25 µs, 10 µs, 0.3 dB or zero extra underruns, respectively. |
 | `exact` | CW rise time, baud and tone frequency, TX sample count, latency and carrier offset | Outside a two-sided tolerance around the baseline, such as ±0.2 ms for rise time or ±0.5 Hz for carrier offset |

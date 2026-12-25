@@ -11,6 +11,8 @@ The dashboard's Map page (/map) draws one layer per kind of traffic:
     other      any other decode with lat/lon (radiosondes, ACARS position
                reports, future decoders)
     wspr       WSPR spots from the WSPR log, drawn as their locator square
+    ft8        stations heard on FT8 and FT4 by WSJT-X (its ALL.TXT), drawn
+               the same way
     sats       satellites the box schedules, plus `map: satellites:`:
                where they are now, their footprint and ground track
 
@@ -38,15 +40,19 @@ import re
 import threading
 import time
 from datetime import UTC, datetime, timedelta
+from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
 from . import landing
 from .adsb import read_json
+from .paths import native
 from .positions import bearing_deg, distance_km, maidenhead, position_ident, position_of
 
 STORE_KINDS = ("aprs", "adsb", "ais", "ism", "acars", "other")
-LAYERS = ("aprs", "adsb", "ais", "ism", "other", "wspr")
+LAYERS = ("aprs", "adsb", "ais", "ism", "other", "wspr", "ft8")
+SQUARE_LAYERS = ("wspr", "ft8")  # locator squares from a log, not tracks from the store
+FT8_LOG = native("/var/lib/sdrbox/wsjtx/ALL.TXT")
 MAX_WINDOW_S = 7 * 86400
 # Newest rows read from the store per request: a busy ADS-B day is ~100k
 # rows; the newest 25k give every aircraft of the last hours its trail.
@@ -290,6 +296,94 @@ class WsprLite:
         return None
 
 
+# -- FT8 and FT4 spots ----------------------------------------------------
+
+# WSJT-X, one line per message: UTC, dial frequency (MHz), Rx or Tx, mode,
+# SNR (dB), time offset (s), audio frequency (Hz), message:
+#   261225_120000    14.074 Rx FT8    -12  0.3 1234 CQ K1ABC FN42
+_FT8_LINE = re.compile(
+    r"(?P<time>\d{6}_\d{6})\s+(?P<mhz>\d{1,5}\.\d{1,6}) Rx (?P<mode>FT[48])\s+"
+    r"(?P<snr>[+-]?\d{1,2})\s+-?\d{1,2}\.\d\s+\d{1,5}\s+(?P<message>\S.*)"
+)
+_FT8_CALL = re.compile(r"(?=.*\d)(?=.*[A-Z])[A-Z0-9/]{3,11}")
+_FT8_SQUARE = re.compile(r"[A-R]{2}\d{2}")
+_FT8_REMARK = re.compile(r"\?|a\d{1,2}|q\d")  # how sure WSJT-X is, after the message
+FT8_REPEAT_S = 900  # a station calling for an hour is a few spots, not a hundred
+
+
+def ft8_time(line: str) -> float | None:
+    """When the message on this line was received, or None for any other line."""
+    m = _FT8_LINE.match(line)
+    return _ft8_utc(m["time"]) if m else None
+
+
+@lru_cache(maxsize=4096)  # up to 60 messages share a time
+def _ft8_utc(text: str) -> float | None:
+    try:
+        return datetime.strptime(text, "%y%m%d_%H%M%S").replace(tzinfo=UTC).timestamp()
+    except ValueError:
+        return None
+
+
+def ft8_sender(message: str) -> tuple[str, str] | None:
+    """(callsign, locator) of the station that sent an FT8 or FT4 message.
+
+    The locator comes last, right after the sender's call: "CQ K1ABC FN42",
+    "HB9XYZ K1ABC FN42" or, in contests, "HB9XYZ K1ABC R FN42". Most other
+    messages carry none.
+    """
+    words = message.split()
+    while words and _FT8_REMARK.fullmatch(words[-1]):
+        words.pop()
+    if len(words) < 3 or words[-1] == "RR73" or not _FT8_SQUARE.fullmatch(words[-1]):
+        return None
+    call = words[-3] if words[-2] == "R" else words[-2]
+    call = call.strip("<>")
+    return (call, words[-1]) if _FT8_CALL.fullmatch(call) else None
+
+
+def ft8_spots(lines: list[str], since: float, until: float) -> list[dict]:
+    """Stations heard with a locator: the newest message of each in a quarter of an hour."""
+    out: dict[tuple, dict] = {}
+    for ln in lines:
+        m = _FT8_LINE.match(ln)
+        sender = m and ft8_sender(m["message"])
+        when = _ft8_utc(m["time"]) if sender else None
+        if when is None or not since <= when < until:
+            continue
+        call, locator = sender
+        mhz = float(m["mhz"])
+        band = WsprLite.band(mhz)
+        sq = maidenhead(locator)
+        out[call, locator, m["mode"], band, when // FT8_REPEAT_S] = {
+            "time": when,
+            "call": call,
+            "locator": locator,
+            "lat": sq["lat"],
+            "lon": sq["lon"],
+            "width_deg": sq["width_deg"],
+            "height_deg": sq["height_deg"],
+            "snr": int(m["snr"]),
+            "mhz": mhz,
+            "band": band,
+            "mode": m["mode"],
+        }
+    return list(out.values())
+
+
+def ft8_file(path: Path) -> Path:
+    """The log to read: `path`, or the newest ...ALL.TXT when it is a folder.
+
+    WSJT-X can start a new file every month or year."""
+    if not path.is_dir():
+        return path
+    logs = []
+    for p in path.glob("*ALL.TXT"):
+        with contextlib.suppress(OSError):
+            logs.append((p.stat().st_mtime, p))
+    return max(logs)[1] if logs else path / "ALL.TXT"
+
+
 # -- satellites -----------------------------------------------------------
 
 
@@ -515,9 +609,10 @@ def _parse_layers(raw: str | None) -> set[str]:
 
 def make_extension(args, config, manager):
     from .extensions import Extension
-    from .radiolog import WSPR_LOG, tail_lines
+    from .radiolog import TAIL_BYTES, TAIL_RECORDS, WSPR_LOG, tail_lines
 
     wspr_log = Path(getattr(args, "wspr_log", None) or WSPR_LOG)
+    ft8_log = Path(getattr(args, "ft8_log", None) or FT8_LOG)
     sections = getattr(config, "sections", None) or {}
     map_conf = sections.get("map") if isinstance(sections.get("map"), dict) else {}
 
@@ -623,25 +718,47 @@ def make_extension(args, config, manager):
                 "home": {"lat": here[0], "lon": here[1]} if here else None,
                 "demo": demo(),
                 "truncated": truncated,
-                "layers": {k: tracks.get(k, []) for k in LAYERS if k in layers and k != "wspr"},
+                "layers": {
+                    k: tracks.get(k, []) for k in LAYERS if k in layers and k not in SQUARE_LAYERS
+                },
                 "notes": notes,
             }
             if "wspr" in layers:
-                out["layers"]["wspr"] = self._wspr(since, until, here, notes)
+                out["layers"]["wspr"] = self._from_box(self._wspr(since, until), here)
+            if "ft8" in layers:
+                out["layers"]["ft8"] = self._from_box(self._ft8(since, until, notes), here)
             return out
 
-        def _wspr(self, since: float, until: float, here, notes: list[str]) -> list[dict]:
-            try:
-                from sdrdsp.inventions import wspr
-            except ImportError:
-                wspr = WsprLite  # type: ignore[assignment]
-            lines = _demo_wspr(until) if demo() else tail_lines(wspr_log)
-            spots = wspr_spots(lines, since, until, wspr)
+        @staticmethod
+        def _from_box(spots: list[dict], here) -> list[dict]:
             if here:
                 for s in spots:
                     s["km"] = round(distance_km(here, (s["lat"], s["lon"])))
                     s["bearing"] = round(bearing_deg(here, (s["lat"], s["lon"])))
             return spots
+
+        def _ft8(self, since: float, until: float, notes: list[str]) -> list[dict]:
+            if demo():
+                return ft8_spots(_demo_ft8(until), since, until)
+            log = ft8_file(ft8_log)
+            lines = tail_lines(log)
+            first = next(filter(None, map(ft8_time, lines)), None)
+            if first and first > since:
+                with contextlib.suppress(OSError):
+                    if len(lines) >= TAIL_RECORDS or log.stat().st_size > TAIL_BYTES:
+                        notes.append(
+                            f"Busy FT8 log: only its newest {len(lines):,} messages are on the "
+                            f"map, from {datetime.fromtimestamp(first, UTC):%H:%M} UTC on."
+                        )
+            return ft8_spots(lines, since, until)
+
+        def _wspr(self, since: float, until: float) -> list[dict]:
+            try:
+                from sdrdsp.inventions import wspr
+            except ImportError:
+                wspr = WsprLite  # type: ignore[assignment]
+            lines = _demo_wspr(until) if demo() else tail_lines(wspr_log)
+            return wspr_spots(lines, since, until, wspr)
 
         def satellites(self) -> dict:
             now = time.time()
@@ -706,3 +823,33 @@ def _demo_wspr(until: float) -> list[str]:
         stamp = datetime.fromtimestamp(t - t % 120, UTC).strftime("%y%m%d %H%M")
         out.append(f"{stamp} {snr:4d}   0.2 {14.0971 + i * 0.000005:11.6f} 0  {call} {loc} 37")
     return out
+
+
+def _demo_ft8(until: float) -> list[str]:
+    """A few lines of WSJT-X's ALL.TXT from the last 20 minutes, for demo mode."""
+    calls = (
+        ("I2ABC", "JN45", -3),
+        ("F5XYZ", "JN18", -7),
+        ("SP9AAA", "KO00", -11),
+        ("EA3BBB", "JN11", -5),
+        ("SM0CCC", "JO89", -14),
+        ("W3DDD", "FM19", -19),
+        ("JA1EEE", "PM95", -22),
+        ("LZ1FFF", "KN22", -9),
+    )
+    out = []
+    for i in range(80):
+        t = until - 15 * (i + 1)
+        call, square, snr = calls[i % len(calls)]
+        stamp = datetime.fromtimestamp(t - t % 15, UTC).strftime("%y%m%d_%H%M%S")
+        text = f"CQ {call} {square}" if i % 3 else f"HB9XYZ {call} {snr:+03d}"
+        out.append(f"{stamp}    14.074 Rx FT8 {snr:6d}  0.2 {600 + 31 * i:4d} {text}")
+    return out[::-1]
+
+
+def add_serve_args(parser) -> None:
+    parser.add_argument(
+        "--ft8-log",
+        default=str(FT8_LOG),
+        help="WSJT-X's ALL.TXT, or its folder: FT8 and FT4 spots on the Map page",
+    )

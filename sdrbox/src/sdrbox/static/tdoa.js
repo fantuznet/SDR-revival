@@ -1,6 +1,7 @@
 // TDOA panel: a live map of the nodes, the reference transmitters and the
 // track of fixes (newest strongest, with its 1-sigma ellipse), and the hunt
-// mode switch. Drawn locally in SVG: no map tiles, so nothing leaves the LAN.
+// mode switch. An SVG drawing on the street map: its tiles come through sdrbox
+// (/api/basemap, cached on the box), and the drawing works without them.
 (() => {
   const {esc, api, hz} = sdrbox;
   const box = document.createElement("div");
@@ -13,13 +14,18 @@
         <button id="tdoa-hunt" class="primary">Start hunting</button>
       </div>
       <div id="tdoa-err" class="small err"></div>
-      <svg id="tdoa-map" viewBox="0 0 600 420" style="width:100%;max-width:720px;background:var(--bg,#fafafa);border:1px solid var(--line);border-radius:6px;margin-top:8px" role="img" aria-label="TDOA map"></svg>
+      <svg id="tdoa-map" viewBox="0 0 600 420" style="width:100%;max-width:720px;background:var(--bg,#fafafa);border:1px solid var(--line);border-radius:6px;margin-top:8px" role="img" aria-label="TDOA map"><g id="tdoa-tiles" opacity=".6"></g><g id="tdoa-marks"></g></svg>
+      <div class="row small muted" style="margin-top:4px;max-width:720px;align-items:center;gap:8px">
+        <label><input type="checkbox" id="tdoa-street"> Street map</label>
+        <span id="tdoa-note" style="flex:1"></span><span id="tdoa-attrib"></span>
+      </div>
       <div id="tdoa-last" class="small" style="margin-top:6px"></div>
       <div id="tdoa-nodes" class="small" style="margin-top:6px"></div>
     </div>`;
   document.getElementById("panels-main").appendChild(box);
   const $ = (id) => document.getElementById(id);
   let last = 0, state = null;
+  const W = 600, H = 420;
 
   // Local metres around the nodes' centre (equirectangular: fine over tens of km).
   function projector(points) {
@@ -32,20 +38,40 @@
     let x0 = Math.min(...xs), x1 = Math.max(...xs), y0 = Math.min(...ys), y1 = Math.max(...ys);
     const pad = Math.max(300, 0.15 * Math.max(x1 - x0, y1 - y0));
     x0 -= pad; x1 += pad; y0 -= pad; y1 += pad;
-    const s = Math.min(600 / (x1 - x0), 420 / (y1 - y0));
-    const ox = (600 - (x1 - x0) * s) / 2, oy = (420 - (y1 - y0) * s) / 2;
+    const s = Math.min(W / (x1 - x0), H / (y1 - y0));
+    const ox = (W - (x1 - x0) * s) / 2, oy = (H - (y1 - y0) * s) / 2;
+    const lon = (x) => lon0 + ((x - ox) / s + x0) / (111320 * k), lat = (y) => lat0 + ((H - oy - y) / s + y0) / 111320;
     return {
-      s, span: Math.max(x1 - x0, y1 - y0),
-      at: (p) => { const [x, y] = m(p); return [ox + (x - x0) * s, 420 - oy - (y - y0) * s]; },
+      s, width: W, span: Math.max(x1 - x0, y1 - y0),
+      at: (p) => { const [x, y] = m(p); return [ox + (x - x0) * s, H - oy - (y - y0) * s]; },
+      bounds: {west: lon(0), east: lon(W), north: lat(0), south: lat(H)},
     };
   }
 
+  // ---- the street map ----
+  const MAP_KEY = "sdrbox.tdoa.map", streets = sdrboxSvgTiles(api);
+  let shown = null; // the projection drawn last
+  try { $("tdoa-street").checked = localStorage.getItem(MAP_KEY) !== "off"; } catch { $("tdoa-street").checked = true; }
+  $("tdoa-street").onchange = () => {
+    try { localStorage.setItem(MAP_KEY, $("tdoa-street").checked ? "on" : "off"); } catch { /* private mode */ }
+    drawMap();
+  };
+  async function drawMap() {
+    const map = await streets.draw($("tdoa-tiles"), $("tdoa-street").checked ? shown : null);
+    if (!map) return;
+    $("tdoa-note").textContent = !$("tdoa-street").checked ? "" : !map.enabled ? "Map tiles are off on this box (sdrbox serve --map-tiles)."
+      : map.wanted && !map.got ? "No map tiles here (offline, or not cached yet)." : "";
+    sdrbox.patch($("tdoa-attrib"), map.attribution);
+  }
+
   function draw(res) {
-    const svg = $("tdoa-map");
+    const svg = $("tdoa-marks");
     const fixes = res.fixes.filter((f) => Number.isFinite(f.lat));
     const places = [...res.nodes, ...res.references];
     if (!places.length) { svg.innerHTML = '<text x="20" y="40" fill="currentColor">No nodes: check the nodes file.</text>'; return; }
-    const pr = projector([...places, ...fixes.slice(-50)]);
+    const pr = shown = projector([...places, ...fixes.slice(-50)]);
+    drawMap();
+    const halo = 'paint-order="stroke" stroke="var(--card)" stroke-width="3" stroke-linejoin="round"'; // readable on any map
     const out = [];
     // Track: older fixes fade.
     const track = fixes.slice(-50);
@@ -65,16 +91,16 @@
     }
     for (const n of res.nodes) {
       const [x, y] = pr.at(n);
-      out.push(`<circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="5" fill="currentColor"/><text x="${(x + 8).toFixed(1)}" y="${(y + 4).toFixed(1)}" font-size="12" fill="currentColor">${esc(n.name)}</text>`);
+      out.push(`<circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="5" fill="currentColor"/><text x="${(x + 8).toFixed(1)}" y="${(y + 4).toFixed(1)}" font-size="12" fill="currentColor" ${halo}>${esc(n.name)}</text>`);
     }
     for (const r of res.references) {
       const [x, y] = pr.at(r);
-      out.push(`<path d="M${x.toFixed(1)},${(y - 7).toFixed(1)} l6,11 h-12 z" fill="#ff7f0e"/><text x="${(x + 8).toFixed(1)}" y="${(y + 4).toFixed(1)}" font-size="12" fill="#ff7f0e">${esc(r.name)}</text>`);
+      out.push(`<path d="M${x.toFixed(1)},${(y - 7).toFixed(1)} l6,11 h-12 z" fill="#ff7f0e"/><text x="${(x + 8).toFixed(1)}" y="${(y + 4).toFixed(1)}" font-size="12" fill="#ff7f0e" ${halo}>${esc(r.name)}</text>`);
     }
     // Scale bar: a round length about a fifth of the map.
     let bar = Math.pow(10, Math.floor(Math.log10(pr.span / 5)));
     for (const mult of [5, 2, 1]) if (bar * mult <= pr.span / 5) { bar *= mult; break; }
-    out.push(`<path d="M12,405 h${(bar * pr.s).toFixed(1)}" stroke="currentColor" stroke-width="3"/><text x="${(16 + bar * pr.s).toFixed(1)}" y="409" font-size="11" fill="currentColor">${bar >= 1000 ? bar / 1000 + " km" : bar + " m"}</text>`);
+    out.push(`<path d="M12,405 h${(bar * pr.s).toFixed(1)}" stroke="currentColor" stroke-width="3"/><text x="${(16 + bar * pr.s).toFixed(1)}" y="409" font-size="11" fill="currentColor" ${halo}>${bar >= 1000 ? bar / 1000 + " km" : bar + " m"}</text>`);
     svg.innerHTML = out.join("");
   }
 

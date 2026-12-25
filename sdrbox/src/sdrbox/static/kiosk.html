@@ -77,9 +77,19 @@
   .msg .body b { margin-right: 8px; }
 
   .map-wrap { position: relative; height: calc(100vh - var(--bar) - var(--nav) - 28px); min-height: 240px; background: var(--card); border-radius: 14px; border: 1px solid var(--line); overflow: hidden; }
-  .map-wrap svg { width: 100%; height: 100%; display: block; }
-  .legend { position: absolute; left: 12px; bottom: 10px; font-size: 14px; color: var(--muted); }
+  .map-wrap svg { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+  /* The street map is made for paper: turned dark, colours kept. */
+  .map-wrap svg.tiles { filter: invert(1) hue-rotate(180deg) brightness(.8); opacity: .6; pointer-events: none; }
+  .map-wrap text { paint-order: stroke; stroke: var(--bg); stroke-width: 3px; stroke-linejoin: round; }
+  .map-wrap [data-id] { cursor: pointer; }
+  .legend { position: absolute; left: 12px; bottom: 10px; font-size: 14px; color: var(--muted); text-shadow: 0 0 4px var(--bg), 0 0 4px var(--bg); }
   .legend i { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin: 0 4px 0 12px; }
+
+  #map-zoom { position: absolute; right: 10px; top: 10px; display: grid; gap: 8px; }
+  #map-zoom button { width: 48px; min-height: 48px; padding: 0; font-size: 22px; }
+  #map-attrib { position: absolute; right: 12px; bottom: 6px; font-size: 11px; color: var(--muted); pointer-events: none; }
+  #map-attrib a { color: inherit; }
+  #map-info { position: absolute; left: 10px; top: 10px; max-width: calc(100% - 84px); padding: 8px 14px; background: var(--card2); border: 1px solid var(--line); border-radius: 12px; }
 
   .wf { position: relative; background: #000; border-radius: 14px; overflow: hidden; border: 1px solid var(--line); }
   .wf canvas { width: 100%; height: 100%; display: block; image-rendering: pixelated; }
@@ -162,8 +172,10 @@
     <div id="decodes"></div>
   </section>
   <section id="tab-map">
-    <div class="map-wrap"><svg id="map" viewBox="0 0 800 480" preserveAspectRatio="xMidYMid meet"></svg>
-      <div class="legend" id="map-legend"></div></div>
+    <div class="map-wrap"><svg id="map-tiles" class="tiles" aria-hidden="true"></svg><svg id="map" role="img" aria-label="Map of the positions heard"></svg>
+      <div class="legend" id="map-legend"></div><div id="map-attrib"></div>
+      <div id="map-zoom"><button id="map-in" aria-label="Zoom in">+</button><button id="map-out" aria-label="Zoom out">&minus;</button><button id="map-fit" aria-label="Show everything">&#10530;</button></div>
+      <div id="map-info" hidden></div></div>
   </section>
   <section id="tab-spectrum">
     <div id="owrx-box" class="card" hidden style="margin-bottom:12px">
@@ -228,6 +240,7 @@
 
 <script src="/static/login.js"></script>
 <script src="/static/dom.js"></script>
+<script src="/static/svgtiles.js"></script>
 <script>
 // OpenWebRX+ is given as http://<box host name>:8073; other computers often
 // cannot resolve a bare host name, so use the host this page came from.
@@ -290,7 +303,7 @@ async function post(url) {
 }
 
 // ---------------------------------------------------------------- state
-const S = {status: null, feed: [], kiosk: null, messages: [], stats: null, wf: null, wfMeta: null, kindFilter: null};
+const S = {status: null, feed: [], kiosk: null, messages: [], traffic: null, stats: null, wf: null, wfMeta: null, kindFilter: null};
 
 // ---------------------------------------------------------------- formatting
 const hz = (f) => !f ? "" : f >= 1e9 ? (f / 1e9).toFixed(3).replace(/\.?0+$/, "") + " GHz" : f >= 1e6 ? (f / 1e6).toFixed(3).replace(/\.?0+$/, "") + " MHz" : f >= 1e3 ? (f / 1e3).toFixed(1) + " kHz" : f + " Hz";
@@ -339,16 +352,6 @@ function msgRow(m) {
   return `<div class="msg"><time>${hms(m.received)}</time><span class="k" style="background:${kcol(k)}"></span><div class="body">${summary(m)} <span class="tag">${esc(m.station)}</span></div></div>`;
 }
 
-// Positions for the map: readsb and APRS decodes that carry one.
-const APRS_POS = /^[!=/@](?:\d{6}[hz/])?(\d{2})(\d{2}\.\d{2})([NS]).(\d{3})(\d{2}\.\d{2})([EW])/;
-function position(d) {
-  if (Number.isFinite(d.lat) && Number.isFinite(d.lon)) return [d.lat, d.lon];
-  const p = typeof d.info === "string" && APRS_POS.exec(d.info);
-  if (!p) return null;
-  const lat = (+p[1] + p[2] / 60) * (p[3] === "S" ? -1 : 1), lon = (+p[4] + p[5] / 60) * (p[6] === "W" ? -1 : 1);
-  return [lat, lon];
-}
-
 // ---------------------------------------------------------------- receivers
 function renderReceivers() {
   const s = S.status; if (!s) return;
@@ -389,63 +392,127 @@ function renderDecodes() {
 $("kinds").addEventListener("click", (e) => { const b = e.target.closest("button"); if (!b) return; S.kindFilter = b.dataset.k || null; renderDecodes(); });
 
 // ---------------------------------------------------------------- map
-// Drawn locally in SVG around the antenna (or the points' middle): no map
-// tiles, so it works without internet and nothing leaves the LAN.
-function mapPoints() {
-  const latest = new Map();
-  const add = (m, t) => {
-    const p = position(m.data || {}); if (!p) return;
-    const k = kindOf(m);
-    const id = k + ":" + ((m.data || {}).hex || (m.data || {}).src || (m.data || {}).mmsi || m.ident || p.join(","));
-    const prev = latest.get(id);
-    if (!prev || prev.t < t) latest.set(id, {lat: p[0], lon: p[1], t, k, label: (m.data || {}).flight || (m.data || {}).src || (m.data || {}).shipname || m.label || m.ident || ""});
+// Everything the box placed in the last hour (/api/map/traffic, as on the
+// dashboard's Map page), around the antenna or the middle of the positions.
+// The street map comes from the box (svgtiles.js); without it the drawing
+// stands on its own, so it works without internet.
+const MAP_LAYERS = ["aprs", "adsb", "ais", "ism", "other"], RINGS = [2, 5, 10, 25, 50, 100, 200, 400, 800];
+const streets = sdrboxSvgTiles(api);
+let mapRing = null, mapPick = null; // the outer ring in km (null: far enough for everything), the tapped marker
+
+const mapTracks = () => MAP_LAYERS.flatMap((layer) => (S.traffic && S.traffic.layers[layer]) || []).filter((tr) => tr.points.length);
+const heard = (tr) => tr.points[tr.points.length - 1];
+const mapName = (tr) => (tr.kind === "adsb" || tr.kind === "ais" ? tr.label : "") || tr.ident || "";
+// The kind's colour: "other" also holds ACARS and weather balloons.
+const mapColour = (tr) => kcol(tr.kind);
+
+function mapScale(svg, tracks, home) {
+  const W = svg.clientWidth || 800, H = svg.clientHeight || 480;
+  const places = tracks.map((tr) => ({lat: heard(tr)[1], lon: heard(tr)[2]}));
+  const mean = (k) => places.reduce((a, p) => a + p[k], 0) / places.length;
+  const c = home || {lat: mean("lat"), lon: mean("lon")};
+  const cos = Math.max(0.05, Math.cos(c.lat * Math.PI / 180)), deg = 111.32;
+  const km = (p) => [(p.lon - c.lon) * deg * cos, (p.lat - c.lat) * deg];
+  const far = Math.max(0, ...places.map((p) => Math.hypot(...km(p))));
+  const fit = RINGS.find((r) => r >= Math.max(5, far)) || RINGS[RINGS.length - 1];
+  const ring = mapRing || fit, scale = (Math.min(W, H) / 2 - 24) / ring;
+  const lon = (x) => c.lon + (x - W / 2) / scale / (deg * cos), lat = (y) => c.lat - (y - H / 2) / scale / deg;
+  return {
+    W, H, ring, fit, scale, width: W,
+    at: (p) => { const [x, y] = km(p); return [W / 2 + x * scale, H / 2 - y * scale]; },
+    bounds: {west: lon(0), east: lon(W), north: Math.min(85, lat(0)), south: Math.max(-85, lat(H))},
   };
-  for (const m of S.messages) add(m, m.time);
-  for (const m of S.feed) add(m, m.received);
-  const horizon = Date.now() / 1000 - 3 * 3600;
-  return [...latest.values()].filter((p) => p.t >= horizon);
 }
-function drawMap(svg, legend) {
-  const W = 800, H = 480;
-  const pts = mapPoints();
-  const home = S.kiosk && S.kiosk.location;
-  const all = home ? pts.concat([{lat: home.lat, lon: home.lon}]) : pts;
-  if (!all.length) {
-    svg.innerHTML = `<text x="${W / 2}" y="${H / 2}" fill="#8e99ab" font-size="22" text-anchor="middle">No positions yet: ADS-B and APRS decodes with a position appear here.</text>`;
-    if (legend) legend.innerHTML = "";
-    return false;
+// svg: the drawing; tiles: the <svg> behind it; page: also the legend and so on of the Map tab.
+function drawMap(svg, tiles, page) {
+  const tracks = mapTracks(), home = S.traffic && S.traffic.home;
+  if (page) $("map-zoom").hidden = !tracks.length && !home;
+  if (!tracks.length && !home) {
+    svg.removeAttribute("viewBox");
+    svg.innerHTML = '<text x="50%" y="50%" fill="#8e99ab" font-size="18" text-anchor="middle">Aircraft, ships and stations with a position appear here.</text>';
+    streets.draw(tiles, null);
+    if (page) { $("map-legend").textContent = ""; $("map-attrib").textContent = ""; $("map-info").hidden = true; }
+    return;
   }
-  const c = home || {lat: all.reduce((a, p) => a + p.lat, 0) / all.length, lon: all.reduce((a, p) => a + p.lon, 0) / all.length};
-  const k = Math.cos(c.lat * Math.PI / 180);
-  const km = (p) => [(p.lon - c.lon) * 111.32 * k, (p.lat - c.lat) * 111.32];
-  const far = Math.max(5, ...all.map((p) => Math.hypot(...km(p))));
-  const ring = [5, 10, 25, 50, 100, 200, 400, 800].find((r) => r >= far / 1.0) || 800;
-  const scale = (Math.min(W, H) / 2 - 24) / ring;
-  const xy = (p) => { const [x, y] = km(p); return [W / 2 + x * scale, H / 2 - y * scale]; };
-  const now = Date.now() / 1000;
-  const out = [];
+  const m = mapScale(svg, tracks, home), {W, H, ring, scale} = m;
+  const now = Date.now() / 1000, out = [], f = (v) => v.toFixed(1);
+  svg.setAttribute("viewBox", `0 0 ${W} ${H}`);
+  tiles.setAttribute("viewBox", `0 0 ${W} ${H}`);
   for (const r of [ring / 4, ring / 2, ring]) {
-    out.push(`<circle cx="${W / 2}" cy="${H / 2}" r="${(r * scale).toFixed(1)}" fill="none" stroke="#2a3240" stroke-width="1.5"/>`);
-    out.push(`<text x="${(W / 2 + r * scale * 0.71 + 4).toFixed(1)}" y="${(H / 2 - r * scale * 0.71).toFixed(1)}" fill="#5d6778" font-size="14">${r} km</text>`);
+    out.push(`<circle cx="${W / 2}" cy="${H / 2}" r="${f(r * scale)}" fill="none" stroke="#5d6778" stroke-width="1"/>`);
+    out.push(`<text x="${f(W / 2 + r * scale * 0.71 + 4)}" y="${f(H / 2 - r * scale * 0.71)}" fill="#8e99ab" font-size="13">${r} km</text>`);
   }
-  out.push(`<path d="M${W / 2} ${H / 2 - ring * scale - 14} l-7 14 h14z" fill="#5d6778"/><text x="${W / 2 + 12}" y="${H / 2 - ring * scale - 2}" fill="#5d6778" font-size="14">N</text>`);
   if (home) out.push(`<rect x="${W / 2 - 6}" y="${H / 2 - 6}" width="12" height="12" fill="#e8ebf1" transform="rotate(45 ${W / 2} ${H / 2})"><title>antenna</title></rect>`);
-  for (const p of pts.sort((a, b) => a.t - b.t)) {
-    const [x, y] = xy(p);
-    const age = Math.min(1, (now - p.t) / 3600);
-    const op = (1 - 0.7 * age).toFixed(2);
-    const col = kcol(p.k);
-    out.push(p.k === "adsb"
-      ? `<path d="M${x.toFixed(1)} ${(y - 9).toFixed(1)} l7 15 h-14z" fill="${col}" fill-opacity="${op}"/>`
-      : `<circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="7" fill="${col}" fill-opacity="${op}"/>`);
-    if (p.label) out.push(`<text x="${(x + 11).toFixed(1)}" y="${(y + 5).toFixed(1)}" fill="#e8ebf1" fill-opacity="${op}" font-size="15">${esc(p.label)}</text>`);
+  const names = [];
+  for (const tr of tracks.sort((a, b) => heard(a)[0] - heard(b)[0])) {
+    const p = heard(tr), [x, y] = m.at({lat: p[1], lon: p[2]});
+    if (x < 0 || y < 0 || x > W || y > H) continue;
+    const col = mapColour(tr), op = (1 - 0.7 * Math.min(1, (now - p[0]) / 3600)).toFixed(2), picked = tr.id === mapPick;
+    const trail = tr.points.map((q) => m.at({lat: q[1], lon: q[2]}).map(f).join(","));
+    if (trail.length > 1) out.push(`<polyline points="${trail.join(" ")}" fill="none" stroke="${col}" stroke-width="${picked ? 3 : 1.5}" stroke-opacity="${picked ? 1 : 0.5 * op}"/>`);
+    const turn = Number.isFinite(tr.course) ? ` rotate(${Math.round(tr.course)})` : "";
+    const shape = tr.kind === "adsb" ? "M0 -10 l7 17 l-7 -4 l-7 4z" : tr.kind === "ais" && turn ? "M0 -10 l5 7 v11 h-10 v-11z" : "M-7 0 a7 7 0 1 0 14 0 a7 7 0 1 0 -14 0z";
+    // The unseen circle around it makes the marker big enough for a finger.
+    out.push(`<g data-id="${esc(tr.id)}" transform="translate(${f(x)} ${f(y)})${turn}"><circle r="22" fill="transparent"${picked ? ' stroke="#e8ebf1" stroke-width="2"' : ""}/><path d="${shape}" fill="${col}" fill-opacity="${op}"/></g>`);
+    names.push({id: tr.id, x, y, op, name: mapName(tr), picked});
+  }
+  // The newest names first, none on top of another: right of the marker, else
+  // left, above or below it, off the other markers where there is room. A name
+  // that fits nowhere is left out until its marker is tapped.
+  const placed = [], shown = names.length;
+  const meets = (a, b) => a.l < b.r && b.l < a.r && a.t < b.b && b.t < a.b;
+  const marks = names.map((n) => ({id: n.id, l: n.x - 9, r: n.x + 9, t: n.y - 9, b: n.y + 9}));
+  for (const n of names.reverse().sort((a, b) => b.picked - a.picked)) {
+    if (!n.name) continue;
+    const wide = 8.5 * n.name.length;
+    const free = [[12, 5], [-12 - wide, 5], [-wide / 2, -13], [-wide / 2, 24]]
+      .map(([dx, dy]) => ({x: n.x + dx, y: n.y + dy, l: n.x + dx, r: n.x + dx + wide, t: n.y + dy - 12, b: n.y + dy + 3}))
+      .filter((box) => !placed.some((o) => meets(box, o)));
+    const box = free.find((b) => !marks.some((o) => o.id !== n.id && meets(b, o))) || free[0];
+    if (!box) continue;
+    placed.push(box);
+    out.push(`<text data-name x="${f(box.x)}" y="${f(box.y)}" fill="#e8ebf1" fill-opacity="${n.op}" font-size="14">${esc(n.name)}</text>`);
   }
   svg.innerHTML = out.join("");
-  if (legend) {
-    const kinds = [...new Set(pts.map((p) => p.k))];
-    legend.innerHTML = `${pts.length} position${pts.length === 1 ? "" : "s"}, last 3 h` + kinds.map((x) => `<i style="background:${kcol(x)}"></i>${esc(x)}`).join("");
-  }
-  return pts.length > 0;
+  streets.draw(tiles, m).then((res) => { if (res && page) sdrboxPatch($("map-attrib"), res.attribution); });
+  if (!page) return;
+  const kinds = [...new Set(tracks.map((tr) => tr.kind))];
+  $("map-legend").innerHTML = `${shown} position${shown === 1 ? "" : "s"}, last hour` + kinds.map((x) => `<i style="background:${kcol(x)}"></i>${esc(x)}`).join("");
+  $("map-in").disabled = ring === RINGS[0]; $("map-out").disabled = ring === RINGS[RINGS.length - 1];
+  mapInfo(tracks.find((tr) => tr.id === mapPick));
+}
+function mapInfo(tr) {
+  $("map-info").hidden = !tr;
+  if (!tr) return;
+  const p = heard(tr), min = Math.round((Date.now() / 1000 - p[0]) / 60);
+  const facts = [p[3] != null ? `${Math.round(p[3])} m` : "", tr.speed_kmh != null ? `${Math.round(tr.speed_kmh)} km/h` : "",
+    tr.km != null ? `${tr.km} km away, ${tr.bearing}°` : "", min < 1 ? "just now" : `${min} min ago`].filter(Boolean);
+  sdrboxPatch($("map-info"), `<b>${esc(mapName(tr))}</b> <span class="muted">${esc([tr.kind, mapName(tr) === tr.ident ? "" : tr.ident].filter(Boolean).join(" "))}</span><br>${esc(facts.join(" · "))}`);
+}
+const drawMapTab = () => drawMap($("map"), $("map-tiles"), true);
+function zoomMap(step) {
+  const now = mapScale($("map"), mapTracks(), S.traffic && S.traffic.home).ring;
+  mapRing = RINGS[Math.max(0, Math.min(RINGS.length - 1, RINGS.indexOf(now) + step))];
+  drawMapTab();
+}
+$("map-in").addEventListener("click", () => zoomMap(-1));
+$("map-out").addEventListener("click", () => zoomMap(1));
+$("map-fit").addEventListener("click", () => { mapRing = null; drawMapTab(); });
+$("map").addEventListener("click", (e) => { const g = e.target.closest("[data-id]"); mapPick = g ? g.dataset.id : null; drawMapTab(); });
+$("map-info").addEventListener("click", () => { mapPick = null; drawMapTab(); });
+window.addEventListener("resize", () => { if (tab === "map" && !saverOn) drawMapTab(); });
+
+const mapVisible = () => (saverOn ? !!$("stage").querySelector(".slide.on[data-slide=map]") : tab === "map");
+let trafficBusy = false;
+async function loadTraffic() {
+  if (trafficBusy || !$("login").hidden) return;
+  trafficBusy = true;
+  const deadline = requestDeadline(STATUS_TIMEOUT_MS);
+  try {
+    S.traffic = await getJSON(`/api/map/traffic?window=3600&layers=${MAP_LAYERS}`, deadline.signal);
+    if (saverOn) refreshSlide(); else if (tab === "map") drawMapTab();
+  } catch (e) { /* the last positions stay */ }
+  finally { deadline.close(); trafficBusy = false; }
 }
 
 // ---------------------------------------------------------------- waterfall
@@ -646,7 +713,7 @@ function showTab(name) {
 function renderTab() {
   if (tab === "receivers") renderReceivers();
   else if (tab === "decodes") renderDecodes();
-  else if (tab === "map") drawMap($("map"), $("map-legend"));
+  else if (tab === "map") { drawMapTab(); loadTraffic(); }
   else if (tab === "spectrum") drawWaterfall($("wf-canvas"), $("wf-axis"));
   else if (tab === "system") renderSystem();
 }
@@ -694,9 +761,9 @@ const SLIDES = {
   }},
   decodes: {title: "Latest decodes", ok: () => S.feed.length > 0, html: () =>
     `<h2>Latest decodes</h2><div class="ss-msgs">${S.feed.slice(0, 7).map(msgRow).join("")}</div>`},
-  map: {title: "Positions", ok: () => mapPoints().length > 0, html: () =>
-    `<h2>Positions, last 3 hours</h2><svg data-map viewBox="0 0 800 480" preserveAspectRatio="xMidYMid meet" style="flex:1;width:100%;min-height:0"></svg>`,
-    after: (el) => drawMap(el.querySelector("[data-map]"), null)},
+  map: {title: "Positions", ok: () => mapTracks().length > 0, html: () =>
+    `<h2>Positions, last hour</h2><div class="map-wrap" style="flex:1;height:auto;min-height:0;background:none;border:0"><svg data-tiles class="tiles"></svg><svg data-map></svg></div>`,
+    after: (el) => drawMap(el.querySelector("[data-map]"), el.querySelector("[data-tiles]"))},
   waterfall: {title: "Spectrum", ok: () => !!S.wf, html: () =>
     `<h2>Spectrum · latest capture</h2><div class="wf" style="flex:1"><canvas data-wf></canvas><div class="axis">${wfAxis()}</div></div>`,
     after: (el, until) => animateWaterfall(el.querySelector("[data-wf]"), until)},
@@ -754,7 +821,7 @@ function refreshSlide() {
     return;
   }
   const name = el.dataset.slide;
-  if (name === "map") drawMap(el.querySelector("[data-map]"), null);
+  if (name === "map") SLIDES.map.after(el);
   else if (name !== "waterfall") el.innerHTML = SLIDES[name].html();
 }
 function startSaver() {
@@ -789,9 +856,9 @@ if (OPT.mode === "ui-only") $("saver-btn").hidden = true;
 function render() {
   configureOpenWebRX();
   if (S.kiosk) $("host").textContent = S.kiosk.host;
-  // The waterfall is redrawn only when a new capture arrives or the tab opens.
-  if (saverOn) refreshSlide();
-  else if (tab !== "spectrum") renderTab();
+  // The waterfall and the map are redrawn only when they have something new.
+  if (saverOn) { if (!mapVisible()) refreshSlide(); }
+  else if (tab !== "spectrum" && tab !== "map") renderTab();
 }
 let live = null, poller = null;
 function setLive(text, on) { $("live").textContent = text; $("live").classList.toggle("on", on); }
@@ -899,9 +966,12 @@ function begin() {
     if (!wb || wb.captures !== 0 || wb.capture_catalog_partial !== false) loadWaterfall();
   });
   loadSlow();
+  loadTraffic();
   if (!begun) {
     begun = true;
     setInterval(loadSlow, 30000);
+    setInterval(() => { if (mapVisible()) loadTraffic(); }, 10000);
+    setInterval(() => { if (!mapVisible()) loadTraffic(); }, 60000);
     setInterval(loadWaterfall, 300000);
     if (OPT.mode === "screensaver") startSaver(); else armIdle();
   }

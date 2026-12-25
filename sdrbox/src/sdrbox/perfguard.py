@@ -41,7 +41,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 SCHEMA = 1
-SDRDSP_AREAS = ("stream", "dsp", "decoders", "tx")
+SDRDSP_AREAS = ("stream", "dsp", "scans", "decoders", "tx")
 DEFAULT_BASELINE = Path("perf/baselines.json")
 NO_BASELINE = 3  # exit status: nothing to compare with (a re-run would not help)
 DEFAULT_GUARDS = {
