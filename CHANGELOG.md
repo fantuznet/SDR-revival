@@ -148,8 +148,6 @@ cut one: [docs/releasing.md](docs/releasing.md).
   image left the network service off, so the box stayed unreachable until a
   restart ([#338](https://github.com/fantuznet/SDR-revival/issues/338)). With
   the 0.23.0 image, switch the Pi off and on once after about ten minutes.
-- **Live installer on arm64:** `--serial-console` also covers the serial port
-  that most arm64 machines have (`ttyAMA0`), not only the PC one.
 - **Raspberry Pi OS image:** SSH no longer greets with "SSH may not work until a
   valid user has been set up".
 - **SD-card mode** no longer says that security updates install by themselves on

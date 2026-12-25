@@ -16,12 +16,12 @@
 #
 # arm64 (file name with "arm64"): emulated, as GitHub's arm64 runners have no
 # KVM, so the short list only: UEFI menu, UEFI menu with Secure Boot and live
-# boot. SDRBOX_TEST_INSTALL=1 adds the UEFI install, about an hour.
+# boot. SDRBOX_TEST_INSTALL=1 adds the UEFI install, 15 minutes and more.
 #
 #   sudo scripts/ci/live-boot-test.sh <image.iso> [workdir]
 #
 # Needs xorriso and, for amd64, qemu-system-x86, ovmf and /dev/kvm; for arm64
-# qemu-system-arm and qemu-efi-aarch64. Logs: <workdir>/*.log
+# qemu-system-arm, qemu-efi-aarch64 and ipxe-qemu. Logs: <workdir>/*.log
 set -euo pipefail
 ISO="$(readlink -f "${1:?usage: live-boot-test.sh <image.iso> [workdir]}")"
 W="${2:-$(mktemp -d)}"; mkdir -p "$W"

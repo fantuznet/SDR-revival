@@ -108,7 +108,7 @@ jobs:
           sudo apt-get update -qq
           pkgs=(xorriso fdisk squashfs-tools mtools dosfstools e2fsprogs)
           if [[ "$(dpkg --print-architecture)" == amd64 ]]; then pkgs+=(qemu-system-x86 ovmf)
-          else pkgs+=(qemu-system-arm qemu-efi-aarch64); fi
+          else pkgs+=(qemu-system-arm qemu-efi-aarch64 ipxe-qemu); fi
           sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends "${pkgs[@]}"
       - name: Fetch the pinned SDR++ fallback outside the image
         timeout-minutes: 4
