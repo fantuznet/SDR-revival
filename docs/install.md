@@ -41,8 +41,10 @@ The installer is safe to re-run, installs the checkout's build even over a
 newer-sorting one, and recreates the
 OpenWebRX+ container only when its compose file changed (settings and users
 stay in `/var/lib/openwebrx`). The aircraft map is updated the same way where
-it runs. An update needs no reboot unless apt
-installed a new kernel. `dpkg -l sdrbox` shows which commit is installed.
+it runs, and decoders built from source (readsb, AIS-catcher, acarsdec) are
+built again when the release names a newer version
+([platforms.md](platforms.md#decoders-built-from-source)). An update needs no
+reboot unless apt installed a new kernel. `dpkg -l sdrbox` shows which commit is installed.
 
 The other routes, and when they fit:
 

@@ -13,6 +13,17 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 ### Added
 
+- **Updates of the decoders built from source.** An update of SDR box builds readsb,
+  AIS-catcher and acarsdec again when their version changed; before, a box
+  kept the one from its first install. `sdrbox extras` and the **Host** panel
+  name a decoder that is behind. A Raspberry Pi only says so, because building
+  takes long there
+  ([docs/platforms.md](docs/platforms.md#decoders-built-from-source),
+  [#332](https://github.com/fantuznet/SDR-revival/issues/332)).
+- **A weekly check for newer base images** of Raspberry Pi OS, Ubuntu and Debian
+  opens an issue with the new file name and checksum
+  ([image/README.md](image/README.md#updating-the-pins),
+  [#322](https://github.com/fantuznet/SDR-revival/issues/322)).
 - **The dashboard starts without radios.** On a new box it used to stay off until
   the first-boot setup found a radio. It now says **No radios found yet** and
   has a **Find radios** button that runs that setup, so nobody has to restart
@@ -156,6 +167,10 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 ### Fixed
 
+- **Boot test of the arm64 live images:** installing Ubuntu in emulation no longer
+  stops after 15 minutes without a word. The test sets the limit and the image
+  says on the console when it is over
+  ([#341](https://github.com/fantuznet/SDR-revival/issues/341)).
 - **bladeRF x115 on the live and Raspberry Pi images, and after
   `01-install.sh`:** they carried the distribution's FPGA image v0.14.0, which
   stops a bladeRF 1 receiving within a second (issue 256). They now install a

@@ -73,6 +73,23 @@ base packages; `--no-extras` skips them and `--skip-extras adsb,kiosk`
 leaves some out. `01-install.sh --check` lists any default component that
 is missing.
 
+### Decoders built from source
+
+readsb, AIS-catcher, acarsdec and `bladeRF_adsb` are built on the box at a fixed
+version, `airspy_adsb` is downloaded at one. All of them stand in one list,
+[`decoder-pins.txt`](../sdrbox/src/sdrbox/decoder-pins.txt). After an update of
+SDR box, `sdrbox extras` marks a decoder that is older than the list with
+`update`, and the dashboard's **System > Host** panel names it.
+
+- On a PC, the next `sudo ./scripts/01-install.sh --with-debs` builds it again,
+  which takes a few minutes. `--no-rebuild` keeps the old one.
+- On a Raspberry Pi the installer only says so, because building takes much longer
+  there and needs the compiler back on the card. Start it when it suits you, with
+  `--rebuild` or with `sudo sdrbox extras install adsb` (or `ais-acars`).
+
+A running station keeps the old program until it starts again. A decoder outside
+`/usr/local/bin`, or a newer readsb that you built yourself, is left alone.
+
 OpenWebRX+ is the exception: `01-install.sh` installs Docker but does not
 start the container, so `openwebrx` shows as missing until it runs.
 `sudo sdrbox extras install openwebrx` runs

@@ -416,6 +416,23 @@ def bias_rows(conf, resolved: dict, demo: bool) -> list[dict[str, Any]]:
 # -- Host ----------------------------------------------------------------------------
 
 
+def decoder_updates(simulate: bool) -> list[dict[str, str]]:
+    """Decoders built from source that this release would build in a newer version."""
+    from . import components, decoderpins
+
+    if simulate:
+        return []
+    return [
+        {
+            "program": u.program,
+            "installed": u.installed,
+            "pinned": u.pinned,
+            "command": components.add_hint(u.component),
+        }
+        for u in decoderpins.outdated()
+    ]
+
+
 def host_report(conf, resolved: dict, simulate: bool) -> dict[str, Any]:
     from . import board as boards
     from . import gpu, tune
@@ -426,6 +443,7 @@ def host_report(conf, resolved: dict, simulate: bool) -> dict[str, Any]:
     return {
         "simulate": simulate,
         "tune": tune.check_all(),
+        "updates": decoder_updates(simulate),
         "board": {
             "key": b.key,
             "model": b.model,
