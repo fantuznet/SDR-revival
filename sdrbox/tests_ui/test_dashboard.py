@@ -49,7 +49,10 @@ def server(tmp_path_factory):
     # Their shutdown waits can together exceed the server's teardown budget.
     data["satellites"] = {"tle_file": str(EXAMPLE.parents[1] / "tests" / "data" / "sats.tle")}
     data["licence"] = {"country": "CH", "callsign": "HB9GUS"}  # the TX page needs it
-    data["tx_console"] = {"allow_amp": True}  # exercise the opt-in HackRF amplifier control
+    data["tx_console"] = {
+        "allow_amp": True,  # exercise the opt-in HackRF amplifier control
+        "beacon": {"hours": 3, "unattended": "OFCOM notification made up for this test"},
+    }
     nodes = EXAMPLE.parents[2] / "config" / "tdoa-nodes.example.toml"
     data["tdoa"] = {"nodes": str(nodes), "freq": "227.0M", "rate": "2.4M", "seconds": 1}
     # Edge nodes for the RF map: one at the box's own spot, one with no place
