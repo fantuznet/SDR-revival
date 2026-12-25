@@ -26,6 +26,7 @@ h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .6px; color: va
 .note { font-size: 13px; color: var(--muted); border-left: 3px solid var(--warn); padding: 4px 10px; margin: 10px 0; }
 .card { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 14px 16px; }
 .grid { display: grid; gap: 14px; grid-template-columns: repeat(auto-fill, minmax(270px, 1fr)); }
+.grid > * { min-width: 0; }
 .split { display: grid; gap: 18px; grid-template-columns: minmax(0, 2fr) minmax(280px, 1fr); }
 @media (max-width: 900px) { .split { grid-template-columns: minmax(0, 1fr); } }
 .map { height: 560px; border-radius: 10px; border: 1px solid var(--line); background: var(--bg); }
@@ -85,6 +86,7 @@ button.primary { background: var(--accent); border-color: var(--accent); color: 
 .tip { position: fixed; z-index: 2000; pointer-events: none; background: var(--card); border: 1px solid var(--line); border-radius: 6px; padding: 5px 8px; max-width: 280px; box-shadow: 0 2px 8px rgb(0 0 0 / .18); }
 .stars { color: var(--warn); letter-spacing: 1px; }
 .kv { display: grid; grid-template-columns: max-content 1fr; gap: 2px 12px; font-size: 13px; }
+.kv > * { min-width: 0; overflow-wrap: anywhere; }
 .kv span:nth-child(odd) { color: var(--muted); }
 canvas.wf { width: 100%; image-rendering: pixelated; border-radius: 8px; border: 1px solid var(--line); background: #000; }
 .legend { display: flex; gap: 14px; flex-wrap: wrap; font-size: 13px; color: var(--muted); margin-top: 6px; }
