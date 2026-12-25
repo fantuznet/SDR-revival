@@ -147,7 +147,9 @@ flowchart LR
     unless `serve --allow-tx`, a token and `licence: callsign`) runs `sdrdsp
     tx-test` as a separate supervised process through the same guard, holds
     the radio's lease meanwhile, and logs every step
-    ([transmit.md](transmit.md)).
+    ([transmit.md](transmit.md)). A beacon (`txbeacon.py`, off unless
+    `tx_console: beacon`) repeats one confirmed request the same way: each
+    transmission is checked, guarded and logged like a new one.
 14. **Regions** (`regions.py`, data in `sdrbox/regions/*.yaml` and
     `/etc/sdrbox/regions/`). Adds region profiles to the OpenWebRX+
     catalogue (`openwebrx.section_for`), and serves notes and presets. It

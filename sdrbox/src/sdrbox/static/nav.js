@@ -93,7 +93,7 @@
       a.hidden = !txc && current !== "tx";
       if (!txc) return;
       a.classList.toggle("on-air", !!txc.on_air);
-      a.textContent = txc.on_air ? `ON AIR ${txc.freq}` : txc.enabled ? "Transmit" : "Transmit (off)";
+      a.textContent = txc.on_air ? `ON AIR ${txc.freq}` : txc.beacon ? "Transmit · beacon on" : txc.enabled ? "Transmit" : "Transmit (off)";
     },
   };
   // The map page has no status stream: ask once whether to show Transmit.

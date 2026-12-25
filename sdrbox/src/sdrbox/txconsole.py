@@ -14,7 +14,8 @@ A transmission is two steps. Arm sends the request (radio, frequency, mode,
 gain, length); sdrbox checks the power limits below and asks `sdrdsp tx-test
 --check` whether the signal and the LO sit inside one band of the TX
 allowlist (config/tx-bands.toml or /etc/sdrdsp/tx-bands.toml). Fire, within
-`arm_seconds`, needs the callsign typed again. In between, Preview runs
+`arm_seconds`, needs the callsign typed again. A request armed with a `beacon`
+is then repeated instead of sent once (txbeacon.py). In between, Preview runs
 `sdrdsp tx-test --preview`: the same samples into a meter, no radio. The TX
 guard then pauses the
 receive stations near the frequency and the radio's own station, sdrbox
@@ -29,6 +30,7 @@ log, one JSON object per line; if the log cannot be written nothing is sent.
       arm_seconds: 60               # how long an armed request waits for Fire
       audit_log: /var/lib/sdrbox/tx-audit.jsonl
       modes: [cw, nbfm, aprs, playback]
+      beacon: {hours: 2}            # repeat an armed signal; off without this (txbeacon.py)
 
 With simulated radios (`--simulate demo`) Fire runs a stand-in that sends
 nothing, so the page can be tried (and tested) anywhere.
@@ -48,12 +50,12 @@ import threading
 import time
 from collections import deque
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, fields
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from . import fileio, oscompat, units
+from . import fileio, oscompat, txbeacon, units
 from .config import ConfigError
 from .leases import DeviceBusy, Lease
 from .paths import native
@@ -99,7 +101,10 @@ AUDIT_WINDOW = 256 * 1024
 AUDIT_LINE = 64 * 1024
 AUDIT_ROWS = 500
 AUDIT_READERS = 2
-AUDIT_EVENTS = ("armed", "refused", "disarmed", "fire", "failed", "stop", "ended")
+AUDIT_EVENTS = (
+    "armed", "refused", "disarmed", "fire", "failed", "stop", "ended",
+    "beacon", "beacon-skipped", "beacon-ended",
+)  # fmt: skip
 TX_OUTPUT_DRAIN_GRACE = 0.5
 TX_CONTROL_STDOUT_BYTES = 64 * 1024
 TX_CONTROL_STDERR_BYTES = 16 * 1024
@@ -143,6 +148,7 @@ class ConsoleConfig:
     arm_seconds: float = 60.0
     audit_log: Path | None = None  # None: DEFAULT_AUDIT (simulated: in the data directory)
     modes: tuple[str, ...] = tuple(MODES)
+    beacon: txbeacon.BeaconConfig | None = None  # None: off
 
 
 def parse_section(raw: Any) -> ConsoleConfig:
@@ -150,7 +156,7 @@ def parse_section(raw: Any) -> ConsoleConfig:
         return ConsoleConfig()
     if not isinstance(raw, dict):
         raise ConfigError("tx_console: expected a mapping")
-    known = {"max_seconds", "max_gain", "allow_amp", "arm_seconds", "audit_log", "modes"}
+    known = {f.name for f in fields(ConsoleConfig)}
     if unknown := set(raw) - known:
         raise ConfigError(f"tx_console: unknown keys {', '.join(sorted(unknown))}")
     try:
@@ -180,6 +186,7 @@ def parse_section(raw: Any) -> ConsoleConfig:
         arm_seconds=arm_seconds,
         audit_log=Path(str(raw["audit_log"])) if raw.get("audit_log") else None,
         modes=modes,
+        beacon=txbeacon.parse_section(raw.get("beacon")),
     )
 
 
@@ -223,6 +230,7 @@ def _audit_summary(data: Any) -> dict | None:
         ("freq", 1, 10**12),
         ("gain", -100, 100),
         ("seconds", 0, 86400),
+        ("every", 1, 1440),
         ("exit_code", -(2**31), 2**32 - 1),
     ):
         value = data.get(key)
@@ -275,6 +283,7 @@ class Armed:
     client: str
     expires: float
     preview: dict | None = None  # asked for once, then kept with the request
+    beacon: txbeacon.Plan | None = None  # repeat it instead of sending it once
 
 
 @dataclass
@@ -380,6 +389,10 @@ class TxConsole:
         self.armed: dict[str, Armed] = {}
         self.current: Transmission | None = None
         self.last: Transmission | None = None
+        self.beacon: txbeacon.Beacon | None = None  # the last one stays to be seen
+        checks = getattr(manager, "health_checks", None)
+        if checks is not None:
+            checks.append(lambda: self.beacon.health() if self.beacon else [])
         self._lock = threading.RLock()
         # Serialises launch, stop, watchdog signals and finalisation without
         # holding the state lock while the guard stops or restarts stations.
@@ -755,6 +768,14 @@ class TxConsole:
         try:
             request, argv, r = self._validate(body)
             plan = self._check(argv)
+            repeat = first = None
+            if body.get("beacon") is not None:
+                seconds = float(plan.get("seconds") or self.conf.max_seconds)
+                try:
+                    repeat = txbeacon.parse_plan(body["beacon"], self.conf.beacon, request, seconds)
+                except txbeacon.Refused as exc:
+                    raise ConsoleError(str(exc), exc.status) from None
+                first = self._beacon(request, repeat).view()
         except ConsoleError as exc:
             self._audit_refusal("refused", client, body, str(exc))
             raise
@@ -767,8 +788,10 @@ class TxConsole:
             device_key=r.device.key,
             client=client,
             expires=self.clock() + self.conf.arm_seconds,
+            beacon=repeat,
         )
-        self.audit("armed", client=client, arm_id=armed.id, **request, plan=plan)
+        asked = {"every": repeat.every} if repeat else {}
+        self.audit("armed", client=client, arm_id=armed.id, **request, **asked, plan=plan)
         with self._lock:
             self._expire()
             self.armed = {armed.id: armed}  # one armed request at a time
@@ -780,6 +803,7 @@ class TxConsole:
             "plan": plan,
             "request": request,
             "will_pause": pause,
+            "beacon": first,
         }
 
     def preview(self, body: Any) -> dict:
@@ -850,6 +874,8 @@ class TxConsole:
             raise ConsoleError("body must be a JSON object", 400)
         with self._transition_lock:
             armed = self._take_arm(body, client)
+            if armed.beacon is not None:
+                return self._start_beacon(armed, client)
             return self._start(armed, client)
 
     def _take_arm(self, body: dict, client: str) -> Armed:
@@ -870,6 +896,97 @@ class TxConsole:
                 raise ConsoleError("another transmission (sdrdsp tx-test) holds the TX guard", 409)
             del self.armed[armed.id]
             return armed
+
+    # -- beacon (txbeacon.py) ------------------------------------------------------
+    def _beacon(self, request: dict, plan: txbeacon.Plan) -> txbeacon.Beacon:
+        if self.beacon is not None and self.beacon.on:
+            raise ConsoleError("a beacon already runs; stop it first", 409)
+        try:
+            return txbeacon.Beacon(self, request, plan)
+        except txbeacon.Refused as exc:
+            raise ConsoleError(str(exc), exc.status) from None
+
+    def _start_beacon(self, armed: Armed, client: str) -> dict:
+        try:
+            beacon = self._beacon(armed.request, armed.beacon)
+        except ConsoleError as exc:
+            self._audit_refusal("refused", client, armed.request, str(exc))
+            raise
+        view = beacon.view()
+        keep = ("every", "minute", "window", "unattended")
+        # The audit line comes first, as for a single transmission.
+        self.audit(
+            "beacon",
+            client=client,
+            arm_id=armed.id,
+            beacon=beacon.id,
+            until=_now_iso(beacon.until),
+            **armed.request,
+            **{k: view[k] for k in keep},
+        )
+        self.beacon = beacon
+        self.manager.publish("sdrbox", {"event": "tx", "state": "beacon on", **view})
+        beacon.start()
+        return {"on_air": False, "beacon": view}
+
+    def _armed_beacon(self, armed: Armed) -> dict | None:
+        """What the armed repeat would do if it were confirmed now."""
+        if armed.beacon is None:
+            return None
+        try:
+            return txbeacon.Beacon(self, armed.request, armed.beacon).view()
+        except txbeacon.Refused as exc:
+            return {"why": str(exc)}
+
+    def beacon_fire(self, beacon: txbeacon.Beacon) -> Transmission | None:
+        """One transmission of a beacon, checked like a new request."""
+        body = {**beacon.request, "dummy_load": True}
+        request, argv, r = self._validate(body)
+        if request["callsign"] != beacon.request["callsign"]:
+            raise ConsoleError(
+                f"the callsign is now {request['callsign']}, which nobody confirmed", 403
+            )
+        plan = self._check(argv)
+        first = self._goes_first(request, plan)
+        if first:
+            raise ConsoleError(f"{first} goes first", 409)
+        armed = Armed(
+            id=secrets.token_hex(8),
+            request=request,
+            plan=plan,
+            argv=argv,
+            device=request["device"],
+            device_key=r.device.key,
+            client="beacon",
+            expires=self.clock(),
+        )
+        with self._transition_lock:
+            if not beacon.on:  # Stop came while it was checked
+                return None
+            if self.current is not None or self.guard.session is not None:
+                raise ConsoleError("another transmission goes first", 409)
+            self._start(armed, "beacon")
+            return self.current
+
+    def _goes_first(self, request: dict, plan: dict) -> str | None:
+        """A receiver that a beacon must not interrupt: a recording or a scheduled run."""
+        scheduler = getattr(self.manager, "scheduler", None)
+        runs = {run.station for run in getattr(scheduler, "active", {}).values()}
+        for name in self._will_pause(request["freq"], request["device"], plan_span(plan)):
+            station = self.manager.station(name)
+            if name in runs or getattr(station, "run", None) == "recorder":
+                return name
+        return None
+
+    def beacon_note(self, event: str, beacon: txbeacon.Beacon, **data) -> None:
+        """Best effort: a transmission itself is never sent without its audit line."""
+        req = {k: beacon.request[k] for k in ("device", "driver", "freq", "mode")}
+        with contextlib.suppress(ConsoleError):
+            self.audit(event, beacon=beacon.id, **req, **data)
+        if event == "beacon-ended":
+            self.manager.publish(
+                "sdrbox", {"event": "tx", "state": "beacon off", "why": beacon.ended_why}
+            )
 
     def _start(self, armed: Armed, client: str) -> dict:
         req = armed.request
@@ -1075,6 +1192,15 @@ class TxConsole:
         )
 
     def stop(self, client: str, reason: str = "stopped by hand") -> dict:
+        """Ends what is on air and the beacon behind it."""
+        with self._transition_lock:  # beacon_fire() cannot start anything meanwhile
+            view = self._stop_tx(client, reason)
+            if self.beacon is not None and self.beacon.on:
+                self.beacon.end(reason)
+                view["beacon"] = False
+        return view
+
+    def _stop_tx(self, client: str, reason: str) -> dict:
         with self._transition_lock:
             with self._lock:
                 tx = self.current
@@ -1104,9 +1230,9 @@ class TxConsole:
 
     def shutdown(self) -> None:
         tx = self.current
+        self.stop("sdrbox", "sdrbox stopping")
         if tx is None:
             return
-        self.stop("sdrbox", "sdrbox stopping")
         deadline = time.monotonic() + STOP_GRACE + 1
         while tx.proc.poll() is None and time.monotonic() < deadline:
             time.sleep(0.05)
@@ -1152,6 +1278,7 @@ class TxConsole:
                     "expires_in": round(max(0.0, armed.expires - now), 1),
                     "request": armed.request,
                     "plan": armed.plan,
+                    "beacon": self._armed_beacon(armed),
                     "will_pause": self._will_pause(
                         armed.request["freq"], armed.device, plan_span(armed.plan)
                     ),
@@ -1160,6 +1287,8 @@ class TxConsole:
                 else None
             ),
             "on_air": cur.view(now) if cur else None,
+            "beacon": self.beacon.view() if self.beacon else None,
+            "beacon_rules": txbeacon.rules(self.conf.beacon),
             "last": last.view(now) if last else None,
             "external": (
                 self.guard.session.view()
@@ -1176,6 +1305,8 @@ class TxConsole:
             "on_air": bool(cur),
             "freq": format_hz(cur.armed.request["freq"]) if cur else None,
         }
+        if self.beacon is not None and self.beacon.on:
+            out["beacon"] = True
         if last and last.audit_error:
             out["audit_error"] = last.audit_error
         if last and last.output_error:

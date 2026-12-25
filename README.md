@@ -371,7 +371,9 @@ frequency and resumes them afterwards (the TX guard,
 The dashboard's TX page runs the same `tx-test` behind a token login, an arm
 and confirm step and a STOP button ([docs/transmit.md](docs/transmit.md)).
 `tx-test --preview`, or **Preview the signal** on that page, works out the
-signal's spectrum and width first and sends nothing.
+signal's spectrum and width first and sends nothing. The page can also repeat a
+signal as a [beacon](docs/transmit.md#repeat-it-a-beacon), once the stations
+file allows it.
 
 ## Status
 

@@ -58,6 +58,7 @@ be changed from the browser:
 | Turn the page on or off | `sudo sdrbox tx on` / `off` |
 | Add a band (6 m, 13 cm, ...) | `/etc/sdrdsp/tx-bands.toml` (copy `/usr/share/sdrdsp/examples/tx-bands.example.toml`); the page shows which file it uses. Only bands inside your licence's allocations are accepted |
 | More power, the HackRF amplifier, longer transmissions | `tx_console: max_gain`, `allow_amp`, `max_seconds` in the stations file |
+| [Beacons](#repeat-it-a-beacon) | `tx_console: beacon` in the stations file |
 | Which receivers pause | `tx_guard: guard` and `pause` in the stations file |
 | Transmit without pausing anything | `sdrdsp tx-test ... --no-guard` from a shell on the box; the page always uses the guard |
 
@@ -163,6 +164,74 @@ HTTP 409. Use **STOP** on the page to stop a dashboard transmission.
 A stuck transmitter keeps receivers paused even if the guard timer expires.
 A failed launch releases the guard. Service shutdown leaves receivers off.
 
+## Repeat it: a beacon
+
+A beacon sends the armed signal again every few minutes: a CW text or an APRS
+packet, always with your callsign. It is off until the stations file allows it:
+
+```yaml
+tx_console:
+  beacon:
+    hours: 2     # longest run for each confirmation, 0.5 to 4
+```
+
+Restart sdrbox, then choose under **Repeat** how often to send, press **Arm**
+and confirm with your callsign as for a single transmission. The first one goes
+out at the next minute that fits, not at once. The card at the top shows when
+the next one is due and how many were sent; **STOP** (or Escape) ends the beacon
+and whatever is on air.
+
+- **At set minutes.** They count from midnight UTC: every 10 minutes from
+  minute 4 means 12:04, 12:14 and so on. Stations that share a frequency can
+  so take turns. sdrbox needs a few seconds for its checks first, so this is
+  not exact enough for WSPR or FT8 periods.
+- **Checked every time.** Before each transmission sdrbox checks the whole
+  request again: the TX switch, the token, the callsign, the band and licence
+  limits, the gain and the radio. If one says no, the beacon ends.
+- **Receivers go first.** A recording or a [scheduled run](maintenance.md#schedules-on-a-box-left-alone) that
+  the TX guard would pause is not interrupted, and neither is another
+  transmission. That turn is left out, not made up. Other receivers near the
+  frequency are paused each time, as for a single transmission.
+- **It does not listen first.** sdrbox cannot tell whether somebody else is
+  using the frequency. Choose a free one, and keep an ear on it.
+- **Limits.** On air a quarter of the time at most, an APRS packet every
+  10 minutes at most, never with the HackRF amplifier.
+- **It ends by itself** when its time is up, after three failures in a row (the
+  health check then warns), and whenever sdrbox stops. A restart never starts
+  it again.
+
+It was tested with simulated radios and stand-ins, not yet on the air.
+
+### While nobody is at the station
+
+Without more, a beacon asks you to confirm that you stay at the station. In
+Switzerland an unattended station must be
+[notified to OFCOM](https://www.egov.swiss/en/amateur-radio/special-frequency-usage)
+before it goes on air: this costs CHF 70, needs a CEPT (HB9) callsign, and a
+technical manager must be reachable all the time it runs. OFCOM's
+[leaflet](https://www.bakom.admin.ch/dam/de/sd-web/o7l5gAQXyfUB/Merkblatt%20Amateurfunk_DE.pdf)
+(30 September 2026, section 1.3, in German) speaks of clubs that set up such a
+station, so ask OFCOM first whether you can notify one of your own.
+
+Then write the reference or the date of the notification into the stations file:
+
+```yaml
+tx_console:
+  beacon:
+    unattended: "OFCOM notification of 20 January 2027"
+```
+
+Now **Who is there** offers **Nobody**: up to 30 days, if you like only during
+certain hours of the day. sdrbox cannot check the notification. It writes your
+text into the audit log each time such a beacon starts.
+
+Where to send: the
+[IARU Region 1 band plan](https://www.iaru-r1.org/wp-content/uploads/2026/02/VHF_Handbook_V10_03_final.pdf)
+keeps 144.400 to 144.490 MHz and 432.400 to 432.490 MHz for beacons only, and
+wants no unattended station in the all-mode part of 2 m. Agree on a frequency
+with the coordinator of your national society (in Switzerland the USKA) before
+you use one of these. sdrbox checks the licence limits, not the band plan.
+
 ## The TX guard and the radio
 
 When a transmission starts, the [TX guard](rf-frontend.md#transmitting-in-the-same-box)
@@ -201,6 +270,7 @@ tx_console:
   arm_seconds: 60                       # how long an armed request waits for Transmit
   audit_log: /var/lib/sdrbox/tx-audit.jsonl
   modes: [cw, nbfm, aprs, playback]     # leave out the modes you do not want
+  beacon: {hours: 2}                    # allow beacons; without this line they are off
 ```
 
 The page reserves 20 s of `tx_guard: max_seconds` for startup and shutdown.
@@ -255,7 +325,7 @@ notifying OFCOM) stay yours to keep.
 Every arm, refusal, transmission, stop and end is one JSON line in
 `/var/lib/sdrbox/tx-audit.jsonl`: time (UTC), event, client address, radio,
 frequency, mode, gain, amplifier, the command line, the exit code and why it
-stopped. If the log cannot be written, nothing is armed or sent. `sdrbox backup`
+stopped. A beacon adds a line when it starts, leaves a turn out and ends. If the log cannot be written, nothing is armed or sent. `sdrbox backup`
 keeps a copy. Protect this local file and its backups as private data.
 
 The **Audit log** card requires dashboard login even when transmitting is
@@ -284,9 +354,9 @@ All need the login (cookie or `Authorization: Bearer <token>`) and POSTs the
 | Call | Does |
 | --- | --- |
 | `GET /api/tx/console` | state: enabled and why not, radios, modes, bands, recordings, armed request, what is on air |
-| `POST /api/tx/arm` | `{"device": "hackrf", "mode": "cw", "freq": "432.5M", "gain": 5, "amp": false, "text": "", "aprs_text": "", "packets": 1, "recording": "<capture id>", "dummy_load": true}` |
-| `POST /api/tx/fire` | `{"arm_id": "...", "confirm": "HB9GUS"}` |
-| `POST /api/tx/stop` | stops what is on air |
+| `POST /api/tx/arm` | `{"device": "hackrf", "mode": "cw", "freq": "432.5M", "gain": 5, "amp": false, "text": "", "aprs_text": "", "packets": 1, "recording": "<capture id>", "dummy_load": true}`; for a beacon also `"beacon": {"every": 10, "minute": 0, "hours": 2, "present": true}` or `{"every": 30, "unattended": true, "days": 7, "from": "08:00", "to": "20:00"}` |
+| `POST /api/tx/fire` | `{"arm_id": "...", "confirm": "HB9GUS"}`: sends, or starts the beacon |
+| `POST /api/tx/stop` | stops what is on air and the beacon |
 | `POST /api/tx/disarm` | drops the armed request |
 | `GET /api/tx/audit?limit=N` | Redacted summaries, newest first. The default is 50 lines, clamped to 1–500. |
 
