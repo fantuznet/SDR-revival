@@ -52,6 +52,11 @@ FREQS: dict[str, list[tuple[float, str]]] = {
         (401.5e6, "400.2-402.8 MHz with a 2.4 MS/s receiver"),
         (405e6, "403.8-406.2 MHz with a 2.4 MS/s receiver"),
     ],
+    "fm-stations": [
+        (98e6, "the middle of the FM band, 87.5-108 MHz"),
+        (88.7e6, "87.5-89.9 MHz: long-distance stations show here first in summer"),
+        (106.8e6, "105.6-108 MHz: the top of the band"),
+    ],
     "doppler-pass": [
         (145.825e6, "ISS APRS digipeater"),
         (437.8e6, "amateur satellite beacons (435-438 MHz)"),
@@ -131,6 +136,7 @@ GET: dict[str, str] = {
     "tetra": "python3 -m sdrdsp record hackrf 420M --rate 10M --seconds 4",
     "dmr": "python3 -m sdrdsp record rtlsdr 438.8M --rate 2.4M --seconds 4",
     "radiosonde": "python3 -m sdrdsp record hackrf 403M --rate 8M --seconds 10",
+    "fm-stations": "python3 -m sdrdsp record hackrf 98M --rate 20M --seconds 3",
     "doppler-pass": "python3 -m sdrdsp record rtlsdr 145.825M --rate 1.024M --channel 48k --seconds 600",
     "sid": "python3 -m sdrdsp record rtlsdr 23.4k --setting direct_samp=2 --rate 1.024M --channel 48k --seconds 3600",
     "sferics": "python3 -m sdrdsp record rtlsdr 10k --setting direct_samp=2 --rate 1.024M --channel 96k --seconds 600",
@@ -182,6 +188,9 @@ TIPS: dict[str, str] = {
     "radiosonde": "Most stations launch about an hour before 00 and 12 UTC. A balloon at 30 km is "
     "heard over 300 km away. The temperature needs calibration values the sonde sends over 51 "
     "seconds. sondehub.org shows what is in the air now.",
+    "fm-stations": "A strong local station can overload the receiver: lower the gain if names are "
+    "missing. Fetch the transmitter register on the RF map for the distance to each site. "
+    "--set far=250 is the distance (km) from which a station counts as distant.",
     "wspr": "HF: the HackRF tunes it directly (a long wire, an HF filter helps); the Airspy R2 "
     "needs a SpyVerter. Add --set rx_loc=<your locator> for distances. Spots are public: "
     "`sdrdsp hub fetch wspr` gets them without a receiver.",

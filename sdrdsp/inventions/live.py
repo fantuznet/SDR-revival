@@ -114,6 +114,14 @@ LIVE: dict[str, Live] = {
         hint="weather balloons, 400-406 MHz (--rate 8M or 10M sees all of it)",
         centred=True,
     ),
+    "fm-stations": Live(
+        "iq",
+        98e6,
+        2.4e6,
+        3,
+        hint="a slice of the FM band, 87.5-108 MHz (--rate 10M or 20M sees more of it)",
+        centred=True,
+    ),
     "doppler-pass": Live(
         "iq", 145.825e6, 48000, 600, hint="a satellite beacon, one pass per block"
     ),

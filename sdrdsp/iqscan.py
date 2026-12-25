@@ -197,14 +197,29 @@ def signals(power: np.ndarray, bin_hz: float) -> list[tuple[float, float]]:
     return [((i - n // 2) * bin_hz, 10 * math.log10(wide[i] / floor)) for i in kept]
 
 
-def extract(f, start: int, count: int, datatype: str, rate: float, offsets, constant=0):
-    """Cut channels out of the recording by overlap-save. Returns IQ, rate, exact offsets."""
+def extract(
+    f,
+    start: int,
+    count: int,
+    datatype: str,
+    rate: float,
+    offsets,
+    constant=0,
+    out_hz: float = CHANNEL_RATE,
+    keep_hz: float = 9_000,
+    stop_hz: float = 20_000,
+):
+    """Cut channels out of the recording by overlap-save. Returns IQ, rate, exact offsets.
+
+    Each comes at about `out_hz` samples a second, whole up to `keep_hz` beside
+    its centre and gone from `stop_hz` on.
+    """
     n = 1 << max(9, math.ceil(math.log2(rate / 16)))
-    m = min(n, 8 * round(CHANNEL_RATE / 8 * n / rate))
+    m = min(n, 8 * round(out_hz / 8 * n / rate))
     out_rate = rate * m / n
     f_bins = np.abs(np.fft.fftfreq(m, 1 / out_rate))
-    stop = min(20_000, out_rate / 2)
-    fall = np.clip((stop - f_bins) / (stop - min(9_000, 0.7 * stop)), 0, 1)
+    stop = min(stop_hz, out_rate / 2)
+    fall = np.clip((stop - f_bins) / (stop - min(keep_hz, 0.7 * stop)), 0, 1)
     mask = np.sin(np.pi / 2 * fall) ** 2 * (m / n)
     shifts = [round(offset * n / rate) for offset in offsets]
     bins = np.fft.ifftshift(np.arange(m) - m // 2)

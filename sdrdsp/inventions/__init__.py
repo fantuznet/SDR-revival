@@ -39,6 +39,7 @@ MODULES = (
     "tetra_monitor",
     "dmr_monitor",
     "radiosonde",
+    "fm_stations",
     "pmr446",
     "sidereal",
     "refraction",

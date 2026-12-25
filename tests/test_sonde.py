@@ -348,8 +348,8 @@ def test_an_encrypted_sonde_never_reaches_the_map():
 
 # -- a real balloon -------------------------------------------------------
 
-SAMPLES = Path(os.environ.get("SONDE_SAMPLES", "/nonexistent"))
-real = pytest.mark.skipif(not SAMPLES.is_dir(), reason="SONDE_SAMPLES: see scripts/ci/sonde.sh")
+SAMPLES = Path(os.environ.get("SDR_SAMPLES", "/nonexistent"))
+real = pytest.mark.skipif(not SAMPLES.is_dir(), reason="SDR_SAMPLES: see scripts/ci/recordings.sh")
 
 
 def _recorded(name: str) -> list[bytes]:
