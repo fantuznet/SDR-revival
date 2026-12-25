@@ -138,7 +138,8 @@ command. A failed check or calibration leaves the station free to start.
 
 `dc_calibration: false` under `autotune:` disables the gain launcher's
 calibration and the manual gain calibration controls. The [ADS-B software
-decoder](adsb.md#with-a-bladerf) still performs its own calibration. OpenWebRX+
+decoder](adsb.md#with-a-bladerf) and [recordings](bladerf.md#why-decoders-tune-beside-the-signal)
+still perform their own calibration. OpenWebRX+
 opens the radio itself and changes bands on its own. The gain calibration
 skips remote and simulated radios and the bladeRF 2.0.
 

@@ -251,6 +251,12 @@ cut one: [docs/releasing.md](docs/releasing.md).
 - **rtl_433 on Windows** cannot read samples from another program. A sensor
   station on a bladeRF and the live sensor census say so now instead of hearing
   nothing.
+- **ADS-B in OpenWebRX+ on a bladeRF or HackRF** no longer has the radio's own DC
+  offset in its channel: the band samples faster, with the centre beside it. A
+  bladeRF 1 also removes the offset before a recording with `sdr-record`. Both
+  tested without a radio
+  ([docs/bladerf.md](docs/bladerf.md#why-decoders-tune-beside-the-signal),
+  [#268](https://github.com/fantuznet/SDR-revival/issues/268)).
 - **OpenWebRX+ on a HackRF** tunes beside the signal, away from the radio's own
   spike in the middle.
 - **Merged ADS-B** recovers faster after a crash that follows a long good run.

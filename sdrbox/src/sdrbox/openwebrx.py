@@ -464,7 +464,9 @@ def fit(
     else:
         center = min(max(profile.start_freq, profile.low + usable / 2), profile.high - usable / 2)
     center = int(round(center / 1000) * 1000)
-    if dtype.dc_offset and profile.id not in DC_WIDE:
+    if dtype.dc_offset and profile.id in CHANNEL:
+        return _channel_beside(profile, dtype, limits) or (center, rate)
+    if dtype.dc_offset and profile.id not in DC_NULL:
         return _beside(profile, dtype, center, rate, limits)
     return center, rate
 
@@ -473,8 +475,25 @@ def fit(
 # centre outside the band where that fits, else this far from the frequency
 # OpenWebRX+ opens on (sdrdsp shifts by the same 250 kHz).
 DC_EDGE, DC_SHIFT = 100_000, 250_000
-# One signal as wide as the view: no shift that still receives it helps.
-DC_WIDE = {"adsb", "dab"}
+# What OpenWebRX+ cuts out for a decoder of one wide channel (Hz, owrx/modes.py):
+# the centre goes beside all of it, at a rate that has room for both.
+CHANNEL = {"adsb": 2_400_000}
+# A DAB+ ensemble sends nothing on its middle carrier: the offset does no harm there.
+DC_NULL = {"dab"}
+
+
+def _channel_beside(
+    profile: Profile, dtype: DeviceType, limits: tuple[int, int] | None
+) -> tuple[int, int] | None:
+    half = CHANNEL[profile.id] // 2
+    for rate in (profile.rate,) if profile.rate else dtype.rates:
+        if rate * 0.45 < 2 * half + DC_EDGE:
+            continue
+        for shift in (half + DC_EDGE, -half - DC_EDGE):
+            center = profile.start_freq + shift
+            if not limits or limits[0] <= center <= limits[1]:
+                return center, rate
+    return None
 
 
 def _beside(

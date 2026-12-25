@@ -417,8 +417,12 @@ On a bladeRF and a HackRF, sdrbox tunes beside the frequency a band opens on.
 These radios add a constant (a DC offset) at their centre, which hides weak
 signals there.
 Where the band is narrow enough, the centre sits outside it, else 250 kHz away.
-`ism433` samples at 4 MS/s for this. `adsb`, `dab` and `fm-low` fill the whole
-view and stay centred. A `center` you set is kept.
+`ism433` samples at 4 MS/s for this. `adsb` needs 2.4 MHz around 1090 MHz, so it
+samples at 10 MS/s on a bladeRF and 8 MS/s on a HackRF. That costs processor
+time: with `rate: 4M` on the station it is centred on the signal again, with a
+shorter range. `dab` stays centred, because a DAB+ signal leaves its middle
+empty. `fm-low` fills the whole view and stays centred too. A `center` you set
+is kept.
 
 Take your time when browsing many bands. OpenWebRX+ (1.2.134) counts band
 changes less than 10 seconds apart, and four or five quick ones in a row make
