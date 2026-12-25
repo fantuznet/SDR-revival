@@ -5,7 +5,8 @@ has: the PC, one or more Raspberry Pi edge nodes, their radios, and the
 10 MHz GPS reference. It answers "where is this transmitter?" from the
 differences in arrival time of its signal at three or more places (TDOA,
 time difference of arrival). Everything here is built and tested against
-simulated recordings; it has not been run on the real radios yet.
+simulated recordings; it has not been run on the real radios yet
+([#334](https://github.com/fantuznet/SDR-revival/issues/334)).
 
 ```mermaid
 flowchart LR

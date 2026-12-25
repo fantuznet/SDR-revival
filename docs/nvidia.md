@@ -95,7 +95,8 @@ The speed differs because the channelizer's radix-2 FFT passes read and
 write the whole block each pass, so they are limited by memory bandwidth
 rather than shader count, and the GTX 745's DDR3 has about a third of the
 GTX 750's bandwidth. These are estimates from the specifications; measure
-with `sdrdsp accel --sweep` on the real card.
+with `sdrdsp accel --sweep` on the real card
+([#335](https://github.com/fantuznet/SDR-revival/issues/335)).
 
 It matters less than it sounds. Both cards run the channelizer for a
 10 MS/s receiver well above realtime, and moving 80 MB/s of samples over

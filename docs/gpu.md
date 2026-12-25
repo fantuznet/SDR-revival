@@ -192,7 +192,8 @@ the GPU matching the CPU to about 1e-7.
 
 GitHub's runners have no GPU, so CI runs the GPU path on **lavapipe**,
 Mesa's Vulkan on the CPU. That proves the kernels and the fallback are
-correct on every system and architecture. It says nothing about GPU speed.
+correct on every system and architecture. It says nothing about GPU speed,
+which still has to be measured on real cards ([#335](https://github.com/fantuznet/SDR-revival/issues/335)).
 
 - **"GNU Radio flowgraphs" job (Debian 13, Ubuntu 26.04).** Builds the
   library, runs its C self-test, and runs `tests/test_accel.py` with
