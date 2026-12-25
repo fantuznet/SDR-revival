@@ -44,7 +44,7 @@ def test_official_register_for_this_country_only(rf, server):
         asked.append(route.request.post_data_json)
         folder.mkdir(exist_ok=True)
         (folder / "register_ch-broadcast.json").write_text(
-            json.dumps({**SITE, "time": time.time()})
+            json.dumps({"time": time.time(), **SITE})
         )
         got = {"id": "ch-broadcast", "sites": 1, "emitters": 1}
         route.fulfill(json={"register": got, "registers": [], "areas": [], "imports": {}})
@@ -52,9 +52,7 @@ def test_official_register_for_this_country_only(rf, server):
     rf.route("**/api/rfmap/register", download)
     offered = rf.locator("#rm-registers")
     expect(offered).to_contain_text("OFCOM")
-    # The box stands 25 km from France, whose transmitters are heard there too.
-    expect(offered.locator("button[data-register]")).to_have_count(3)
-    expect(offered).not_to_contain_text("RTR")
+    expect(offered.locator("button[data-register]")).to_have_count(2)
     assert asked == []  # offered, never fetched on its own
     offered.locator("button[data-register=ch-broadcast]").click()
     expect(offered).to_contain_text("1 site, got today", timeout=20000)

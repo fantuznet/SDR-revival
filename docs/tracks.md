@@ -240,4 +240,3 @@ for a single survey reading.
   same with bearings taken by hand, or [from such a receiver](#bearings-from-a-direction-finder).
 - PortaPack Mayhem's Fox Hunt / Level apps are the model for the meter and
   its beep.
-
