@@ -29,7 +29,7 @@ the demo website is this page fed a recording of
 | **Lab** | `/lab` | Captures and Runs, Clean up recordings, Benchmarks, Invent |
 | **System** | `/system` | Storage, Backups, Diagnostics report, Bias tee, Alerts, Host ([below](#system-page)) |
 | **Map** | `/map` | The [traffic map](traffic-map.md) |
-| **Transmit** | `/tx` | The [TX page](transmit.md); the tab shows only when it is turned on, and reads **ON AIR** while sending |
+| **Transmit** | `/tx` | The [TX page](transmit.md); the tab shows only when it is turned on, and reads **ON AIR** while sending, **beacon on** while a [beacon](transmit.md#repeat-it-a-beacon) waits for its next turn |
 
 The pages share one header, one live connection per open tab and the same
 look. Each page loads and draws only its own panels, so a page stays short

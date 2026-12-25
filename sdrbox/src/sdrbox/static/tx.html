@@ -31,7 +31,7 @@
   .notice { border-left: 4px solid var(--warn); }
   .notice ul { margin: 6px 0 0 18px; padding: 0; }
   #stop { width: 100%; font-size: 28px; padding: 22px; letter-spacing: 2px; border-radius: 12px; }
-  #stop:not(:disabled) { animation: pulse 1.2s infinite; }
+  .on #stop:not(:disabled) { animation: pulse 1.2s infinite; }
   @keyframes pulse { 50% { filter: brightness(1.25); } }
   #onair-card.on { border: 2px solid var(--fail); }
   .onair { color: var(--fail); font-weight: 700; font-size: 18px; }
@@ -46,6 +46,7 @@
   .audit-tools { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; align-items: center; }
   .audit-window { max-height: 26rem; overflow: auto; }
   #audit { overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
+  #audit td:nth-child(2) { white-space: nowrap; }
   #audit th { position: sticky; top: 0; background: var(--card); }
   .placement-track { height: 12px; position: relative; margin: 10px 3px; background: var(--line); border-radius: 2px; }
   .placement-track span { position: absolute; height: 100%; min-width: 2px; background: var(--accent); }
@@ -80,6 +81,7 @@
     <div class="card" id="onair-card">
       <div id="onair-text" class="muted">Not transmitting.</div>
       <div class="bar"><div id="onair-bar"></div></div>
+      <p id="beacon-line" class="small" hidden></p>
       <button id="stop" class="danger" onclick="stopTx()" disabled>STOP</button>
       <div class="err" id="stop-err" role="alert"></div>
       <pre id="onair-log" hidden></pre>
@@ -100,6 +102,15 @@
         <label for="t-aprs" class="m-aprs">APRS text</label><input id="t-aprs" class="m-aprs" maxlength="200" placeholder=">sdrbox TX test">
         <label for="t-packets" class="m-aprs">Packets</label><input id="t-packets" class="m-aprs" type="number" min="1" max="5" value="1">
         <label for="t-rec" class="m-playback">Recording</label><select id="t-rec" class="m-playback"></select>
+        <label for="b-every" class="b-row">Repeat</label><select id="b-every" class="b-row"></select>
+        <label for="b-minute" class="b-on">First at minute</label><input id="b-minute" class="b-on" type="number" min="0" value="0" title="Counted from midnight UTC. Stations that share a frequency each take another minute.">
+        <label for="b-who" class="b-on b-choice">Who is there</label>
+        <select id="b-who" class="b-on b-choice"><option value="present">I am at the station</option><option value="unattended">Nobody (unattended, notified)</option></select>
+        <label for="b-hours" class="b-on b-att">For how many hours</label><input id="b-hours" class="b-on b-att" type="number" min="0.5" step="0.5" value="1">
+        <label for="b-present" class="b-on b-att">I stay at the station while it runs</label><input id="b-present" class="b-on b-att" type="checkbox">
+        <label for="b-days" class="b-on b-un">For how many days</label><input id="b-days" class="b-on b-un" type="number" min="1" value="1">
+        <label for="b-from" class="b-on b-un">Daily hours (the box's clock)</label>
+        <div class="b-on b-un" style="display:flex;gap:10px;align-items:center"><input id="b-from" type="time" aria-label="From">to<input id="b-to" type="time" aria-label="To"></div>
         <label for="t-dummy">Dummy load or filtered antenna connected</label><input id="t-dummy" type="checkbox">
       </form>
       <div class="err" id="arm-err" role="alert"></div>
@@ -150,6 +161,7 @@
         <select id="audit-event" aria-label="Filter by event">
           <option value="">All events</option><option>armed</option><option>refused</option>
           <option>disarmed</option><option>fire</option><option>failed</option><option>stop</option><option>ended</option>
+          <option>beacon</option><option>beacon-skipped</option><option>beacon-ended</option>
         </select>
         <select id="audit-mode" aria-label="Filter by mode">
           <option value="">All modes</option><option>cw</option><option>nbfm</option><option>aprs</option><option>playback</option>
@@ -219,7 +231,53 @@ function syncForm() {
     const show = k === "cw" ? (m === "cw" || m === "nbfm") : m === k;
     for (const el of document.querySelectorAll(".m-" + k)) el.hidden = !show;
   }
+  syncBeacon();
   freqHint();  // the mode and the recording change how much band the signal needs
+}
+// "every 10 minutes", "every 2 hours"
+const everyText = (n) => "every " + (n < 60 ? n + " minutes" : n === 60 ? "hour" : n === 1440 ? "day" : n / 60 + " hours");
+const clockText = (t) => new Date(t * 1000).toLocaleString([], Math.abs(t * 1000 - Date.now()) < 72e6
+  ? {hour: "2-digit", minute: "2-digit"} : {weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit"});
+// The repeat rows: only the modes and the kinds of beacon that the box allows.
+function syncBeacon() {
+  const rules = state?.beacon_rules, list = (rules?.on && rules.every[$("t-mode").value]) || [];
+  const pick = $("b-every"), keep = +pick.value || 0;
+  if (pick.dataset.list !== list.join()) {
+    pick.dataset.list = list.join();
+    pick.replaceChildren(new Option("no, send it once", 0), ...list.map((n) => new Option(everyText(n), n)));
+    pick.value = list.includes(keep) ? keep : 0;
+  }
+  const on = +pick.value > 0, alone = on && rules.unattended && $("b-who").value === "unattended";
+  for (const el of document.querySelectorAll(".b-row")) el.hidden = !list.length;
+  for (const el of document.querySelectorAll(".b-on")) el.hidden = !on
+    || (el.classList.contains("b-choice") && !rules.unattended)
+    || (el.classList.contains("b-att") && alone) || (el.classList.contains("b-un") && !alone);
+  $("b-minute").max = Math.max(0, +pick.value - 1);
+  if (rules?.on) { $("b-hours").max = rules.hours; $("b-days").max = rules.days; }
+}
+function beaconBody() {
+  const every = +$("b-every").value;
+  if (!every || $("b-every").hidden) return undefined;
+  const plan = {every, minute: +$("b-minute").value};
+  if ($("b-hours").hidden)
+    return {...plan, unattended: true, days: +$("b-days").value, from: $("b-from").value, to: $("b-to").value};
+  return {...plan, hours: +$("b-hours").value, present: $("b-present").checked};
+}
+function beaconText(b) {
+  const h = (b.until - b.started) / 3600;
+  return `${everyText(b.every)}${b.window ? ` from ${b.window[0]} to ${b.window[1]}` : ""}, for ${h < 24 ? +h.toFixed(1) + " h" : +(h / 24).toFixed(1) + " days"}` +
+    (b.unattended ? ", unattended" : "");
+}
+function renderBeacon(b) {
+  const el = $("beacon-line");
+  el.hidden = !b;
+  if (!b) return;
+  const counts = `sent ${b.sent}` + (b.skipped ? `, left out ${b.skipped}` : "") + (b.failed ? `, failed ${b.failed}` : "");
+  el.innerHTML = b.on
+    ? `<b>Beacon on</b> · ${esc(b.device)} · ${mhz(b.freq)} ${esc(b.mode)} · ${esc(beaconText(b))} · ` +
+      `${b.next && b.next < b.until ? "next at " + clockText(b.next) : "no more to send"} · ends at ${clockText(b.until)} · ${counts}` +
+      (b.last_skip ? `<br><span class="muted">Last left out: ${esc(b.last_skip)}</span>` : "")
+    : `Beacon ended: ${esc(b.ended_why)}. ${mhz(b.freq)} ${esc(b.mode)}, ${counts}.`;
 }
 
 // Where sdrdsp tx-test will put the signal and the LO (band_shape comes from
@@ -346,12 +404,15 @@ function render(s) {
     <dt>Callsign ID</dt><dd>${esc(s.callsign || "not set")}</dd>
     <dt>Band list</dt><dd>${esc(s.bands_file || "built in (2 m, 70 cm, 23 cm)")}</dd>
     <dt>Licence limits</dt><dd>${esc(s.bands_licence ? s.bands_licence + " amateur allocations (the band list can only narrow them)" : "unknown")}</dd>
+    <dt>Beacon</dt><dd>${!s.beacon_rules?.on ? "off (tx_console: beacon: in the stations file)" : `up to ${s.beacon_rules.hours} h for each confirmation${s.beacon_rules.unattended ? `, unattended up to ${s.beacon_rules.days} days` : ""}`}</dd>
     <dt>Turned on by</dt><dd>${esc(s.switched_on_by || "off")}</dd></dl>`;
   freqHint();
 
   const a = s.on_air || null, ext = s.external;
-  $("stop").disabled = !a;
-  if (!a) $("stop-err").textContent = "";
+  $("stop").disabled = !a && !s.beacon?.on;
+  renderBeacon(s.beacon);
+  sdrboxNav.transmit({enabled: s.enabled, on_air: !!a, freq: mhz(a?.freq), beacon: s.beacon?.on});
+  if ($("stop").disabled) $("stop-err").textContent = "";
   $("onair-card").classList.toggle("on", !!a);
   if (a) {
     // until - started: the planned length plus the start-up slack; the
@@ -381,11 +442,13 @@ function render(s) {
       $("plan").dataset.id = armed.arm_id;
       $("t-confirm").value = ""; $("fire-err").textContent = $("look-err").textContent = "";
       $("look").hidden = true;
+      $("fire").textContent = armed.beacon ? "Start beacon" : "Transmit";
       $("plan").innerHTML = `
         <dt>Radio</dt><dd>${esc(r.device)} · gain ${r.gain} dB${r.amp ? " + amp" : ""}</dd>
         <dt>Signal</dt><dd>${mhz(p.freq)} · ${esc(p.what)}</dd>
         <dt>Band</dt><dd>${esc(p.band)} (${mhz(p.band_low)}–${mhz(p.band_high)}), LO ${mhz(p.lo)}</dd>
         <dt>Length</dt><dd>${p.seconds} s</dd>
+        ${armed.beacon ? `<dt>Repeat</dt><dd>${esc(armed.beacon.why || `${beaconText(armed.beacon)}, first at ${clockText(armed.beacon.next)}`)}</dd>` : ""}
         <dt>Pauses</dt><dd>${Object.keys(armed.will_pause || {}).length ? Object.entries(armed.will_pause).map(([n, why]) => `${esc(n)} <span class="muted">(${esc(why)})</span>`).join(", ") : "no receive station"}</dd>`;
     }
     $("fire").disabled = !!s.on_air || $("t-confirm").value.trim().toUpperCase() !== r.callsign;
@@ -433,7 +496,7 @@ function renderAudit() {
     row.insertCell().textContent = [e.driver, mhz(e.freq), e.mode,
       e.gain != null ? e.gain + " dB" : "", e.amp ? "amp" : "",
       e.seconds != null ? e.seconds + " s" : "", e.stopped ? "stopped" : "",
-      e.exit_code != null ? "exit " + e.exit_code : ""].filter(Boolean).join(" · ") || "—";
+      e.every ? everyText(e.every) : "", e.exit_code != null ? "exit " + e.exit_code : ""].filter(Boolean).join(" · ") || "—";
   }
 }
 async function loadAudit() {
@@ -470,7 +533,7 @@ $("audit-save").onclick = () => {
   if (!rows.length) return;
   const link = document.createElement("a");
   link.download = "tx-history.json";
-  const fields = ["time", "event", "driver", "mode", "freq", "gain", "amp", "seconds", "stopped", "exit_code"];
+  const fields = ["time", "event", "driver", "mode", "freq", "gain", "amp", "seconds", "every", "stopped", "exit_code"];
   link.href = URL.createObjectURL(new Blob([JSON.stringify(rows, fields, 2)], {type: "application/json"}));
   link.click();
   setTimeout(() => URL.revokeObjectURL(link.href), 1000);
@@ -491,7 +554,7 @@ function requestBody() {
     // Frequency goes as typed: sdrbox reads a plain 432.5 as MHz too.
     gain: +$("t-gain").value, amp: $("t-amp").checked && !$("t-amp").hidden,
     text: $("t-text").value, aprs_text: $("t-aprs").value, packets: +$("t-packets").value || 1,
-    recording: $("t-rec").value, dummy_load: $("t-dummy").checked,
+    recording: $("t-rec").value, dummy_load: $("t-dummy").checked, beacon: beaconBody(),
   };
 }
 async function arm() {
@@ -571,12 +634,14 @@ async function stopTx() {
   } finally { await load(); }
 }
 // Escape stops a transmission from anywhere on the page.
-document.addEventListener("keydown", (e) => { if (e.key === "Escape" && state && state.on_air) stopTx(); });
+document.addEventListener("keydown", (e) => { if (e.key === "Escape" && (state?.on_air || state?.beacon?.on)) stopTx(); });
 $("t-device").addEventListener("change", syncForm);
 $("t-mode").addEventListener("change", syncForm);
 $("t-rec").addEventListener("change", freqHint);
 $("t-gain").addEventListener("input", syncForm);
-for (const id of ["t-device", "t-mode", "t-gain", "t-amp", "t-text", "t-aprs", "t-packets", "t-rec", "t-dummy"])
+$("b-every").addEventListener("change", syncBeacon);
+$("b-who").addEventListener("change", syncBeacon);
+for (const id of ["b-every", "b-minute", "b-who", "b-hours", "b-present", "b-days", "b-from", "b-to", "t-device", "t-mode", "t-gain", "t-amp", "t-text", "t-aprs", "t-packets", "t-rec", "t-dummy"])
   $(id).addEventListener("change", formChanged);
 $("t-freq").addEventListener("input", formChanged);
 $("t-confirm").addEventListener("input", () => {

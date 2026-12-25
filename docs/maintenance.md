@@ -242,15 +242,17 @@ Two things made long unattended runs go wrong, both fixed:
   30 seconds until its window ends (the Schedule panel shows "retrying" and
   why; the health check WARNs `schedule`), and only marked failed then.
 
-## Transmitting unattended: not done
+## Transmitting unattended
 
-Automation never transmits. TX stays behind the TX guard
-([transmit.md](transmit.md)), which needs a person to turn it on and to
-start each transmission within the licence's bands and country. An
-unattended beacon (an APRS position or WSPR on a timer, which a licence
-allows) would need its own design: a schedule entry that asks the TX guard,
-a power and duty-cycle limit, an automatic stop, and a log of every
-transmission. That is proposed, not built.
+Automation never transmits: no schedule, rule or recovery starts a
+transmission, and none is started again after a restart. The one thing that
+repeats is a [beacon](transmit.md#repeat-it-a-beacon), which a person starts
+with the callsign, within the licence's bands, behind the TX guard and for a
+limited time. To let it run while nobody is at the station, the stations file
+must name your notification to the regulator
+([what OFCOM asks](transmit.md#while-nobody-is-at-the-station)). It leaves
+recordings and scheduled runs alone, and the health check warns when it ended
+because of a fault.
 
 ## Watchdogs
 

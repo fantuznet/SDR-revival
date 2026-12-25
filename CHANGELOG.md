@@ -83,6 +83,14 @@ cut one: [docs/releasing.md](docs/releasing.md).
   trail on a dark street map, buttons for how far it reaches, and a tap on a
   marker for its details. Before, only plain APRS and slow aircraft positions
   were shown ([docs/kiosk.md](docs/kiosk.md)).
+- **Transmit: beacons.** The Transmit page can send a CW text or an APRS packet
+  again every few minutes, for up to 4 hours after each confirmation with the
+  callsign. Off until the stations file allows it. Every transmission is checked
+  again, recordings and scheduled runs go first, and **STOP** ends it. It runs
+  unattended, for up to 30 days, only when the stations file names your
+  notification to the regulator. Not yet tried on the air
+  ([docs/transmit.md](docs/transmit.md#repeat-it-a-beacon),
+  [#161](https://github.com/fantuznet/SDR-revival/issues/161)).
 
 ### Changed
 
