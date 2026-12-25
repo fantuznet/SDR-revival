@@ -1,6 +1,6 @@
 """The OpenWebRX+ bridge panel (static/openwebrx.js) in a real browser."""
 
-from test_dashboard import log_in, page, server  # noqa: F401
+from test_dashboard import expect, log_in, page, server  # noqa: F401
 
 # Drawn and read in one go, so that a live update cannot come between.
 DRAW = """gains => {
@@ -13,7 +13,7 @@ DRAW = """gains => {
 
 def test_bridge_panel_names_waiting_gains_and_those_set_by_hand(page):  # noqa: F811
     log_in(page)
-    page.wait_for_function("sdrbox.panels.some(p => String(p.render).includes('owrx-bridge'))")
+    expect(page.locator("#owrx-bridge")).not_to_be_empty(timeout=15000)  # drawn once
     text = page.evaluate(DRAW, {"gains_waiting": True, "gains_by_hand": ["airspy: <2 m>"]})
     assert "New gains wait until nobody is listening" in text
     assert "Gain set in OpenWebRX+, left alone: airspy: <2 m>" in text
