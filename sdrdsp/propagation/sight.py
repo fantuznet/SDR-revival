@@ -11,6 +11,12 @@ terrain profile, the direct ray and its Fresnel zone, the loss of bending
 over the ridges, troposcatter, and the mountain faces that both ends see and
 that can reflect the signal. It says which of them loses least.
 
+cover() turns the same table round: how high above each place something has to
+be to be in direct sight. 0 is the ground the antenna sees.
+
+spots() looks for hills nearby with a wider view: a rough look round from the
+highest point of every patch of land, then the full sweep for the best ones.
+
 Geometry as in terrain.py: the Earth's curve is folded into the heights with
 an effective radius k x 6371 km, so a radio ray is a straight line.
 """
@@ -40,11 +46,43 @@ GROUND_AGL = 2.0  # antenna of a car or a hand-held, when the height is unknown
 REFLECTOR_RADIUS_M = 15_000.0
 REFLECTORS_DRAWN = 5
 NEAR_M = 60_000.0  # beyond this only faces near the receiver are searched
+SPOT_PATCHES = 25  # per side of the square searched
+SPOT_INSIDE = 9  # heights per side of a patch, to find its top
+SPOT_AZIMUTHS = 72
+SPOT_STEPS = 160  # of growing length, on each of them
+MAX_SPOTS_M = 20_000.0
+
+
+class Sweep:
+    """The terrain once around an antenna: for every azimuth the highest angle
+    seen up to each distance. sight_lines() and cover() read it."""
+
+    def __init__(self, dem, site, radius: float = RADIUS_M, step: float = STEP_M,
+                 azimuths: int = AZIMUTHS, k: float = K):  # fmt: skip
+        if not 2 <= azimuths <= 3600 or step <= 0 or radius < step:
+            raise ValueError("invalid sight line grid")
+        self.site, self.radius, self.step, self.kr = site, radius, step, k * R_EARTH
+        kr = self.kr
+        self.h0 = h0 = float(np.asarray(dem.height(site[0], site[1])).reshape(-1)[0]) + site[2]
+        dist = np.arange(step, radius + step / 2, step)
+        # The sea-level sphere past the terrain: its highest angle is at the
+        # optical horizon, so nothing further out can matter.
+        sea = np.arange(
+            radius + 1000, max(radius + 1000, math.sqrt(2 * kr * max(h0, 0))) + 1000, 1000
+        )
+        sea_angle = np.degrees(np.arctan2(-h0 - sea**2 / (2 * kr), sea))
+        self.dist = np.concatenate([dist, sea])
+        self.top = np.empty((azimuths, len(self.dist)))
+        for i in range(azimuths):
+            lat, lon = destination(site[0], site[1], i * 360 / azimuths, dist)
+            ground = np.asarray(dem.height(lat, lon), float) - dist**2 / (2 * kr)
+            angle = np.concatenate([np.degrees(np.arctan2(ground - h0, dist)), sea_angle])
+            self.top[i] = np.maximum.accumulate(angle)
 
 
 def sight_lines(
     dem, site, radius: float = RADIUS_M, step: float = STEP_M, azimuths: int = AZIMUTHS,
-    k: float = K, rise: float = RISE_DEG,
+    k: float = K, rise: float = RISE_DEG, sweep: Sweep | None = None,
 ) -> list[list[list[float]]]:  # fmt: skip
     """For each azimuth [[distance km, elevation deg], ...]: the highest
     terrain angle seen up to that distance, one row per rise.
@@ -53,30 +91,95 @@ def sight_lines(
     the last row with a distance under d; that row also says where the edge
     is. Beyond `radius` the Earth is taken as a sphere at sea level.
     site: (lat, lon, antenna height above ground in m)."""
-    if not 2 <= azimuths <= 3600 or step <= 0 or radius < step:
-        raise ValueError("invalid sight line grid")
-    kr = k * R_EARTH
-    h0 = float(np.asarray(dem.height(site[0], site[1])).reshape(-1)[0]) + site[2]
-    dist = np.arange(step, radius + step / 2, step)
-    # The sea-level sphere past the terrain: its highest angle is at the
-    # optical horizon, so nothing further out can matter.
-    sea = np.arange(radius + 1000, max(radius + 1000, math.sqrt(2 * kr * max(h0, 0))) + 1000, 1000)
-    sea_angle = np.degrees(np.arctan2(-h0 - sea**2 / (2 * kr), sea))
-    every = np.concatenate([dist, sea])
+    sweep = sweep or Sweep(dem, site, radius, step, azimuths, k)
     out = []
-    for i in range(azimuths):
-        lat, lon = destination(site[0], site[1], i * 360 / azimuths, dist)
-        ground = np.asarray(dem.height(lat, lon), float) - dist**2 / (2 * kr)
-        angle = np.concatenate([np.degrees(np.arctan2(ground - h0, dist)), sea_angle])
-        top = np.maximum.accumulate(angle)
+    for top in sweep.top:
         rises = np.flatnonzero(np.diff(top, prepend=-90.0) > 0)
         rows: list[list[float]] = []
         for j in rises:
             small = max(rise, RISE_SHARE * abs(top[j]))
             if rows and top[j] - rows[-1][1] < small and j != rises[-1]:
                 continue
-            rows.append([round(float(every[j]) / 1000, 3), round(float(top[j]), 3)])
+            rows.append([round(float(sweep.dist[j]) / 1000, 3), round(float(top[j]), 3)])
         out.append(rows)
+    return out
+
+
+def cover(dem, sweep: Sweep, cells: int) -> list[int | None]:
+    """What the antenna sees of the land: for every cell of relief()'s grid the
+    height above the ground from which something there is in direct sight.
+
+    0: the ground itself is seen. None: no terrain is known there, or the cell
+    is outside the circle of the sweep."""
+    from .terrain import grid_around
+
+    lat0, lon0 = sweep.site[:2]
+    LA, LO = grid_around(lat0, lon0, sweep.radius, cells)
+    try:
+        ground = np.asarray(dem.height(LA, LO, missing=np.nan), float).reshape(LA.shape)
+    except TypeError:  # a synthetic landscape has no gaps
+        ground = np.asarray(dem.height(LA, LO), float).reshape(LA.shape)
+    d = np.maximum(distance_m(lat0, lon0, LA, LO), 1.0)
+    n = len(sweep.top)
+    p1, p2, dl = math.radians(lat0), np.radians(LA), np.radians(LO - lon0)
+    bearing = np.degrees(np.arctan2(
+        np.sin(dl) * np.cos(p2),
+        math.cos(p1) * np.sin(p2) - math.sin(p1) * np.cos(p2) * np.cos(dl),
+    ))  # fmt: skip
+    az = np.rint(bearing * n / 360).astype(int) % n
+    # The terrain before the cell: its own ground must not hide it.
+    before = np.minimum((d / sweep.step).astype(int) - 2, sweep.top.shape[1] - 1)
+    angle = np.where(before < 0, -90.0, sweep.top[az, np.maximum(before, 0)])
+    line = sweep.h0 + d * np.tan(np.radians(angle)) + d**2 / (2 * sweep.kr)
+    need = np.maximum(0.0, np.where(before < 0, 0.0, line - ground))
+    need[(d > sweep.radius) | ~np.isfinite(ground)] = np.nan
+    return [round(v) if math.isfinite(v) else None for v in need.ravel().tolist()]
+
+
+def spots(dem, lat: float, lon: float, within: float, agl: float, alt_m: float,
+          count: int = 8, k: float = K) -> list[dict]:  # fmt: skip
+    """The places within `within` metres that see an aircraft at alt_m (above
+    the sea) over the largest area, best first: [{"lat", "lon", "sweep"}, ...].
+
+    Rough: one place per patch of land (its highest point), 72 directions,
+    steps that grow with the distance. The sweep of each is exact."""
+    from .terrain import grid_around
+
+    if not 500 <= within <= MAX_SPOTS_M or not 1 <= count <= 20:
+        raise ValueError(f"search within 0.5 to {MAX_SPOTS_M / 1000:.0f} km")
+    side, sub = SPOT_PATCHES, SPOT_INSIDE
+    LA, LO = grid_around(lat, lon, within, side * sub)
+    ground = np.asarray(dem.height(LA, LO), float).reshape(LA.shape)
+    ground = np.where(distance_m(lat, lon, LA, LO) <= within, ground, -np.inf)
+    patch = lambda a: a.reshape(side, sub, side, sub).swapaxes(1, 2).reshape(side * side, -1)  # noqa: E731
+    top = patch(ground).argmax(axis=1)
+    pick = lambda a: patch(a)[np.arange(side * side), top]  # noqa: E731
+    la, lo, h0 = pick(LA), pick(LO), pick(ground) + agl
+    inside = np.isfinite(h0)
+    la, lo, h0 = la[inside], lo[inside], h0[inside]
+
+    kr = k * R_EARTH
+    dist = np.geomspace(STEP_M, RADIUS_M, SPOT_STEPS)
+    az = np.arange(SPOT_AZIMUTHS) * 360 / SPOT_AZIMUTHS
+    area = np.empty(len(la))
+    for i in range(0, len(la), 32):  # keeps the arrays at some megabytes
+        s = slice(i, i + 32)
+        y, x = destination(la[s, None, None], lo[s, None, None], az[None, :, None], dist)
+        rise = np.asarray(dem.height(y.reshape(-1), x.reshape(-1)), float).reshape(y.shape)
+        slope = ((rise - h0[s, None, None]) / dist - dist / (2 * kr)).max(axis=2)
+        # Past the terrain the sea: its highest angle is at the optical horizon.
+        far = np.maximum(np.sqrt(2 * kr * np.maximum(h0[s], 0)), RADIUS_M)
+        slope = np.maximum(slope, (-h0[s] / far - far / (2 * kr))[:, None])
+        root = slope**2 + 2 * (alt_m - h0[s, None]) / kr  # below 0: never in sight
+        reach = np.maximum(kr * (np.sqrt(np.maximum(root, 0)) - slope), 0)
+        area[s] = (np.where(root > 0, reach, 0) ** 2).sum(axis=1)
+    out: list[dict] = []
+    for j in np.argsort(-area):  # neighbours on one hilltop count once
+        place = float(la[j]), float(lo[j])
+        if all(distance_m(*place, s["lat"], s["lon"]) >= max(250, within / 6) for s in out):
+            out.append({"lat": place[0], "lon": place[1], "sweep": Sweep(dem, (*place, agl), k=k)})
+            if len(out) == count:
+                break
     return out
 
 

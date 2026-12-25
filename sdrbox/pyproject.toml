@@ -22,7 +22,7 @@ sdrbox = "sdrbox.cli:main"
 where = ["src"]
 
 [tool.setuptools.package-data]
-sdrbox = ["static/*", "regions/*.yaml", "components.txt"]
+sdrbox = ["static/*", "regions/*.yaml", "components.txt", "geoid.dat"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

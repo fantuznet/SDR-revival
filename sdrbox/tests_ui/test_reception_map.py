@@ -98,6 +98,121 @@ def test_a_survey_opens_in_3d(page):
     expect(page.locator("#r3-compass svg")).to_be_visible(timeout=20000)
 
 
+def test_another_height_and_another_place(page):
+    opened(page)
+    page.fill("#r3-h", "30")
+    page.click("#r3-go")
+    verdict = page.locator("#r3-verdict2")
+    expect(verdict).to_contain_text("30 m covers", timeout=30000)
+    expect(page.locator("#r3-planned tr", has_text="30 m")).to_contain_text("+")
+    expect(page.locator("#r3-planned tr", has_text="as now")).to_have_count(1)
+    expect(page.locator("#r3-compass-key")).to_contain_text("green line: from 30 m")
+    page.click("#r3-unplan")
+    expect(verdict).to_have_count(0)
+
+    # Any place, typed or picked in the picture.
+    page.fill("#r3-at", "on the hill")
+    page.click("#r3-go")
+    expect(page.locator("#r3-planned")).to_contain_text("Not a place")
+    page.fill("#r3-at", "")
+    page.click("#r3-pick")
+    stage = page.locator("#r3-stage").bounding_box()
+    page.mouse.click(stage["x"] + stage["width"] * 0.5, stage["y"] + stage["height"] * 0.62)
+    expect(verdict).to_be_visible(timeout=30000)
+    expect(page.locator("#r3-at")).to_have_value(re.compile(r"^4\d\.\d+, \d+\.\d+$"))
+    expect(page.locator("#r3-compass-key")).to_contain_text("at the place")
+    expect(page.locator("#r3-pick")).to_have_attribute("aria-pressed", "false")
+
+
+def test_the_best_places_nearby_are_found_and_compared(page):
+    opened(page)
+    page.fill("#r3-h", "12")
+    page.select_option("#r3-within", "10")
+    page.click("#r3-find")
+    rows = page.locator("#r3-spots tr:has(td)")
+    expect(rows).to_have_count(6, timeout=30000)
+    expect(page.locator("#r3-spots")).to_contain_text("within 10 km with the antenna 12 m up")
+    rows.nth(1).get_by_role("button", name=re.compile(r"^\d+\.\d km [NESW]+$")).click()
+    verdict = page.locator("#r3-verdict2")
+    expect(verdict).to_contain_text("That place covers", timeout=30000)
+    expect(page.locator("#r3-at")).to_have_value(re.compile(r"^4\d\.\d{5}, \d\.\d{5}$"))
+    page.click("#r3-nospots")
+    expect(rows).to_have_count(0)
+    page.fill("#r3-h", "900")  # the browser says what is wrong, nothing is asked
+    page.click("#r3-find")
+    expect(page.locator("#r3-find")).to_be_enabled()
+    expect(rows).to_have_count(0)
+
+
+def test_the_file_for_google_earth_follows_the_filters(page):
+    opened(page)
+    page.select_option("#r3-days", "7")
+    page.select_option("#r3-kind", "aprs")
+    link = page.locator("#r3-kml")
+    expect(link).to_have_attribute("href", re.compile(r"days=7&kind=aprs"), timeout=20000)
+    with page.expect_download() as got:
+        link.click()
+    assert re.fullmatch(r"reception-3d-[\d-]+\.kml", got.value.suggested_filename)
+    text = got.value.path().read_text(encoding="utf-8")
+    assert "Covered space" in text and "APRS" in text and "ADS-B" not in text
+
+
+def test_a_cut_through_one_direction(page):
+    opened(page)
+    page.locator("summary", has_text="Every direction").click()
+    page.locator('#r3-table [data-cut="8"]').click()  # behind the ridge in the east
+    expect(page.locator("#r3-point h3")).to_contain_text("Cut toward 85° E")
+    expect(page.locator("#r3-cut-words")).to_contain_text("beyond the terrain")
+    page.click("#r3-cut-near")
+    expect(page.locator("#r3-cut-near")).to_have_text("whole range")
+    # Another one from the compass chart, then a point in the cut itself.
+    page.locator('#r3-compass polygon[data-i="20"][fill="transparent"]').click()
+    expect(page.locator("#r3-point h3")).to_contain_text("Cut toward 205°")
+    page.locator("#r3-cut circle[data-p]").first.dispatch_event("click")
+    expect(page.locator("#r3-profile")).to_be_visible(timeout=15000)
+    page.locator('#r3-table [data-cut="0"]').click()
+    page.click("#r3-cut-close")
+    expect(page.locator("#r3-point")).to_contain_text("Click a point")
+
+
+def test_live_traffic_flies_through_the_picture(page):
+    opened(page)
+    with page.expect_response("**/api/reception/live?trail=900") as first:
+        page.check("#r3-live")
+    senders = first.value.json()["senders"]
+    assert len(senders) >= 8 and any(len(s["trail"]) > 10 for s in senders)
+    expect(page.locator("#r3-now")).to_contain_text(re.compile(r"Now \d+: .*direct"))
+    with page.expect_response("**/api/reception/live?trail=0", timeout=15000):
+        pass  # goes on by itself, without asking for the trails again
+    assert drawn(page) > 6
+    page.uncheck("#r3-live")
+    expect(page.locator("#r3-now")).to_be_empty()
+
+
+def test_ground_in_sight_level_colours_and_the_picture_as_a_file(page):
+    opened(page)
+    page.uncheck("#r3-cone")
+    before = drawn(page)
+    page.check("#r3-seen")
+    expect(page.locator("#r3-legend")).to_contain_text("ground in sight")
+    page.select_option("#r3-colour", "level")
+    expect(page.locator("#r3-legend")).to_contain_text("weaker than usual")
+    assert before > 3 and drawn(page) > 3
+    with page.expect_download() as got:
+        page.click("#r3-save")
+    assert re.fullmatch(r"reception-3d-\d{4}-\d\d-\d\d\.png", got.value.suggested_filename)
+    data = got.value.path().read_bytes()
+    assert data.startswith(b"\x89PNG") and len(data) > 20_000
+
+
+def test_level_and_area_over_the_days(page):
+    opened(page)
+    charts = page.locator("#r3-trend svg")
+    expect(charts).to_have_count(2, timeout=15000)
+    expect(charts.first).to_have_attribute("aria-label", re.compile("Level over time"))
+    expect(page.locator("#r3-worse")).to_have_count(0)
+
+
 def test_received_points_on_the_traffic_map(page):
     log_in(page)
     page.click("#map-link")
@@ -105,9 +220,11 @@ def test_received_points_on_the_traffic_map(page):
     expect(layer).not_to_be_checked(timeout=15000)  # live traffic first
     with page.expect_response("**/api/reception/layer?days=30") as got:
         layer.check()
-    points = got.value.json()["points"]
+    points, limits = got.value.json()["points"], got.value.json()["limits"]
     assert points["rows"] and points["paths"] == ["direct", "edge", "beyond", "unknown"]
     expect(page.locator("#heard-key")).to_contain_text("beyond the terrain")
+    assert [r["alt_m"] for r in limits] == [1500, 3000, 10_000]
+    expect(page.locator("#heard-key")).to_contain_text("behind the terrain beyond this line")
     expect(page.locator("#heard-key a")).to_have_attribute("href", "/spectrum#p-3d-reception-map")
     page.reload()
     expect(page.locator('[data-layer="reception"]')).to_be_checked(timeout=15000)

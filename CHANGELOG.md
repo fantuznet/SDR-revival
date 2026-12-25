@@ -53,6 +53,32 @@ cut one: [docs/releasing.md](docs/releasing.md).
   new **GPS interference** panel (Tracking page) shows where and when that
   accuracy collapses, from the aircraft the box already stores, without another
   radio ([docs/dashboard.md](docs/dashboard.md#gps-interference-panel)).
+- 3D reception map: **Try another height or place** works out from the terrain
+  what a longer mast or another roof would bring for airliners, low aircraft
+  and stations on the ground, before anyone climbs
+  ([docs/reception-3d.md](docs/reception-3d.md#try-another-height-or-place)).
+- 3D reception map: **Find the best places** searches the hills up to 20 km
+  around the box for the widest view and marks them in the picture
+  ([docs/reception-3d.md](docs/reception-3d.md#find-the-best-places-nearby)).
+- 3D reception map: the received points and the covered space as a file for
+  Google Earth ([docs/reception-3d.md](docs/reception-3d.md#file-for-google-earth)).
+- `sdrbox reception --height`, `--at`, `--spots` and `--kml` do the same on the
+  command line.
+- 3D reception map: live traffic with trails, a cut through the land in any
+  direction, the ground in direct sight, colours by level, full screen, and
+  the picture as a file.
+- 3D reception map: level and area heard over time. The panel and the health
+  checks warn when the antenna hears less than before, so alerts with
+  `level: WARN` report a wet connector or a damaged cable
+  ([docs/reception-3d.md](docs/reception-3d.md#over-time)).
+- Map: the **Received points** layer shows how far the terrain lets aircraft
+  at 1500, 3000 and 10,000 m be seen.
+
+### Changed
+
+- 3D reception map: aircraft heights are corrected for the air pressure of the
+  day, learned from aircraft that also send a GPS height, so "bent over a
+  ridge" is judged with the true height.
 
 ### Fixed
 
@@ -92,6 +118,12 @@ cut one: [docs/releasing.md](docs/releasing.md).
   [#280](https://github.com/fantuznet/SDR-revival/issues/280)).
 - For developers: the tests that failed on a real Debian 13 box pass there
   ([#261](https://github.com/fantuznet/SDR-revival/issues/261)).
+- 3D reception map: south of the equator the path of APRS stations and sensors
+  stayed "height unknown", because the terrain there was never read.
+- 3D reception map: the shortest period was almost empty in the first hours
+  after midnight UTC. It now starts with the day before.
+- 3D reception map: the range the terrain allows counted low aircraft in front
+  of a far ridge as hidden, so an antenna could look better than it is.
 
 ## [0.22.0] - 2026-12-25
 

@@ -13,6 +13,7 @@ measures, where it shows up and how to act on it.
 | Job CPU and memory | `/proc`, the job's whole process group | | `sdrbox_job_cpu_seconds_total`, `sdrbox_job_memory_bytes` |
 | Temperature | hottest sensor in `/sys/class/thermal` and `hwmon` | | `sdrbox_temperature_celsius` |
 | NVIDIA GPU | `nvidia-smi` every 15 s, when NVIDIA's driver is installed ([nvidia.md](nvidia.md)) | WARN from 83 °C, FAIL from 92 °C; WARN when 95% of its memory is used | `sdrbox_gpu_info{model,driver}`, `sdrbox_gpu_temperature_celsius`, `sdrbox_gpu_utilization_ratio`, `sdrbox_gpu_memory_used_bytes`, `sdrbox_gpu_memory_total_bytes`, `sdrbox_gpu_clock_hertz`, `sdrbox_gpu_pstate`, power and fan where the card reports them |
+| Antenna | the [3D reception map](reception-3d.md#over-time): level at the same distance and area heard, per day | WARN when the last two days are 3 dB weaker or the area shrank below 60 % | |
 | Radios and stations | the manager | present / job state (as before) | `sdrbox_device_present`, `sdrbox_station_up`, `sdrbox_station_restarts_total`, `sdrbox_messages_total` |
 
 The health checks run with the others (every 5 minutes, and `POST
