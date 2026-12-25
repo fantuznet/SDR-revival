@@ -716,7 +716,10 @@ clock, available evidence, reading time and any reason a probe was skipped.
 After a radio is plugged in again, its state is unknown until the next probe.
 With editing enabled, save the expected clock after a successful probe.
 The firmware selects the physical input. The GPSDO section reports gpsd,
-PPS and USB observations separately. Follow the
+PPS and USB observations separately. **Measured against DAB+** shows each
+radio's last clock error and whether it fits the reference. **Measure** takes
+a new one on a free radio
+([what the results mean](clock-reference.md#is-the-10-mhz-right-measure-it-against-dab)). Follow the
 [Airspy and PortaPack checks](clock-reference.md#checking-a-receiver-on-debian)
 before connecting a reference.
 

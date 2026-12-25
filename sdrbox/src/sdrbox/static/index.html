@@ -140,17 +140,17 @@
     #stations .st-job { grid-area: job; }
     #stations .st-act { grid-area: act; display: flex; flex-wrap: wrap; gap: 6px; white-space: normal; }
     #stations .st-act .slot { display: none; }
-    #clk-radios tr:has(th), #sv-radios tr:has(th) { display: none; }
-    #clk-radios tr, #sv-radios tr { display: block; border-bottom: 1px solid var(--line); padding: 6px 0; }
+    #clk-radios tr:has(th), #clk-proof tr:has(th), #sv-radios tr:has(th) { display: none; }
+    #clk-radios tr, #clk-proof tr, #sv-radios tr { display: block; border-bottom: 1px solid var(--line); padding: 6px 0; }
     #sv-radios td { display: block; border: 0; padding: 3px 4px; }
     #sv-radios td[data-label] { display: grid; grid-template-columns: 72px minmax(0, 1fr); gap: 2px 6px; align-items: center; }
     #sv-radios td[data-label]::before { content: attr(data-label); color: var(--muted); }
     #sv-radios td[data-label] > * { grid-column: 2; }
     #sv-radios td select { width: 100%; }
     #sv-radios .sv-dir[style*="hidden"] { display: none; }
-    #clk-radios td { display: block; border: 0; padding: 3px 4px; }
-    #clk-radios td[data-label]:not(:first-child)::before { content: attr(data-label) ": "; color: var(--muted); font-size: 12px; }
-    #clk-radios td:first-child { display: flex; justify-content: space-between; align-items: center; font-weight: 600; }
+    #clk-radios td, #clk-proof td { display: block; border: 0; padding: 3px 4px; }
+    #clk-radios td[data-label]:not(:first-child)::before, #clk-proof td[data-label]:not(:first-child)::before { content: attr(data-label) ": "; color: var(--muted); font-size: 12px; }
+    #clk-radios td:first-child, #clk-proof td:first-child { display: flex; justify-content: space-between; align-items: center; font-weight: 600; }
   }
 </style>
 </head>

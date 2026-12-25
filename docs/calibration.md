@@ -208,6 +208,7 @@ sudo systemctl stop sdrbox                  # radios are opened directly
 sudo sdrbox calibrate ppm --dab scan        # every radio, strongest ensemble
 sudo sdrbox calibrate ppm airspy --dab scan --seconds 5
 sudo sdrbox calibrate ppm rtl-adsb --dab 12C --seconds 20
+sudo sdrbox calibrate ppm hackrf --dab 10B --gain 48   # a fixed gain in dB
 sudo sdrbox calibrate ppm hackrf --carrier 145.000M
 ```
 
@@ -234,8 +235,12 @@ Read the verdict before changing `devices: <name>: ppm:`.
   reviewing an internal clock correction after another measurement.
 
 Both **INCONCLUSIVE** and **FAIL** return a nonzero exit status. Neither
-adds a reading to the calibration log. A scan can still save successful
-readings from other devices. The summary counts only successful writes.
+adds a reading to the clock history. A **FAIL** against an external clock is
+kept in the log as a missed reference (`ppm_miss`), so that the
+[clock panel](clock-reference.md#is-the-10-mhz-right-measure-it-against-dab)
+does not go on showing an older match. It is never used as a correction. A
+scan can still save successful readings from other devices. The summary
+counts only readings in the history.
 
 For a standalone DAB measurement without sdrbox, use
 `python3 -m sdrdsp calibrate dab rtlsdr:serial=00000001 --scan`.

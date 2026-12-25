@@ -42,6 +42,20 @@ def test_usb_patterns():
     assert e.usb_errors == 4 and len(e.usb_recent) == 4
 
 
+def test_a_bladerf_reset_at_opening_is_no_usb_error(tmp_path):
+    """libbladeRF resets the board each time a program opens it."""
+    for port, vendor, product in (("2-3", "2cf0", "5246"), ("1-1", "1d50", "60a1")):
+        (tmp_path / port).mkdir()
+        (tmp_path / port / "idVendor").write_text(vendor + "\n")
+        (tmp_path / port / "idProduct").write_text(product + "\n")
+    e = mx.MetricsExtension(manager=None, kernel_cmd=None, sysfs_usb=tmp_path)
+    reset = "usb {}: reset SuperSpeed USB device number 9 using xhci_hcd"
+    assert not e.kernel_line(reset.format("2-3")) and e.usb_errors == 0
+    assert e.kernel_line(reset.format("1-1"))  # another radio does not do this
+    assert e.kernel_line(reset.format("4-1"))  # nothing known about this port
+    assert e.kernel_line("usb 2-3: USB disconnect, device number 9")
+
+
 def test_counts_lines_and_messages_from_jobs(client, tmp_path):
     m = client.manager
     e = ext_for(m, tmp_path)
