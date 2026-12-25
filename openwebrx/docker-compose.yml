@@ -7,7 +7,7 @@ services:
     # A fixed release, not :latest, so an upstream change never lands unannounced.
     # Dependabot proposes updates (.github/dependabot.yml); to update by hand, pick a
     # tag on https://hub.docker.com/r/slechev/openwebrxplus/tags and docker compose pull.
-    image: slechev/openwebrxplus:1.2.133@sha256:7dc41e1b19b88a932971162c38abda878d67c0bfc0150d8d4a93eed138a0b659
+    image: slechev/openwebrxplus:1.2.134@sha256:82318451e039bf2b2dc7e4f0d114454155b70f8e585dd36f4dec44ee9cd73bea
     container_name: openwebrx
     restart: unless-stopped
     logging:

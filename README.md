@@ -20,7 +20,7 @@
   <a href=".github/workflows/ci.yml"><img src="https://img.shields.io/badge/shell-ShellCheck-4EAA25?logo=gnubash&amp;logoColor=white" alt="ShellCheck" height="20"></a>
   <a href="CHANGELOG.md"><img src="https://img.shields.io/badge/changelog-Keep_a_Changelog-E05735?logo=keepachangelog&amp;logoColor=white" alt="Keep a Changelog" height="20"></a>
   <a href="https://semver.org/"><img src="https://img.shields.io/badge/versioning-SemVer-3F4551?logo=semver&amp;logoColor=white" alt="SemVer" height="20"></a>
-  <a href="openwebrx/docker-compose.yml"><img src="https://img.shields.io/badge/OpenWebRX%2B-1.2.133_pinned-1F6FEB?logo=docker&amp;logoColor=white" alt="OpenWebRX+ 1.2.133 pinned" height="20"></a>
+  <a href="openwebrx/docker-compose.yml"><img src="https://img.shields.io/badge/OpenWebRX%2B-1.2.134_pinned-1F6FEB?logo=docker&amp;logoColor=white" alt="OpenWebRX+ 1.2.134 pinned" height="20"></a>
   <br>
   <a href="docs/install.md"><img src="https://img.shields.io/badge/Debian-13_trixie-A81D33?logo=debian&amp;logoColor=white" alt="Debian 13" height="20"></a>
   <a href="docs/install.md"><img src="https://img.shields.io/badge/Ubuntu-26.04_LTS-E95420?logo=ubuntu&amp;logoColor=white" alt="Ubuntu 26.04" height="20"></a>

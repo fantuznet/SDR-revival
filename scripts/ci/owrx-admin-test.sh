@@ -2,7 +2,8 @@
 # CI: the documented OpenWebRX+ user command works in the pinned container.
 #   docker exec -it openwebrx openwebrx admin adduser operator   (docs/install.md)
 # Runs openwebrx/docker-compose.yml on a runner with Docker, adds a user
-# without prompts and tests the bridge against disposable settings.
+# without prompts, checks every band sdrbox can write against OpenWebRX+'s own
+# device descriptions and tests the bridge against disposable settings.
 set -euo pipefail
 REPO="$(cd "$(dirname "$(readlink -f "$0")")/../.." && pwd)"
 # Check the copyable examples before downloading or starting the container.
@@ -73,6 +74,11 @@ OWRX_PASSWORD=$(<"$data/login") docker exec -e OWRX_PASSWORD "$id" openwebrx adm
 docker exec "$id" openwebrx admin listusers | tee /dev/stderr | grep -w ci-user >/dev/null
 docker exec "$id" openwebrx admin hasuser ci-user
 echo "OK: openwebrx admin adduser works in the pinned image"
+
+# OpenWebRX+ ignores a field, rate or step it does not know without a word.
+PYTHONPATH="$REPO/sdrbox/src" /usr/bin/python3 "$REPO/scripts/ci/owrx-profiles.py" render > "$data/sdrs.json"
+docker cp "$REPO/scripts/ci/owrx-profiles.py" "$id:/tmp/owrx-profiles.py"
+docker exec -i "$id" python3 /tmp/owrx-profiles.py check < "$data/sdrs.json"
 
 # 01-install.sh's openwebrx_apply (lib.sh) must recognise the container it
 # would make as unchanged and leave it running, untouched (#116).
