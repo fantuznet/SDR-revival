@@ -175,6 +175,7 @@ def facts(kind: str, data: dict) -> list[list[str]]:
         wind, to = _fmt(data.get("vel_h"), " m/s", 1), _num(data.get("heading"))
         add("wind", wind and to is not None and f"{wind} from {(to + 180) % 360:.0f}°")
         add("temp", _fmt(data.get("temperature_c"), " °C", 1))
+        add("humidity", _fmt(data.get("humidity_pct"), " %"))
     return out[:6]
 
 

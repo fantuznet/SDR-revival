@@ -150,6 +150,8 @@ python3 -m sdrdsp tx-test hackrf 433.0M playback --file rec.sigmf-meta --callsig
 # Only the plan, as JSON (no GNU Radio, no radio); exit code 3 when refused
 python3 -m sdrdsp tx-test bladerf 432.5M cw --callsign HB9GUS --check
 python3 -m sdrdsp tx-bands   # the band allowlist every TX path uses, as JSON
+# Level, width, spectrum and waterfall of the first seconds, as JSON (no radio)
+python3 -m sdrdsp tx-test hackrf 433.450M nbfm --callsign HB9GUS --preview
 ```
 
 `--max-seconds` (default 300) refuses anything longer and stops the radio by

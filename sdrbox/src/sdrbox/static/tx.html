@@ -52,6 +52,10 @@
   .placement-track #placement-lo { background: var(--warn); height: 18px; top: -3px; }
   #placement-scale { display: flex; justify-content: space-between; flex-wrap: wrap; }
   #placement { font-variant-numeric: tabular-nums; }
+  #look { margin-top: 14px; }
+  #look canvas { display: block; width: 100%; height: 90px; background: #000; }
+  #look #look-wf { image-rendering: pixelated; margin-top: 2px; }
+  #look .axis { display: flex; justify-content: space-between; }
 </style>
 </head>
 <body>
@@ -105,6 +109,14 @@
     <div class="card" id="armed" hidden>
       <h2 style="margin:0 0 10px">Armed: check, then confirm</h2>
       <dl id="plan"></dl>
+      <div class="actions"><span class="err" id="look-err" role="alert" style="margin:0 auto 0 0"></span>
+        <button id="look-run" onclick="look()" title="Runs the same samples into a meter instead of the radio">Preview the signal</button></div>
+      <div id="look" hidden>
+        <canvas id="look-sp" width="160" height="90" role="img" aria-label="Spectrum of the signal"></canvas>
+        <canvas id="look-wf" width="160" height="1" role="img" aria-label="Waterfall of the signal, start at the top"></canvas>
+        <div class="axis muted small"><span id="look-lo"></span><span>signal</span><span id="look-hi"></span></div>
+        <p class="small" id="look-text"></p>
+      </div>
       <form class="form" style="margin-top:14px" onsubmit="event.preventDefault(); fire()">
         <label for="t-confirm">Type <b id="confirm-call"></b> to transmit</label>
         <input id="t-confirm" autocomplete="off" spellcheck="false" autocapitalize="characters">
@@ -367,7 +379,8 @@ function render(s) {
     $("armed-left").textContent = `expires in ${Math.ceil(armed.expires_in)} s`;
     if ($("plan").dataset.id !== armed.arm_id) {
       $("plan").dataset.id = armed.arm_id;
-      $("t-confirm").value = ""; $("fire-err").textContent = "";
+      $("t-confirm").value = ""; $("fire-err").textContent = $("look-err").textContent = "";
+      $("look").hidden = true;
       $("plan").innerHTML = `
         <dt>Radio</dt><dd>${esc(r.device)} · gain ${r.gain} dB${r.amp ? " + amp" : ""}</dd>
         <dt>Signal</dt><dd>${mhz(p.freq)} · ${esc(p.what)}</dd>
@@ -502,6 +515,50 @@ async function fire() {
     const r = await api("/api/tx/fire", {method: "POST", json: {arm_id: id, confirm: $("t-confirm").value}});
     if (!r.ok) { $("fire-err").textContent = await detail(r); }
   } catch (e) { /* login */ } finally { firing = false; await load(); }
+}
+// The samples of the armed request, measured by sdrdsp: no radio is opened.
+async function look() {
+  const id = state?.armed?.arm_id;
+  if (!id) return;
+  $("look-run").disabled = true;
+  $("look-err").textContent = "Measuring the samples…";
+  try {
+    const r = await api("/api/tx/preview", {method: "POST", json: {arm_id: id}});
+    if (state?.armed?.arm_id !== id) return;  // armed again meanwhile
+    if (!r.ok) { $("look-err").textContent = await detail(r); return; }
+    drawLook(await r.json());
+    $("look-err").textContent = "";
+  } catch (e) {
+    $("look-err").textContent = "No answer from sdrbox: " + e.message;
+  } finally { $("look-run").disabled = false; }
+}
+function drawLook({preview: p, below_most_db: below}) {
+  const {from_hz: from, step_hz: step, db} = p.spectrum, n = db.length;
+  const sp = $("look-sp"), c = sp.getContext("2d"), H = sp.height;
+  sp.width = n;
+  const half = p.planned_hz / 2, x = (hz) => (hz - from) / step + 0.5;
+  c.fillStyle = "rgba(122,162,255,.25)";  // the width the band check counts with
+  c.fillRect(x(-half), 0, x(half) - x(-half), H);
+  c.fillStyle = "#7aa2ff";
+  db.forEach((v, i) => { const h = Math.max(1, (v + 100) / 100 * H); c.fillRect(i, H - h, 1, h); });
+  const wf = $("look-wf"), rows = p.waterfall;
+  wf.width = n; wf.height = rows.length || 1;
+  const img = new ImageData(wf.width, wf.height);
+  rows.flat().forEach((v, i) => {
+    const l = Math.max(0, Math.min(1, (v + 80) / 80));  // 80 dB from black to white
+    img.data.set([255 * Math.min(1, 1.6 * l), 255 * l, 255 * Math.max(l * l, 0.6 * l), 255], 4 * i);
+  });
+  wf.getContext("2d").putImageData(img, 0, 0);
+  const khz = (hz) => (hz > 0 ? "+" : "−") + Math.abs(hz / 1e3).toFixed(1) + " kHz", some = (v) => v !== null;
+  $("look-lo").textContent = khz(from); $("look-hi").textContent = khz(from + step * (n - 1));
+  $("look-text").textContent = !some(p.peak_dbfs) ? "The samples are silent: nothing would be sent." : [
+    `99 % of the power within ${p.occupied_hz.toLocaleString("en-US")} Hz; the band check counts with ${p.planned_hz.toLocaleString("en-US")} Hz (shaded).`,
+    some(p.outside_db) && `All that is outside it adds up to ${Math.abs(p.outside_db)} dB below the signal.`,
+    `Samples: peak ${p.peak_dbfs} dBFS, average ${p.mean_dbfs} dBFS.`,
+    some(below) && `Power: ${below} dB below the most this radio can send without its amplifier.`,
+    `Measured on the first ${p.seconds} s of samples (spectrum 100 dB high). Harmonics, LO leakage and the converter's own noise come on top.`,
+  ].filter(Boolean).join(" ");
+  $("look").hidden = false;
 }
 async function disarm() { await api("/api/tx/disarm", {method: "POST"}); await load(); }
 async function stopTx() {

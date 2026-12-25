@@ -54,7 +54,7 @@ def test_links_into_the_docs_lead_somewhere():
 def test_overview_pictures_are_the_ones_the_build_takes():
     page = set(re.findall(r'data-card="(\w+)"', (SITE / "index.html").read_text(encoding="utf-8")))
     tool = (ROOT / "tools" / "site_screenshots.py").read_text(encoding="utf-8")
-    assert page == set(re.findall(r'^    Card\("(\w+)"', tool, re.M))
+    assert page == set(re.findall(r'^    Card\(\s*"(\w+)"', tool, re.M))
 
 
 def test_every_own_page_is_in_the_menu():
@@ -88,4 +88,4 @@ def test_share_pictures_are_taken_by_the_build():
     shown = set(re.findall(r'^    "[\w/]+\.html": "(\w+)",$', make, re.M))
     tool = (ROOT / "tools" / "site_screenshots.py").read_text(encoding="utf-8")
     assert len(shown) > 10
-    assert shown <= set(re.findall(r'^    Card\("(\w+)"', tool, re.M))
+    assert shown <= set(re.findall(r'^    Card\(\s*"(\w+)"', tool, re.M))

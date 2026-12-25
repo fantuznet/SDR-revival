@@ -439,6 +439,19 @@ def test_direwolf_level_lines():
     assert line_parser("multimon") is parse_multimon and line_parser("rtl_433") is None
 
 
+@pytest.mark.parametrize(("level", "word"), [(152, "high"), (3, "low")])
+def test_direwolf_level_survives_its_own_complaint(level, word):
+    # Dire Wolf prints this between the level and the frame, above 110 and below 5,
+    # so the packets that needed attention came in without a level (#313).
+    lines = DirewolfLines()
+    assert lines(f"HB9XYZ-9 audio level = {level}(80/60)   [NONE]   |||||||||") is None
+    advice = "Reduce" if word == "high" else "Increase"
+    assert (
+        lines(f"Audio input level is too {word}.  {advice} so most stations are around 50.") is None
+    )
+    assert lines("[0.3] HB9XYZ-9>APRS:>hi")["audio_level"] == level
+
+
 def test_extension_polls_running_adsb_jobs_and_purges(mgr, store, tmp_path):
     ext = StoreExtension(store, retention_days=7)
     ext.attach(mgr)

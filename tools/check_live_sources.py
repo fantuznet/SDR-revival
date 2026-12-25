@@ -309,14 +309,23 @@ def main() -> int:
     # Each register whole, as the dashboard gets it: does the format still hold,
     # and what does it weigh?
     with tempfile.TemporaryDirectory() as d:
-        for ident in registers.REGISTERS:
+        for ident in (n for n, r in registers.REGISTERS.items() if "url" in r):
             t = time.monotonic()
             try:
                 got = registers.fetch(Path(d), ident)
                 kept = (Path(d) / f"register_{ident}.json").stat().st_size
-                kinds = collections.Counter(e["kind"] for e in registers.emitters(Path(d)))
-                rows.append((f"register {ident}", got["sites"], f"{time.monotonic() - t:.1f} s",
-                             f"{got['emitters']} transmitters, {kept / 1e6:.1f} MB kept; so far {dict(kinds)}"))  # fmt: skip
+                took = f"{time.monotonic() - t:.1f} s"
+                own = registers.emitters(Path(d))
+                own = [e for e in own if e["source"] == ident]
+                kinds = dict(collections.Counter(e["kind"] for e in own))
+                levels = sorted(e["eirp_dbm"] for e in own)
+                shown = "; ".join(
+                    next(f"{e['name']} {e['info'][:40]}" for e in own if e["kind"] == k)
+                    for k in kinds
+                )
+                rows.append((f"register {ident}", got["sites"], took,
+                             f"{got['emitters']} transmitters {kinds}, {levels[0]:g} to {levels[-1]:g} dBm, "
+                             f"{kept / 1e6:.1f} MB kept, e.g. {shown}"))  # fmt: skip
             except Exception as exc:
                 failed += _problem(rows, f"register {ident}", t, _cause(exc))
         # How many of them the map of a town, Bern, has to work out, and whether

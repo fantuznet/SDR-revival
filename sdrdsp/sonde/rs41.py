@@ -28,6 +28,8 @@ import numpy as np
 
 from .. import geo
 from . import reedsolomon
+from .flight import MAX_TRACK as MAX_TRACK
+from .flight import describe, weather
 
 FRAME, EXTENDED = 320, 518
 HEADER = bytes.fromhex("8635F44093DF1A60")  # after descrambling
@@ -46,7 +48,6 @@ SIZES = {STATUS: 40, MEASURED: 42, MEASURED_SHORT: 27, GPS_INFO: 30, GPS_POSITIO
 
 PAGES = 51  # of 16 calibration bytes
 MAX_REMEMBERED = 32  # sondes whose calibration a long watch keeps
-MAX_TRACK = 200  # points of a flight in the answer
 
 GPS_EPOCH = 315_964_800  # 1980-01-06 in Unix time
 LEAP_S = 18  # GPS is ahead of UTC by this much since 2017
@@ -139,7 +140,9 @@ class Frame:
     heading: float | None = None  # the direction it drifts to
     climb: float | None = None
     satellites: int | None = None
-    counts: tuple[int, int, int] | None = None  # temperature: measured, two references
+    # Measured value and two references each: air temperature, humidity, temperature of the
+    # humidity sensor and, with a pressure sensor, pressure and that sensor's own temperature.
+    counts: tuple[int, ...] | None = None
 
 
 def _position(data: bytes) -> dict:
@@ -204,7 +207,10 @@ def read(raw: bytes) -> Frame | None:
     measured = found.get(MEASURED) or found.get(MEASURED_SHORT)
     counts = None
     if measured:
-        counts = tuple(int.from_bytes(measured[i : i + 3], "little") for i in (0, 3, 6))
+        counts = tuple(int.from_bytes(measured[i : i + 3], "little") for i in range(0, 27, 3))
+        if len(measured) > 27:
+            counts += tuple(int.from_bytes(measured[i : i + 3], "little") for i in range(27, 36, 3))
+            counts += struct.unpack_from("<h", measured, 38)
     return Frame(
         serial=status[2:10].decode(),
         number=int.from_bytes(status[:2], "little"),
@@ -232,18 +238,106 @@ def _floats(pages: dict[int, bytes], at: int, count: int) -> tuple[float, ...] |
     return struct.unpack_from(f"<{count}f", data, at % 16)
 
 
-def temperature(counts: tuple[int, int, int] | None, pages: dict[int, bytes]) -> float | None:
-    """Air temperature (C) from the resistance of the sensor, or None without calibration."""
-    references, curve = _floats(pages, 61, 2), _floats(pages, 77, 6)
-    if counts is None or references is None or curve is None:
+def _platinum(
+    counts: tuple[int, ...], pages: dict[int, bytes], curve_at: int, correction_at: int
+) -> float | None:
+    """Temperature (C) from the resistance of a platinum sensor, or None without calibration."""
+    references = _floats(pages, 61, 2)
+    curve, correction = _floats(pages, curve_at, 3), _floats(pages, correction_at, 3)
+    if references is None or curve is None or correction is None:
         return None
     low, high = references
     measured, at_low, at_high = counts
     if at_high == at_low:
         return None
-    ohms = (low + (measured - at_low) * (high - low) / (at_high - at_low)) * curve[3]
-    t = (curve[0] + curve[1] * ohms + curve[2] * ohms**2 + curve[4]) * (1 + curve[5])
+    gain, offset, slope = correction
+    ohms = (low + (measured - at_low) * (high - low) / (at_high - at_low)) * gain
+    t = (curve[0] + curve[1] * ohms + curve[2] * ohms**2 + offset) * (1 + slope)
     return t if math.isfinite(t) and -120 < t < 80 else None
+
+
+def temperature(counts: tuple[int, ...] | None, pages: dict[int, bytes]) -> float | None:
+    """Air temperature (C), or None without calibration."""
+    return None if counts is None else _platinum(counts[:3], pages, 77, 89)
+
+
+def pressure(counts: tuple[int, ...] | None, pages: dict[int, bytes]) -> float | None:
+    """Air pressure (hPa) from the capacitive sensor of an RS41-SGP, or None without one."""
+    table = _floats(pages, 606, 18)
+    if counts is None or len(counts) < 13 or table is None:
+        return None
+    measured, at_low, at_high = counts[9:12]
+    if at_high == at_low or measured == at_low:
+        return None
+    # The polynomial of the pressure (rows) and the sensor's temperature, in the order sent.
+    rows = [table[:6], (*table[7:11], 0, 0), (*table[11:15], 0, 0), (*table[15:18], 0, 0, 0)]
+    x = table[6] * (at_high - at_low) / (measured - at_low)
+    warmth = counts[12] / 100
+    p = sum(c * x**j * warmth**k for k, row in enumerate(rows) for j, c in enumerate(row))
+    return p if math.isfinite(p) and 0.5 < p < 1200 else None
+
+
+# The ICAO standard atmosphere: from this height on (m), pressure there (hPa),
+# temperature there (K) and its change per metre.
+ATMOSPHERE = (
+    (32_000, 8.6802, 228.65, 0.0028),
+    (20_000, 54.7489, 216.65, 0.001),
+    (11_000, 226.321, 216.65, 0.0),
+    (-1_000, 1139.29, 294.65, -0.0065),
+)
+
+
+def standard_pressure(alt: float) -> float:
+    """Pressure (hPa) at a height in the ICAO standard atmosphere."""
+    alt = max(alt, -1_000.0)
+    base, p, t, lapse = next(layer for layer in ATMOSPHERE if alt >= layer[0])
+    up = alt - base
+    if not lapse:
+        return p * math.exp(-0.0341632 * up / t)
+    return p * (1 + lapse * up / t) ** (-0.0341632 / lapse)
+
+
+def _saturation(t: float) -> float:
+    """Vapour pressure (Pa) over water at saturation (Hyland and Wexler 1983)."""
+    k = t + 273.15
+    return math.exp(
+        -5800.2206 / k + 1.3914993 - 4.8640239e-2 * k + 4.1764768e-5 * k**2
+        - 1.4452093e-8 * k**3 + 6.5459673 * math.log(k)
+    )  # fmt: skip
+
+
+def humidity(
+    counts: tuple[int, ...] | None,
+    pages: dict[int, bytes],
+    hpa: float | None = None,
+    alt: float | None = None,
+) -> float | None:
+    """Relative humidity (%) over water at the air temperature.
+
+    The sensor is a capacitor on a warmed plate. Its calibration is a
+    polynomial of capacity and plate temperature, with a correction for thin
+    air: at the measured pressure, or the usual one at that height.
+    """
+    if counts is None or (hpa is None and alt is None):
+        return None
+    air, plate = temperature(counts, pages), _platinum(counts[6:9], pages, 293, 305)
+    capacity, scale = _floats(pages, 69, 2), _floats(pages, 117, 2)
+    table = _floats(pages, 125, 42)
+    thin, thin_t = _floats(pages, 678, 3), _floats(pages, 698, 12)
+    measured, at_low, at_high = counts[3:6]
+    missing = (air, plate, capacity, scale, table, thin, thin_t)
+    if any(v is None for v in missing) or at_high == at_low or not scale[0]:
+        return None
+    share = (measured - at_low) / (at_high - at_low)
+    c = ((capacity[0] + (capacity[1] - capacity[0]) * share) / scale[0] - 1) * scale[1]
+    powers = ((plate - 20) / 180) ** np.arange(6)
+    bar = (standard_pressure(alt) if hpa is None else hpa) / 1000
+    bend = np.array(thin)
+    change = bend * (bar / (1 + bend * bar) - c ** np.arange(3) / (1 + bend))
+    c -= float(change @ np.array(thin_t).reshape(3, 4) @ powers[:4])
+    rh = float(c ** np.arange(7) @ np.array(table).reshape(7, 6) @ powers)
+    rh *= _saturation(plate) / _saturation(air)
+    return min(max(rh, 0.0), 100.0) if math.isfinite(rh) else None
 
 
 def _model(frames: list[Frame], pages: dict[int, bytes]) -> str:
@@ -259,29 +353,6 @@ def _sent_frequency(pages: dict[int, bytes]) -> int | None:
     if 0 not in pages:
         return None
     return 400_000_000 + pages[0][3] * 40_000 + (pages[0][2] >> 6) * 10_000
-
-
-def _rounded(value: float | None, digits: int) -> float | None:
-    return None if value is None else round(value, digits)
-
-
-def _point(f: Frame, pages: dict[int, bytes]) -> dict:
-    return {
-        "time": _rounded(f.time, 1),
-        "lat": round(f.lat, 5),
-        "lon": round(f.lon, 5),
-        "alt_m": round(f.alt),
-        "climb_ms": round(f.climb, 1),
-        "wind_ms": round(f.speed, 1),
-        "wind_from_deg": round((f.heading + 180) % 360, 1),
-        "temperature_c": _rounded(temperature(f.counts, pages), 1),
-    }
-
-
-def _phase(f: Frame) -> str:
-    if abs(f.climb) < 1:
-        return "level"
-    return "climbing" if f.climb > 0 else "falling"
 
 
 def flight(frames: Iterable[Frame], memory: dict | None = None) -> dict:
@@ -300,21 +371,20 @@ def flight(frames: Iterable[Frame], memory: dict | None = None) -> dict:
     for f in frames:
         if f.page < PAGES:
             pages[f.page] = f.page_data
-    placed = [f for f in frames if f.lat is not None]
-    step = max(1, math.ceil(len(placed) / (MAX_TRACK - 1)))
-    kept = placed[::step]
-    if placed and kept[-1] is not placed[-1]:
-        kept.append(placed[-1])
-    track = [_point(f, pages) for f in kept]
-    empty = dict.fromkeys(("time", "lat", "lon", "alt_m", "climb_ms", "wind_ms", "wind_from_deg"))
-    here = track[-1] if track else {**empty, "temperature_c": None}
+
+    def measured(f: Frame) -> dict:
+        hpa = pressure(f.counts, pages)
+        rh = humidity(f.counts, pages, hpa, f.alt)
+        return weather(temperature(f.counts, pages), rh, hpa)
+
+    told = describe(frames, measured)
+    track = told.pop("track")
     return {
         "serial": last.serial,
+        "make": "Vaisala",
         "model": _model(frames, pages),
         "encrypted": last.encrypted,
-        **here,
-        "phase": _phase(placed[-1]) if placed else None,
-        "satellites": placed[-1].satellites if placed else None,
+        **told,
         "battery_v": last.battery,
         "sent_frequency_hz": _sent_frequency(pages),
         "frames": len(frames),

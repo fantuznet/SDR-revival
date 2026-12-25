@@ -43,6 +43,10 @@
         <button class="primary" id="fx-mark">Mark</button>
       </div>
       <div class="small muted" id="fx-mark-why"></div>
+      <div id="fx-finder" class="row small" style="gap:8px;align-items:center;margin-top:6px" hidden>
+        <button id="fx-take" class="small" title="Average a few seconds of bearings and keep them as a reading">Take bearing</button>
+        <label title="A reading whenever the bearing or the place changes, for two hours at most"><input type="checkbox" id="fx-auto"> keep taking bearings</label>
+        <span id="fx-finder-state" role="status"></span></div>
       <div class="small muted" id="fx-location" role="status"></div>
       <div class="err small" id="fx-err"></div>
       <div style="display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:12px;margin-top:8px" id="fx-grid">
@@ -299,6 +303,7 @@
     sdrbox.patch($("fx-hunts"), view.hunts.map((h) => `<option value="${esc(h.name)}">${h.readings} readings</option>`).join(""));
     if (document.activeElement !== $("fx-hunt")) $("fx-hunt").value = view.hunt;
     $("fx-home").disabled = !view.home;
+    finder();
     const e = view.estimate, s = view.strongest;
     let est = "";
     if (e && e.ok) {
@@ -366,6 +371,37 @@
     view = d; draw();
   }
 
+  // A direction finder (direction_finder: in the stations file) takes the bearing itself.
+  let taking = false;
+  function finder() {
+    const f = view.finder;
+    $("fx-finder").hidden = !f;
+    if (!f || taking) return;
+    $("fx-take").disabled = f.auto.on;
+    if (document.activeElement !== $("fx-auto")) $("fx-auto").checked = f.auto.on;
+    const a = f.auto, n = `${a.kept} reading${a.kept === 1 ? "" : "s"} kept in “${a.hunt}”`;
+    $("fx-finder-state").textContent = `${f.name}: ` + (a.on ? n + (a.error ? ` · ${a.error}` : "") : a.ended || (a.hunt ? `off, ${n}` : "ready"));
+  }
+  async function useFinder(path, extra) {
+    if (taking) return;
+    taking = true;
+    $("fx-take").disabled = $("fx-auto").disabled = true;
+    $("fx-finder-state").textContent = extra ? "…" : "Reading the direction finder…";
+    let why = "";
+    try {
+      const r = await api("/api/fox/" + path, {method: "POST", json: {
+        hunt: $("fx-hunt").value.trim() || "fox", freq: Math.round(parseFloat($("fx-freq").value) * 1e6), ...extra}});
+      const d = await r.json();
+      if (r.ok) view = d; else why = d.detail || "no bearing";
+    } catch (e) { why = String(e.message || e); }
+    taking = false;
+    $("fx-auto").disabled = false;
+    draw();
+    if (why) $("fx-finder-state").textContent = why;
+  }
+  $("fx-take").addEventListener("click", () => useFinder("bearing"));
+  $("fx-auto").addEventListener("change", (e) => useFinder("auto", {on: e.target.checked}));
+
   async function forget(index) {
     const r = await api("/api/fox/forget", {method: "POST", headers: {"Content-Type": "application/json"},
       body: JSON.stringify({hunt: view.hunt, index})});
@@ -431,6 +467,6 @@
 
   sdrbox.panels.push({ render() {
     if (!sources) loadSources();
-    if (Date.now() - last > 30000) return load(view ? view.hunt : null);
+    if (Date.now() - last > (view?.finder?.auto.on ? 5000 : 30000) && !taking) return load(view ? view.hunt : null);
   } });
 })();

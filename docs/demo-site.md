@@ -13,7 +13,7 @@ A website shows what the box does without a radio or an install:
 
 | Page | What it shows | Made by |
 | --- | --- | --- |
-| [Overview](https://fantuznet.github.io/SDR-revival/) | The box in pictures: maps, clocks and calibration, signals and decoders, experiments and tools, and which radios were tried. The pictures are taken from the pages below at every build, so they never show an old dashboard. | `tools/site_screenshots.py --cards` |
+| [Overview](https://fantuznet.github.io/SDR-revival/) | The box in pictures: maps, clocks and calibration, signals and decoders, experiments and tools, and which radios were tried. The pictures are taken from the pages below at every build, so they never show an old dashboard. Each one shows a chart or a few values that can be read at that size; on a phone they stand in rows to swipe. | `tools/site_screenshots.py --cards` |
 | [Dashboard replay](https://fantuznet.github.io/SDR-revival/dashboard/) | The real sdrbox dashboard, fed a 45 s recording of `sdrbox serve --simulate demo` that starts from a made-up day of traffic and an owner's first evening. All seven themed pages, the Map, Transmit and touch-screen pages, a running live spectrum and the decoders' self-tests. Other buttons change nothing and say so. | `tools/site_day.py`, `tools/site_record.py`, `site/assets/replay.js` |
 | [Real measurements](https://fantuznet.github.io/SDR-revival/measured.html) | Coverage of real antennas on a map and in the dashboard's own 3D view, gain sweeps, clock errors against DAB+, a bladeRF's offset, TETRA and DMR networks, first messages. Every figure is quoted from these docs; a test compares the two. | `site/captures/`, `site/assets/measured.json`, `tools/site_real.py` |
 | [Decoders](https://fantuznet.github.io/SDR-revival/decoders.html) | Every decoder and whether it was proven on a made-up signal, a published recording or a real radio ([support-levels.md](support-levels.md#decoders-on-real-signals)). | `site/decoders.html` |
@@ -91,7 +91,7 @@ python3 -m http.server -d _site 8000         # open http://localhost:8000
 ```
 
 `--no-dashboard` skips the dashboard recording (then sdrbox need not be
-installed). `--pictures` also takes the overview's pictures (about a minute
+installed). `--pictures` also takes the overview's pictures (about two minutes
 more; needs Playwright with Chromium). Without it the overview has no
 pictures. `_site/` is not kept in git.
 

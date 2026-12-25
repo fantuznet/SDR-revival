@@ -204,6 +204,13 @@ def test_sdrbox_knows_the_same_live_experiments():
     assert {n: v[:2] for n, v in INVENT_FEED.items()} == feed
 
 
+def test_self_test_tunes_beside_the_reference_carrier():
+    """Tuned right on the 100 MHz harmonic, the carrier hides under the DC spike (#313)."""
+    from sdrdsp.inventions import live
+
+    assert 50e3 < abs(live.LIVE["radio-check"].freq - 100e6) < 1e6
+
+
 @pytest.mark.parametrize(
     ("name", "kind", "offset"),
     [
@@ -211,13 +218,15 @@ def test_sdrbox_knows_the_same_live_experiments():
         ("echo-tof", "hackrf", 0.0),
         ("dmr", "hackrf", 0.0),
         ("tetra", "rtlsdr", 0.0),
+        ("radio-check", "hackrf", 0.0),
         ("hydrogen", "rtlsdr", None),
     ],
 )
 def test_wideband_spread_signals_are_tuned_centred(monkeypatch, name, kind, offset):
     """GPS (and a DAB block) fill the whole block: tuning a quarter of the rate
     away to dodge the DC spike pushed L1 half out of an RTL-SDR capture. The DMR and
-    TETRA scans would lose the lower channels of the slice."""
+    TETRA scans would lose the lower channels of the slice. The self-test looks for
+    the spike and the image where they belong, around the tuned frequency (#313)."""
     import sdrdsp.sources
     from sdrdsp.devices import parse_spec
     from sdrdsp.inventions import live

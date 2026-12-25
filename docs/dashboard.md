@@ -502,7 +502,9 @@ sensor) over time and across radios and decoders, and links what belongs
 together: an aircraft and its ACARS, one sender heard by several radios,
 hunter bursts a decoder understood, senders always heard together.
 **Fox hunt** is a live level meter with a beep for a hidden transmitter,
-with readings, bearings and where they cross. **Mark** needs something to
+with readings, bearings and where they cross. A
+[KrakenSDR or Doppler unit](tracks.md#bearings-from-a-direction-finder) can
+take the bearings by itself. **Mark** needs something to
 save: a meter level, a bearing, a position or a note. The live **Decoded** feed
 shows each decode's sender, level, radio, frequency and how often it was
 heard. All three: [tracks.md](tracks.md).
@@ -716,7 +718,9 @@ report (Markdown)** to export recent results. See
 Under **Spectrum & RF → Clock reference**, choose **Probe** beside a
 receiver or **Probe idle radios**. The dashboard shows the expected
 clock, available evidence, reading time and any reason a probe was skipped.
-After a radio is plugged in again, its state is unknown until the next probe.
+After a radio is plugged in again, its state is unknown until the next
+reading. A free HackRF or Airspy is read by itself after about 20 seconds, a
+bladeRF when you press **Probe**.
 With editing enabled, save the expected clock after a successful probe.
 The firmware selects the physical input. The GPSDO section reports gpsd,
 PPS and USB observations separately. **Measured against DAB+** shows each
@@ -801,7 +805,7 @@ many areas, how much of this map they cover and how old the data is.
   and the request tells it where the box is).
 - **Swiss radio and TV transmitters**, **Swiss mobile base stations** and
   **Austrian radio and TV transmitters**, offered for maps in these
-  countries, download OFCOM's and RTR's public
+  countries, download the regulators' public
   [registers](rf-map.md#official-registers) once: real channels and powers
   instead of guesses. The whole file is fetched, so the server does not
   learn which part interests you.
@@ -1197,7 +1201,7 @@ pages open in a LAN browser cannot drive the dashboard.
 | `POST /api/calibration/measure`, `POST /api/calibration/apply` | measure DAB or a continuous carrier, apply a verified correction with station editing enabled |
 | `GET /api/calibration/history.json` | download recent clock history, including GPS |
 | `POST /api/calibration/noise`, `GET /api/calibration/report.md` | run an antenna sweep or download a recent Markdown report |
-| `GET /api/clock`, `POST /api/clock/probe` | review last readings or probe idle radios. Add `?device=airspy` to the probe for a single configured receiver |
+| `GET /api/clock`, `POST /api/clock/probe` | review last readings or probe idle radios. Add `?device=airspy` to the probe for a single configured receiver, `?stale=true` to leave out what was read in the last 10 minutes |
 | `POST /api/clock/expectation` | save a recently probed receiver's [expected clock](clock-reference.md#set-the-expected-clock) with editing enabled |
 | `GET /api/tdoa?last=` | TDOA nodes, references, hunt state and the latest fixes ([TDOA](tdoa.md#hunt-mode-and-the-live-map)) |
 | `POST /api/tdoa/hunt?on=true` / `false`, `POST /api/tdoa/run` | start or stop hunt mode, one fix now |
@@ -1220,7 +1224,7 @@ pages open in a LAN browser cannot drive the dashboard.
 | `POST /api/rfmap/terrain/cancel`, `POST /api/rfmap/cancel` | stop a terrain download or map calculation, respectively |
 | `GET /api/rfmap/radios`, `POST /api/rfmap/measure`, `GET /api/rfmap/measurements.csv` | measured points: radios for a reading, one reading here, every reading as CSV ([Measured points](#measured-points-a-real-survey)) |
 | `GET /api/rfmap/data`, `POST /api/rfmap/fetch`, `POST /api/rfmap/import?kind=`, `DELETE /api/rfmap/data/{name}`, `GET /api/rfmap/query` | the RF map's open data: what is kept, get an area once, import a file, forget, the Overpass query for an offline box ([Open data for the area](#open-data-for-the-area)) |
-| `POST /api/rfmap/register` `{"id"}` | download an official transmitter register (`ch-broadcast`, `ch-mobile`, `at-broadcast`) once ([registers](rf-map.md#official-registers)) |
+| `POST /api/rfmap/register` `{"id"}` | download an official transmitter register (`ch-broadcast`, `ch-mobile`, `at-broadcast`, `fr-transmitters`) once ([registers](rf-map.md#official-registers)) |
 | `POST /api/rfmap/place` `{"name"}` | find a place by name with OpenStreetMap's Nominatim, at most one question a second. Only the name is sent |
 | `GET /api/rfmap/wifi`, `POST /api/rfmap/wifi` | can the box's WiFi card count networks; count now and keep the number ([WiFi](#wifi-counted-not-guessed)) |
 | `GET`, `POST`, `DELETE /api/rfmap/wigle` | is a WiGLE account remembered; ask WiGLE for this map's counts; forget the account |

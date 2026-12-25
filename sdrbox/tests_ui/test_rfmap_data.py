@@ -44,7 +44,7 @@ def test_official_register_for_this_country_only(rf, server):
         asked.append(route.request.post_data_json)
         folder.mkdir(exist_ok=True)
         (folder / "register_ch-broadcast.json").write_text(
-            json.dumps({**SITE, "time": time.time()})
+            json.dumps({"time": time.time(), **SITE})
         )
         got = {"id": "ch-broadcast", "sites": 1, "emitters": 1}
         route.fulfill(json={"register": got, "registers": [], "areas": [], "imports": {}})
@@ -218,3 +218,21 @@ def test_says_when_the_calculation_was_stopped_elsewhere(server):
         pg.locator("#rm-go").click()
         expect(pg.locator("#rm-card")).to_contain_text("Stopped from another page")
         expect(pg.locator("#rm-card")).to_contain_text("press Show")
+
+
+def test_a_register_that_a_person_downloads_opens_the_import(rf, server):
+    folder = server["stations"].parent / "rfmap"
+    folder.mkdir(exist_ok=True)
+    british = {**SITE, "id": "gb-radio", "time": time.time()}
+    (folder / "register_gb-radio.json").write_text(
+        json.dumps({k: british[k] for k in ("id", "time", "sites", "emitters")})
+    )
+    rf.reload()
+    show(rf, "#rm-card")
+    button = rf.locator("#rm-registers button[data-by-hand=ofcom]")
+    expect(button).to_have_count(1, timeout=30000)
+    expect(rf.locator("#rm-registers button[data-register=gb-radio]")).to_have_count(0)
+    expect(rf.locator("#rm-import")).to_be_hidden()
+    button.click()
+    expect(rf.locator("#rm-import-kind")).to_have_value("ofcom")
+    expect(rf.locator("#rm-import-file")).to_be_focused()

@@ -363,6 +363,8 @@ class DirewolfLines:
                 level["fixed"] = m["fix"].strip()
             self._pending = (self.clock(), level)
             return None
+        if line.startswith("Audio input level is too "):
+            return None  # printed between the level and its frame, above 110 and below 5
         pending, self._pending = self._pending, None
         frame = parse_direwolf(line)
         if frame is None:

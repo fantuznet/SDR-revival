@@ -104,7 +104,7 @@ def test_overview_links_every_demo(open_page, site):
         if name in build["pictures"]:
             shown.scroll_into_view_if_needed()
             pg.wait_for_function(
-                'n => document.querySelector(`img[data-card="${n}"]`).naturalWidth > 400', arg=name
+                'n => document.querySelector(`img[data-card="${n}"]`).naturalWidth > 300', arg=name
             )
         else:
             expect(shown).to_be_hidden()
@@ -123,6 +123,26 @@ def test_own_pages_fit_a_phone(open_page, page):
     # Another phone, another font: some are a good deal wider.
     pg.add_style_tag(content="body { letter-spacing: 1px }")
     assert pg.evaluate("document.documentElement.scrollWidth") <= 390
+
+
+def test_front_page_stays_short_on_a_phone(open_page):
+    """Its pictures stand side by side in rows to swipe, each wide enough to read (#316)."""
+    pg = open_page("index.html")
+    pg.set_viewport_size({"width": 390, "height": 844})
+    # CI's font is wider than most: test with a wide one everywhere.
+    pg.add_style_tag(content="body { font-family: 'DejaVu Sans' !important; letter-spacing: 1px }")
+    pg.evaluate(
+        "document.querySelectorAll('[data-card]').forEach((i) => { i.src = 'assets/icon.svg'; })"
+    )
+    assert pg.evaluate("document.documentElement.scrollWidth") <= 390
+    assert pg.evaluate("document.documentElement.scrollHeight") < 8000
+    rows = pg.locator(".row")
+    assert rows.count() == 5
+    for i in range(5):
+        wide, inside, card = rows.nth(i).evaluate(
+            "e => [e.scrollWidth, e.clientWidth, e.querySelector('img').clientWidth]"
+        )
+        assert wide > inside and card >= 250
 
 
 def test_measured_page_shows_the_real_radios(open_page, site):
@@ -253,6 +273,10 @@ def test_dashboard_replay_is_the_real_page(open_page):
     assert pg.locator("#devices .card").count() >= 5
     expect(pg.locator("#stations tr").nth(3)).to_be_visible()
     expect(pg.locator("#feed .msg").first).to_be_visible()
+    # The GPS receiver shows the recorded (simulated) fix (#317).
+    expect(pg.locator("#gnss-result")).to_contain_text("satellites in fix")
+    expect(pg.locator("#gnss-result")).to_contain_text("Simulated")
+    expect(pg.locator("#gnss-radio option").nth(1)).to_be_attached()
     # Buttons only say that this is a replay.
     pg.locator("#stations button", has_text="Stop").first.click()
     expect(pg.locator("#replay-notice")).to_be_visible()

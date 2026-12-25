@@ -41,11 +41,9 @@ def _registers(opts: dict) -> list[dict]:
     from ..rfmap import registers
 
     folder = opts.get("registers")
-    return [
-        e
-        for e in registers.emitters(Path(folder) if folder else Store(None).dir / "rfmap")
-        if e.get("stations")
-    ]
+    return registers.emitters(
+        Path(folder) if folder else Store(None).dir / "rfmap", lambda e: bool(e.get("stations"))
+    )
 
 
 def demo(seed: int = 1) -> dict:

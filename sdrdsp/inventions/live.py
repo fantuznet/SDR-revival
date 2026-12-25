@@ -150,7 +150,14 @@ LIVE: dict[str, Live] = {
     "faraday": Live(
         "iq", 145.9e6, 48000, 600, hint="a cubesat beacon with a linear antenna, one pass"
     ),
-    "radio-check": Live("iq", 100e6, 2.5e6, 2, hint="a clean carrier off-centre (GPSDO harmonic)"),
+    "radio-check": Live(  # the DC spike and the image are what it looks for
+        "iq",
+        99.8e6,
+        2.5e6,
+        2,
+        hint="a clean carrier off-centre (GPSDO harmonic at 100 MHz: --set ref=100e6)",
+        centred=True,
+    ),
     "talk-o-meter": Live("iq", 98e6, 250e3, 30, hint="an FM broadcast station centred"),
     "band-music": Live("iq", 98e6, 2.5e6, 10, hint="a 2.5 MHz slice of a busy band"),
     # -- text lines from a decoder or a sweep --------------------------------

@@ -44,3 +44,45 @@ def test_review_snapshot_and_placement_do_not_arm(page, server):  # noqa: F811
     expect(page.locator("#audit-save")).to_be_disabled()
     expect(page.locator("#armed")).to_be_hidden()
     assert not posts
+
+
+def test_armed_request_can_be_looked_at_before_it_is_sent(page, server):  # noqa: F811
+    log_in(page)
+    posts = []
+    page.on("request", lambda r: posts.append(r.url) if r.method == "POST" else None)
+    row = [-100] * 160
+    row[80] = 0
+    answer = {
+        "seconds": 10.0, "peak_dbfs": -3.1, "mean_dbfs": -6.4, "occupied_hz": 305,
+        "planned_hz": 500, "outside_db": -37.6, "strongest_outside_hz": -269, "images_db": -90.5,
+        "spectrum": {"from_hz": -4968.75, "step_hz": 62.5, "db": row}, "waterfall": [row] * 20,
+    }  # fmt: skip
+
+    def preview(route):
+        arm_id = route.request.post_data_json["arm_id"]
+        route.fulfill(json={"arm_id": arm_id, "preview": answer, "below_most_db": 53.4})
+
+    page.route("**/api/tx/preview", preview)
+    page.goto(server["url"] + "/tx")
+    page.select_option("#t-mode", "cw")
+    page.fill("#t-freq", "432.5")
+    page.check("#t-dummy")
+    page.click("#arm")
+    expect(page.locator("#armed")).to_be_visible(timeout=30000)
+    expect(page.locator("#look")).to_be_hidden()
+    page.click("#look-run")
+    expect(page.locator("#look")).to_be_visible()
+    text = page.locator("#look-text")
+    for words in ("305 Hz", "500 Hz", "37.6 dB", "53.4 dB below", "first 10 s"):
+        expect(text).to_contain_text(words)
+    lit = """() => { const c = document.getElementById("look-wf"), d = c.getContext("2d")
+      .getImageData(80, 5, 1, 1).data; return [c.width, c.height, d[0] + d[1] + d[2]]; }"""
+    width, height, light = page.evaluate(lit)
+    assert (width, height) == (160, 20) and light > 500
+    # Changing the form drops the request and what was drawn for it.
+    page.fill("#t-freq", "432.6")
+    expect(page.locator("#armed")).to_be_hidden()
+    page.click("#arm")
+    expect(page.locator("#armed")).to_be_visible(timeout=30000)
+    expect(page.locator("#look")).to_be_hidden()
+    assert not any("/fire" in url for url in posts)

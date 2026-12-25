@@ -601,6 +601,26 @@
     }
   }
 
+  // Where a weather balloon will come down (landing.py): the way, a cross and how sure it is.
+  // It starts from the newest point, so it has no place in a replay.
+  const landingOf = (it) => replay == null && it.tr.landing;
+  const clock = (t) => new Date(t * 1000).toLocaleTimeString([], {hour: "2-digit", minute: "2-digit"});
+  function drawLandings(list) {
+    for (const it of list) {
+      const l = landingOf(it);
+      if (!l) continue;
+      const x = sx(l.lon), y = sy(l.lat);
+      ctx.save();
+      ctx.strokeStyle = ctx.fillStyle = LAYERS[it.layer].colour; ctx.lineWidth = 2;
+      ctx.setLineDash([6, 4]); pathLatLon(l.path, false); ctx.stroke();
+      ctx.setLineDash([]); pathLatLon(circle(l.lat, l.lon, l.radius_km, 60), true); ctx.lineWidth = 1; ctx.stroke();
+      ctx.globalAlpha = 0.12; ctx.fill(); ctx.globalAlpha = 1; ctx.lineWidth = 2.5;
+      ctx.beginPath(); ctx.moveTo(x - 6, y - 6); ctx.lineTo(x + 6, y + 6); ctx.moveTo(x + 6, y - 6); ctx.lineTo(x - 6, y + 6); ctx.stroke();
+      ctx.restore();
+      if (over.labels) label(x, y, `lands about ${clock(l.time)}`);
+    }
+  }
+
   function drawNodes() {
     if (!on.nodes) return;
     const list = nodes.length ? nodes : home ? [{name: "this box", kind: "box", lat: home[0], lon: home[1]}] : [];
@@ -636,6 +656,7 @@
     drawSats();
     drawWspr();
     drawTracks(list);
+    drawLandings(list);
     const span = +(traffic?.window || 3600);
     for (const it of list.sort((a, b) => b.age - a.age)) {
       const x = sx(it.p[2]), y = sy(it.p[1]);
@@ -721,6 +742,7 @@
       <dl>${field("Name / text", esc(tr.label))}${field("Reported by", esc(tr.sender))}
       ${field("Last position", ago(it.age) + (it.age > LAYERS[it.layer].stale ? ' <strong class="warn-text">stale</strong>' : ""))}${field("Position", `${p[1].toFixed(5)}, ${p[2].toFixed(5)} (${locator(p[1], p[2])})`)}
       ${field("From the box", from)}${field("Altitude", p[3] != null ? `${Math.round(p[3])} m` : tr.ground ? "on the ground" : null)}
+      ${landingOf(it) ? field("Expected landing", `${tr.landing.lat.toFixed(4)}, ${tr.landing.lon.toFixed(4)}, within ${tr.landing.radius_km} km, about ${clock(tr.landing.time)}${Number.isFinite(tr.landing.km) ? `<br>${tr.landing.km} km, ${tr.landing.bearing}° from the box` : ""}${tr.landing.burst_m ? `<br>if it bursts at ${Math.round(tr.landing.burst_m / 1000)} km` : ""}`) : ""}
       ${field("Speed", tr.speed_kmh != null ? `${Math.round(tr.speed_kmh)} km/h` : null)}${field("Course", Number.isFinite(tr.course) ? `${tr.course}°` : null)}
       ${field("Heard", tr.layer === "aprs" ? (tr.digipeated ? "through a digipeater" : "direct") : null)}
       ${field("Squawk", esc(tr.squawk))}${field("Ship type", esc(tr.shiptype_text))}${field("Destination", esc(tr.destination))}

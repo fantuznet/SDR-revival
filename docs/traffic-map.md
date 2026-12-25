@@ -78,6 +78,15 @@ check the time window, replay slider and filter. Busy windows can leave
 out older decodes. The map skips invalid coordinates and the decoder's
 zero latitude, zero longitude placeholder.
 
+### Weather balloons
+
+A [balloon](inventions.md#radiosonde) that climbs or falls also shows where it
+is expected to land: a dashed line, a cross and a circle that holds the likely
+landings, with the place, the time and the distance from the box in the
+details. The forecast uses the winds the balloon met itself, needs 1 km of
+climb or fall to begin, and is not shown in a replay.
+[How it is worked out](inventions.md#radiosonde), and what it does not know.
+
 ## Data
 
 The positions come from the message store (kept 30 days by default,
@@ -125,9 +134,12 @@ use it too. Track IDs use the decoder kind, so ACARS tracks on the
 `other` layer have the prefix `acars:`. APRS objects use `aprs:obj:`
 followed by the object name.
 
+A weather balloon can also have `landing`: `{lat, lon, radius_km, time, phase,
+path: [[lat, lon], ...], burst_m, km, bearing}`, where `burst_m` is the height
+assumed for the burst while it climbs, and `km` and `bearing` start at the box.
+
 ## Ideas not built yet
 
-- A landing prediction for [weather balloons](inventions.md#radiosonde).
 - FT8 / FT4 spots from WSJT-X's `ALL.TXT`, drawn like WSPR.
 - Meshtastic and LoRa APRS nodes.
 - APRS-IS or other internet sources as a second, clearly marked layer.

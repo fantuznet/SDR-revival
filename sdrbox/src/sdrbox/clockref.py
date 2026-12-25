@@ -24,12 +24,18 @@ time while the radio is busy. A reading from before the radio was last plugged
 in says nothing about now: it becomes `unknown`. Each reading is compared with
 the stations file's `clock:` for that radio.
 
+The dashboard also reads an idle HackRF or Airspy by itself, once after each
+time it was plugged in (ClockExtension.watch_once), and when its panel is
+opened and the last reading is over ten minutes old. A bladeRF needs a loaded
+FPGA for that, so it is only read with Probe.
+
 GPSDO information (gpsd, kernel PPS, known USB devices) comes from gpsdo.py.
 
     sdrbox clock                     probe idle radios, then report
     sdrbox clock --cached            report the last readings, open nothing
     GET  /api/clock                  last readings, GPSDO status (opens no radio)
     POST /api/clock/probe            probe the idle configured radios now
+                                     (?stale=true: only those with an old reading)
     POST /api/gpsdo/telemetry        passive satellite sample or one receiver poll (--allow-edit)
     POST /api/gpsdo/settings         change a Leo Bodnar GPS clock's outputs (--allow-edit)
     POST /api/gpsdo/identify         blink one of its output LEDs (--allow-edit)
@@ -39,6 +45,7 @@ from __future__ import annotations
 
 import contextlib
 import json
+import logging
 import os
 import re
 import subprocess
@@ -59,6 +66,8 @@ from .leases import Lease
 from .paths import native
 from .processio import run_control
 
+log = logging.getLogger(__name__)
+
 STATES = {
     "external": "external reference selected",
     "present": "input signal present, source unconfirmed",
@@ -78,6 +87,11 @@ TELEMETRY_INTERVAL = 5.0  # seconds between interactive samples across all clock
 HEALTH_MAX_AGE = 7 * 86400  # older readings are not judged by the health check
 OWNER = "clock reference probe"
 PROBE_BUDGET = 60.0  # seconds for all vendor commands in one dashboard request
+AUTO_KINDS = ("hackrf", "airspy")  # a bladeRF needs a loaded FPGA: Probe only
+AUTO_EVERY = 10.0  # seconds between two looks at what is plugged in
+AUTO_SETTLE = 20.0  # seconds a radio is on USB before it is read by itself
+AUTO_TRIES = 2  # per plug-in, when the first reading fails
+AUTO_MAX_AGE = 600.0  # opening the panel reads idle radios again after this long
 
 LIMITS = {
     "hackrf": (
@@ -740,6 +754,7 @@ class ClockExtension(Extension):
         now: Callable[[], float] = time.time,
         gpsdo_conf: bodnar.GpsdoConf | None = None,
         gpsdo_valid: bool = True,
+        watch: bool = True,
         bodnar_reader: Callable[[], list[dict]] = bodnar.snapshot,
         bodnar_finder: Callable[[], list[bodnar.DeviceInfo]] = bodnar.find,
         bodnar_opener: bodnar.Opener = bodnar.HidrawTransport,
@@ -773,6 +788,12 @@ class ClockExtension(Extension):
         self._state_lock = threading.Lock()
         self.last_probe: float | None = None
         self._observations: dict[str, tuple[Device, float | None, dict]] = {}
+        self.watch = watch
+        self._stop = threading.Event()
+        self._watcher: threading.Thread | None = None
+        self._plugs: dict[str, float] = {}  # plug-ins the inventory was refreshed for
+        self._idle: set[str] = set()  # unread and idle at the last look
+        self._tried: dict[str, tuple[float, int]] = {}  # plug-in time and tries, per radio
 
     # -- wiring ----------------------------------------------------------------
     def attach(self, manager: Any) -> None:
@@ -784,6 +805,31 @@ class ClockExtension(Extension):
         checks = getattr(manager, "health_checks", None)
         if checks is not None:
             checks.append(self.health)
+
+    def start(self) -> None:
+        if not self.watch or self.is_simulated():
+            return
+        self._watcher = threading.Thread(target=self._watch, name="clock-watch", daemon=True)
+        self._watcher.start()
+
+    def stop(self) -> None:
+        self._stop.set()
+        if self._watcher is None:
+            return
+        with self._state_lock:
+            key = self._leased
+        if key is not None:
+            self.give_way(key, "sdrbox stops")
+        self._watcher.join(timeout=2)
+
+    def _watch(self) -> None:
+        while not self._stop.wait(AUTO_EVERY):
+            try:
+                self.watch_once()
+            except ClockError:
+                pass  # a probe is running: the next look sees its result
+            except Exception as exc:
+                log.warning("reading a clock input by itself failed: %s", exc)
 
     def is_simulated(self) -> bool:
         if self.simulated is not None:
@@ -968,21 +1014,103 @@ class ClockExtension(Extension):
         return rep
 
     # -- probing ---------------------------------------------------------------
-    def probe(self, device: str | None = None) -> dict:
+    def probe(self, device: str | None = None, *, stale: bool = False) -> dict:
+        """Read the idle radios now, one of them, or only those with an old reading."""
+        only = None
+        if stale:
+            # Asked for by the page, not by a person: nothing to do is no error.
+            only = [] if self.is_simulated() else self._unread(AUTO_MAX_AGE)
+            only = [name for name in only if device in (None, name)]
+            if not only or self._probe_lock.locked():
+                return self.view()
+        return self.view(self._probe(device, only))
+
+    def _probe(
+        self, device: str | None, only: list[str] | None = None
+    ) -> dict[tuple[str, Device], Reading]:
         if self.is_simulated():
             raise ClockError("simulated radios: there is nothing to probe")
         if not self._probe_lock.acquire(blocking=False):
             raise ClockError("a probe is already running")
         try:
-            fresh = self._probe_idle(device)
+            return self._probe_idle(device, only)
         finally:
             self._probe_lock.release()
-        return self.view(fresh)
 
-    def _probe_idle(self, device: str | None) -> dict[tuple[str, Device], Reading]:
+    def _unread(self, max_age: float | None = None) -> list[str]:
+        """Idle radios that no reading describes as they are now. Opens none.
+
+        Never read, read before they were last plugged in, or longer than
+        `max_age` seconds ago."""
+        now, since, cached = self.now(), self._plugged_in(), self.cache.load()
+        out = []
+        for name, r in self._radios():
+            dev = r.device
+            if r.spec.match["driver"] not in AUTO_KINDS or dev is None or self._busy(r):
+                continue
+            if dev.remote or dev.get("node") or dev.serial_fallback:
+                continue
+            key = f"{dev.driver}:{norm_serial(dev.serial)}"
+            old = cached.get(key)
+            if (
+                old is None
+                or old["checked"] < since.get(key, 0)
+                or (max_age is not None and not 0 <= now - old["checked"] <= max_age)
+            ):
+                out.append(name)
+        return out
+
+    def watch_once(self) -> list[str]:
+        """Read radios that were plugged in since their last reading.
+
+        A radio must stay idle from one look to the next, so that one just freed
+        for something else is left alone. Returns the radios that were read."""
+        now = self.now()
+        plugs = {
+            key: at
+            for key, at in self._plugged_in().items()
+            if key.split(":")[0] in AUTO_KINDS and now - at >= AUTO_SETTLE
+        }
+        radios = self._radios()
+        if any(abs(at - self._plugs.get(key, 0)) > 5 for key, at in plugs.items()) and any(
+            r.device is None and r.spec.match["driver"] in AUTO_KINDS for _, r in radios
+        ):
+            self.manager.refresh()  # else the next health check finds it, minutes later
+        self._plugs = plugs
+        idle, ready = set(), []
+        for name in self._unread():
+            dev = self.manager.resolved[name].device
+            if dev is None:
+                continue
+            key = f"{dev.driver}:{norm_serial(dev.serial)}"
+            at = self._plugged_in().get(key, 0.0)
+            before, tries = self._tried.get(key, (at, 0))
+            if abs(before - at) > 5:
+                tries = 0  # plugged in again since
+            if tries >= AUTO_TRIES or now - at < AUTO_SETTLE:
+                continue
+            idle.add(name)
+            if name in self._idle:
+                self._tried[key] = (at, tries + 1)
+                ready.append(name)
+        self._idle = idle
+        if not ready:
+            return []
+        return sorted(name for name, _ in self._probe(None, ready))
+
+    def _probe_idle(
+        self, device: str | None, only: list[str] | None = None
+    ) -> dict[tuple[str, Device], Reading]:
         from .leases import DeviceBusy
 
-        targets = [(n, r) for n, r in self._radios() if device is None or n == device]
+        def wanted():
+            return [
+                (n, r)
+                for n, r in self._radios()
+                if device in (None, n) and (only is None or n in only)
+            ]
+
+        targets = wanted()
         if device is not None and not targets:
             raise ClockError("Select a configured radio with a clock input.", 404)
         # A failed retry must revoke the old edit window even if discovery,
@@ -1000,7 +1128,7 @@ class ClockExtension(Extension):
             # If looking again fails, the old list stands and the radio is skipped.
             with contextlib.suppress(Exception):
                 self.manager.refresh()
-            targets = [(n, r) for n, r in self._radios() if device is None or n == device]
+            targets = wanted()
         deadline = time.monotonic() + PROBE_BUDGET
         usb = fw.usb_devices(self.sysfs)
         previous = self.cache.load()
@@ -1347,9 +1475,9 @@ class ClockExtension(Extension):
             return self.view()
 
         @app.post("/api/clock/probe")
-        def clock_probe(device: str | None = None) -> dict:
+        def clock_probe(device: str | None = None, stale: bool = False) -> dict:
             try:
-                return self.probe(device)
+                return self.probe(device, stale=stale)
             except ClockError as exc:
                 raise HTTPException(exc.status, exc.detail) from None
 
@@ -1386,6 +1514,14 @@ class ClockExtension(Extension):
                 raise HTTPException(exc.status, exc.detail) from None
 
 
+def add_serve_args(parser) -> None:
+    parser.add_argument(
+        "--no-clock-watch",
+        action="store_true",
+        help="do not read the clock input of an idle HackRF or Airspy after it is plugged in",
+    )
+
+
 def make_extension(args, config, manager) -> ClockExtension:
     try:
         target = gpsdo.parse(config.sections.get("gpsd") if config else None)
@@ -1403,5 +1539,10 @@ def make_extension(args, config, manager) -> ClockExtension:
     except ValueError:
         conf, valid = None, False  # keep diagnostics available, never enable unguarded writes
     return ClockExtension(
-        manager, target, stations_file=stations_file, gpsdo_conf=conf, gpsdo_valid=valid
+        manager,
+        target,
+        stations_file=stations_file,
+        gpsdo_conf=conf,
+        gpsdo_valid=valid,
+        watch=not getattr(args, "no_clock_watch", False),
     )
