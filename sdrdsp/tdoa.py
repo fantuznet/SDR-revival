@@ -388,12 +388,12 @@ def _place(name: str, d: dict) -> Place:
         raise ValueError(f"{name}: missing {exc.args[0]}") from None
 
 
-def load_setup(path) -> Setup:
+def load_setup(path, least: int = 3) -> Setup:
     with open(path, "rb") as fh:
         raw = tomllib.load(fh)
     nodes = [_place(k, v) for k, v in (raw.get("nodes") or {}).items()]
-    if len(nodes) < 3:
-        raise ValueError(f"{path}: TDOA needs at least 3 nodes, found {len(nodes)}")
+    if len(nodes) < least:
+        raise ValueError(f"{path}: this needs at least {least} nodes, found {len(nodes)}")
     refs = [_place(k, v) for k, v in (raw.get("references") or {}).items()]
     t = raw.get("target")
     target = None

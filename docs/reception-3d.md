@@ -77,7 +77,9 @@ echo, from [`prop reflectors`](propagation.md).
 
 One receiver cannot prove a reflection. It measures a level, not a direction
 or a delay, so the panel says what fits and what does not. Aircraft differ in
-transmit power by several dB, which is why the limit is 10 dB.
+transmit power by several dB, which is why the limit is 10 dB. Two receivers
+can prove one, by the arrival time
+([tdoa.md](tdoa.md#prove-a-reflection)).
 
 ## Cut through one direction
 

@@ -25,6 +25,11 @@ cut one: [docs/releasing.md](docs/releasing.md).
   off a listener, and a gain changed in OpenWebRX+'s own settings stays
   ([docs/openwebrx-devices.md](docs/openwebrx-devices.md#gain),
   [#330](https://github.com/fantuznet/SDR-revival/issues/330)).
+- **`sdrdsp adsb-sync echoes`** finds aircraft that one of two receivers heard by a
+  longer way than the straight line, from the arrival times, and says how much
+  longer. This proves a reflection, which one receiver cannot. Tested on made-up
+  flights ([docs/tdoa.md](docs/tdoa.md#prove-a-reflection),
+  [#275](https://github.com/fantuznet/SDR-revival/issues/275)).
 - **A weekly check for newer base images** of Raspberry Pi OS, Ubuntu and Debian
   opens an issue with the new file name and checksum
   ([image/README.md](image/README.md#updating-the-pins),
