@@ -369,6 +369,8 @@ frequency and resumes them afterwards (the TX guard,
 [docs/rf-frontend.md](docs/rf-frontend.md#transmitting-in-the-same-box)).
 The dashboard's TX page runs the same `tx-test` behind a token login, an arm
 and confirm step and a STOP button ([docs/transmit.md](docs/transmit.md)).
+`tx-test --preview`, or **Preview the signal** on that page, works out the
+signal's spectrum and width first and sends nothing.
 
 ## Status
 

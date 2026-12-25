@@ -2,8 +2,10 @@
 
 import http.server
 import os
+import sys
 import threading
 import time
+import urllib.request
 from types import SimpleNamespace
 
 import pytest
@@ -203,6 +205,21 @@ def test_the_page_over_http(quick, served, monkeypatch):
         dirfinder.fetch("http://127.0.0.1:1/x")
 
 
+def test_a_page_slower_than_the_window_is_still_read_twice(quick):
+    # One look only says what was there before: it can never be a bearing.
+    get = pages(page(1), page(2))
+    assert dirfinder.take(KRAKEN, FREQ, HOME, seconds=0, get=get)["bearing"] == 120.0
+
+
+def test_the_certificates_are_loaded_once(quick, served, monkeypatch):
+    built, real = [], urllib.request.build_opener
+    monkeypatch.setattr(urllib.request, "build_opener", lambda *a: built.append(1) or real(*a))
+    dirfinder._opener.cache_clear()
+    for _ in range(3):
+        dirfinder.fetch(f"http://{served.address}/")
+    assert len(built) == 1
+
+
 @pytest.fixture
 def port():
     pty = pytest.importorskip("pty")
@@ -244,7 +261,10 @@ def test_a_doppler_unit_with_a_gps_while_driving(port):
 
 
 def test_a_missing_or_wrong_port(tmp_path):
-    for path, why in (("/dev/ttyNOSUCH9", "Cannot open"), ("/dev/null", "no serial port")):
+    refused = [("/dev/ttyNOSUCH9", "Cannot open"), ("/dev/null", "no serial port")]
+    if sys.platform == "win32":  # the box says so there, whatever the port
+        refused = [("/dev/ttyUSB0", "needs Linux")]
+    for path, why in refused:
         with pytest.raises(dirfinder.FinderError, match=why):
             dirfinder.take(dirfinder.parse({"serial": path}), FREQ, HOME, seconds=0.1)
 

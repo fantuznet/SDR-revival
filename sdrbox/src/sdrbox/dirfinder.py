@@ -25,6 +25,7 @@ Read only: nothing is sent to the unit.
 
 from __future__ import annotations
 
+import functools
 import math
 import os
 import re
@@ -219,11 +220,16 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
         return None
 
 
+@functools.cache
+def _opener() -> urllib.request.OpenerDirector:
+    """No proxy, no redirect. Kept: a new one loads the system's certificates every time."""
+    return urllib.request.build_opener(urllib.request.ProxyHandler({}), _NoRedirect)
+
+
 def fetch(url: str) -> str:
-    """The page, from the address in the stations file only: no proxy, no redirect."""
-    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), _NoRedirect)
+    """The page, from the address in the stations file only."""
     try:
-        with opener.open(url, timeout=HTTP_TIMEOUT) as answer:
+        with _opener().open(url, timeout=HTTP_TIMEOUT) as answer:
             data = answer.read(MAX_PAGE + 1)
     except urllib.error.HTTPError as exc:
         exc.close()
@@ -243,6 +249,7 @@ def _kraken_samples(
     # The page keeps its last lines when the signal is gone, and its clock may
     # be off. Only what changes while we look was just received.
     seen: dict[float, float] | None = None
+    # So one look is never enough, however slow the page is.
     end = time.monotonic() + seconds
     others: list[float] = []
     while True:
@@ -262,8 +269,9 @@ def _kraken_samples(
                         best["lon"] if placed else None,
                     )
                 )
+        last = seen is not None and time.monotonic() >= end
         seen = {r["freq"]: r["stamp"] for r in rows}
-        if time.monotonic() >= end or stop.wait(POLL):
+        if last or stop.wait(POLL):
             break
     if not out and others:
         tuned = ", ".join(f"{f / 1e6:.4f}" for f in others[:4])
