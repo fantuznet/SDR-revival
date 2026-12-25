@@ -66,8 +66,9 @@ jobs:
       - name: Every demo on many random scenes
         env:
           SEEDS: ${{ inputs.seeds || 300 }}
+          OPENBLAS_NUM_THREADS: 1  # one process per core instead
         run: |
-          python scripts/ci/invent_soak.py --seeds "$SEEDS" \
+          python scripts/ci/invent_soak.py --seeds "$SEEDS" --jobs "$(nproc)" \
             --summary "$GITHUB_STEP_SUMMARY" --json soak.json
       - name: Keep the results
         if: always()
