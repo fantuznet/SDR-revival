@@ -217,7 +217,8 @@ file…**:
 1. **This box's WiFi card.** The box asks NetworkManager (`nmcli`) or `iw`
    what the card hears and keeps the number at the box's position, this
    device's position or a place you click. It sends nothing over the
-   network, though the card itself may look for networks to answer.
+   network, though the card itself may look for networks to answer
+   ([allow it to](#let-the-card-look-again)).
 2. **A WiGLE export** from the phone app, packed (`.csv.gz`) or plain. Each
    network counts once, where it was heard strongest.
 3. **Your WiGLE account.** The box asks wigle.net for the total in each of
@@ -238,6 +239,25 @@ box** saves a new account only after WiGLE answers at least one tile request.
 If every tile came from the cache, any existing account stays unchanged.
 Only the sdrbox user can read `/var/lib/sdrbox/wigle.json`
 (`$SDRBOX_WIGLE_FILE`). Backups exclude it. **Forget the account** deletes it.
+
+#### Let the card look again
+
+NetworkManager lets people who are logged in at the box start a scan, and no
+service. sdrbox then counts the card's last list and says that it is some minutes
+old. A list with only the network the box is connected to is refused, because it
+says nothing about the place. To let sdrbox start a scan:
+
+```sh
+sudo tee /etc/polkit-1/rules.d/50-sdrbox-wifi.rules >/dev/null <<'EOF'
+polkit.addRule(function (action, subject) {
+  if (action.id === "org.freedesktop.NetworkManager.wifi.scan" && subject.user === "sdr")
+    return polkit.Result.YES;
+});
+EOF
+```
+
+The rule allows this one action. Without NetworkManager (`iw` only) the kernel
+lists what the card heard in the last half minute, and only root can start a scan.
 
 The card count and the WiGLE account are tested with saved answers, and not yet
 on a real card or account

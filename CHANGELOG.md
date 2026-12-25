@@ -266,6 +266,14 @@ cut one: [docs/releasing.md](docs/releasing.md).
 - **rtl_433 on Windows** cannot read samples from another program. A sensor
   station on a bladeRF and the live sensor census say so now instead of hearing
   nothing.
+- **WiFi count of the RF map** no longer takes the card's old list for a new one.
+  `nmcli` shows the old list without a word when a service asks for a scan. The
+  panel now says so, and refuses a list with only the box's own network
+  ([docs/rf-map.md](docs/rf-map.md#let-the-card-look-again),
+  [#276](https://github.com/fantuznet/SDR-revival/issues/276)).
+- **Kiosk map**: 50 aircraft are drawn about three times faster, because trail points
+  that fall on the same pixel are left out
+  ([#337](https://github.com/fantuznet/SDR-revival/issues/337)).
 - **ADS-B in OpenWebRX+ on a bladeRF or HackRF** no longer has the radio's own DC
   offset in its channel: the band samples faster, with the centre beside it. A
   bladeRF 1 also removes the offset before a recording with `sdr-record`. Both

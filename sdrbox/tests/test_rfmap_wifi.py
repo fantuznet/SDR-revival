@@ -71,24 +71,68 @@ class Tools:
 
 def test_networkmanager_counts_each_network_once():
     tools = Tools(nmcli=(0, NMCLI))
-    assert tools.counter().count() == {"networks": 2, "tool": "nmcli"}
-    assert tools.asked[0][-2:] == ["--rescan", "yes"]
+    assert tools.counter().count() == {"networks": 2, "tool": "nmcli", "fresh": True}
+    assert tools.asked[0][1:] == ["device", "wifi", "rescan"]
+    assert tools.asked[1][-2:] == ["--rescan", "yes"]  # waits for what the card hears now
 
 
-def test_the_last_list_counts_when_the_card_may_not_look_again():
-    tools = Tools(nmcli=(0, NMCLI))
-    allowed = tools.run
-    tools.run = lambda argv, timeout: (
-        SimpleNamespace(returncode=4, stdout="", error=None, timed_out=False)
-        if argv[-1] == "yes"
-        else allowed(argv, timeout)
-    )
-    assert tools.counter().count()["networks"] == 2
+def refused(answers, says="Error: not authorized to control networking."):
+    """nmcli for a user without the right to scan: `list --rescan yes` would show
+    the old list and call that a success (wifi_list_rescan_cb in nmcli)."""
+    tools = Tools(**answers)
+    usual = tools.run
+
+    def run(argv, timeout):
+        if argv[-1] == "rescan":
+            tools.asked.append(argv)
+            return SimpleNamespace(
+                returncode=1, stdout="", stderr=says, error=None, timed_out=False
+            )
+        return usual(argv, timeout)
+
+    tools.run = run
+    return tools
+
+
+def test_the_last_list_is_called_old_when_the_card_may_not_look_again():
+    tools = refused({"nmcli": (0, NMCLI)})
+    assert tools.counter().count() == {"networks": 2, "tool": "nmcli", "fresh": False}
+    assert tools.asked[1][-2:] == ["--rescan", "no"]
+
+
+@pytest.mark.parametrize("text", ["", NMCLI.splitlines()[0] + "\n"])
+def test_an_old_list_with_only_the_own_network_is_no_count(text):
+    with pytest.raises(wificount.WifiError, match="may not ask the card to look again"):
+        refused({"nmcli": (0, text)}).counter().count()
+
+
+def test_a_scan_a_moment_ago_is_fresh():
+    for says in (
+        "Error: Scanning not allowed immediately following previous scan.",
+        "Error: Scanning not allowed while already scanning.",
+    ):
+        assert refused({"nmcli": (0, NMCLI)}, says).counter().count()["fresh"] is True
 
 
 def test_iw_is_the_fallback():
-    assert Tools(nmcli=(8, ""), iw=(0, IW)).counter().count() == {"networks": 2, "tool": "iw"}
-    assert Tools(iw=(0, IW)).counter().count()["networks"] == 2
+    asked = Tools(nmcli=(8, ""), iw=(0, IW)).counter().count()
+    assert asked == {"networks": 2, "tool": "iw", "fresh": True}
+
+
+def test_iw_may_only_show_what_the_kernel_still_knows():
+    """It forgets a network after half a minute, except the one it is connected to."""
+    tools = Tools(iw=(0, IW))
+    usual = tools.run
+    tools.run = lambda argv, timeout: (
+        SimpleNamespace(returncode=255, stdout="", error=None, timed_out=False)
+        if argv[-1] == "scan"
+        else usual(argv, timeout)
+    )
+    assert tools.counter().count() == {"networks": 2, "tool": "iw", "fresh": True}
+    for text in ("", IW.split("BSS 00:00:5e:00:00:03")[0]):
+        tools.answers["iw"] = (0, text)
+        with pytest.raises(wificount.WifiError, match="may not ask the card to look again"):
+            tools.counter().count()
 
 
 @pytest.mark.parametrize(
@@ -109,7 +153,7 @@ def test_why_there_is_no_count(tools, kw, why):
 def test_a_card_that_does_not_answer_is_not_zero_networks():
     with pytest.raises(wificount.WifiError, match="could not"):
         Tools(nmcli=(8, ""), iw=(255, "")).counter().count()
-    # An answer without any network is a count of none.
+    # A scan that found no network is a count of none.
     assert Tools(iw=(0, "")).counter().count()["networks"] == 0
 
 
@@ -120,6 +164,7 @@ def test_the_count_lands_on_the_map_without_identities(tmp_path, monkeypatch):
     r = c.post("/api/rfmap/wifi", json={}, headers=CSRF)
     assert r.status_code == 200, r.text
     assert r.json()["heard"] == 2 and r.json()["position"]["source"] == "box"
+    assert r.json()["fresh"] is True
     kept = "".join(p.read_text() for p in (tmp_path / "rfmap").glob("*.json"))
     assert json.loads(kept) == [{"lat": 46.5, "lon": 7.0, "count": 2}]
     assert "5e" not in r.text + kept

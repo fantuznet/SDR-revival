@@ -1875,7 +1875,8 @@
   async function countWifi(at) {
     const j = await wifiCall($("rm-wifi-go"), "Counting", "/api/rfmap/wifi", at);
     if (!j) return;
-    say("rm-wifi-status", `${j.heard} network${j.heard === 1 ? "" : "s"} heard at ${j.position.lat.toFixed(5)}, ${j.position.lon.toFixed(5)}.`);
+    say("rm-wifi-status", `${j.heard} network${j.heard === 1 ? "" : "s"} heard at ${j.position.lat.toFixed(5)}, ${j.position.lon.toFixed(5)}.`
+      + (j.fresh === false ? " This is the card's last list, some minutes old: sdrbox may not ask it to look again (see the docs)." : ""));
     load();
   }
   $("rm-wifi-go").addEventListener("click", async () => {
