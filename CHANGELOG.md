@@ -26,6 +26,8 @@ cut one: [docs/releasing.md](docs/releasing.md).
   osmo-tetra ([docs/tetra.md](docs/tetra.md), [docs/dmr.md](docs/dmr.md)).
 - **`sdrdsp netwatch`** reads both systems with one radio and moves between band
   slices ([docs/network-watch.md](docs/network-watch.md#the-job-on-one-radio)).
+- **The Airspy's ADS-B decoder installs also while GitHub's file server is down**: the
+  installer then takes the same file, with the same checksum, from the repository.
 - **Updates of the decoders built from source.** An update of SDR box builds readsb,
   AIS-catcher and acarsdec again when their version changed; before, a box
   kept the one from its first install. `sdrbox extras` and the **Host** panel
