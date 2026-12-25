@@ -342,6 +342,7 @@ def bounded_communicate(
     buffers = {"stdout": bytearray(), "stderr": bytearray()}
     limits = {"stdout": stdout_limit, "stderr": stderr_limit}
     heard = time.monotonic()  # when the child last wrote something
+    silent = False  # which limit ran out: idle_timeout, or the total timeout
 
     def stop_once() -> None:
         if stopped.is_set():
@@ -368,6 +369,7 @@ def bounded_communicate(
 
     def wait() -> int:
         """The exit code. TimeoutExpired at the deadline, or after a silent idle_timeout."""
+        nonlocal silent
         if idle_timeout is None:
             return proc.wait(timeout=timeout)
         while True:
@@ -375,7 +377,9 @@ def bounded_communicate(
             try:
                 return proc.wait(timeout=max(0.0, limit - time.monotonic()))
             except subprocess.TimeoutExpired:
-                if time.monotonic() >= min(deadline, heard + idle_timeout):
+                quiet_until = heard + idle_timeout
+                if time.monotonic() >= min(deadline, quiet_until):
+                    silent = quiet_until < deadline
                     raise
 
     def drain(name: str, stream: Any) -> None:
@@ -455,10 +459,11 @@ def bounded_communicate(
 
     error = errors[0] if errors else None
     if timed_out:
-        if timeout is not None and time.monotonic() >= deadline:
-            error = f"child exceeded the {timeout:g}-second limit"
-        else:
-            error = f"child wrote nothing for {idle_timeout:g} seconds"
+        error = (
+            f"child wrote nothing for {idle_timeout:g} seconds"
+            if silent
+            else f"child exceeded the {timeout:g}-second limit"
+        )
     return ProcessOutput(
         returncode=returncode,
         stdout=buffers["stdout"].decode("utf-8", "replace"),
