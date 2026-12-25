@@ -386,13 +386,45 @@ All layers are for one receive frequency (`--freq`):
 | Layer | How |
 | --- | --- |
 | `manmade_db` | ITU-R P.372 man-made noise for the environment category (city, residential, rural, quiet rural) derived from land use around each cell, in dB above thermal noise |
-| `lines_db` | Corona noise near power lines (by voltage), arcing near electrified railways, trams and substations, converters of wind turbines and solar plants, falling about 20 dB per decade of frequency and with distance. The levels are a rough guess, and too low for power lines below about 10 MHz ([#333](https://github.com/fantuznet/SDR-revival/issues/333)) |
+| `lines_db` | Corona noise near power lines (by voltage), arcing near electrified railways, trams and substations, converters of wind turbines and solar plants ([what the levels rest on](#power-lines-railways-and-plants)) |
 | `noise_db` | Power sum of man-made, line and galactic noise |
 | `inband_dbm` | Strongest transmitter whose band covers the frequency, at an isotropic antenna; with `--terrain` the DEM shadows it |
 | `overload_dbm` | Total power of strong transmitters in any band a wideband SDR sees (FM, DAB, TV, mobile): above about -30 dBm an RTL-SDR or HackRF starts making intermodulation products |
 | `wifi_per_km2` | WiFi networks per km², counted or typical of the land use ([WiFi networks](#wifi-networks)) |
 | `wifi_counted` | The same, only where somebody counted |
 | `score` | 0 (bad) to 1 (quiet), from the noise above the quietest possible at this frequency, overload and in-band occupancy |
+
+### Power lines, railways and plants
+
+For lines from 200 kV up the map uses the CIGRÉ formula quoted in
+[CISPR TR 18-3](https://cdn.standards.iteh.ai/samples/16820/66748a6724584166a916836e12560971/CISPR-TR-18-3-2010.pdf)
+(2010, section 5.3): `E = 3.5 g + 12 r - 30` dBµV/m, quasi-peak, at 0.5 MHz and
+20 m from the nearest conductor in fair weather, with the highest gradient `g`
+in kV/cm and the conductor radius `r` in cm. It assumes usual lines: 15.5 kV/cm and
+1.6 cm at 380 kV, 14.5 kV/cm and 1.4 cm at 220 kV. The step from quasi-peak to rms
+(10 dB) and the fall with frequency and distance follow
+[LWA memo 168](https://leo.phys.unm.edu/~lwa/memos/memo/lwa0168.pdf).
+
+| Beside a 380 kV line, dB above thermal | 1.8 MHz | 3.6 MHz | 7 MHz | 14 MHz |
+| --- | --- | --- | --- | --- |
+| at 30 m | 68 | 53 | 38 | 23 |
+| at 100 m | 50 | 36 | 20 | 5 |
+| rural surroundings (P.372) | 60 | 52 | 44 | 35 |
+
+So such a line drowns medium wave, 160 m and 80 m close by, and disappears in the
+rural noise a few hundred metres away and on higher bands. Not in the map:
+
+- Heavy rain adds 17 to 25 dB (CISPR TR 18-3, section 5.2).
+- A cracked insulator or a loose fitting can be much louder than the line, also
+  on VHF. No open data knows where they are.
+- Below 200 kV conductors are quiet and fittings make the noise. Those levels, and
+  the ones of railways, trams, substations, wind turbines and solar plants, are a
+  rough guess: no published measurement with a level and a distance was found.
+  Trams, trains and inverters also come and go.
+
+A [measured walk](#measured-points) settles it for your place.
+
+### Towns
 
 At HF, man-made noise dominates: a quiet rural site is about 20-25 dB
 quieter than a town at 7 MHz. Expect towns to be noisier on HF than the map

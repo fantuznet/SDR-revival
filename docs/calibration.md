@@ -189,10 +189,10 @@ the one that receives the ensemble best: 48, 40 and 30 dB on a HackRF, with
 the amplifier off, and 45 dB (every stage at its highest) and steps 17 and 9 of
 its [linearity preset](gain.md#an-airspy-has-no-gain-in-db) on an Airspy. A weak
 ensemble can stay below a HackRF's 8-bit steps at its default 30 dB. An Airspy
-R2 on an antenna with weak signals received only noise on 10B at an overall
-15 dB, and the ensemble with a quality of 0.80 at 30 dB and 0.89 at 45 dB. The
-two steps have about the same total gain as the overall 30 and 15 dB of that
-test, shared out over the stages. They are not yet tried on the radio.
+R2 on an antenna with weak signals received only noise on 10B at its default
+15 dB, and the ensemble with a quality of 0.80 at 30 dB and 0.89 at 45 dB. Those
+were overall gains. The two steps have about the same total as the 30 and 15 dB
+of that test, shared out over the stages, and are not yet tried on the radio.
 `sdrdsp calibrate dab hackrf 12C --gain 40` sets one gain.
 
 When two transmitters of a network arrive about equally strong, the arrival

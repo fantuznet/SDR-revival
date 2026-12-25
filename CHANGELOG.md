@@ -216,10 +216,14 @@ cut one: [docs/releasing.md](docs/releasing.md).
   ([#313](https://github.com/fantuznet/SDR-revival/issues/313)).
 - **RF map: Austrian stations** listed under two names no longer show both,
   which kept the FM station finder from matching them by name.
-- **RF map docs** no longer say that power lines dominate on short wave: the
-  model's levels for them are too low
-  ([#333](https://github.com/fantuznet/SDR-revival/issues/333)), and towns are
-  noisier there than its curves
+- **RF map: noise of high-voltage lines** follows the published corona formula of
+  CISPR TR 18-3 instead of a guess that was about 40 dB too low at 1 MHz. A 380 kV
+  line now shows beside the pylons on medium wave, 160 m and 80 m, and falls off
+  within a few hundred metres
+  ([docs/rf-map.md](docs/rf-map.md#power-lines-railways-and-plants),
+  [#333](https://github.com/fantuznet/SDR-revival/issues/333)).
+- **RF map docs** no longer say that power lines dominate on short wave, and say
+  that towns are noisier there than the model's curves
   ([docs/rf-map.md](docs/rf-map.md#layers),
   [#279](https://github.com/fantuznet/SDR-revival/issues/279)).
 - **Architecture drawing** no longer says that the box never transmits:

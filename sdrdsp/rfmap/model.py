@@ -323,23 +323,51 @@ def _seg_dist(px, py, ax, ay, bx, by) -> np.ndarray:
     return np.hypot(px - (ax + t * dx), py - (ay + t * dy))
 
 
+# Highest gradient at the conductors (kV/cm) and their radius (cm) of usual lines,
+# from the voltage up: a twin bundle at 380 kV, single conductors at 220 kV.
+CONDUCTORS = ((300.0, 15.5, 1.6), (200.0, 14.5, 1.4))
+# Below that the conductors are quiet and insulators and fittings make the noise.
+# dBuV/m like corona_dbuv: a guess, for want of a published level.
+FITTINGS = ((100.0, 22.0), (50.0, 16.0), (0.0, 10.0))
+
+
+def corona_dbuv(kv: float, dist_m, freq: float) -> np.ndarray:
+    """Field of a power line in fair weather, dBuV/m quasi-peak in 9 kHz.
+
+    Level: CISPR TR 18-3 (2010), 5.3, the CIGRE formula for 200 to 765 kV at
+    0.5 MHz and 20 m. Frequency: the usual log-squared curve, and from 10 MHz
+    on the 20 dB per decade of the television bands (LWA memo 168, which has
+    the same curve for direct current). Distance: 33 dB per decade, between
+    the 20 beside the line and the 40 far away of that memo.
+    """
+    level = next(
+        (3.5 * g + 12 * r - 30 for low, g, r in CONDUCTORS if kv >= low),
+        next(e for low, e in FITTINGS if kv >= low or low == 0),
+    )
+    f = max(freq, 0.15e6) / 1e6
+    shape = 5 - 10 * math.log10(10 * min(f, 10.0)) ** 2 - 20 * math.log10(max(f / 10.0, 1.0))
+    d = np.maximum(np.asarray(dist_m, float), 20.0)
+    return level + shape - 33 * np.log10(d / 20.0)
+
+
 def line_noise_db(kind: str, kv: float, dist_m, freq: float) -> np.ndarray:
     """Noise (dB above thermal) near a power line or electrified railway.
 
-    Corona and gap discharges radiate an impulsive spectrum falling about
-    20 dB per decade of frequency. The levels are a rough guess, and too low
-    for power lines on the short-wave bands: issue #333.
+    Power lines: corona_dbuv, 10 dB less from quasi-peak to rms (LWA memo 168)
+    and P.372's field strength of a noise figure. The other kinds are a rough
+    guess that falls 15 to 20 dB per decade of frequency.
     """
+    if kind == "power_line":
+        rms = corona_dbuv(kv, dist_m, freq) - 10
+        lv = rms - 20 * math.log10(max(freq, 0.15e6) / 1e6) - 10 * math.log10(9e3) + 95.5
+        return np.where(lv > 0, lv, -200.0)
     d = np.maximum(np.asarray(dist_m, float), 15.0)
     if kind == "railway":
         k, slope = 32.0, 15.0  # pantograph arcing reaches higher in frequency
     elif kind == "substation":
         k, slope = 30.0, 20.0
-    elif kind in ("wind_turbine", "solar_plant"):
+    else:  # wind turbine, solar plant
         k, slope = 28.0, 15.0  # power electronics: switching noise, strongest on HF
-    else:
-        k = 42.0 if kv >= 220 else (34.0 if kv >= 100 else 24.0)
-        slope = 20.0
     lv = k - 16 * np.log10(d / 30.0) - slope * math.log10(max(freq, 0.5e6) / 1e6)
     return np.where(lv > 0, lv, -200.0)  # -200 dB: nothing to add
 
