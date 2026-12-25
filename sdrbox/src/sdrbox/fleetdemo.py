@@ -1,0 +1,146 @@
+"""A made-up fleet for `sdrbox --simulate demo serve`: three boxes to look at.
+
+One runs well, one has a radio missing, one stopped answering. Everything goes
+through the same code as real boxes (fleet.py): only the question to the
+machine is answered here. Start and Stop work, in memory.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+import time
+from typing import Any
+
+from .remotes import Remote
+
+REMOTES = [
+    Remote("attic", "attic-pi.example", key_file="/demo/attic.key", radios=True),
+    Remote("garden", "garden-pi.example", key_file="/demo/garden.key", radios=False),
+    Remote("clubhouse", "10.8.0.4", key_file="/demo/clubhouse.key", radios=False),
+]
+
+
+def _radio(name: str, driver: str, active: str = "", problem: str = "") -> dict:
+    return {
+        "name": name, "driver": driver, "present": not problem, "problem": problem,
+        "active": active, "in_use": False,
+    }  # fmt: skip
+
+
+def _station(name: str, device: str, what: str, state: str = "running", hour: int = 0, **more):
+    return {
+        "name": name, "device": device, "what": what, "state": state,
+        "autostart": True, "restarts": 0, "error": "", "hour": hour, **more,
+    }  # fmt: skip
+
+
+BOXES: dict[str, dict[str, Any]] = {
+    "attic": {
+        "host": "attic-pi",
+        "board": {"key": "pi4", "model": "Raspberry Pi 4 Model B Rev 1.5"},
+        "system": {"temp_c": 51.6, "load": 0.92, "cpus": 4, "uptime_s": 1_209_600,
+                   "memory": {"total": 4_000_000_000, "available": 2_900_000_000},
+                   "disk": {"total": 250_000_000_000, "free": 181_000_000_000}},
+        "radios": [_radio("rtl-adsb", "rtlsdr", "adsb"), _radio("rtl-ism", "rtlsdr", "sensors"),
+                   _radio("airspy", "airspy")],
+        "stations": [_station("adsb", "rtl-adsb", "readsb @ 1090 MHz"),
+                     _station("sensors", "rtl-ism", "rtl_433 @ 433.92 MHz", hour=214),
+                     _station("airspy-shared", "airspy", "free for SDR++ / GNU Radio", "stopped",
+                              autostart=False)],
+        "health": {"PASS": 9, "WARN": 0, "FAIL": 0, "problems": []},
+        "control": True,
+    },
+    "garden": {
+        "host": "garden-pi",
+        "board": {"key": "pi3", "model": "Raspberry Pi 3 Model B Plus Rev 1.3"},
+        "system": {"temp_c": 63.4, "load": 1.87, "cpus": 4, "uptime_s": 266_400,
+                   "memory": {"total": 1_000_000_000, "available": 390_000_000},
+                   "disk": {"total": 32_000_000_000, "free": 19_500_000_000}},
+        "radios": [_radio("rtl-aprs", "rtlsdr", "aprs"),
+                   _radio("rtl-ais", "rtlsdr", problem="not plugged in")],
+        "stations": [_station("aprs", "rtl-aprs", "direwolf @ 144.8 MHz", hour=37),
+                     _station("ais", "rtl-ais", "ais-catcher @ 162 MHz", "failed", restarts=5,
+                              error="radio rtl-ais is not plugged in")],
+        "health": {"PASS": 5, "WARN": 1, "FAIL": 1, "problems": [
+            {"device": "rtl-ais", "check": "present", "status": "FAIL", "detail": "not plugged in"},
+            {"device": "storage", "check": "USB disk", "status": "WARN",
+             "detail": "none attached: recordings go to the SD card"}]},
+        "control": False,
+    },
+}  # fmt: skip
+
+HEARD = {
+    "attic": [
+        ("sensors", "ism", "Demo-TH 71", "Weather sensor", "temperature 4.2 °C · humidity 81 %"),
+        ("sensors", "ism", "Demo-TH 12", "Weather sensor", "temperature 19.8 °C · humidity 44 %"),
+        ("sensors", "ism", "Demo-Rain 5", "Rain gauge", "rain 12.4 mm"),
+    ],
+    "garden": [
+        ("aprs", "aprs", "N0CALL-9", "Car", "course 210° · speed 48 km/h"),
+        ("aprs", "aprs", "N0CALL-13", "Weather station", "wind 14 km/h · temperature 5 °C"),
+    ],
+}
+
+
+class Demo:
+    """Answers for one made-up box (stands in for fleet.Asker)."""
+
+    expires = None
+
+    def __init__(self, remote: Remote):
+        self.name = remote.name
+        self.started = time.time() - 86400
+        self.states: dict[str, str] = {}
+
+    def __call__(self, method: str, path: str, timeout: float) -> tuple[int, bytes]:
+        box = BOXES.get(self.name)
+        if box is None:
+            return 0, b"no route to host"
+        if method == "POST":
+            found = re.fullmatch(r".*/stations/([^/]+)/(start|stop)", path)
+            if not box["control"] or not found:
+                return 403, b'{"detail": "this box is shared for looking only"}'
+            if found[1] not in {s["name"] for s in box["stations"]}:
+                return 404, b'{"detail": "unknown station"}'
+            self.states[found[1]] = "running" if found[2] == "start" else "stopped"
+        return 200, json.dumps(self.report(box)).encode()
+
+    def report(self, box: dict) -> dict:
+        from . import __version__
+
+        now = time.time()
+        stations = [{**s, "state": self.states.get(s["name"], s["state"])} for s in box["stations"]]
+        running = {s["device"]: s["name"] for s in stations if s["state"] == "running"}
+        rows = HEARD[self.name]
+        step = 20.0  # one more decode every 20 s, the same ones in turn
+        turn = int(now // step)
+        return {
+            **box,
+            "format": 1,
+            "version": __version__,
+            "time": now,
+            "started": self.started,
+            "unnamed": 0,
+            "radios": [{**r, "active": running.get(r["name"], "")} for r in box["radios"]],
+            "stations": stations,
+            "hour": sum(s["hour"] for s in stations),
+            "decodes": [
+                dict(
+                    zip(
+                        ("station", "kind", "ident", "label", "text"),
+                        rows[(turn - i) % len(rows)],
+                        strict=True,
+                    ),
+                    received=(turn - i) * step,
+                )
+                for i in range(8)
+            ],
+        }
+
+
+def asker(remote: Remote) -> Any:
+    """Made-up answers for a made-up box, real questions to a real one."""
+    from .fleet import Asker
+
+    return Demo(remote) if remote in REMOTES else Asker(remote)

@@ -79,6 +79,12 @@ if [ "$1" = purge ]; then
   # (Debian policy: files it owned elsewhere may outlive the package).
   remove_managed_tls "$root/etc/sdrbox"
   rm -f "$root"/etc/sdrbox/.configured "$root"/etc/sdrbox/stations.yaml.*.bak "$root"/etc/sdrbox/.stations.yaml.*
+  # Keys of paired boxes (sdrbox fleet share / join): useless here without sdrbox.
+  rm -f "$root/etc/sdrbox/fleet.key"
+  if safe_root_directory "$root/etc/sdrbox/fleet"; then
+    rm -f "$root"/etc/sdrbox/fleet/*.key
+    rmdir --ignore-fail-on-non-empty "$root/etc/sdrbox/fleet" 2>/dev/null || true
+  fi
   rmdir --ignore-fail-on-non-empty "$root/etc/sdrbox" 2>/dev/null || true
   rm -rf "$root/var/lib/sdrbox" "$root/var/lib/sdrbox-profile"
   rmdir --ignore-fail-on-non-empty "$root/var/log/sdr-box" 2>/dev/null || true

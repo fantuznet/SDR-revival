@@ -36,6 +36,9 @@ the API: give Prometheus the dashboard token as a bearer token.
 scrape_configs:
   - job_name: sdrbox
     scrape_interval: 30s
+    scheme: https                       # the packaged service; plain http for a hand-started one
+    tls_config:
+      ca_file: /etc/prometheus/sdrbox.crt              # copy of /etc/sdrbox/tls/server.crt
     authorization:
       type: Bearer
       credentials_file: /etc/prometheus/sdrbox.token   # copy of /etc/sdrbox/token
@@ -54,6 +57,9 @@ Useful alerts:
   expr: sdrbox_device_present == 0
 - alert: SdrDiskLow
   expr: sdrbox_disk_free_bytes < 20e9
+- alert: SdrBoxDown                     # a paired box (docs/fleet.md)
+  expr: sdrbox_fleet_box_up == 0
+  for: 2m
 ```
 
 ## Power cycling a hung radio

@@ -44,6 +44,7 @@ updates come with the system) and installs:
 | `/usr/bin/sdrbox` | the command |
 | `/etc/sdrbox/stations.yaml` | stations file (a conffile: your edits survive upgrades) |
 | `/etc/sdrbox/token`, `/etc/sdrbox/tls/` | generated dashboard login token and self-signed HTTPS identity; verify/pin the certificate ([dashboard guide](../docs/dashboard.md#https-and-certificates)) |
+| `/etc/sdrbox/fleet.key`, `/etc/sdrbox/fleet/` | this box's fleet key and those of the boxes it watches, when [paired](../docs/fleet.md) |
 | `sdrbox.service` | HTTPS `sdrbox serve` on port 8080 as user `sdr`, with a dedicated `sdrbox-tls` key-reading group |
 | `sdrbox-firstboot.service` | runs `sdrbox setup --firstboot` until `/etc/sdrbox/.configured` exists, then enables `sdrbox.service`. Without radios it only starts the dashboard |
 | `sdrbox-find-radios.path` | runs the first-boot setup again when somebody presses **Find radios** on that dashboard |
@@ -100,6 +101,7 @@ sudo systemctl edit sdrbox   # [Service] ExecStart= then ExecStart=/opt/sdr-box/
 | `sdrbox setup` | Detect the radios and write a stations file (first-boot wizard) |
 | `sdrbox doctor [-o FILE \| --stdout]` | Read-only diagnostic report of the whole box, to attach to an issue |
 | `sdrbox token [--file]` | Create the dashboard login token (`/etc/sdrbox/token`) |
+| `sdrbox fleet share`, `sdrbox fleet join`, `sdrbox fleet status`, `sdrbox fleet leave <name>` | Show other boxes on this one's Fleet page ([docs/fleet.md](../docs/fleet.md)) |
 | `sdrbox bench [names] [--together] [--carrier F] [--seconds N]` | Bring-up test per radio: dropped samples, rate, level, clock ppm ([docs/bringup.md](../docs/bringup.md)) |
 | `sdrbox bias-tee status`, `sdrbox bias-tee info`, `sdrbox bias-tee set <device> on\|off` | Antenna port power: which radio has one (voltage, current), its setting, switch it by hand on a free radio. `sdrbox bias-tee launch` is what the launch hook runs before a job ([docs/bias-tee.md](../docs/bias-tee.md)) |
 | `sdrbox rtl-serial [set <index> <serial>]` | List RTL stick serials, flag duplicates, write a new serial (one stick plugged in) |

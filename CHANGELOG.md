@@ -13,6 +13,15 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 ### Added
 
+- **Fleet page: several boxes on one dashboard.** The main PC shows itself and
+  every paired sdrbox (Raspberry Pi nodes, another PC): whether it answers,
+  health, radios, temperature and load, what each station does and the newest
+  decodes of all of them. A box that goes down raises the main box's alert.
+  `sudo sdrbox fleet share` on a node prints a pairing code, `sudo sdrbox fleet
+  join` on the main box takes it. The node decides whether the main box may only
+  look or also start and stop its stations, and never hands over its login
+  ([docs/fleet.md](docs/fleet.md)). Tried with simulated radios, not yet on
+  real Pis.
 - **The dashboard starts without radios.** On a new box it used to stay off until
   the first-boot setup found a radio. It now says **No radios found yet** and
   has a **Find radios** button that runs that setup, so nobody has to restart
@@ -156,6 +165,9 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 ### Fixed
 
+- **Prometheus example** in [docs/monitoring.md](docs/monitoring.md#prometheus-and-grafana)
+  asked the packaged dashboard over plain HTTP, which it does not speak. It now
+  uses HTTPS with the box's certificate.
 - **bladeRF x115 on the live and Raspberry Pi images, and after
   `01-install.sh`:** they carried the distribution's FPGA image v0.14.0, which
   stops a bladeRF 1 receiving within a second (issue 256). They now install a
