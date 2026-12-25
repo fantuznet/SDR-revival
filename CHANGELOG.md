@@ -89,6 +89,9 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 ### Fixed
 
+- The weekly long test of the experiments (300 random scenes each) uses all
+  cores of the runner. One scene at a time no longer fitted into its 60 minutes
+  ([#307](https://github.com/fantuznet/SDR-revival/issues/307)).
 - Health check: a bladeRF no longer raises "USB kernel errors" each time a
   program opens it. libbladeRF resets the board then, which is normal.
 - A clock measurement that misses an external reference is now kept as a miss,

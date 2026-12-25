@@ -594,6 +594,22 @@ def test_soak_script(tmp, capsys):
     assert "crash at seed 2" in soak.table([r], 0.97)
 
 
+def test_soak_on_several_cores_gives_the_same_results(tmp):
+    import subprocess
+    import sys
+
+    def results(jobs):
+        out = tmp / f"soak{jobs}.json"
+        cmd = [sys.executable, str(ROOT / "scripts" / "ci" / "invent_soak.py"), "--seeds", "6"]
+        cmd += ["--only", "clocks,trunk-id", "--min-rate", "0", "--jobs", jobs, "--json", str(out)]
+        subprocess.run(cmd, check=True, capture_output=True, timeout=300)
+        rows = json.loads(out.read_text())
+        assert all(r.pop("seconds_per_scene") > 0 for r in rows)
+        return rows
+
+    assert results("3") == results("1")
+
+
 # ------------------------------------------------------------ help and hints
 
 
