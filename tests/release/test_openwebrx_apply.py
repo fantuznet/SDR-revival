@@ -21,7 +21,7 @@ FAKE_DOCKER = r"""#!/usr/bin/env bash
 echo "$*" >> "$DOCKER_LOG"
 case "$*" in
   *"config --hash openwebrx"*) [[ -n $WANT_HASH ]] && echo "openwebrx $WANT_HASH" ;;
-  *"config --images"*) echo "slechev/openwebrxplus:1.2.133@sha256:abc" ;;
+  *"config --images"*) echo "slechev/openwebrxplus:1.2.134@sha256:abc" ;;
   "image inspect"*) [[ -n $IMG_WANT ]] && echo "$IMG_WANT" || exit 1 ;;
   *"config-hash"*) echo "$HAVE_HASH" ;;
   *"{{.Image}}"*) echo "$IMG_HAVE" ;;

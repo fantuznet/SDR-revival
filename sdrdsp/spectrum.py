@@ -197,14 +197,20 @@ def radio(
     dev.setFrequency(SOAPY_SDR_RX, 0, freq)
     if ppm and dev.hasFrequencyCorrection(SOAPY_SDR_RX, 0):
         dev.setFrequencyCorrection(SOAPY_SDR_RX, 0, ppm)
+    from . import gainenv
+
+    def set_stage(name, db):
+        dev.setGain(SOAPY_SDR_RX, 0, name, db)
+
     if gain is None:
         dev.setGainMode(SOAPY_SDR_RX, 0, True)
+        gainenv.after_agc(spec.kind, set_stage)
     else:
-        dev.setGain(SOAPY_SDR_RX, 0, float(gain))
-        from . import gainenv
-
-        gainenv.apply(
-            lambda name, db: dev.setGain(SOAPY_SDR_RX, 0, name, db),
+        gainenv.set_overall(
+            spec.kind,
+            gain,
+            lambda db: dev.setGain(SOAPY_SDR_RX, 0, db),
+            set_stage,
             known=lambda: dev.listGains(SOAPY_SDR_RX, 0),
         )
     stream = dev.setupStream(SOAPY_SDR_RX, SOAPY_SDR_CF32)

@@ -66,6 +66,12 @@ with the node clocks fitted from them ([how it is built](demo-site.md)).
    adsb env --write adsb/.env` and `docker compose up -d` in `adsb/` again.
    `sdrbox adsb` alone checks the station and prints the settings.
 
+The dashboard asks the map every 30 seconds whether traffic reaches it. The
+**ADS-B receivers** panel says when no map runs. The panel and the dashboard's
+health check warn when its aircraft list stands still, and when the box
+receives aircraft but the map does not. Usual reasons for the last one: `adsb/.env` names another host or
+port, or the firewall blocks the container.
+
 ## With an Airspy instead
 
 readsb can't drive an Airspy, so on an Airspy (R2 or Mini) the `adsb`
@@ -284,7 +290,9 @@ difference on three aircraft is noise.
 readsb is built from source at a pinned tag, checked against its commit
 (`scripts/06-adsb.sh`), the same on Debian and Ubuntu. The tar1090 image is
 pinned by digest in `adsb/docker-compose.yml` and Dependabot proposes new
-digests. CI builds readsb on both systems, runs the exact command line
+digests. The next `sudo ./scripts/01-install.sh` run brings a new image to a
+box that has the map running, and leaves a box without the map alone. CI builds
+readsb on both systems, runs the exact command line
 sdrbox gives it, and starts the pinned map against it (jobs "readsb build"
 and "ADS-B map").
 

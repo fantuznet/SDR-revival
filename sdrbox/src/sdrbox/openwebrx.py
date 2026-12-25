@@ -46,6 +46,7 @@ import contextlib
 import copy
 import http.client
 import json
+import math
 import os
 import re
 import shlex
@@ -63,7 +64,7 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
-from . import biastee
+from . import biastee, gainmodel
 from .config import ConfigError, DeviceSpec, Station, xb200_filter
 from .extensions import Extension
 from .inventory import Device
@@ -140,8 +141,9 @@ def _p(id_, name, low, high, start, mod, step, group) -> Profile:
 # IARU Region 1 band plans (Switzerland HB9, France F) and European
 # allocations; regions add their own (radiosondes, time signals). Override or
 # add in stations.yaml. Ordered by frequency, which is the order OpenWebRX+
-# lists them in. Only modes every OpenWebRX+ has are used as start_mod; its
-# decoders (FT8, packet, AIS, ADS-B, DAB, ...) are picked in the receiver.
+# lists them in. A band with one purpose (APRS, ACARS, DAB+, ADS-B) opens with
+# its decoder on. scripts/ci/owrx-profiles.py checks every start_mod against
+# the pinned image. The other decoders (FT8, AIS, ...) are picked in the receiver.
 _HAM, _BC, _AIR, _SEA, _PMR, _ISM, _SAT, _UTIL = (
     "ham", "broadcast", "aviation", "marine", "pmr", "ism", "satellite", "utility"
 )  # fmt: skip
@@ -189,7 +191,9 @@ CATALOGUE: dict[str, Profile] = {
         _p("fm-high", "FM broadcast 99-108", "99.0M", "108.0M", "104.0M", "wfm", 50000, _BC),
         _p("airband", "Airband", "118.0M", "137.0M", "121.5M", "am", 8330, _AIR),
         _p("airband-high", "Airband 127-136", "127.0M", "136.0M", "132.0M", "am", 8330, _AIR),
-        _p("acars", "ACARS / VDL2 131-137 MHz", "131.4M", "137.0M", "131.725M", "am", 8330, _AIR),
+        _p(
+            "acars", "ACARS / VDL2 131-137 MHz", "131.4M", "137.0M", "131.725M", "acars", 8330, _AIR
+        ),
         _p(
             "wxsat",
             "Weather satellites 137 MHz (Meteor-M)",
@@ -202,7 +206,7 @@ CATALOGUE: dict[str, Profile] = {
         ),
         _p("2m", "2 m", "144.0M", "146.0M", "145.5M", "nfm", 12500, _HAM),
         _p("2m-ssb", "2 m SSB/CW/FT8", "144.0M", "144.4M", "144.3M", "usb", 500, _HAM),
-        _p("aprs", "APRS 144.800", "144.79M", "144.81M", "144.8M", "nfm", 12500, _HAM),
+        _p("aprs", "APRS 144.800", "144.79M", "144.81M", "144.8M", "packet", 12500, _HAM),
         _p(
             "2m-sat",
             "2 m satellites / ISS 145.8-146",
@@ -214,16 +218,7 @@ CATALOGUE: dict[str, Profile] = {
             _SAT,
         ),
         _p("marine", "Marine VHF / AIS", "156.0M", "162.025M", "156.8M", "nfm", 25000, _SEA),
-        _p(
-            "dab",
-            "DAB+ band III (pick DAB in the receiver)",
-            "174.0M",
-            "240.0M",
-            "227.36M",
-            "wfm",
-            1000,
-            _BC,
-        ),
+        _p("dab", "DAB+ band III", "174.0M", "240.0M", "227.36M", "dab", 1000, _BC),
         _p("70cm", "70 cm", "430.0M", "440.0M", "433.5M", "nfm", 12500, _HAM),
         _p("ism433", "ISM / LPD 433 MHz", "433.05M", "434.79M", "433.92M", "nfm", 25000, _ISM),
         _p("70cm-sat", "70 cm satellites 435-438", "435.0M", "438.0M", "436.5M", "nfm", 5000, _SAT),
@@ -239,16 +234,7 @@ CATALOGUE: dict[str, Profile] = {
         ),
         _p("pmr446", "PMR446", "446.0M", "446.2M", "446.00625M", "nfm", 12500, _PMR),
         _p("ism868", "SRD / LoRa 868 MHz", "863.0M", "870.0M", "868.3M", "nfm", 25000, _ISM),
-        _p(
-            "adsb",
-            "ADS-B 1090 MHz (pick ADS-B in the receiver)",
-            "1089.0M",
-            "1091.0M",
-            "1090.0M",
-            "am",
-            50000,
-            _AIR,
-        ),
+        _p("adsb", "ADS-B 1090 MHz", "1089.0M", "1091.0M", "1090.0M", "adsb", 50000, _AIR),
         _p("23cm", "23 cm", "1240M", "1300M", "1297.5M", "nfm", 12500, _HAM),
         _p(
             "lband-wx",
@@ -273,7 +259,7 @@ CATALOGUE: dict[str, Profile] = {
         _p("ism2400", "ISM 2.4 GHz", "2400M", "2483.5M", "2440M", "nfm", 25000, _ISM),
         _p("9cm", "9 cm 3400-3475", "3400M", "3475M", "3400.1M", "usb", 500, _HAM),
         _p("6cm", "6 cm 5650-5850", "5650M", "5850M", "5760.1M", "usb", 500, _HAM),
-        _p("ism5800", "ISM 5.8 GHz / FPV video", "5725M", "5875M", "5800M", "wfm", 100000, _ISM),
+        _p("ism5800", "ISM 5.8 GHz / FPV video", "5725M", "5875M", "5800M", "wfm", 50000, _ISM),
     )
 }
 GROUPS = (_HAM, _BC, _AIR, _SEA, _PMR, _ISM, _SAT, _UTIL)
@@ -331,7 +317,11 @@ DEVICE_TYPES: dict[str, DeviceType] = {
     "airspy": DeviceType("airspy", (2_500_000, 10_000_000), 24_000_000, 1_800_000_000),
     "airspyhf": DeviceType("airspyhf", (192_000, 384_000, 768_000, 912_000), 9_000, 260_000_000),
     "hackrf": DeviceType(
-        "hackrf", (2_000_000, 4_000_000, 8_000_000, 10_000_000), 1_000_000, 6_000_000_000
+        "hackrf",
+        (2_000_000, 4_000_000, 8_000_000, 10_000_000),
+        1_000_000,
+        6_000_000_000,
+        dc_offset=True,
     ),
     "bladerf": DeviceType(
         "bladerf",
@@ -344,8 +334,21 @@ DEVICE_TYPES: dict[str, DeviceType] = {
         "sdrplay", (2_000_000, 4_000_000, 6_000_000, 8_000_000, 10_000_000), 1_000, 2_000_000_000
     ),
 }
+AIRSPY_MINI_RATES = (3_000_000, 6_000_000)  # it ignores an R2's rates without a word
 RTL_DIRECT = (500_000, 28_800_000)  # RTL-SDR Blog V3 direct sampling (Q branch)
 BLADERF_GAIN = 30  # dB, the same start as sdrdsp
+# Where the connector's AGC does not do the job. A bladeRF 1 with an FPGA older
+# than 0.7.0 refuses it and the connector gives up. SoapyHackRF has none and
+# stays at 32 dB, too little for its 8 bits (44 dB sits in the 40 to 48 dB that
+# received DAB+). An Airspy's covers LNA and mixer and leaves the VGA at 0.
+START_GAIN: dict[str, Any] = {
+    "bladerf": BLADERF_GAIN,
+    "hackrf": {"AMP": 0, "LNA": 24, "VGA": 20},
+    "airspy": {"preset": "linearity", "step": 15},
+}
+# Drivers OpenWebRX+ corrects the crystal of, in whole ppm. For the others,
+# and for the rest of a ppm, the bridge moves the tuning (lfo_offset).
+PPM_DRIVERS = ("rtlsdr", "sdrplay")
 XB200_LOW = 60_000  # bladeRF with the XB-200 transverter
 # Options OpenWebRX+ has its own fields for; other device options go into the Soapy string.
 OWRX_FIELDS = {"bias_tee", "direct_sampling", "rf_gain", "antenna", "ppm"}
@@ -355,6 +358,86 @@ OWRX_BIAS_TEE = ("rtlsdr", "airspy", "hackrf", "sdrplay")
 
 def _truthy(v: Any) -> bool:
     return str(v).strip().lower() in ("1", "true", "yes", "on")
+
+
+def _rates(st: Station, driver: str, dtype: DeviceType, warnings: list[str]) -> DeviceType:
+    """dtype with the station's `rate:` as its widest view.
+
+    On an Airspy 3M or 6M also says it is a Mini, which cannot be told from an
+    R2 while another program holds it.
+    """
+    if not st.rate:
+        return dtype
+    known = dtype.rates
+    if driver == "airspy" and st.rate in AIRSPY_MINI_RATES:
+        known = AIRSPY_MINI_RATES
+    rates = tuple(r for r in known if r <= st.rate)
+    if not rates:
+        rates = known[:1]
+        warnings.append(
+            f"{st.name}: rate {format_hz(st.rate)} is below what OpenWebRX+ can use here, "
+            f"taking {format_hz(rates[0])}"
+        )
+    return replace(dtype, rates=rates)
+
+
+def _rf_gain(st: Station, driver: str, warnings: list[str]) -> float | str | None:
+    """OpenWebRX+'s rf_gain: dB, "STAGE=dB,..." or None for the radio's AGC."""
+    stages = st.extra.get("gain_stages")
+    if isinstance(stages, dict) and driver not in gainmodel.DRIVERS:
+        return _raw_stages(st, stages)
+    setting: Any = stages if isinstance(stages, dict) else st.gain
+    if setting is None:
+        if st.extra.get("gain_mode") == "agc":
+            if driver == "hackrf":
+                warnings.append(f"{st.name}: a HackRF has no automatic gain, using a fixed one")
+            else:
+                if driver == "airspy":
+                    warnings.append(
+                        f"{st.name}: an Airspy's automatic gain leaves its VGA where the last "
+                        "program set it (0 after power-up): weak signals may be lost"
+                    )
+                return None
+        setting = START_GAIN.get(driver)
+    if setting is None or (isinstance(setting, int | float) and not _is_step(driver, setting)):
+        return setting
+    try:
+        elements = gainmodel.soapy_elements(driver, setting)
+    except gainmodel.GainError as exc:
+        raise RenderError(f"station {st.name!r}: gain: {exc}") from None
+    if driver == "rtlsdr":
+        return elements["TUNER"]
+    return gainmodel.elements_env(elements)
+
+
+def _is_step(driver: str, gain: float) -> bool:
+    """An Airspy's gain counts the steps of its linearity preset, as in every
+    other station. SoapyAirspy would give all of a number to the LNA first."""
+    return driver == "airspy" and 0 <= gain < gainmodel.AIRSPY_STEPS
+
+
+def _raw_stages(st: Station, stages: dict[str, Any]) -> str:
+    """gain_stages for a radio sdrbox has no gain model of, as SoapySDR names them."""
+    for name, value in stages.items():
+        number = isinstance(value, int | float) and not isinstance(value, bool)
+        if not re.fullmatch(r"[A-Za-z0-9_]{1,32}", str(name)) or not number:
+            raise RenderError(
+                f"station {st.name!r}: gain_stages is a mapping like {{IFGR: 40}}, got "
+                f"{name!r}: {value!r}"
+            )
+    return ",".join(f"{k}={v:g}" for k, v in stages.items())
+
+
+def _ppm(st: Station, spec: DeviceSpec, opts: dict[str, Any]) -> float:
+    """The radio's clock error (its `ppm:`, or the older `options: {ppm: }`)."""
+    raw = opts.get("ppm", spec.ppm)
+    try:
+        ppm = float(raw or 0)
+    except (TypeError, ValueError):
+        ppm = float("nan")
+    if not math.isfinite(ppm):
+        raise RenderError(f"station {st.name!r}: ppm of {spec.name} is a number, got {raw!r}")
+    return ppm
 
 
 def fit(
@@ -634,6 +717,7 @@ def render_device(
         opts["direct_sampling"] = st.extra["direct_sampling"]
     bias, bias_set = biastee.wanted(st, spec), biastee.explicit(st, spec)
     warnings: list[str] = []
+    dtype = _rates(st, driver, dtype, warnings)
     entry: dict[str, Any] = {
         "name": f"{spec.name} (sdrbox: {st.name})",
         "type": dtype.owrx_type,
@@ -648,18 +732,19 @@ def render_device(
     if dtype.soapy or remote:
         parts = [f"serial={serial}"] if serial else []
         parts += [f"{k}={v}" for k, v in opts.items() if k not in OWRX_FIELDS]
+        if remote and driver == "airspy":
+            # OpenWebRX+'s remote source has no bias_tee field. SoapyAirspy
+            # takes the setting when it opens the radio.
+            parts.append(f"biastee={'true' if bias else 'false'}")
         if parts:
             entry["device"] = ",".join(parts)
     elif serial:
         entry["device"] = serial
     if not serial:
         warnings.append(f"{spec.name}: no serial, OpenWebRX+ takes the first {driver} it finds")
-    if st.gain is not None:
-        entry["rf_gain"] = st.gain
-    elif driver == "bladerf" and st.extra.get("gain_mode") != "agc":
-        # Without a gain the connector asks for AGC. A bladeRF 1 whose FPGA is
-        # older than 0.7.0 refuses it, and the connector then gives up.
-        entry["rf_gain"] = BLADERF_GAIN
+    gain = _rf_gain(st, driver, warnings)
+    if gain is not None:
+        entry["rf_gain"] = gain
     # The LO in front of the radio: only what the device declares counts. A
     # station offset: without one (a SpyVerter left over in an example file)
     # would offer HF bands the radio cannot hear, so it is ignored. A negative
@@ -685,19 +770,27 @@ def render_device(
             f"station {st.name!r}: OpenWebRX+ cannot switch a bias tee on {driver} "
             "(and the bladeRF x115 has none); set bias_tee: false or use an external bias tee"
         )
-    if driver in OWRX_BIAS_TEE and (bias_set or driver in ("airspy", "hackrf")):
+    if remote:
+        if bias and driver != "airspy":
+            warnings.append(
+                f"{st.name}: OpenWebRX+ cannot switch the bias tee of a {driver} on another "
+                "computer: switch it on there"
+            )
+    elif driver in OWRX_BIAS_TEE and (bias_set or driver in ("airspy", "hackrf")):
         # Written out even when off: a port left powered by an earlier job is switched off.
         entry["bias_tee"] = bias
-    if bias_set and lo == SPYVERTER_LO and driver == "airspy":
+    spyverter = lo == SPYVERTER_LO and driver == "airspy"
+    if bias_set and spyverter and not remote:
         warnings.append(
             f"{st.name}: bias_tee: {'true' if bias else 'false'} is used on every band; "
             "without it sdrbox powers the SpyVerter on HF only and lets VHF through unpowered"
         )
-    for key in ("antenna", "ppm"):
-        if key in opts:
-            entry[key] = opts[key] if key == "antenna" else int(opts[key])
-    if spec.ppm and "ppm" not in opts:
-        entry["ppm"] = round(spec.ppm)  # OpenWebRX+ takes whole ppm
+    if "antenna" in opts:
+        entry["antenna"] = opts["antenna"]
+    ppm = _ppm(st, spec, opts)
+    if driver in PPM_DRIVERS and round(ppm):
+        entry["ppm"] = round(ppm)  # OpenWebRX+ takes whole ppm
+        ppm -= entry["ppm"]
 
     low, high = dtype.low, dtype.high
     direct = int(opts.get("direct_sampling", 0) or 0) if driver == "rtlsdr" else 0
@@ -729,12 +822,24 @@ def render_device(
             # Every profile says whether it goes through the converter, so
             # switching bands in OpenWebRX+ switches the LO with it.
             out["lfo_offset"] = lo if converted else 0
-            if lo == SPYVERTER_LO and driver == "airspy" and not bias_set:
+            if spyverter and not bias_set and not remote:
                 # The SpyVerter runs from the Airspy's bias tee and passes VHF
                 # straight through when unpowered. A bias_tee: in the stations
                 # file wins (an LNA in front needs it on every band).
                 out["bias_tee"] = converted
-        if direct and RTL_DIRECT[0] <= center <= RTL_DIRECT[1] and not converted and not down:
+            if spyverter and remote and converted != bias:
+                if named:
+                    skipped.append(
+                        f"profile {pid!r} needs the SpyVerter {'on' if converted else 'off'}, which "
+                        "OpenWebRX+ cannot switch on another computer (bias_tee: true receives "
+                        "HF only, false everything above it)"
+                    )
+                continue
+        if ppm:
+            # On every band: a field one band lacks reaches the connector as "None".
+            out["lfo_offset"] = offset - round(tuned * ppm / 1e6)
+        sampled = RTL_DIRECT[0] <= center <= RTL_DIRECT[1] and not converted and not down
+        if direct and sampled and not remote:
             out["direct_sampling"] = direct
         elif not low <= tuned <= high:
             if not named:
@@ -742,6 +847,8 @@ def render_device(
             hint = ""
             if driver == "airspy" and not lo:
                 hint = " (HF needs a SpyVerter: 'upconverter: spyverter' on the device)"
+            elif driver == "rtlsdr" and direct and remote:
+                hint = " (OpenWebRX+ cannot switch direct sampling over the network)"
             elif driver == "rtlsdr":
                 hint = " (RTL-SDR Blog V3 HF: device option direct_sampling: 2)"
             elif driver == "bladerf":

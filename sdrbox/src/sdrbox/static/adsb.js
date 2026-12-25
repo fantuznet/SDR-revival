@@ -92,7 +92,12 @@
       restarting: "merged readsb is restarting",
       problem: (hub.detail && hub.detail.problem) || "merged readsb has a problem",
     }[hub.state] || "";
-    const notes = [`<div>${esc(hubText)} · <a href="${esc(mapUrl)}" target="_blank" rel="noopener" style="color:inherit">open the map</a></div>`];
+    const map = res.map || {};
+    const mapText = map.state === "off"
+      ? `<span class="muted">no map on port ${esc(map.port)} (sudo scripts/06-adsb.sh starts it)</span>`
+      : `<a href="${esc(mapUrl)}" target="_blank" rel="noopener" style="color:inherit">open the map</a>`;
+    const notes = [`<div>${esc(hubText)} · ${mapText}</div>`];
+    if (map.problem) notes.push(`<div class="warn-text">Map: ${esc(map.problem)}</div>`);
     const running = (res.stations || []).filter((n) => live.has(n));
     if (!res.receivers.length && running.length) {
       notes.push(`<div class="muted">Counting again: ${esc(running.join(", "))} ${running.length > 1 ? "show up" : "shows up"} with ${running.length > 1 ? "their" : "its"} next aircraft messages.</div>`);
