@@ -62,7 +62,7 @@ ls /usr/share/Nuand/bladeRF/                    # hostedx115.rbf must be there
 
 Check the [PC image and compatibility](firmware.md#which-fpga-image-the-pc-loads)
 before replacing a working override. A bladeRF 1 (x40, x115) stops receiving
-within a second with v0.14.0 to v0.15.3, and v0.14.0 is what Debian installs.
+within a second with v0.14.0 to v0.15.3, and v0.14.0 is what Debian and Ubuntu install.
 sdrbox picks v0.11.1 or v0.16.0 for these boards instead, depending on the
 installed libbladeRF. Preview the proposed installation first.
 

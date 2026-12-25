@@ -33,7 +33,7 @@ sdrbox firmware restore ~/.cache/sdrbox/firmware/backups/hackrf-213a4e4f-2026121
 sdrbox firmware recover             # HackRF DFU steps; --run loads stock firmware into RAM
 sdrbox firmware list bladerf-hosted # bladeRF: catalogue of Nuand's FX3 and FPGA images
 sdrbox firmware load bladerf-adsb   # bladeRF: FPGA image into RAM now (gone at power-off)
-sudo sdrbox firmware install bladerf-hosted   # bladeRF: verified FPGA image where libbladeRF looks first (PC only)
+sudo sdrbox firmware install bladerf-hosted   # bladeRF: verified FPGA image where libbladeRF looks first (changes the PC, not the radio)
 sdrbox firmware flash bladerf-fx3   # bladeRF: FX3 firmware to flash, after the serial is typed
 sdrbox firmware erase-autoload      # bladeRF: remove an FPGA stored in flash (bladeRF-cli -L X)
 sdrbox firmware recover bladerf     # bladeRF FX3 bootloader steps; --run loads FX3 into RAM
@@ -311,7 +311,7 @@ installed library.
 
 Debian 13's `bladerf-fpga-hostedx115` package (0.2024.05-1) installs
 `/usr/share/Nuand/bladeRF/hostedx115.rbf` with the SHA-256 of Nuand's
-**v0.14.0**. Ubuntu's package was not checked.
+**v0.14.0**. Ubuntu 26.04's package installs the same file.
 
 **A bladeRF 1 stops receiving with hosted v0.14.0 to v0.15.3.** The FPGA
 counts one sample too many per packet. libbladeRF sees a gap after every
@@ -331,7 +331,7 @@ The x40 file of v0.11.1 comes from the same page with its own checksum, but
 no x40 was tested. `status` says when the PC's file is one of the affected
 ones and prints the `install` command that replaces it. You can still choose
 an affected image with `--tag`, and get a warning. Removing the override
-exposes Debian's v0.14.0 again. A bladeRF 2.0 micro is not affected.
+exposes the distribution's v0.14.0 again. A bladeRF 2.0 micro is not affected.
 
 ```sh
 sudo sdrbox firmware install bladerf-hosted --dry-run           # check the selection first
@@ -348,6 +348,16 @@ new image the next time a program opens it with an empty FPGA, so after a
 replug or power cut. The same version rules apply as for `load`: an image
 newer than the installed libbladeRF's release needs `--ignore-bundle`, and an
 FX3 firmware that is too old gets a warning.
+
+`scripts/01-install.sh` does this for the x115 whenever sdrbox is installed,
+so the live and Raspberry Pi images carry the override too. It runs
+`sdrbox firmware install bladerf-hosted --size x115 --if-needed`, which
+leaves an image alone unless it is missing or one of the affected ones, and
+works without a radio plugged in. Add `--dry-run` to see only what it would
+decide. An image you chose yourself, v0.16.0 for example, stays.
+`scripts/uninstall.sh --packages` removes the override. The images of
+release 0.23.0 and earlier do not have it: run the `install` command above
+once on those.
 
 **A bladeRF 1 can't show which hosted build it runs.** Nuand's bladeRF 1
 FPGA reports version 0.14.0 for v0.14.0, v0.15.0 and v0.15.3: its

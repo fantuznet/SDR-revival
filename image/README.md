@@ -48,7 +48,7 @@ The ISO, its `.sha256` and (when the password was generated) a
 `.credentials.txt` land in `dist/image/`:
 
 ```text
-dist/image/sdr-box-0.1.0-debian-13.2.0-amd64.iso
+dist/image/sdr-box-0.1.0-debian-13.8.0-amd64.iso
 dist/image/sdr-box-0.1.0-ubuntu-26.04.1-amd64.iso
 ```
 
@@ -92,7 +92,7 @@ Linux:
 ```sh
 lsblk -d -o NAME,SIZE,MODEL,TRAN          # find the stick, e.g. /dev/sdX
 sha256sum -c dist/image/sdr-box-*.iso.sha256
-sudo dd if=dist/image/sdr-box-0.1.0-debian-13.2.0-amd64.iso of=/dev/sdX bs=4M conv=fsync status=progress
+sudo dd if=dist/image/sdr-box-0.1.0-debian-13.8.0-amd64.iso of=/dev/sdX bs=4M conv=fsync status=progress
 ```
 
 macOS: `diskutil list`, `diskutil unmountDisk /dev/diskN`, then
@@ -157,7 +157,8 @@ YAML, required keys and Subiquity's JSON schema for the autoinstall file),
 and shellchecks the scripts. Building the ISOs downloads about 4 GB, so it is
 not done on every pull request: the [image workflow](../.github/workflows/image.yml)
 builds both on installer changes, on demand (**Actions → USB installer image →
-Run workflow**) and for each release tag. These builds use a disposable hash.
+Run workflow**) and for each release tag (started by
+[Start release](../.github/workflows/start-release.yml)). These builds use a disposable hash.
 CI checks the checksums, boot records and confirmation menu, then discards
 the ISOs. Build a personal installer locally and keep its answer file and
 ISO private. The public live images below are ready to download.
@@ -167,8 +168,11 @@ ISO private. The public live images below are ready to download.
 `build-live.sh` makes a **live** stick: boot it on any PC to try the whole SDR
 box without touching the PC's disk, keep your changes on the stick if you
 like, and install it to a disk from there once you are happy. One image per
-distribution and architecture; releases carry all four, built and
-boot-tested by the [live image workflow](../.github/workflows/live-image.yml):
+distribution and architecture; releases carry all four, built by the
+[live image workflow](../.github/workflows/live-image.yml), which also
+boots each one. The amd64 images are installed to an empty disk there too; the
+arm64 ones run in slow emulation, and a failure of that on a release run is
+reported but does not hold back the image:
 
 | Image | Boots on |
 | --- | --- |
@@ -385,7 +389,9 @@ on it, a fresh RAM-only boot that gets the profile back, and a boot that
 uses the persistence file; a boot copied to RAM (toram); the installer
 refusing the boot stick and the data disk; and installs to an empty disk
 under BIOS and UEFI that carry the live session's settings over, each
-booted to its login prompt.
+booted to its login prompt. GitHub's arm64 runners have no KVM, so the arm64
+images run in plain emulation, with the short list only: the GRUB menu under
+UEFI and Secure Boot, and the live session.
 
 Each run also writes a performance report to the job summary
 ([`live-perf-report.sh`](../scripts/ci/live-perf-report.sh)): ISO, root
@@ -413,7 +419,7 @@ Needs root, `curl xz-utils fdisk e2fsprogs git openssl`, and an arm64 host
 x86 (slow). Output in `dist/image/`:
 
 ```text
-dist/image/sdr-box-0.4.0-pi-raspios-2026-12-11-arm64.img.xz
+dist/image/sdr-box-0.4.0-pi-raspios-2026-12-24-arm64.img.xz
 dist/image/sdr-box-0.4.0-pi-ubuntu-26.04.1-arm64.img.xz
 ```
 
@@ -461,7 +467,12 @@ CI: every pull request renders the cloud-init files and validates them with
 runs `01-install.sh --edge` natively on arm64 ("Pi edge install"). The
 [Pi image workflow](../.github/workflows/pi-image.yml) builds both images on
 an arm64 runner and checks what is inside them
-([scripts/ci/pi-image-check.sh](../scripts/ci/pi-image-check.sh)). It runs
+([scripts/ci/pi-image-check.sh](../scripts/ci/pi-image-check.sh)). It then
+boots each one on QEMU's emulated Pi 3 and logs in over SSH with a password
+from `sdrbox-credentials.txt`
+([scripts/ci/pi-boot-test.sh](../scripts/ci/pi-boot-test.sh); it works on a
+downloaded image too, on any Linux PC). The emulator has no Pi firmware,
+radios, Wi-Fi or touch screen, so those still need a real Pi. The workflow runs
 for pull requests that touch them (test build of the release variant,
 nothing kept), for every release (called by release.yml, built with
 `--first-boot-credentials` and attached to the release), and on demand
@@ -474,7 +485,7 @@ is kept as an artifact for 14 days. Build personal images locally.
 - Ubuntu: take the new file name and hash from
   `https://releases.ubuntu.com/26.04/SHA256SUMS` and update `UBUNTU_VERSION`
   and `UBUNTU_SHA256`.
-- Debian: set `DEBIAN_VERSION` to the new point release (for example 13.3.0);
+- Debian: set `DEBIAN_VERSION` to the new point release (for example 13.9.0);
   the signed `SHA256SUMS` is checked automatically.
 - Raspberry Pi OS: take the newest *Raspberry Pi OS Lite (64-bit)* file name
   and SHA-256 from `https://www.raspberrypi.com/software/operating-systems/`

@@ -133,10 +133,11 @@ each decoder is proven. How the site is built:
 ## Try it from a USB stick
 
 Each published [release](https://github.com/fantuznet/sdr-revival/releases/latest)
-includes verified live USB images of the whole box for Debian 13 and Ubuntu
-26.04 (amd64 and arm64): write one to a stick,
-boot, plug in the radios and open the dashboard. Keep changes on the stick
-if you like, and install to a disk from the boot menu when you are happy.
+includes live USB images of the whole box for Debian 13 and Ubuntu 26.04
+(amd64 and arm64). Our checks boot them all in a virtual machine and install the
+amd64 ones there. Write one to a stick, boot, plug in the radios and open the
+dashboard. Keep changes on the stick if you like, and install to a disk from the
+boot menu when you are happy.
 No password is baked in; see [image/README.md](image/README.md#live-usb-image).
 The GPU accelerator (Vulkan) is built in. Plug in a disk labelled
 `SDRBOX-DATA` and recordings and captures go there instead of RAM; save a
@@ -380,8 +381,8 @@ The controller, packages, portable bundle and images have broad automated
 coverage against simulated radios, recordings and containers. Initial Debian
 13 runs with an RTL-SDR, an Airspy R2, a HackRF One and a bladeRF x115 have
 produced useful evidence and fixes; that does not yet qualify every operation
-on those devices. Transmitting, all-radio endurance, physical Windows use, Pi
-boots and arm64 live boots still need recorded results.
+on those devices. Transmitting, all-radio endurance, physical Windows use, and
+boots on a real Pi or arm64 machine still need recorded results.
 
 The current evidence and the exact meaning of each status are in
 [Support and qualification levels](docs/support-levels.md). The

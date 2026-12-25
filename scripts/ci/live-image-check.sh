@@ -74,6 +74,7 @@ for f in usr/bin/sdrbox usr/bin/rtl_433 usr/bin/multimon-ng usr/sbin/sdrbox-live
          usr/lib/systemd/zram-generator.conf.d/50-sdr-box.conf usr/lib/systemd/system-generators/zram-generator \
          usr/local/bin/readsb usr/local/bin/airspy_adsb usr/local/bin/bladeRF_adsb \
          var/lib/sdrbox/bladerf-adsb/adsbx40.rbf var/lib/sdrbox/bladerf-adsb/adsbx115.rbf \
+         usr/etc/Nuand/bladeRF/hostedx115.rbf \
          usr/bin/hackrf_spiflash usr/bin/airspy_spiflash usr/bin/bladeRF-cli usr/bin/dfu-util; do
   chk "rootfs has /$f" grep -qx "squashfs-root/$f" "$W/list"
 done

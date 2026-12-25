@@ -4,8 +4,9 @@ name: Live USB image
 # installing, keep changes on the stick, install from there. Debian 13 and
 # Ubuntu 26.04, amd64 and arm64, each built in a container of its own
 # distribution. amd64 images are booted in QEMU/KVM (live session,
-# persistence, BIOS and UEFI installs, Secure Boot menu); arm64 images get
-# the static checks only (no KVM on the arm64 runners).
+# persistence, BIOS and UEFI installs, Secure Boot menu). The arm64 runners
+# have no KVM: those images only get the boot menus (UEFI, Secure Boot) and one
+# live session, in plain emulation.
 #
 # - Pull requests that touch the image: test builds, nothing kept.
 # - Releases (release.yml calls this for each tag, or a manual run with
@@ -19,7 +20,12 @@ on:
       - image/live/**
       - image/purge-build-tools.sh
       - config/packages/base.list
+      - config/packages/decoders.list
+      - config/packages/desktop.list
+      - config/packages/gpu.list
       - scripts/01-install.sh
+      - scripts/components.sh
+      - sdrbox/src/sdrbox/components.txt
       - scripts/06-adsb.sh
       - scripts/10-ais-acars.sh
       - scripts/09-sd-card.sh
@@ -28,6 +34,7 @@ on:
       - scripts/firewall.sh
       - scripts/soapyremote-guard.sh
       - scripts/build-debs.sh
+      - packaging/deb/**
       - scripts/ci/live-image-check.sh
       - scripts/ci/live-boot-test.sh
       - scripts/ci/live-perf-report.sh
@@ -100,7 +107,8 @@ jobs:
         run: |
           sudo apt-get update -qq
           pkgs=(xorriso fdisk squashfs-tools mtools dosfstools e2fsprogs)
-          [[ "$(dpkg --print-architecture)" == amd64 ]] && pkgs+=(qemu-system-x86 ovmf)
+          if [[ "$(dpkg --print-architecture)" == amd64 ]]; then pkgs+=(qemu-system-x86 ovmf)
+          else pkgs+=(qemu-system-arm qemu-efi-aarch64 ipxe-qemu); fi
           sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends "${pkgs[@]}"
       - name: Fetch the pinned SDR++ fallback outside the image
         timeout-minutes: 4
@@ -162,7 +170,9 @@ jobs:
           ARCH: ${{ matrix.arch }}
         run: scripts/ci/live-image-check.sh dist/image/*.iso "$ARCH"
       - name: Boot it in QEMU (live, persistence, installs)
-        if: matrix.arch == 'amd64'
+        # arm64 is emulated and slow. A release has had it on its pull requests:
+        # there a slow runner must not hold back the image.
+        continue-on-error: ${{ matrix.arch == 'arm64' && inputs.release_tag != '' }}
         run: |
           work=/mnt/sdr-box-boot; sudo mkdir -p "$work" 2>/dev/null || work="$RUNNER_TEMP/sdr-box-boot"
           sudo scripts/ci/live-boot-test.sh dist/image/*.iso "$work"
@@ -172,15 +182,16 @@ jobs:
           compgen -G 'dist/image/*.iso' >/dev/null || exit 0
           logs=()
           for d in /mnt/sdr-box-boot "$RUNNER_TEMP/sdr-box-boot"; do
-            [[ -f "$d/selftest-boot.log" ]] && logs=("$d/selftest-boot.log" "$d/selftest-toram.log") && break
+            # Times and RAM only where they mean something: with KVM (amd64).
+            [[ -f "$d/selftest-toram.log" ]] && logs=("$d/selftest-boot.log" "$d/selftest-toram.log") && break
           done
           sudo apt-get install -y -qq --no-install-recommends initramfs-tools-core >/dev/null 2>&1 || true
           scripts/ci/live-perf-report.sh dist/image/*.iso "${logs[@]}" | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Keep the boot logs when a test fails
-        if: failure() && matrix.arch == 'amd64'
+        if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: live-boot-logs-${{ matrix.distro }}
+          name: live-boot-logs-${{ matrix.distro }}-${{ matrix.arch }}
           path: |
             /mnt/sdr-box-boot/*.log
             ${{ runner.temp }}/sdr-box-boot/*.log

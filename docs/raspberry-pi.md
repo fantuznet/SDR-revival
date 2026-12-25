@@ -44,14 +44,15 @@ Zero 2 W:
 
 | Image | Based on | Pick it when |
 | --- | --- | --- |
-| `raspios` | Raspberry Pi OS Lite, 2026-12-11 (Debian 13 "trixie") | default: best Pi firmware and USB support, lightest on 1 GB |
+| `raspios` | Raspberry Pi OS Lite, 2026-12-24 (Debian 13 "trixie") | default: best Pi firmware and USB support, lightest on 1 GB |
 | `ubuntu` | Ubuntu Server 26.04.1 for Raspberry Pi | you want the same system as an Ubuntu PC |
 
 Both images contain the same software, installed by `scripts/01-install.sh
 --edge`:
 
 - drivers and SoapySDR modules for the RTL-SDR, Airspy, HackRF and bladeRF
-  (with the x115 FPGA image), and the **SoapyRemote server**;
+  (with an x115 FPGA image that [keeps receiving](bladerf.md#pick-an-fpga-image-that-keeps-receiving)),
+  and the **SoapyRemote server**;
 - the sdrbox controller and dashboard (port 8080), and readsb, rtl_433,
   direwolf and multimon-ng, AIS-catcher and acarsdec;
 - **sdrdsp with GNU Radio**: live spectrum, listen and watch stations, the
@@ -127,6 +128,12 @@ All options are in [image/README.md](../image/README.md#raspberry-pi-sd-card-ima
    first boot takes a few minutes: it grows the file system, makes the SSH
    host keys and runs the setup wizard, which writes
    `/etc/sdrbox/stations.yaml` for the radios it finds and starts sdrbox.
+   **With no radio plugged in there is no dashboard yet**: the wizard tries
+   again at each boot, so plug the radios in and restart the Pi, or run
+   `sudo sdrbox setup`.
+   The Ubuntu image of release 0.23.0 has no network until its second start
+   ([#338](https://github.com/fantuznet/SDR-revival/issues/338)): give it about
+   ten minutes, then switch the Pi off and on once.
 4. `ssh sdr@sdrbox-pi.local`. A generated password (a release image left
    untouched, or a local build without `--password-hash`) must be changed at
    the first login. Then run
@@ -285,9 +292,29 @@ sudo sdrbox setup                       # edge profile on a Pi
 sudo scripts/09-sd-card.sh              # SD-card low-write mode, then reboot
 ```
 
+## Updates
+
+The images carry the packages of the day their base image was made, plus the
+SDR box software of the release. Install what came since after the first login,
+and now and then:
+
+```sh
+sudo apt update && sudo apt full-upgrade    # then reboot
+```
+
+Ubuntu installs security updates by itself (`unattended-upgrades`).
+Raspberry Pi OS does not: run the line above, or
+`sudo apt install unattended-upgrades`.
+
 ## Not tested yet
 
 The images are built and inspected in CI (arm64 runners): packages, units,
-user, the wizard in a chroot. They have not been booted on a real Pi yet.
+user, the wizard in a chroot. Then each one boots on an emulated Pi 3 (QEMU
+`raspi3b`, [scripts/ci/pi-boot-test.sh](../scripts/ci/pi-boot-test.sh)): it
+grows its file system, takes the login from `sdrbox-credentials.txt`, comes up
+with SSH, the firewall and compressed swap, and runs the dashboard with
+simulated radios. An emulator says nothing about the Pi's own firmware, power,
+USB ports, Wi-Fi, touch screens or speed.
+**No image has been booted on a real Pi yet.**
 The first boot on your Pi 3 and Pi 4 is part of the hardware bring-up
 ([bringup.md](bringup.md)), and the rates above become measured values then.

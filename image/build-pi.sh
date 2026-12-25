@@ -53,10 +53,10 @@ REPO="$(cd "$HERE/.." && pwd)"
 
 # ------------------------------------------------------------------ pinned images
 # Raspberry Pi OS Lite 64-bit: name and SHA-256 from
-# https://www.raspberrypi.com/software/operating-systems/ (release 2026-12-11).
-RASPIOS_DATE="2026-12-11"
+# https://www.raspberrypi.com/software/operating-systems/ (release 2026-12-24).
+RASPIOS_DATE="2026-12-24"
 RASPIOS_IMG="${RASPIOS_DATE}-raspios-trixie-arm64-lite.img.xz"
-RASPIOS_SHA256="90ecad90745ae6eaaed5d3ae1641496ad076d77a9117a752ed98afbbd6ad92d4"
+RASPIOS_SHA256="32c714792587ada27dc9fb56fce9fe6f5232705d2321635ee6866078427e8e34"
 RASPIOS_URLS=(
   "https://downloads.raspberrypi.com/raspios_lite_arm64/images/raspios_lite_arm64-${RASPIOS_DATE}/${RASPIOS_IMG}"
 )

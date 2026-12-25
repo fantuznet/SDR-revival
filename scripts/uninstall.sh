@@ -56,6 +56,10 @@ FILES=(
 DIRS=(/opt/sdr-box/scripts /opt/sdr-box/venv)
 KEEP=(/etc/sdr-box.conf /srv/sdr /var/log/sdr-box /opt/sdr-box/src /var/backups/sdrbox)
 
+# The FPGA image `sdrbox firmware install` put before the distribution's. It
+# stays as long as sdrbox does: without it a bladeRF 1 stops receiving.
+[[ $PACKAGES == 0 ]] || FILES+=(/usr/etc/Nuand/bladeRF/hostedx115.rbf)
+
 owned_by_package() { dpkg -S "$1" >/dev/null 2>&1; }
 
 todo=()
@@ -107,6 +111,7 @@ if booted; then
   systemctl daemon-reload
   [[ -d /run/udev ]] && udevadm control --reload-rules || true
 fi
+[[ -d /usr/etc/Nuand ]] && rmdir --ignore-fail-on-non-empty /usr/etc/Nuand/bladeRF /usr/etc/Nuand /usr/etc 2>/dev/null || true
 [[ -d /opt/sdr-box ]] && rmdir --ignore-fail-on-non-empty /opt/sdr-box
 info "The SDR drivers and tools from the distribution stay installed; remove them with apt if needed."
 info "Reboot to load the kernel DVB drivers again."

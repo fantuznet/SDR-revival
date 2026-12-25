@@ -104,7 +104,7 @@ case "$SDRBOX_IMAGE_DISTRO" in
   ubuntu) try_install linux-firmware ;;
 esac
 try_install wpasupplicant iw less nano bash-completion \
-  pciutils usbutils xz-utils zstd parted htop nftables avahi-daemon chrony
+  pciutils usbutils xz-utils zstd parted htop nftables avahi-daemon libnss-mdns chrony
 # The signed shim and GRUB for the ISO's UEFI boot (Secure Boot), unpacked
 # without running their maintainer scripts; build-live.sh moves them out.
 mkdir -p /var/tmp/sdr-box-signed/debs

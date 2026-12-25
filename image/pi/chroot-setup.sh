@@ -67,6 +67,9 @@ fi
 if [[ "$SDRBOX_IMAGE_DISTRO" == raspios ]]; then
   systemctl disable userconfig.service >/dev/null 2>&1 || true
   systemctl mask userconfig.service >/dev/null 2>&1 || true
+  # With it goes its SSH banner ("SSH may not work until a valid user has been
+  # set up"): this image has its user.
+  rm -f /etc/ssh/sshd_config.d/rename_user.conf
 fi
 chown -R "$USERNAME:$USERNAME" "$SRC"
 
@@ -191,6 +194,14 @@ UNIT
 systemctl enable sdr-ssh-hostkeys.service
 systemctl enable ssh.service 2>/dev/null || systemctl enable ssh.socket
 rm -f /etc/ssh/ssh_host_*
+# Ubuntu's Pi image leaves systemd-networkd off and counts on netplan to start
+# it, but netplan's part has run before cloud-init writes the network settings:
+# the first boot stayed without network until a restart. netplan still decides
+# what to wait for (wait-online would hold a Pi without a cable for 2 minutes).
+if [[ "$SDRBOX_IMAGE_DISTRO" == ubuntu ]]; then
+  systemctl enable systemd-networkd.service
+  systemctl disable systemd-networkd-wait-online.service
+fi
 
 # 6. Hardware watchdog: a Pi left alone in a shack reboots by itself if the
 #    kernel or systemd hangs. The Broadcom watchdog (bcm2835_wdt, loaded on

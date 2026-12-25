@@ -119,6 +119,10 @@ case "$MODE" in
     check "installer preserved prior packages" grep -qx 'old local build' "$STALE"
     rm -f -- "$STALE"
     VERSION=$(dpkg-deb -f "$REPO"/dist/sdrbox_*_all.deb Version)
+    if [[ -e /usr/etc/Nuand/bladeRF/hostedx115.rbf ]]; then
+      check "x115 FPGA image that keeps receiving, before the distribution's" bash -c \
+        "sdrbox firmware install bladerf-hosted --size x115 --if-needed --dry-run | grep '^Nothing to do: /usr/etc/'"
+    else warn "nuand.com did not answer: the x115 FPGA image was not checked"; fi
     check "blacklist installed by the sdr-box package" test -f /usr/lib/modprobe.d/sdr-box-blacklist.conf
     check "blacklist keeps the kernel Airspy and HackRF drivers off" \
       bash -c 'grep -qx "blacklist airspy" /usr/lib/modprobe.d/sdr-box-blacklist.conf && grep -qx "blacklist hackrf" /usr/lib/modprobe.d/sdr-box-blacklist.conf'
@@ -480,6 +484,7 @@ if [[ "$MODE" == installer ]]; then
     "'$REPO/scripts/uninstall.sh' --dry-run --packages | grep -q 'packages (purge)' && dpkg -s sdrbox >/dev/null"
   check "uninstall.sh --packages --yes" "$REPO/scripts/uninstall.sh" --packages --yes
   check "packages gone" bash -c '! dpkg -l sdr-box sdrbox sdrdsp 2>/dev/null | grep -E "^(ii|rc)"'
+  check "x115 FPGA image removed with sdrbox" test ! -e /usr/etc/Nuand
   check "/etc/sdrbox backed up before the purge" bash -c 'ls /root/sdrbox-etc-*.tar.gz'
   check "01-install.sh --check now reports what is missing" \
     bash -c "! '$REPO/scripts/01-install.sh' --check --no-docker --no-gui --with-debs"

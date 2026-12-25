@@ -1,8 +1,8 @@
 name: Raspberry Pi image
 
 # Builds the SD-card images for the Raspberry Pi 3 / 4 edge node
-# (image/build-pi.sh) on GitHub's arm64 runners, natively, and checks what is
-# inside.
+# (image/build-pi.sh) on GitHub's arm64 runners, natively, checks what is
+# inside and boots it on an emulated Pi 3 (QEMU, no real Pi firmware).
 #
 # - Pull requests that touch the image: test build of the published variant,
 #   nothing kept.
@@ -24,6 +24,9 @@ on:
       - scripts/07-kiosk.sh
       - systemd/sdr-kiosk*.service
       - scripts/01-install.sh
+      - scripts/components.sh
+      - sdrbox/src/sdrbox/components.txt
+      - scripts/11-sdrdsp.sh
       - scripts/06-adsb.sh
       - scripts/10-ais-acars.sh
       - scripts/09-sd-card.sh
@@ -31,7 +34,9 @@ on:
       - scripts/firewall.sh
       - scripts/soapyremote-guard.sh
       - scripts/build-debs.sh
+      - packaging/deb/**
       - scripts/ci/pi-image-check.sh
+      - scripts/ci/pi-boot-test.sh
       - systemd/sdr-soapyremote.service
       - systemd/sdr-box-firewall.service
       - config/sdr-box.conf
@@ -79,7 +84,7 @@ jobs:
       matrix:
         distro: ${{ (inputs.distro == 'raspios' || inputs.distro == 'ubuntu') && fromJSON(format('["{0}"]', inputs.distro)) || fromJSON('["raspios", "ubuntu"]') }}
     runs-on: ubuntu-24.04-arm
-    timeout-minutes: 75
+    timeout-minutes: 110
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -91,7 +96,7 @@ jobs:
         run: |
           sudo apt-get update -qq
           sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends \
-            xz-utils fdisk e2fsprogs util-linux openssl
+            xz-utils fdisk e2fsprogs util-linux openssl qemu-system-arm mtools device-tree-compiler sshpass
       - name: Build the image
         env:
           DISTRO: ${{ matrix.distro }}
@@ -101,6 +106,11 @@ jobs:
           ls -lh dist/image
       - name: Check what is inside the image
         run: sudo scripts/ci/pi-image-check.sh dist/image/*.img.xz sdr first-boot
+      - name: Boot it on an emulated Pi 3 and log in
+        # Slow (no KVM on the arm64 runners). A release has had this on its pull
+        # requests: there a slow runner must not hold back the images.
+        continue-on-error: ${{ inputs.release_tag != '' }}
+        run: scripts/ci/pi-boot-test.sh dist/image/*.img.xz sdr
       - name: Keep the image as a workflow artifact
         if: github.event_name != 'pull_request'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

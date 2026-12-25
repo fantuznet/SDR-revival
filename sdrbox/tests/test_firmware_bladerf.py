@@ -835,6 +835,37 @@ def test_load_warns_instead_of_recommending_persistence_for_an_affected_image(pc
     assert "To keep v0.11.1 after a replug: sudo sdrbox firmware install" in out.getvalue()
 
 
+def test_install_if_needed_replaces_only_an_image_that_stops_receiving(pc):
+    """The installers and images: Debian's own x115 file is v0.14.0 (issue #256)."""
+
+    def no_radio(*_a, **_kw):
+        raise AssertionError("decided from the PC's files, no radio is opened")
+
+    debian = put(pc.share, OLD)
+    code, text = install(no_radio, pc.fetch, size="x115", if_needed=True, dry_run=True)
+    assert code == 0 and text.startswith("Needed:") and "v0.14.0" in text and "#256" in text
+    assert not pc.fetch.seen and not (pc.etc / "hostedx115.rbf").exists()
+    code, text = install(runner(probe=""), pc.fetch, size="x115", if_needed=True)
+    assert code == 0, text
+    assert (pc.etc / "hostedx115.rbf").read_bytes() == GOOD and debian.read_bytes() == OLD
+    pc.fetch.seen.clear()
+    for dry_run in (False, True):
+        code, text = install(no_radio, pc.fetch, size="x115", if_needed=True, dry_run=dry_run)
+        assert code == 0 and text.startswith("Nothing to do:") and "v0.11.1" in text
+    # A build sdrbox does not know is the owner's choice.
+    put(pc.etc, b"MY OWN BUILD")
+    code, text = install(no_radio, pc.fetch, size="x115", if_needed=True)
+    assert code == 0 and "Nothing to do" in text and not pc.fetch.seen
+
+
+def test_install_if_needed_without_any_image_and_refusals(pc):
+    code, text = install(runner(probe=""), pc.fetch, size="x115", if_needed=True, dry_run=True)
+    assert code == 0 and "Needed: no hosted image on this PC" in text
+    for kw in ({}, {"size": "x115", "remove": True}, {"size": "x115", "tag": "v0.16.0"}):
+        code, text = install(runner(probe=""), pc.fetch, if_needed=True, **kw)
+        assert code == 1 and "--if-needed needs --size" in text
+
+
 def test_install_cli_takes_only_the_hosted_image():
     with pytest.raises(SystemExit):
         main(["firmware", "install", "bladerf-adsb"])

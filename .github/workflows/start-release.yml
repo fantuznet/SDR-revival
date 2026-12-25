@@ -77,3 +77,7 @@ jobs:
           [[ "$(gh api "$repo/commits/$TAG" --jq .sha)" == "$GITHUB_SHA" ]] ||
             { echo "::error::Tag does not resolve to the checked commit"; exit 1; }
           gh workflow run release.yml --repo "$GITHUB_REPOSITORY" --ref "$TAG"
+          # A tag made with this token starts no push workflow, so the test build of
+          # the USB installer needs its own start. It is not part of the release.
+          gh workflow run image.yml --repo "$GITHUB_REPOSITORY" --ref "$TAG" ||
+            echo "::warning::The USB installer test build did not start; run it by hand on $TAG"
