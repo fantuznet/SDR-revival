@@ -119,7 +119,8 @@ Budgets: a single-carrier decode reads at most 120 s of a recording, in
 24-slot chunks; a scan decodes at most 16 channels (`--max`, up to 64),
 strongest first, from 4 s; the generator writes at most 60 s and 40 M
 samples; a message in fragments may have 2048 bits; the panel reads the
-message store one hour at a time (at most 10 000 results per hour, 7 days)
+message store one hour at a time (at most 10 000 results, or that many per
+five minutes in a busier hour; 7 days)
 and keeps at most 200 carrier rows and 200 neighbour cells per network.
 
 ## Use

@@ -132,8 +132,9 @@ days unless `retention_days` says otherwise). The panel merges them:
 * Call time counts only bursts that could be read, 60 ms each. On a weak
   signal the real time is longer. A slot whose number could not be read
   is left without one.
-* At most 300 channels and 10,000 stored results per hour are read. The
-  panel says when that leaves channels out.
+* At most 300 channels and 10,000 stored results per hour are read, in a
+  busier hour 10,000 per five minutes. The panel says when that leaves
+  channels out.
 
 A scan covers the width the radio delivers by default: 2.4 MHz with an
 RTL-SDR, 2.5 MHz with an Airspy R2, 4 MHz with a HackRF, 5 MHz with a
