@@ -626,12 +626,14 @@ seen, aircraft only that receiver heard, furthest range, and the median
 signal on the same aircraft against the others. A polar plot draws each
 receiver's furthest position per 15° direction over the merged coverage.
 **Reset comparison** starts counting again after an antenna or gain
-change. Details and test tips: [adsb.md](adsb.md#comparing-the-receivers).
+change. The panel also says when no map answers on port 8078, or when the map
+runs without the traffic the box receives. Details and test tips:
+[adsb.md](adsb.md#comparing-the-receivers).
 
 ![The ADS-B receivers panel with three simulated receivers (made-up aircraft)](img/adsb-receivers.png)
 
-API: `GET /api/adsb/compare` (the report, the merged readsb's state, each
-station's Beast port) and `POST /api/adsb/compare/reset`.
+API: `GET /api/adsb/compare` (the report, the state of the merged readsb and
+of the map, each station's Beast port) and `POST /api/adsb/compare/reset`.
 
 ## Invent panel
 
@@ -1205,7 +1207,7 @@ pages open in a LAN browser cannot drive the dashboard.
 | `POST /api/invent/{name}/demo` / `run` | an invention's demo `{"seed": 1}`, or a run on a data-folder file `{"path": ..., "set": {...}}` |
 | `GET /api/pagers`, `GET /api/pagers/files` | latest POCSAG pages, most-paged RICs, radios that can listen; recordings to decode ([Pagers panel](#pagers-panel)) |
 | `POST /api/pagers/start` / `decode` / `demo` | listen on a radio `{"device", "freq", "modes"}`, decode a data-folder recording `{"path", "freq", "baud", "decoders"}`, the self-test |
-| `GET /api/adsb/compare`, `POST /api/adsb/compare/reset` | ADS-B receivers compared, merged readsb state and ports; start the comparison again ([ADS-B receivers panel](#ads-b-receivers-panel)) |
+| `GET /api/adsb/compare`, `POST /api/adsb/compare/reset` | ADS-B receivers compared, state of the merged readsb and the map, ports; start the comparison again ([ADS-B receivers panel](#ads-b-receivers-panel)) |
 | `POST /api/hamwx/downlinks/{norad}` | [SatNOGS downlinks](ham-info.md#satellite-downlinks) for a satellite on the current pass list |
 | `GET /api/hamwx` | space weather, band outlook, sun, passes and box statistics ([Ham info panel](#ham-info-panel)) |
 | `POST /api/hamwx/refresh` | fetch every space-weather source now (at most once a minute) |

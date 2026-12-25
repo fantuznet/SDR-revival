@@ -149,7 +149,7 @@ command may have changed the port. Check before handling the coax.
 | readsb (RTL, HackRF), airspy_adsb, AIS-catcher, acarsdec | Their own flag as well: `--enable-biastee`, `-b`, `BIASTEE on`, `-B 1` |
 | sdrdsp jobs and decoders fed by sdrdsp (Dire Wolf, multimon-ng, AIS/ACARS slices) | `--setting biastee=true` (Airspy, RTL), `bias_tx=true` (HackRF), `biastee_rx=true` (bladeRF 2.0) |
 | Recordings (`record-iq.sh`) | `airspy_rx -b`, `hackrf_transfer -p`; refused on a bladeRF x115 |
-| OpenWebRX+ | Its own `bias_tee` field on the device (written as false on Airspy and HackRF when off), per band with a SpyVerter; refused on a bladeRF (OpenWebRX+ has no switch for it) |
+| OpenWebRX+ | Its own `bias_tee` field on the device (written as false on Airspy and HackRF when off), per band with a SpyVerter; refused on a bladeRF (OpenWebRX+ has no switch for it). For a radio on another computer only an Airspy can be switched, once when it is opened; sdrbox warns about the others |
 | Gain auto-tuning, spectrum view, survey, bench | Use the radio's `bias_tee:` and request off by default on Airspy and HackRF. The gain store keeps settings measured with the LNA powered apart (`biastee` path) |
 | [Calibration](calibration.md) | Radio default, with `--bias-tee` or `--no-bias-tee` for single-radio ppm and noise runs. The Calibration panel (Spectrum & RF) requires `--allow-edit` to switch on a normally unpowered port. DC power may persist after capture |
 | bladeRF ADS-B (`bladeRF_adsb`) | Refused: it loads its own FPGA image, and the x115 has none |

@@ -35,6 +35,14 @@ cut one: [docs/releasing.md](docs/releasing.md).
 - **The Raspberry Pi images are booted before they are published**, on an
   emulated Pi 3: file system growth, login from `sdrbox-credentials.txt` over
   SSH, services, setup wizard and dashboard. A real Pi is still untested.
+- **Aircraft map watch.** The ADS-B receivers panel and the health check warn
+  when the map runs without the aircraft the box receives, or when its list
+  stands still ([docs/adsb.md](docs/adsb.md)).
+- **CI opens every OpenWebRX+ band of 15 radio setups in the pinned image** and
+  fails when OpenWebRX+ ignores or refuses a setting.
+- **CI decodes real aircraft messages (ACARS)**: the seven messages of
+  acarsdec's own recording, as the IQ slice sdrbox gives it. Before, it only
+  read silence.
 
 ### Changed
 
@@ -55,6 +63,18 @@ cut one: [docs/releasing.md](docs/releasing.md).
   evening (antenna surveys, calibrations, a GPS fix, a fox hunt). The replay
   gains the Map, Transmit and touch-screen pages, a running live spectrum and
   working self-tests, and its clock stays at the moment of the recording.
+- **OpenWebRX+ 1.2.134.** It stops received sensor and Meshtastic messages from
+  putting their own code into the web page.
+- **OpenWebRX+ bands fit each radio.** `gain:` and `gain_stages:` mean the same
+  as in every other station, `ppm:` works on every radio, an Airspy Mini gets
+  its own sample rates, `rate:` caps the bandwidth, and radios on another
+  computer get only the bands they can tune. APRS, ACARS, DAB+ and ADS-B bands
+  open with their decoder on
+  ([docs/openwebrx-devices.md](docs/openwebrx-devices.md)).
+- **Gain on an Airspy** is a step from 0 to 21 in sdrdsp's receivers, spectrum
+  and experiments too, as it was in the stations
+  ([docs/gain.md](docs/gain.md#an-airspy-has-no-gain-in-db)).
+- `sudo ./scripts/01-install.sh` also updates the aircraft map where it runs.
 
 ### Fixed
 
@@ -80,6 +100,23 @@ cut one: [docs/releasing.md](docs/releasing.md).
   transmitting is off by default and has a guard, but it exists.
 - **Demo website:** the overview no longer calls all its places made up, and
   the fuzzer experiment says that the two bugs it finds are planted.
+- **Weak signals on an Airspy.** With the default gain in sdrdsp, OpenWebRX+
+  and rtl_433 its last amplifier stage stayed at zero, so weak signals were
+  lost. All three stages are set now. Not yet confirmed on the radio.
+- **Weak sensors on 433 and 868 MHz.** rtl_433 ignored every sensor below 6 % of
+  full scale; it now follows the noise level on every radio, not only on a
+  bladeRF. On an Airspy or a HackRF it also gets a 250 kHz slice instead of the
+  whole band, and decodes signals about 12 dB weaker (measured on made-up
+  sensors). `rate:` on the station brings the whole band back
+  ([docs/architecture.md](docs/architecture.md#which-radio-runs-which-decoder)).
+- **rtl_433 on Windows** cannot read samples from another program. A sensor
+  station on a bladeRF and the live sensor census say so now instead of hearing
+  nothing.
+- **OpenWebRX+ on a HackRF** tunes beside the signal, away from the radio's own
+  spike in the middle.
+- **Merged ADS-B** recovers faster after a crash that follows a long good run.
+- **Docs:** OpenWebRX+ does have a TETRA mode, its digital voice modes need a
+  voice chip, and ADS-B runs in readsb, not in OpenWebRX+.
 
 ## [0.23.0] - 2026-12-25
 

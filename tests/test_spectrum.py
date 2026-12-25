@@ -288,8 +288,11 @@ class FakeSoapy:
     def setGainMode(self, d, c, auto):
         self.log.append(("agc", auto))
 
-    def setGain(self, d, c, g):
-        self.log.append(("gain", g))
+    def setGain(self, d, c, *gain):
+        self.log.append(("gain", *gain))
+
+    def listGains(self, d, c):
+        return ["LNA", "MIX", "VGA"]
 
     def setupStream(self, d, fmt):
         return "s"

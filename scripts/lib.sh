@@ -480,6 +480,27 @@ openwebrx_files() {
   info "OpenWebRX+: your settings in $OWRX_LOCAL are applied on top"
 }
 
+# Apply a changed adsb/docker-compose.yml (a new pinned map image, say) to the
+# aircraft map container made from it. A map that is stopped, unchanged or made
+# somewhere else is left alone.
+# Usage: adsb_map_apply <adsb folder>. Returns 1 when Compose failed.
+adsb_map_apply() {
+  local dir made want have
+  dir=$(readlink -f "$1") || return 1
+  made=$(docker inspect -f '{{index .Config.Labels "com.docker.compose.project.working_dir"}}' tar1090 2>/dev/null)
+  if [[ $made != "$dir" ]]; then
+    ok "Aircraft map: made in ${made:-an unknown place}, not touched"; return 0
+  fi
+  if [[ $(docker inspect -f '{{.State.Running}}' tar1090 2>/dev/null) != true ]]; then
+    ok "Aircraft map: stopped, stays stopped (sudo ./scripts/06-adsb.sh starts it)"; return 0
+  fi
+  want=$(cd "$dir" && docker compose config --hash tar1090 2>/dev/null | awk '{print $2}')
+  have=$(docker inspect -f '{{index .Config.Labels "com.docker.compose.config-hash"}}' tar1090 2>/dev/null)
+  if [[ -n $want && $want == "$have" ]]; then ok "Aircraft map unchanged: left running"; return 0; fi
+  (cd "$dir" && docker compose up -d) >/dev/null 2>&1 || return 1
+  ok "Aircraft map updated"
+}
+
 # Bring the OpenWebRX+ container made from openwebrx/docker-compose.yml up to
 # date, touching it only when something it is made from changed (#116): the
 # service definition (image reference, ports, USB passthrough, volumes, which

@@ -109,10 +109,18 @@ def pipe_command(
         consumer = ["direwolf", "-c", str(conf), "-r", str(AUDIO_RATE), "-t", "0", "-"]
     elif feed == "rtl_433":
         need("rtl_433")
+        if WINDOWS:
+            # It reads piped samples as text there: they end at the first byte 0x1A.
+            raise FeedError(
+                "rtl_433 for Windows cannot read samples from another program; let it open the "
+                f"radio: rtl_433 -f {freq:.0f} -Y autolevel -M level -F json "
+                "| python -m sdrdsp invent live ism-census -"
+            )
         rx = [*prefix, "iq", source, f"{freq:.0f}", "--channel", str(RTL433_RATE)]
         rx += ["--out", f"fd:{SAMPLE_FD}", *centre, *hw_flags(hw, rate)]
         consumer = ["rtl_433", "-r", "cs16:-", "-s", str(RTL433_RATE), "-f", f"{freq:.0f}"]
-        consumer += ["-M", "level", "-M", "time:unix", "-F", "json"]
+        # autolevel: its fixed limit (-12 dB) misses weak sensors, however clean
+        consumer += ["-Y", "autolevel", "-M", "level", "-M", "time:unix", "-F", "json"]
     else:
         raise FeedError(f"no pipe for feed {feed!r}")
     # The sample fd carries the samples; sdrdsp's own messages go to stderr.
@@ -271,6 +279,7 @@ def soapy_sweep_lines(
     if soapy is None:
         import SoapySDR as soapy
 
+    from .. import gainenv
     from ..devices import DEVICES, bypass_unused_xb200, driver_settings
 
     dev = DEVICES[spec.kind]
@@ -286,7 +295,13 @@ def soapy_sweep_lines(
     gain = dev.default_gain if hw.get("gain") is None else float(hw["gain"])
     if sdr.hasGainMode(rx, 0):
         sdr.setGainMode(rx, 0, False)
-    sdr.setGain(rx, 0, gain)
+    gainenv.set_overall(
+        spec.kind,
+        gain,
+        lambda db: sdr.setGain(rx, 0, db),
+        lambda name, db: sdr.setGain(rx, 0, name, db),
+        known=lambda: sdr.listGains(rx, 0),
+    )
     if hw.get("ppm") and sdr.hasFrequencyCorrection(rx, 0):
         sdr.setFrequencyCorrection(rx, 0, float(hw["ppm"]))
     stream = sdr.setupStream(rx, soapy.SOAPY_SDR_CF32)

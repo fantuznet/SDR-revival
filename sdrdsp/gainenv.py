@@ -8,6 +8,11 @@ rxvga2, RTL TUNER). It starts sdrdsp jobs with
 
 and every place sdrdsp opens a radio through SoapySDR sets those elements
 after the overall gain, so they win. Unset or empty: nothing changes.
+
+An Airspy has no overall gain in dB. SoapyAirspy spreads a number over LNA,
+mixer and VGA in that order, so 15 leaves the VGA at 0 (-12 dB) and weak
+signals below the ADC's steps. `set_overall` reads 0 to 21 as a step of
+libairspy's linearity preset instead, as airspy_adsb and sdrbox do.
 """
 
 from __future__ import annotations
@@ -15,6 +20,18 @@ from __future__ import annotations
 import os
 
 ENV = "SDRDSP_GAIN_ELEMENTS"
+
+# libairspy airspy.c, airspy_linearity_*_gains: index = 21 - step (step 21 is
+# the most gain). The same table as sdrbox/gainmodel.py.
+AIRSPY_LINEARITY = {
+    "LNA": (14, 14, 14, 13, 12, 10, 9, 9, 8, 9, 8, 6, 5, 3, 1, 0, 0, 0, 0, 0, 0, 0),
+    "MIX": (12, 12, 11, 9, 8, 7, 6, 6, 5, 0, 0, 1, 0, 0, 2, 2, 1, 1, 1, 1, 0, 0),
+    "VGA": (13, 12, 11, 11, 11, 11, 11, 10, 10, 10, 10, 10, 10, 10, 10, 10, 9, 8, 7, 6, 5, 4),
+}
+AIRSPY_TOP = 21
+# The Airspy's AGC covers LNA and mixer only: the VGA keeps what the last
+# program set, 0 after power-up. This is the VGA of linearity step 15.
+AIRSPY_AGC_VGA = 11
 
 
 def parse(text: str | None) -> dict[str, float]:
@@ -55,3 +72,27 @@ def apply(set_named, elements: dict[str, float] | None = None, known=None) -> di
         set_named(real, float(value))
         done[real] = float(value)
     return done
+
+
+def airspy_stages(step: float) -> dict[str, int]:
+    """The LNA, mixer and VGA registers of a linearity step (0 to 21)."""
+    index = AIRSPY_TOP - min(AIRSPY_TOP, max(0, round(step)))
+    return {name: table[index] for name, table in AIRSPY_LINEARITY.items()}
+
+
+def set_overall(kind: str, gain: float, set_total, set_named, known=None) -> dict[str, float]:
+    """Set a radio's overall gain, then sdrbox's per-stage gains, which win.
+
+    set_total(dB) and set_named(name, dB) are the radio's own calls. Returns
+    the stages that were set by name.
+    """
+    if kind == "airspy" and gain <= AIRSPY_TOP:
+        return apply(set_named, {**airspy_stages(gain), **from_env()}, known)
+    set_total(float(gain))
+    return apply(set_named, known=known)
+
+
+def after_agc(kind: str, set_named) -> None:
+    """Set what a radio's AGC leaves alone. Call it after switching the AGC on."""
+    if kind == "airspy":
+        set_named("VGA", float(AIRSPY_AGC_VGA))

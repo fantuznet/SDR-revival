@@ -194,6 +194,7 @@ def test_dump1090_still_needs_rtl():
 def test_rtl_433_rtl_and_soapy():
     st, spec = station(run="decoder", decoder="rtl_433", freq="433.92M")
     assert commands.build(st, RTL, spec, S)[:5] == ["rtl_433", "-d", ":00000001", "-f", "433920000"]
+    st, spec = station(run="decoder", decoder="rtl_433", freq="433.92M", rate="2.5M")
     assert commands.build(st, AIR, spec, S)[2] == "driver=airspy,serial=a7"
 
 
@@ -268,18 +269,117 @@ def test_fm_decoders_refuse_audio_rate_and_unknown_radios():
         commands.build(st, Device("limesdr", "1"), spec, S)
 
 
-def test_rtl_433_picks_a_rate_each_radio_can_do():
+@pytest.fixture
+def pipes(monkeypatch):
+    """These commands as on Linux: rtl_433 for Windows cannot read samples from a pipe."""
+    monkeypatch.setattr(commands.oscompat, "WINDOWS", False)
+
+
+@pytest.mark.parametrize(("dev", "rate"), [(AIR, "2500000"), (HACKRF, "2000000")])
+def test_rtl_433_on_windows_opens_a_wide_radio_itself(monkeypatch, dev, rate):
+    monkeypatch.setattr(commands.oscompat, "WINDOWS", True)
     st, spec = station(run="decoder", decoder="rtl_433", freq="433.92M")
-    assert commands.build(st, AIR, spec, S)[-2:] == ["-s", "2500000"]
-    assert commands.build(st, HACKRF, spec, S)[-2:] == ["-s", "2000000"]
+    argv = commands.build(st, dev, spec, S)
+    assert argv[:3] == ["rtl_433", "-d", dev.soapy_args()]
+    assert argv[argv.index("-s") + 1] == rate
+
+
+def test_rtl_433_on_windows_refuses_a_bladerf(monkeypatch):
+    """Only a pipe avoids its DC offset, and there rtl_433 would hear nothing."""
+    monkeypatch.setattr(commands.oscompat, "WINDOWS", True)
+    st, spec = station(run="decoder", decoder="rtl_433", freq="433.92M")
+    with pytest.raises(commands.CommandError, match="Windows"):
+        commands.build(st, BLADE, spec, S)
+
+
+@pytest.mark.usefixtures("pipes")
+@pytest.mark.parametrize("dev", [AIR, HACKRF], ids=lambda d: d.driver)
+def test_rtl_433_hears_a_slice_of_a_wide_radio(dev):
+    """rtl_433 measures the level of all it is given: in 2 to 2.5 MHz that is ten
+    times the noise of the 250 kHz an RTL-SDR gives it, and weak sensors vanish."""
+    st, spec = station(run="decoder", decoder="rtl_433", freq="433.92M", gain=15)
+    script = commands.build(st, dev, spec, S)[2]
+    radio, decoder = script.split(" | rtl_433 ")
+    assert f"sdrdsp iq {dev.driver}:serial={dev.serial}" in radio and " 433920000 " in radio
+    assert "--channel 250000" in radio and "--gain 15" in radio
+    assert decoder.startswith("-r cs16:- -f 433920000 -s 250000 -Y autolevel ")
+    if dev is AIR:  # no spike at its centre, and sdrdsp picks the lowest rate it has
+        assert "--center" not in radio and "--rate" not in radio
+    else:
+        assert "--center 434170000" in radio and "--rate 2000000" in radio
+
+
+@linux_only
+@pytest.mark.parametrize(("dev", "rate"), [(AIR, "2500000"), (HACKRF, "2000000")])
+def test_rtl_433_opens_a_wide_radio_itself_without_gnu_radio(tmp_path, dev, rate):
+    """A small edge node has no GNU Radio (config/packages/edge.list)."""
+    decoder = tmp_path / "rtl_433"
+    decoder.write_text('#!/bin/sh\necho "$@"\n')
+    decoder.chmod(0o755)
+    st, spec = station(run="decoder", decoder="rtl_433", freq="433.92M", args=["-R", "19"])
+    argv = commands.build(st, dev, spec, replace(S, sdrdsp_python="/bin/false"))
+    path = f"{tmp_path}:{os.environ['PATH']}"
+    p = subprocess.run(argv, env={"PATH": path}, capture_output=True, text=True, timeout=30)
+    assert p.returncode == 0
+    ran = p.stdout.split()
+    assert ran[:2] == ["-d", dev.soapy_args()] and ran[ran.index("-s") + 1] == rate
+    assert ran[-2:] == ["-R", "19"]
+    assert "GNU Radio" in p.stderr and "weak" in p.stderr
+
+
+def test_rtl_433_opens_a_wide_radio_itself_for_a_rate():
+    """`rate:` keeps the whole band, for sensors spread over more than 250 kHz."""
+    st, spec = station(run="decoder", decoder="rtl_433", freq="433.92M", rate="2.5M")
+    for dev in (AIR, HACKRF):
+        argv = commands.build(st, dev, spec, S)
+        assert argv[0] == "rtl_433" and argv[argv.index("-s") + 1] == "2500000"
+    st, spec = station(run="decoder", decoder="rtl_433", freq="433.92M")
     assert "-s" not in commands.build(st, RTL, spec, S)
     st, spec = station(run="decoder", decoder="rtl_433", freq="433.92M", rate="1M")
     with pytest.raises(commands.CommandError, match=r"2\.5M or 3M"):
         commands.build(st, AIR, spec, S)
     st, spec = station(run="decoder", decoder="rtl_433", freq="868.3M", rate="10M")
-    assert commands.build(st, AIR, spec, S)[-2:] == ["-s", "10000000"]
+    argv = commands.build(st, AIR, spec, S)
+    assert argv[argv.index("-s") + 1] == "10000000"
 
 
+def _rtl_433_gain(dev, **kw):
+    st, spec = station(run="decoder", decoder="rtl_433", freq="433.92M", rate="2.5M", **kw)
+    argv = commands.build(st, dev, spec, S)
+    return argv[argv.index("-g") + 1] if "-g" in argv else None
+
+
+def test_rtl_433_names_the_gain_stages_of_a_wide_radio():
+    """rtl_433 hands a plain number to SoapySDR's overall gain, which fills an
+    Airspy's LNA first and leaves its VGA at 0, and drops a HackRF's tuned VGA."""
+    assert _rtl_433_gain(AIR, gain=15) == "LNA=9,MIX=6,VGA=11"
+    assert _rtl_433_gain(AIR, gain=21) == "LNA=14,MIX=12,VGA=13"
+    # What the gain tuner sets for its other table (sensitivity).
+    assert _rtl_433_gain(AIR, gain=15, airspy_preset="sensitivity") == "LNA=14,MIX=10,VGA=7"
+    # Its AGC does not cover the VGA either: without a gain, sdrdsp's step.
+    assert _rtl_433_gain(AIR) == "LNA=9,MIX=6,VGA=11"
+    assert _rtl_433_gain(HACKRF, gain=32, vga_gain=24) == "AMP=0,LNA=32,VGA=24"
+    assert _rtl_433_gain(HACKRF, gain=16, vga_gain=30, amp=True) == "AMP=14,LNA=16,VGA=30"
+    # rtl_433 has a good default of its own there, and an RTL-SDR one stage.
+    assert _rtl_433_gain(HACKRF) is None
+    assert _rtl_433_gain(RTL, gain=33.8) == "33.8"
+    assert _rtl_433_gain(AIR, gain=45) == "45"  # an overall gain, as in sdrdsp
+
+
+@pytest.mark.usefixtures("pipes")
+@pytest.mark.parametrize("dev", [RTL, AIR, HACKRF, BLADE], ids=lambda d: d.driver)
+def test_rtl_433_follows_the_noise_level(dev):
+    """Its fixed level ignores sensors below 6 % of full scale, however clean."""
+    st, spec = station(
+        run="decoder", decoder="rtl_433", freq="433.92M", args=["-Y", "minlevel=-30"]
+    )
+    argv = commands.build(st, dev, spec, S)
+    line = argv if argv[0] == "rtl_433" else argv[2].split()
+    assert line[line.index("autolevel") - 1] == "-Y"
+    assert line.index("autolevel") < line.index("minlevel=-30")  # the station's own wins
+
+
+@pytest.mark.usefixtures("pipes")
 def test_rtl_433_on_a_bladerf_stays_beside_the_dc_offset():
     st, spec = station(run="decoder", decoder="rtl_433", freq="433.92M", gain=40)
     script = commands.build(st, BLADE, spec, S)[2]

@@ -204,7 +204,9 @@ exact-peer tunnel.
 - `sdrbox devices` lists the node's radios with a `NODE` column, and
   `sdrbox nodes` checks that each node answers.
 - What works with a remote radio: OpenWebRX+ (sdrbox writes its
-  `soapy_remote` device type), `run: sdrdsp`, rtl_433, and SDR++ or GNU
+  `soapy_remote` device type,
+  [with fewer switches](openwebrx-devices.md#radios-on-another-computer)),
+  `run: sdrdsp`, rtl_433, and SDR++ or GNU
   Radio on a free station (device string `driver=remote,remote=tcp://sdrbox-pi.local:55132,remote:driver=airspy`).
 - direwolf and multimon stations on the main box also work with a remote
   radio: `sdrdsp rx` demodulates it over SoapyRemote.

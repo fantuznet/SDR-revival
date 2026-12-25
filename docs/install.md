@@ -40,7 +40,8 @@ release checkout; fetching and selecting the tag makes the revision explicit.
 The installer is safe to re-run, installs the checkout's build even over a
 newer-sorting one, and recreates the
 OpenWebRX+ container only when its compose file changed (settings and users
-stay in `/var/lib/openwebrx`). An update needs no reboot unless apt
+stay in `/var/lib/openwebrx`). The aircraft map is updated the same way where
+it runs. An update needs no reboot unless apt
 installed a new kernel. `dpkg -l sdrbox` shows which commit is installed.
 
 The other routes, and when they fit:
