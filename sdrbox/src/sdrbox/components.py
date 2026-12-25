@@ -292,8 +292,8 @@ def cmd_check(args, out) -> int:
 def cmd_install(args, out) -> int:
     if _windows():
         out.write(
-            "On Windows the portable zip is the whole install: what it carries is listed by\n"
-            "`sdrbox extras`; the rest does not run on Windows (docs/windows.md).\n"
+            "On Windows nothing is added after the installation: `sdrbox extras` lists what\n"
+            "is there, the rest does not run on Windows (docs/windows.md).\n"
         )
         return 1
     table = load()

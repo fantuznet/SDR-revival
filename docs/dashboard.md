@@ -128,6 +128,16 @@ The dashboard runs without root rights. The button writes
 `/var/lib/sdrbox/find-radios`, which makes `sdrbox-find-radios.path` start
 `sdrbox-firstboot.service`; its log is `journalctl -u sdrbox-firstboot`.
 
+On Windows the dashboard belongs to the person who started it. There the button
+runs the setup in the same program, which then starts over; what it says is in
+the dashboard's window ([windows.md](windows.md#first-stations)).
+
+## Open it from the command line
+
+`sdrbox serve --open` shows the dashboard in the browser as soon as it answers.
+When one runs already on that port, it shows that one and starts nothing. The
+Windows Start menu entry uses it.
+
 ## Typing frequencies
 
 Every box that takes a frequency reads it the same way: `144.8M`,

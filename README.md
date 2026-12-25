@@ -35,7 +35,7 @@
   <a href="https://github.com/fantuznet/sdr-revival/commits/main"><img src="https://img.shields.io/github/last-commit/fantuznet/sdr-revival/main" alt="Last commit" height="20"></a>
   <br>
   <a href="https://fantuznet.github.io/SDR-revival/"><img src="https://img.shields.io/badge/demo-live_dashboard-0A7BBB?logo=githubpages&amp;logoColor=white" alt="Live demo" height="20"></a>
-  <a href="docs/windows.md"><img src="https://img.shields.io/badge/Windows-portable_zip-0078D4" alt="Windows portable" height="20"></a>
+  <a href="docs/windows.md"><img src="https://img.shields.io/badge/Windows-setup_program_%7C_zip-0078D4" alt="Windows setup program and zip" height="20"></a>
   <a href="https://github.com/fantuznet/sdr-revival/issues"><img src="https://img.shields.io/github/issues/fantuznet/sdr-revival" alt="Open issues" height="20"></a>
   <a href="https://github.com/fantuznet/sdr-revival/milestone/1"><img src="https://img.shields.io/github/milestones/progress-percent/fantuznet/sdr-revival/1?label=hardware%20bring-up" alt="Hardware bring-up milestone" height="20"></a>
   <a href="https://github.com/fantuznet/sdr-revival/graphs/commit-activity"><img src="https://img.shields.io/github/commit-activity/m/fantuznet/sdr-revival" alt="Commit activity" height="20"></a>
@@ -64,7 +64,7 @@ been verified, so a published latest release should contain the complete set.
 | Try the desktop from a USB stick | [Debian or Ubuntu live ISO](image/README.md#live-usb-image) ending in `amd64.iso` for Intel/AMD PCs or `arm64.iso` for ARM UEFI machines |
 | Set up a Raspberry Pi | [Raspberry Pi OS or Ubuntu](docs/raspberry-pi.md) with `-pi-` in the name and the extension `.img.xz` |
 | Add SDR box to an existing Linux system | [Debian packages](docs/install.md) ending in `_all.deb` for Debian 13 or Ubuntu 26.04 |
-| Try it on Windows 10 or 11 | [Portable x64 bundle](docs/windows.md) named `sdrbox-windows-x64-<version>.zip` |
+| Try it on Windows 10 or 11 | [Setup program](docs/windows.md) named `sdrbox-windows-x64-<version>-setup.exe`, or the `.zip` to run without installing |
 
 Use the image's `.sha256` file for a USB stick or SD card and `SHA256SUMS`
 for packages. Checksums detect download corruption; they are not signatures.
@@ -304,7 +304,7 @@ Detailed reference:
 | [docs/architecture.md](docs/architecture.md) | How sdrbox is built |
 | [docs/diagrams.md](docs/diagrams.md) | System, software layers, receive chain, multi-receiver and TX sequence (Mermaid) |
 | [docs/bringup.md](docs/bringup.md) | **The first run on the radios**: steps with pass marks, `sdrbox bench`, the 10 MHz GPSDO as clock reference |
-| [docs/windows.md](docs/windows.md) | **Windows (portable zip)**: sdrbox, dashboard, sdrdsp, GNU Radio, SoapySDR and the four radios' drivers, decoders with Windows builds; Zadig setup, where files go, what works |
+| [docs/windows.md](docs/windows.md) | **Windows (setup program or zip)**: sdrbox, dashboard, sdrdsp, GNU Radio, SoapySDR and the four radios' drivers, decoders with Windows builds; the driver step without Zadig, updates, where files go, what works |
 | [docs/raspberry-pi.md](docs/raspberry-pi.md) | **Raspberry Pi 3 / 4 edge node**: what each Pi can carry (bladeRF only on a Pi 4), SD-card images (Raspberry Pi OS or Ubuntu), the Pi's radios used from the main box |
 | [docs/kiosk.md](docs/kiosk.md) | **Touch kiosk**: the dashboard full screen on a Pi touch screen (official 7", HDMI or SPI panels) or any monitor, with an idle screensaver of live data; settings from the SD card |
 | [docs/adsb.md](docs/adsb.md) | ADS-B on its own RTL stick and the aircraft map (readsb + tar1090), serials per stick |
@@ -378,7 +378,7 @@ file allows it.
 
 ## Status
 
-The controller, packages, portable bundle and images have broad automated
+The controller, packages, Windows version and images have broad automated
 coverage against simulated radios, recordings and containers. Initial Debian
 13 runs with an RTL-SDR, an Airspy R2, a HackRF One and a bladeRF x115 have
 produced useful evidence and fixes; that does not yet qualify every operation

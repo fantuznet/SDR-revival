@@ -2,7 +2,7 @@
 #
 # The ONE list every platform follows: scripts/01-install.sh (PC), the live
 # USB images and their installer (image/live/chroot-setup.sh), the Raspberry
-# Pi SD images (image/pi/chroot-setup.sh), the Windows zip (packaging/windows)
+# Pi SD images (image/pi/chroot-setup.sh), the Windows version (packaging/windows)
 # and `sdrbox extras` on a running
 # box all read this file (scripts/components.sh, sdrbox/components.py).
 # CI checks that every image really carries its `base` components.
@@ -12,8 +12,8 @@
 #   pc       PC install (Debian 13 / Ubuntu 26.04)
 #   live     live USB images, and systems installed from them
 #   pi       Raspberry Pi SD images (Pi OS / Ubuntu, edge node)
-#   win      Windows portable zip (docs/windows.md): base = in the zip,
-#              no = not on Windows (no install: the zip is the whole install)
+#   win      Windows setup program and zip (docs/windows.md): base = in both,
+#              no = not on Windows (nothing is added to it afterwards)
 #              base = installed by default
 #              opt  = not by default; `sdrbox extras` offers it
 #              no   = does not fit this platform (the reason is in docs/platforms.md)

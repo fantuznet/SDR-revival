@@ -13,6 +13,25 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 ### Added
 
+- **Setup program for Windows.** `sdrbox-windows-x64-<version>-setup.exe` installs SDR
+  box without administrator rights, with Start menu entries, and can start the
+  dashboard when you sign in. A newer one updates it, also while the dashboard
+  runs, and leaves stations and recordings alone; the uninstaller asks before it
+  deletes them. The zip stays for running it without installing. Not signed
+  yet, so Windows warns at the first start
+  ([docs/windows.md](docs/windows.md#install),
+  [#352](https://github.com/fantuznet/SDR-revival/issues/352)).
+- **Radio drivers on Windows without Zadig.** `sdrbox drivers install`, or
+  **Radio drivers** in the Start menu, gives an RTL-SDR or a bladeRF the WinUSB
+  driver that Windows brings along. The dashboard names a radio that still
+  needs it. Checked with a made-up RTL-SDR in Windows' device list, not yet with
+  a real one ([docs/windows.md](docs/windows.md#radio-drivers),
+  [#336](https://github.com/fantuznet/SDR-revival/issues/336)).
+- **Find radios on Windows.** The dashboard no longer starts with the example's radios.
+  Its button writes first stations for the radios that are plugged in, with the
+  decoders that run on Windows.
+- **`sdrbox serve --open`** shows the dashboard in the browser once it answers, or the
+  one that runs already.
 - **Updates of the decoders built from source.** An update of SDR box builds readsb,
   AIS-catcher and acarsdec again when their version changed; before, a box
   kept the one from its first install. `sdrbox extras` and the **Host** panel
@@ -263,9 +282,13 @@ cut one: [docs/releasing.md](docs/releasing.md).
   whole band, and decodes signals about 12 dB weaker (measured on made-up
   sensors). `rate:` on the station brings the whole band back
   ([docs/architecture.md](docs/architecture.md#which-radio-runs-which-decoder)).
-- **rtl_433 on Windows** cannot read samples from another program. A sensor
-  station on a bladeRF and the live sensor census say so now instead of hearing
-  nothing.
+- **Sensors and ships on Windows, on every radio.** rtl_433 and AIS-catcher read samples
+  from another program as text there and stopped at once. They now get them
+  through a named pipe, so sensors work on a bladeRF, weak sensors on an Airspy
+  or a HackRF, ships on a bladeRF, and the live sensor census. Checked by decoding
+  made-up signals ([docs/windows.md](docs/windows.md#samples-for-the-decoders)).
+- **The Windows launcher** takes `--simulate demo`, as its guide said, and opens the
+  browser when the dashboard is ready instead of before.
 - **WiFi count of the RF map** no longer takes the card's old list for a new one.
   `nmcli` shows the old list without a word when a service asks for a scan. The
   panel now says so, and refuses a list with only the box's own network

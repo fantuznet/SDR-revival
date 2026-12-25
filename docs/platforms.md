@@ -2,8 +2,8 @@
 
 The SDR box runs on five kinds of system: a PC install (Debian 13 or
 Ubuntu 26.04), the live USB images, a system installed from a live USB, the
-Raspberry Pi SD-card images (Raspberry Pi OS or Ubuntu), and the portable
-Windows zip ([windows.md](windows.md)). They all follow **one list**,
+Raspberry Pi SD-card images (Raspberry Pi OS or Ubuntu), and
+Windows ([windows.md](windows.md)). They all follow **one list**,
 [`sdrbox/src/sdrbox/components.txt`](../sdrbox/src/sdrbox/components.txt),
 so a decoder or a toolkit added to the box shows up everywhere it fits, and
 CI fails an image that misses one of its defaults.
@@ -27,7 +27,7 @@ checkout). On a box installed only from the `.deb` files it prints how to
 get the scripts. The platform comes from `/etc/sdr-box-platform` (written by
 the live and Pi image builds), else from the board (`sdrbox board`); set
 `SDRBOX_PLATFORM=pc|live|pi|win` to override it. On Windows the platform is
-`win`, and `sdrbox extras install` explains that the zip is the whole install.
+`win`, and `sdrbox extras install` explains that nothing is added to it afterwards.
 
 ## What each platform installs
 
@@ -58,7 +58,7 @@ Why the dashes:
 - **OpenWebRX+ on the live USB and the Pi**: it is a Docker container, too
   big for the live image's 2 GiB limit and for a Pi 3. sdrbox's own
   dashboard, spectrum and decoders work without it.
-- **Windows**: the zip carries sdrdsp with GNU Radio, rtl_433,
+- **Windows**: the setup program and the zip carry sdrdsp with GNU Radio, rtl_433,
   multimon-ng, Dire Wolf and AIS-catcher (acarsdec has no Windows build, so
   `ais-acars` shows as partly installed). readsb and the other ADS-B
   feeders, the desktop apps from Debian/Ubuntu, the Vulkan package, the
