@@ -594,7 +594,7 @@ def create_app(
             if extra is not None:
                 snap[ext.name] = extra
         if "features" in snap:
-            snap["feature_names"] = capabilities.NAMES
+            snap["feature_names"] = capabilities.names(manager.config)
         snap["editable"] = stations_file is not None and stations_file.writable() is None
         return snap
 

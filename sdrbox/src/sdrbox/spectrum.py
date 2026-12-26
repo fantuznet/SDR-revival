@@ -110,12 +110,13 @@ class SpectrumError(ValueError):
         self.status = status
 
 
-def bands() -> list[dict]:
-    """What the band picker offers, by group."""
-    from .survey import NOISE_BANDS
+def bands(config: Any) -> list[dict]:
+    """What the band picker offers, by group, for the station's country."""
+    from .survey import local_bands
 
-    rows = [(i, "Shortwave", *b) for i, b in SHORTWAVE.items()]
-    rows += [(i, *b) for i, b in NOISE_BANDS.items()]
+    shortwave = {i: ("Shortwave", *b) for i, b in SHORTWAVE.items()}
+    rows = [(i, "Shortwave", *b[1:]) for i, b in local_bands(config, shortwave).items()]
+    rows += [(i, *b) for i, b in local_bands(config).items()]
     return [
         {"id": i, "group": group, "label": label, "start": start, "stop": stop}
         for i, group, label, start, stop in rows
@@ -453,7 +454,7 @@ class SpectrumExtension(Extension):
             "devices": devices,
             "captures": caps,
             "bins": list(BINS),
-            "bands": bands(),
+            "bands": bands(self.manager.config),
         }
 
     # -- feeds -------------------------------------------------------------

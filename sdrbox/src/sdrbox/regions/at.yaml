@@ -1,0 +1,43 @@
+# Austria. Receive presets, extra OpenWebRX+ profiles and notes for sdrbox.
+# Notes are a summary to point you to the rules, not legal advice; the
+# regulator's pages and the law are what count.
+# Source: Telekommunikationsgesetz 2021 section 161(3) and (4)
+# (https://ris.bka.gv.at/Dokumente/Bundesnormen/NOR40271550/NOR40271550.html).
+# Visitors: sdrdsp/countries/data/at.toml.
+code: AT
+name: Austria
+itu_region: 1
+iaru_region: 1
+links:
+  - [Fernmeldebuero, telecommunications office for amateur licences, "https://www.fb.gv.at"]
+  - [OEVSV, Austrian amateur radio association and band plans, "https://www.oevsv.at"]
+notes:
+  - >-
+    Section 161 of the Telekommunikationsgesetz 2021 protects the secrecy of
+    communications: listening to, recording or passing on the messages of
+    others without the consent of everyone involved is not allowed (pagers,
+    company and public-service radio, phones).
+  - >-
+    If a message not meant for you reaches your receiver by accident, do not
+    record it and do not pass on its content or the fact that you received it.
+    A recording must be deleted.
+tx: >-
+  Visitors with a CEPT licence (T/R 61-01) or a CEPT novice licence put OE/ in
+  front of their call, for three months from the day of entry and with 100 W at
+  most. The software allows only what your home licence and Austria both allow
+  (docs/transmit.md).
+profiles:
+  radiosonde: {name: "Radiosondes 400-406 MHz (GeoSphere Austria)", low: 400M, high: 406M,
+               start_freq: 403M, start_mod: nfm, tuning_step: 10000, group: utility}
+  dcf77:      {name: "DCF77 time signal 77.5 kHz (Germany)", low: 70k, high: 85k,
+               start_freq: 77.5k, start_mod: am, tuning_step: 100, group: utility}
+presets:
+  - {name: ADS-B aircraft, freq: 1090M, how: "decoder readsb"}
+  - {name: Radiosondes, freq: 400M-406M, how: "experiment radiosonde, profile radiosonde",
+     note: "Vienna (Hohe Warte) launches at about 11:30 and 23:30 UTC"}
+  - {name: Weather satellites (Meteor-M LRPT), freq: 137.9M, how: "recorder on a satellite schedule"}
+  - {name: Sensors on 433 and 868 MHz, freq: 433.92M, how: "decoder rtl_433"}
+  - {name: APRS, freq: 144.8M, how: "decoder direwolf"}
+  - {name: FM and DAB+ broadcast, freq: 87.5M-108M, how: "profile fm"}
+  - {name: DCF77 clock reference, freq: 77.5k, how: "profile dcf77 (SpyVerter or direct sampling)",
+     note: "carrier steered by an atomic clock"}

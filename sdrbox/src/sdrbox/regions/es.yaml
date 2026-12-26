@@ -1,0 +1,41 @@
+# Spain. Receive presets, extra OpenWebRX+ profiles and notes for sdrbox.
+# Notes are a summary to point you to the rules, not legal advice; the
+# regulator's pages and the law are what count.
+# Sources: Constitution article 18.3 and Ley 11/2022 General de Telecomunicaciones
+# article 58 (secrecy of communications). The law before it, Ley 9/2014 article 76,
+# listed intercepting telecommunications not meant for the general public as a very
+# serious infringement; the matching article of the 2022 law was not checked.
+# Visitors: sdrdsp/countries/data/es.toml.
+code: ES
+name: Spain
+itu_region: 1
+iaru_region: 1
+links:
+  - [SETSI, regulator for radio and amateur licences, "https://avance.digital.gob.es"]
+  - [BOE, the telecommunications law (Ley 11/2022), "https://www.boe.es/eli/es/l/2022/06/28/11/con"]
+  - [URE, Spanish amateur radio union and band plans, "https://www.ure.es"]
+notes:
+  - >-
+    The Constitution (article 18.3) and the telecommunications law protect the
+    secrecy of communications: do not decode, record or pass on traffic that
+    is not meant for the general public (pagers, company and public-service
+    radio, phones). Read the law or ask SETSI for the details.
+tx: >-
+  Visitors with a CEPT licence (T/R 61-01) put EA/ in front of their call (EA6/
+  Balearic Islands, EA8/ Canary Islands, EA9/ Ceuta and Melilla) for a
+  temporary stay. A novice licence needs a temporary authorisation from the
+  ministry first. The software allows only what your home licence and Spain
+  both allow (docs/transmit.md).
+profiles:
+  radiosonde: {name: "Radiosondes 400-406 MHz (AEMET)", low: 400M, high: 406M,
+               start_freq: 403M, start_mod: nfm, tuning_step: 10000, group: utility}
+  als162:     {name: "ALS162 time signal 162 kHz (France)", low: 150k, high: 175k,
+               start_freq: 162k, start_mod: am, tuning_step: 100, group: utility}
+presets:
+  - {name: ADS-B aircraft, freq: 1090M, how: "decoder readsb"}
+  - {name: Radiosondes, freq: 400M-406M, how: "experiment radiosonde, profile radiosonde",
+     note: "AEMET launches twice a day from A Coruna, Santander, Zaragoza, Madrid, Palma, Murcia and Tenerife"}
+  - {name: Weather satellites (Meteor-M LRPT), freq: 137.9M, how: "recorder on a satellite schedule"}
+  - {name: Sensors on 433 and 868 MHz, freq: 433.92M, how: "decoder rtl_433"}
+  - {name: APRS, freq: 144.8M, how: "decoder direwolf"}
+  - {name: FM and DAB+ broadcast, freq: 87.5M-108M, how: "profile fm"}
