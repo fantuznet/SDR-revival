@@ -177,6 +177,13 @@ def test_start_a_feature_from_the_menu(client):
     assert "ism@airspy" not in names
 
 
+def test_the_log_of_a_feature_from_the_menu(client):
+    assert client.post("/api/devices/airspy/features/ism/start").status_code == 200
+    r = client.get("/api/stations/ism@airspy/log")
+    assert r.status_code == 200, r.text
+    assert r.json()["name"] == "ism@airspy" and r.json()["command"]
+
+
 @pytest.mark.parametrize(
     ("url", "code"),
     [

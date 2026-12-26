@@ -47,7 +47,7 @@
   },
   "dmr": {
     "doc": "docs/dmr.md",
-    "quotes": ["10.5 dB over the noise, 131 syncs in 4 s, readable share 1.0. Both slots were idle.", "**A call and its time slot are still unchecked**"]
+    "quotes": ["10.5 dB over the noise, 131 syncs in 4 s, readable share 1.0. Both slots were idle.", "heard **two calls, one in each time slot**"]
   },
   "fpga": {
     "doc": "docs/firmware.md#which-fpga-image-the-pc-loads",

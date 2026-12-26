@@ -83,6 +83,10 @@ cut one: [docs/releasing.md](docs/releasing.md).
   little gain in about half of the tries, step 4 of 21 for example. The tuner now adds up the
   power of the strong signals and measures a suspected overload two more times. It also sees an
   overload that lifts the whole noise floor ([docs/gain.md](docs/gain.md#how-the-tuner-picks-a-step)).
+- `sdrbox clock` ended in a `TypeError` when it was started without `--config`, also inside
+  `sdrbox doctor`. It now also takes the file of `sdrbox --config FILE clock`.
+- The log of a program that was started from a radio's menu, or by the network watch, could not
+  be opened: "unknown station". It is there now, also after the program ended.
 - **Pictures of a satellite on its way north are no longer upside down** on the Decoders
   page. The files stay as SatDump wrote them
   ([issue 406](https://github.com/fantuznet/SDR-revival/issues/406)).
