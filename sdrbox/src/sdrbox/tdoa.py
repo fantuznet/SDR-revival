@@ -569,6 +569,7 @@ def _open_response(
     data: bytes | None,
     timeout: float,
     ca_cert: str | None = None,
+    context: ssl.SSLContext | None = None,
 ) -> tuple[http_client.HTTPResponse, _RequestWatchdog]:
     parsed = urllib.parse.urlsplit(url)
     if (
@@ -579,7 +580,8 @@ def _open_response(
     ):
         raise ValueError("node URL must be an http(s) URL without user information")
     if parsed.scheme == "https":
-        context = ssl.create_default_context()
+        if context is None:
+            context = ssl.create_default_context()
         if ca_cert:
             ca_data = _read_regular_file(ca_cert, CA_CERT_MAX_BYTES)
             try:
@@ -650,12 +652,14 @@ def http(
     body: dict | None,
     timeout: float,
     ca_cert: str | None = None,
+    context: ssl.SSLContext | None = None,
 ):
-    """A request to a node's sdrbox (stdlib only). Status 0 means no answer."""
+    """A request to a node's sdrbox (stdlib only). Status 0 means no answer.
+    `context` is a ready TLS context, for a caller that asks often."""
     data = None if body is None else json.dumps(body).encode()
     watchdog: _RequestWatchdog | None = None
     try:
-        response, watchdog = _open_response(method, url, token, data, timeout, ca_cert)
+        response, watchdog = _open_response(method, url, token, data, timeout, ca_cert, context)
         return response.status, _bounded_read(response, watchdog)
     except (OSError, TimeoutError, ValueError, http_client.HTTPException) as exc:
         return 0, str(exc).encode()

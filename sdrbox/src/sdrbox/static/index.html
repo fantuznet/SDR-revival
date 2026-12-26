@@ -16,7 +16,6 @@
   /* A page with nothing in the side column uses the whole width. */
   main.one { grid-template-columns: minmax(0, 1fr); }
   main.one > #side-col { display: none; }
-  main.one #panels-main > :first-child > h2 { margin-top: 0; }
   .devices { display: grid; gap: 12px; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); }
   .dev-head { display: flex; align-items: center; gap: 8px; }
   .dev-head .dot { margin: 0; }
@@ -116,30 +115,47 @@
     #rm-tools { grid-column: 1; grid-row: 1; }
   }
   #panels-main > * > h2, #panels-side > * > h2 { margin-top: 22px; }
+  /* The first panel of a column starts at the top. */
+  #overview[hidden] ~ #panels-main > :first-child > h2, #overview-side[hidden] ~ #panels-side > :first-child > h2 { margin-top: 0; }
   /* The Overview's section headings sit like the panels' headings. */
   #overview > h2 ~ h2 { margin-top: 22px; }
   h2 .h-action, .panel h2 .fold { margin-left: 8px; font-size: 11px; padding: 1px 7px; text-transform: none; letter-spacing: 0; vertical-align: 1px; }
   .panel.folded > :not(h2) { display: none !important; }
   .busy-note { color: var(--muted); font-size: 12px; }
   #notice:empty { display: none; }
+  /* Fleet: one card per box; what an unreachable box said last is dimmed. */
+  .fl-box > div { margin-top: 6px; overflow-wrap: anywhere; }
+  .fl-box > .dev-head { margin-top: 0; }
+  .fl-box[data-old] :is(.job, .fv-chips, .fl-facts, .fl-bad) { opacity: .6; }
+  .fl-state { margin-left: auto; white-space: nowrap; }
+  .fl-bad { display: flex; align-items: baseline; }
+  .fl-foot { display: flex; flex-wrap: wrap; gap: 4px 8px; align-items: center; }
+  #fl-sum { margin-bottom: 10px; }
+  .fl-filter { margin: 0 0 6px; align-items: center; flex-wrap: wrap; }
+  .fl-filter select { flex: 0 1 220px; }
+  .fl-steps { margin: 0 0 10px; padding-left: 20px; }
+  .fl-steps li { margin-bottom: 6px; }
   /* Stations: the buttons keep their places; a row without a log keeps an
      empty slot so Edit stays under Edit. */
-  #stations .st-act { white-space: nowrap; }
-  #stations .st-act .slot { visibility: hidden; }
-  #stations .st-on { display: none; }
+  .stations .st-act { white-space: nowrap; }
+  .stations .st-act .slot { visibility: hidden; }
+  .stations .st-on { display: none; }
   /* A phone has no room for five columns: each station becomes a small block,
      name and state on top, device and job under them, the buttons below. */
   @media (max-width: 600px) {
-    #stations tr:first-child { display: none; }
-    #stations tr { display: grid; grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "name state" "job job" "act act"; border-bottom: 1px solid var(--line); padding: 4px 0; }
-    #stations td { border: 0; padding: 2px 4px; }
-    #stations .st-name { grid-area: name; }
-    #stations .st-state { grid-area: state; text-align: right; }
-    #stations .st-dev { display: none; }
-    #stations .st-on { display: inline; }
-    #stations .st-job { grid-area: job; }
-    #stations .st-act { grid-area: act; display: flex; flex-wrap: wrap; gap: 6px; white-space: normal; }
-    #stations .st-act .slot { display: none; }
+    .stations tr:has(th) { display: none; }
+    .stations tr { display: grid; grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "name state" "job job" "act act"; border-bottom: 1px solid var(--line); padding: 4px 0; }
+    .stations td { border: 0; padding: 2px 4px; }
+    .stations .st-name { grid-area: name; }
+    .stations .st-state { grid-area: state; text-align: right; }
+    .stations .st-dev { display: none; }
+    .stations .st-on { display: inline; }
+    .stations .st-job { grid-area: job; }
+    .stations .st-act { grid-area: act; display: flex; flex-wrap: wrap; gap: 6px; white-space: normal; }
+    .stations .st-act .slot { display: none; }
+    #fl-stations tr { grid-template-areas: "name state" "on hour" "job job" "act act"; }
+    .fl-on { grid-area: on; color: var(--muted); }
+    .fl-hour { grid-area: hour; text-align: right; }
     #clk-radios tr:has(th), #clk-proof tr:has(th), #sv-radios tr:has(th) { display: none; }
     #clk-radios tr, #clk-proof tr, #sv-radios tr { display: block; border-bottom: 1px solid var(--line); padding: 6px 0; }
     #sv-radios td { display: block; border: 0; padding: 3px 4px; }
@@ -177,7 +193,7 @@
     <h2 id="top-receivers">Receivers</h2>
     <div class="devices" id="devices"></div>
     <h2 id="top-stations">Stations <button id="add-station" class="h-action" type="button" onclick="editStation(null)" hidden>Add station</button></h2>
-    <div class="card"><table id="stations"></table></div>
+    <div class="card"><table id="stations" class="stations"></table></div>
     <h2 id="top-health">Health</h2>
     <div class="card"><table id="health"></table></div>
     </div>

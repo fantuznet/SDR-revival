@@ -27,6 +27,7 @@ the demo website is this page fed a recording of
 | **Spectrum & RF** | `/spectrum` | Live spectrum, RF map, Antenna survey, [3D reception map](reception-3d.md), [FM stations](#fm-stations-panel), Gain & sensitivity, Calibration, [Clock reference](clock-reference.md) |
 | **Ham radio** | `/ham` | Ham info (space weather, bands), WSPR and APRS, Callsign log |
 | **Lab** | `/lab` | Captures and Runs, Clean up recordings, Benchmarks, Invent |
+| **Fleet** | `/fleet` | [Several boxes on one page](fleet.md): Boxes, Stations on all boxes, Heard on all boxes, Add a box |
 | **System** | `/system` | Storage, Backups, Diagnostics report, Bias tee, Alerts, Host ([below](#system-page)) |
 | **Map** | `/map` | The [traffic map](traffic-map.md) |
 | **Transmit** | `/tx` | The [TX page](transmit.md); the tab shows only when it is turned on, and reads **ON AIR** while sending, **beacon on** while a [beacon](transmit.md#repeat-it-a-beacon) waits for its next turn |
@@ -51,7 +52,8 @@ or topic on its own view, as tabs. Usability guidance for top navigation is
 a handful of task-named sections (about five to nine), each one screen or a
 few long. The Overview answers "is everything running?", the next pages
 follow what you do with the radios: read decodes, follow things that move,
-look at the RF itself, ham operating, and experiments. **System** looks
+look at the RF itself, ham operating, and experiments. **Fleet** answers
+"is everything running?" for the other boxes. **System** looks
 after the box itself, as Cockpit and the Pi-Star/WPSD dashboards do.
 
 A panel names its page in its extension (`page = "track"`, one of
@@ -1269,6 +1271,9 @@ pages open in a LAN browser cannot drive the dashboard.
 | `POST /api/autopilot/rules/{name}` | `{"enabled": true/false}`: one rule on or off |
 | `POST /api/autopilot/recover/{station}` | try a waiting station now |
 | `POST /api/alerts/test` | Automation panel test alert. Requires `--allow-edit` and configured targets. Shares the System page limit of one test per minute |
+| `GET /api/fleet` | this box and every paired one: state, health, radios, stations, newest decodes ([fleet.md](fleet.md)) |
+| `POST /api/fleet/boxes/{name}/stations/{station}/start`, `/stop` | start or stop a station on a paired box that allows it |
+| `GET /api/fleet/box`, `POST /api/fleet/box/stations/{name}/start`, `/stop` | the same for this box alone, as others ask it. Opens with the dashboard's token or this box's [fleet key](fleet.md#who-trusts-whom); a key made without `--control` gets 403 on the second |
 | `GET /api/system/qualification.json` | Download a hardware snapshot from memory. Available without editing. See [fields and limits](support-levels.md#hardware-snapshot). |
 | `GET /api/system/storage`, `/backups`, `/backups/plan?name=`, `/report`, `/biastee`, `/alerts`, `/host` | the [System page](#system-page): storage, archives, a restore dry run, the diagnostics report job, bias tee, alert targets, host checks |
 | `POST /api/system/backups`, `/backups/verify`, `/report`, `/alerts/test` | back up now, verify an archive, generate the report, send a test alert (all but the report need `--allow-edit`) |

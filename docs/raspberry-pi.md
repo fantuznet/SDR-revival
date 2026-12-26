@@ -198,8 +198,9 @@ stations:
 
 Copy `pi4:/etc/sdrbox/tls/server.crt` to that `dashboard_ca` path over SSH
 and compare its SHA-256 fingerprint first. `sdrbox nodes` then verifies the
-Pi's HTTPS dashboard with that exact certificate; it never disables TLS
-verification. A legacy, explicitly plaintext node can set
+Pi's HTTPS dashboard with that exact certificate, and needs the new file when
+the Pi renews it each year. A Pi [paired for the Fleet page](fleet.md#pair-a-box)
+is known by its key instead, which stays: no file to copy. A legacy, explicitly plaintext node can set
 `dashboard_tls: false`, preferably only across an already encrypted
 exact-peer tunnel.
 
@@ -226,6 +227,14 @@ exact-peer tunnel.
   the exact `/32` or `/128` peers in `SDR_SOAPYREMOTE_NETS`; the broader web
   allowlist does not grant radio access. Prefer a WireGuard address and see
   [security.md](security.md#soapyremote-exact-peers-only).
+
+## Watch the Pi from the main box
+
+Lending its radios is one way to use a Pi. The other is to let it decode by
+itself and see it on the main box's **Fleet** page, next to the PC and other
+Pis. `sudo sdrbox fleet share` on the Pi prints a code, `sudo sdrbox fleet
+join` on the main box takes it: [fleet.md](fleet.md). Both ways work
+together, and the second one needs no SoapyRemote and hardly any bandwidth.
 
 ## The SD card: fewer writes, and a USB disk
 

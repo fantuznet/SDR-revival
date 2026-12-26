@@ -35,7 +35,10 @@ The choice, explained (docs/gain.md):
    less than a tenth of the floor (SHARE_DB). The rise alone stops too
    early: 4 dB over the lowest step, 40 % of the floor is still the
    radio's own (a bladeRF 1 on ADS-B decoded a third of what it could,
-   issue #266).
+   issue #266). An Airspy's steps are not in dB. There the tuner measures the
+   radio's own noise, with the LNA and the mixer at 0 and the same VGA, and
+   goes on until the floor is OWN_DB over it: the first climb of the floor is
+   the VGA's, not the antenna's (issue #358).
 3. The pick is the first usable step past both, or the step that gives
    the steady signals their best SNR (within 1 dB) if that is higher; when
    the floor never reaches the knee, the highest usable step. When even the
@@ -68,6 +71,7 @@ SETTLE_S = 0.06  # after a gain change: PLL/AGC registers and USB buffers flush
 STRONG_DB = 15.0  # a bin this far over the floor is a strong, steady signal
 SIGNAL_DB = 10.0
 SHARE_DB = 0.46  # own noise = a tenth of the floor costs this much sensitivity
+OWN_DB = 10.0  # the same tenth, where the own noise is measured by itself
 
 
 # -- measuring ----------------------------------------------------------------
@@ -158,8 +162,8 @@ def compare(prev: dict, cur: dict, step_db: float | None) -> dict:
 
 def decide(steps: list[dict], headroom_db: float = 3.0, knee_db: float = 4.0, tol_db: float = 1.0):
     """Pick a step. steps: dicts with index, floor_db, top_dbfs, clip_pct,
-    snr_db (or None), gain_db (or None), im_spurs, compressed; in ladder order. Marks each with
-    usable/why and returns (chosen position in steps, reason, warnings)."""
+    snr_db (or None), gain_db (or None), own_db (or None), im_spurs, compressed; in ladder
+    order. Marks each with usable/why and returns (chosen position in steps, reason, warnings)."""
     steps = sorted(steps, key=lambda s: s["index"])
     if not steps:
         raise ValueError("nothing measured")
@@ -200,17 +204,24 @@ def decide(steps: list[dict], headroom_db: float = 3.0, knee_db: float = 4.0, to
         pick, reason = ok[-1], "the floor is still set by the ADC: highest usable gain"
     else:
         pick, reason = knee, f"the floor rose {steps[knee]['floor_db'] - ref:.1f} dB: past the knee"
-        if all(steps[i].get("gain_db") is not None for i in ok):
+        enough = None
+        if all(steps[i].get("own_db") is not None for i in ok):
+            clear = [i for i in ok if steps[i]["floor_db"] - steps[i]["own_db"] >= OWN_DB]
+            enough = clear[0] if clear else None
+            if not clear:
+                pick = ok[-1]
+                reason = "the floor is mostly the radio's own noise: highest usable gain"
+        elif all(steps[i].get("gain_db") is not None for i in ok):
             # The floor as seen at the antenna falls with more gain until the
             # radio's own noise no longer counts.
             seen = {i: steps[i]["floor_db"] - steps[i]["gain_db"] for i in ok}
             enough = min(i for i in ok if seen[i] <= min(seen.values()) + SHARE_DB)
-            if enough > knee:
-                pick = enough
-                reason = (
-                    f"the floor rose {steps[pick]['floor_db'] - ref:.1f} dB, "
-                    "less than a tenth of it is the radio's own noise"
-                )
+        if enough is not None and enough > knee:
+            pick = enough
+            reason = (
+                f"the floor rose {steps[pick]['floor_db'] - ref:.1f} dB, "
+                "less than a tenth of it is the radio's own noise"
+            )
         if snr_pick is not None and snr_pick > pick:
             pick = snr_pick
             reason = f"best SNR of the steady signals ({steps[pick]['snr_db']:.1f} dB)"
@@ -361,6 +372,19 @@ def default_ladder(kind: str) -> list[dict]:
     return out
 
 
+def own_noise_step(kind: str):
+    """A function from a step to the settings that leave only the radio's own
+    noise in it, for radios whose steps are not in dB; None for the others."""
+    if kind != "airspy":
+        return None
+
+    def own(cand: dict) -> dict | None:
+        stages = {str(k).upper(): v for k, v in (cand.get("elements") or {}).items()}
+        return {"elements": {"LNA": 0, "MIX": 0, "VGA": stages["VGA"]}} if "VGA" in stages else None
+
+    return own
+
+
 def coarse_plan(n: int, around: int | None = None, width: int = 3, count: int = 7) -> list[int]:
     if n <= count:
         return list(range(n))
@@ -371,9 +395,12 @@ def coarse_plan(n: int, around: int | None = None, width: int = 3, count: int = 
 
 
 def run(radio, ladder: list[dict], centres: list[float], *, mode: str = "quick", dwell: float = 0.15,
-        around: int | None = None, headroom_db: float = 3.0, knee_db: float = 4.0, emit=None) -> dict:  # fmt: skip
-    """Walk the ladder on an open radio; returns the result dict."""
+        around: int | None = None, headroom_db: float = 3.0, knee_db: float = 4.0, emit=None,
+        own=None) -> dict:  # fmt: skip
+    """Walk the ladder on an open radio; returns the result dict.
+    own: see own_noise_step."""
     t0 = time.monotonic()
+    own_floor: dict[str, float] = {}
     done: dict[int, dict] = {}
     raw: dict[int, list[dict]] = {}
 
@@ -381,9 +408,23 @@ def run(radio, ladder: list[dict], centres: list[float], *, mode: str = "quick",
         v = ladder[i].get("total")
         return float(v) if v is not None else None
 
+    def own_noise(i: int) -> float | None:
+        quiet = own(ladder[i]) if own else None
+        if quiet is None:
+            return None
+        key = json.dumps(quiet, sort_keys=True)
+        if key not in own_floor:
+            radio.set(quiet)
+            samples = radio.grab(dwell)
+            if len(samples) < NFFT or not np.isfinite(samples).all():
+                raise ValueError("gain capture was short or non-finite")
+            own_floor[key] = round(measure(samples)["floor_db"], 2)
+        return own_floor[key]
+
     def step(i: int) -> None:
         if i in done:
             return
+        own_db = own_noise(i)
         radio.set(ladder[i])
         parts = []
         for f in centres:
@@ -405,6 +446,8 @@ def run(radio, ladder: list[dict], centres: list[float], *, mode: str = "quick",
             "top_dbfs": round(max(p["top_dbfs"] for p in parts), 2),
             "clip_pct": round(max(p["clip_pct"] for p in parts), 4),
         }
+        if own_db is not None:
+            row["own_db"] = own_db
         snrs = [s for s in (_snr(p["psd"], p["floor_db"]) for p in parts) if s is not None]
         row["snr_db"] = round(float(np.mean(snrs)), 2) if snrs else None
         done[i] = row
@@ -433,6 +476,14 @@ def run(radio, ladder: list[dict], centres: list[float], *, mode: str = "quick",
         if emit:
             emit({"event": "autotune-step", **done[i]})
     pos, reason, warnings, rows = decide(link(), headroom_db, knee_db)
+    if own and max(done) < n - 1 and pos == len(rows) - 1:
+        # A re-check around an old best that was far too low: look higher too.
+        for i in coarse_plan(n):
+            if i > max(plan):
+                step(i)
+                if emit:
+                    emit({"event": "autotune-step", **done[i]})
+        pos, reason, warnings, rows = decide(link(), headroom_db, knee_db)
     if mode != "full":
         # refine: the unmeasured rungs next to the pick
         chosen = rows[pos]["index"]
@@ -467,6 +518,7 @@ def run(radio, ladder: list[dict], centres: list[float], *, mode: str = "quick",
         "rise_db": round(best["floor_db"] - rows[0]["floor_db"], 2),
         "snr_db": best["snr_db"],
         "headroom_db": round(-best["top_dbfs"], 2),
+        **({"own_db": best["own_db"]} if "own_db" in best else {}),
         "steps": rows,
         "seconds": round(time.monotonic() - t0, 2),
     }
@@ -525,6 +577,7 @@ def cmd_autotune(args) -> int:
             headroom_db=args.headroom,
             knee_db=args.knee,
             emit=(lambda d: print(json.dumps(d), flush=True)) if args.steps else None,
+            own=own_noise_step(kind),
         )
     except Exception as exc:
         print(json.dumps({"event": "autotune", "error": str(exc)}))

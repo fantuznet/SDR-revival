@@ -13,6 +13,15 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 ### Added
 
+- **Fleet page: several boxes on one dashboard.** The main PC shows itself and
+  every paired sdrbox (Raspberry Pi nodes, another PC): whether it answers,
+  health, radios, temperature and load, what each station does and the newest
+  decodes of all of them. A box that goes down raises the main box's alert.
+  `sudo sdrbox fleet share` on a node prints a pairing code, `sudo sdrbox fleet
+  join` on the main box takes it. The node decides whether the main box may only
+  look or also start and stop its stations, and never hands over its login
+  ([docs/fleet.md](docs/fleet.md)). Tried with simulated radios, not yet on
+  real Pis.
 - **DMR and TETRA networks across several radios.** A new **Networks across
   radios** panel on the Decoders page, and `sdrbox netwatch`, divide a network
   between the radios you pick. Some stay on the control channels, the others visit
@@ -215,6 +224,18 @@ cut one: [docs/releasing.md](docs/releasing.md).
   the box had them; they ask for `sudo` now. A direction with weak signals from far enough
   no longer reads "reaches 85 km where 72 km is possible"
   ([#274](https://github.com/fantuznet/SDR-revival/issues/274)).
+- **The Airspy's automatic gain stopped far too low.** It took the noise of the
+  Airspy's own VGA for the antenna's and stopped at linearity step 6, where an R2
+  heard no APRS in eight minutes. At step 17 it heard as much as a HackRF beside it. The
+  tuner now measures the radio's own noise and goes on until that is a tenth of the
+  floor. Airspy results of the older tuner are measured again, and no longer reach
+  OpenWebRX+'s bands ([docs/gain.md](docs/gain.md#an-airspys-own-noise),
+  [#358](https://github.com/fantuznet/SDR-revival/issues/358)).
+- **Prometheus example** in [docs/monitoring.md](docs/monitoring.md#prometheus-and-grafana)
+  asked the packaged dashboard over plain HTTP, which it does not speak. It now
+  uses HTTPS with the box's certificate.
+- **`apt purge sdrbox`** left the dashboard's login token in `/etc/sdrbox`. It now
+  goes too, with the keys of paired boxes.
 - **Boot test of the arm64 live images:** installing Ubuntu in emulation no longer
   stops after 15 minutes without a word. The test sets the limit and the image
   says on the console when it is over

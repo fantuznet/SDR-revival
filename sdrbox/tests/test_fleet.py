@@ -1,0 +1,775 @@
+"""One page over several boxes (sdrbox/fleet.py, fleetnode.py, tlspin.py)."""
+
+import io
+import json
+import os
+import shutil
+import socket
+import subprocess
+import threading
+import time
+from types import SimpleNamespace
+from typing import ClassVar
+
+import pytest
+import uvicorn
+from fastapi.testclient import TestClient
+from hypothesis import given
+from hypothesis import strategies as st
+from sdrbox.cli import main
+from sdrbox.commands import Settings
+from sdrbox.editor import EditError, StationsFile
+from sdrbox.inventory import DEMO_DEVICES, SimulatedBackend
+from sdrbox.leases import LeaseManager
+from sdrbox.manager import Manager
+from sdrbox.remotes import Remote
+from sdrbox.supervisor import Supervisor
+from sdrbox.web import create_app
+
+from sdrbox import config as cfg
+from sdrbox import fleet, fleetdemo, fleetnode, health, remotes, tlspin
+
+TOKEN = "fleet-test-token"
+KEY = "k" * 43
+OTHER = "o" * 43
+PIN = "ab" * 32
+
+REPORT = {
+    "format": 1,
+    "host": "attic-pi",
+    "version": "1.2.3",
+    "time": 1000.0,
+    "started": 10.0,
+    "control": True,
+    "board": {"key": "pi4", "model": "Raspberry Pi 4"},
+    "system": {"temp_c": 50.5, "load": 0.5, "cpus": 4, "memory": {"total": 4, "available": 2}},
+    "radios": [{"name": "rtl", "driver": "rtlsdr", "present": True, "active": "ism"}],
+    "stations": [
+        {"name": "ism", "device": "rtl", "what": "rtl_433", "state": "running", "hour": 7},
+        {"name": "aprs", "device": "rtl", "what": "direwolf", "state": "stopped"},
+    ],
+    "health": {"PASS": 4, "WARN": 0, "FAIL": 0, "problems": []},
+    "hour": 7,
+    "decodes": [{"station": "ism", "received": 990.0, "kind": "ism", "ident": "71"}],
+}
+
+
+def answer(**more):
+    return 200, json.dumps({**REPORT, **more}).encode()
+
+
+def make_manager(example_config_path, tmp_path, **settings):
+    return Manager(
+        cfg.load(example_config_path),
+        SimulatedBackend(DEMO_DEVICES),
+        Settings(demo=True, data_dir=tmp_path, **settings),
+        supervisor=Supervisor(LeaseManager(), backoff=(0.05,)),
+    )
+
+
+def make_app(example_config_path, tmp_path, found=(), make_asker=None, key_file=None):
+    m = make_manager(example_config_path, tmp_path)
+    ext = fleet.FleetExtension(
+        fleet.Fleet(list(found), fleetnode.Reporter(m), make_asker=make_asker or fleet.Asker),
+        fleetnode.Grant(key_file or tmp_path / "fleet.key"),
+    )
+    app = create_app(m, autostart=False, health_interval=3600, extensions=[ext], token=TOKEN)
+    return app, ext.fleet, m
+
+
+# -- what another box may do here ------------------------------------------------------
+
+
+def test_the_key_opens_the_report_and_nothing_else(example_config_path, tmp_path):
+    app, _, m = make_app(example_config_path, tmp_path)
+    key_file = tmp_path / "fleet.key"
+    with TestClient(app, headers={"X-Sdrbox": "1"}) as c:
+
+        def ask(method, path, key=KEY):
+            return c.request(method, path, headers={"Authorization": f"Bearer {key}"}).status_code
+
+        report, act = "/api/fleet/box", "/api/fleet/box/stations/explore/start"
+        assert ask("GET", report) == 401  # not shared yet
+        key_file.write_text(f"control:{KEY}\n")
+        assert ask("GET", report) == 200
+        assert ask("GET", report, OTHER) == 401
+        assert ask("GET", report, "") == 401
+        for method, path in [
+            ("GET", "/api/status"),
+            ("GET", "/api/config"),
+            ("GET", "/api/fleet"),
+            ("GET", "/metrics"),
+            ("GET", "/api/fleet/box/"),
+            ("GET", "/api/fleet/box/stations/explore/start"),
+            ("GET", "/api/fleet/box/../../status"),
+            ("GET", "/api/fleet/box%2F..%2Fstatus"),
+            ("POST", report),
+            ("DELETE", report),
+            ("POST", "/api/stations/explore/start"),
+            ("POST", "/api/refresh"),
+            ("POST", "/api/fleet/box/stations/explore/free"),
+            ("POST", "/api/fleet/box/stations/a%2Fb/start"),
+            ("POST", "/api/fleet/boxes/x/stations/explore/start"),
+            ("POST", "/api/tx/arm"),
+        ]:
+            assert ask(method, path) == 401, (method, path)
+        # The role is the file's, as it is now.
+        assert ask("POST", act) == 200
+        assert m.snapshot()["stations"] and {
+            s["name"]: s["state"] for s in m.snapshot()["stations"]
+        }["explore"] in ("held", "running")
+        key_file.write_text(f"view:{KEY}")
+        r = c.post(act.replace("start", "stop"), headers={"Authorization": f"Bearer {KEY}"})
+        assert r.status_code == 403 and "--control" in r.json()["detail"]
+        assert ask("POST", act, TOKEN) == 200  # the dashboard's own login may
+        unknown = c.post(
+            act.replace("explore", "nope"), headers={"Authorization": f"Bearer {TOKEN}"}
+        )
+        assert unknown.status_code == 404
+        # A page in a browser cannot send the key along by itself.
+        c.headers.pop("X-Sdrbox")
+        assert ask("POST", act) == 403
+        key_file.unlink()
+        assert ask("GET", report) == 401
+
+
+@pytest.mark.parametrize(
+    ("text", "role"),
+    [
+        (f"view:{KEY}\n", "view"),
+        (f"control:{KEY}", "control"),
+        (KEY, None),
+        (f"admin:{KEY}", None),
+        ("view:short", None),
+        (f"view:{KEY}\nview:{OTHER}", None),
+        ("", None),
+        ("view:" + "k" * 5000, None),
+        ("view:é" + KEY, None),
+    ],
+)
+def test_key_file(tmp_path, text, role):
+    path = tmp_path / "fleet.key"
+    path.write_text(text, encoding="utf-8")
+    assert fleetnode.Grant(path).role(KEY) == role
+
+
+def test_key_file_is_read_again_when_it_changes(tmp_path):
+    path = tmp_path / "fleet.key"
+    grant = fleetnode.Grant(path)
+    assert grant.role(KEY) is None
+    path.write_text(f"view:{KEY}")
+    assert (grant.role(KEY), grant.role(OTHER), grant.role("")) == ("view", None, None)
+    path.write_text(f"control:{OTHER}")
+    assert (grant.role(KEY), grant.role(OTHER)) == (None, "control")
+    path.unlink()
+    assert grant.role(OTHER) is None
+
+
+@pytest.mark.skipif(os.name == "nt", reason="making links needs rights on Windows")
+def test_key_file_is_not_followed_elsewhere(tmp_path):
+    (tmp_path / "real").write_text(f"view:{KEY}")
+    (tmp_path / "fleet.key").symlink_to(tmp_path / "real")
+    assert fleetnode.Grant(tmp_path / "fleet.key").role(KEY) is None
+
+
+def test_report_of_a_box(example_config_path, tmp_path):
+    m = make_manager(example_config_path, tmp_path)
+    r = fleetnode.Reporter(m, host=lambda: {"temp_c": 40.0})
+    r.attach(m)
+    m.emit("message", station="ism", received=5.0, data={"model": "Acurite", "id": 7})
+    m.emit(
+        "health",
+        results=[
+            {"device": "rtl", "check": "present", "status": "PASS", "detail": ""},
+            {"device": "disk", "check": "space", "status": "WARN", "detail": "low"},
+            {"device": "rtl2", "check": "present", "status": "FAIL", "detail": "x" * 900},
+            {"device": "box:garden", "check": "fleet", "status": "FAIL", "detail": "down"},
+        ],
+    )
+    got = r.report()
+    assert fleet.tidy(json.loads(json.dumps(got)))["host"] == got["host"]
+    assert {s["name"]: s["hour"] for s in got["stations"]}["ism"] == 1 == got["hour"]
+    # Its own problems, the worst first; what it watches itself is not passed on.
+    assert [p["device"] for p in got["health"]["problems"]] == ["rtl2", "disk"]
+    assert got["health"]["FAIL"] == 1 and len(got["health"]["problems"][0]["detail"]) == 200
+    assert got["radios"] and all(set(x) >= {"name", "present", "problem"} for x in got["radios"])
+
+
+def test_decodes_become_plain_words():
+    row = fleetnode.decode_row(
+        {"station": "ism", "received": 1.0, "data": {"a": 1}, "meta": {"facts": [["temp", "4 °C"]]}}
+    )
+    assert row["text"] == "temp 4 °C" and row["ident"] == ""
+    fix = {"station": "tdoa", "data": {"text": "TDOA fix", "lat": 1.0}, "meta": {}}
+    assert fleetnode.decode_row(fix)["text"] == "TDOA fix"
+    assert fleetnode.decode_row({"station": "x", "data": {"t": "a\nb\u202ec"}})["text"] == "t=a b c"
+
+
+def test_messages_of_the_last_hour():
+    now = [0.0]
+    c = fleetnode.HourCount(clock=lambda: now[0])
+    c.add("a")
+    now[0] = 1800
+    c.add("a")
+    c.add("b")
+    assert c.counts() == {"a": 2, "b": 1}
+    now[0] = 3700
+    assert c.counts() == {"a": 1, "b": 1}
+    for i in range(5000):  # names from a decoder never fill the memory
+        c.add(f"s{i}")
+    assert len(c.counts()) <= 4 * fleetnode.MAX_STATIONS + 2
+
+
+# -- a report from elsewhere is data -----------------------------------------------------
+
+JSON = st.recursive(
+    st.none()
+    | st.booleans()
+    | st.integers(-(10**400), 10**400)
+    | st.floats()
+    | st.text(max_size=20),
+    lambda inner: (
+        st.lists(inner, max_size=4)
+        | st.dictionaries(
+            st.sampled_from([*REPORT, "name", "state", "total", "problems", "status", "received"]),
+            inner,
+            max_size=6,
+        )
+    ),
+    max_leaves=30,
+)
+
+
+@given(st.dictionaries(st.sampled_from(sorted(REPORT)), JSON, max_size=12))
+def test_any_answer_becomes_a_report_or_an_error(raw):
+    raw["format"] = 1
+    got = fleet.tidy(raw)
+    assert set(got) == set(fleet.tidy(REPORT))
+    json.dumps(got, allow_nan=False)
+    w = fleet.Watcher(
+        Remote("x", "h"), lambda: None, ask=lambda *a: (200, json.dumps(raw).encode())
+    )
+    w.look()
+    assert w.view().state == "up"
+    fleet.Fleet([], SimpleNamespace()).health()
+
+
+def test_a_huge_report_is_cut():
+    row = {
+        "name": "n" * 9999,
+        "state": ["running"],
+        "present": 1,
+        "status": "OK",
+        "detail": "d" * 9999,
+    }
+    got = fleet.tidy({**REPORT, "radios": [row] * 999, "stations": [row, 5, None] * 999,
+                      "decodes": [row] * 999, "health": {"problems": [row] * 999, "FAIL": -3},
+                      "control": "yes", "time": float("nan")})  # fmt: skip
+    assert len(got["radios"]) == fleetnode.MAX_RADIOS and len(got["radios"][0]["name"]) == 80
+    assert len(got["stations"]) <= fleetnode.MAX_STATIONS
+    assert got["stations"][0]["state"] == "unknown" and not got["radios"][0]["present"]
+    assert len(got["decodes"]) == fleetnode.MAX_DECODES
+    assert len(got["health"]["problems"]) == fleetnode.MAX_PROBLEMS and got["health"]["FAIL"] == 0
+    assert got["control"] is False and got["time"] is None
+    assert len(json.dumps(got)) < 60_000
+    for bad in (None, [], "x", {}, {"format": "1"}):
+        with pytest.raises(ValueError, match="report"):
+            fleet.tidy(bad)
+
+
+# -- watching a box ------------------------------------------------------------------------
+
+
+def watch(answers, now, remote=None):
+    news = []
+    w = fleet.Watcher(
+        remote or Remote("attic", "h", key_file="/k"),
+        lambda: news.append(1),
+        ask=lambda method, path, timeout: answers[-1]() if callable(answers[-1]) else answers[-1],
+        clock=lambda: now[0],
+    )
+    return w, news
+
+
+def test_states_of_a_box():
+    now, answers = [1000.0], [answer()]
+    w, news = watch(answers, now)
+    assert w.view().state == "new"
+    w.look()
+    b = w.view()
+    assert (b.state, b.seen, b.offset_s, b.since) == ("up", 1000.0, 0.0, 1000.0)
+    assert news == [1]
+    answers.append((0, b"timed out"))
+    now[0] += 20
+    w.look()
+    assert (w.view().state, w.view().message) == ("late", "timed out")
+    now[0] += fleet.LATE
+    w.look()
+    b = w.view()
+    assert (b.state, b.since, b.report["host"]) == ("down", now[0], "attic-pi")  # still known
+    for said, state in [
+        ((401, b"{}"), "refused"),
+        ((404, b"{}"), "old"),
+        ((500, b"oops"), "error"),
+        ((200, b"<html>"), "error"),
+        ((200, b"[" * 100_000), "error"),
+        ((0, tlspin.OTHER_KEY.encode()), "certificate"),
+        ((0, b"[SSL: CERTIFICATE_VERIFY_FAILED] certificate verify failed"), "certificate"),
+    ]:
+        answers.append(said)
+        w.look()
+        assert w.view().state == state, said
+        assert w.view().message
+    answers.append(lambda: read_missing())
+    w.look()
+    assert w.view().state == "setup"
+    answers.append(answer(time=now[0] + 7))
+    w.look()
+    assert (w.view().state, w.view().offset_s, w.view().message) == ("up", 7.0, "")
+
+
+def read_missing():
+    raise FileNotFoundError(2, "No such file", "/etc/sdrbox/fleet/attic.key")
+
+
+def test_a_watcher_survives_a_bug():
+    def broken():
+        raise KeyError("surprise")
+
+    w, _ = watch([broken], [0.0])
+    w.start()
+    end = time.time() + 10
+    while w.view().state == "new" and time.time() < end:
+        time.sleep(0.01)
+    assert w.view().state == "error" and "surprise" in w.view().message
+    assert w._thread.is_alive()
+    w.stop()
+    w._thread.join(10)
+    assert not w._thread.is_alive()
+
+
+def test_start_and_stop_over_there():
+    asked = []
+
+    def ask(method, path, timeout):
+        asked.append((method, path))
+        return said[0]
+
+    said = [answer()]
+    w = fleet.Watcher(Remote("a", "h"), lambda: None, ask=ask)
+    assert w.act("a b/c", "stop") == (200, "")
+    assert asked == [("POST", "/api/fleet/box/stations/a%20b%2Fc/stop")]
+    assert w.view().state == "up"
+    said[0] = (409, b'{"detail": "radio is busy"}')
+    assert w.act("x", "start") == (409, "radio is busy")
+    said[0] = (403, b'{"detail": "look only"}')
+    assert w.act("x", "start") == (403, "look only")
+    said[0] = (0, b"timed out")
+    assert w.act("x", "start") == (502, "timed out")
+    said[0] = (401, b'{"detail": "no"}')
+    assert w.act("x", "start")[0] == 502  # not our own login: the page must not ask for it
+
+
+class Fake:
+    """Stands in for fleet.Asker: one fixed answer per box."""
+
+    answers: ClassVar[dict] = {}
+
+    def __init__(self, remote):
+        self.remote = remote
+
+    def __call__(self, method, path, timeout):
+        return self.answers.get(self.remote.name, (0, b"no route to host"))
+
+
+@pytest.fixture
+def three(example_config_path, tmp_path, monkeypatch):
+    """This box, attic (up), garden (behind, with a problem) and shed (down)."""
+    bad = {"PASS": 1, "WARN": 1, "FAIL": 1, "problems": [
+        {"device": "rtl", "check": "present", "status": "FAIL", "detail": "gone"}]}  # fmt: skip
+    now = 1005.0
+    late = [{"station": "aprs", "received": 1000.0 - 300, "ident": "N0CALL"}]
+    monkeypatch.setattr(Fake, "answers", {
+        "attic": answer(time=now), "garden": answer(time=now - 300, health=bad, decodes=late)})  # fmt: skip
+    found = [Remote(n, n, key_file="/k") for n in ("attic", "garden", "shed")]
+    found.append(Remote("lender", "lender"))
+    app, f, m = make_app(example_config_path, tmp_path, found, Fake)
+    f.clock = lambda: now
+    for w in f._watchers.values():
+        w.clock = f.clock
+        w.look()
+    return app, f, m
+
+
+def test_the_page(three):
+    app, f, _ = three
+    page = f.page()
+    assert [(b["name"], b["state"]) for b in page["boxes"]][1:] == [
+        ("attic", "up"), ("garden", "up"), ("shed", "down"), ("lender", "unpaired")]  # fmt: skip
+    here = page["boxes"][0]
+    assert here["here"] and here["report"]["control"] and "decodes" not in here["report"]
+    # garden's clock is 5 minutes behind; its decode is sorted by ours.
+    assert [(d["box"], d["received"]) for d in page["heard"]] == [
+        ("garden", 1000.0),
+        ("attic", 990.0),
+    ]
+    assert page["boxes"][2]["offset_s"] == -300
+    assert "key" not in json.dumps(page["boxes"][1]).replace('"key": "pi4"', "")
+    c = TestClient(app, headers={"X-Sdrbox": "1", "Authorization": f"Bearer {TOKEN}"})
+    assert c.get("/api/fleet").json()["boxes"][1]["report"]["host"] == "attic-pi"
+    status = c.get("/api/status").json()
+    assert status["fleet"] == {"boxes": 4, "up": 2, "revision": f.revision}
+    assert status["panel_pages"]["/static/fleet.js"] == "fleet"
+    assert c.get("/fleet").status_code == 200
+    ok = c.post("/api/fleet/boxes/attic/stations/ism/stop")
+    assert (ok.status_code, ok.json()) == (200, {"ok": True})
+    assert c.post("/api/fleet/boxes/attic/stations/ism/reboot").status_code == 404
+    assert c.post("/api/fleet/boxes/nope/stations/ism/stop").status_code == 404
+    assert c.post("/api/fleet/boxes/shed/stations/ism/stop").status_code == 502
+
+
+def test_health_and_metrics_cover_the_other_boxes(three, monkeypatch):
+    _, f, m = three
+    rows = {(r.device, r.check): (r.status, r.detail) for r in f.health()}
+    assert rows["box:attic", "fleet"] == ("PASS", "1 radio, 1 station running")
+    assert rows["box:garden", "fleet"] == ("FAIL", "rtl present: gone (and 1 more)")
+    assert (
+        rows["box:garden", "clock"][0] == "WARN"
+        and "300.0 s behind" in rows["box:garden", "clock"][1]
+    )
+    assert rows["box:shed", "fleet"] == ("FAIL", "no route to host (never answered)")
+    assert not any("lender" in device for device, _ in rows)
+    fleet.FleetExtension(f, fleetnode.Grant()).attach(m)
+    assert any(r.device == "box:shed" for r in health.check(m))
+    got = []
+    f.metrics(lambda name, kind, text, value, **labels: got.append((name, value, labels)))
+    assert ("sdrbox_fleet_box_up", 0, {"box": "shed"}) in got
+    assert ("sdrbox_fleet_stations_running", 1, {"box": "attic"}) in got
+    assert ("sdrbox_fleet_health_problems", 1, {"box": "garden", "level": "FAIL"}) in got
+
+
+def test_boxes_come_and_go_with_the_stations_file(tmp_path):
+    path = tmp_path / "s.yaml"
+    path.write_text("remotes: {a: {host: a, key_file: /k}, b: {host: b, key_file: /k}}\n")
+    if os.name == "nt":
+        path.write_text(path.read_text().replace("/k", "'C:/k'"))
+    f = fleet.Fleet(fleet.read_remotes(path), SimpleNamespace(), config_path=path, make_asker=Fake)
+    kept = f._watchers["b"]
+    path.write_text("remotes: {b: ")  # half written
+    f.reread()
+    assert len(f.boxes()) == 2
+    path.write_text(
+        "remotes: {b: {host: b, key_file: /k}, c: c}\n".replace("/k", kept.box.remote.key_file)
+    )
+    f.reread()
+    assert [(b.remote.name, b.state) for b in f.boxes()] == [("b", "new"), ("c", "unpaired")]
+    assert f._watchers["b"] is kept
+    path.write_text("devices: {}\n")
+    f.reread()
+    assert f.boxes() == []
+
+
+def test_only_so_many_boxes(tmp_path):
+    many = [Remote(f"b{i}", "h", key_file="/k") for i in range(fleet.MAX_BOXES + 1)]
+    f = fleet.Fleet(many, SimpleNamespace(), make_asker=Fake)
+    assert len(f._watchers) == fleet.MAX_BOXES
+    assert f.boxes()[-1].state == "limit"
+
+
+def test_demo_fleet(example_config_path, tmp_path):
+    m = make_manager(example_config_path, tmp_path)
+    args = SimpleNamespace(
+        simulate="demo", config=str(example_config_path), fleet_key=str(tmp_path / "k")
+    )
+    ext = fleet.make_extension(args, cfg.load(example_config_path), m)
+    for w in ext.fleet._watchers.values():
+        w.look()
+    page = ext.fleet.page()
+    assert [b["state"] for b in page["boxes"]] == ["up", "up", "up", "down"]
+    assert {d["box"] for d in page["heard"]} == {"attic", "garden"}
+    assert ext.fleet.act("attic", "sensors", "stop") == (200, "")
+    assert ext.fleet.act("attic", "nope", "stop")[0] == 404
+    assert ext.fleet.act("garden", "aprs", "stop")[0] == 403
+    assert isinstance(fleetdemo.asker(Remote("real", "h")), fleet.Asker)
+
+
+# -- pairing ---------------------------------------------------------------------------------
+
+PAIRING = fleet.Pairing("attic-pi", ("attic-pi.local", "192.0.2.7", "2001:db8::7"), 8080, PIN, KEY)
+
+
+def test_pairing_code():
+    code = PAIRING.code()
+    assert fleet.read_code(code) == PAIRING
+    assert fleet.read_code(f"  {code[:40]}\n {code[40:]}\n") == PAIRING  # wrapped by a terminal
+    for bad, why in [
+        (code[:-6], "incomplete"),
+        (code[:40] + "A" + code[41:], "incomplete"),
+        ("hello", "starts with"),
+        ("sdrbox-fleet:", "incomplete"),
+        ("sdrbox-fleet:" + "A" * 9000, "starts with"),
+        (fleet.Pairing("h", ("-oProxy",), 8080, PIN, KEY).code(), "unexpected"),
+        (fleet.Pairing("h", ("h",), 0, PIN, KEY).code(), "unexpected"),
+        (fleet.Pairing("h", ("h",), 8080, "xyz", KEY).code(), "unexpected"),
+        (fleet.Pairing("h", ("h",), 8080, PIN, "short").code(), "unexpected"),
+        (fleet.Pairing("h", (), 8080, PIN, KEY).code(), "unexpected"),
+    ]:
+        with pytest.raises(fleet.PairingError, match=why):
+            fleet.read_code(bad)
+
+
+STATIONS = """\
+# The box in the hall.
+devices:
+  rtl: {match: {driver: rtlsdr}}  # by the window
+
+remotes:
+    # up on the roof
+    roof: {host: roof.local}   # lends its radios
+
+stations: {}
+"""
+
+
+@pytest.fixture
+def stations(tmp_path):
+    path = tmp_path / "stations.yaml"
+    path.write_text(STATIONS)
+    return StationsFile(path, tmp_path)
+
+
+def test_adding_a_box_keeps_the_rest_of_the_file(stations):
+    entry = {"host": "attic.local", "dashboard_pin": PIN, "radios": False}
+    stations.set_remote("attic", entry)
+    text = stations.path.read_text()
+    assert stations.raw()["remotes"] == {"roof": {"host": "roof.local"}, "attic": entry}
+    added = [ln for ln in text.splitlines() if "attic" in ln]
+    assert len(added) == 1 and text.replace(added[0] + "\n", "") == STATIONS
+    stations.set_remote("attic", {"host": "192.0.2.4"})
+    assert stations.raw()["remotes"]["attic"] == {"host": "192.0.2.4"}
+    stations.set_remote("attic", None)
+    assert stations.path.read_text() == STATIONS
+    with pytest.raises(EditError, match="unknown remote"):
+        stations.set_remote("attic", None)
+    stations.set_remote("roof", None)
+    assert "remotes" not in stations.raw() and "by the window" in stations.path.read_text()
+
+
+def test_a_first_box_and_an_unusual_layout(stations):
+    stations.path.write_text("devices: {}  # none\n")
+    stations.set_remote("attic", {"host": "a"})
+    assert stations.path.read_text() == "devices: {}  # none\n\nremotes:\n  attic: {host: a}\n"
+    stations.path.write_text("remotes:\n  attic:\n    host: a\n  x: b\n# end\ndevices: {}\n")
+    stations.set_remote("attic", {"host": "c"})  # written anew: comments are in the backup
+    assert stations.raw()["remotes"] == {"attic": {"host": "c"}, "x": "b"}
+    stations.path.write_text("remotes: {x: b}\n")
+    stations.set_remote("attic", {"host": "c"})
+    assert stations.raw()["remotes"] == {"x": "b", "attic": {"host": "c"}}
+
+
+# -- with a real HTTPS dashboard ----------------------------------------------------------------
+
+
+def openssl(*args):
+    if not shutil.which("openssl"):
+        pytest.skip("no openssl program")
+    return subprocess.run(["openssl", *map(str, args)], check=True, capture_output=True).stdout
+
+
+def new_certificate(folder, name="server", key=None):
+    cert, own = folder / f"{name}.crt", folder / f"{name}.key"
+    new = ("-key", key) if key else ("-newkey", "rsa:2048", "-nodes", "-keyout", own)
+    openssl("req", "-x509", *new, "-out", cert, "-days", 2, "-subj", "/CN=not-its-address")
+    return cert, key or own
+
+
+class Running:
+    """A dashboard over HTTPS in a thread."""
+
+    def __init__(self, app, cert, key, port=0):
+        self.server = uvicorn.Server(
+            uvicorn.Config(app, host="127.0.0.1", port=port, ssl_certfile=str(cert),
+                           ssl_keyfile=str(key), log_level="warning")
+        )  # fmt: skip
+        self.thread = threading.Thread(target=self.server.run, daemon=True)
+        self.thread.start()
+        end = time.time() + 20
+        while not self.server.started:
+            assert self.thread.is_alive() and time.time() < end
+            time.sleep(0.01)
+        self.port = self.server.servers[0].sockets[0].getsockname()[1]
+
+    def stop(self):
+        self.server.should_exit = True
+        self.thread.join(20)
+
+
+@pytest.fixture
+def node(example_config_path, tmp_path):
+    folder = tmp_path / "node"
+    folder.mkdir()
+    cert, key = new_certificate(folder)
+    app, _, _ = make_app(example_config_path, folder)
+    box = Running(app, cert, key)
+    box.folder, box.app, box.cert, box.key = folder, app, cert, key
+    yield box
+    box.stop()
+
+
+def run(*args):
+    out = io.StringIO()
+    return main([str(a) for a in args], out), out.getvalue()
+
+
+def share(node, *more):
+    code, text = run("fleet", "share", "--key-file", node.folder / "fleet.key", "--cert-file",
+                     node.cert, "--port", node.port, "--host", "127.0.0.1", *more)  # fmt: skip
+    assert code == 0, text
+    return next((w for w in text.split() if w.startswith(fleet.CODE_PREFIX)), text)
+
+
+def test_pin(tmp_path):
+    cert, key = new_certificate(tmp_path)
+    public = tmp_path / "public.der"
+    openssl("pkey", "-in", key, "-pubout", "-outform", "DER", "-out", public)
+    import hashlib
+
+    pin = tlspin.pin_of_file(cert)
+    assert pin == hashlib.sha256(public.read_bytes()).hexdigest()
+    renewed, _ = new_certificate(tmp_path, "renewed", key)
+    assert renewed.read_bytes() != cert.read_bytes()
+    assert tlspin.pin_of_file(renewed) == pin
+    other, _ = new_certificate(tmp_path, "other")
+    assert tlspin.pin_of_file(other) != pin
+    chain = tmp_path / "chain.crt"
+    chain.write_text(cert.read_text() + other.read_text())
+    assert tlspin.pin_of_file(chain) == pin
+    chain.write_text("nothing here")
+    with pytest.raises(ValueError, match="no certificate"):
+        tlspin.pin_of_file(chain)
+    with pytest.raises(ValueError, match="64"):
+        tlspin.PinnedContext("abc")
+
+
+@given(st.binary(max_size=60))
+def test_pin_of_garbage(data):
+    try:
+        assert len(tlspin.pin_of(data)) == 64
+    except ValueError as exc:
+        assert "not a certificate" in str(exc)
+
+
+def test_pair_watch_control_and_leave(node, stations, tmp_path):
+    store = tmp_path / "etc"
+    here = ("--config", stations.path, "fleet")
+    kept = ("--store", store, "--backup-dir", tmp_path)
+    code, text = run(*here, "join", share(node), "--name", "attic", *kept)
+    assert code == 0 and "look only" in text, text
+    entry = stations.raw()["remotes"]["attic"]
+    assert entry == {
+        "host": "127.0.0.1",
+        "dashboard": node.port,
+        "dashboard_pin": tlspin.pin_of_file(node.cert),
+        "key_file": str(store / "attic.key"),
+        "radios": False,
+    }
+    if os.name != "nt":
+        assert (store / "attic.key").stat().st_mode & 0o777 == 0o640
+        assert (node.folder / "fleet.key").stat().st_mode & 0o777 == 0o640
+    assert "up on the roof" in stations.path.read_text()
+
+    f = fleet.Fleet(fleet.read_remotes(stations.path), SimpleNamespace())
+    w = f._watchers["attic"]
+    w.look()
+    assert w.view().state == "up" and not w.view().report["control"]
+    assert f.act("attic", "explore", "start")[0] == 403
+    share(node, "--control")  # no pairing again
+    assert f.act("attic", "explore", "start") == (200, "")
+    states = {s["name"]: s["state"] for s in w.view().report["stations"]}
+    assert states["explore"] in ("held", "running")
+
+    code, text = run(*here, "status")
+    assert "attic" in text and " up " in text
+    assert run(*here, "join", share(node), "--name", "twice", *kept)[1] == (
+        "error: this box is paired already, as attic\n"
+    )
+    # A new key shuts the old one out until the boxes are paired again.
+    code_new = share(node, "--new")
+    w.look()
+    assert w.view().state == "refused"
+    assert run(*here, "join", code_new, "--name", "attic", *kept)[0] == 0
+    w.look()
+    assert w.view().state == "up" and w.view().report["control"]
+
+    assert "Not shared any more" in share(node, "--off")
+    w.look()
+    assert w.view().state == "refused"
+    code, text = run(*here, "leave", "attic", "--store", store, "--backup-dir", tmp_path)
+    assert code == 0 and not (store / "attic.key").exists()
+    assert stations.path.read_text() == STATIONS
+    assert run(*here, "leave", "roof", "--store", store, "--backup-dir", tmp_path)[0] == 2
+
+
+def test_only_the_paired_machine_gets_the_key(node, stations, tmp_path):
+    code = share(node)
+    pin, port = tlspin.pin_of_file(node.cert), node.port
+    asked = []
+
+    async def thief(scope, receive, send):
+        if scope["type"] == "http":
+            asked.append(scope["path"])
+
+    remote = Remote("attic", "127.0.0.1", dashboard=port, dashboard_pin=pin)
+    ask = fleet.Asker(remote, KEY)
+    node.stop()
+    other = Running(thief, *new_certificate(tmp_path, "other"), port)
+    try:
+        status, body = ask("GET", fleet.REPORT_PATH, 5)
+        assert (status, fleet.explain(status, body, remote)[0]) == (0, "certificate")
+        got, text = run("--config", stations.path, "fleet", "join", code, "--store",
+                        tmp_path / "etc", "--backup-dir", tmp_path)  # fmt: skip
+        assert got == 2 and "127.0.0.1: another machine" in text
+        assert remotes.dashboard_state(remote).startswith("no dashboard")
+    finally:
+        other.stop()
+    assert asked == [] and stations.path.read_text() == STATIONS
+    assert not (tmp_path / "etc").exists()
+    # The same box with a renewed certificate, which has the same key.
+    back = Running(node.app, *new_certificate(tmp_path, "renewed", node.key), port)
+    try:
+        assert remotes.dashboard_state(remote) == "dashboard up (HTTP 200)"
+        assert ask("GET", fleet.REPORT_PATH, 5)[0] == 401  # that key is not its own
+    finally:
+        back.stop()
+
+
+def test_join_explains_what_is_wrong(stations, tmp_path, monkeypatch):
+    here = ("--config", stations.path, "fleet", "join")
+    kept = ("--store", tmp_path / "etc", "--backup-dir", tmp_path)
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        closed = s.getsockname()[1]
+    code = fleet.Pairing("attic", ("127.0.0.1",), closed, PIN, KEY).code()
+    got, text = run(*here, code, *kept)
+    assert got == 2 and "cannot reach that box" in text and "--host" in text
+    assert "incomplete" in run(*here, code[:50], *kept)[1]
+    assert "--name" in run(*here, code, "--name", "bad name", *kept)[1]
+    monkeypatch.setattr("sys.stdin", io.StringIO(code + "\n"))
+    assert "cannot reach" in run(*here, *kept)[1]
+    own = tmp_path / "own.key"
+    own.write_text(f"view:{KEY}")
+    monkeypatch.setattr(fleetnode, "DEFAULT_KEY_FILE", own)
+    assert "this very box" in run(*here, code, *kept)[1]
+    got, text = run("fleet", "share", "--key-file", tmp_path / "k", "--cert-file", tmp_path / "no")
+    assert got == 2 and "certificate" in text and not (tmp_path / "k").exists()
+    got, text = run("--config", stations.path, "fleet", "status")
+    assert got == 0 and "fleet share" in text
+
+
+def test_addresses_offered_in_a_code(monkeypatch):
+    from sdrbox import certificates
+
+    monkeypatch.setattr(certificates, "certificate_names", lambda: (
+        "pi", ("localhost", "pi", "pi.local"), ("127.0.0.1", "::1", "192.0.2.7", "fe80::1")))  # fmt: skip
+    assert fleet.share_addresses() == ["pi.local", "pi", "192.0.2.7"]
+    assert fleet.share_addresses("10.8.0.4")[0] == "10.8.0.4"

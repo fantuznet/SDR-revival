@@ -140,9 +140,11 @@ def open_source(
         stages = gainenv.set_overall(spec.kind, gain, lambda db: src.set_gain(0, db), set_stage)
     step = spec.kind == "airspy" and gain <= gainenv.AIRSPY_TOP
     level = "AGC" if agc else f"step {gain:g}" if step else f"{gain:g} dB"
-    desc = f"{dev.label} at {tuned / 1e6:.4f} MHz, {rate / 1e6:g} MS/s, gain {level}"
     if stages:
-        desc += " (" + ", ".join(f"{k} {v:g}" for k, v in stages.items()) + ")"
+        named = ", ".join(f"{k} {v:g}" for k, v in stages.items())
+        # sdrbox's stages replace the step or the dB, which would name a gain not in use
+        level = named if gainenv.from_env() else f"{level} ({named})"
+    desc = f"{dev.label} at {tuned / 1e6:.4f} MHz, {rate / 1e6:g} MS/s, gain {level}"
     if upconverter:
         desc += f" (upconverter {upconverter / 1e6:g} MHz)"
     return SourceInfo(src, rate, freq, desc, soapy=src)

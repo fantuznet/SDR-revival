@@ -25,6 +25,11 @@ The stream crosses the network as 16-bit samples by default: 2.4 MS/s is
 
 `sdrbox nodes` checks that each node answers. `location:` is optional: the
 dashboard's RF map shows the node there (and can set it).
+
+`sudo sdrbox fleet join` puts a node on the Fleet page (fleet.py) and writes
+`dashboard_pin:` (which machine it is: tlspin.py) and `key_file:` (its fleet
+key). A node that is only watched there, and does not lend its radios, has
+`radios: false`.
 """
 
 from __future__ import annotations
@@ -36,6 +41,8 @@ import urllib.request
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
+
+from .tlspin import PIN_RE, PinnedContext
 
 SOAPY_REMOTE_PORT = 55132
 DASHBOARD_PORT = 8080
@@ -50,6 +57,9 @@ class Remote:
     location: tuple[float, float] | None = None
     dashboard_tls: bool = True
     dashboard_ca: str | None = None
+    dashboard_pin: str | None = None  # the key of its certificate (tlspin.py)
+    key_file: str | None = None  # the node's fleet key (fleet.py)
+    radios: bool = True  # does it lend its radios with SoapyRemote?
 
     @property
     def url(self) -> str:
@@ -66,6 +76,16 @@ def _port(name: str, key: str, raw: Any, default: int) -> int:
     value = raw.get(key, default)
     if isinstance(value, bool) or not isinstance(value, int) or not 0 < value < 65536:
         raise ValueError(f"remote {name!r}: {key} must be a port number, got {value!r}")
+    return value
+
+
+def _file(name: str, key: str, raw: Any) -> str | None:
+    value = raw.get(key)
+    if value is None:
+        return None
+    value = str(value).strip()
+    if not value or not Path(value).is_absolute():
+        raise ValueError(f"remote {name!r}: {key} must be an absolute path")
     return value
 
 
@@ -103,17 +123,27 @@ def parse(raw: Any) -> list[Remote]:
             "dashboard_tls",
             "dashboard_ca",
             "location",
+            "dashboard_pin",
+            "key_file",
+            "radios",
         }
         if unknown:
             raise ValueError(f"remote {name!r}: unknown key(s) {', '.join(sorted(unknown))}")
         dashboard_tls = entry.get("dashboard_tls", True)
         if not isinstance(dashboard_tls, bool):
             raise ValueError(f"remote {name!r}: dashboard_tls must be true or false")
-        dashboard_ca = entry.get("dashboard_ca")
-        if dashboard_ca is not None:
-            dashboard_ca = str(dashboard_ca).strip()
-            if not dashboard_ca or not Path(dashboard_ca).is_absolute():
-                raise ValueError(f"remote {name!r}: dashboard_ca must be an absolute path")
+        dashboard_ca = _file(name, "dashboard_ca", entry)
+        pin = entry.get("dashboard_pin")
+        if pin is not None:
+            pin = str(pin)
+            if not PIN_RE.fullmatch(pin):
+                raise ValueError(f"remote {name!r}: dashboard_pin must be 64 hexadecimal digits")
+            if dashboard_ca or not dashboard_tls:
+                raise ValueError(f"remote {name!r}: dashboard_pin stands alone (HTTPS, no CA)")
+        key_file = _file(name, "key_file", entry)
+        radios = entry.get("radios", True)
+        if not isinstance(radios, bool):
+            raise ValueError(f"remote {name!r}: radios must be true or false")
         out.append(
             Remote(
                 str(name),
@@ -123,6 +153,9 @@ def parse(raw: Any) -> list[Remote]:
                 _location(name, entry.get("location")),
                 dashboard_tls,
                 dashboard_ca,
+                pin,
+                key_file,
+                radios,
             )
         )
     return out
@@ -131,6 +164,11 @@ def parse(raw: Any) -> list[Remote]:
 def of(conf) -> list[Remote]:
     """Remotes of a loaded Config (already validated by config.parse)."""
     return parse(conf.sections.get("remotes"))
+
+
+def lending(remotes: list[Remote]) -> list[Remote]:
+    """The nodes whose radios this box may use."""
+    return [r for r in remotes if r.radios]
 
 
 def tcp_open(host: str, port: int, timeout: float = 3.0) -> str | None:
@@ -142,13 +180,22 @@ def tcp_open(host: str, port: int, timeout: float = 3.0) -> str | None:
         return str(exc) or exc.__class__.__name__
 
 
+def tls_context(remote: Remote) -> ssl.SSLContext:
+    """How this node's HTTPS is checked: its pin, its CA file or the system's CAs."""
+    if remote.dashboard_pin:
+        return PinnedContext(remote.dashboard_pin)
+    context = ssl.create_default_context(cafile=remote.dashboard_ca)
+    context.minimum_version = ssl.TLSVersion.TLSv1_2
+    return context
+
+
 def dashboard_state(remote: Remote, timeout: float = 3.0, opener=None) -> str:
     url = remote.dashboard_url + "/api/auth"
     try:
         if opener is not None:
             response = opener(url, timeout=timeout)
         elif remote.dashboard_tls:
-            context = ssl.create_default_context(cafile=remote.dashboard_ca)
+            context = tls_context(remote)
             response = urllib.request.urlopen(url, timeout=timeout, context=context)
         else:
             response = urllib.request.urlopen(url, timeout=timeout)
@@ -164,7 +211,7 @@ def check(remotes: list[Remote], probe=tcp_open) -> list:
     from .health import Result
 
     out = []
-    for r in remotes:
+    for r in lending(remotes):
         why = probe(r.host, r.port)
         if why is None:
             out.append(Result(f"node:{r.name}", "soapyremote", "PASS", r.url))
@@ -187,6 +234,11 @@ def cmd_nodes(args, out) -> int:
         return 0
     bad = 0
     for r in remotes:
+        if not r.radios:
+            out.write(
+                f"{r.name:<12} {r.dashboard_url:<32} radios not shared; {dashboard_state(r)}\n"
+            )
+            continue
         why = tcp_open(r.host, r.port)
         state = "SoapyRemote up" if why is None else f"SoapyRemote DOWN ({why})"
         bad += why is not None
@@ -205,7 +257,7 @@ def add_commands(sub) -> None:
 
 
 def make_extension(args, conf, manager):
-    remotes = of(conf)
+    remotes = lending(of(conf))
     if remotes:
         manager.health_checks.append(lambda: check(remotes))
     return None
