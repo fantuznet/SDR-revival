@@ -586,14 +586,16 @@ class Steady:
     """Takes steady carriers out of the samples: what electronics near the antenna, or
     the receiver itself, send all the time near 1090 MHz. They add to the noise, and look
     like the carrier of a frame everywhere. A frame lasts a tenth of a millisecond and
-    fills the band, so a gap of some hundred hertz takes nothing from it."""
+    fills the band, and a bit is the difference of a pulse and a pause, so it loses
+    nothing."""
 
     SIZE = 1 << 16  # samples a spectrum: 37 Hz at 2.4 MS/s
-    OVER, NARROW = 100.0, 20.0  # a line over the noise, and over what is beside it
+    OVER, NARROW = 300.0, 20.0  # a line over the noise, and over what is beside it
+    PIECES = 2000  # a second: it follows the receiver's own unsteadiness that fast
     MOST = 8
 
     def __init__(self, rate: int):
-        self.rate, self.chunk = rate, rate // 1000
+        self.rate, self.chunk = rate, rate // self.PIECES
         self.lines: list[float] = []  # turns a sample
         self.wait = 0.0  # seconds until the next look for them
 
@@ -627,26 +629,27 @@ class Steady:
         if not self.lines or not whole:
             return iq
         iq = iq.copy()
-        middle = (np.arange(whole) + 0.5) * self.chunk
-        used = (quiet[: whole * self.chunk] != 0).reshape(whole, -1).sum(1)
+        body, quiet = iq[: whole * self.chunk], quiet[: whole * self.chunk]
+        used = np.maximum(np.count_nonzero(quiet.reshape(whole, -1), axis=1), 1)
+        ramp = np.arange(self.chunk, dtype=np.float32) / self.chunk
         for k, line in enumerate(self.lines):
-            turn = _turns(line, len(iq))
-            mixed = quiet[: whole * self.chunk] * turn[: whole * self.chunk].conj()
-            part = mixed.reshape(whole, -1).sum(1) / np.maximum(used, 1)
-            there = np.interp(np.arange(len(iq)), middle, part)
-            iq -= there.astype(np.complex64) * turn
+            turn = np.exp(2j * np.pi * line * np.arange(self.chunk)).astype(np.complex64)
+            start = np.exp(2j * np.pi * (line * self.chunk % 1) * np.arange(whole + 1))
+            # How strong it is and in which phase, for each piece, from the line's own start:
+            part = quiet.reshape(whole, -1) @ turn.conj() * start[:-1].conj() / used
+            edge = np.concatenate([part[:1], (part[1:] + part[:-1]) / 2, part[-1:]])
+            first = (edge[:-1] * start[:-1]).astype(np.complex64)
+            more = ((edge[1:] - edge[:-1]) * start[:-1]).astype(np.complex64)
+            there = more[:, None] * ramp
+            there += first[:, None]
+            there *= turn
+            body -= there.reshape(-1)
+            rest = len(iq) - len(body)
+            iq[len(body) :] -= (part[-1] * start[-1]).astype(np.complex64) * turn[:rest]
             # Where the line goes by the next block:
             step = np.angle(np.vdot(part[:-1], part[1:])) if whole > 1 else 0.0
             self.lines[k] = line + step / (2 * np.pi * self.chunk)
         return iq
-
-
-def _turns(line: float, count: int) -> np.ndarray:
-    """A carrier of `line` turns a sample."""
-    few = 1024
-    small = np.exp(2j * np.pi * line * np.arange(few))
-    large = np.exp(2j * np.pi * (line * few % 1) * np.arange(-(-count // few)))
-    return (large[:, None] * small).reshape(-1)[:count].astype(np.complex64)
 
 
 class Receiver:
