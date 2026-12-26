@@ -85,7 +85,9 @@ def _capture(args, freq: float) -> tuple[np.ndarray, float]:
     except (RuntimeError, OSError, ImportError) as exc:
         raise ValueError(f"cannot listen on {freq / 1e6:g} MHz: {exc}") from None
     if stats.errors or len(x) < want * 0.8:
-        raise ValueError(f"the radio gave {len(x)} of {want} samples ({stats.errors} errors)")
+        raise ValueError(
+            f"the radio gave {len(x)} of {want} samples ({stats.errors} errors): it may be in use"
+        )
     if stats.overflows or stats.lost_s:
         # Whatever is missing: a "free" would rest on what nobody heard.
         what = f"{stats.overflows} overflows, {ms(stats.lost_s)} missing"

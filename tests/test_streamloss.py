@@ -489,6 +489,19 @@ def test_a_slow_crystal_is_no_loss_in_a_long_capture(extra, lost):
     assert whole.lost_s == pytest.approx(lost, abs=0.001)
 
 
+@pytest.mark.parametrize("lost", [(), (3,)])
+def test_a_capture_keeps_what_a_busy_computer_reads_late(monkeypatch, lost):
+    # The computer stops for 0.3 s and the time is up: the samples wait in the driver.
+    radio = Timed(2.4e6, 16384, held=(40, 0.3), lost=lost)
+    monkeypatch.setattr(bench, "time", SimpleNamespace(monotonic=radio.clock))
+    monkeypatch.setattr(bench, "WARMUP_S", 0.0)
+    want = int(2.4e6 * 0.4)
+    stats, x = bench.stream_soapy("driver=x", 1e8, 2.4e6, None, {}, 0.4, want, soapy=radio)
+    assert len(x) >= want * 0.95
+    buffer = 16384 / 2.4e6  # what is lost, and up to 5 ms that the reader is still behind
+    assert (buffer <= stats.lost_s <= buffer + 0.005) if lost else stats.lost_s == 0
+
+
 @pytest.mark.parametrize(("lossy", "ms"), [("0:0", 0), ("20:4:silent", 27)])
 def test_the_bench_test_measures_what_nobody_reported(lossy, ms):
     env = {**os.environ, "LOSSY_RADIO": lossy}

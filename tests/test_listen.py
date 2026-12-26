@@ -96,7 +96,7 @@ def test_a_radio_that_gives_too_little_is_no_free_channel(monkeypatch, capsys):
         return bench.StreamStats(rate_configured=RATE, errors=3, timeouts=2), noise(0.05)
 
     monkeypatch.setattr(bench, "stream_soapy", stream)
-    with pytest.raises(SystemExit, match="120000 of 1200000 samples"):
+    with pytest.raises(SystemExit, match=r"120000 of 1200000 samples.*it may be in use"):
         main(["listen", "rtlsdr", "144.8M", "--seconds", "0.5"])
     assert "busy" not in capsys.readouterr().out
 

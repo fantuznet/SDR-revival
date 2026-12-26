@@ -30,7 +30,7 @@ from sdrbox.supervisor import Supervisor
 from sdrbox.web import create_app
 
 from sdrbox import config as cfg
-from sdrbox import fleet, fleetdemo, fleetnode, health, remotes, tdoa, tdoa_node, tlspin
+from sdrbox import fleet, fleetdemo, fleetnode, health, kiosk, remotes, tdoa, tdoa_node, tlspin
 
 TOKEN = "fleet-test-token"
 KEY = "k" * 43
@@ -1301,3 +1301,15 @@ def test_addresses_offered_in_a_code(monkeypatch):
         "pi", ("localhost", "pi", "pi.local"), ("127.0.0.1", "::1", "192.0.2.7", "fe80::1")))  # fmt: skip
     assert fleet.share_addresses() == ["pi.local", "pi", "192.0.2.7"]
     assert fleet.share_addresses("10.8.0.4")[0] == "10.8.0.4"
+
+
+def test_the_facts_about_this_computer(monkeypatch, tmp_path):
+    """The page draws them: an empty group, never None (Windows had no memory there)."""
+    facts = fleetnode.host_facts(tmp_path)
+    assert 0 < facts["memory"]["available"] <= facts["memory"]["total"]
+    assert facts["disk"]["total"] and facts["uptime_s"] > 0
+    monkeypatch.delattr(os, "getloadavg", raising=False)
+    monkeypatch.setattr(kiosk, "meminfo", lambda: None)
+    facts = fleetnode.host_facts(tmp_path)
+    assert facts["load"] is None and facts["memory"] == {}
+    assert kiosk.system(tmp_path)["load"] is None

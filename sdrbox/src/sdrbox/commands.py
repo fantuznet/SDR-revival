@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import os
 import shlex
+import shutil
 import sys
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field, replace
@@ -22,6 +23,11 @@ from .units import parse_hz
 
 class CommandError(ValueError):
     pass
+
+
+# What a recorder station does without `seconds:` and `rate:`.
+RECORDER_SECONDS = 60
+RECORDER_RATE = 2_400_000
 
 
 # Where the .deb puts record-iq.sh and friends.
@@ -1004,19 +1010,51 @@ DECODERS = {
 }
 
 
+def _sdrdsp_recorder(st: Station, dev: Device, s: Settings, spec: DeviceSpec) -> list[str]:
+    """A recorder on Windows: record-iq.sh needs awk, df and Unix pipes. The file is of
+    the same kind, in recordings/<station> instead of iq/<day>."""
+    seconds = int(st.extra.get("seconds", RECORDER_SECONDS))
+    extra = {**st.extra, "command": "record", "seconds": seconds}
+    job = replace(st, run="sdrdsp", rate=st.rate or RECORDER_RATE, extra=extra)
+    try:
+        return sdrdsp_jobs.build(job, dev, spec, s)
+    except ValueError as exc:
+        raise CommandError(f"station {st.name!r}: {exc}") from None
+
+
+def check_room(st: Station, s: Settings) -> None:
+    """Refuse a recorder's start when the disk would get too full. record-iq.sh does
+    this itself, so it is only for the recorder that replaces it on Windows. The demo
+    records nothing."""
+    if not oscompat.WINDOWS or st.run != "recorder" or s.demo:
+        return
+    from . import clean
+
+    need = (st.rate or RECORDER_RATE) * 4 * int(st.extra.get("seconds", RECORDER_SECONDS))
+    disk = shutil.disk_usage(next(p for p in (s.data_dir, *s.data_dir.parents) if p.exists()))
+    spare = clean.min_free_bytes(disk.total)
+    if disk.free - need < spare:
+        raise CommandError(
+            f"station {st.name!r}: the recording needs {need / 1e9:.2g} GB, and "
+            f"{disk.free / 1e9:.0f} GB are free, of which {spare / 1e9:.0f} GB stay free; "
+            "record for a shorter time or at a lower rate"
+        )
+
+
 def recorder(st: Station, dev: Device, s: Settings, spec: DeviceSpec | None = None) -> list[str]:
+    if oscompat.WINDOWS and spec is not None:
+        return _sdrdsp_recorder(st, dev, s, spec)
     _local_only(st, dev, "record-iq.sh")
-    seconds = int(st.extra.get("seconds", 60))
+    seconds = int(st.extra.get("seconds", RECORDER_SECONDS))
     gain = f"{st.gain:g}" if st.gain is not None else ""
     # airspy_rx switches the bias tee off unless told (-b 1): the 7th argument
     # "bias" makes the script pass it on (airspy_rx -b 1, hackrf_transfer -p 1).
     bias = spec is not None and biastee.wanted(st, spec)
     return [
-        *(["sh"] if oscompat.WINDOWS else []),  # a bash script: no #! on Windows
         str(s.scripts_dir / "record-iq.sh"),
         f"{dev.driver}:{dev.serial}",
         str(st.freq),
-        str(st.rate or 2_400_000),
+        str(st.rate or RECORDER_RATE),
         str(seconds),
         gain,
         st.name,

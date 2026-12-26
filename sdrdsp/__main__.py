@@ -79,11 +79,12 @@ def _run(tb, seconds=None, meter=None, watches=()):
 
     import threading
 
-    def waiter():
+    def wait():  # here alone: two threads waiting may hang on Windows (#421)
         tb.wait()
         done["flag"] = True
 
-    threading.Thread(target=waiter, daemon=True).start()
+    waiter = threading.Thread(target=wait, daemon=True)
+    waiter.start()
     last = 0.0
     while not (stop["now"] or done["flag"]):
         time.sleep(0.1)
@@ -100,7 +101,7 @@ def _run(tb, seconds=None, meter=None, watches=()):
     for watch in watches:
         watch.tick(last=True)
     tb.stop()
-    tb.wait()
+    waiter.join()
 
 
 # ------------------------------------------------------------------ commands
