@@ -210,7 +210,7 @@
     try {
       const saved = await submit("apply", {device: result.device, receipt: result.receipt});
       clearResult();
-      message(`Saved ${sign(saved.ppm)} ppm for ${saved.device}. Stations file backed up and reloaded.`, "ok");
+      message(`Saved ${sign(saved.ppm)} ppm for ${saved.device}. Stations file backed up and reloaded.${saved.note ? " " + saved.note : ""}`, "ok");
     } catch (error) {
       message(error.message, "warn");
     } finally {

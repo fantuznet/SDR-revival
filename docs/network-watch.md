@@ -4,7 +4,9 @@ One radio hears a slice of a band: about 2 MHz with an RTL-SDR, 4 MHz with a
 bladeRF at the rates used here. A network is wider. Its cells or sites, their
 control channels and the traffic channels are spread over many MHz, and DMR and
 TETRA share some bands. The **network watch** divides that between the radios you
-give it and shows one view per network.
+give it, follows each network to its neighbour cells and sites, finds the
+frequencies behind DMR channel numbers and shows one view per network. It also keeps
+[how full each site was](#history-over-days), for a year.
 
 It is built on the box's own [TETRA](tetra.md) and [DMR](dmr.md) decoders and keeps
 their limits: only what a network says about itself. No voice, no messages, no
@@ -47,9 +49,9 @@ How the box shares out the work:
   does not get that one.
 * Channels are kept off the outer 10 % of a slice on each side, where the radios'
   filters fall off, and off its centre, where many radios have a spike of their own.
-* The bands you choose decide where the radios go. What was heard in other bands before
-  is left alone, except a traffic channel that a control channel inside the bands
-  hands out.
+* The bands you choose decide where the search looks. A network with a control
+  channel in these bands is [followed](#following-a-network) wherever it leads. What
+  else was heard in other bands before is left alone.
 * The search covers the bands without a gap, and takes the slice first that was not
   looked at for the longest time.
 * A radio with nothing else to do listens to a control channel as a second ear.
@@ -57,8 +59,20 @@ How the box shares out the work:
 What the radios find changes the plan. The box looks every 20 seconds and moves
 radios at most once in three minutes, only when that covers a channel nobody
 covered, or makes a round at least a quarter shorter. A radio whose part changed
-starts its program again, which takes a few seconds; the others keep listening. A
-neighbour cell or site that stayed silent for 40 visits is given up.
+starts its program again, which takes a few seconds; the others keep listening.
+
+### Following a network
+
+A control channel names the cells or sites next to it, and each of those names its
+own neighbours. The radios go from one to the next and visit all their channels,
+also outside the bands you picked, as far as the radios tune. A neighbour cell or
+site that nobody heard in 40 looks is given up: it stays in the view as "no longer
+visited", and comes back when a search passes and hears it.
+
+Untick **Follow a network out of these bands** to stay inside, or set `follow: false`
+in the stations file. The radios then leave the bands only for a traffic channel
+that a control channel inside them hands out. A DMR site is followed once
+the [frequency behind its channel number](#dmr-channel-numbers) is known.
 
 ## Start it
 
@@ -76,10 +90,14 @@ At the command line:
 sdrbox netwatch bands                     # the bands to choose from
 sdrbox netwatch plan --radio nesdr --radio hackrf --band tetra-420   # starts nothing
 sdrbox netwatch show --hours 24           # one view per network
+sdrbox netwatch history --days 30         # each site's load, new and silent ones
+sdrbox netwatch summary                   # counts only: no names, no frequencies
 ```
 
 `plan` uses the radios of your stations file and what the message store has about
-the last day (`--hours`). Add `--json` for scripts.
+the last day (`--hours`). `--no-follow` keeps it inside the bands. Add `--json` for
+scripts. `summary` says how complete the view is, without anything that identifies a
+network, so it can go into an issue.
 
 To start with the box, add a section to `/etc/sdrbox/stations.yaml`:
 
@@ -88,7 +106,10 @@ netwatch:
   radios: [nesdr, hackrf]           # names from devices:
   bands: [tetra-420, dmr-70cm]      # the default
   dwell: 10                         # seconds per slice, 2.5 to 3600
+  follow: true                      # leave the bands with a network (the default)
   autostart: true
+  plans:                            # DMR channel numbers you know, by network
+    31 (small): {206: 438.2125M, 207: 438.5M}
 ```
 
 A radio with another autostart station keeps that one. One that appears on USB
@@ -116,17 +137,55 @@ not read.
 
 For each network:
 
-* its cells or sites, those heard and those only announced, with level and radio;
+* its cells or sites, those heard and those only announced, and which of them
+  announce each other;
 * its channels: **control**, **traffic** with how often a control channel handed
-  it out, or **neighbour**;
+  it out, or **neighbour**, with the channel number for DMR;
 * for each channel, which radios hear it and how well, or that a radio listened
   there in vain, or that **no radio covers it yet**;
-* security class, encryption flags and load, as in the TETRA and DMR panels. The traffic
-  share of a TETRA channel is that of all looks in the chosen period.
+* security class and encryption flags, as in the TETRA and DMR panels;
+* the share of time slots **in use** while a radio listened there: of four slots on a
+  TETRA carrier, of two on a DMR channel.
 
-Channels that name no network are listed on their own. A DMR channel is often
-announced by number only. It gets a frequency when the site also sends its channel
-plan, and is shown as "channel 91" until then.
+Channels that name no network are listed on their own.
+
+### DMR channel numbers
+
+A Tier III control channel names channels by number: "go to 206". The frequency
+behind the number is in a table programmed into the network's radios. Some sites also
+send it, many do not. The box takes it from the first of these that knows it, and the
+view says which one it was:
+
+| Shown as | Where the frequency comes from |
+| --- | --- |
+| sent by the site | The site sends it, in its channel plan or together with a grant. |
+| from your list | Your `plans:` in the stations file. The network is named as in the view, `31 (small)`. |
+| from a neighbour | Another site announces this one with the number of its control channel, and that control channel is heard. |
+| sent by the site (own control channel) | The site announces the number of its own control channel. |
+| from call timing | Calls begin on this carrier right after the number was handed out. |
+| guessed from the grid | At least three known numbers lie on one grid, so the others should too. |
+
+"Channel 91" without a frequency means that none of them knows it yet. If two of the
+first four contradict each other, the view says so and uses the surer one.
+
+**Call timing** needs a radio on the control channel while the carrier is watched, by
+the same or another radio. After a grant a call starts within a second. The box counts,
+for every carrier of a site, how many calls began just after each number was handed
+out, and compares that with chance. A number counts as found with at least five calls,
+of which it explains 30 % or more, when a call was on the carrier after 70 % of the
+times it was handed out, and when all of this fits 3,000 times better than chance and
+150 times better than the next number. It uses times and numbers only: who was sent
+there is not decoded.
+
+Two cases stay open on purpose. A carrier that is busy all the time has no calls that
+begin, and a number that is handed out all the time fits everywhere. Quiet hours are
+better for it. In 216 simulated hours with made-up calls, among them cases with half of
+the grants lost, with a radio that only passed by, and with the right number never
+received, no number got a wrong carrier.
+
+**The grid** is a guess and marked as one. It counts when three quarters of all known
+numbers fit steps of 6.25 to 25 kHz. A guess that nobody hears in 40 looks is no
+longer visited.
 
 ### Channels handed out
 
@@ -138,6 +197,36 @@ like any other: how full its slots are and whether they are flagged encrypted.
 
 TETRA messages that are encrypted themselves say nothing here, so a network with
 air interface encryption shows its cells but few or no channels handed out.
+
+## History over days
+
+![The history: a column per three hours, one cell that went silent and one site that is new (made-up load)](img/network-history.png)
+
+**Over days** in the panel shows, for each cell or site, the share of its time slots in
+use over the last 2, 7, 30, 90 or 365 days: by the hour, by three hours, by day, or by
+week beyond 100 days. A dotted line means that a radio listened and did not hear the
+site. A blank means that no radio listened, which says nothing about the site.
+
+* **new**: heard for the first time in the last 48 hours, although a radio had listened
+  on that frequency before.
+* **silent**: its control channel was not heard any more in at least 24 different hours
+  in which a radio listened there.
+* **busiest from** names the hour of the day with the highest load, averaged over the
+  chosen days.
+
+The box writes this by itself, whenever a TETRA, DMR or network watch job runs. One row
+per channel and hour goes into `networks.db` beside the
+[message store](../sdrbox/README.md#how-large-it-may-get), some minutes after the hour
+ended. At the first start it reads back the last seven days from the messages. It
+keeps up to 400 days or one million rows, about 80 MB, and drops the oldest first. The
+file holds networks, sites, frequencies, levels and load, and nothing about who called. It
+is part of [backups](security.md#dashboard-backups) and moves to the data disk with the
+messages. The demo mode shows made-up days.
+
+The load is a sample: a radio that visits a channel for 10 seconds in a round sees that
+part only. Over hours that averages out, for a single hour with few visits it does not.
+The load of a site is the mean of the channels heard there, so a site of which only the
+control channel is heard looks emptier than it is.
 
 ### Radios agree on a frequency
 
@@ -159,7 +248,9 @@ python3 -m sdrdsp netwatch airspy --slice tetra+dmr:460M --search tetra+dmr:452M
 
 A round visits every `--slice` and then one `--search` slice. Each 2.5 s block is
 decoded for the systems named in the slice and printed as one JSON line per system
-when it has news, during calls, and otherwise every 30 seconds. A
+when it has news, when a channel is handed out, during calls, and otherwise every 30
+seconds. Under `watch` a line says how many blocks it stands for and, for DMR, when the
+silent ones before it were. A
 stations-file entry of its own is possible too, for a radio you want to keep on
 fixed slices: `{device: nesdr, run: sdrdsp, command: netwatch, slices: ["tetra:420M"]}`.
 
@@ -174,7 +265,8 @@ be missing ([monitoring.md](monitoring.md#lost-samples)).
 | Request | Result |
 | --- | --- |
 | `GET /api/netwatch?hours=24` | networks, radios, bands and the running watch |
-| `POST /api/netwatch/plan` with `{"radios": ["nesdr", "hackrf"], "bands": ["tetra-420"], "dwell": 10}` | what each radio would do; starts nothing |
+| `GET /api/netwatch/history?days=7` | load and presence per site over time, 1 to 400 days |
+| `POST /api/netwatch/plan` with `{"radios": ["nesdr", "hackrf"], "bands": ["tetra-420"], "dwell": 10, "follow": true}` | what each radio would do; starts nothing |
 | `POST /api/netwatch/start`, same body | starts, or changes the running watch; empty lists mean the `netwatch:` section |
 | `POST /api/netwatch/stop` | stops it on all its radios |
 
@@ -183,7 +275,10 @@ Bad input gets a 422, a start while the box transmits a 409.
 ## Limits
 
 * 64 slices of each kind per radio, 16 bands, 400 channels in a plan, 300 channels
-  per network and seven days of results.
+  per network and seven days of results in the view. `plans:` takes 50 networks with
+  1,000 numbers each.
+* The history shows the 400 channels that were heard in the most hours. A year of 60 channels
+  is answered in about two seconds and then kept for the hour.
 * While the box transmits near a slice, the radio pauses like every other station
   ([docs/transmit.md](transmit.md)).
 * Traffic channels are visited, not followed call by call. A call lasts seconds and
@@ -212,15 +307,26 @@ Bad input gets a 422, a start while the box transmits a 409.
   first 13 minutes, and both programs had their new part within 10 seconds. A
   scheduled run took the Airspy for two minutes, the HackRF took over its work, and
   the Airspy was back in the watch within 10 seconds of the end.
+* TETRA for three and a half hours on the same radios: the plan changed once, after nine
+  minutes, and then stayed for three hours. A satellite pass took the Airspy, the HackRF
+  took over within 25 seconds, and the Airspy came back within 30 seconds of the end.
+  No samples were lost, at 49 % processor load on average.
 
-Still open: hours with more traffic, whether the plan settles over hours, more
-than two real radios, and the DMR channel numbers.
+Still open: hours with more traffic, more
+than two real radios, and everything about DMR channel numbers, following a network out
+of the bands and the history, which are newer than these runs. That DMR network
+sent no plan, and its traffic carriers were busy whenever a radio looked, so call timing
+may not work there. What to check is in
+[#416](https://github.com/fantuznet/SDR-revival/issues/416).
 
 **On made-up networks**, in the automatic tests: the planner with radios of every
 kind, and the whole chain with the real decoders on three simulated radios with
-clock errors of their own. For TETRA, osmo-tetra reads the same carriers handed
+clock errors of their own. One test sends calls on two carriers and their grants on
+the control channel, and the real decoder and the matching find both numbers.
+For TETRA, osmo-tetra reads the same carriers handed
 out, equally often, from the same made-up signal (a CI job). For DMR, dsd-fme does
-the same (also in CI). No second program has read a recording of a real trunked
+the same (also in CI), with the frequencies sent with grants and the site's own control
+channels too. No second program has read a recording of a real trunked
 network yet ([#355](https://github.com/fantuznet/SDR-revival/issues/355)).
 
 ## Compared with other open-source projects
@@ -235,3 +341,12 @@ Ideas taken: keeping channels off the edges and the centre (sdrtrunk), and using
 what a radio measured to correct its other channels (trunk-recorder's `autoTune`).
 Those programs exist to record calls. The watch maps networks, so it needs no list
 of channels to begin with and leaves the calls alone.
+
+For DMR Tier III the others need the channel numbers from the user: SDRTrunk as
+[number and frequency pairs](https://github.com/DSheirer/sdrtrunk/blob/master/src/main/java/io/github/dsheirer/module/decode/dmr/channel/TimeslotFrequency.java)
+in the channel's settings, dsd-fme as a
+[CSV file](https://github.com/lwvmobile/dsd-fme/blob/audio_work/examples/Example_Usage.md)
+or from the site when it sends them. Users of the latter work the numbers out by hand, as
+[in this thread](https://forums.radioreference.com/threads/dsd-dmr-finding-adjacent-sites.412195/):
+base plus step, which fails where a site has another base. That is why the box puts the
+grid last and calls it a guess.

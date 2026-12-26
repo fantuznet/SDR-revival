@@ -1,4 +1,4 @@
-"""DMR channel coding: the block codes around slot types, control blocks and the CACH.
+"""DMR channel codes: the block codes around slot types, control blocks and the CACH.
 
 ETSI TS 102 361-1 annex B. Bits are numpy uint8 arrays, most significant
 first. Every decoder says whether the word was good; nothing here guesses.

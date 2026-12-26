@@ -672,9 +672,11 @@ The **Networks across radios** panel lets several radios watch DMR and TETRA
 networks together. Tick the radios and the bands: **Show the plan** says who
 would do what, **Start** begins and **Stop** ends it on all of them. A strip per
 band shows which radio listens where and which channels are known. Below stands one
-card per network with its cells or sites, control and traffic channels, who hears
-each one, and which announced channels no radio covers yet. How the radios are
-divided, the bands, the commands and the limits:
+card per network with its cells or sites and which of them announce each other,
+control and traffic channels, who hears each one, and which announced channels no
+radio covers yet. DMR channels carry their number and how its frequency was found.
+**Over days** draws how full each cell or site was, and marks new and silent ones. How the
+radios are divided, the bands, the commands and the limits:
 [network-watch.md](network-watch.md).
 
 ## Satellite pictures panel
@@ -1201,7 +1203,11 @@ in the Stations panel and on its radio's card.
   (`/var/lib/sdrbox/backups/stations.yaml.<time>.bak`). Only the changed values
   are written: comments and layout stay. When that is not possible, for
   example because two stations share one YAML anchor, the file is written out
-  whole and only the backup has its comments.
+  whole and only the backup has its comments. The dialog says so.
+- A power cut while it writes loses nothing: the new text is in the backup
+  folder first, and sdrbox completes the change at its next start. If the file
+  does not load for another reason, the message names the newest backup that does.
+- When the station does not start again after the change, the dialog says why.
 - When something else changed the file at the same moment, nothing is written
   and the dialog asks you to try again.
 - Only the changed station restarts; the others keep running.

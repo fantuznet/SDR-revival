@@ -209,7 +209,9 @@ def find_recording(
     """The .sigmf-meta a pass left: the longest one that began during it."""
     start, end = start.astimezone(UTC), end.astimezone(UTC)
     days = {f"{t:%Y-%m-%d}" for t in (start, end)}
-    folders = [data / "iq" / d for d in sorted(days)] + [data / "recordings" / station]
+    # record-iq.sh sorts by day, sdrdsp by the name the job runs under: the label.
+    folders = [data / "iq" / d for d in sorted(days)]
+    folders += [data / "recordings" / name for name in (station, label)]
     best: tuple[int, Path] | None = None
     for folder in folders:
         with contextlib.suppress(OSError):
@@ -265,7 +267,7 @@ class Decoder:
 
     # -- what is there -----------------------------------------------------
     def folder(self, rid: str) -> Path:
-        if not ID.match(rid):
+        if not ID.fullmatch(rid):
             raise PictureError("no such pass")
         return self.root / rid
 
@@ -276,7 +278,9 @@ class Decoder:
         """Newest first. The names begin with the time."""
         try:
             with os.scandir(self.root) as it:
-                names = [e.name for e in it if ID.match(e.name) and e.is_dir(follow_symlinks=False)]
+                names = [
+                    e.name for e in it if ID.fullmatch(e.name) and e.is_dir(follow_symlinks=False)
+                ]
         except OSError:
             return []
         out = []
@@ -565,7 +569,12 @@ class Worker:
                 log.warning("%s: no recording of %s found", run.schedule, run.satellite)
                 return
             note = self.decoder.add(
-                meta, how, run.satellite, schedule=run.schedule, max_elevation=run.max_elevation
+                meta,
+                how,
+                run.satellite,
+                schedule=run.schedule,
+                max_elevation=run.max_elevation,
+                northbound=run.northbound,
             )
         else:
             note = self.decoder.note(what)

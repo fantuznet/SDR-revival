@@ -26,6 +26,7 @@ from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field, replace
 from typing import Any
 
+from . import dmr_numbers
 from .units import parse_hz
 
 SYSTEMS = ("tetra", "dmr")
@@ -446,6 +447,17 @@ class Conf:
     bands: tuple[Band, ...] = ()
     dwell: float = DEFAULT_DWELL_S
     autostart: bool = False
+    follow: bool = True  # a network that starts in the bands is followed out of them
+    plans: Mapping[tuple, Mapping[int, int]] = field(default_factory=dict)  # DMR, your own list
+
+
+def given_plans(config: Any) -> Mapping[tuple, Mapping[int, int]]:
+    """The channel lists of the stations file. A bad section was reported when it was read."""
+    try:
+        section = getattr(config, "sections", {}).get("netwatch") or {}
+        return dmr_numbers.parse_plans(section.get("plans"))
+    except (ValueError, AttributeError):
+        return {}
 
 
 def parse_conf(raw: Any, devices: Iterable[str]) -> Conf:
@@ -453,7 +465,7 @@ def parse_conf(raw: Any, devices: Iterable[str]) -> Conf:
         return Conf(bands=parse_bands(None))
     if not isinstance(raw, dict):
         raise PlanError("netwatch: expected a mapping")
-    if extra := raw.keys() - {"radios", "bands", "dwell", "autostart"}:
+    if extra := raw.keys() - {"radios", "bands", "dwell", "autostart", "follow", "plans"}:
         raise PlanError(f"netwatch: unknown key {', '.join(sorted(map(str, extra)))}")
     radios = raw.get("radios") or []
     known = set(devices)
@@ -461,13 +473,15 @@ def parse_conf(raw: Any, devices: Iterable[str]) -> Conf:
         raise PlanError("netwatch: radios is a list of device names")
     if missing := [r for r in radios if r not in known]:
         raise PlanError(f"netwatch: unknown device {missing[0]!r}")
-    auto = raw.get("autostart", False)
-    if not isinstance(auto, bool):
-        raise PlanError("netwatch: autostart is true or false")
+    auto, follow = raw.get("autostart", False), raw.get("follow", True)
+    for name, value in (("autostart", auto), ("follow", follow)):
+        if not isinstance(value, bool):
+            raise PlanError(f"netwatch: {name} is true or false")
     if auto and not radios:
         raise PlanError("netwatch: autostart needs radios")
     try:
         bands, dwell = parse_bands(raw.get("bands")), parse_dwell(raw.get("dwell"))
-    except PlanError as exc:
+        plans = dmr_numbers.parse_plans(raw.get("plans"))
+    except (PlanError, dmr_numbers.NumbersError) as exc:
         raise PlanError(f"netwatch: {exc}") from None
-    return Conf(tuple(dict.fromkeys(radios)), bands, dwell, auto)
+    return Conf(tuple(dict.fromkeys(radios)), bands, dwell, auto, follow, plans)

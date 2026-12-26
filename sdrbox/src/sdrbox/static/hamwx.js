@@ -594,7 +594,7 @@
       where = await r.json(); moved = true;
       ["hw-lat", "hw-lon", "hw-loc", "hw-alt"].forEach((id) => { $(id).value = ""; });
       $("hw-move").open = false;
-      say("Saved. Weather, magnetic field and passes follow in a few seconds; restart the suite so decoders, OpenWebRX+ and the ADS-B map use it too.");
+      say("Saved. Weather, magnetic field and passes follow in a few seconds; restart the suite so decoders, OpenWebRX+ and the ADS-B map use it too." + (where.note ? " " + where.note : ""));
       drawWhere();
       setTimeout(load, 4000); setTimeout(load, 15000);
     } finally { $("hw-save").disabled = !(where && where.editable); }

@@ -36,6 +36,10 @@ def _row(row: Band, cls: str) -> dict:
         out["modes"] = list(row.modes_for(cls))
     if row.width:
         out["width"] = row.width
+    if row.widths:
+        out["widths"] = dict(row.widths)
+    if row.wide:
+        out["wide"] = {"over": row.wide.over, "power": row.wide.power}
     if row.partly:
         out["partly"] = True
     if row.note:
@@ -173,6 +177,8 @@ def country_json(code: str) -> dict:
                 "modes": list(b.modes),
                 "class_modes": {k: list(m) for k, m in b.class_modes.items()},
                 "width": b.width,
+                "widths": dict(b.widths),
+                "wide": {"over": b.wide.over, "power": b.wide.power} if b.wide else None,
                 "partly": b.partly,
                 "note": b.note,
                 "from": b.since.isoformat() if b.since else None,
@@ -193,6 +199,10 @@ def _side(limits: tx.Limits | None, low: int, high: int) -> dict | None:
     out = {"name": row.name, "power": row.power[layer.cls], "modes": list(row.modes_for(layer.cls))}
     if row.width:
         out["width"] = row.width
+    if row.widths:
+        out["widths"] = dict(row.widths)
+    if row.wide:
+        out["wide"] = {"over": row.wide.over, "power": row.wide.power}
     return out
 
 

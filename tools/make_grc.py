@@ -609,17 +609,23 @@ TX_NOTE = (
 )
 
 
-def _tx_common(fg, mode, default_freq):
+def _tx_common(fg, mode, default_freq, radio):
     fg.param("callsign", "Callsign (sent in Morse; W6/... in the USA)", "HB9GUS", "str", "c")
     fg.param("freq", "Signal frequency", default_freq, "eng_float", "f")
-    fg.param("carrier_s", "Carrier/tone seconds", "5", "eng_float", "s")
+    fg.param("carrier_s", "Carrier/tone seconds, 300 at most", "5", "eng_float", "s")
     fg.param("dummy_load", "Dummy load connected? (yes)", "no", "str", "y")
     fg.var("samp_rate", "2e6")
     fg.var("lo_offset", "100e3", "LO below the signal: keeps LO leakage off it (also checked)")
-    fg.var("tx_bands", "sdrdsp_tx.load_tx_bands()", "what the licence allows where the box stands")
+    fg.var("place", "sdrdsp_tx.place()", "the position that the check below is for")
+    fg.var(
+        "tx_bands",
+        "(place, sdrdsp_tx.load_tx_bands())[1]",
+        "what the licence allows where the box stands",
+    )
     fg.var(
         "tx_plan",
-        f"sdrdsp_tx.plan(freq, '{mode}', lo_offset, None, samp_rate, tx_bands)",
+        f"sdrdsp_tx.plan(freq, '{mode}', lo_offset, None, samp_rate, tx_bands, "
+        f"sdrdsp_tx.tx_ppm('{radio}'))",
         "raises TxNotAllowed outside the allowed bands",
     )
     fg.var("lo", "tx_plan[0]")
@@ -637,6 +643,18 @@ def _tx_common(fg, mode, default_freq):
         },
         row=0,
         col=0,
+    )
+    fg.block(
+        "keep_watch",
+        "snippet",
+        {
+            "section": "main_after_init",
+            "priority": 0,
+            "code": "# Stops it when the position, the GPS or the date change what is allowed.\n"
+            f"sdrdsp_tx.watch(self, self.freq, self.lo, '{mode}', self.place, '{radio}')",
+        },
+        row=0,
+        col=1,
     )
     fg.block(
         "msg",
@@ -695,7 +713,7 @@ def _tx_common(fg, mode, default_freq):
 
 def tx_hackrf_nbfm_test():
     fg = Flowgraph("tx_hackrf_nbfm_test", "HackRF NBFM test with Morse ID", TX_NOTE, gui=False)
-    _tx_common(fg, "nbfm", "433.45e6")
+    _tx_common(fg, "nbfm", "433.45e6", "hackrf")
     fg.param("vga", "TX VGA gain 0-47 dB", "0", "eng_float", "g")
     fg.block(
         "hackrf",
@@ -717,7 +735,7 @@ def tx_hackrf_nbfm_test():
 
 def tx_bladerf_cw_test():
     fg = Flowgraph("tx_bladerf_cw_test", "bladeRF CW beacon test with Morse ID", TX_NOTE, gui=False)
-    _tx_common(fg, "cw", "432.05e6")
+    _tx_common(fg, "cw", "432.05e6", "bladerf")
     fg.param("gain", "TX gain -35..25 dB", "-20", "eng_float", "g")
     fg.block(
         "blade",
@@ -732,6 +750,18 @@ def tx_bladerf_cw_test():
             "gain": "gain",
         },
         row=1,
+    )
+    fg.block(
+        "exact_gain",
+        "snippet",
+        {
+            "section": "main_after_init",
+            "priority": 1,
+            "code": "# Before anything is sent: the block above makes 17 dB of anything lower.\n"
+            "sdrdsp_tx.set_tx_gain(self.blade, self.gain, 'bladerf')",
+        },
+        row=0,
+        col=2,
     )
     fg.connect("headroom", "blade")
     return fg

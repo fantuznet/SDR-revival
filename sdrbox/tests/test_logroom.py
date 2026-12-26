@@ -476,6 +476,38 @@ def test_the_age_limit_marks_runs_as_well(store):
     assert store.run(new)["deleted_to"] is None
 
 
+def test_runs_without_messages_go_after_a_year(store):
+    def run(days, messages=0, state_="stopped"):
+        run_id = store.start_run("live", "pagers", "rtl", {}, NOW - days * DAY)
+        fill(store, messages, start=NOW - days * DAY, run_id=run_id)
+        if state_ != "running":
+            store.end_run(run_id, state_)
+        store._db.execute("UPDATE runs SET ended = started + 60 WHERE ended IS NOT NULL")
+        return run_id
+
+    old, heard = run(500), run(500, messages=3)
+    on = run(500, state_="running")  # a station that has been on for longer than a year
+    unended = run(500, state_="interrupted")
+    young, newest = run(300), run(600)
+    left = lambda: {r["id"] for r in store.runs()}  # noqa: E731
+    StoreExtension(store, retention_days=None).purge(NOW)  # keep everything
+    assert left() == {old, heard, on, unended, young, newest}
+    StoreExtension(store, retention_days=550).purge(NOW)  # messages are kept for longer
+    assert left() == {old, heard, on, unended, young, newest}
+    StoreExtension(store, retention_days=450).purge(NOW)  # its messages go in the same turn
+    assert left() == {on, young, newest}  # the number of the newest is not given again
+    assert run(1) == newest + 1
+    StoreExtension(store, retention_days=30).purge(NOW)
+    assert left() == {on, young, newest + 1}
+
+
+def test_many_old_runs_go_in_steps(store):
+    for _ in range(7):
+        store.end_run(store.start_run("live", "a", "rtl", {}, NOW - 500 * DAY), "done")
+    store._db.execute("UPDATE runs SET ended = started")
+    assert [store.drop_old_runs(NOW - 400 * DAY, 4) for _ in range(3)] == [4, 2, 0]
+
+
 def test_annotations_of_a_run_that_is_not_whole_stay(store, tmp_path, monkeypatch):
     """Writing them again replaces those of the run: with no decodes left that took all away."""
     written = []

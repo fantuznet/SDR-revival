@@ -296,6 +296,7 @@ low = "1258M"
 high = "1296M"
 status = "secondary"
 power = {HAREC = "0.0199 W EIRP"}
+wide = {over = "150k", power = "0.0199 W EIRP"}
 note = "Limit since 2026-07-18, to protect satellite navigation. Signals wider than 150 kHz: at most 0.0199 W EIRP in each MHz."
 
 [[band]]
@@ -304,6 +305,7 @@ low = "1296M"
 high = "1298M"
 status = "secondary"
 power = {HAREC = "50 W PEP"}
+wide = {over = "150k", power = "0.0199 W EIRP"}
 note = "Not more than 500 W EIRP. Signals wider than 150 kHz: at most 0.0199 W EIRP in each MHz."
 
 [[band]]
@@ -312,6 +314,7 @@ low = "1298M"
 high = "1300M"
 status = "secondary"
 power = {HAREC = "158 W PEP"}
+wide = {over = "150k", power = "0.0199 W EIRP"}
 note = "Not more than 500 W EIRP. Signals wider than 150 kHz: at most 0.0199 W EIRP in each MHz."
 
 [[band]]

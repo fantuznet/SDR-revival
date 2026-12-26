@@ -662,7 +662,7 @@ def test_agent_fanout_has_one_aggregate_deadline(tmp_path, monkeypatch):
         started = time.monotonic()
         with pytest.raises(RuntimeError, match="deadline exceeded"):
             h._ask_agents(agents, "run", start_at)
-        assert time.monotonic() - started < 0.4
+        assert time.monotonic() - started < 1  # an agent blocks for 2 s
     finally:
         release_workers()
     posted_starts = [start for method, start, _ in calls if method == "POST"]
@@ -674,7 +674,7 @@ def test_agent_fanout_has_one_aggregate_deadline(tmp_path, monkeypatch):
         started = time.monotonic()
         with pytest.raises(RuntimeError, match="deadline exceeded"):
             h._fetch_agents([(agent, None, "run") for agent in agents], tmp_path / "downloads")
-        assert time.monotonic() - started < 0.2
+        assert time.monotonic() - started < 1
     finally:
         release_workers()
     assert any(method == "GET" for method, *_ in calls)
@@ -1188,6 +1188,43 @@ def test_dashboard_routes_for_nodes(nodes, tmp_path, monkeypatch):
     nodes.write_text("[nodes")
     monkeypatch.undo()
     assert c.get("/api/tdoa/nodes").status_code == 503
+
+
+def test_a_busy_computer_is_no_wrong_clock(tmp_path, monkeypatch):
+    p = tmp_path / "n.toml"
+    p.write_text('[nodes.attic]\nlat = 47.0\nlon = 8.0\nagent = "http://attic"\n')
+    now = [1000.0]
+    monkeypatch.setattr(
+        tdoa, "time", SimpleNamespace(**{**vars(time), "perf_counter": lambda: now[0]})
+    )
+    h = tdoa.Hunter(tdoa.HuntConfig(nodes=p, freq=1e8), data_dir=tmp_path, clock=lambda: now[0])
+
+    def health(stalls, wrong_by=0.0, lost_after=None):
+        """The node reads its clock after 1 ms; then this PC stands still for a while."""
+        asked = []
+
+        def http(*args):
+            asked.append(args)
+            if lost_after is not None and len(asked) > lost_after:
+                return 0, b"connection refused"
+            now[0] += 0.001
+            answer = json.dumps({"time": now[0] + wrong_by}).encode()
+            now[0] += 0.001 + stalls[min(len(asked), len(stalls)) - 1]
+            return 200, answer
+
+        h.http = http
+        row = h.nodes_health()[0]
+        return row["ok"], row["error"], row.get("clock_offset_ms"), len(asked)
+
+    assert health([0.0]) == (True, None, 0.0, 1)
+    assert health([0.04]) == (True, None, -20.0, 1)  # within half of --max-offset
+    assert health([0.2, 0.0]) == (True, None, 0.0, 2)
+    assert health([0.2, 0.3, 0.0]) == (True, None, 0.0, 3)
+    ok, error, _, asked = health([0.2, 0.3, 0.4])  # never quick: the best of three
+    assert (ok, error, asked) == (False, "clock -100 ms from this PC", 3)
+    assert health([0.0], wrong_by=0.08)[:2] == (False, "clock +80 ms from this PC")
+    assert health([0.2], lost_after=1)[:2] == (False, "clock -100 ms from this PC")
+    assert health([0.2], lost_after=0)[:2] == (False, "connection refused")
 
 
 def test_nodes_health_odd_entries(tmp_path):

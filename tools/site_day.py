@@ -258,6 +258,13 @@ def networks(now: float) -> list[tuple]:
         for k in range(8 * len(slices)):
             t = now - 900 - k * 600
             rows.append((f"netwatch@{device}", {**next(heard), "t": t}, t, None))
+    # One stayed on the DMR site for five minutes: long enough to see on which
+    # frequency the calls begin that the site hands out.
+    at = now - 600
+    stayed = netdemo.lines("nesdr", {"slices": ["dmr:438.8M"], "dwell": 2.5}, clock=lambda: at)
+    while at < now - 300:
+        at += netdemo.BLOCK_S
+        rows += [("netwatch@nesdr", line, at, None) for line in iter(stayed.__next__, {})]
     return rows
 
 

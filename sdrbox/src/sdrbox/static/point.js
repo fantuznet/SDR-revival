@@ -367,8 +367,9 @@
     if (!window.isSecureContext) { say("c-info", "The compass needs the box's https address (normally port 8080), with its certificate accepted. Bearings can still be tapped or typed.", true); return; }
     if (!window.DeviceOrientationEvent) { say("c-info", "This browser has no compass. Tap the rose or type the direction.", true); return; }
     try {
-      // iPhones ask, and only after a tap.
-      const may = await DeviceOrientationEvent.requestPermission?.();
+      // iPhones and Chrome (since 151) ask, and only after a tap. true: the magnetometer
+      // too, without which Chrome sends no deviceorientationabsolute.
+      const may = await DeviceOrientationEvent.requestPermission?.(true);
       if (may && may !== "granted") throw new Error();
     } catch { say("c-info", "The compass was not allowed. Allow motion and orientation for this site, then try again.", true); return; }
     Object.assign(compass, {on: true, made: sdrboxCompass.make(prefs.mount), said: -1000});

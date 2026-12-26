@@ -93,6 +93,52 @@ def test_a_loss_nobody_reports_is_seen_by_the_clock():
     assert 12 < loss.first <= 24 and "did not report it" in loss.text()
 
 
+@pytest.mark.parametrize(("every", "minutes"), [(1, 1), (3, 3)])
+def test_small_losses_that_nobody_reports_add_up(every, minutes):
+    """One buffer of an Airspy each second: 0.65 % for ever, and never 50 ms at once."""
+    loss = Loss(RATE)
+    s = Stream(loss, ppm=100)
+    s.run(20, late=0.02)
+    assert not loss.any
+    for _ in range(minutes * 60 // every):
+        s.lose(0.0065, told=False)
+        s.run(every, late=0.02)
+    s.run(10, late=0.02)
+    lost = 0.0065 * minutes * 60 // every
+    assert loss.overflows == 0 and lost - 0.12 < loss.lost_s < s.gone + 0.05
+    assert "did not report it" in loss.text()
+
+
+@pytest.mark.parametrize("ppm", [-700, -200, 200, 700])
+def test_a_clock_that_is_off_never_adds_up_to_a_loss(ppm):
+    """200 ppm of a crystal, and 500 ppm while the system sets its own clock right."""
+    loss = Loss(RATE)
+    s = Stream(loss, ppm=ppm)
+    s.run(3 * 3600, late=0.03, step=0.2)
+    assert not loss.any and loss.lost_s == 0
+
+
+def test_a_computer_that_gets_busier_bit_by_bit_and_calm_again_lost_nothing():
+    loss = Loss(RATE)
+    s = Stream(loss)
+    s.run(20)
+    for behind in (0.03, 0.06, 0.09, 0.06, 0.03, 0.0):
+        s.gone = behind
+        s.run(5)
+    s.run(20)
+    assert loss.lost_s < 0.001 and not loss.any
+
+
+def test_a_large_loss_is_not_counted_twice():
+    loss = Loss(RATE)
+    s = Stream(loss)
+    for told in (True, False, True):
+        s.run(30, late=0.01)
+        s.lose(0.2, told=told)
+    s.run(60, late=0.01)
+    assert loss.overflows == 2 and loss.lost_s == pytest.approx(0.6, abs=0.03)
+
+
 def test_a_reader_that_was_late_and_catches_up_lost_nothing():
     loss = Loss(RATE)
     s = Stream(loss)
@@ -443,6 +489,19 @@ def test_a_slow_crystal_is_no_loss_in_a_long_capture(extra, lost):
     assert whole.lost_s == pytest.approx(lost, abs=0.001)
 
 
+@pytest.mark.parametrize("lost", [(), (3,)])
+def test_a_capture_keeps_what_a_busy_computer_reads_late(monkeypatch, lost):
+    # The computer stops for 0.3 s and the time is up: the samples wait in the driver.
+    radio = Timed(2.4e6, 16384, held=(40, 0.3), lost=lost)
+    monkeypatch.setattr(bench, "time", SimpleNamespace(monotonic=radio.clock))
+    monkeypatch.setattr(bench, "WARMUP_S", 0.0)
+    want = int(2.4e6 * 0.4)
+    stats, x = bench.stream_soapy("driver=x", 1e8, 2.4e6, None, {}, 0.4, want, soapy=radio)
+    assert len(x) >= want * 0.95
+    buffer = 16384 / 2.4e6  # what is lost, and up to 5 ms that the reader is still behind
+    assert (buffer <= stats.lost_s <= buffer + 0.005) if lost else stats.lost_s == 0
+
+
 @pytest.mark.parametrize(("lossy", "ms"), [("0:0", 0), ("20:4:silent", 27)])
 def test_the_bench_test_measures_what_nobody_reported(lossy, ms):
     env = {**os.environ, "LOSSY_RADIO": lossy}
@@ -514,7 +573,10 @@ def test_a_recording_with_gaps_says_so_and_still_ends(lossy_source, tmp_path, ca
     out, err = capsys.readouterr()
     done = json.loads(out.splitlines()[-1])
     assert done["overflows"] in (2, 3) and done["seconds"] == pytest.approx(1.4, abs=0.02)
-    assert done["lost_s"] == pytest.approx(0.3 * done["overflows"], abs=0.2)
+    # Two looks at most follow the last loss. A busy computer makes them late, and the
+    # recording longer by as much: more than that extra time is never missing.
+    extra = done["wall_s"] - done["seconds"]
+    assert 0.3 * done["overflows"] - 0.2 <= done["lost_s"] <= extra + 0.05
     fields = json.loads(next(tmp_path.glob("*.sigmf-meta")).read_text())["global"]
     assert fields["sdrbox:overflows"] == done["overflows"]
     assert fields["sdrbox:lost_s"] == done["lost_s"] and "core:extensions" in fields

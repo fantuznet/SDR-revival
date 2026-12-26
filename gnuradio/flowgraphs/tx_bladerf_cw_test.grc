@@ -63,7 +63,7 @@ blocks:
 - name: carrier_s
   id: parameter
   parameters:
-    label: Carrier/tone seconds
+    label: Carrier/tone seconds, 300 at most
     type: eng_float
     value: '5'
     short_id: s
@@ -110,25 +110,36 @@ blocks:
     - 8
     rotation: 0
     state: enabled
-- name: tx_bands
+- name: place
   id: variable
   parameters:
-    value: sdrdsp_tx.load_tx_bands()
-    comment: what the licence allows where the box stands
+    value: sdrdsp_tx.place()
+    comment: the position that the check below is for
   states:
     coordinate:
     - 1180
     - 8
     rotation: 0
     state: enabled
-- name: tx_plan
+- name: tx_bands
   id: variable
   parameters:
-    value: sdrdsp_tx.plan(freq, 'cw', lo_offset, None, samp_rate, tx_bands)
-    comment: raises TxNotAllowed outside the allowed bands
+    value: (place, sdrdsp_tx.load_tx_bands())[1]
+    comment: what the licence allows where the box stands
   states:
     coordinate:
     - 1330
+    - 8
+    rotation: 0
+    state: enabled
+- name: tx_plan
+  id: variable
+  parameters:
+    value: sdrdsp_tx.plan(freq, 'cw', lo_offset, None, samp_rate, tx_bands, sdrdsp_tx.tx_ppm('bladerf'))
+    comment: raises TxNotAllowed outside the allowed bands
+  states:
+    coordinate:
+    - 1480
     - 8
     rotation: 0
     state: enabled
@@ -139,7 +150,7 @@ blocks:
     comment: ''
   states:
     coordinate:
-    - 1480
+    - 1630
     - 8
     rotation: 0
     state: enabled
@@ -150,7 +161,7 @@ blocks:
     comment: abroad F/HB9XYZ
   states:
     coordinate:
-    - 1630
+    - 1780
     - 8
     rotation: 0
     state: enabled
@@ -161,7 +172,7 @@ blocks:
     comment: ''
   states:
     coordinate:
-    - 1780
+    - 1930
     - 8
     rotation: 0
     state: enabled
@@ -185,6 +196,20 @@ blocks:
   states:
     coordinate:
     - 16
+    - 160
+    rotation: 0
+    state: enabled
+- name: keep_watch
+  id: snippet
+  parameters:
+    section: main_after_init
+    priority: '0'
+    code: '# Stops it when the position, the GPS or the date change what is allowed.
+
+      sdrdsp_tx.watch(self, self.freq, self.lo, ''cw'', self.place, ''bladerf'')'
+  states:
+    coordinate:
+    - 248
     - 160
     rotation: 0
     state: enabled
@@ -290,7 +315,7 @@ blocks:
     hide: none
   states:
     coordinate:
-    - 1930
+    - 2080
     - 8
     rotation: 0
     state: enabled
@@ -308,6 +333,20 @@ blocks:
     coordinate:
     - 1408
     - 300
+    rotation: 0
+    state: enabled
+- name: exact_gain
+  id: snippet
+  parameters:
+    section: main_after_init
+    priority: '1'
+    code: '# Before anything is sent: the block above makes 17 dB of anything lower.
+
+      sdrdsp_tx.set_tx_gain(self.blade, self.gain, ''bladerf'')'
+  states:
+    coordinate:
+    - 480
+    - 160
     rotation: 0
     state: enabled
 connections:

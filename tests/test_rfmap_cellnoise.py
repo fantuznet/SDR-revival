@@ -71,6 +71,26 @@ def test_no_line_falls_between_the_cells():
     assert max(middles) - min(middles) > 15  # what the map showed before
 
 
+def test_the_level_at_a_place_is_that_of_the_middle_of_a_cell_there():
+    fence = [ll(*p) for p in ((400, 400), (700, 400), (700, 600), (400, 600), (400, 400))]
+    lines = [
+        line((-900, -700), (300, 100), (1200, 900)),
+        line((-900, 500), (900, 520)),
+        line((200, -400), kind="wind_turbine"),
+        line((-300, 650), kind="wind_turbine"),
+        {"kind": "substation", "kv": 110.0, "points": [ll(550, 500)], "outline": [fence]},
+        line((0, -1000), (0, 1000), kind="rail", kv=0),
+    ]
+    x = np.arange(-20, 21) * 50.0
+    xy = model._local(LAT, LON)
+    for freq in (7e6, 145e6):
+        (cells,) = cellnoise.over_cells(lines, xy, x, x[::-1], 25.0, [freq])
+        px, py = np.meshgrid(x, x[::-1])
+        places = cellnoise.at_places(lines, xy, px, py, freq).reshape(px.shape)
+        assert 10 * np.log10(places) == pytest.approx(10 * np.log10(cells.middle), abs=0.01)
+    assert cellnoise.at_places([], xy, [0.0], [0.0], 7e6).tolist() == [0.0]
+
+
 def test_a_coarse_map_is_the_average_of_a_fine_one():
     lines = [line((-900, -700), (300, 100), (1200, 900)), line((200, -400), kind="wind_turbine")]
     fine, coarse = over(lines, 50.0, 7e6, 25)[0], over(lines, 250.0, 7e6, 5)[0]

@@ -15,12 +15,18 @@ it back. It is counted again when its job runs again: the scheduler starts it
 after a satellite pass, and a job that failed comes back with its radio. During a
 transmission the TX guard has the radios and the plan waits.
 
+A network found in the chosen bands is followed out of them, to its neighbour
+cells and sites and their channels (`follow`). What was heard is kept per hour
+for a year (sdrbox/nethistory.py).
+
 Receive only: network and cell identity, layout, load and encryption flags. No
 voice, no messages, no radio or talkgroup numbers, no decryption.
 
-    GET  /api/netwatch?hours=24      networks, radios, bands, the running watch
-    POST /api/netwatch/plan          {"radios": [...], "bands": [...], "dwell": 10}
-    POST /api/netwatch/start         the same; an empty list means the defaults
+    GET  /api/netwatch?hours=24          networks, radios, bands, the running watch
+    GET  /api/netwatch/history?days=7    load and presence per site over time
+    POST /api/netwatch/plan              {"radios": [...], "bands": [...], "dwell": 10,
+                                          "follow": true}
+    POST /api/netwatch/start             the same; an empty list means the defaults
     POST /api/netwatch/stop
 
     netwatch: {radios: [nesdr, hackrf], bands: [tetra-420, dmr-70cm], autostart: true}
@@ -36,7 +42,7 @@ from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 from typing import Any
 
-from . import capabilities, dmr_heard, monitors, netplan, networks, tetra
+from . import capabilities, dmr_heard, monitors, nethistory, netplan, networks, tetra
 from .config import Station
 from .extensions import Extension
 from .leases import DeviceBusy
@@ -111,6 +117,7 @@ class Watch:
     bands: tuple[netplan.Band, ...]
     dwell: float
     started: float
+    follow: bool = True
     plan: netplan.Plan | None = None
     planned: float = 0.0
     left: dict[str, str] = field(default_factory=dict)  # radio -> why it is not with us
@@ -136,14 +143,25 @@ class Coordinator:
         if store is not None:
             for name, module in (("tetra", tetra), ("dmr", dmr_heard)):
                 raw[name] = module.reader(self.manager).raw(store, hours, now)
-        stations = {**self.manager.config.stations, **self.manager.quick}
-        view, looks = networks.build(raw.get("tetra"), raw.get("dmr"), device_of(stations))
+        view, looks = self._build(raw)
         latest: dict[str, dict] = {}
         for found in raw.values():
             for station, word in found["latest"].items():
                 if word["time"] >= latest.get(station, {"time": 0})["time"]:
                     latest[station] = word
         return view, looks, latest
+
+    def _build(self, raw: dict[str, dict]) -> tuple[dict, networks.Looks]:
+        config = self.manager.config
+        stations = {**config.stations, **self.manager.quick}
+        plans = netplan.given_plans(config)
+        return networks.build(raw.get("tetra"), raw.get("dmr"), device_of(stations), plans)
+
+    def hour(self, hour: int) -> tuple[dict, networks.Looks]:
+        """The combined view of one finished clock hour, for the history."""
+        store = self.manager.message_store
+        readers = {"tetra": tetra.reader(self.manager), "dmr": dmr_heard.reader(self.manager)}
+        return self._build({name: r.hour(store, hour) for name, r in readers.items()})
 
     # -- radios -----------------------------------------------------------------------
 
@@ -191,20 +209,20 @@ class Coordinator:
 
     # -- plan, start, stop ---------------------------------------------------------------
 
-    def _plan(self, radios: list[netplan.Radio], bands: Iterable[netplan.Band]):
+    def _plan(self, radios: list[netplan.Radio], bands: Iterable[netplan.Band], follow: bool):
         view, looks, _ = self.heard()
-        targets = networks.targets(view, looks, bands)
+        targets = networks.targets(view, looks, bands, follow)
         return netplan.plan(radios, targets, bands, looks.last()), targets
 
-    def preview(self, names: Any, bands: Any, dwell: Any) -> dict:
+    def preview(self, names: Any, bands: Any, dwell: Any, follow: Any = True) -> dict:
         radios, chosen, seconds = self._choose(names, bands, dwell)
-        plan, _ = self._plan(radios, chosen)
+        plan, _ = self._plan(radios, chosen, follow is not False)
         return plan_view(plan, seconds)
 
-    def start(self, names: Any, bands: Any, dwell: Any) -> dict:
+    def start(self, names: Any, bands: Any, dwell: Any, follow: Any = True) -> dict:
         """Start a watch, or change the running one to these radios and bands."""
         radios, chosen, seconds = self._choose(names, bands, dwell)
-        plan, _ = self._plan(radios, chosen)
+        plan, _ = self._plan(radios, chosen, follow is not False)
         with automation_session(self.manager) as tx, self._lock:
             if tx is not None:
                 raise NotNow("a transmission has the radios: start again when it is over")
@@ -214,7 +232,7 @@ class Coordinator:
                     self._stop_job(name)
             self.over = None
             self.waiting = set()
-            self.watch = Watch(asked, chosen, seconds, self.clock())
+            self.watch = Watch(asked, chosen, seconds, self.clock(), follow is not False)
             self._apply(plan)
             if not self.watch.plan or not self.watch.plan.looks:
                 reasons = "; ".join(f"{n}: {why}" for n, why in self.watch.left.items())
@@ -346,7 +364,7 @@ class Coordinator:
             return
         watch, radios = found
         # Reading the store takes a moment: a transmission need not wait for it.
-        plan, targets = self._plan(radios, watch.bands)
+        plan, targets = self._plan(radios, watch.bands, watch.follow)
         with automation_session(self.manager) as tx, self._lock:
             if tx is not None or self.watch is not watch:
                 return
@@ -371,7 +389,7 @@ class Coordinator:
         m = self.manager
         conf = netplan.parse_conf(m.config.sections.get(NAME), m.config.devices)
         try:
-            self.start([*with_us, *ready], [b.id for b in conf.bands], conf.dwell)
+            self.start([*with_us, *ready], [b.id for b in conf.bands], conf.dwell, conf.follow)
         except netplan.PlanError as exc:
             log.warning("the network watch did not start: %s", exc)
         else:
@@ -403,6 +421,7 @@ class Coordinator:
                 **out,
                 "asked": list(watch.asked),
                 "bands": [b.id for b in watch.bands],
+                "follow": watch.follow,
                 "started": watch.started,
                 "planned": watch.planned,
                 "left": [{"device": n, "why": why} for n, why in watch.left.items()],
@@ -429,11 +448,30 @@ class NetWatch(Extension):
         self.manager, self.config, self.autostart = manager, config, autostart
         self.conf = netplan.parse_conf(config.sections.get(NAME), config.devices)
         self.watch = Coordinator(manager)
+        self.demo = bool(getattr(getattr(manager, "settings", None), "demo", False))
+        self.history = nethistory.Keeper(self._history_path, self.watch.hour)
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
 
     def attach(self, manager: Any) -> None:
         manager.subscribe("reloaded", self._reloaded)
+
+    def _history_path(self) -> Any:
+        """Beside the messages; None without a store. The demo makes its days up in memory."""
+        store = getattr(self.manager, "message_store", None)
+        if self.demo or store is None:
+            return ":memory:" if self.demo else None
+        return ":memory:" if store.path == ":memory:" else nethistory.path_beside(store.path)
+
+    def past(self, days: float) -> dict:
+        """The answer of /api/netwatch/history."""
+        if self.demo and (history := self.history.history()).last_hour() is None:
+            from .netdemo import fill_history
+
+            fill_history(history, self.history.clock())
+        found = self.history.answer(days)
+        note = self.history.note
+        return {"store": found is not None, **(found or {"networks": []}), "note": note}
 
     def _reloaded(self, config: Any) -> None:
         self.config = config
@@ -457,9 +495,12 @@ class NetWatch(Extension):
 
         self._thread = threading.Thread(target=loop, name=NAME, daemon=True)
         self._thread.start()
+        if not self.demo:
+            self.history.start()
 
     def stop(self) -> None:
         self._stop.set()
+        self.history.stop()
         if self._thread:
             self._thread.join(5)
 
@@ -474,7 +515,11 @@ class NetWatch(Extension):
             "looks": looks.view(),
             "bands": bands_view(bands),
             "radios": self.watch.radios(),
-            "defaults": {"radios": list(self.conf.radios), "dwell": self.conf.dwell},
+            "defaults": {
+                "radios": list(self.conf.radios),
+                "dwell": self.conf.dwell,
+                "follow": self.conf.follow,
+            },
             "watch": watch,
             "notes": tetra.region_notes(self.config),
         }
@@ -487,6 +532,7 @@ class NetWatch(Extension):
                 body.get("radios") or list(self.conf.radios),
                 body.get("bands") or [b.id for b in self.conf.bands],
                 body.get("dwell") or self.conf.dwell,
+                body.get("follow", self.conf.follow),
             )
 
         def answer(fn: Callable, body: dict) -> dict:
@@ -498,6 +544,10 @@ class NetWatch(Extension):
         @app.get("/api/netwatch")
         def state(hours: float = HOURS):
             return self.state(max(0.1, min(hours, monitors.MAX_HOURS)))
+
+        @app.get("/api/netwatch/history")
+        def history(days: float = 7.0):
+            return self.past(max(1.0, min(days, float(nethistory.MAX_DAYS))))
 
         @app.post("/api/netwatch/plan")
         def plan(body: dict = Body(default={})):  # noqa: B008
@@ -528,7 +578,10 @@ def add_commands(sub) -> None:
     nsub = p.add_subparsers(dest="netwatch_command", required=True)
     show = nsub.add_parser("show", help="one view per network from the stored results")
     plan = nsub.add_parser("plan", help="which radio would watch what (starts nothing)")
-    for q in (show, plan):
+    summary = nsub.add_parser(
+        "summary", help="how complete the view is, without names and frequencies"
+    )
+    for q in (show, plan, summary):
         q.add_argument("--hours", type=float, default=HOURS, help="results of the last hours")
         q.add_argument("--json", action="store_true")
         q.add_argument(
@@ -538,7 +591,16 @@ def add_commands(sub) -> None:
     plan.add_argument("--radio", action="append", help="a device of the stations file, repeat it")
     plan.add_argument("--band", action="append", help="an id from `netwatch bands`, repeat it")
     plan.add_argument("--dwell", type=float, help="seconds per slice (default 10)")
+    plan.add_argument(
+        "--no-follow", action="store_true", help="stay in the bands, wherever a network leads"
+    )
     plan.set_defaults(func=cmd_plan)
+    summary.set_defaults(func=cmd_summary)
+    past = nsub.add_parser("history", help="sites and their load over days")
+    past.add_argument("--days", type=float, default=7.0, help="how far back (default 7)")
+    past.add_argument("--json", action="store_true")
+    past.add_argument("--db", help="message database; the history lies beside it")
+    past.set_defaults(func=cmd_history)
     nsub.add_parser("bands", help="the bands to choose from").set_defaults(func=cmd_bands)
 
 
@@ -557,7 +619,8 @@ def _stored(args) -> tuple[Any, dict, networks.Looks]:
                 raw[name] = make().raw(store, max(0.1, args.hours), time.time())
         finally:
             store.close()
-    view, looks = networks.build(raw.get("tetra"), raw.get("dmr"), device_of(conf.stations))
+    plans = netplan.given_plans(conf)
+    view, looks = networks.build(raw.get("tetra"), raw.get("dmr"), device_of(conf.stations), plans)
     return conf, view, looks
 
 
@@ -567,6 +630,8 @@ def _state(ch: dict) -> str:
             r["device"] + (f" {r['level_db']:g} dB" if r["level_db"] is not None else "")
             for r in ch["radios"]
         )
+    if ch.get("given_up"):
+        return f"not heard in {ch['looks']} looks, given up"
     if ch["state"] == networks.COVERED:
         return f"not heard ({ch['looked']['device']} looked)"
     return "no radio covers it" if ch["state"] == networks.NOT_COVERED else "frequency not known"
@@ -595,7 +660,8 @@ def cmd_show(args, out) -> int:
         rows = [["  MHZ", "ROLE", "HANDED OUT", "ENCRYPTION", "HEARD BY"]]
         for ch in net["channels"]:
             hz = ch["frequency_hz"]
-            mhz = f"  {hz / 1e6:.5f}" if hz else f"  channel {ch['number']}"
+            number = f" ({ch['number']}, {_known_from(ch)})" if hz and ch.get("number") else ""
+            mhz = f"  {hz / 1e6:.5f}{number}" if hz else f"  channel {ch.get('number') or '?'}"
             times = str(ch["handed_out"] or "")
             rows.append([mhz, ch["role"], times, ch["encryption"] or "", _state(ch)])
         _table(rows, out)
@@ -607,6 +673,120 @@ def cmd_show(args, out) -> int:
             rows.append([mhz, ch["system"].upper(), ch["encryption"] or "", _state(ch)])
         _table(rows, out)
     return 0
+
+
+KNOWN_FROM = {
+    "plan": "sent by the site",
+    "given": "your list",
+    "neighbour": "a neighbour names it",
+    "own": "named by the site",
+    "timing": "calls begin when it is handed out",
+    "rule": "guessed from the others",
+}
+
+
+def _known_from(ch: dict) -> str:
+    return KNOWN_FROM[ch["number_by"][0]]
+
+
+def cmd_summary(args, out) -> int:
+    """Counts only: what a test on a real network found, fit for an issue."""
+    from . import config as cfg
+
+    try:
+        _, view, _ = _stored(args)
+    except cfg.ConfigError as exc:
+        out.write(f"error: {exc}\n")
+        return 2
+    found = [networks.summary(net) for net in view["networks"]]
+    if args.json:
+        out.write(json.dumps({"hours": args.hours, "networks": found}) + "\n")
+        return 0 if found else 1
+    if not found:
+        out.write("No DMR or TETRA network heard in this period.\n")
+        return 1
+    for k, n in enumerate(found, 1):
+        unit = "cells" if n["system"] == "tetra" else "sites"
+        out.write(f"Network {k}, {n['system'].upper()}\n")
+        out.write(f"  {unit}: {n['sites']} known, {n['sites_heard']} heard\n")
+        a = n["announced"]
+        out.write(
+            f"  announced as neighbours: {a['all']}, of which {a['heard']} heard, "
+            f"{a['in_vain']} looked for in vain, {a['not_looked']} not looked for yet, "
+            f"{a['no_frequency']} without a frequency\n"
+        )
+        out.write(f"  channels: {n['channels_heard']} heard, {n['handed_out']} handed out\n")
+        if n["system"] == "tetra":
+            same = {0: "not said", 1: "the same on all cells"}.get(n["security"], "different")
+            out.write(f"  security class: {same}\n")
+        elif n["numbers"]:
+            x = n["numbers"]
+            how = ", ".join(f"{times} {KNOWN_FROM[by]}" for by, times in x["by"].items())
+            out.write(
+                f"  channel numbers: {x['named']} named, {x['placed']} with a frequency"
+                f"{f' ({how})' if how else ''}, {x['confirmed']} heard there, "
+                f"{x['disputed']} contradicted\n"
+            )
+    return 0
+
+
+def cmd_history(args, out) -> int:
+    from . import config as cfg
+    from .cli import _table
+    from .store import default_path
+
+    try:
+        conf = cfg.load(args.config)
+    except cfg.ConfigError as exc:
+        out.write(f"error: {exc}\n")
+        return 2
+    path = nethistory.path_beside(default_path(conf, args.db))
+    if not path.exists():
+        out.write("No history yet: the running dashboard writes it, an hour at a time.\n")
+        return 1
+    history = nethistory.History(path, read_only=True)
+    try:
+        days = max(1.0, min(args.days, float(nethistory.MAX_DAYS)))
+        found = nethistory.answer(history, days, time.time())
+    finally:
+        history.close()
+    if args.json:
+        out.write(json.dumps(found) + "\n")
+        return 0
+    if not found["networks"]:
+        out.write("No DMR or TETRA network heard in this period.\n")
+        return 1
+    for net in found["networks"]:
+        name = f"{net['system'].upper()} {net['id'] or 'channels that name no network'}"
+        unit = "channels" if not net["id"] else "cells" if net["system"] == "tetra" else "sites"
+        busiest = max((x, h) for h, x in enumerate([x or 0 for x in net["by_hour"]]))
+        about = f", busiest from {busiest[1]:02d}:00 to {(busiest[1] + 1) % 24:02d}:00"
+        out.write(f"{name}: {len(net['sites'])} {unit}{about if busiest[0] else ''}\n")
+        rows = [["  SITE", "MHZ", "CHANNELS", "LOAD", "HEARD", "FIRST", "LAST", ""]]
+        for s in net["sites"]:
+            heard = [x for x in s["heard"] if x is not None]
+            rows.append(
+                [
+                    f"  {_site_name(net['system'], s)}",
+                    f"{s['frequency_hz'] / 1e6:.5f}" if s["frequency_hz"] else "",
+                    str(s["channels"]),
+                    "" if s["mean_load"] is None else f"{s['mean_load'] * 100:.1f} %",
+                    f"{sum(heard) / len(heard) * 100:.0f} %" if heard else "",
+                    *(
+                        time.strftime("%Y-%m-%d %H:%M", time.localtime(s[k]))
+                        for k in ("first", "last")
+                    ),
+                    "" if s["state"] == "heard" else s["state"],
+                ]
+            )
+        _table(rows, out)
+    return 0
+
+
+def _site_name(system: str, site: dict) -> str:
+    if site["id"] is None:
+        return "-"
+    return f"{site['id'] / 1e6:.4f}" if system == "tetra" else str(site["id"])
 
 
 def cmd_plan(args, out) -> int:
@@ -624,7 +804,9 @@ def cmd_plan(args, out) -> int:
         radios = [radio_of(n, conf.devices[n]) for n in dict.fromkeys(names)]
         bands = netplan.parse_bands(args.band) if args.band else section.bands
         dwell = netplan.parse_dwell(args.dwell) if args.dwell else section.dwell
-        plan = netplan.plan(radios, networks.targets(view, looks, bands), bands, looks.last())
+        follow = section.follow and not args.no_follow
+        targets = networks.targets(view, looks, bands, follow)
+        plan = netplan.plan(radios, targets, bands, looks.last())
     except (cfg.ConfigError, netplan.PlanError) as exc:
         out.write(f"error: {exc}\n")
         return 2

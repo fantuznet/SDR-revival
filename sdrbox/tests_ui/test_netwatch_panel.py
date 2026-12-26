@@ -40,7 +40,14 @@ def test_several_radios_share_the_networks(page, server):  # noqa: F811
     expect(row).to_contain_text(re.compile(r"hackrf \d+ dB, nesdr \d+ dB|nesdr \d+ dB, hackrf"))
     expect(nets.locator("tr", has_text="426.73750")).to_contain_text("handed out")
     expect(nets.locator("tr", has_text="429.98750")).to_contain_text("no radio covers it yet")
-    expect(nets.locator("tr", has_text="channel 91")).to_contain_text("not announced yet")
+    expect(nets.locator("tr", has_text="channel 91")).to_contain_text("not known yet")
+    # Channel numbers with the way their frequency was found, and the sites with their neighbours.
+    expect(nets.locator("tr", has_text="438.21250")).to_contain_text("206, sent by the site")
+    expect(nets.locator("tr", has_text="438.90000").last).to_contain_text("44, from a neighbour")
+    sites = page.get_by_role("table", name="Sites of DMR 31 (small)")
+    expect(sites.locator("tr", has_text="site 6")).to_contain_text("438.90000 (44)")
+    expect(sites.locator("tr", has_text="site 7")).to_contain_text("channel 45")
+    expect(sites.locator("tr", has_text="site 5").first).to_contain_text("6, 7")
 
     for name in ("nesdr", "rtl-3", "hackrf"):
         radios.get_by_label(name).check()
@@ -58,7 +65,7 @@ def test_several_radios_share_the_networks(page, server):  # noqa: F811
     expect(jobs.locator("tr", has_text="rtl-3")).to_contain_text(re.compile("running|starting"))
     strips = page.locator(".nw-strip")
     expect(strips).to_have_count(2)  # TETRA and the amateur DMR band
-    assert strips.first.locator("[title*='nesdr stays on']").count() == 1
+    assert strips.first.locator("[title*=' stays on ']").count() == 1  # one of the narrow two
     assert strips.first.locator("[title*='426.73750 MHz']").count() == 1
     # The panels of one system show the shared job, and leave stopping it to this one.
     show(page, "#tt-card")
@@ -78,3 +85,49 @@ def test_several_radios_share_the_networks(page, server):  # noqa: F811
 
     page.set_viewport_size({"width": 390, "height": 840})
     assert page.locator("#nw-card").evaluate("e => e.scrollWidth <= e.clientWidth + 1")
+
+
+def test_networks_over_days(page, server):  # noqa: F811
+    """The demo has a month and a half of made-up load."""
+    log_in(page)
+    go(page, "decode")
+    show(page, "#nw-card")
+    rows = page.locator("#nw-past-rows")
+    expect(rows).to_contain_text("TETRA 901-9999", timeout=15000)
+    expect(rows).to_contain_text(re.compile(r"busiest from 1\d:00"))
+    silent = rows.locator(".nw-days > div", has_text="cell 429.9875")
+    expect(silent).to_contain_text("silent")
+    expect(rows.locator(".nw-days > div", has_text="site 6")).to_contain_text("new")
+
+    # Pointing at a column reads it, and so do the arrow keys.
+    pic, tip = (
+        rows.get_by_role("img", name="TETRA 901-9999, cell 420.1125"),
+        page.locator("#nw-tip"),
+    )
+    pic.scroll_into_view_if_needed()
+    box = pic.bounding_box()
+    page.mouse.move(box["x"] + box["width"] * 0.6, box["y"] + 8)
+    expect(tip).to_be_visible()
+    expect(tip).to_contain_text("of its time slots in use")
+    page.mouse.move(0, 0)
+    expect(tip).to_be_hidden()
+    gone = rows.get_by_role("img", name="TETRA 901-9999, cell 429.9875")
+    gone.focus()
+    page.keyboard.press("End")
+    expect(tip).to_contain_text("not heard, though a radio listened")
+    page.keyboard.press("Home")
+    expect(tip).to_contain_text("% of its time slots in use")
+
+    page.select_option("#nw-days", "30")
+    expect(pic.locator("path").nth(1)).to_have_attribute("d", re.compile(r"^(M\S+ 32h\S+){29,30}$"))
+    page.locator("#nw-past-table summary").click()
+    line = page.locator("#nw-past-sites tr", has_text="cell 420.1125")
+    expect(line).to_contain_text("420.11250")
+    expect(line).to_contain_text("100 %")
+
+    page.set_viewport_size({"width": 390, "height": 840})
+    assert page.locator("#nw-card").evaluate("e => e.scrollWidth <= e.clientWidth + 1")
+    widths = "e => e.getBoundingClientRect().right <= innerWidth"
+    page.wait_for_function(
+        f"innerWidth === 390 && [...document.querySelectorAll('.nw-days svg')].every({widths})"
+    )
