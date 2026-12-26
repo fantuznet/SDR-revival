@@ -537,9 +537,9 @@ class Decoder:
         for note in self.passes(MAX_SCAN if everything else MAX_PASSES):
             drop = note.get("kind") == "signals"
             full = note.get("recording" if drop else "full")
-            if not full or note.get("state") not in ((DONE, EMPTY) if drop else (DONE,)):
+            if not full or note.get("state") not in ((DONE, EMPTY, FAILED) if drop else (DONE,)):
                 continue
-            old = note.get("schedule") and note["id"] < oldest and "drop" in note
+            old = note.get("schedule") and note["id"] < oldest
             if drop and not (note.get("drop") or (old and not note.get("stays"))):
                 continue
             path = self.data / full

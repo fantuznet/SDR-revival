@@ -390,7 +390,7 @@ def test_recordings_do_not_fill_the_disk(decoder, tmp_path, monkeypatch):
     monkeypatch.setattr(satpictures, "_keep_days", lambda: 14)
     now = datetime.now(UTC).replace(microsecond=0)
 
-    def add(days, name, **more):
+    def add(days, name, failed=False, **more):
         start = now - timedelta(days=days)
         silence = np.zeros(1000, np.complex64)
         meta = record(tmp_path / "recordings" / name, silence, start, 437.6e6, name)
@@ -398,11 +398,13 @@ def test_recordings_do_not_fill_the_disk(decoder, tmp_path, monkeypatch):
         for path in (meta, meta.with_suffix(".sigmf-data")):
             os.utime(path, (old, old))
         note = decoder.add(meta, {"keep": "heard"}, name, kind="signals", **more)
-        satpictures._write(decoder.folder(note["id"]), {**note, "state": "done", "drop": False})
+        state = {"state": "failed"} if failed else {"state": "done", "drop": False}
+        satpictures._write(decoder.folder(note["id"]), {**note, **state})
         return meta
 
     fresh = add(13, "rs40s", schedule="amateur")
     old = add(15, "rs57s", schedule="amateur")
+    failed = [add(days, "co-57", failed=True, schedule="amateur") for days in (12, 18)]
     by_hand = add(16, "iss")  # somebody's own recording
     marked = add(17, "xi-v", schedule="amateur")
     doc = json.loads(marked.read_text())
@@ -411,5 +413,6 @@ def test_recordings_do_not_fill_the_disk(decoder, tmp_path, monkeypatch):
     os.utime(marked, (time.time() - 9e5, time.time() - 9e5))
     decoder.tidy()
     assert [m.is_file() for m in (fresh, old, by_hand, marked)] == [True, False, True, True]
+    assert [m.is_file() for m in failed] == [True, False]
     notes = {n["satellite"]: n for n in decoder.passes()}
     assert notes["rs57s"]["saved"] and notes["xi-v"]["stays"]
