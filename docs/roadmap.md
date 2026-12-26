@@ -5,7 +5,7 @@ work by objective. They carry no fixed delivery dates. A field report can
 change the order. Safety, data loss, privilege boundaries and release
 integrity take priority over features.
 
-## v0.23.0 priorities
+## v0.24.0 priorities
 
 Use the [field checklist](field-checklist.md) to distinguish simulated
 checks from observations on a named radio and clock.
@@ -15,11 +15,14 @@ checks from observations on a named radio and clock.
 | P0 · Clock identity and lock | Refuse commands on ambiguous or placeholder serials. Display the receiver fix separately from the clock GPS and PLL flags. Investigate [firmware 1.17](https://github.com/fantuznet/SDR-revival/issues/207) with the vendor before a firmware change. |
 | P1 · Clock qualification | Compare settings and flags on the [LBE-1418](https://github.com/fantuznet/SDR-revival/issues/191) and [142x family](bodnar-142x.md) with independent reads. Physical writes need a separate isolated bench decision. |
 | P1 · bladeRF flashing | Update the FX3 firmware and store an FPGA on a [real x115](https://github.com/fantuznet/SDR-revival/issues/241). Writes now [finish before Ctrl-C or a closed terminal](firmware.md#bladerf-fx3-firmware-and-fpga-images) ends sdrbox. |
-| P1 · Listener continuity | Match the [bridge report](openwebrx-devices.md) against real audio and restart logs. Verify one restart after the listener leaves or the configured deadline expires. |
+| P1 · Images | Start the [Raspberry Pi images](raspberry-pi.md) on a [real Pi 3 and 4](https://github.com/fantuznet/SDR-revival/issues/324). So far they have booted on an emulated Pi 3 only. |
+| P1 · Windows | Receive aircraft, ships and APRS, and try the Airspy, HackRF and bladeRF on [a real Windows PC](https://github.com/fantuznet/SDR-revival/issues/336). One RTL-SDR has been through the setup, sensors and FM. |
+| P1 · Transmit | Run the first [beacon](transmit.md#repeat-it-a-beacon) into a [dummy load](https://github.com/fantuznet/SDR-revival/issues/340), with a second radio that listens. |
 | P1 · bladeRF reception | Keep the [DC offset off the signal](https://github.com/fantuznet/SDR-revival/issues/268) in OpenWebRX+ bands and recordings, checked on the radio. |
 | P1 · Reliability | Keep the kiosk responsive during a catalogue scan. Cover both worker expiry and delayed responses within the TDOA deadline. |
 | P2 · DMR | Check [the channel scan and the live monitor](dmr.md) on a [known repeater](https://github.com/fantuznet/sdr-revival/issues/235) with the box's own radios. An idle repeater passed on 2026-12-24, recorded and live. A call is still open. |
 | P2 · Networks across radios | Run the [network watch](network-watch.md) on [two or more of the box's radios](https://github.com/fantuznet/SDR-revival/issues/354) and compare the cells, sites and channels handed out with a known network. |
+| P2 · Several boxes | Pair a [real Raspberry Pi](https://github.com/fantuznet/SDR-revival/issues/349) with the PC on the [Fleet page](fleet.md). |
 | P2 · New decoders | Receive a [weather balloon, distant FM stations and the GPS interference watch](https://github.com/fantuznet/SDR-revival/issues/294) on the box's own antennas. Compare [TETRA neighbour cells and DMR neighbour sites](https://github.com/fantuznet/SDR-revival/issues/296) with real networks. |
 | P2 · 3D reception map | Compare the picture with [what the real antenna hears](https://github.com/fantuznet/SDR-revival/issues/274). |
 
@@ -43,12 +46,17 @@ of bias-tee switching for a qualified bench. Keep the USB enumeration
 investigation separate from [#115](https://github.com/fantuznet/SDR-revival/issues/115).
 
 The [hardware milestone](https://github.com/fantuznet/SDR-revival/milestone/1)
-tracks receiver and endurance records. Mobile geolocation, automatic
-bearings, conducted band-edge measurements and physical voltage checks
-need field evidence. Read-only transmit history and offline preview
-precede any proposal for scheduled transmission.
+tracks receiver and endurance records. Mobile geolocation, bearings from
+a real direction finder, conducted band-edge measurements and the voltage
+checks that remain need field evidence.
 
-## Baseline in v0.23.0
+## Baseline in v0.24.0
+
+[SDR box v0.24.0](releases/v0.24.0.md) shows several boxes on one
+[Fleet page](fleet.md), divides [DMR and TETRA networks](network-watch.md)
+between several radios and adds a [setup program for Windows](windows.md). An
+Airspy uses all its gain stages, checked on an R2 on 2026-12-26. Everything
+else new still needs the checks in the table above.
 
 [SDR box v0.23.0](releases/v0.23.0.md) picks an FPGA image that keeps a
 bladeRF 1 receiving, checks the 10 MHz of each radio against DAB+ and adds
@@ -72,9 +80,7 @@ known DMR repeater
 
 [SDR box v0.20.0](releases/v0.20.0.md) adds GPSDO identity checks,
 a receiver query in the clock panel, OpenWebRX+ continuity reports,
-verification of TETRA scans and a DMR recording check. Clock readings,
-uninterrupted audio during a station change and comparison against
-authorised recordings still need field checks.
+verification of TETRA scans and a DMR recording check.
 
 [SDR box v0.19.1](releases/v0.19.1.md) makes the DAB+ clock check hold when
 two transmitters take turns, reads satellites from an LBE-1418 on request and
@@ -84,8 +90,8 @@ explains survey results that measured nothing.
 read-only LBE-142x status, the hardware report and the first readings from
 a physical LBE-1418 with an Airspy R2 and a HackRF One on its 10 MHz.
 Still open: a physical
-LBE-142x ([#193](https://github.com/fantuznet/SDR-revival/issues/193)) and
-live device removal on a real box
+LBE-142x ([#193](https://github.com/fantuznet/SDR-revival/issues/193)). Live
+device removal passed on a real box on 2026-12-26
 ([#204](https://github.com/fantuznet/SDR-revival/issues/204)).
 
 [SDR box v0.18.2](releases/v0.18.2.md) guards clock identity and shared
@@ -107,8 +113,8 @@ captures and receive-only IQ transfers. Each is opt-in. Start with
 
 [Measurements and navigation in v0.17.0](releases/v0.17.0.md) includes
 receiver clock checks, noise sweeps, spectrum and decoder measurements,
-sender trails and keyboard controls for Lab recordings. Automatic bearings
-and physical receiver qualification remain open.
+sender trails and keyboard controls for Lab recordings. Physical
+receiver qualification remains open.
 
 [RF Map in v0.16.2](releases/v0.16.2.md) checks local inputs before
 reusing a calculation. The dashboard shows when the result was generated.
@@ -213,8 +219,9 @@ and attach a dated [qualification record](support-levels.md) to each issue.
 
 ### Remaining field work
 
-- Automatic bearings need a qualified direction-finding receiver
-  ([#288](https://github.com/fantuznet/SDR-revival/issues/288)).
+- The fox hunt takes [bearings from a direction finder](tracks.md#bearings-from-a-direction-finder)
+  ([#288](https://github.com/fantuznet/SDR-revival/issues/288)). No real unit
+  has been tried yet.
 - Verify [clock inputs](clock-reference.md#checking-a-receiver-on-debian),
   native sample rates and [antenna power](bias-tee.md) on a physical
   [Airspy R2](https://github.com/fantuznet/SDR-revival/issues/10) and
@@ -258,14 +265,12 @@ for any restore test.
   enumeration failure with an external clock separate from streaming
   timeouts after enumeration.
 - **Navigation.** Trusted HTTPS is available. The mobile location check
-  still needs a real phone. Three of the four tracking requests have
-  software coverage. Automatic bearings need a qualified receiver.
+  still needs a real phone, and automatic bearings a real direction finder.
 - **OpenWebRX+.** Installer runs and unchanged device lists avoid
   unnecessary restarts. Removing a device goes live through an OpenWebRX+
   login; adding one still restarts, but waits for listeners to leave
   (up to 10 minutes). Revisit live additions when an upstream interface
-  supports them. The live removal still needs a check on a box with real
-  radios.
+  supports them.
 - **Several boxes.** The [Fleet page](fleet.md) shows the PC and its nodes
   together. It needs a check with [real Pis](https://github.com/fantuznet/SDR-revival/issues/349);
   the map, the message log and nodes without a VPN
@@ -275,6 +280,4 @@ for any restore test.
   country table and measured emissions are separate requirements.
 
 Future proposals in [Ideas from the community](ideas.md) need explicit
-resource limits and a simulated or recorded test case. Evaluate read-only
-transmit history and offline preview before considering automated transmission
-([#161](https://github.com/fantuznet/SDR-revival/issues/161)).
+resource limits and a simulated or recorded test case.
