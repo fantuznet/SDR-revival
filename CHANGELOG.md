@@ -40,6 +40,11 @@ cut one: [docs/releasing.md](docs/releasing.md).
   Tested on made-up signals and on one public recording of a real repeater, where dsd-fme finds
   the same frames. The check with the box's own radios is
   [#441](https://github.com/fantuznet/SDR-revival/issues/441).
+- **A Guide page leads through the box's tools.** Nine goals, such as "Calibrate the radios
+  with a GPS clock" or "Find a transmitter with a Yagi", each with its steps in order. A step
+  opens the right panel, and a strip at the bottom of the screen goes along with what to do.
+  The box sees by itself which steps are done, also from work before the update, and says what
+  is missing for the others ([docs/guide.md](docs/guide.md)).
 - **Point page (`/point`) for a directional antenna held by hand**, a Yagi for example, made
   for a phone outdoors ([docs/pointing.md](docs/pointing.md)):
   - a large signal meter over the noise, with a tone that follows the signal or the aim
@@ -157,6 +162,8 @@ cut one: [docs/releasing.md](docs/releasing.md).
 - **Pictures of a satellite on its way north are no longer upside down** on the Decoders
   page. The files stay as SatDump wrote them
   ([issue 406](https://github.com/fantuznet/SDR-revival/issues/406)).
+- **A link to a panel lower on a page now ends there.** Panels above it filled in later and
+  pushed it away: `/spectrum#p-clock-reference` ended at another panel.
 - **Meteor pictures no longer lose parts of a strong pass.** Meteor-M2-4 sends some
   3.5 kHz too low, and SatDump often did not find it again after a fade. The box now
   follows the satellite's signal, moves it to the middle and holds SatDump there. One real

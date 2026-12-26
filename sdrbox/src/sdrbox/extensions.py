@@ -93,6 +93,8 @@ FEATURES: list[str] = [
     "sdrbox.capabilities",
     "sdrbox.components",
     "sdrbox.system",
+    # reads what the others have kept, so that it can say what was done already
+    "sdrbox.guide",
 ]
 
 
@@ -101,6 +103,7 @@ FEATURES: list[str] = [
 # panel's script only on that page.
 PAGES = {
     "home": "Overview",
+    "guide": "Guide",
     "decode": "Decoders",
     "track": "Tracking",
     "spectrum": "Spectrum & RF",
@@ -164,6 +167,7 @@ def modules() -> list[ModuleType]:
 
 def build(args: Any, config: Any, manager: Any) -> list[Extension]:
     out = []
+    manager.extensions = {}  # name -> extension, for a feature that reads another one
     for mod in modules():
         factory = getattr(mod, "make_extension", None)
         if factory is None:
@@ -171,5 +175,6 @@ def build(args: Any, config: Any, manager: Any) -> list[Extension]:
         ext = factory(args, config, manager)
         if ext is not None:
             ext.attach(manager)
+            manager.extensions[ext.name] = ext
             out.append(ext)
     return out

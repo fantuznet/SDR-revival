@@ -95,6 +95,7 @@ CARDS = (
         narrow=True,
     ),
     Card("ham", "dashboard/ham.html", "#hw-body h3:has-text('Band outlook')", 406, narrow=True),
+    Card("guide", "dashboard/guide.html", "#gu-goals", 406, "#gu-goals .gu-goal", narrow=True),
     Card("captures", "dashboard/lab.html", "#wb-wf", 370, click=MORSE, narrow=True),
     Card("fleet", "dashboard/fleet.html", "#fl-boxes", 700, ".fl-box:nth-child(4)"),
     Card("system", "dashboard/index.html", "#p-schedule", 406, narrow=True),
