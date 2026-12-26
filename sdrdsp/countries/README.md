@@ -16,7 +16,11 @@
   licence.
 - `coarse`: [country-coder](https://github.com/rapideditor/country-coder) 6.0.0,
   ISC licence, © 2019-2026 its contributors. Some kilometres off in places.
-- `areas`: parts of countries with a callsign prefix of their own, from
+- `areas`, the provinces and territories of Canada:
+  [Natural Earth](https://www.naturalearthdata.com/) 5.1.2, public domain. Some
+  kilometres off in places, and without the small islands. `CA-LAB` (Labrador)
+  is a code of this project, not of ISO 3166-2.
+- `areas`: other parts of countries with a callsign prefix of their own, from
   country-coder and boxes drawn by hand.
 
 How the files are used, and how to add a country: [docs/countries.md](../../docs/countries.md).

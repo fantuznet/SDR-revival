@@ -15,6 +15,7 @@ from sdrdsp.countries.where import Where, locate
 
 ROOT = Path(__file__).resolve().parents[1]
 
+OUTLINES = json.loads((ROOT / "sdrdsp/countries/borders.json").read_text("utf-8"))["areas"]
 K, M, G = 10**3, 10**6, 10**9
 GENEVA = (46.204, 6.143)
 ANNEMASSE = (46.194, 6.235)  # France, a kilometre from Geneva
@@ -68,8 +69,11 @@ def stand(monkeypatch):
 # -- the files -------------------------------------------------------------------
 
 
+BUILT_IN = ["AT", "AU", "BE", "CA", "CH", "DE", "ES", "FR", "GB", "IT", "LI", "LU", "NL", "US"]
+
+
 def test_built_in_countries():
-    assert set(countries.known()) == {"AT", "CH", "DE", "ES", "FR", "GB", "IT", "US"}
+    assert set(countries.known()) == set(BUILT_IN)
     assert countries.problems() == {}
 
 
@@ -80,19 +84,20 @@ def test_swiss_limits_did_not_change():
         assert list(bands.ceiling(f"CH-{cls}")) == ranges
 
 
-@pytest.mark.parametrize("code", ["AT", "CH", "DE", "ES", "FR", "GB", "IT", "US"])
+@pytest.mark.parametrize("code", BUILT_IN)
 def test_country_file(code):
     c = countries.load(code)
     assert code in c.covers and c.regulator and c.sources
     assert datetime.date(2026, 1, 1) <= datetime.date.fromisoformat(c.checked)
     assert all(str(s["url"]).startswith("https://") and s["title"] for s in c.sources)
     assert c.unattended.get("rule") and c.visitor("full")
-    # Outside its ITU region's bands only where the file says so (GB and US extras).
+    # Outside its ITU region's bands only where the file says so (extras of these four).
     fence = countries.itu_bands(c.itu_region)
     outside = [b for b in c.bands if not any(a <= b.low and b.high <= z for a, z in fence)]
-    assert not outside or code in ("GB", "US")
+    assert not outside or code in ("AU", "CA", "GB", "US")
     for v in c.visitors:
         assert set(v.areas) <= {
+            *(x["code"] for x in OUTLINES if x["code"].startswith("CA-")),
             "FR-20R",
             "ES-IB",
             "GB-SCT",
@@ -106,14 +111,14 @@ def test_country_file(code):
 def test_places_with_the_rules_of_another_country():
     assert countries.load("JE").code == "GB"
     assert countries.load("pr").code == "US"
-    assert countries.covering("LI") is None
-    with pytest.raises(countries.CountryError, match="no rules for country 'LI'"):
-        countries.load("LI")
+    assert countries.covering("DK") is None
+    with pytest.raises(countries.CountryError, match="no rules for country 'DK'"):
+        countries.load("DK")
 
 
 OWN = """
-code = "NL"
-name = "Netherlands"
+code = "DK"
+name = "Denmark"
 itu_region = 1
 checked = 2026-12-26
 [[source]]
@@ -126,7 +131,7 @@ cept = "full"
 [[visitor]]
 cept = "full"
 as = "F"
-prefix = "PA"
+prefix = "OZ"
 [[band]]
 name = "2 m"
 low = "144M"
@@ -141,7 +146,7 @@ def own(tmp_path):
     folder = tmp_path / "countries"
     folder.mkdir()
 
-    def write(text, name="nl.toml"):
+    def write(text, name="dk.toml"):
         (folder / name).write_text(text, encoding="utf-8")
 
     return write
@@ -149,10 +154,10 @@ def own(tmp_path):
 
 def test_a_country_of_ones_own(own, stand):
     own(OWN)
-    assert "NL-F" in bands.licences() and not countries.load("NL").builtin
-    stand((52.37, 4.9))  # Amsterdam
+    assert "DK-F" in bands.licences() and not countries.load("DK").builtin
+    stand((55.4, 10.39))  # Odense
     assert [(b.name, b.low, b.high) for b in bands.load_tx_bands()] == [("2 m", 144e6, 146e6)]
-    assert txplan.summary("hackrf", 145.5e6, "cw", "HB9XYZ")["on_air"] == "PA/HB9XYZ"
+    assert txplan.summary("hackrf", 145.5e6, "cw", "HB9XYZ")["on_air"] == "OZ/HB9XYZ"
 
 
 @pytest.mark.parametrize(
@@ -160,31 +165,31 @@ def test_a_country_of_ones_own(own, stand):
     [
         ('high = "146M"', 'high = "148M"', "outside the amateur bands of ITU Region 1"),
         ('low = "144M"\nhigh = "146M"', 'low = "88M"\nhigh = "108M"', "outside the amateur"),
-        ('code = "NL"', 'code = "CH"', "CH already has a file"),
-        ('itu_region = 1', 'itu_region = 1\ncovers = ["NL", "FR"]', "FR already has a file"),
+        ('code = "DK"', 'code = "CH"', "CH already has a file"),
+        ('itu_region = 1', 'itu_region = 1\ncovers = ["DK", "FR"]', "FR already has a file"),
         ("[[source]]", "[[other]]", "at least one"),
         ("checked = 2026-12-26", 'checked = "today"', "checked must be"),
         ("400 W PEP", "lots", "want e.g."),
-        ("itu_region = 1", "itu_region = 2", "NL lies in ITU Region 1"),
-        ("itu_region = 1", 'itu_region = 1\ncovers = ["NL", "BE"]', "speaks for NL alone"),
+        ("itu_region = 1", "itu_region = 2", "DK lies in ITU Region 1"),
+        ("itu_region = 1", 'itu_region = 1\ncovers = ["DK", "SE"]', "speaks for DK alone"),
         ('as = "F"', 'as = ["F"]', "visitor"),
         ('as = "F"', 'as = "X"', "visitor"),
         ("{F =", "{G =", "declared licence classes"),
         ("itu_region = 1", "itu_region = 9", "itu_region"),
-        ('code = "NL"', "code = ", "Invalid value"),
+        ('code = "DK"', "code = ", "Invalid value"),
     ],
 )  # fmt: skip
 def test_own_file_that_cannot_be_used(own, old, new, why):
     assert old in OWN
     own(OWN.replace(old, new))
-    assert set(countries.known()) == {"AT", "CH", "DE", "ES", "FR", "GB", "IT", "US"}
-    assert why in countries.problems()["nl.toml"]
+    assert set(countries.known()) == set(BUILT_IN)
+    assert why in countries.problems()["dk.toml"]
     assert list(countries.load("CH").ranges("HB9")) == SWISS["HB9"]
 
 
 def test_own_file_too_large(own):
     own(OWN + "#" * countries.MAX_FILE_BYTES)
-    assert "larger than" in countries.problems()["nl.toml"]
+    assert "larger than" in countries.problems()["dk.toml"]
 
 
 # -- where ------------------------------------------------------------------------
@@ -278,7 +283,8 @@ def test_abroad_never_more_than_at_home(licence, position):
         ("CH-HB3", COMO, "Italy does not accept"),
         ("DE-N", GENEVA, "Switzerland does not accept"),
         ("CH-HB9", (35.68, 139.69), "in or next to JP"),
-        ("CH-HB9", (47.141, 9.521), "in or next to LI"),
+        ("CH-HB9", (55.4, 10.39), "in or next to DK"),
+        ("CH-HB3", (43.65, -79.38), "Canada does not accept"),
         ("CH-HB9", (40.0, -40.0), "at sea"),
     ],
 )

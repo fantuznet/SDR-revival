@@ -64,7 +64,7 @@ These edges are for listening. National limits are often narrower: what you
 may transmit on comes from the country data in
 `sdrdsp/countries/data/`, not from here.
 
-A country without a file of its own works too. `licence: {country: CA}` is
+A country without a region file works too. `licence: {country: CA}` is
 enough at home. A visitor there names the region: `regions: [ITU2]`.
 
 ## Transmitting: licence and place
@@ -88,6 +88,12 @@ licences) and ECC/REC (05)06 (novice licences) and the national rules:
 | AT | `OE/` | `OE/` | three months, 100 W |
 | ES | `EA/`, `EA6/`, `EA8/`, `EA9/` | needs a temporary authorisation | temporary stays |
 | GB | `M/`, `MM/`, `MW/`, `MI/`, `MD/`, `MJ/`, `MU/` | not accepted | under three months |
+| LI | `HB0/` | `HB0Y/`, 2 m and 70 cm only | up to three months |
+| BE | `ON/` | `ON/` | short stays |
+| NL | `PA/` | `PD/` | temporary stays |
+| LU | `LX/` | `LX6/` | short stays |
+| CA | `VE1/` to `VE9/`, `VO1/`, `VO2/`, `VY0/` to `VY2/`, by province | not accepted | not named; for citizens of the country of the licence |
+| AU | `VK/` | not accepted | up to 365 days |
 | US | `W6/` and the other districts, `KH6/`, `KL7/`, `KP4/`, `KP2/` | accepted, same prefixes | not for US citizens, residents or FCC licence holders |
 
 ## Built-in regions

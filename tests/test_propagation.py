@@ -389,9 +389,9 @@ def test_two_countries_give_what_both_allow():
 
 
 def test_unknown_country_uses_its_itu_region_and_says_so():
-    canada, japan, poland = (windows.country_bands(c) for c in ("CA", "JP", "PL"))
-    assert "No band data for CA" in canada.notes[0] and "ITU Region 2" in canada.notes[0]
-    assert _edges("CA")["2 m"] == [[144, 148]] and _edges("CA")["33 cm"] == [[902, 928]]
+    mexico, japan, poland = (windows.country_bands(c) for c in ("MX", "JP", "PL"))
+    assert "No band data for MX" in mexico.notes[0] and "ITU Region 2" in mexico.notes[0]
+    assert _edges("MX")["2 m"] == [[144, 148]] and _edges("MX")["33 cm"] == [[902, 928]]
     assert japan.names == ["ITU Region 3"] and _edges("JP")["80 m"] == [[3.5, 3.9]]
     assert poland.names == ["ITU Region 1"] and poland.notes
     assert windows.country_bands("ITU3").notes == [] and _edges("ITU3") == _edges("JP")
@@ -411,7 +411,7 @@ def test_every_country_file_gives_the_planner_bands(path):
         assert b.low == b.segments[0][0] and b.high == b.segments[-1][1]
         assert b.kind == own[b.name].kind and b.low < own[b.name].high and b.high > own[b.name].low
     itu = tomllib.loads(path.read_text(encoding="utf-8"))["itu_region"]
-    assert itu == (2 if code in countrybands.REGION_2 else 1)
+    assert itu == countrybands.region_of(code)
 
 
 def test_a_band_that_is_not_allowed_drops_out_of_the_advice():
@@ -531,12 +531,12 @@ def test_cli_windows_by_country(tmp_path, capsys, monkeypatch):
     rc, us, err = run(country="US")
     assert rc == 0 and us["country"] == "US" and us["rules"] == "United States" and not err
     assert us["bands_mhz"]["60 m"][0] == [5.3306, 5.3334] and us["advice_only"]
-    monkeypatch.setattr(site, "country", lambda: "CA")
-    rc, ca, err = run(country="CA")
-    assert rc == 0 and ca["rules"] == "ITU Region 2" and "note: No band data for CA" in err
+    monkeypatch.setattr(site, "country", lambda: "MX")
+    rc, mx, err = run(country="MX")
+    assert rc == 0 and mx["rules"] == "ITU Region 2" and "note: No band data for MX" in err
     # Not told which: the licence's country, and the one the station stands in.
-    rc, ca, err = run(country=None)
-    assert rc == 0 and ca["country"] == "CA,CH" and "note: No band data for CA" in err
+    rc, mx, err = run(country=None)
+    assert rc == 0 and mx["country"] == "MX,CH" and "note: No band data for MX" in err
     monkeypatch.setattr(site, "country", lambda: None)
     rc, none, _ = run(country=None)
     assert rc == 0 and "country" not in none and none["bands_mhz"]["2 m"] == [[144.0, 146.0]]
