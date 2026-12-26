@@ -440,6 +440,7 @@ def create_app(
     login_budget = ClientBudget(MAX_LOGIN_FAILURES)
     app.state.event_budget = event_budget
     app.state.login_budget = login_budget
+    app.state.login_required = token is not None  # for what is not for everybody (calls.py)
 
     def authorized(request: Request) -> bool:
         if token is None:

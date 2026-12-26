@@ -46,6 +46,7 @@ def add_parser(sub) -> None:
     lv.add_argument("--upconverter", help="upconverter LO, e.g. 120M for a SpyVerter")
     lv.add_argument("--ppm", type=float, default=0.0, help="radio clock correction")
     lv.add_argument("--seconds", type=float, help="stop after this long")
+    lv.add_argument("--check", action="store_true", help="only say whether it would work")
     lv.add_argument("--sdrbox", help="sdrbox URL for leases and the TX guard")
     lv.add_argument(
         "--leased", action="store_true", help="sdrbox started this and holds the radio's lease"
@@ -57,6 +58,7 @@ def add_parser(sub) -> None:
         q.add_argument("--no-sound", action="store_true", help="keep the speech code, make no WAV")
     ls = actions.add_parser("list", help="the calls that are kept, the newest first")
     ls.add_argument("--limit", type=int, default=200)
+    ls.add_argument("--allowed", action="store_true", help="and what `calls allowed` says")
     sd = actions.add_parser("sound", help="make the WAV file of a call")
     sd.add_argument("id", help="a call as `calls list` names it")
     sd.add_argument("--here", action="store_true", help=argparse.SUPPRESS)  # the helper process
@@ -81,16 +83,16 @@ def add_parser(sub) -> None:
     p.set_defaults(fn=run_cli)
 
 
-def _live(args, folder: Path) -> int:
+def _prepare(args) -> tuple:
+    """Radio, its settings, the channels and where to tune: whatever stands in the way is
+    said before a radio is touched."""
     from ..devices import parse_spec
     from ..inventions import live as radios
-    from ..netwatch import SoapyRadio
     from . import live, permit
 
-    channels = [parse_hz(f) for f in args.freq]
+    channels = live.channels_of(parse_hz(f) for f in args.freq)
     for hz in channels:
-        permit.grant(hz)  # before the radio is touched
-    url = args.sdrbox or os.environ.get("SDRBOX_URL") or radios.DEFAULT_SDRBOX
+        permit.grant(hz)
     spec = parse_spec(args.radio)
     if spec.kind == "file":
         raise ValueError("use `sdrdsp calls read` for a recording")
@@ -99,6 +101,17 @@ def _live(args, folder: Path) -> int:
     centre = live.middle(channels, hw["rate"])
     if why := radios.radio_check("dmr", spec.kind, hw["upconverter"], hw["settings"], centre):
         raise ValueError(why)
+    live.Channelizer(hw["rate"], [hz - centre for hz in channels])
+    return spec, hw, channels, centre
+
+
+def _live(args, folder: Path) -> int:
+    from ..inventions import live as radios
+    from ..netwatch import SoapyRadio
+    from . import live
+
+    spec, hw, channels, centre = _prepare(args)
+    url = args.sdrbox or os.environ.get("SDRBOX_URL") or radios.DEFAULT_SDRBOX
     if not radios._lease_ok(spec, args, url):
         return 3
     radio = SoapyRadio(spec, centre, hw)
@@ -156,8 +169,12 @@ def _open(args) -> dict:
 def _run(args) -> dict:
     from . import permit, sound, store
 
+    allowed = {**permit.state(), "voice_decoder": sound.library() is not None}
     if args.calls_cmd == "allowed":
-        return {**permit.state(), "voice_decoder": sound.library() is not None}
+        return allowed
+    if args.calls_cmd == "live":  # with --check
+        _, hw, channels, centre = _prepare(args)
+        return {"channels": channels, "centre_hz": centre, "rate": hw["rate"]}
     if args.calls_cmd == "demo":
         from .demo import demo
 
@@ -168,7 +185,9 @@ def _run(args) -> dict:
     if args.calls_cmd == "read":
         return _read(args, folder)
     if args.calls_cmd == "list":
-        return {**store.totals(folder), "calls": store.listing(folder, min(args.limit, 1000))}
+        more = {"allowed": allowed} if args.allowed else {}
+        kept = store.listing(folder, min(args.limit, 1000))
+        return {**store.totals(folder), **more, "calls": kept}
     if args.calls_cmd == "sound":
         if not args.here:
             return sound.make(folder, args.id)
@@ -190,7 +209,7 @@ def run_cli(args) -> None:
     from . import store
 
     try:
-        if args.calls_cmd == "live":
+        if args.calls_cmd == "live" and not args.check:
             folder = Path(args.folder) if args.folder else store.default_folder()
             if code := _live(args, folder):
                 raise SystemExit(code)

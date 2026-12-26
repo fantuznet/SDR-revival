@@ -176,6 +176,16 @@ class SoundMaker:
         self.thread.join(timeout)
 
 
+def channels_of(asked: Iterable[float]) -> list[float]:
+    """A list of channels that one job can follow."""
+    channels = list(asked)
+    if not 1 <= len(channels) <= MAX_CHANNELS:
+        raise CallsError(f"name 1 to {MAX_CHANNELS} channels")
+    if len(set(map(round, channels))) != len(channels):
+        raise CallsError("a channel is named twice")
+    return channels
+
+
 class Recorder:
     """Channels of one slice, and what happens to their calls."""
 
@@ -189,10 +199,7 @@ class Recorder:
         with_sound: bool = True,
         clock: Callable[[], float] = time.time,
     ):
-        if not 1 <= len(channels) <= MAX_CHANNELS:
-            raise CallsError(f"name 1 to {MAX_CHANNELS} channels")
-        if len(set(map(round, channels))) != len(channels):
-            raise CallsError("a channel is named twice")
+        channels = channels_of(channels)
         self.folder, self.emit, self.clock = Path(folder), emit, clock
         self.names = channels
         for hz in channels:

@@ -114,6 +114,12 @@ def station_ranges(st: Station, config: Config) -> list[tuple[int, int]] | None:
         half = int(st.rate or max(netplan.RATES.values())) // 2
         slices = netplan.station_slices(st.extra)
         return [(int(s.hz) - half, int(s.hz) + half) for s in slices]
+    if st.run == "sdrdsp" and st.extra.get("command") == "calls":
+        from . import callchannels, netplan
+
+        half = int(st.rate or max(netplan.RATES.values()))  # it tunes anywhere among them
+        channels = callchannels.parse_channels(st.extra.get("channels"))
+        return [(min(channels) - half, max(channels) + half)]
     center = st.freq
     rate = st.rate
     if st.run == "sdrdsp" and st.extra.get("command") == "invent" and center is None:
