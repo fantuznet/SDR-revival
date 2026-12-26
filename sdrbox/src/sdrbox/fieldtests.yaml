@@ -669,6 +669,20 @@ tests:
       - {id: known, line: "Locate once", text: "“Locate once” finds a transmitter whose place is known, and how far off."}
       - {id: hour, line: "One hour of hunt mode", text: "An hour of hunt mode leaves no missed run unexplained, and the nodes' stations come back."}
       - {id: map, line: "The street map under", text: "The street map lies where the nodes are, and without it nobody is asked for tiles."}
+  - id: missed-aircraft
+    issue: 426
+    area: antennas
+    title: What an antenna for aircraft misses, and the antenna meter
+    needs: an antenna for 1090 MHz, its position set on the box, and the internet for the comparison
+    with: [rtlsdr, airspy, hackrf, bladerf]
+    page: map
+    doc: adsb.md#what-the-antenna-misses
+    other: ["Prototype on real data", "Decide on hints", "Module, map layer"]
+    checks:
+      - id: compared
+        text: "The comparison with online data names the aircraft that the antenna misses, and its advice fits what stands around the antenna."
+        proven: {date: 2026-12-26, with: RTL-SDR, said: "64 of 157 aircraft in sight heard in an hour, and the advice fitted"}
+      - {id: meter, text: "The antenna meter on the Map moves by some dB when the antenna is turned or moved, and comes back with it."}
   - id: phone-place
     issue: 112
     area: antennas
@@ -739,7 +753,7 @@ tests:
     area: boxes
     title: A Raspberry Pi on the Fleet page
     needs: a Raspberry Pi 3 or 4 with sdrbox
-    note: "Two PCs, one with Windows and one with Debian, were paired on 26 December 2026. No Pi yet."
+    note: "Two PCs, one with Windows and one with Debian, were paired on 26 December 2026, and the message log of a week came over. No Pi yet."
     with: []
     page: fleet
     panel: p-fleet-boxes
@@ -792,6 +806,12 @@ tests:
         text: "“sdrbox drivers install” gives an RTL-SDR its driver, and “sdrbox devices” lists it."
         proven: {date: 2026-12-26, with: RTL-SDR, said: "ready eight seconds after the permission question"}
       - {id: bladerf, line: "The same for a bladeRF", with: [bladerf], text: "The same for a bladeRF."}
+      - id: aircraft-hour
+        with: [rtlsdr]
+        text: "The aircraft station receives for an hour."
+        proven: {date: 2026-12-26, with: RTL-SDR, said: "135,744 messages from 65 aircraft without a restart, and its memory did not grow"}
+      - {id: ships, text: "The ship station receives ships from the air."}
+      - {id: aprs, text: "The APRS station receives packets from the air."}
       - {id: hour, line: "One station per radio", text: "One station per radio receives for an hour, and stops and starts from the dashboard."}
       - {id: unplug, line: "Unplug a radio", text: "A radio that is unplugged while it receives says so, and its station comes back."}
       - {id: spectrum, line: "Live spectrum on each radio", text: "Live spectrum at the highest rate has no gaps."}

@@ -56,7 +56,8 @@ never writes over a file that it cannot read.
 The list is [fieldtests.yaml](../sdrbox/src/sdrbox/fieldtests.yaml). Each test belongs to
 one GitHub issue, and each point to one line of the task list in that issue's first post.
 
-- A point is proven only when the issue says so, with the day and the radio.
+- A point is proven only when the issue or the feature's own page says so, with the day, the
+  radio and what was seen.
 - A new feature that was not tried on a real radio gets an issue with the label
   `hardware`, and its points on the list.
 - `python3 scripts/ci/field_tests.py compare` reads the issues and prints every
@@ -75,7 +76,7 @@ receiver, TETRA and DMR).
 
 <!-- field tests: begin -->
 
-Compared with the issues on 2026-12-26: 34 of 239 points proven.
+Compared with the issues on 2026-12-26: 36 of 244 points proven.
 
 ### The computer and its radios
 
@@ -513,6 +514,15 @@ It takes three receivers at different places.
 - [ ] An hour of hunt mode leaves no missed run unexplained, and the nodes' stations come back.
 - [ ] The street map lies where the nodes are, and without it nobody is asked for tiles.
 
+#### What an antenna for aircraft misses, and the antenna meter
+
+[Issue 426](https://github.com/fantuznet/sdr-revival/issues/426) · 1 of 2 proven · RTL-SDR, Airspy R2 / Mini, HackRF One or bladeRF x115 · [how it works](adsb.md#what-the-antenna-misses)
+
+It takes an antenna for 1090 MHz, its position set on the box, and the internet for the comparison.
+
+- [x] The comparison with online data names the aircraft that the antenna misses, and its advice fits what stands around the antenna. *2026-12-26, RTL-SDR: 64 of 157 aircraft in sight heard in an hour, and the advice fitted*
+- [ ] The antenna meter on the Map moves by some dB when the antenna is turned or moved, and comes back with it.
+
 #### The phone's position in the dashboard
 
 [Issue 112](https://github.com/fantuznet/sdr-revival/issues/112) · 0 of 1 proven · [how it works](tracks.md#phone-location-for-fox-hunts-and-rf-surveys)
@@ -566,7 +576,7 @@ It takes a phone.
 
 It takes a Raspberry Pi 3 or 4 with sdrbox.
 
-Two PCs, one with Windows and one with Debian, were paired on 26 December 2026. No Pi yet.
+Two PCs, one with Windows and one with Debian, were paired on 26 December 2026, and the message log of a week came over. No Pi yet.
 
 - [ ] After “fleet share” on the Pi and “fleet join” on the PC the Pi appears without a restart.
 - [ ] Temperature, load, memory, disk and radios are those of the Pi.
@@ -601,12 +611,15 @@ It takes a Raspberry Pi 4 with an antenna for 1090 MHz.
 
 #### Windows with real radios
 
-[Issue 336](https://github.com/fantuznet/sdr-revival/issues/336) · 1 of 6 proven · RTL-SDR, Airspy R2 / Mini, HackRF One or bladeRF x115 · [how it works](windows.md)
+[Issue 336](https://github.com/fantuznet/sdr-revival/issues/336) · 2 of 9 proven · RTL-SDR, Airspy R2 / Mini, HackRF One or bladeRF x115 · [how it works](windows.md)
 
 It takes a PC with Windows 11.
 
 - [x] “sdrbox drivers install” gives an RTL-SDR its driver, and “sdrbox devices” lists it. *2026-12-26, RTL-SDR: ready eight seconds after the permission question*
 - [ ] The same for a bladeRF.
+- [x] The aircraft station receives for an hour. *2026-12-26, RTL-SDR: 135,744 messages from 65 aircraft without a restart, and its memory did not grow*
+- [ ] The ship station receives ships from the air.
+- [ ] The APRS station receives packets from the air.
 - [ ] One station per radio receives for an hour, and stops and starts from the dashboard.
 - [ ] A radio that is unplugged while it receives says so, and its station comes back.
 - [ ] Live spectrum at the highest rate has no gaps.

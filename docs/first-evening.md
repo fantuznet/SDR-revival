@@ -160,12 +160,15 @@ messages, 17,037 of them, came over in 9.5 minutes. A Raspberry Pi was not tried
 2. In the dashboard press **Find radios**, then **Start** at the aircraft station.
 3. Open the **Map**.
 
-Put the antenna where it sees the sky and compare: note how far the furthest aircraft is,
-move the antenna, and look again after some minutes. A metre can decide.
+Then find the best place for the antenna, with the layer **Missed aircraft (online data)** of
+the map. **Compare 10 min** shows which aircraft in the air the antenna does not hear, and on
+which side. It asks adsb.fi and gives your place to about 10 km. **Antenna meter** says how
+many dB a new place gains or loses, without the internet
+([adsb.md](adsb.md#what-the-antenna-misses)).
 
-**That day:** at a second place on the same site a steady transmitter on the ground was
-heard 60 times a minute instead of at most 25, and the furthest aircraft in a sample of
-three minutes was 71 km away instead of 42
+**That day:** the antenna heard 64 of the 157 aircraft in its sight in an hour. At a second
+place on the same site a transmitter on the ground came in 15 dB over the noise instead of
+6 to 7, and 60 times a minute instead of at most 25
 ([#426](https://github.com/fantuznet/sdr-revival/issues/426)). A GPS clock near the antenna
 disturbed the band until its cable was off
 ([Troubleshooting](troubleshooting.md#a-steady-signal-near-1090-mhz)).
