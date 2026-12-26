@@ -159,6 +159,22 @@ def cell(rows, cells, north_km, east_km, radius_km):
     return rows[r * cells + c]
 
 
+def test_panel_says_sudo_where_only_the_service_reads_the_tiles(monkeypatch, tmp_path):
+    from sdrdsp.propagation import cli
+
+    monkeypatch.setattr(cli, "native", lambda path: tmp_path / "box")
+    monkeypatch.setattr(cli.Path, "home", lambda: tmp_path / "home")
+    mine = cli.own_cache()
+    assert not cli.box_tiles_out_of_reach(mine)
+    (tmp_path / "box" / "dem" / dem.MANAGED).mkdir(parents=True)
+    assert not cli.box_tiles_out_of_reach(mine)  # this user could download there
+    monkeypatch.setattr(cli.os, "access", lambda *a: False)
+    assert cli.box_tiles_out_of_reach(mine)
+    assert not cli.box_tiles_out_of_reach(tmp_path / "chosen")  # --dem
+    with pytest.raises(panel.PanelError, match="sudo"):
+        panel._reception_need_ground(dem.DEM(mine, fetch=False), mine, *SITE)
+
+
 def test_cover_tells_what_the_antenna_sees_of_the_land():
     sweep = sight.Sweep(ridge(), (*SITE, 10.0), radius=40_000.0, step=100.0)
     rows = sight.cover(ridge(), sweep, 81)

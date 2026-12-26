@@ -215,6 +215,9 @@ day that runs, in UTC, and the N days before it. `--at` takes coordinates
 or a Maidenhead locator; write `--at=-33.9,18.4` when the latitude is negative.
 Without `--height` the antenna is as high as now.
 
+`--height`, `--at` and `--spots` need the box's terrain tiles, which only its service
+reads: put `sudo` in front of them.
+
 ## How it works
 
 Every two minutes sdrbox reads the new decodes and counts each in a cell:

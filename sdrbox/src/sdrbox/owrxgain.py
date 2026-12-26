@@ -63,7 +63,8 @@ class BandGains:
         An old result still beats the start gain here: OpenWebRX+ holds the
         radio, so nothing tunes it again by itself. A result measured on less
         spectrum than the band shows only counts where it asks for less gain,
-        because it knows nothing of a strong neighbour outside its view.
+        because it knows nothing of a strong neighbour outside its view. An
+        Airspy's from before its own noise was measured does not count at all.
         """
         if driver not in gainmodel.DRIVERS or self.policy()["prelaunch"] == "off":
             return None
@@ -74,7 +75,7 @@ class BandGains:
         if rec.get("pin"):
             return rec["pin"]
         best = rec.get("best")
-        if not best:
+        if not best or gainstore.outdated(driver, rec):
             return None
         seen = (rec.get("measure") or {}).get("rate") or 0
         if seen >= 0.9 * rate:

@@ -61,6 +61,9 @@ POLICY_DEFAULTS: dict[str, Any] = {
 PRELAUNCH = ("quick", "stored", "off")
 REFINE = ("off", "observe", "explore")
 HISTORY = 10
+# How the tuner chose. 2: an Airspy's own noise is measured (issue 358); before,
+# it often stopped far too low.
+RULE = 2
 RETRY_AFTER_FAIL_S = 3600.0
 
 
@@ -225,6 +228,7 @@ def save_tune(store: Store, radio: str, driver: str, bkey: str, result: dict, me
         rec["label"] = gainmodel.label(driver, best)
         rec["tuned_at"] = now
         rec["method"] = method
+        rec["rule"] = RULE
         rec["measure"] = meas
         rec.pop("failed_at", None)
         rec.pop("failed", None)
@@ -303,6 +307,17 @@ def set_applied(store: Store, station: str, info: dict | None) -> None:
             data["applied"][station] = info
 
 
+def outdated(driver: str, rec: dict) -> bool:
+    """The band's best comes from a tuner that often chose far too little gain.
+    One that decoded more than another setting has proved itself."""
+    return (
+        driver == "airspy"
+        and bool(rec.get("best"))
+        and rec.get("method") != "traffic"
+        and rec.get("rule", 1) < RULE
+    )
+
+
 def decide(store: Store, policy: dict, radio: str, driver: str, bkey: str, *, station_gain,
            gain_mode: str | None, stages=None, ladder: list[dict] | None = None,
            now: float | None = None) -> Decision:  # fmt: skip
@@ -326,15 +341,20 @@ def decide(store: Store, policy: dict, radio: str, driver: str, bkey: str, *, st
     if trial and trial.get("setting"):
         return Decision(trial["setting"], "trial")
     best = rec.get("best")
-    fresh = best and now - float(rec.get("tuned_at", 0)) < policy["max_age_days"] * 86400
+    old = outdated(driver, rec)
+    fresh = (
+        best and now - float(rec.get("tuned_at", 0)) < policy["max_age_days"] * 86400 and not old
+    )
     if fresh:
         return Decision(best, "tuned")
     recently_failed = now - float(rec.get("failed_at", 0)) < RETRY_AFTER_FAIL_S
     if prelaunch == "quick" and not recently_failed:
-        around = gainmodel.ladder_index(driver, ladder, best) if ladder and best else None
+        near = ladder and best and not old
+        around = gainmodel.ladder_index(driver, ladder, best) if near else None
         return Decision(best, "stale" if best else "none", needs_tune=True, around=around)
     if best:
-        return Decision(best, "stale", note="older than max_age_days")
+        note = "from an older tuner, often too low" if old else "older than max_age_days"
+        return Decision(best, "stale", note=note)
     note = "tuning failed less than an hour ago" if recently_failed else ""
     return Decision(None, "default", note=note)
 

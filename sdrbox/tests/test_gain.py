@@ -378,6 +378,39 @@ def test_stations_with_their_own_gain_are_left_alone(box):
     assert _hook(m, ext, "ism")[1] == "-c"  # demo jobs never tune
 
 
+def _old_tuner(store, radio="airspy:S1", band="2m", **kw):
+    """A stored Airspy result as the tuner before issue 358 left it."""
+    result = {"best": {"setting": {"preset": "linearity", "step": 6}}, "rate": 10e6, "steps": []}
+    gainstore.save_tune(store, radio, "airspy", band, result, "prelaunch")
+    with store.edit() as data:
+        rec = gainstore._rec(data, radio, "airspy", band)
+        rec.pop("rule")
+        rec.update(kw)
+
+
+def test_an_airspy_result_of_the_older_tuner_is_measured_again(tmp_path):
+    store, policy = gainstore.Store(tmp_path / "t.json"), gainstore.parse_policy(None)
+    rungs = gainmodel.ladder("airspy")
+    _old_tuner(store)
+
+    def ask(**changes):
+        return gainstore.decide(store, policy | changes, "airspy:S1", "airspy", "2m",
+                                station_gain=None, gain_mode=None, ladder=rungs)  # fmt: skip
+
+    dec = ask()
+    assert dec.needs_tune and dec.around is None  # not near the step that was too low
+    dec = ask(prelaunch="stored")
+    assert dec.source == "stale" and "too low" in dec.note
+    # A setting that won by its decodes, and a new result, both count.
+    _old_tuner(store, method="traffic")
+    assert not ask().needs_tune
+    gainstore.save_tune(store, "airspy:S1", "airspy", "2m",
+                        {"best": {"setting": {"preset": "linearity", "step": 17}}}, "quick")  # fmt: skip
+    assert ask().setting["step"] == 17 and not ask().needs_tune
+    # The other radios' results were fine.
+    assert not gainstore.outdated("hackrf", {"best": {"stages": {}}, "method": "quick"})
+
+
 def test_pinned_hackrf_stages_reach_every_program(box):
     m, ext = box
     ext.pin("hackrf", "2m", {"stages": {"AMP": 0, "LNA": 24, "VGA": 30}})

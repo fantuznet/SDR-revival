@@ -556,6 +556,17 @@ def test_an_obstacle_next_to_the_antenna_is_found(level):
         assert run["up_to_deg"] is not None and out["dome"][21][5] is None
 
 
+def test_weak_signals_from_far_enough_do_not_read_as_a_contradiction():
+    """The real box said "reaches 85 km where 72 km is possible"."""
+    out = scene(shadow=(200, 240, 8.0))
+    sectors = [dict(s) for s in out["sectors"]]
+    for s in sectors[20:24]:
+        s["reach_km"], s["level_db"] = s["ideal_km"] + 13, -23.0
+    ant = coverage.antenna({"type": "collinear"})
+    [tip] = [t for t in reach3d.helper(sectors, out["dome"], ant, True)["tips"] if "(SW)" in t]
+    assert "as far as it should, but signals are 23 dB weaker" in tip and "is possible" not in tip
+
+
 def test_a_hill_is_not_blamed_on_the_antenna():
     out = scene(hill=wall(5.0, 10.0, 60, 120))
     assert [s["limit"] for s in out["sectors"][6:12]] == ["terrain"] * 6

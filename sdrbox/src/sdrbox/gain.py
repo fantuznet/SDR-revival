@@ -751,6 +751,7 @@ class Gain(Extension):
                         "trial": rec.get("trial"),
                         "tuned_at": rec.get("tuned_at"),
                         "method": rec.get("method"),
+                        "outdated": gainstore.outdated(driver, rec),
                         "measure": rec.get("measure"),
                         "failed": rec.get("failed"),
                         "dc": rec.get("dc"),
@@ -870,7 +871,8 @@ class Gain(Extension):
         bkey = gainstore.band_key(band, gainmodel.path_tag(offset, settings))
         rungs = ladder_for(driver, policy)
         cands = candidates(driver, rungs)
-        old = self.store.record(r.device.key, bkey).get("best")
+        rec = self.store.record(r.device.key, bkey)
+        old = None if gainstore.outdated(driver, rec) else rec.get("best")
         around = gainmodel.ladder_index(driver, rungs, old) if old and mode == "quick" else None
         simulate = r.device.serial.startswith("SIM") or m.settings.demo
         argv = tune_argv(
@@ -1235,6 +1237,8 @@ def cmd_gain(args, out) -> int:
                     else "-"
                 )
                 src = "pinned" if rec.get("pin") else rec.get("method", "-")
+                if not rec.get("pin") and gainstore.outdated(r.get("driver", ""), rec):
+                    src += ", older tuner: tune again"
                 lab = rec.get("pin_label") if rec.get("pin") else rec.get("label", "-")
                 out.write(
                     f"| {radio} | {bkey} | {lab} | {src} | {m.get('floor_dbfs_hz', '-')} | "

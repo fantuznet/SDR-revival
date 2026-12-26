@@ -1,4 +1,4 @@
-"""scripts/record-iq.sh on a stand-in for bladeRF-cli."""
+"""scripts/record-iq.sh on stand-ins for bladeRF-cli and airspy_rx."""
 
 import json
 import os
@@ -87,3 +87,41 @@ def test_a_failed_calibration_never_stops_the_recording(record, cal, code):
     calls, text, about = record("x115", cal, code)
     assert "rx start" in calls[-1]
     assert "DC offset stays at the centre" in text and "DC offset" not in about
+
+
+# airspy_rx reads a serial number in base 10 unless it starts with 0x, as this does.
+AIRSPY = r"""#!/usr/bin/env bash
+while getopts s:r:f:a:t:g:n:b: o; do
+  case $o in s) s=$OPTARG ;; r) out=$OPTARG ;; g) g=$OPTARG ;; n) n=$OPTARG ;; *) ;; esac
+done
+[[ $s =~ ^(0x[0-9a-fA-F]+|[0-9]+)$ ]] || { echo "argument error: '-s $s'"; exit 1; }
+printf '%s %s\n' "$s" "$g" > "$FAKE_DIR/calls"
+head -c "$((n * 4))" /dev/zero > "$out"
+"""
+
+
+@pytest.mark.parametrize("serial", ["a74068c82f531693", "0xa74068c82f531693"])
+def test_an_airspy_is_opened_by_its_serial_number(tmp_path, serial):
+    fake = tmp_path / "bin"
+    fake.mkdir()
+    (fake / "airspy_rx").write_text(AIRSPY)
+    (fake / "airspy_rx").chmod(0o755)
+    env = {
+        **os.environ,
+        "PATH": f"{fake}:{os.environ['PATH']}",
+        "FAKE_DIR": str(fake),
+        "SDR_DATA": str(tmp_path / "data"),
+        "SDRBOX_CONF": str(tmp_path / "none.conf"),
+        "SDRBOX_LOG_DIR": str(tmp_path),
+        "MIN_FREE_GB": "0",
+    }
+    cmd = [str(SCRIPT), f"airspy:{serial}", "137.9M", "2.5M", "1", "17", "pass"]
+    res = subprocess.run(cmd, env=env, capture_output=True, text=True, timeout=30, check=False)
+    assert res.returncode == 0, res.stdout + res.stderr
+    assert (fake / "calls").read_text() == "0xa74068c82f531693 17\n"
+    meta = next((tmp_path / "data").rglob("*.sigmf-meta"))
+    assert meta.with_suffix(".sigmf-data").stat().st_size == 10_000_000
+    # The gain is a step of the Airspy's linearity table, not dB.
+    about = json.loads(meta.read_text())["global"]["core:description"]
+    assert "gain step 17" in about and "gain step 17" in res.stdout
+    assert "dB" not in about + res.stdout
