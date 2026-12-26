@@ -41,6 +41,7 @@ import yaml
 
 from . import board as boards
 from . import config as cfg
+from . import regions
 from .inventory import LOCAL_DRIVERS, MAX_EXTRA_DRIVERS, Backend, Device, SoapyBackend
 from .oscompat import WINDOWS
 from .paths import native
@@ -115,9 +116,18 @@ class Proposal:
     devices: dict[str, dict[str, Any]] = field(default_factory=dict)
     stations: dict[str, dict[str, Any]] = field(default_factory=dict)
     notes: list[str] = field(default_factory=list)
+    # `regions:` and `licence:`, when a country or call was given.
+    place: dict[str, Any] = field(default_factory=dict)
 
     def as_dict(self) -> dict[str, Any]:
-        return {"devices": self.devices, "stations": self.stations}
+        return {"devices": self.devices, "stations": self.stations, **self.place}
+
+    def tuning(self, feature: str, freq: str) -> dict[str, Any]:
+        """The frequency of a decoder, and its channels, where the box stands."""
+        here = regions.features(cfg.Config({}, {}, sections=self.place)).get(feature, {})
+        if "freq" in here:
+            freq = f"{here['freq'] / 1e6:.6g}M"
+        return {"freq": freq, **here.get("fields", {})}
 
 
 def model(device: Device) -> str:
@@ -220,10 +230,12 @@ def _rtl(
         )
         return
     if len(others) > 1:
-        # A third stick listens to APRS on 144.800 MHz (Europe's APRS channel).
+        # A third stick listens to APRS (144.800 MHz unless the country has its own).
         third = others[1]
         name = _add_device(p, _rtl_name(third), third, found)
-        _add_station(p, "aprs", device=name, run="decoder", decoder="direwolf", freq="144.8M")
+        _add_station(
+            p, "aprs", device=name, run="decoder", decoder="direwolf", **p.tuning("aprs", "144.8M")
+        )
     for extra in others[2:]:
         name = _add_device(p, _rtl_name(extra), extra, found)
         _add_station(p, f"{name}-free", device=name, run="free")
@@ -256,7 +268,7 @@ def _airspy(
                 device=name,
                 run="decoder",
                 decoder="direwolf",
-                freq="144.8M",
+                **p.tuning("aprs", "144.8M"),
                 autostart=False,
             )
         # Ships and aircraft messages, from the dashboard (docs/ais-acars.md).
@@ -265,8 +277,8 @@ def _airspy(
             autostart=False,
         )  # fmt: skip
         _add_station(
-            p, "acars", device=name, run="decoder", decoder="acarsdec", freq="131.725M",
-            autostart=False,
+            p, "acars", device=name, run="decoder", decoder="acarsdec",
+            **p.tuning("acars", "131.725M"), autostart=False,
         )  # fmt: skip
 
 
@@ -336,7 +348,8 @@ def _windows(p: Proposal, name: str, *, first: bool, from_hz: float = 0) -> None
     for station, decoder, freq in WINDOWS_STATIONS:
         if parse_hz(freq) >= from_hz:
             auto = {} if first and station == "ism" else {"autostart": False}
-            _add_station(p, station, device=name, run="decoder", decoder=decoder, freq=freq, **auto)
+            here = p.tuning(station, freq)
+            _add_station(p, station, device=name, run="decoder", decoder=decoder, **here, **auto)
 
 
 def _propose_windows(
@@ -416,6 +429,7 @@ def propose(
     xb200_serial: str | None = None,
     previous: cfg.Config | None = None,
     windows: bool | None = None,
+    place: dict[str, Any] | None = None,
 ) -> Proposal:
     blades = [d for d in found if d.driver == "bladerf"]
     if board.edge and (xb200 or xb200_serial is not None):
@@ -425,7 +439,7 @@ def propose(
             raise cfg.ConfigError("--xb200-serial needs one matching bladeRF and no --no-xb200")
     elif xb200 and len(blades) != 1:
         raise cfg.ConfigError("select a single Classic with --xb200-serial SERIAL")
-    p = Proposal()
+    p = Proposal(place=place or {})
 
     def choice_for(dev: Device) -> bool | None:
         if xb200_serial is not None:
@@ -486,6 +500,9 @@ def render(p: Proposal) -> str:
     lines += [f"  {(n + ':').ljust(width)} {_flow(v)}" for n, v in p.devices.items()]
     lines += ["", "stations:"]
     lines += [f"  {(n + ':').ljust(width)} {_flow(v)}" for n, v in p.stations.items()]
+    if p.place:
+        lines += ["", "# Where the box listens, and whose licence counts (docs/regions.md)."]
+        lines += [f"{k}: {_flow(v)}" for k, v in p.place.items()]
     return "\n".join(lines) + "\n"
 
 
@@ -590,6 +607,12 @@ def run_setup(
         out.write(f"Already configured ({marker} exists); nothing to do.\n")
         return 0
 
+    call, country = getattr(args, "callsign", None), getattr(args, "country", None)
+    try:
+        place = regions.suggest(call or "", country or "") if call or country else {}
+    except cfg.ConfigError as exc:
+        out.write(f"error: {exc}\n")
+        return 2
     extras = getattr(args, "extra_driver", ())
     if len(extras) > MAX_EXTRA_DRIVERS:
         out.write(f"Specify at most {MAX_EXTRA_DRIVERS} extra drivers.\n")
@@ -651,6 +674,7 @@ def run_setup(
                 board=board,
                 xb200_serial=getattr(args, "xb200_serial", None),
                 previous=previous,
+                place=place,
             )
             text = render(proposal)
             conf = cfg.parse(yaml.safe_load(text))
@@ -763,6 +787,15 @@ def add_commands(sub) -> None:
         default="auto",
         help="edge: Raspberry Pi node (local decoders, wideband radios shared); "
         "full: the PC box; auto: edge on a Raspberry Pi (default)",
+    )
+    p.add_argument(
+        "--callsign",
+        help="your amateur call: writes licence: and regions:, and picks the APRS frequency",
+    )
+    p.add_argument(
+        "--country",
+        metavar="CODE",
+        help="ISO code of the country, e.g. CH or US (default: from the callsign)",
     )
     p.add_argument("--marker", default=str(MARKER), help=argparse.SUPPRESS)
     p.add_argument("--pristine", default=str(PRISTINE), help=argparse.SUPPRESS)
