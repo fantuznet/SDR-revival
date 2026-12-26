@@ -698,6 +698,7 @@
   function fitFox() {
     const pts = fox.bearings.map((b) => [b.lat, b.lon]);
     if (fox.estimate?.ok) pts.push([fox.estimate.lat, fox.estimate.lon]);
+    if (fox.estimate?.next) pts.push([fox.estimate.next.lat, fox.estimate.next.lon]);
     fitTo(pts);
   }
 
