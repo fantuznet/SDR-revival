@@ -251,6 +251,20 @@ def extension(tmp_path):
     ext.stop()
 
 
+def test_the_meter_answers_only_while_it_is_asked(extension, monkeypatch):
+    now = [1000.0]
+    monkeypatch.setattr(adsbonline.time, "time", lambda: now[0])
+    web = app_of(extension)
+    assert web.get("/api/adsb/meter").json()["senders"] == []
+    assert web.post("/api/adsb/meter/zero").status_code == 409
+    for _ in range(15):
+        now[0] += 2
+        web.get("/api/adsb/meter")
+    assert abs(web.post("/api/adsb/meter/zero").json()["change"]) < 8
+    now[0] += 2
+    assert web.get("/api/adsb/meter").json()["senders"][0]["hex"] == "4b3fff"
+
+
 def app_of(ext):
     from fastapi import FastAPI
     from fastapi.testclient import TestClient

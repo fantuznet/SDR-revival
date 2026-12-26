@@ -28,6 +28,7 @@ from collections.abc import Callable, Iterable
 from dataclasses import asdict, dataclass, field
 
 from .adsbcompare import distance_bearing
+from .adsbmeter import Meter, demo_doc
 from .adsbplace import FEW_FLIGHTS, Whereabouts
 
 SERVICE = "adsb.fi"
@@ -450,6 +451,7 @@ def make_extension(args, config, manager):
             self.runs: list[dict] = self._load()
             self.whereabouts = Whereabouts()
             self._end = threading.Event()
+            self.meter = Meter()
 
         def start(self) -> None:
             if not self.simulated:
@@ -587,8 +589,30 @@ def make_extension(args, config, manager):
                 "earlier": self.runs[-KEEP_RUNS:],
             }
 
+        def read_meter(self) -> dict:
+            """Looks while somebody asks, and is idle otherwise."""
+            now = time.time()
+            if self.meter.due(now):
+                if self.simulated:
+                    docs = {"demo": demo_doc(now)}
+                else:
+                    docs = {name: read_json(p) for name, p in adsb_paths(manager).items()}
+                self.meter.add(docs.items(), now)
+            return self.meter.read(now)
+
         def routes(self, app) -> None:
             from fastapi import Body, HTTPException
+
+            @app.get("/api/adsb/meter")
+            def meter():
+                return self.read_meter()
+
+            @app.post("/api/adsb/meter/zero")
+            def zero():
+                self.read_meter()
+                if not self.meter.set_zero(time.time()):
+                    raise HTTPException(409, "No steady sender is heard yet.")
+                return self.read_meter()
 
             @app.get("/api/adsb/online")
             def online():

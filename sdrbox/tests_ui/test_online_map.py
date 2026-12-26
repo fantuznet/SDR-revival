@@ -33,6 +33,24 @@ def test_missed_aircraft_on_the_map(page, server):
     expect(key.get_by_text("Compare 10 min")).to_be_visible()
 
 
+def test_the_antenna_meter(page, server):
+    log_in(page)
+    page.goto(server["url"] + "/map")
+    page.locator('[data-layer="online"]').check()
+    key = page.locator("#meter-key")
+    key.get_by_text("Antenna meter").click()
+    expect(key).to_contain_text("Waiting for a ground station")
+    expect(key.get_by_text("Set to zero")).to_be_disabled()
+    expect(key).to_contain_text("dBFS", timeout=40_000)
+    key.get_by_text("Set to zero").click()
+    expect(key.locator("b")).to_contain_text(" dB", timeout=5000)
+    if folder := os.environ.get("SHOTS"):
+        page.wait_for_timeout(7000)
+        page.locator("#layers").screenshot(path=f"{folder}/meter.png")
+    key.get_by_text("Close").click()
+    expect(key.get_by_text("for turning and moving it")).to_be_visible()
+
+
 def test_without_a_position_it_says_what_it_works_with(page, server):
     log_in(page)
     about = {"aircraft": 11, "needs": 25}

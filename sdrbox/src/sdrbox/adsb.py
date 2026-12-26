@@ -320,6 +320,31 @@ def cmd_online(args, conf: cfg.Config, out) -> int:
     return 0
 
 
+def cmd_meter(args, conf: cfg.Config, out) -> int:
+    from . import adsbmeter
+
+    sources = _sources(args, conf, out)
+    if isinstance(sources, int):
+        return sources
+    if not any(p.exists() for p in sources.values()):
+        return 1
+    seconds = 600.0 if args.seconds is None else float(args.seconds)
+    out.write("Zero is the first moment with a steady sender. Move the antenna, then wait 10 s.\n")
+    found = False
+    try:
+        found = adsbmeter.watch(
+            adsbmeter.Meter(),
+            lambda: [(name, read_json(p)) for name, p in sources.items()],
+            seconds,
+            lambda text: print(text, file=out, flush=True),
+        )
+    except KeyboardInterrupt:
+        return 0
+    if not found:
+        out.write("No ground station, vehicle or parked aircraft is heard here.\n")
+    return 0 if found else 1
+
+
 def cmd_compare(args, conf: cfg.Config, out) -> int:
     sources = _sources(args, conf, out)
     if isinstance(sources, int):
@@ -353,6 +378,8 @@ def cmd_adsb(args, out) -> int:
             return cmd_compare(args, conf, out)
         if args.action == "online":
             return cmd_online(args, conf, out)
+        if args.action == "meter":
+            return cmd_meter(args, conf, out)
         text, problems = render(conf, args.tz or timezone())
     except cfg.ConfigError as exc:
         out.write(f"error: {exc}\n")
@@ -381,12 +408,17 @@ def cmd_adsb(args, out) -> int:
 def add_commands(sub) -> None:
     p = sub.add_parser("adsb", help="ADS-B map settings, and how the ADS-B receivers compare")
     p.add_argument(
-        "action", nargs="?", choices=("check", "env", "compare", "online"), default="check"
+        "action",
+        nargs="?",
+        choices=("check", "env", "compare", "online", "meter"),
+        default="check",
     )
     p.add_argument("--write", metavar="FILE", help="with env: write the .env file here")
     p.add_argument("--tz", help="time zone for the map (default: the box's)")
     p.add_argument(
-        "--seconds", type=float, help="with compare and online: how long to watch (default 60)"
+        "--seconds",
+        type=float,
+        help="how long to watch: compare and online (default 60), meter (default 600)",
     )
     p.add_argument("--interval", type=float, default=2.0, help=argparse_hidden())
     p.add_argument(
@@ -396,7 +428,7 @@ def add_commands(sub) -> None:
         "--source",
         action="append",
         metavar="NAME=PATH",
-        help="with compare and online: an aircraft.json (or its folder) to compare instead of the "
+        help="with compare, online and meter: an aircraft.json (or its folder) to compare instead of the "
         "stations, e.g. another box's; repeat for each",
     )
     p.add_argument("--data-dir", help=argparse_hidden())

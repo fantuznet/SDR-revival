@@ -257,7 +257,7 @@
   }
 
   // ---- data ----
-  let traffic = null, sats = null, nodes = [], home = null, survey = null, adsbcmp = null, heard = null, fox = null, online = null;
+  let traffic = null, sats = null, nodes = [], home = null, survey = null, adsbcmp = null, heard = null, fox = null, online = null, meter = null;
   const avail = {survey: false, adsbrange: false, reception: false, fox: false, online: false};
   let replay = null; // null = live, else unix time
   let playing = false, follow = false, fullPath = true;
@@ -836,7 +836,26 @@
       ${r && !r.aircraft.all ? "<br>An aircraft counts once it was there for half a minute." : r ? `<br><b>${r.aircraft.heard} of ${r.aircraft.all}</b> aircraft in sight heard, ${pct(r.total.share)} of the time${r.furthest_km ? `, furthest ${u.dist(r.furthest_km)}` : ""}<br>${r.advice.map(esc).join("<br>")}
         <br>${SHARES.map(([, c, name]) => `<span style="white-space:nowrap"><span class="dot" style="background:${c}"></span>${name}</span>`).join(" ")}` : ""}
       ${before ? `<br>Before, ${new Date(before.from * 1000).toLocaleDateString()} ${clock(before.from)}: ${before.aircraft.heard} of ${before.aircraft.all}, ${pct(before.total.share)}` : ""}
-      <br>${online.running || r ? "Online data" : "Asks an online service for the aircraft around this place, given to 0.1°. Online data"}: ${source}</div>`;
+      <br>${online.running || r ? "Online data" : "Asks an online service for the aircraft around this place, given to 0.1°. Online data"}: ${source}</div>${meterKey()}`;
+  }
+  // The meter reads senders that stand still, so it moves with the antenna only.
+  function meterKey() {
+    if (!meter) return '<div class="muted small" id="meter-key"><button data-meter="on">Antenna meter</button> for turning and moving it</div>';
+    const s = meter.senders, heard = s.filter((x) => x.level != null), best = heard[0], dB = (v, n = 1) => `${v > 0 ? "+" : v < 0 ? "−" : ""}${Math.abs(v).toFixed(n)}`;
+    const big = !s.length ? "–" : !best ? "silent" : meter.change != null ? `${dB(meter.change)} dB` : `${dB(best.level)} dBFS`;
+    const said = !s.length ? `Waiting for a ground station, a vehicle or a parked aircraft. It takes ${meter.needs_s} s to recognise one, and not every place hears one.`
+      : !best ? `Nothing for ${Math.min(...s.map((x) => x.silent_s))} s. It was heard before, so the antenna is worse here.`
+        : `${heard.length > 1 ? `${heard.length} senders that stand still, the strongest` : "A sender that stands still"}: ${dB(best.level)} dBFS, ${best.a_minute} messages a minute. ${meter.change != null ? "Compared with zero" : "Set to zero, then move the antenna"}; wait 10 s at each place and leave the gain as it is.`;
+    return `<div class="muted small" id="meter-key"><b style="font-size:1.8em;color:var(--text)" role="status">${big}</b><br>${said}
+      <br><button data-meter="zero" ${best ? "" : "disabled"}>Set to zero</button> <button data-meter="off">Close</button></div>`;
+  }
+  async function setMeter(what) {
+    if (what === "off") meter = null;
+    else if (what === "zero") {
+      const r = await api("/api/adsb/meter/zero", {method: "POST"});
+      if (r.ok) meter = await r.json();
+    } else meter = await optional("/api/adsb/meter");
+    renderSide();
   }
   async function setOnline(what) {
     const r = await api(what === "stop" ? "/api/adsb/online/stop" : "/api/adsb/online", {method: "POST", json: what === "stop" ? undefined : {minutes: +what}});
@@ -937,6 +956,7 @@
     renderSide(); queue();
   });
   $("layers").addEventListener("click", (e) => { const b = e.target.closest("[data-online]"); if (b) { b.disabled = true; setOnline(b.dataset.online).catch(() => { b.disabled = false; }); } });
+  $("layers").addEventListener("click", (e) => { const b = e.target.closest("[data-meter]"); if (b) setMeter(b.dataset.meter).catch(() => {}); });
   $("overlays").addEventListener("change", (e) => { const k = e.target.dataset.overlay; if (k) { over[k] = e.target.checked; save(); if (k === "boxes") loadTraffic(); queue(); } });
   $("list-body").addEventListener("click", (e) => {
     const tr = e.target.closest("tr[data-id]");
@@ -1166,6 +1186,11 @@
         online = await optional("/api/adsb/online") || online;
         renderSide(); queue();
       }, 15000),
+      setInterval(async () => {
+        if (document.hidden || !on.online || !meter) return;
+        const got = await optional("/api/adsb/meter");
+        if (meter && got) { meter = got; renderSide(); }
+      }, 2000),
       setInterval(() => { if (replay == null && on.sats && sats) queue(); }, 5000),
     ];
   }

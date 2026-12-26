@@ -950,6 +950,8 @@ class Sky:
 
     def _squitter(self, plane: Aircraft, t: float, msg: bytes, repaired: int) -> None:
         tc = modes.typecode(msg)
+        if modes.df(msg) == 18 and msg[0] & 7 < 2:  # no transponder: a ground station, a vehicle
+            plane.data["type"] = "adsb_other" if msg[0] & 7 else "adsb_icao_nt"
         if 1 <= tc <= 4:
             self._set(plane, "flight", callsign(msg) or None)
             if msg[4] & 7:

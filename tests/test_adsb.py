@@ -318,6 +318,20 @@ def all_call(address, radar=0):
     return head + (modes.crc24(head) ^ radar).to_bytes(3, "big")
 
 
+@pytest.mark.parametrize(
+    "first, kind",
+    [(0x8D, "mode_s"), (0x90, "adsb_icao_nt"), (0x91, "adsb_other"), (0x92, "mode_s")],
+)
+def test_a_ground_station_is_told_from_an_aircraft(first, kind):
+    # The box's antenna meter needs senders that never fly. 24: the state of a ground system.
+    head = bytes([first]) + (0x4B3FFF).to_bytes(3, "big") + bytes([24 << 3, 0, 0, 0, 0, 0, 0])
+    sky = adsb.Sky()
+    for t in range(3):
+        sky.add(float(t), adsb.Frame(0, head + modes.crc24(head).to_bytes(3, "big"), 0.1, 0x4B3FFF))
+    (row,) = sky.report(3.0, 1e9)["aircraft"]
+    assert (row["type"], row["messages"]) == (kind, 3) and "alt_baro" not in row
+
+
 def test_an_answer_with_a_radar_number_names_no_new_aircraft():
     # 80 of the 2^24 parities would do for one, so noise came through as an aircraft
     # that was heard once.

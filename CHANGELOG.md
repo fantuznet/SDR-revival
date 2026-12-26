@@ -20,6 +20,10 @@ cut one: [docs/releasing.md](docs/releasing.md).
   answers. If no position is set, the box works out roughly where the antenna is, from the
   aircraft it hears ([docs/adsb.md](docs/adsb.md#what-the-antenna-misses),
   [#426](https://github.com/fantuznet/SDR-revival/issues/426)).
+- **A meter for turning and moving the ADS-B antenna**, on the Map page and as `sdrbox adsb
+  meter`. It reads senders that stand still, such as an airport's ground station, and says how
+  many dB the antenna gained or lost since zero, also at night when nothing flies
+  ([docs/adsb.md](docs/adsb.md#a-meter-for-turning-and-moving-it)).
 - **Clear text messages of DMR and TETRA are kept too**, by the same job, with the same
   permissions, in the same panel
   ([docs/clear-traffic.md](docs/clear-traffic.md#which-text-messages)):

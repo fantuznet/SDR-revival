@@ -320,7 +320,27 @@ true place or the box said that it does not know yet. Its radius is 5 to 15 km, 
 comparison, not for the terrain of the 3D map. Nothing of it is kept on the disk, and a
 position that you set always counts instead.
 
-What to keep in mind:
+#### A meter for turning and moving it
+
+Aircraft come and go, so a better place shows only after an hour of them. **Antenna meter**,
+in the same layer, uses what never changes: an airport's ground station sends the same message
+once a second, day and night, and so do vehicles and aircraft that stand still. Open it, press
+**Set to zero**, move the antenna, and read how many dB it gained or lost. In a terminal:
+
+```bash
+sdrbox adsb meter
+```
+
+- Wait 10 s at each place, and stand where you stood before: a body near the antenna counts too.
+- Leave the gain as it is. A change of the gain moves the meter as well.
+- One real ground station scattered by 0.4 dB and drifted by 0.8 dB over an hour, so 1 dB shows within a
+  minute or two, not from one day to the next. Moving the antenna to a better place gave 12 dB.
+- It measures one direction. The best place for the ground station need not be the best for
+  aircraft from the other side, so run a comparison afterwards.
+- Not every place hears such a sender. It takes 20 s to recognise one.
+- Nothing is asked online, and the files are read only while the meter is open.
+
+What to keep in mind about the comparison:
 
 - **It asks only when you start it**, and stops by itself. The question contains the
   antenna's place to 0.1° (about 10 km) and a distance: 185 km, or 400 km once the antenna
