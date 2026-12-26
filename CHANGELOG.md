@@ -13,6 +13,16 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 ### Added
 
+- **Which aircraft the antenna misses.** A layer of the Map page, and `sdrbox adsb online`,
+  compare what the box hears with adsb.fi for as long as asked: missed aircraft, the share
+  heard by direction and distance, what that says about the antenna, and the result before.
+  It asks only when started, for a place given to 0.1°, and the decoder never gets the
+  answers. It needs the antenna's position ([docs/adsb.md](docs/adsb.md#what-the-antenna-misses),
+  [#426](https://github.com/fantuznet/SDR-revival/issues/426)).
+- **A meter for turning and moving the ADS-B antenna**, on the Map page and as `sdrbox adsb
+  meter`. It reads senders that stand still, such as an airport's ground station, and says how
+  many dB the antenna gained or lost since zero, also at night when nothing flies
+  ([docs/adsb.md](docs/adsb.md#a-meter-for-turning-and-moving-it)).
 - **Clear text messages of DMR and TETRA are kept too**, by the same job, with the same
   permissions, in the same panel
   ([docs/clear-traffic.md](docs/clear-traffic.md#which-text-messages)):
@@ -178,6 +188,10 @@ cut one: [docs/releasing.md](docs/releasing.md).
   the real box 8 of the 9 channels that the watch sent it to were such ghosts. It now runs at
   8 MS/s and the program halves that, for 7 to 13 % of one core of an i5-3470
   ([#444](https://github.com/fantuznet/SDR-revival/issues/444)).
+- **Windows: `sdrbox doctor` writes its report** with the drivers, what each radio's own tool
+  sees, the stations file and the health log. It ended in an `AttributeError`.
+- **A `sdrbox doctor` report can go into a public issue:** positions, the user's name in paths,
+  and the names, addresses and fingerprints of this and the paired boxes are left out too.
 - **Windows: each Python program of the box takes less memory.** OpenBLAS set memory aside
   for every core, though the box's programs use one
   ([#429](https://github.com/fantuznet/SDR-revival/issues/429)).
@@ -195,6 +209,10 @@ cut one: [docs/releasing.md](docs/releasing.md).
   Windows PC, and no longer counts the start and end of a recording as decodes (on Linux too).
   Benchmarks shows the PC's memory
   ([#430](https://github.com/fantuznet/SDR-revival/issues/430)).
+- **Fleet page, after the first test with two real boxes.** A block of the network watch is a
+  short line such as "DMR at 461.675 MHz: 2 channels" instead of raw data, and an answer that
+  takes long no longer looks like a clock that is off
+  ([#349](https://github.com/fantuznet/SDR-revival/issues/349)).
 - **Pictures of a satellite on its way north are no longer upside down** on the Decoders
   page. The files stay as SatDump wrote them
   ([issue 406](https://github.com/fantuznet/SDR-revival/issues/406)).

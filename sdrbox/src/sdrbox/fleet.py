@@ -473,11 +473,14 @@ class Watcher:
                 b.state, b.since = "up", now
             b.message, b.seen, b.report = "", now, report
             b.rtt_ms = round(took * 1000)
-            b.offset_s = (
-                round(report["time"] - (began + took / 2), 2)
-                if report["time"] is not None
-                else None
-            )
+            if report["time"] is None:
+                b.offset_s = None
+            else:
+                off = round(report["time"] - (began + took / 2), 2)
+                # When it looked at its clock is known to half the waiting time, so a slow
+                # answer says nothing against what a fast one said before.
+                if b.offset_s is None or abs(off - b.offset_s) > took / 2:
+                    b.offset_s = off
         self.changed()
 
     def _failed(self, state: str, message: str) -> None:

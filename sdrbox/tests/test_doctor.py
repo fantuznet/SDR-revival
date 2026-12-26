@@ -2,6 +2,7 @@ import io
 import os
 import re
 import stat
+import sys
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -24,6 +25,48 @@ def fake_runner(calls):
         return 0, f"ok {argv[0]}"
 
     return run
+
+
+def test_on_windows_it_asks_what_windows_has(monkeypatch, tmp_path):
+    """`sdrbox doctor` ended in an AttributeError there: os.geteuid does not exist."""
+    monkeypatch.delattr(os, "geteuid")
+    monkeypatch.setattr(doctor.oscompat, "WINDOWS", True)
+    monkeypatch.setattr(doctor, "native", lambda path: tmp_path / Path(path).name)
+    (tmp_path / "stations.yaml").write_text("location: {name: Zürich}\n", encoding="utf-8")
+    calls = []
+    text = doctor.report(runner=fake_runner(calls))
+    assert "running as a normal user\n" in text and "Zürich" in text
+    asked = [" ".join(c[1:]) if c[0] == sys.executable else c[0] for c in calls]
+    assert asked[:3] == ["cmd", "-m sdrbox drivers", "-m sdrdsp cpu"]
+    assert {"rtl_test", "airspy_info", "hackrf_info", "bladeRF-cli", "SoapySDRUtil"} <= set(asked)
+    assert not {"lsusb", "dmesg", "systemctl", "journalctl", "cat"} & set(asked)
+    assert "Local installer overrides" not in text
+
+
+def test_a_report_can_be_pasted_into_a_public_issue(monkeypatch, tmp_path):
+    monkeypatch.setattr(doctor.platform, "node", lambda: "LAPTOP-7Q")
+    monkeypatch.setattr(doctor, "native", lambda path: tmp_path / Path(path).name)
+    stations = tmp_path / "stations.yaml"
+    stations.write_text(
+        "location: {name: roof, lat: 52.1234, lon: -3.5678}\n"
+        "remotes:\n  attic: {host: attic-pi.local, dashboard_pin: 0460ab1172, radios: false}\n",
+        encoding="utf-8",
+    )
+    said = (
+        r"C:\Users\Jo Doe\AppData\x.log, /home/jo/sdr-box; readsb --lat 52.12340 --lon -3.56780; "
+        "locator: IO82af; attic: paired with attic-pi.local on LAPTOP-7Q; latency 12 ms"
+    )
+    text = doctor.report(
+        runner=lambda argv, timeout: (4294967041, said),
+        probes=[Probe("bladeRF", ["bladeRF-cli"])],
+        files=[("Stations file", str(stations))],
+        computed=(),
+    )
+    for private in ("LAPTOP", "Jo", "Doe", "/jo", "52.1", "3.56", "IO82", "attic", "0460ab"):
+        assert private not in text, private
+    assert "<box-1>: paired with <host-1> on <this-box>; latency 12 ms" in text
+    assert r"C:\Users\<user>\AppData\x.log, /home/<user>/sdr-box" in text
+    assert "- bladeRF: exit -255" in text
 
 
 def test_report_sections_summary_grep_and_redaction(tmp_path):

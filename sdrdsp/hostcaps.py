@@ -74,6 +74,18 @@ ARM_PARTS = {
     "0xd49": "Neoverse-N2",
     "0xd4f": "Neoverse-V2",
 }
+# How numpy spells the flags. It asks the CPU itself, so this works on Windows too.
+NUMPY_FLAGS = {
+    "SSE3": "pni",
+    "SSE41": "sse4_1",
+    "SSE42": "sse4_2",
+    "FMA3": "fma",
+    "LAHF": "lahf_lm",
+    "BMI": "bmi1",
+    "LZCNT": "abm",
+    "AVX512VNNI": "avx512_vnni",
+    "AVX512FP16": "avx512_fp16",
+}
 CHILD_TIMEOUT = 20.0
 
 
@@ -120,9 +132,13 @@ def cpu_report(
 ) -> dict:
     """The CPU, its SIMD features and the family they put it in."""
     text = _read(Path("/proc/cpuinfo")) if cpuinfo is None else cpuinfo
-    machine = machine or platform.machine()
+    machine = (machine or platform.machine()).lower()  # Windows writes AMD64
     info = parse_cpuinfo(text)
     flags = info["flags"]
+    if not flags and cpuinfo is None:
+        flags = {NUMPY_FLAGS.get(f, f.lower()) for f in _numpy_flags()}
+        if "avx" in flags:
+            flags.add("xsave")  # AVX needs it, but numpy does not list it
     out: dict = {"arch": machine, "cores": _cores()}
     if machine in ("x86_64", "amd64", "i686", "i386"):
         out["family"] = "x86"
@@ -157,18 +173,26 @@ def _cores() -> int:
         return os.cpu_count() or 1
 
 
+def _numpy_core():
+    for name in ("numpy._core._multiarray_umath", "numpy.core._multiarray_umath"):
+        try:
+            return __import__(name, fromlist=["_"])
+        except ImportError:
+            continue
+    return None
+
+
+def _numpy_flags() -> list[str]:
+    features = getattr(_numpy_core(), "__cpu_features__", {}) or {}
+    return [name for name, there in features.items() if there]
+
+
 def numpy_simd() -> dict:
     """numpy's compiled-in baseline and the extra targets it dispatches to here."""
     import numpy as np
 
     out: dict = {"version": np.__version__}
-    mod = None
-    for name in ("numpy._core._multiarray_umath", "numpy.core._multiarray_umath"):
-        try:
-            mod = __import__(name, fromlist=["_"])
-            break
-        except ImportError:
-            continue
+    mod = _numpy_core()
     if mod is None:
         return out
     feats = getattr(mod, "__cpu_features__", {}) or {}
@@ -279,7 +303,11 @@ def advice(rep: dict) -> list[str]:
     if volk.get("installed") and not volk.get("profiled"):
         tips.append(
             "VOLK is not profiled for this CPU yet: GNU Radio uses generic choices. "
-            "It runs by itself at boot (sdrdsp-volk.service); now: sudo sdrdsp volk profile"
+            + (
+                "Once, while no radio runs: sdrdsp volk profile"
+                if sys.platform == "win32"
+                else "It runs by itself at boot (sdrdsp-volk.service); now: sudo sdrdsp volk profile"
+            )
         )
     if cpu.get("family") == "x86" and cpu.get("level") in ("x86-64-v1", "x86-64-v2"):
         tips.append(
