@@ -91,7 +91,8 @@ The place is the exception: whoever has the dashboard login can save the
 position whose country's rules count (unless `--lock-location` forbids it), and
 dismiss a [GPS position](#when-the-gps-puts-the-box-elsewhere) that contradicts it.
 
-The callsign ID, the band check and the audit log cannot be switched off.
+The callsign ID, the band check and the audit log cannot be switched off, and
+the HackRF amplifier stays off [below 100 MHz](#do-not-break-the-hackrf) whatever the file says.
 
 ![TX page, armed](img/sdrbox-tx.png)
 
@@ -325,6 +326,28 @@ wants no unattended station in the all-mode part of 2 m. Agree on a frequency
 with the coordinator of your national society (in Switzerland the USKA) before
 you use one of these. sdrbox checks the licence limits and keeps beacons off
 calling and emergency frequencies. It does not check the rest of the band plan.
+
+## Do not break the HackRF
+
+The HackRF One's amplifiers, one for sending and one for receiving, are the
+part that breaks most often. This is what the
+[Mayhem wiki](https://github.com/portapack-mayhem/mayhem-firmware/wiki/Usage-cautions)
+advises, and what the box does about it:
+
+| Advice | On the box |
+| --- | --- |
+| No full power on low frequencies, above all not on medium wave: the chip is made for 100 MHz and up | `sdrdsp tx-test` and the page refuse the amplifier below 100 MHz. Without it the band is open: the signal then goes around the chip |
+| Never transmit without an antenna or a dummy load, and use an antenna made for the frequency | You confirm it before each transmission. The box cannot measure it |
+| Do not change the antenna while the radio has power, and do not touch bare metal of the antenna (static) | Unplug the radio's USB cable first |
+| Do not receive next to a strong transmitter, even on another frequency. With the amplifier on, -5 dBm at the socket is the most | The TX guard pauses receivers near the frequency. A HackRF that receives with its amplifier on far from it keeps running: put its station under `tx_guard: pause` |
+
+The box cannot protect a HackRF that you use from the PortaPack's own screen.
+Leave **Amp** at 0 there. To avoid a transmission by mistake, hide the transmit
+apps in Mayhem's
+[App Manager or with its blacklist file](https://github.com/portapack-mayhem/mayhem-firmware/wiki/Settings#blacklist).
+
+How to find out whether the amplifier for receiving is broken:
+[gain.md](gain.md#is-the-hackrfs-amplifier-broken).
 
 ## The TX guard and the radio
 

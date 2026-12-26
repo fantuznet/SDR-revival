@@ -106,7 +106,8 @@
         <span></span><span class="muted small" id="t-bands"></span>
         <label for="t-gain">TX gain</label>
         <div style="display:flex;gap:10px;align-items:center"><input id="t-gain" type="range" step="1"><b id="t-gain-v" style="min-width:60px"></b></div>
-        <label for="t-amp" class="amp-row">HackRF amplifier (about +11 dB)</label><input id="t-amp" class="amp-row" type="checkbox">
+        <label for="t-amp" class="amp-row">HackRF amplifier (about +11 dB)</label>
+        <div class="amp-row"><input id="t-amp" type="checkbox"> <span class="muted small" id="t-amp-why"></span></div>
         <label for="t-text" class="m-cw">Beacon text</label><input id="t-text" class="m-cw" maxlength="40" placeholder="VVV (sent before DE <callsign>)">
         <label for="t-aprs" class="m-aprs">APRS text</label><input id="t-aprs" class="m-aprs" maxlength="200" placeholder=">sdrbox TX test">
         <label for="t-packets" class="m-aprs">Packets</label><input id="t-packets" class="m-aprs" type="number" min="1" max="5" value="1">
@@ -121,7 +122,8 @@
         <label for="b-days" class="b-on b-un">For how many days</label><input id="b-days" class="b-on b-un" type="number" min="1" value="1">
         <label for="b-from" class="b-on b-un">Daily hours (the box's clock)</label>
         <div class="b-on b-un" style="display:flex;gap:10px;align-items:center"><input id="b-from" type="time" aria-label="From">to<input id="b-to" type="time" aria-label="To"></div>
-        <label for="t-dummy">Dummy load or filtered antenna connected</label><input id="t-dummy" type="checkbox">
+        <label for="t-dummy">Dummy load or filtered antenna connected</label>
+        <div><input id="t-dummy" type="checkbox"> <span class="muted small">Sending into nothing can break the radio. Change the antenna only with the radio unplugged.</span></div>
       </form>
       <div class="err" id="arm-err" role="alert"></div>
       <div class="actions"><button class="primary" id="arm" onclick="arm()">Arm</button></div>
@@ -356,6 +358,10 @@ function freqHint() {
   const f = parseFreq(raw);
   const p = Number.isFinite(f) && f > 0 ? placement(f) : null;
   previewPlacement(p ? f : null, p);
+  // The HackRF's amplifier breaks easily on low bands; sdrdsp refuses it there too.
+  const from = state?.band_shape?.amp_from?.[device()?.driver] || 0;
+  $("t-amp").disabled = !!p && f < from;
+  $("t-amp-why").textContent = $("t-amp").disabled ? `stays off below ${mhz(from)}: it breaks easily there` : "";
   if (!raw.trim()) { el.textContent = ""; return; }
   if (!p) { el.textContent = "Not a frequency (e.g. 432.5 or 144.8M)"; el.style.color = "var(--fail)"; return; }
   let text = mhz(f);
@@ -636,7 +642,7 @@ function requestBody() {
   return {
     device: $("t-device").value, mode: $("t-mode").value, freq: $("t-freq").value.trim(),
     // Frequency goes as typed: sdrbox reads a plain 432.5 as MHz too.
-    gain: +$("t-gain").value, amp: $("t-amp").checked && !$("t-amp").hidden,
+    gain: +$("t-gain").value, amp: $("t-amp").checked && !$("t-amp").disabled && !!device()?.amp,
     text: $("t-text").value, aprs_text: $("t-aprs").value, packets: +$("t-packets").value || 1,
     recording: $("t-rec").value, dummy_load: $("t-dummy").checked, beacon: beaconBody(),
   };

@@ -43,6 +43,7 @@ GPSDO information (gpsd, kernel PPS, known USB devices) comes from gpsdo.py.
 
 from __future__ import annotations
 
+import argparse
 import contextlib
 import json
 import logging
@@ -658,7 +659,11 @@ def add_commands(sub) -> None:
         action="store_true",
         help="show the last reading of each radio and open none",
     )
-    p.add_argument("--config", help="stations file (default /etc/sdrbox/stations.yaml)")
+    p.add_argument(
+        "--config",
+        default=argparse.SUPPRESS,
+        help="stations file (default /etc/sdrbox/stations.yaml)",
+    )
     g = p.add_mutually_exclusive_group()
     g.add_argument(
         "--gpsd", metavar="HOST:PORT", help="gpsd to ask (default from the stations file)"

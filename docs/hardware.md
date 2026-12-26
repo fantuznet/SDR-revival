@@ -24,6 +24,8 @@ and [full-duplex RX/TX wiring](bladerf.md#full-duplex-rxtx-cabling).
 | HackRF One | 1 MHz–6 GHz | 8-bit, 2–20 MS/s, half duplex | yes, about −10…+15 dBm depending on band | ANT SMA, CLKIN/CLKOUT, micro-USB | [Great Scott Gadgets HackRF docs](https://hackrf.readthedocs.io/en/latest/hackrf_one.html) |
 | PortaPack + Mayhem | screen and controls on the HackRF | firmware | | | [Mayhem firmware](https://github.com/portapack-mayhem/mayhem-firmware) |
 
+The HackRF's amplifiers break easily: [what to avoid](transmit.md#do-not-break-the-hackrf).
+
 For pictures with a free licence (for slides, a wiki), search Wikimedia
 Commons, e.g. [HackRF One](https://commons.wikimedia.org/w/index.php?search=HackRF+One&title=Special:MediaSearch&type=image),
 and copy the author and licence line from the file page into

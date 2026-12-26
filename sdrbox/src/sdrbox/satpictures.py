@@ -33,6 +33,7 @@ Passes of amateur satellites go the same way, with other decoders: satsignals.py
 from __future__ import annotations
 
 import contextlib
+import functools
 import json
 import logging
 import os
@@ -173,6 +174,21 @@ def _files(note: dict | None) -> str:
     return "signals" if (note or {}).get("kind") == "signals" else "satdump"
 
 
+def _in_turn(fn: Callable) -> Callable:
+    """One at a time reads or replaces a pass.json: Windows does not replace an open file."""
+
+    @functools.wraps(fn)
+    def turn(*args):
+        with NOTES:
+            return fn(*args)
+
+    return turn
+
+
+NOTES = threading.Lock()
+
+
+@_in_turn
 def _read(path: Path) -> dict | None:
     """A pass.json, or None if it is not one of ours."""
     try:
@@ -183,6 +199,7 @@ def _read(path: Path) -> dict | None:
     return got if isinstance(got, dict) and got.get("id") == path.parent.name else None
 
 
+@_in_turn
 def _write(folder: Path, note: dict) -> None:
     tmp = folder / "pass.json.tmp"
     tmp.write_text(json.dumps(note, indent=1) + "\n", encoding="utf-8")
