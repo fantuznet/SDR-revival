@@ -65,6 +65,31 @@ def test_snapshot_before_and_after_the_background_work(tmp_path):
     assert (tmp_path / "swx" / "kp.json").is_file()
 
 
+def test_outlook_covers_the_bands_of_the_licence_country(tmp_path):
+    ext, c = _ext(tmp_path, sections={"licence": {"country": "us"}, "regions": ["CH"]})
+    ext.update_spacewx()
+    bands = c.get("/api/hamwx").json()["spacewx"]["bands"]
+    assert bands["rules"] == "United States"
+    assert next(r for r in bands["rows"] if r["band"] == "40 m")["edges"] == "7-7.3 MHz"
+
+
+@pytest.mark.parametrize(
+    "sections,want",
+    [
+        ({}, None),
+        ({"regions": ["FR"]}, "FR"),
+        ({"regions": ["FR"], "licence": {"country": "CH"}}, "CH"),
+        ({"regions": ["ITU2"]}, "ITU2"),
+        ({"regions": ["ITU2"], "licence": {"country": "BR"}}, "BR"),
+        ({"licence": {"country": "Swiss"}}, None),  # `sdrbox check` says so
+        ({"regions": ["nowhere"]}, None),
+        ({"licence": "CH"}, None),
+    ],
+)
+def test_planner_country(sections, want):
+    assert hamwx.planner_country(SimpleNamespace(sections=sections)) == want
+
+
 def test_no_location_uses_the_labelled_example_point(tmp_path):
     ext, c = _ext(tmp_path, location=None)
     ext.update_spacewx(offline_now=True)

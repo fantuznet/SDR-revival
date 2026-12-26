@@ -239,7 +239,7 @@
     const sun = `<tr><th class="age">sun</th>${(b.sun || []).map((e) => `<td title="Sun ${e}°" style="background:${e > 6 ? "#f5d76e" : e > -6 ? "#c58b4e" : "#2b3a55"}"></td>`).join("")}</tr>`;
     const rows = b.rows.map((r) => {
       const now = (b.now || {})[r.band] || {};
-      return `<tr><th class="small" title="${esc((now.why || []).join("; "))}">${esc(r.band)}</th>${r.scores.map((s, k) =>
+      return `<tr><th class="small" title="${esc([r.edges, ...(now.why || [])].filter(Boolean).join("; "))}">${esc(r.band)}</th>${r.scores.map((s, k) =>
         `<td title="${esc(r.band)} ${hrs[k].toLocaleTimeString([], {hour: "2-digit", minute: "2-digit"})}: ${s === null ? "?" : s.toFixed(2)}" style="background:${scoreColour(s)}"></td>`).join("")}</tr>`;
     }).join("");
     const muf = (b.muf || []).map((m) => `${m.km} km <b>${m.muf_mhz}</b> MHz (LUF ${m.luf_mhz})`).join(" · ");
@@ -248,6 +248,7 @@
     const iono = (sw.ionosonde || [])[0];
     return `<h3>Band outlook, next 24 h <span class="age">(local hours; green = open, from the planning model)</span></h3>
       <div style="overflow:auto"><table class="grid" style="width:auto;border-collapse:separate;border-spacing:1px">${head}${sun}${rows}</table></div>
+      ${b.rules ? `<div class="small muted" style="margin-top:4px">Amateur bands of ${esc(b.rules)}, all licence classes. ${esc((b.notes || []).join(" "))}</div>` : ""}
       <div class="small" style="margin-top:6px">MUF now: ${muf} · foF2 <b>${num(b.fof2_mhz, 1)}</b> MHz (${esc(b.fof2_source)})${iono ? ` · nearest ionosonde ${esc(iono.station)} ${iono.distance_km} km: foF2 ${iono.fof2} MHz, MUF(3000) ${num(iono.mufd, 1)} MHz at ${utc(iono.t)}` : ""}</div>
       ${best ? `<div class="small" style="margin-top:4px">Best openings:<ul style="margin:2px 0;padding-left:18px">${best}</ul></div>` : ""}`;
   }

@@ -831,6 +831,7 @@ def main(argv: list[str] | None = None) -> int:
     h.add_argument("--force", action="store_true", help="fetch every source now")
     h.add_argument("--from-dir", help="saved responses instead of the network")
     h.add_argument("--observatory", help="magnetic observatory code (default: nearest)")
+    h.add_argument("--country", help="ISO code whose amateur bands the outlook covers")
     g = sub.add_parser("pocsag")
     g.add_argument("input")
     g.add_argument("--freq", help="pager channel, if not the recording's centre")
@@ -943,7 +944,12 @@ def _answer(a) -> dict:
         out = reception(a)
     elif a.what == "hamwx":
         from . import spacewx
+        from .propagation import windows
 
+        try:
+            windows.country_bands(a.country)
+        except ValueError as exc:
+            raise PanelError(f"--country: {exc}") from None
         get = spacewx.fixture_getter(a.from_dir) if a.from_dir else None
         out = spacewx.tidy(
             spacewx.build(
@@ -954,6 +960,7 @@ def _answer(a) -> dict:
                 a.force,
                 get,
                 observatory=spacewx.default_observatory(a.observatory),
+                country=a.country,
             )
         )
     elif a.what == "rfmap-terrain":

@@ -8,6 +8,7 @@ python3 -m sdrdsp prop viewshed --lat 46.5 --lon 7.0 --radius 20k --tif cover.ti
 python3 -m sdrdsp prop reflectors 46.5,7.0,10 46.6,7.3,15 --freq 145M
 python3 -m sdrdsp prop tropo                                  # ducting forecast (context store)
 python3 -m sdrdsp prop windows --hours 48                     # when each ham band is likely open
+python3 -m sdrdsp prop windows --country US                   # with the bands of that country
 
 Positions are lat,lon[,metres above ground]. Terrain comes from
 $SDRDSP_DEM (default /var/lib/sdrbox/dem or ~/.cache/sdrdsp/dem); add
@@ -301,11 +302,22 @@ def cmd_prop(args) -> int:
     # windows
     lat, lon = site.resolve(args.lat, args.lon)
     start = windows._parse_time(args.start) if args.start else datetime.now(UTC)
-    rows = windows.plan(lat, lon, start, args.hours, _conditions(args))
+    try:
+        here = windows.country_bands(getattr(args, "country", None) or site.country())
+    except ValueError as exc:
+        print(f"--country: {exc}", file=sys.stderr)
+        return 2
+    rows = windows.plan(lat, lon, start, args.hours, _conditions(args), here.bands)
+    for note in here.notes:
+        print(f"note: {note}", file=sys.stderr)
     if args.all:
         _print([w.__dict__ | {"time": w.time.isoformat()} for w in rows])
     else:
-        _print({"advice_only": True, "best": windows.best(rows, args.min_score)})
+        # Not rounded: 5.3515 MHz is an edge, 5.351 is not.
+        edges = {b.name: b.edges_mhz for b in here.bands}
+        best = rounded(windows.best(rows, args.min_score))
+        res = {"advice_only": True, **here.as_dict(), "bands_mhz": edges, "best": best}
+        print(json.dumps(res, indent=2, ensure_ascii=False))
     return 0
 
 
@@ -353,6 +365,7 @@ def add_parser(sub) -> None:
     p.add_argument("--svg", help="profile: write a side view")
     p.add_argument("--tif", help="viewshed: write a GeoTIFF")
     p.add_argument("--context", help="context store folder (windows, tropo)")
+    p.add_argument("--country", metavar="CODE", help=f"windows: {site.COUNTRY_HELP}")
     p.add_argument("--hours", type=int, default=48)
     p.add_argument("--start", help="windows: ISO start time (default now)")
     p.add_argument("--f107", type=float, help="windows: override solar flux")

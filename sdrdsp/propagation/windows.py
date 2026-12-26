@@ -11,6 +11,9 @@ For each hour and band it combines:
             meteor showers, aurora when Kp is high
 
 into a score from 0 (closed) to 1 (wide open) and the reasons behind it.
+
+Which bands it looks at depends on the country: country_bands("FR") takes the
+edges from the country file, "CH,FR" what both countries allow.
 """
 
 from __future__ import annotations
@@ -23,7 +26,7 @@ from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 
 from ..units import parse_hz
-from . import hf
+from . import countrybands, hf
 
 BANDS_FILE = Path(__file__).with_name("bands.toml")
 
@@ -50,19 +53,78 @@ class Band:
     low: float
     high: float
     kind: str
+    # The parts that are open, when a country opens a band in pieces (60 m).
+    segments: tuple[tuple[float, float], ...] = ()
 
     @property
     def centre_mhz(self) -> float:
         return (self.low + self.high) / 2e6
 
+    @property
+    def edges_mhz(self) -> list[list[float]]:
+        return [[lo / 1e6, hi / 1e6] for lo, hi in self.segments or ((self.low, self.high),)]
 
-def load_bands(path=None) -> list[Band]:
+
+def load_bands(path=None, elsewhere: bool = False) -> list[Band]:
+    """The planner's own list; `elsewhere` adds bands that not every region has."""
     with Path(path or BANDS_FILE).open("rb") as fh:
         data = tomllib.load(fh)
     return [
         Band(b["name"], parse_hz(b["low"]), parse_hz(b["high"]), b.get("kind", "hf"))
         for b in data["band"]
+        if elsewhere or not b.get("elsewhere")
     ]
+
+
+@dataclass
+class CountryBands:
+    """The bands to advise on. `country` is None when nobody said where."""
+
+    bands: list[Band]
+    country: str | None = None  # as given: "FR", or "CH,FR" for what both allow
+    names: list[str] = field(default_factory=list)
+    notes: list[str] = field(default_factory=list)
+
+    def as_dict(self) -> dict:
+        if self.country is None:
+            return {}
+        return {"country": self.country, "rules": " and ".join(self.names), "notes": self.notes}
+
+
+NEAR = 0.08  # a segment belongs to the band whose middle is within 8 %
+
+
+def country_bands(country: str | None) -> CountryBands:
+    """The planner's bands with the edges of one country, or of what several allow.
+
+    ValueError when `country` is no ISO code. All licence classes of a country
+    count, so a novice licence may allow less.
+    """
+    codes = [c.strip().upper() for c in (country or "").split(",") if c.strip()]
+    if not codes:
+        return CountryBands(load_bands())
+    out = CountryBands([], ",".join(codes))
+    allowed = None
+    for code in codes:
+        r = countrybands.rules(code)
+        allowed = r.segments if allowed is None else countrybands.common(allowed, r.segments)
+        out.names.append(r.name)
+        if not r.known:
+            out.notes.append(
+                f"No band data for {code}: these are the bands of {r.name}. "
+                "The country may allow less, ask its regulator."
+            )
+    bands = load_bands(elsewhere=True)
+    parts: dict[str, list[tuple[float, float]]] = {}
+    for low, high in allowed or ():
+        mid = (low + high) / 2e6
+        band = min(bands, key=lambda b: abs(b.centre_mhz / mid - 1))
+        if abs(band.centre_mhz / mid - 1) <= NEAR:
+            parts.setdefault(band.name, []).append((low, high))
+    for b in bands:
+        if segs := parts.get(b.name):
+            out.bands.append(Band(b.name, segs[0][0], segs[-1][1], b.kind, tuple(segs)))
+    return out
 
 
 def _series_at(series: list[tuple[datetime, float]], when: datetime, default: float) -> float:
@@ -247,7 +309,7 @@ def _vhf(band: Band, when: datetime, lat, lon, cond: Conditions) -> Window:
 def plan(lat: float, lon: float, start: datetime, hours: int = 48, cond: Conditions | None = None,
          bands: list[Band] | None = None, step_h: int = 1) -> list[Window]:  # fmt: skip
     cond = cond or Conditions()
-    bands = bands or load_bands()
+    bands = load_bands() if bands is None else bands
     start = _parse_time(start).replace(minute=0, second=0, microsecond=0)
     out = []
     for h in range(0, hours, step_h):

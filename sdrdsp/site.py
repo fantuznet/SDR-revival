@@ -55,6 +55,19 @@ def from_stations(path=STATIONS) -> tuple[float, float] | None:
         return None
 
 
+def country(path=STATIONS) -> str | None:
+    """The `licence: country` of the stations file, which sdrbox checks."""
+    path = Path(path)
+    try:
+        import yaml
+
+        lic = (yaml.safe_load(path.read_text(encoding="utf-8")) or {}).get("licence")
+        code = lic.get("country")
+    except Exception:  # missing file, no PyYAML, broken YAML, no licence: not set
+        return None
+    return "NO" if code is False else str(code or "").strip().upper() or None  # NO is YAML's false
+
+
 def resolve(lat=None, lon=None, stations=STATIONS) -> tuple[float, float]:
     if lat is not None and lon is not None:
         return float(lat), float(lon)
@@ -73,3 +86,9 @@ def resolve(lat=None, lon=None, stations=STATIONS) -> tuple[float, float]:
 def add_arguments(p) -> None:
     p.add_argument("--lat", type=float, help="site latitude (default: stations file)")
     p.add_argument("--lon", type=float, help="site longitude")
+
+
+COUNTRY_HELP = (
+    "ISO code whose amateur bands count, or CH,FR for what both allow "
+    "(default: licence: country in the stations file, else IARU Region 1)"
+)

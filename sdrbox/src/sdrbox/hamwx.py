@@ -45,7 +45,7 @@ import time
 from pathlib import Path
 from typing import Any
 
-from . import hamdownlinks, hamlocal, regions
+from . import callprefixes, hamdownlinks, hamlocal, regions
 from .invent import PanelError, sdrdsp_json
 from .paths import native
 
@@ -109,6 +109,22 @@ def bands_for(config: Any) -> tuple[tuple[float, float, str], ...]:
     # ISM before 33 cm: they share 902-928 MHz, and sensors are what a box decodes.
     new = {"ism915": "ISM 915", "33cm": "33 cm", "1.25m": "1.25 m", "wxradio": "Weather radio"}
     return (*out, *((*changed[pid][2:], name) for pid, name in new.items() if changed.get(pid)))
+
+
+def planner_country(config: Any) -> str | None:
+    """Whose amateur bands the outlook covers: the licence's country, else the
+    first region's. None (the plan of Region 1) with a code that is no country's."""
+    if config is None:
+        return None
+    try:
+        lic = regions.licence(config)
+        plan = regions.plan(config)
+    except ValueError:  # `sdrbox check` says what is wrong
+        return None
+    code = lic["country"] if lic else plan.country
+    if code in callprefixes.KNOWN:
+        return code
+    return f"ITU{plan.itu_region}" if plan.itu_region != 1 else None
 
 
 def band_of(freq: float | None, table: tuple[tuple[float, float, str], ...] = BANDS) -> str:
@@ -281,6 +297,8 @@ def make_extension(args, config, manager):
             argv = ["hamwx", "--lat", str(lat), "--lon", str(lon), "--cache", str(cache_dir)]
             if observatory:
                 argv += ["--observatory", observatory]
+            if country := planner_country(getattr(manager, "config", None)):
+                argv += ["--country", country]
             if offline or offline_now:
                 argv.append("--offline")
             if force:
