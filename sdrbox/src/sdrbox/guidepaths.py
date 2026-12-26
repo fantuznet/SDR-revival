@@ -586,10 +586,28 @@ GOALS: tuple[Goal, ...] = (
                 check=see.history,
                 doc="network-watch.md#history-over-days",
             ),
+            Step(
+                "networks-calls",
+                "Hear a call of an amateur repeater",
+                "In Clear calls choose a radio, enter the frequency on which an amateur DMR repeater "
+                "near you sends, and press “Record”. For the sound the box needs a voice decoder: "
+                "the panel says how to add one. Then press “Play”.",
+                "The call stands in the list with its share of wrong bits: under 1 % is clean, over "
+                "5 % is hard to understand.",
+                "decode",
+                "p-clear-calls",
+                "calls",
+                needs="An amateur DMR repeater in reach, and a radio for its band",
+                check=see.amateur_call,
+                lack=see.no_uhf,
+                doc="clear-traffic.md#from-the-dashboard",
+            ),
         ),
         doc="network-watch.md",
-        note="The box reads only what a network says about itself. No voice, no messages, no "
-        "decryption. Check the law where you are before you keep or share even that.",
+        note="The network panels read only what a network says about itself: no voice, no "
+        "messages, no decryption. Clear calls is a job of its own. Without a switch it keeps "
+        "calls on the amateur bands only, and never an encrypted one. Check the law where you are "
+        "before you keep or share any of it.",
     ),
     Goal(
         "unattended",

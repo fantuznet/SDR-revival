@@ -37,6 +37,8 @@ from ..dmr.decoder import (
     classify,
 )
 from ..dmr.receiver import SPS, _discriminator
+from . import dmrdata
+from .texts import Text
 
 RATE = 48_000
 WINDOW_S = 2.4
@@ -127,12 +129,13 @@ class Call:
 class _Burst:
     time: float
     index: int  # number of its slot on the 30 ms grid
-    kind: str  # speech, header, terminator, encrypted, other
+    kind: str  # speech, header, terminator, encrypted, data, other
     speech: bytes = b""
     clear: bool | None = None  # what a header or terminator says
     part: tuple[int, np.ndarray] | None = None  # place and bits of an embedded link control
     colour: int | None = None
     mode: str = ""
+    block: tuple[int, np.ndarray, np.ndarray] | None = None  # of data: type, bits, soft bits
 
 
 STRONG, WEAK = 2, 1  # a checked header or terminator, and a link control of four bursts
@@ -145,6 +148,7 @@ class _Slot:
     def __init__(self):
         self.stats = {"encrypted": 0, "unconfirmed": 0}
         self.colour, self.mode = None, ""
+        self.data = dmrdata.Reader()
         self._reset()
 
     def _reset(self) -> None:
@@ -196,10 +200,16 @@ class _Slot:
                     self._word(says_clear(lc), WEAK, b.time)
             self.parts = []
 
-    def push(self, b: _Burst) -> Iterator[Call]:
+    def push(self, b: _Burst) -> Iterator[Call | Text]:
         yield from self.quiet(b.time)
         if b.colour is not None:
             self.colour, self.mode = b.colour, b.mode
+        if b.kind == "data":
+            for begun, form, text in self.data.push(*b.block, b.time):
+                yield Text(begun, None, self.colour, self.mode, text, form)
+            return
+        if b.kind in ("speech", "header"):
+            self.data.drop()
         if b.kind == "speech":
             if not self.encrypted:
                 self.waiting.append((b.time, b.speech))
@@ -256,7 +266,7 @@ class Channel:
     def now(self) -> float:
         return (self.at + len(self.iq)) / RATE
 
-    def push(self, iq: np.ndarray) -> Iterator[Call]:
+    def push(self, iq: np.ndarray) -> Iterator[Call | Text]:
         self.iq = np.concatenate([self.iq, iq.astype(np.complex64, copy=False)])
         window, hop = int(WINDOW_S * RATE), int(HOP_S * RATE)
         while len(self.iq) >= window:
@@ -264,33 +274,34 @@ class Channel:
             self.iq = self.iq[hop:]
             self.at += hop
 
-    def gap(self) -> Iterator[Call]:
+    def gap(self) -> Iterator[Call | Text]:
         """Samples were lost: what is under way ends here."""
         yield from self.end()
         self.iq = np.zeros(0, np.complex64)
         self.anchor = self.parity = None
         self.numbered = False
 
-    def end(self) -> Iterator[Call]:
+    def end(self) -> Iterator[Call | Text]:
         """The stream is over."""
         if len(self.iq) > 0.1 * RATE:
             yield from self._window(self.iq, 0.0)
         self.at += len(self.iq)
         self.iq = np.zeros(0, np.complex64)
         for i, slot in enumerate(self.slots):
+            slot.data.drop()
             yield from self._named(i, slot._finish())
 
     def stats(self) -> dict:
-        both = [s.stats for s in self.slots]
+        both = [s.stats | {"closed_data": s.data.left_closed} for s in self.slots]
         return {key: sum(s[key] for s in both) for key in both[0]}
 
-    def _named(self, parity: int, calls: Iterator[Call]) -> Iterator[Call]:
+    def _named(self, parity: int, calls: Iterator[Call | Text]) -> Iterator[Call | Text]:
         for call in calls:
             if self.numbered:
                 call.slot = str(1 + (parity + self.parity) % 2)
             yield call
 
-    def _window(self, iq: np.ndarray, edge: float) -> Iterator[Call]:
+    def _window(self, iq: np.ndarray, edge: float) -> Iterator[Call | Text]:
         begin, end = self.at / RATE, (self.at + len(iq)) / RATE - edge
         for b in sorted(self._bursts(iq, begin), key=lambda b: b.time):
             if self.read_to < b.time <= end:
@@ -347,8 +358,11 @@ class Channel:
                 burst.speech = np.packbits(b.hard[i, SPEECH]).tobytes()
                 if embedded[i] and (place := int(b.emb[i]) & 3):
                     burst.part = place, b.hard[i, EMBEDDED]
+            elif data_ok[i] and (kind := int(b.types[i]) & 15) in dmrdata.KINDS:
+                burst.kind = "data"
+                burst.block = kind, b.hard[i, INFO], b.soft[i, INFO]
             elif data_ok[i]:
-                self._block(int(b.types[i]) & 15, b.hard[i], burst)
+                self._block(kind, b.hard[i], burst)
             else:
                 continue
             out.append(burst)

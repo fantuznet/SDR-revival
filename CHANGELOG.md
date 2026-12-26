@@ -20,6 +20,19 @@ cut one: [docs/releasing.md](docs/releasing.md).
   answers. If no position is set, the box works out roughly where the antenna is, from the
   aircraft it hears ([docs/adsb.md](docs/adsb.md#what-the-antenna-misses),
   [#426](https://github.com/fantuznet/SDR-revival/issues/426)).
+- **Clear text messages of DMR and TETRA are kept too**, by the same job, with the same
+  permissions, in the same panel
+  ([docs/clear-traffic.md](docs/clear-traffic.md#which-text-messages)):
+  - DMR: the text services of Motorola and Vertex Standard radios and of the standard, short
+    data, and the short messages of a trunked network. TETRA: plain text messages, whole or in
+    pieces
+  - nothing encrypted is opened, and neither are positions, registrations or other data. A
+    text has no sender and no receiver, because their numbers are not read
+  - the text stays in its file. The message log only says that there was one, and texts from
+    outside the amateur bands are shown only to people who logged in to the dashboard
+
+  Tested on made-up signals, against dsd-fme and osmo-tetra. No text from the air has been
+  read yet.
 - **Clear TETRA calls can be recorded too** (`sdrdsp calls live RADIO --freq tetra:438.9M`,
   [docs/clear-traffic.md](docs/clear-traffic.md)), in the same job as DMR channels, with the
   same permissions and in the same panel:

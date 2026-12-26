@@ -9,6 +9,7 @@ from types import SimpleNamespace as NS
 
 import pytest
 from fastapi.testclient import TestClient
+from sdrbox.calls import Calls
 from sdrbox.cli import build_parser
 from sdrbox.config import DeviceSpec
 from sdrbox.guide import Guide
@@ -172,6 +173,34 @@ def test_three_checks_of_one_kind_say_how_well_you_point(tmp_path):
     checks.add(pointing.clean_check({"true": 90, "measured": 91, "by": "hand"}, NOW + 90))
     assert guidechecks.pointing_checked(b) == guidechecks.Found(
         True, "3 checks: 6° off on average, varying by 2°", NOW + 60
+    )
+
+
+def test_a_call_counts_only_from_an_amateur_band(built, tmp_path):
+    m, _ = built
+    b = box(calls=m.extensions["calls"])  # the demo's calls, one of them newer in test mode
+    got = guidechecks.amateur_call(b)
+    assert got.done and re.fullmatch(r"DMR call of 7 s with 0\.0 % wrong bits", got.said)
+    # A real box: files in the calls folder, and no program is started to read them.
+    calls = Calls(NS(settings=NS(data_dir=tmp_path, demo=False)), None)
+    calls.ask = None
+    b = box(calls=calls)
+    nothing = guidechecks.Found(False, "No call from an amateur band kept yet.")
+    assert guidechecks.amateur_call(b) == nothing
+    day = calls.folder / "2026-12-26"
+    day.mkdir(parents=True)
+
+    def keep(stem, kind):
+        about = {"system": "tetra", "seconds": 9.4, "error_rate": 0.031, "start": NOW}
+        (day / f"{stem}.json").write_text(json.dumps({**about, "allowed": {"kind": kind}}))
+
+    keep("190001-451.21250-1", "test")
+    (day / "190002-438.51250-1.json").write_text("{half")
+    (day / "notes.json").write_text("{}")
+    assert guidechecks.amateur_call(b) == nothing
+    keep("190000-438.90000-3", "amateur")
+    assert guidechecks.amateur_call(b) == guidechecks.Found(
+        True, "TETRA call of 9 s with 3.1 % wrong bits", NOW
     )
 
 

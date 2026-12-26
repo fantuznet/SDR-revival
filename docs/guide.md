@@ -15,7 +15,7 @@ sense.
 | **Find a transmitter with a Yagi** | Pick the signal, draw the antenna's pattern, test how well you point, first bearing, second bearing from another place, go there, all on the [Point page](pointing.md) | A directional antenna, a phone, a radio you can carry |
 | **Catch a weather satellite** | Position, antenna, timetable, [where it will fly](pointing.md#satellite), recording, [picture](satellite-pictures.md) | An antenna for 137 MHz, SatDump |
 | **Hear amateur satellites and the ISS** | Position, antenna, [which passes are worth it](amateur-satellites.md#which-passes-are-worth-it), where they fly, timetable, what they sent | An antenna for 435 to 438 MHz |
-| **Watch DMR and TETRA networks** | Self-test, one radio, [several radios](network-watch.md), read the result, [changes over days](network-watch.md#history-over-days) | A radio for 400 to 470 MHz |
+| **Watch DMR and TETRA networks** | Self-test, one radio, [several radios](network-watch.md), read the result, [changes over days](network-watch.md#history-over-days), hear a [clear call](clear-traffic.md) of an amateur repeater | A radio for 400 to 470 MHz |
 | **Let the box run by itself** | [Timetable](maintenance.md#schedules-on-a-box-left-alone), recovery, alerts, backup | A box that stays on |
 | **Try the tools without a radio** | An [experiment](inventions.md), a made-up network, a made-up noise map | Nothing |
 

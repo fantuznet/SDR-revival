@@ -55,7 +55,7 @@ def test_choosing_a_goal_is_in_the_address(guide, server):  # noqa: F811
     # No GPS clock in the demo, and no SatDump: said, with what it takes.
     expect(guide.locator('details[data-step="lock"]')).to_contain_text("No GPS clock found on USB")
     guide.locator('.gu-goal[href*="path=networks"]').click()
-    expect(guide.locator("#gu-note")).to_contain_text("No voice")
+    expect(guide.locator("#gu-note")).to_contain_text("no voice")
     guide.go_back()
     expect(guide.locator("#gu-title")).to_have_text("Calibrate the radios with a GPS clock")
 

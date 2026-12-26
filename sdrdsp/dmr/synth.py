@@ -7,8 +7,8 @@ or voice calls (header, privacy header if the call is flagged as encrypted,
 speech frames, terminator). Calls and the grants that send radios to them can be
 given a time. A mobile radio keys its transmitter for one slot only.
 
-Speech frames, data and addresses are random bits, or speech frames that the
-caller brings along. There is no vocoder and no cipher here, and nothing
+Speech frames, data and addresses are random bits, or speech frames and blocks of
+data that the caller brings along. There is no vocoder and no cipher here, and nothing
 transmits: the output is an array or a file.
 """
 
@@ -55,6 +55,7 @@ class Channel:
     calls_at: tuple[tuple[int, float, float], ...] = ()  # slot, first and last second
     trunking: str | None = None  # a vendor system instead of Tier III
     speech: tuple[bytes, ...] = ()  # 27 bytes per burst, over and over; else random bits
+    given_at: tuple[tuple[int, float, list], ...] = ()  # slot, second, (data type, 196 bits) each
 
     def __post_init__(self):
         if not 0 <= self.colour <= 15:
@@ -193,6 +194,9 @@ def _at_their_time(ch: Channel, slot: int, out: list, r: np.random.Generator) ->
         if where == slot:
             superframes = max(1, round((last - first) / (6 * BURST_S)))
             put(first, _voice_call(ch, False, r, superframes))
+    for where, second, given in ch.given_at:
+        if where == slot:
+            put(second, [_data_burst(kind, payload, ch) for kind, payload in given])
     if "control" in ch.slots and ch.slots[slot - 1] == "control":
         for second, channel, granted in ch.grants_at:
             block = _data_burst(link.CSBK, _checked(_grant(channel, granted, r), "csbk"), ch)
