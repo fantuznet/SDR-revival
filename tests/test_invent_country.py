@@ -74,7 +74,8 @@ def test_nothing_changes_without_a_country(name):
         ("US", "ism-census", 433.92), ("JP", "ism-census", 922.0), ("AU", "ism-census", 433.92),
         ("US", "trunk-id", 462.5625), ("BR", "tetra", 460.0), ("US", "dmr", 443.0),
         ("AU", "dmr", 438.8), ("ITU2", "sid", 0.024), ("NZ", "sid", 0.0198),
-        ("US", "talk-o-meter", 98.1), ("JP", "talk-o-meter", 80.0), ("US", "clocks", 10.0),
+        ("US", "talk-o-meter", 98.1), ("JP", "talk-o-meter", 80.0), ("JP", "fm-stations", 82.0), ("BR", "fm-stations", 98.0),
+        ("US", "clocks", 10.0),
     ],
 )  # fmt: skip
 def test_where_an_experiment_listens(tuned, country, name, mhz):

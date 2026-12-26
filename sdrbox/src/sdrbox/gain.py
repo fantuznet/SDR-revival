@@ -133,7 +133,7 @@ def where(st: Station, spec: DeviceSpec, config: Any = None) -> tuple[str, str, 
     """(band, band key, signal frequency, converter offset) of a station."""
     freq = station_freq(st, config)
     offset = int(st.offset or spec.upconverter or 0)
-    band = gainmodel.band_of(freq)
+    band = gainmodel.band_of(freq, regions.fm_band(config))
     path = gainmodel.path_tag(offset, station_settings(st, spec))
     return band, gainstore.band_key(band, path), freq, offset
 
@@ -871,7 +871,8 @@ class Gain(Extension):
             )
         offset = int(r.spec.upconverter or 0)
         settings = biastee.device_settings(r.spec, driver)
-        band = gainmodel.band_of(freq)
+        fm = regions.fm_band(m.config)
+        band = gainmodel.band_of(freq, fm)
         bkey = gainstore.band_key(band, gainmodel.path_tag(offset, settings))
         rungs = ladder_for(driver, policy)
         cands = candidates(driver, rungs)
@@ -889,7 +890,7 @@ class Gain(Extension):
             around=around,
             policy=policy,
             settings=settings,
-            band=gainmodel.band_range(band),
+            band=gainmodel.band_range(band, fm),
             scenario="busy" if simulate and band in ("fm", "dab", "ism433") else None,
         )
         for name in busy:
@@ -984,7 +985,7 @@ class Gain(Extension):
         except ValueError as exc:
             raise GainError(str(exc)) from None
         offset = int(r.spec.upconverter or 0)
-        band = gainmodel.band_of(freq)
+        band = gainmodel.band_of(freq, regions.fm_band(self.manager.config))
         bkey = gainstore.band_key(
             band, gainmodel.path_tag(offset, biastee.device_settings(r.spec, driver))
         )
@@ -1287,7 +1288,8 @@ def cmd_gain(args, out) -> int:
     policy = store.policy(conf.sections.get("autotune"))
     freq = float(parse_freq(args.freq))
     offset = int(r.spec.upconverter or 0)
-    band = gainmodel.band_of(freq)
+    fm = regions.fm_band(conf)
+    band = gainmodel.band_of(freq, fm)
     bkey = gainstore.band_key(
         band, gainmodel.path_tag(offset, biastee.device_settings(r.spec, driver))
     )
@@ -1318,7 +1320,7 @@ def cmd_gain(args, out) -> int:
         around=None,
         policy=policy,
         settings=biastee.device_settings(r.spec, driver),
-        band=gainmodel.band_range(band),
+        band=gainmodel.band_range(band, fm),
     )
     try:
         result = run_tune(

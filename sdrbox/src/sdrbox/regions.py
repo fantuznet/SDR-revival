@@ -64,6 +64,9 @@ class Region:
     presets: tuple[dict[str, str], ...] = ()
     # Built-in profiles that make no sense there (PMR446 in America).
     without: tuple[str, ...] = ()
+    # `without` and `profiles` for one country of a region (PMR446 in Japan).
+    without_in: dict[str, tuple[str, ...]] = field(default_factory=dict)
+    profiles_in: dict[str, dict[str, dict[str, Any]]] = field(default_factory=dict)
     # APRS frequency by ISO country code, "default" for the others.
     aprs: dict[str, int] = field(default_factory=dict)
     # De-emphasis of broadcast FM in microseconds, by country code in the same way.
@@ -120,6 +123,16 @@ def _deemphasis(value: Any) -> int:
     return value
 
 
+def _profiles(raw: Any) -> dict[str, dict[str, Any]]:
+    return {str(k): dict(v) for k, v in (raw or {}).items()}
+
+
+def _names(raw: Any) -> tuple[str, ...]:
+    if raw is not None and not isinstance(raw, list):
+        raise ValueError(f"without: want a list of profiles, not {raw!r}")
+    return tuple(str(p) for p in raw or ())
+
+
 def country_code(value: Any) -> str:
     """A country code as written; YAML reads a bare NO (Norway) as false."""
     return "NO" if value is False else str(value or "").strip().upper()
@@ -131,7 +144,8 @@ def _region(raw: Any, source: str) -> Region:
     code = str(raw["code"]).upper()
     try:
         links = tuple((str(a), str(b), str(c)) for a, b, c in raw.get("links") or ())
-        profiles = {str(k): dict(v) for k, v in (raw.get("profiles") or {}).items()}
+        # Quick starts by country, beside its `without` and `profiles`.
+        countries = {country_code(k): dict(v) for k, v in (raw.get("countries") or {}).items()}
         presets = tuple({str(k): str(v) for k, v in p.items()} for p in raw.get("presets") or ())
         return Region(
             code=code,
@@ -141,15 +155,17 @@ def _region(raw: Any, source: str) -> Region:
             links=links,
             notes=tuple(str(n) for n in raw.get("notes") or ()),
             tx=str(raw.get("tx", "")),
-            profiles=profiles,
+            without_in={k: _names(v.pop("without", None)) for k, v in countries.items()},
+            profiles_in={k: _profiles(v.pop("profiles", None)) for k, v in countries.items()},
+            profiles=_profiles(raw.get("profiles")),
             presets=presets,
-            without=tuple(str(p) for p in raw.get("without") or ()),
+            without=_names(raw.get("without")),
             aprs={str(k): parse_hz(v) for k, v in (raw.get("aprs") or {}).items()},
             deemphasis={str(k): _deemphasis(v) for k, v in (raw.get("deemphasis") or {}).items()},
             features={str(k): _feature(v) for k, v in (raw.get("features") or {}).items()},
             countries={
-                country_code(code): {str(k): _feature(v) for k, v in feats.items()}
-                for code, feats in (raw.get("countries") or {}).items()
+                code: {str(k): _feature(v) for k, v in feats.items()}
+                for code, feats in countries.items()
             },
             sensors={country_code(k): _sensors(v) for k, v in (raw.get("sensors") or {}).items()},
             source=source,
@@ -252,17 +268,18 @@ def profiles(config: Config, dirs: list[Path] | None = None) -> dict[str, dict[s
     p = plan(config, dirs)
     out: dict[str, dict[str, Any] | None] = {}
     for r in p.layers:
-        out.update(dict.fromkeys(r.without))
-        if hz := r.aprs.get(p.country or "", r.aprs.get("default")):
+        here = p.country or ""
+        out.update(dict.fromkeys((*r.without, *r.without_in.get(here, ()))))
+        if hz := r.aprs.get(here, r.aprs.get("default")):
             out["aprs"] = {
                 "name": f"APRS {hz / 1e6:.3f}",
                 "low": hz - 10_000,
                 "high": hz + 10_000,
                 "start_freq": hz,
             }
-        for pid, prof in r.profiles.items():
+        for pid, prof in (*r.profiles.items(), *r.profiles_in.get(here, {}).items()):
             out[pid] = {**(out.get(pid) or {}), **prof}
-        if band := r.sensors.get(p.country or ""):
+        if band := r.sensors.get(here):
             low, high, hz = band
             text = f"ISM / LoRa {low / 1e6:g}-{high / 1e6:g} MHz"
             pid = f"ism{_band_id(low)}"
@@ -279,6 +296,20 @@ def aprs_hz(config: Config) -> int:
         return parse_hz((profiles(config).get("aprs") or {}).get("start_freq", APRS_HZ))
     except ValueError:  # ConfigError is one
         return APRS_HZ
+
+
+def fm_band(config: Config | None) -> tuple[float, float]:
+    """Where broadcast FM is in the plan, in Hz: the edges of the profile `fm`. The
+    built-in ones with a mistake in `regions:`. sdrdsp/broadcastbands.py names the sources."""
+    from . import openwebrx
+
+    usual = openwebrx.CATALOGUE["fm"]
+    try:
+        here = (profiles(config).get("fm") if config is not None else None) or {}
+        low, high = (float(parse_hz(here.get(k, getattr(usual, k)))) for k in ("low", "high"))
+    except ValueError:  # ConfigError is one
+        return float(usual.low), float(usual.high)
+    return low, high
 
 
 def receiving(config: Config) -> dict[str, Any]:
@@ -490,6 +521,11 @@ def describe(r: Region) -> str:
         lines.append(f"  OpenWebRX+ profiles: {', '.join(sorted(r.profiles))}")
     if r.without:
         lines.append(f"  Left out there: {', '.join(r.without)}")
+    for code in sorted({*r.without_in, *r.profiles_in}):
+        if gone := r.without_in.get(code):
+            lines.append(f"  Left out in {code}: {', '.join(gone)}")
+        if other := r.profiles_in.get(code):
+            lines.append(f"  Other profiles in {code}: {', '.join(sorted(other))}")
     if r.presets:
         lines.append("  Suggested stations:")
         for p in r.presets:

@@ -101,6 +101,21 @@ def test_sdrbox_has_the_same_deemphasis():
             assert localbands.deemphasis_us(code) == by_country(table, code), code
 
 
+@pytest.mark.skipif(not REGIONS.is_dir(), reason="sdrbox is not beside sdrdsp")
+def test_sdrbox_takes_pmr446_away_in_the_same_countries():
+    from sdrdsp.countries import REGION_2, REGION_3
+
+    america, asia = plan("itu2"), plan("itu3")
+    assert "pmr446" in america["without"] and "pmr446" not in asia["without"]
+    gone = {c for c, row in asia["countries"].items() if "pmr446" in row.get("without", ())}
+    assert (
+        gone == {c for c in REGION_3 if localbands.pmr446(c) is False} == {"JP", "AU", "NZ", "CN"}
+    )
+    assert not any(localbands.pmr446(c) for c in REGION_2)
+    for code in gone:  # and the experiment says why
+        assert "PMR446" in asia["countries"][code]["invent-pmr446"]["never"]
+
+
 # ------------------------------------------------------------ the sound itself
 
 TONES = (400, 1000, 5000, 10000)

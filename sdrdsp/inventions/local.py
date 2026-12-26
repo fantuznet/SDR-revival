@@ -77,11 +77,19 @@ def _broadcast(country: str | None) -> tuple[float, str] | None:
     return None
 
 
+# The FM band ends at 99 MHz there (broadcastbands.py): none of Europe's slices fit.
+_JAPAN_FM: Freqs = [
+    (82e6, "the lower part of the FM band, which is 76-99 MHz there"),
+    (77.2e6, "76-78.4 MHz: the bottom of the band"),
+    (97.8e6, "96.6-99 MHz: the top of the band"),
+]
+
 # Where an invention listens when nobody says: (Hz, what is there), None as in Europe.
 _FIRST: dict[str, First] = {
     "band-music": lambda country: (
         (80e6, "a 2.5 MHz slice of the FM band there") if country == "JP" else None
     ),
+    "fm-stations": lambda country: _JAPAN_FM[0] if country == "JP" else None,
     "aprs": _aprs,
     "ism-census": _census,
     "trunk-id": _handhelds,
@@ -163,6 +171,8 @@ def freqs(name: str, table: Freqs, country: str | None) -> Freqs:
         return []
     if name == "clocks":
         return table + [_TIME[t] for t in _TIME_AT.get(country, ())]
+    if name == "fm-stations" and country == "JP":
+        return list(_JAPAN_FM)
     out = list(table)
     if name == "ism-census" and lb.region(country) != 1:
         # 868 MHz is Europe's; the band there instead, if a source has it.

@@ -412,8 +412,8 @@ to a band with another rate also costs about 6 seconds without a picture
 ([measured](airspy-report.md)); `rate: 2.5M` avoids it, with a narrower view. A band wider
 than that is covered around the start frequency, kept inside the band
 edges. On a radio that does 10 MS/s, `fm-low`, `fm` and `fm-high` together
-cover 87.5-108 MHz, and `airband` with `airband-high` and `acars` covers
-118-137 MHz; an RTL-SDR shows only a part of each. A profile can instead fix
+cover 87.5-108 MHz (in Brazil `fm-ext` adds the part from 76 MHz), and
+`airband` with `airband-high` and `acars` covers 118-137 MHz; an RTL-SDR shows only a part of each. A profile can instead fix
 `center` and `rate`. Any other key in a profile (`initial_squelch_level`,
 `waterfall_levels`, ...) is copied into OpenWebRX+ as it is.
 

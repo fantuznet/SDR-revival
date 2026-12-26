@@ -27,12 +27,12 @@ sdrbox setup                      # suggests regions for the saved position
 | Part | Effect |
 | --- | --- |
 | `profiles` | Added to the OpenWebRX+ catalogue, so stations can use them (`profiles: [radiosonde]`). A profile with the name of a built-in one changes only the fields it gives. Your own `openwebrx: profiles:` still win |
-| `without` | Built-in profiles that make no sense there, for example PMR446 in America |
+| `without` | A list of built-in profiles that make no sense there, for example PMR446 in America |
 | `aprs` | The APRS frequency by country code, `default` for the others |
 | `deemphasis` | The treble of broadcast FM, 50 or 75 µs, by country code in the same way |
 | `sensors` | The licence-free band for sensors below 1 GHz by country code: `low`, `high` and `freq`, where to listen first. It sets the ISM profile and the two quick starts for sensors |
 | `features` | Quick starts of the dashboard with another frequency or name. `null` takes one away, `never:` with a reason keeps it in the menu and says why it cannot work |
-| `countries` | The same as `features` for one country of a region, by country code |
+| `countries` | For one country of a region, by country code: quick starts as in `features`, and `without:` and `profiles:` as above. [An example](#one-country-of-a-region) |
 | `presets` | Suggested receive stations, shown by `sdrbox regions` |
 | `notes`, `links` | What receiving is allowed, and where the rules are |
 | `tx` | A note only. Transmit limits are never changed by a region |
@@ -82,7 +82,9 @@ regions you named:
 | 6 m | 50-52 MHz | 50-54 | 50-54 |
 | 2 m | 144-146 MHz | 144-148 | 144-148 |
 | 70 cm | 430-440 MHz | 420-450 | 430-440 |
-| Only there | 4 m, PMR446, 868 MHz | 1.25 m, 33 cm, 902-928 MHz | a sensor band per country, [below](#sensors-in-asia-and-the-pacific) |
+| Only there | 4 m, 868 MHz | 1.25 m, 33 cm, 902-928 MHz | a sensor band per country, [below](#sensors-in-asia-and-the-pacific) |
+| PMR446 | yes, made for Europe | no | yes, but not in Australia, China, Japan and New Zealand |
+| FM broadcast | 87.5-108 MHz | 87.5-108, Brazil 76-108 | 87-108, Japan 76-99 |
 | APRS | 144.800 MHz | 144.390, other in AR, BR, UY | 144.800, other in AU, CN, HK, ID, JP, MY, NZ, SG, TH, TW |
 | Medium wave steps | 9 kHz | 10 kHz | 9 kHz |
 | Airband steps | 8.33 kHz | 25 kHz | 25 kHz |
@@ -90,7 +92,8 @@ regions you named:
 The plan also reaches the quick starts (APRS, sensors below 1 GHz, the calling
 channels on 2 m and 70 cm, ACARS, [the experiments](inventions.md#in-another-country)),
 the noise check of the antenna survey, the
-band picker of the live spectrum and the band names on the Ham info panel. The
+band picker of the live spectrum, the band names on the Ham info panel, the
+finder of FM stations and the [gain](gain.md) kept for each band. The
 APRS frequency follows the country, so `licence: {country: JP}` alone gives
 144.660 MHz.
 
@@ -98,8 +101,31 @@ These edges are for listening. National limits are often narrower: what you
 may transmit on comes from the country data in
 `sdrdsp/countries/data/`, not from here.
 
+The FM bands and the countries without PMR446 are also in `sdrdsp`, with their
+sources (`sdrdsp/broadcastbands.py`, `sdrdsp/localbands.py`). Tests keep both
+sides equal. In Asia and the Pacific PMR446 is taken away only where a source
+names other handhelds. It exists in India and Vietnam, and for the other
+countries nobody here knows, so they keep it.
+
 A country without a region file works too. `licence: {country: CA}` is
 enough at home. A visitor there names the region: `regions: [ITU2]`.
+
+### One country of a region
+
+`countries:` in a region file changes the plan for one country and leaves its
+neighbours alone. This is what `itu3.yaml` says of Japan, shortened:
+
+```yaml
+countries:
+  JP:
+    without: [pmr446]                       # no such band there
+    profiles:
+      fm: {low: 76M, high: 99M, start_freq: 87.5M}
+    invent-band-music: {freq: 80M}          # a quick start
+```
+
+It counts when that country's frequencies do. With `regions: [ITU3]` and no
+country, only what the whole region shares does.
 
 ### Sensors in Asia and the Pacific
 

@@ -45,8 +45,8 @@ FM_ANYWHERE = (min(low for low, _ in FM.values()), 108.0)
 
 def fm_band(country: str | None) -> tuple[float, float]:
     """The FM band of a country in Hz. Without one Region 1's."""
-    code = whole(country) or ""
-    low, high = FM.get(code) or FM_REGION[region_of(code) if code else 1]
+    here = country or ""  # Guam is in Region 3, the rest of the USA in Region 2
+    low, high = FM.get(whole(here) or "") or FM_REGION[region_of(here)]
     return low * MHZ, high * MHZ
 
 

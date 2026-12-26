@@ -75,6 +75,14 @@ countries:
     invent-trunk-id: {freq: 462.5625M}   # FRS / GMRS channel 1
     invent-pmr446: {never: "PMR446 is a European service: FRS and GMRS on 462-467 MHz there"}
   CA: *frs
+  BR:
+    # FM broadcasting starts at 76 MHz (sdrdsp/broadcastbands.py has the source). A window is
+    # 10 MHz at most, so the band comes in four parts.
+    profiles:
+      fm-ext: {name: "FM broadcast 76-85", low: 76M, high: 85M, start_freq: 80.5M,
+               start_mod: wfm, tuning_step: 50000, group: broadcast}
+      fm-low: {name: "FM broadcast 84-93", low: 84M, high: 93M, start_freq: 88.5M}
+      fm:     {low: 76M, start_freq: 97M}
 presets:
   - {name: ADS-B aircraft, freq: 1090M, how: "decoder readsb"}
   - {name: APRS, freq: 144.39M, how: "decoder direwolf",

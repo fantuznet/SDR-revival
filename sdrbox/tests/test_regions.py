@@ -296,7 +296,7 @@ def test_openwebrx_gets_the_deemphasis_only_where_it_is_not_its_own():
 def test_region_3_and_visitors():
     p = openwebrx.section_for(conf(licence={"country": "AU"})).profiles
     assert p["2m"].high == 148_000_000 and p["80m"].high == 3_900_000 and "4m" not in p
-    assert "pmr446" in p  # sold in parts of Asia
+    assert "pmr446" not in p  # UHF CB there; parts of Asia have it (test_region_countries.py)
     # The first region decides, not the licence: a Swiss operator in Canada or at home.
     away = conf(regions=["ITU2"], licence={"country": "CH"})
     assert regions.plan(away).itu_region == 2 and regions.aprs_hz(away) == 144_390_000

@@ -1216,6 +1216,9 @@ says it without a position.
 | Other countries of Asia and the Pacific (ITU Region 3) | 87 to 108 MHz | [ITU](https://www.itu.int/en/ITU-R/terrestrial/broadcast/Pages/bands.aspx) |
 | Everywhere else | 87.5 to 108 MHz | the same |
 
+sdrbox takes the same bands for its FM profiles, the antenna survey and the band
+names ([regions.md](regions.md#the-band-plan-itu-regions-1-2-and-3)).
+
 A country can allow less than its region has. Stations that send no RDS are
 listed with their frequency and level only.
 

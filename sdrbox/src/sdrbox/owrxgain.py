@@ -50,9 +50,15 @@ def same(a: Any, b: Any) -> bool:
 class BandGains:
     """Pinned and tuned gains of the store, and what the bridge wrote of them."""
 
-    def __init__(self, store: gainstore.Store, policy: Callable[[], dict]):
+    def __init__(
+        self,
+        store: gainstore.Store,
+        policy: Callable[[], dict],
+        fm: Callable[[], tuple[float, float]] = lambda: gainmodel.FM_HZ,
+    ):
         self.store = store
         self.policy = policy
+        self.fm = fm  # where broadcast FM is in the station's country
 
     def setting(
         self, radio: str, driver: str, freqs: tuple, path: str, rate: float, start: Any
@@ -69,7 +75,8 @@ class BandGains:
         if driver not in gainmodel.DRIVERS or self.policy()["prelaunch"] == "off":
             return None
         # The 70 cm band opens inside the 433 MHz sensor band: its middle names it.
-        keys = [gainstore.band_key(gainmodel.band_of(freq), path) for freq in freqs]
+        fm = self.fm()
+        keys = [gainstore.band_key(gainmodel.band_of(freq, fm), path) for freq in freqs]
         found = [self.store.record(radio, key) for key in keys]
         rec = next((r for r in found if r.get("pin") or r.get("best")), {})
         if rec.get("pin"):

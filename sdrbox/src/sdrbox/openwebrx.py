@@ -1804,11 +1804,16 @@ def make_extension(args, config, manager) -> Bridge | None:
 
 
 def _band_gains(args, settings, config: Callable[[], Any]) -> owrxgain.BandGains:
+    from . import regions
     from .gain import store_path
     from .gainstore import Store
 
     store = Store(store_path(args, settings))
-    return owrxgain.BandGains(store, lambda: store.policy(config().sections.get("autotune")))
+    return owrxgain.BandGains(
+        store,
+        lambda: store.policy(config().sections.get("autotune")),
+        lambda: regions.fm_band(config()),
+    )
 
 
 def cmd_render(args, out) -> int:

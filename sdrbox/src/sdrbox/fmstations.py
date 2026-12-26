@@ -5,8 +5,7 @@ a slice of the FM band. Its results land in the message store, and this panel
 folds them into one row per station. Distant stations come first: a station
 from a thousand kilometres away is often gone within the hour.
 
-The band is that of the country in `regions:` or `licence:`. sdrdsp asks the box's
-position again, which says more exactly where it is.
+The band is that of the country the box receives in (regions.plan).
 
     GET  /api/fm?hours=24     radios, running finders, stations heard
     POST /api/fm/listen       {"device": "rtl", "freq": "98M"}
@@ -21,13 +20,7 @@ from . import callprefixes, location, monitors, regions
 from .units import parse_freq
 
 NAME = "fm-stations"  # the experiment
-DEFAULT_HZ = 98_000_000
-DEFAULT_IN = {"JP": 82_000_000}  # in the lower part of the band, which ends at 99 MHz
-# MHz. The same bands as sdrdsp/broadcastbands.py, which names the sources; a test
-# keeps them equal.
-BAND_REGION = {1: (87.5, 108.0), 2: (87.5, 108.0), 3: (87.0, 108.0)}
-BAND_IN = {"JP": (76.0, 99.0), "BR": (76.0, 108.0)}
-ANYWHERE = (76.0, 108.0)
+ANYWHERE = (76.0, 108.0)  # MHz, all that is FM in some country (regions.fm_band has each)
 MAX_STATIONS = 500
 SAID = ("name", "type", "transmitter", "km", "bearing_deg")  # a later scan may miss them
 
@@ -110,17 +103,24 @@ def country_of(config) -> str | None:
     return code if code in callprefixes.KNOWN else None
 
 
-def band(country: str | None) -> tuple[float, float]:
+def default_hz(config) -> int:
+    """Where the finder listens when nobody says."""
+    return round(regions.experiment_hz(config, NAME))
+
+
+def band(config) -> tuple[float, float]:
     """The FM band in MHz. Of a country nobody named, all that is FM anywhere."""
-    if country is None:
+    if country_of(config) is None:
         return ANYWHERE
-    return BAND_IN.get(country) or BAND_REGION[callprefixes.itu_region(country) or 1]
+    low, high = regions.fm_band(config)
+    return low / 1e6, high / 1e6
 
 
-def band_text(country: str | None) -> str:
+def band_text(config) -> str:
+    country = country_of(config)
     if country is None:
         return "The FM band runs from 87.5 to 108 MHz, in Japan and Brazil from 76 MHz."
-    low, high = band(country)
+    low, high = band(config)
     return f"The FM band runs from {low:g} to {high:g} MHz here ({country})."
 
 
@@ -133,18 +133,18 @@ def _told(config, country: str | None) -> dict | None:
     return {"country": country} if country and not known else None
 
 
-def _centre(value, country: str | None = None) -> int:
+def _centre(value, config) -> int:
     if value in ("", None):
-        return DEFAULT_IN.get(country, DEFAULT_HZ)
+        return default_hz(config)
     try:
         if not isinstance(value, (str, int, float)) or len(str(value)) > 32:
             raise ValueError
         hz = parse_freq(value)
     except (ValueError, OverflowError):
         raise ValueError("Use a frequency such as 98M.") from None
-    low, high = band(country)
+    low, high = band(config)
     if not low * 1e6 <= hz <= high * 1e6:
-        raise ValueError(band_text(country))
+        raise ValueError(band_text(config))
     return hz
 
 
@@ -167,12 +167,12 @@ def make_extension(args, config, manager):
                 hours = max(0.1, min(hours, monitors.MAX_HOURS))
                 store = getattr(manager, "message_store", None)
                 found = self.heard.read(store, hours, time.time()) if store is not None else {}
-                country = country_of(manager.config)
+                usual = default_hz(manager.config)
                 return {
-                    "default_hz": DEFAULT_IN.get(country, DEFAULT_HZ),
-                    "band": band_text(country),
+                    "default_hz": usual,
+                    "band": band_text(manager.config),
                     "receivers": monitors.receivers(manager, NAME),
-                    "running": monitors.running(manager, NAME, DEFAULT_HZ),
+                    "running": monitors.running(manager, NAME, usual),
                     "hours": hours,
                     "store": store is not None,
                     **{k: v for k, v in found.items() if k != "rows"},
@@ -183,7 +183,7 @@ def make_extension(args, config, manager):
             def listen(body: dict):
                 try:
                     country = country_of(manager.config)
-                    hz = _centre(body.get("freq"), country)
+                    hz = _centre(body.get("freq"), manager.config)
                 except ValueError as exc:
                     raise HTTPException(422, str(exc)) from None
                 options = _told(manager.config, country)
