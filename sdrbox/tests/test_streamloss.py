@@ -1,9 +1,13 @@
 """Lost samples reach the status, the metrics and the page. All of them made up."""
 
+import json
 import sys
+import time
 from pathlib import Path
 
 import pytest
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
 from helpers import PY, wait_for
 from sdrbox.commands import Settings
 from sdrbox.flowhealth import Watch
@@ -15,6 +19,7 @@ from sdrbox.processio import bounded_output_lines
 from sdrbox.supervisor import Supervisor
 
 from sdrbox import config as cfg
+from sdrbox import spectrum as sp
 from sdrbox import streamloss
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -155,3 +160,92 @@ def test_marks_and_words_about_the_same_loss_count_once(box):
     assert metrics.overflows == {"ism": 6}
     line(SAID.format("about 0.8 s of signal missing "))  # nobody counted it
     assert metrics.overflows == {"ism": 7}
+
+
+# --- the live spectrum -----------------------------------------------------------
+
+
+@pytest.fixture
+def lossy(box, monkeypatch):
+    """The real `sdrdsp spectrum` on a made-up radio that loses 0.41 s after each 0.41 s."""
+    m, metrics = box
+    monkeypatch.setenv("LOSSY_RADIO", "60:60")
+    ext = sp.SpectrumExtension(m, linger=0.2, simulate=False)
+    monkeypatch.setattr(ext, "_base", lambda: [PY, "-c", LAUNCH, "spectrum"])
+    ext.attach(m)
+    yield m, metrics, ext
+    ext.stop()
+
+
+LAUNCH = (
+    f"import sys; sys.path[:0] = [{str(ROOT)!r}, {str(ROOT / 'tests/fixtures/lossy_radio')!r}]; "
+    "from sdrdsp.__main__ import main; main()"
+)
+
+
+def test_a_lossy_radio_from_the_driver_to_the_status(lossy):
+    pytest.importorskip("numpy")
+    _m, metrics, ext = lossy
+    began = time.time()
+    feed, viewer = ext.open("device:rtl", {"freq": "100M", "rate": "2.4M"})
+    assert wait_for(lambda: feed.lost.get("overflows", 0) >= 2, 30), feed.done
+    now = ext.status()["feeds"][0]
+    assert now["overflows"] >= 2 and 0.3 < now["lost_s"] < 0.6 * now["overflows"]
+    assert began < now["lost_since"] < now["lost_last"] <= time.time() + 0.2
+    rows = []
+    while item := viewer.get(0):
+        rows.append(json.loads(item[1]))
+    assert rows[-1]["overflows"] >= 2 and rows[-1]["lost_first_t"] < rows[-1]["lost_last_t"]
+    assert wait_for(lambda: metrics.overflows.get("spectrum view", 0) >= 2)
+    assert metrics.status()["overflows"].keys() == {"spectrum view"}
+    warned = next(r for r in metrics.health() if r.check == "dropped samples")
+    assert (warned.device, warned.status) == ("spectrum view", "WARN")
+    assert 'sdrbox_stream_overflows_total{station="spectrum view"}' in metrics.render()
+    ext.close(feed, viewer)
+
+
+def fake_feed(box, rows):
+    """A feed whose child prints these rows."""
+    lines = [{"type": "start", "frequency": 1e8, "sample_rate": 2.4e6, "bins": 4, "fps": 10}]
+    lines += [{"type": "row", "min_db": -90, "max_db": -20, "data": "AAAA", **r} for r in rows]
+    text = "\n".join(map(json.dumps, lines))
+    ext = sp.SpectrumExtension(box[0], linger=0.2, simulate=False)
+    ext._base = lambda: [PY, "-c", f"print({text!r}, flush=True); import time; time.sleep(30)"]
+    return ext
+
+
+def test_the_stream_and_the_status_say_what_was_lost(box):
+    ext = fake_feed(box, [{"t": 1.0, "overflows": 0}, {"t": 2.0, "overflows": 3, "lost_s": 1.25,
+                                                       "lost_first_t": 1.2, "lost_last_t": 1.9}])  # fmt: skip
+    app = FastAPI()
+    ext.routes(app)
+    try:
+        with TestClient(app) as client:
+            feed, viewer = ext.open("device:rtl", {})
+            assert wait_for(lambda: feed.rows == 2)
+            status = client.get("/api/spectrum").json()["feeds"][0]
+            assert status["overflows"] == 3 and status["lost_s"] == 1.25
+            assert status["lost_last"] - status["lost_since"] == pytest.approx(0.7, abs=0.11)
+            seen = [viewer.get(1) for _ in range(3)]
+            assert json.loads(seen[2][1])["overflows"] == 3
+            assert box[1].overflows == {"spectrum view": 3}
+            ext.close(feed, viewer)
+    finally:
+        ext.stop()
+
+
+@pytest.mark.parametrize(
+    "row",
+    [{"overflows": None}, {"overflows": -1}, {"overflows": "7"}, {"overflows": True},
+     {"overflows": 2, "lost_first_t": "x"}, {"overflows": 2, "lost_first_t": 1e999}, {}],
+)  # fmt: skip
+def test_a_row_that_says_nonsense_ends_nothing(box, row):
+    ext = fake_feed(box, [{"t": 1.0, **row}, {"t": 2.0}])
+    try:
+        feed, viewer = ext.open("device:rtl", {})
+        assert wait_for(lambda: feed.rows == 2) and feed.done is None
+        assert feed.lost in ({}, {"overflows": 2})
+        json.dumps(ext.status(), allow_nan=False)
+        ext.close(feed, viewer)
+    finally:
+        ext.stop()
