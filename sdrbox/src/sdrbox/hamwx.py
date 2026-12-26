@@ -9,6 +9,8 @@ What a radio amateur checks before (and while) operating, on one card:
     upcoming satellite passes                            orbital elements (sgp4)
     decodes per band and hour, ADS-B aircraft,           the message store and the
     WSPR spots per band, APRS stations                   WSPR / APRS logs
+    repeaters and beacons around the box                 HearHam, ÖVSV and CSV lists
+    HF beacons sending now                               sdrdsp.beacons, from the clock
     references (band plans, rules, services)             static/hamwx.js
 
 The regular snapshot never waits on external services. A background thread
@@ -18,6 +20,7 @@ out the latest snapshot at once with the time each part was made. With no
 network the panel shows the cached copy and says how old it is.
 
     GET  /api/hamwx            the latest snapshot
+    GET  /api/hamwx/repeaters.csv       the nearby repeaters for CHIRP
     POST /api/hamwx/refresh    refresh weather (at most once a minute)
     POST /api/hamwx/downlinks/{norad}   optional SatNOGS DB lookup for a listed pass
 
@@ -358,9 +361,10 @@ def make_extension(args, config, manager):
 
         # -- API ------------------------------------------------------------
         def snapshot(self) -> dict:
+            now = time.time()
             with self.lock:
                 return {
-                    "now": time.time(),
+                    "now": now,
                     "has_location": self.location() is not None,
                     "point": list(self.point()),
                     "spacewx": self.spacewx,
@@ -370,6 +374,7 @@ def make_extension(args, config, manager):
                     "stats": self.stats,
                     "radio": self.radio,
                     "nearby": self.nearby,
+                    "beacons": hamlocal.hf_beacons(self.location(), now),
                     "can_lookup_downlinks": allow_lookup,
                     "stats_at": self.stats_at or None,
                     "passes": self.passes,
@@ -380,10 +385,21 @@ def make_extension(args, config, manager):
 
         def routes(self, app):
             from fastapi import HTTPException
+            from fastapi.responses import Response
 
             @app.get("/api/hamwx")
             def hamwx():
                 return self.snapshot()
+
+            @app.get("/api/hamwx/repeaters.csv")
+            def repeaters_csv():
+                with self.lock:
+                    sites = (self.nearby or {}).get("sites") or []
+                return Response(
+                    hamlocal.chirp_csv(sites),
+                    media_type="text/csv",
+                    headers={"Content-Disposition": 'attachment; filename="repeaters-chirp.csv"'},
+                )
 
             @app.post("/api/hamwx/downlinks/{norad}")
             def downlinks(norad: int):

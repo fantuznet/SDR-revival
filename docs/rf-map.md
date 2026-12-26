@@ -307,6 +307,7 @@ the dashboard does not see it: getting the data from the panel avoids that.
 2. Choose **Download HearHam** for a single download or **Enable daily
    updates** to keep the directory current. Enabling downloads a copy if
    the box has none or the previous download is at least 24 hours old.
+   On a map in or near Austria the same buttons appear for the ÖVSV's list.
 3. The map immediately plots entries in the selected square. Try **All
    bands** and a larger radius if the area looks empty. Selecting an output
    updates the map frequency. The map can show sites without any terrain,
@@ -322,8 +323,19 @@ The provider sees the box's public network address. Coordinates, map
 bounds, callsign searches and local logs stay on the box for this lookup.
 Moving the map or changing the station position reuses the saved data.
 Positions are approximate. The box keeps the callsign, location, output
-frequency and mode for public entries marked operational with no listed
-restriction. Only reception at your site can establish what you can hear.
+and input frequency, tones, DMR colour code and mode for public entries
+marked operational with no listed restriction. Only reception at your site
+can establish what you can hear.
+
+The Austrian society ÖVSV publishes its
+[repeater database](https://repeater.oevsv.at/) through an
+[open interface](https://github.com/oevsv/repeater-db), under CC BY 4.0. The
+box fetches its two lists whole, transmitters and places, and keeps the active
+voice repeaters and beacons. Sysops and comments are not kept. For Austria it
+is the better list, so a HearHam entry with the same callsign and output
+within 20 km of an ÖVSV one is left out. Which other national lists allow
+this, and which do not, is in
+[ham-info.md](ham-info.md#where-the-lists-come-from-by-country).
 
 Daily updates are off by default. Once enabled, the dashboard service
 checks for a due download after a restart and refreshes the cache even
@@ -334,7 +346,10 @@ per hour. If a connection times out, resets or loses its route before a
 response arrives, it retries once within the same 45-second limit.
 **Stop daily updates** keeps the offline copy. **Forget
 HearHam** stops updates and removes that copy. Neither changes your
-manual entries, OpenStreetMap areas or survey readings.
+manual entries, OpenStreetMap areas or survey readings. The ÖVSV's list has
+its own switch and its own hour (`GET` and
+`POST /api/rfmap/hearham?action=refresh|enable|disable|forget`,
+the same with `oevsv`).
 
 ### OpenStreetMap and local directories
 
@@ -345,18 +360,35 @@ record an explicit `communication:amateur_radio:repeater:frequency_out`.
 The map uses this output where the units are clear. Sites tagged only as
 amateur radio locations stay visible with an unknown output. The map
 never infers a receive channel from a mast frequency or a repeater input.
+For a site with a single output it also reads the documented
+[`:shift`, `:ctcss`, `:dcs` and `:toneburst`](https://wiki.openstreetmap.org/wiki/Key:communication:amateur_radio:repeater)
+tags. A site tagged `communication:amateur_radio:beacon` is shown as a beacon
+without a frequency, because no tag for that is documented.
 
 Open **HAM repeaters and sites → Import repeater CSV…** to add a local
 club or regulator directory that you have permission to use. Supply the
 **output** frequency heard by the receiver, in MHz. Use a UTF-8 file
 with a header, decimal degrees and optional mode. Here is a fictional
-two-band example.
+example with two bands and a beacon.
 
 ```csv
-callsign,lat,lon,freq_mhz,mode
-TEST-1,46.51,7.01,145.625,FM
-TEST-1,46.51,7.01,439.500,DMR
+callsign,lat,lon,freq_mhz,mode,shift_mhz,tone,cc,kind
+TEST-1,46.51,7.01,145.625,FM,-0.6,88.5,,
+TEST-1,46.51,7.01,439.500,DMR,-7.6,,1,
+TEST-2/B,46.60,7.20,10368.900,CW,,,,beacon
 ```
+
+These columns are optional, and an empty cell means unknown:
+
+| Column | Content |
+| --- | --- |
+| `mode` | text of up to 24 characters |
+| `shift_mhz` | input minus output, with its sign (also `offset_mhz`) |
+| `input_mhz` | the input itself, instead of a shift (also `rx_mhz`) |
+| `tone` | what opens it: CTCSS in Hz, `D023N` or `D023I` for DCS, `1750` for a tone burst (also `ctcss`) |
+| `tone_out` | the tone that the repeater sends |
+| `cc` | DMR colour code, 0 to 15 (also `color_code`) |
+| `kind` | `beacon` for a beacon, which may be up to 250 GHz; else empty or `repeater` |
 
 The CLI equivalent is `sdrdsp rfmap import repeaters sites.csv`.
 The limit is 2 MiB per file and 10,000 listings after merging. A bad
@@ -365,7 +397,7 @@ on callsign, output frequency and coordinates rounded to five decimal
 places. **Kept areas → Forget** removes the imported directory.
 OpenStreetMap data stays with the downloaded area. When the callsign,
 output and rounded coordinates match, your CSV takes precedence, then
-OpenStreetMap, then HearHam. Different outputs at a shared site stay separate.
+OpenStreetMap, then the ÖVSV, then HearHam. Different outputs at a shared site stay separate.
 
 - Diamonds show up to 256 listings inside the map square. In dense
   areas, exact matches have priority, then the closest remaining sites.
