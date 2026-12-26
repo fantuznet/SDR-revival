@@ -3,7 +3,7 @@
 // across the next border (or in any country with a rule file). Shows only; the
 // transmit check in sdrdsp reads the same tables and has the last word.
 (() => {
-  const {api} = sdrbox;
+  const {api, units} = sdrbox;
   const box = document.createElement("div");
   box.innerHTML = `<h2>Rules where you stand <span class="sub">bands and power by country, and across the border</span></h2>
     <div class="card" id="cr-card" style="overflow-wrap:anywhere">
@@ -40,17 +40,18 @@
     const [unit, name] = low >= 1e10 ? [1e9, "GHz"] : low >= 6e6 ? [1e6, "MHz"] : [1e3, "kHz"];
     return `${+(low / unit).toPrecision(10)}–${+(high / unit).toPrecision(10)} ${name}`;
   }
-  // "120 W PEP, Morse only, up to 2.7 kHz wide"; a dash where nothing is allowed.
+  const away = (km) => units.dist(km, km < 10 ? 1 : 0);
+  // "120 W PEP, Morse only, up to 2.7 kHz wide"; "1 W ERP (1.64 W EIRP)" next to a side that counts EIRP.
   function side(s) {
     if (!s) return "not allowed";
     const only = s.modes.length < 3 ? `, ${s.modes.map((m) => MODES[m] || m).join(" and ")} only` : "";
-    return s.power.replace(" unstated", "") + only + (s.width ? `, up to ${s.width / 1e3} kHz wide` : "");
+    return s.power.replace(" unstated", "") + (s.as_eirp ? ` (${s.as_eirp})` : "") + only + (s.width ? `, up to ${s.width / 1e3} kHz wide` : "");
   }
   const KIND = {"only here": "fail", "only there": "ok", "less there": "warn", "more there": "", power: "", signals: "warn", same: ""};
 
   function pick(rules) {
     const near = rules.across, sel = $("to"), was = sel.value;
-    const options = near.map((x) => [x.country, `${x.name}, ${x.km < 10 ? x.km.toFixed(1) : Math.round(x.km)} km`]);
+    const options = near.map((x) => [x.country, `${x.name}, ${away(x.km)}`]);
     const seen = new Set([...near.map((x) => x.country), rules.rules?.country]);
     for (const [code, name] of Object.entries(rules.countries)) if (!seen.has(code)) options.push([code, name]);
     const words = JSON.stringify(options);
@@ -68,7 +69,7 @@
     $("table").replaceChildren();
     $("empty").textContent = "";
     if (!there) return;
-    if (there.km != null) text.append(`${there.name} starts ${there.km < 10 ? there.km.toFixed(1) : Math.round(there.km)} km to the ${COMPASS[Math.round(there.bearing / 45) % 8]}. `);
+    if (there.km != null) text.append(`${there.name} starts ${away(there.km)} to the ${COMPASS[Math.round(there.bearing / 45) % 8]}. `);
     if (!there.allowed) { text.append(strong(`No transmitting there with this licence: ${there.why}`)); return; }
     text.append(there.prefix ? "There you are " : "There you are at home, as ", strong(call(there.prefix, there.needs_district)), `. ${there.note}`);
     const rows = there.bands.filter((b) => !$("diff").checked || b.kind !== "same");
@@ -88,7 +89,7 @@
     here.replaceChildren(); warn.replaceChildren();
     if (!r) return;
     const place = r.where?.country ? r.where.name : r.where ? "At sea" : `${r.home_name} (home)`;
-    here.append(strong(place), ` · licence ${r.licence} (${r.licence_name})`);
+    here.append(strong(place), r.locator ? `, ${r.locator}` : "", ` · licence ${r.licence} (${r.licence_name})`);
     if (r.allowed) here.append(" · on the air as ", strong(call(r.prefix, r.needs_district, r.prefixes)));
     if (r.visitor_note) warn.append(`${r.visitor_note} Only what your licence at home and ${place} both allow can be sent.`);
     const notes = [];

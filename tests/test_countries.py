@@ -590,6 +590,32 @@ def test_report_across_the_border(stand):
     json.dumps(doc)
     text = report.as_text(doc)
     assert "allowed here, not there" in text and "5351.5 - 5366.5 kHz" in text
+    assert "less power there (1 W ERP (1.64 W EIRP) / 1 W EIRP)" in text
+    assert doc["locator"] == "JN36be" and "in Switzerland, JN36be" in text
+    miles = report.as_text(doc, "miles")
+    assert "km away" in text and "mi away" in miles and " km " not in miles
+
+
+def test_erp_and_eirp_side_by_side():
+    here, there = bands.limits("CH-HB9", None), bands.limits("CH-HB9", locate(*ANNEMASSE))
+    rows = {r["low"]: r for r in report.compare(here, there)}
+    lf = rows[135_700]  # 1 W ERP in Switzerland, 1 W EIRP in France
+    assert lf["here"]["power"] == "1 W ERP" and lf["here"]["as_eirp"] == "1.64 W EIRP"
+    assert lf["there"]["power"] == "1 W EIRP" and "as_eirp" not in lf["there"]
+    # Never for the transmitter's own power, nor where both sides say it the same way.
+    for r in rows.values():
+        kinds = {s["power"].split()[-1] for s in (r["here"], r["there"]) if s}
+        for s in filter(None, (r["here"], r["there"])):
+            assert ("as_eirp" in s) == (kinds == {"ERP", "EIRP"} and s["power"].endswith(" ERP"))
+    assert all("as_eirp" not in (r["here"] or {}) for r in report.compare(here, here))
+
+
+@pytest.mark.parametrize(
+    "erp, eirp",
+    [("1 W ERP", "1.64 W EIRP"), ("5 W ERP", "8.2 W EIRP"), ("1000 W ERP", "1640 W EIRP")],
+)
+def test_as_eirp(erp, eirp):
+    assert report.as_eirp(erp) == eirp
 
 
 def test_report_where_transmitting_is_not_allowed():
@@ -613,6 +639,27 @@ def test_report_compares_with_a_country_far_away_and_sees_a_gps_elsewhere():
     assert not report.here_json(*GENEVA, fix=GENEVA)["fix"]["elsewhere"]
     with pytest.raises(countries.CountryError):
         report.here_json(*GENEVA, to="JP")
+
+
+def test_country_command_with_a_locator_and_units(capsys, monkeypatch):
+    from sdrdsp.__main__ import main
+
+    main(["country", "--locator", "JN36be", "--licence", "CH-HB9", "--json"])
+    doc = json.loads(capsys.readouterr().out)
+    assert doc["where"]["country"] == "CH" and doc["locator"] == "JN36be"
+    at = ["country", "--locator", "JN36be", "--licence", "CH-HB9"]
+    main([*at, "--units", "miles"])
+    miles = capsys.readouterr().out
+    assert " mi away" in miles
+    monkeypatch.setattr(site, "units", lambda: "miles")
+    main(at)
+    assert capsys.readouterr().out == miles
+
+
+def test_no_position_no_locator(monkeypatch):
+    monkeypatch.setattr(site, "saved", lambda: None)
+    doc = report.here_json(licence="CH-HB9")
+    assert "locator" not in doc and "no position saved" in report.as_text(doc)
 
 
 def test_country_command(capsys, stand):

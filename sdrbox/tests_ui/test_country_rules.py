@@ -26,7 +26,7 @@ def test_the_rules_here_and_across_the_border(page, server):  # noqa: F811
     with standing(server, {"lat": 46.204, "lon": 6.143}):
         page.goto(server["url"] + "/ham")
         here = page.locator("#cr-here")
-        expect(here).to_contain_text("Switzerland · licence CH-HB9", timeout=20000)
+        expect(here).to_contain_text("Switzerland, JN36be · licence CH-HB9", timeout=20000)
         expect(here).to_contain_text("on the air as HB9GUS")
         expect(page.locator("#cr-there")).to_contain_text("France starts")
         expect(page.locator("#cr-there")).to_contain_text("There you are F/HB9GUS")

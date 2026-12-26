@@ -6,7 +6,7 @@
 // place. The box works out where the bearings cross, and lists what else it
 // saw near that frequency: hunter catches, decodes, TDOA fixes (foxhunt.py).
 (() => {
-  const {esc, api} = sdrbox;
+  const {esc, api, units} = sdrbox;
   const box = document.createElement("div");
   box.innerHTML = `<h2>Fox hunt <span class="sub">find a hidden transmitter: level meter, bearings, where they cross</span></h2>
     <div class="card">
@@ -230,7 +230,7 @@
     const scale = low === high ? `${low} dB` :
       `${low} to ${high} dB ${colours.map((c) => `<span style="color:${c}" aria-hidden="true">■</span>`).join("")}`;
     $("fx-scale").innerHTML = `${last.freq / 1e6} MHz · ${esc(last.radio || "radio unknown")} · ${bw}
-      <div>${points.length} reading${points.length === 1 ? "" : "s"} · highest level per ${(extent * cell / 140).toFixed(1)} m cell · ${scale}</div>`;
+      <div>${points.length} reading${points.length === 1 ? "" : "s"} · highest level per ${units.tall(extent * cell / 140, 1)} cell · ${scale}</div>`;
     let svg = "";
     for (const {x, y, p} of cells.values()) {
       const fraction = low === high ? 0.5 : (p.level - low) / (high - low);
@@ -273,7 +273,7 @@
     let ext = Math.max(50, ...m.map(([x, y]) => Math.max(Math.abs(x), Math.abs(y)))) * 1.25;
     if (est) ext = Math.max(ext, est.spread_m * 1.2);
     const P = ([x, y]) => [150 + x / ext * 140, 150 - y / ext * 140];
-    const scale = ext >= 2000 ? `${(ext / 1000).toFixed(1)} km` : `${Math.round(ext)} m`;
+    const scale = ext >= 2000 ? units.dist(ext / 1000, 1) : units.tall(ext);
     const caption = `<text x="6" y="294" font-size="10" style="fill:var(--muted)">edge ≈ ${scale} · north up</text>`;
     if (heat) return heatmap(pts, (p) => P(xy(p.lat, p.lon)), ext) + caption;
     const rise = (r) => r.level !== undefined && r.floor !== undefined ? r.level - r.floor : 0;
@@ -307,8 +307,8 @@
     const e = view.estimate, s = view.strongest;
     let est = "";
     if (e && e.ok) {
-      est = `<b>Fox about here:</b> ${e.lat.toFixed(5)}, ${e.lon.toFixed(5)} · ${e.lines} bearings, lines within ±${e.spread_m} m` +
-        (view.from_box ? ` · ${view.from_box.km} km from the box at ${view.from_box.bearing}°` : "") +
+      est = `<b>Fox about here:</b> ${e.lat.toFixed(5)}, ${e.lon.toFixed(5)} · ${e.lines} bearings, lines within ±${units.tall(e.spread_m)}` +
+        (view.from_box ? ` · ${units.dist(view.from_box.km)} from the box at ${view.from_box.bearing}°` : "") +
         (e.why ? `<div class="warn-text">${esc(e.why)}</div>` : "");
     } else if (e) est = `<span class="warn-text">${esc(e.why)}</span>`;
     else est = `<span class="muted">Two bearings from different places give a crossing.</span>`;
@@ -325,7 +325,7 @@
           <td>${i + 1}</td><td class="small">${when(r.time)}</td><td>${r.level ?? ""}</td>
           <td>${r.level !== undefined && r.floor !== undefined ? "+" + (r.level - r.floor).toFixed(1) : ""}</td>
           <td>${r.bearing ?? ""}</td>
-          <td class="small">${r.lat !== undefined ? `${r.lat.toFixed(4)}, ${r.lon.toFixed(4)}` : ""}${r.to_estimate_m !== undefined ? ` <span class="muted">${r.to_estimate_m} m to fox</span>` : ""}${r.note ? ` · ${esc(r.note)}` : ""}</td>
+          <td class="small">${r.lat !== undefined ? `${r.lat.toFixed(4)}, ${r.lon.toFixed(4)}` : ""}${r.to_estimate_m !== undefined ? ` <span class="muted">${units.tall(r.to_estimate_m)} to fox</span>` : ""}${r.note ? ` · ${esc(r.note)}` : ""}</td>
           <td><button class="small" data-forget="${i}" title="Forget this reading">×</button></td></tr>`).join("")
       : `<tr><td class="empty">No readings in hunt “${esc(view.hunt)}” yet: start the meter, point the antenna, and press Mark.</td></tr>`);
     $("fx-export").innerHTML = rows.length
@@ -339,7 +339,7 @@
     if (rel.decodes.length) parts.push(`<b>Decoded senders</b><ul style="margin:2px 0;padding-left:18px">${rel.decodes.map((t) =>
       `<li><a href="/track?focus=${encodeURIComponent(t.kind + ":" + t.ident)}#p-tracks">${esc(t.kind)} ${esc(t.ident)}</a> ${esc(t.label || "")} ${(t.freq / 1e6).toFixed(4)} MHz, last ${when(t.last)}</li>`).join("")}</ul>`);
     if (rel.tdoa.length) parts.push(`<b>TDOA fixes</b><ul style="margin:2px 0;padding-left:18px">${rel.tdoa.map((f) =>
-      `<li>${when(f.time)} ${Number(f.lat).toFixed(5)}, ${Number(f.lon).toFixed(5)}${f.sigma_m ? ` ±${Math.round(f.sigma_m)} m` : ""}</li>`).join("")}</ul>`);
+      `<li>${when(f.time)} ${Number(f.lat).toFixed(5)}, ${Number(f.lon).toFixed(5)}${f.sigma_m ? ` ±${units.tall(f.sigma_m)}` : ""}</li>`).join("")}</ul>`);
     $("fx-related").innerHTML = parts.join("") || `<div class="empty">Nothing else near ${(rows[rows.length - 1].freq / 1e6).toFixed(4)} MHz since the hunt began.</div>`;
   }
 

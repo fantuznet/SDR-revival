@@ -49,6 +49,7 @@ import time
 from datetime import UTC, datetime
 from pathlib import Path
 
+from . import site
 from .devices import DEVICES, parse_spec
 from .units import fmt_hz, parse_hz
 
@@ -653,7 +654,7 @@ def cmd_country(args):
         doc = country_json(code) if code else here_json(*at)
     except (CountryError, TxNotAllowed, ValueError) as exc:
         raise SystemExit(str(exc)) from None
-    print(json.dumps(doc) if args.json else as_text(doc))
+    print(json.dumps(doc) if args.json else as_text(doc, args.units or site.units()))
 
 
 # ------------------------------------------------------------------ parser
@@ -975,9 +976,9 @@ def build_parser() -> argparse.ArgumentParser:
         "country", help="amateur bands, power and visitors' rules here, or of a country"
     )
     country.add_argument("code", nargs="?", help="e.g. FR; left out: where the station stands")
-    country.add_argument("--lat", type=float, help="another position than the saved one")
-    country.add_argument("--lon", type=float)
+    site.add_arguments(country)
     country.add_argument("--licence", help="e.g. CH-HB9 (default: the TX band file's)")
+    site.add_units(country)
     country.add_argument("--json", action="store_true")
     country.set_defaults(fn=cmd_country)
     return p

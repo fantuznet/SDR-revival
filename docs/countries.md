@@ -23,8 +23,29 @@ regulator's pages are what count.
 python3 -m sdrdsp country                 # here, and what changes across the next border
 python3 -m sdrdsp country FR              # everything known about France, with its sources
 python3 -m sdrdsp country --lat 45.81 --lon 9.09     # the rules in Como
+python3 -m sdrdsp country --locator JN45nt           # the same, by locator
+python3 -m sdrdsp country --units miles              # the way to the border in miles
 python3 -m sdrdsp country --licence CH-HB3 --json
 ```
+
+The panel and the command name the locator of the position too:
+"Switzerland, JN36be". Distances are in km or miles, as
+[the dashboard](dashboard.md#kilometres-or-miles) shows them.
+
+## Power: PEP, ERP and EIRP
+
+Regulators count power in three ways:
+
+- **PEP** is what the transmitter gives. The antenna does not matter.
+- **ERP** is what leaves the antenna, compared with a dipole.
+- **EIRP** is the same compared with an antenna that sends evenly in all
+  directions. 1 W ERP is 1.64 W EIRP.
+
+Where one country says ERP and the other EIRP, the panel shows the
+regulator's own value first and the converted one after it:
+`1 W ERP (1.64 W EIRP)` next to `1 W EIRP`. "Less power there" is worked out
+the same way. PEP is never converted, because that needs the gain of your
+antenna.
 
 ## At home and abroad
 
