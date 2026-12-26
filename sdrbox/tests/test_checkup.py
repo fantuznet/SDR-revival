@@ -183,7 +183,7 @@ def make(tmp_path, monkeypatch=None, runner=None, *, busy=(), demo=False, bias=F
 
     manager = SimpleNamespace(
         log=log, resolved=resolved, stop_station=stop,
-        start_station=lambda name: log.append(("start", name)),
+        give_back=lambda name: log.append(("start", name)),
         settings=SimpleNamespace(demo=demo, data_dir=tmp_path),
         config=SimpleNamespace(
             stations_for=lambda name: [SimpleNamespace(name="aircraft", freq=1090e6, extra={}, settings={})], devices={}, stations={"aircraft": 1}
@@ -310,7 +310,7 @@ def test_the_plan_names_who_gave_the_radio_back(tmp_path):
 
     seen = []
     box = make(tmp_path, busy=["rtl"])
-    box.m.start_station = lambda name: seen.append(origin.current().text())
+    box.m.give_back = lambda name: seen.append(origin.current().text())
     run(box, take_over=True)
     assert seen == ["given back after the station check-up"]
 

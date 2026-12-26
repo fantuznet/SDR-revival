@@ -68,6 +68,9 @@ class Manager:
         # Recovery may retry an unavailable station we tried to start at
         # boot. With serve --no-autostart this remains empty.
         self.boot_stations: set[str] = set()
+        # Stations that made room for a run, a transmission or a check, and could not
+        # get their radio back because it was away: recovery starts them when it is there.
+        self.owed: set[str] = set()
         # Radios that are on USB and answer nothing: name -> why and what to do.
         # And who has a radio that stations gave up on: name -> program (refwatch.py).
         self.silent: dict[str, str] = {}
@@ -249,7 +252,10 @@ class Manager:
             if self.planned(device) is not None:
                 return False  # the schedule tries again itself (scheduler.py)
             old = self.supervisor.get(name)
-            if old is None:
+            if name in self.owed:
+                if old is not None and old.missing:
+                    return False
+            elif old is None:
                 if name not in self.boot_stations:
                     return False
             elif old.state != "failed" or not old.restart or old.missing:
@@ -379,9 +385,31 @@ class Manager:
         self.freed.discard(st.device)
         self.stopped.discard(st.name)
         who = origin.current()
+        self.owed.discard(st.name)
+        if who.kind in origin.ASKS:
+            self._forget_owed(st.device)  # somebody chose what runs here now
         if who.kind not in origin.PUTS_BACK or st.name not in self.started_by:
             self.started_by[st.name] = who
         return job
+
+    def _forget_owed(self, device: str) -> None:
+        for name in list(self.owed):
+            st = self.station(name)
+            if st is None or st.device == device:
+                self.owed.discard(name)
+
+    def owe(self, name: str) -> None:
+        """Its radio is away: recovery starts the station when it is there again."""
+        self.stopped.discard(name)  # whoever made it pause did not mean for good
+        self.owed.add(name)
+
+    def give_back(self, name: str) -> Job:
+        """Start again what made room, now or when its radio is there again."""
+        try:
+            return self.start_station(name)
+        except Exception:
+            self.owe(name)
+            raise
 
     def check_command(self, conf: Config, name: str) -> None:
         """Raise commands.CommandError (a ValueError) when station `name` of
@@ -413,6 +441,7 @@ class Manager:
             if self.station(name) is None:
                 raise StationError(f"unknown station {name!r}")
             self.stopped.add(name)
+            self.owed.discard(name)
             job = self._stop_job(name)
             if job is not None and job.state == "failed":
                 # Acknowledge the failure without losing the exit code or log.
@@ -439,7 +468,10 @@ class Manager:
                     job = self.supervisor.get(name)
                     if job is not None and job.state == "stopped":
                         return f"{name} was stopped by hand, nothing restored"
-                    active = self.supervisor.active_on(self.device_key(device))
+                    try:
+                        active = self.supervisor.active_on(self.device_key(device))
+                    except StationError:
+                        active = []  # unplugged: nothing runs on it
                     if active and active[0].name != name:
                         return f"{device} now runs {active[0].name}, leaving it"
                     self.stop_station(name)
@@ -451,7 +483,10 @@ class Manager:
                     return f"{end}, {previous} was stopped meanwhile, {device} idle"
                 elif previous:
                     with origin.by("back", origin.current().name or name):
-                        self.start_station(previous)
+                        try:
+                            self.give_back(previous)
+                        except Exception as exc:
+                            return f"{end}, {previous} waits for {device}: {exc}"
                     return f"{end}, restored {previous} on {device}"
             except Exception as exc:
                 return f"could not finish {name} on {device}: {exc}"
@@ -470,6 +505,7 @@ class Manager:
                 if q.device == device_name:
                     del self.quick[n]
             self.freed.add(device_name)
+            self._forget_owed(device_name)
         for n in stopped:
             self.emit("stopped", station=n)
         return stopped

@@ -563,16 +563,22 @@ class Autopilot:
             tail = list(job.log)[-1:] or ["no output"]
             out[name] = (st.device, f"failed: {tail[0]}")
         claimed = {d for d, _ in out.values()} | set(self.runs) | scheduled
+
+        def free(name: str, dev: str) -> bool:
+            r = m.resolved.get(dev)
+            runs = r is not None and r.device is not None and r.device.key in busy
+            return not (name in stopped or dev in freed or dev in claimed or runs)
+
+        for name in sorted(getattr(m, "owed", ())):
+            st = m.station(name)
+            if st is not None and not st.manual_only and free(name, st.device):
+                out[name] = (st.device, "made room, and its radio was away afterwards")
+                claimed.add(st.device)
         for dev in m.config.devices:
             st = m.config.autostart_station(dev)
             if st is None or st.name not in m.boot_stations:
                 continue
-            if st.name in jobs or st.name in stopped or dev in freed:
-                continue
-            if dev in claimed:
-                continue
-            r = m.resolved.get(dev)
-            if r is not None and r.device is not None and r.device.key in busy:
+            if st.name in jobs or not free(st.name, dev):
                 continue
             out[st.name] = (dev, "start at boot: not running (radio missing at boot?)")
         return out

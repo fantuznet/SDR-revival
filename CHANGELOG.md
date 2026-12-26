@@ -340,6 +340,19 @@ cut one: [docs/releasing.md](docs/releasing.md).
   is now started again every 30 seconds while its window is open, at most 20 times. A run that
   somebody ended says "cut short", by whom and after how long. A radio goes back to the station
   that had it, also when two runs follow each other, or a rule and a run.
+- **A station that made room comes back also when its radio was unplugged meanwhile**, after a
+  planned run, a rule, a transmission or a check-up. Before, it stayed off until somebody
+  started it.
+- **A radio that you use yourself during a transmission.** The TX guard pauses the receive
+  radios near a transmission and starts their stations again afterwards. It also took a
+  radio back from a program that you had started on it in the meantime. That program stays
+  now, the paused station stays stopped, and the record of the transmission, the audit log
+  and `sdrdsp tx-test` name both. All other stations come back as before
+  ([docs/transmit.md](docs/transmit.md#the-tx-guard-and-the-radio),
+  [#442](https://github.com/fantuznet/SDR-revival/issues/442)).
+- **`sdrbox backup` says what went wrong.** With a full disk, or a file that got shorter
+  while it was read, the message was about an "unsafe restore parent". It names the file and
+  the reason now ([#442](https://github.com/fantuznet/SDR-revival/issues/442)).
 
 ## [0.24.0] - 2026-12-26
 

@@ -599,7 +599,7 @@ class Checkup(Extension):
             self.manager.stopped.discard(station)
         elif not self._taken and not self._jobs(name):
             with origin.by("back", "the station check-up"):
-                self.manager.start_station(station)
+                self.manager.give_back(station)
 
     def cancel(self) -> None:
         with self._lock:
