@@ -114,7 +114,7 @@
     const freq = own ? Math.round(+$("cu-own").value * 1e6) : +$("cu-freq").value;
     if (!freq) { $("cu-status").textContent = "Give a frequency in MHz."; return; }
     mine = true;
-    ask("/api/checkup/run", {method: "POST", json: {device: $("cu-radio").value, freq,
+    ask("/api/checkup/run", {method: "POST", json: {device: $("cu-radio").value, receiver_id: radio()?.receiver_id, freq,
       take_over: !$("cu-pause-label").hidden && $("cu-pause").checked,
       confirm_dc: !$("cu-dc-label").hidden && $("cu-dc").checked}});
   });

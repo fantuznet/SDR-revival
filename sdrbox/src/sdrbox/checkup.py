@@ -11,7 +11,7 @@ directions, and says in plain words what it means and what to do.
     sdrbox checkup --last
 
     GET  /api/checkup            radios, frequencies, the check that runs, results, coverage
-    POST /api/checkup/run        {"device", "freq", "take_over"}: start one, about 20 seconds
+    POST /api/checkup/run        {"device", "freq", "take_over"}: start one, half a minute
     POST /api/checkup/cancel     stop it
 
 A check needs the radio for itself. With `take_over` its station pauses and goes on
@@ -194,11 +194,12 @@ def advise(row: dict, clock: str = "internal") -> list[dict]:
         hits = len(comb["found"])
         sure = "Carriers sit" if verdict == "yes" else "It may be that carriers sit"
         own = clock == "external" and abs(comb["ppm"]) < 1.0
+        weak = share < SOME_PCT and not on
         off = "" if abs(comb["ppm"]) < 1.0 else (
             f" They are all off by {comb['ppm']:+.0f} ppm, which is the error of this radio's own crystal."
         )  # fmt: skip
         say(
-            "warn" if verdict == "yes" and not own else "info",
+            "warn" if verdict == "yes" and not own and not weak else "info",
             f"{sure} on the multiples of {name}: {hits} of {len(comb['looked_at'])} looked at."
             f"{off} "
             + (
@@ -206,9 +207,11 @@ def advise(row: dict, clock: str = "internal") -> list[dict]:
                 "nothing. Take the reference's cable off the radio, plug its USB in again, and "
                 "check once more: what stays comes through the antenna."
                 if own
-                else "So a reference clock leaks into the antenna. What helped before: a short, "
-                "shielded USB cable to the clock or another supply for it, the clock and its "
-                "cables away from the antenna and its cable, ferrites on them."
+                else "So a reference clock leaks into the antenna. "
+                + ("It is weak here, and can be stronger on other bands. " if weak else "")
+                + "What helped before: a short, shielded USB cable to the clock or another supply "
+                "for it, the clock and its cables away from the antenna and its cable, ferrites "
+                "on them."
             ),
         )
     elif verdict == "no":
@@ -243,8 +246,8 @@ def advise(row: dict, clock: str = "internal") -> list[dict]:
     if inside:
         say(
             "info",
-            f"{len(inside)} weaker or stronger lines come from the radio itself: they move along with "
-            "its tuning. No work on the antenna changes them."
+            f"{len(inside)} lines come from the radio itself: they move along with its tuning. "
+            "No work on the antenna changes them."
             if len(inside) > 1
             else "1 line comes from the radio itself: it moves along with its tuning. No work on the "
             "antenna changes it.",
@@ -359,6 +362,15 @@ def finish(row: dict, results: Results, clock: str) -> dict:
     return row
 
 
+def options(r: Any, config: Any) -> dict[str, str]:
+    """The driver's settings for this radio, with its antenna power said either way: a program
+    before may have left it on."""
+    out = biastee.device_settings(r.spec, r.device.driver)
+    if biastee.controllable(r.device.driver, r.device, r.spec, config):
+        out.update(biastee.soapy_setting(r.device.driver, bool(r.spec.bias_tee)))
+    return out
+
+
 def command(target: str, freq: float, gain: float, settings: dict[str, str]) -> list[str]:
     from .calibration import _prefix
 
@@ -468,6 +480,9 @@ class Checkup(Extension):
             if not (rx["take_over"] and body.get("take_over") is True):
                 raise CheckupError(f"{name}: {rx['why']}")
             pause = [j.name for j in self._jobs(name)]
+        # What the person saw and agreed to must still be so.
+        if ("receiver_id" in body or rx["bias"]) and body.get("receiver_id") != rx["receiver_id"]:
+            raise CheckupError("the radio or its station changed: look at the panel again")
         if rx["bias"] and body.get("confirm_dc") is not True:
             raise CheckupError(
                 f"{name} powers its antenna. Confirm that what is connected takes DC power", 422
@@ -529,9 +544,7 @@ class Checkup(Extension):
                             raise CheckupError(f"{name} is busy: {exc}") from None
                         time.sleep(0.2)
                 target = f"{r.device.driver}:serial={r.device.serial}"
-                settings = biastee.device_settings(r.spec, r.device.driver)
-                if rx["bias_control"]:
-                    settings.update(biastee.soapy_setting(r.device.driver, bool(rx["bias"])))
+                settings = options(r, getattr(self.manager, "config", None))
             code, text = self.runner(command(target, freq, rx["gain"], settings), TIMEOUT_S)
             if self._cancel.is_set():
                 raise CheckupError("cancelled")
@@ -669,10 +682,10 @@ def cmd_checkup(args: Any, out: Any = None, runner: Callable | None = None) -> i
         out.write(
             f"{args.device} powers its antenna during the check, as the stations file says.\n"
         )
-    settings = biastee.device_settings(r.spec, r.device.driver)
+    settings = {} if args.simulate else options(r, conf)
     gain = NOISE_GAIN.get(r.device.driver, 20.0) if args.gain is None else args.gain
     target = "simulate" if args.simulate else f"{r.device.driver}:serial={r.device.serial}"
-    argv = command(target, freq, gain, {} if args.simulate else settings)
+    argv = command(target, freq, gain, settings)
     _, said = (runner or bench.run)(argv, TIMEOUT_S)
     try:
         row = read_row(said)

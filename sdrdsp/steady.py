@@ -125,7 +125,8 @@ def level(iq: np.ndarray, looks: np.ndarray, rate: float, bits: int | None) -> d
     if bits is not None:
         # The noise of rounding to `bits`, spread over the whole rate.
         own = 2 * (2.0 ** (1 - bits)) ** 2 / 12 / rate
-        out["adc_limited"] = _db(floor * SIZE / rate) < _db(own) + ADC_MARGIN_DB
+        # A strong signal that clips presses the noise down: then this says nothing.
+        out["adc_limited"] = clip < 0.01 and _db(floor * SIZE / rate) < _db(own) + ADC_MARGIN_DB
     return out
 
 
@@ -368,7 +369,7 @@ def cmd_steady(args) -> int:
                 )
             return data
 
-    if not 2 * SIZE <= SAMPLES or not 2e5 <= rate <= 2e7:
+    if not 2e5 <= rate <= 2e7:
         raise ValueError("choose a rate between 200 kS/s and 20 MS/s")
     row = measure(grab, freq, rate, bits=bits, reference=reference, able=able, own=own)
     row = {"event": "steady", "freq": freq, "rate": rate, "gain": gain, **row}
