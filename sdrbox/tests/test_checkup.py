@@ -3,6 +3,7 @@
 import argparse
 import io
 import json
+import sys
 import threading
 import time
 from types import SimpleNamespace
@@ -397,8 +398,6 @@ def test_one_at_a_time_and_cancel(tmp_path):
 
 
 def test_cancel_ends_the_program(tmp_path):
-    import sys
-
     box = make(tmp_path)
     got = []
     argv = [sys.executable, "-c", "import time; time.sleep(60)"]
@@ -414,7 +413,9 @@ def test_cancel_ends_the_program(tmp_path):
         box.ext._run(argv, 60)
 
 
-def test_the_demo_measures_a_made_up_radio(tmp_path):
+def test_the_demo_measures_a_made_up_radio(tmp_path, monkeypatch):
+    # sdrdsp runs with the interpreter of the tests, which has numpy.
+    monkeypatch.setenv("SDRBOX_SDRDSP_PYTHON", sys.executable)
     box = make(tmp_path, demo=True)
     box.ext.runner = box.ext._run
     assert run(box).status_code == 200
