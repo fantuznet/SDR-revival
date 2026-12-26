@@ -184,7 +184,7 @@ def test_one_wrong_bit_is_repaired_but_starts_no_aircraft():
     assert not sky.aircraft
     sky.add(t, adsb.Frame(0, good, 0.1, 0x4B1800))
     sky.add(t, frame)
-    assert sky.aircraft[0x4B1800].messages == 2
+    assert sky.aircraft[0x4B1800].messages == 3
 
 
 def test_two_repaired_frames_with_one_address_start_an_aircraft():
@@ -197,6 +197,25 @@ def test_two_repaired_frames_with_one_address_start_an_aircraft():
     assert not sky.aircraft  # another address each time, or too long ago
     sky.add(100, frame(0x4B1802))
     assert list(sky.aircraft) == [0x4B1802]
+    assert sky.aircraft[0x4B1802].messages == 2
+
+
+def test_the_first_repaired_frame_counts_once_the_aircraft_is_sure():
+    def frame(feet, odd, repaired):
+        msg = modes.encode_position(0x4B1800, 47.0, 8.0, feet, odd)
+        return adsb.Frame(0, msg, 0.1, 0x4B1800, repaired)
+
+    sky = adsb.Sky()
+    sky.add(0.0, frame(30000, 0, 2))
+    assert not sky.aircraft
+    sky.add(4.0, frame(30100, 1, 0))
+    [row] = sky.report(4.0, 4.0)["aircraft"]
+    assert row["messages"] == 2 and row["lat"] == pytest.approx(47.0, abs=1e-3)
+    assert row["alt_baro"] == 30100
+    sky = adsb.Sky()
+    sky.add(0.0, frame(8000, 0, 2))  # a wrong repair: no aircraft climbs like that
+    sky.add(4.0, frame(30100, 1, 0))
+    assert sky.aircraft[0x4B1800].messages == 1
 
 
 def test_a_wrong_repair_moves_no_aircraft():

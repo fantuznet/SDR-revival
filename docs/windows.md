@@ -212,8 +212,8 @@ receivers work as usual.
 - **Wrong bits** are looked for among those where pulse and pause were almost equal: up to
   three, and up to four in messages of an aircraft that the antenna heard in the last
   minute, because its address is no guess then. What a repaired message says counts only if
-  it fits the aircraft: the address must be known or come twice, and the altitude and
-  position must be near the last ones.
+  it fits the aircraft: the address must be known or come twice (the first one is kept and
+  counts then too), and the altitude and position must be near the last ones.
 - **Answers to radars** carry no address of their own, so they count for known aircraft only.
   One whose altitude or squawk is far from the last one counts when it comes twice. A
   repaired one must say what the aircraft said before.

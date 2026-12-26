@@ -800,6 +800,12 @@ def squawk(code: int) -> str:
     return "".join(str(4 * hi + 2 * mid + lo) for hi, mid, lo in digits)
 
 
+def squitter_altitude(msg: bytes) -> int | None:
+    if modes.df(msg) not in SQUITTER or not 9 <= modes.typecode(msg) <= 18:
+        return None
+    return altitude12((msg[5] << 4) | (msg[6] >> 4))
+
+
 def velocity(msg: bytes) -> dict:
     """gs, track and baro_rate of a type 19 squitter; airspeed and heading instead
     of the first two when the aircraft sends those."""
@@ -852,7 +858,8 @@ class Sky:
         self.aircraft: dict[int, Aircraft] = {}
         self.messages = 0
         self._tracker = modes.Tracker()
-        self._maybe: dict[int, float] = {}  # addresses of repaired frames, and when
+        # The last repaired frame of each unknown address, and when it came:
+        self._maybe: dict[int, tuple[float, Frame]] = {}
 
     def known(self, now: float) -> list[int]:
         return [a.address for a in self.aircraft.values() if now - a.named < KNOWN_S]
@@ -863,9 +870,14 @@ class Sky:
         if plane is None:
             if kind in MASKED or not frame.address:
                 return
-            if frame.repaired and not self._again(frame.address, t):
+            before = self._before(frame, t)
+            if frame.repaired and not before:
                 return
             plane = self.aircraft[frame.address] = Aircraft(frame.address)
+            if before and self._near_or_none(before[1].msg, msg, t - before[0]):
+                self.add(*before)
+                self.add(t, frame)
+                return
         elif (frame.repaired > 1 and not self._fits(plane, t, msg)) or (
             kind in MASKED and not self._believed(plane, t, msg, frame.repaired)
         ):
@@ -883,20 +895,24 @@ class Sky:
         elif kind in SQUITTER:
             self._squitter(plane, t, msg, frame.repaired)
 
-    def _again(self, address: int, t: float) -> bool:
-        """A repaired frame can be noise that came close. Not two with the same address."""
-        self._maybe = {a: at for a, at in self._maybe.items() if t - at < KNOWN_S}
-        before, self._maybe[address] = address in self._maybe, t
+    def _before(self, frame: Frame, t: float) -> tuple[float, Frame] | None:
+        """The repaired frame that came lately from this unknown address. One can be noise
+        that came close, so it is kept until another frame has the same address."""
+        self._maybe = {a: kept for a, kept in self._maybe.items() if t - kept[0] < KNOWN_S}
+        before = self._maybe.pop(frame.address, None)
+        if before is None and frame.repaired:
+            self._maybe[frame.address] = t, frame
         return before
 
     def _fits(self, plane: Aircraft, t: float, msg: bytes) -> bool:
         """Is the altitude of this frame near the last one? After several repairs the
         parity alone does not make sure that they were the right ones."""
-        tc, before = modes.typecode(msg), plane.data.get("alt_baro")
-        if not 9 <= tc <= 18 or not isinstance(before, int):
-            return True
-        now = altitude12((msg[5] << 4) | (msg[6] >> 4))
-        return now is None or self._near(before, now, t - plane.seen)
+        before, now = plane.data.get("alt_baro"), squitter_altitude(msg)
+        return not isinstance(before, int) or now is None or self._near(before, now, t - plane.seen)
+
+    def _near_or_none(self, earlier: bytes, later: bytes, seconds: float) -> bool:
+        feet = squitter_altitude(earlier), squitter_altitude(later)
+        return None in feet or self._near(*feet, seconds)
 
     @staticmethod
     def _near(before, now, seconds: float) -> bool:
