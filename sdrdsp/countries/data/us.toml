@@ -9,6 +9,7 @@
 # Every station is also held to 1500 W PEP at most and to no more power than the contact needs.
 # Below 29 MHz a frequency-modulated signal may not have a modulation index above 1 (97.307(f)(1)), which rules out the usual
 #   narrow-band FM. The voice rows there have a width of 6 kHz, that of an AM signal; the rule itself names no figure.
+#   The rows for CW and data have the 2.8 kHz of 97.307(f)(3).
 # Hawaii and Alaska are states and in ITU Region 2. Guam, American Samoa and the Northern Mariana Islands are in Region 3, with other
 #   bands and the prefixes KH2, KH8 and KH0: not covered, like the uninhabited islands (KH1, KH3 to KH5, KH9, KP1, KP5).
 code = "US"
@@ -218,6 +219,7 @@ high = "3525k"
 status = "primary"
 power = {EXTRA = "1500 W PEP"}
 modes = ["cw", "data"]
+width = "2.8k"
 
 [[band]]
 name = "80 m"
@@ -227,6 +229,7 @@ status = "primary"
 power = {NOVICE = "200 W PEP", TECHNICIAN = "200 W PEP", GENERAL = "1500 W PEP", ADVANCED = "1500 W PEP", EXTRA = "1500 W PEP"}
 modes = ["cw", "data"]
 class_modes = {NOVICE = ["cw"], TECHNICIAN = ["cw"]}
+width = "2.8k"
 
 [[band]]
 name = "75 m"
@@ -307,6 +310,7 @@ high = "7025k"
 status = "primary"
 power = {EXTRA = "1500 W PEP"}
 modes = ["cw", "data"]
+width = "2.8k"
 
 [[band]]
 name = "40 m"
@@ -316,6 +320,7 @@ status = "primary"
 power = {NOVICE = "200 W PEP", TECHNICIAN = "200 W PEP", GENERAL = "1500 W PEP", ADVANCED = "1500 W PEP", EXTRA = "1500 W PEP"}
 modes = ["cw", "data"]
 class_modes = {NOVICE = ["cw"], TECHNICIAN = ["cw"]}
+width = "2.8k"
 note = "Voice from 7075 to 7100 kHz only from places west of 130 W or south of 20 N, such as Hawaii and Puerto Rico."
 
 [[band]]
@@ -343,6 +348,7 @@ high = "10150k"
 status = "primary"
 power = {GENERAL = "200 W PEP", ADVANCED = "200 W PEP", EXTRA = "200 W PEP"}
 modes = ["cw", "data"]
+width = "2.8k"
 note = "Must give way to fixed stations outside the US."
 
 [[band]]
@@ -352,6 +358,7 @@ high = "14025k"
 status = "primary"
 power = {EXTRA = "1500 W PEP"}
 modes = ["cw", "data"]
+width = "2.8k"
 
 [[band]]
 name = "20 m"
@@ -360,6 +367,7 @@ high = "14150k"
 status = "primary"
 power = {GENERAL = "1500 W PEP", ADVANCED = "1500 W PEP", EXTRA = "1500 W PEP"}
 modes = ["cw", "data"]
+width = "2.8k"
 
 [[band]]
 name = "20 m"
@@ -395,6 +403,7 @@ high = "18110k"
 status = "primary"
 power = {GENERAL = "1500 W PEP", ADVANCED = "1500 W PEP", EXTRA = "1500 W PEP"}
 modes = ["cw", "data"]
+width = "2.8k"
 
 [[band]]
 name = "17 m"
@@ -412,6 +421,7 @@ high = "21025k"
 status = "primary"
 power = {EXTRA = "1500 W PEP"}
 modes = ["cw", "data"]
+width = "2.8k"
 
 [[band]]
 name = "15 m"
@@ -421,6 +431,7 @@ status = "primary"
 power = {NOVICE = "200 W PEP", TECHNICIAN = "200 W PEP", GENERAL = "1500 W PEP", ADVANCED = "1500 W PEP", EXTRA = "1500 W PEP"}
 modes = ["cw", "data"]
 class_modes = {NOVICE = ["cw"], TECHNICIAN = ["cw"]}
+width = "2.8k"
 
 [[band]]
 name = "15 m"
@@ -456,6 +467,7 @@ high = "24930k"
 status = "primary"
 power = {GENERAL = "1500 W PEP", ADVANCED = "1500 W PEP", EXTRA = "1500 W PEP"}
 modes = ["cw", "data"]
+width = "2.8k"
 
 [[band]]
 name = "12 m"
@@ -473,6 +485,7 @@ high = "28.3M"
 status = "primary"
 power = {NOVICE = "200 W PEP", TECHNICIAN = "200 W PEP", GENERAL = "1500 W PEP", ADVANCED = "1500 W PEP", EXTRA = "1500 W PEP"}
 modes = ["cw", "data"]
+width = "2.8k"
 
 [[band]]
 name = "10 m"

@@ -237,6 +237,7 @@ low = "144M"
 high = "146M"
 status = "primary"
 power = {A = "1500 W unstated", B = "50 W unstated", C = "50 W unstated"}
+note = "No television for classes B and C."
 
 [[band]]
 name = "70 cm"
@@ -244,6 +245,7 @@ low = "430M"
 high = "433.05M"
 status = "primary"
 power = {A = "1500 W unstated", B = "50 W unstated", C = "50 W unstated"}
+note = "No television for classes B and C."
 
 [[band]]
 name = "70 cm"
@@ -259,6 +261,7 @@ low = "434.79M"
 high = "440M"
 status = "primary"
 power = {A = "1500 W unstated", B = "50 W unstated", C = "50 W unstated"}
+note = "No television for classes B and C."
 
 [[band]]
 name = "23 cm"

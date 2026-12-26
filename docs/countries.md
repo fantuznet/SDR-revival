@@ -143,8 +143,8 @@ made-up positions and fixes and with simulated radios.
 | The kind of signal, where a country opens a range to some kinds only (US, French class 3): Morse, digital, voice | Conditions in the notes, such as a report to the regulator first |
 | Its width, where the country sets one per range | Band plans of the IARU and of clubs |
 
-Shortwave voice in the USA is held to 6 kHz: FM of the usual width is not
-allowed below 29 MHz there.
+Shortwave voice in the USA is held to 6 kHz and data to 2.8 kHz: FM of the
+usual width, and packet radio in FM, are not allowed below 29 MHz there.
 
 A range that is open in parts of a country only (431 to 432 MHz in Great
 Britain, 420 to 430 MHz in the USA) is left out of the limits, because the box

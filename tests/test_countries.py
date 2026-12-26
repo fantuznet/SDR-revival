@@ -680,6 +680,37 @@ def test_fm_on_the_american_short_wave_bands():
     assert bands.check_tx(29.6e6, 29.6e6, 9e3, wide, ("voice",))
 
 
+@pytest.mark.parametrize("freq", [3.55e6, 7.05e6, 10.12e6, 14.1e6, 18.1e6, 21.1e6, 24.9e6, 28.2e6])
+def test_american_data_on_short_wave_is_no_wider_than_the_rule(freq):
+    """97.307(f)(3): 2.8 kHz. Packet radio in FM, 10 to 16 kHz wide, belongs on 2 m."""
+    held = bands.limits("US-EXTRA", None)
+    allowed = bands.TxBands((bands.Band("HF", 3e6, 30e6),), "US-EXTRA", held)
+    with pytest.raises(bands.SignalNotAllowed, match="wide"):
+        bands.check_tx(freq, freq, 10.4e3, allowed, ("data",))
+    assert bands.check_tx(freq, freq, 2.8e3, allowed, ("data",))
+    assert bands.check_tx(freq, freq, 200, allowed, ("cw",))
+
+
+def test_the_widths_of_the_spanish_radio_interfaces():
+    """IR-46 to IR-57: 6 kHz on short wave, 16 kHz on 2 m and 70 cm."""
+    held = bands.limits("ES-HAREC", None)
+    allowed = bands.TxBands((bands.Band("all", 1.8e6, 440e6),), "ES-HAREC", held)
+    for freq, most in ((3.6e6, 6e3), (7.15e6, 6e3), (28.5e6, 6e3), (145e6, 16e3), (435e6, 16e3)):
+        assert bands.check_tx(freq, freq, most, allowed)
+        with pytest.raises(bands.SignalNotAllowed, match="wide"):
+            bands.check_tx(freq, freq, most * 1.5, allowed)
+
+
+def test_the_widths_of_the_austrian_ordinance():
+    """Section 10 of the AFV: 7 kHz, 40 kHz and 1 MHz."""
+    held = bands.limits("AT-1", None)
+    allowed = bands.TxBands((bands.Band("all", 1.8e6, 440e6),), "AT-1", held)
+    for freq, most in ((3.6e6, 7e3), (28.5e6, 7e3), (51e6, 40e3), (145e6, 40e3), (435e6, 1e6)):
+        assert bands.check_tx(freq, freq, most, allowed)
+        with pytest.raises(bands.SignalNotAllowed, match="wide"):
+            bands.check_tx(freq, freq, most * 1.5, allowed)
+
+
 def test_at_the_border_the_power_shown_is_that_of_the_country(stand):
     kehl = Where("FR", "France", None, ("DE",), ())  # both tables count
     held = bands.limits("FR-HAREC", kehl)

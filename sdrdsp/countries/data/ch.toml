@@ -189,7 +189,7 @@ low = "70M"
 high = "70.0375M"
 status = "secondary"
 power = {HB9 = "25 W ERP"}
-note = "The band has a gap from 70.0375 to 70.1125 MHz."
+note = "The band has a gap from 70.0375 to 70.1125 MHz. No unattended stations."
 
 [[band]]
 name = "4 m"
@@ -197,7 +197,7 @@ low = "70.1125M"
 high = "70.5M"
 status = "secondary"
 power = {HB9 = "25 W ERP"}
-note = "The band has a gap from 70.0375 to 70.1125 MHz."
+note = "The band has a gap from 70.0375 to 70.1125 MHz. No unattended stations."
 
 [[band]]
 name = "2 m"
