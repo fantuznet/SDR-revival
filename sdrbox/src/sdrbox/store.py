@@ -72,7 +72,9 @@ BOX_TRIM_ROWS = 500  # deleted in one go, so that a decoder never waits long to 
 RESUME_BEFORE = 3600.0  # after a new or restored database: looked at again from this long before
 OUT_OF_ORDER = 600.0  # an aircraft is stored up to a minute late: no sign of another database
 MAX_FOLLOWED_DATA = 8 << 10  # longer details of a message are not handed to another box
-ROOM_SAMPLES = 200  # own messages looked at to tell how long they are
+ROOM_SAMPLES = 200  # messages looked at to tell how long they are
+# What a message takes: its text is in the row, in the search index and there as words.
+ROW_ROOM = "100 + 4 * length(text) + length(data)"
 DEAD_WORDS = "dead_words"  # in store_meta: deleted messages whose words are in the index
 DELETED_TO = "deleted_to"  # in store_meta: when the newest deleted own message came in
 MAX_EXAMINED = 5000  # rows looked at for one page, replayed recordings included
@@ -699,33 +701,36 @@ class Store:
 
         The file is measured, without the pages that deleted messages left free. The
         messages of other boxes are in it too: it is shared out by the length of the
-        texts, which is counted for theirs and estimated from a sample of the own ones."""
+        texts, from a sample of the own ones and one of theirs."""
         count = self.count()
         with self._reading() as db:
             pages, free, page = (
                 db.execute(f"PRAGMA {name}").fetchone()[0]
                 for name in ("page_count", "freelist_count", "page_size")
             )
-            low, high, first = db.execute(
-                "SELECT (SELECT min(id) FROM messages), (SELECT max(id) FROM messages),"
-                " (SELECT min(ts) FROM messages)"
-            ).fetchone()
+            first = db.execute("SELECT min(ts) FROM messages").fetchone()[0]
             size = (pages - free) * page
             # Not counted by an older sdrbox: as many as it may be, so it is cleared once.
             dead = int(self._meta(db, DEAD_WORDS) or count) if self.fts else 0
-            others = db.execute("SELECT sum(bytes) FROM box_log").fetchone()[0] or 0
+            others = db.execute("SELECT sum(messages) FROM box_log").fetchone()[0] or 0
             if others > 0:
-                own = 0.0
-                if low is not None:
-                    spread = {low + (high - low) * k // ROOM_SAMPLES for k in range(ROOM_SAMPLES)}
-                    mean = db.execute(
-                        "SELECT avg(length(text) + length(data)) FROM messages"
-                        f" WHERE id IN ({','.join('?' * (len(spread) + 1))})",
-                        (*spread, high),
-                    ).fetchone()[0]
-                    own = count * (mean + BOX_ROW_BYTES)
-                size = int(size * own / (own + others))
+                own = count * self._mean_room(db, "messages")
+                size = int(size * own / (own + others * self._mean_room(db, "box_messages")))
         return {"bytes": size, "count": count, "first": first, "dead": dead}
+
+    @staticmethod
+    def _mean_room(db, table: str) -> float:
+        """What a row of `table` takes in the file, about, from a sample over all of them."""
+        low, high = db.execute(
+            f"SELECT (SELECT min(id) FROM {table}), (SELECT max(id) FROM {table})"
+        ).fetchone()
+        if low is None:
+            return 0.0
+        spread = {low + (high - low) * k // ROOM_SAMPLES for k in range(ROOM_SAMPLES)} | {high}
+        return db.execute(
+            f"SELECT avg({ROW_ROOM}) FROM {table} WHERE id IN ({','.join('?' * len(spread))})",
+            (*spread,),
+        ).fetchone()[0]
 
     def drop_oldest(self, rows: int, before: float | None = None) -> int:
         """Delete this box's oldest messages in one go, at most `rows` of them, and none

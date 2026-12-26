@@ -291,6 +291,18 @@ def test_other_boxes_neither_push_out_the_own_nor_go_with_them(store):
     assert store.boxes()["attic"]["count"] == 6000
 
 
+@pytest.mark.parametrize(("own", "theirs"), [(120, 2), (2, 120)])
+def test_the_file_is_shared_out_by_what_the_messages_take(store, own, theirs):
+    """Long texts beside short ones: a word is in the row, in the index and there once more."""
+    empty = store.own_room()["bytes"]
+    fill(store, 2000, size=own)
+    alone = store.own_room()["bytes"] - empty
+    for k in range(4):
+        rows = of_a_box(4000, theirs)[1000 * k :][:1000]
+        store.add_from_box("attic", rows, "db", 1000 * (k + 1), NOW)
+    assert abs(store.own_room()["bytes"] / alone - 1) < 0.2
+
+
 def test_a_reader_of_the_log_goes_on_after_a_deletion(store):
     """The main box of a fleet follows by row number: nothing twice, nothing skipped."""
     fill(store, 1200, step=1.0, size=5)
