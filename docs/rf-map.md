@@ -726,8 +726,15 @@ Read the levels with this in mind:
   and not checked in the drawing.
 - **Solar plants:** at a [plant of 20 MW](https://iris.uniroma1.it/retrieve/c0d26d4b-83c8-49ee-bd83-9a905d58327b/Stracqualursi_EMC%20Issues%20in%20High-Power_2024.pdf)
   everything below 30 MHz was "always well below the limits" at 30 m.
-- **Substations, wind turbines and solar plants** count as a point in the middle of what is
-  mapped. Beside the fence of a large one the noise is higher than the map says.
+- **Substations and solar plants** over 20 m across count from their outline, because the
+  limits count from the fence. Inside, the level is the one at the fence. The outline is
+  simplified to at most 64 points, and a plant of very many parts gets one ring around all
+  of them. Wind turbines and small substations are points.
+- **Old downloads** have no outline for large sites that are mapped as a relation
+  (several parts, or with a hole). Such a site stays a point in the middle: beside the
+  fence of a solar plant 300 m wide that is 14 to 18 dB too low. The panel says how many
+  there are on the map. **Refresh this area** gets their outlines. The new query follows
+  Overpass's documentation and was not run against a public server yet.
 
 Nobody has compared these levels with a radio beside a known source yet.
 

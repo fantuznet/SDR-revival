@@ -322,6 +322,7 @@ def cmd_rfmap(args) -> int:
             "here": {k: float(v[args.cells // 2, args.cells // 2])
                      for k, v in zip(("score", "noise_db"), model.at_middle(m), strict=True)},
             "line_sources": linenoise.table(scene.lines, m.freq),
+            "plants_without_outline": sum(1 for ln in scene.lines if ln.get("point_only")),
         }  # fmt: skip
         if args.svg:
             Path(args.svg).write_text(

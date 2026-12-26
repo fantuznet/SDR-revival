@@ -177,6 +177,16 @@ def _grid(a: np.ndarray, floor: float | None = None) -> list:
     return out
 
 
+def _without_outline(count: int) -> str:
+    what, them = "substations or solar plants", "them"
+    if count == 1:
+        what, them = "substation or solar plant", "it"
+    return (
+        f"{count} large {what} on this map: only the middle is known, so the noise beside the "
+        f"fence is too low. Refresh the open data to get the outline of {them}."
+    )
+
+
 def rfmap(
     freq: float,
     lat: float | None,
@@ -301,7 +311,9 @@ def rfmap(
         }
         for e in drawn[:MAX_EMITTERS]
     ]
-    on_map = [ln for ln in scene.lines if any(inside(p[0], p[1]) for p in ln["points"])]
+    on_map = [ln for ln in scene.lines if any(inside(*p) for p in linenoise.corners(ln))]
+    if missing := sum(1 for ln in on_map if ln.get("point_only")):
+        note = (note + " " + _without_outline(missing)).strip()
     lines = [
         {"kind": ln.get("kind", ""), "kv": ln.get("kv"), "points": ln["points"]}
         for ln in on_map[:MAX_LINES]

@@ -288,6 +288,11 @@ def line_noise_db(kind: str, kv: float, dist_m, freq: float) -> np.ndarray:
     return np.where(level > 0, level, SILENT)
 
 
+def corners(line: dict) -> list:
+    """Every known point of a line, or of a plant and its outline."""
+    return [*line["points"], *(p for part in line.get("outline") or [] for p in part)]
+
+
 TABLE_M = 30.0
 
 
