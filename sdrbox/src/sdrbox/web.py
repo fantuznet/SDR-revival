@@ -458,7 +458,8 @@ def create_app(
             return False
         # The path the router matches, not the one rebuilt from the URL.
         asked = request.method, request.scope["path"], bearer[7:].strip()
-        return any(ext.grants(*asked) for ext in extensions)
+        request.state.by_key = any(ext.grants(*asked) for ext in extensions)
+        return request.state.by_key
 
     @app.middleware("http")
     async def same_origin_only(request: Request, call_next):

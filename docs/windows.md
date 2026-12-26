@@ -246,6 +246,47 @@ the stage it stalled in with a timeline. The job named
 On Linux nothing changes: `sdrbox.paths.native()` returns Linux paths as
 they are and `sdrbox.oscompat` uses sessions and `killpg` as before.
 
+## winget
+
+`winget install` does not know SDR box yet
+([#353](https://github.com/fantuznet/SDR-revival/issues/353)). It installs what
+[microsoft/winget-pkgs](https://github.com/microsoft/winget-pkgs) describes, in
+three small files for each version. The release workflow writes them after it has
+published a version: the job **Prepare the winget manifests** shows them on its
+summary page and keeps them for 90 days as the artifact
+`winget-manifests-vX.Y.Z`. To make them again:
+
+```sh
+python3 packaging/windows/winget.py --date 2026-01-31 --out winget \
+  https://github.com/fantuznet/SDR-revival/releases/download/vX.Y.Z/sdrbox-windows-x64-X.Y.Z-setup.exe \
+  <the SHA-256 in the .sha256 file next to it>
+```
+
+A maintainer submits them with their own GitHub account. Their checks run the
+setup program through SmartScreen and virus scanners, so it is better to wait
+until it is signed ([#352](https://github.com/fantuznet/SDR-revival/issues/352)).
+
+1. Before the first version, look at the name in `winget.py`
+   (`fantuznet.SDRbox`). It cannot change once it is in there.
+2. On a Windows PC, unpack the artifact and check it. The second line needs an
+   administrator, and allows manifests from your own disk:
+
+   ```powershell
+   winget validate --manifest manifests\f\fantuznet\SDRbox\X.Y.Z
+   winget settings --enable LocalManifestFiles
+   winget install --manifest manifests\f\fantuznet\SDRbox\X.Y.Z
+   ```
+
+3. Fork winget-pkgs, make a branch, and add the `manifests` folder at the top:
+   on GitHub, **Add file > Upload files** and drop the folder there.
+4. Open the pull request, with one version in it and the title
+   `New package: fantuznet.SDRbox version X.Y.Z` (later `New version: ...`).
+   A bot asks to sign Microsoft's contributor agreement the first time, runs the
+   checks and says what is missing.
+
+After the first one is merged, `winget install fantuznet.SDRbox` and
+`winget upgrade` work: add that to [Install](#install).
+
 ## Build it yourself
 
 On Windows with [Miniforge](https://conda-forge.org/download/), 7-Zip and Inno

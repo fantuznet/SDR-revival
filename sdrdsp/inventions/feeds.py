@@ -46,6 +46,7 @@ DIREWOLF_CONF = f"ADEVICE stdin {'0' if WINDOWS else 'null'}\nACHANNELS 1\nCHANN
 # sdrdsp moves its own stdout to stderr (sdrdsp.sinks.sample_fd).
 SAMPLE_FD, SAMPLE_REDIRECT = (1, "") if WINDOWS else (3, " 3>&1 1>&2")
 AUDIO_RATE = 48000
+DIREWOLF_VOLUME = "0.25"  # packets at 40 to 65 on its scale (sdrbox/commands.py says why)
 RTL433_RATE = 250_000
 DC_OFFSET_HZ = 250_000
 # The rate each radio runs at for one narrow channel (the slowest it does well).
@@ -105,7 +106,8 @@ def pipe_command(
         need("direwolf")
         conf = workdir / "direwolf-rx.conf"
         conf.write_text(DIREWOLF_CONF)
-        rx = [*prefix, "rx", source, f"{freq:.0f}", "nbfm", "--out", f"fd:{SAMPLE_FD}:{AUDIO_RATE}"]
+        rx = [*prefix, "rx", source, f"{freq:.0f}", "nbfm", "--volume", DIREWOLF_VOLUME]
+        rx += ["--out", f"fd:{SAMPLE_FD}:{AUDIO_RATE}"]
         rx += centre + hw_flags(hw, rate)
         consumer = ["direwolf", "-c", str(conf), "-r", str(AUDIO_RATE), "-t", "0", "-"]
     elif feed == "rtl_433":

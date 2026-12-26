@@ -399,6 +399,13 @@ def test_a_sensor_feed_names_its_samples_on_windows(tmp_path, monkeypatch, windo
         assert reader.startswith("rtl_433 -r cs16:- ")
 
 
+def test_aprs_audio_is_as_loud_for_direwolf_as_from_the_dashboard(tmp_path, monkeypatch):
+    commands = pytest.importorskip("sdrbox.commands")
+    monkeypatch.setattr(feeds, "need", lambda tool: None)
+    cmd = feeds.pipe_command("direwolf", "hackrf", "hackrf", 144.8e6, {}, tmp_path)
+    assert f" nbfm {' '.join(commands.DIREWOLF_VOLUME)} --out " in cmd
+
+
 def test_feed_pipes_are_receive_only_sdrdsp_commands(tmp_path, monkeypatch):
     monkeypatch.setattr(feeds, "WINDOWS", False)
     for feed, sub in (("direwolf", " rx "), ("rtl_433", " iq ")):

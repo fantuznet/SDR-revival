@@ -125,6 +125,9 @@ no more than two jobs from one release compete for the publication lock.
    links every file. Test-install the `.deb` files on the box, or in a container:
    `sudo apt install ./sdr-box_*.deb ./sdrbox_*.deb ./sdrdsp_*.deb`.
 
+8. The last job of that run prepares the files for winget. Submitting them is a
+   pull request from your own account: [windows.md](windows.md#winget).
+
 Pre-releases: a tag with a suffix, such as `v0.3.0-rc.1`, is published as a
 pre-release. It needs a matching version (`0.3.0-rc.1`) and CHANGELOG section,
 like any other tag.
@@ -139,6 +142,7 @@ like any other tag.
 | Prepare private draft | verifies the core bundle and uploads it; a re-run may replace files only while the release remains private |
 | Build and attach platform artifacts | Pi and live images upload to the draft; Windows and Vulkan reuse the artifacts already tested by full CI |
 | Verify, attest and publish | requires the expected asset matrix, reconstructs both final manifests from GitHub-recorded sizes/digests, attests every asset, then changes the draft to public once |
+| Prepare the winget manifests | after publication, read-only: writes the three winget files from the published address and digest of the Windows setup program; not for pre-releases |
 
 Every pull request also runs `release.py lint`, so a malformed CHANGELOG is
 caught before release day.

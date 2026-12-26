@@ -40,7 +40,11 @@ Each decode in **Decoded** now says, above the raw message:
 - **APRS** shows Dire Wolf's `audio_level` in its own audio units. Around
   50 is a useful target for one receiver. The preceding level line must
   match the sender or a hop in the path and arrive within two seconds of
-  the frame. A digipeated frame measures the hop the radio heard.
+  the frame. A digipeated frame measures the hop the radio heard. On an
+  Airspy, a HackRF, a bladeRF or an edge node the audio comes from sdrdsp,
+  which sets it so that a normal packet (2.5 to 3.5 kHz deviation) reads 40
+  to 65. Up to v0.23.0 it read 150 to 200 there, so old and new messages of
+  the same sender are not comparable.
 - **Live pagers** using `sdrdsp rx` show the most recent filtered channel
   power as **dBFS (channel)**. The meter samples once per second. Several
   pages may share one reading and a short transmission may fall between
