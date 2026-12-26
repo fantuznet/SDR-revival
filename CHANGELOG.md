@@ -153,6 +153,13 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 ### Fixed
 
+- **Networks across radios: a HackRF no longer hears channels that do not exist.** At 4 MS/s its
+  own filter let strong stations beside the slice through, 4 MHz away from their real place. On
+  the real box 8 of the 9 channels that the watch sent it to were such ghosts. It now runs at
+  8 MS/s and the program halves that, for 7 to 13 % of one core of an i5-3470
+  ([#444](https://github.com/fantuznet/SDR-revival/issues/444)).
+- **A pass that `sdrdsp record` recorded is found and decoded.** The box only looked where
+  the `run: recorder` stations write, so such a schedule for Meteor gave no picture.
 - **Windows: each Python program of the box takes less memory.** OpenBLAS set memory aside
   for every core, though the box's programs use one
   ([#429](https://github.com/fantuznet/SDR-revival/issues/429)).

@@ -352,10 +352,59 @@ def test_radio_rate_tuning_and_reading(kind, offered, rate):
     tuned = [c[-1] for c in soapy.log if c[0] == "setFrequency"]
     assert tuned == [438.8e6, 440e6]
     assert ("setFrequencyCorrection", 0, 0, 1.5) in soapy.log
-    assert (radio.read(2500) == 1).all()
+    assert np.allclose(radio.read(2500), 1)
     radio.skip(70_000)
     radio.close()
     assert soapy.log[-1][0] == "closeStream"
+
+
+def _carriers(soapy, *offsets):
+    """A fake radio that hears steady carriers this far from the middle, and counts its samples."""
+    count = [0]
+
+    class Device(soapy.Device):
+        def readStream(self, s, bufs, n, timeoutUs=0):
+            n = min(n, 5001)
+            t = (count[0] + np.arange(n)) / self.rate
+            bufs[0][:n] = sum(np.exp(2j * np.pi * hz * t) for hz in offsets)
+            count[0] += n
+            return SimpleNamespace(ret=n)
+
+    soapy.Device = Device
+    return count
+
+
+def _level(x, rate, hz):
+    return 20 * np.log10(abs(np.mean(x * np.exp(-2j * np.pi * hz * np.arange(len(x)) / rate))))
+
+
+def test_a_strong_station_beside_the_slice_does_not_fold_into_a_hackrf():
+    """At 4 MS/s its own filter let a station 2.4 MHz off through, 8 dB weaker, 4 MHz away
+    from where it is: the watch followed channels that do not exist."""
+    soapy = FakeSoapy()
+    count = _carriers(soapy, 1.6e6, 2.4e6, -2.7e6)
+    radio = netwatch.SoapyRadio(_spec("hackrf"), 438.8e6, dict(HF), soapy=soapy)
+    assert radio.rate == 4e6 and radio.dev.rate == 8e6
+    assert ("setBandwidth", 0, 0, 3.5e6) in soapy.log
+    x = radio.read(200_000)  # several reads long: no seam between them
+    assert x.dtype == np.complex64 and len(x) == 200_000
+    assert abs(_level(x, 4e6, 1.6e6)) < 0.1
+    assert _level(x, 4e6, -1.6e6) < -40 and _level(x, 4e6, 1.3e6) < -60
+    assert np.ptp(abs(x)) < 0.05
+    before = count[0]
+    radio.skip(100_000)
+    assert count[0] - before == 200_000
+
+
+def test_a_hackrf_at_a_rate_somebody_chose_gets_a_narrower_filter():
+    """For a computer that cannot take 8 MS/s. The filter is the radio's own, so less is kept out."""
+    soapy = FakeSoapy()
+    radio = netwatch.SoapyRadio(_spec("hackrf"), 438.8e6, {**HF, "rate": 4e6}, soapy=soapy)
+    assert radio.rate == radio.dev.rate == 4e6
+    assert ("setBandwidth", 0, 0, 2.5e6) in soapy.log
+    other = FakeSoapy()
+    netwatch.SoapyRadio(_spec("rtlsdr"), 438.8e6, dict(HF), soapy=other)
+    assert "setBandwidth" not in [c[0] for c in other.log]
 
 
 def test_a_stopped_job_does_not_wait_for_the_rest_of_a_block(monkeypatch):

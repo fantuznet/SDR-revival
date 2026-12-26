@@ -29,6 +29,9 @@ radios agree on where a channel is.
 Receive only, and only what networks broadcast about themselves: no voice, no
 messages, no radio or talkgroup numbers, no decryption.
 
+A HackRF is read at 8 MS/s and brought down to 4 here. At 4 MS/s its own filter
+lets strong stations beside the slice fold in, 4 MHz away from where they are.
+
 Budgets: MAX_SLICES slices of each sort, MAX_RATE, blocks of BLOCK_S seconds,
 at most three of them in memory. A radio that captures faster than the
 computer decodes waits, and its samples are thrown away meanwhile.
@@ -60,6 +63,8 @@ BLOCK_S = 2.5
 SETTLE_S = 0.1  # thrown away after tuning: old samples are still on their way
 MAX_RATE = 10e6
 WANTED_RATE = 2.4e6
+HACKRF_FILTER_HZ = 3.5e6  # at twice the rate: flat over the part of a slice that counts
+NARROW_FILTER = 0.625  # of a rate somebody chose: keeps out more, the edges get 5 dB weaker
 MAX_SLICES = 64
 DWELL_S = (BLOCK_S, 3600.0)
 NO_SAMPLES_S = 5.0  # a radio that sends nothing for this long is gone
@@ -118,6 +123,28 @@ def visits(
 # -- radios: .rate, tune(hz), read(n), skip(n), close() -------------------------------
 
 
+# A filter that halves the rate: flat to 0.4 of the new rate, 43 dB down from 0.6 on. Every
+# second tap is 0 but the middle one, and it is the same from both ends: 8 products a sample.
+# scipy.signal.firwin(31, 0.5, window=("kaiser", 5.0))
+HALF_SIDE = (-0.00078, 0.00294, -0.0072, 0.01468, -0.02725, 0.04936, -0.09697, 0.3152)
+HALF_MORE = 30  # samples it needs beyond two for each that comes out
+HALF_STEP = 1 << 15  # samples at a time: they stay in the processor's cache
+
+
+def halve(raw: np.ndarray) -> np.ndarray:
+    """Every second sample of `raw`, without what would fold in. 2 n + HALF_MORE give n."""
+    n = (len(raw) - HALF_MORE) // 2
+    even, half = raw[::2].copy(), len(HALF_SIDE)
+    out = raw[2 * half - 1 : 2 * (half + n) - 1 : 2] * np.float32(1 - 2 * sum(HALF_SIDE))
+    pair = np.empty(n, np.complex64)
+    for k, tap in enumerate(HALF_SIDE):
+        other = 2 * half - 1 - k
+        np.add(even[k : k + n], even[other : other + n], out=pair)
+        pair *= np.float32(tap)
+        out += pair
+    return out
+
+
 class SoapyRadio:
     """A radio through SoapySDR, tuned again and again."""
 
@@ -138,7 +165,7 @@ class SoapyRadio:
         self.stopping = threading.Event()  # set: reading ends at once, samples missing
         self.settings = driver_settings({**DEVICES[spec.kind].settings, **hw["settings"]})
         self.rx = rx = soapy.SOAPY_SDR_RX
-        rate = float(hw.get("rate") or 0)
+        rate = chosen = float(hw.get("rate") or 0)
         self.dev = dev = soapy.Device(spec.soapy_args())
         if spec.kind == "airspy":  # an R2 and a Mini differ
             rate = airspy_native_rate(dev, rx, rate or None)
@@ -148,8 +175,12 @@ class SoapyRadio:
         check_tuning(spec.kind, first_hz + self.up, rate, self.settings)
         for key, value in self.settings.items():
             dev.writeSetting(key, str(value))
-        dev.setSampleRate(rx, 0, rate)
-        confirm_rate(dev, rx, rate)
+        self.times = 2 if spec.kind == "hackrf" and not chosen else 1
+        dev.setSampleRate(rx, 0, rate * self.times)
+        confirm_rate(dev, rx, rate * self.times)
+        if spec.kind == "hackrf":
+            narrow = HACKRF_FILTER_HZ if self.times > 1 else NARROW_FILTER * rate
+            dev.setBandwidth(rx, 0, narrow)
         self.tune(first_hz)
         if hw.get("ppm") and dev.hasFrequencyCorrection(rx, 0):
             dev.setFrequencyCorrection(rx, 0, float(hw["ppm"]))
@@ -190,12 +221,22 @@ class SoapyRadio:
 
     def read(self, n: int) -> np.ndarray:
         x = np.empty(n, np.complex64)
-        self._fill(x)
+        if self.times == 1:
+            self._fill(x)
+            return x
+        raw = np.empty(2 * HALF_STEP + HALF_MORE, np.complex64)
+        self._fill(raw[:HALF_MORE])
+        for at in range(0, n, HALF_STEP):
+            two = 2 * min(HALF_STEP, n - at)
+            self._fill(raw[HALF_MORE : HALF_MORE + two])
+            x[at : at + HALF_STEP] = halve(raw[: HALF_MORE + two])
+            raw[:HALF_MORE] = raw[two : two + HALF_MORE].copy()
         return x
 
     def skip(self, n: int) -> None:
         """Take samples off the radio and forget them."""
         spare = np.empty(1 << 16, np.complex64)
+        n *= self.times
         while n > 0:
             self._fill(spare[: min(n, len(spare))], wanted=False)
             n -= len(spare)
