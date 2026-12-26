@@ -225,7 +225,7 @@ def test_on_the_command_line(tmp_path, monkeypatch, capsys):
     ]
     assert cli.main(args) == 0
     said = capsys.readouterr().out
-    assert "Asking adsb.fi" in said and "https://adsb.fi/" in said
+    assert "Asking adsb.fi" in said and said.count("https://adsb.fi/") == 1
     assert "46.5, 7.0" in said
     assert cli.main([*args, "--json"]) == 0
     assert json.loads(capsys.readouterr().out)["service"]["name"] == "adsb.fi"
