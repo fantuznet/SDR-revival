@@ -251,6 +251,10 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 ### Fixed
 
+- **Windows: Ctrl-C ends the dashboard also after an APRS station has run.** The
+  station's shell had the dashboard's window as its input, switched Ctrl-C off there
+  and was ended before it could switch it on again. Stations no longer get that
+  input. Found with a real RTL-SDR.
 - **Windows: closing the live spectrum frees the radio.** Only a helper program was
   ended, sdrdsp behind it kept receiving, and every station then said that the
   radio was held. sdrdsp is now started without that helper, also for the transmit

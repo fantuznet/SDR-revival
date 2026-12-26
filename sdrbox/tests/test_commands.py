@@ -272,7 +272,26 @@ def test_direwolf_refuses_other_ports(options, problem):
 
 def test_direwolf_ports_can_be_zero():
     st, _spec = station(run="decoder", decoder="direwolf", freq="144.8M", kiss_port=0, agw_port=0)
-    assert commands.direwolf_ports(st) == []
+    assert commands.direwolf_ports(st) == {}
+
+
+def test_two_direwolfs_need_their_own_ports():
+    def aprs(name, device, **ports):
+        return cfg.Station(name, device, "decoder", decoder="direwolf", extra=ports)
+
+    here = aprs("here", "a", kiss_port=8001)
+    fine = [
+        here,
+        aprs("same-radio", "a", kiss_port=8001),
+        aprs("closed", "b"),
+        aprs("own", "b", kiss_port=8002, agw_port=8000),
+        aprs("wrong", "b", kiss_port="x"),
+        cfg.Station("ships", "b", "decoder", decoder="ais-catcher", extra={"kiss_port": 8001}),
+    ]
+    commands.check_direwolf_ports(here, fine)
+    with pytest.raises(commands.CommandError, match="port 8001 belongs to station 'there'"):
+        commands.check_direwolf_ports(here, [*fine, aprs("there", "b", agw_port=8001)])
+    commands.check_direwolf_ports(aprs("closed", "b"), [here])
 
 
 def test_direwolf_opens_no_network_ports():

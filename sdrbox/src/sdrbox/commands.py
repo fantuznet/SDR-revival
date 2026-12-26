@@ -9,7 +9,7 @@ from __future__ import annotations
 import os
 import shlex
 import sys
-from collections.abc import Sequence
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 
@@ -709,9 +709,11 @@ def _sdrdsp_fm_pipe(
 DIREWOLF_PORTS = {"kiss_port": "KISSPORT", "agw_port": "AGWPORT"}
 
 
-def direwolf_ports(st: Station) -> list[str]:
-    """The settings that open the ports this station asks for; none by default."""
-    ports = {}
+def direwolf_ports(st: Station) -> dict[str, int]:
+    """The ports this station asks for, by Dire Wolf's word; none by default."""
+    ports: dict[str, int] = {}
+    if st.run != "decoder" or st.decoder != "direwolf":
+        return ports
     for option, word in DIREWOLF_PORTS.items():
         port = st.extra.get(option) or 0
         if isinstance(port, str) and port.isdecimal():
@@ -725,11 +727,33 @@ def direwolf_ports(st: Station) -> list[str]:
             raise CommandError(f"station {st.name!r}: kiss_port and agw_port need two ports")
         if port:
             ports[word] = port
-    return [f"{word} {port}" for word, port in ports.items()]
+    return ports
+
+
+def check_direwolf_ports(st: Station, others: Iterable[Station]) -> None:
+    """Refuse a port that another station has: the second Dire Wolf would run
+    without it and say so only in its log."""
+    mine = set(direwolf_ports(st).values())
+    for other in others if mine else ():
+        # Two stations on one radio never run together.
+        if other.name == st.name or other.device == st.device:
+            continue
+        try:
+            theirs = mine & set(direwolf_ports(other).values())
+        except CommandError:
+            continue  # its own start says what is wrong
+        if theirs:
+            raise CommandError(
+                f"station {st.name!r}: port {min(theirs)} belongs to station {other.name!r} "
+                "already; give each its own kiss_port and agw_port"
+            )
 
 
 def direwolf_cmd(
-    s: Settings, rate: int | str = "{rate}", folder: Path | None = None, ports: Sequence[str] = ()
+    s: Settings,
+    rate: int | str = "{rate}",
+    folder: Path | None = None,
+    ports: Mapping[str, int] | None = None,
 ) -> str:
     # Dire Wolf refuses to start without a config file: ship a receive-only one.
     shipped = s.scripts_dir / "direwolf-rx.conf"
@@ -738,7 +762,7 @@ def direwolf_cmd(
     if ports and folder:
         # The shipped file turns both ports off, and a later line wins.
         here = shlex.quote(str(folder))
-        lines = "; ".join(f"echo {line}" for line in ports)
+        lines = "; ".join(f"echo {word} {port}" for word, port in ports.items())
         return (
             f"(mkdir -p {here} && cd {here} && "
             f"(cat {shlex.quote(str(shipped))}; {lines}) > direwolf.conf && "

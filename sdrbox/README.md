@@ -171,8 +171,8 @@ aprs: {device: rtl-3, run: decoder, decoder: direwolf, freq: 144.8M,
 ```
 
 `kiss_port` speaks KISS over TCP, `agw_port` the AGW protocol; the other program's
-manual says which it wants. Any port from 1024 to 65535 will do, and two stations
-need different ones.
+manual says which it wants. Any port from 1024 to 65535 will do. Two stations need
+different ones: the second does not start on a port that is taken.
 
 - Dire Wolf has no login and answers on every network address of the computer. The
   box's firewall leaves these ports alone until you add them to `SDR_FIREWALL_PORTS`

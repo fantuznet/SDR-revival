@@ -35,6 +35,7 @@ class Started(Exception):
 def popen():
     def start(argv, **kw):
         start.argv, start.env = argv, kw["env"]
+        assert "stdin" in kw  # never the window the dashboard runs in
         raise Started
 
     return start

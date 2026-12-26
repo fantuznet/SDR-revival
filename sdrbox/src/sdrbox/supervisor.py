@@ -361,6 +361,10 @@ class Supervisor:
                 argv, options = oscompat.station_process(scope.wrap(job.argv))
                 proc = subprocess.Popen(
                     argv,
+                    # Not the window sdrbox runs in: on Windows a station's shell
+                    # switches its Ctrl-C off, and a stop ends it before it can
+                    # switch it on again.
+                    stdin=subprocess.DEVNULL,
                     stdout=subprocess.PIPE,
                     stderr=subprocess.STDOUT,
                     # Read bounded binary chunks below. Text readline() grows
