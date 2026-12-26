@@ -168,6 +168,9 @@ cut one: [docs/releasing.md](docs/releasing.md).
   counts the stalls that nothing explains. Before, those times had to be written down
   by hand ([docs/airspy-report.md](docs/airspy-report.md#reading-the-result),
   [#115](https://github.com/fantuznet/SDR-revival/issues/115)).
+- **GitHub links on the demo site.** Open the repository directly from a
+  dashboard replay or the 3D coverage viewer. The kiosk keeps both links
+  and the playback controls visible on a phone.
 
 ### Changed
 
