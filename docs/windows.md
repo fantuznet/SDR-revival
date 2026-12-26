@@ -158,7 +158,7 @@ bladeRF have not been tried on Windows
 | Driver tools (`rtl_test`, `hackrf_info`, `airspy_info`, `bladeRF-cli`) | yes | |
 | Decoder pipelines (`rtl_fm \| multimon-ng`) | yes | run by the bundled MSYS2 `sh` |
 | Decoders with official Windows builds | yes | rtl_433, multimon-ng, Dire Wolf, AIS-catcher, dump1090 (Windows port); pinned in `packaging/windows/decoders.json` |
-| Dire Wolf (APRS) | yes, with a sound card | Dire Wolf for Windows insists on an output device: the bundle's config names the first sound card (`ADEVICE stdin 0`); it never plays or keys anything. CI has no sound card, so it is not decoded there |
+| Dire Wolf (APRS) | yes, with a sound card | Dire Wolf for Windows insists on an output device: the bundle's config names the first sound card (`ADEVICE stdin 0`); it plays nothing of its own and keys nothing (with [`kiss_port`](../sdrbox/README.md#aprs-packets-for-other-programs) another program can make it play packets). CI has no sound card, so it is not decoded there |
 | Sensors (rtl_433) and ships (AIS-catcher) | yes, on every radio | on an Airspy, a HackRF or a bladeRF they get a slice of the band from sdrdsp, as on Linux ([how](#samples-for-the-decoders)) |
 | Aircraft (ADS-B) | yes, on every radio | sdrdsp decodes them instead of readsb and serves no Beast port, so nothing feeds other maps or sites ([how](#aircraft)) |
 | TX page and `sdrdsp tx-test` | yes | same allowlist, guard and audit log |
