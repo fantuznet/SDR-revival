@@ -177,6 +177,25 @@ def test_no_sensors_without_a_source(sections):
     assert "ism" in jobs and not {j for j in jobs if j.endswith(("868", "915"))}
 
 
+def test_weather_for_aircraft_on_hf():
+    """The start of the profile is a frequency of the station that is suggested,
+    and the suggestion says when to listen and when the list was checked."""
+    for sections, name, mhz in (
+        ({"regions": ["US"]}, "New York", 10.051),
+        ({"licence": {"country": "CA"}}, "New York", 10.051),
+        ({"licence": {"country": "HK"}}, "Hong Kong", 8.828),
+    ):
+        c = conf(**sections)
+        p = openwebrx.section_for(c).profiles["hf-aero"]
+        assert name in p.name and p.start_freq == mhz * 1e6 and p.start_mod == "usb"
+        for r in regions.plan(c).layers:
+            (tip,) = [x for x in r.presets if x["name"].startswith("VOLMET")]
+            assert name in tip["name"] and tip["freq"] == f"{mhz:.3f}M"
+            assert "minute" in tip["note"] and re.search(r"checked 20\d\d-\d\d-\d\d$", tip["note"])
+    here = openwebrx.section_for(conf(licence={"country": "CH"})).profiles["hf-aero"]
+    assert here == openwebrx.CATALOGUE["hf-aero"] and here.start_freq == 8_957_000
+
+
 def test_experiments_that_make_no_sense_there():
     def jobs(country):
         c = conf(licence={"country": country})

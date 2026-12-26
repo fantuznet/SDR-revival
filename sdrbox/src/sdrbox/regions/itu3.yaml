@@ -35,6 +35,7 @@ profiles:
   airband:      {tuning_step: 25000}
   airband-high: {tuning_step: 25000}
   acars:  {start_freq: 131.55M}
+  hf-aero: {name: "HF aero / VOLMET 8.8-8.96 MHz (Hong Kong)", start_freq: 8.828M}
   2m:     {high: 148M}
   2m-ssb: {start_freq: 144.1M}
   9cm:    {name: "9 cm 3300-3500", low: 3300M, high: 3500M}
@@ -78,3 +79,7 @@ presets:
   - {name: APRS, freq: 144.8M, how: "decoder direwolf",
      note: "other frequencies in many countries: the profile and the quick start follow yours"}
   - {name: Sensors on 433 MHz, freq: 433.92M, how: "decoder rtl_433"}
+  - {name: VOLMET Hong Kong (weather for aircraft), freq: 8.828M,
+     how: "profile hf-aero (USB, needs an HF receiver)",
+     note: "from minute 15 to 20 and 45 to 50 of every hour, also on 6.679M and 13.282M;
+       AIP Hong Kong GEN 3.5, checked 2026-12-26"}

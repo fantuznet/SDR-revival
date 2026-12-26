@@ -101,6 +101,35 @@ a file of your own, and tell us.
 `sdrdsp` has the same table in `sdrdsp/localbands.py`, and a test keeps the two
 equal.
 
+### Weather for aircraft on HF
+
+VOLMET stations read the weather of the airports aloud, in upper sideband, at
+fixed minutes of every hour. The profile `hf-aero` starts on the one that suits
+the region. It needs a receiver that reaches HF. Last checked on 2026-12-26:
+
+| Station | kHz (USB) | Minutes of the hour | Source |
+| --- | --- | --- | --- |
+| New York (`ITU2`) | 3485 by night, 6604, 10051, 13270 by day | 00 to 20 and 30 to 50 | [FAA AIP, GEN 3.4](https://www.faa.gov/Air_traffic/Publications/atpubs/aip_html/part1_gen_section_3.4.html) |
+| Hong Kong (`ITU3`) | 6679, 8828, 13282 | 15 to 20 and 45 to 50 | AIP Hong Kong, GEN 3.5, April 2026 |
+| Shannon (built in) | 3413, 5505, 8957, 13264 | not checked here | ICAO, North Atlantic air navigation plan, volume II, October 2025 |
+
+New York's night begins an hour after sunset and ends an hour before sunrise,
+and its day begins an hour before sunrise and ends an hour after sunset.
+
+Not listed, although older lists have them:
+
+- **Gander** closed on 12 June 2025
+  ([NAV CANADA](https://www.navcanada.ca/en/flight-planning/service-notices/2025-06-12-gander)).
+- **Honolulu** is no longer in the FAA's list, nor in ICAO's for Asia and the
+  Pacific.
+- **Tokyo** (minutes 10 to 15 and 40 to 45) and **Auckland** (20 to 25 and 50
+  to 55) are on the air according to ICAO in 2025, but no official text with
+  their frequencies could be read. Both are said to share 8828 kHz with Hong
+  Kong, so the profile is a good place to look.
+- **Australia**: its AIP could not be read.
+
+Nobody here has listened to these stations.
+
 ### Broadcast FM treble
 
 Broadcast stations lift the treble before they send it, and the receiver takes
