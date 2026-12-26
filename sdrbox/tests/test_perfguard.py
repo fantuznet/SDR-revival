@@ -1,9 +1,13 @@
 import io
 import json
+from pathlib import Path
 
+import pytest
 from sdrbox.cli import main
 
 from sdrbox import perfguard
+
+REPO = Path(__file__).resolve().parents[2]
 
 
 def run(*argv):
@@ -85,8 +89,13 @@ def test_a_faster_runner_is_not_a_regression():
     assert ok
 
 
-def vulkan_report(speed, rt, cost, *, channels=16, device="cpu"):
+XEON = "Intel(R) Xeon(R) 6975P-C"
+EPYC = "AMD EPYC 9V74 80-Core Processor"
+
+
+def vulkan_report(speed, rt, cost, *, channels=16, device="cpu", cpu=XEON):
     rep = report(speed=speed, label="ubuntu:26.04 x86-64")
+    rep["host"]["cpu"] = cpu
     rep["sdrdsp"]["cpu_level"] = "x86-64-v4"
     rep["results"] = [
         {
@@ -101,59 +110,178 @@ def vulkan_report(speed, rt, cost, *, channels=16, device="cpu"):
     return rep
 
 
-def test_lavapipe_replays_quick_ci_failures_with_the_stored_limits():
-    # #250, jobs 159658438438 and 159421664910. The second is a legacy report.
-    current = vulkan_report(7.35, 1.33, 0.1264)
-    old = vulkan_report(7.174, 0.93, 0.0914, channels=32)
-    del old["results"][0]["vulkan_type"]
-    old["results"][0]["note"] = "GPU: llvmpipe (LLVM 22.1.2, 256 bits) (cpu)"
-    for rep, baseline in [
-        (current, vulkan_report(6.0745, 2.20, 0.0795)),
-        (old, vulkan_report(6.0745, 1.45, 0.0618, channels=32)),
-    ]:
-        ok, rows = perfguard.check([rep], perfguard.make_entry([baseline]))
-        assert ok and len(rows) == 2
-        assert all(r["status"] == "ok" for r in rows)
+def ubuntu_entry():
+    data = perfguard.load_baselines(REPO / "perf" / "baselines.json")
+    return data["machines"]["ubuntu-26-04-x86-64-x86-64-v4-quick"]
 
 
-def test_software_vulkan_keeps_raw_limits_and_hardware_keeps_cpu_scaling():
-    for count in (8, 16, 32):
-        entry = perfguard.make_entry([vulkan_report(5, 2, 0.1, channels=count)])
-        same = vulkan_report(9, 2, 0.1, channels=count)
-        ok, rows = perfguard.check([same], entry)
-        assert ok and all(r["delta"] == 0 for r in rows)
-        slow = vulkan_report(2, 1.19, 0.181, channels=count)
+def recorded_run(entry, slug, *, slower=1.0):
+    """A run that measures just what this processor's row says, or `slower` times it."""
+    row = entry["software_vulkan"][slug]
+    rep = vulkan_report(row["speed_index"], 0, 0, cpu=row["cpu"])
+    rep["results"] = []
+    for channels in (8, 16, 32):
+        name = f"dsp / {channels} NBFM channels from 10 MS/s, FFT channelizer, GPU"
+        rt = row["metrics"][f"{name} :: realtime_x"]["value"] / slower
+        cost = row["metrics"][f"{name} :: cpu_per_channel"]["value"] * slower
+        rep["results"] += vulkan_report(1, rt, cost, channels=channels)["results"]
+    return rep
+
+
+def software_only(entry):
+    return {**entry, "metrics": {}}
+
+
+def test_software_vulkan_is_held_to_the_row_of_its_own_processor():
+    # Two processors that differ far more on lavapipe than in their speed index.
+    entry = perfguard.make_entry(
+        [vulkan_report(6, 2.76, 0.07), vulkan_report(5, 1.87, 0.1, cpu=EPYC)]
+    )
+    assert entry["metrics"] == {}
+    assert {r["cpu"]: r["runs"] for r in entry["software_vulkan"].values()} == {XEON: 1, EPYC: 1}
+    for cpu, rt, cost in ((XEON, 2.76, 0.07), (EPYC, 1.87, 0.1)):
+        # The same speed passes whatever the index says; the floor stays 60 %, the ceiling 180 %.
+        ok, rows = perfguard.check([vulkan_report(9, rt, cost, cpu=cpu)], entry)
+        assert ok and all(abs(r["delta"]) < 1e-6 for r in rows)
+        assert {r["unit"] for r in rows} == {"x realtime", "cores"}
+        slow = vulkan_report(5, rt * 0.59, cost * 1.81, cpu=cpu)
         ok, rows = perfguard.check([slow], entry)
         assert not ok and [r["status"] for r in rows] == ["fail", "fail"]
-        assert perfguard.check([slow, same], entry)[0]
+        # The better of two runs counts.
+        assert perfguard.check([slow, vulkan_report(5, rt, cost, cpu=cpu)], entry)[0]
 
+
+@pytest.mark.checkout
+def test_the_runner_that_failed_on_unchanged_code_passes_and_a_real_loss_fails():
+    # #345: a Xeon 8370C, held to the baseline of a 6975P-C, was past five limits.
+    entry = software_only(ubuntu_entry())
+    failed = vulkan_report(4.116, 0, 0, cpu="Intel(R) Xeon(R) Platinum 8370C CPU @ 2.80GHz")
+    failed["results"] = [
+        r
+        for n, rt, cost in ((8, 1.37, 0.35), (16, 1.12, 0.222), (32, 0.81, 0.158))
+        for r in vulkan_report(1, rt, cost, channels=n)["results"]
+    ]
+    ok, rows = perfguard.check([failed], entry)
+    assert ok and len(rows) == 6, rows
+    for r in failed["results"]:
+        r["realtime_x"] /= 2
+        r["cpu_per_channel"] *= 2
+    ok, rows = perfguard.check([failed], entry)
+    assert not ok and {r["status"] for r in rows} == {"fail"}
+
+
+@pytest.mark.checkout
+def test_a_loss_fails_on_every_recorded_processor():
+    machines = perfguard.load_baselines(REPO / "perf" / "baselines.json")["machines"]
+    assert len(machines) == 4
+    for key, entry in machines.items():
+        assert not any("channelizer, GPU ::" in k for k in entry["metrics"]), key
+        only = software_only(entry)
+        assert len(entry["software_vulkan"]) >= 2, key
+        for slug, row in entry["software_vulkan"].items():
+            assert row["runs"] >= 2 and len(row["metrics"]) == 6, (key, slug)
+            assert perfguard.check([recorded_run(entry, slug)], only)[0], (key, slug)
+            for slower in (1.7, 2.0):
+                loss = recorded_run(entry, slug, slower=slower)
+                assert not perfguard.check([loss], only)[0], (key, slug, slower)
+
+
+@pytest.mark.checkout
+def test_an_unknown_processor_is_held_to_the_slowest_one():
+    entry = software_only(ubuntu_entry())
+    for slug in entry["software_vulkan"]:
+        rows = {k: v for k, v in entry["software_vulkan"].items() if k != slug}
+        without = {**entry, "software_vulkan": rows}
+        assert perfguard.check([recorded_run(entry, slug)], without)[0], slug
+        # Not as sharp as a row of its own, but not blind either.
+        assert not perfguard.check([recorded_run(entry, slug, slower=3)], without)[0], slug
+    # The lowest reading of the yardstick counts, and no index means no scaling.
+    entry = perfguard.make_entry([vulkan_report(4, 2, 0.1)])
+    runs = [vulkan_report(4, 0.7, 0.3, cpu="new"), vulkan_report(2, 0.7, 0.3, cpu="new")]
+    assert not perfguard.check(runs[:1], entry)[0]
+    assert perfguard.check(runs, entry)[0]
+    for index in (None, 0, True, "4", float("inf")):
+        assert perfguard.check([vulkan_report(index, 1.3, 0.17, cpu="new")], entry)[0]
+        assert not perfguard.check([vulkan_report(index, 1.1, 0.17, cpu="new")], entry)[0]
+
+
+@pytest.mark.checkout
+def test_a_vanished_software_vulkan_benchmark_fails():
+    entry = software_only(ubuntu_entry())
+    gone = recorded_run(entry, "amd-epyc-9v74-80-core-processor")
+    gone["results"] = [
+        {"area": "dsp", "name": "FFT channelizer, GPU", "skipped": True, "note": "no GPU"}
+    ]
+    ok, rows = perfguard.check([gone], entry)
+    assert not ok and sum(r["status"] == "fail" for r in rows) == 6
+    # Also on a processor nobody has recorded.
+    gone["host"]["cpu"] = "new"
+    assert not perfguard.check([gone], entry)[0]
+
+
+def test_a_real_gpu_keeps_cpu_scaling_and_never_meets_the_lavapipe_rows():
     physical = vulkan_report(4, 2, 0.1, device="discrete")
     entry = perfguard.make_entry([physical])
+    assert "software_vulkan" not in entry
     assert perfguard.check([vulkan_report(2, 1, 0.2, device="discrete")], entry)[0]
-    # No usable common reference. Keep the ordinary per-run scaling.
-    for missing in (None, 0, True, "4", float("inf")):
-        assert perfguard.check([vulkan_report(2, 1, 0.2)], {**entry, "speed_index": missing})[0]
+    assert not perfguard.check([vulkan_report(4, 1, 0.2, device="discrete")], entry)[0]
+    ok, rows = perfguard.check([physical], perfguard.make_entry([vulkan_report(4, 90, 0.001)]))
+    assert ok and {r["status"] for r in rows} == {"new"}
 
 
-def test_lavapipe_multirun_baseline_and_unmatched_cpu_level(tmp_path):
-    one = vulkan_report(5, 2, 0.1)
-    two = vulkan_report(10, 1.8, 0.11)
-    entry = perfguard.make_entry([one, two])
-    assert entry["speed_index"] == 5
-    ok, rows = perfguard.check([vulkan_report(7, 1.8, 0.11)], entry)
-    assert ok and all(abs(r["delta"]) < 1e-6 for r in rows)
-    path = tmp_path / "perf.json"
-    baseline = tmp_path / "base.json"
-    path.write_text(json.dumps(one))
+def test_an_entry_from_before_the_processor_rows_still_counts():
+    # Older files keep these numbers scaled by the index, in `metrics` (#250).
+    name = "dsp / 16 NBFM channels from 10 MS/s, FFT channelizer, GPU"
+    old = {
+        "cpu": XEON,
+        "speed_index": 6.0745,
+        "metrics": {
+            f"{name} :: realtime_x": {"value": 0.36217, "unit": "x realtime ÷ speed"},
+            f"{name} :: cpu_per_channel": {"value": 0.482923, "unit": "cores × speed"},
+        },
+    }
+    assert perfguard.check([vulkan_report(7.35, 1.33, 0.1264)], old)[0]
+    ok, rows = perfguard.check([vulkan_report(7.35, 1.31, 0.15)], old)
+    assert not ok and [r["status"] for r in rows] == ["fail", "fail"]
+    legacy = vulkan_report(7.174, 1.33, 0.1264)
+    del legacy["results"][0]["vulkan_type"]
+    legacy["results"][0]["note"] = "GPU: llvmpipe (LLVM 22.1.2, 256 bits) (cpu)"
+    assert perfguard.check([legacy], old)[0]
+    # Recording another processor keeps this one, in the new form.
+    entry = perfguard.make_entry([vulkan_report(5, 1.5, 0.2, cpu=EPYC)], previous=old)
+    kept = entry["software_vulkan"][perfguard._slug(XEON)]["metrics"]
+    assert kept[f"{name} :: realtime_x"]["unit"] == "x realtime"
+    assert abs(kept[f"{name} :: realtime_x"]["value"] - 2.2) < 0.001
+    assert perfguard._slug(EPYC) in entry["software_vulkan"]
+
+
+def test_software_vulkan_rows_hold_the_median_and_say_what_they_compare(tmp_path):
+    runs = [vulkan_report(5, rt, 0.1) for rt in (2.0, 1.2, 2.1)]
+    row = perfguard.make_entry(runs)["software_vulkan"][perfguard._slug(XEON)]
+    assert row["runs"] == 3
+    assert next(m["value"] for k, m in row["metrics"].items() if "realtime" in k) == 2.0
+
+    path, baseline = tmp_path / "perf.json", tmp_path / "base.json"
+    path.write_text(json.dumps(runs[0]))
     assert run("perf", "baseline", str(path), "--baseline", str(baseline))[0] == 0
     code, text = run("perf", "check", str(path), "--baseline", str(baseline))
-    assert code == 0 and "baseline speed index in both columns" in text
-    # AVX2 machines borrowing AVX-512 baselines must still scale to the reference.
-    slower = vulkan_report(2.5, 1, 0.2)
-    slower["sdrdsp"]["cpu_level"] = "x86-64-v3"
-    path.write_text(json.dumps(slower))
+    assert code == 0 and "on the same processor, Intel(R) Xeon(R) 6975P-C" in text
+    # Another processor: it says so, and its printed entry keeps the first one's row.
+    path.write_text(json.dumps(vulkan_report(5, 2, 0.1, cpu=EPYC)))
+    code, text = run("perf", "check", str(path), "--baseline", str(baseline), "--print-entry")
+    assert code == 0 and f"No software Vulkan row for {EPYC} yet" in text
+    printed = json.loads(text.split("```json")[1].split("```")[0])
+    (entry,) = printed.values()
+    assert {r["cpu"] for r in entry["software_vulkan"].values()} == {XEON, EPYC}
+    assert run("perf", "baseline", str(path), "--baseline", str(baseline))[0] == 0
+    (entry,) = json.loads(baseline.read_text())["machines"].values()
+    assert {r["cpu"] for r in entry["software_vulkan"].values()} == {XEON, EPYC}
+    # A lower CPU level borrows the entry, and the row of its processor in it.
+    slow = vulkan_report(5, 1.0, 0.1, cpu=EPYC)
+    slow["sdrdsp"]["cpu_level"] = "x86-64-v3"
+    path.write_text(json.dumps(slow))
     code, text = run("perf", "check", str(path), "--baseline", str(baseline))
-    assert code == 0 and "compared with" in text
+    assert code == 1 and "compared with `ubuntu-26-04-x86-64-x86-64-v4-quick`" in text
 
 
 def test_regressions_fail():

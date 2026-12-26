@@ -440,11 +440,13 @@ jobs:
         run: scripts/ci/tetra-reference.sh
 
   dmr-reference:
-    # The DMR monitor against an independent decoder: DSDcc (the distribution's
-    # package) reads sdrdsp's made-up signal, and both agree on the off-air
-    # sample in DSDcc's source package. Then the weather balloon and RDS
-    # decoders against published recordings of real signals.
-    name: DMR vs DSDcc, published recordings (${{ matrix.image }})
+    # The DMR monitor against two independent decoders: DSDcc (the
+    # distribution's package) reads sdrdsp's made-up signal, and both agree on
+    # the off-air sample in DSDcc's source package; dsd-fme (pinned commit,
+    # built here without a voice codec) reads the made-up control channel.
+    # Then the weather balloon and RDS decoders against published recordings
+    # of real signals.
+    name: DMR vs DSDcc and dsd-fme, published recordings (${{ matrix.image }})
     strategy:
       fail-fast: false
       matrix:
@@ -461,6 +463,8 @@ jobs:
         uses: ./.github/actions/harden
       - name: Compare with DSDcc
         run: scripts/ci/dmr-reference.sh
+      - name: Build dsd-fme and compare the control channel
+        run: scripts/ci/dmr-control-reference.sh
       - name: Read published recordings
         run: scripts/ci/recordings.sh
 
