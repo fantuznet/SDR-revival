@@ -79,6 +79,7 @@ ABOVE = 1.2  # pulses less half the pauses, over the median level
 CONTRAST = 1.4  # pulses over pauses, at least
 CLEAR = 2.0  # the same where the levels alone may be enough
 LINE = 22.0  # the carrier's line over the power of all half microseconds; noise hardly gets to 20
+WHOLE = {SHORTEST: 24.0, FRAME: 45.0}  # the same for whole frames
 PREAMBLE = 0.3  # pulses over pauses in the preamble, of what a pulse in the data has
 PULSE_LEVEL = 1.5  # of a pulse, over the mean difference of pulse and pause
 MOMENTS = np.arange(-2, 3)  # ticks beside a preamble where a frame is read with the phase,
@@ -270,13 +271,15 @@ def _unmixed(over, base, half: int, step: int, strength) -> np.ndarray:
     pull = 0.5 * (share * (1 - share)).astype(np.float32).T * strength
     over = over.T.copy()  # one bit of all frames after the other
     out = over.copy()
-    left = right = np.zeros_like(over[0])
-    for i in range(size - 1):
-        left = np.clip(over[i] + left, -pull[i], pull[i])
-        out[i + 1] += left
-        k = size - 1 - i
-        right = np.clip(over[k] + right, -pull[k - 1], pull[k - 1])
-        out[k - 1] += right
+    bits, sums, most, least = list(over), list(out), list(pull), list(-pull)
+    for way in (range(size - 1), range(size - 1, 0, -1)):
+        lean, to = np.zeros_like(bits[0]), way.step
+        for i in way:
+            edge = min(i, i + to)
+            lean += bits[i]  # in place, and not with np.clip: this runs very often
+            np.minimum(lean, most[edge], out=lean)
+            np.maximum(lean, least[edge], out=lean)
+            sums[i + to] += lean
     return out.T.copy()
 
 
@@ -357,50 +360,77 @@ _UNBEND = {
 }
 
 
-def _straight(chips: np.ndarray) -> np.ndarray:
-    """Whole frames without what is left of their carrier's turn, nor its change: a
-    transmitter may drift while it sends."""
-    size = chips.shape[1] // 8
+def _straight(chips: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """The rows with a carrier to their end, without what is left of its turn, nor the
+    change of that: a transmitter may drift while it sends."""
+    width = chips.shape[1]
+    size = width // 8
     parts = chips.reshape(len(chips), 8, size).sum(2)
     bent = parts[:, None] * _BENT
     step = np.angle(np.einsum("fbp,fbp->fb", bent[:, :, 1:], bent[:, :, :-1].conj()))
-    sums = np.abs(np.einsum("fbp,fbp->fb", bent, np.exp(-1j * step[:, :, None] * _PART)))
-    each, last = np.arange(len(chips)), len(_BENT) - 1
+    bent *= np.exp(-1j * step[:, :, None] * _PART)
+    sums = np.abs(bent.sum(2))
     best = sums.argmax(1)
+    parts = chips.view(np.float32)
+    power = np.einsum("ij,ij->i", parts, parts)
+    rows = np.flatnonzero(sums[np.arange(len(sums)), best] ** 2 > WHOLE[width] * power)
+    sums, best = sums[rows], best[rows]
+    each, last = np.arange(len(rows)), len(_BENT) - 1
     low, top = sums[each, np.maximum(best - 1, 0)], sums[each, best]
     high = sums[each, np.minimum(best + 1, last)]
     between = 0.5 * (low - high) / np.minimum(low - 2 * top + high, -1e-12)
     fine = np.where((best > 0) & (best < last), np.rint(4 * between), 0).astype(int)
-    chips = chips * _UNBEND[chips.shape[1]][4 * best + fine]
-    turn = step[each, best] / size
-    chips = _turned(chips, turn)
-    middle = 4 * size  # the two halves tell the rest best
-    rest = chips[:, middle:].sum(1) * chips[:, :middle].sum(1).conj()
-    return _turned(chips, np.angle(rest) / middle)
+    bent = bent[rows, best]  # its two halves tell the rest of the turn best
+    rest = np.angle(bent[:, 4:].sum(1) * bent[:, :4].sum(1).conj()) / 4
+    chips = chips[rows] * _UNBEND[width][4 * best + fine]
+    return rows, _turned(chips, (step[rows, best] + rest) / size)
 
 
 def _preamble(chips: np.ndarray) -> np.ndarray:
-    """Which rows begin with a preamble, and not in the middle of a frame."""
+    """How much more pulses have than pauses where the preamble should be, in pulses of
+    the data. Little in the middle of a frame."""
     line = chips.sum(1)
     along = (chips[:, :DATA] * line.conj()[:, None]).real
     pulse = np.abs(line) ** 2 / (len(PULSES) + (chips.shape[1] - DATA) / 2)
-    over = along[:, PULSES].mean(1) - along[:, PAUSES].mean(1)
-    return over > PREAMBLE * pulse
+    return (along[:, PULSES].mean(1) - along[:, PAUSES].mean(1)) / pulse
 
 
 def _by_phase(iq, h, half: int, step: int, at: np.ndarray, known: np.ndarray) -> list[Frame]:
-    found: list[Frame] = []
     chips = _Chips(iq, half, step)
-    places = half * (DATA + 2 * np.arange(56))
+    places = [(np.empty(0, np.int64), np.empty(0, np.float32), np.empty(0, np.float32))]
     for i in range(0, len(at), 2048):
         base = at[i : i + 2048]
         first = chips(base, SHORTEST)
         rows, turn = _carriers(first)
-        good = _preamble(_turned(first[rows], turn))
-        rows, turn = rows[good], turn[good]
-        base = np.maximum(base[rows], -MOMENTS[0])
-        if not len(base):
-            continue
+        clear = _preamble(_turned(first[rows], turn))
+        good = clear > PREAMBLE
+        places.append((base[rows[good]], turn[good], clear[good]))
+    base, turn, clear = (np.concatenate(part) for part in zip(*places, strict=True))
+    # A frame has more places like a preamble. The clearest one goes first, and none of
+    # the others is read when that one was right.
+    first = clear >= _highest(base, clear, SHORTEST * half)
+    found = _read(chips, h, half, step, base[first], turn[first], known)
+    first |= ~_outside(base, found, half)
+    return found + _read(chips, h, half, step, base[~first], turn[~first], known)
+
+
+def _highest(at: np.ndarray, value: np.ndarray, near: int) -> np.ndarray:
+    """The highest value among the places (in order) closer than `near` to each one."""
+    out = value.copy()
+    for k in range(1, len(at)):
+        close = at[k:] - at[:-k] < near
+        if not close.any():
+            break
+        np.maximum(out[k:], np.where(close, value[:-k], 0), out=out[k:])
+        np.maximum(out[:-k], np.where(close, value[k:], 0), out=out[:-k])
+    return out
+
+
+def _read(chips, h, half: int, step: int, at, turns, known) -> list[Frame]:
+    found: list[Frame] = []
+    places = half * (DATA + 2 * np.arange(56))
+    for i in range(0, len(at), 1024):
+        base, turn = np.maximum(at[i : i + 1024], -MOMENTS[0]), turns[i : i + 1024]
         # The right moment is where pulses and pauses differ most.
         near = (base[:, None] + MOMENTS)[:, :, None]
         open_ = np.abs(h[near + places] - h[near + places + half]).sum(2)
@@ -422,7 +452,10 @@ def _by_phase(iq, h, half: int, step: int, at: np.ndarray, known: np.ndarray) ->
 def _along(h, half, step, base, frame, kinds, known) -> list[Frame]:
     """Read whole frames of one length along their carrier."""
     size = (frame.shape[1] - DATA) // 2
-    frame = _straight(frame)
+    rows, frame = _straight(frame)
+    if not len(rows):
+        return []
+    base = base[rows]
     line = frame.sum(1)
     strength = np.abs(line)
     along = (frame * (line.conj() / np.maximum(strength, 1e-12))[:, None]).real
