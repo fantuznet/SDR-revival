@@ -289,13 +289,8 @@ def _segments(parts: list[np.ndarray]) -> tuple[np.ndarray, np.ndarray]:
     return np.concatenate([p[:-1] for p in parts]), np.concatenate([p[1:] for p in parts])
 
 
-def over_cells(lines: list[dict], xy: Callable, x: np.ndarray, y: np.ndarray, half: float,
-               freqs) -> list[LineNoise]:  # fmt: skip
-    """The noise of a scene's lines per frequency, over cells with their middles at
-    x (columns) and y (rows) and half a side of `half` metres. xy turns
-    latitudes and longitudes into the same metres."""
-    grid = _Grid(np.asarray(x, np.float32), np.asarray(y, np.float32), float(half))
-    out = _Sum(grid.shape, len(freqs))
+def _by_kind(lines: list[dict], xy: Callable) -> dict[tuple, dict[str, list]]:
+    """The lines by what gives them one level, (kind, kV), and by shape, in metres."""
 
     def metres(points) -> np.ndarray:
         p = np.array(points, float).reshape(-1, 2)
@@ -308,19 +303,49 @@ def over_cells(lines: list[dict], xy: Callable, x: np.ndarray, y: np.ndarray, ha
         if ln.get("outline"):
             shapes["outlines"].append([metres(part) for part in ln["outline"]])
         elif len(ln["points"]) == 1:
-            shapes["points"].append(ln["points"][0])
+            shapes["points"].append(metres(ln["points"]))
         else:
             shapes["ways"].append(metres(ln["points"]))
+    return kinds
+
+
+def at_places(lines: list[dict], xy: Callable, x, y, freq: float) -> np.ndarray:
+    """The noise of a scene's lines at places instead of over cells: powers over
+    thermal noise at x and y, in the metres that xy gives."""
+    x, y = (np.asarray(v, np.float32).ravel()[None] for v in (x, y))
+    total = np.zeros(x.size)
+    for (kind, kv), shapes in _by_kind(lines, xy).items():
+        if (lv := _levels(kind, kv, freq, 1.0)) is None:
+            continue  # silent
+        if shapes["ways"]:  # the nearest of them counts, as in _ways
+            a, b = _segments(shapes["ways"])
+            nearest = [_to_segments(x, y, a[c], b[c]).min(0) for c in _chunks(len(a))]
+            total += _At(np.min(nearest, axis=0))(lv.middle)
+        for px, py in np.concatenate(shapes["points"]) if shapes["points"] else ():
+            total += _At((x[0] - px) ** 2 + (y[0] - py) ** 2)(lv.middle)
+        for a, b in map(_segments, shapes["outlines"]):
+            away = np.where(_inside(x, y, a, b), 0, _to_segments(x, y, a, b).min(0))
+            total += _At(away)(lv.middle)
+    return total
+
+
+def over_cells(lines: list[dict], xy: Callable, x: np.ndarray, y: np.ndarray, half: float,
+               freqs) -> list[LineNoise]:  # fmt: skip
+    """The noise of a scene's lines per frequency, over cells with their middles at
+    x (columns) and y (rows) and half a side of `half` metres. xy turns
+    latitudes and longitudes into the same metres."""
+    grid = _Grid(np.asarray(x, np.float32), np.asarray(y, np.float32), float(half))
+    out = _Sum(grid.shape, len(freqs))
 
     weights = lru_cache(maxsize=2)(_point_weights)  # the same for all kinds
-    for (kind, kv), shapes in kinds.items():
+    for (kind, kv), shapes in _by_kind(lines, xy).items():
         levels = [_levels(kind, kv, f, grid.half) for f in freqs]
         if not any(levels):
             continue  # silent
         if shapes["ways"]:
             _ways(grid, *_segments(shapes["ways"]), levels, out)
         if shapes["points"]:
-            _points(grid, metres(shapes["points"]), levels, out, weights)
+            _points(grid, np.concatenate(shapes["points"]), levels, out, weights)
         if shapes["outlines"]:
             _outlines(grid, shapes["outlines"], levels, out)
     return out.result()
