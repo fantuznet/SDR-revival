@@ -52,6 +52,12 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 ### Changed
 
+- **The HackRF's transmit amplifier stays off below 100 MHz**, whatever the settings say: its
+  chip is made for 100 MHz and up and breaks easily below. `sdrdsp tx-test` refuses it, and the
+  Transmit page greys it out. New in the docs:
+  [how not to break a HackRF](docs/transmit.md#do-not-break-the-hackrf), after the Mayhem wiki, and
+  [how to notice a broken amplifier](docs/gain.md#is-the-hackrfs-amplifier-broken)
+  ([#431](https://github.com/fantuznet/SDR-revival/issues/431)).
 - **The fox hunt finds a better crossing.** A bearing is off by an angle, so the box now gives one
   taken nearby more weight than one from far away, and heeds how sure each one is (`accuracy`,
   new in readings and exports). It also gives the area that holds the fox 95 % of the time.
@@ -73,6 +79,16 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 ### Fixed
 
+- **Windows:** decoding a Meteor pass could break off, or the pass be missing in the list for a
+  moment, when the page asked for it just while its note was written.
+- **Automatic gain no longer takes music for overload.** On FM broadcast an Airspy got far too
+  little gain in about half of the tries, step 4 of 21 for example. The tuner now adds up the
+  power of the strong signals and measures a suspected overload two more times. It also sees an
+  overload that lifts the whole noise floor ([docs/gain.md](docs/gain.md#how-the-tuner-picks-a-step)).
+- `sdrbox clock` ended in a `TypeError` when it was started without `--config`, also inside
+  `sdrbox doctor`. It now also takes the file of `sdrbox --config FILE clock`.
+- The log of a program that was started from a radio's menu, or by the network watch, could not
+  be opened: "unknown station". It is there now, also after the program ended.
 - **Pictures of a satellite on its way north are no longer upside down** on the Decoders
   page. The files stay as SatDump wrote them
   ([issue 406](https://github.com/fantuznet/SDR-revival/issues/406)).
@@ -147,6 +163,10 @@ cut one: [docs/releasing.md](docs/releasing.md).
   `run: sdrdsp`, `command: record` station recorded the pass, but the box looked for the
   recording in another folder and made no pictures
   ([docs/satellite-pictures.md](docs/satellite-pictures.md)).
+- **Lab page: the list of recordings.** The page asked for it twice at once, and the box
+  refuses the second look while it is still busy with the first. It asks once at a time now.
+  When another browser is first, it asks again after a second, where the list stayed empty
+  for ten.
 
 ## [0.24.0] - 2026-12-26
 

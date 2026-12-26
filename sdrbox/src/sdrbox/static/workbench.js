@@ -96,8 +96,18 @@
             Math.round(255 * Math.min(1, Math.max(0, x < 0.5 ? 0.25 + x : 1.4 - 1.4 * x)))];
   });
 
+  // The box looks through the recordings for one request at a time and refuses a second.
+  let listing = false, listAgain = false;
   async function loadCaptures() {
+    if (listing) { listAgain = true; return; }
+    listing = true;
+    try { await listCaptures(); } finally { listing = false; }
+    if (listAgain) { listAgain = false; loadCaptures(); }
+  }
+
+  async function listCaptures() {
     const r = await api("/api/captures");
+    if (r.status === 429) setTimeout(loadCaptures, 1000);  // another browser asked just before
     if (!r.ok) return;
     const res = await r.json();
     $("wb-info").textContent = `Recordings (SigMF) in ${res.dirs.join(", ")}` + (res.items.length ? `: ${res.items.length}` : "");
@@ -506,7 +516,7 @@
     render(status) {
       for (const st of status.stations || []) if (st.name && !st.name.startsWith("invent-")) knownStations.add(st.name);
       if (status.workbench) $("wb-count").textContent = `${status.workbench.captures} recordings`;
-      if (Date.now() - lastRuns > 10000) { loadRuns(); loadCaptures(); }
+      if (Date.now() - lastRuns > 10000) { loadRuns(); if (!listing) loadCaptures(); }
     },
   });
 })();

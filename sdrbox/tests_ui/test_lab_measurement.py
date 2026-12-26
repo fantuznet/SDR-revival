@@ -3,6 +3,7 @@
 import json
 
 from test_dashboard import expect, go, log_in, page, server, show  # noqa: F401
+from test_dashboard_polish import browser_page
 
 
 def test_open_in_captures_and_measure_by_keyboard(page, server):  # noqa: F811
@@ -78,3 +79,20 @@ def test_open_in_captures_and_measure_by_keyboard(page, server):  # noqa: F811
     page.locator("#wb-place").press("Enter")
     expect(page.locator("#wb-box-error")).to_contain_text("0.25 to 0.5 seconds")
     expect(measure).to_be_empty()
+
+
+def test_the_recordings_are_asked_for_once_at_a_time(server):  # noqa: F811
+    """The box refuses a second look through the recordings beside the first."""
+    asked = []
+    with browser_page(server, allowed=("status of 429",)) as pg:
+        pg.route("**/api/captures", asked.append)  # no answer for now
+        log_in(pg)
+        go(pg, "lab")
+        # The box's status is on the page, which was the second to ask.
+        expect(pg.locator("#wb-count")).to_contain_text("recordings", timeout=15000)
+        pg.wait_for_timeout(500)
+        assert len(asked) == 1
+        # Another browser was first: the page asks again after a second, not after ten.
+        asked[0].fulfill(status=429, json={"detail": "retry shortly"})
+        pg.unroute("**/api/captures")
+        expect(pg.locator("#wb-info")).to_contain_text("Recordings (SigMF) in", timeout=5000)

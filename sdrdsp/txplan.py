@@ -53,6 +53,10 @@ NEEDS = {"cw": ("cw",), "nbfm": ("voice",), "aprs": ("data",), "playback": KINDS
 DEFAULT_MAX_SECONDS = 300.0
 # Sample rates each radio can send (playback goes out at the recording's rate).
 TX_RATES = {"hackrf": (2e6, 20e6), "bladerf": (0.16e6, 40e6)}
+# The HackRF One's amplifier (MGA-81563) is made for 100 MHz to 6 GHz. Below, full
+# power easily destroys it: github.com/portapack-mayhem/mayhem-firmware/wiki, page
+# Preamplifier-IC-replacement. Switched off it has no supply and the signal goes around it.
+AMP_FROM = {"hackrf": 100e6}
 # The signal (offset from the LO plus half its width) must stay inside this
 # fraction of the TX rate: well short of Nyquist (0.5), where it would wrap,
 # and clear of the interpolation filters' transition band.
@@ -368,6 +372,7 @@ def summary(
     max_seconds=DEFAULT_MAX_SECONDS,
     abroad_as=None,
     clock_ppm=None,
+    amp=False,
 ):
     """Everything --check reports: band, LO, how long, what is sent.
 
@@ -418,6 +423,11 @@ def summary(
         raise PlanError(f"{seconds:.0f} s is longer than the {max_seconds:.0f} s limit")
     bw = occupied_bw(mode, rate)
     low, high = occupied_span(freq, lo, bw)
+    if amp and low < (amp_from := AMP_FROM.get(kind, 0)):
+        raise PlanError(
+            f"the {DEVICES[kind].label.partition(' + ')[0]}'s amplifier stays off below "
+            f"{fmt_hz(amp_from)}: it breaks easily there. Transmit without it"
+        )
     out = {
         "device": device,
         "mode": mode,
