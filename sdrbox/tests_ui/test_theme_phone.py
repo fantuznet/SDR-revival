@@ -25,6 +25,29 @@ BRIGHTEST = """async (png) => {
   return most;
 }"""
 
+# Says which callbacks ran when a browser reports a "ResizeObserver loop" (issue 457).
+# Only WebKit tells Playwright by itself; every browser tells the page.
+SIZE_LOOPS = """(() => {
+  const last = [], Real = window.ResizeObserver;
+  window.ResizeObserver = class extends Real {
+    constructor(work) {
+      const from = (new Error().stack || "").split("\\n").slice(1, 5).map((l) => l.trim()).join(" < ");
+      super((...args) => { last.push(from); if (last.length > 6) last.shift(); work(...args); });
+    }
+  };
+  addEventListener("error", (e) => {
+    if (/ResizeObserver/.test(e.message)) console.warn("size loop on", location.pathname, "after", last.join(" | "));
+  });
+})()"""
+
+
+def watch_size_loops(page) -> list[str]:
+    """What the page says about size loops, from now on."""
+    said: list[str] = []
+    page.add_init_script(SIZE_LOOPS)
+    page.on("console", lambda m: m.text.startswith("size loop") and said.append(m.text))
+    return said
+
 
 def brightest(browser, png: bytes) -> list[int]:
     blank = browser.new_page()  # the dashboard's own page may not fetch a data: address
@@ -138,6 +161,7 @@ def test_every_page_fits_a_finger_and_a_phone(server):
         browser = pw.chromium.launch(executable_path=os.environ.get("SDRBOX_CHROMIUM") or None)
         context = browser.new_context(viewport=PHONE, is_mobile=True, has_touch=True)
         pg = context.new_page()
+        loops = watch_size_loops(pg)
         pg.add_init_script("window.SDRBOX_EAGER = true")  # every panel draws at once
         pg.goto(server["url"])
         log_in(pg)
@@ -149,11 +173,18 @@ def test_every_page_fits_a_finger_and_a_phone(server):
             assert look == {"low": [], "zoom": [], "wide": []}, path
             # The stations have a layout of their own for a phone.
             assert pg.locator("table.stations.stack").count() == 0, path
+            # Turned on its side and back.
+            for size in ({"width": 844, "height": 390}, PHONE):
+                pg.set_viewport_size(size)
+                pg.wait_for_timeout(250)
+            assert loops == [], path
         browser.close()
 
 
 def test_a_wide_table_becomes_blocks_on_a_phone(page):
     page.set_viewport_size(PHONE)
+    loops = watch_size_loops(page)
+    page.reload()
     log_in(page)
     page.evaluate(
         """() => {
@@ -181,6 +212,17 @@ def test_a_wide_table_becomes_blocks_on_a_phone(page):
     page.wait_for_function(
         "() => getComputedStyle(document.querySelector('#made').rows[1].cells[2], '::before').content.startsWith('\"Job')"
     )
+    # One that arrives whole.
+    page.evaluate(
+        """() => {
+          const late = made.cloneNode(true);
+          late.id = "late"; late.className = "";
+          document.querySelector("#place").append(late);
+        }"""
+    )
+    expect(page.locator("#late")).to_have_class("stack")
+    page.wait_for_timeout(100)
+    assert loops == []
     # Turned on its side or on a desk: a table again.
     page.set_viewport_size({"width": 1200, "height": 800})
     expect(made).not_to_have_class("stack")

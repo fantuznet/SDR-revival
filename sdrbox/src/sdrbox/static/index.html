@@ -325,7 +325,7 @@ $("overview").hidden = $("overview-side").hidden = !HOME;
 if (HOME) $("jump").innerHTML = '<a href="#top-receivers">Receivers</a><a href="#top-stations">Stations</a><a href="#top-health">Health</a><a href="#top-feed">Decoded</a>';
 $("jump").hidden = !HOME;
 sdrboxNav.shortcuts($("jump"));
-new ResizeObserver(() => {
+sdrboxResized(() => {
   document.documentElement.style.setProperty("--nav-height", $("navigation").offsetHeight + "px");
 }).observe($("navigation"));
 function layout() {
@@ -406,7 +406,7 @@ function showFragment() {
 // The panels above it fill in after that, and would push the target out of
 // sight. Keep it at the top until they have, or until the reader moves.
 let holdUntil = 0;
-new ResizeObserver(() => {
+sdrboxResized(() => {
   if (performance.now() < holdUntil) fragmentTarget()?.scrollIntoView({block: "start"});
 }).observe($("main-col"));
 for (const moved of ["wheel", "touchstart", "pointerdown", "keydown"]) {

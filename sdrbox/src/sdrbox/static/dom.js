@@ -280,6 +280,17 @@ window.sdrboxTable = (el, heads, rows) => {
   el.replaceChildren(...(rows.length ? [line("th", heads), ...rows.map((r) => line("td", r))] : []));
 };
 
+// A ResizeObserver whose work waits for the next frame, once for all elements that
+// changed. A callback that changes the layout at once can change the size of something
+// else that is watched, and the browser then reports a "ResizeObserver loop" (issue 457).
+window.sdrboxResized = (work) => {
+  const changed = new Set();
+  return new ResizeObserver((entries) => {
+    if (!changed.size) requestAnimationFrame(() => { const now = [...changed]; changed.clear(); work(now); });
+    for (const e of entries) changed.add(e.target);
+  });
+};
+
 // Tables on a phone. One that is wider than its place, or fits only with its
 // words broken into tall narrow columns, turns each row into a small block
 // (base.css, table.stack), so that nothing is cut off at the right edge. Every
@@ -289,7 +300,7 @@ window.sdrboxTable = (el, heads, rows) => {
 // for a phone itself (the stations).
 (() => {
   const phone = matchMedia("(max-width: 600px)"), MOST = 12;  // columns base.css has a name for
-  const sizes = new ResizeObserver((entries) => { for (const e of entries) check(e.target); });
+  const sizes = sdrboxResized((tables) => tables.forEach(check));
 
   function check(table) {
     if (!table.isConnected) { sizes.unobserve(table); return; }

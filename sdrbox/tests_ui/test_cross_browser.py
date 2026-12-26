@@ -9,7 +9,7 @@ import os
 import pytest
 from test_dashboard import TOKEN
 from test_dashboard import server as dashboard_server  # noqa: F401
-from test_theme_phone import brightest
+from test_theme_phone import brightest, watch_size_loops
 
 playwright = pytest.importorskip("playwright.sync_api")
 expect = playwright.expect
@@ -76,6 +76,7 @@ def test_login_live_updates_storage_and_mobile_map(dashboard_server, browser_nam
         page = browser.new_page(viewport={"width": 375, "height": 667})
         errors = []
         page.on("pageerror", lambda error: errors.append(str(error)))
+        loops = watch_size_loops(page)
         page.add_init_script("localStorage.setItem('sdrbox.folded', '{bad')")
         try:
             page.goto(dashboard_server["url"])
@@ -128,7 +129,7 @@ def test_login_live_updates_storage_and_mobile_map(dashboard_server, browser_nam
             expect(page.locator("#edit-dlg")).to_be_visible()
             red, green, blue = brightest(browser, page.screenshot())
             assert red > 150 and max(green, blue) <= 2, ("dialog", red, green, blue)
-            assert errors == []
+            assert errors + loops == []
         finally:
             with contextlib.suppress(Exception):
                 page.screenshot(

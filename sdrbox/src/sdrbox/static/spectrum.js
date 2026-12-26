@@ -804,7 +804,7 @@
   });
   window.addEventListener("pagehide", () => { if (es) es.close(); });
 
-  new ResizeObserver(() => { if (head) show(); else if (!started) placeholder(); }).observe($("sp-wrap"));
+  sdrboxResized(() => { if (head) show(); else if (!started) placeholder(); }).observe($("sp-wrap"));
   let lastLoad = Date.now();
   sdrbox.panels.push({
     async render() {

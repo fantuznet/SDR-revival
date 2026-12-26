@@ -139,7 +139,7 @@
     if (cv.height !== h) cv.height = h;
     queue();
   }
-  new ResizeObserver(resize).observe(cv);
+  sdrboxResized(resize).observe(cv);
   window.addEventListener("resize", resize);
   const expand = $("map-expand");
   expand.onclick = () => {
