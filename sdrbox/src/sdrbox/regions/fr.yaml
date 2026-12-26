@@ -1,6 +1,8 @@
 # France. Receive presets, extra OpenWebRX+ profiles and notes for sdrbox.
 # Notes are a summary to point you to the rules, not legal advice; the
 # regulator's pages and the law are what count.
+# Sources: Code penal articles 226-15 and 226-3 (https://www.legifrance.gouv.fr);
+# ALS162: BIPM list of time signals. Visitors: sdrdsp/countries/data/fr.toml.
 code: FR
 name: France
 itu_region: 1
@@ -10,19 +12,18 @@ links:
   - [ARCEP, telecom regulator, "https://www.arcep.fr"]
   - [REF, French amateur radio association and band plans, "https://www.r-e-f.org"]
 notes:
-  - Receiving needs no licence.
   - >-
     The secrecy of correspondence covers radio: the Code penal (article
     226-15) punishes intercepting, using or disclosing correspondence sent
     electronically, and article 226-3 regulates equipment designed for
     interception. Do not decode or pass on the content of private, company,
-    public-service or phone traffic. Broadcast, amateur, weather satellites,
+    public-service, pager or phone traffic. Broadcast, amateur, weather satellites,
     radiosondes, time signals and ADS-B are sent for anyone to receive.
 tx: >-
-  A Swiss licence allows short visits to France under CEPT T/R 61-01 (call
-  F/<own call>); living or operating permanently in France needs a French
-  licence. sdrdsp's TX limits stay those of the licence country
-  (/etc/sdrdsp/tx-bands.toml).
+  Visitors with a CEPT licence (T/R 61-01) put F/ in front of their call, TK/
+  on Corsica, for stays under three months; foreign novice licences are not
+  recognised. Living in France needs a French licence. The software allows
+  only what your home licence and France both allow (docs/transmit.md).
 profiles:
   radiosonde: {name: "Radiosondes 400-406 MHz (Meteo-France)", low: 400M, high: 406M,
                start_freq: 403M, start_mod: nfm, tuning_step: 10000, group: utility}
@@ -30,7 +31,8 @@ profiles:
                start_freq: 162k, start_mod: am, tuning_step: 100, group: utility}
 presets:
   - {name: ADS-B aircraft, freq: 1090M, how: "decoder readsb"}
-  - {name: Radiosondes, freq: 400M-406M, how: "experiment radiosonde (RS41), profile radiosonde"}
+  - {name: Radiosondes, freq: 400M-406M, how: "experiment radiosonde (reads the M10 and M20), profile radiosonde",
+     note: "French launches use the Meteomodem M10 and M20"}
   - {name: Weather satellites (Meteor-M LRPT), freq: 137.9M, how: "recorder on a satellite schedule"}
   - {name: Sensors on 433 and 868 MHz, freq: 433.92M, how: "decoder rtl_433"}
   - {name: APRS, freq: 144.8M, how: "decoder direwolf"}

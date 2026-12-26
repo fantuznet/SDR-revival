@@ -1,0 +1,343 @@
+# Switzerland: amateur bands and visitors. Written in own words from the sources below.
+# The band edges are those of OFCOM's table; touching rows are joined when they are read.
+# Rows that OFCOM splits only for the satellite service are joined here: status and
+# power of the terrestrial service are the same on both sides.
+# Not here: 70.0375 to 70.1125 MHz (a gap in the Swiss 4 m band) and all uplink-only
+# satellite extras.
+# Liechtenstein is not covered: it has its own regulator, frequency plan and prefixes
+# (HB0, novice HB0Y).
+code = "CH"
+name = "Switzerland"
+itu_region = 1
+covers = ["CH"]
+regulator = "OFCOM (BAKOM)"
+checked = 2026-12-26
+
+[[source]]
+about = "bands, status, power, conditions"
+title = "OFCOM: Art. 6 VVNF, frequency bands allocated to the radio amateur service"
+url = "https://www.bakom.admin.ch/dam/en/sd-web/oW59XCrgOEpK/20251028_Hilfstabellen%20en.pdf"
+date = 2025-10-27
+reuse = "public table of a federal office"
+
+[[source]]
+about = "notification duty, unattended stations, novice equipment, three months for visitors"
+title = "Ordinance on the use of the radio spectrum (VNF), articles 8, 33, 44 to 47, OFCOM's provisional print"
+url = "https://www.bakom.admin.ch/dam/de/sd-web/qDbaSQzoG8Dz/verordnung-ueber-die-nutzung-des-funkfrequenzspektrums.pdf"
+date = 2020-11-18
+reuse = "public legal act"
+
+[[source]]
+about = "unattended and remote stations, call signs"
+title = "OFCOM amateur radio leaflet (Merkblatt Amateurfunk)"
+url = "https://www.bakom.admin.ch/dam/en/sd-web/o7l5gAQXyfUB/Merkblatt%20Amateurfunk_DE.pdf"
+date = 2026-09-30
+reuse = "public leaflet of a federal office"
+
+[[source]]
+about = "notification of unattended stations, fee"
+title = "OFCOM amateur radio page"
+url = "https://www.bakom.admin.ch/en/amateur-radio"
+date = 2026-08-17
+reuse = "public page of a federal office"
+
+[[source]]
+about = "visitors with a full licence"
+title = "CEPT Recommendation T/R 61-01"
+url = "https://docdb.cept.org/download/4541"
+date = 2024-10-18
+reuse = "public CEPT document, facts only"
+
+[[source]]
+about = "visitors with a novice licence"
+title = "ECC Recommendation (05)06"
+url = "https://docdb.cept.org/download/4413"
+date = 2024-02-16
+reuse = "public CEPT document, facts only"
+
+[[licence]]
+id = "HB9"
+name = "Full licence (CEPT)"
+cept = "full"
+calls = "HB9"
+match = 'HB9'
+
+[[licence]]
+id = "HB3"
+name = "Novice licence, factory-built transmitters only"
+cept = "novice"
+calls = "HB3"
+match = 'HB3'
+
+[[visitor]]
+cept = "full"
+as = "HB9"
+prefix = "HB9"
+note = "Up to three months."
+
+[[visitor]]
+cept = "novice"
+as = "HB3"
+prefix = "HB3"
+note = "Up to three months, with a transmitter as it was sold."
+
+[unattended]
+notice = true
+rule = "Unattended and remotely controlled stations must be notified to OFCOM before they go on air (CHF 70, HB9 callsign, a technical manager who can always be reached). The ordinance lets only amateur radio clubs put unattended stations into operation."
+url = "https://www.bakom.admin.ch/en/amateur-radio"
+
+[[band]]
+name = "2200 m"
+low = "135.7k"
+high = "137.8k"
+status = "secondary"
+power = {HB9 = "1 W ERP"}
+
+[[band]]
+name = "630 m"
+low = "472k"
+high = "479k"
+status = "secondary"
+power = {HB9 = "5 W EIRP"}
+
+[[band]]
+name = "160 m"
+low = "1810k"
+high = "1850k"
+status = "primary"
+power = {HB9 = "1000 W PEP", HB3 = "100 W PEP"}
+
+[[band]]
+name = "160 m"
+low = "1850k"
+high = "2000k"
+status = "secondary"
+power = {HB9 = "1000 W PEP", HB3 = "100 W PEP"}
+
+[[band]]
+name = "80 m"
+low = "3500k"
+high = "3800k"
+status = "secondary"
+power = {HB9 = "1000 W PEP", HB3 = "100 W PEP"}
+
+[[band]]
+name = "60 m"
+low = "5351.5k"
+high = "5366.5k"
+status = "secondary"
+power = {HB9 = "15 W EIRP"}
+
+[[band]]
+name = "40 m"
+low = "7000k"
+high = "7200k"
+status = "primary"
+power = {HB9 = "1000 W PEP"}
+
+[[band]]
+name = "30 m"
+low = "10100k"
+high = "10150k"
+status = "secondary"
+power = {HB9 = "1000 W PEP"}
+
+[[band]]
+name = "20 m"
+low = "14000k"
+high = "14350k"
+status = "primary"
+power = {HB9 = "1000 W PEP"}
+
+[[band]]
+name = "17 m"
+low = "18068k"
+high = "18168k"
+status = "primary"
+power = {HB9 = "1000 W PEP"}
+
+[[band]]
+name = "15 m"
+low = "21000k"
+high = "21450k"
+status = "primary"
+power = {HB9 = "1000 W PEP", HB3 = "100 W PEP"}
+
+[[band]]
+name = "12 m"
+low = "24890k"
+high = "24990k"
+status = "primary"
+power = {HB9 = "1000 W PEP"}
+
+[[band]]
+name = "10 m"
+low = "28000k"
+high = "29700k"
+status = "primary"
+power = {HB9 = "1000 W PEP", HB3 = "100 W PEP"}
+
+[[band]]
+name = "6 m"
+low = "50M"
+high = "52M"
+status = "secondary"
+power = {HB9 = "100 W PEP"}
+
+[[band]]
+name = "4 m"
+low = "70M"
+high = "70.0375M"
+status = "secondary"
+power = {HB9 = "25 W ERP"}
+note = "The band has a gap from 70.0375 to 70.1125 MHz."
+
+[[band]]
+name = "4 m"
+low = "70.1125M"
+high = "70.5M"
+status = "secondary"
+power = {HB9 = "25 W ERP"}
+note = "The band has a gap from 70.0375 to 70.1125 MHz."
+
+[[band]]
+name = "2 m"
+low = "144M"
+high = "146M"
+status = "primary"
+power = {HB9 = "1000 W PEP", HB3 = "50 W PEP"}
+
+[[band]]
+name = "70 cm"
+low = "430M"
+high = "435M"
+status = "secondary"
+power = {HB9 = "1000 W PEP", HB3 = "50 W PEP"}
+
+[[band]]
+name = "70 cm"
+low = "435M"
+high = "438M"
+status = "primary"
+power = {HB9 = "1000 W PEP", HB3 = "50 W PEP"}
+
+[[band]]
+name = "70 cm"
+low = "438M"
+high = "440M"
+status = "secondary"
+power = {HB9 = "1000 W PEP", HB3 = "50 W PEP"}
+
+[[band]]
+name = "23 cm"
+low = "1240M"
+high = "1260M"
+status = "secondary"
+power = {HB9 = "1000 W PEP"}
+note = "Only after notifying OFCOM."
+
+[[band]]
+name = "23 cm"
+low = "1260M"
+high = "1300M"
+status = "secondary"
+power = {HB9 = "1000 W PEP"}
+
+[[band]]
+name = "13 cm"
+low = "2300M"
+high = "2450M"
+status = "secondary"
+power = {HB9 = "100 W PEP"}
+note = "More than 20 W only after notifying OFCOM."
+
+[[band]]
+name = "6 cm"
+low = "5650M"
+high = "5850M"
+status = "secondary"
+power = {HB9 = "100 W PEP"}
+
+[[band]]
+name = "3 cm"
+low = "10G"
+high = "10.5G"
+status = "secondary"
+power = {HB9 = "100 W PEP"}
+
+[[band]]
+name = "1.2 cm"
+low = "24G"
+high = "24.05G"
+status = "primary"
+power = {HB9 = "10 W PEP"}
+
+[[band]]
+name = "1.2 cm"
+low = "24.05G"
+high = "24.25G"
+status = "secondary"
+power = {HB9 = "10 W PEP"}
+
+[[band]]
+name = "6 mm"
+low = "47G"
+high = "47.2G"
+status = "primary"
+power = {HB9 = "10 W PEP"}
+
+[[band]]
+name = "4 mm"
+low = "76G"
+high = "77.5G"
+status = "secondary"
+power = {HB9 = "10 W PEP"}
+
+[[band]]
+name = "4 mm"
+low = "77.5G"
+high = "78G"
+status = "primary"
+power = {HB9 = "10 W PEP"}
+
+[[band]]
+name = "4 mm"
+low = "78G"
+high = "81.5G"
+status = "secondary"
+power = {HB9 = "10 W PEP"}
+
+[[band]]
+name = "2.5 mm"
+low = "122.25G"
+high = "123G"
+status = "secondary"
+power = {HB9 = "10 W PEP"}
+
+[[band]]
+name = "2 mm"
+low = "134G"
+high = "136G"
+status = "primary"
+power = {HB9 = "10 W PEP"}
+
+[[band]]
+name = "2 mm"
+low = "136G"
+high = "141G"
+status = "secondary"
+power = {HB9 = "10 W PEP"}
+
+[[band]]
+name = "1 mm"
+low = "241G"
+high = "248G"
+status = "secondary"
+power = {HB9 = "10 W PEP"}
+
+[[band]]
+name = "1 mm"
+low = "248G"
+high = "250G"
+status = "primary"
+power = {HB9 = "10 W PEP"}

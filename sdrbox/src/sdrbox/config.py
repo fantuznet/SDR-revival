@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import math
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
@@ -112,6 +112,9 @@ class Config:
     # Dashboard saves and manager reloads run on different request threads.
     # This process-local ordering never goes into the stations file.
     edit_order: int = field(default=0, compare=False, repr=False)
+
+    # The file it was read from, for a look at what stands there now.
+    source: Path | None = field(default=None, compare=False, repr=False)
 
     def stations_for(self, device_name: str) -> list[Station]:
         return [s for s in self.stations.values() if s.device == device_name]
@@ -389,18 +392,16 @@ def load(path: str | Path = DEFAULT_PATH) -> Config:
         text = Path(path).read_text()
     except FileNotFoundError:
         raise ConfigError(f"stations file not found: {path}") from None
-    return with_location(parse(yaml.safe_load(text) or {}))
+    return with_location(replace(parse(yaml.safe_load(text) or {}), source=Path(path)))
 
 
 def with_location(conf: Config) -> Config:
     """The config with the position set from the dashboard, if any
     (/var/lib/sdrbox/location.yaml, see sdrbox.location), in `location:`."""
-    import dataclasses
-
     from . import location
 
     sections = location.merged(conf.sections)
-    return conf if sections is conf.sections else dataclasses.replace(conf, sections=sections)
+    return conf if sections is conf.sections else replace(conf, sections=sections)
 
 
 @dataclass(frozen=True)

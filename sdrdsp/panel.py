@@ -12,6 +12,7 @@ Radio), as it runs every sdrdsp job, and reads one JSON document from stdout:
     python3 -m sdrdsp.panel rfmap-fetch --lat 46.5 --lon 7.0 --radius 15k   get an area once
     python3 -m sdrdsp.panel rfmap-import transmitters sites.csv            add a file
     python3 -m sdrdsp.panel hamwx --lat 46.5 --lon 7.0       space weather, bands, sun
+    python3 -m sdrdsp.panel country --lat 46.5 --lon 7.0     amateur rules here and next door
     python3 -m sdrdsp.panel pocsag /srv/sdr/x.sigmf-meta --freq 439.9875M   pager pages
     python3 -m sdrdsp.panel pocsag-demo                      made-up pages, decoded back
     python3 -m sdrdsp.panel reception-site --lat 46.5 --lon 7.0 --agl 5      sight lines, relief
@@ -771,6 +772,7 @@ def main(argv: list[str] | None = None) -> int:
     sub = p.add_subparsers(dest="what", required=True)
     sub.add_parser("catalogue")
     sub.add_parser("rfmap-hearham")
+    sub.add_parser("rfmap-oevsv")
     place = sub.add_parser("rfmap-place")
     place.add_argument("--name", required=True, help="asked of OpenStreetMap's Nominatim")
     d = sub.add_parser("demo")
@@ -836,6 +838,18 @@ def main(argv: list[str] | None = None) -> int:
     h.add_argument("--force", action="store_true", help="fetch every source now")
     h.add_argument("--from-dir", help="saved responses instead of the network")
     h.add_argument("--observatory", help="magnetic observatory code (default: nearest)")
+    h.add_argument("--country", help="ISO code whose amateur bands the outlook covers")
+    h.add_argument(
+        "--stands-here",
+        action="store_true",
+        help="the station is at --lat/--lon: abroad, only what both countries allow",
+    )
+    c = sub.add_parser("country")
+    c.add_argument("--lat", type=float)
+    c.add_argument("--lon", type=float)
+    c.add_argument("--licence", help="e.g. CH-HB9 (default: the TX band file's)")
+    c.add_argument("--to", help="ISO code of a country to compare with")
+    c.add_argument("--fix", type=float, nargs=2, metavar=("LAT", "LON"), help="a GPS position")
     g = sub.add_parser("pocsag")
     g.add_argument("input")
     g.add_argument("--freq", help="pager channel, if not the recording's centre")
@@ -946,9 +960,24 @@ def _answer(a) -> dict:
         out = horizon(a.lat, a.lon, agls, a.step, a.dem)
     elif a.what.startswith("reception-"):
         out = reception(a)
+    elif a.what == "country":
+        from .bands import TxNotAllowed
+        from .countries.report import here_json
+
+        try:
+            out = here_json(a.lat, a.lon, a.licence, a.to, a.fix)
+        except (TxNotAllowed, ValueError) as exc:
+            raise PanelError(str(exc)) from None
     elif a.what == "hamwx":
         from . import spacewx
+        from .propagation import countrybands, windows
 
+        if a.stands_here:
+            a.country = countrybands.planning(a.country, a.lat, a.lon)
+        try:
+            windows.country_bands(a.country)
+        except ValueError as exc:
+            raise PanelError(f"--country: {exc}") from None
         get = spacewx.fixture_getter(a.from_dir) if a.from_dir else None
         out = spacewx.tidy(
             spacewx.build(
@@ -959,6 +988,7 @@ def _answer(a) -> dict:
                 a.force,
                 get,
                 observatory=spacewx.default_observatory(a.observatory),
+                country=a.country,
             )
         )
     elif a.what == "rfmap-terrain":
@@ -983,6 +1013,10 @@ def _answer(a) -> dict:
         from .rfmap import hearham
 
         out = {"sites": hearham.download()}
+    elif a.what == "rfmap-oevsv":
+        from .rfmap import oevsv
+
+        out = {"sites": oevsv.download()}
     elif a.what.startswith("rfmap-"):
         out = rfmap_data(a)
     else:

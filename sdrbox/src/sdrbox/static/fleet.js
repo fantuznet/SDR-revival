@@ -14,6 +14,7 @@
     up: ["ok", "up"], new: ["", "asking…"], late: ["warn", "late"], down: ["fail", "down"],
     refused: ["fail", "key refused"], certificate: ["fail", "another machine"], old: ["warn", "needs an update"],
     error: ["fail", "unexpected answer"], setup: ["fail", "pairing incomplete"], unpaired: ["", "not paired"], limit: ["warn", "not watched"],
+    records: ["ok", "TDOA recordings only"],
   };
   let data = null, last = 0, asking = false, acting = "";
 
@@ -70,13 +71,14 @@
   function card(b) {
     const [dot, word] = STATES[b.state] || ["", b.state];
     const r = b.report, old = r && !b.here && b.state !== "up";
-    const lines = [];
+    const lines = [], mine = data.boxes[0].report?.version || "";
     if (b.message) lines.push(`<div class="small"><span class="${dot === "fail" ? "err" : "muted"}">${esc(b.message)}</span></div>`);
     if (b.state === "unpaired") lines.push('<div class="small muted">This box may use its radios. Pair it to see it here: "Add a box" below.</div>');
     if (old) lines.push(`<div class="small muted">Last answer ${esc(span(Math.max(0, data.now - b.seen)))} ago. What it said then:</div>`);
-    else if (!r && b.state !== "unpaired" && b.state !== "new") lines.push('<div class="small muted">Never answered since this box started.</div>');
+    else if (!r && !["unpaired", "new", "records"].includes(b.state)) lines.push('<div class="small muted">Never answered since this box started.</div>');
     if (r) {
       lines.push(`<div class="small muted">${esc([r.board.model, "sdrbox " + r.version].filter(Boolean).join(" · "))}</div>`);
+      if (b.version) lines.push(`<div class="small ${b.version === "older" ? "warn-text" : "muted"}">${b.version === "older" ? `Older than this box (${esc(mine)}): update it there.` : `Newer than this box (${esc(mine)}).`}</div>`);
       lines.push(`<div class="job">${busyOf(b)} of ${plural(r.stations.length, "station")} running<br><span class="small muted">${plural(r.hour, "decode")} in the last hour</span></div>`);
       if (r.radios.length) lines.push(`<div class="fv-chips">${r.radios.map(radioTag).join("")}</div>`);
       else lines.push('<div class="small muted">No radios set up.</div>');
@@ -98,6 +100,7 @@
       foot.push(`<a href="${esc(b.url)}" target="_blank" rel="noopener noreferrer" title="Its own dashboard, with its own login">Open ↗</a>`);
       if (r) foot.push(r.control ? '<span class="tag" title="This box may start and stop its stations">may start and stop</span>'
         : '<span class="tag" title="Allow more there: sudo sdrbox fleet share --control">look only</span>');
+      if (r && r.record) foot.push('<span class="tag" title="This box may have it record for a direction-finding run">records for TDOA</span>');
       if (b.lends) foot.push('<span class="tag" title="This box may use its radios over the network (SoapyRemote)">lends its radios</span>');
       if (b.state === "up" && b.rtt_ms != null) foot.push(`<span class="muted" title="Time for one question and its answer">${esc(b.rtt_ms)} ms</span>`);
     }
@@ -187,10 +190,10 @@
   panel(false, "p-fleet-add", "Add a box", "two commands, one on each side",
     `<div class="card"><ol class="fl-steps">
        <li>On the other box (over SSH): <code>sudo sdrbox fleet share</code><br><span class="small muted">It prints a pairing code.
-         Add <code>--control</code> to let this box start and stop its stations.</span></li>
+         Add <code>--control</code> to let this box start and stop its stations, <code>--record</code> to use it for direction finding (TDOA).</span></li>
        <li>On this box: <code>sudo sdrbox fleet join</code> and paste the code.<br><span class="small muted">It shows up here in a few seconds.</span></li>
      </ol>
-     <div class="small muted">The code carries the other box's address, its fingerprint and a key that opens its report
+     <div class="small muted">The code carries the other box's address, its fingerprint and a key that opens its report and the places it heard
        (and Start and Stop, if allowed), never its settings, files or transmitter. This box sends the key only to the machine with that fingerprint.
        To end it: <code>sudo sdrbox fleet leave NAME</code> here, <code>sudo sdrbox fleet share --off</code> there.
        Boxes at other sites need a VPN between them: docs/fleet.md.</div></div>`,

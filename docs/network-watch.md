@@ -188,8 +188,9 @@ Tested with made-up networks only: the planner with radios of every kind, and th
 whole chain with the real decoders on three simulated radios with clock errors of
 their own. Starting from the control channels alone, they found the other channels
 of the networks. For TETRA, osmo-tetra reads the same carriers handed out, equally
-often, from the same made-up signal (a CI job). The DMR fields follow dsd-fme's
-source; no second program has read them here ([#355](https://github.com/fantuznet/SDR-revival/issues/355)). Not yet run on
+often, from the same made-up signal (a CI job). For DMR, dsd-fme does the same
+(also in CI). No second program has read a recording of a real trunked network
+yet ([#355](https://github.com/fantuznet/SDR-revival/issues/355)). Not yet run on
 several real radios, nor were the channels handed out compared with a real network
 ([#354](https://github.com/fantuznet/SDR-revival/issues/354)).
 

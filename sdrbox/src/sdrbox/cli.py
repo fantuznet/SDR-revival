@@ -82,7 +82,7 @@ def cmd_check(args, out) -> int:
     try:
         conf = cfg.load(args.config)
         active = regions.active(conf)
-        regions.licence(conf)
+        notes = regions.licence_notes(conf)
         tdoa.parse(conf.sections.get("tdoa"))
         tdoa_node.check(conf)
     except cfg.ConfigError as exc:
@@ -92,6 +92,8 @@ def cmd_check(args, out) -> int:
     out.write(
         f"{args.config}: {len(conf.devices)} devices, {len(conf.stations)} stations{extra}, OK\n"
     )
+    for note in notes:
+        out.write(f"note: {note}\n")
     return 0
 
 

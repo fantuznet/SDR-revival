@@ -8,6 +8,7 @@ and tests use made-up coordinates.
 
 from __future__ import annotations
 
+import math
 import os
 from pathlib import Path
 
@@ -55,6 +56,76 @@ def from_stations(path=STATIONS) -> tuple[float, float] | None:
         return None
 
 
+def country(path=STATIONS) -> str | None:
+    """The `licence: country` of the stations file, which sdrbox checks."""
+    path = Path(path)
+    try:
+        import yaml
+
+        lic = (yaml.safe_load(path.read_text(encoding="utf-8")) or {}).get("licence")
+        code = lic.get("country")
+    except Exception:  # missing file, no PyYAML, broken YAML, no licence: not set
+        return None
+    return "NO" if code is False else str(code or "").strip().upper() or None  # NO is YAML's false
+
+
+_NAMES = ("location", "position", "lat", "latitude", "lon", "lng", "longitude")
+
+
+def strict(raw, where) -> tuple[float, float] | None:
+    """A position as somebody wrote it: None when there is none, ValueError
+    when something is there that is not `lat` and `lon`."""
+    if raw is None or raw == {}:
+        return None
+    if isinstance(raw, dict):
+        if not set(raw) - {"alt", "set"}:
+            return None
+        if {"lat", "lon"} <= set(raw) and raw["lat"] is None and raw["lon"] is None:
+            return None
+    found = _latlon(raw) if isinstance(raw, dict) else None
+    if found is None or not all(map(math.isfinite, found)):
+        raise ValueError(f"the position in {where} is not `lat` and `lon` in degrees")
+    return found
+
+
+def saved(stations=None) -> tuple[float, float] | None:
+    """The position the box is set to, or None when none is set.
+
+    For the transmit check, which must not take a broken file for "not set":
+    ValueError when a position is there and cannot be read.
+    """
+    env = os.environ.get("SDRBOX_LAT"), os.environ.get("SDRBOX_LON")
+    if any(env):
+        found = _latlon({"lat": env[0], "lon": env[1]})
+        if found is None:
+            raise ValueError("$SDRBOX_LAT and $SDRBOX_LON are not a position")
+        return found
+    for path, key in ((dashboard_file(), None), (Path(stations or STATIONS), "location")):
+        try:
+            text = path.read_text(encoding="utf-8")
+        except FileNotFoundError:
+            continue
+        except (OSError, UnicodeError) as exc:
+            raise ValueError(f"cannot read the position in {path}: {exc}") from None
+        try:
+            import yaml
+
+            raw = yaml.safe_load(text)
+        except Exception as exc:  # no PyYAML, broken YAML
+            raise ValueError(f"cannot read the position in {path}: {str(exc)[:120]}") from None
+        if key and isinstance(raw, dict):
+            if odd := [k for k in raw if k != key and str(k).lower() in _NAMES]:
+                raise ValueError(
+                    f"{path}: {odd[0]!r} must be written `{key}: {{lat: .., lon: ..}}`"
+                )
+            raw = raw.get(key)
+        elif key and raw is not None:
+            raise ValueError(f"cannot read the position in {path}: no mapping")
+        if found := strict(raw, path):
+            return found
+    return None
+
+
 def resolve(lat=None, lon=None, stations=STATIONS) -> tuple[float, float]:
     if lat is not None and lon is not None:
         return float(lat), float(lon)
@@ -73,3 +144,9 @@ def resolve(lat=None, lon=None, stations=STATIONS) -> tuple[float, float]:
 def add_arguments(p) -> None:
     p.add_argument("--lat", type=float, help="site latitude (default: stations file)")
     p.add_argument("--lon", type=float, help="site longitude")
+
+
+COUNTRY_HELP = (
+    "ISO code whose amateur bands count, or CH,FR for what both allow "
+    "(default: licence: country in the stations file, else IARU Region 1)"
+)

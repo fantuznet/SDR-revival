@@ -1,13 +1,15 @@
 # Copy to config/tx-bands.toml to replace the built-in TX band list
-# (sdrdsp/bands.py). Only add a band after checking the current Swiss
-# allocation for your licence class: https://www.bakom.admin.ch/en/amateur-radio
+# (sdrdsp/bands.py). Only add a band after checking the current allocation for
+# your licence class, in Switzerland: https://www.bakom.admin.ch/en/amateur-radio
 #
 # Every TX path (python3 -m sdrdsp tx-test, the TX flowgraphs' guard) refuses
 # a frequency whose signal or LO falls outside these ranges.
 #
-# The licence these bands fall under: CH-HB9 (full) or CH-HB3 (novice).
-# sdrdsp has their OFCOM allocation tables built in; a band outside them
-# rejects the whole file, so this file can narrow the licence, never widen it.
+# The licence these bands fall under: CH-HB9, CH-HB3 (novice), FR-HAREC, DE-A,
+# US-GENERAL... `sdrdsp tx-bands` lists them all (docs/countries.md). Their
+# allocation tables are built in; a band outside them rejects the whole file,
+# so this file can narrow the licence, never widen it. In another country the
+# bands are cut to what that country allows visitors as well.
 licence = "CH-HB9"
 
 [[band]]
@@ -25,7 +27,7 @@ name = "23 cm"
 low = "1240M"
 high = "1300M"
 
-# Check the BAKOM table first, then uncomment.
+# Check your regulator's table first, then uncomment.
 # The bladeRF needs the XB-200 for 6 m; the HackRF reaches it directly.
 # [[band]]
 # name = "6 m"

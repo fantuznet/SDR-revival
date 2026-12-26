@@ -204,8 +204,10 @@ def test_replay_plans(tmp_path, conf):
     assert dec == "direwolf" and argv[:2] == ["sh", "-c"]
     assert "--out fd:3 3>&1 1>&2 | dd bs=4096 iflag=fullblock status=none | direwolf -c " in argv[2]
     assert "/opt/box/scripts/direwolf-rx.conf -r 48000" in argv[2]
+    assert " nbfm --volume 0.25 --out" in argv[2]  # as loud as the live station (#313)
     argv, dec = wb.replay_plan(st["pager"], cap, SETTINGS, realtime=True)
     assert "fd:3:22050 --realtime" in argv[2] and "multimon-ng -t raw -a POCSAG1200 -" in argv[2]
+    assert "--volume" not in argv[2]
     argv, dec = wb.replay_plan(st["ism"], cap, SETTINGS)
     assert argv[:3] == ["rtl_433", "-r", f"cs16:{cap['path'][:-11]}.sigmf-data"]
     assert argv[argv.index("-f") + 1] == "144600000"

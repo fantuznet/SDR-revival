@@ -458,7 +458,8 @@ def create_app(
             return False
         # The path the router matches, not the one rebuilt from the URL.
         asked = request.method, request.scope["path"], bearer[7:].strip()
-        return any(ext.grants(*asked) for ext in extensions)
+        request.state.by_key = any(ext.grants(*asked) for ext in extensions)
+        return request.state.by_key
 
     @app.middleware("http")
     async def same_origin_only(request: Request, call_next):
@@ -594,7 +595,7 @@ def create_app(
             if extra is not None:
                 snap[ext.name] = extra
         if "features" in snap:
-            snap["feature_names"] = capabilities.NAMES
+            snap["feature_names"] = capabilities.names(manager.config)
         snap["editable"] = stations_file is not None and stations_file.writable() is None
         return snap
 

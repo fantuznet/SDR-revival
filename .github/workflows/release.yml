@@ -468,3 +468,50 @@ jobs:
         env:
           RELEASE_TAG: ${{ github.ref_name }}
         run: echo "[Release $RELEASE_TAG](https://github.com/$GITHUB_REPOSITORY/releases/tag/$RELEASE_TAG)" >> "$GITHUB_STEP_SUMMARY"
+
+  winget:
+    # Three files for microsoft/winget-pkgs (docs/windows.md). It only reads: the
+    # release is public by now, and the maintainer opens the pull request there.
+    name: Prepare the winget manifests
+    needs: publish
+    # A re-run skips jobs before publish, which would skip this one as well.
+    if: ${{ !cancelled() && needs.publish.result == 'success' && !contains(github.ref_name, '-') }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Checkout the tagged commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Harden against mirror and registry outages
+        uses: ./.github/actions/harden
+      - name: Write them from the published address and checksum
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: |
+          gh api "repos/$GH_REPO/releases/tags/$RELEASE_TAG" > "$RUNNER_TEMP/public-release.json"
+          facts=$(jq -er --arg name "sdrbox-windows-x64-${RELEASE_TAG#v}-setup.exe" \
+            '.published_at[:10] as $date | .assets[] | select(.name == $name)
+             | "\(.browser_download_url) \(.digest) \($date)"' "$RUNNER_TEMP/public-release.json")
+          read -r address digest date <<< "$facts"
+          folder=$(python3 packaging/windows/winget.py "$address" "${digest#sha256:}" \
+            --date "$date" --out "$RUNNER_TEMP/winget")
+          {
+            echo "## winget manifests of $RELEASE_TAG"
+            echo
+            echo "Also in the artifact below. How to submit them: docs/windows.md, \"winget\"."
+            for file in "$folder"/*.yaml; do
+              printf '\n%s\n\n```yaml\n' "\`${file#"$RUNNER_TEMP/winget/"}\`"
+              cat "$file"
+              echo '```'
+            done
+          } >> "$GITHUB_STEP_SUMMARY"
+      - name: Keep the manifests for the pull request
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: winget-manifests-${{ github.ref_name }}
+          path: ${{ runner.temp }}/winget/
+          if-no-files-found: error
+          retention-days: 90

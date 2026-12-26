@@ -139,7 +139,8 @@ def test_real_arm_requires_matching_licence_and_ceiling(tmp_path, sdrdsp_env, mo
     path = tmp_path / "limits.toml"
     path.write_text(f'licence = "{licence}"\n[[band]]\nname="70 cm"\nlow="430M"\nhigh="440M"\n')
     monkeypatch.setenv("SDRDSP_TX_BANDS", str(path))
-    _, guard, c = make(tmp_path, simulate=False, popen=FakeProc)
+    raw = {**RAW, "licence": {"country": "CH", "callsign": f"{licence[3:]}XYZ"}}
+    _, guard, c = make(tmp_path, raw, simulate=False, popen=FakeProc)
     armed = c.arm(GOOD, "x")
     assert armed["plan"]["band"] == "70 cm"
     assert c.state()["bands_licence"] == licence and guard.session is None
@@ -178,6 +179,137 @@ def test_real_arm_refuses_unverified_limits_even_after_good_poll(tmp_path, monke
     assert exc.value.status == 403
     assert not c.armed and guard.session is None and not c.state()["enabled"]
     assert audit(tmp_path)[-1]["event"] == "refused"
+
+
+ANNEMASSE = (46.194, 6.235)  # France, a kilometre from Geneva
+SAN_FRANCISCO = (37.77, -122.42)
+
+
+def abroad(tmp_path, where, raw=RAW, **kw):
+    return make(tmp_path, at(where, raw), **kw)
+
+
+def at(where, raw=RAW):
+    return {**raw, "location": {"lat": where[0], "lon": where[1]}} if where else raw
+
+
+def move(manager, where):
+    """As when `location:` in the stations file is edited."""
+    manager.reload(cfg.parse(at(where)))
+
+
+def test_a_visitor_identifies_with_the_prefix(tmp_path, sdrdsp_env):
+    _, _, c = abroad(tmp_path, ANNEMASSE, simulate=False, popen=FakeProc)
+    st = c.state()
+    assert st["enabled"] and st["rules"]["visiting"] and st["rules"]["prefix"] == "F"
+    assert st["rules"]["country"] == "France"
+    armed = c.arm(GOOD, "x")
+    assert armed["confirm"] == "F/HB9GUS" and "ID F/HB9GUS" in armed["plan"]["what"]
+    # Shown, never enforced: the box cannot measure its power.
+    assert [p["country"] for p in armed["plan"]["power"]] == ["Switzerland", "France"]
+    with pytest.raises(txconsole.ConsoleError, match="type your callsign"):
+        c.fire({"arm_id": armed["arm_id"], "confirm": "I/HB9GUS"}, "x")
+    # 1.85 to 2 MHz is Swiss only, 7.05 MHz is on neither list.
+    with pytest.raises(txconsole.ConsoleError, match="visitor in France"):
+        c.arm({**GOOD, "freq": "7.05M"}, "x")
+
+
+@pytest.mark.parametrize("typed", ["hb9gus", "f/hb9gus"])
+def test_either_form_of_the_call_confirms(tmp_path, sdrdsp_env, typed):
+    _, guard, c = abroad(tmp_path, ANNEMASSE)
+    armed = c.arm(GOOD, "x")
+    assert c.fire({"arm_id": armed["arm_id"], "confirm": typed}, "x")["on_air"]
+    c.stop("x")
+    wait_for(lambda: c.current is None and guard.session is None)
+
+
+def test_the_district_comes_from_the_stations_file(tmp_path, sdrdsp_env):
+    _, _, c = abroad(tmp_path, SAN_FRANCISCO, simulate=False, popen=FakeProc)
+    with pytest.raises(txconsole.ConsoleError, match="abroad_as: W6"):
+        c.arm(GOOD, "x")
+    raw = {**RAW, "licence": {**RAW["licence"], "abroad_as": "w6"}}
+    _, _, c = abroad(tmp_path, SAN_FRANCISCO, raw, simulate=False, popen=FakeProc)
+    assert c.arm(GOOD, "x")["confirm"] == "W6/HB9GUS"
+
+
+def test_a_country_without_rules_stops_the_page(tmp_path, sdrdsp_env):
+    _, _, c = abroad(tmp_path, (35.68, 139.69), simulate=False, popen=FakeProc)
+    with pytest.raises(txconsole.ConsoleError, match="licence limits"):
+        c.arm(GOOD, "x")
+    st = c.state()
+    assert not st["enabled"] and "in or next to JP" in st["bands_error"]
+
+
+def test_a_new_position_asks_for_the_limits_again(tmp_path, sdrdsp_env):
+    m, _, c = abroad(tmp_path, (46.204, 6.143), simulate=False, popen=FakeProc)
+    assert not c.state()["rules"]["visiting"]
+    move(m, ANNEMASSE)
+    assert c.state()["rules"]["visiting"]
+
+
+def test_a_move_after_arming_asks_to_arm_again(tmp_path, sdrdsp_env):
+    m, _, c = abroad(tmp_path, (46.204, 6.143), simulate=False, popen=FakeProc)
+    armed = c.arm(GOOD, "x")
+    assert armed["confirm"] == "HB9GUS"
+    move(m, ANNEMASSE)
+    assert m.settings.location == ANNEMASSE
+    with pytest.raises(txconsole.ConsoleError, match="position has changed"):
+        c.fire({"arm_id": armed["arm_id"], "confirm": "HB9GUS"}, "x")
+    assert c.arm(GOOD, "x")["confirm"] == "F/HB9GUS"
+
+
+@pytest.mark.parametrize(
+    "file", ["lat: 45.8\nlon: [9.0", "latitude: 45.8\nlongitude: 9.0\n", "lat: 45.8N\nlon: 9E\n"]
+)
+def test_a_position_that_cannot_be_read_stops_the_page(tmp_path, sdrdsp_env, monkeypatch, file):
+    saved = tmp_path / "location.yaml"
+    saved.write_text(file)
+    monkeypatch.setenv("SDRBOX_LOCATION_FILE", str(saved))
+    _, _, c = abroad(tmp_path, (46.204, 6.143), simulate=False, popen=FakeProc)
+    # The dashboard goes by the stations file, transmitting goes by neither.
+    with pytest.raises(txconsole.ConsoleError, match="which country"):
+        c.arm(GOOD, "x")
+    assert "which country" in c.state()["bands_error"]
+    saved.write_text("lat: 45.808\nlon: 9.085\n")
+    assert c.arm(GOOD, "x")["confirm"] == "I/HB9GUS"
+
+
+def test_an_edited_stations_file_counts_before_the_restart(tmp_path, sdrdsp_env):
+    path = tmp_path / "stations.yaml"
+    path.write_text(cfg.yaml.safe_dump(at((46.204, 6.143))))
+    m, _, c = make(tmp_path, simulate=False, popen=FakeProc)
+    m.reload(cfg.load(path))
+    assert not c.state()["rules"]["visiting"]
+    path.write_text(cfg.yaml.safe_dump(at(ANNEMASSE)))
+    assert c.arm(GOOD, "x")["confirm"] == "F/HB9GUS"
+    path.write_text(cfg.yaml.safe_dump({**RAW, "Location": {"lat": 1, "lon": 2}}))
+    with pytest.raises(txconsole.ConsoleError, match="which country"):
+        c.arm(GOOD, "x")
+    assert "'Location' must be written" in c.state()["bands_error"]
+
+
+def test_a_novice_call_needs_the_novice_limits(tmp_path, sdrdsp_env):
+    raw = {**RAW, "licence": {"country": "CH", "callsign": "HB3XYZ"}}
+    _, _, c = make(tmp_path, raw, simulate=False, popen=FakeProc)
+    with pytest.raises(txconsole.ConsoleError, match="CH-HB3"):
+        c.arm(GOOD, "x")
+
+
+def test_licence_of_another_country(tmp_path, sdrdsp_env, monkeypatch):
+    path = tmp_path / "fr.toml"
+    path.write_text('licence = "FR-HAREC"\n')
+    monkeypatch.setenv("SDRDSP_TX_BANDS", str(path))
+    raw = {**RAW, "licence": {"country": "FR", "callsign": "F4XYZ"}}
+    _, _, c = abroad(tmp_path, ANNEMASSE, raw, simulate=False, popen=FakeProc)
+    assert c.arm(GOOD, "x")["confirm"] == "F4XYZ"
+    monkeypatch.delenv("SDRDSP_TX_BANDS")
+    _, _, c = abroad(tmp_path, None, raw, simulate=False, popen=FakeProc)
+    c.state()
+    assert "FR-HAREC, FR-3" in c.licence_mismatch()
+    raw = {**RAW, "licence": {"country": "NZ", "callsign": "ZL1XYZ"}}
+    _, _, c = abroad(tmp_path, None, raw, simulate=False, popen=FakeProc)
+    c.state()
+    assert "no rules for NZ yet" in c.licence_mismatch()
 
 
 def test_devices_are_only_the_transmitters(tmp_path):

@@ -1,7 +1,8 @@
 name: Harden against outside outages
 description: >-
   Run scripts/ci/harden.sh after checkout: apt retries a whole run that failed
-  on a mirror or network error and switches to a second official mirror, and
+  on a mirror or network error, or whose download is too slow, and switches to
+  a second official mirror, and
   (with docker) Docker Hub pulls go through mirror.gcr.io first. Real
   failures (missing packages, conflicts, failing tests) are not retried.
 inputs:

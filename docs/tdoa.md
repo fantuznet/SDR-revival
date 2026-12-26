@@ -165,41 +165,24 @@ and hunt mode can be tried without radios.
 The PC's radios and Pi edge nodes on the LAN are recorded together from
 the PC: SoapyRemote streams each edge node's samples live, about 10 MB/s
 at 2.4 MS/s. That is too much for a node in another house reached over a
-VPN. Such a node runs sdrbox with a `tdoa_node:` section and gets
-`agent = "https://10.8.0.2:8080"` in the nodes file; sdrbox then asks it to
+VPN. Such a node runs sdrbox with a `tdoa_node:` section, is
+[paired](fleet.md#pair-a-box) with `sudo sdrbox fleet share --record`, and gets
+`box = "pi-north"` in the nodes file; sdrbox then asks it to
 record at an agreed time, downloads its file (about 10 MB per second
 recorded in ci16, half in ci8) and lines the recordings up on the
 reference with `locate --max-offset`. The nodes' clocks only need to agree
 to within tens of milliseconds (chrony is enough). Agents, local radios
 and SoapyRemote radios can be mixed in one run.
 
-Before addressing a node by its raw VPN address, issue or renew its managed
-certificate with that address as an IP SAN, then restart it:
-
-```sh
-# on the node; use that node's stable WireGuard address
-sudo sdrbox certificate --ip-san 10.8.0.2
-sudo systemctl restart sdrbox
-```
-
-This renews the leaf certificate (and therefore its certificate fingerprint),
-so verify it on the node over a trusted local/SSH session and securely copy
-`/etc/sdrbox/tls/server.crt` to the coordinator again. With the default HTTPS
-listener, set
-`ca_cert = "/etc/sdrbox/certs/pi-north.crt"` in that node's TOML table for the
-default generated self-signed leaf certificate (or point it to the private CA
-that issued the node certificate). Omit `ca_cert` for a publicly trusted
-certificate. Hostname verification stays enabled for health checks, control
-requests and streamed recording downloads.
-
-Alternatively use a stable DNS name present in the certificate's DNS SAN and
-resolve it to the WireGuard address through private DNS or `/etc/hosts`.
+The key of that pairing opens the node's report and these recordings, not its
+dashboard. Nodes files with `agent`, `token_file` and `ca_cert` keep working
+([a node by hand](wireguard.md#a-node-by-hand)).
 
 ```sh
 sdrbox tdoa nodes        # each node: answers? round trip, clock offset, radio free?
 ```
 
-The setup, from WireGuard keys to chrony and tokens, is in
+The setup, from WireGuard keys to chrony and pairing, is in
 [docs/wireguard.md](wireguard.md). The same agent mode works on a LAN too,
 for a Pi on Wi-Fi that cannot stream.
 

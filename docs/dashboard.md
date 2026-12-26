@@ -447,8 +447,9 @@ names or hides one.
 The **Callsign log** lists every callsign the box heard: APRS packets from
 the message log (Dire Wolf stations) and WSPR spots from the radio log's
 `ALL_WSPR.TXT` (`--wspr-log`). One row per callsign with its country (from
-the prefix: `HB9` Switzerland, `F` France, `F/HB9XYZ` France...), when it
-was last and first heard, how often, by which station, how far away its
+the prefix, for every country the ITU gives call signs to: `HB9` Switzerland,
+`JA` Japan; a visitor such as `F/HB9XYZ` shows as France with a licence from
+`CH`), when it was last and first heard, how often, by which station, how far away its
 last position was (with `sdrbox serve --radio-home lat:lon`), its last
 message and the digipeater it came through, or for WSPR its locator, best
 SNR and bands. APRS objects and tactical names (`WIDE1`, `RELAY`, `BEACON`)
@@ -724,10 +725,21 @@ R/S/G scales, alerts and the 3-day forecast), a 24-hour band outlook with
 MUF and foF2, sunrise, sunset and grey line, aurora odds, the next satellite
 passes, what the box decoded per band and hour, and a list of references
 (band plans, Swiss rules, propagation services). **Nearby repeaters** matches
-the local RF Map directory with logged callsigns and survey readings.
+the local RF Map directory with logged callsigns and survey readings, shows
+shift and tone, and gives a [scan list](ham-info.md#scan-list-for-chirp) at
+`GET /api/hamwx/repeaters.csv`. **Beacons** says which HF beacon sends now.
 A background thread refreshes the snapshot served by `GET /api/hamwx`.
 `POST /api/hamwx/refresh` requests fresh weather at most once per minute.
 Only the **Downlinks** button queries SatNOGS DB for a listed satellite.
+
+## Rules where you stand
+
+Below Ham info: the country the box is in, the call it uses on the air there,
+and the amateur bands and power of its licence next to those across the nearest
+borders or in any country with a rule file
+([countries.md](countries.md)). It warns when the GPS puts the box in another
+country than the saved position. `GET /api/rules`, and `GET /api/rules?to=IT`
+for one more country; nothing is asked on the internet.
 
 ## GPS panel
 
@@ -834,8 +846,9 @@ many areas, how much of this map they cover and how old the data is.
 
 - **HAM repeaters and sites** can
   [download HearHam](rf-map.md#find-nearby-repeaters-without-a-csv) once
-  or update daily on the box. Nearby receive channels appear as diamonds
-  on the map and in a table. This lookup sends no coordinates to HearHam.
+  or update daily on the box, and in and near Austria the ÖVSV's list too.
+  Nearby receive channels appear as diamonds on the map and in a table.
+  This lookup sends no coordinates.
 - **Get open data for this area** asks OpenStreetMap's Overpass service
   once for the masts (with their FM, DAB, TV or mobile tags), airports,
   navaids, radars, power lines, substations, electrified railways and trams,
@@ -848,19 +861,22 @@ many areas, how much of this map they cover and how old the data is.
   by itself (each request is deliberate: Overpass is a shared, free
   service with [fair-use limits](https://wiki.openstreetmap.org/wiki/Overpass_API#Public_Overpass_API_instances),
   and the request tells it where the box is).
-- **Swiss radio and TV transmitters**, **Swiss mobile base stations** and
-  **Austrian radio and TV transmitters**, offered for maps in these
-  countries, download the regulators' public
-  [registers](rf-map.md#official-registers) once: real channels and powers
-  instead of guesses. The whole file is fetched, so the server does not
-  learn which part interests you.
-- **Import a file…** adds a transmitter or repeater list CSV, an OpenCelliD or WiGLE
-  export (WiFi counts only are kept), or an Overpass JSON answer. Imports
-  add to what is there (the same transmitter twice counts once); **replace
-  what is there** starts that kind afresh. For a box that is never online,
-  **Overpass query for this area** downloads the query: run it on any
-  computer at [overpass-turbo.eu](https://overpass-turbo.eu/) (Export, raw
-  data as JSON) and import the file here.
+- **Get** next to an official [register](rf-map.md#official-registers)
+  downloads it once: real channels and powers instead of guesses. The panel
+  offers the registers of the country on the map: Switzerland, Austria,
+  France, the United States and Canada. The whole file is fetched, so the
+  server does not learn which part interests you. The registers of the
+  United Kingdom and Italy are [files you download
+  yourself](rf-map.md#registers-that-come-by-hand): **Import a file…** next
+  to them picks the right type.
+- **Import a file…** adds a transmitter or repeater list CSV, an OpenCelliD
+  or WiGLE export (WiFi counts only are kept), a file from Ofcom, AGCOM or
+  the FCC, or an Overpass JSON answer. Imports add to what is there (the
+  same transmitter twice counts once); **replace what is there** starts that
+  kind afresh. For a box that is never online, **Overpass query for this
+  area** downloads the query: run it on any computer at
+  [overpass-turbo.eu](https://overpass-turbo.eu/) (Export, raw data as JSON)
+  and import the file here.
 - **Kept areas** lists every area with its age and what it held, with
   **Forget** for each (and for each imported list).
 
@@ -871,7 +887,7 @@ as another user lands in that user's folder unless `--dir` points at the
 box's store. `GET /api/rfmap/data?lat=&lon=&radius=`,
 `POST /api/rfmap/fetch` `{"lat", "lon", "radius"}`,
 `POST /api/rfmap/register` `{"id": "ch-broadcast"}`,
-`POST /api/rfmap/import?kind=repeaters|transmitters|opencellid|wigle|overpass|measurements&replace=0`
+`POST /api/rfmap/import?kind=repeaters|transmitters|opencellid|wigle|overpass|measurements|ofcom|agcom|fcc&replace=0`
 (streamed file body, 2 MiB for repeaters or up to 64 MiB otherwise),
 `DELETE /api/rfmap/data/<area or kind>`,
 `GET /api/rfmap/query?lat=&lon=&radius=`.
@@ -1252,7 +1268,7 @@ pages open in a LAN browser cannot drive the dashboard.
 | `GET /api/tdoa?last=` | TDOA nodes, references, hunt state and the latest fixes ([TDOA](tdoa.md#hunt-mode-and-the-live-map)) |
 | `POST /api/tdoa/hunt?on=true` / `false`, `POST /api/tdoa/run` | start or stop hunt mode, one fix now |
 | `GET /api/tdoa/nodes` | each TDOA node: how it records, reachable, round trip, clock offset, radio state |
-| `GET /api/tdoa-node`, `POST /api/tdoa-node/record`, `GET`/`DELETE /api/tdoa-node/record/{id}` | on a remote TDOA node: record at an agreed time, fetch the file ([WireGuard](wireguard.md)) |
+| `GET /api/tdoa-node`, `POST /api/tdoa-node/record`, `GET`/`DELETE /api/tdoa-node/record/{id}` | on a remote TDOA node: record at an agreed time, fetch the file ([WireGuard](wireguard.md)). Opens with the dashboard's token or a [fleet key](fleet.md#who-trusts-whom) made with `--record` or `--record-only` |
 | `GET /api/invent`, `GET /api/invent/files` | the inventions catalogue; recordings and logs to run them on ([Invent panel](#invent-panel)) |
 | `POST /api/invent/{name}/demo` / `run` | an invention's demo `{"seed": 1}`, or a run on a data-folder file `{"path": ..., "set": {...}}` |
 | `GET /api/pagers`, `GET /api/pagers/files` | latest POCSAG pages, most-paged RICs, radios that can listen; recordings to decode ([Pagers panel](#pagers-panel)) |
@@ -1261,6 +1277,7 @@ pages open in a LAN browser cannot drive the dashboard.
 | `POST /api/hamwx/downlinks/{norad}` | [SatNOGS downlinks](ham-info.md#satellite-downlinks) for a satellite on the current pass list |
 | `GET /api/hamwx` | space weather, band outlook, sun, passes and box statistics ([Ham info panel](#ham-info-panel)) |
 | `POST /api/hamwx/refresh` | fetch every space-weather source now (at most once a minute) |
+| `GET /api/rules` (`?to=IT`) | bands, power and visitor's call here and across the next borders ([Rules where you stand](#rules-where-you-stand)) |
 | `GET /api/gps` | GPS radios, sky, clocks, latest fix, history ([GPS panel](#gps-panel)) |
 | `POST /api/gps/capture` | request a snapshot or fix. Overview sends e.g. `{"device":"bladerf","fix":true,"immediate":true,"fix_seconds":45}`. Omit `fix_seconds` for the configured duration. Omit `immediate` to allow queuing |
 | `POST /api/gps/cancel` | send `{"id":"…"}` from `running.id` to stop that run only. A stale ID returns 409 |
@@ -1270,7 +1287,7 @@ pages open in a LAN browser cannot drive the dashboard.
 | `POST /api/rfmap/terrain/cancel`, `POST /api/rfmap/cancel` | stop a terrain download or map calculation, respectively |
 | `GET /api/rfmap/radios`, `POST /api/rfmap/measure`, `GET /api/rfmap/measurements.csv` | measured points: radios for a reading, one reading here, every reading as CSV ([Measured points](#measured-points-a-real-survey)) |
 | `GET /api/rfmap/data`, `POST /api/rfmap/fetch`, `POST /api/rfmap/import?kind=`, `DELETE /api/rfmap/data/{name}`, `GET /api/rfmap/query` | the RF map's open data: what is kept, get an area once, import a file, forget, the Overpass query for an offline box ([Open data for the area](#open-data-for-the-area)) |
-| `POST /api/rfmap/register` `{"id"}` | download an official transmitter register (`ch-broadcast`, `ch-mobile`, `at-broadcast`, `fr-transmitters`) once ([registers](rf-map.md#official-registers)) |
+| `POST /api/rfmap/register` `{"id"}` | download an official transmitter register (`ch-broadcast`, `ch-mobile`, `at-broadcast`, `fr-transmitters`, `us-broadcast`, `ca-broadcast`) once ([registers](rf-map.md#official-registers)) |
 | `POST /api/rfmap/place` `{"name"}` | find a place by name with OpenStreetMap's Nominatim, at most one question a second. Only the name is sent |
 | `GET /api/rfmap/wifi`, `POST /api/rfmap/wifi` | can the box's WiFi card count networks; count now and keep the number ([WiFi](#wifi-counted-not-guessed)) |
 | `GET`, `POST`, `DELETE /api/rfmap/wigle` | is a WiGLE account remembered; ask WiGLE for this map's counts; forget the account |
@@ -1284,7 +1301,7 @@ pages open in a LAN browser cannot drive the dashboard.
 | `POST /api/alerts/test` | Automation panel test alert. Requires `--allow-edit` and configured targets. Shares the System page limit of one test per minute |
 | `GET /api/fleet` | this box and every paired one: state, health, radios, stations, newest decodes ([fleet.md](fleet.md)) |
 | `POST /api/fleet/boxes/{name}/stations/{station}/start`, `/stop` | start or stop a station on a paired box that allows it |
-| `GET /api/fleet/box`, `POST /api/fleet/box/stations/{name}/start`, `/stop` | the same for this box alone, as others ask it. Opens with the dashboard's token or this box's [fleet key](fleet.md#who-trusts-whom); a key made without `--control` gets 403 on the second |
+| `GET /api/fleet/box`, `GET /api/fleet/box/places`, `POST /api/fleet/box/stations/{name}/start`, `/stop` | the same for this box alone, as others ask it, and where the senders are that it heard in the last hour. Opens with the dashboard's token or this box's [fleet key](fleet.md#who-trusts-whom); a key made without `--control` gets 403 on the last two |
 | `GET /api/system/qualification.json` | Download a hardware snapshot from memory. Available without editing. See [fields and limits](support-levels.md#hardware-snapshot). |
 | `GET /api/system/storage`, `/backups`, `/backups/plan?name=`, `/report`, `/biastee`, `/alerts`, `/host` | the [System page](#system-page): storage, archives, a restore dry run, the diagnostics report job, bias tee, alert targets, host checks |
 | `POST /api/system/backups`, `/backups/verify`, `/report`, `/alerts/test` | back up now, verify an archive, generate the report, send a test alert (all but the report need `--allow-edit`) |

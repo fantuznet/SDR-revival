@@ -5,6 +5,7 @@ import io
 import json
 import math
 import struct
+import tomllib
 import zlib
 from datetime import UTC, datetime
 from pathlib import Path
@@ -12,9 +13,11 @@ from pathlib import Path
 import numpy as np
 import pytest
 
+from sdrdsp import site
 from sdrdsp.context.store import Store
-from sdrdsp.propagation import cli, dem, hf, loss, terrain, tropo, windows
+from sdrdsp.propagation import cli, countrybands, dem, hf, loss, terrain, tropo, windows
 
+COUNTRY_FILES = sorted((countrybands.COUNTRIES / "data").glob("*.toml"))
 FIX = Path(__file__).resolve().parent / "fixtures" / "context"
 
 
@@ -350,6 +353,88 @@ def test_best_merges_contiguous_hours():
     assert spans == sorted(spans, key=lambda s: (-s["peak"], s["from"]))
 
 
+# --------------------------------------------------------- bands by country
+
+
+def _edges(country) -> dict:
+    return {b.name: b.edges_mhz for b in windows.country_bands(country).bands}
+
+
+def test_swiss_bands_are_the_planners_own_list():
+    """A Swiss box gets the same advice as before there were country files."""
+    own = {b.name: (b.low, b.high, b.kind) for b in windows.load_bands()}
+    swiss = {b.name: (b.low, b.high, b.kind) for b in windows.country_bands("CH").bands}
+    assert swiss == own and list(swiss) == list(own)
+    assert "1.25 m" not in own and "33 cm" not in own
+    nobody = windows.country_bands(None)
+    assert nobody.bands == windows.load_bands() and nobody.as_dict() == {}
+
+
+def test_country_edges():
+    us, fr, it = _edges("us"), _edges("FR"), _edges("IT")
+    assert us["80 m"] == [[3.5, 4.0]] and us["40 m"] == [[7.0, 7.3]] and us["2 m"] == [[144, 148]]
+    assert len(us["60 m"]) == 5 and us["1.25 m"] == [[222, 225]] and us["33 cm"] == [[902, 928]]
+    assert fr["160 m"] == [[1.81, 1.85]] and "33 cm" not in fr
+    assert it["70 cm"] == [[430, 434], [435, 438]]
+    assert _edges("PR") == us and _edges("JE") == _edges("GB")  # places a file covers
+
+
+def test_two_countries_give_what_both_allow():
+    both = windows.country_bands("US, IT")
+    edges = {b.name: b.edges_mhz for b in both.bands}
+    assert edges["2 m"] == [[144, 145.8]] and edges["160 m"] == [[1.83, 1.85]]
+    assert edges["60 m"] == [[5.3515, 5.3665]] and "33 cm" not in edges
+    assert both.as_dict()["rules"] == "United States and Italy"
+    assert countrybands.common([(1, 3), (5, 9)], [(2, 6), (8, 10)]) == ((2, 3), (5, 6), (8, 9))
+
+
+def test_unknown_country_uses_its_itu_region_and_says_so():
+    canada, japan, poland = (windows.country_bands(c) for c in ("CA", "JP", "PL"))
+    assert "No band data for CA" in canada.notes[0] and "ITU Region 2" in canada.notes[0]
+    assert _edges("CA")["2 m"] == [[144, 148]] and _edges("CA")["33 cm"] == [[902, 928]]
+    assert japan.names == ["ITU Region 3"] and _edges("JP")["80 m"] == [[3.5, 3.9]]
+    assert poland.names == ["ITU Region 1"] and poland.notes
+    assert windows.country_bands("ITU3").notes == [] and _edges("ITU3") == _edges("JP")
+    for bad in ("Swiss", "C1", "ITU4", "../x"):
+        with pytest.raises(ValueError, match="ISO code"):
+            windows.country_bands(bad)
+
+
+@pytest.mark.parametrize("path", COUNTRY_FILES, ids=lambda p: p.stem)
+def test_every_country_file_gives_the_planner_bands(path):
+    code = path.stem.upper()
+    here = windows.country_bands(code)
+    assert {"80 m", "40 m", "20 m", "2 m", "70 cm"} <= {b.name for b in here.bands}
+    assert here.country == code and not here.notes
+    own = {b.name: b for b in windows.load_bands(elsewhere=True)}
+    for b in here.bands:
+        assert b.low == b.segments[0][0] and b.high == b.segments[-1][1]
+        assert b.kind == own[b.name].kind and b.low < own[b.name].high and b.high > own[b.name].low
+    itu = tomllib.loads(path.read_text(encoding="utf-8"))["itu_region"]
+    assert itu == (2 if code in countrybands.REGION_2 else 1)
+
+
+def test_a_band_that_is_not_allowed_drops_out_of_the_advice():
+    t = datetime(2026, 6, 21, tzinfo=UTC)
+    only = [b for b in windows.country_bands("CH").bands if b.name == "20 m"]
+    assert {w.band for w in windows.plan(46.5, 7.0, t, 2, bands=only)} == {"20 m"}
+    assert windows.plan(46.5, 7.0, t, 2, bands=[]) == []  # nothing in common: no advice
+
+
+def test_country_comes_from_the_licence_in_the_stations_file(tmp_path):
+    f = tmp_path / "stations.yaml"
+    assert site.country(f) is None
+    for text, want in (
+        ("licence: {country: fr, callsign: F4ABC}", "FR"),
+        ("licence: {country: NO}", "NO"),  # YAML reads it as false
+        ("licence: {callsign: X}", None),
+        ("licence: [", None),
+        ("regions: [CH]", None),
+    ):
+        f.write_text(text)
+        assert site.country(f) == want
+
+
 # ------------------------------------------------------------------ CLI
 
 
@@ -360,6 +445,7 @@ class Args:
             dem=None, fetch=False, res=30, demo_terrain=True, k=4 / 3, time_pct=50.0, step=60.0,
             radius=None, cells=21, svg=None, tif=None, context=None, hours=12,
             start="2026-12-14T00:00Z", f107=None, kp=None, use_ionosonde=False, min_score=0.5, all=False,
+            country="CH",
         )  # fmt: skip
         d.update(kw)
         self.__dict__.update(d)
@@ -432,6 +518,46 @@ def test_cli_tropo_and_windows_from_store(tmp_path, capsys):
     assert any(b["band"] == "70 cm" and "tropo duct" in b["modes"] for b in best)
     assert cli.cmd_prop(Args(action="windows", context=ctx, all=True, hours=2, kp=5, f107=90)) == 0
     assert len(json.loads(capsys.readouterr().out)) == 2 * len(windows.load_bands())
+
+
+def test_cli_windows_by_country(tmp_path, capsys, monkeypatch):
+    ctx = str(tmp_path / "ctx")
+
+    def run(**kw):
+        rc = cli.cmd_prop(Args(action="windows", context=ctx, f107=150, hours=3, **kw))
+        out, err = capsys.readouterr()
+        return rc, json.loads(out) if out else None, err
+
+    rc, us, err = run(country="US")
+    assert rc == 0 and us["country"] == "US" and us["rules"] == "United States" and not err
+    assert us["bands_mhz"]["60 m"][0] == [5.3306, 5.3334] and us["advice_only"]
+    monkeypatch.setattr(site, "country", lambda: "CA")
+    rc, ca, err = run(country="CA")
+    assert rc == 0 and ca["rules"] == "ITU Region 2" and "note: No band data for CA" in err
+    # Not told which: the licence's country, and the one the station stands in.
+    rc, ca, err = run(country=None)
+    assert rc == 0 and ca["country"] == "CA,CH" and "note: No band data for CA" in err
+    monkeypatch.setattr(site, "country", lambda: None)
+    rc, none, _ = run(country=None)
+    assert rc == 0 and "country" not in none and none["bands_mhz"]["2 m"] == [[144.0, 146.0]]
+    assert run(country="XYZ")[0] == 2
+
+
+@pytest.mark.parametrize(
+    "licence,place,want",
+    [
+        (None, (46.2, 6.14), None),
+        ("CH", None, "CH"),
+        ("CH", (46.2, 6.14), "CH"),
+        ("CH", (46.194, 6.235), "CH,FR"),
+        ("GB", (49.19, -2.11), "GB"),  # Jersey has the British rules
+        ("CH", (40.0, -40.0), "CH"),  # at sea
+        ("CH,FR", (45.8, 9.08), "CH,FR"),
+        ("BR", (-15.8, -47.9), "BR"),
+    ],
+)
+def test_whose_bands_the_planner_takes(licence, place, want):
+    assert countrybands.planning(licence, *(place or ())) == want
 
 
 @pytest.mark.parametrize(

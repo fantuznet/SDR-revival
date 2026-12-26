@@ -383,8 +383,10 @@ sdrbox openwebrx bands                 # every band, and the radios that reach i
 sdrbox openwebrx bands airspy hackrf   # just these devices
 ```
 
-Built-in bands follow the IARU Region 1 band plan (Switzerland, France) and
-European allocations, listed by frequency:
+Built-in bands follow the IARU Region 1 band plan (Europe, Africa, the Middle
+East) and European allocations, listed by frequency. In the Americas, Asia and
+the Pacific, sdrbox changes them to the plan there
+([regions.md](regions.md#the-band-plan-itu-regions-1-2-and-3)):
 
 | Group | Bands |
 | --- | --- |
@@ -395,7 +397,7 @@ European allocations, listed by frequency:
 | `pmr` | `cb pmr446` |
 | `ism` | `ism433 ism868 ism2400 ism5800` |
 | `satellite` | `wxsat 2m-sat 70cm-sat lband-wx` |
-| `utility` | from the regions: `radiosonde`, `dcf77` (CH), `als162` (FR) |
+| `utility` | from the [regions](regions.md#built-in-regions): `radiosonde`, time signals (`dcf77`, `als162`, `msf`, `wwv`...), `wxradio` (US) |
 
 Each band has edges, a start frequency, a start mode and a tuning step.
 `aprs`, `acars`, `dab` and `adsb` start with their decoder on. The other

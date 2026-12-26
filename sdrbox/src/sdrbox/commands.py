@@ -586,6 +586,11 @@ def _rtl_433(st: Station, dev: Device, spec: DeviceSpec, s: Settings) -> list[st
 # Audio rate each FM decoder reads when sdrdsp demodulates (workbench replay
 # uses the same): Dire Wolf takes 48 kHz as is, multimon-ng wants 22050 Hz.
 SDRDSP_AUDIO_RATE = {"direwolf": 48000, "multimon": 22050}
+# sdrdsp's FM audio is full scale at 2.5 kHz deviation, where Dire Wolf reads
+# 150 to 200, clips the louder packets and warns before each. A quarter of it
+# puts normal packets (2.5 to 3.5 kHz) at 40 to 65; Dire Wolf wants about 50.
+# multimon-ng does not mind. sdrdsp/inventions/feeds.py has the same number.
+DIREWOLF_VOLUME = ("--volume", "0.25")
 
 # Zero-IF radios (RTL-SDR, HackRF, bladeRF) have a spike at the tuned
 # frequency: sdrdsp tunes this far off and picks the channel out of the band.
@@ -691,6 +696,7 @@ def _sdrdsp_fm_pipe(
     # The live pager parser reads the channel meter on stderr. The separate
     # 16-bit audio pipe stays unchanged. A replay may run faster than real time.
     meter = st.decoder == "multimon" and st.extra.get("source") is None
+    volume = DIREWOLF_VOLUME if st.decoder == "direwolf" else ()
     return _sdrdsp_pipe(
         st,
         dev,
@@ -698,7 +704,13 @@ def _sdrdsp_fm_pipe(
         s,
         command="rx",
         freq=st.freq or 0,
-        tail=["nbfm", *(["--meter"] if meter else []), "--out", oscompat.sample_out(audio)],
+        tail=[
+            "nbfm",
+            *(["--meter"] if meter else []),
+            *volume,
+            "--out",
+            oscompat.sample_out(audio),
+        ],
         consumer=consumer.format(rate=audio),
         dd=True,
     )

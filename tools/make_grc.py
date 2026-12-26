@@ -591,19 +591,21 @@ TX_NOTE = (
 
 
 def _tx_common(fg, mode, default_freq):
-    fg.param("callsign", "Callsign (sent in Morse)", "HB9GUS", "str", "c")
+    fg.param("callsign", "Callsign (sent in Morse; W6/... in the USA)", "HB9GUS", "str", "c")
     fg.param("freq", "Signal frequency", default_freq, "eng_float", "f")
     fg.param("carrier_s", "Carrier/tone seconds", "5", "eng_float", "s")
     fg.param("dummy_load", "Dummy load connected? (yes)", "no", "str", "y")
     fg.var("samp_rate", "2e6")
     fg.var("lo_offset", "100e3", "LO below the signal: keeps LO leakage off it (also checked)")
+    fg.var("tx_bands", "sdrdsp_tx.load_tx_bands()", "what the licence allows where the box stands")
     fg.var(
         "tx_plan",
-        f"sdrdsp_tx.plan(freq, '{mode}', lo_offset)",
+        f"sdrdsp_tx.plan(freq, '{mode}', lo_offset, None, samp_rate, tx_bands)",
         "raises TxNotAllowed outside the allowed bands",
     )
     fg.var("lo", "tx_plan[0]")
-    fg.var("message", f"sdrdsp_tx.baseband_message('{mode}', callsign, carrier_s)")
+    fg.var("on_air", "sdrdsp_tx.on_air(callsign, tx_bands.limits)", "abroad F/HB9XYZ")
+    fg.var("message", f"sdrdsp_tx.baseband_message('{mode}', on_air, carrier_s)")
     fg._add("imports", "import", {"imports": "import sdrdsp.tx as sdrdsp_tx"}, (16, 100))
     fg.block(
         "confirm",

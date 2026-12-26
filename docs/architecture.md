@@ -152,8 +152,10 @@ flowchart LR
     transmission is checked, guarded and logged like a new one.
 14. **Regions** (`regions.py`, data in `sdrbox/regions/*.yaml` and
     `/etc/sdrbox/regions/`). Adds region profiles to the OpenWebRX+
-    catalogue (`openwebrx.section_for`), and serves notes and presets. It
-    never touches TX limits. Details: [regions.md](regions.md).
+    catalogue (`openwebrx.section_for`), and serves notes and presets.
+    `regions.plan` picks the band plan of the ITU region; the quick starts,
+    the survey and the Ham info panel ask it too. It never touches TX
+    limits. Details: [regions.md](regions.md).
 15. **Bench and backup** (`bench.py`, `backup.py`). CLI-only: `sdrbox bench`
     runs `sdrdsp bench` per radio and judges the numbers
     ([bringup.md](bringup.md)); `sdrbox backup`/`restore` archive the

@@ -395,11 +395,27 @@ function fill(s) {
   syncForm();
 }
 
+// Abroad the visited country's prefix goes in front of the call (CEPT T/R 61-01).
+function onAirCall(s) {
+  const r = s.rules || {};
+  if (!s.callsign || !r.visiting || !r.prefix) return s.callsign || "";
+  return `${r.needs_district ? s.licence?.abroad_as || r.prefix + "?" : r.prefix}/${s.callsign}`;
+}
+function placeText(r, licence) {
+  if (!r.text) return "unknown";
+  if (!r.country) return `the licence country${licence?.country ? " " + licence.country : ""}: no position is set, so the box cannot tell whether it is abroad`;
+  return r.country + (r.also.length ? `, and at its border ${r.also.join(", ")}` : "") + (r.visiting ? `. ${r.note}` : "");
+}
+// The tables' own limits. The radios have no calibrated output, so nothing measures them.
+const powerText = (rows) => rows.map((p) => `${esc(p.power)} <span class="muted">(${esc(p.country)}${p.status === "secondary" ? ", secondary" : ""}${p.note ? ": " + esc(p.note) : ""})</span>`).join("<br>") + `<br><span class="muted">sdrbox cannot measure the power</span>`;
+const confirmed = (a) => [a.request.callsign, a.plan.on_air].includes($("t-confirm").value.trim().toUpperCase());
+
 function render(s) {
   if (s.armed && s.armed.arm_id === discardedArm) s.armed = null;
   state = s;
   $("sim").hidden = !s.simulated;
-  $("who").textContent = s.callsign ? `ID ${s.callsign}${s.licence && s.licence.country ? " · licence " + s.licence.country : ""}` : "";
+  const rules = s.rules || {}, air = onAirCall(s);
+  $("who").textContent = s.callsign ? `ID ${air}${s.licence?.country ? " · licence " + s.licence.country : ""}${rules.visiting ? " · visiting " + rules.country : ""}` : "";
   $("off").hidden = s.enabled;
   $("off-why").innerHTML = [...s.reasons, ...(s.bands_error ? [s.bands_error] : [])].map((r) => `<li>${esc(r)}</li>`).join("");
   if (s.bands_error && s.enabled) $("off").hidden = false;
@@ -410,10 +426,11 @@ function render(s) {
     <dt>Longest</dt><dd>${s.max_seconds} s planned; the watchdog stops it ${s.watchdog_slack ?? 15} s after its planned length</dd>
     <dt>Gain ceilings</dt><dd>${s.devices.map((d) => `${esc(d.name)} ${d.gain_max} dB${d.amp ? " + amp" : ""}`).join(" · ") || "–"}</dd>
     <dt>TX guard</dt><dd>pauses receivers within ${mhz(s.guard.guard)}${s.guard.pause.length ? " and " + esc(s.guard.pause.join(", ")) : ""}</dd>
-    <dt>Callsign ID</dt><dd>${esc(s.callsign || "not set")}</dd>
+    <dt>Callsign ID</dt><dd>${esc(air || "not set")}</dd>
+    <dt>Rules of</dt><dd>${esc(placeText(rules, s.licence))}</dd>
     <dt>Band list</dt><dd>${esc(s.bands_file || "built in (2 m, 70 cm, 23 cm)")}</dd>
-    <dt>Licence limits</dt><dd>${esc(s.bands_licence ? s.bands_licence + " amateur allocations (the band list can only narrow them)" : "unknown")}</dd>
-    <dt>Beacon</dt><dd>${!s.beacon_rules?.on ? "off (tx_console: beacon: in the stations file)" : `up to ${s.beacon_rules.hours} h for each confirmation${s.beacon_rules.unattended ? `, unattended up to ${s.beacon_rules.days} days` : ""}`}</dd>
+    <dt>Licence limits</dt><dd>${esc(s.bands_licence ? s.bands_licence + (rules.visiting ? " and the visitors' rules of " + rules.country + ", only what both allow" : " amateur allocations") + " (the band list can only narrow them)" : "unknown")}</dd>
+    <dt>Beacon</dt><dd>${!s.beacon_rules?.on ? "off (tx_console: beacon: in the stations file)" : `up to ${s.beacon_rules.hours} h for each confirmation${s.beacon_rules.unattended ? `, ${rules.visiting ? "not unattended abroad" : `unattended up to ${s.beacon_rules.days} days`}` : ""}`}</dd>
     <dt>Turned on by</dt><dd>${esc(s.switched_on_by || "off")}</dd></dl>`;
   freqHint();
 
@@ -445,7 +462,7 @@ function render(s) {
   $("armed").hidden = !armed;
   if (armed) {
     const p = armed.plan, r = armed.request;
-    $("confirm-call").textContent = r.callsign;
+    $("confirm-call").textContent = p.on_air || r.callsign;
     $("armed-left").textContent = `expires in ${Math.ceil(armed.expires_in)} s`;
     if ($("plan").dataset.id !== armed.arm_id) {
       $("plan").dataset.id = armed.arm_id;
@@ -456,11 +473,12 @@ function render(s) {
         <dt>Radio</dt><dd>${esc(r.device)} · gain ${r.gain} dB${r.amp ? " + amp" : ""}</dd>
         <dt>Signal</dt><dd>${mhz(p.freq)} · ${esc(p.what)}</dd>
         <dt>Band</dt><dd>${esc(p.band)} (${mhz(p.band_low)}–${mhz(p.band_high)}), LO ${mhz(p.lo)}</dd>
+        ${p.power?.length ? `<dt>Power limit</dt><dd>${powerText(p.power)}</dd>` : ""}
         <dt>Length</dt><dd>${p.seconds} s</dd>
         ${armed.beacon ? `<dt>Repeat</dt><dd>${esc(armed.beacon.why || `${beaconText(armed.beacon)}, first at ${clockText(armed.beacon.next)}`)}</dd>` : ""}
         <dt>Pauses</dt><dd>${Object.keys(armed.will_pause || {}).length ? Object.entries(armed.will_pause).map(([n, why]) => `${esc(n)} <span class="muted">(${esc(why)})</span>`).join(", ") : "no receive station"}</dd>`;
     }
-    $("fire").disabled = !!s.on_air || $("t-confirm").value.trim().toUpperCase() !== r.callsign;
+    $("fire").disabled = !!s.on_air || !confirmed(armed);
   } else { $("plan").dataset.id = ""; }
 }
 
@@ -655,7 +673,7 @@ for (const id of ["b-every", "b-minute", "b-who", "b-hours", "b-present", "b-day
 $("t-freq").addEventListener("input", formChanged);
 $("t-confirm").addEventListener("input", () => {
   const a = state && state.armed;
-  $("fire").disabled = !a || !!state.on_air || $("t-confirm").value.trim().toUpperCase() !== a.request.callsign;
+  $("fire").disabled = !a || !!state.on_air || !confirmed(a);
 });
 
 function begin() {

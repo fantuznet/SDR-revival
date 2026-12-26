@@ -22,7 +22,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field, replace
 from typing import Any
 
-from . import biastee, components, oscompat
+from . import biastee, components, oscompat, regions
 from .config import Station, xb200_filter
 from .extensions import Extension
 from .sdrdsp_jobs import DRIVERS, INVENT_FEED, INVENT_LIVE, INVENT_NO_RADIO
@@ -443,17 +443,32 @@ def hardware_lines(driver: str, rs: list, upconverter: int = 0) -> list[str]:
     return out
 
 
+def features_for(config: Any) -> tuple[Feature, ...]:
+    """FEATURES with the quick starts that are different in the station's country
+    (regions.py): APRS on 144.390 MHz and 915 MHz sensors in North America."""
+    changes = regions.features(config)
+    if not changes:
+        return FEATURES
+    return tuple(
+        replace(f, **{**c, "fields": {**f.fields, **c.get("fields", {})}})
+        if (c := changes.get(f.id))
+        else f
+        for f in FEATURES
+    )
+
+
 def menu(manager: Any) -> dict[str, dict]:
     """Every configured radio: its hardware facts and its full feature list."""
     out: dict[str, dict] = {}
     have = installed_checker(manager)
+    offered = features_for(manager.config)
     for name, r in manager.resolved.items():
         dev = r.device
         driver = r.spec.match.get("driver") or (dev.driver if dev else "")
         up = r.spec.upconverter
         rs = ranges(driver, dict(r.spec.options), up)
         items = []
-        for f in FEATURES:
+        for f in offered:
             why = _why(f, driver, rs, dev.remote if dev else "", dev is not None, have)
             item = {"id": f.id, "label": f.label, "group": f.group, "run": f.run, "ok": why is None}
             if why:
@@ -480,9 +495,8 @@ def menu(manager: Any) -> dict[str, dict]:
 
 # What a feature is called is the same on every radio. The dashboard gets it
 # once per status ("feature_names") and only `ok` and `why` per radio.
-NAMES: dict[str, dict] = {
-    f.id: {"label": f.label, "group": f.group, "run": f.run} for f in FEATURES
-}
+def names(config: Any) -> dict[str, dict]:
+    return {f.id: {"label": f.label, "group": f.group, "run": f.run} for f in features_for(config)}
 
 
 def why_not(manager: Any, device: str, f: Feature) -> str | None:
@@ -511,7 +525,7 @@ def station_for(
     freq / fields: run the feature on another frequency or with other
     station fields (the Pagers panel's channel and speeds); the radio's
     range is checked as for the menu."""
-    f = next((x for x in FEATURES if x.id == feature_id), None)
+    f = next((x for x in features_for(manager.config) if x.id == feature_id), None)
     if f is None:
         raise ValueError(f"unknown feature {feature_id!r}")
     if freq is not None or fields:
@@ -609,7 +623,7 @@ class FeaturesExtension(Extension):
 
         @app.post("/api/devices/{device}/features/{feature}/start")
         def start_feature(device: str, feature: str):
-            f = next((x for x in FEATURES if x.id == feature), None)
+            f = next((x for x in features_for(self.manager.config) if x.id == feature), None)
             if f is not None and f.run == "free" and feature != "explore":
                 entry = menu(self.manager).get(device)
                 item = entry and next(x for x in entry["features"] if x["id"] == feature)

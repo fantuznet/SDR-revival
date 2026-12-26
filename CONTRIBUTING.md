@@ -56,8 +56,8 @@ Ubuntu 26.04; the single **CI gate** check passes only when all of these do:
 | Installer configs | rendered preseed through `debconf-set-selections -c`; autoinstall against Subiquity's JSON schema |
 | Workstation venv | `scripts/ci/venv-test.sh`: the `04-workstation.sh` pip step leaves the apt-installed Python packages intact |
 | readsb build, AIS and ACARS build, ADS-B map | `06-adsb.sh` builds readsb; AIS-catcher and acarsdec build, AIS-catcher decodes a synthetic recording and acarsdec a real one; the readsb command line and the aircraft map |
-| TETRA vs osmo-tetra, DMR vs DSDcc | independent decoders read the made-up signals of `sdrdsp tetra synth` and `sdrdsp dmr synth`; DSDcc and `sdrdsp dmr` agree on an off-air sample |
-| Published recordings (in the DMR vs DSDcc job) | `scripts/ci/recordings.sh`: the weather balloon and RDS decoders read recordings of real signals that other projects publish, pinned by checksum |
+| TETRA vs osmo-tetra, DMR vs DSDcc and dsd-fme | independent decoders read the made-up signals of `sdrdsp tetra synth` and `sdrdsp dmr synth`; DSDcc and `sdrdsp dmr` agree on an off-air sample; dsd-fme and `sdrdsp dmr` count the same channels handed out |
+| Published recordings (in the DMR vs DSDcc and dsd-fme job) | `scripts/ci/recordings.sh`: the weather balloon and RDS decoders read recordings of real signals that other projects publish, pinned by checksum |
 | OpenWebRX+ user command | the pinned OpenWebRX+ container starts and accepts `openwebrx admin adduser` |
 | Pi image configs, Pi edge install | the Pi images' cloud-init files checked by each distribution's cloud-init; `01-install.sh --edge --with-debs` on arm64 |
 | Touch kiosk | `scripts/ci/kiosk-test.sh` on Debian 13 and Ubuntu 26.04, amd64 and arm64 ([kiosk.md](docs/kiosk.md#tested)) |

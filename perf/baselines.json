@@ -44,14 +44,6 @@
      "value": 1.152652,
      "unit": "x realtime \u00f7 speed"
     },
-    "dsp / 16 NBFM channels from 10 MS/s, FFT channelizer, GPU :: cpu_per_channel": {
-     "value": 0.451208,
-     "unit": "cores \u00d7 speed"
-    },
-    "dsp / 16 NBFM channels from 10 MS/s, FFT channelizer, GPU :: realtime_x": {
-     "value": 0.310433,
-     "unit": "x realtime \u00f7 speed"
-    },
     "dsp / 16 NBFM channels from 10 MS/s, per-channel filters :: cpu_per_channel": {
      "value": 0.225234,
      "unit": "cores \u00d7 speed"
@@ -68,14 +60,6 @@
      "value": 0.680254,
      "unit": "x realtime \u00f7 speed"
     },
-    "dsp / 32 NBFM channels from 10 MS/s, FFT channelizer, GPU :: cpu_per_channel": {
-     "value": 0.300435,
-     "unit": "cores \u00d7 speed"
-    },
-    "dsp / 32 NBFM channels from 10 MS/s, FFT channelizer, GPU :: realtime_x": {
-     "value": 0.240248,
-     "unit": "x realtime \u00f7 speed"
-    },
     "dsp / 32 NBFM channels from 10 MS/s, per-channel filters :: cpu_per_channel": {
      "value": 0.22227,
      "unit": "cores \u00d7 speed"
@@ -90,14 +74,6 @@
     },
     "dsp / 8 NBFM channels from 10 MS/s, FFT channelizer, CPU :: realtime_x": {
      "value": 1.635848,
-     "unit": "x realtime \u00f7 speed"
-    },
-    "dsp / 8 NBFM channels from 10 MS/s, FFT channelizer, GPU :: cpu_per_channel": {
-     "value": 0.780909,
-     "unit": "cores \u00d7 speed"
-    },
-    "dsp / 8 NBFM channels from 10 MS/s, FFT channelizer, GPU :: realtime_x": {
-     "value": 0.321231,
      "unit": "x realtime \u00f7 speed"
     },
     "dsp / 8 NBFM channels from one 10 MS/s stream (airspy) :: cpu_per_channel": {
@@ -408,6 +384,72 @@
      "value": 0.0,
      "unit": "count"
     }
+   },
+   "software_vulkan": {
+    "0xd84": {
+     "cpu": "0xd84",
+     "recorded": "2026-12-26",
+     "runs": 9,
+     "speed_index": 4.588,
+     "metrics": {
+      "dsp / 16 NBFM channels from 10 MS/s, FFT channelizer, GPU :: cpu_per_channel": {
+       "value": 0.0921,
+       "unit": "cores"
+      },
+      "dsp / 16 NBFM channels from 10 MS/s, FFT channelizer, GPU :: realtime_x": {
+       "value": 1.47,
+       "unit": "x realtime"
+      },
+      "dsp / 32 NBFM channels from 10 MS/s, FFT channelizer, GPU :: cpu_per_channel": {
+       "value": 0.0612,
+       "unit": "cores"
+      },
+      "dsp / 32 NBFM channels from 10 MS/s, FFT channelizer, GPU :: realtime_x": {
+       "value": 1.16,
+       "unit": "x realtime"
+      },
+      "dsp / 8 NBFM channels from 10 MS/s, FFT channelizer, GPU :: cpu_per_channel": {
+       "value": 0.1596,
+       "unit": "cores"
+      },
+      "dsp / 8 NBFM channels from 10 MS/s, FFT channelizer, GPU :: realtime_x": {
+       "value": 1.6,
+       "unit": "x realtime"
+      }
+     }
+    },
+    "neoverse-n2": {
+     "cpu": "Neoverse-N2",
+     "recorded": "2026-12-26",
+     "runs": 28,
+     "speed_index": 3.731,
+     "metrics": {
+      "dsp / 16 NBFM channels from 10 MS/s, FFT channelizer, GPU :: cpu_per_channel": {
+       "value": 0.1325,
+       "unit": "cores"
+      },
+      "dsp / 16 NBFM channels from 10 MS/s, FFT channelizer, GPU :: realtime_x": {
+       "value": 1.07,
+       "unit": "x realtime"
+      },
+      "dsp / 32 NBFM channels from 10 MS/s, FFT channelizer, GPU :: cpu_per_channel": {
+       "value": 0.0921,
+       "unit": "cores"
+      },
+      "dsp / 32 NBFM channels from 10 MS/s, FFT channelizer, GPU :: realtime_x": {
+       "value": 0.815,
+       "unit": "x realtime"
+      },
+      "dsp / 8 NBFM channels from 10 MS/s, FFT channelizer, GPU :: cpu_per_channel": {
+       "value": 0.2237,
+       "unit": "cores"
+      },
+      "dsp / 8 NBFM channels from 10 MS/s, FFT channelizer, GPU :: realtime_x": {
+       "value": 1.17,
+       "unit": "x realtime"
+      }
+     }
+    }
    }
   },
   "debian-trixie-x86-64-x86-64-v4-quick": {
@@ -453,14 +495,6 @@
      "value": 0.721329,
      "unit": "x realtime \u00f7 speed"
     },
-    "dsp / 16 NBFM channels from 10 MS/s, FFT channelizer, GPU :: cpu_per_channel": {
-     "value": 0.763787,
-     "unit": "cores \u00d7 speed"
-    },
-    "dsp / 16 NBFM channels from 10 MS/s, FFT channelizer, GPU :: realtime_x": {
-     "value": 0.220307,
-     "unit": "x realtime \u00f7 speed"
-    },
     "dsp / 16 NBFM channels from 10 MS/s, per-channel filters :: cpu_per_channel": {
      "value": 0.370918,
      "unit": "cores \u00d7 speed"
@@ -477,14 +511,6 @@
      "value": 0.405081,
      "unit": "x realtime \u00f7 speed"
     },
-    "dsp / 32 NBFM channels from 10 MS/s, FFT channelizer, GPU :: cpu_per_channel": {
-     "value": 0.529642,
-     "unit": "cores \u00d7 speed"
-    },
-    "dsp / 32 NBFM channels from 10 MS/s, FFT channelizer, GPU :: realtime_x": {
-     "value": 0.168784,
-     "unit": "x realtime \u00f7 speed"
-    },
     "dsp / 32 NBFM channels from 10 MS/s, per-channel filters :: cpu_per_channel": {
      "value": 0.389492,
      "unit": "cores \u00d7 speed"
@@ -499,14 +525,6 @@
     },
     "dsp / 8 NBFM channels from 10 MS/s, FFT channelizer, CPU :: realtime_x": {
      "value": 1.144177,
-     "unit": "x realtime \u00f7 speed"
-    },
-    "dsp / 8 NBFM channels from 10 MS/s, FFT channelizer, GPU :: cpu_per_channel": {
-     "value": 1.248964,
-     "unit": "cores \u00d7 speed"
-    },
-    "dsp / 8 NBFM channels from 10 MS/s, FFT channelizer, GPU :: realtime_x": {
-     "value": 0.246957,
      "unit": "x realtime \u00f7 speed"
     },
     "dsp / 8 NBFM channels from one 10 MS/s stream (airspy) :: cpu_per_channel": {
@@ -817,6 +835,232 @@
      "value": 0.0,
      "unit": "count"
     }
+   },
+   "software_vulkan": {
+    "amd-epyc-7763-64-core-processor": {
+     "cpu": "AMD EPYC 7763 64-Core Processor",
+     "recorded": "2026-12-26",
+     "runs": 18,
+     "speed_index": 3.931,
+     "metrics": {
+      "dsp / 16 NBFM channels from 10 MS/s, FFT channelizer, GPU :: cpu_per_channel": {
+       "value": 0.1847,
+       "unit": "cores"
+      },
+      "dsp / 16 NBFM channels from 10 MS/s, FFT channelizer, GPU :: realtime_x": {
+       "value": 0.935,
+       "unit": "x realtime"
+      },
+      "dsp / 32 NBFM channels from 10 MS/s, FFT channelizer, GPU :: cpu_per_channel": {
+       "value": 0.1279,
+       "unit": "cores"
+      },
+      "dsp / 32 NBFM channels from 10 MS/s, FFT channelizer, GPU :: realtime_x": {
+       "value": 0.68,
+       "unit": "x realtime"
+      },
+      "dsp / 8 NBFM channels from 10 MS/s, FFT channelizer, GPU :: cpu_per_channel": {
+       "value": 0.3065,
+       "unit": "cores"
+      },
+      "dsp / 8 NBFM channels from 10 MS/s, FFT channelizer, GPU :: realtime_x": {
+       "value": 1.01,
+       "unit": "x realtime"
+      }
+     }
+    },
+    "amd-epyc-9v45-96-core-processor": {
+     "cpu": "AMD EPYC 9V45 96-Core Processor",
+     "recorded": "2026-12-26",
+     "runs": 16,
+     "speed_index": 7.169,
+     "metrics": {
+      "dsp / 16 NBFM channels from 10 MS/s, FFT channelizer, GPU :: cpu_per_channel": {
+       "value": 0.1187,
+       "unit": "cores"
+      },
+      "dsp / 16 NBFM channels from 10 MS/s, FFT channelizer, GPU :: realtime_x": {
+       "value": 1.445,
+       "unit": "x realtime"
+      },
+      "dsp / 32 NBFM channels from 10 MS/s, FFT channelizer, GPU :: cpu_per_channel": {
+       "value": 0.0871,
+       "unit": "cores"
+      },
+      "dsp / 32 NBFM channels from 10 MS/s, FFT channelizer, GPU :: realtime_x": {
+       "value": 1.02,
+       "unit": "x realtime"
+      },
+      "dsp / 8 NBFM channels from 10 MS/s, FFT channelizer, GPU :: cpu_per_channel": {
+       "value": 0.1916,
+       "unit": "cores"
+      },
+      "dsp / 8 NBFM channels from 10 MS/s, FFT channelizer, GPU :: realtime_x": {
+       "value": 1.62,
+       "unit": "x realtime"
+      }
+     }
+    },
+    "amd-epyc-9v74-80-core-processor": {
+     "cpu": "AMD EPYC 9V74 80-Core Processor",
+     "recorded": "2026-12-26",
+     "runs": 28,
+     "speed_index": 4.841,
+     "metrics": {
+      "dsp / 16 NBFM channels from 10 MS/s, FFT channelizer, GPU :: cpu_per_channel": {
+       "value": 0.1555,
+       "unit": "cores"
+      },
+      "dsp / 16 NBFM channels from 10 MS/s, FFT channelizer, GPU :: realtime_x": {
+       "value": 1.14,
+       "unit": "x realtime"
+      },
+      "dsp / 32 NBFM channels from 10 MS/s, FFT channelizer, GPU :: cpu_per_channel": {
+       "value": 0.112,
+       "unit": "cores"
+      },
+      "dsp / 32 NBFM channels from 10 MS/s, FFT channelizer, GPU :: realtime_x": {
+       "value": 0.805,
+       "unit": "x realtime"
+      },
+      "dsp / 8 NBFM channels from 10 MS/s, FFT channelizer, GPU :: cpu_per_channel": {
+       "value": 0.252,
+       "unit": "cores"
+      },
+      "dsp / 8 NBFM channels from 10 MS/s, FFT channelizer, GPU :: realtime_x": {
+       "value": 1.26,
+       "unit": "x realtime"
+      }
+     }
+    },
+    "intel-r-xeon-r-6973p-c": {
+     "cpu": "Intel(R) Xeon(R) 6973P-C",
+     "recorded": "2026-12-26",
+     "runs": 6,
+     "speed_index": 5.208,
+     "metrics": {
+      "dsp / 16 NBFM channels from 10 MS/s, FFT channelizer, GPU :: cpu_per_channel": {
+       "value": 0.1479,
+       "unit": "cores"
+      },
+      "dsp / 16 NBFM channels from 10 MS/s, FFT channelizer, GPU :: realtime_x": {
+       "value": 1.095,
+       "unit": "x realtime"
+      },
+      "dsp / 32 NBFM channels from 10 MS/s, FFT channelizer, GPU :: cpu_per_channel": {
+       "value": 0.1037,
+       "unit": "cores"
+      },
+      "dsp / 32 NBFM channels from 10 MS/s, FFT channelizer, GPU :: realtime_x": {
+       "value": 0.81,
+       "unit": "x realtime"
+      },
+      "dsp / 8 NBFM channels from 10 MS/s, FFT channelizer, GPU :: cpu_per_channel": {
+       "value": 0.245,
+       "unit": "cores"
+      },
+      "dsp / 8 NBFM channels from 10 MS/s, FFT channelizer, GPU :: realtime_x": {
+       "value": 1.21,
+       "unit": "x realtime"
+      }
+     }
+    },
+    "intel-r-xeon-r-6975p-c": {
+     "cpu": "Intel(R) Xeon(R) 6975P-C",
+     "recorded": "2026-12-26",
+     "runs": 27,
+     "speed_index": 5.646,
+     "metrics": {
+      "dsp / 16 NBFM channels from 10 MS/s, FFT channelizer, GPU :: cpu_per_channel": {
+       "value": 0.1345,
+       "unit": "cores"
+      },
+      "dsp / 16 NBFM channels from 10 MS/s, FFT channelizer, GPU :: realtime_x": {
+       "value": 1.28,
+       "unit": "x realtime"
+      },
+      "dsp / 32 NBFM channels from 10 MS/s, FFT channelizer, GPU :: cpu_per_channel": {
+       "value": 0.0939,
+       "unit": "cores"
+      },
+      "dsp / 32 NBFM channels from 10 MS/s, FFT channelizer, GPU :: realtime_x": {
+       "value": 0.96,
+       "unit": "x realtime"
+      },
+      "dsp / 8 NBFM channels from 10 MS/s, FFT channelizer, GPU :: cpu_per_channel": {
+       "value": 0.2227,
+       "unit": "cores"
+      },
+      "dsp / 8 NBFM channels from 10 MS/s, FFT channelizer, GPU :: realtime_x": {
+       "value": 1.4,
+       "unit": "x realtime"
+      }
+     }
+    },
+    "intel-r-xeon-r-platinum-8370c-cpu-2-80ghz": {
+     "cpu": "Intel(R) Xeon(R) Platinum 8370C CPU @ 2.80GHz",
+     "recorded": "2026-12-26",
+     "runs": 3,
+     "speed_index": 3.942,
+     "metrics": {
+      "dsp / 16 NBFM channels from 10 MS/s, FFT channelizer, GPU :: cpu_per_channel": {
+       "value": 0.201,
+       "unit": "cores"
+      },
+      "dsp / 16 NBFM channels from 10 MS/s, FFT channelizer, GPU :: realtime_x": {
+       "value": 0.85,
+       "unit": "x realtime"
+      },
+      "dsp / 32 NBFM channels from 10 MS/s, FFT channelizer, GPU :: cpu_per_channel": {
+       "value": 0.1351,
+       "unit": "cores"
+      },
+      "dsp / 32 NBFM channels from 10 MS/s, FFT channelizer, GPU :: realtime_x": {
+       "value": 0.66,
+       "unit": "x realtime"
+      },
+      "dsp / 8 NBFM channels from 10 MS/s, FFT channelizer, GPU :: cpu_per_channel": {
+       "value": 0.3374,
+       "unit": "cores"
+      },
+      "dsp / 8 NBFM channels from 10 MS/s, FFT channelizer, GPU :: realtime_x": {
+       "value": 0.97,
+       "unit": "x realtime"
+      }
+     }
+    },
+    "intel-r-xeon-r-platinum-8573c": {
+     "cpu": "INTEL(R) XEON(R) PLATINUM 8573C",
+     "recorded": "2026-12-26",
+     "runs": 9,
+     "speed_index": 4.325,
+     "metrics": {
+      "dsp / 16 NBFM channels from 10 MS/s, FFT channelizer, GPU :: cpu_per_channel": {
+       "value": 0.1738,
+       "unit": "cores"
+      },
+      "dsp / 16 NBFM channels from 10 MS/s, FFT channelizer, GPU :: realtime_x": {
+       "value": 0.97,
+       "unit": "x realtime"
+      },
+      "dsp / 32 NBFM channels from 10 MS/s, FFT channelizer, GPU :: cpu_per_channel": {
+       "value": 0.1201,
+       "unit": "cores"
+      },
+      "dsp / 32 NBFM channels from 10 MS/s, FFT channelizer, GPU :: realtime_x": {
+       "value": 0.71,
+       "unit": "x realtime"
+      },
+      "dsp / 8 NBFM channels from 10 MS/s, FFT channelizer, GPU :: cpu_per_channel": {
+       "value": 0.2869,
+       "unit": "cores"
+      },
+      "dsp / 8 NBFM channels from 10 MS/s, FFT channelizer, GPU :: realtime_x": {
+       "value": 1.06,
+       "unit": "x realtime"
+      }
+     }
+    }
    }
   },
   "ubuntu-26-04-arm64-armv8-a-quick": {
@@ -862,14 +1106,6 @@
      "value": 1.150656,
      "unit": "x realtime \u00f7 speed"
     },
-    "dsp / 16 NBFM channels from 10 MS/s, FFT channelizer, GPU :: cpu_per_channel": {
-     "value": 0.480952,
-     "unit": "cores \u00d7 speed"
-    },
-    "dsp / 16 NBFM channels from 10 MS/s, FFT channelizer, GPU :: realtime_x": {
-     "value": 0.289002,
-     "unit": "x realtime \u00f7 speed"
-    },
     "dsp / 16 NBFM channels from 10 MS/s, per-channel filters :: cpu_per_channel": {
      "value": 0.212635,
      "unit": "cores \u00d7 speed"
@@ -886,14 +1122,6 @@
      "value": 0.620819,
      "unit": "x realtime \u00f7 speed"
     },
-    "dsp / 32 NBFM channels from 10 MS/s, FFT channelizer, GPU :: cpu_per_channel": {
-     "value": 0.322129,
-     "unit": "cores \u00d7 speed"
-    },
-    "dsp / 32 NBFM channels from 10 MS/s, FFT channelizer, GPU :: realtime_x": {
-     "value": 0.224779,
-     "unit": "x realtime \u00f7 speed"
-    },
     "dsp / 32 NBFM channels from 10 MS/s, per-channel filters :: cpu_per_channel": {
      "value": 0.213383,
      "unit": "cores \u00d7 speed"
@@ -908,14 +1136,6 @@
     },
     "dsp / 8 NBFM channels from 10 MS/s, FFT channelizer, CPU :: realtime_x": {
      "value": 1.618946,
-     "unit": "x realtime \u00f7 speed"
-    },
-    "dsp / 8 NBFM channels from 10 MS/s, FFT channelizer, GPU :: cpu_per_channel": {
-     "value": 0.838583,
-     "unit": "cores \u00d7 speed"
-    },
-    "dsp / 8 NBFM channels from 10 MS/s, FFT channelizer, GPU :: realtime_x": {
-     "value": 0.310409,
      "unit": "x realtime \u00f7 speed"
     },
     "dsp / 8 NBFM channels from one 10 MS/s stream (airspy) :: cpu_per_channel": {
@@ -1226,6 +1446,72 @@
      "value": 0.0,
      "unit": "count"
     }
+   },
+   "software_vulkan": {
+    "0xd84": {
+     "cpu": "0xd84",
+     "recorded": "2026-12-26",
+     "runs": 12,
+     "speed_index": 4.101,
+     "metrics": {
+      "dsp / 16 NBFM channels from 10 MS/s, FFT channelizer, GPU :: cpu_per_channel": {
+       "value": 0.1106,
+       "unit": "cores"
+      },
+      "dsp / 16 NBFM channels from 10 MS/s, FFT channelizer, GPU :: realtime_x": {
+       "value": 1.235,
+       "unit": "x realtime"
+      },
+      "dsp / 32 NBFM channels from 10 MS/s, FFT channelizer, GPU :: cpu_per_channel": {
+       "value": 0.0709,
+       "unit": "cores"
+      },
+      "dsp / 32 NBFM channels from 10 MS/s, FFT channelizer, GPU :: realtime_x": {
+       "value": 1.01,
+       "unit": "x realtime"
+      },
+      "dsp / 8 NBFM channels from 10 MS/s, FFT channelizer, GPU :: cpu_per_channel": {
+       "value": 0.1948,
+       "unit": "cores"
+      },
+      "dsp / 8 NBFM channels from 10 MS/s, FFT channelizer, GPU :: realtime_x": {
+       "value": 1.35,
+       "unit": "x realtime"
+      }
+     }
+    },
+    "neoverse-n2": {
+     "cpu": "Neoverse-N2",
+     "recorded": "2026-12-26",
+     "runs": 25,
+     "speed_index": 3.722,
+     "metrics": {
+      "dsp / 16 NBFM channels from 10 MS/s, FFT channelizer, GPU :: cpu_per_channel": {
+       "value": 0.1323,
+       "unit": "cores"
+      },
+      "dsp / 16 NBFM channels from 10 MS/s, FFT channelizer, GPU :: realtime_x": {
+       "value": 1.04,
+       "unit": "x realtime"
+      },
+      "dsp / 32 NBFM channels from 10 MS/s, FFT channelizer, GPU :: cpu_per_channel": {
+       "value": 0.0892,
+       "unit": "cores"
+      },
+      "dsp / 32 NBFM channels from 10 MS/s, FFT channelizer, GPU :: realtime_x": {
+       "value": 0.82,
+       "unit": "x realtime"
+      },
+      "dsp / 8 NBFM channels from 10 MS/s, FFT channelizer, GPU :: cpu_per_channel": {
+       "value": 0.2263,
+       "unit": "cores"
+      },
+      "dsp / 8 NBFM channels from 10 MS/s, FFT channelizer, GPU :: realtime_x": {
+       "value": 1.16,
+       "unit": "x realtime"
+      }
+     }
+    }
    }
   },
   "ubuntu-26-04-x86-64-x86-64-v4-quick": {
@@ -1271,14 +1557,6 @@
      "value": 0.709523,
      "unit": "x realtime \u00f7 speed"
     },
-    "dsp / 16 NBFM channels from 10 MS/s, FFT channelizer, GPU :: cpu_per_channel": {
-     "value": 0.482923,
-     "unit": "cores \u00d7 speed"
-    },
-    "dsp / 16 NBFM channels from 10 MS/s, FFT channelizer, GPU :: realtime_x": {
-     "value": 0.36217,
-     "unit": "x realtime \u00f7 speed"
-    },
     "dsp / 16 NBFM channels from 10 MS/s, per-channel filters :: cpu_per_channel": {
      "value": 0.489605,
      "unit": "cores \u00d7 speed"
@@ -1295,14 +1573,6 @@
      "value": 0.363816,
      "unit": "x realtime \u00f7 speed"
     },
-    "dsp / 32 NBFM channels from 10 MS/s, FFT channelizer, GPU :: cpu_per_channel": {
-     "value": 0.375404,
-     "unit": "cores \u00d7 speed"
-    },
-    "dsp / 32 NBFM channels from 10 MS/s, FFT channelizer, GPU :: realtime_x": {
-     "value": 0.238703,
-     "unit": "x realtime \u00f7 speed"
-    },
     "dsp / 32 NBFM channels from 10 MS/s, per-channel filters :: cpu_per_channel": {
      "value": 0.499931,
      "unit": "cores \u00d7 speed"
@@ -1317,14 +1587,6 @@
     },
     "dsp / 8 NBFM channels from 10 MS/s, FFT channelizer, CPU :: realtime_x": {
      "value": 1.025599,
-     "unit": "x realtime \u00f7 speed"
-    },
-    "dsp / 8 NBFM channels from 10 MS/s, FFT channelizer, GPU :: cpu_per_channel": {
-     "value": 0.719828,
-     "unit": "cores \u00d7 speed"
-    },
-    "dsp / 8 NBFM channels from 10 MS/s, FFT channelizer, GPU :: realtime_x": {
-     "value": 0.452712,
      "unit": "x realtime \u00f7 speed"
     },
     "dsp / 8 NBFM channels from one 10 MS/s stream (airspy) :: cpu_per_channel": {
@@ -1634,6 +1896,232 @@
     "tx / tx-test NBFM at 2 MS/s (hackrf) :: underruns": {
      "value": 0.0,
      "unit": "count"
+    }
+   },
+   "software_vulkan": {
+    "amd-epyc-7763-64-core-processor": {
+     "cpu": "AMD EPYC 7763 64-Core Processor",
+     "recorded": "2026-12-26",
+     "runs": 21,
+     "speed_index": 4.218,
+     "metrics": {
+      "dsp / 16 NBFM channels from 10 MS/s, FFT channelizer, GPU :: cpu_per_channel": {
+       "value": 0.1559,
+       "unit": "cores"
+      },
+      "dsp / 16 NBFM channels from 10 MS/s, FFT channelizer, GPU :: realtime_x": {
+       "value": 1.1,
+       "unit": "x realtime"
+      },
+      "dsp / 32 NBFM channels from 10 MS/s, FFT channelizer, GPU :: cpu_per_channel": {
+       "value": 0.1126,
+       "unit": "cores"
+      },
+      "dsp / 32 NBFM channels from 10 MS/s, FFT channelizer, GPU :: realtime_x": {
+       "value": 0.78,
+       "unit": "x realtime"
+      },
+      "dsp / 8 NBFM channels from 10 MS/s, FFT channelizer, GPU :: cpu_per_channel": {
+       "value": 0.2475,
+       "unit": "cores"
+      },
+      "dsp / 8 NBFM channels from 10 MS/s, FFT channelizer, GPU :: realtime_x": {
+       "value": 1.27,
+       "unit": "x realtime"
+      }
+     }
+    },
+    "amd-epyc-9v45-96-core-processor": {
+     "cpu": "AMD EPYC 9V45 96-Core Processor",
+     "recorded": "2026-12-26",
+     "runs": 17,
+     "speed_index": 7.855,
+     "metrics": {
+      "dsp / 16 NBFM channels from 10 MS/s, FFT channelizer, GPU :: cpu_per_channel": {
+       "value": 0.0919,
+       "unit": "cores"
+      },
+      "dsp / 16 NBFM channels from 10 MS/s, FFT channelizer, GPU :: realtime_x": {
+       "value": 1.84,
+       "unit": "x realtime"
+      },
+      "dsp / 32 NBFM channels from 10 MS/s, FFT channelizer, GPU :: cpu_per_channel": {
+       "value": 0.0725,
+       "unit": "cores"
+      },
+      "dsp / 32 NBFM channels from 10 MS/s, FFT channelizer, GPU :: realtime_x": {
+       "value": 1.2,
+       "unit": "x realtime"
+      },
+      "dsp / 8 NBFM channels from 10 MS/s, FFT channelizer, GPU :: cpu_per_channel": {
+       "value": 0.1371,
+       "unit": "cores"
+      },
+      "dsp / 8 NBFM channels from 10 MS/s, FFT channelizer, GPU :: realtime_x": {
+       "value": 2.34,
+       "unit": "x realtime"
+      }
+     }
+    },
+    "amd-epyc-9v74-80-core-processor": {
+     "cpu": "AMD EPYC 9V74 80-Core Processor",
+     "recorded": "2026-12-26",
+     "runs": 28,
+     "speed_index": 5.072,
+     "metrics": {
+      "dsp / 16 NBFM channels from 10 MS/s, FFT channelizer, GPU :: cpu_per_channel": {
+       "value": 0.1185,
+       "unit": "cores"
+      },
+      "dsp / 16 NBFM channels from 10 MS/s, FFT channelizer, GPU :: realtime_x": {
+       "value": 1.46,
+       "unit": "x realtime"
+      },
+      "dsp / 32 NBFM channels from 10 MS/s, FFT channelizer, GPU :: cpu_per_channel": {
+       "value": 0.0905,
+       "unit": "cores"
+      },
+      "dsp / 32 NBFM channels from 10 MS/s, FFT channelizer, GPU :: realtime_x": {
+       "value": 0.985,
+       "unit": "x realtime"
+      },
+      "dsp / 8 NBFM channels from 10 MS/s, FFT channelizer, GPU :: cpu_per_channel": {
+       "value": 0.1793,
+       "unit": "cores"
+      },
+      "dsp / 8 NBFM channels from 10 MS/s, FFT channelizer, GPU :: realtime_x": {
+       "value": 1.87,
+       "unit": "x realtime"
+      }
+     }
+    },
+    "intel-r-xeon-r-6973p-c": {
+     "cpu": "Intel(R) Xeon(R) 6973P-C",
+     "recorded": "2026-12-26",
+     "runs": 4,
+     "speed_index": 5.668,
+     "metrics": {
+      "dsp / 16 NBFM channels from 10 MS/s, FFT channelizer, GPU :: cpu_per_channel": {
+       "value": 0.0922,
+       "unit": "cores"
+      },
+      "dsp / 16 NBFM channels from 10 MS/s, FFT channelizer, GPU :: realtime_x": {
+       "value": 1.755,
+       "unit": "x realtime"
+      },
+      "dsp / 32 NBFM channels from 10 MS/s, FFT channelizer, GPU :: cpu_per_channel": {
+       "value": 0.0731,
+       "unit": "cores"
+      },
+      "dsp / 32 NBFM channels from 10 MS/s, FFT channelizer, GPU :: realtime_x": {
+       "value": 1.15,
+       "unit": "x realtime"
+      },
+      "dsp / 8 NBFM channels from 10 MS/s, FFT channelizer, GPU :: cpu_per_channel": {
+       "value": 0.1323,
+       "unit": "cores"
+      },
+      "dsp / 8 NBFM channels from 10 MS/s, FFT channelizer, GPU :: realtime_x": {
+       "value": 2.265,
+       "unit": "x realtime"
+      }
+     }
+    },
+    "intel-r-xeon-r-6975p-c": {
+     "cpu": "Intel(R) Xeon(R) 6975P-C",
+     "recorded": "2026-12-26",
+     "runs": 27,
+     "speed_index": 5.987,
+     "metrics": {
+      "dsp / 16 NBFM channels from 10 MS/s, FFT channelizer, GPU :: cpu_per_channel": {
+       "value": 0.0793,
+       "unit": "cores"
+      },
+      "dsp / 16 NBFM channels from 10 MS/s, FFT channelizer, GPU :: realtime_x": {
+       "value": 2.19,
+       "unit": "x realtime"
+      },
+      "dsp / 32 NBFM channels from 10 MS/s, FFT channelizer, GPU :: cpu_per_channel": {
+       "value": 0.0612,
+       "unit": "cores"
+      },
+      "dsp / 32 NBFM channels from 10 MS/s, FFT channelizer, GPU :: realtime_x": {
+       "value": 1.48,
+       "unit": "x realtime"
+      },
+      "dsp / 8 NBFM channels from 10 MS/s, FFT channelizer, GPU :: cpu_per_channel": {
+       "value": 0.119,
+       "unit": "cores"
+      },
+      "dsp / 8 NBFM channels from 10 MS/s, FFT channelizer, GPU :: realtime_x": {
+       "value": 2.76,
+       "unit": "x realtime"
+      }
+     }
+    },
+    "intel-r-xeon-r-platinum-8370c-cpu-2-80ghz": {
+     "cpu": "Intel(R) Xeon(R) Platinum 8370C CPU @ 2.80GHz",
+     "recorded": "2026-12-26",
+     "runs": 2,
+     "speed_index": 3.975,
+     "metrics": {
+      "dsp / 16 NBFM channels from 10 MS/s, FFT channelizer, GPU :: cpu_per_channel": {
+       "value": 0.1531,
+       "unit": "cores"
+      },
+      "dsp / 16 NBFM channels from 10 MS/s, FFT channelizer, GPU :: realtime_x": {
+       "value": 1.095,
+       "unit": "x realtime"
+      },
+      "dsp / 32 NBFM channels from 10 MS/s, FFT channelizer, GPU :: cpu_per_channel": {
+       "value": 0.1103,
+       "unit": "cores"
+      },
+      "dsp / 32 NBFM channels from 10 MS/s, FFT channelizer, GPU :: realtime_x": {
+       "value": 0.79,
+       "unit": "x realtime"
+      },
+      "dsp / 8 NBFM channels from 10 MS/s, FFT channelizer, GPU :: cpu_per_channel": {
+       "value": 0.2465,
+       "unit": "cores"
+      },
+      "dsp / 8 NBFM channels from 10 MS/s, FFT channelizer, GPU :: realtime_x": {
+       "value": 1.3,
+       "unit": "x realtime"
+      }
+     }
+    },
+    "intel-r-xeon-r-platinum-8573c": {
+     "cpu": "INTEL(R) XEON(R) PLATINUM 8573C",
+     "recorded": "2026-12-26",
+     "runs": 10,
+     "speed_index": 4.546,
+     "metrics": {
+      "dsp / 16 NBFM channels from 10 MS/s, FFT channelizer, GPU :: cpu_per_channel": {
+       "value": 0.0997,
+       "unit": "cores"
+      },
+      "dsp / 16 NBFM channels from 10 MS/s, FFT channelizer, GPU :: realtime_x": {
+       "value": 1.63,
+       "unit": "x realtime"
+      },
+      "dsp / 32 NBFM channels from 10 MS/s, FFT channelizer, GPU :: cpu_per_channel": {
+       "value": 0.0761,
+       "unit": "cores"
+      },
+      "dsp / 32 NBFM channels from 10 MS/s, FFT channelizer, GPU :: realtime_x": {
+       "value": 1.105,
+       "unit": "x realtime"
+      },
+      "dsp / 8 NBFM channels from 10 MS/s, FFT channelizer, GPU :: cpu_per_channel": {
+       "value": 0.148,
+       "unit": "cores"
+      },
+      "dsp / 8 NBFM channels from 10 MS/s, FFT channelizer, GPU :: realtime_x": {
+       "value": 2.04,
+       "unit": "x realtime"
+      }
+     }
     }
    }
   }
