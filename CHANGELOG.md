@@ -11,6 +11,16 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 ## [Unreleased]
 
+- Nothing yet.
+
+## [0.24.0] - 2026-12-26
+
+[SDR box v0.24.0](docs/releases/v0.24.0.md) holds transmissions to the rules of
+the country the box stands in, shows the land to 200 km around the antenna and
+several boxes on one page, turns satellite passes into pictures, divides DMR and
+TETRA networks between radios, and adds a setup program for Windows. An Airspy
+hears weak signals now.
+
 ### Added
 
 - **Lost samples are shown.** The live spectrum says when the radio's samples do not
@@ -387,7 +397,6 @@ cut one: [docs/releasing.md](docs/releasing.md).
 - **CI decodes real aircraft messages (ACARS)**: the seven messages of
   acarsdec's own recording, as the IQ slice sdrbox gives it. Before, it only
   read silence.
-
 - **Map: FT8 and FT4 stations heard by WSJT-X.** The map reads WSJT-X's
   `ALL.TXT`, also one file per month, from `/var/lib/sdrbox/wsjtx` (`--ft8-log`) and draws the stations that sent their locator, one square per
   locator, next to the WSPR spots
