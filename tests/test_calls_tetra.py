@@ -549,13 +549,13 @@ def coded(tmp_path):
 
 
 def test_etsis_own_channel_coder(coded, tmp_path):
-    """Every bit that is sent for a slot is the same. The program writes them as 0 and 1, with
-    a marker before each 114 of them, where its decoder takes 127 for a 0 and -127 for a 1."""
+    """Every bit that is sent for a slot is the same. The program writes 127 for a 0 and -127
+    for a 1, with a marker before each 114 of them. It fills the lower byte only: -127 is 129."""
     speech, code = coded
     blocks = _etsi("ccoder", code, tmp_path / "sent").reshape(-1, 690)
-    sent = blocks[:, [i for i in range(436) if i % 115]]
+    sent = blocks[:, [i for i in range(436) if i % 115]].astype(np.int8)
     ours = coding.scramble(tchs.encode(speech, SEED), SEED)  # it knows no scrambling
-    wrong = (ours[: len(sent)] != (sent > 0)).mean(axis=1)
+    wrong = (ours[: len(sent)] != (sent < 0)).mean(axis=1)
     assert len(sent) == len(speech) >= 50 and not wrong.any(), (np.unique(sent), wrong)
     print(f"ETSI's channel coder: {len(sent)} slots, every bit of them the same")
 
