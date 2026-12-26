@@ -62,6 +62,7 @@ def test_all_sources_offline_warn_and_continue(offline, capsys):
         "SatNOGS ISS",
         "HearHam",
         "place search",
+        "AGCOM extract of Milan",
         *("register " + n for n, r in live.registers.REGISTERS.items() if "url" in r),
         *(url.split("/")[2] for url in live.rf.OVERPASS_SERVERS),
         "copernicus GLO-90",
@@ -73,10 +74,10 @@ def test_all_sources_offline_warn_and_continue(offline, capsys):
 
 @pytest.mark.parametrize("code,expected", [(408, 0), (429, 0), (503, 0), (404, 1)])
 def test_register_wrapped_http_error(offline, monkeypatch, code, expected):
-    urls = [r["url"] for r in live.registers.REGISTERS.values() if "url" in r]
+    urls = tuple(r["url"] for r in live.registers.REGISTERS.values() if "url" in r)
 
     def open_request(request, **kwargs):
-        if getattr(request, "full_url", None) in urls:
+        if getattr(request, "full_url", "").startswith(urls):
             raise http_error(code)
         raise ConnectionRefusedError(PRIVATE)
 
@@ -85,6 +86,24 @@ def test_register_wrapped_http_error(offline, monkeypatch, code, expected):
     rows = [line for line in offline.read_text().splitlines() if line.startswith("| register ")]
     assert rows and all(("FAILED" if expected else "WARN") in row for row in rows)
     assert PRIVATE not in offline.read_text()
+
+
+@pytest.mark.parametrize("site,said", [("Monte", "| 1 |"), ("", "FAILED: ValueError")])
+def test_the_italian_reader_is_checked_on_an_open_extract(offline, monkeypatch, site, said):
+    table = (
+        "TIPO;UBICAZIONE;CANALE;BOUQUET;ERP MAX H;ERP MAX V;FREQUENZA;LAT;LONG\n"
+        f"FM;{site};;RADIO;30;--;92,4;45.5;9.2\n"
+    )
+
+    def open_request(request, **kwargs):
+        if getattr(request, "full_url", None) == live.MILAN:
+            return io.BytesIO((table if site else "<html>").encode())
+        raise ConnectionRefusedError(PRIVATE)
+
+    monkeypatch.setattr(urllib.request, "urlopen", open_request)
+    assert live.main() == (not site)
+    row = next(r for r in offline.read_text().splitlines() if r.startswith("| AGCOM"))
+    assert said in row
 
 
 def test_quiet_feeds_and_independent_failures(offline, monkeypatch, capsys):
