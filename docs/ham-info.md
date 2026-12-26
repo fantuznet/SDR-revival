@@ -354,5 +354,6 @@ Every link was checked in December 2026.
 - [AMSAT: amateur satellite status](https://status.amsat.org/)
 - [SatNOGS DB: satellites and transmitters](https://db.satnogs.org/)
 
-The edges in `sdrdsp/propagation/bands.toml` only drive the outlook; what you
-may transmit on is your licence and the current OFCOM table.
+The outlook advises, it does not allow: what you may transmit on is your licence
+and the rules of the country you are in, which **Rules where you stand** on the
+same page shows ([countries.md](countries.md)).

@@ -10,13 +10,13 @@
       <div id="cr-here"></div>
       <div id="cr-warn" class="small" role="status"></div>
       <div id="cr-error" role="alert" class="err small" hidden></div>
-      <div class="row small" style="flex-wrap:wrap;margin-top:10px">
+      <div class="row small" style="flex-wrap:wrap;align-items:center;margin-top:10px">
         <label for="cr-to">Compare with</label>
         <select id="cr-to" style="flex:0 1 220px"></select>
         <label style="display:inline-flex;gap:6px;align-items:center"><input type="checkbox" id="cr-diff" checked>only what differs</label>
       </div>
       <p class="small" id="cr-there" style="margin:8px 0"></p>
-      <div style="max-height:420px;overflow:auto"><table id="cr-table" aria-label="Amateur bands here and there" style="min-width:32rem"></table></div>
+      <div style="max-height:420px;overflow:auto;overflow-wrap:break-word"><table id="cr-table" aria-label="Amateur bands here and there"></table></div>
       <div class="muted small" id="cr-empty"></div>
       <details class="small" style="margin-top:8px"><summary>Unattended stations, sources</summary>
         <p id="cr-unattended"></p><ul id="cr-sources"></ul>

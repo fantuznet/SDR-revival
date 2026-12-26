@@ -430,7 +430,7 @@ function render(s) {
     <dt>Rules of</dt><dd>${esc(placeText(rules, s.licence))}</dd>
     <dt>Band list</dt><dd>${esc(s.bands_file || "built in (2 m, 70 cm, 23 cm)")}</dd>
     <dt>Licence limits</dt><dd>${esc(s.bands_licence ? s.bands_licence + (rules.visiting ? " and the visitors' rules of " + rules.country + ", only what both allow" : " amateur allocations") + " (the band list can only narrow them)" : "unknown")}</dd>
-    <dt>Beacon</dt><dd>${!s.beacon_rules?.on ? "off (tx_console: beacon: in the stations file)" : `up to ${s.beacon_rules.hours} h for each confirmation${s.beacon_rules.unattended ? `, unattended up to ${s.beacon_rules.days} days` : ""}`}</dd>
+    <dt>Beacon</dt><dd>${!s.beacon_rules?.on ? "off (tx_console: beacon: in the stations file)" : `up to ${s.beacon_rules.hours} h for each confirmation${s.beacon_rules.unattended ? `, ${rules.visiting ? "not unattended abroad" : `unattended up to ${s.beacon_rules.days} days`}` : ""}`}</dd>
     <dt>Turned on by</dt><dd>${esc(s.switched_on_by || "off")}</dd></dl>`;
   freqHint();
 

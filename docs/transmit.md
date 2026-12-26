@@ -219,7 +219,8 @@ before it goes on air: this costs CHF 70, needs a CEPT (HB9) callsign, and a
 technical manager must be reachable all the time it runs. OFCOM's
 [leaflet](https://www.bakom.admin.ch/dam/de/sd-web/o7l5gAQXyfUB/Merkblatt%20Amateurfunk_DE.pdf)
 (30 September 2026, section 1.3, in German) speaks of clubs that set up such a
-station, so ask OFCOM first whether you can notify one of your own. Other
+station, and article 44 of the ordinance (VNF) lets only clubs put one into
+operation, so ask OFCOM first whether you can notify one of your own. Other
 countries have their own rules, from a notice to a permit that only clubs get:
 **Rules where you stand** on the Ham radio page and `sdrdsp country FR` show
 them. A visitor's licence does not cover an unattended station, so the page
@@ -333,7 +334,8 @@ Licence limits.
 
 In another country the station sends only what the licence and that country
 both allow, and identifies as `F/HB9XYZ`; where the country does not accept the
-licence it sends nothing. The country comes from the box's position. All of it
+licence it sends nothing. The country comes from the box's position, and after
+a move the page asks you to arm again. All of it
 is in [countries.md](countries.md#at-home-and-abroad). The armed card shows the
 call that goes on the air and what the tables say about power, which sdrbox
 cannot measure.

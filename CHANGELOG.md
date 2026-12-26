@@ -13,6 +13,68 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 ### Added
 
+- **Transmitting abroad.** Limits now depend on the licence and on the country the
+  box stands in, for Austria, France, Germany, Great Britain, Italy, Spain,
+  Switzerland and the USA. Abroad only what the home licence and the visited country
+  both allow goes out, with the visitor's call (`F/HB9XYZ`, `I/HB9XYZ`); nothing goes
+  out where the licence is not accepted, at sea or in a country without rules. Other
+  countries can be added as a file. Tested on simulated radios
+  ([docs/countries.md](docs/countries.md)).
+- **Rules where you stand**, a panel on the Ham radio page, and `sdrdsp country`: the
+  bands and power of your licence here, what changes across the next border, and a
+  warning when the GPS puts the box in another country than its saved position. Borders
+  from OpenStreetMap, looked up in the box ([docs/countries.md](docs/countries.md)).
+- **Regions for Italy, Germany, Austria, Spain, the United Kingdom and the USA.** Each
+  one brings OpenWebRX+ profiles, suggested stations, notes on what may be received and
+  passed on, and what a visiting amateur puts in front of the call
+  ([docs/regions.md](docs/regions.md#built-in-regions)).
+- **Receiving in the Americas, Asia and the Pacific.** With a region or licence country
+  outside ITU Region 1 the ham, AM, airband and time-signal profiles, the quick starts,
+  the APRS frequency and the band survey follow that region. Checked with made-up
+  radios only ([docs/regions.md](docs/regions.md#the-band-plan-itu-regions-1-2-and-3)).
+- **TX windows for your country.** `sdrdsp prop windows`, `sdrdsp spacewx` and the Ham
+  info panel use the amateur bands of the licence country, abroad what both countries
+  allow, or those of another one with `--country US`. For a country without a file they
+  take the ITU region's bands and say so
+  ([docs/propagation.md](docs/propagation.md#which-bands-it-looks-at)).
+- **`sdrbox setup --callsign` and `--country`** write `licence:` and `regions:` and pick
+  the APRS and ACARS frequencies of that country
+  ([docs/regions.md](docs/regions.md#licence-country)).
+- **Transmitter registers of the USA, Canada and Italy on the RF map.** The FCC's and
+  ISED's lists are downloaded, AGCOM's FM, DAB+ and TV export and Ofcom's TV spreadsheet
+  are imported by hand (`rfmap import agcom`, `ofcom`, `fcc`). A table says what is open
+  in each country ([docs/rf-map.md](docs/rf-map.md#what-there-is-per-country)).
+- **RF map: frequencies mapped on a broadcast mast in OpenStreetMap** are used instead
+  of the whole band.
+- **FM station finder in North America** reads station codes and programme types by the
+  rules there and finds American stations by the code of their call sign.
+- **Shift, tone and colour code of nearby repeaters**, where the directory says so:
+  HearHam (download it once more), OpenStreetMap and new optional columns of the repeater
+  CSV. **Austria's repeaters and beacons** come from the ÖVSV on a click or daily; for
+  the other countries the page links to the owner's list, because none states a licence
+  that allows a copy ([docs/ham-info.md](docs/ham-info.md#where-the-lists-come-from-by-country)).
+- **Beacons on the Ham radio page**, and `sdrdsp beacons`: which of the 18 NCDXF/IARU HF
+  beacons sends now on each band, with distance and bearing, and listed VHF to microwave
+  beacons within 500 km ([docs/ham-info.md](docs/ham-info.md#beacons)).
+- **Scan list**: the nearby repeaters as a CSV for CHIRP. Not yet loaded into a radio
+  ([docs/ham-info.md](docs/ham-info.md#scan-list-for-chirp)).
+- **TDOA nodes from the Fleet pairing.** `sudo sdrbox fleet share --record` on a node lets
+  the main box take short IQ recordings for a TDOA fix; in the nodes file `box = "attic"`
+  replaces the address, the token file and the certificate. The key opens nothing else on
+  the node, and `--record-only` pairs a node for TDOA alone. Files with `token_file` keep
+  working, but that is the node's dashboard login: pair again to stop using it
+  ([docs/wireguard.md](docs/wireguard.md),
+  [#350](https://github.com/fantuznet/SDR-revival/issues/350)).
+- **Fleet: what the other boxes hear, on the traffic map.** The layer *Heard by the other
+  boxes (Fleet)* shows up to 300 positions of the last hour per box, asked for only while a
+  map is open. The Fleet page and `sdrbox fleet status` also say which box runs an older
+  version than this one; nothing is asked on the internet
+  ([docs/fleet.md](docs/fleet.md),
+  [#351](https://github.com/fantuznet/SDR-revival/issues/351)).
+- **winget: each release prepares its three manifests**, on the summary page of the release
+  run. `winget install` works only after a maintainer has submitted them
+  ([docs/windows.md](docs/windows.md#winget),
+  [#353](https://github.com/fantuznet/SDR-revival/issues/353)).
 - **Setup program for Windows.** `sdrbox-windows-x64-<version>-setup.exe` installs SDR
   box without administrator rights, with Start menu entries, and can start the
   dashboard when you sign in. A newer one updates it, also while the dashboard
@@ -58,8 +120,9 @@ cut one: [docs/releasing.md](docs/releasing.md).
   the box. Tested on made-up networks
   ([docs/network-watch.md](docs/network-watch.md)).
 - **The TETRA and DMR monitors count the channels a control channel hands out.** Only
-  the channel is read, never who is called. A CI job compares the TETRA carriers with
-  osmo-tetra ([docs/tetra.md](docs/tetra.md), [docs/dmr.md](docs/dmr.md)).
+  the channel is read, never who is called. CI jobs compare them with osmo-tetra and
+  dsd-fme ([docs/tetra.md](docs/tetra.md), [docs/dmr.md](docs/dmr.md),
+  [#355](https://github.com/fantuznet/SDR-revival/issues/355)).
 - **`sdrdsp netwatch`** reads both systems with one radio and moves between band
   slices ([docs/network-watch.md](docs/network-watch.md#the-job-on-one-radio)).
 - **The Airspy's ADS-B decoder installs also while GitHub's file server is down**: the
@@ -201,6 +264,21 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 ### Changed
 
+- **Transmit checks are stricter.** The callsign must fit the licence whose limits are
+  used (HB3XYZ needs `licence = "CH-HB3"` in the TX band file), the Transmit page asks to
+  arm again after the position changed, and a position that is saved but cannot be read
+  stops transmitting ([docs/transmit.md](docs/transmit.md#limits)).
+- **An edited `location:` counts as soon as the stations file is loaded again**, not only
+  after a restart of sdrbox.
+- **Callsigns are matched to a country worldwide**, from the ITU prefix table. A visitor's
+  call names both sides: F/HB9XYZ is France with a Swiss licence.
+- **RF map: mapped TV and mobile masts in the United States and Canada** use the bands of
+  these countries.
+- **Speed check: software Vulkan is held to earlier runs on the same processor.** The limits
+  stay as they were. Unchanged code no longer fails on a slower runner, and code at half the
+  speed still does, now also on the fast ones
+  ([docs/benchmarks.md](docs/benchmarks.md),
+  [#345](https://github.com/fantuznet/SDR-revival/issues/345)).
 - **Windows zip: half the size**, 344 MB instead of 713 MB, and about 1 GB unpacked
   instead of 2.3 GB. Parts of GNU Radio's packages that nothing here uses stay out.
 - **Raspberry Pi image** built on Raspberry Pi OS of 24 December 2026, and the
@@ -251,6 +329,29 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 ### Fixed
 
+- **The GNU Radio transmit flowgraphs and gadgets** identify as a visitor abroad too.
+- **APRS on an Airspy, HackRF, bladeRF or edge node was far too loud for Dire Wolf.** A
+  normal packet read 150 to 200 on its scale (about 50 is ideal), louder ones were clipped,
+  and its warning between level and packet cost most packets their audio level. They read 38
+  to 63 now, so levels of older messages are not comparable. The level also survives the
+  longer warning of Dire Wolf 1.8. Measured with made-up signals
+  ([docs/tracks.md](docs/tracks.md#aprs-and-pager-levels),
+  [#313](https://github.com/fantuznet/SDR-revival/issues/313)).
+- A call with `M/` or `MM/` in front stands in England or Scotland; D2 calls are Angolan.
+- The notes for Switzerland no longer say that OFCOM calls broadcasts free to receive. It
+  names CB, amateur radio and, as an exception, aeronautical radio.
+- `licence: {country: NO}` is Norway, although YAML reads a bare `NO` as "false".
+- **CI leaves a package mirror that is only slow.** Downloads have a time limit, unpacking has
+  none, and the fallback mirror now also works on GitHub's own runners, where it never did
+  ([docs/testing.md](docs/testing.md),
+  [#357](https://github.com/fantuznet/SDR-revival/issues/357)).
+- **CI: the GPS check uses the whole recording** and shows GNSS-SDR's own words when it finds no
+  position; then it runs once more and says so
+  ([#362](https://github.com/fantuznet/SDR-revival/issues/362)).
+- **CI: the emulated Pi gives udev more time**, so Ubuntu's `netplan-configure.service` no longer
+  ends as failed there. The image is unchanged
+  ([docs/raspberry-pi.md](docs/raspberry-pi.md#not-tested-yet),
+  [#343](https://github.com/fantuznet/SDR-revival/issues/343)).
 - **Recordings from an Airspy never started** when sdrbox gave the radio's serial number:
   `airspy_rx` wants `0x` in front of it. Satellite passes on an Airspy recorded nothing.
   The schedule called such a run "done"; it now says "failed", with the exit code
@@ -343,9 +444,6 @@ cut one: [docs/releasing.md](docs/releasing.md).
   onto it. Tested on made-up signals
   ([docs/inventions.md](docs/inventions.md#radio-check),
   [#313](https://github.com/fantuznet/SDR-revival/issues/313)).
-- **APRS: packets received too loud or too quiet** keep their audio level. Dire
-  Wolf prints a warning between the level and such a packet, which lost it
-  ([#313](https://github.com/fantuznet/SDR-revival/issues/313)).
 - **RF map: Austrian stations** listed under two names no longer show both,
   which kept the FM station finder from matching them by name.
 - **RF map: noise of high-voltage lines** follows the published corona formula of

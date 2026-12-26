@@ -29,7 +29,8 @@ python3 -m sdrdsp country --licence CH-HB3 --json
 ## At home and abroad
 
 The position comes from the dashboard (**Location**) or from `location:` in
-the stations file.
+the stations file, read again before every transmission. One that is there and
+cannot be read stops transmitting; it is never taken for "not set".
 
 - **At home** the licence's own bands apply. Without a position the box takes
   itself to be at home and says so.
@@ -45,20 +46,24 @@ the stations file.
 - **At the border itself** both countries count, because no outline is exact:
   within 100 m in Western and Central Europe, within 5 km elsewhere.
 
-In the continental United States the district belongs in the call. Say which
-one in the stations file, and use the same for `--abroad-as` on the command
-line:
+In the continental United States the district belongs in the call. The box
+cannot tell it from the position: say which one in the stations file, or with
+`--abroad-as` on the command line, and change it when you move on:
 
 ```yaml
 licence: {country: CH, callsign: HB9XYZ, abroad_as: W6}
 ```
+
+The same line settles which side you are on within about 5 km of England's
+border with Scotland or Wales (`abroad_as: MM`), and adds the optional district
+in Spain (`EA5`). Any other prefix is refused or ignored.
 
 An APRS packet has no room for a prefix in its address, so the text ends with
 the full call instead.
 
 A visitor's licence covers short stays, in most countries up to three months,
 and not an unattended station: the Transmit page refuses an unattended beacon
-abroad. A GPS position in another country than the saved one raises a warning
+abroad, and a running one ends when the box moves across a border. A GPS position in another country than the saved one raises a warning
 on the panel; the limits follow the saved one.
 
 ## What is checked and what is not
@@ -68,6 +73,9 @@ on the panel; the limits follow the saved one.
 | The signal and the radio's own carrier are inside one open range | Power: the radios have no calibrated output |
 | The kind of signal, where a country opens a range to some kinds only (US, French class 3): Morse, digital, voice | Conditions in the notes, such as a report to the regulator first |
 | Its width, where the country sets one per range | Band plans of the IARU and of clubs |
+
+Shortwave voice in the USA is held to 6 kHz: FM of the usual width is not
+allowed below 29 MHz there.
 
 A range that is open in parts of a country only (431 to 432 MHz in Great
 Britain, 420 to 430 MHz in the USA) is left out of the limits, because the box
@@ -83,7 +91,9 @@ enough for 2 m, 70 cm and 23 cm as far as the licence has them:
 licence = "FR-HAREC"
 ```
 
-`licence: country` in the stations file must name the same country.
+`licence: country` in the stations file must name the same country, and the
+callsign must fit where it shows its class: HB3XYZ does not transmit with the
+limits of CH-HB9, nor DO1XYZ with those of DE-A.
 
 ## Adding a country
 
@@ -105,11 +115,13 @@ url = "https://www.example.org/table"
 id = "F"                        # the licence is then called NL-F
 name = "Full licence"
 cept = "full"                   # full, novice or none
+# match = 'P[A-I]'              # how its calls begin, where that shows the class
 
 [[visitor]]                     # foreign amateurs with a full CEPT licence
 cept = "full"
 as = "F"                        # get the rights of this class
 prefix = "PA"
+# may_digit = true              # a district digit may follow; needs_digit: must
 
 [[band]]                        # ascending, without overlap
 name = "2 m"
@@ -121,8 +133,9 @@ power = {F = "400 W PEP"}       # PEP, ERP or EIRP, one entry per class
 # width = "2.7k"                # when signals may not be wider
 ```
 
-Such a file is held to the amateur bands of its ITU region, and it can never
-replace a country that comes with sdrdsp. Please send it as a pull request with
+Such a file speaks for one country, is held to the amateur bands of the ITU
+region that country lies in, and can never replace a country that comes with
+sdrdsp. Please send it as a pull request with
 its sources, so that others get it too. The files that come along are in
 [`sdrdsp/countries/data`](../sdrdsp/countries/data).
 

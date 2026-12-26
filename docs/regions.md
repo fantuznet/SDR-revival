@@ -73,7 +73,7 @@ Receiving regions overlap; a licence does not. Activating FR adds French
 receive profiles; it does not let the box transmit under French rules. What
 may be sent depends on the licence and on the country the station stands in:
 abroad, only what the home licence and the visited country both allow. See
-[transmit.md](transmit.md#limits).
+[countries.md](countries.md).
 
 Visitors put the prefix of the country in front of their call. This is what
 the built-in files say, from the CEPT recommendations T/R 61-01 (full
