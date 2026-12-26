@@ -147,6 +147,35 @@ def test_a_box_that_records_for_tdoa(open_fleet, fleet_server):
     expect(only).not_to_contain_text("Never answered")
 
 
+def test_a_box_with_an_older_version_says_so(open_fleet, fleet_server):
+    answer = answer_of(fleet_server)
+    for b in answer["boxes"]:
+        assert b["version"] is None  # the demo's boxes run what this one runs
+    answer["boxes"][1].update(version="older")
+    answer["boxes"][1]["report"]["version"] = "0.1.0"
+    page = open_fleet(answer)
+    expect(box(page, answer["boxes"][1]["name"])).to_contain_text("Older than this box")
+    expect(page.locator(".fl-box", has_text="Older than")).to_have_count(1)
+
+
+def test_the_map_shows_what_the_other_boxes_heard(open_fleet, fleet_server):
+    page = open_fleet()
+    page.goto(fleet_server["url"] + "/map")
+    rows = page.locator("#list-body")
+    expect(rows).to_contain_text("DEMO41", timeout=20000)
+    expect(rows.locator("tr", has_text="N0CALL-9")).to_contain_text("garden")
+    rows.locator("tr", has_text="DEMO41").click()
+    expect(page.locator("#detail")).to_contain_text("attic: adsb")
+    toggle = page.get_by_label("Heard by the other boxes (Fleet)")
+    toggle.uncheck()
+    expect(rows).not_to_contain_text("DEMO41")
+    expect(rows).to_contain_text("HB9DMO-9")  # this box's own stay
+    page.reload()
+    expect(rows).to_contain_text("HB9DMO-9")
+    expect(toggle).not_to_be_checked()
+    expect(rows).not_to_contain_text("DEMO41")
+
+
 def test_what_another_box_says_is_only_text(open_fleet, fleet_server):
     answer = answer_of(fleet_server)
     b = next(b for b in answer["boxes"] if b["name"] == "garden")

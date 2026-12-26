@@ -27,6 +27,10 @@ Who trusts whom:
   field here (`tidy`), and the page shows it as text. The other box's own pages
   are never loaded into this one; "Open" is a plain link.
 
+While somebody has a map open that shows the other boxes too (trafficmap.py),
+each of them is also asked where the senders are that it heard in the last hour.
+Those places are kept in memory only.
+
 One thread per box, one question at a time, each with a time limit, so a box
 that hangs costs nothing but its own row.
 """
@@ -39,6 +43,7 @@ import contextlib
 import hashlib
 import hmac
 import json
+import math
 import re
 import secrets
 import socket
@@ -54,7 +59,7 @@ from typing import Any
 
 import yaml
 
-from . import fleetnode, remotes
+from . import __version__, fleetnode, remotes
 from .extensions import Extension
 from .fleetnode import (
     BOX_PREFIX,
@@ -67,6 +72,7 @@ from .fleetnode import (
 )
 from .health import Result
 from .paths import native
+from .positions import valid
 from .remotes import Remote
 from .tlspin import OTHER_KEY, PIN_RE, PinnedContext, pin_of_file
 
@@ -79,6 +85,8 @@ ACT_TIMEOUT = 25.0  # stopping one station and starting the next takes its time
 LATE = 60.0  # no answer for this long: down, not late
 CLOCK_LIMIT = 2.0  # seconds between two boxes' clocks worth a warning
 MAX_HEARD = 60
+MAP_WATCHED = 45.0  # a map asks every 10 s; without it for this long, nobody looks
+CLOCK_SLACK = 5.0  # a place this far in the future is a clock a little off, not nonsense
 
 STATION_STATES = {
     "running", "held", "starting", "restarting", "stopping", "stopped", "finished", "failed",
@@ -191,6 +199,62 @@ def tidy(raw: Any) -> dict:
     return report
 
 
+def tidy_places(raw: Any, now: float, offset: float) -> list[dict]:
+    """Places from another box as rows for trafficmap.build_tracks: known fields,
+    right types, bounded lengths and count. `offset`: its clock minus ours."""
+    from .trafficmap import STORE_KINDS
+
+    out = []
+    for r in _rows(_dict(raw).get("places"), fleetnode.MAX_PLACES):
+        lat, lon = _number(r.get("lat"), -90, 90), _number(r.get("lon"), -180, 180)
+        when, ident = _number(r.get("time")), clip(r.get("ident"), 80)
+        if when is None or r.get("kind") not in STORE_KINDS or not ident or not valid(lat, lon):
+            continue
+        when -= offset
+        if not now - fleetnode.PLACE_AGE <= when <= now + CLOCK_SLACK:
+            continue
+        pos: dict[str, Any] = {"lat": lat, "lon": lon}
+        for key, (low, high) in fleetnode.PLACE_NUMBERS.items():
+            if (number := _number(r.get(key), low, high)) is not None:
+                pos[key] = number
+        for key, limit in fleetnode.PLACE_TEXTS.items():
+            if isinstance(r.get(key), str) and (text := clip(r[key], limit)):
+                pos["ident" if key == "owner" else key] = text
+        pos.update({key: True for key in fleetnode.PLACE_FLAGS if r.get(key) is True})
+        station = r.get("station")
+        out.append(
+            {
+                "time": min(when, now),
+                "station": clip(station, 80) if isinstance(station, str) else "",
+                "kind": r["kind"],
+                "ident": ident,
+                "label": clip(r.get("label"), 120) or None,
+                "data": {},
+                "pos": pos,
+            }
+        )
+    return out
+
+
+VERSION_RE = re.compile(r"(\d{1,6}(?:\.\d{1,6}){1,3})(?:[-+~][A-Za-z0-9.+~-]*)?")
+
+
+def other_version(there: str, here: str = __version__) -> str | None:
+    """ "older" or "newer" when another box runs another release than this one."""
+
+    def numbers(text: str) -> tuple[int, ...] | None:
+        found = VERSION_RE.fullmatch(text)
+        if not found:
+            return None
+        parts = [int(n) for n in found[1].split(".")]
+        return tuple(parts + [0] * (4 - len(parts)))
+
+    a, b = numbers(there), numbers(here)
+    if a is None or b is None or a == b:
+        return None
+    return "older" if a < b else "newer"
+
+
 # -- asking a box --------------------------------------------------------------------
 
 
@@ -275,8 +339,17 @@ class Box:
 class Watcher:
     """Asks one box again and again, in a thread of its own."""
 
-    def __init__(self, remote: Remote, changed: Callable[[], None], ask=None, clock=time.time):
+    def __init__(
+        self,
+        remote: Remote,
+        changed: Callable[[], None],
+        ask=None,
+        clock=time.time,
+        watched: Callable[[], bool] = lambda: False,
+    ):
         self.box = Box(remote, since=clock())
+        self.watched = watched  # does somebody look at a map now?
+        self.places: list[dict] = []  # replaced as a whole, never changed
         self.ask = ask or Asker(remote)
         self.changed = changed
         self.clock = clock
@@ -294,6 +367,9 @@ class Watcher:
 
     def stop(self) -> None:
         self._stop.set()
+        self._soon.set()
+
+    def look_soon(self) -> None:
         self._soon.set()
 
     def _run(self) -> None:
@@ -322,8 +398,24 @@ class Watcher:
             took = time.monotonic() - tick
             if status == 200:
                 self._answered(body, began, took)
+                self._ask_places()
             else:
                 self._failed(*explain(status, body, self.box.remote))
+
+    def _ask_places(self) -> None:
+        """What it heard, for the map. Whatever goes wrong here is no fault of the
+        box: the report says how it is, and old places leave the map by themselves."""
+        if not self.watched():
+            self.places = []
+            return
+        if self.view().state != "up":
+            return
+        with contextlib.suppress(OSError, ValueError, RecursionError):
+            status, body = self.ask("GET", fleetnode.PLACES_PATH, TIMEOUT)
+            if status == 200:
+                off = self.view().offset_s or 0.0
+                off = off if abs(off) > CLOCK_LIMIT else 0.0
+                self.places = tidy_places(json.loads(body), self.clock(), off)
 
     def _answered(self, body: bytes, began: float, took: float) -> None:
         try:
@@ -358,7 +450,7 @@ class Watcher:
 
     def act(self, station: str, verb: str) -> tuple[int, str]:
         """Start or stop a station over there: (HTTP status, "" or what went wrong)."""
-        if not self._asking.acquire(timeout=TIMEOUT + 1):
+        if not self._asking.acquire(timeout=2 * TIMEOUT + 1):  # a report and the places
             return 409, "still waiting for this box's last answer"
         try:
             path = f"{REPORT_PATH}/stations/{urllib.parse.quote(station, safe='')}/{verb}"
@@ -410,6 +502,7 @@ class Fleet:
         self._watchers: dict[str, Watcher] = {}
         self._remotes: list[Remote] = []
         self._running = False
+        self._map_asked = -math.inf
         self._stop = threading.Event()
         self._stamp = self._file_stamp()
         self.use(found)
@@ -423,7 +516,7 @@ class Fleet:
             gone = [n for n, w in self._watchers.items() if wanted.get(n) != w.box.remote]
             stopped = [self._watchers.pop(n) for n in gone]
             fresh = [
-                Watcher(r, self._changed, self.make_asker(r), self.clock)
+                Watcher(r, self._changed, self.make_asker(r), self.clock, self.map_open)
                 for n, r in wanted.items()
                 if n not in self._watchers
             ]
@@ -495,6 +588,35 @@ class Fleet:
                 out.append(Box(r, "unpaired", "in remotes: but not paired yet"))
         return out
 
+    def others(self) -> bool:
+        """Is there another box that may have something for the map?"""
+        with self._lock:
+            return bool(self._watchers)
+
+    def map_open(self) -> bool:
+        return self.clock() - self._map_asked < MAP_WATCHED
+
+    def places(self) -> list[dict]:
+        """What the other boxes heard in the last hour, for this box's map. Asking
+        for it is what keeps them being asked."""
+        fresh = not self.map_open()
+        now = self._map_asked = self.clock()
+        with self._lock:
+            watchers = list(self._watchers.values())
+        out = []
+        for w in watchers:
+            if fresh:
+                w.look_soon()
+            box = w.view()
+            if box.state not in ("up", "late"):
+                continue
+            for row in w.places:
+                if row["time"] >= now - fleetnode.PLACE_AGE:
+                    name = box.remote.name
+                    station = f"{name}: {row['station']}" if row["station"] else name
+                    out.append({**row, "box": name, "station": station})
+        return out
+
     def page(self) -> dict:
         """Everything the Fleet page shows."""
         now = self.clock()
@@ -507,6 +629,7 @@ class Fleet:
                 "message": "",
                 "since": here["started"],
                 "seen": now,
+                "version": None,
                 "report": here,
             }
         ]
@@ -524,6 +647,7 @@ class Fleet:
                     "lends": b.remote.radios,
                     "rtt_ms": b.rtt_ms,
                     "offset_s": b.offset_s,
+                    "version": other_version(b.report["version"]) if b.report else None,
                     "report": b.report,
                 }
             )
@@ -978,8 +1102,10 @@ def cmd_status(args, out) -> int:
         health = r["health"]
         running = sum(s["state"] in ("running", "held") for s in r["stations"])
         bad += health["FAIL"] > 0
+        other = other_version(r["version"])
+        note = f" ({other} than this box's {__version__})" if other else ""
         out.write(
-            f"{b.remote.name:<14} {'up':<12} sdrbox {r['version']}, {running} of "
+            f"{b.remote.name:<14} {'up':<12} sdrbox {r['version']}{note}, {running} of "
             f"{len(r['stations'])} stations running, {r['hour']} decodes in the last hour, "
             f"{health['FAIL']} failed checks, {health['WARN']} warnings\n"
         )

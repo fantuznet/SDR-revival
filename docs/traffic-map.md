@@ -19,6 +19,9 @@ traffic:
 | ADS-B range per receiver | the ADS-B comparison, when several receivers feed ADS-B (`/api/adsb/compare`) | dashed outline of the furthest aircraft per 15° per receiver |
 | Received points (30 days) | the [3D reception map](reception-3d.md) (`/api/reception/layer`), for the antenna as it is now; off at first | small dots: blue direct, orange bent over a ridge, pink from beyond the terrain; dotted outline of the reach; thin purple outlines: beyond them an aircraft at 1500, 3000 or 10,000 m is behind the terrain |
 
+With a [fleet](fleet.md#other-boxes-on-the-map), the traffic layers also show
+what the paired boxes heard in the last hour.
+
 Overlays: range rings around the box, the Maidenhead grid (fields, squares or
 subsquares by zoom), and day and night with the sun's position (the grey
 line, for HF).
@@ -142,6 +145,7 @@ GET /api/map/traffic              tracks per layer
     ?window=3600                  seconds back from `until` (60 s .. 7 days)
     &until=<unix time>            end of the window (default now)
     &layers=aprs,adsb,ais,ism,other,wspr,ft8
+    &boxes=1                      also what paired boxes heard (only without `until`)
 GET /api/map/satellites           position, footprint and ground track of each satellite
 ```
 

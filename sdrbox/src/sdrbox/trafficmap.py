@@ -21,6 +21,8 @@ The dashboard's Map page (/map) draws one layer per kind of traffic:
          ?window=3600           seconds back from `until` (max 7 days)
          &until=<unix>          end of the window (default now)
          &layers=aprs,adsb      which layers (default all)
+         &boxes=1               also what the other boxes of the fleet heard in
+                                the last hour (fleet.py)
     GET /api/map/satellites     where the satellites are, their footprints
                                 and ground tracks (-30 .. +90 min)
 
@@ -121,7 +123,7 @@ def build_tracks(
     for it in sorted(items, key=lambda i: i.get("time") or 0):
         kind = it.get("kind") or "other"
         data = it.get("data") or {}
-        pos = position_of(kind, data)
+        pos = it.get("pos") or position_of(kind, data)  # "pos": read by another box
         if pos is None:
             continue
         layer = _layer(kind)
@@ -146,6 +148,8 @@ def build_tracks(
         st = it.get("station")
         if st and st not in g["stations"]:
             g["stations"].append(st)
+        if it.get("box") and it["box"] not in g.setdefault("boxes", []):
+            g["boxes"].append(it["box"])
         label = it.get("label")
         if kind == "aprs":
             label = pos.get("comment") or label
@@ -677,7 +681,9 @@ def make_extension(args, config, manager):
         def stop(self) -> None:
             self._stop.set()
 
-        def traffic(self, window: float, until: float | None, layers: set[str]) -> dict:
+        def traffic(
+            self, window: float, until: float | None, layers: set[str], boxes: bool = False
+        ) -> dict:
             now = time.time()
             live = until is None
             until = now if until is None else min(float(until), now)
@@ -709,6 +715,11 @@ def make_extension(args, config, manager):
                 rows += live_aircraft(adsb_paths(manager), now)
             if demo():
                 rows += [r for r in demo_rows(here, since, until) if _layer(r["kind"]) in layers]
+            fleet = getattr(manager, "fleet", None)
+            if boxes and live and fleet is not None:
+                rows += [
+                    r for r in fleet.places() if r["time"] >= since and _layer(r["kind"]) in layers
+                ]
             tracks = build_tracks(rows, here, now)
             out: dict[str, Any] = {
                 "time": now,
@@ -787,7 +798,9 @@ def make_extension(args, config, manager):
                 # Layers other features serve, asked for only when they exist
                 # (a 404 would be an error in the browser's console).
                 paths = {getattr(r, "path", "") for r in app.routes}
+                fleet = getattr(manager, "fleet", None)
                 return {
+                    "fleet": fleet is not None and fleet.others(),
                     "survey": "/api/survey/layer" in paths,
                     "adsbrange": "/api/adsb/compare" in paths,
                     "reception": "/api/reception/layer" in paths,
@@ -795,9 +808,13 @@ def make_extension(args, config, manager):
 
             @app.get("/api/map/traffic")
             def traffic(
-                window: float = 3600, until: float | None = None, layers: str | None = None
+                window: float = 3600,
+                until: float | None = None,
+                layers: str | None = None,
+                boxes: bool = False,
             ):
-                return {**self.traffic(window, until, _parse_layers(layers)), "extras": extras()}
+                found = self.traffic(window, until, _parse_layers(layers), boxes)
+                return {**found, "extras": extras()}
 
             @app.get("/api/map/satellites")
             def satellites():

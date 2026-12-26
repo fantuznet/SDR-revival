@@ -108,6 +108,7 @@ def test_the_key_opens_the_report_and_nothing_else(example_config_path, tmp_path
             return c.request(method, path, headers={"Authorization": f"Bearer {key}"}).status_code
 
         report, act = "/api/fleet/box", "/api/fleet/box/stations/explore/start"
+        assert ask("GET", "/api/fleet/box/places") == 401
         assert ask("GET", report) == 401  # not shared yet
         key_file.write_text(f"control:{KEY}\n")
         assert ask("GET", report) == 200
@@ -123,6 +124,8 @@ def test_the_key_opens_the_report_and_nothing_else(example_config_path, tmp_path
             ("GET", "/api/fleet/box/../../status"),
             ("GET", "/api/fleet/box%2F..%2Fstatus"),
             ("POST", report),
+            ("POST", "/api/fleet/box/places"),
+            ("GET", "/api/fleet/box/places/"),
             ("DELETE", report),
             ("POST", "/api/stations/explore/start"),
             ("POST", "/api/refresh"),
@@ -132,6 +135,7 @@ def test_the_key_opens_the_report_and_nothing_else(example_config_path, tmp_path
             ("POST", "/api/tx/arm"),
         ]:
             assert ask(method, path) == 401, (method, path)
+        assert ask("GET", "/api/fleet/box/places") == 200
         # The role is the file's, as it is now.
         assert ask("POST", act) == 200
         assert m.snapshot()["stations"] and {
@@ -624,6 +628,153 @@ def test_demo_fleet(example_config_path, tmp_path):
     assert ext.fleet.act("attic", "nope", "stop")[0] == 404
     assert ext.fleet.act("garden", "aprs", "stop")[0] == 403
     assert isinstance(fleetdemo.asker(Remote("real", "h")), fleet.Asker)
+
+
+@pytest.mark.parametrize(
+    ("there", "here", "expected"),
+    [
+        ("0.22.9", "0.23.0", "older"),
+        ("0.23", "0.23.0", None),
+        ("0.23.0", "0.23.0", None),
+        ("0.23.0-1~deb13", "0.23.0", None),
+        ("0.100.0", "0.23.0", "newer"),
+        ("1.0", "0.23.0", "newer"),
+        ("", "0.23.0", None),
+        ("unknown", "0.23.0", None),
+        ("0." + "9" * 39, "0.23.0", None),
+        ("0.22.0<b>", "0.23.0", None),
+    ],
+)
+def test_a_box_with_another_version(there, here, expected):
+    assert fleet.other_version(there, here) == expected
+
+
+def test_the_page_says_which_box_runs_an_older_version(three, tmp_path):
+    _, f, _ = three
+    said = {b["name"]: b["version"] for b in f.page()["boxes"]}
+    assert said[f.page()["boxes"][0]["name"]] is None  # this box itself
+    assert said["attic"] == "newer" and said["shed"] is None  # 1.2.3; never answered
+    # Not a fault: no alert at night because of it.
+    assert all("version" not in r.check for r in f.health())
+
+
+NOW = 1_800_000_000.0
+
+
+def place(**more):
+    return {"kind": "aprs", "ident": "N0CALL-9", "time": NOW - 60, "lat": 47.1, "lon": 8.1, **more}
+
+
+def test_positions_of_a_box(example_config_path, tmp_path, monkeypatch):
+    """What this box gives another one's map: the newest place of each sender."""
+    from sdrbox.store import Store
+
+    m = make_manager(example_config_path, tmp_path)
+    m.message_store = store = Store(tmp_path / "messages.db")
+    aprs = {"src": "N0CALL-9", "dst": "APRS", "path": ["WIDE1-1*"]}
+    store.add("vhf", {**aprs, "info": "!4700.00N/00800.00E>090/030hi"}, NOW - 90, "direwolf")
+    store.add("vhf", {**aprs, "info": "!4701.00N/00800.00E>090/030hi"}, NOW - 60, "direwolf")
+    store.add("vhf", {**aprs, "info": ">no place"}, NOW - 30, "direwolf")
+    store.add(
+        "sea", {"mmsi": 269000001, "lat": 46.4, "lon": 6.5}, NOW - 5000, "ais-catcher"
+    )  # too old
+    store.add("ism", {"model": "Sensor", "id": 1}, NOW - 10, "rtl_433")  # no place
+    monkeypatch.setattr(fleetnode, "MAX_PLACES_PER_KIND", 3)
+    for i in range(5):
+        store.add(
+            "sea", {"mmsi": 269000010 + i, "lat": 46.4, "lon": 6.5}, NOW - 50 + i, "ais-catcher"
+        )
+    live = tmp_path / "aircraft.json"
+    live.write_text(json.dumps({"now": NOW, "aircraft": [
+        {"hex": "4b1805", "flight": "TEST1", "lat": 47.3, "lon": 8.4, "seen_pos": 1, "alt_baro": 1000}]}))  # fmt: skip
+    monkeypatch.setattr("sdrbox.trafficmap.adsb_paths", lambda manager: {"adsb": live})
+    rows = fleetnode.Reporter(m).places(NOW)
+    by = {r["ident"]: r for r in rows}
+    assert set(by) == {"N0CALL-9", "269000014", "269000013", "269000012", "4b1805"}
+    car = by["N0CALL-9"]
+    assert (car["time"], round(car["lat"], 3), car["course"]) == (NOW - 60, 47.017, 90)
+    assert car["digipeated"] is True and car["station"] == "vhf" and car["comment"] == "hi"
+    assert by["4b1805"]["alt_m"] == 305 and by["4b1805"]["label"] == "TEST1"
+    m.message_store = None
+    assert [r["ident"] for r in fleetnode.Reporter(m).places(NOW)] == ["4b1805"]
+    # It comes back whole on the other side.
+    tidy = fleet.tidy_places({"places": rows}, NOW, 0.0)
+    assert {r["ident"]: r["pos"]["lat"] for r in tidy} == {r["ident"]: r["lat"] for r in rows}
+    json.dumps(rows, allow_nan=False)
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        {"lat": "47"}, {"lat": 91}, {"lon": None}, {"lat": 0, "lon": 0}, {"lat": float("nan")},
+        {"kind": "rfmap"}, {"kind": ["aprs"]}, {"time": "x"}, {"time": NOW - 4000},
+        {"time": NOW + 60}, {"ident": ""}, {"ident": None},
+    ],
+)  # fmt: skip
+def test_a_place_that_is_none(bad):
+    assert fleet.tidy_places({"places": [place(**bad)]}, NOW, 0.0) == []
+
+
+def test_places_from_another_box_are_bounded_text_and_numbers():
+    huge = place(
+        ident="x" * 500, label="y\n" * 500, station={"a": 1}, comment="z" * 9000, course=1e9,
+        alt_m="high", speed_kmh=-5, symbol="/>extra", digipeated="yes", ground=True,
+        html="<script>", points=[[1, 2, 3]], landing={"lat": 1}, object="o" * 99,
+    )  # fmt: skip
+    (row,) = fleet.tidy_places({"places": [huge]}, NOW, 0.0)
+    assert len(row["ident"]) == 80 and len(row["label"]) <= 120 and "\n" not in row["label"]
+    pos = row["pos"]
+    assert set(pos) <= {"lat", "lon", "comment", "symbol", "ground", "object"}
+    assert len(pos["comment"]) <= 120 and len(pos["object"]) <= 20 and pos["ground"] is True
+    many = [place(ident=str(i)) for i in range(5000)]
+    assert len(fleet.tidy_places({"places": many}, NOW, 0.0)) == fleetnode.MAX_PLACES
+    for nothing in (None, [], {"places": None}, {"places": [1, None, "x"]}, {"places": {}}):
+        assert fleet.tidy_places(nothing, NOW, 0.0) == []
+    # A box whose clock is 5 minutes behind: its time counted by ours.
+    (row,) = fleet.tidy_places({"places": [place(time=NOW - 360)]}, NOW, -300.0)
+    assert row["time"] == NOW - 60
+
+
+def test_places_are_asked_only_while_somebody_looks_at_a_map():
+    asked, now = [], [NOW]
+
+    def ask(method, path, timeout):
+        asked.append(path)
+        if path == fleetnode.PLACES_PATH:
+            return said[0]
+        return answer(time=now[0])
+
+    said = [(200, json.dumps({"places": [place()]}).encode())]
+    f = fleet.Fleet(
+        [Remote("attic", "h", key_file="/k")], SimpleNamespace(), make_asker=lambda r: ask,
+        clock=lambda: now[0],
+    )  # fmt: skip
+    w = f._watchers["attic"]
+    w.look()
+    assert asked == [fleet.REPORT_PATH]
+    assert f.places() == [] and w._soon.is_set()  # asked for now: do not wait for the next turn
+    w.look()
+    assert asked[1:] == [fleet.REPORT_PATH, fleetnode.PLACES_PATH]
+    (row,) = f.places()
+    assert (row["box"], row["station"], row["ident"]) == ("attic", "attic", "N0CALL-9")
+    # Another answer than a list: the last one stays until it is too old.
+    for other in ((500, b"x"), (200, b"[" * 5000), (0, b"timed out")):
+        said[0] = other
+        w.look()
+        assert len(f.places()) == 1 and w.view().state == "up"
+    now[0] += 3600
+    assert f.places() == []
+    # A box that does not accept our key any more shows nothing.
+    said[0] = (200, json.dumps({"places": [place(time=now[0])]}).encode())
+    w.look()
+    assert len(f.places()) == 1
+    w._failed("refused", "no")
+    assert f.places() == []
+    # Nobody looks: no more questions, and nothing kept.
+    now[0] += fleet.MAP_WATCHED + 1
+    asked.clear()
+    w.look()
+    assert asked == [fleet.REPORT_PATH] and w.places == []
 
 
 # -- pairing ---------------------------------------------------------------------------------

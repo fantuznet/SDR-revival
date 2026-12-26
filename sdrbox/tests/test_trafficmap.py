@@ -438,6 +438,42 @@ def test_window_is_clamped_and_busy_window_noted(box, monkeypatch):
     assert res["truncated"] and "only the newest 2 of 4" in res["notes"][0]
 
 
+def test_places_from_the_other_boxes_of_the_fleet(box):
+    now = time.time()
+    st = box.manager.message_store
+    st.add("sea", {"mmsi": 269000001, "lat": 46.4, "lon": 6.5}, now - 300, "ais-catcher")
+
+    def heard(kind, ident, age, station="attic: rtl", **pos):
+        return {"time": now - age, "station": station, "box": "attic", "kind": kind,
+                "ident": ident, "label": None, "data": {}, "pos": {"lat": 46.5, "lon": 6.6, **pos}}  # fmt: skip
+
+    rows = [
+        heard("ais", "269000001", 20, course=90),
+        heard("aprs", "N0CALL", 30, object="FAIR", comment="come"),
+        heard("adsb", "4b1805", 5, alt_m=900),
+        heard("ais", "269000009", 1800),
+    ]
+    box.manager.fleet = SimpleNamespace(places=lambda: list(rows), others=lambda: True)
+    # Only when the map asks for them: every question costs the other boxes something.
+    alone = box.get("/api/map/traffic").json()
+    assert alone["extras"]["fleet"] is True and "adsb" in alone["layers"]
+    assert alone["layers"]["adsb"] == [] and len(alone["layers"]["ais"]) == 1
+    res = box.get("/api/map/traffic", params={"boxes": True, "window": 900}).json()
+    (ship,) = res["layers"]["ais"]  # heard here and there: one ship, at the newer place
+    assert [p[1] for p in ship["points"]] == [46.4, 46.5] and ship["course"] == 90
+    assert ship["stations"] == ["sea", "attic: rtl"] and ship["boxes"] == ["attic"]
+    (fair,) = res["layers"]["aprs"]
+    assert (fair["id"], fair["ident"], fair["label"]) == ("aprs:obj:FAIR", "FAIR", "come")
+    assert res["layers"]["adsb"][0]["km"] > 0
+    only = box.get("/api/map/traffic", params={"boxes": True, "layers": "ais"}).json()
+    assert set(only["layers"]) == {"ais"}
+    # A look back in time has no places from elsewhere: they are not stored here.
+    past = box.get("/api/map/traffic", params={"boxes": True, "until": now - 10}).json()
+    assert past["layers"]["adsb"] == [] and past["layers"]["aprs"] == []
+    box.manager.fleet = None
+    assert box.get("/api/map/traffic", params={"boxes": True}).json()["extras"]["fleet"] is False
+
+
 def test_no_store_says_so(box):
     box.manager.message_store = None
     res = box.get("/api/map/traffic").json()

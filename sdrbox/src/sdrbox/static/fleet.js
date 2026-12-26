@@ -71,13 +71,14 @@
   function card(b) {
     const [dot, word] = STATES[b.state] || ["", b.state];
     const r = b.report, old = r && !b.here && b.state !== "up";
-    const lines = [];
+    const lines = [], mine = data.boxes[0].report?.version || "";
     if (b.message) lines.push(`<div class="small"><span class="${dot === "fail" ? "err" : "muted"}">${esc(b.message)}</span></div>`);
     if (b.state === "unpaired") lines.push('<div class="small muted">This box may use its radios. Pair it to see it here: "Add a box" below.</div>');
     if (old) lines.push(`<div class="small muted">Last answer ${esc(span(Math.max(0, data.now - b.seen)))} ago. What it said then:</div>`);
     else if (!r && !["unpaired", "new", "records"].includes(b.state)) lines.push('<div class="small muted">Never answered since this box started.</div>');
     if (r) {
       lines.push(`<div class="small muted">${esc([r.board.model, "sdrbox " + r.version].filter(Boolean).join(" · "))}</div>`);
+      if (b.version) lines.push(`<div class="small ${b.version === "older" ? "warn-text" : "muted"}">${b.version === "older" ? `Older than this box (${esc(mine)}): update it there.` : `Newer than this box (${esc(mine)}).`}</div>`);
       lines.push(`<div class="job">${busyOf(b)} of ${plural(r.stations.length, "station")} running<br><span class="small muted">${plural(r.hour, "decode")} in the last hour</span></div>`);
       if (r.radios.length) lines.push(`<div class="fv-chips">${r.radios.map(radioTag).join("")}</div>`);
       else lines.push('<div class="small muted">No radios set up.</div>');
@@ -192,7 +193,7 @@
          Add <code>--control</code> to let this box start and stop its stations, <code>--record</code> to use it for direction finding (TDOA).</span></li>
        <li>On this box: <code>sudo sdrbox fleet join</code> and paste the code.<br><span class="small muted">It shows up here in a few seconds.</span></li>
      </ol>
-     <div class="small muted">The code carries the other box's address, its fingerprint and a key that opens its report
+     <div class="small muted">The code carries the other box's address, its fingerprint and a key that opens its report and the places it heard
        (and Start and Stop, if allowed), never its settings, files or transmitter. This box sends the key only to the machine with that fingerprint.
        To end it: <code>sudo sdrbox fleet leave NAME</code> here, <code>sudo sdrbox fleet share --off</code> there.
        Boxes at other sites need a VPN between them: docs/fleet.md.</div></div>`,

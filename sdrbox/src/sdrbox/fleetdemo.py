@@ -8,6 +8,7 @@ machine is answered here. Start and Stop work, in memory.
 from __future__ import annotations
 
 import json
+import math
 import re
 import time
 from typing import Any
@@ -83,6 +84,29 @@ HEARD = {
 }
 
 
+def places(name: str, now: float) -> list[dict]:
+    """What the made-up boxes add to the map: a car, a weather station, two aircraft."""
+    from .trafficmap import DEMO_HOME
+
+    lat, lon = DEMO_HOME
+    turn = now / 1200 % 1 * 2 * math.pi
+    if name == "garden":
+        return [
+            {"kind": "aprs", "ident": "N0CALL-9", "station": "aprs", "time": now - 20,
+             "lat": lat + 0.32 + 0.05 * math.sin(turn), "lon": lon + 0.4 + 0.08 * math.cos(turn),
+             "course": round(math.degrees(-turn)) % 360, "speed_kmh": 48, "symbol": "/>"},
+            {"kind": "aprs", "ident": "N0CALL-13", "station": "aprs", "time": now - 340,
+             "lat": lat + 0.41, "lon": lon + 0.22, "symbol": "/_", "comment": "Weather station"},
+        ]  # fmt: skip
+    return [
+        {"kind": "adsb", "ident": hexid, "label": flight, "station": "adsb", "time": now - 2,
+         "lat": lat + 0.9 + 0.3 * math.sin(turn + i), "lon": lon + 0.7 + 0.5 * math.cos(turn + i),
+         "alt_m": 10_400 - 3000 * i, "speed_kmh": 820,
+         "course": round(math.degrees(-turn - i)) % 360}
+        for i, (hexid, flight) in enumerate((("4ca001", "DEMO41"), ("4ca002", "DEMO42")))
+    ]  # fmt: skip
+
+
 class Demo:
     """Answers for one made-up box (stands in for fleet.Asker)."""
 
@@ -104,6 +128,8 @@ class Demo:
             if found[1] not in {s["name"] for s in box["stations"]}:
                 return 404, b'{"detail": "unknown station"}'
             self.states[found[1]] = "running" if found[2] == "start" else "stopped"
+        elif path.endswith("/places"):
+            return 200, json.dumps({"places": places(self.name, time.time())}).encode()
         return 200, json.dumps(self.report(box)).encode()
 
     def report(self, box: dict) -> dict:

@@ -75,7 +75,8 @@ login of every node would make one stolen PC the key to all of them. A
 pairing gives it much less:
 
 - **The node decides.** Its *fleet key* opens two things: a report (radios,
-  stations, health, the last decodes, load and temperature) and, with
+  stations, health, the last decodes, load and temperature, and where the
+  senders are that it heard in the last hour) and, with
   `--control`, start and stop of the stations already set up there. With
   `--record` or `--record-only` it also has the radio of the node's
   `tdoa_node:` section record a few seconds and fetches that file. It never
@@ -115,7 +116,31 @@ sudo sdrbox fleet share --host 10.8.0.2
 ```
 
 A paired node costs the network about 10 kB per question, one question
-every 10 seconds.
+every 10 seconds. While a map with the other boxes is open it also sends its
+places: about 200 bytes for each aircraft, ship or station, at most 65 kB.
+
+## Other boxes on the map
+
+The [Map](traffic-map.md) also shows what the paired boxes heard in the last
+hour: aircraft, ships, APRS stations, sensors with a GPS and balloons, with
+"attic: adsb" among the receivers in the details. A sender that several boxes hear
+is one marker, at its newest place. **Heard by the other boxes (Fleet)** under
+**On the map** switches it off.
+
+Each box hands over the newest place of a sender, not its track, and only while
+somebody has the map open. The main box keeps these places in memory: they are
+not in its message store, in a look back in time, on the
+[touch screen's map](kiosk.md) or in the [3D reception map](reception-3d.md), which
+shows what the antennas of one box hear.
+
+## Which version a box runs
+
+Each box's version is on its card. One with an older sdrbox than the main box is
+marked **Older than this box**; `sdrbox fleet status` says so too. The boxes
+only compare with each other: nothing asks the internet for a new release, and
+it is no fault for the health check. Update each box on its own
+([packages](install.md#update-to-the-next-stable-release),
+[Raspberry Pi](raspberry-pi.md#updates)).
 
 ## What the states mean
 
@@ -151,9 +176,10 @@ other.
 
 - 32 boxes, 32 radios and 64 stations per box, and the last 20 decodes of
   each.
+- For the map, the newest places of each box: at most 300, and 100 of a kind.
 - Settings, stations files and updates stay on each box: use **Open**.
-- Decodes from other boxes are listed, not stored here, and not on the
-  [map](traffic-map.md) ([#351](https://github.com/fantuznet/SDR-revival/issues/351)).
+- Decodes from other boxes are listed and mapped, not stored here
+  ([#351](https://github.com/fantuznet/SDR-revival/issues/351)).
 - Tested with several sdrbox processes and simulated radios, over real HTTPS
   connections. Not yet tried with real Pis on a real network
   ([#349](https://github.com/fantuznet/SDR-revival/issues/349)).
