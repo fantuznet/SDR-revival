@@ -141,7 +141,7 @@ sudo systemctl edit sdrbox   # [Service] ExecStart= then ExecStart=/opt/sdr-box/
 | `sdrbox status` | Configured devices, presence, the job each would run |
 | `sdrbox serve` | Run the autostart stations, health checks, schedules and the dashboard |
 | `sdrbox openwebrx render` | Print the OpenWebRX+ device config sdrbox would write (dry run) |
-| `sdrbox messages search [words] [--kind --station --since --until]` | Search stored decodes (`--json`, `--csv`) |
+| `sdrbox messages search [words] [--kind --station --box --all-boxes --since --until]` | Search stored decodes (`--json`, `--csv`) |
 | `sdrbox messages stats` | Stored decodes per kind and station |
 | `sdrbox schedule list [--hours 24]` | Upcoming scheduled runs and satellite passes, conflicts resolved |
 | `sdrbox setup` | Detect the radios and write a stations file, or [add new radios to the one you have](#running-setup-again) |
@@ -259,7 +259,12 @@ flight or squawk changes, and at most once a minute otherwise.
 store:
   retention_days: 30      # older messages are deleted hourly
   aircraft_interval: 60   # seconds between repeats of an unchanged aircraft
+  boxes_max_mb: 500       # room for the messages of paired boxes
 ```
+
+The messages of [paired boxes](../docs/fleet.md#one-message-log) can be kept here
+too, in a table of their own (`box_messages`). Every search, count and panel means
+this box's own messages unless it asks for others: `box=attic`, or `box=*` for all.
 
 The dashboard's Message log panel (Decoders page) searches it; `since`/`until` take epoch
 seconds, ISO 8601 or `15m`/`2h`/`7d` (ago).
@@ -328,7 +333,7 @@ listeners are connected. See
 `GET /api/status`, `GET /api/feed?station=`, `GET|POST /api/health`,
 `POST /api/stations/{name}/start|stop`, `POST /api/devices/{name}/free`,
 `POST /api/refresh`, `GET /api/openwebrx/render`, `POST /api/openwebrx/sync`,
-`GET /api/messages?q=&kind=&station=&since=&until=&limit=&offset=`,
+`GET /api/messages?q=&kind=&station=&box=&since=&until=&limit=&offset=`,
 `GET /api/messages/stats`, `GET /api/messages/export.csv` (same filters),
 `GET /api/schedule?hours=24`, `POST /api/schedule/{name}/run-now`,
 `GET|POST /api/autopilot`, `POST /api/autopilot/rules/{name}`,

@@ -470,7 +470,9 @@ sdrbox calls show F/HB9XYZ
 ```
 
 The **Message log** on the **Decoders** page has a time window, **Show more** (up to 1000
-rows) and a click on a sender searches for its messages.
+rows) and a click on a sender searches for its messages. When the messages of
+[paired boxes](fleet.md#one-message-log) are kept here too, it also has a choice of
+box: all, this one or another. The CSV holds what the filters show.
 
 ## Clean up recordings
 
@@ -1312,6 +1314,8 @@ behind a proxy that decodes `%2F`. A call has at most 20 characters.
 | `POST /api/alerts/test` | Automation panel test alert. Requires `--allow-edit` and configured targets. Shares the System page limit of one test per minute |
 | `GET /api/fleet` | this box and every paired one: state, health, radios, stations, newest decodes ([fleet.md](fleet.md)) |
 | `POST /api/fleet/boxes/{name}/stations/{station}/start`, `/stop` | start or stop a station on a paired box that allows it; 409 for a station with a slash in its name, which only that box's own dashboard starts |
+| `POST /api/fleet/boxes/{name}/messages/keep`, `/stop` | keep a copy of a paired box's [message log](fleet.md#one-message-log) here, or stop (with `--allow-edit`) |
+| `GET /api/fleet/box/messages?source=&after=&at=&since=&limit=` | one page of this box's own message log, as another box asks for it; only with a key that may read it |
 | `GET /api/fleet/box`, `GET /api/fleet/box/places`, `POST /api/fleet/box/stations/{name}/start`, `/stop` | the same for this box alone, as others ask it, and where the senders are that it heard in the last hour. Opens with the dashboard's token or this box's [fleet key](fleet.md#who-trusts-whom); a key made without `--control` gets 403 on the last two |
 | `GET /api/system/qualification.json` | Download a hardware snapshot from memory. Available without editing. See [fields and limits](support-levels.md#hardware-snapshot). |
 | `GET /api/system/storage`, `/backups`, `/backups/plan?name=`, `/report`, `/biastee`, `/alerts`, `/host` | the [System page](#system-page): storage, archives, a restore dry run, the diagnostics report job, bias tee, alert targets, host checks |
