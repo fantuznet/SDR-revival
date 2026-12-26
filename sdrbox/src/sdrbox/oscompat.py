@@ -108,6 +108,18 @@ def station_process(argv: list[str]) -> tuple[list[str], dict]:
     return argv, GROUP if env is None else {**GROUP, "env": env}
 
 
+def low_priority(argv: list[str], options: dict) -> tuple[list[str], dict]:
+    """``argv`` and Popen ``options`` for long work that must not slow a receiver:
+    it gets the processor and the disk when nothing else wants them."""
+    if WINDOWS:
+        below = getattr(subprocess, "BELOW_NORMAL_PRIORITY_CLASS", 0x4000)
+        return argv, {**options, "creationflags": options.get("creationflags", 0) | below}
+    front = ["nice", "-n", "19"] if shutil.which("nice") else []
+    if shutil.which("ionice"):
+        front += ["ionice", "-c", "3"]
+    return [*front, *argv], options
+
+
 def signal_group(pid: int, sig: int, *, fallback: Callable[[], None] | None = None) -> None:
     """Send ``sig`` to the process group led by ``pid`` (see the module docstring)."""
     if not WINDOWS:

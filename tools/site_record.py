@@ -72,6 +72,7 @@ ONCE = [
     "/api/dmr?hours=24",
     "/api/dmr/files",
     "/api/netwatch?hours=24",
+    "/api/satpictures",
     "/api/fm?hours=24",
     # Tracking
     "/api/adsb/compare",
