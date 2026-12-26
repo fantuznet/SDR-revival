@@ -34,6 +34,7 @@ from sdrbox import config as cfg
 from sdrbox import extensions, tracks, trafficmap
 
 ROOT = Path(__file__).resolve().parents[2]
+DATA = Path(__file__).resolve().parent / "data"
 
 
 # -- positions ------------------------------------------------------------
@@ -555,6 +556,12 @@ def test_demo_traffic_moves(example_config_path, tmp_path):
         ("CQ K1ABC FN42                       a1", ("K1ABC", "FN42")),  # decoder's remarks
         ("CQ K1ABC FN42                     ? a2", ("K1ABC", "FN42")),
         ("HB9XYZ <PJ4/K1ABC> FK52", ("PJ4/K1ABC", "FK52")),
+        ("<DL1ZZ> <G4ABC/P> R 570007 IO91NP", ("G4ABC/P", "IO91")),  # European VHF contest
+        ("<...> <G4ABC/P> 570007 IO91NP", ("G4ABC/P", "IO91")),
+        ("<DL1ZZ> <...> R 570007 IO91NP", None),
+        ("K1ABC W9XYZ R 6A WI", None),
+        ("TU; W9XYZ K1ABC R 579 MA", None),
+        ("CQ R FN42", None),
         ("HB9XYZ K1ABC RR73", None),  # looks like a locator in the Arctic, means "bye"
         ("HB9XYZ K1ABC -12", None),
         ("HB9XYZ <...> FN42", None),  # a call the decoder does not know
@@ -595,6 +602,44 @@ def test_ft8_spots_from_the_log_of_wsjtx():
     assert trafficmap.ft8_spots(FT8_LOG.splitlines(), noon + 60, noon + 3600) == []
 
 
+def test_logs_that_the_real_wsjtx_wrote():
+    # Its own simulators, made-up calls: scripts/ci/wsjtx_log.py made them the same way.
+    def stations(name):
+        lines = (DATA / "wsjtx" / name).read_text().splitlines()
+        assert all(map(trafficmap.ft8_time, lines))
+        spots = trafficmap.ft8_spots(lines, 0, 4e9)
+        return {(s["mode"], s["call"], s["locator"]) for s in spots}
+
+    assert stations("ALL-2.7.0-rc3.TXT") == {
+        ("FT8", "K1ABC", "FN42"),
+        ("FT8", "G4ABC/P", "IO91"),
+        ("FT8", "PA3XYZ", "JO22"),
+        ("FT8", "DL1ZZ", "JO62"),
+        ("FT8", "W9XYZ", "EN37"),
+        ("FT8", "JA1XYZ", "PM95"),
+        ("FT8", "HB9XYZ", "JN47"),
+        ("FT8", "VK3ABC", "QF22"),
+        ("FT8", "ZL2ABC/R", "RF80"),
+        ("FT4", "K1ABC", "FN42"),
+        ("FT4", "OE1ZZZ", "JN88"),
+        ("FT4", "HB9XYZ", "JN47"),
+        ("FT4", "W9XYZ", "EN37"),
+    }
+    # Version 3 listening for a SuperFox calls the mode FT8_SH.
+    assert stations("ALL-3.0.0-rc1.TXT") == {
+        ("FT8", "K1ABC", "FN42"),
+        ("FT8", "HB9XYZ", "JN47"),
+        ("FT8", "VK3ABC", "QF22"),
+    }
+
+
+def test_ft8_log_columns_may_touch():
+    # "%10.3f" after the time leaves no space for the 122 GHz band.
+    line = "261226_120000122250.174 Rx FT8    -12  0.3 1234 CQ K1ABC FN42"
+    (spot,) = trafficmap.ft8_spots([line], 0, 4e9)
+    assert spot["mhz"] == 122250.174 and spot["band"] == "other"
+
+
 def test_ft8_spots_stay_where_they_were_for_a_replay():
     # The same station an hour later is a second spot, or it would be missing
     # from the map while the slider is before its newest message.
@@ -606,13 +651,54 @@ def test_ft8_spots_stay_where_they_were_for_a_replay():
 
 def test_ft8_log_may_be_the_folder_of_wsjtx(tmp_path):
     # WSJT-X can start a new file every month or year; ALL_WSPR.TXT is beside them.
-    for age, name in enumerate(("202612-ALL.TXT", "202611-ALL.TXT", "ALL.TXT", "ALL_WSPR.TXT")):
+    names = ("2026-12-ALL.TXT", "2026-11-ALL.TXT", "ALL.TXT", "ALL_WSPR.TXT")
+    for age, name in enumerate(names):
         (tmp_path / name).write_text("x")
         os.utime(tmp_path / name, (1e9 - age, 1e9 - age))
     os.utime(tmp_path / "ALL_WSPR.TXT", (2e9, 2e9))
-    assert trafficmap.ft8_file(tmp_path) == tmp_path / "202612-ALL.TXT"
-    assert trafficmap.ft8_file(tmp_path / "ALL.TXT") == tmp_path / "ALL.TXT"
-    assert trafficmap.ft8_file(tmp_path / "none") == tmp_path / "none"
+    assert trafficmap.ft8_files(tmp_path) == [tmp_path / name for name in names[:2]]
+    assert trafficmap.ft8_files(tmp_path / "ALL.TXT") == [tmp_path / "ALL.TXT"]
+    assert trafficmap.ft8_files(tmp_path / "none") == [tmp_path / "none"]
+
+
+def ft8_line(ago: float, message: str) -> str:
+    stamp = datetime.fromtimestamp(time.time() - ago, UTC).strftime("%y%m%d_%H%M%S")
+    return f"{stamp}    14.074 Rx FT8    -12  0.3 1234 {message}\n"
+
+
+def test_a_new_month_keeps_the_stations_of_the_hour_before(tmp_path):
+    folder = tmp_path / "wsjtx"
+    folder.mkdir()
+    old, new = folder / "2026-11-ALL.TXT", folder / "2026-12-ALL.TXT"
+    old.write_text(ft8_line(9000, "CQ W9XYZ EN37") + ft8_line(1200, "CQ K1ABC FN42"))
+    os.utime(old, (1e9, 1e9))
+    new.write_text(ft8_line(300, "CQ DL1ZZ JO62"))
+    args = SimpleNamespace(wspr_log=str(tmp_path / "wspr.txt"), ft8_log=str(folder))
+    ext = trafficmap.make_extension(args, None, SimpleNamespace())
+    res = ext.traffic(3600, None, {"ft8"})
+    assert [s["call"] for s in res["layers"]["ft8"]] == ["K1ABC", "DL1ZZ"]
+    assert not any("FT8" in note for note in res["notes"])
+    res = ext.traffic(600, None, {"ft8"})  # nothing of the old file is needed
+    assert [s["call"] for s in res["layers"]["ft8"]] == ["DL1ZZ"]
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        # WSJT-X 1, and JTDX, whose lines name neither the band nor the mode.
+        "2016-Dec-25 12:00  14.078 MHz  JT9\n1200 -12  0.3 1234 @ CQ K1ABC FN42\n",
+        "20261225_120000  14.074 MHz  FT8\n20261225_120000 -12  0.3 1234 ~ CQ K1ABC FN42\n",
+    ],
+)
+def test_a_log_in_another_format_is_said(tmp_path, text):
+    log = tmp_path / "ALL.TXT"
+    log.write_text(text)
+    args = SimpleNamespace(wspr_log=str(tmp_path / "wspr.txt"), ft8_log=str(log))
+    ext = trafficmap.make_extension(args, None, SimpleNamespace())
+    res = ext.traffic(3600, None, {"ft8"})
+    assert res["layers"]["ft8"] == [] and "ALL.TXT is not written as WSJT-X" in res["notes"][-1]
+    log.write_text("261225_120000    14.074 Tx FT8      0  0.0 1500 CQ HB9XYZ JN47\n")
+    assert not any("WSJT-X" in n for n in ext.traffic(3600, None, {"ft8"})["notes"])
 
 
 def test_ft8_layer(box, tmp_path):
@@ -656,10 +742,17 @@ def test_wspr_without_sdrdsp_reads_the_same_spots():
     lines = [
         "261214 0102  -12  0.2   14.097104  0  K1ABC FN42 37",
         "261214 0104  -25  0.1    7.040123  0  DL1XY JO62 23",
+        "261214 0106  -25  0.1    7.040123  0  <...> JO62QM 23",  # a call not heard yet
         "garbage line",
+        # What the real wsprd wrote, of a compound call too.
+        *(DATA / "wsjtx/ALL_WSPR.TXT").read_text().splitlines(),
         *trafficmap._demo_wspr(time.time()),
     ]
     a = trafficmap.wspr_spots(lines, 0, 2e9, full)
     b = trafficmap.wspr_spots(lines, 0, 2e9, trafficmap.WsprLite)
-    assert len(a) == 32 and a == b
+    assert len(a) == 34 and a == b
+    assert [(s["call"], s["locator"]) for s in a[2:4]] == [
+        ("K1ABC", "FN42"),
+        ("PJ4/K1ABC", "FK52ud"),
+    ]
     assert trafficmap.WsprLite.parse_all_wspr("261214 0102 -12 0.2 14.0971 0 K1ABC") is None

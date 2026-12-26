@@ -95,8 +95,10 @@ climb or fall to begin, and is not shown in a replay.
 
 [WSJT-X](https://wsjt.sourceforge.io/wsjtx.html) writes every message it
 decodes to `ALL.TXT`. sdrbox reads that file and puts the stations that sent
-their locator on the map: those calling CQ, and the first answer to one.
-Reports and goodbyes carry no locator and are left out.
+their locator on the map: those calling CQ, the first answer to one, and
+contest exchanges with a locator. Reports and goodbyes carry no locator and are
+left out. So is a station whose call WSJT-X shows as `<...>`: it was sent as a
+short code, and WSJT-X has not heard the call in full.
 
 The service runs as its own user and cannot read your home folder, so keep the
 log where both can reach it, once, with WSJT-X closed:
@@ -107,11 +109,36 @@ mv ~/.local/share/WSJT-X/ALL.TXT /var/lib/sdrbox/wsjtx/ 2>/dev/null
 ln -s /var/lib/sdrbox/wsjtx/ALL.TXT ~/.local/share/WSJT-X/ALL.TXT
 ```
 
-That is where sdrbox looks. `sdrbox serve --ft8-log PATH` reads another file,
-or the newest `...ALL.TXT` of a folder when WSJT-X starts a new file every month
-or year. Your user needs to be in the `plugdev` group, which the installer
-does. On a busy band the map shows the newest 20,000 messages, about three
-hours, and says so. WSJT-X 2.0 or newer writes the format this reads.
+That is where sdrbox looks. Your user needs to be in the `plugdev` group, which
+the installer does. **File > Erase ALL.TXT** in WSJT-X removes the link and not
+the log: repeat the last line after it. Purging the sdrbox package deletes the
+folder and the log in it.
+
+WSJT-X can also begin a new file every month (**Save > Split ALL.TXT monthly**).
+Then it needs a link for each month to come:
+
+```bash
+for month in $(seq -w 12); do
+  ln -s "/var/lib/sdrbox/wsjtx/2027-$month-ALL.TXT" ~/.local/share/WSJT-X/
+done
+```
+
+sdrbox reads the newest `...ALL.TXT` of the folder, and the one before it as long
+as its last hours are in the time on the map. `sdrbox serve --ft8-log PATH` reads
+another file or folder.
+
+On a busy band the map shows the newest 20,000 messages, about three hours, and
+says so. The size of the log does not matter: only its last 2 MB are read.
+
+WSJT-X 2.1 to 3.0 write the format this reads, also while listening for a
+SuperFox. The map says so if the log has another one: WSJT-X 1 and JTDX write the
+band on a line of its own, and sdrbox does not read them.
+
+Tested with WSJT-X 2.7 and 3.0 themselves, on recordings of made-up stations from
+WSJT-X's own simulators
+([wsjtx-reference.sh](../scripts/ci/wsjtx-reference.sh)): the map shows the
+stations and locators that WSJT-X decodes. A real band has not been tried
+([#337](https://github.com/fantuznet/SDR-revival/issues/337)).
 
 ## Data
 

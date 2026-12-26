@@ -417,6 +417,30 @@ jobs:
       - name: Fix and clock from GNSS-SDR's CTTC recording
         run: scripts/ci/gps-fix-test.sh
 
+  wsjtx-reference:
+    # The FT8, FT4 and WSPR squares of the Map (docs/traffic-map.md) against the
+    # real WSJT-X, 2.7 on Debian and 3.0 on Ubuntu: it decodes recordings of its
+    # own simulators in a virtual screen, and the box must show the same stations.
+    # Not part of the CI gate: it presses keys in another project's window.
+    name: WSJT-X log (${{ matrix.image }})
+    continue-on-error: true
+    strategy:
+      fail-fast: false
+      matrix:
+        image: ["debian:trixie", "ubuntu:26.04"]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    container: ${{ vars.CI_REGISTRY || (github.run_attempt == '2' && 'public.ecr.aws/docker/library') || 'mirror.gcr.io/library' }}/${{ matrix.image }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Harden against mirror and registry outages
+        uses: ./.github/actions/harden
+      - name: Compare with WSJT-X's own decodes
+        run: scripts/ci/wsjtx-reference.sh
+
   tetra-reference:
     # The TETRA monitor's encoder against an independent decoder: osmo-tetra's
     # tetra-rx (pinned commit, built here) reads sdrdsp's synthetic TETRA bit
