@@ -701,13 +701,17 @@
     }
     drawSurvey(ctx, p);
     drawPoints(ctx, p);
-    drawRepeaters(ctx, p);
-    // The box itself (or the spot being mapped).
-    if (placed || !blank) {
+    // The box itself (or the spot being mapped). The rim of its cross goes under a
+    // repeater at the same place, which would vanish below it.
+    const cross = (width, colour) => {
+      if (!placed && blank) return;
       const cx = p.x(map.centre[1]), cy = p.y(map.centre[0]);
       ctx.beginPath(); ctx.moveTo(cx - 8, cy); ctx.lineTo(cx + 8, cy); ctx.moveTo(cx, cy - 8); ctx.lineTo(cx, cy + 8);
-      for (const [width, colour] of [[4.5, sdrboxTheme.halo], [2.5, sdrboxTheme.ink]]) { ctx.lineWidth = width; ctx.strokeStyle = colour; ctx.stroke(); }
-    }
+      ctx.lineWidth = width; ctx.strokeStyle = colour; ctx.stroke();
+    };
+    cross(4.5, sdrboxTheme.halo);
+    drawRepeaters(ctx, p);
+    cross(2.5, sdrboxTheme.ink);
     // Real places only: not on the made-up demo town.
     if ($("rm-overlay").checked && map.source !== "demo") drawStations(ctx, p, "box");
     drawScale(ctx, p, b);
