@@ -68,7 +68,7 @@ def no_settings(monkeypatch, tmp_path):
         monkeypatch.delenv(name, raising=False)
     monkeypatch.setenv("SDRBOX_LOCATION_FILE", str(tmp_path / "location.yaml"))
     monkeypatch.setenv("SDRDSP_COUNTRIES_DIR", str(tmp_path / "countries"))
-    monkeypatch.setattr(site, "STATIONS", tmp_path / "stations.yaml")
+    monkeypatch.setenv("SDRBOX_STATIONS", str(tmp_path / "stations.yaml"))
     monkeypatch.setattr(bands, "SYSTEM_BANDS_FILE", tmp_path / "none.toml")
     monkeypatch.setattr(bands, "REPO_BANDS_FILE", tmp_path / "none.toml")
     monkeypatch.setattr(countries, "floor", lambda: FLOOR)

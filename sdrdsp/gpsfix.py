@@ -280,7 +280,7 @@ def watched(
 
     def look() -> None:
         nonlocal seen
-        if (now := (stamp(), _stat(site.dashboard_file()), _stat(site.STATIONS))) == seen:
+        if (now := (stamp(), _stat(site.dashboard_file()), _stat(site.stations_file()))) == seen:
             return
         seen = now
         try:

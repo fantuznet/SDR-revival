@@ -35,9 +35,11 @@ settings.register_profile(
 settings.register_profile("dev", parent=settings.get_profile("ci"), max_examples=20)
 settings.load_profile(os.environ.get("HYPOTHESIS_PROFILE", "ci"))
 
-# The position set from the dashboard (/var/lib/sdrbox/location.yaml) must not
-# leak into tests run on a real box; tests that set one point this elsewhere.
+# The position set from the dashboard (/var/lib/sdrbox/location.yaml) and the stations
+# file that sdrdsp reads (/etc/sdrbox/stations.yaml) must not leak into tests run on a
+# real box; tests that set one point these elsewhere.
 os.environ["SDRBOX_LOCATION_FILE"] = "/nonexistent/sdrbox-tests/location.yaml"
+os.environ["SDRBOX_STATIONS"] = "/nonexistent/sdrbox-tests/stations.yaml"
 # Clock readings (clockref.py) kept by `sdrbox firmware status` and the dashboard:
 # a throwaway file, never the box's /var/lib/sdrbox/clockref.json.
 os.environ["SDRBOX_CLOCKREF_CACHE"] = os.path.join(
@@ -54,6 +56,8 @@ def _not_this_computers_box():
     with pytest.MonkeyPatch.context() as mp:
         mp.setattr(cfg, "DEFAULT_PATH", Path("/nonexistent/sdrbox-tests/stations.yaml"))
         mp.setattr(cli, "DEFAULT_TOKEN_FILE", Path("/nonexistent/sdrbox-tests/token"))
+        # `sdrbox --config FILE` sets it for its jobs: not for the tests that follow.
+        mp.setenv("SDRBOX_STATIONS", os.environ["SDRBOX_STATIONS"])
         yield
 
 

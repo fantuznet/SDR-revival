@@ -1105,7 +1105,8 @@ def test_a_paired_box_records_for_tdoa(node, stations, tmp_path, monkeypatch):
     assert "--record" in h.run()["error"]
 
     share(node, "--record")  # no pairing again
-    assert h.nodes_health()[0]["ok"], h.nodes_health()
+    row = h.nodes_health()[0]
+    assert row["ok"], row["error"]
     f = fleet.Fleet(fleet.read_remotes(stations.path), SimpleNamespace())
     w = f._watchers["attic"]
     w.look()
@@ -1122,7 +1123,8 @@ def test_a_paired_box_records_for_tdoa(node, stations, tmp_path, monkeypatch):
         f'agent = "https://127.0.0.1:{node.port}"\ntoken_file = "{(store / "attic.key").as_posix()}"\n'
         f'cert_pin = "{tlspin.pin_of_file(node.cert)}"'
     )
-    assert hunter(tmp_path, stations, by_hand).nodes_health()[0]["ok"]
+    row = hunter(tmp_path, stations, by_hand).nodes_health()[0]
+    assert row["ok"], row["error"]
     # A nodes file from before: the login of the node and its certificate.
     (tmp_path / "token").write_text(TOKEN)
     cert, key = new_certificate(tmp_path, "named", san="IP:127.0.0.1")
@@ -1133,7 +1135,7 @@ def test_a_paired_box_records_for_tdoa(node, stations, tmp_path, monkeypatch):
             f'token_file = "{(tmp_path / "token").as_posix()}"\nca_cert = "{cert.as_posix()}"'
         )
         row = hunter(tmp_path, stations, old).nodes_health()[0]
-        assert row["ok"], row
+        assert row["ok"], row["error"]
 
         # Slow certificates or TLS (Windows reads its whole store) are no wrong clock.
         make = ssl.create_default_context
@@ -1141,7 +1143,7 @@ def test_a_paired_box_records_for_tdoa(node, stations, tmp_path, monkeypatch):
             tdoa.ssl, "create_default_context", lambda *a, **k: time.sleep(0.3) or make(*a, **k)
         )
         row = hunter(tmp_path, stations, old).nodes_health()[0]
-        assert row["ok"] and row["rtt_ms"] < 250, row
+        assert row["ok"] and row["rtt_ms"] < 250, (row["error"], row)
     finally:
         named.stop()
 

@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import contextlib
 import ipaddress
+import os
 import socket
 import sys
 import time
@@ -406,7 +407,6 @@ def read_token(path: str | None, out) -> str | None:
     """Read one small regular token without following a final symlink."""
     if not path:
         return None
-    import os
     import stat
 
     flags = (
@@ -456,7 +456,6 @@ def cmd_token(args, out) -> int:
     """Write a new random dashboard token, readable by root and group plugdev.
 
     `args.value`, when set, is written instead of a random token (write_secret)."""
-    import os
     import secrets
     import stat
     import tempfile
@@ -918,6 +917,10 @@ def build_parser() -> argparse.ArgumentParser:
 
 def main(argv: list[str] | None = None, out=None) -> int:
     args = build_parser().parse_args(argv)
+    if Path(args.config) != Path(cfg.DEFAULT_PATH):
+        # The jobs take the position and the licence from the same stations file
+        # (sdrdsp/site.py), not from the one of an installed box.
+        os.environ["SDRBOX_STATIONS"] = str(Path(args.config).absolute())
     try:
         return args.func(args, out or sys.stdout)
     except KeyboardInterrupt:
