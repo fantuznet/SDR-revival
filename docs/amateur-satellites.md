@@ -148,7 +148,7 @@ rating counts more than this table.
 | RS58S (MONITOR-3) | 57180 | 435.290 | pictures |
 | RS27S (UTMN-2) | 57203 | 436.125 | pictures |
 | RS18S (SAKHACUBE-CHOLBON) | 67290 | 437.350 | pictures (now and then, else telemetry in USP) |
-| RS90S (LUCA, LUCA-1) | 67287 | 437.180 | pictures (now and then, else telemetry) |
+| RS90S (LUCA, LUCA-1) | 67287 | 437.180 | pictures (now and then, else telemetry in USP) |
 | RS95S (QMR-KWT-2) | 67291 | 436.950 | pictures (now and then, else a voice repeater) |
 | SONATE-2 | 59112 | 145.825<br>145.880<br>437.025 | packets, AFSK 1200 (APRS digipeater)<br>pictures (Martin 1, on some days)<br>packets, 9600 |
 | LO-74 (CUBEBUG-2) | 39440 | 437.445 | packets, AFSK 1200 or 9600 |
