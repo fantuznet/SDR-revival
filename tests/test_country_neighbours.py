@@ -218,7 +218,8 @@ def test_a_foreign_novice_is_silent_where_the_country_takes_none():
         ("ON4XYZ", ("BE-A",)),
         ("ON3XYZ", ("BE-C",)),
         ("PD1XYZ", ("NL-N",)),
-        ("PA1XYZ", ()),  # the texts read do not say that a PA call is class F only
+        ("PA1XYZ", ("NL-F",)),
+        ("PI4XYZ", ()),  # clubs and relays: the form of the RDI names PA to PH
         ("LX1XYZ", ("LU-HAREC",)),
         ("LX6XYZ", ("LU-NOVICE",)),
         ("VE3XYZ", ("CA-ADVANCED", "CA-HONOURS", "CA-BASIC")),
