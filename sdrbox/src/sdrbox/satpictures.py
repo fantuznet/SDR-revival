@@ -23,9 +23,11 @@ it goes after a pass that gave a picture, by the rules of the clean-up panel
 
     GET  /api/satpictures                  passes, newest first, and what runs now
     GET  /api/satpictures/{id}/{number}    one picture
+    GET  /api/satpictures/{id}/doppler     the Doppler curves (satdoppler.py)
     POST /api/satpictures/{id}/decode      once more
     sdrbox satpictures [list]
     sdrbox satpictures decode RECORDING --satellite METEOR-M2-4
+    sdrbox satpictures doppler [PASS or RECORDING]
 
 Passes of amateur satellites go the same way, with other decoders: satsignals.py.
 """
@@ -50,6 +52,7 @@ from pathlib import Path
 from typing import Any
 
 from . import oscompat
+from .fileio import read_regular_bytes
 from .processio import bounded_run
 from .recordings import MIN_AGE_S, Recordings, RecordingsError, item_id
 from .sdrdsp_jobs import default_python, default_repo_dir
@@ -84,6 +87,7 @@ MAX_PICTURES = 40  # of one pass
 MAX_PICTURE_BYTES = 64 << 20
 MAX_SCAN = 2000  # folders looked at
 MAX_NOTE = 64 << 10  # bytes read of a pass.json
+MAX_DOPPLER = 4 << 20  # and of its curves
 LOG_TAIL = 32 << 10
 TIDY_S = 60.0
 TIDY_ALL_S = 3600.0  # every pass, not only the newest ones
@@ -163,10 +167,12 @@ def _keep_days() -> int:
 
 def _brief(note: dict) -> dict:
     """A note without what no list shows."""
-    links = note.get("downlinks")
-    if not links:
-        return note
-    return {**note, "downlinks": [{k: v for k, v in d.items() if k != "levels"} for d in links]}
+    out = dict(note)
+    if links := note.get("downlinks"):
+        out["downlinks"] = [{k: v for k, v in d.items() if k != "levels"} for d in links]
+    if curves := note.get("doppler"):
+        out["doppler"] = [{k: t.get(k) for k in ("satellite", "expected", "freq")} for t in curves]
+    return out
 
 
 def _files(note: dict | None) -> str:
@@ -309,6 +315,10 @@ class Decoder:
         self.sdrdsp_dir = str(sdrdsp_dir or default_repo_dir())
         self.program = program
         self.gr_satellites = gr_satellites
+        # For the Doppler curves (satdoppler.py): which satellites were up during a
+        # recording, and who sends on which frequency. Both ask the internet.
+        self.sky: Callable[[Path, int | None], dict] | None = None
+        self.transmitters: Callable[[int], list[dict]] | None = None
         self._proc: subprocess.Popen | None = None
         self._stopped = threading.Event()
         self._lock = threading.Lock()
@@ -341,12 +351,32 @@ class Decoder:
                     break
         return out
 
-    def picture(self, rid: str, number: int) -> Path:
-        """The path of a picture, from the pass's own list only."""
+    def _name(self, rid: str) -> str:
         # Of the names that are there, not the one that was asked for.
         name = next((n for n in self._names() if n == rid), None)
         if name is None:
             raise PictureError("no such pass")
+        return name
+
+    def doppler(self, rid: str) -> dict:
+        """The Doppler curves of a pass."""
+        path = self.root / self._name(rid) / "signals" / "doppler.json"
+        try:
+            return json.loads(read_regular_bytes(path, MAX_DOPPLER).data)
+        except (OSError, ValueError):
+            raise PictureError("this pass has no Doppler curve") from None
+
+    def waterfall(self, rid: str) -> bytes:
+        """The whole pass as a grey PNG, for the Doppler view."""
+        path = self.root / self._name(rid) / "signals" / "doppler.png"
+        try:
+            return read_regular_bytes(path, MAX_DOPPLER).data
+        except (OSError, ValueError):
+            raise PictureError("this pass has no waterfall") from None
+
+    def picture(self, rid: str, number: int) -> Path:
+        """The path of a picture, from the pass's own list only."""
+        name = self._name(rid)
         note = _read(self.root / name / "pass.json")
         listed = (note or {}).get("pictures") or []
         if not 0 <= number < len(listed):
@@ -690,9 +720,26 @@ def make_extension(args, config, manager):
                 getattr(settings, "sdrdsp_dir", None),
             )
             self.worker = Worker(self.decoder)
+            self._follow(config)
 
         def attach(self, m):
             m.subscribe("run_finished", self.finished)
+            m.subscribe("reloaded", self._follow)
+
+        def _follow(self, config):
+            """The place and the list of satellites, for the Doppler curves."""
+            from . import satdoppler, satsignals
+            from .scheduler import element_source
+
+            if self.demo:
+                return
+
+            def sky(meta, norad):
+                source = element_source(config, getattr(args, "tle_file", None))
+                return satsignals.sky(config, source)(meta, norad)
+
+            self.decoder.sky = sky
+            self.decoder.transmitters = satdoppler.transmitters()
 
         def finished(self, run):
             """The scheduler ended a run (it holds its lock: only take a note)."""
@@ -731,16 +778,34 @@ def make_extension(args, config, manager):
 
         def routes(self, app):
             from fastapi import HTTPException
-            from fastapi.responses import FileResponse
+            from fastapi.responses import FileResponse, Response
 
             @app.get("/api/satpictures")
             def overview():
+                from . import satdoppler
+
+                notes = self.decoder.passes()
                 return {
                     "satdump": self.decoder.program() is not None,
                     "schedules": self._schedules(),
                     "active": self.worker.active,
-                    "passes": [_brief(n) for n in self.decoder.passes()],
+                    "passes": [_brief(n) for n in notes],
+                    "radios": satdoppler.across(notes),
                 }
+
+            @app.get("/api/satpictures/{rid}/doppler")
+            def doppler(rid: str):
+                try:
+                    return self.decoder.doppler(rid)
+                except PictureError as exc:
+                    raise HTTPException(404, str(exc)) from None
+
+            @app.get("/api/satpictures/{rid}/doppler.png")
+            def waterfall(rid: str):
+                try:
+                    return Response(self.decoder.waterfall(rid), media_type="image/png")
+                except PictureError as exc:
+                    raise HTTPException(404, str(exc)) from None
 
             @app.get("/api/satpictures/{rid}/{number}")
             def picture(rid: str, number: int):
@@ -787,7 +852,16 @@ def add_commands(sub) -> None:
     d.add_argument("--freq", help="the channel, if it is not the recording's centre")
     d.add_argument("--width", default="120k", help="width of the channel (default 120k)")
     d.add_argument("--tle-file", help="amateur satellites: orbital elements instead of CelesTrak")
-    for q in (p, ls, d):
+    c = ssub.add_parser(
+        "doppler", help="which satellites a pass holds, how far off and how near they were"
+    )
+    c.add_argument("what", nargs="?", help="a pass of the list, or a recording's .sigmf-meta file")
+    c.add_argument("--satellite", help="the satellite you expect in the recording")
+    c.add_argument("--tle-file", help="orbital elements instead of CelesTrak")
+    c.add_argument("--offline", action="store_true", help="do not ask SatNOGS who sends where")
+    c.add_argument("--json", action="store_true")
+    c.set_defaults(func=cmd_doppler)
+    for q in (p, ls, d, c):
         q.add_argument("--data", help="data folder (default: SDR_DATA)")
     p.set_defaults(func=cmd_list)
     ls.set_defaults(func=cmd_list)
@@ -833,13 +907,16 @@ def cmd_list(args, out) -> int:
 def _signals(args, decoder: Decoder, meta: Path, satellite: str | None) -> dict | None:
     """The note of a recording of an amateur satellite, None if it is none."""
     from . import config as cfg
-    from . import satcatalog, satsignals
+    from . import satcatalog, satdoppler, satsignals
+    from .scheduler import element_source
 
     try:
         path = Path(getattr(args, "config", None) or cfg.DEFAULT_PATH)
         # A PC without stations still gets to know which satellite is meant.
         conf = cfg.load(path) if path.exists() else cfg.parse({})
         work = satsignals.by_hand(conf, meta, satellite, args.tle_file)
+        decoder.sky = satsignals.sky(conf, element_source(conf, args.tle_file))
+        decoder.transmitters = satdoppler.transmitters()
     except (cfg.ConfigError, satcatalog.CatalogError) as exc:
         raise PictureError(str(exc)) from None
     return satsignals.add(decoder, meta, work) if work else None
@@ -872,3 +949,91 @@ def cmd_decode(args, out) -> int:
         return 2
     out.write(f"{summary(note)}\n{decoder.folder(note['id'])}\n")
     return 0 if note["state"] == DONE else 1
+
+
+def cmd_doppler(args, out) -> int:
+    from . import satdoppler
+
+    decoder = Decoder(_data(args))
+    try:
+        if not args.what:
+            return _doppler_list(decoder, out)
+        if ID.fullmatch(args.what):
+            note = decoder.note(args.what)
+            doc, began = decoder.doppler(args.what), str((note or {}).get("time"))
+        else:
+            doc, began = _doppler_of(args, decoder)
+    except KeyboardInterrupt:
+        decoder.stop()
+        return 130
+    except (PictureError, OSError) as exc:
+        out.write(f"error: {exc}\n")
+        return 2
+    if args.json:
+        out.write(satdoppler.dumps(doc) + "\n")
+        return 0
+    start = datetime.fromisoformat(began).astimezone()
+
+    def clock(s: float) -> str:
+        return f"{start + timedelta(seconds=s):%H:%M:%S}"
+
+    out.write(
+        f"{doc['seconds']:.0f} s from {clock(0)}, compared with {doc['compared']} satellites "
+        f"above the horizon (of {doc.get('known') or doc['compared']} known)\n"
+    )
+    for t in doc["tracks"]:
+        first, *more = satdoppler.sentences(t, clock)
+        out.write(f"\n{first}\n")
+        for line in more:
+            out.write(f"    {line}\n")
+        seen = f"{t['moments']} times, {clock(t['first_s'])} to {clock(t['last_s'])}"
+        out.write(f"    seen {seen}, the shift changed by {t['moved_hz'] / 1000:.1f} kHz\n")
+        if others := t.get("others"):
+            text = ", ".join(f"{name} {hz} Hz" for name, hz in others)
+            out.write(f"    next best curves: {text} of scatter\n")
+    if not doc["tracks"]:
+        out.write("No signal that moves like a satellite.\n")
+    return 0 if doc["tracks"] else 1
+
+
+def _doppler_list(decoder: Decoder, out) -> int:
+    from . import satdoppler
+
+    notes = decoder.passes()
+    for n in notes:
+        for t in n.get("doppler") or []:
+            out.write(f"{n['id']}  {'; '.join(satdoppler.sentences(t))}\n")
+    for radio in satdoppler.across(notes):
+        out.write(f"{satdoppler.radio_words(radio)}\n")
+    if not any(n.get("doppler") for n in notes):
+        out.write("No pass with a Doppler curve yet.\n")
+    return 0
+
+
+def _doppler_of(args, decoder: Decoder) -> tuple[dict, str]:
+    """Measure and compare a recording; nothing is kept."""
+    import tempfile
+
+    from . import config as cfg
+    from . import satcatalog, satdoppler, satpass, satsignals
+    from .scheduler import element_source
+
+    meta = Path(args.what)
+    if meta.name.endswith(".sigmf-data"):
+        meta = meta.with_suffix(SUFFIX)
+    _, _, began = describe(meta)
+    try:
+        path = Path(getattr(args, "config", None) or cfg.DEFAULT_PATH)
+        conf = cfg.load(path) if path.exists() else cfg.parse({})
+        sat = satsignals.named(satcatalog.load(conf), meta, args.satellite)
+        source = element_source(conf, args.tle_file)
+        orbits = satsignals.sky(conf, source)(meta, sat.norad if sat else None)
+    except (cfg.ConfigError, satcatalog.CatalogError, satpass.SatError) as exc:
+        raise PictureError(str(exc)) from None
+    if not orbits["curves"]:
+        raise PictureError("; ".join(source.errors[:2]) or "no satellite was above the horizon")
+    lookup = None if args.offline else satdoppler.transmitters()
+    with tempfile.TemporaryDirectory() as folder:
+        decoder.root = Path(folder)
+        doc = satsignals.measure(decoder, meta, orbits, Path(folder) / "doppler.png", lookup)
+    return doc, began.isoformat()

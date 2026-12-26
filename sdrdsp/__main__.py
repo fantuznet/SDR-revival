@@ -891,6 +891,10 @@ def build_parser() -> argparse.ArgumentParser:
     sat.add_argument("--json", action="store_true")
     sat.set_defaults(fn=cmd_downlink)
 
+    from .doppler import add_parser as add_doppler
+
+    add_doppler(sub)
+
     iq = sub.add_parser("iq", help="stream a slice of the band as ci16_le IQ to a decoder (fd:3)")
     hw(iq)
     iq.add_argument("--channel", required=True, help="output sample rate (slice width), e.g. 288k")

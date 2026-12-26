@@ -8,6 +8,7 @@ through Greenwich sidereal time, then elevation above the observer.
 
 from __future__ import annotations
 
+import contextlib
 import json
 import math
 import re
@@ -40,6 +41,7 @@ CELESTRAK_GP = "https://celestrak.org/NORAD/elements/gp.php"
 DEFAULT_MAX_AGE = 12 * 3600
 MIN_MAX_AGE = 2 * 3600
 ELEMENT_MAX_BYTES = 1024 * 1024
+GROUP_MAX_BYTES = 6 * ELEMENT_MAX_BYTES  # a list of some thousand satellites
 # One query for all amateur satellites, when several are wanted.
 AMATEUR_GROUP = "amateur"
 GROUP_FROM = 6
@@ -435,17 +437,37 @@ class ElementSource:
             self.errors.append(f"list of amateur satellites: bad element data: {exc}")
             return {}
 
+    def group(self, name: str) -> list[Orbit]:
+        """All satellites of a list at CelesTrak, or those of the local file."""
+        self._failed = 0
+        try:
+            if self.file:
+                return parse_elements(_read_text(self.file))
+            query = urllib.parse.urlencode({"GROUP": name, "FORMAT": "JSON"})
+            text = self._cached(f"group-{name}", f"{CELESTRAK_GP}?{query}", GROUP_MAX_BYTES)
+            rows = json.loads(text) if text else []
+        except (ValueError, KeyError, FileBoundaryError) as exc:
+            self.errors.append(f"list {name}: bad element data: {exc}")
+            return []
+        out = []
+        for row in rows if isinstance(rows, list) else []:
+            with contextlib.suppress(ValueError, KeyError, TypeError, AttributeError):
+                out.append(Orbit.from_omm(row))
+        return out
+
     def url(self, name: str) -> str:
         catnr = self.number(name)
         query = {"CATNR": str(catnr)} if catnr else {"NAME": name}
         return CELESTRAK_GP + "?" + urllib.parse.urlencode({**query, "FORMAT": "JSON"})
 
-    def _cached(self, name: str, url: str | None = None) -> str | None:
+    def _cached(
+        self, name: str, url: str | None = None, limit: int = ELEMENT_MAX_BYTES
+    ) -> str | None:
         path = self.cache_dir / f"{_norm(name) or 'sat'}.json" if self.cache_dir else None
         cached = None
         if path:
             try:
-                cached = _read_text(path)
+                cached = _read_text(path, limit)
                 fresh = self._now() - path.stat().st_mtime < self.max_age
             except (FileBoundaryError, OSError, UnicodeDecodeError):
                 cached, fresh = None, False
@@ -456,8 +478,8 @@ class ElementSource:
         try:
             text = self._fetch(url or self.url(name))
             self._failed = 0
-            if len(text.encode("utf-8")) > ELEMENT_MAX_BYTES:
-                raise SatError(f"element response exceeds {ELEMENT_MAX_BYTES} bytes")
+            if len(text.encode("utf-8")) > limit:
+                raise SatError(f"element response exceeds {limit} bytes")
             json.loads(text)  # CelesTrak answers "No GP data found" in plain text
         except Exception as exc:
             # An answer that this satellite is unknown says nothing about the next one.
@@ -477,12 +499,13 @@ class ElementSource:
 
 def _http_get(url: str) -> str:  # pragma: no cover - network
     req = urllib.request.Request(url, headers={"User-Agent": "sdrbox"})
+    limit = GROUP_MAX_BYTES if "GROUP=" in url else ELEMENT_MAX_BYTES
     with urllib.request.urlopen(req, timeout=30) as r:
-        data = r.read(ELEMENT_MAX_BYTES + 1)
-    if len(data) > ELEMENT_MAX_BYTES:
-        raise SatError(f"element response exceeds {ELEMENT_MAX_BYTES} bytes")
+        data = r.read(limit + 1)
+    if len(data) > limit:
+        raise SatError(f"element response exceeds {limit} bytes")
     return data.decode()
 
 
-def _read_text(path: Path) -> str:
-    return read_regular_bytes(path, ELEMENT_MAX_BYTES).data.decode("utf-8")
+def _read_text(path: Path, limit: int = ELEMENT_MAX_BYTES) -> str:
+    return read_regular_bytes(path, limit).data.decode("utf-8")
