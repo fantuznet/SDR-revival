@@ -19,6 +19,8 @@ so a download tells the server nothing about where the box is.
     us-broadcast   radio and TV transmitters in the United States (FCC): the
                    same, and the RDS code that goes with the call sign
     ca-broadcast   radio and TV transmitters in Canada (ISED): the same
+    au-broadcast   FM, DAB+ and TV transmitters in Australia (ACMA): frequency
+                   or channel, power, call sign
 
 The Swiss ones are GeoJSON in the Swiss grid (LV95) on data.geo.admin.ch, open
 use with the source named (opendata.swiss). The Austrian one is a table of
@@ -27,9 +29,12 @@ The French one is a new zip of tables every month on data.gouv.fr (Licence
 Ouverte 2.0), so its address is looked up first. The American one is the FCC's
 own search with the whole country as the question, a work of the US government
 and so in the public domain. The Canadian one is a zip with a table (Open
-Government Licence - Canada, open.canada.ca).
+Government Licence - Canada, open.canada.ca). The Australian one is a zip with
+spreadsheets (CC BY, Commonwealth of Australia) whose address changes with every
+edition, so it is looked up as well. Its real file could not be read when this
+was written, so its columns are found by several names (AUSTRALIAN_COLUMNS).
 
-Two come by hand (BY_HAND, `rfmap import`). The British one is two CSV files and
+Two come by hand only (BY_HAND, `rfmap import`). The British one is two CSV files and
 a spreadsheet, free to reproduce with Ofcom named, on a site that turns programs
 away. The Italian one is what a person exports from AGCOM's public register,
 which has no file of the whole country. Italian law counts public data without
@@ -83,6 +88,11 @@ FCC_PARTS = tuple(
         "tvq?type=3&chan=2&cha2=20", "tvq?type=3&chan=21&cha2=36",
     )
 )  # fmt: skip
+# ACMA's own page has the newest edition; the government's data site can lag behind.
+ACMA = "https://www.acma.gov.au/list-transmitters-licence-broadcast"
+ACMA_DATA = (
+    "https://data.gov.au/data/api/3/action/package_show?id=d8c576fa-47b3-470a-9e83-672bf54e8a80"
+)
 # Rectangles that a country lies in: south, west, north, east.
 SWISS = ((45.7, 5.8, 47.9, 10.6),)
 AUSTRIA = ((46.3, 9.5, 49.1, 17.2),)
@@ -108,6 +118,12 @@ CANADA = (
     (44.9, -79.5, 62.7, -57.0), (43.3, -66.5, 47.2, -59.6), (46.5, -59.7, 60.5, -52.5),
     (60.0, -141.1, 83.2, -61.0),
 )  # fmt: skip
+# With Torres Strait and the islands far out, without Papua New Guinea.
+AUSTRALIA = (
+    (-43.9, 112.7, -10.6, 145.5), (-43.9, 145.4, -14.0, 153.8), (-10.7, 141.9, -9.2, 144.3),
+    (-31.7, 158.9, -31.4, 159.3), (-29.2, 167.8, -28.9, 168.1), (-10.7, 105.5, -10.3, 105.8),
+    (-12.3, 96.7, -11.7, 97.0),
+)  # fmt: skip
 
 MAX_BYTES = 160 << 20  # of a download; JSON and CSV unpacked
 MAX_TABLE = 800 << 20  # of one table in the French zip, read line by line
@@ -116,11 +132,14 @@ MAX_FEATURE = 256 << 10  # one record or line
 MAX_EMITTERS = 120_000
 MAX_CHANNELS = 5_000  # different ones in the French register
 MAX_HEAD = 40  # rows above the table in a spreadsheet
+MAX_BOOK = 64 << 20  # of one spreadsheet in the Australian zip
+MAX_BOOKS = 8
 CHUNK = 1 << 16
 TIMEOUT_S = 60
 STALE_DAYS = 180
 NAME = 64
 INFO = 160
+NAMES = 400  # characters of a list of names in an error
 
 ERP_TO_EIRP_DB = 2.15
 DAB_HALF_HZ = 0.768e6
@@ -133,6 +152,11 @@ SAME_SITE_M = {"mobile": 150.0, "broadcast": 500.0}
 BROADCAST = ("fm", "dab", "tv")
 # TV in the Americas: 6 MHz each, from the lower edge of the first channel of a row.
 AMERICAN_TV = ((2, 4, 54), (5, 6, 76), (7, 13, 174), (14, 36, 470))
+# TV in Australia: 7 MHz each. 9A is a DAB+ block today, and channel 10 follows it.
+AUSTRALIAN_TV = {
+    "6": 174, "7": 181, "8": 188, "9": 195, "9A": 202, "10": 209, "11": 216, "12": 223,
+    **{str(n): 526 + 7 * (n - 28) for n in range(28, 52)},
+}  # fmt: skip
 # What base stations send on in Europe. The French register also lists what they hear.
 MOBILE_MHZ = {
     700: (758, 788), 800: (791, 821), 900: (925, 960), 1500: (1452, 1492), 1800: (1805, 1880),
@@ -143,6 +167,15 @@ FRENCH_BROADCAST = {"fm": (87, 108), "dab": (174, 240), "tv": (470, 790)}
 # The French register has no power. A mast this high is taken as one of the big
 # sites (sources.EIRP_DBM), a lower one as a local transmitter.
 HIGH_MAST_M, LOW_MAST_DB = 50.0, -10.0
+
+
+class OtherFormat(ValueError):
+    """The file has other tables than its reader knows. `holds` names them, for who
+    has to correct the reader."""
+
+    def __init__(self, text: str, holds: list[str]):
+        self.holds = ", ".join(t for name in holds if (t := _text(name, 32)))[:NAMES]
+        super().__init__(f"{text} {self.holds or 'nothing'}")
 
 
 def lv95(east: float, north: float) -> tuple[float, float] | None:
@@ -654,6 +687,170 @@ def canada(get: Callable, url: str, folder: Path) -> Iterator[list[dict]]:
                 yield _canadian(row)
 
 
+# Names a column can have, without case, spaces and signs; more words can follow. Those
+# of ACMA's stations book come first. The files themselves could not be read.
+AUSTRALIAN_COLUMNS = {
+    "call": ("callsign",),
+    "place": ("sitename", "transmittersite", "sitedescription", "areaserved"),
+    "area": ("areaserved",),
+    "mhz": ("frequency",),
+    "channel": ("chnl", "channel", "tvchannel"),
+    "watts": ("maximumerp", "maxerp", "erp", "power", "maximumpower"),
+    "lat": ("latitude",),
+    "lon": ("longitude",),
+}
+
+
+def _australian_head(row: list[str]) -> dict[str, int]:
+    names = [_plain(name) for name in row]
+    out = {}
+    for key, wanted in AUSTRALIAN_COLUMNS.items():
+        for name in wanted:
+            exact = [i for i, n in enumerate(names) if n == name]
+            begun = [i for i, n in enumerate(names) if n.startswith(name) and not n.endswith("id")]
+            if at := exact or begun:
+                out[key] = at[0]
+                break
+    return out
+
+
+def _southern(text: str) -> float | None:
+    """Degrees as decimals, or as -33 49 12. South is negative."""
+    parts = re.fullmatch(r"(-?)([0-9]{1,3}) ([0-9]{1,2}) ([0-9]{1,2}(?:\.[0-9]+)?)", text.strip())
+    if not parts:
+        return _signed(text)
+    value = int(parts[2]) + int(parts[3]) / 60 + float(parts[4]) / 3600
+    return -value if parts[1] else value
+
+
+def _australian_channel(channel: str, mhz: float | None) -> tuple[str, str, list[float]] | None:
+    """(service, label, [low, high] in Hz). AM is in kHz there, so 612 can be a radio
+    station: only a row with a channel is TV."""
+    channel = channel.strip().upper().removesuffix(".0")
+    if mhz and 87 <= mhz <= 108:
+        return "fm", f"{mhz:g} MHz", _channel(f"{mhz:g} MHz")[1]
+    # 9A is a DAB+ block and a TV channel: the frequency decides.
+    if mhz and (block := next((b for b, at in DAB.items() if abs(mhz - at) < 0.02), None)):
+        return "dab", block, _channel(block)[1]
+    low = AUSTRALIAN_TV.get(channel)
+    if low is None or (mhz and not low <= mhz <= low + 7):
+        return None
+    return "tv", f"channel {channel}", [low * 1e6, (low + 7) * 1e6]
+
+
+def _australian(row: dict[str, str], kilo: bool) -> list[dict]:
+    """One transmitter in ACMA's tables."""
+    lat, lon = _southern(row["lat"]), _southern(row["lon"])
+    power = re.fullmatch(r"([0-9.,]+) *(k?)W?", row["watts"].strip(), re.I)
+    watts = _number(power[1].replace(",", "")) if power else None
+    if lat is None or lon is None or not watts or not _inside(AUSTRALIA, lat, lon):
+        return []
+    watts *= 1000 if kilo or power[2] else 1
+    found = _australian_channel(row.get("channel", ""), _number(row.get("mhz", "")))
+    if not found or watts > 1e7:
+        return []
+    kind, label, band = found
+    call = _text(row["call"], NAME)
+    info = ", ".join(t for t in (call, label, _text(row.get("area", ""), NAME)) if t)
+    out = {
+        "kind": kind, "lat": round(lat, 5), "lon": round(lon, 5),
+        "name": _text(row.get("place", ""), NAME), "eirp_dbm": _eirp(watts), "bands": [band],
+        "info": info[:INFO],
+    }  # fmt: skip
+    if kind == "fm" and call:
+        out["stations"] = [[round(sum(band) / 2), call, None]]
+    return [out]
+
+
+def _australian_table(rows: list[list[str]]) -> tuple[dict[str, int], int] | None:
+    """Which column holds what, and in which row the table begins."""
+    for i, row in enumerate(rows[:MAX_HEAD]):
+        at = _australian_head(row)
+        if {"call", "watts", "lat", "lon"} <= set(at) and {"mhz", "channel"} & set(at):
+            return at, i + 1
+    return None
+
+
+def _australian_book(data: bytes) -> list[dict]:
+    """The transmitters in one spreadsheet, whatever else its sheets hold."""
+    out: list[dict] = []
+    known, widest = False, []
+    for rows in xlsx.sheets(data):
+        if (table := _australian_table(rows)) is None:
+            widest = max([widest, *rows[:MAX_HEAD]], key=len)
+            continue
+        known, (at, first) = True, table
+        kilo = _plain(rows[first - 1][at["watts"]]).endswith("kw")
+        for cells in rows[first:]:
+            row = {k: cells[n] if n < len(cells) else "" for k, n in at.items()}
+            out += _australian(row, kilo)
+    if not known:
+        raise OtherFormat(
+            "this spreadsheet has no table with a call sign, a frequency, an ERP, a latitude "
+            "and a longitude. Its columns:", widest,
+        )  # fmt: skip
+    return out
+
+
+def _australian_books(archive: zipfile.ZipFile) -> Iterator[list[dict]]:
+    """The spreadsheets in ACMA's zip, one after the other."""
+    names = [i for i in archive.infolist() if not i.is_dir()]
+    books = [i for i in names if i.filename.lower().endswith(".xlsx")]
+    if not books:
+        raise OtherFormat(
+            "no .xlsx file in the register's zip: save its tables as .xlsx, then `rfmap import "
+            "acma FILE`. It holds", [i.filename for i in names],
+        )  # fmt: skip
+    if len(books) > MAX_BOOKS or any(b.file_size > MAX_BOOK for b in books):
+        raise ValueError(f"more than {MAX_BOOKS} spreadsheets, or one over {MAX_BOOK >> 20} MiB")
+    for book in books:
+        yield _australian_book(archive.read(book))
+
+
+def _newest_australian(text: str) -> str | None:
+    """The address of the last edition, from a page or a list that links to it."""
+    found = re.findall(
+        r"/sites/default/files/([0-9]{4}-[0-9]{2})/(broadcast[a-z0-9_%.-]{0,40}excel[a-z0-9_%.-]{0,40}\.zip)",
+        text, re.I,
+    )  # fmt: skip
+    if not found:
+        return None
+    return "https://www.acma.gov.au/sites/default/files/{}/{}".format(*max(found))
+
+
+def australia(get: Callable, url: str, folder: Path) -> Iterator[list[dict]]:
+    refused = None
+    for index in (url, ACMA_DATA):
+        try:
+            with get(index) as stream:
+                newest = _newest_australian(stream.read(MAX_INDEX).decode("utf-8", "replace"))
+        except OSError as exc:  # its own site turns some programs away
+            if isinstance(exc, urllib.error.HTTPError):
+                exc.close()
+            refused = refused or exc
+            continue
+        if newest:
+            with _archive(get, newest, folder) as archive:
+                yield from _australian_books(archive)
+            return
+    if refused:
+        raise refused
+    raise ValueError("no current file in the register's list: has its name changed?")
+
+
+def _acma(data: bytes) -> list[dict]:
+    """The zip, or one of the spreadsheets in it."""
+    if data[:4] == b"\xd0\xcf\x11\xe0":
+        raise ValueError("this is an old Excel file (.xls): save it as .xlsx first")
+    try:
+        with zipfile.ZipFile(io.BytesIO(data)) as archive:
+            if "xl/workbook.xml" not in archive.namelist():
+                return [e for found in _australian_books(archive) for e in found]
+    except zipfile.BadZipFile:
+        raise ValueError("this is not ACMA's zip or one of its spreadsheets") from None
+    return _australian_book(data)
+
+
 def _signed(text: str) -> float | None:
     text = text.strip()
     value = _number(text.removeprefix("-"))
@@ -905,6 +1102,15 @@ REGISTERS = {
         "boxes": CANADA,
         "sites": canada,
     },
+    "au-broadcast": {
+        "title": "Australian radio and TV transmitters",
+        "url": ACMA,
+        "credit": "Broadcast transmitters: © Commonwealth of Australia (ACMA), CC BY",
+        "link": ACMA,
+        "boxes": AUSTRALIA,
+        "sites": australia,
+        "by_hand": "acma",  # if its site does not answer the box
+    },
 }
 # What `rfmap import` takes for a register: its reader, and whether a file holds
 # all there is of its services. Otherwise it adds to what is kept.
@@ -912,6 +1118,7 @@ BY_HAND = {
     "ofcom": ("gb-radio", _ofcom, True),
     "agcom": ("it-broadcast", _agcom, False),
     "fcc": ("us-broadcast", _fcc, False),
+    "acma": ("au-broadcast", _acma, True),
 }
 
 

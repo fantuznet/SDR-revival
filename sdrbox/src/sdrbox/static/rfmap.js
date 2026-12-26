@@ -131,6 +131,7 @@
             <option value="ofcom">UK: Ofcom TxParams CSV (VHF or DAB) or TV spreadsheet</option>
             <option value="agcom">Italy: AGCOM register export, saved as CSV or .xlsx</option>
             <option value="fcc">US: FCC FM or TV Query, saved as text</option>
+            <option value="acma">Australia: ACMA broadcast transmitters, the Excel zip</option>
           </select>
           <input type="file" id="rm-import-file" aria-label="File to import" accept=".csv,.json,.txt,.gz,.xlsx,text/csv,application/json,application/gzip">
           <label><input type="checkbox" id="rm-import-replace"> replace what is there</label>

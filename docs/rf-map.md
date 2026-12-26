@@ -135,7 +135,8 @@ cannot update the DSP helper.
 | [AGCOM frequency register](https://catastofrequenze.agcom.it/) (`rfmap import agcom`) | Italy: FM, DAB+ and TV transmitters with frequency or channel, power and station names ([details](#italy)) | Public register without a stated licence, which Italian law counts as open (Codice dell'amministrazione digitale, art. 52). Milan's extract is CC BY 4.0 |
 | [FCC FM Query](https://www.fcc.gov/media/radio/fm-query) and [TV Query](https://www.fcc.gov/media/television/tv-query) (`rfmap register us-broadcast`) | United States: licensed FM and TV stations with frequency or channel, power and call sign ([details](#united-states-and-canada)) | Work of the US government, public domain |
 | [ISED spectrum licences, broadcast](https://open.canada.ca/data/en/dataset/508040d7-6fa9-46e4-afbc-aa61f3ca317e) (`rfmap register ca-broadcast`) | Canada: FM and TV stations with frequency or channel, power and call sign ([details](#united-states-and-canada)) | Open Government Licence - Canada |
-| Transmitter list CSV (`rfmap import transmitters`) | `name,lat,lon,freq_mhz,erp_kw,kind`: your own list, or a regulator's rewritten to these columns | As published |
+| [ACMA list of transmitters that broadcast](https://www.acma.gov.au/list-transmitters-licence-broadcast) (`rfmap register au-broadcast`) | Australia: FM, DAB+ and TV transmitters with frequency or channel, power and call sign ([details](#australia)) | CC BY, credit "© Commonwealth of Australia (ACMA)" |
+| Transmitter list CSV (`rfmap import transmitters`) | `name,lat,lon,freq_mhz,erp_kw,kind`, and for FM also `station,pi`: [your own list](#your-own-list), or a regulator's rewritten to these columns | As published |
 | [OpenCelliD](https://opencellid.org/) CSV (`rfmap import opencellid`) | Mobile cell sites | CC BY-SA 4.0, download with your token |
 | [WiGLE](https://wigle.net/) (`rfmap import wigle` or `rfmap wigle-api`) | Counted WiFi networks ([details](#wifi-networks)) | Your account, non-commercial |
 | This box's own WiFi card (panel: **WiFi → Count with this box's WiFi card**) | How many networks it hears where it stands | Yours |
@@ -156,14 +157,16 @@ one of:
 | `ch-mobile` | Outdoor mobile base stations in Switzerland: power class, 2G to 5G | 18,505 sites, 1.9 MB |
 | `at-broadcast` | FM, DAB+ and TV transmitters in Austria: frequency or channel and power of each programme | 1,877 transmitters, 0.4 MB |
 | `fr-transmitters` | FM, DAB+, TV and mobile sites in France, with the bands of each base station | 71,508 sites, 23 MB (a 62 MB download) |
-| `us-broadcast` | Licensed FM and TV stations in the United States: frequency or channel, power, call sign | [not downloaded yet](#united-states-and-canada) |
-| `ca-broadcast` | FM and TV stations in Canada: the same | [not downloaded yet](#united-states-and-canada) |
+| `us-broadcast` | Licensed FM and TV stations in the United States: frequency or channel, power, call sign | not measured |
+| `ca-broadcast` | FM and TV stations in Canada: the same | not measured |
+| `au-broadcast` | FM, DAB+ and TV transmitters in Australia: the same | [not tried on the real file yet](#not-tried-on-real-files-yet) |
 
 Two more, `gb-radio` and `it-broadcast`, are [files that you download](#registers-that-come-by-hand).
 
 Each covers the whole country, so the server (`data.geo.admin.ch`,
-`data.rtr.at`, `data.gouv.fr`, `transition.fcc.gov` or `www.ic.gc.ca`) learns
-the box's network address and not its place. The box keeps it until you **Refresh** or **Forget** it (`rfmap forget
+`data.rtr.at`, `data.gouv.fr`, `transition.fcc.gov`, `www.ic.gc.ca`,
+`www.acma.gov.au` or `data.gov.au`) learns the box's network address and not its
+place. The box keeps it until you **Refresh** or **Forget** it (`rfmap forget
 ch-mobile`), and the panel marks it as old after 180 days. The panel offers
 a register only where it applies, and the map credits the regulator when it uses one.
 
@@ -191,9 +194,8 @@ a register only where it applies, and the map credits the regulator when it uses
 #### What there is per country
 
 As found in open sources in December 2026. **Exact** means frequency or
-channel, power and place of every transmitter. British TV, Italy, the United
-States and Canada are [not tried on real files
-yet](#not-tried-on-real-files-yet).
+channel, power and place of every transmitter. British TV, AGCOM's own export
+and Australia are [not tried on real files yet](#not-tried-on-real-files-yet).
 
 | Country | FM | DAB+ | TV | Source |
 | --- | --- | --- | --- | --- |
@@ -201,11 +203,12 @@ yet](#not-tried-on-real-files-yet).
 | Austria | exact | exact | exact | `at-broadcast` |
 | United Kingdom | exact | exact | exact, state of 2024 | [your download](#united-kingdom) |
 | Italy | exact | exact | exact | [your export](#italy), a part of the country at a time |
-| France | site, no frequency or power | the same | the same | `fr-transmitters`. No open list of FM or DAB+ frequencies was found on data.gouv.fr. An old plan of TV channels there has not been looked into |
+| France | site, no frequency or power | the same | the same | `fr-transmitters`. No open list of FM or DAB+ frequencies was found on data.gouv.fr. [TV channels](#french-tv-channels) are not read |
 | Germany | mapped masts | mapped masts | mapped masts | None. The regulator gives its [transmitter data](https://www.bundesnetzagentur.de/DE/Fachthemen/Telekommunikation/Frequenzen/OeffentlicheNetze/Rundfunk/start.html) to a closed group of users who apply for it |
 | Spain | mapped masts | mapped masts | mapped masts | None. The [ministry](https://digital.gob.es/) lists stations with frequency and power, but without coordinates |
 | United States | exact | does not exist | exact | `us-broadcast` |
 | Canada | exact | does not exist | exact | `ca-broadcast` |
+| Australia | exact | exact | exact | `au-broadcast` |
 | Others | mapped masts | mapped masts | mapped masts | None read yet |
 
 Mapped masts come from OpenStreetMap: **Get open data for this area**. A mast
@@ -323,8 +326,25 @@ month. Standby transmitters, plans and applications are left out in both.
 
 In North America RDS codes and programme types have other meanings than in
 Europe, so the [FM station finder](inventions.md#fm-stations) follows the
-station's position. An American station's code comes from its call sign,
-except for calls of three letters. Canadian codes are not worked out.
+station's position. The code of an American or a Canadian station comes from its
+call sign. Some send another one, relays send that of their main station, and
+the stations of the CBC send the code of their network, which tells the country only.
+
+#### Australia
+
+`au-broadcast` is the regulator's file of all transmitters that broadcast. Its
+address changes with every edition, so the box looks it up on [ACMA's
+page](https://www.acma.gov.au/list-transmitters-licence-broadcast), or on
+`data.gov.au` if that page does not answer. FM, DAB+ and TV are read, AM is not.
+If ACMA turns the box away, get **Broadcast Transmitter Excel** with a browser
+and import it as it is:
+
+```sh
+sdrdsp rfmap import acma BroadcastTransmitterExcel.zip
+```
+
+The data is © Commonwealth of Australia (Australian Communications and Media
+Authority) under CC BY. The map and the FM stations panel name it when they use it.
 
 #### Not tried on real files yet
 
@@ -334,13 +354,14 @@ issue](https://github.com/fantuznet/sdr-revival/issues) with its first lines.
 
 | Reader | What it rests on |
 | --- | --- |
-| `us-broadcast`, `fcc` | The FCC's [key to the text list](https://www.fcc.gov/media/radio/am-fm-tv-textlist-key). How the search takes its questions was not confirmed; a part of the band without any station is refused |
-| `ca-broadcast` | ISED's description of the columns. That the file has no line with names, and which status codes mean "not on the air", are assumptions |
-| `ofcom` spreadsheet | The columns that Ofcom's page names. Their exact layout was not seen |
-| `agcom` | The columns of Milan's extract. That AGCOM's own export has the same columns is an assumption |
+| `au-broadcast`, `acma` | The columns of ACMA's stations book (a PDF). The names in the spreadsheet were not seen, nor whether the zip holds .xlsx files. The reader takes several names for each column, and a file that it cannot read makes it say which columns it found |
+| `ofcom` spreadsheet | The columns that [Ofcom's page](https://www.ofcom.org.uk/spectrum/information/transmitter-frequency) names. Their exact layout was not seen |
+| `agcom` | The columns of Milan's extract, and those in AGCOM's guide. The export itself was not seen |
 
-The weekly [live check](testing.md) downloads the American and Canadian
-registers and Milan's extract.
+The weekly [live check](testing.md) downloads every register that a program
+may get, and Milan's extract. The American, Canadian and Austrian registers and
+Milan's extract were read that way from the real services on 26 December 2026.
+Which status codes in the Canadian file mean "not on the air" is still an assumption.
 
 ### WiFi networks
 

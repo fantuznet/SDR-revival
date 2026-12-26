@@ -889,7 +889,7 @@ as another user lands in that user's folder unless `--dir` points at the
 box's store. `GET /api/rfmap/data?lat=&lon=&radius=`,
 `POST /api/rfmap/fetch` `{"lat", "lon", "radius"}`,
 `POST /api/rfmap/register` `{"id": "ch-broadcast"}`,
-`POST /api/rfmap/import?kind=repeaters|transmitters|opencellid|wigle|overpass|measurements|ofcom|agcom|fcc&replace=0`
+`POST /api/rfmap/import?kind=repeaters|transmitters|opencellid|wigle|overpass|measurements|ofcom|agcom|fcc|acma&replace=0`
 (streamed file body, 2 MiB for repeaters or up to 64 MiB otherwise),
 `DELETE /api/rfmap/data/<area or kind>`,
 `GET /api/rfmap/query?lat=&lon=&radius=`.

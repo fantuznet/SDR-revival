@@ -317,6 +317,7 @@ def test_register_offers_come_with_the_data(tmp_path):
         "it-broadcast": False,
         "us-broadcast": False,
         "ca-broadcast": False,
+        "au-broadcast": False,
     }
 
 

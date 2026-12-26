@@ -20,7 +20,7 @@ when the user explicitly selects it (`demo=1`).
     POST /api/rfmap/fetch        {"lat", "lon", "radius"}: get the area's open
                                  data once from Overpass (default: the box)
     POST /api/rfmap/import?kind=repeaters|transmitters|opencellid|wigle|overpass|measurements
-                           |ofcom|agcom|fcc&replace=0
+                           |ofcom|agcom|fcc|acma&replace=0
                                  the file as the request body: added to the store
     DELETE /api/rfmap/data/{name}  forget an area or an imported kind
     GET /api/rfmap/radios?freq=145M  radios that can take a reading (free, reach it)
@@ -110,7 +110,7 @@ MAX_IMPORT_BYTES = 64 * 1024 * 1024
 MAX_REPEATER_BYTES = 2 << 20
 IMPORT_KINDS = (
     "repeaters", "transmitters", "opencellid", "wigle", "overpass", "measurements",
-    "ofcom", "agcom", "fcc",  # official registers that a person downloads
+    "ofcom", "agcom", "fcc", "acma",  # official registers that a person downloads
 )  # fmt: skip
 WIGLE_TILES = 5  # per side: 25 questions of the account's allowance
 RADII = ("2k", "5k", "10k", "15k", "25k", "40k")

@@ -585,12 +585,130 @@ def test_the_dashboard_knows_every_file_for_a_register():
 def test_no_download_tells_where_the_box_is(tmp_path):
     """Every register is one question for a whole country, the same from everywhere."""
     for ident, r in registers.REGISTERS.items():
-        if "url" in r and ident != "fr-transmitters":  # that one asks twice, see above
+        if "url" in r and ident != "fr-transmitters":  # that one asks twice, see below
             files = served({})
             with pytest.raises(ValueError, match="HTTP 404"):
                 registers.fetch(tmp_path, ident, files)
             first = registers.FCC_PARTS[0] if ident == "us-broadcast" else ""
-            assert files.asked == [r["url"] + first]
+            second = [registers.ACMA_DATA] if ident == "au-broadcast" else []
+            assert files.asked == [r["url"] + first, *second]
+
+
+# ACMA's tables of the transmitters in Australia. Their real columns could not be seen:
+# these are the names of its stations book, and others the reader takes. All made up.
+ACMA_FM = (
+    ["Broadcast transmitters"],
+    ["Callsign", "Area Served", "Frequency(MHz)", "Purpose", "Polarisation", "Antenna Height",
+     "Antenna Pattern", "Maximum ERP(W)", "Licence Area", "Licence Number", "Site Id", "Site Name",
+     "Latitude", "Longitude", "State", "BSL"],
+    ["2TST", "TESTVILLE", 101.7, "National", "V", 80, "OD", 20000, "Test RA1", "1234567", 9001,
+     "Broadcast Site MT MADE UP", -33.82, 151.18, "NSW", 1],
+    ["2BAD", "ELSEWHERE", 101.7, "National", "V", 80, "OD", 20000, "", "", "", "In Europe", 47, 8, "", ""],
+    ["2OFF", "TESTVILLE", 103.3, "National", "V", 80, "OD", "", "", "", "", "No power", -33.8, 151, "", ""],
+    ["2DAB", "TESTVILLE", 202.928, "", "V", 80, "OD", "5k", "", "", "", "Tower", -33.82, 151.18, "", ""],
+)  # fmt: skip
+ACMA_TV = (
+    ["Callsign", "Area Served", "Frequency (MHz)", "Chnl", "Purpose", "Pol", "Pattern", "Power (W)",
+     "Latitude", "Longitude", "Licence Number"],
+    ["TST2", "TESTVILLE", 226.5, 12, "National", "H", "OD", 50000, "-33 49 12", "151 10 48", ""],
+    ["TST46", "TESTVILLE", 655.5, "46", "", "H", "OD", "1,250", -33.82, 151.18, ""],
+    ["TST9A", "TESTVILLE", 205.5, "9A", "", "H", "OD", "100", -33.82, 151.18, ""],
+    ["TSTX", "TESTVILLE", 500, "46", "", "H", "OD", "100", -33.82, 151.18, ""],  # not channel 46
+    ["TST1", "TESTVILLE", 57, "1", "", "H", "OD", "100", -33.82, 151.18, ""],  # none today
+)  # fmt: skip
+ACMA_AM = (
+    ["Callsign", "Area Served", "Frequency(kHz)", "Maximum CMF", "Power (W)", "Latitude", "Longitude"],
+    ["2AMM", "TESTVILLE", 702, 1, 50000, -33.8, 151.0],
+)  # fmt: skip
+ACMA_ZIP = "https://www.acma.gov.au/sites/default/files/2026-01/BroadcastTransmitterExcel.zip"
+
+
+def acma_zip(**books):
+    out = io.BytesIO()
+    with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as z:
+        for name, data in books.items():
+            z.writestr(name.replace("_", "."), data)
+    return out.getvalue()
+
+
+def acma_files():
+    return acma_zip(
+        FM_xlsx=xlsx_file([["Notes"]], ACMA_FM, extra={"xl/workbook.xml": "<workbook/>"}),
+        TV_xlsx=xlsx_file(ACMA_TV), AM_xlsx=xlsx_file(ACMA_AM), readme_txt="made up",
+    )  # fmt: skip
+
+
+def test_australian_transmitters(tmp_path):
+    page = (
+        '<a href="/sites/default/files/2025-10/BroadcastTransmitterExcel.zip">old</a>'
+        '<a href="/sites/default/files/2026-01/BroadcastTransmitterExcel.zip">new</a>'
+        '<a href="/sites/default/files/2026-02/BroadcastTransmitterAccess.zip">Access</a>'
+    )
+    files = served({registers.ACMA: page.encode(), ACMA_ZIP: acma_files()})
+    got = registers.fetch(tmp_path, "au-broadcast", files)
+    assert files.asked == [registers.ACMA, ACMA_ZIP] and got["emitters"] == 5
+    fm, dab, vhf, uhf, old = registers.emitters(tmp_path)
+    assert (fm["kind"], fm["name"], fm["lat"], fm["lon"]) == (
+        "fm", "Broadcast Site MT MADE UP", -33.82, 151.18,
+    )  # fmt: skip
+    assert fm["stations"] == [[101_700_000, "2TST", None]] and fm["source"] == "au-broadcast"
+    assert fm["info"] == "2TST, 101.7 MHz, TESTVILLE"
+    assert fm["eirp_dbm"] == pytest.approx(73 + 2.15, abs=0.1)
+    assert dab["kind"] == "dab" and "9A" in dab["info"]
+    assert dab["eirp_dbm"] == pytest.approx(67 + 2.15, abs=0.1)
+    # Channels of 7 MHz: 12 is 223 to 230, 46 is 652 to 659. 9A was TV before it was DAB+.
+    assert [e["bands"] for e in (vhf, uhf, old)] == [
+        [[223e6, 230e6]], [[652e6, 659e6]], [[202e6, 209e6]],
+    ]  # fmt: skip
+    assert (vhf["lat"], vhf["lon"]) == (-33.82, 151.18)
+    assert vhf["name"] == "TESTVILLE"  # no name of the site in that table
+    assert uhf["eirp_dbm"] == pytest.approx(10 * math.log10(1250e3) + 2.15, abs=0.1)
+    # The licence asks for the name of who made the data, wherever it is shown.
+    assert "CC BY" in registers.REGISTERS["au-broadcast"]["credit"]
+
+
+def test_the_australian_data_site_helps_when_acma_refuses(tmp_path):
+    listed = json.dumps({"result": {"resources": [{"url": ACMA_ZIP}]}}).encode()
+    files = served({registers.ACMA_DATA: listed, ACMA_ZIP: acma_files()})
+    assert registers.fetch(tmp_path, "au-broadcast", files)["emitters"] == 5
+    assert files.asked == [registers.ACMA, registers.ACMA_DATA, ACMA_ZIP]
+    # A link to another site is not followed, and an old copy stays.
+    other = ACMA_ZIP.replace("www.acma.gov.au", "example.org").replace("sites/default", "x")
+    files = served({registers.ACMA: other.encode(), registers.ACMA_DATA: b"{}"})
+    with pytest.raises(ValueError, match="no current file"):
+        registers.fetch(tmp_path, "au-broadcast", files)
+    with pytest.raises(ValueError, match=r"HTTP 404.*rfmap import acma"):
+        registers.fetch(tmp_path, "au-broadcast", served({}))
+    assert len(registers.emitters(tmp_path)) == 5
+
+
+def test_an_australian_file_comes_by_hand_too(tmp_path):
+    assert imported(tmp_path, "BroadcastTransmitterExcel.zip", acma_files(), "acma")["added"] == 5
+    # One of its spreadsheets takes the place of that service only.
+    names, first, *_ = ACMA_FM[1:]
+    rows = [names, ["2NEW", *first[1:]], ["2TOO", *first[1:]]]
+    book = xlsx_file(rows, extra={"xl/workbook.xml": "<workbook/>"})
+    got = imported(tmp_path, "FM.xlsx", book, "acma")
+    assert (got["added"], got["total"]) == (2, 6)
+    calls = [e["info"][:4] for e in registers.emitters(tmp_path / "rfmap") if e["kind"] == "fm"]
+    assert calls == ["2NEW", "2TOO"]
+
+
+def test_other_australian_tables_say_what_they_hold(tmp_path, monkeypatch):
+    """The real file was never seen here: whoever tries it first learns its columns."""
+    head = [["Call", "Freq", "Max. Power"], ["2TST", "101.7", "20"]]
+    book = xlsx_file(head, extra={"xl/workbook.xml": "<workbook/>"})
+    with pytest.raises(registers.OtherFormat, match=r"columns: Call, Freq, Max\. Power"):
+        imported(tmp_path, "x.xlsx", book, "acma")
+    with pytest.raises(registers.OtherFormat, match=r"It holds FM\.xls"):
+        imported(tmp_path, "x.zip", acma_zip(FM_xls=b"\xd0\xcf\x11\xe0"), "acma")
+    for data, says in ((b"\xd0\xcf\x11\xe0 old", "save it as .xlsx"), (b"PK no zip", "not ACMA's")):
+        with pytest.raises(ValueError, match=says):
+            imported(tmp_path, "x.xls", data, "acma")
+    monkeypatch.setattr(registers, "MAX_BOOKS", 2)
+    with pytest.raises(ValueError, match="more than 2 spreadsheets"):
+        imported(tmp_path, "x.zip", acma_files(), "acma")
+    assert not (tmp_path / "rfmap").exists()
 
 
 FR = "https://static.data.gouv.fr/resources/installations/9e/20261206-083024/"
@@ -891,6 +1009,7 @@ def test_panel_downloads_and_forgets_a_register(tmp_path, monkeypatch, capsys):
         "it-broadcast": False,
         "us-broadcast": False,
         "ca-broadcast": False,
+        "au-broadcast": False,
     }
     rc, res = run("rfmap", *here, "--freq", "106M", "--cells", "21", "--radius", "5k")
     assert res["emitters"][0]["inband"] and "106 MHz" in res["emitters"][0]["info"]
