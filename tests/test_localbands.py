@@ -102,6 +102,13 @@ def test_sdrbox_has_the_same_deemphasis():
 
 
 @pytest.mark.skipif(not REGIONS.is_dir(), reason="sdrbox is not beside sdrdsp")
+def test_openwebrx_and_the_fm_finder_read_american_rds_in_the_same_countries():
+    from sdrdsp.broadcastbands import AMERICAN_CODES
+
+    assert set(plan("itu2")["rbds"]) == AMERICAN_CODES and "rbds" not in plan("itu3")
+
+
+@pytest.mark.skipif(not REGIONS.is_dir(), reason="sdrbox is not beside sdrdsp")
 def test_sdrbox_takes_pmr446_away_in_the_same_countries():
     from sdrdsp.countries import REGION_2, REGION_3
 

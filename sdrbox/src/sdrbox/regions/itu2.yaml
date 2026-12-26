@@ -28,6 +28,9 @@ aprs: {default: 144.39M, AR: 144.93M, UY: 144.93M, BR: 145.57M}
 # Treble of broadcast FM in microseconds, as in sdrdsp/localbands.py, which has the
 # sources. The French territories and Greenland are taken to follow Europe.
 deemphasis: {default: 75, BR: 50, BL: 50, GF: 50, GL: 50, GP: 50, MF: 50, MQ: 50, PM: 50}
+# Where RDS numbers the programme types in the American way (NRSC-4): the same countries
+# as in sdrdsp/broadcastbands.py. OpenWebRX+ reads the European types without this.
+rbds: [US, PR, VI, CA, MX]
 profiles:
   mw:       {low: 530k, high: 1700k, start_freq: 1000k, tuning_step: 10000}
   160m:     {low: 1.8M}

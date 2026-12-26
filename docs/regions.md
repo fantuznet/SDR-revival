@@ -30,6 +30,7 @@ sdrbox setup                      # suggests regions for the saved position
 | `without` | A list of built-in profiles that make no sense there, for example PMR446 in America |
 | `aprs` | The APRS frequency by country code, `default` for the others |
 | `deemphasis` | The treble of broadcast FM, 50 or 75 µs, by country code in the same way |
+| `rbds` | A list of country codes whose FM stations use the American programme types of RDS. OpenWebRX+ [is told so](openwebrx-devices.md#programme-types-in-north-america) |
 | `sensors` | The licence-free band for sensors below 1 GHz by country code: `low`, `high` and `freq`, where to listen first. It sets the ISM profile and the two quick starts for sensors |
 | `features` | Quick starts of the dashboard with another frequency or name. `null` takes one away, `never:` with a reason keeps it in the menu and says why it cannot work |
 | `countries` | For one country of a region, by country code: quick starts as in `features`, and `without:` and `profiles:` as above. [An example](#one-country-of-a-region) |

@@ -443,6 +443,16 @@ Where the country in the stations file uses 75 µs, sdrbox writes
 setting of the same name in the web UI. See
 [regions.md](regions.md#broadcast-fm-treble).
 
+### Programme types in North America
+
+FM stations send a number for what they play. North America numbers them in
+another way than Europe: 5 is rock there and education here. OpenWebRX+ reads
+the European list by default. Where the stations file names the United States,
+Canada, Mexico, Puerto Rico or the US Virgin Islands, sdrbox writes
+`wfm_rds_rbds: true` into its device entries, which wins over the setting
+"Decode USA-specific RBDS information" in the web UI. This was read in the
+source of OpenWebRX+ 1.2.134 and not tried with a station.
+
 ### Converters
 
 Only the device decides whether HF goes through a converter:

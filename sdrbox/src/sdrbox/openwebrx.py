@@ -544,6 +544,7 @@ class BridgeConfig:
     login_user: str | None = None
     login_password_file: Path | None = None
     deemphasis_us: int = OWRX_DEEMPHASIS_US  # of broadcast FM, by country
+    rbds: bool = False  # the American programme types of RDS, by country
 
     @property
     def restart_text(self) -> str | None:
@@ -771,6 +772,8 @@ def render_device(
     if bridge.deemphasis_us != OWRX_DEEMPHASIS_US:
         # A device passes its own value on to the demodulator (owrx/dsp.py).
         entry["wfm_deemphasis_tau"] = bridge.deemphasis_us / 1e6
+    if bridge.rbds:  # on the same way; its own default is off
+        entry["wfm_rds_rbds"] = True
     if dtype.soapy or remote:
         parts = [f"serial={serial}"] if serial else []
         parts += [f"{k}={v}" for k, v in opts.items() if k not in OWRX_FIELDS]
@@ -1769,7 +1772,8 @@ def section_for(config) -> BridgeConfig:
     from . import regions
 
     bridge = parse_section(config.sections.get("openwebrx"), regions.profiles(config))
-    return replace(bridge, deemphasis_us=regions.receiving(config)["deemphasis_us"])
+    us = regions.receiving(config)["deemphasis_us"]
+    return replace(bridge, deemphasis_us=us, rbds=regions.rbds(config))
 
 
 def _bridge_config(args, config) -> BridgeConfig:

@@ -71,6 +71,8 @@ class Region:
     aprs: dict[str, int] = field(default_factory=dict)
     # De-emphasis of broadcast FM in microseconds, by country code in the same way.
     deemphasis: dict[str, int] = field(default_factory=dict)
+    # Countries whose stations number the RDS programme types in the American way.
+    rbds: tuple[str, ...] = ()
     # Quick starts of the dashboard (capabilities.FEATURES) by id, and what changes;
     # None takes one away.
     features: dict[str, dict[str, Any] | None] = field(default_factory=dict)
@@ -127,10 +129,11 @@ def _profiles(raw: Any) -> dict[str, dict[str, Any]]:
     return {str(k): dict(v) for k, v in (raw or {}).items()}
 
 
-def _names(raw: Any) -> tuple[str, ...]:
-    if raw is not None and not isinstance(raw, list):
-        raise ValueError(f"without: want a list of profiles, not {raw!r}")
-    return tuple(str(p) for p in raw or ())
+def _list(raw: dict[str, Any], key: str) -> tuple[Any, ...]:
+    value = raw.pop(key, None)
+    if value is not None and not isinstance(value, list):
+        raise ValueError(f"{key}: want a list, not {value!r}")
+    return tuple(value or ())
 
 
 def country_code(value: Any) -> str:
@@ -141,7 +144,7 @@ def country_code(value: Any) -> str:
 def _region(raw: Any, source: str) -> Region:
     if not isinstance(raw, dict) or not raw.get("code") or not raw.get("name"):
         raise ConfigError(f"{source}: a region needs at least code and name")
-    code = str(raw["code"]).upper()
+    code, raw = str(raw["code"]).upper(), dict(raw)
     try:
         links = tuple((str(a), str(b), str(c)) for a, b, c in raw.get("links") or ())
         # Quick starts by country, beside its `without` and `profiles`.
@@ -155,11 +158,12 @@ def _region(raw: Any, source: str) -> Region:
             links=links,
             notes=tuple(str(n) for n in raw.get("notes") or ()),
             tx=str(raw.get("tx", "")),
-            without_in={k: _names(v.pop("without", None)) for k, v in countries.items()},
+            without_in={k: tuple(map(str, _list(v, "without"))) for k, v in countries.items()},
             profiles_in={k: _profiles(v.pop("profiles", None)) for k, v in countries.items()},
             profiles=_profiles(raw.get("profiles")),
             presets=presets,
-            without=_names(raw.get("without")),
+            without=tuple(map(str, _list(raw, "without"))),
+            rbds=tuple(map(country_code, _list(raw, "rbds"))),
             aprs={str(k): parse_hz(v) for k, v in (raw.get("aprs") or {}).items()},
             deemphasis={str(k): _deemphasis(v) for k, v in (raw.get("deemphasis") or {}).items()},
             features={str(k): _feature(v) for k, v in (raw.get("features") or {}).items()},
@@ -310,6 +314,15 @@ def fm_band(config: Config | None) -> tuple[float, float]:
     except ValueError:  # ConfigError is one
         return float(usual.low), float(usual.high)
     return low, high
+
+
+def rbds(config: Config) -> bool:
+    """Whether RDS programme types are read by the American table (NRSC-4) there."""
+    try:
+        p = plan(config)
+    except ConfigError:
+        return False
+    return any(p.country in r.rbds for r in p.layers)
 
 
 def receiving(config: Config) -> dict[str, Any]:
