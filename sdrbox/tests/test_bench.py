@@ -109,6 +109,13 @@ def test_judge_overflows_rate_and_errors_fail():
     assert status["read errors"] == "FAIL" and o.status == "FAIL"
 
 
+def test_a_loss_the_driver_kept_quiet_fails_too():
+    o = judged(result(lost_s=0.0066))
+    assert o.checks[0][:2] == ("dropped samples", "FAIL") and o.status == "FAIL"
+    assert o.checks[0][2].endswith(", 0.0066 s missing")
+    assert "missing" not in judged(result()).checks[0][2]
+
+
 def test_judge_timeouts_warn_and_missing_rate_fails():
     assert judged(result(timeouts=2)).status == "WARN"
     assert judged(result(rate_error_pct=None)).status == "FAIL"

@@ -1,0 +1,261 @@
+# Liechtenstein: amateur bands and visitors. Written in own words from the sources below.
+# Bands: the national frequency allocation plan. Power: the radio interfaces for amateurs (RIR1101) are one set for
+# Switzerland and Liechtenstein, and give the table of the Swiss ordinance VVNF as the limit. So the figures are those of
+# ch.toml, and so is the status where the plan does not give one that is lower.
+# The limited right (article 46 of the ordinance) covers 144 to 146 and 430 to 440 MHz only, less than the Swiss HB3 licence.
+# The ordinance that puts the plan in force ends on 31 December 2026, and one for 2027 was not found on 2026-12-26. The rows
+# carry no end date, because the amateurs' right (FFV) and the radio interfaces have none. To be looked at again in 2027.
+# Not here:
+# - Everything above 2450 MHz: the text of the plan that could be read ends near 5 GHz.
+# - 70.0375 to 70.1125 MHz, a gap in the 4 m band of the radio interface.
+code = "LI"
+name = "Liechtenstein"
+itu_region = 1
+covers = ["LI"]
+regulator = "Amt für Kommunikation (AK)"
+checked = 2026-12-26
+
+[[source]]
+about = "bands and status up to 2450 MHz"
+title = "National frequency allocation plan, edition of 1 January 2026"
+url = "https://www.llv.li/serviceportal2/amtsstellen/amt-fuer-kommunikation/pdf-llv-ak-frequenzzuweisungsplan.pdf"
+date = 2025-11-25
+reuse = "public legal act"
+
+[[source]]
+about = "puts that plan in force from 1 January to 31 December 2026"
+title = "Ordinance on the frequency allocation plan, LGBl. 2025 no. 560"
+url = "https://www.gesetze.li/konso/pdf/2025560000?version=1"
+date = 2026-01-01
+reuse = "public legal act"
+
+[[source]]
+about = "the two kinds of right, certificates, call signs, equipment of foreign amateurs (articles 19, 46 to 51)"
+title = "Funkfrequenzverordnung (FFV), LGBl. 2025 no. 57"
+url = "https://www.gesetze.li/konso/pdf/2025057000"
+date = 2025-02-01
+reuse = "public legal act"
+
+[[source]]
+about = "power limits by reference to the Swiss ordinance VVNF, band by band; the gap at 70 MHz"
+title = "Radio interfaces RIR1101, Switzerland and the Principality of Liechtenstein"
+url = "https://www.ofcomnet.ch/api/RIR/1101"
+date = 2026-01-01
+reuse = "public document of a federal office"
+
+[[source]]
+about = "the power figures of that ordinance"
+title = "OFCOM: Art. 6 VVNF, frequency bands allocated to the radio amateur service"
+url = "https://www.bakom.admin.ch/dam/en/sd-web/oW59XCrgOEpK/20251028_Hilfstabellen%20en.pdf"
+date = 2025-10-27
+reuse = "public table of a federal office"
+
+[[source]]
+about = "visitors with a full licence"
+title = "CEPT Recommendation T/R 61-01"
+url = "https://docdb.cept.org/download/4541"
+date = 2024-10-18
+reuse = "public CEPT document, facts only"
+
+[[source]]
+about = "visitors with a novice licence"
+title = "ECC Recommendation (05)06"
+url = "https://docdb.cept.org/download/4413"
+date = 2024-02-16
+reuse = "public CEPT document, facts only"
+
+[[licence]]
+id = "GENERAL"
+name = "General right, all amateur bands"
+cept = "full"
+calls = "HB0, but not HB0Y"
+match = 'HB0(?!Y)'
+
+[[licence]]
+id = "LIMITED"
+name = "Limited right, 2 m and 70 cm, factory-built transmitters only"
+cept = "novice"
+calls = "HB0Y"
+match = 'HB0Y'
+
+[[visitor]]
+cept = "full"
+as = "GENERAL"
+prefix = "HB0"
+note = "Up to three months."
+
+[[visitor]]
+cept = "novice"
+as = "LIMITED"
+prefix = "HB0Y"
+note = "Up to three months, on 2 m and 70 cm, with a transmitter as it was sold."
+
+[unattended]
+notice = true
+rule = "The ordinance has no rule of its own for stations without an operator. Ask the office (AK) before you start one."
+url = "https://www.gesetze.li/konso/pdf/2025057000"
+
+[[band]]
+name = "2200 m"
+low = "135.7k"
+high = "137.8k"
+status = "secondary"
+power = {GENERAL = "1 W ERP"}
+
+[[band]]
+name = "630 m"
+low = "472k"
+high = "479k"
+status = "secondary"
+power = {GENERAL = "5 W EIRP"}
+
+[[band]]
+name = "160 m"
+low = "1810k"
+high = "1850k"
+status = "primary"
+power = {GENERAL = "1000 W PEP"}
+
+[[band]]
+name = "160 m"
+low = "1850k"
+high = "2000k"
+status = "secondary"
+power = {GENERAL = "1000 W PEP"}
+
+[[band]]
+name = "80 m"
+low = "3500k"
+high = "3800k"
+status = "secondary"
+power = {GENERAL = "1000 W PEP"}
+
+[[band]]
+name = "60 m"
+low = "5351.5k"
+high = "5366.5k"
+status = "secondary"
+power = {GENERAL = "15 W EIRP"}
+
+[[band]]
+name = "40 m"
+low = "7000k"
+high = "7200k"
+status = "primary"
+power = {GENERAL = "1000 W PEP"}
+
+[[band]]
+name = "30 m"
+low = "10100k"
+high = "10150k"
+status = "secondary"
+power = {GENERAL = "1000 W PEP"}
+
+[[band]]
+name = "20 m"
+low = "14000k"
+high = "14350k"
+status = "primary"
+power = {GENERAL = "1000 W PEP"}
+
+[[band]]
+name = "17 m"
+low = "18068k"
+high = "18168k"
+status = "primary"
+power = {GENERAL = "1000 W PEP"}
+
+[[band]]
+name = "15 m"
+low = "21000k"
+high = "21450k"
+status = "primary"
+power = {GENERAL = "1000 W PEP"}
+
+[[band]]
+name = "12 m"
+low = "24890k"
+high = "24990k"
+status = "primary"
+power = {GENERAL = "1000 W PEP"}
+
+[[band]]
+name = "10 m"
+low = "28000k"
+high = "29700k"
+status = "primary"
+power = {GENERAL = "1000 W PEP"}
+
+[[band]]
+name = "6 m"
+low = "50M"
+high = "52M"
+status = "secondary"
+power = {GENERAL = "100 W PEP"}
+
+[[band]]
+name = "4 m"
+low = "70M"
+high = "70.0375M"
+status = "secondary"
+power = {GENERAL = "25 W ERP"}
+note = "The band has a gap from 70.0375 to 70.1125 MHz."
+
+[[band]]
+name = "4 m"
+low = "70.1125M"
+high = "70.5M"
+status = "secondary"
+power = {GENERAL = "25 W ERP"}
+note = "The band has a gap from 70.0375 to 70.1125 MHz."
+
+[[band]]
+name = "2 m"
+low = "144M"
+high = "146M"
+status = "primary"
+power = {GENERAL = "1000 W PEP", LIMITED = "50 W PEP"}
+
+[[band]]
+name = "70 cm"
+low = "430M"
+high = "435M"
+status = "secondary"
+power = {GENERAL = "1000 W PEP", LIMITED = "50 W PEP"}
+
+[[band]]
+name = "70 cm"
+low = "435M"
+high = "438M"
+status = "primary"
+power = {GENERAL = "1000 W PEP", LIMITED = "50 W PEP"}
+
+[[band]]
+name = "70 cm"
+low = "438M"
+high = "440M"
+status = "secondary"
+power = {GENERAL = "1000 W PEP", LIMITED = "50 W PEP"}
+
+[[band]]
+name = "23 cm"
+low = "1240M"
+high = "1260M"
+status = "secondary"
+power = {GENERAL = "1000 W PEP"}
+note = "Switzerland asks for a notice to the regulator first: ask the office."
+
+[[band]]
+name = "23 cm"
+low = "1260M"
+high = "1300M"
+status = "secondary"
+power = {GENERAL = "1000 W PEP"}
+
+[[band]]
+name = "13 cm"
+low = "2300M"
+high = "2450M"
+status = "secondary"
+power = {GENERAL = "100 W PEP"}
+note = "Switzerland asks for a notice to the regulator first for more than 20 W: ask the office."

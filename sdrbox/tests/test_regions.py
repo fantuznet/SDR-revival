@@ -145,6 +145,86 @@ def test_region_2_band_plan(sections):
     assert "915" in capabilities.names(c)["ism915"]["label"]
 
 
+@pytest.mark.parametrize(
+    "country, pid, low, high, hz",
+    [
+        ("AU", "ism915", 915, 928, 921.5),
+        ("JP", "ism915", 920.5, 923.5, 922),
+        ("KR", "ism915", 917, 923.5, 920.25),
+        ("IN", "ism868", 865, 868, 866.5),
+        ("CN", "ism868", 868, 868.6, 868.3),
+    ],
+)
+def test_sensors_in_region_3(country, pid, low, high, hz):
+    c = conf(licence={"country": country})
+    p = openwebrx.section_for(c).profiles
+    assert {k for k in p if k in ("ism868", "ism915")} == {pid}
+    assert (p[pid].low, p[pid].high, p[pid].start_freq) == (low * 1e6, high * 1e6, hz * 1e6)
+    assert survey.local_bands(c)[pid][2:] == (low * 1e6, high * 1e6)
+    jobs = {f.id: f for f in capabilities.features_for(c)}
+    hunt = jobs["hunt-" + pid[3:]]
+    assert jobs[pid].freq == hunt.freq == hz * 1e6 and f"{hz:g} MHz" in jobs[pid].label
+    assert hunt.fields == {"command": "hunt", "band": pid[3:]}
+    assert jobs["ism"].freq == 433.92e6 and len(jobs) == len(capabilities.FEATURES)
+
+
+@pytest.mark.parametrize("sections", [{"licence": {"country": "TH"}}, {"regions": ["ITU3"]}])
+def test_no_sensors_without_a_source(sections):
+    """868 MHz is Europe's: a country nobody has read the rules of gets no guess."""
+    c = conf(**sections)
+    assert not {"ism868", "ism915"} & set(openwebrx.section_for(c).profiles)
+    jobs = {f.id for f in capabilities.features_for(c)}
+    assert "ism" in jobs and not {j for j in jobs if j.endswith(("868", "915"))}
+
+
+def test_weather_for_aircraft_on_hf():
+    """The start of the profile is a frequency of the station that is suggested,
+    and the suggestion says when to listen and when the list was checked."""
+    for sections, name, mhz in (
+        ({"regions": ["US"]}, "New York", 10.051),
+        ({"licence": {"country": "CA"}}, "New York", 10.051),
+        ({"licence": {"country": "HK"}}, "Hong Kong", 8.828),
+    ):
+        c = conf(**sections)
+        p = openwebrx.section_for(c).profiles["hf-aero"]
+        assert name in p.name and p.start_freq == mhz * 1e6 and p.start_mod == "usb"
+        for r in regions.plan(c).layers:
+            (tip,) = [x for x in r.presets if x["name"].startswith("VOLMET")]
+            assert name in tip["name"] and tip["freq"] == f"{mhz:.3f}M"
+            assert "minute" in tip["note"] and re.search(r"checked 20\d\d-\d\d-\d\d$", tip["note"])
+    here = openwebrx.section_for(conf(licence={"country": "CH"})).profiles["hf-aero"]
+    assert here == openwebrx.CATALOGUE["hf-aero"] and here.start_freq == 8_957_000
+
+
+def test_experiments_that_make_no_sense_there():
+    def jobs(country):
+        c = conf(licence={"country": country})
+        return {f.id: f for f in capabilities.features_for(c)}, c
+
+    us, c = jobs("US")
+    assert {n for n in us if us[n].never} - {n for n in jobs("CH")[0] if jobs("CH")[0][n].never} \
+        == {"invent-pmr446", "invent-meteors", "invent-echo-tof"}  # fmt: skip
+    assert regions.experiment_hz(c, "aprs") == 144.39e6
+    assert regions.experiment_hz(c, "trunk-id") == 462.5625e6
+    assert regions.experiment_hz(c, "wspr") == 14.0956e6
+    assert regions.experiment_hz(c, "pmr446") is None  # a sweep
+    assert "UHF CB" in jobs("AU")[0]["invent-pmr446"].never
+    assert not jobs("IN")[0]["invent-pmr446"].never  # India has PMR446
+    assert regions.experiment_hz(conf(), "aprs") == 144.8e6
+
+
+def test_mistakes_in_the_sensor_and_country_tables(tmp_path):
+    base = "code: XX\nname: x\n"
+    for text, why in (
+        ("sensors: {JP: {low: 920M, high: 923M, freq: 868M}}", "sensors"),
+        ("sensors: {JP: {low: 920M}}", "high"),
+        ("countries: {JP: {aprs: {frequency: 1M}}}", "unknown keys"),
+    ):
+        (tmp_path / "xx.yaml").write_text(base + text + "\n")
+        with pytest.raises(regions.ConfigError, match=why):
+            regions.known([tmp_path])
+
+
 def test_us_extras_and_what_the_dashboard_calls_them():
     c = conf(regions=["US"])
     p = openwebrx.section_for(c).profiles
@@ -183,10 +263,52 @@ def test_aprs_frequency_by_country(country, hz):
         assert regions.aprs_hz(conf(regions=[itu], licence={"country": country})) == hz
 
 
+@pytest.mark.parametrize(
+    "sections, want",
+    [
+        ({}, (None, 50)),
+        ({"licence": {"country": "CH"}}, ("CH", 50)),
+        ({"licence": {"country": "US"}}, ("US", 75)),
+        ({"licence": {"country": "BR"}}, ("BR", 50)),
+        ({"licence": {"country": "KR"}}, ("KR", 75)),
+        ({"licence": {"country": "JP"}}, ("JP", 50)),
+        ({"regions": ["ITU2"], "licence": {"country": "CH"}}, ("ITU2", 75)),
+        ({"regions": ["ITU3"]}, ("ITU3", 50)),
+        ({"regions": ["nowhere"]}, (None, 50)),
+    ],
+)
+def test_what_the_receivers_are_told(sections, want):
+    got = regions.receiving(conf(**sections))
+    assert (got["country"], got["deemphasis_us"]) == want
+
+
+@pytest.mark.parametrize(
+    "sections, tau, rbds",
+    [
+        ({}, None, None),
+        ({"regions": ["CH"]}, None, None),
+        ({"regions": ["US"]}, 75e-6, True),
+        ({"licence": {"country": "MX"}}, 75e-6, True),
+        ({"licence": {"country": "UY"}}, 75e-6, None),  # the treble, not the programme types
+        ({"licence": {"country": "KR"}}, 75e-6, None),
+    ],
+)
+def test_openwebrx_gets_the_treble_and_the_rds_only_where_they_are_not_its_own(sections, tau, rbds):
+    """OpenWebRX+ calls an American rock station "Education": programme type 5 is that in
+    Europe and "Rock" in the USA."""
+    fm = {"device": "d", "run": "openwebrx", "profiles": ["fm"]}
+    raw = {"devices": {"d": {"match": {"driver": "rtlsdr"}}}, "stations": {"s": fm}}
+    c = cfg.parse({**raw, **sections})
+    entry, _ = openwebrx.render_device(
+        c.stations["s"], c.devices["d"], None, openwebrx.section_for(c)
+    )
+    assert entry.get("wfm_deemphasis_tau") == tau and entry.get("wfm_rds_rbds") is rbds
+
+
 def test_region_3_and_visitors():
     p = openwebrx.section_for(conf(licence={"country": "AU"})).profiles
     assert p["2m"].high == 148_000_000 and p["80m"].high == 3_900_000 and "4m" not in p
-    assert "pmr446" in p  # sold in parts of Asia
+    assert "pmr446" not in p  # UHF CB there; parts of Asia have it (test_region_countries.py)
     # The first region decides, not the licence: a Swiss operator in Canada or at home.
     away = conf(regions=["ITU2"], licence={"country": "CH"})
     assert regions.plan(away).itu_region == 2 and regions.aprs_hz(away) == 144_390_000
@@ -225,6 +347,7 @@ def test_a_wrong_region_does_not_stop_the_status_page():
         ("code: X\nname: Y\nitu_region: one", "malformed"),
         ("code: X\nname: Y\naprs: {default: often}", "malformed"),
         ("code: X\nname: Y\nfeatures: {ism: {colour: red}}", "malformed.*colour"),
+        ("code: X\nname: Y\ndeemphasis: {default: 60}", "malformed.*50 or 75"),
         ("code: [", "while parsing|expected"),
     ],
 )
@@ -241,6 +364,10 @@ def test_licence():
     )
     with pytest.raises(cfg.ConfigError, match="licence"):
         regions.licence(conf(licence={"callsign": "X"}))
+    assert regions.licence_notes(conf(licence={"country": "AT", "class": 4})) == []
+    assert regions.licence_notes(conf(licence={"country": "CH", "class": "CH-HB3"})) == []
+    (note,) = regions.licence_notes(conf(licence={"country": "CH", "class": "--force"}))
+    assert "class is a short name" in note
     # Any ISO code; YAML reads a bare NO as false.
     norway = conf(**yaml.safe_load("licence: {country: NO, callsign: LA1ABC}"))
     assert regions.licence(norway)["country"] == "NO"
@@ -310,6 +437,13 @@ def test_licence_notes():
         ("KP4ABC", "", {"regions": ["US"], "licence": {"country": "US", "callsign": "KP4ABC"}}),
         ("VE3ABC", "", {"regions": ["ITU2"], "licence": {"country": "CA", "callsign": "VE3ABC"}}),
         ("SP1ABC", "", {"licence": {"country": "PL", "callsign": "SP1ABC"}}),
+        # A country with transmit rules in sdrdsp and no receive region here.
+        ("HB0ABC", "", {"licence": {"country": "LI", "callsign": "HB0ABC"}}),
+        ("ON4ABC", "", {"licence": {"country": "BE", "callsign": "ON4ABC"}}),
+        ("PA1ABC", "", {"licence": {"country": "NL", "callsign": "PA1ABC"}}),
+        ("", "lu", {"licence": {"country": "LU"}}),
+        ("VO1ABC", "", {"regions": ["ITU2"], "licence": {"country": "CA", "callsign": "VO1ABC"}}),
+        ("VK2ABC", "", {"regions": ["ITU3"], "licence": {"country": "AU", "callsign": "VK2ABC"}}),
         ("", "jp", {"regions": ["ITU3"], "licence": {"country": "JP"}}),
         ("DL1ABC", "CH", {"regions": ["CH"], "licence": {"country": "CH", "callsign": "DL1ABC"}}),
     ],
@@ -370,7 +504,9 @@ def test_extension_and_api():
         health.check = orig
     assert [r["code"] for r in data["active"]] == ["CH", "FR"]
     assert data["active"][1]["links"][0]["name"] == "ANFR"
-    assert data["plan"] == {"country": "CH", "itu_region": 1}
+    plan = data["plan"]
+    assert (plan["country"], plan["itu_region"], plan["origin"]) == ("CH", 1, "regions")
+    assert "Switzerland (CH)" in plan["now"] and not plan["after_restart"]
 
 
 def test_cli(tmp_path, example_config_path):

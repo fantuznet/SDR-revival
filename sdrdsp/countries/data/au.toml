@@ -1,0 +1,261 @@
+# Australia: amateur bands and visitors. Written in own words from the sources below.
+# Bands, widths and power: tables A, B and C of the class licence. It gives a peak power for single sideband and a lower
+# mean power for everything else. A steady carrier has the same mean and peak, so the lower figure stands in `power` as PEP.
+# Status: the class licence does not give it. It comes from the spectrum plan of 2021, whose columns ran together in the text
+# that could be read.
+# 7200 to 7300 kHz is outside the amateur bands of ITU Region 3, and the class licence grants it all the same.
+# Not here:
+# - 1800 to 1875 kHz and everything from 24 GHz up: in table C, but their status in the plan could not be read for sure.
+# - 3400 to 3600 MHz: closed in large areas, which the box cannot tell.
+# - The external territories (Norfolk Island, Christmas Island, Cocos Islands, Antarctica): they have prefixes of their own.
+# No transmitting in the Radio Quiet Zone in Western Australia. The box does not know its outline.
+code = "AU"
+name = "Australia"
+itu_region = 3
+covers = ["AU"]
+regulator = "ACMA (Australian Communications and Media Authority)"
+checked = 2026-12-26
+
+[[source]]
+about = "bands, widths, power (tables A, B, C), visitors (sections 8 and 12), stations without an operator (13), closed areas (18)"
+title = "Radiocommunications (Amateur Stations) Class Licence 2023, F2023L01648"
+url = "https://legislation.gov.au/F2023L01648/asmade/2023-12-12/text/original/pdf"
+date = 2023-12-12
+reuse = "public legal act"
+
+[[source]]
+about = "status of the bands"
+title = "Australian Radiofrequency Spectrum Plan 2021, F2021L00617"
+url = "https://www.legislation.gov.au/F2021L00617/asmade/2021-05-24/text/original/epub/OEBPS/document_1/document_1.html"
+date = 2021-05-24
+reuse = "public legal act"
+
+[[source]]
+about = "which foreign licences count as which Australian class, 365 days"
+title = "ACMA: Overseas amateurs visiting Australia"
+url = "https://www.acma.gov.au/overseas-amateurs-visiting-australia"
+date = 2026-12-26
+reuse = "facts only, own words"
+
+[[source]]
+about = "repeaters and beacons need a licence of their own"
+title = "ACMA: Amateur class licence"
+url = "https://www.acma.gov.au/amateur-class-licence"
+date = 2026-12-26
+reuse = "facts only, own words"
+
+[[source]]
+about = "visitors with a full licence: VK, as Advanced"
+title = "CEPT Recommendation T/R 61-01"
+url = "https://docdb.cept.org/download/4541"
+date = 2024-10-18
+reuse = "public CEPT document, facts only"
+
+[[licence]]
+id = "ADVANCED"
+name = "Advanced qualification"
+cept = "full"
+match = 'AX|V[H-NZ]'
+
+[[licence]]
+id = "STANDARD"
+name = "Standard qualification"
+cept = "none"
+match = 'AX|V[H-NZ]'
+
+[[licence]]
+id = "FOUNDATION"
+name = "Foundation qualification"
+cept = "none"
+match = 'AX|V[H-NZ]'
+
+[[visitor]]
+cept = "full"
+as = "ADVANCED"
+prefix = "VK"
+note = "Up to 365 days without a break, for people who do not live in Australia. Not in the Radio Quiet Zone in Western Australia."
+
+[unattended]
+notice = false
+rule = "A station may run by itself only under automatic or computer control, with a timer that switches it off when a fault keeps it on the air for more than 10 minutes. Repeaters and beacons need an apparatus licence of their own."
+url = "https://legislation.gov.au/F2023L01648/asmade/2023-12-12/text/original/pdf"
+
+[[band]]
+name = "2200 m"
+low = "135.7k"
+high = "137.8k"
+status = "secondary"
+power = {ADVANCED = "1 W EIRP"}
+width = "2.1k"
+
+[[band]]
+name = "630 m"
+low = "472k"
+high = "479k"
+status = "secondary"
+power = {ADVANCED = "5 W EIRP"}
+width = "3k"
+
+[[band]]
+name = "80 m"
+low = "3500k"
+high = "3700k"
+status = "primary"
+power = {ADVANCED = "120 W PEP", STANDARD = "30 W PEP", FOUNDATION = "10 W PEP"}
+note = "Signals wider than 8 kHz: at most 1 W in each 100 kHz. In single sideband 400 W PEP for Advanced and 100 W PEP for Standard."
+
+[[band]]
+name = "80 m"
+low = "3776k"
+high = "3800k"
+status = "primary"
+power = {ADVANCED = "120 W PEP"}
+width = "8k"
+note = "In single sideband 400 W PEP."
+
+[[band]]
+name = "40 m"
+low = "7000k"
+high = "7100k"
+status = "primary"
+power = {ADVANCED = "120 W PEP", STANDARD = "30 W PEP", FOUNDATION = "10 W PEP"}
+note = "Signals wider than 8 kHz: at most 1 W in each 100 kHz. In single sideband 400 W PEP for Advanced and 100 W PEP for Standard."
+
+[[band]]
+name = "40 m"
+low = "7100k"
+high = "7300k"
+status = "secondary"
+power = {ADVANCED = "120 W PEP", STANDARD = "30 W PEP", FOUNDATION = "10 W PEP"}
+width = "8k"
+note = "In single sideband 400 W PEP for Advanced and 100 W PEP for Standard."
+
+[[band]]
+name = "30 m"
+low = "10100k"
+high = "10150k"
+status = "secondary"
+power = {ADVANCED = "120 W PEP"}
+width = "8k"
+note = "In single sideband 400 W PEP."
+
+[[band]]
+name = "20 m"
+low = "14000k"
+high = "14350k"
+status = "primary"
+power = {ADVANCED = "120 W PEP", STANDARD = "30 W PEP"}
+note = "Signals wider than 8 kHz: at most 1 W in each 100 kHz. In single sideband 400 W PEP for Advanced and 100 W PEP for Standard."
+
+[[band]]
+name = "17 m"
+low = "18068k"
+high = "18168k"
+status = "primary"
+power = {ADVANCED = "120 W PEP"}
+note = "Signals wider than 8 kHz: at most 1 W in each 100 kHz. In single sideband 400 W PEP."
+
+[[band]]
+name = "15 m"
+low = "21000k"
+high = "21450k"
+status = "primary"
+power = {ADVANCED = "120 W PEP", STANDARD = "30 W PEP", FOUNDATION = "10 W PEP"}
+note = "Signals wider than 8 kHz: at most 1 W in each 100 kHz. In single sideband 400 W PEP for Advanced and 100 W PEP for Standard."
+
+[[band]]
+name = "12 m"
+low = "24890k"
+high = "24990k"
+status = "primary"
+power = {ADVANCED = "120 W PEP"}
+note = "Signals wider than 8 kHz: at most 1 W in each 100 kHz. In single sideband 400 W PEP."
+
+[[band]]
+name = "10 m"
+low = "28M"
+high = "29.7M"
+status = "primary"
+power = {ADVANCED = "120 W PEP", STANDARD = "30 W PEP", FOUNDATION = "10 W PEP"}
+note = "Signals wider than 16 kHz: at most 1 W in each 100 kHz. In single sideband 400 W PEP for Advanced and 100 W PEP for Standard."
+
+[[band]]
+name = "6 m"
+low = "50M"
+high = "52M"
+status = "secondary"
+power = {ADVANCED = "120 W PEP", STANDARD = "30 W PEP"}
+width = "100k"
+note = "In single sideband 400 W PEP for Advanced and 100 W PEP for Standard."
+
+[[band]]
+name = "6 m"
+low = "52M"
+high = "54M"
+status = "primary"
+power = {ADVANCED = "120 W PEP", STANDARD = "30 W PEP"}
+note = "In single sideband 400 W PEP for Advanced and 100 W PEP for Standard."
+
+[[band]]
+name = "2 m"
+low = "144M"
+high = "148M"
+status = "primary"
+power = {ADVANCED = "120 W PEP", STANDARD = "30 W PEP", FOUNDATION = "10 W PEP"}
+note = "In single sideband 400 W PEP for Advanced and 100 W PEP for Standard."
+
+[[band]]
+name = "70 cm"
+low = "430M"
+high = "450M"
+status = "secondary"
+power = {ADVANCED = "120 W PEP", STANDARD = "30 W PEP", FOUNDATION = "10 W PEP"}
+note = "In single sideband 400 W PEP for Advanced and 100 W PEP for Standard."
+
+[[band]]
+name = "23 cm"
+low = "1240M"
+high = "1300M"
+status = "secondary"
+power = {ADVANCED = "120 W PEP", STANDARD = "30 W PEP"}
+note = "In single sideband 400 W PEP for Advanced and 100 W PEP for Standard."
+
+[[band]]
+name = "13 cm"
+low = "2300M"
+high = "2302M"
+status = "secondary"
+power = {ADVANCED = "120 W PEP"}
+note = "In single sideband 400 W PEP."
+
+[[band]]
+name = "13 cm"
+low = "2400M"
+high = "2450M"
+status = "secondary"
+power = {ADVANCED = "120 W PEP", STANDARD = "30 W PEP"}
+note = "In single sideband 400 W PEP for Advanced and 100 W PEP for Standard."
+
+[[band]]
+name = "9 cm"
+low = "3300M"
+high = "3400M"
+status = "secondary"
+power = {ADVANCED = "120 W PEP"}
+note = "In single sideband 400 W PEP."
+
+[[band]]
+name = "6 cm"
+low = "5650M"
+high = "5850M"
+status = "secondary"
+power = {ADVANCED = "120 W PEP", STANDARD = "30 W PEP"}
+note = "In single sideband 400 W PEP for Advanced and 100 W PEP for Standard."
+
+[[band]]
+name = "3 cm"
+low = "10G"
+high = "10.5G"
+status = "secondary"
+power = {ADVANCED = "120 W PEP"}
+note = "In single sideband 400 W PEP."

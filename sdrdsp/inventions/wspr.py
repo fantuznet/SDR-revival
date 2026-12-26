@@ -78,16 +78,16 @@ def parse_all_wspr(line: str, rx_call: str = "", rx_loc: str = "") -> dict | Non
     else:
         return None
     for j in range(len(cands) - 2):
-        if (
-            CALL.match(cands[j])
-            and GRID.match(cands[j + 1])
-            and re.fullmatch(r"\d{1,2}", cands[j + 2])
-        ):
+        # A compound call or a locator of six characters takes two messages: the
+        # second carries a hash of the call, which wsprd writes as "<PJ4/K1ABC>",
+        # or as "<...>" when it has not heard the first.
+        call = cands[j].strip("<>")
+        if CALL.match(call) and GRID.match(cands[j + 1]) and re.fullmatch(r"\d{1,2}", cands[j + 2]):
             return {
                 "time": when,
                 "snr": snr,
                 "mhz": freq,
-                "tx_call": cands[j],
+                "tx_call": call,
                 "tx_loc": cands[j + 1],
                 "dbm": int(cands[j + 2]),
                 "rx_call": rx_call,

@@ -161,7 +161,9 @@ fixed slices: `{device: nesdr, run: sdrdsp, command: netwatch, slices: ["tetra:4
 
 Default sample rates are 2.4 MS/s (RTL-SDR), 2.5 (Airspy R2), 4 (HackRF) and
 5 (bladeRF). A computer that cannot keep up skips samples between blocks instead of
-falling behind.
+falling behind. Each line carries `overflows`, the number of times the radio's driver
+reported lost samples inside the decoded blocks since the start: above 0, a call can
+be missing ([monitoring.md](monitoring.md#lost-samples)).
 
 ## API
 

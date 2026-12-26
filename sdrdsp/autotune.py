@@ -61,7 +61,7 @@ import time
 
 import numpy as np
 
-from . import gainenv
+from . import gainenv, streamloss
 from .spectrum import MAX_BINS, MIN_BINS, confirm_rate, enbw_bins, levels
 
 NFFT = 1024
@@ -263,6 +263,7 @@ class SoapyCapture:
         self.stream = self.dev.setupStream(self.rx, soapy.SOAPY_SDR_CF32)
         self.mtu = int(self.dev.getStreamMTU(self.stream))
         self.dev.activateStream(self.stream)
+        self.loss = streamloss.Loss()  # in the captures that are measured
 
     def tune(self, freq: float) -> None:
         self.dev.setFrequency(self.rx, 0, freq)
@@ -288,6 +289,8 @@ class SoapyCapture:
                 if keep:
                     out.append(buf[: sr.ret].copy())
                 have += sr.ret
+            if keep and streamloss.told(sr):
+                self.loss.overflow(time.monotonic())
         if not keep:
             return np.zeros(0, np.complex64)
         if not out:
@@ -585,6 +588,15 @@ def cmd_autotune(args) -> int:
     finally:
         radio.close()
     res.update(device=args.device, freq=freq, rate=rate)
+    loss = getattr(radio, "loss", None)  # none in a simulated one
+    if loss is not None:
+        res["overflows"] = loss.overflows
+        if loss.any:
+            res["warnings"].append(
+                f"the radio lost samples {loss.overflows} time{'s' * (loss.overflows != 1)} "
+                "during the test: a short signal "
+                "can be missing from the levels. Test again with less running on this computer"
+            )
     print(json.dumps(res), flush=True)
     return 0
 

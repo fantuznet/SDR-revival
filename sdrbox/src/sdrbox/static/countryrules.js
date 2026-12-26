@@ -19,6 +19,7 @@
       <p class="small" id="cr-there" style="margin:8px 0"></p>
       <div style="max-height:420px;overflow:auto;overflow-wrap:break-word"><table id="cr-table" aria-label="Amateur bands here and there"></table></div>
       <div class="muted small" id="cr-empty"></div>
+      <ul class="small" id="cr-coming" aria-label="Limits that change on a date" style="margin:8px 0 0"></ul>
       <div id="cr-channels" hidden>
         <h3 style="margin:16px 0 4px">Calling and emergency frequencies <span class="muted small" id="cr-ch-where"></span></h3>
         <div style="max-height:420px;overflow:auto;overflow-wrap:break-word" tabindex="0" role="region" aria-label="Calling and emergency frequencies"><table id="cr-ch-table"></table></div>
@@ -154,22 +155,32 @@
     const r = res.rules, here = $("here"), warn = $("warn");
     here.replaceChildren(); warn.replaceChildren();
     if (!r) return;
-    const place = r.where?.country ? r.where.name : r.where ? "At sea" : `${r.home_name} (home)`;
+    const place = r.where?.country ? (r.where.area_name && r.visiting ? `${r.where.area_name}, ` : "") + r.where.name : r.where ? "At sea" : `${r.home_name} (home)`;
     here.append(strong(place), r.locator ? `, ${r.locator}` : "", ` · licence ${r.licence} (${r.licence_name})`);
     if (r.allowed) here.append(" · on the air as ", strong(call(r.prefix, r.needs_district, r.prefixes)));
     if (r.visitor_note) warn.append(`${r.visitor_note} Only what your licence at home and ${place} both allow can be sent.`);
     const notes = [];
     if (!r.allowed) notes.push(`No transmitting here: ${r.why}.`);
     if (!res.has_location) notes.push("No position is set, so the box takes itself to be at home. Set it under Ham info or on the Overview, Location.");
+    if (r.allowed && r.prefixes?.length > 1) notes.push(`A border inside ${r.where.name} is less than ${units.dist(5)} away: ${r.prefixes.map((p) => `${p}/`).join(" and ")} are both right here. abroad_as in the stations file picks one.`);
     if (r.where?.also?.length) notes.push(`The border is too near to tell the sides apart: only what ${[place, ...r.where.also].join(" and ")} allow can be sent.`);
-    if (r.fix?.elsewhere) notes.push(`The GPS says the box is in ${r.fix.name}, but its saved position is in ${place}. Save the new position before you transmit.`);
+    const gps = r.gps, day = (t) => new Date(t * 1000).toLocaleString();
+    if (gps?.refused) notes.push(`No transmitting now: ${units.words(gps.refused)}.`);
+    else if (gps?.dismissed) notes.push(`The GPS puts the box in ${gps.name}. That position was dismissed on ${day(gps.dismissed.time)} (${gps.dismissed.who || "nobody named"}), so the rules are those of ${place}.`);
+    else if (gps?.elsewhere) notes.push(`On ${day(gps.time)} the GPS put the box in ${gps.name}, but the rules here are those of ${place}. That is too long ago to stop transmitting: check the position before you do.`);
     if (res.licence_country && res.licence_country !== r.home) notes.push(`The stations file says licence country ${res.licence_country}, the transmit band file ${r.licence}.`);
+    if (r.clock) notes.push(r.clock);
     for (const n of notes) {
       const p = document.createElement("p");
       p.style.cssText = "margin:6px 0;color:var(--warn)";
       p.textContent = n;
       warn.append(p);
     }
+    $("coming").replaceChildren(...(r.coming || []).map((c) => {
+      const li = document.createElement("li");
+      li.textContent = `From ${c.from}: ${range(c.low, c.high)} (${c.name}), ${side({modes: [0, 1, 2], ...c})}`;
+      return li;
+    }));
     compare(r);
     channels(r);
     $("unattended").textContent = r.rules?.unattended?.rule || "Nothing known for this country.";

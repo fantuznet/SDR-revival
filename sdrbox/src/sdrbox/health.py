@@ -12,6 +12,7 @@ import datetime as dt
 from dataclasses import dataclass
 from pathlib import Path
 
+from . import names
 from .manager import Manager
 
 
@@ -67,6 +68,7 @@ def check(manager: Manager) -> list[Result]:
         results.append(
             Result(d["key"], "configured", "WARN", "plugged in but not in stations file")
         )
+    results.extend(names.health(manager.config))
     # Checks added by features (dropped samples, USB errors, disk space, ...).
     for extra in getattr(manager, "health_checks", ()):
         try:

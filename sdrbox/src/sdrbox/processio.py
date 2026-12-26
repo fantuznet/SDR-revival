@@ -22,6 +22,9 @@ from . import oscompat
 
 READ_CHUNK = 64 * 1024
 PIPE_POLL_SECONDS = 0.05
+# A pipe holds a few kB on Windows, and a child that is busy fills it again at once.
+# Waiting a full poll after each read would hold it to some 100 kB/s.
+PIPE_REFILL_SECONDS = 0.002
 PIPE_DRAIN_GRACE = 0.5
 # A reader that detected overflow can already be stopping the tree on Windows.
 PIPE_CANCEL_GRACE = PIPE_DRAIN_GRACE + (oscompat.TASKKILL_TIMEOUT if oscompat.WINDOWS else 0)
@@ -88,13 +91,17 @@ def _pipe_chunks(
         import msvcrt
 
         handle = msvcrt.get_osfhandle(fd)
+        emptied = float("-inf")  # perf_counter: monotonic() ticks every 16 ms there
         while not cancel.is_set():
             if on_poll:
                 on_poll()
             try:
                 available = _winapi.PeekNamedPipe(handle)[0]
                 if not available:
-                    cancel.wait(PIPE_POLL_SECONDS)
+                    if time.perf_counter() - emptied < PIPE_REFILL_SECONDS:
+                        time.sleep(0)
+                    else:
+                        cancel.wait(PIPE_POLL_SECONDS)
                     continue
                 chunk = os.read(fd, min(available, chunk_size))
             except BrokenPipeError:
@@ -102,6 +109,7 @@ def _pipe_chunks(
             if not chunk:
                 return
             yield chunk
+            emptied = time.perf_counter()
         return
 
     import select
@@ -124,6 +132,7 @@ def bounded_output_lines(
     chunk_size: int = READ_CHUNK,
     *,
     on_poll: Callable[[], None] | None = None,
+    marks: bytes = b"",
 ) -> Iterator[str]:
     """Yield newline-stripped UTF-8 lines without an unbounded ``readline``.
 
@@ -131,6 +140,8 @@ def bounded_output_lines(
     helper usable with small test doubles and third-party ``Popen`` wrappers.
     A final unterminated line is yielded; invalid UTF-8 is replaced.
     With on_poll the owner can check a deadline even on an idle pipe.
+    With marks (streamloss.py) a line that holds nothing but these bytes, an
+    "O" among them, is passed on once the pipe is empty: nobody ever ends it.
     """
     if maximum < 0 or chunk_size <= 0:
         raise ValueError("output limits must be positive")
@@ -168,6 +179,9 @@ def bounded_output_lines(
             yield decoded(pending)
             pending.clear()
             start = newline + 1
+        if marks and len(chunk) < chunk_size and b"O" in pending and not pending.strip(marks):
+            yield decoded(pending)
+            pending.clear()
     if pending:
         yield decoded(pending)
 

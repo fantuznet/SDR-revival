@@ -135,10 +135,32 @@ class Channelizer(gr.hier_block2):
         self.xlate.set_center_freq(offset)
 
 
-class Demodulator(gr.hier_block2):
-    """Channel (at MODES[mode] rate) -> 48 kHz float audio."""
+FM_DEVIATION = 75e3  # broadcast FM
+DEEMPHASIS = 50e-6  # Europe and most of the world; 75e-6 in the Americas (localbands.py)
 
-    def __init__(self, mode, squelch_db=None, volume=1.0, deemph=True):
+
+def wfm_chain(rate, tau=DEEMPHASIS):
+    """Broadcast FM, mono: the three blocks of GNU Radio's analog.wfm_rcv.
+
+    wfm_rcv has no setting for the de-emphasis and always uses 75 us, which
+    takes 3 dB too much off the treble of a station that sends with 50 us.
+    """
+    low_pass = filter.firdes.low_pass(
+        1.0, rate, AUDIO_RATE / 2 - AUDIO_RATE / 32, AUDIO_RATE / 32, window.WIN_HAMMING
+    )
+    return [
+        analog.quadrature_demod_cf(rate / (2 * math.pi * FM_DEVIATION)),
+        filter.fir_filter_fff(rate // AUDIO_RATE, low_pass),
+        analog.fm_deemph(AUDIO_RATE, tau=tau),
+    ]
+
+
+class Demodulator(gr.hier_block2):
+    """Channel (at MODES[mode] rate) -> 48 kHz float audio.
+
+    deemphasis: time constant in seconds for wbfm. Narrow FM keeps its usual 75 us."""
+
+    def __init__(self, mode, squelch_db=None, volume=1.0, deemph=True, deemphasis=DEEMPHASIS):
         gr.hier_block2.__init__(
             self,
             f"demod_{mode}",
@@ -152,7 +174,7 @@ class Demodulator(gr.hier_block2):
             self.squelch = analog.pwr_squelch_cc(squelch_db, 1e-3, 0, False)
             chain.append(self.squelch)
         if mode == "wbfm":
-            chain.append(analog.wfm_rcv(quad_rate=rate, audio_decimation=rate // AUDIO_RATE))
+            chain += wfm_chain(rate, deemphasis)
         elif mode == "nbfm":
             # Hams in Region 1 use 12.5 kHz channels, about 2.5 kHz deviation.
             chain.append(
@@ -183,8 +205,10 @@ class Demodulator(gr.hier_block2):
 class Receiver(gr.hier_block2):
     """Channelizer + Demodulator: wide IQ in, 48 kHz audio out."""
 
-    def __init__(self, in_rate, offset, mode, squelch_db=None, volume=1.0, probe=None):
-        """probe: optional complex sink fed with the channel (e.g. an EventProbe)."""
+    def __init__(self, in_rate, offset, mode, squelch_db=None, volume=1.0, probe=None,
+                 deemphasis=DEEMPHASIS):  # fmt: skip
+        """probe: optional complex sink fed with the channel (e.g. an EventProbe).
+        deemphasis: of broadcast FM, in seconds."""
         gr.hier_block2.__init__(
             self,
             f"rx_{mode}",
@@ -193,7 +217,7 @@ class Receiver(gr.hier_block2):
         )
         chan_rate, cutoff, _ = MODES[mode]
         self.chan = Channelizer(in_rate, offset, chan_rate, cutoff)
-        self.demod = Demodulator(mode, squelch_db, volume)
+        self.demod = Demodulator(mode, squelch_db, volume, deemphasis=deemphasis)
         # Signal level of the channel, for meters and logs (dBFS ≈ 10·log10(level)).
         self.level = analog.probe_avg_mag_sqrd_c(0, 2e-4)
         self.connect(self, self.chan, self.demod, self)

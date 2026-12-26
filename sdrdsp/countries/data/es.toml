@@ -1,6 +1,8 @@
 # Spain: amateur bands and visitors. Written in own words from the sources below.
 # Power: the regulation gives a figure for each band and allows half of it where the
 # amateur service is secondary (Annex I, 3.2). `power` has the halved figure there.
+# Width: the figures of the radio interfaces IR-46 to IR-57, 6 kHz up to 30 MHz and 16 kHz on 2 m and 70 cm. They are older
+# than 1810 to 1830 and 7100 to 7200 kHz as amateur bands; the same 6 kHz are taken there. The regulation itself names none.
 # Not here, because a permit of one's own or a passing permission is needed:
 # - 2300 to 2316, 2332 to 2450, 5650 to 5700, 5720 to 5760, 5762 to 5850 MHz and
 #   24.05 to 24.25 GHz: only with a special authorisation.
@@ -12,6 +14,8 @@
 #   (-39 dBW EIRP) that nothing useful is left.
 # - 81 to 81.5, 122.25 to 123, 134 to 141 and 241 to 250 GHz: no official Spanish text with
 #   their status was read.
+# The Spanish notes of the 2026 table (UN-122 for 23 cm, UN-132 for 70 MHz) are still to be compared with this file: the
+# text offered for reading ends before them. What is here is the narrower of the texts that were read.
 # One class exists since 2006. There is no Spanish novice licence.
 # Visitors with a CEPT novice licence have no automatic right: they need a temporary
 # authorisation from the ministry (up to 90 days), so there is no [[visitor]] entry for them.
@@ -37,7 +41,7 @@ date = 2015-07-09
 reuse = "public legal act"
 
 [[source]]
-about = "frequency table in force; only its front part and radio regulation notes could be read"
+about = "frequency table in force since 2026-07-18; only its front part and the radio regulation notes 5.67A, 5.80A, 5.133B and 5.166A to 5.166C could be read, not the Spanish UN notes"
 title = "Orden TDF/732/2026, Cuadro Nacional de Atribución de Frecuencias (CNAF)"
 url = "https://www.boe.es/buscar/pdf/2026/BOE-A-2026-15661-consolidado.pdf"
 date = 2026-07-17
@@ -155,6 +159,7 @@ low = "1810k"
 high = "1830k"
 status = "secondary"
 power = {HAREC = "500 W PEP"}
+width = "6k"
 
 [[band]]
 name = "160 m"
@@ -162,6 +167,7 @@ low = "1830k"
 high = "1850k"
 status = "primary"
 power = {HAREC = "1000 W PEP"}
+width = "6k"
 
 [[band]]
 name = "80 m"
@@ -169,6 +175,7 @@ low = "3500k"
 high = "3800k"
 status = "primary"
 power = {HAREC = "1000 W PEP"}
+width = "6k"
 
 [[band]]
 name = "60 m"
@@ -183,6 +190,7 @@ low = "7000k"
 high = "7200k"
 status = "primary"
 power = {HAREC = "1000 W PEP"}
+width = "6k"
 
 [[band]]
 name = "30 m"
@@ -190,6 +198,7 @@ low = "10100k"
 high = "10150k"
 status = "secondary"
 power = {HAREC = "500 W PEP"}
+width = "6k"
 
 [[band]]
 name = "20 m"
@@ -197,6 +206,7 @@ low = "14000k"
 high = "14350k"
 status = "primary"
 power = {HAREC = "1000 W PEP"}
+width = "6k"
 
 [[band]]
 name = "17 m"
@@ -204,6 +214,7 @@ low = "18068k"
 high = "18168k"
 status = "primary"
 power = {HAREC = "1000 W PEP"}
+width = "6k"
 
 [[band]]
 name = "15 m"
@@ -211,6 +222,7 @@ low = "21000k"
 high = "21450k"
 status = "primary"
 power = {HAREC = "1000 W PEP"}
+width = "6k"
 
 [[band]]
 name = "12 m"
@@ -218,6 +230,7 @@ low = "24890k"
 high = "24990k"
 status = "primary"
 power = {HAREC = "1000 W PEP"}
+width = "6k"
 
 [[band]]
 name = "10 m"
@@ -225,6 +238,7 @@ low = "28M"
 high = "29.7M"
 status = "primary"
 power = {HAREC = "1000 W PEP"}
+width = "6k"
 
 [[band]]
 name = "6 m"
@@ -248,6 +262,7 @@ low = "144M"
 high = "146M"
 status = "primary"
 power = {HAREC = "600 W PEP"}
+width = "16k"
 note = "1000 W for moonbounce and meteor scatter outside towns."
 
 [[band]]
@@ -256,6 +271,7 @@ low = "430M"
 high = "440M"
 status = "primary"
 power = {HAREC = "300 W PEP"}
+width = "16k"
 note = "1000 W for moonbounce and meteor scatter outside towns. Other radio equipment may interfere from 433.05 to 434.79 MHz."
 
 [[band]]

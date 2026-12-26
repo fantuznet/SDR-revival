@@ -67,12 +67,45 @@ def test_american_codes_follow_from_the_call_sign():
     # 1C00 as AF1C, and 3000 needs both.
     calls = {code: call for call in ("KACR", "KEOE", "KMDC") if (code := rds.call_code(call))}
     assert calls == {"A145": "KACR", "AF1C": "KEOE", "AFA3": "KMDC"}
-    assert rds.call_code("KEX") is None  # three letters: a table of their own
-    assert rds.call_code("K215ZZ") is None and rds.call_code("CBL-FM") is None
+    # Three letters have a table of their own.
+    assert rds.call_code("KEX") == "9950" and rds.call_code("WMC-FM") == "999E"
+    assert rds.call_code("K215ZZ") is None and rds.call_code("KXY") is None
     assert [rds.american_country(c) for c in ("21C7", "C123", "F001", "0001")] == [
         ["US"], ["CA"], ["MX"], [],
     ]  # fmt: skip
     assert len(rds.AMERICAN_TYPES) == len(rds.TYPES) == len(set(rds.TYPES)) == 32
+
+
+def test_canadian_codes_follow_from_the_call_sign():
+    # Codes that stations send, as listeners noted them (db.wtfda.org, December 2026).
+    heard = {
+        "CKKL-FM": "CD1F", "CIDR-FM": "C6E5", "CJOC-FM": "CAC1", "CKEC-FM": "CC73",
+        "CKZM-FM": "CEB6", "CKCN-FM": "CC48", "CIMG-FM": "C7CE", "CFGW-FM": "C1BA",
+        "CFXE-FM": "C375", "CIRX-FM": "C867", "CHNW-FM": "C539",
+    }  # fmt: skip
+    assert {call: rds.call_code(call) for call in heard} == heard
+    # The first and the last, and the two calls of Newfoundland.
+    calls = {"CFA": "C101", "CFAA": "C102", "CKZZ": "CEC3", "VOCM-FM": "CEC5"}
+    assert {call: rds.call_code(call) for call in calls} == calls
+    # The CBC's stations send the code of their network. Calls with a number have none.
+    assert rds.call_code("CBL-FM") is None and rds.call_code("CF12") is None
+    abc = "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+    every = [rds.call_code(p + a + b) for p in rds.CANADIAN_CALLS for a in abc for b in ["", *abc]]
+    assert len(set(every)) == len(every) == 3510 and not any(c.endswith("00") for c in every)
+
+
+def test_networks_of_the_cbc_are_canadian():
+    codes = ("B202", "B309", "AC12", "AFC1")
+    assert [rds.american_country(c) for c in codes] == [["CA"]] * 4
+    assert rds.american_country("B210") == rds.american_country("AF12") == ["US"]
+
+
+def test_the_extended_codes_of_the_world():
+    assert rds.country("4001", 0xF0) == ["AU"] and rds.country("9123", 0xF2) == ["JP"]
+    assert rds.country("C123", 0xA6) == ["BR"] and rds.country("E123", 0xE0) == ["ES"]
+    # Without one only Europe's are named, unless the finder knows where it is.
+    assert "AU" not in rds.country("4001", None)
+    assert (0xF0, "AU") in rds.candidates("4001") and rds.candidates("0001") == []
 
 
 def test_two_wrong_bits_in_a_row_are_repaired_but_never_make_a_code():

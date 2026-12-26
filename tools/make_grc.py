@@ -246,10 +246,29 @@ def channel_to_audio(fg, src, mode, offset_expr, rate="samp_rate", row=1, squelc
         )
         names.append("sq")
     if mode == "wbfm":
+        # The three blocks of analog_wfm_rcv, which cannot be told the de-emphasis.
+        fg.var("deemph", "50e-6", "75e-6 in most of the Americas and South Korea")
         fg.block(
-            "demod", "analog_wfm_rcv", {"quad_rate": "chan_rate", "audio_decimation": 5}, row=row
+            "demod", "analog_quadrature_demod_cf", {"gain": "chan_rate/(2*math.pi*75e3)"}, row=row
         )
-        names.append("demod")
+        fg.block(
+            "audio_filter",
+            "low_pass_filter",
+            {
+                "type": "fir_filter_fff",
+                "decim": 5,
+                "interp": 1,
+                "gain": 1,
+                "samp_rate": "chan_rate",
+                "cutoff_freq": "22.5e3",
+                "width": "1.5e3",
+                "win": "window.WIN_HAMMING",
+                "beta": 6.76,
+            },
+            row=row,
+        )
+        fg.block("deemphasis", "analog_fm_deemph", {"samp_rate": 48000, "tau": "deemph"}, row=row)
+        names += ["demod", "audio_filter", "deemphasis"]
     elif mode == "nbfm":
         fg.block(
             "demod",

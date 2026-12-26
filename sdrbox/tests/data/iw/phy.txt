@@ -1,0 +1,15 @@
+Wiphy phy0
+	wiphy index: 0
+	Band 1:
+		Frequencies:
+			* 2412.0 MHz [1] (20.0 dBm)
+			* 2472.0 MHz [13] (20.0 dBm) (no IR)
+			* 2484.0 MHz [14] (disabled)
+	Band 2:
+		Frequencies:
+			* 5180.0 MHz [36] (20.0 dBm) (no IR)
+			* 5885.0 MHz [177] (disabled)
+	Band 4:
+		Frequencies:
+			* 5955.0 MHz [1] (20.0 dBm)
+			* 7115.0 MHz [233] (disabled)

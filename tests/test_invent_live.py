@@ -188,10 +188,6 @@ def test_cli_live_list(capsys):
 
 
 def test_sdrbox_knows_the_same_live_experiments():
-    import sys
-    from pathlib import Path
-
-    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "sdrbox" / "src"))
     from sdrbox.sdrdsp_jobs import INVENT_FEED, INVENT_LIVE
 
     iq = {n: (lv.freq, lv.rate, lv.seconds) for n, lv in live.LIVE.items() if lv.kind == "iq"}

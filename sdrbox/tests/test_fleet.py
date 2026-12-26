@@ -1,5 +1,6 @@
 """One page over several boxes (sdrbox/fleet.py, fleetnode.py, tlspin.py)."""
 
+import contextlib
 import io
 import json
 import os
@@ -127,6 +128,10 @@ def test_the_key_opens_the_report_and_nothing_else(example_config_path, tmp_path
             ("POST", report),
             ("POST", "/api/fleet/box/places"),
             ("GET", "/api/fleet/box/places/"),
+            ("GET", "/api/fleet/box/messages/"),
+            ("GET", "/api/messages"),
+            ("GET", "/api/messages/export.csv"),
+            ("POST", "/api/fleet/boxes/x/messages/keep"),
             ("DELETE", report),
             ("POST", "/api/stations/explore/start"),
             ("POST", "/api/refresh"),
@@ -274,6 +279,10 @@ def test_a_key_that_ends_between_the_door_and_the_answer_is_not_a_login(
         (f"record:{KEY}", "record"),
         (f"view+record:{KEY}", "view+record"),
         (f"control+record:{KEY}", "control+record"),
+        (f"view+messages:{KEY}", "view+messages"),
+        (f"control+record+messages:{KEY}", "control+record+messages"),
+        (f"messages:{KEY}", None),
+        (f"record+messages:{KEY}", None),
         (f"view+control:{KEY}", None),
         (f"record+record:{KEY}", None),
         (KEY, None),
@@ -845,8 +854,10 @@ def test_a_first_box_and_an_unusual_layout(stations):
     stations.set_remote("attic", {"host": "a"})
     assert stations.path.read_text() == "devices: {}  # none\n\nremotes:\n  attic: {host: a}\n"
     stations.path.write_text("remotes:\n  attic:\n    host: a\n  x: b\n# end\ndevices: {}\n")
-    stations.set_remote("attic", {"host": "c"})  # written anew: comments are in the backup
-    assert stations.raw()["remotes"] == {"attic": {"host": "c"}, "x": "b"}
+    stations.set_remote("attic", {"host": "c"})
+    assert stations.path.read_text() == (
+        "remotes:\n  attic:\n    host: c\n  x: b\n# end\ndevices: {}\n"
+    )
     stations.path.write_text("remotes: {x: b}\n")
     stations.set_remote("attic", {"host": "c"})
     assert stations.raw()["remotes"] == {"x": "b", "attic": {"host": "c"}}
@@ -995,6 +1006,72 @@ def test_pair_watch_control_and_leave(node, stations, tmp_path):
     assert code == 0 and not (store / "attic.key").exists()
     assert stations.path.read_text() == STATIONS
     assert run(*here, "leave", "roof", "--store", store, "--backup-dir", tmp_path)[0] == 2
+
+
+def test_the_message_log_over_https(node, stations, tmp_path):
+    """Pair, allow the log there, want it here, and it comes."""
+    from sdrbox.store import Store
+
+    there = Store(tmp_path / "node" / "messages.db")
+    there.add_many([("ism", {"model": "S", "id": i}, time.time() - i, None) for i in range(620)])
+    node.app.state.recorder.manager.message_store = there
+    kept = ("--store", tmp_path / "etc", "--backup-dir", tmp_path)
+    here = ("--config", stations.path, "fleet")
+    assert run(*here, "join", share(node), "--name", "attic", *kept)[0] == 0
+    with contextlib.closing(Store(tmp_path / "here.db")) as store:
+        manager = SimpleNamespace(message_store=store)
+        f = fleet.Fleet(
+            fleet.read_remotes(stations.path), SimpleNamespace(manager=manager),
+            config_path=stations.path, stations=stations,
+        )  # fmt: skip
+        w = f._watchers["attic"]
+        w.look()
+        assert w.view().report["messages"] is False and store.boxes() == {}
+        assert f.keep_messages("attic", True) == (200, "")
+        assert w.view().remote.messages is True
+        w.look()
+        assert "share --messages" in w.log.view.message
+        code, text = run("fleet", "share", "--key-file", node.folder / "fleet.key", "--cert-file",
+                         node.cert, "--port", node.port, "--messages")  # fmt: skip
+        assert code == 0 and "may look, and read this box's message log" in text
+        assert (node.folder / "fleet.key").read_text().startswith("view+messages:")
+        w.look()
+        assert (w.log.view.state, w.log.view.behind) == ("behind", 120)
+        w.look()
+        assert w.log.view.state == "on" and store.boxes()["attic"]["count"] == 620
+        # Pairing again keeps the wish; leaving ends it, and what is here stays.
+        code, text = run(*here, "join", share(node), "--name", "attic", *kept)
+        assert code == 0 and "messages: true" in text
+        assert stations.raw()["remotes"]["attic"]["messages"] is True
+        assert run(*here, "leave", "attic", *kept)[0] == 0
+        f.reread()
+        assert f.boxes()[0].remote.name == "roof" and len(store.boxes()) == 1
+    there.close()
+
+
+@pytest.mark.parametrize(
+    ("asked", "role"),
+    [
+        ([], "view"),
+        (["--messages"], "view+messages"),
+        (["--control", "--messages"], "control+messages"),
+        (["--record", "--messages"], "view+record+messages"),
+        (["--control", "--record", "--messages"], "control+record+messages"),
+        (["--record-only", "--messages"], None),
+    ],
+)
+def test_what_share_allows(tmp_path, monkeypatch, asked, role):
+    monkeypatch.setattr(fleet, "pin_of_file", lambda path: PIN)
+    monkeypatch.setattr(fleet, "share_addresses", lambda host: ["192.0.2.1"])
+    key_file = tmp_path / "fleet.key"
+    code, text = run("fleet", "share", "--key-file", key_file, *asked)
+    if role is None:
+        assert code == 2 and "stands alone" in text and not key_file.exists()
+        return
+    assert code == 0 and key_file.read_text().startswith(role + ":")
+    first = text.split("\n")[0]
+    assert ("read this box's message log" in first) is ("--messages" in asked)
+    assert ("--messages" in first) is (role == "view")  # what else there is
 
 
 NODES = """

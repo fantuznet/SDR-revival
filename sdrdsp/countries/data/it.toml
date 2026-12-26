@@ -6,8 +6,9 @@
 #   Amateur-satellite only: 145.8-146 MHz (note 69 of the plan), 1260-1270 MHz, 5650-5670 MHz.
 #   No amateur row in the plan: 1810-1830 kHz, 70 MHz, 434-435, 438-440, 1245-1260, 1298-1300 MHz, 5670-5760, 5770-5830 MHz,
 #     10-10.3 GHz, 24.05-24.25 GHz.
-#   The experiment on 1810-1830 kHz, 40.66-40.70 MHz and 70.1/70.2/70.3 MHz (10 W, through the ARI) ended on 31 December 2025;
-#     no renewal was found.
+#   The experiment on 1810-1830 kHz, 40.66-40.70 MHz and three channels of 25 kHz at 70.1, 70.2 and 70.3 MHz (10 W) was renewed
+#     up to 31 December 2026, for holders of an Italian authorisation at the places named in the request, with every use entered
+#     in the ARI's register within 24 hours. That is a permission to ask for, not an open band.
 #   San Marino and the Vatican have their own rules and are not covered.
 code = "IT"
 name = "Italy"
@@ -64,6 +65,13 @@ title = "Decree of 26 January 2026, Gazzetta Ufficiale 51 of 3 March 2026"
 url = "https://www.gazzettaufficiale.it/eli/gu/2026/03/03/51/sg/pdf"
 date = 2026-01-26
 reuse = "public legal act"
+
+[[source]]
+about = "the experiment on 160 m, 8 m and 4 m, up to 31 December 2026 only"
+title = "Ministry letter on the renewed experiment, passed on by the ARI"
+url = "https://sperimentazioni.ari.it/doc/aut_sperimentazioni_70_2026.pdf"
+date = 2026-07-23
+reuse = "facts only, own words"
 
 [[source]]
 about = "visitors: prefix and national class"

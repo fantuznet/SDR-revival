@@ -317,14 +317,17 @@ def cmd_prop(args) -> int:
     lat, lon = site.resolve(args.lat, args.lon)
     start = windows._parse_time(args.start) if args.start else datetime.now(UTC)
     try:
-        chosen = getattr(args, "country", None)
-        here = windows.country_bands(chosen or countrybands.planning(site.country(), lat, lon))
+        if chosen := getattr(args, "country", None):
+            countrybands.check(chosen)
+        here = windows.country_bands(chosen or countrybands.planning(site.licence(), lat, lon))
     except ValueError as exc:
         print(f"--country: {exc}", file=sys.stderr)
         return 2
     rows = windows.plan(lat, lon, start, args.hours, _conditions(args), here.bands)
     for note in here.notes:
         print(f"note: {note}", file=sys.stderr)
+    if here.classes:
+        print(f"Bands of {' and '.join(here.names)}, {here.classes}", file=sys.stderr)
     if args.all:
         _print([w.__dict__ | {"time": w.time.isoformat()} for w in rows])
     else:

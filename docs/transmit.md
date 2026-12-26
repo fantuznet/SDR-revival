@@ -48,6 +48,31 @@ The page is off until all three of these hold:
 
 Until then the page lists what is missing. Receiving is not affected.
 
+### When the GPS puts the box elsewhere
+
+The bands, the power and the call on the air follow the saved position. If the
+last [GPS](gps.md) fix lies in another country, the page refuses to arm and to
+send, says where the GPS and the saved position are, and offers both ways out:
+
+- **Save the GPS position** when the GPS is right. This is the same as **Use as
+  station location** in the GPS panel, and needs the same permission.
+- **The GPS is wrong: dismiss it** when the box is where the saved position
+  says. sdrbox writes down when and from which address, in the audit log too.
+  The dismissal ends when the GPS moves on or the saved position changes.
+
+A position typed by hand under **Location** on the Overview works as well. On
+the box itself `sudo sdrbox tx dismiss-gps` dismisses the fix and `sudo sdrbox
+tx status` shows whether one is in the way.
+
+A fix that comes in after arming asks you to arm again, even if it agrees. One
+that contradicts the saved position while something is on the air stops it, and
+ends a beacon; the health check then warns. If the new fix cannot be compared,
+because sdrdsp gives no answer, that stops it too. Another saved position, or
+one that can no longer be read, stops what is on the air as well. A beacon then
+looks at the new place before its next turn and ends if its call or its licence
+no longer fits. How old a fix may be and what
+counts near a border is in [countries.md](countries.md#when-the-gps-says-something-else).
+
 ## What an administrator can change
 
 Everything that loosens a limit is a file only root can write, so it cannot
@@ -61,6 +86,10 @@ be changed from the browser:
 | [Beacons](#repeat-it-a-beacon) | `tx_console: beacon` in the stations file |
 | Which receivers pause | `tx_guard: guard` and `pause` in the stations file |
 | Transmit without pausing anything | `sdrdsp tx-test ... --no-guard` from a shell on the box; the page always uses the guard |
+
+The place is the exception: whoever has the dashboard login can save the
+position whose country's rules count (unless `--lock-location` forbids it), and
+dismiss a [GPS position](#when-the-gps-puts-the-box-elsewhere) that contradicts it.
 
 The callsign ID, the band check and the audit log cannot be switched off.
 
@@ -187,7 +216,7 @@ and whatever is on air.
   not exact enough for WSPR or FT8 periods.
 - **Checked every time.** Before each transmission sdrbox checks the whole
   request again: the TX switch, the token, the callsign, the band and licence
-  limits, the [calling and emergency frequencies](#calling-and-emergency-frequencies),
+  limits, the GPS, the [calling and emergency frequencies](#calling-and-emergency-frequencies),
   the gain and the radio. If one says no, the beacon ends.
 - **Receivers go first.** A recording or a [scheduled run](maintenance.md#schedules-on-a-box-left-alone) that
   the TX guard would pause is not interrupted, and neither is another
@@ -198,9 +227,12 @@ and whatever is on air.
   listens to the channel for a second (`sdrdsp listen`). If somebody is on it, the
   beacon listens again until the channel is free. After 30 seconds it leaves the
   turn out. The radio must be free, or held by a station that the transmission
-  pauses anyway: that one then pauses while the beacon listens. A radio that
-  fails to listen three times in a row ends the beacon. It hears what its antenna hears: into a dummy load that is
-  nothing, and a station behind a hill can be on the air unheard.
+  pauses anyway: that one then pauses while the beacon listens. If the radio
+  loses samples while it listens, somebody can have sent in the gap: that counts
+  as "could not listen", never as a free channel, and the turn is left out. A
+  radio that fails to listen three times in a row ends the beacon. It hears what
+  its antenna hears: into a dummy load that is nothing, and a station behind a
+  hill can be on the air unheard.
 - **Without that it cannot tell** whether somebody else is using the frequency.
   Choose a free one, and keep an ear on it.
 - **Limits.** On air a quarter of the time at most, an APRS packet every
@@ -343,9 +375,9 @@ or installed.
 
 On top of the list sits a built-in licence ceiling: the amateur
 allocations of the licence that the file names in a top-level
-`licence = "CH-HB9"` (the default when the key is missing). Austria, France,
-Germany, Great Britain, Italy, Spain, Switzerland and the USA are built in with
-their licence classes ([countries.md](countries.md)); the Swiss table is OFCOM's
+`licence = "CH-HB9"` (the default when the key is missing). 14 countries are
+built in with their licence classes ([countries.md](countries.md)); the Swiss
+table is OFCOM's
 "Art. 6 VVNF Frequency bands allocated to the radio amateur service"
 (27.10.2025, on the
 [OFCOM amateur radio pages](https://www.bakom.admin.ch/en/amateur-radio)).
@@ -362,7 +394,8 @@ Licence limits.
 In another country the station sends only what the licence and that country
 both allow, and identifies as `F/HB9XYZ`; where the country does not accept the
 licence it sends nothing. The country comes from the box's position, and after
-a move the page asks you to arm again. All of it
+a move the page asks you to arm again. In the USA the position also gives the
+digit of the call district (`W6/HB9XYZ`). All of it
 is in [countries.md](countries.md#at-home-and-abroad). The armed card shows the
 call that goes on the air and what the tables say about power, which sdrbox
 cannot measure.
@@ -378,7 +411,8 @@ notifying OFCOM) stay yours to keep.
 Every arm, refusal, transmission, stop and end is one JSON line in
 `/var/lib/sdrbox/tx-audit.jsonl`: time (UTC), event, client address, radio,
 frequency, mode, gain, amplifier, the command line, the exit code and why it
-stopped. A beacon adds a line when it starts, leaves a turn out and ends. If the log cannot be written, nothing is armed or sent. `sdrbox backup`
+stopped. A beacon adds a line when it starts, leaves a turn out and ends. A
+dismissed GPS position adds one with both positions (`gps-dismissed`). If the log cannot be written, nothing is armed or sent. `sdrbox backup`
 keeps a copy. Protect this local file and its backups as private data.
 
 The **Audit log** card requires dashboard login even when transmitting is
@@ -406,11 +440,12 @@ All need the login (cookie or `Authorization: Bearer <token>`) and POSTs the
 
 | Call | Does |
 | --- | --- |
-| `GET /api/tx/console` | state: enabled and why not, radios, modes, bands, recordings, armed request, what is on air |
+| `GET /api/tx/console` | state: enabled and why not, what the GPS says, radios, modes, bands, recordings, armed request, what is on air |
 | `POST /api/tx/arm` | `{"device": "hackrf", "mode": "cw", "freq": "432.5M", "gain": 5, "amp": false, "text": "", "aprs_text": "", "packets": 1, "recording": "<capture id>", "dummy_load": true}`; for a beacon also `"beacon": {"every": 10, "minute": 0, "hours": 2, "present": true, "listen": "nesdr"}` or `{"every": 30, "unattended": true, "days": 7, "from": "08:00", "to": "20:00"}` |
 | `POST /api/tx/fire` | `{"arm_id": "...", "confirm": "HB9GUS"}`: sends, or starts the beacon |
 | `POST /api/tx/stop` | stops what is on air and the beacon |
 | `POST /api/tx/disarm` | drops the armed request |
+| `POST /api/tx/gps/dismiss` | `{"time": <time of the fix>}` from `gps` in the state: the GPS is wrong, the saved position counts. HTTP 409 when a newer fix has come in or none is in the way |
 | `GET /api/tx/audit?limit=N` | Redacted summaries, newest first. The default is 50 lines, clamped to 1–500. |
 
 ## Trying it without radios

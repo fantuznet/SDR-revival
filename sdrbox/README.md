@@ -71,11 +71,72 @@ current file, and writes it with a timestamped backup
 `--dry-run`, `--spyverter/--no-spyverter`, `--xb200/--no-xb200`,
 `--profile auto|edge|full` (edge is automatic on a Raspberry Pi),
 `--callsign CALL` and `--country CODE` (write `licence:` and `regions:`, pick the
-APRS and ACARS frequencies), `--firstboot` (what `sdrbox-firstboot.service` runs),
-`--config FILE`. With no
+APRS and ACARS frequencies), `--new-stations` (below),
+`--firstboot` (what `sdrbox-firstboot.service` runs), `--config FILE`. When a
+position is saved, setup also suggests the
+[regions to receive in](../docs/regions.md#suggested-by-setup). With no
 radios it writes nothing ([what the dashboard shows then](../docs/dashboard.md#no-radios-found-yet)).
 Try it without hardware:
 `sdrbox --config /tmp/s.yaml setup --simulate demo`.
+
+### Running setup again
+
+Run `sudo sdrbox setup` again after plugging in another radio. It adds to the
+stations file and leaves alone what is yours:
+
+| In the file | What setup does with it |
+| --- | --- |
+| A radio | Keeps its name and all its settings: `ppm`, `bias_tee`, `clock`, `power`, `options`, a converter |
+| Its stations | Keeps them as they are, whoever made them. It adds none to a radio that has some, so a station you deleted stays deleted |
+| A radio that is new | Adds it, with the stations of the table above, under names that are free. A job that another RTL stick does already is not given twice |
+| A radio that is not plugged in | Warns, and keeps it with its stations. It goes only when you answer **n** to "Keep it?" on the terminal, never with `--yes` |
+| `licence:` | Sets `country` and `callsign`, and only with `--callsign` or `--country`. `abroad_as` stays |
+| `regions:` | Adds to the list only when you say so |
+| Every other section, the comments, the order of the lines | Leaves them as they are |
+
+What setup changes in a radio you have, always shown in the diff:
+
+- `upconverter: spyverter` and `options: xb200` follow your answer or the
+  option. The default answer is what the file says. An `xb200: auto` that nobody
+  confirmed is asked about, and stops `--yes`
+  ([why](../docs/bladerf.md#select-the-expansion-in-setup)).
+- `match:` gets a serial number when an entry fits two radios, for example after
+  you bought a second RTL stick. Setup asks which one it is. The same helps
+  after `sdrbox rtl-serial set`, and to put a new stick in the place of a broken one.
+
+Before it asks **Write?**, setup prints the diff and one line each for what is
+new, what changed and what goes. Running it a second time changes nothing.
+When the dashboard or an editor changed the file while setup was asking, setup
+writes nothing and says so: run it again. A link to a file elsewhere stays a link.
+
+`--new-stations` starts over with the stations: those of the radios that are
+plugged in are replaced by new proposals. The radios' settings, the stations
+of other radios and all other sections stay. Use it to change to another
+`--profile`, or to give ADS-B to another stick.
+
+The packaged example is not yours yet, so over an untouched example setup starts
+from nothing. A file with a mistake is not touched at all: setup says what is
+wrong. When the layout does not allow a change in place (two radios share one
+YAML anchor), the file is written out whole, setup says so, and only the
+backup has its comments.
+
+All of this was tested with made-up radios, with a file that uses every section
+of the documentation, and with random files and radios.
+
+### Names
+
+A name that works everywhere has letters, digits, `-`, `_` and `.`, at most 40 characters, the
+first a letter or a digit. The dashboard and `sdrbox fleet join` make no others. A file written
+by hand may hold any name, and it goes on working. `sdrbox check` lists the other names
+with what each one costs, and the ones that cost something are also a warning in the health table:
+
+| A name with | What does not work |
+| --- | --- |
+| Any other character, or more than 40 | A station: the dashboard saves a change only under a new name. A box in `remotes:`: `fleet join` cannot pair it again under this name |
+| A slash, or more than 80 characters | A station: it cannot be started or stopped from [another box's Fleet page](../docs/fleet.md#who-trusts-whom) |
+| A slash | A radio for OpenWebRX+: its page in the settings there does not open |
+| A vertical bar | A radio for OpenWebRX+: its profiles cannot be chosen |
+| `433:`, `on:`, `no:` without quotes | YAML does not read them as text. The dashboard cannot start the station, no station can use the radio. Put the name in quotes |
 
 ### From a source checkout instead
 
@@ -93,15 +154,15 @@ sudo systemctl edit sdrbox   # [Service] ExecStart= then ExecStart=/opt/sdr-box/
 | Command | What it does |
 | --- | --- |
 | `sdrbox devices` | SDRs on the bus, by driver and serial |
-| `sdrbox check` | Validate the stations file |
+| `sdrbox check` | Validate the stations file; notes about the licence and about [names](#names) |
 | `sdrbox status` | Configured devices, presence, the job each would run |
 | `sdrbox serve` | Run the autostart stations, health checks, schedules and the dashboard |
 | `sdrbox openwebrx render` | Print the OpenWebRX+ device config sdrbox would write (dry run) |
-| `sdrbox messages search [words] [--kind --station --since --until]` | Search stored decodes (`--json`, `--csv`) |
+| `sdrbox messages search [words] [--kind --station --box --all-boxes --since --until]` | Search stored decodes (`--json`, `--csv`) |
 | `sdrbox messages stats` | Stored decodes per kind and station |
 | `sdrbox schedule list [--hours 24]` | Upcoming scheduled runs and satellite passes, conflicts resolved |
 | `sdrbox satpictures [list]`, `sdrbox satpictures decode RECORDING` | Decoded weather satellite passes; decode a recording with SatDump ([docs/satellite-pictures.md](../docs/satellite-pictures.md)) |
-| `sdrbox setup` | Detect the radios and write a stations file (first-boot wizard) |
+| `sdrbox setup` | Detect the radios and write a stations file, or [add new radios to the one you have](#running-setup-again) |
 | `sdrbox doctor [-o FILE \| --stdout]` | Read-only diagnostic report of the whole box, to attach to an issue |
 | `sdrbox token [--file]` | Create the dashboard login token (`/etc/sdrbox/token`) |
 | `sdrbox fleet share`, `sdrbox fleet join`, `sdrbox fleet status`, `sdrbox fleet leave <name>` | Show other boxes on this one's Fleet page ([docs/fleet.md](../docs/fleet.md)) |
@@ -215,8 +276,35 @@ flight or squawk changes, and at most once a minute otherwise.
 ```yaml
 store:
   retention_days: 30      # older messages are deleted hourly
+  max_mb: 2000            # room for this box's own messages, see below
   aircraft_interval: 60   # seconds between repeats of an unchanged aircraft
+  boxes_max_mb: 500       # room for the messages of paired boxes
 ```
+
+### How large it may get
+
+This box's own messages may take `max_mb` megabytes, from 10. Without it the limit is a
+tenth of the disk that holds the database, at most 4 GB: 1.6 GB on a 16 GB card, 4 GB on
+a PC. At the limit the oldest messages are deleted, whatever their age. That happens in
+small steps, so decoders go on storing. A change of the setting counts when sdrbox starts again.
+
+- The health check and **Storage** on the [System page](../docs/dashboard.md#system-page) warn
+  from 60 % of the limit, but only when the log will reach it before `retention_days` is
+  over. They say how many days are left. At the limit they say how far back the log goes.
+- After an update, a database that is over the default limit already is left alone for a
+  week, with a warning that names the day. `max_mb` in the file counts at once.
+- What counts is the room in the file. Of a file that also holds [messages of paired
+  boxes](../docs/fleet.md#its-limits), this box's part is estimated from the length of the messages.
+- SQLite uses the room of deleted messages again, but the file does not get smaller.
+- Runs and recordings stay when their messages go. A run then says up to when its decodes
+  are gone, a comparison leaves that time out, and annotations in a recording are not
+  written again from half a run.
+
+An older sdrbox ignores `max_mb`. All of this was tested with made-up messages, up to a file of 570 MB.
+
+The messages of [paired boxes](../docs/fleet.md#one-message-log) can be kept here
+too, in a table of their own (`box_messages`). Every search, count and panel means
+this box's own messages unless it asks for others: `box=attic`, or `box=*` for all.
 
 The dashboard's Message log panel (Decoders page) searches it; `since`/`until` take epoch
 seconds, ISO 8601 or `15m`/`2h`/`7d` (ago).
@@ -287,7 +375,7 @@ listeners are connected. See
 `GET /api/status`, `GET /api/feed?station=`, `GET|POST /api/health`,
 `POST /api/stations/{name}/start|stop`, `POST /api/devices/{name}/free`,
 `POST /api/refresh`, `GET /api/openwebrx/render`, `POST /api/openwebrx/sync`,
-`GET /api/messages?q=&kind=&station=&since=&until=&limit=&offset=`,
+`GET /api/messages?q=&kind=&station=&box=&since=&until=&limit=&offset=`,
 `GET /api/messages/stats`, `GET /api/messages/export.csv` (same filters),
 `GET /api/schedule?hours=24`, `POST /api/schedule/{name}/run-now`,
 `GET|POST /api/autopilot`, `POST /api/autopilot/rules/{name}`,

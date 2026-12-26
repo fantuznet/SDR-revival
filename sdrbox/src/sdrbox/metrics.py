@@ -2,8 +2,9 @@
 
 What it watches while `sdrbox serve` runs:
 
-- job output: lines that mean dropped samples ("O" from SoapySDR/UHD style
-  drivers, "overflow", "lost N samples", ...) are counted per station;
+- job output: what means dropped samples (the "O" of SoapySDR and UHD style
+  drivers, "overflow", "lost N samples", ...) is counted per station, and the
+  overflows of the live spectrum under "spectrum view";
 - the kernel log (`journalctl -k -f`): USB resets, disconnects and xHCI
   errors, the usual sign of a weak hub, cable or power supply;
 - per job CPU time and memory (the whole process group, pipelines included);
@@ -28,7 +29,7 @@ from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
-from . import __version__, boxconf, oscompat, wear
+from . import __version__, boxconf, oscompat, streamloss, wear
 from .extensions import Extension
 from .health import Result
 from .processio import OutputLineTooLong, bounded_output_lines
@@ -143,6 +144,10 @@ class MetricsExtension(Extension):
         self.usb_errors = 0
         self.usb_recent: deque = deque(maxlen=20)
         self._seen_overflows: dict[str, int] = {}
+        # sdrdsp names its overflows since the start; the marks it follows are
+        # counted already. Per station: the last number, and the marks since.
+        self._said: dict[str, int] = {}
+        self._marks: dict[str, int] = {}
         self._seen_usb = 0
         self._lock = threading.Lock()
         self._stop = threading.Event()
@@ -162,13 +167,31 @@ class MetricsExtension(Extension):
     def attach(self, manager: Any) -> None:
         manager.metrics = self
         manager.subscribe("line", self._on_line)
+        manager.subscribe("lost", self._on_lost)
         manager.subscribe("message", self._on_message)
         manager.health_checks.append(self.health)
 
-    def _on_line(self, station: str, received: float, line: str) -> None:
-        if OVERFLOW_RE.search(line):
+    def lost(self, owner: str, count: int) -> None:
+        """The radio of `owner`, a station or a view, reported so many overflows."""
+        if count > 0:
             with self._lock:
-                self.overflows[station] = self.overflows.get(station, 0) + 1
+                self.overflows[owner] = self.overflows.get(owner, 0) + count
+
+    def _on_lost(self, station: str, count: int) -> None:
+        with self._lock:
+            self._marks[station] = self._marks.get(station, 0) + count
+        self.lost(station, count)
+
+    def _on_line(self, station: str, received: float, line: str) -> None:
+        said = streamloss.said(line)
+        if said:
+            with self._lock:
+                before, self._said[station] = self._said.get(station, 0), said
+                new = said - before if said >= before else said  # it was started again
+                new -= self._marks.pop(station, 0)
+            self.lost(station, new)
+        elif said == 0 or OVERFLOW_RE.search(line):
+            self.lost(station, 1)
 
     def _on_message(self, station: str, received: float, data: dict) -> None:
         with self._lock:
@@ -275,9 +298,7 @@ class MetricsExtension(Extension):
             for station, n in sorted(self.overflows.items()):
                 new = n - self._seen_overflows.get(station, 0)
                 if new > 0:
-                    out.append(
-                        Result(station, "dropped samples", "WARN", f"{new} new overflow lines")
-                    )
+                    out.append(Result(station, "dropped samples", "WARN", f"{new} new overflows"))
                 self._seen_overflows[station] = n
             new_usb = self.usb_errors - self._seen_usb
             self._seen_usb = self.usb_errors
@@ -324,6 +345,15 @@ class MetricsExtension(Extension):
         with self._lock:
             overflows, messages = dict(self.overflows), dict(self.messages)
             usb = self.usb_errors
+        names = {st["name"] for st in snap["stations"]}
+        for owner in [*sorted(names), *sorted(overflows.keys() - names)]:
+            e.add(
+                "sdrbox_stream_overflows_total",
+                "counter",
+                "times the radio's driver reported lost samples",
+                overflows.get(owner, 0),
+                station=owner,
+            )
         for st in snap["stations"]:
             name = st["name"]
             e.add(
@@ -341,13 +371,6 @@ class MetricsExtension(Extension):
                 "counter",
                 "times the supervisor restarted the job",
                 job.restarts if job else 0,
-                station=name,
-            )
-            e.add(
-                "sdrbox_stream_overflows_total",
-                "counter",
-                "job output lines reporting dropped samples",
-                overflows.get(name, 0),
                 station=name,
             )
             e.add(

@@ -280,6 +280,19 @@ window.sdrboxTable = (el, heads, rows) => {
   el.replaceChildren(...(rows.length ? [line("th", heads), ...rows.map((r) => line("td", r))] : []));
 };
 
+// What an update of an experiment does not show, as one line of plain text: blocks
+// left out by a slow analysis, samples the radio lost. "" when nothing is missing.
+window.sdrboxMissing = (d) => {
+  const n = (key) => Number.isFinite(d[key]) && d[key] > 0 ? d[key] : 0;
+  const blocks = n("blocks_left_out"), times = n("overflows"), seconds = n("lost_s"), out = [];
+  if (blocks) out.push(`${blocks} block${blocks === 1 ? "" : "s"} left out: the analysis is slower than the radio.`);
+  if (times || seconds) {
+    out.push("The radio lost samples" + (times ? ` ${times} time${times === 1 ? "" : "s"}` : "") +
+      (seconds >= 0.05 ? `${times ? "," : ":"} about ${seconds < 10 ? seconds.toFixed(1) : Math.round(seconds)} s of signal is missing.` : "."));
+  }
+  return out.join(" ");
+};
+
 // A radio that watches a band slice live: what the TETRA, DMR and FM stations
 // panels share. index.html exposes it as sdrbox.monitor.
 //   show({radio, start, stop, live}, res, what)  fills the panel's controls
@@ -302,6 +315,13 @@ window.sdrboxMonitor = (() => {
     el.append(dot, `${r.station} · ${r.watch ? "networks across radios" : sdrbox.hz(r.freq)} · ${r.state}` + (!word ? ""
       : word.note ? ` · no scan at ${at}: ${word.note}`
         : ` · hears ${mhz(word.low_hz)}-${mhz(word.high_hz)} MHz, last scan ${at}`));
+    const gaps = word && sdrboxMissing(word);
+    if (gaps) {
+      const more = document.createElement("div");
+      more.style.color = "var(--warn)";
+      more.textContent = `${gaps} Something can be missing here.`;
+      el.append(more);
+    }
     return el;
   }
 

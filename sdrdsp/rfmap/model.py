@@ -6,8 +6,10 @@ receive frequency:
     man-made noise   ITU-R P.372 environment categories (city, residential,
                      rural, quiet rural) from OpenStreetMap land use, as dB
                      above thermal noise (Fam)
-    lines            power lines and electrified railways: corona and arcing
-                     noise, falling with distance and frequency (rough levels, issue #333)
+    lines            power lines, electrified railways, substations, wind turbines
+                     and solar plants, each with where its level comes from and
+                     how sure it is (linenoise.py), averaged over each cell
+                     (cellnoise.py)
     in-band signals  transmitters whose band covers the frequency, received
                      power with terrain shadowing when a DEM is given
     overload         total power of strong transmitters in any band an SDR
@@ -38,8 +40,12 @@ from ..propagation.terrain import (
     visibility_samples,
     visible_from,
 )
+from . import cellnoise
+from .linenoise import SILENT
+from .linenoise import line_noise_db as line_noise_db
 
-# ITU-R P.372 Table 2: Fam = c - d log10(f / MHz), dB above kT0b.
+# ITU-R P.372-18, table 1: Fam = c - d log10(f / MHz), dB above kT0b (290 K).
+# Valid from 0.3 to 250 MHz. Above that the curves are drawn on, down below thermal noise.
 P372 = {
     "city": (76.8, 27.7),
     "residential": (72.5, 27.7),
@@ -47,6 +53,13 @@ P372 = {
     "quiet rural": (53.6, 28.6),
 }
 GALACTIC = (52.0, 23.0)
+# Galactic noise does not come through the ionosphere below its critical frequency
+# foF2, and falls short of the formula up to three times that (P.372-18, 4.1).
+# 7 MHz is an assumption, usual by day at middle latitudes. It goes from 3 to 12.
+FOF2_HZ = 7e6
+# Thermal noise itself, once: P.372's f = fa + fr - 1 (lossless antenna and cable)
+# with a receiver of 3 dB noise figure.
+THERMAL = 1.0
 CATEGORY_CODE = {"quiet rural": 0, "rural": 1, "residential": 2, "city": 3}
 # WiFi networks per km2 that such a place typically has. An order of magnitude,
 # not a measurement: about one per household and business in Western Europe.
@@ -142,13 +155,20 @@ def _resample(mask: np.ndarray, cells: int) -> np.ndarray:
 
 
 def fam_db(category: str, freq: float) -> float:
+    """Man-made noise of such surroundings, dB over thermal noise. Below 0: weaker than it."""
     c, d = P372[category]
-    return max(0.0, c - d * math.log10(max(freq, 0.3e6) / 1e6))
+    return c - d * math.log10(max(freq, 0.3e6) / 1e6)
 
 
 def galactic_db(freq: float) -> float:
+    """Noise of the sky, dB over thermal noise. SILENT where the ionosphere keeps it out."""
+    if freq <= FOF2_HZ:
+        return SILENT
     c, d = GALACTIC
-    return max(0.0, c - d * math.log10(max(freq, 30e6) / 1e6))
+    # All of it from three times foF2 on, none at foF2. In between by the part of the
+    # sky that is open (1 - foF2 / f), scaled to meet both ends.
+    through = min(1.0, 1.5 * (1 - FOF2_HZ / freq))
+    return c - d * math.log10(freq / 1e6) + 10 * math.log10(through)
 
 
 @dataclass
@@ -259,9 +279,11 @@ class RFMap:
     lon: np.ndarray
     freq: float
     category: np.ndarray  # 0 quiet rural .. 3 city
-    manmade_db: np.ndarray  # dB above thermal
-    lines_db: np.ndarray
-    noise_db: np.ndarray  # power sum of man-made, lines and galactic
+    manmade_db: np.ndarray  # dB above thermal, 0 where it is weaker, like the next two
+    lines_db: np.ndarray  # average over the cell
+    lines_high_db: np.ndarray  # its loudest spot, at the upper end of what is known
+    noise_db: np.ndarray  # power sum of thermal, man-made, lines and galactic
+    spot_db: np.ndarray  # the same at the very middle of the cell
     inband_dbm: np.ndarray  # strongest in-band transmitter, isotropic antenna
     overload_dbm: np.ndarray  # total strong-signal power
     wifi_per_km2: np.ndarray  # counted or typical; NaN: not known
@@ -316,69 +338,36 @@ def _blur(a: np.ndarray, cells: int) -> np.ndarray:
     return s / np.maximum(n, 1)
 
 
-def _seg_dist(px, py, ax, ay, bx, by) -> np.ndarray:
-    dx, dy = bx - ax, by - ay
-    L2 = dx * dx + dy * dy
-    t = np.clip(((px - ax) * dx + (py - ay) * dy) / L2, 0, 1) if L2 > 0 else 0.0
-    return np.hypot(px - (ax + t * dx), py - (ay + t * dy))
+def _total_db(*powers) -> np.ndarray:
+    """dB of all noise over thermal noise, which is in it once."""
+    return 10 * np.log10(THERMAL + sum(powers))
 
 
-# Highest gradient at the conductors (kV/cm) and their radius (cm) of usual lines,
-# from the voltage up: a twin bundle at 380 kV, single conductors at 220 kV.
-CONDUCTORS = ((300.0, 15.5, 1.6), (200.0, 14.5, 1.4))
-# Below that the conductors are quiet and insulators and fittings make the noise.
-# dBuV/m like corona_dbuv: a guess, for want of a published level.
-FITTINGS = ((100.0, 22.0), (50.0, 16.0), (0.0, 10.0))
+def _ratio(db):
+    return 10 ** (np.asarray(db, float) / 10)
 
 
-def corona_dbuv(kv: float, dist_m, freq: float) -> np.ndarray:
-    """Field of a power line in fair weather, dBuV/m quasi-peak in 9 kHz.
-
-    Level: CISPR TR 18-3 (2010), 5.3, the CIGRE formula for 200 to 765 kV at
-    0.5 MHz and 20 m. Frequency: the usual log-squared curve, and from 10 MHz
-    on the 20 dB per decade of the television bands (LWA memo 168, which has
-    the same curve for direct current). Distance: 33 dB per decade, between
-    the 20 beside the line and the 40 far away of that memo.
-    """
-    level = next(
-        (3.5 * g + 12 * r - 30 for low, g, r in CONDUCTORS if kv >= low),
-        next(e for low, e in FITTINGS if kv >= low or low == 0),
-    )
-    f = max(freq, 0.15e6) / 1e6
-    shape = 5 - 10 * math.log10(10 * min(f, 10.0)) ** 2 - 20 * math.log10(max(f / 10.0, 1.0))
-    d = np.maximum(np.asarray(dist_m, float), 20.0)
-    return level + shape - 33 * np.log10(d / 20.0)
+def _above_thermal(power: np.ndarray) -> np.ndarray:
+    """dB of a sum of powers over thermal noise, 0 where there is less than 0.5 dB."""
+    db = 10 * np.log10(np.maximum(power, 10 ** (SILENT / 10)))
+    return np.where(db < 0.5, 0.0, db)
 
 
-def line_noise_db(kind: str, kv: float, dist_m, freq: float) -> np.ndarray:
-    """Noise (dB above thermal) near a power line or electrified railway.
-
-    Power lines: corona_dbuv, 10 dB less from quasi-peak to rms (LWA memo 168)
-    and P.372's field strength of a noise figure. The other kinds are a rough
-    guess that falls 15 to 20 dB per decade of frequency.
-    """
-    if kind == "power_line":
-        rms = corona_dbuv(kv, dist_m, freq) - 10
-        lv = rms - 20 * math.log10(max(freq, 0.15e6) / 1e6) - 10 * math.log10(9e3) + 95.5
-        return np.where(lv > 0, lv, -200.0)
-    d = np.maximum(np.asarray(dist_m, float), 15.0)
-    if kind == "railway":
-        k, slope = 32.0, 15.0  # pantograph arcing reaches higher in frequency
-    elif kind == "substation":
-        k, slope = 30.0, 20.0
-    else:  # wind turbine, solar plant
-        k, slope = 28.0, 15.0  # power electronics: switching noise, strongest on HF
-    lv = k - 16 * np.log10(d / 30.0) - slope * math.log10(max(freq, 0.5e6) / 1e6)
-    return np.where(lv > 0, lv, -200.0)  # -200 dB: nothing to add
-
-
-def _psum(*dbs) -> np.ndarray:
-    return 10 * np.log10(sum(10 ** (np.asarray(x, float) / 10) for x in dbs))
+def lines_over(
+    scene: Scene, lat0: float, lon0: float, freqs, radius: float, cells: int
+) -> list[cellnoise.LineNoise]:
+    """The noise of the scene's lines on one grid, for several frequencies in one go:
+    the distances, which take the time, are the same for all of them."""
+    LA, LO = grid_around(lat0, lon0, radius, cells)
+    xy = _local(lat0, lon0)
+    x, y = xy(LA, LO)
+    return cellnoise.over_cells(scene.lines, xy, x[0], y[:, 0], radius / (cells - 1), freqs)
 
 
 def build(scene: Scene, lat0: float, lon0: float, freq: float, radius: float = 15_000.0,
           cells: int = 61, dem=None, emitter_agl: float = 30.0, rx_agl: float = 5.0,
-          *, visibility: VisibilityCache | None = None) -> RFMap:  # fmt: skip
+          *, visibility: VisibilityCache | None = None,
+          lines: cellnoise.LineNoise | None = None) -> RFMap:  # fmt: skip
     if radius <= 0:
         raise ValueError("RF map radius must be positive")
     if visibility is not None and visibility.dem is not dem:
@@ -420,21 +409,8 @@ def build(scene: Scene, lat0: float, lon0: float, freq: float, radius: float = 1
     names = {v: k for k, v in CATEGORY_CODE.items()}
     manmade = np.vectorize(lambda c: fam_db(names[int(c)], freq))(cat).astype(float)
 
-    # Power lines and railways.
-    lines = np.full(LA.shape, -200.0)
-    for ln in scene.lines:
-        pts = np.array(ln["points"], float)
-        lx, ly = xy(pts[:, 0], pts[:, 1])
-        if len(pts) == 1:
-            d = np.hypot(px - lx[0], py - ly[0])
-        else:
-            # Keep one grid instead of stacking one per segment of a long way.
-            d = np.full(LA.shape, np.inf)
-            for i in range(len(pts) - 1):
-                segment = _seg_dist(px, py, lx[i], ly[i], lx[i + 1], ly[i + 1])
-                np.minimum(d, segment, out=d)
-        lines = _psum(lines, line_noise_db(ln["kind"], float(ln.get("kv") or 110), d, freq))
-    lines = np.where(lines < 0.5, 0.0, lines)
+    if lines is None:
+        (lines,) = lines_over(scene, lat0, lon0, [freq], radius, cells)
 
     # Transmitters: in-band power and front-end overload.
     inband = np.full(LA.shape, -200.0)
@@ -459,10 +435,12 @@ def build(scene: Scene, lat0: float, lon0: float, freq: float, radius: float = 1
         level = -90 + 10 * np.log10(np.maximum(np.nan_to_num(wifi), 1e-3))
         inband = np.maximum(inband, np.where(np.nan_to_num(wifi) > 0, level, -200))
 
-    noise = _psum(manmade, lines, np.full(LA.shape, galactic_db(freq)))
+    around = _ratio(manmade) + _ratio(galactic_db(freq))
+    noise, spot = (_total_db(around, p) for p in (lines.average, lines.middle))
     score = score_of(noise, overload, inband, freq)
     return RFMap(
-        LA, LO, freq, cat, manmade, lines, noise, inband, overload, wifi, counted, score, cell,
+        LA, LO, freq, cat, np.maximum(manmade, 0), _above_thermal(lines.average),
+        _above_thermal(lines.upper), noise, spot, inband, overload, wifi, counted, score, cell,
         (lat0, lon0),
     )  # fmt: skip
 
@@ -523,7 +501,7 @@ def _wifi_density(scene: Scene, cat, LA, LO, at, xy, cell) -> tuple[np.ndarray, 
 def score_of(noise, overload, inband, freq: float) -> np.ndarray:
     """0 (bad) .. 1 (quiet): noise against the quietest place possible at this
     frequency, front-end overload and in-band occupancy."""
-    floor = float(_psum(fam_db("quiet rural", freq), galactic_db(freq)))
+    floor = float(_total_db(_ratio(fam_db("quiet rural", freq)), _ratio(galactic_db(freq))))
     # One transmitter takes one channel. WiFi fills its whole band, the more so
     # the more networks there are: from a lone farm to a town centre.
     occupied = (
@@ -533,17 +511,31 @@ def score_of(noise, overload, inband, freq: float) -> np.ndarray:
     return np.clip(1 - penalty / 2, 0, 1)
 
 
+def at_middle(m: RFMap) -> tuple[np.ndarray, np.ndarray]:
+    """(score, noise) at the very middle of each cell, for a spot that is named by its position."""
+    return score_of(m.spot_db, m.overload_dbm, m.inband_dbm, m.freq), m.spot_db
+
+
 def suggest(
     m: RFMap, n: int = 5, min_spacing_m: float = 2000.0, mask: np.ndarray | None = None
 ) -> list[dict]:
-    """The n quietest cells, at least min_spacing_m apart, with why they score as they do."""
+    """The n quietest cells, at least min_spacing_m apart, with why they score as they do.
+
+    Each is named by its middle, where a line may pass: the louder of that spot and
+    the average over the cell counts. Among equal scores, as in quiet country, the one
+    with the least noise right beside a line comes first, then the nearest.
+    """
     xy = _local(*m.centre)
     px, py = xy(m.lat, m.lon)
     if mask is None:
         # Inside the circle, not the square's corners.
         mask = np.hypot(px, py) <= m.cell_m * (m.lat.shape[0] - 1) / 2
-    score = np.where(mask, m.score, -1)
-    order = np.argsort(score, axis=None)[::-1]
+    total = np.minimum(m.score, at_middle(m)[0])
+    noise = np.maximum(m.noise_db, m.spot_db)
+    score = np.where(mask, total, -1)
+    # Scores are shown with two digits: smaller differences do not count.
+    keys = (np.hypot(px, py), np.round(m.lines_high_db), -np.round(score, 2))
+    order = np.lexsort([k.ravel() for k in keys])
     picked: list[tuple[int, int]] = []
     names = {v: k for k, v in CATEGORY_CODE.items()}
     out = []
@@ -557,9 +549,10 @@ def suggest(
             picked.append((i, j))
             out.append(
                 {
-                    "lat": float(m.lat[i, j]), "lon": float(m.lon[i, j]), "score": float(m.score[i, j]),
-                    "environment": names[int(m.category[i, j])], "noise_db": float(m.noise_db[i, j]),
-                    "lines_db": float(m.lines_db[i, j]), "overload_dbm": float(m.overload_dbm[i, j]),
+                    "lat": float(m.lat[i, j]), "lon": float(m.lon[i, j]), "score": float(score[i, j]),
+                    "environment": names[int(m.category[i, j])], "noise_db": float(noise[i, j]),
+                    "lines_db": float(m.lines_db[i, j]), "lines_high_db": float(m.lines_high_db[i, j]),
+                    "overload_dbm": float(m.overload_dbm[i, j]),
                     "inband_dbm": float(m.inband_dbm[i, j]) if m.inband_dbm[i, j] > -199 else None,
                 }
             )  # fmt: skip

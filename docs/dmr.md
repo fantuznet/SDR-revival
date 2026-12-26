@@ -122,7 +122,8 @@ with an optional `"freq": "438.5M"`), `POST /api/dmr/networks/demo` and
 
 Every scan becomes one message in the [message store](architecture.md),
 about 35,000 a day for each monitor, kept as long as other messages (30
-days unless `retention_days` says otherwise). The panel merges them:
+days unless `retention_days` or the [size limit](../sdrbox/README.md#how-large-it-may-get)
+says otherwise). The panel merges them:
 
 * Sightings less than 4.5 kHz apart are one channel, so a radio that
   drifts while it warms up does not make new rows. Two radios with very

@@ -277,8 +277,8 @@ for any restore test.
   supports them.
 - **Several boxes.** The [Fleet page](fleet.md) shows the PC and its nodes
   together, and the traffic map what the others hear. It needs a check with
-  [real Pis](https://github.com/fantuznet/SDR-revival/issues/349); one message
-  log for all boxes and nodes without a VPN
+  [real Pis](https://github.com/fantuznet/SDR-revival/issues/349);
+  nodes without a VPN
   [come later](https://github.com/fantuznet/SDR-revival/issues/351).
 - **Transmit safety.** Conducted band-edge measurements take priority over
   more automation. The [country tables](countries.md) say what is allowed;

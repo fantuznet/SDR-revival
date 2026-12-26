@@ -334,7 +334,8 @@ class Beacon:
             self._tx = self.console.beacon_fire(self, due)
         except ConsoleError as exc:
             if exc.status in (400, 403, 422):  # a check refuses it: the next one would too
-                self.end(str(exc), broken=exc.status != 403)  # 403: switched off on purpose
+                # 403: switched off on purpose, or the box is not where it was
+                self.end(str(exc), broken=exc.status != 403 or bool(self.console.gps_refused))
             elif exc.status in (409, 429):  # something else goes first
                 self._skip(str(exc))
             else:

@@ -383,6 +383,8 @@ def test_compare_live_runs_only_overlap():
     assert res["overlap_s"] == 50.0
     assert (res["common"], res["only_a"], res["only_b"]) == (1, 0, 0)
     assert res["level_delta_db"] == 5.0
+    # One decode each in the 50 s that both ran, of runs that took 100 and 150 s.
+    assert res["a"]["per_minute"] == res["b"]["per_minute"] == 1.2 and res["a"]["seconds"] == 100
     far = wb.compare_runs(a, am, b, [msg(0, data=data, time_=1099)])
     assert far["common"] == 0 and far["only_b"] == 1
 

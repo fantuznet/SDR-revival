@@ -6,11 +6,12 @@ is opened the same way, which is how everything here is tested without
 hardware.
 """
 
+import time
 from dataclasses import dataclass
 
 from gnuradio import blocks, gr
 
-from . import sigmf_io
+from . import sigmf_io, streamloss
 from .chains import widen
 from .devices import DeviceSpec
 
@@ -22,6 +23,60 @@ class SourceInfo:
     center: float  # frequency at the middle of the stream (Hz)
     description: str
     soapy: object = None  # the soapy block, for retuning; None for files
+
+
+MAX_TAGS = 1000  # of a source kept before they are counted and forgotten
+
+
+class LossWatch:
+    """What a radio loses on its way into a flowgraph (streamloss.py).
+
+    gr-soapy's source says nothing about a loss in its samples, but it tags the
+    first one behind an overflow with the rate again. This counts those tags and
+    how many samples came. Call tick() a few times a second.
+
+    It listens at the radio, or `after` a block behind it that gives `rate`
+    samples a second. A flowgraph that ends by itself (blocks.head) needs that:
+    a branch in front of the end would keep it running."""
+
+    def __init__(self, tb, src: SourceInfo, after=None, rate=None, clock=time.monotonic):
+        rate = rate or src.sample_rate
+        block = int(streamloss.BLOCK * min(1.0, rate / src.sample_rate))
+        self.loss = streamloss.Loss(rate, block)
+        self.teller = streamloss.Teller(self.loss)
+        self.clock = clock
+        self.tags = blocks.tag_debug(gr.sizeof_gr_complex, "samples lost", "rx_rate")
+        self.tags.set_display(False)
+        self.tags.set_save_all(True)
+        self.seen = 0
+        self.started: float | None = None
+        tb.connect(after or src.block, self.tags)
+
+    def tick(self, tell: bool = True, last: bool = False) -> None:
+        """tell: also say on stderr what is new. last: the flowgraph is ending,
+        so no more samples is no loss."""
+        now = self.clock()
+        if self.started is None:
+            self.started = now
+        t = now - self.started
+        tags = self.tags.current_tags()
+        # The tag on the very first sample is the start, not a loss.
+        if new := sum(tag.offset > 0 for tag in tags[self.seen :]):
+            self.loss.overflow(t, new)
+        self.seen = len(tags)
+        if self.seen > MAX_TAGS:
+            self.tags.set_save_all(False)
+            self.tags.set_save_all(True)
+            self.seen = 0
+        if not last:
+            self.loss.progress(t, self.tags.nitems_read(0))
+        if tell or last:
+            self.teller.tell(now, last)
+
+
+def watch_losses(tb, src: SourceInfo, after=None, rate=None) -> LossWatch | None:
+    """A watch on a radio's samples; None for a recording, which has them all."""
+    return LossWatch(tb, src, after, rate) if src.soapy is not None else None
 
 
 class _SigmfFileSource(gr.hier_block2):

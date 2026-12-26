@@ -33,10 +33,11 @@ import time
 from pathlib import Path
 from typing import Any
 
-from . import callprefixes
+from . import callprefixes, positions
 from .sensors import window_seconds
 
 HAM = re.compile(r"^(?:[A-Z0-9]{1,4}/)?[A-Z0-9]{0,2}[A-Z][0-9]{1,2}[A-Z]{1,4}(?:/[A-Z0-9]{1,4})?$")
+MAX_CALL = 20  # characters of a call in an address or with a note
 PORTABLE = {"P", "M", "MM", "AM", "QRP", "A", "R"}
 
 
@@ -166,8 +167,12 @@ def _aprs_entry(row: dict, home: tuple[float, float] | None) -> dict:
         "last_text": str(data.get("comment") or data.get("info") or "")[:120],
         "via": [p for p in path if p.endswith("*")] if isinstance(path, list) else [],
     }
-    if isinstance(data.get("lat"), int | float) and isinstance(data.get("lon"), int | float):
-        e["lat"], e["lon"] = data["lat"], data["lon"]
+    # The packet is read again: one stored by an older sdrbox may carry a wrong
+    # place. An object's place and one passed on for another station are not
+    # where this callsign is.
+    pos = positions.aprs(data)
+    if pos and positions.position_ident(pos, call) == call:
+        e["lat"], e["lon"] = pos["lat"], pos["lon"]
         if home:
             e["km"] = round(km_between(home, (e["lat"], e["lon"])), 1)
     return e
@@ -263,6 +268,7 @@ class Callsigns:
                 if (m["ident"] or "").upper() != call and base_call(m["ident"] or "") != call:
                     continue
                 d = m["data"]
+                pos = positions.aprs(d) or {}
                 items.append(
                     {
                         "time": m["time"],
@@ -271,8 +277,8 @@ class Callsigns:
                         "station": m["station"],
                         "text": d.get("info") or "",
                         "path": ",".join(d.get("path") or []),
-                        "lat": d.get("lat"),
-                        "lon": d.get("lon"),
+                        "lat": pos.get("lat"),
+                        "lon": pos.get("lon"),
                     }
                 )
         for s in self.wspr.spots():
@@ -365,6 +371,10 @@ def make_extension(args, config, manager):
                 except ValueError as exc:
                     raise HTTPException(400, str(exc)) from None
 
+            def check(call: str) -> None:
+                if not call or len(call) > MAX_CALL:
+                    raise HTTPException(400, "call is required")
+
             @app.get("/api/callsigns")
             def list_calls(window: str = "7d", q: str = "", all: bool = False):
                 return self.calls.table(win(window), q, hams_only=not all)
@@ -381,15 +391,17 @@ def make_extension(args, config, manager):
             @app.post("/api/callsigns/note")
             def note(body: dict = Body(...)):  # noqa: B008
                 call = base_call(str(body.get("call") or "").strip())
-                if not call or len(call) > 20:
-                    raise HTTPException(400, "call is required")
+                check(call)
                 text = str(body.get("note") or "").strip()[:200]
                 entry = {k: v for k, v in (("note", text), ("star", bool(body.get("star")))) if v}
                 notes.update(call, entry)
                 return {"call": call, **entry}
 
-            @app.get("/api/callsigns/{call}")
+            # Last, and with :path. F/HB9XYZ is one call, and the server decodes
+            # %2F before it looks for a route.
+            @app.get("/api/callsigns/{call:path}")
             def one(call: str, window: str = "30d", limit: int = 200):
+                check(call := call.strip())
                 return self.calls.history(call, win(window), max(1, min(limit, 1000)))
 
     return CallsignPanel()

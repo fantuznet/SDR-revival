@@ -303,5 +303,8 @@ def test_chirp_file():
     # Without an input the memory cannot transmit.
     assert c["Duplex"] == "off" and c["Tone"] == "" and "access 1750" in c["Comment"]
     assert c["Mode"] == "DV" and "CC BY 4.0" in c["Comment"]
-    assert d["Location"] == "3" and d["Tone"] == "" and "access D024N" in d["Comment"]
+    # CHIRP leaves a memory 0 out for a radio that begins at 1.
+    assert [m["Location"] for m in (a, b, c, d)] == ["1", "2", "3", "4"]
+    assert "input not listed" in c["Comment"] and "input" not in a["Comment"]
+    assert d["Tone"] == "" and "access D024N" in d["Comment"]
     assert hamlocal.chirp_csv([]).count("\r\n") == 1

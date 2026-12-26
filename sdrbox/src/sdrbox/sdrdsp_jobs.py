@@ -2,6 +2,7 @@
 
     rx:     {device: nesdr, run: sdrdsp, command: rx, freq: 145.5M, mode: nbfm,
              squelch: -45, events: signal}
+            (mode: wbfm takes deemphasis: 50 or 75; default: the country's)
     record: {device: airspy, run: sdrdsp, command: record, freq: 137.9M,
              rate: 2.5M, channel: 200k, seconds: 900}
     multi:  {device: airspy, run: sdrdsp, command: multi, receivers: /etc/sdrbox/2m.toml}
@@ -9,7 +10,8 @@
             (`sdrdsp gadget hunt`: a recording of every burst in <data dir>/hunt)
     invent: {device: airspy, run: sdrdsp, command: invent, name: meteors}
             (`sdrdsp invent live`: an experiment on the live radio, one JSON
-            result per block; freq/rate/seconds default per experiment.
+            result per block; freq/rate/seconds default per experiment, freq
+            also by the country in `regions:` or `licence:`.
             The text ones (aprs, ism-census, pmr446, spectrum-watch,
             coax-light) get their decoder pipe or power sweep from sdrdsp;
             span: LOW:HIGH moves a sweep)
@@ -103,6 +105,7 @@ HUNT_BANDS = ("315", "433", "868", "915")  # sdrdsp.gadgets.hunt.BANDS
 # commands of a `run: sdrdsp` station.
 PIPE_COMMANDS = ("rx", "iq", "adsb")
 MODES = ("wbfm", "nbfm", "am")
+DEEMPHASIS = (50, 75)  # microseconds, of broadcast FM
 EVENT_KINDS = ("signal", "morse")
 FORMATS = ("ci16_le", "cf32_le")
 # sdrdsp drivers (sdrdsp/devices.py); anything else has no sdrdsp source.
@@ -153,6 +156,8 @@ def validate(raw: dict[str, Any]) -> None:
     if command == "rx":
         if raw.get("mode") not in MODES:
             raise ValueError(f"sdrdsp rx needs mode: one of {', '.join(MODES)}")
+        if raw.get("deemphasis", 50) not in DEEMPHASIS:
+            raise ValueError("deemphasis is 50 or 75 (microseconds, broadcast FM only)")
         events = raw.get("events", "signal")
         if events not in (*EVENT_KINDS, None, False, "none"):
             raise ValueError(f"events must be one of {', '.join(EVENT_KINDS)} or none")
@@ -315,7 +320,7 @@ def build(st: Station, dev: Device, spec: DeviceSpec, s: Settings) -> list[str]:
     if command == "hunt":
         return assert_receive_only(_hunt_argv(prefix, target, st, spec, s))
     if command == "invent":
-        return assert_receive_only(_invent_argv(prefix, target, st, spec))
+        return assert_receive_only(_invent_argv(prefix, target, st, spec, s.country))
     if command == "netwatch":
         return assert_receive_only(_netwatch_argv(prefix, target, st, spec, dev.driver))
     argv = [*prefix, command, target, str(st.freq)]
@@ -328,6 +333,8 @@ def build(st: Station, dev: Device, spec: DeviceSpec, s: Settings) -> list[str]:
         argv += hardware_flags(st, spec, dev.driver if dev else "")
         if x.get("squelch") is not None:
             argv += ["--squelch", f"{float(x['squelch']):g}"]
+        if x["mode"] == "wbfm":  # the country's, unless the station says
+            argv += ["--deemphasis", str(x.get("deemphasis", s.deemphasis_us))]
         argv += ["--out", _rx_out(st, s)]
         events = x.get("events", "signal")
         if events in EVENT_KINDS:
@@ -379,10 +386,16 @@ def _hunt_argv(prefix: list[str], target: str, st: Station, spec: DeviceSpec, s:
     return argv
 
 
-def _invent_argv(prefix: list[str], target: str, st: Station, spec: DeviceSpec) -> list[str]:
-    """`sdrdsp invent live`: sdrbox holds the lease (--leased); rate is the analysis rate."""
+def _invent_argv(
+    prefix: list[str], target: str, st: Station, spec: DeviceSpec, country: str | None = None
+) -> list[str]:
+    """`sdrdsp invent live`: sdrbox holds the lease (--leased); rate is the analysis rate.
+    country: whose frequencies it uses where the station gives none. Always said:
+    sdrdsp alone would also look at the position, and tune elsewhere than the menu
+    and the TX guard think."""
     x = st.extra
     argv = [*prefix, "invent", "live", str(x["name"]), target, "--leased"]
+    argv += ["--country", country or "ITU1"]
     if st.freq:
         argv += ["--freq", str(st.freq)]
     if st.rate:

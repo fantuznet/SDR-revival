@@ -1,7 +1,6 @@
 """Map tiles for the RF map (sdrbox/basemap.py) and setting the box's position."""
 
 import http.server
-import sys
 import threading
 import time
 import zlib
@@ -380,7 +379,6 @@ def test_position_without_allow_edit_goes_to_the_dashboard_file(tmp_path, monkey
     from sdrbox import config as cfg
 
     assert cfg.load(stations).sections["location"]["lat"] == 45.9
-    sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
     from sdrdsp import site
 
     assert site.resolve(stations=stations) == (45.9, 6.87)

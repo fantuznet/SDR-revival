@@ -115,6 +115,10 @@ between the two antennas or radios. Each run stores the station settings,
 the radio (driver, serial, ppm, clock) and the machine (OS, kernel, CPU,
 sdrbox version and commit), so a comparison always says what was compared.
 
+A run stays when its decodes are deleted, because they are too old or the [message log is
+full](../sdrbox/README.md#how-large-it-may-get). It then says up to when they are gone. A
+comparison of two live runs covers only the time after that.
+
 ## Annotations
 
 ```sh

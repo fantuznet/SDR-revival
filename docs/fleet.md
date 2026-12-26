@@ -25,6 +25,7 @@ the dashboard over HTTPS. On the box to be watched, for example the Pi:
 sudo sdrbox fleet share              # may be looked at
 sudo sdrbox fleet share --control    # its stations may also be started and stopped
 sudo sdrbox fleet share --record     # may be looked at, and records for TDOA runs
+sudo sdrbox fleet share --messages   # may be looked at, and hands out its message log
 ```
 
 It prints a pairing code. On the main box:
@@ -52,6 +53,7 @@ remotes:
 | `host`, `dashboard` | its address, and the port when it is not 8080 |
 | `dashboard_pin` | which machine it is: the SHA-256 of its certificate's public key |
 | `key_file` | the fleet key it gave this box |
+| `messages` | `true`: keep a copy of [its message log](#one-message-log) here. Left out: no |
 | `radios` | `false`: only watched. Left out, or paired with `join --radios`: the main box also uses its radios over SoapyRemote, which needs [its own permission](security.md#soapyremote-exact-peers-only) |
 
 To change or end it:
@@ -60,6 +62,7 @@ To change or end it:
 | --- | --- |
 | Allow start and stop, or looking only again | `sudo sdrbox fleet share --control` or `--view` on that box. Pairing again is not needed |
 | Use it as a [TDOA node](wireguard.md#3-sdrbox-on-the-node) | `sudo sdrbox fleet share --record` on that box, with `--control` when it should keep that. `--record-only` allows the recordings and nothing else |
+| Hand out the [message log](#one-message-log) too | `sudo sdrbox fleet share --messages` on that box, with `--control` or `--record` when it should keep those |
 | Stop watching a box | `sudo sdrbox fleet leave attic` on the main box |
 | Shut out every box that watches this one | `sudo sdrbox fleet share --off` |
 | The same, but go on with a new code | `sudo sdrbox fleet share --new` |
@@ -77,9 +80,13 @@ pairing gives it much less:
 - **The node decides.** Its *fleet key* opens two things: a report (radios,
   stations, health, the last decodes, load and temperature, and where the
   senders are that it heard in the last hour) and, with
-  `--control`, start and stop of the stations already set up there. With
+  `--control`, start and stop of the stations already set up there. A station
+  with a slash or more than 80 characters in its name is started on the node's own dashboard
+  only (`sdrbox check` there [says so](../sdrbox/README.md#names)). With
   `--record` or `--record-only` it also has the radio of the node's
-  `tdoa_node:` section record a few seconds and fetches that file. It never
+  `tdoa_node:` section record a few seconds and fetches that file. With
+  `--messages` it reads everything the node received and still stores, so also
+  the text of pagers and ACARS. It never
   opens settings, other files or recordings, the log-in, or anything that
   transmits.
   The permission is stored on the node only (`/etc/sdrbox/fleet.key`), so the
@@ -96,7 +103,8 @@ pairing gives it much less:
   [advises against it](https://docs.cockpit-project.org/cockpit-guide/362/guide/multi-host.html)
   because the browser cannot keep their code apart.
 - **Who is logged in on the main box can use the pairings.** Starting and
-  stopping stations on a node goes through the main box and its login.
+  stopping stations on a node goes through the main box and its login, and so
+  does reading the messages that are kept there.
 
 The code contains the fleet key: treat it like a password, and make a new one
 with `--new` if it ended up in the wrong place. Pairing by hand works too, for
@@ -117,7 +125,8 @@ sudo sdrbox fleet share --host 10.8.0.2
 
 A paired node costs the network about 10 kB per question, one question
 every 10 seconds. While a map with the other boxes is open it also sends its
-places: about 200 bytes for each aircraft, ship or station, at most 65 kB.
+places: about 200 bytes for each aircraft, ship or station, at most 65 kB. A
+[message log](#one-message-log) adds between 200 bytes and 1 kB for each decode.
 
 ## Other boxes on the map
 
@@ -129,16 +138,83 @@ is one marker, at its newest place. **Heard by the other boxes (Fleet)** under
 
 Each box hands over the newest place of a sender, not its track, and only while
 somebody has the map open. The main box keeps these places in memory: they are
-not in its message store, in a look back in time, on the
+not in a look back in time, on the
 [touch screen's map](kiosk.md) or in the [3D reception map](reception-3d.md), which
 shows what the antennas of one box hear.
+
+## One message log
+
+The main box can keep a copy of what its paired boxes decode, beside its own
+messages. It is off for every box until both sides want it:
+
+1. On the other box: `sudo sdrbox fleet share --messages`. No new pairing.
+2. On the main box: **Keep its messages** on the box's card of the Fleet page.
+   The button needs `serve --allow-edit`. Without it, write `messages: true` into the
+   box's line under `remotes:`. The service notices within seconds.
+
+The **Message log** on the Decoders page then has a choice of box: all, this one
+or another. The name of the box stands before the station, and the CSV has it in
+a column of its own. On the command line: `sdrbox messages search --box attic` or
+`--all-boxes`.
+
+Each message keeps the time at which the other box received it. The main box asks
+for new ones after each report, so they arrive within some 10 seconds. After an
+absence, and the first time, it begins a week back (or at `retention_days`, when
+that is less) and works forward, up to 500 messages every 10 seconds. The card says
+how many are still to come. A box that restarts, starts a new database or gets an
+old backup back loses no message here and brings none twice.
+
+### What another box's messages count for
+
+They are only in the message log, its search and its export. Everything that
+describes what *this* box receives leaves them out:
+
+| Part | Another box's messages |
+| --- | --- |
+| Message log, search, CSV, `sdrbox messages` | yes, with the name of the box. The API gives them only when `box=` asks for them |
+| [3D reception map](reception-3d.md), antenna survey | no: they show this box's antennas |
+| [Tracks](tracks.md), fox hunt, sensors, pagers, callsigns, GPS watch, TETRA, DMR and network watch, touch screen | no |
+| Decodes per hour, counts per station and kind, metrics | no. `sdrbox messages stats` lists the other boxes apart |
+| [Map](traffic-map.md) | not from the log. It has [places of its own](#other-boxes-on-the-map) for the last hour |
+| [Rules and alerts](maintenance.md#rules-react-to-what-the-box-hears), live feed | no: a week of old messages after an absence would set them all off. Give the other box its own rules |
+| What this box hands out to others | no: a box hands out only what it received itself, so nothing goes on to a third one or round in a circle |
+
+### Its limits
+
+- 3000 messages a minute from one box. Up to 1 MB for one answer, and 6 seconds to give it.
+- All other boxes together may take 500 MB of the message database (`store: {boxes_max_mb:
+  500}`, estimated from the length of the messages with their search index). Above that the oldest messages
+  of the box with the most are deleted, so a loud box never pushes out the others or
+  this box's own messages. Those have [their own limit](../sdrbox/README.md#how-large-it-may-get).
+- They go after `retention_days` like the own ones. **Stop keeping its messages** and
+  `fleet leave` only end the copying.
+- A box that is paired again under another name counts as another box: its last week
+  comes once more, under the new name.
+- The details of a message longer than 8 kB stay on the other box. Its time, station and
+  sender still come.
+- Recordings replayed on the other box are not handed out.
+- A message that is not readable, or dated more than 5 minutes in the future, is
+  left out and counted on the card. When the clocks of both boxes are more than a
+  minute apart, its messages wait until they agree.
+- When an answer makes no sense or does not come, the main box asks again after 30 seconds, then
+  less and less often, up to every 15 minutes. After three times it is a warning in the
+  health check.
+- A box with an older sdrbox says **cannot hand out its message log** on its card and works
+  as before. One that is not shared with `--messages` says **message log not shared**.
+
+An older sdrbox that opens the database again after a downgrade does not see the
+messages of other boxes and does not delete them. But it does not know the two
+settings: take `messages:` out of the stations file before you go back, or it stops with
+"unknown key(s) messages". A box that was shared with `--messages` has to be shared and
+paired again.
 
 ## Which version a box runs
 
 Each box's version is on its card. One with an older sdrbox than the main box is
 marked **Older than this box**; `sdrbox fleet status` says so too. The boxes
 only compare with each other: nothing asks the internet for a new release, and
-it is no fault for the health check. Update each box on its own
+it is no fault for the health check. So a fleet whose boxes are all equally old
+says nothing. Update each box on its own
 ([packages](install.md#update-to-the-next-stable-release),
 [Raspberry Pi](raspberry-pi.md#updates)).
 
@@ -178,8 +254,7 @@ other.
   each.
 - For the map, the newest places of each box: at most 300, and 100 of a kind.
 - Settings, stations files and updates stay on each box: use **Open**.
-- Decodes from other boxes are listed and mapped, not stored here
-  ([#351](https://github.com/fantuznet/SDR-revival/issues/351)).
+- Copies of message logs have [limits of their own](#its-limits).
 - Tested with several sdrbox processes and simulated radios, over real HTTPS
-  connections. Not yet tried with real Pis on a real network
+  connections, the message log with made-up decodes. Not yet tried with real Pis on a real network
   ([#349](https://github.com/fantuznet/SDR-revival/issues/349)).

@@ -50,6 +50,7 @@ from pathlib import Path
 
 import numpy as np
 
+from . import streamloss
 from .units import parse_hz
 
 SYSTEMS = ("tetra", "dmr")
@@ -125,6 +126,10 @@ class SoapyRadio:
         from .inventions.live import pick_rate
         from .spectrum import confirm_rate
 
+        # Of the blocks that are decoded. Without the clock: this radio is tuned
+        # again and again, and what comes meanwhile is thrown away.
+        self.loss = streamloss.Loss()
+        self.teller = streamloss.Teller(self.loss)
         self.kind, self.up = spec.kind, float(hw.get("upconverter") or 0)
         self.settings = driver_settings({**DEVICES[spec.kind].settings, **hw["settings"]})
         self.rx = rx = soapy.SOAPY_SDR_RX
@@ -164,7 +169,7 @@ class SoapyRadio:
         bypass_unused_xb200(self.dev, self.kind, hz + self.up, self.settings)
         self.dev.setFrequency(self.rx, 0, hz + self.up)
 
-    def _fill(self, out: np.ndarray) -> None:
+    def _fill(self, out: np.ndarray, wanted: bool = True) -> None:
         got, last = 0, time.monotonic()
         while got < len(out):
             part = out[got : got + (1 << 16)]
@@ -173,6 +178,10 @@ class SoapyRadio:
                 got, last = got + sr.ret, time.monotonic()
             elif time.monotonic() - last > NO_SAMPLES_S:
                 raise WatchError("the radio sends no samples")
+            if wanted and streamloss.told(sr):
+                self.loss.overflow(time.monotonic())
+        if wanted:
+            self.teller.tell()
 
     def read(self, n: int) -> np.ndarray:
         x = np.empty(n, np.complex64)
@@ -183,7 +192,7 @@ class SoapyRadio:
         """Take samples off the radio and forget them."""
         spare = np.empty(1 << 16, np.complex64)
         while n > 0:
-            self._fill(spare[: min(n, len(spare))])
+            self._fill(spare[: min(n, len(spare))], wanted=False)
             n -= len(spare)
 
     def close(self) -> None:
@@ -339,8 +348,10 @@ def watch(
     emit: Callable[[dict], None] = _emit,
     tx_check: Callable[[float], str | None] = lambda hz: None,
     every_block: bool = False,
+    loss=None,
 ) -> int:
-    """Decode the blocks and print what they say. Returns how many were read."""
+    """Decode the blocks and print what they say. Returns how many were read.
+    loss: what the radio lost since the start (streamloss.Loss), told in each line."""
     from . import sigmf_io
 
     decoders, news, error, count = _decoders(), News(), RadioError(), 0
@@ -350,6 +361,7 @@ def watch(
             tail = {
                 "t": t, "freq": s.hz, "rate": rate, "seconds": len(x) / rate,
                 "watch": {"slice": str(s), "search": searching},
+                **(loss.counts() if loss is not None else {}),
             }  # fmt: skip
             if why := tx_check(s.hz):
                 for system in s.systems:
@@ -431,7 +443,8 @@ def cmd_netwatch(args) -> int:
             f"{radio.description}: {len(slices)} slices, {len(search)} to search", file=sys.stderr
         )
         blocks = Captures(radio, visits(slices, search, args.dwell, args.rounds))
-        n = watch(iter(blocks), radio.rate, tx_check=tx_check, every_block=args.all)
+        n = watch(iter(blocks), radio.rate, tx_check=tx_check, every_block=args.all,
+                  loss=getattr(radio, "loss", None))  # fmt: skip
     except ImportError as exc:  # pragma: no cover - depends on the machine
         print(
             f"cannot open the radio: {exc}. It needs SoapySDR (scripts/01-install.sh)",

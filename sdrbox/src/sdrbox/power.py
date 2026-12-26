@@ -222,7 +222,7 @@ class PowerExtension(Extension):
     def routes(self, app) -> None:
         from fastapi import HTTPException
 
-        @app.post("/api/devices/{name}/power-cycle")
+        @app.post("/api/devices/{name:path}/power-cycle")
         def power_cycle(name: str):
             try:
                 result = self.cycle(name)

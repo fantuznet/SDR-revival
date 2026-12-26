@@ -97,7 +97,7 @@ def station_ranges(st: Station, config: Config) -> list[tuple[int, int]] | None:
             reach = None
         got = []
         for pid, named in openwebrx.expand(st.profiles, bridge.profiles):
-            prof = bridge.profiles.get(pid)
+            prof = bridge.profile(pid)
             if prof is None:
                 return None
             # A band named on purpose counts even when the radio cannot tune
@@ -117,10 +117,13 @@ def station_ranges(st: Station, config: Config) -> list[tuple[int, int]] | None:
     center = st.freq
     rate = st.rate
     if st.run == "sdrdsp" and st.extra.get("command") == "invent" and center is None:
+        from . import regions
         from .sdrdsp_jobs import INVENT_LIVE
 
-        center, rate, _ = INVENT_LIVE.get(str(st.extra.get("name")), (None, 0, 0))
-        center = int(center) if center is not None else None
+        name = str(st.extra.get("name"))
+        _, rate, _ = INVENT_LIVE.get(name, (None, 0, 0))
+        hz = regions.experiment_hz(config, name) if name in INVENT_LIVE else None
+        center = int(hz) if hz is not None else None
     if st.run == "sdrdsp" and "center" in st.extra:
         try:
             center = parse_hz(st.extra["center"])
@@ -490,6 +493,69 @@ def make_extension(args, config: Config, manager) -> TxGuard:
 # -- `sdrbox tx`: the administrator's switch for the TX page ---------------------
 
 
+def _gps(config: Config) -> tuple[tuple[float, float] | None, dict | None]:
+    """The saved position, and what sdrdsp says about the last GPS fix (gpsplace.py)."""
+    from . import gpsplace, location
+    from .invent import sdrdsp_json
+
+    place = location.standing(config)
+    if not gpsplace.fix_file().exists():
+        return place, None
+    where = [f"--lat={place[0]}", f"--lon={place[1]}", "--gps"] if place else []
+    return place, sdrdsp_json(["country", *where], timeout=30.0).get("gps")
+
+
+def _dismiss_gps(args, out) -> int:
+    """The word of the person at the box that the GPS is wrong, without the page."""
+    import getpass
+    import os
+
+    from . import config as cfg
+    from . import gpsplace, location
+    from .invent import PanelError
+
+    try:
+        place, gps = _gps(cfg.load(args.config))
+        fix = gpsplace.fix()
+        if not (gps and gps.get("refused") and fix):
+            out.write("No GPS position stops the transmitting now: nothing to dismiss.\n")
+            return 1
+        if fix.get("time") != gps["time"]:
+            out.write("A newer GPS position has come in: look at it with `sdrbox tx` first.\n")
+            return 1
+        user = os.environ.get("SUDO_USER") or getpass.getuser()
+        gpsplace.dismiss(fix, place, f"command line, {user}")
+    except (cfg.ConfigError, location.LocationError, PanelError, OSError, KeyError) as exc:
+        out.write(f"error: the GPS position is not dismissed: {exc}\n")
+        return 1
+    out.write(
+        f"Dismissed: {gps['refused'].split(': save the right')[0]}.\n"
+        "The rules of the saved position count again. That ends when the GPS moves on, when\n"
+        "the saved position changes, and for later GPS positions after a day.\n"
+    )
+    return 0
+
+
+def _gps_row(config: Config) -> tuple[str, bool, str] | None:
+    """A line for `sdrbox tx status`; None without a GPS position."""
+    from .invent import PanelError
+    from .location import LocationError
+
+    try:
+        _, gps = _gps(config)
+    except (LocationError, PanelError, OSError) as exc:
+        return "position", False, f"cannot be compared with the GPS: {exc}"
+    if gps is None:
+        return None
+    if gps.get("refused"):
+        return "position", False, gps["refused"]
+    if gone := gps.get("dismissed"):
+        return "position", True, f"the GPS says {gps['name']}, dismissed by {gone['who']}"
+    if gps.get("elsewhere"):
+        return "position", True, f"the GPS said {gps['name']}, too long ago to count"
+    return "position", True, "agrees with the GPS"
+
+
 def cmd_tx(args, out) -> int:
     from pathlib import Path
 
@@ -497,6 +563,8 @@ def cmd_tx(args, out) -> int:
     from .cli import DEFAULT_TOKEN_FILE
     from .txconsole import TX_SWITCH
 
+    if args.action == "dismiss-gps":
+        return _dismiss_gps(args, out)
     switch = Path(args.switch) if args.switch else TX_SWITCH
     if args.action in ("on", "off"):
         try:
@@ -514,9 +582,10 @@ def cmd_tx(args, out) -> int:
     token = Path(args.token_file or DEFAULT_TOKEN_FILE)
     from .regions import licence
 
-    lic = None
+    lic = conf = None
     try:
-        lic = licence(cfg.load(args.config))
+        conf = cfg.load(args.config)
+        lic = licence(conf)
     except (cfg.ConfigError, OSError) as exc:
         out.write(f"warning: {exc}\n")
     call = (lic or {}).get("callsign")
@@ -529,6 +598,8 @@ def cmd_tx(args, out) -> int:
             f"licence: callsign in {args.config}" + (f": {call}" if call else ""),
         ),
     ]
+    if conf is not None and (row := _gps_row(conf)):
+        checks.append(row)
     for name, ok, where in checks:
         out.write(f"  {'ok ' if ok else 'NO '} {name:9} {where}\n")
     ready = all(ok for _, ok, _ in checks[1:])
@@ -546,7 +617,13 @@ def cmd_tx(args, out) -> int:
 
 def add_commands(sub) -> None:
     p = sub.add_parser("tx", help="turn the dashboard's TX page on or off, show what it needs")
-    p.add_argument("action", nargs="?", choices=["status", "on", "off"], default="status")
+    p.add_argument(
+        "action",
+        nargs="?",
+        choices=["status", "on", "off", "dismiss-gps"],
+        default="status",
+        help="dismiss-gps: the last GPS position is wrong, transmit by the saved one",
+    )
     p.add_argument("--switch", help="the switch file (default /etc/sdrbox/tx-enabled)")
     p.add_argument("--token-file", help="dashboard token file (default /etc/sdrbox/token)")
     p.set_defaults(func=cmd_tx)

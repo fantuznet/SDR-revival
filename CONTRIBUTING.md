@@ -64,7 +64,7 @@ Ubuntu 26.04; the single **CI gate** check passes only when all of these do:
 | Vulkan GPU package | build, install, check and purge `sdrdsp-vulkan` on lavapipe (amd64 and arm64) |
 | Benchmarks, Windows | quick benchmarks ([perf.yml](.github/workflows/perf.yml)); the Windows zip and setup program: built, smoke-tested, installed, updated and removed ([windows.yml](.github/workflows/windows.yml)) |
 
-The **GPS fix on a real recording** job (GNSS-SDR on a public recording) also runs on every pull request but is not part of the gate.
+Two jobs also run on every pull request without being part of the gate: **GPS fix on a real recording** (GNSS-SDR on a public recording) and **WSJT-X log** (the real WSJT-X decodes recordings from its own simulators in a virtual screen, and the Map must show the same stations).
 
 Run the quick ones locally before pushing:
 

@@ -119,8 +119,11 @@ If step 6 shows USB errors: a different cable or powered hub first, then
 | rtl-v3 (rtlsdr) | clock | WARN | +3.12 ppm measured, stations file has 0: set `ppm: 3.1` under devices: rtl-v3 |
 ```
 
-- **dropped samples**: overflow reports from the driver. Anything above 0 is
-  a USB, CPU or power problem, never normal.
+- **dropped samples**: overflow reports from the driver, and signal that is
+  missing by the clock without a report ("0.0066 s missing"). Anything above 0
+  is a USB, CPU or power problem, never normal. One report can stand for a lot of
+  signal, and how much depends on the radio
+  ([monitoring.md](monitoring.md#what-one-overflow-means)).
 - **sample rate**: samples that really arrived per second. Far below the
   asked rate means the radio or its USB link cannot keep up.
 - **level**: total power in dBFS. With a terminator it is the radio's own

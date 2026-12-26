@@ -3,6 +3,8 @@
 # D = 1000 W (peak). Classes 3 and 4 have level A only. The ordinance names no level for a
 # visitor, so `power` gives level A for class 1 too; what a higher level allows is in `note`.
 # Where the frequency table sets a figure of its own, that figure stands here.
+# Width: section 10 of the Amateurfunkverordnung (AFV), 7 kHz up to 30 MHz, 40 kHz up to 300 MHz, 1 MHz up to 3 GHz and
+# 10 MHz above. Television may be wider from 430 MHz on, which this file leaves out.
 # Not here:
 # - 52 to 54 MHz: only for research projects, for a limited time.
 # - 439.1 to 440 MHz: receive only (one channel is for pager repeaters).
@@ -139,6 +141,7 @@ low = "1810k"
 high = "1850k"
 status = "primary"
 power = {1 = "100 W PEP", 4 = "100 W PEP"}
+width = "7k"
 note = "Class 1 may use 200 W with power level B in the licence."
 
 [[band]]
@@ -147,6 +150,7 @@ low = "1850k"
 high = "2000k"
 status = "secondary"
 power = {1 = "100 W PEP", 4 = "100 W PEP"}
+width = "7k"
 note = "100 W is the limit at every power level."
 
 [[band]]
@@ -155,6 +159,7 @@ low = "3500k"
 high = "3800k"
 status = "primary"
 power = {1 = "100 W PEP", 4 = "100 W PEP"}
+width = "7k"
 note = "Class 1 may use 200 W with power level B in the licence, and up to 1000 W with a permit for the site."
 
 [[band]]
@@ -163,6 +168,7 @@ low = "5351.5k"
 high = "5366.5k"
 status = "secondary"
 power = {1 = "15 W EIRP"}
+width = "7k"
 
 [[band]]
 name = "40 m"
@@ -170,6 +176,7 @@ low = "7000k"
 high = "7200k"
 status = "primary"
 power = {1 = "100 W PEP"}
+width = "7k"
 note = "Class 1 may use 200 W with power level B in the licence, and up to 1000 W with a permit for the site."
 
 [[band]]
@@ -178,6 +185,7 @@ low = "10100k"
 high = "10150k"
 status = "secondary"
 power = {1 = "100 W PEP"}
+width = "7k"
 note = "Class 1 may use 200 W with power level B in the licence."
 
 [[band]]
@@ -186,6 +194,7 @@ low = "14000k"
 high = "14350k"
 status = "primary"
 power = {1 = "100 W PEP"}
+width = "7k"
 note = "Class 1 may use 200 W with power level B in the licence, and up to 1000 W with a permit for the site."
 
 [[band]]
@@ -194,6 +203,7 @@ low = "18068k"
 high = "18168k"
 status = "primary"
 power = {1 = "100 W PEP"}
+width = "7k"
 note = "Class 1 may use 200 W with power level B in the licence, and up to 1000 W with a permit for the site."
 
 [[band]]
@@ -202,6 +212,7 @@ low = "21000k"
 high = "21450k"
 status = "primary"
 power = {1 = "100 W PEP", 4 = "100 W PEP"}
+width = "7k"
 note = "Class 1 may use 200 W with power level B in the licence, and up to 1000 W with a permit for the site."
 
 [[band]]
@@ -210,6 +221,7 @@ low = "24890k"
 high = "24990k"
 status = "primary"
 power = {1 = "100 W PEP"}
+width = "7k"
 note = "Class 1 may use 200 W with power level B in the licence, and up to 1000 W with a permit for the site."
 
 [[band]]
@@ -218,6 +230,7 @@ low = "28M"
 high = "29.7M"
 status = "primary"
 power = {1 = "100 W PEP", 4 = "100 W PEP"}
+width = "7k"
 note = "Class 1 may use 200 W with power level B in the licence, and up to 1000 W with a permit for the site."
 
 [[band]]
@@ -226,6 +239,7 @@ low = "50M"
 high = "50.5M"
 status = "primary"
 power = {1 = "100 W PEP"}
+width = "40k"
 note = "Class 1 may use 200 W with power level B in the licence."
 
 [[band]]
@@ -234,6 +248,7 @@ low = "50.5M"
 high = "52M"
 status = "secondary"
 power = {1 = "100 W PEP"}
+width = "40k"
 note = "Class 1 may use 200 W with power level B in the licence."
 
 [[band]]
@@ -242,6 +257,7 @@ low = "144M"
 high = "146M"
 status = "primary"
 power = {1 = "100 W PEP", 3 = "100 W PEP", 4 = "100 W PEP"}
+width = "40k"
 note = "Class 1 may use 200 W with power level B in the licence; 1000 W on request, only for moonbounce and meteor scatter with antennas of 15 dBd or more."
 
 [[band]]
@@ -250,7 +266,8 @@ low = "430M"
 high = "439.1M"
 status = "primary"
 power = {1 = "100 W PEP", 3 = "100 W PEP", 4 = "100 W PEP"}
-note = "Class 1 may use 200 W with power level B in the licence; 1000 W on request, only for moonbounce and meteor scatter with antennas of 15 dBd or more."
+width = "1M"
+note = "Class 1 may use 200 W with power level B in the licence; 1000 W on request, only for moonbounce and meteor scatter with antennas of 15 dBd or more. Up to 1 MHz wide, television more."
 
 [[band]]
 name = "23 cm"
@@ -267,7 +284,8 @@ low = "2304M"
 high = "2310M"
 status = "secondary"
 power = {1 = "100 W PEP"}
-note = "Class 1 may use 200 W with power level B in the licence."
+width = "1M"
+note = "Class 1 may use 200 W with power level B in the licence. Up to 1 MHz wide, television more."
 
 [[band]]
 name = "13 cm"
@@ -275,7 +293,8 @@ low = "2320M"
 high = "2322M"
 status = "secondary"
 power = {1 = "100 W PEP"}
-note = "Class 1 may use 200 W with power level B in the licence."
+width = "1M"
+note = "Class 1 may use 200 W with power level B in the licence. Up to 1 MHz wide, television more."
 
 [[band]]
 name = "13 cm"
@@ -283,7 +302,8 @@ low = "2400M"
 high = "2450M"
 status = "secondary"
 power = {1 = "100 W PEP"}
-note = "Class 1 may use 200 W with power level B in the licence."
+width = "1M"
+note = "Class 1 may use 200 W with power level B in the licence. Up to 1 MHz wide, television more."
 
 [[band]]
 name = "9 cm"
@@ -291,6 +311,7 @@ low = "3400M"
 high = "3410M"
 status = "secondary"
 power = {1 = "100 W PEP"}
+width = "10M"
 note = "Class 1 may use 200 W with power level B in the licence. The table attaches a condition (A01) that could not be read: ask the authority first."
 
 [[band]]
@@ -299,6 +320,7 @@ low = "5650M"
 high = "5850M"
 status = "secondary"
 power = {1 = "100 W PEP"}
+width = "10M"
 note = "Class 1 may use 200 W with power level B in the licence."
 
 [[band]]
@@ -307,6 +329,7 @@ low = "10.368G"
 high = "10.37G"
 status = "secondary"
 power = {1 = "10000 W EIRP"}
+width = "10M"
 note = "At most 40 dBW EIRP. The transmitter also keeps to the power level of the licence (100 W at level A)."
 
 [[band]]
@@ -315,6 +338,7 @@ low = "10.4G"
 high = "10.5G"
 status = "secondary"
 power = {1 = "10000 W EIRP"}
+width = "10M"
 note = "At most 40 dBW EIRP. The transmitter also keeps to the power level of the licence (100 W at level A)."
 
 [[band]]
@@ -323,6 +347,7 @@ low = "24G"
 high = "24.25G"
 status = "secondary"
 power = {1 = "100 W PEP"}
+width = "10M"
 note = "Class 1 may use 200 W with power level B in the licence."
 
 [[band]]
@@ -331,6 +356,7 @@ low = "47G"
 high = "47.2G"
 status = "primary"
 power = {1 = "100 W PEP"}
+width = "10M"
 note = "Class 1 may use 200 W with power level B in the licence."
 
 [[band]]
@@ -339,6 +365,7 @@ low = "76G"
 high = "77.5G"
 status = "secondary"
 power = {1 = "100 W PEP"}
+width = "10M"
 note = "Class 1 may use 200 W with power level B in the licence."
 
 [[band]]
@@ -347,6 +374,7 @@ low = "77.5G"
 high = "78G"
 status = "primary"
 power = {1 = "100 W PEP"}
+width = "10M"
 note = "Class 1 may use 200 W with power level B in the licence."
 
 [[band]]
@@ -355,6 +383,7 @@ low = "78G"
 high = "81.5G"
 status = "secondary"
 power = {1 = "100 W PEP"}
+width = "10M"
 note = "Class 1 may use 200 W with power level B in the licence."
 
 [[band]]
@@ -363,6 +392,7 @@ low = "122.25G"
 high = "123G"
 status = "secondary"
 power = {1 = "100 W PEP"}
+width = "10M"
 note = "Class 1 may use 200 W with power level B in the licence."
 
 [[band]]
@@ -371,6 +401,7 @@ low = "134G"
 high = "136G"
 status = "primary"
 power = {1 = "100 W PEP"}
+width = "10M"
 note = "Class 1 may use 200 W with power level B in the licence."
 
 [[band]]
@@ -379,6 +410,7 @@ low = "136G"
 high = "141G"
 status = "secondary"
 power = {1 = "100 W PEP"}
+width = "10M"
 note = "Class 1 may use 200 W with power level B in the licence."
 
 [[band]]
@@ -387,6 +419,7 @@ low = "241G"
 high = "248G"
 status = "secondary"
 power = {1 = "100 W PEP"}
+width = "10M"
 note = "Class 1 may use 200 W with power level B in the licence."
 
 [[band]]
@@ -395,6 +428,7 @@ low = "248G"
 high = "250G"
 status = "primary"
 power = {1 = "100 W PEP"}
+width = "10M"
 note = "Class 1 may use 200 W with power level B in the licence."
 
 # Calling and emergency frequencies of this country. Those of all of its ITU region are in ../itu.toml.

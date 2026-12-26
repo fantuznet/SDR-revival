@@ -12,7 +12,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from sdrdsp import panel, rds
+from sdrdsp import broadcastbands, panel, rds
 from sdrdsp.rfmap import cli, model, registers, sources, store, xlsx
 
 LAT, LON = 46.9511, 7.4386  # Bern, the origin of the Swiss grid
@@ -316,6 +316,22 @@ def test_british_tv_comes_from_a_spreadsheet(tmp_path):
     assert imported(tmp_path, "newer.xlsx", book)["total"] == 3
 
 
+def test_all_the_columns_that_ofcom_describes(tmp_path):
+    """The names that Ofcom's page lists for its spreadsheet of October 2024. Its own
+    layout was not seen. The first row names a region like a column: Channel Islands."""
+    head = ["ITV Region", "ITV Regional News Service", "BBC Region", "Transmitter Group",
+            "Site Number", "Site Name", "Alternative Form", "GBNGR", "GBNGRX", "GBNGRY", "IrishGR",
+            "IrishGRX", "IrishGRY", "Site Height", "Average Antenna Height", "Channel", "Offset",
+            "ERP (kW)", "Aerial Group", "Polarisation"]  # fmt: skip
+    rows = [["Channel Islands", "Channel TV", "South West", "Group ERP", "101.00", name, "", "TG514131",
+             651410, 313177, "", "", "", 10, 50, channel, "+", erp, "K", "H"]
+            for name, channel, erp in (("Water Tower", 41, 20), ("Water Tower", 44, 10))]  # fmt: skip
+    assert imported(tmp_path, "tv.xlsx", xlsx_file([head, *rows]))["added"] == 1
+    (tower,) = registers.emitters(tmp_path / "rfmap")
+    assert tower["info"] == "channel 41, channel 44" and tower["name"] == "Water Tower"
+    assert tower["eirp_dbm"] == pytest.approx(10 * math.log10(20e6) + 2.15, abs=0.1)
+
+
 def test_the_multiplexes_of_a_site_can_stand_below_each_other():
     head = ["Site Name", "Multiplex", "GBNGRX", "GBNGRY", "Channel", "ERP (kW)"]
     rows = [head, ["Hill", "PSB1", "500000", "300000", "30", "1"]]
@@ -340,6 +356,7 @@ def test_the_multiplexes_of_a_site_can_stand_below_each_other():
         (xlsx_file(extra={"xl/worksheets/sheet1.xml": '<!DOCTYPE a [<!ENTITY b "c">]><a>&b;</a>'}),
          "not a plain"),
     ],
+    ids=["zip", "columns", "other", "cut", "doctype"],  # the files differ from run to run
 )  # fmt: skip
 def test_a_spreadsheet_that_is_not_ofcoms_changes_nothing(tmp_path, data, says):
     with pytest.raises(ValueError, match=says):
@@ -399,10 +416,34 @@ def test_exports_of_other_provinces_add_up(tmp_path):
     assert [e["eirp_dbm"] for e in fm] == pytest.approx([72.15, 62.15], abs=0.1)
     assert fm[1]["lat"] == pytest.approx(45.7667, abs=1e-4) and fm[1]["lon"] == 9.5
     assert imported(tmp_path, "two.csv", more, "agcom", replace=True)["total"] == 2
+    assert registers._degrees("45N2735") == pytest.approx(45.4597, abs=1e-4)
     with pytest.raises(ValueError, match="AGCOM"):
         imported(tmp_path, "x.csv", b"a;b\n1;2\n", "agcom")
     with pytest.raises(ValueError, match="no program can download"):
         registers.fetch(tmp_path, "it-broadcast", lambda *a, **kw: pytest.fail("asked"))
+
+
+def test_an_export_with_the_columns_that_agcom_describes(tmp_path):
+    """AGCOM's guide (guida_0.pdf, 2024) shows its list with one column for both
+    coordinates and one for the power. The export itself was not seen: made up."""
+    head = ["OPERATORE", "ID IMPIANTO", "TIPO", "UBICAZIONE", "PROV", "LAT. / LONG.", "ALTITUDINE",
+            "CANALE", "FREQUENZA", "BOUQUET", "ERP MAX"]  # fmt: skip
+    rows = [
+        ["RADIO S.R.L.", "1", "FM", "TORRE", "MI", "45N2735 / 009E1126", 117, "", "92,4", "", "37"],
+        ["TV S.R.L.", "2", "TD(T2)", "TORRE", "MI", "45N2735\n009E1126", 117, "36", "594", "MUX", "27 H\n24 V"],
+        ["TV S.R.L.", "3", "TD", "SPENTA", "MI", "45N2735 009E1126", 117, "36", "594", "MUX", "--"],
+        ["RADIO S.R.L.", "4", "FM", "MONTE", "MI", "45,50 / 9,20", 117, "", "95,1", "RADIO PROVA", "30"],
+    ]  # fmt: skip
+    assert imported(tmp_path, "x.xlsx", xlsx_file([head, *rows]), "agcom")["added"] == 3
+    fm, tv, hill = registers.emitters(tmp_path / "rfmap")
+    assert (fm["lat"], fm["lon"]) == (45.45972, 9.19056)
+    assert fm["stations"] == [[92_400_000, "RADIO S.R.L.", None]]  # no programme: its operator
+    assert fm["eirp_dbm"] == pytest.approx(67 + 2.15, abs=0.1)
+    assert tv["info"] == "MUX, channel 36"
+    assert tv["eirp_dbm"] == pytest.approx(10 * math.log10(10**5.7 + 10**5.4) + 2.15, abs=0.1)
+    assert (hill["lat"], hill["lon"]) == (45.5, 9.2) and hill["stations"][0][1] == "RADIO PROVA"
+    text = "\n".join(";".join(str(c).replace("\n", " ") for c in row) for row in [head, *rows])
+    assert imported(tmp_path, "x.csv", text.encode(), "agcom", replace=True)["added"] == 3
 
 
 # The FCC's text lists: the fields of its key, with bars around them. All made up.
@@ -525,6 +566,9 @@ def test_canadian_stations(tmp_path):
     assert uhf["eirp_dbm"] == pytest.approx(80 + 2.15, abs=0.1)
     assert vhf["bands"] == [[174e6, 180e6]] and vhf["lon"] == -73.592
     assert vhf["name"] == "MONTRÉAL, QC"
+    # The station's code follows from its call sign (rds.call_code).
+    (known,) = registers._canadian(canadian(call="CJOC-FM"))
+    assert known["stations"] == [[98_100_000, "CJOC-FM", "CAC1"]]
     for bad in (b"PK not a zip", canadian_zip(canadian(), name="readme.txt")):
         with pytest.raises(ValueError, match="not the register"):
             registers.fetch(tmp_path, "ca-broadcast", opener(bad))
@@ -542,12 +586,130 @@ def test_the_dashboard_knows_every_file_for_a_register():
 def test_no_download_tells_where_the_box_is(tmp_path):
     """Every register is one question for a whole country, the same from everywhere."""
     for ident, r in registers.REGISTERS.items():
-        if "url" in r and ident != "fr-transmitters":  # that one asks twice, see above
+        if "url" in r and ident != "fr-transmitters":  # that one asks twice, see below
             files = served({})
             with pytest.raises(ValueError, match="HTTP 404"):
                 registers.fetch(tmp_path, ident, files)
             first = registers.FCC_PARTS[0] if ident == "us-broadcast" else ""
-            assert files.asked == [r["url"] + first]
+            second = [registers.ACMA_DATA] if ident == "au-broadcast" else []
+            assert files.asked == [r["url"] + first, *second]
+
+
+# ACMA's tables of the transmitters in Australia. Their real columns could not be seen:
+# these are the names of its stations book, and others the reader takes. All made up.
+ACMA_FM = (
+    ["Broadcast transmitters"],
+    ["Callsign", "Area Served", "Frequency(MHz)", "Purpose", "Polarisation", "Antenna Height",
+     "Antenna Pattern", "Maximum ERP(W)", "Licence Area", "Licence Number", "Site Id", "Site Name",
+     "Latitude", "Longitude", "State", "BSL"],
+    ["2TST", "TESTVILLE", 101.7, "National", "V", 80, "OD", 20000, "Test RA1", "1234567", 9001,
+     "Broadcast Site MT MADE UP", -33.82, 151.18, "NSW", 1],
+    ["2BAD", "ELSEWHERE", 101.7, "National", "V", 80, "OD", 20000, "", "", "", "In Europe", 47, 8, "", ""],
+    ["2OFF", "TESTVILLE", 103.3, "National", "V", 80, "OD", "", "", "", "", "No power", -33.8, 151, "", ""],
+    ["2DAB", "TESTVILLE", 202.928, "", "V", 80, "OD", "5k", "", "", "", "Tower", -33.82, 151.18, "", ""],
+)  # fmt: skip
+ACMA_TV = (
+    ["Callsign", "Area Served", "Frequency (MHz)", "Chnl", "Purpose", "Pol", "Pattern", "Power (W)",
+     "Latitude", "Longitude", "Licence Number"],
+    ["TST2", "TESTVILLE", 226.5, 12, "National", "H", "OD", 50000, "-33 49 12", "151 10 48", ""],
+    ["TST46", "TESTVILLE", 655.5, "46", "", "H", "OD", "1,250", -33.82, 151.18, ""],
+    ["TST9A", "TESTVILLE", 205.5, "9A", "", "H", "OD", "100", -33.82, 151.18, ""],
+    ["TSTX", "TESTVILLE", 500, "46", "", "H", "OD", "100", -33.82, 151.18, ""],  # not channel 46
+    ["TST1", "TESTVILLE", 57, "1", "", "H", "OD", "100", -33.82, 151.18, ""],  # none today
+)  # fmt: skip
+ACMA_AM = (
+    ["Callsign", "Area Served", "Frequency(kHz)", "Maximum CMF", "Power (W)", "Latitude", "Longitude"],
+    ["2AMM", "TESTVILLE", 702, 1, 50000, -33.8, 151.0],
+)  # fmt: skip
+ACMA_ZIP = "https://www.acma.gov.au/sites/default/files/2026-01/BroadcastTransmitterExcel.zip"
+
+
+def acma_zip(**books):
+    out = io.BytesIO()
+    with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as z:
+        for name, data in books.items():
+            z.writestr(name.replace("_", "."), data)
+    return out.getvalue()
+
+
+def acma_files():
+    return acma_zip(
+        FM_xlsx=xlsx_file([["Notes"]], ACMA_FM, extra={"xl/workbook.xml": "<workbook/>"}),
+        TV_xlsx=xlsx_file(ACMA_TV), AM_xlsx=xlsx_file(ACMA_AM), readme_txt="made up",
+    )  # fmt: skip
+
+
+def test_australian_transmitters(tmp_path):
+    page = (
+        '<a href="/sites/default/files/2025-10/BroadcastTransmitterExcel.zip">old</a>'
+        '<a href="/sites/default/files/2026-01/BroadcastTransmitterExcel.zip">new</a>'
+        '<a href="/sites/default/files/2026-02/BroadcastTransmitterAccess.zip">Access</a>'
+    )
+    files = served({registers.ACMA: page.encode(), ACMA_ZIP: acma_files()})
+    got = registers.fetch(tmp_path, "au-broadcast", files)
+    assert files.asked == [registers.ACMA, ACMA_ZIP] and got["emitters"] == 5
+    fm, dab, vhf, uhf, old = registers.emitters(tmp_path)
+    assert (fm["kind"], fm["name"], fm["lat"], fm["lon"]) == (
+        "fm", "Broadcast Site MT MADE UP", -33.82, 151.18,
+    )  # fmt: skip
+    assert fm["stations"] == [[101_700_000, "2TST", None]] and fm["source"] == "au-broadcast"
+    assert fm["info"] == "2TST, 101.7 MHz, TESTVILLE"
+    assert fm["eirp_dbm"] == pytest.approx(73 + 2.15, abs=0.1)
+    assert dab["kind"] == "dab" and "9A" in dab["info"]
+    assert dab["eirp_dbm"] == pytest.approx(67 + 2.15, abs=0.1)
+    # Channels of 7 MHz: 12 is 223 to 230, 46 is 652 to 659. 9A was TV before it was DAB+.
+    assert [e["bands"] for e in (vhf, uhf, old)] == [
+        [[223e6, 230e6]], [[652e6, 659e6]], [[202e6, 209e6]],
+    ]  # fmt: skip
+    assert (vhf["lat"], vhf["lon"]) == (-33.82, 151.18)
+    assert vhf["name"] == "TESTVILLE"  # no name of the site in that table
+    assert uhf["eirp_dbm"] == pytest.approx(10 * math.log10(1250e3) + 2.15, abs=0.1)
+    # The licence asks for the name of who made the data, wherever it is shown.
+    assert "CC BY" in registers.REGISTERS["au-broadcast"]["credit"]
+
+
+def test_the_australian_data_site_helps_when_acma_refuses(tmp_path):
+    listed = json.dumps({"result": {"resources": [{"url": ACMA_ZIP}]}}).encode()
+    files = served({registers.ACMA_DATA: listed, ACMA_ZIP: acma_files()})
+    assert registers.fetch(tmp_path, "au-broadcast", files)["emitters"] == 5
+    assert files.asked == [registers.ACMA, registers.ACMA_DATA, ACMA_ZIP]
+    # A link to another site is not followed, and an old copy stays.
+    other = ACMA_ZIP.replace("www.acma.gov.au", "example.org").replace("sites/default", "x")
+    files = served({registers.ACMA: other.encode(), registers.ACMA_DATA: b"{}"})
+    with pytest.raises(ValueError, match="no current file"):
+        registers.fetch(tmp_path, "au-broadcast", files)
+    with pytest.raises(ValueError, match=r"HTTP 404.*rfmap import acma"):
+        registers.fetch(tmp_path, "au-broadcast", served({}))
+    assert len(registers.emitters(tmp_path)) == 5
+
+
+def test_an_australian_file_comes_by_hand_too(tmp_path):
+    assert imported(tmp_path, "BroadcastTransmitterExcel.zip", acma_files(), "acma")["added"] == 5
+    # One of its spreadsheets takes the place of that service only.
+    names, first, *_ = ACMA_FM[1:]
+    rows = [names, ["2NEW", *first[1:]], ["2TOO", *first[1:]]]
+    book = xlsx_file(rows, extra={"xl/workbook.xml": "<workbook/>"})
+    got = imported(tmp_path, "FM.xlsx", book, "acma")
+    assert (got["added"], got["total"]) == (2, 6)
+    calls = [e["info"][:4] for e in registers.emitters(tmp_path / "rfmap") if e["kind"] == "fm"]
+    assert calls == ["2NEW", "2TOO"]
+
+
+def test_other_australian_tables_say_what_they_hold(tmp_path, monkeypatch):
+    """The real file was never seen here: whoever tries it first learns its columns."""
+    head = [["Call", "Freq", "Max. Power"], ["2TST", "101.7", "20"]]
+    book = xlsx_file(head, extra={"xl/workbook.xml": "<workbook/>"})
+    with pytest.raises(registers.OtherFormat, match=r"columns: Call, Freq, Max\. Power"):
+        imported(tmp_path, "x.xlsx", book, "acma")
+    with pytest.raises(registers.OtherFormat, match=r"It holds FM\.xls"):
+        imported(tmp_path, "x.zip", acma_zip(FM_xls=b"\xd0\xcf\x11\xe0"), "acma")
+    for data, says in ((b"\xd0\xcf\x11\xe0 old", "save it as .xlsx"), (b"PK no zip", "not ACMA's")):
+        with pytest.raises(ValueError, match=says):
+            imported(tmp_path, "x.xls", data, "acma")
+    monkeypatch.setattr(registers, "MAX_BOOKS", 2)
+    with pytest.raises(ValueError, match="more than 2 spreadsheets"):
+        imported(tmp_path, "x.zip", acma_files(), "acma")
+    assert not (tmp_path / "rfmap").exists()
 
 
 FR = "https://static.data.gouv.fr/resources/installations/9e/20261206-083024/"
@@ -658,6 +820,7 @@ def test_a_low_french_mast_is_taken_as_a_small_transmitter(tmp_path):
         ({"etalab-data.zip": b"PK not a zip"}, "not the register"),
         ({"etalab-data.zip": french_zip([], [])}, "no usable"),
     ],
+    ids=["none", "page", "elsewhere", "zip", "empty"],
 )  # fmt: skip
 def test_a_bad_french_answer_leaves_no_trace(tmp_path, change, says):
     with pytest.raises(ValueError, match=says):
@@ -848,6 +1011,7 @@ def test_panel_downloads_and_forgets_a_register(tmp_path, monkeypatch, capsys):
         "it-broadcast": False,
         "us-broadcast": False,
         "ca-broadcast": False,
+        "au-broadcast": False,
     }
     rc, res = run("rfmap", *here, "--freq", "106M", "--cells", "21", "--radius", "5k")
     assert res["emitters"][0]["inband"] and "106 MHz" in res["emitters"][0]["info"]
@@ -977,8 +1141,7 @@ def test_every_electrified_line_counts_but_not_in_a_tunnel():
         "railway", "railway", "railway", "wind_turbine", "solar_plant",
     ]  # fmt: skip
     assert got["lines"][1]["kv"] == pytest.approx(0.6)
-    near = model.line_noise_db("solar_plant", 20, 30, 7e6)
-    assert 0 < near < model.line_noise_db("power_line", 380, 30, 7e6)
+    assert model.line_noise_db("solar_plant", 20, 30, 7e6) > 0
     for part in ("narrow_gauge", "trolley_wire", "tunnel", "wind", "solar"):
         assert part in sources.overpass_query(46.4, 6.9, 46.6, 7.1)
 
@@ -1024,7 +1187,7 @@ def test_base_stations_and_tv_use_other_bands_in_north_america():
     cells = "LTE,310,1,1,1,0,-74.0,40.7\nLTE,228,1,1,1,0,7.44,46.95\n"
     new_york, bern = sources.parse_opencellid(cells)
     assert bern["bands"] == sources.BANDS["mobile"]
-    assert new_york["bands"] == sources.AMERICAN_BANDS["mobile"]
+    assert new_york["bands"] == broadcastbands.mobile("US")
     # The phones' own halves of the bands stay free.
     assert not any(lo < 835e6 < hi or lo < 1880e6 < hi for lo, hi in new_york["bands"])
     assert sources.bands_at("fm", 40.7, -74.0) == sources.BANDS["fm"]

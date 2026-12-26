@@ -1120,7 +1120,6 @@ def test_end_to_end_remote_node_over_http_with_real_sdrdsp(tmp_path):
     """The PC records two nodes, a far node records on its own clock 25 ms
     late, the PC downloads its file over HTTP and real `sdrdsp tdoa locate`
     lines them up and finds the target."""
-    sys.path.insert(0, str(ROOT))
     from sdrdsp import sigmf_io
     from sdrdsp import tdoa as dsp
 
