@@ -23,12 +23,21 @@ and phase, noise has none, and a bit is the sign of pulse minus pause along the
 carrier. At 2.4 MS/s a sample often covers the end of one bit and the start of the
 next; what the neighbours left in it is taken out (:func:`_unmixed`).
 
-Extended squitters (DF 17, 18) carry their address in clear, so wrong bits can be
-repaired: any single one, or up to three of the twelve least certain ones, where
-pulse and pause were almost equal. That reads twice as many weak frames. A repaired
-frame names a new aircraft only when a second one brings the same address. Answers to radars (DF 0, 4, 5, 16, 20, 21) have the address mixed
-into the parity, so they count only for aircraft that a clean frame has named
-within the last minute; so do all-call replies (DF 11) with a radar's number.
+Wrong bits are repaired where the parity leaves room for it, among the least certain
+ones, where pulse and pause were almost equal:
+
+- Extended squitters (DF 17, 18) carry their address in clear: any single bit, or up
+  to three of the twelve least certain ones. Such a frame names a new aircraft only
+  when a second one brings the same address.
+- For an aircraft that is known, type and address are given (:func:`_of_known`), so up
+  to four of the twenty least certain among the other bits. Its all-call replies (DF 11)
+  have hardly anything else to say.
+- Answers to radars (DF 0, 4, 5, 16, 20, 21) have the address mixed into the parity,
+  so they count only for aircraft that were named within the last minute. Up to two of
+  the twelve, but such an answer must say what that aircraft said before.
+
+What an aircraft says must also fit its track (:class:`Sky`). Known is only what this
+antenna heard itself.
 An aircraft is shown from its second message on, as readsb does it.
 
 aircraft.json has the fields of readsb that sdrbox reads. Positions follow
@@ -69,6 +78,7 @@ MIN_RATE, MAX_RATE = 2_400_000, 12_000_000
 CONTRAST = 2.0  # pulses over pauses, as a level; lower finds little more and costs time
 FAINT = 1.7  # the same where the carrier decides as well
 LINE = 22.0  # the carrier's line over the power of all half microseconds; noise hardly gets to 20
+PREAMBLE = 0.3  # pulses over pauses in the preamble, of what a pulse in the data has
 PULSE_LEVEL = 1.5  # of a pulse, over the mean difference of pulse and pause
 MOMENTS = np.arange(-2, 3)  # ticks beside a preamble where a frame is read with the phase
 
@@ -78,13 +88,17 @@ SHORT = (0, 4, 5, 11)
 MASKED = (0, 4, 5, 16, 20, 21)  # address and parity in one
 KNOWN_S = 60.0
 BLOCK_S = 0.1
+PACE_S, BUSY, REST_S = 5.0, 0.9, 60.0  # look so often if the decoder takes more of the time
 TELL_S = 10
 # The rate and gain a radio starts at here; its other defaults are in devices.py.
 RADIO_RATE = {"rtlsdr": 2_400_000, "hackrf": 4_000_000, "bladerf": 4_000_000}
 RADIO_GAIN = {"rtlsdr": 49.6, "airspy": 18}
 FORGET_S = 300.0
 UNSURE, REPAIRS = 12, 3  # look for so many wrong bits among so many that were unsure
+WIDER = 20  # the same for an aircraft known already, with up to 4 wrong bits
+DOUBT = 2.0  # what may speak against such a frame, in bits of the usual strength
 FEET, FEET_S = 2000, 200  # an altitude, and
+CLIMB, CLIMB_S = 200, 100  # that of a repaired answer to a radar, and
 KM, KM_S = 2.0, 0.4  # a position, may move so far, and so much more each second
 
 
@@ -103,9 +117,6 @@ def _syndromes(size: int) -> np.ndarray:
 
 
 _BITS = {112: _syndromes(112), 56: _syndromes(56)}
-_PLACES = {
-    size: ((s[:, None] >> np.arange(24)) & 1).astype(np.float32) for size, s in _BITS.items()
-}
 # Every choice of up to REPAIRS among UNSURE bits; UNSURE itself stands for none.
 _CHOICES = np.array(
     [
@@ -114,6 +125,9 @@ _CHOICES = np.array(
         for c in itertools.combinations(range(UNSURE), n)
     ]
 )
+_PAIRS = np.array(  # up to two of WIDER bits; WIDER itself stands for none
+    [(WIDER, WIDER), *((k, WIDER) for k in range(WIDER)), *itertools.combinations(range(WIDER), 2)]
+)
 _ADDRESS = 1 << np.arange(23, -1, -1, dtype=np.int64)
 _WRONG = {int(s): k for k, s in enumerate(_BITS[112]) if k >= 5}  # not in the format itself
 
@@ -121,8 +135,7 @@ _WRONG = {int(s): k for k, s in enumerate(_BITS[112]) if k >= 5}  # not in the f
 def parity(bits: np.ndarray) -> np.ndarray:
     """The parity of frames (one a row) against what they carry: 0 for a clean
     squitter, the address for a masked answer."""
-    odd = (bits.astype(np.float32) @ _PLACES[bits.shape[1]]).astype(np.int64) & 1
-    return odd @ (1 << np.arange(24, dtype=np.int64))
+    return np.bitwise_xor.reduce(bits * _BITS[bits.shape[1]], axis=1)
 
 
 # -- samples to frames --------------------------------------------------------------
@@ -192,10 +205,15 @@ def _candidates(h: np.ndarray, half: int, end: int) -> tuple[np.ndarray, np.ndar
 
 
 def frames(
-    iq: np.ndarray, rate: int, known: Iterable[int] = (), end: int | None = None
+    iq: np.ndarray,
+    rate: int,
+    known: Iterable[int] = (),
+    end: int | None = None,
+    phase: bool = True,
 ) -> list[Frame]:
     """The frames in a block of samples, in order.
-    `known`: addresses that may stand behind a masked answer."""
+    `known`: addresses that may stand behind a masked answer.
+    `phase`: read the weak ones too, which takes most of the time."""
     if not len(iq):
         return []
     step = grid_step(rate)
@@ -204,22 +222,43 @@ def frames(
     h = pulse_grid(np.abs(iq), rate)
     faint, clear = _candidates(h, half, len(h) if end is None else end)
     known = np.fromiter(known, np.int64)
-    found = _by_level(h, half, step, clear, known) + _by_phase(iq, h, half, step, faint, known)
+    found = _by_level(h, half, step, clear, known)
+    if phase:
+        faint = faint[_outside(faint, found, half)]
+        found += _by_phase(iq, h, half, step, faint, known)
     return _once(found, FRAME * half // 2)
 
 
+def _outside(at: np.ndarray, found: list[Frame], half: int) -> np.ndarray:
+    """Which places are not in the middle of a frame that was read without repairs."""
+    ends = sorted((f.tick, 16 * len(f.msg) * half) for f in found if not f.repaired)
+    if not ends:
+        return np.ones(len(at), bool)
+    start, length = np.array(ends).T
+    end = np.maximum.accumulate(start + length)
+    k = np.searchsorted(start, at + 2, side="right") - 1
+    return (k < 0) | (at >= end[k])
+
+
 def _unmixed(over, base, half: int, step: int, strength) -> np.ndarray:
-    """Pulse minus pause of each bit without its neighbours' part. A sample that covers
-    the end of one bit and the start of the next went to both by its shares of time,
-    wherever in it the pulse was. `strength`: of a pulse that fills a sample."""
+    """How sure each bit is, from pulse minus pause, without its neighbours' part.
+    A sample that covers the end of one bit and the start of the next counts for both,
+    by its shares of time, wherever in it the pulse was. So a bit leans on its
+    neighbours, and those on theirs: weighed along the frame, both ways, as Viterbi
+    would. `strength`: of a pulse that fills a sample."""
     size = over.shape[1]
     share = (base[:, None] + half * (DATA + 2 * np.arange(1, size))) % step / step
-    mixed = (share * (1 - share)).astype(np.float32) * strength[:, None]
-    ones = over > 0
+    pull = 0.5 * (share * (1 - share)).astype(np.float32).T * strength
+    over = over.T.copy()  # one bit of all frames after the other
     out = over.copy()
-    out[:, :-1] += mixed * ones[:, 1:]  # the next bit starts with its pulse
-    out[:, 1:] -= mixed * ~ones[:, :-1]  # the one before ended with it
-    return out
+    left = right = np.zeros_like(over[0])
+    for i in range(size - 1):
+        left = np.clip(over[i] + left, -pull[i], pull[i])
+        out[i + 1] += left
+        k = size - 1 - i
+        right = np.clip(over[k] + right, -pull[k - 1], pull[k - 1])
+        out[k - 1] += right
+    return out.T.copy()
 
 
 def _by_level(h, half: int, step: int, at: np.ndarray, known: np.ndarray) -> list[Frame]:
@@ -240,7 +279,7 @@ def _by_level(h, half: int, step: int, at: np.ndarray, known: np.ndarray) -> lis
             (56, np.flatnonzero(np.isin(kind, SHORT))),
         ):
             if len(rows):
-                found += _checked(h, half, base[rows], over[rows, :size], kind[rows], known)
+                found += _checked(h, half, base[rows], over[rows, :size], kind[rows], known, False)
     return found
 
 
@@ -267,8 +306,14 @@ class _Chips:
 
 def _turned(chips: np.ndarray, turn: np.ndarray) -> np.ndarray:
     """Without a carrier's turn, given in radians each half microsecond."""
-    angle = turn.astype(np.float32)[:, None] * np.arange(chips.shape[1], dtype=np.float32)
-    return chips * np.exp(-1j * angle).astype(np.complex64)
+    turn = turn.astype(np.float32)[:, None] * np.complex64(-1j)
+    few = 16  # that many at a time: powers cost time
+    small = np.exp(turn * np.arange(few, dtype=np.float32))
+    large = np.exp(turn * np.arange(0, chips.shape[1], few, dtype=np.float32))
+    turns = (large[:, :, None] * small[:, None, :]).reshape(len(chips), few * large.shape[1])
+    turns = turns[:, : chips.shape[1]]
+    turns *= chips
+    return turns
 
 
 def _carriers(chips: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
@@ -286,12 +331,24 @@ def _carriers(chips: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
     return rows, 2 * np.pi / size * (best + between)
 
 
+def _preamble(chips: np.ndarray) -> np.ndarray:
+    """Which rows begin with a preamble, and not in the middle of a frame."""
+    line = chips.sum(1)
+    along = (chips[:, :DATA] * line.conj()[:, None]).real
+    pulse = np.abs(line) ** 2 / (len(PULSES) + (chips.shape[1] - DATA) / 2)
+    over = along[:, PULSES].mean(1) - along[:, PAUSES].mean(1)
+    return over > PREAMBLE * pulse
+
+
 def _by_phase(iq, h, half: int, step: int, at: np.ndarray, known: np.ndarray) -> list[Frame]:
     found: list[Frame] = []
     chips = _Chips(iq, half, step)
     for i in range(0, len(at), 2048):
         base = at[i : i + 2048]
-        rows, turn = _carriers(chips(base, SHORTEST))
+        first = chips(base, SHORTEST)
+        rows, turn = _carriers(first)
+        good = _preamble(_turned(first[rows], turn))
+        rows, turn = rows[good], turn[good]
         base = (base[rows, None] + MOMENTS).reshape(-1)
         turn = turn.repeat(len(MOMENTS))[base >= 0]
         base = base[base >= 0]
@@ -309,9 +366,10 @@ def _by_phase(iq, h, half: int, step: int, at: np.ndarray, known: np.ndarray) ->
             over = along[:, DATA::2] - along[:, DATA + 1 :: 2]
             strength = strength / ((len(PULSES) + size) * half / step)
             over = _unmixed(over, base, half, step, strength)
+            found += _of_known(h, half, base, over, known)
             kind = (over[:, :5] > 0) @ np.array([16, 8, 4, 2, 1])
             if len(rows := np.flatnonzero(np.isin(kind, kinds))):
-                found += _checked(h, half, base[rows], over[rows], kind[rows], known)
+                found += _checked(h, half, base[rows], over[rows], kind[rows], known, True)
     return found
 
 
@@ -333,7 +391,126 @@ def _repairs(over: np.ndarray, rest: np.ndarray) -> list[tuple[int, ...]]:
     return out
 
 
-def _checked(h, half, base, over, kind, known) -> Iterator[Frame]:
+def _signs(values: np.ndarray, size: int) -> np.ndarray:
+    """Numbers as rows of `size` bits, 1 or -1."""
+    bits = np.asarray(values)[..., None] >> np.arange(size - 1, -1, -1) & 1
+    return (2 * bits - 1).astype(np.float32)
+
+
+def _against(over: np.ndarray, signs: np.ndarray) -> np.ndarray:
+    """How much speaks against each of some patterns (rows of signs), for each frame."""
+    # Not with @: its library wakes a thread on every core for so little.
+    return 0.5 * (np.abs(over).sum(1)[:, None] - np.einsum("fb,pb->fp", over, signs))
+
+
+def _of_known(h, half, base, over, known) -> list[Frame]:
+    """Frames that name an aircraft known already. Their type and address are given then,
+    29 bits less to be unsure of, so more of the others may be wrong."""
+    if not len(known) or not len(over):
+        return []
+    limit = DOUBT * np.abs(over).mean(1)
+    against = _against(over[:, 8:32], _signs(known, 24))
+    plane = against.argmin(1)
+    kinds = SQUITTER if over.shape[1] == 112 else (11,)
+    other = _against(over[:, :5], _signs(np.array(kinds), 5))
+    kind = other.argmin(1)
+    against = against.min(1) + other.min(1)
+    if not len(rows := np.flatnonzero(against < limit)):
+        return []
+    over, limit, against = over[rows], limit[rows], against[rows]
+    given = np.concatenate(
+        [_signs(np.array(kinds)[kind[rows]], 5), over[:, 5:8], _signs(known[plane[rows]], 24)], 1
+    )
+    bits = (np.concatenate([given, over[:, 32:]], 1) > 0).astype(np.uint8)
+    fill = _fill_squitter if over.shape[1] == 112 else _fill_all_call
+    good = np.flatnonzero(fill(bits, over, against) < limit)
+    changed = (bits != (over > 0)).sum(1)
+    return [
+        _frame(h, half, int(base[rows[k]]), bits[k], int(known[plane[rows[k]]]), int(changed[k]))
+        for k in good.tolist()
+    ]
+
+
+def _fill_squitter(bits, over, against) -> np.ndarray:
+    """Turn the bits that make the parity fit, up to four of the least certain ones.
+    What speaks against the result, for each row."""
+    places = np.r_[5:8, 32:112]
+    size = np.abs(over[:, places])
+    unsure = np.argpartition(size, WIDER, axis=1)[:, :WIDER]
+    each = np.arange(len(bits))[:, None]
+    does = np.pad(_BITS[112][places[unsure]], ((0, 0), (0, 1)))
+    costs = np.pad(size[each, unsure], ((0, 0), (0, 1)))
+    # Two halves of up to two bits each that do the same but for `rest`:
+    first, second = _PAIRS.T
+    half = does[:, first] ^ does[:, second]
+    cost = costs[:, first] + costs[:, second]
+    keys = (each << 24 | half).reshape(-1)
+    order = np.argsort(keys, kind="stable")
+    wanted = (each << 24 | half ^ parity(bits)[:, None]).reshape(-1)
+    at = np.minimum(np.searchsorted(keys, wanted, sorter=order), len(keys) - 1)
+    fits = keys[order[at]] == wanted
+    both = np.where(fits, cost.reshape(-1) + cost.reshape(-1)[order[at]], np.inf)
+    both = both.reshape(half.shape)
+    best = both.argmin(1)
+    out = against + both.min(1)
+    one = np.stack([best, order[at].reshape(half.shape)[each[:, 0], best] % len(_PAIRS)], 1)
+    turn = np.zeros((len(bits), WIDER + 1), np.uint8)
+    for pair in one.T:
+        for k in _PAIRS[pair].T:
+            turn[each[:, 0], k] ^= 1
+    bits[each, places[unsure]] ^= turn[:, :WIDER]
+    return out
+
+
+def _fill_all_call(bits, over, against) -> np.ndarray:
+    """The aircraft's state (3 bits) and the radar's number (7) are all that is open in an
+    all-call reply: the rest of its parity follows from them."""
+    out = np.full(len(bits), np.inf, np.float32)
+    best = bits.copy()
+    for state in range(8):
+        now = bits.copy()
+        now[:, 5:8] = state >> np.array([2, 1, 0]) & 1
+        now[:, 32:49] = 0
+        rest = parity(now)
+        now[:, 32:49] = rest[:, None] >> np.arange(23, 6, -1) & 1
+        radar = rest & 127 < 80
+        turned = (now[:, 5:8] != (over[:, 5:8] > 0), now[:, 32:49] != (over[:, 32:49] > 0))
+        cost = against + (np.abs(over[:, 5:8]) * turned[0]).sum(1)
+        cost += (np.abs(over[:, 32:49]) * turned[1]).sum(1)
+        better = radar & (cost < out)
+        best[better], out[better] = now[better], cost[better]
+    bits[:] = best
+    return out
+
+
+def _frame(h, half, tick: int, bits, address: int, repaired: int) -> Frame:
+    level = float(sum(h[tick + p * half] for p in PULSES)) / len(PULSES)
+    return Frame(tick, np.packbits(bits).tobytes(), level, address, repaired)
+
+
+def _answers(over: np.ndarray, rest: np.ndarray, known: np.ndarray) -> list[tuple[int, ...]]:
+    """One or two wrong bits of answers to radars that leave the address of a known
+    aircraft, () where none do. Many choices fit something, so `Sky` counts such a
+    frame only if it says what that aircraft said before."""
+    size = np.abs(over)
+    unsure = 5 + np.argpartition(size[:, 5:], UNSURE, axis=1)[:, :UNSURE]
+    each = np.arange(len(over))[:, None]
+    does = np.pad(_BITS[over.shape[1]][unsure], ((0, 0), (0, 1)))
+    costs = np.pad(size[each, unsure], ((0, 0), (0, 1)))
+    first, second = _CHOICES[_CHOICES[:, 2] == UNSURE][:, :2].T
+    fits = np.isin(does[:, first] ^ does[:, second] ^ rest[:, None], known)
+    costs = np.where(fits, costs[:, first] + costs[:, second], np.inf)
+    best = costs.argmin(1)
+    good = costs[each[:, 0], best] < DOUBT / 2 * size.mean(1)
+    return [
+        tuple(int(unsure[row, k]) for k in (first[best[row]], second[best[row]]) if k < UNSURE)
+        if good[row]
+        else ()
+        for row in range(len(over))
+    ]
+
+
+def _checked(h, half, base, over, kind, known, carrier: bool) -> Iterator[Frame]:
     bits = (over > 0).astype(np.uint8)
     rest = parity(bits)
     masked = np.isin(kind, MASKED)
@@ -347,14 +524,17 @@ def _checked(h, half, base, over, kind, known) -> Iterator[Frame]:
     if len(broken := np.flatnonzero(np.isin(kind, SQUITTER) & ~good)):
         found = zip(broken.tolist(), _repairs(over[broken], rest[broken]), strict=True)
         wrong = {row: places for row, places in found if places}
+    # Without a carrier, too much noise gets here for that.
+    if carrier and len(known) and len(broken := np.flatnonzero(masked & ~good)):
+        found = zip(broken.tolist(), _answers(over[broken], rest[broken], known), strict=True)
+        wrong |= {row: places for row, places in found if places}
     for row in (*np.flatnonzero(good).tolist(), *wrong):
         places = wrong.get(row, ())
         bits[row, list(places)] ^= 1
-        msg = np.packbits(bits[row]).tobytes()
-        address = int(rest[row]) if masked[row] else int.from_bytes(msg[1:4], "big")
-        tick = int(base[row])
-        level = float(sum(h[tick + p * half] for p in PULSES)) / len(PULSES)
-        yield Frame(tick, msg, level, address, len(places))
+        address = int(rest[row]) if masked[row] else int(bits[row, 8:32] @ _ADDRESS)
+        if masked[row] and places:
+            address = int(parity(bits[row : row + 1])[0])
+        yield _frame(h, half, int(base[row]), bits[row], address, len(places))
 
 
 def _once(found: list[Frame], near: int) -> list[Frame]:
@@ -375,6 +555,7 @@ class Receiver:
 
     def __init__(self, rate: int):
         self.rate, self.step = int(rate), grid_step(int(rate))
+        self.phase = True
         self._keep = math.ceil(FRAME * PULSE * rate) + 8  # a frame may start in the last samples
         self._rest = np.empty(0, np.complex64)
         self._taken = 0  # samples before self._rest
@@ -385,7 +566,7 @@ class Receiver:
         if done <= 0:
             self._rest = iq
             return []
-        found = frames(iq, self.rate, known, end=done * self.step)
+        found = frames(iq, self.rate, known, end=done * self.step, phase=self.phase)
         out = [((self._taken + f.tick / self.step) / self.rate, f) for f in found]
         self._rest, self._taken = iq[done:].copy(), self._taken + done
         return out
@@ -511,7 +692,7 @@ class Sky:
                 return
             plane = self.aircraft[frame.address] = Aircraft(frame.address)
         elif (frame.repaired > 1 and not self._fits(plane, t, msg)) or (
-            kind in MASKED and not self._believed(plane, t, msg)
+            kind in MASKED and not self._believed(plane, t, msg, frame.repaired)
         ):
             return
         self.messages += 1
@@ -548,7 +729,7 @@ class Sky:
             return abs(now - before) <= FEET + FEET_S * seconds
         return before == now
 
-    def _believed(self, plane: Aircraft, t: float, msg: bytes) -> bool:
+    def _believed(self, plane: Aircraft, t: float, msg: bytes, repaired: int) -> bool:
         """The parity of an answer to a radar has the address mixed in, so noise, or an
         answer of the next aircraft with one wrong bit, can fit. Such an altitude or
         squawk is far from the last one. A right one that is comes again."""
@@ -559,7 +740,13 @@ class Sky:
             key, value = "alt_baro", altitude13(code)
             if value is None:
                 return code == 0  # "I have none"; aircraft send no other such code
-        if (before := plane.data.get(key)) is None or self._near(before, value, t - plane.seen):
+        before = plane.data.get(key)
+        if repaired:
+            return before == value or (
+                isinstance(before, int)
+                and abs(value - before) <= CLIMB + CLIMB_S * (t - plane.seen)
+            )
+        if before is None or self._near(before, value, t - plane.seen):
             return True
         at, other = plane.odd.get(key, (-math.inf, None))
         plane.odd[key] = t, value
@@ -642,15 +829,46 @@ def stream_blocks(stream, rate: int, seconds: float = BLOCK_S) -> Iterator[np.nd
             yield (whole / 32768).view(np.complex64)
 
 
+class Pace:
+    """Leaves the weak frames out for a while when a radio brings samples faster than
+    this computer reads them: lost samples would cost more."""
+
+    def __init__(self, receiver: Receiver, tell: Callable[[str], None]):
+        self.receiver, self.tell = receiver, tell
+        self.spent = self.brought = self.rest = 0.0
+
+    def add(self, spent: float, brought: float) -> None:
+        self.spent += spent
+        self.brought += brought
+        if self.brought < PACE_S:
+            return
+        late, self.rest = self.spent > BUSY * self.brought, self.rest - self.brought
+        self.spent = self.brought = 0.0
+        if late and self.receiver.phase:
+            self.receiver.phase, self.rest = False, REST_S
+            self.tell("this computer is too busy to read the weakest aircraft; again in a minute")
+        elif not self.receiver.phase and self.rest <= 0:
+            self.receiver.phase = True
+
+
 def run(
-    blocks: Iterable[np.ndarray], rate: int, sky: Sky, on_second, clock: Callable[[], float]
+    blocks: Iterable[np.ndarray],
+    rate: int,
+    sky: Sky,
+    on_second,
+    clock: Callable[[], float],
+    live: bool = False,
 ) -> None:
     """Decode blocks of samples until they end; a report each second of samples."""
     receiver = Receiver(rate)
+    pace = Pace(receiver, lambda text: print(text, file=sys.stderr, flush=True))
     samples, told = 0, 0.0
     for iq in blocks:
+        began = time.monotonic()
         for when, frame in receiver.feed(iq, sky.known(samples / rate)):
             sky.add(when, frame)
+        if live:
+            pace.add(time.monotonic() - began, len(iq) / rate)
         samples += len(iq)
         if samples / rate - told >= 1:
             told = samples / rate
@@ -716,7 +934,8 @@ def cmd_adsb(args) -> None:
             print(f"{text}, {rate_s:.0f} messages/s", file=sys.stderr, flush=True)
 
     with contextlib.suppress(KeyboardInterrupt):
-        run(blocks, rate, Sky(near), on_second, time.time)
+        live = args.source != "-" and not args.source.startswith("file:")
+        run(blocks, rate, Sky(near), on_second, time.time, live)
     if not path and reports:  # no file to keep: say at the end what was heard
         for plane in reports[-1]["aircraft"]:
             print(json.dumps(plane))
