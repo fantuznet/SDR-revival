@@ -90,7 +90,9 @@ rated by:
 The next pass of the same satellite counts a little less than the last, so one good
 satellite does not take the whole day. **Record** adds a pass whatever its rating, before
 all others. **Leave out** drops one, and the next best takes its place. **Undo** goes back
-to the rating. The box remembers these choices over a restart.
+to the rating. The box remembers these choices over a restart. **Point at it** opens the
+[Point page](pointing.md#satellite), which shows where to turn an antenna held by hand
+through that pass.
 
 The box asks AMSAT for one summary every 45 minutes. The request holds no position and no
 name.

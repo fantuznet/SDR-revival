@@ -191,9 +191,10 @@ meter follows the Doppler shift. The grey edge of the rose is terrain that hides
 the sky from the box's antenna, once the
 [3D reception map](reception-3d.md) knows it.
 
-The satellites are those of the traffic map (`map: satellites:`, and those of
-your [schedules](../sdrbox/README.md#schedules-and-satellite-passes)) and of the
-Ham info panel (`ham: satellites:`):
+The satellites are the amateur satellites of the
+[pass planner](amateur-satellites.md), those of the traffic map (`map: satellites:`,
+and those of your [schedules](../sdrbox/README.md#schedules-and-satellite-passes)) and
+of the Ham info panel (`ham: satellites:`):
 
 ```yaml
 map:

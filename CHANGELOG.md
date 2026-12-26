@@ -13,18 +13,6 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 ### Added
 
-- **Amateur satellites and the ISS, by themselves.** A schedule with `satellites: amateur`
-  records the most promising passes of some thirty satellites, tunes the station for each
-  and decodes it afterwards: pictures (SSTV), packets at 1200 and 9600 baud, and Morse
-  beacons, with the Doppler shift taken off. Recordings without a signal are deleted. It is
-  off until you switch it on. Tested on made-up signals and published recordings, not on a
-  real pass yet ([docs/amateur-satellites.md](docs/amateur-satellites.md),
-  [issue 422](https://github.com/fantuznet/SDR-revival/issues/422)).
-- **Satellites worth recording**, a panel on the Decoders page, and `sdrbox satplan`: the
-  passes of the next 24 hours with stars and the reasons for them, from the reports of
-  radio amateurs to AMSAT, what is sent, how high the pass climbs and what this box read
-  before. Record a pass or leave it out with a click.
-- **`sdrdsp downlink`** decodes any SigMF recording of a satellite pass.
 - **Point page (`/point`) for a directional antenna held by hand**, a Yagi for example, made
   for a phone outdoors ([docs/pointing.md](docs/pointing.md)):
   - a large signal meter over the noise, with a tone that follows the signal or the aim
@@ -51,6 +39,18 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
   Tested on simulated radios with a made-up antenna. The check with a real one is
   [#414](https://github.com/fantuznet/SDR-revival/issues/414).
+- **Amateur satellites and the ISS, by themselves.** A schedule with `satellites: amateur`
+  records the most promising passes of some thirty satellites, tunes the station for each
+  and decodes it afterwards: pictures (SSTV), packets at 1200 and 9600 baud, and Morse
+  beacons, with the Doppler shift taken off. Recordings without a signal are deleted. It is
+  off until you switch it on. Tested on made-up signals and published recordings, not on a
+  real pass yet ([docs/amateur-satellites.md](docs/amateur-satellites.md),
+  [issue 422](https://github.com/fantuznet/SDR-revival/issues/422)).
+- **Satellites worth recording**, a panel on the Decoders page, and `sdrbox satplan`: the
+  passes of the next 24 hours with stars and the reasons for them, from the reports of
+  radio amateurs to AMSAT, what is sent, how high the pass climbs and what this box read
+  before. Record a pass or leave it out with a click.
+- **`sdrdsp downlink`** decodes any SigMF recording of a satellite pass.
 - **Fox hunt bearings on the traffic map**: a line for each, as wide as it is unsure, where they
   cross, and the area around it. `/map?hunt=NAME` opens on one hunt.
 - **DMR channel numbers get their frequencies.** A Tier III site names channels by number

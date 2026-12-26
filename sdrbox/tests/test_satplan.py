@@ -19,7 +19,7 @@ from sdrbox.scheduler import ScheduleError, Scheduler, element_source, parse_sch
 from sdrbox.supervisor import Supervisor
 
 from sdrbox import config as cfg
-from sdrbox import satcatalog, satpass, satpictures, satplan
+from sdrbox import pointing, satcatalog, satpass, satpictures, satplan
 
 pytest.importorskip("sgp4")
 
@@ -395,6 +395,28 @@ def test_the_web_side(sky, tmp_path):
     assert ext.planner.catalog.find("ISS") is None
     ext.start()
     ext.stop()
+
+
+def test_the_point_page_leads_through_a_pass_of_the_plan(sky, tmp_path):
+    """The panel's link "Point at it" opens /point?sat=NAME&freq=HZ."""
+    conf = config(sky, amateur())
+    manager = Manager(conf, SimulatedBackend(DEMO_DEVICES), Settings(data_dir=tmp_path))
+    args = SimpleNamespace(satplan_file=str(tmp_path / "p"))
+    app = FastAPI()
+    for module in (satplan, pointing):
+        ext = module.make_extension(args, conf, manager)
+        ext.attach(manager)
+        ext.routes(app)
+        if module is satplan:
+            ext.planner.reports.enabled = False
+    with TestClient(app) as web:
+        assert wait_for(lambda: not web.get("/api/satplan").json()["loading"])
+        got = web.get("/api/satplan").json()
+        assert got["pointing"] is True
+        here = {"lat": 47.0, "lon": 8.0}
+        for name in {p["satellite"] for p in got["passes"]}:
+            one = web.get("/api/point/pass", params={"sat": name, **here})
+            assert one.status_code == 200 and one.json()["name"] == name
 
 
 def test_no_position_is_said(sky):
