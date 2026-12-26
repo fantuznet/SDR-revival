@@ -213,11 +213,12 @@ def _bisect(f: Callable[[datetime], float], a: datetime, b: datetime, tol: float
 
 
 def _peak(f: Callable[[datetime], float], a: datetime, b: datetime) -> tuple[datetime, float]:
-    """Golden-section search for the maximum of f on [a, b]."""
+    """Golden-section search for the maximum of f on [a, b], to a tenth of a second:
+    a satellite overhead changes its direction by several degrees in one."""
     r = (math.sqrt(5) - 1) / 2
     c, d = b - (b - a) * r, a + (b - a) * r
     fc, fd = f(c), f(d)
-    while (b - a).total_seconds() > 1.0:
+    while (b - a).total_seconds() > 0.1:
         if fc > fd:
             b, d, fd = d, c, fc
             c = b - (b - a) * r
@@ -236,7 +237,9 @@ def _rest(orbit: Orbit, loc: Location, horizon: float) -> Callable[[datetime], f
     It is up only within some angle of the observer, seen from the Earth's centre,
     and it cannot come nearer than its speed at the lowest point allows. Most of the
     time it is far away, so a search for passes needs a tenth of the positions."""
-    sat = orbit.satrec
+    sat = getattr(orbit, "satrec", None)
+    if sat is None:  # not from orbital elements: nothing is known about its speed
+        return lambda _when: 0.0
     low, high = _A * (1 + sat.altp), _A * (1 + sat.alta)
     speed = math.degrees(math.sqrt(398600.44 * (1 + sat.ecco) / low**3)) + 360 / 86164
     # The nearest the ground comes to the centre, and room for a mountain or two.
@@ -274,8 +277,9 @@ def passes(
     t, prev = start, f(start)
     aos = start if prev > 0 else None
     while t < end:
-        far = 0.0 if prev > 0 else rest(t)
-        nxt = min(t + (timedelta(seconds=far) if far > step else dt), end)
+        # Whole steps, so that the times found do not depend on what was left out.
+        far = 0 if prev > 0 else int(rest(t) // step)
+        nxt = min(t + max(1, far) * dt, end)
         cur = f(nxt)
         if prev <= 0 < cur:
             aos = _bisect(f, t, nxt)

@@ -304,3 +304,15 @@ def test_a_server_that_does_not_answer_is_left_alone(tmp_path, error, asked):
     assert len(net.urls) == asked
     src.orbits(numbers)
     assert len(net.urls) == 2 * asked  # the next time it is asked again
+
+
+def test_the_highest_point_does_not_depend_on_where_the_search_begins():
+    """At 81 degrees the direction turns by 3 degrees a second."""
+    meteor = satpass.parse_elements((DATA / "sats.tle").read_text())[0]
+    loc = satpass.Location(47.0, 8.0, 400)
+    begin = datetime(2026, 12, 10, 10, 0, tzinfo=UTC)
+    for k in range(6):
+        start = begin + timedelta(seconds=7 * k)
+        p = satpass.passes(meteor, loc, start, begin + timedelta(hours=1), 30.0)[0]
+        azimuth = satpass.look_angles(meteor.teme(p.max_at), loc, p.max_at)[1]
+        assert azimuth == pytest.approx(104.26, abs=0.3)
