@@ -8,6 +8,7 @@ through Greenwich sidereal time, then elevation above the observer.
 
 from __future__ import annotations
 
+import contextlib
 import json
 import math
 import re
@@ -40,6 +41,7 @@ CELESTRAK_GP = "https://celestrak.org/NORAD/elements/gp.php"
 DEFAULT_MAX_AGE = 12 * 3600
 MIN_MAX_AGE = 2 * 3600
 ELEMENT_MAX_BYTES = 1024 * 1024
+GROUP_MAX_BYTES = 6 * ELEMENT_MAX_BYTES  # a list of some thousand satellites
 # One query for all amateur satellites, when several are wanted.
 AMATEUR_GROUP = "amateur"
 GROUP_FROM = 6
@@ -132,6 +134,28 @@ class Orbit:
         x, y, z = _ecef(self.teme(when), when)
         return math.hypot(x - ox, y - oy, z - oz)
 
+    def height(self, when: datetime) -> float:
+        """Kilometres above the ground below it (the Earth's flattening counts)."""
+        x, y, z = self.teme(when)
+        r = math.sqrt(x * x + y * y + z * z)
+        ground = _A * (1 - _F * (z / r) ** 2)
+        return r - ground
+
+    def sunlit(self, when: datetime) -> bool:
+        """Is it in the sun, or in the Earth's shadow?"""
+        x, y, z = self.teme(when)
+        sx, sy, sz = sun_direction(when)
+        along = x * sx + y * sy + z * sz
+        return along > 0 or x * x + y * y + z * z - along * along > _A * _A
+
+    @property
+    def period_min(self) -> float:
+        return 2 * math.pi / self.satrec.no_kozai
+
+    @property
+    def inclination(self) -> float:
+        return math.degrees(self.satrec.inclo)
+
     def doppler(self, loc: Location, when: datetime) -> float:
         """The shift as a part of the frequency: positive while it comes nearer."""
         half = timedelta(seconds=0.5)
@@ -163,6 +187,20 @@ def gmst(when: datetime) -> float:
     t = (jd + fr - 2451545.0) / 36525.0
     sec = 67310.54841 + (876600.0 * 3600 + 8640184.812866) * t + 0.093104 * t * t - 6.2e-6 * t**3
     return math.radians((sec % 86400.0) / 240.0)
+
+
+def sun_direction(when: datetime) -> tuple[float, float, float]:
+    """Towards the sun, in the frame of the orbits (Astronomical Almanac, low
+    precision: 0.01 degree)."""
+    n = (when - datetime(2000, 1, 1, 12, tzinfo=UTC)).total_seconds() / 86400
+    g = math.radians(357.528 + 0.9856003 * n)
+    along = math.radians(280.460 + 0.9856474 * n + 1.915 * math.sin(g) + 0.020 * math.sin(2 * g))
+    tilt = math.radians(23.439 - 4e-7 * n)
+    return (
+        math.cos(along),
+        math.cos(tilt) * math.sin(along),
+        math.sin(tilt) * math.sin(along),
+    )
 
 
 _A = 6378.137  # WGS84 equatorial radius, km
@@ -435,17 +473,37 @@ class ElementSource:
             self.errors.append(f"list of amateur satellites: bad element data: {exc}")
             return {}
 
+    def group(self, name: str) -> list[Orbit]:
+        """All satellites of a list at CelesTrak, or those of the local file."""
+        self._failed = 0
+        try:
+            if self.file:
+                return parse_elements(_read_text(self.file))
+            query = urllib.parse.urlencode({"GROUP": name, "FORMAT": "JSON"})
+            text = self._cached(f"group-{name}", f"{CELESTRAK_GP}?{query}", GROUP_MAX_BYTES)
+            rows = json.loads(text) if text else []
+        except (ValueError, KeyError, FileBoundaryError) as exc:
+            self.errors.append(f"list {name}: bad element data: {exc}")
+            return []
+        out = []
+        for row in rows if isinstance(rows, list) else []:
+            with contextlib.suppress(ValueError, KeyError, TypeError, AttributeError):
+                out.append(Orbit.from_omm(row))
+        return out
+
     def url(self, name: str) -> str:
         catnr = self.number(name)
         query = {"CATNR": str(catnr)} if catnr else {"NAME": name}
         return CELESTRAK_GP + "?" + urllib.parse.urlencode({**query, "FORMAT": "JSON"})
 
-    def _cached(self, name: str, url: str | None = None) -> str | None:
+    def _cached(
+        self, name: str, url: str | None = None, limit: int = ELEMENT_MAX_BYTES
+    ) -> str | None:
         path = self.cache_dir / f"{_norm(name) or 'sat'}.json" if self.cache_dir else None
         cached = None
         if path:
             try:
-                cached = _read_text(path)
+                cached = _read_text(path, limit)
                 fresh = self._now() - path.stat().st_mtime < self.max_age
             except (FileBoundaryError, OSError, UnicodeDecodeError):
                 cached, fresh = None, False
@@ -456,8 +514,8 @@ class ElementSource:
         try:
             text = self._fetch(url or self.url(name))
             self._failed = 0
-            if len(text.encode("utf-8")) > ELEMENT_MAX_BYTES:
-                raise SatError(f"element response exceeds {ELEMENT_MAX_BYTES} bytes")
+            if len(text.encode("utf-8")) > limit:
+                raise SatError(f"element response exceeds {limit} bytes")
             json.loads(text)  # CelesTrak answers "No GP data found" in plain text
         except Exception as exc:
             # An answer that this satellite is unknown says nothing about the next one.
@@ -477,12 +535,13 @@ class ElementSource:
 
 def _http_get(url: str) -> str:  # pragma: no cover - network
     req = urllib.request.Request(url, headers={"User-Agent": "sdrbox"})
+    limit = GROUP_MAX_BYTES if "GROUP=" in url else ELEMENT_MAX_BYTES
     with urllib.request.urlopen(req, timeout=30) as r:
-        data = r.read(ELEMENT_MAX_BYTES + 1)
-    if len(data) > ELEMENT_MAX_BYTES:
-        raise SatError(f"element response exceeds {ELEMENT_MAX_BYTES} bytes")
+        data = r.read(limit + 1)
+    if len(data) > limit:
+        raise SatError(f"element response exceeds {limit} bytes")
     return data.decode()
 
 
-def _read_text(path: Path) -> str:
-    return read_regular_bytes(path, ELEMENT_MAX_BYTES).data.decode("utf-8")
+def _read_text(path: Path, limit: int = ELEMENT_MAX_BYTES) -> str:
+    return read_regular_bytes(path, limit).data.decode("utf-8")

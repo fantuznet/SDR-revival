@@ -76,7 +76,7 @@ receiver, TETRA and DMR).
 
 <!-- field tests: begin -->
 
-Compared with the issues on 2026-12-26: 37 of 273 points proven.
+Compared with the issues on 2026-12-26: 37 of 266 points proven.
 
 ### The computer and its radios
 
@@ -390,11 +390,11 @@ It takes an antenna for 435 to 438 MHz outdoors, with a view of the sky.
 
 #### What the Doppler shift of a pass tells
 
-[Issue 454](https://github.com/fantuznet/sdr-revival/issues/454) · 1 of 7 proven · RTL-SDR, Airspy R2 / Mini, HackRF One or bladeRF x115 · [how it works](amateur-satellites.md)
+[Issue 454](https://github.com/fantuznet/sdr-revival/issues/454) · 1 of 7 proven · RTL-SDR, Airspy R2 / Mini, HackRF One or bladeRF x115 · [how it works](amateur-satellites.md#the-doppler-shift)
 
 It takes an antenna for 435 to 438 MHz outdoors, with a view of the sky.
 
-- [x] Satellites of recorded passes are found by the curve of their frequency, also when the decoder reads nothing. *2026-12-26, Airspy R2: three satellites found, 0.1 to 0.4 ppm from their listed frequencies*
+- [x] Satellites of recorded passes are found by the curve of their frequency, also when the decoder reads nothing. *2026-12-26, Airspy R2: four satellites named in three recordings, within 0.4 ppm of their listed frequencies*
 - [ ] In a pass with packets or a picture, the curve and the decoder give the same frequency within 500 Hz.
 - [ ] After passes of three satellites the panel says how far off the radio is, and its calibration or the GPS clock says the same.
 - [ ] A pass on a radio with its own crystal shows the error that its calibration has.
@@ -614,20 +614,6 @@ It takes a phone.
 - [ ] The goal with the networks, with one radio and with two.
 - [ ] The strip on a real phone: at the bottom edge, with the keyboard open, with larger text.
 - [ ] Every step says what the screen shows.
-
-#### The dashboard on a phone, in the sun and in the dark
-
-[Issue 450](https://github.com/fantuznet/sdr-revival/issues/450) · 0 of 7 proven · [how it works](dashboard.md)
-
-It takes a phone, and once a dark place outdoors.
-
-- [ ] Outside in the dark with “Night” colours the Point page is readable, and the eyes stay used to the dark.
-- [ ] What the phone itself still draws in white or blue at night is written down: keyboard, lists, clock and battery.
-- [ ] At night with a waterfall running, the phone gets neither warm nor slow.
-- [ ] In the sun “Light” is readable at full brightness.
-- [ ] With one hand and with gloves: the buttons are large enough, and button, compass rose and meter are on one screen.
-- [ ] An iPhone does not zoom into the page when a field is touched.
-- [ ] Tables that turn into blocks on a phone are easy to read.
 
 #### A Raspberry Pi on the Fleet page
 

@@ -519,12 +519,12 @@ tests:
     needs: an antenna for 435 to 438 MHz outdoors, with a view of the sky
     with: [rtlsdr, airspy, hackrf, bladerf]
     page: decode
-    panel: p-satellites-worth-recording
-    doc: amateur-satellites.md
+    panel: p-satellite-pictures
+    doc: amateur-satellites.md#the-doppler-shift
     checks:
       - id: named
         text: "Satellites of recorded passes are found by the curve of their frequency, also when the decoder reads nothing."
-        proven: {date: 2026-12-26, with: Airspy R2, said: "three satellites found, 0.1 to 0.4 ppm from their listed frequencies"}
+        proven: {date: 2026-12-26, with: Airspy R2, said: "four satellites named in three recordings, within 0.4 ppm of their listed frequencies"}
       - {id: decoded, line: "Decoded pass", text: "In a pass with packets or a picture, the curve and the decoder give the same frequency within 500 Hz."}
       - {id: own-error, line: "Radio's own error", text: "After passes of three satellites the panel says how far off the radio is, and its calibration or the GPS clock says the same."}
       - {id: crystal, line: "Radio without a reference", with: [rtlsdr, hackrf], text: "A pass on a radio with its own crystal shows the error that its calibration has."}
@@ -802,21 +802,6 @@ tests:
       - {id: networks, line: "Watch DMR and TETRA", text: "The goal with the networks, with one radio and with two."}
       - {id: strip, line: "The strip on a real iPhone", text: "The strip on a real phone: at the bottom edge, with the keyboard open, with larger text."}
       - {id: wording, line: "Wording", text: "Every step says what the screen shows."}
-  - id: phone-and-night
-    issue: 450
-    area: boxes
-    title: The dashboard on a phone, in the sun and in the dark
-    needs: a phone, and once a dark place outdoors
-    with: []
-    doc: dashboard.md
-    checks:
-      - {id: dark, line: "Outside in the dark", text: "Outside in the dark with “Night” colours the Point page is readable, and the eyes stay used to the dark."}
-      - {id: own-light, line: "What does the phone draw itself", text: "What the phone itself still draws in white or blue at night is written down: keyboard, lists, clock and battery."}
-      - {id: warm, line: "Does the phone get warm", text: "At night with a waterfall running, the phone gets neither warm nor slow."}
-      - {id: sun, line: "In the sun", text: "In the sun “Light” is readable at full brightness."}
-      - {id: gloves, line: "One hand, gloves", text: "With one hand and with gloves: the buttons are large enough, and button, compass rose and meter are on one screen."}
-      - {id: zoom, line: "Does an iPhone still zoom", text: "An iPhone does not zoom into the page when a field is touched."}
-      - {id: tables, line: "Tables turn into blocks", text: "Tables that turn into blocks on a phone are easy to read."}
   - id: fleet
     issue: 349
     area: boxes

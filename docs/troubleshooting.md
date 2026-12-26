@@ -235,8 +235,11 @@ not:
   sky around it. The one in the table is a vertical for 2 m and 70 cm, and enough for M2-4.
 - **Decode again** in the panel repeats a pass as long as its recording is there, for example
   after SatDump was installed.
+- For amateur satellites the panel also shows the
+  [Doppler shift](amateur-satellites.md#the-doppler-shift) of the pass. It tells a satellite that
+  was heard and is too weak to read from one that was not there.
 
-The passes are in [#389](https://github.com/fantuznet/sdr-revival/issues/389).
+The passes of the table are in [#389](https://github.com/fantuznet/sdr-revival/issues/389).
 
 ### An Airspy picks a low gain on FM radio
 

@@ -700,7 +700,8 @@ satellites and the ISS in the next 24 hours: when, how high, on which frequency,
 sent, one to three stars and the reasons for them. Passes that a schedule will record
 are marked. **Record** adds a pass and **Leave out** drops one, and **Undo** takes either
 back. These buttons need a schedule with `satellites: amateur`; without one the panel is
-a list to look at. How passes are rated and how to switch the recording on:
+a list to look at. **Details** shows a pass by itself: its way across the sky, where to tune
+from its rise to its end and right now, distance, height, sun or shadow. How passes are rated and how to switch the recording on:
 [amateur-satellites.md](amateur-satellites.md).
 
 ## Satellite pictures panel
@@ -709,8 +710,11 @@ The **Satellite pictures** panel (Decoders page) lists the satellite passes that
 recorded and decoded afterwards, with the highest elevation and the result. **Show**
 opens a pass. For a weather satellite the menu above the picture holds all of its
 pictures, and a click on it opens the full size. For an amateur satellite there are its
-pictures, packets and Morse text, and how strong the signal was. **Decode again** repeats
-a pass that gave nothing. What is needed, the settings and the files:
+pictures, packets and Morse text, how strong the signal was, and its
+[Doppler shift](amateur-satellites.md#the-doppler-shift): the whole recording as a picture,
+with the measured curve and the one from the orbit. From that the box names the
+satellites in it and says how far off their frequencies are. **Decode again** repeats a pass
+that gave nothing. What is needed, the settings and the files:
 [satellite-pictures.md](satellite-pictures.md) for the weather satellites and
 [amateur-satellites.md](amateur-satellites.md#what-happens-after-a-pass) for the others.
 
@@ -1409,8 +1413,8 @@ behind a proxy that decodes `%2F`. A call has at most 20 characters.
 | `POST /api/invent/{name}/demo` / `run` | an invention's demo `{"seed": 1}`, or a run on a data-folder file `{"path": ..., "set": {...}}` |
 | `GET /api/pagers`, `GET /api/pagers/files` | latest POCSAG pages, most-paged RICs, radios that can listen; recordings to decode ([Pagers panel](#pagers-panel)) |
 | `POST /api/pagers/start` / `decode` / `demo` | listen on a radio `{"device", "freq", "modes"}`, decode a data-folder recording `{"path", "freq", "baud", "decoders"}`, the self-test |
-| `GET /api/satplan?hours=24` (1 to 48), `POST /api/satplan/choose` | passes of amateur satellites, rated, with reasons; record one or leave it out: `{"satellite", "start", "record": true}`, `false`, or `null` for neither ([Satellites worth recording panel](#satellites-worth-recording-panel)) |
-| `GET /api/satpictures`, `GET /api/satpictures/{id}/{number}`, `POST /api/satpictures/{id}/decode` | decoded satellite passes and what is being decoded now; one picture (PNG); decode a pass again ([Satellite pictures panel](#satellite-pictures-panel)) |
+| `GET /api/satplan?hours=24` (1 to 48), `GET /api/satplan/pass?satellite=&start=`, `POST /api/satplan/choose` | passes of amateur satellites, rated, with reasons; one pass every few seconds (direction, distance, Doppler shift, sun); record one or leave it out: `{"satellite", "start", "record": true}`, `false`, or `null` for neither ([Satellites worth recording panel](#satellites-worth-recording-panel)) |
+| `GET /api/satpictures`, `GET /api/satpictures/{id}/{number}`, `GET /api/satpictures/{id}/doppler`, `GET /api/satpictures/{id}/doppler.png`, `POST /api/satpictures/{id}/decode` | decoded satellite passes and what is being decoded now; one picture (PNG); the [Doppler curves](amateur-satellites.md#the-doppler-shift) in a pass and the recording as a picture; decode a pass again ([Satellite pictures panel](#satellite-pictures-panel)) |
 | `GET /api/adsb/online`, `POST /api/adsb/online` (`{"minutes": 10}`), `POST /api/adsb/online/stop` | Aircraft that the antenna misses, against online data; asks the service only after the POST ([adsb.md](adsb.md#what-the-antenna-misses)) |
 | `GET /api/adsb/meter`, `POST /api/adsb/meter/zero` | Level of senders that stand still, and the change since zero, for moving the antenna ([adsb.md](adsb.md#a-meter-for-turning-and-moving-it)) |
 | `GET /api/adsb/compare`, `POST /api/adsb/compare/reset` | ADS-B receivers compared, state of the merged readsb and the map, ports; start the comparison again ([ADS-B receivers panel](#ads-b-receivers-panel)) |
