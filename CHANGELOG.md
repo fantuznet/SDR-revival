@@ -73,6 +73,10 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 ### Fixed
 
+- `sdrbox clock` ended in a `TypeError` when it was started without `--config`, also inside
+  `sdrbox doctor`. It now also takes the file of `sdrbox --config FILE clock`.
+- The log of a program that was started from a radio's menu, or by the network watch, could not
+  be opened: "unknown station". It is there now, also after the program ended.
 - **Pictures of a satellite on its way north are no longer upside down** on the Decoders
   page. The files stay as SatDump wrote them
   ([issue 406](https://github.com/fantuznet/SDR-revival/issues/406)).
