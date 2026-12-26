@@ -59,7 +59,7 @@ qualification records: antenna, gain and firmware were not noted.
 | Sensors on 433 MHz | rtl_433 | Airspy R2, HackRF One | 155 messages from 17 sensors in 6 minutes, and 87 from six in 12 minutes ([#329](https://github.com/fantuznet/SDR-revival/issues/329)) |
 | FM station names (RDS) | `fm-stations` | HackRF One, Airspy R2 | three stations by name on six frequencies; none matched to a transmitter |
 | Digital radio networks | `tetra`, `dmr` | bladeRF x115 | see [TETRA](tetra.md) and [DMR](dmr.md) |
-| Weather satellite pictures (Meteor-M2-4) | SatDump | Airspy R2 | 1,680 frames and 19 pictures from one pass of 13 minutes, highest 29°; decoding started by hand ([satellite-pictures.md](satellite-pictures.md)) |
+| Weather satellite pictures (Meteor-M2-4) | SatDump | Airspy R2 | 1,680 frames from a pass up to 29°, decoded by hand, and 2,483 from one up to 88°, decoded by itself; 19 pictures each ([satellite-pictures.md](satellite-pictures.md)) |
 
 These experiments ran on the radios and found nothing yet: `gps-tof`,
 `faraday` and `meteors`. Ships (AIS), WSPR and weather balloons have no real

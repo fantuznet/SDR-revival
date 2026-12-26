@@ -473,8 +473,20 @@ stations:
 ```
 
 With `rate:` as well, `one_rate: true` takes the widest rate below it. It works on
-every radio, but a HackRF changes its rate without a gap. The settings are written
-and checked against OpenWebRX+; `one_rate: true` has not run on a real Airspy yet.
+every radio, but a HackRF changes its rate without a gap.
+
+Measured with an Airspy R2 and OpenWebRX+ 1.2.133 on an Intel i5 from 2012
+(26 December 2026), the same ten changes of band 12 seconds apart:
+
+| | Without | With `one_rate: true` |
+| --- | --- | --- |
+| New picture after | 6.1 to 6.3 s where the rate changes (7 of 10), else 0.3 s | 0.3 to 0.4 s, all ten |
+| `readStream timeout` in the log | 7 | 0 |
+| Processor load of the whole computer on 2 m | 6 % | 14 % |
+| The same on DAB+, 10 MS/s either way | 16 % | 16 % |
+
+APRS on 144.8 MHz and ACARS on 131.725 MHz were decoded at 10 MS/s. How many messages
+the narrower rate would have found was not compared.
 
 ### Converters
 
