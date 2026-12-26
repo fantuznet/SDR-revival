@@ -645,6 +645,32 @@ both outputs. A value of -200 dBm marks cells without a modelled source.
 sdrdsp rfmap map --freq 145M --layer inband_dbm --svg inband.svg --tif inband.tif
 ```
 
+### Rooftop solar
+
+The map has no layer for solar roofs, for two reasons:
+
+- The roofs that OpenStreetMap knows are
+  [few and unevenly mapped](https://arxiv.org/abs/2607.25153). A village with a keen mapper
+  would look noisy and its neighbour quiet.
+- One roof is not like the next, nor like itself a year later. A Swiss amateur measured one
+  with optimisers from 75 m away
+  ([HBradio 5/2017](https://www.uska.ch/wp-content/uploads/hbradio/HBradio_17-05.pdf), page 11,
+  peak readings in 1.8 kHz, field strength from a beam with a known antenna factor):
+
+| At 21 MHz, 75 m from the roof | Field in 1.8 kHz | Above thermal noise |
+| --- | --- | --- |
+| Before the repair, strongest carrier | 35.5 dBµV/m | 72 dB |
+| Before the repair, between the carriers | 5.5 to 15.5 dBµV/m | 42 to 52 dB |
+| After the repair | -4.5 to 3.5 dBµV/m | 32 to 40 dB |
+| At night | -4.5 to -1.5 dBµV/m | 32 to 35 dB |
+| Residential area in P.372 | | 36 dB |
+
+So such a roof can bury the 15 m band for a station 75 m away, or add next to nothing.
+[Systems with optimisers](https://www.mdpi.com/1996-1073/17/8/1893) are the ones to look for. A
+[measured walk](#measured-points) on a sunny day and one after dark tell them apart. Residential
+areas get no general allowance either: the Dutch measurements above are of all household noise
+together, and nobody has published the part of the roofs in it.
+
 ## Sites and TDOA nodes
 
 `rfmap sites` lists the quietest cells at least `--min-sep` metres apart
