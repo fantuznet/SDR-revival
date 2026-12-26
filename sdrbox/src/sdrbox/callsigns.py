@@ -37,6 +37,7 @@ from . import callprefixes
 from .sensors import window_seconds
 
 HAM = re.compile(r"^(?:[A-Z0-9]{1,4}/)?[A-Z0-9]{0,2}[A-Z][0-9]{1,2}[A-Z]{1,4}(?:/[A-Z0-9]{1,4})?$")
+MAX_CALL = 20  # characters of a call in an address or with a note
 PORTABLE = {"P", "M", "MM", "AM", "QRP", "A", "R"}
 
 
@@ -365,6 +366,10 @@ def make_extension(args, config, manager):
                 except ValueError as exc:
                     raise HTTPException(400, str(exc)) from None
 
+            def check(call: str) -> None:
+                if not call or len(call) > MAX_CALL:
+                    raise HTTPException(400, "call is required")
+
             @app.get("/api/callsigns")
             def list_calls(window: str = "7d", q: str = "", all: bool = False):
                 return self.calls.table(win(window), q, hams_only=not all)
@@ -381,15 +386,17 @@ def make_extension(args, config, manager):
             @app.post("/api/callsigns/note")
             def note(body: dict = Body(...)):  # noqa: B008
                 call = base_call(str(body.get("call") or "").strip())
-                if not call or len(call) > 20:
-                    raise HTTPException(400, "call is required")
+                check(call)
                 text = str(body.get("note") or "").strip()[:200]
                 entry = {k: v for k, v in (("note", text), ("star", bool(body.get("star")))) if v}
                 notes.update(call, entry)
                 return {"call": call, **entry}
 
-            @app.get("/api/callsigns/{call}")
+            # Last, and with :path. F/HB9XYZ is one call, and the server decodes
+            # %2F before it looks for a route.
+            @app.get("/api/callsigns/{call:path}")
             def one(call: str, window: str = "30d", limit: int = 200):
+                check(call := call.strip())
                 return self.calls.history(call, win(window), max(1, min(limit, 1000)))
 
     return CallsignPanel()

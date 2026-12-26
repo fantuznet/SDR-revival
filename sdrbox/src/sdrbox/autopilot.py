@@ -882,7 +882,7 @@ class AutopilotExtension(Extension):
                 raise HTTPException(404, f"unknown rule {name!r}") from None
             return p.status()
 
-        @app.post("/api/autopilot/recover/{station}")
+        @app.post("/api/autopilot/recover/{station:path}")
         def retry(station: str):
             try:
                 p.retry_now(station)

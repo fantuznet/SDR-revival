@@ -65,9 +65,18 @@
     return (e.country || "") + (visitor ? ` (licence ${e.licensed_in})` : "");
   }
 
+  // F/HB9XYZ goes out with its slash: some proxies refuse %2F. Calls come off
+  // the air, so one with "", "." or ".." between slashes, which a browser or a
+  // proxy would tidy into another address, is sent as one piece.
+  function addressOf(call) {
+    const parts = call.split("/");
+    const plain = parts.every((p) => !["", ".", ".."].includes(p));
+    return "/api/callsigns/" + (plain ? parts.map(encodeURIComponent).join("/") : encodeURIComponent(call));
+  }
+
   async function detail(call) {
     open = call;
-    const r = await api(`/api/callsigns/${encodeURIComponent(call)}?window=30d`);
+    const r = await api(`${addressOf(call)}?window=30d`);
     if (!r.ok) return;
     const d = await r.json();
     // A base call's history can also include other SSIDs and WSPR spots.

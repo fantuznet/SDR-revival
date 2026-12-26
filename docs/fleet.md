@@ -77,7 +77,8 @@ pairing gives it much less:
 - **The node decides.** Its *fleet key* opens two things: a report (radios,
   stations, health, the last decodes, load and temperature, and where the
   senders are that it heard in the last hour) and, with
-  `--control`, start and stop of the stations already set up there. With
+  `--control`, start and stop of the stations already set up there. A station
+  with a slash in its name is started on the node's own dashboard only. With
   `--record` or `--record-only` it also has the radio of the node's
   `tdoa_node:` section record a few seconds and fetches that file. It never
   opens settings, other files or recordings, the log-in, or anything that
