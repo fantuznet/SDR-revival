@@ -1,6 +1,10 @@
 """sdrdsp listen: is a channel free before a beacon sends (issue 340)?"""
 
 import json
+import os
+import subprocess
+import sys
+from pathlib import Path
 
 import numpy as np
 import pytest
@@ -70,15 +74,13 @@ def test_command_line(capsys):
 
 
 def test_a_radio_is_tuned_beside_the_channel(monkeypatch, capsys):
-    from types import SimpleNamespace
-
     from sdrdsp import bench
 
     seen = {}
 
     def stream(args, freq, rate, gain, settings, seconds, keep):
         seen.update(args=args, freq=freq, rate=rate, settings=settings)
-        return SimpleNamespace(rate_configured=rate, errors=0, overflows=1, timeouts=0), noise(0.5)
+        return bench.StreamStats(rate_configured=rate), noise(0.5)
 
     monkeypatch.setattr(bench, "stream_soapy", stream)
     argv = ["listen", "rtlsdr:serial=1", "144.8M", "--seconds", "0.5", "--setting", "biastee=false"]
@@ -88,14 +90,41 @@ def test_a_radio_is_tuned_beside_the_channel(monkeypatch, capsys):
 
 
 def test_a_radio_that_gives_too_little_is_no_free_channel(monkeypatch, capsys):
-    from types import SimpleNamespace
-
     from sdrdsp import bench
 
     def stream(*_a, **_k):
-        return SimpleNamespace(rate_configured=RATE, errors=3, overflows=0, timeouts=2), noise(0.05)
+        return bench.StreamStats(rate_configured=RATE, errors=3, timeouts=2), noise(0.05)
 
     monkeypatch.setattr(bench, "stream_soapy", stream)
     with pytest.raises(SystemExit, match="120000 of 1200000 samples"):
         main(["listen", "rtlsdr", "144.8M", "--seconds", "0.5"])
     assert "busy" not in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("lost", [{"overflows": 1}, {"lost_s": 0.0066}])
+@pytest.mark.parametrize("station", [False, True])
+def test_a_capture_with_a_gap_is_no_answer(monkeypatch, capsys, lost, station):
+    from sdrdsp import bench
+
+    x = tone(noise(0.5), OFFSET, 0.3) if station else noise(0.5)
+    stats = bench.StreamStats(rate_configured=RATE, **lost)
+    monkeypatch.setattr(bench, "stream_soapy", lambda *_a, **_k: (stats, x))
+    with pytest.raises(SystemExit, match="lost samples while it listened"):
+        main(["listen", "rtlsdr", "144.8M", "--seconds", "0.5"])
+    assert not capsys.readouterr().out
+
+
+@pytest.mark.parametrize("lossy", ["0:0", "20:2", "20:2:silent"])
+def test_the_command_and_a_radio_that_loses_samples(lossy):
+    root = Path(__file__).resolve().parents[1]
+    env = {**os.environ, "LOSSY_RADIO": lossy}
+    env["PYTHONPATH"] = os.pathsep.join([str(root), str(root / "tests/fixtures/lossy_radio")])
+    argv = ["listen", "rtlsdr:serial=1", "144.8M", "--seconds", "0.4"]
+    p = subprocess.run(
+        [sys.executable, "-m", "sdrdsp", *argv],
+        env=env, capture_output=True, text=True, timeout=60,
+    )  # fmt: skip
+    if lossy == "0:0":
+        assert p.returncode == 0 and json.loads(p.stdout)["busy"] is False
+    else:
+        assert p.returncode and not p.stdout and "it may be in use" in p.stderr.splitlines()[-1]

@@ -56,6 +56,7 @@ not beside another busy radio), less work for the computer. More under
 | `sdrdsp autotune` | `overflows` in the result, and a warning |
 | `sdrdsp bench` | `overflows`, and `lost_s` if signal is missing; `sdrbox bench` fails on both |
 | `sdrdsp tdoa` | no result: behind a gap every time is wrong, so it is an error |
+| `sdrdsp listen` | no answer: somebody can have sent in the gap, so it is an error and never "free" |
 
 Every sdrdsp tool that reads a radio also says it on stderr, at most every 10
 seconds, for example `sdrdsp: lost samples: 3 overflows, about 0.8 s of signal
@@ -107,7 +108,7 @@ it".
 - `sdrdsp netwatch`, `autotune`, `dabcal` and `noisemap` go by the driver's
   word alone.
 
-`sdrdsp tdoa` and `bench` need a finer answer for a short time, so
+`sdrdsp tdoa`, `listen` and `bench` need a finer answer for a short time, so
 they look at every read. A gap counts from 5 ms on, plus 0.2 ms for every second
 of the capture because clocks differ. That is less than the shortest buffer
 SoapyAirspy can drop (6.5 ms at 10 MS/s). A capture that ends late is not

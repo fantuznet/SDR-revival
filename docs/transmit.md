@@ -224,9 +224,12 @@ and whatever is on air.
   listens to the channel for a second (`sdrdsp listen`). If somebody is on it, the
   beacon listens again until the channel is free. After 30 seconds it leaves the
   turn out. The radio must be free, or held by a station that the transmission
-  pauses anyway: that one then pauses while the beacon listens. A radio that
-  fails to listen three times in a row ends the beacon. It hears what its antenna hears: into a dummy load that is
-  nothing, and a station behind a hill can be on the air unheard.
+  pauses anyway: that one then pauses while the beacon listens. If the radio
+  loses samples while it listens, somebody can have sent in the gap: that counts
+  as "could not listen", never as a free channel, and the turn is left out. A
+  radio that fails to listen three times in a row ends the beacon. It hears what
+  its antenna hears: into a dummy load that is nothing, and a station behind a
+  hill can be on the air unheard.
 - **Without that it cannot tell** whether somebody else is using the frequency.
   Choose a free one, and keep an ear on it.
 - **Limits.** On air a quarter of the time at most, an APRS packet every
