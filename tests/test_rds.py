@@ -60,6 +60,21 @@ def test_countries_of_a_code_without_the_extension():
     assert rds.country("0001", None) == []
 
 
+def test_american_codes_follow_from_the_call_sign():
+    # The two worked examples of NRSC-4, annex D.
+    assert rds.call_code("KGTB") == "21C7" and rds.call_code("wkti-FM") == "7106"
+    # A zero in the wrong place would mean "no other frequencies": 1045 is sent as A145,
+    # 1C00 as AF1C, and 3000 needs both.
+    calls = {code: call for call in ("KACR", "KEOE", "KMDC") if (code := rds.call_code(call))}
+    assert calls == {"A145": "KACR", "AF1C": "KEOE", "AFA3": "KMDC"}
+    assert rds.call_code("KEX") is None  # three letters: a table of their own
+    assert rds.call_code("K215ZZ") is None and rds.call_code("CBL-FM") is None
+    assert [rds.american_country(c) for c in ("21C7", "C123", "F001", "0001")] == [
+        ["US"], ["CA"], ["MX"], [],
+    ]  # fmt: skip
+    assert len(rds.AMERICAN_TYPES) == len(rds.TYPES) == len(set(rds.TYPES)) == 32
+
+
 def test_two_wrong_bits_in_a_row_are_repaired_but_never_make_a_code():
     bits = _bits(YLE * 3)
     # Name blocks (the fourth of each group) with one or two flipped bits.
