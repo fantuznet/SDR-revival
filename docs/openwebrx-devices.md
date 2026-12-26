@@ -405,7 +405,9 @@ so `aprs` opened after `2m` can stay on 145.5 MHz. A profile under `openwebrx:
 profiles:` may add `group:` to join a group. For each device sdrbox picks
 the smallest of the device's good sample rates that covers the band (at most
 10 MS/s, which a small box can still compute waterfalls for). A station's
-`rate:` lowers that limit, for a slow computer or network. A band wider
+`rate:` lowers that limit, for a slow computer or network. On an Airspy a change
+to a band with another rate also costs about 6 seconds without a picture
+([measured](airspy-report.md)); `rate: 2.5M` avoids it, with a narrower view. A band wider
 than that is covered around the start frequency, kept inside the band
 edges. On a radio that does 10 MS/s, `fm-low`, `fm` and `fm-high` together
 cover 87.5-108 MHz, and `airband` with `airband-high` and `acars` covers

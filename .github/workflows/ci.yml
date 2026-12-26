@@ -533,7 +533,7 @@ jobs:
       - name: Preseed syntax (debconf-set-selections -c; it exits 0 on warnings, so fail on any output)
         run: |
           out=$(debconf-set-selections -c /tmp/rendered/preseed.cfg 2>&1)
-          if [[ -n "$out" ]]; then echo "$out"; exit 1; fi
+          if [ -n "$out" ]; then echo "$out"; exit 1; fi  # sh in a container: no [[
       - name: Autoinstall against Subiquity's pinned JSON schema
         run: |
           curl --fail --location --silent --show-error --retry 5 --retry-all-errors \
