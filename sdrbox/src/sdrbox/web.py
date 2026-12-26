@@ -396,6 +396,7 @@ def create_app(
     secure_cookie: force Secure cookies behind an HTTPS reverse proxy."""
     state: dict = {"health": []}
     stop = threading.Event()
+    due = getattr(manager, "health_due", None) or threading.Event()
 
     def run_health() -> None:
         results = health.check(manager)
@@ -408,7 +409,11 @@ def create_app(
                 health.append_log(results, health_log)
 
     def health_loop() -> None:
-        while not stop.wait(health_interval):
+        while True:
+            due.wait(health_interval)
+            due.clear()
+            if stop.is_set():
+                return
             run_health()
 
     @asynccontextmanager
@@ -430,6 +435,7 @@ def create_app(
             dog.cancel()
         watchdog.notify("STOPPING=1")
         stop.set()
+        due.set()  # wakes the health loop, so it ends
         for ext in reversed(extensions):
             with contextlib.suppress(Exception):
                 ext.stop()

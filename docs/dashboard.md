@@ -29,7 +29,7 @@ the demo website is this page fed a recording of
 | **Ham radio** | `/ham` | Ham info (space weather, bands), WSPR and APRS, Callsign log |
 | **Lab** | `/lab` | Captures and Runs, Clean up recordings, Benchmarks, Invent |
 | **Fleet** | `/fleet` | [Several boxes on one page](fleet.md): Boxes, Stations on all boxes, Heard on all boxes, Add a box |
-| **System** | `/system` | Storage, Backups, Diagnostics report, Bias tee, Alerts, Host ([below](#system-page)) |
+| **System** | `/system` | Storage, Backups, Diagnostics report, Bias tee, Alerts, Host ([below](#system-page)), [Station check-up](checkup.md) |
 | **Map** | `/map` | The [traffic map](traffic-map.md) |
 | **Point** | `/point` | [Point a directional antenna by hand](pointing.md): meter with a tone, compass rose, bearings, antenna pattern, satellite passes; made for a phone |
 | **Transmit** | `/tx` | The [TX page](transmit.md); the tab shows only when it is turned on, and reads **ON AIR** while sending, **beacon on** while a [beacon](transmit.md#repeat-it-a-beacon) waits for its next turn |
@@ -122,6 +122,8 @@ values stay in km and m. These are not converted:
 - **Host**: the `sdrbox tune` checks, the board and Raspberry Pi power, and
   NVIDIA GPUs ([system-tuning.md](system-tuning.md)); apply and revert stay
   on the command line.
+- **Station check-up**: noise and carriers that never stop at one radio, and what to do about
+  them ([checkup.md](checkup.md)).
 
 Each panel shows its command-line equivalent. **Back up now**, **Verify**
 and **Send test alert** need `--allow-edit`. The dashboard allows one test
@@ -1433,7 +1435,8 @@ behind a proxy that decodes `%2F`. A call has at most 20 characters.
 | `GET /api/callsigns?window=&q=&all=`, `GET /api/callsigns/{call}`, `GET /api/callsigns/export.csv`, `POST /api/callsigns/note` | callsigns heard, one callsign's messages, CSV, notes and stars ([Callsign log](#callsign-log)) |
 | `GET /api/recordings`, `GET /api/recordings/items?folder=&sort=` | data disk, recordings per folder, one folder's recordings ([Clean up recordings](#clean-up-recordings)) |
 | `GET /api/autopilot` | recovery (stations waiting, tries, next try), rules (fired, last, result), rule runs, recent automation events ([maintenance](maintenance.md#rules-react-to-what-the-box-hears)) |
-| `POST /api/autopilot` | `{"recover": true/false, "rules": true/false}`: the Automation panel's switches |
+| `POST /api/autopilot` | `{"recover": true/false, "rules": true/false, "usb_reset": true/false}`: the Automation panel's switches |
+| `POST /api/devices/{name}/usb-reset` | reset the USB of a radio that does not answer, once ([clock reference](clock-reference.md#when-the-10-mhz-goes-away)) |
 | `POST /api/autopilot/rules/{name}` | `{"enabled": true/false}`: one rule on or off |
 | `POST /api/autopilot/recover/{station}` | try a waiting station now |
 | `POST /api/alerts/test` | Automation panel test alert. Requires `--allow-edit` and configured targets. Shares the System page limit of one test per minute |
@@ -1444,6 +1447,7 @@ behind a proxy that decodes `%2F`. A call has at most 20 characters.
 | `GET /api/fleet/box`, `GET /api/fleet/box/places`, `POST /api/fleet/box/stations/{name}/start`, `/stop` | the same for this box alone, as others ask it, and where the senders are that it heard in the last hour. Opens with the dashboard's token or this box's [fleet key](fleet.md#who-trusts-whom); a key made without `--control` gets 403 on the last two |
 | `GET /api/system/qualification.json` | Download a hardware snapshot from memory. Available without editing. See [fields and limits](support-levels.md#hardware-snapshot). |
 | `GET /api/system/storage`, `/backups`, `/backups/plan?name=`, `/report`, `/biastee`, `/alerts`, `/host` | the [System page](#system-page): storage, archives, a restore dry run, the diagnostics report job, bias tee, alert targets, host checks |
+| `GET /api/checkup`, `POST /api/checkup/run`, `/checkup/cancel` | the [station check-up](checkup.md): radios, the check that runs, results with advice; start one (`{"device", "freq", "take_over"}`), stop it |
 | `POST /api/system/backups`, `/backups/verify`, `/report`, `/alerts/test` | back up now, verify an archive, generate the report, send a test alert (all but the report need `--allow-edit`) |
 | `POST /api/recordings/preview`, `POST /api/recordings/delete`, `POST /api/recordings/keep` | what `{"folders", "older_than", "larger_than", "ids"}` would delete and its `token`; delete with the same choices and token; set or clear a Keep mark |
 

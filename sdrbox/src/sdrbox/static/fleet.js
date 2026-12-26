@@ -64,9 +64,9 @@
   }
 
   function radioTag(r) {
-    const cls = !r.present ? "fail" : r.active || r.in_use ? "ok" : "";
-    const title = !r.present ? r.problem || "not plugged in" : r.active ? "used by " + r.active : r.in_use ? "in use" : "idle";
-    return `<span class="tag ${cls}" title="${esc(title)}">${esc(r.name)}${r.present ? "" : " missing"}</span>`;
+    const cls = !r.present ? "fail" : r.trouble ? "warn" : r.active || r.in_use ? "ok" : "";
+    const title = !r.present ? r.problem || "not plugged in" : r.trouble ? r.trouble : r.active ? "used by " + r.active : r.in_use ? "in use" : "idle";
+    return `<span class="tag ${cls}" title="${esc(title)}">${esc(r.name)}${r.silent ? " does not answer" : r.present ? "" : " missing"}</span>`;
   }
 
   // Its message log, copied into this box's own (sdrbox/fleetlog.py).

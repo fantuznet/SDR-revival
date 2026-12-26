@@ -35,7 +35,8 @@ def check(manager: Manager) -> list[Result]:
     stations = {s["name"]: s for s in snap["stations"]}
     for dev in snap["devices"]:
         if not dev["present"]:
-            results.append(Result(dev["name"], "present", "FAIL", dev["problem"] or "missing"))
+            check = "answers" if dev.get("silent") else "present"
+            results.append(Result(dev["name"], check, "FAIL", dev["problem"] or "missing"))
             continue
         active = dev["active"]
         detail = dev["key"]
@@ -44,11 +45,8 @@ def check(manager: Manager) -> list[Result]:
             detail += " (in use by another program)"
         results.append(Result(dev["name"], "present", "PASS", detail))
         if active is None:
-            failed = [s for s in dev["stations"] if stations[s]["state"] == "failed"]
-            if failed:
-                job = stations[failed[0]]["job"] or {}
-                tail = (job.get("log_tail") or ["no output"])[-1]
-                results.append(Result(dev["name"], "job", "FAIL", f"{failed[0]} failed: {tail}"))
+            if dev.get("trouble"):
+                results.append(Result(dev["name"], "job", "FAIL", dev["trouble"]))
             continue
         # A timed-out child can outlive the station removed by a reload.
         st = stations.get(active)
