@@ -26,7 +26,7 @@ MAX_SECONDS = 60.0
 MAX_RATE = 20e6
 MAX_SAMPLES = 40_000_000  # one recording, about 320 MB
 NEAR_EVERY = 60  # signalling frames between two messages about the cells next door
-FIRST_HZ, STEP_HZ = 358_400_000.0, 12_500.0  # channel 0 and the raster of the made-up networks
+FIRST_HZ, STEP_HZ = 360_005_000.0, 10_000.0  # channel 0 and the raster of the made-up networks
 
 
 def channel_number(hz: float) -> int:

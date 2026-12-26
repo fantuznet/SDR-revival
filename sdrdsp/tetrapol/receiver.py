@@ -155,10 +155,10 @@ def _encryption(grants: list[dict]) -> str:
     if not closed + clear:
         return "unknown: no call was set up while listening"
     if not clear:
-        return "calls marked as encrypted"
+        return "encrypted: every call set up while listening is marked so"
     if not closed:
-        return "calls marked as clear"
-    return "some calls marked as encrypted, some as clear"
+        return "clear: no call set up while listening is marked as encrypted"
+    return "mixed: some calls are marked as encrypted"
 
 
 def _granted(grants: Counter) -> list[dict]:

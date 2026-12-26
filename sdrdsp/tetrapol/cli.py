@@ -2,8 +2,8 @@
 
 python3 -m sdrdsp tetrapol bands                           # where TETRAPOL lives
 python3 -m sdrdsp tetrapol scan rec.sigmf-meta             # every carrier in a wideband recording
-python3 -m sdrdsp tetrapol decode rec.sigmf-meta --freq 392.05M   # one carrier in depth
-python3 -m sdrdsp tetrapol synth /tmp/tetrapol --freq 392.05M     # made-up carrier
+python3 -m sdrdsp tetrapol decode rec.sigmf-meta --freq 392.055M   # one carrier in depth
+python3 -m sdrdsp tetrapol synth /tmp/tetrapol --freq 392.055M     # made-up carrier
 python3 -m sdrdsp tetrapol demo                            # self-test, no radio needed
 
 TETRAPOL is the system of the Swiss Polycom and the French INPT, on 380 to 400 MHz. Record
@@ -52,7 +52,7 @@ def demo(seed: int = 1) -> dict:
         synth.Carrier(
             here,
             21,
-            link.SystemInfo(False, **one, switch=2, station=5, min_level_dbm=-100 + 8),
+            link.SystemInfo(False, **one, switch=2, station=5, min_level_dbm=-92),
             neighbours=(link.Neighbour(number(next_door)),),
             grants=(link.Grant(number(traffic), 33, True),),
             busy=0.5,
@@ -84,8 +84,8 @@ def demo(seed: int = 1) -> dict:
         "neighbour_read": [n["channel"] for n in first.get("neighbours", [])]
         == [number(next_door)],
         "traffic_seen": found.get(traffic, {}).get("kind") == "traffic",
-        "encrypted_seen": first.get("encryption") == "calls marked as encrypted",
-        "clear_seen": second.get("encryption") == "calls marked as clear",
+        "encrypted_seen": first.get("encryption", "").startswith("encrypted"),
+        "clear_seen": second.get("encryption", "").startswith("clear"),
     }
     return {"ok": all(checks.values()), "checks": checks, "scan": res}
 
@@ -107,7 +107,7 @@ def add_parser(sub) -> None:
     de.add_argument("--freq", help="carrier frequency (default: strongest near the centre)")
     sy = s.add_parser("synth", help="write a made-up TETRAPOL carrier (SigMF), for tests")
     sy.add_argument("out", help="output base path")
-    sy.add_argument("--freq", default="392.05M", help="carrier (default 392.05M)")
+    sy.add_argument("--freq", default="392.055M", help="carrier (default 392.055M)")
     sy.add_argument("--centre", help="recording centre (default: the carrier)")
     sy.add_argument("--rate", default="250k", help="sample rate (default 250k)")
     sy.add_argument("--seconds", type=float, default=5.0)
