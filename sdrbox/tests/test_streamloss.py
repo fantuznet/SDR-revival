@@ -16,7 +16,7 @@ from sdrbox.leases import LeaseManager
 from sdrbox.manager import Manager
 from sdrbox.metrics import MetricsExtension
 from sdrbox.processio import bounded_output_lines
-from sdrbox.supervisor import Supervisor
+from sdrbox.supervisor import MAX_LOG_LINE_CHARS, Supervisor
 
 from sdrbox import config as cfg
 from sdrbox import spectrum as sp
@@ -129,6 +129,13 @@ def test_a_long_run_of_marks_does_not_stop_the_decoder(box):
                   "print('{\"model\": \"door\"}')\n")  # fmt: skip
     assert wait_for(lambda: job.state in ("finished", "failed"))
     assert job.exit_code == 0 and len(m.feed) == 1 and metrics.overflows == {"ism": 80_000}
+
+
+def test_marks_in_the_log_have_the_length_of_any_line(box):
+    m, _ = box
+    job = run_job(m, "import sys\nprint('O' * 20000)\nprint('done')\nprint('O' * 30000)\n")
+    assert wait_for(lambda: job.state in ("finished", "failed"))
+    assert "done" in job.log and max(map(len, job.log)) <= MAX_LOG_LINE_CHARS
 
 
 def test_lost_samples_do_not_hide_the_heartbeat(box):

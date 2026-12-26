@@ -1139,6 +1139,8 @@ in the Stations panel and on its radio's card.
   are written: comments and layout stay. When that is not possible, for
   example because two stations share one YAML anchor, the file is written out
   whole and only the backup has its comments.
+- When something else changed the file at the same moment, nothing is written
+  and the dialog asks you to try again.
 - Only the changed station restarts; the others keep running.
 - `args:` (extra command-line arguments) cannot be set from the page; edit
   the file for those. Existing `args` are kept.

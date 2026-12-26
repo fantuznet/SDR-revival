@@ -16,6 +16,7 @@ fixed edge IQ streaming policy.
 
 from __future__ import annotations
 
+import contextlib
 import itertools
 import os
 import re
@@ -31,7 +32,7 @@ from typing import Any
 import yaml
 
 from . import config as cfg
-from .yamledit import flow, revise
+from .yamledit import flow, newline_of, revise
 
 NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,39}$")
 POLICY_KEYS = ("limits", "stall_timeout")
@@ -89,13 +90,16 @@ class StationsFile:
     def __init__(self, path: Path, backup_dir: Path | None = None):
         self.path = Path(path)
         self.backup_dir = Path(backup_dir) if backup_dir else self.path.parent
+        self._text = ""  # of the file when raw() read it
 
     # -- reading ---------------------------------------------------------
+    @_serialized
     def raw(self) -> dict[str, Any]:
         try:
-            data = yaml.safe_load(self.path.read_text()) or {}
+            self._text = self.path.read_text()
         except FileNotFoundError:
             raise EditError(f"stations file not found: {self.path}") from None
+        data = yaml.safe_load(self._text) or {}
         if not isinstance(data, dict):
             raise EditError("stations file must be a mapping")
         return data
@@ -310,17 +314,27 @@ class StationsFile:
         reason = self.writable()
         if reason:
             raise EditError(reason)
-        text = revise(self.path.read_text(), data) or render(data)
+        text = revise(self._text, data) or render(data)
         # Written text must load back to the same config.
         if cfg.parse(yaml.safe_load(text)) != conf:
             raise EditError("internal error: the rewritten file does not match the change")
         stamp = datetime.now().strftime("%Y%m%d-%H%M%S-%f")
         backup = self.backup_dir / f"{self.path.name}.{stamp}.bak"
         shutil.copy2(self.path, backup)
+        newline = newline_of(self.path)
+        # An editor, `sdrbox setup` or `fleet join` may have written it meanwhile.
+        if self.path.read_text() != self._text:
+            backup.unlink(missing_ok=True)
+            raise EditError(f"{self.path} was changed by someone else just now; try again")
         # Written in place, not replaced: the service user may be allowed to
         # write the file but not /etc/sdrbox itself. The text is complete
-        # before the file is opened, so a failure leaves the backup to restore.
-        with open(self.path, "w") as fh:
-            fh.write(text)
+        # before the file is opened; a disk that is full gets the old one back.
+        try:
+            with open(self.path, "w", newline=newline) as fh:
+                fh.write(text)
+        except OSError as exc:
+            with contextlib.suppress(OSError):
+                self.path.write_bytes(backup.read_bytes())
+            raise EditError(f"cannot write {self.path}: {exc}; it is also in {backup}") from None
         # The dashboard's position (sdrbox.location) still wins over `location:`.
         return Saved(replace(cfg.with_location(conf), edit_order=next(_SAVES)), backup)

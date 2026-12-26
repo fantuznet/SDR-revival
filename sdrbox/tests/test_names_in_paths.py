@@ -92,7 +92,14 @@ STATIONS = {
         "roof/watch": {"device": "roof/rtl", "run": "free", "autostart": False},
         "roof/old": {"device": "roof/rtl", "run": "free", "autostart": False},
     },
-    "schedules": {"day/one": {"station": "roof/watch", "at": "07:00", "duration": "5m"}},
+    # Half a day from now: at its hour the schedule would take the radio by itself.
+    "schedules": {
+        "day/one": {
+            "station": "roof/watch",
+            "at": time.strftime("%H:%M", time.localtime(time.time() + 43200)),
+            "duration": "5m",
+        }
+    },
 }
 
 
@@ -187,6 +194,8 @@ def test_a_box_with_a_slash_in_its_name(box, slash):
     r = box.post(f"/api/fleet/boxes/attic{slash}2/stations/roof{slash}watch/stop")
     assert r.status_code == 409 and "own dashboard" in r.json()["detail"]
     assert len(Attic.acts) == 1
+    r = box.post(f"/api/fleet/boxes/attic{slash}2/messages/keep")
+    assert r.status_code == 409 and "--allow-edit" in r.json()["detail"]
 
 
 def test_unknown_names_are_still_unknown(box):

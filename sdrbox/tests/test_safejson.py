@@ -1,6 +1,7 @@
 import json
 
 import pytest
+from fastapi.encoders import jsonable_encoder
 
 from sdrbox import safejson
 
@@ -10,6 +11,7 @@ from sdrbox import safejson
     [
         ('{"t": NaN, "u": [1, -Infinity]}', {"t": None, "u": [1, None]}),
         ('{"t": 1e999, "u": 1e-3}', {"t": None, "u": 0.001}),
+        (f'{{"t": {"1" * 290}e99, "u": {"9" * 400}}}', {"t": None, "u": None}),
         (r'{"call": "HB9\ud800XYZ"}', {"call": "HB9\ufffdXYZ"}),
         (r'{"\udc00": 1}', {"\ufffd": 1}),
         (r'{"text": "\ud83d\ude00 NaN"}', {"text": "\U0001f600 NaN"}),
@@ -25,3 +27,13 @@ def test_what_is_read_can_be_written(text, want):
 def test_no_json_is_still_an_error():
     with pytest.raises(ValueError):
         safejson.loads("NaN,")
+
+
+@pytest.mark.parametrize("core", ["1", "NaN"])
+def test_what_is_too_deep_ends_at_a_level_the_dashboard_can_write(core):
+    """A line of 6 kB, 3000 lists deep: /api/feed and /api/messages answered HTTP 500."""
+    lists = lambda n: "[" * n + core + "]" * n  # noqa: E731
+    value = safejson.loads(f'{{"id": 7, "a": {lists(3000)}}}')
+    jsonable_encoder(value)
+    assert value["id"] == 7 and json.dumps(value["a"]) == "[" * 49 + "null" + "]" * 49
+    assert safejson.loads(f'{{"a": {lists(40)}, "b": 1}}')["b"] == 1

@@ -524,7 +524,8 @@ class Supervisor:
         if rest:
             return rest
         if not job.log or not streamloss.split(job.log[-1])[0]:
-            job.log.append(line)  # once: a long run would push everything else out
+            # Once: a long run would push everything else out.
+            job.log.append(line[:MAX_LOG_LINE_CHARS])
         return None
 
     def _line(self, job: Job, line: str) -> None:

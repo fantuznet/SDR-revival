@@ -106,6 +106,8 @@ What setup changes in a radio you have, always shown in the diff:
 
 Before it asks **Write?**, setup prints the diff and one line each for what is
 new, what changed and what goes. Running it a second time changes nothing.
+When the dashboard or an editor changed the file while setup was asking, setup
+writes nothing and says so: run it again. A link to a file elsewhere stays a link.
 
 `--new-stations` starts over with the stations: those of the radios that are
 plugged in are replaced by new proposals. The radios' settings, the stations

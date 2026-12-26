@@ -62,7 +62,7 @@ from .inventory import (
 from .oscompat import WINDOWS
 from .paths import native
 from .units import parse_hz
-from .yamledit import flow, revise
+from .yamledit import flow, newline_of, revise
 
 MARKER = native("/etc/sdrbox/.configured")
 # Untouched copy of the packaged stations.yaml; an /etc file that still
@@ -821,7 +821,8 @@ def merged(p: Proposal) -> tuple[str, bool]:
     from . import editor
 
     data = p.as_dict()
-    text = revise(p.old.text, data)
+    mark = "\ufeff" if p.old.text.startswith("\ufeff") else ""  # a byte order mark
+    text = revise(p.old.text.removeprefix(mark), data)
     kept = text is not None
     if text is None:
         text = editor.render(data, "by `sdrbox setup`")
@@ -840,7 +841,7 @@ def merged(p: Proposal) -> tuple[str, bool]:
     ]
     new = [f"{ln}\n" for ln in want if not any(old.rstrip() == ln for old in lines)]
     top = next((i for i, ln in enumerate(lines) if not ln.startswith("#")), len(lines))
-    return "".join([*lines[:top], *new, *lines[top:]]), kept
+    return "".join([mark, *lines[:top], *new, *lines[top:]]), kept
 
 
 def _say_what_changes(was: dict[str, Any], now: dict[str, Any], out) -> None:
@@ -929,15 +930,17 @@ def write_with_backup(path: Path, text: str, out) -> Path | None:
         backup = path.with_name(f"{path.name}.{datetime.now():%Y%m%d-%H%M%S}.bak")
         shutil.copy2(path, backup)
         out.write(f"Backup: {backup}\n")
-    fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.")
+    newline = newline_of(path)
+    real = Path(os.path.realpath(path))  # a link stays one: the file may be in a repository
+    fd, tmp = tempfile.mkstemp(dir=real.parent, prefix=f".{real.name}.")
     try:
-        with os.fdopen(fd, "w") as fh:
+        with os.fdopen(fd, "w", newline=newline) as fh:
             fh.write(text)
         if was and hasattr(os, "chown"):  # its group may be allowed to write it (--allow-edit)
             with contextlib.suppress(PermissionError):
                 os.chown(tmp, was.st_uid, was.st_gid)
         os.chmod(tmp, stat.S_IMODE(was.st_mode) if was else 0o644)
-        os.replace(tmp, path)
+        os.replace(tmp, real)
     except BaseException:
         Path(tmp).unlink(missing_ok=True)
         raise
@@ -1123,7 +1126,16 @@ def run_setup(
             if not prompter.yes_no(f"Write {path}?", True):
                 out.write("Nothing written.\n")
                 return 0
-            write_with_backup(path, text, out)
+            # The questions take minutes, and the dashboard edits this file too.
+            if (path.read_text() if path.exists() else "") != old.text:
+                out.write(f"error: {path} was changed meanwhile; run setup again\n"
+                          "Nothing written.\n")  # fmt: skip
+                return 2
+            try:
+                write_with_backup(path, text, out)
+            except OSError as exc:  # without sudo, or a full disk
+                out.write(f"{path} stays as it was. As another user try sudo.\nerror: {exc}\n")
+                return 2
 
     if firstboot:
         marker.parent.mkdir(parents=True, exist_ok=True)
