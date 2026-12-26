@@ -153,6 +153,19 @@ def test_a_change_made_while_setup_asks_is_not_lost(full):
     assert full.read_text() == text + "# mine\n" and not list(full.parent.glob("*.bak"))
 
 
+def test_a_file_that_cannot_be_written_is_said(full, monkeypatch):
+    """`sdrbox setup` without sudo ended in a traceback after the last question."""
+    before = full.read_bytes()
+
+    def denied(*_):
+        raise PermissionError(13, "Permission denied", str(full))
+
+    monkeypatch.setattr(wizard.shutil, "copy2", denied)
+    said = setup(full, [*ALL, THIRD], code=2)
+    assert "sudo" in said and said.splitlines()[-1].startswith("error: [Errno 13]")
+    assert full.read_bytes() == before
+
+
 @pytest.mark.skipif(wizard.WINDOWS, reason="a link needs rights there")
 def test_a_link_to_the_file_stays_a_link(full, tmp_path):
     """/etc/sdrbox/stations.yaml may point into somebody's repository."""

@@ -1131,7 +1131,11 @@ def run_setup(
                 out.write(f"error: {path} was changed meanwhile; run setup again\n"
                           "Nothing written.\n")  # fmt: skip
                 return 2
-            write_with_backup(path, text, out)
+            try:
+                write_with_backup(path, text, out)
+            except OSError as exc:  # without sudo, or a full disk
+                out.write(f"{path} stays as it was. As another user try sudo.\nerror: {exc}\n")
+                return 2
 
     if firstboot:
         marker.parent.mkdir(parents=True, exist_ok=True)
