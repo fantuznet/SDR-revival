@@ -352,7 +352,7 @@ Detailed reference:
 | [docs/security.md](docs/security.md) | Firewall for the web ports (Docker-proof), logins, pinned OpenWebRX+ image, backups |
 | [SECURITY.md](SECURITY.md) | Supported security-fix policy and vulnerability reporting without publishing sensitive details |
 | [docs/regions.md](docs/regions.md) | Receiving in your country: CH, FR, IT, DE, AT, ES, GB and US built in, a band plan for each ITU region, several countries at once; what may be received; visiting prefixes |
-| [docs/countries.md](docs/countries.md) | **Rules by country** (`sdrdsp country`, dashboard panel): amateur bands, power, licence classes and visitors in the same eight countries; transmitting abroad as F/HB9XYZ; what changes across the next border; add your own country |
+| [docs/countries.md](docs/countries.md) | **Rules by country** (`sdrdsp country`, dashboard panel): amateur bands, power, licence classes and visitors in the same eight countries; transmitting abroad as F/HB9XYZ; what changes across the next border; calling and emergency frequencies; add your own country |
 | [docs/hardware.md](docs/hardware.md) | The radios, the rest of the inventory (antennas, GPSDO, test gear), coverage chart, TX bench, USB layout, makers' links |
 | [docs/firmware.md](docs/firmware.md) | Firmware versions and recovery |
 | [docs/openwebrx-devices.md](docs/openwebrx-devices.md) | OpenWebRX+ device profiles |

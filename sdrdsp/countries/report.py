@@ -9,7 +9,18 @@ from __future__ import annotations
 import itertools
 
 from .. import bands as tx
-from . import Band, Country, covering, known, load, watts
+from . import (
+    Band,
+    Channel,
+    Country,
+    channels_of,
+    covering,
+    known,
+    load,
+    region_channels,
+    region_of,
+    watts,
+)
 from .where import Where, locate
 
 ACROSS = 3  # how many neighbouring countries with other rules are compared
@@ -55,6 +66,45 @@ def _where(where: Where | None) -> dict | None:
             for b in where.borders
         ],
     }
+
+
+def _channels(iso: str) -> tuple[Channel, ...]:
+    c = covering(iso)
+    return channels_of(c) if c else region_channels(region_of(iso))
+
+
+def channels_json(iso: str, name: str) -> dict:
+    """The calling and emergency frequencies of a place, with their sources.
+    A country without a file has those of its ITU region."""
+    c = covering(iso)
+    rows, sources = [], []
+    for r in _channels(iso):
+        source = {**r.source, "read": r.read}
+        if source not in sources:
+            sources.append(source)
+        rows.append({"freq": r.freq, "name": r.name, "mode": r.mode, "kind": r.kind,
+                     "source": sources.index(source)})  # fmt: skip
+    return {
+        "country": c.code if c else iso,
+        "name": c.name if c else name,
+        "listening": c.listening if c else "",
+        "rows": rows,
+        "sources": sources,
+    }
+
+
+def channels_near(limits: tx.Limits) -> list[dict]:
+    """What sdrbox keeps its beacons off: the channels of the country the station
+    stands in, at a border also those of the other side."""
+    codes = limits.where.codes if limits.where else (limits.stands.country.code,)
+    out: dict[tuple[int, str], dict] = {}
+    for iso in codes:
+        name = covering(iso).name
+        for r in _channels(iso):
+            row = {"freq": r.freq, "low": r.low, "high": r.high, "name": r.name,
+                   "mode": r.mode, "kind": r.kind, "country": name}  # fmt: skip
+            out.setdefault((r.freq, r.kind), row)
+    return list(out.values())
 
 
 def prefix(limits: tx.Limits) -> str | None:
@@ -116,6 +166,7 @@ def country_json(code: str) -> dict:
             }
             for b in c.bands
         ],
+        "channels": channels_json(c.code, c.name),
     }
 
 
@@ -186,7 +237,7 @@ def compare(here: tx.Limits | None, there: tx.Limits | None) -> list[dict]:
 def visit_json(licence: str, here: tx.Limits | None, iso: str, name: str) -> dict:
     """What a licence may do in another country, next to what it may do here."""
     c = covering(iso)
-    out = {"country": iso, "name": name}
+    out = {"country": iso, "name": name, "channels": channels_json(iso, name)}
     beyond = Where(iso, name, None, (), ())
     try:
         there = tx.limits(licence, beyond)
@@ -246,6 +297,12 @@ def here_json(lat=None, lon=None, licence=None, to=None, fix=None) -> dict:
                 {"title": str(s.get("title", "")), "url": s["url"]} for s in stands.sources
             ],
         }
+    if stands or (where and where.code):
+        out["channels"] = (
+            channels_json(where.code, where.name)
+            if where
+            else channels_json(stands.code, stands.name)
+        )
     seen = {stands.code} if stands else set()
     across = []
     for border in where.borders if where else ():
@@ -291,6 +348,34 @@ _KINDS = {
 }
 
 
+_CHANNELS = {
+    "emergency": "Emergency traffic, amateur radio",
+    "calling": "Calling and centres of activity",
+    "distress": "Other services: listen only, never transmit",
+}
+
+
+def _mhz(hz: int) -> str:
+    """145.500, 145.4625: three decimals, more where they are needed."""
+    whole, part = f"{hz / 1e6:.6f}".split(".")
+    return f"{whole}.{part[:3]}{part[3:].rstrip('0')}"
+
+
+def _channels_text(doc: dict) -> list[str]:
+    lines = ["", f"Calling and emergency frequencies in {doc['name']} (MHz):"]
+    for kind, title in _CHANNELS.items():
+        groups: dict[tuple[str, str], list[str]] = {}
+        for r in doc["rows"]:
+            if r["kind"] == kind:
+                groups.setdefault((r["name"], r["mode"]), []).append(_mhz(r["freq"]))
+        if groups:
+            lines.append(f"  {title}")
+        lines += [f"    {name} ({m}): {', '.join(f)}" for (name, m), f in groups.items()]
+    if doc["listening"]:
+        lines.append(f"  Listening: {doc['listening']}")
+    return lines
+
+
 def _here_text(doc: dict) -> list[str]:
     where = doc["where"]
     at = f"in {where['name']}" if where else "no position saved, so the rules of home"
@@ -311,6 +396,8 @@ def _here_text(doc: dict) -> list[str]:
                     lines.append(f"  {r['name']:8} {_range(a, b):32} {r['power']}{only}")
         if rule := doc["unattended"].get("rule"):
             lines.append(f"Unattended: {rule}")
+    if "channels" in doc:
+        lines += _channels_text(doc["channels"])
     for x in doc["across"]:
         if x is not doc["across"][0] and x["km"] > FAR_KM:
             continue
@@ -345,7 +432,9 @@ def _country_text(doc: dict) -> list[str]:
             lines.append(f"           {b['note']}")
     if rule := doc["unattended"].get("rule"):
         lines.append(f"Unattended: {rule}")
-    lines += ["Sources:"] + [f"  {s['title']} {s['url']}" for s in doc["sources"]]
+    lines += _channels_text(doc["channels"])
+    sources = {s["url"]: s["title"] for s in (*doc["sources"], *doc["channels"]["sources"])}
+    lines += ["", "Sources:"] + [f"  {title} {url}" for url, title in sources.items()]
     return lines
 
 

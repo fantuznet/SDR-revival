@@ -17,6 +17,8 @@ itu_region = 2
 covers = ["US", "PR", "VI"]   # all 50 states, Puerto Rico and the US Virgin Islands
 regulator = "FCC"
 checked = 2026-12-26
+# From the receive notes in sdrbox/src/sdrbox/regions; nothing more is claimed here.
+listening = "Distress calls, marine, aeronautical and CB radio may be listened to."
 
 [[source]]
 about = "bands by class"
@@ -124,6 +126,29 @@ date = 2024-02-16
 reuse = "facts only, own words"
 
 # US call signs do not show the class reliably, so there is no calls line.
+[[source]]
+id = "arrl"
+about = "calling frequencies"
+title = "ARRL, Band Plan"
+url = "https://www.arrl.org/band-plan"
+date = 2026-12-26       # no date on the page: the day it was read
+reuse = "facts only, own words"
+
+[[source]]
+id = "cb9"
+about = "CB channel 9, emergencies and traveller assistance only"
+title = "47 CFR 95.931, CBRS permissible uses"
+url = "https://www.law.cornell.edu/cfr/text/47/95.931"
+date = 2026-11-28
+reuse = "facts only, own words"
+
+[[source]]
+about = "frequency of CB channel 9"
+title = "47 CFR 95.963, CBRS channel frequencies"
+url = "https://www.law.cornell.edu/cfr/text/47/95.963"
+date = 2026-12-21
+reuse = "facts only, own words"
+
 [[licence]]
 id = "NOVICE"
 name = "Novice (no longer issued)"
@@ -684,3 +709,39 @@ low = "248G"
 high = "250G"
 status = "primary"
 power = {TECHNICIAN = "1500 W PEP", GENERAL = "1500 W PEP", ADVANCED = "1500 W PEP", EXTRA = "1500 W PEP"}
+
+# Calling and emergency frequencies of this country. Those of all of its ITU region are in ../itu.toml.
+[[channel]]
+freq = ["3885k", "7290k", "14286k"]
+name = "AM calling"
+mode = "am"
+kind = "calling"
+source = "arrl"
+
+[[channel]]
+freq = ["29.6M", "52.525M", "146.52M", "446M", "927.5M", "1294.5M"]
+name = "FM calling"
+mode = "fm"
+kind = "calling"
+source = "arrl"
+
+[[channel]]
+freq = ["50.125M", "144.2M", "222.1M", "432.1M", "902.1M", "903.1M", "1296.1M"]
+name = "CW and SSB calling"
+mode = "ssb"
+kind = "calling"
+source = "arrl"
+
+[[channel]]
+freq = "50.62M"
+name = "Digital (packet) calling"
+mode = "data"
+kind = "calling"
+source = "arrl"
+
+[[channel]]
+freq = "27.065M"
+name = "CB channel 9: emergencies and help for travellers only"
+mode = "am"
+kind = "distress"
+source = "cb9"

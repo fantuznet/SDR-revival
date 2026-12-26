@@ -631,3 +631,217 @@ def test_country_command(capsys, stand):
     assert out["visiting"] and out["prefix"] == "I" and out["where"]["country"] == "IT"
     assert [434 * M, 435 * M] not in out["ceiling"] and out["layers"][1]["country"] == "IT"
     assert all(any(a <= b["low"] < b["high"] <= z for a, z in out["ceiling"]) for b in out["bands"])
+
+
+# -- calling and emergency frequencies --------------------------------------------------
+
+BUILT_IN = ["AT", "CH", "DE", "ES", "FR", "GB", "IT", "US"]
+SAFETY = [2182 * K, 2187_500, 121_500 * K, 156_525 * K, 156_800 * K, 243 * M, 406 * M]
+CHANNEL = """
+[[channel]]
+freq = ["145.5M", "145.55M"]
+name = "FM calling"
+mode = "fm"
+kind = "calling"
+source = "plan"
+"""
+
+
+def own_channel(old="", new=""):
+    assert old in CHANNEL
+    text = OWN.replace("[[source]]", '[[source]]\nid = "plan"')
+    return text + CHANNEL.replace(old, new)
+
+
+def of_kind(rows, *kinds):
+    return {(r.freq, r.mode) for r in rows if r.kind in kinds}
+
+
+@pytest.mark.parametrize("code", BUILT_IN)
+def test_channels_of_a_country(code):
+    c = countries.load(code)
+    rows = countries.channels_of(c)
+    assert [r.freq for r in rows] == sorted(r.freq for r in rows)
+    assert len({(r.freq, r.kind) for r in rows}) == len(rows)
+    for r in rows:
+        assert r.low < r.freq < r.high and r.source["url"].startswith("https://") and r.read
+        inside = any(b.low <= r.freq <= b.high for b in c.bands)
+        assert inside == (r.kind != "distress"), r
+    # Every country has these, whatever its own file adds.
+    freqs = {r.freq for r in rows if r.kind == "distress"}
+    assert set(SAFETY) <= freqs
+    assert {14_300 * K, 18_160 * K, 21_360 * K} <= {f for f, _ in of_kind(rows, "emergency")}
+
+
+@pytest.mark.parametrize("region", [1, 2, 3])
+def test_channels_of_a_region(region):
+    rows = countries.region_channels(region)
+    fence = countries.itu_bands(region)
+    for r in rows:
+        inside = any(a <= r.freq <= z for a, z in fence)
+        assert inside == (r.kind != "distress"), r
+    assert set(SAFETY) == {r.freq for r in rows if r.kind == "distress"}
+    first = {1: 3760 * K, 2: 3750 * K, 3: 3600 * K}
+    assert min(f for f, _ in of_kind(rows, "emergency")) == first[region]
+
+
+def test_well_known_channels():
+    ch = countries.channels_of(countries.load("CH"))
+    assert (161_300 * K, "fm") in of_kind(ch, "distress")
+    # 145.500 MHz is both: the FM calling channel, and where emergency traffic starts.
+    assert (145_500 * K, "fm") in of_kind(ch, "calling") & of_kind(ch, "emergency")
+    assert {(432_200 * K, "ssb"), (144_050 * K, "cw")} <= of_kind(ch, "calling")
+    us = of_kind(countries.channels_of(countries.load("US")), "calling")
+    assert {(146_520 * K, "fm"), (446 * M, "fm"), (52_525 * K, "fm")} <= us
+    assert (145_500 * K, "fm") not in us
+    assert (27_065 * K, "am") in of_kind(countries.channels_of(countries.load("US")), "distress")
+    # APRS is not a calling frequency: a beacon may use its channel.
+    for code in BUILT_IN:
+        assert not any(
+            r.low < 144_800 * K < r.high for r in countries.channels_of(countries.load(code))
+        )
+
+
+def test_a_country_leaves_out_what_its_bands_do_not_have():
+    assert not any(70 * M < r.freq < 71 * M for r in countries.channels_of(countries.load("FR")))
+    assert any(70 * M < r.freq < 71 * M for r in countries.channels_of(countries.load("GB")))
+
+
+@pytest.mark.parametrize("licence", bands.licences())
+def test_distress_frequencies_are_never_open(licence):
+    """The licence limits refuse them, whatever the band file says."""
+    code = licence.partition("-")[0]
+    region = countries.load(code).itu_region
+    rows = {*countries.channels_of(countries.load(code)), *countries.region_channels(region)}
+    held = bands.limits(licence, None)
+    anything = bands.TxBands((bands.Band("all", 1e3, 1e9),), licence, held)
+    distress = [r for r in rows if r.kind == "distress"]
+    assert len(distress) >= len(SAFETY)
+    for r in distress:
+        assert held.outside(r.freq, r.freq) and held.outside(r.low, r.high)
+        for needs in (("cw",), ("voice",), ("data",)):
+            with pytest.raises(bands.TxNotAllowed, match="outside the"):
+                bands.check_tx(r.freq, r.freq, 500, anything, needs)
+
+
+@pytest.mark.parametrize("region", [1, 2, 3])
+def test_distress_frequencies_lie_outside_a_regions_amateur_bands(region):
+    """So no country file of one's own can open them either."""
+    for r in countries.region_channels(region):
+        if r.kind == "distress":
+            assert not countries.common([(r.low, r.high)], countries.itu_bands(region))
+
+
+def test_own_file_with_channels(own):
+    own(own_channel())
+    assert countries.problems() == {}
+    rows = countries.channels_of(countries.load("NL"))
+    mine = [r for r in rows if r.source["title"] == "made up for a test"]
+    assert [r.freq for r in mine] == [145_500 * K, 145_550 * K]
+    assert (mine[0].low, mine[0].high) == (145_493_750, 145_506_250)
+    # The same frequency of the region's plan is not said twice, the others stay.
+    assert [r.freq for r in rows].count(145_500 * K) == 1
+    assert {144_050 * K, 144_300 * K, 156_800 * K} <= {r.freq for r in rows}
+    assert not any(r.freq > 430 * M for r in rows)  # this country has 2 m only
+
+
+@pytest.mark.parametrize(
+    ("old", "new", "why"),
+    [
+        ('"145.55M"', '"146.55M"', "146.550 MHz: a calling frequency must lie in an amateur band"),
+        ('kind = "calling"', 'kind = "distress"', "145.500 MHz: distress is for other services"),
+        ('kind = "calling"', 'kind = "chat"', "kind must be one of calling, emergency, distress"),
+        ('mode = "fm"', 'mode = "vhf"', "mode must be one of"),
+        ('source = "plan"', 'source = "elsewhere"', "source must be the id of a"),
+        ('source = "plan"', 'source = ["plan"]', "source must be the id of a"),
+        ('name = "FM calling"', 'name = " "', "needs a name"),
+        ('name = "FM calling"', 'name = "a\\nb"', "'name' must be a text"),
+        ('["145.5M", "145.55M"]', "[]", "freq must be"),
+        ('["145.5M", "145.55M"]', "{a = 1}", "freq must be"),
+        ('["145.5M", "145.55M"]', '"loud"', "loud"),
+        ('["145.5M", "145.55M"]', '["145.5M", "145.5M"]', "is there twice"),
+        ("[[channel]]", "[channel]", r"[[channel]]: at most"),
+    ],
+)  # fmt: skip
+def test_own_channel_that_cannot_be_used(own, old, new, why):
+    own(own_channel(old, new))
+    assert "NL" not in countries.known()
+    assert why in countries.problems()["nl.toml"]
+
+
+def test_two_sources_need_two_ids(own):
+    text = own_channel().replace(
+        "[[licence]]", '[[source]]\nid = "plan"\nurl = "https://example.org/2"\n[[licence]]'
+    )
+    own(text)
+    assert "'plan' is there twice" in countries.problems()["nl.toml"]
+
+
+def test_tx_bands_carries_the_channels_of_the_place(capsys, stand):
+    from sdrdsp.__main__ import main
+
+    def rows():
+        main(["tx-bands"])
+        return json.loads(capsys.readouterr().out)["channels"]
+
+    home = rows()  # no position: at home
+    assert {"freq", "low", "high", "name", "mode", "kind", "country"} == set(home[0])
+    calling = next(r for r in home if r["freq"] == 145_500 * K and r["kind"] == "calling")
+    assert (calling["low"], calling["high"], calling["country"]) == (
+        145_493_750, 145_506_250, "Switzerland",
+    )  # fmt: skip
+    stand(COMO)
+    assert not any(r["freq"] == 145_500 * K and r["kind"] == "emergency" for r in rows())
+    stand(ANNEMASSE)
+    assert any(r["freq"] == 145_450 * K and r["kind"] == "emergency" for r in rows())
+
+
+def test_at_the_border_the_channels_of_both_sides_count():
+    held = bands.limits("CH-HB9", Where("CH", "Switzerland", None, ("FR",), ()))
+    rows = report.channels_near(held)
+    assert {(r["freq"], r["country"]) for r in rows} >= {
+        (145_500 * K, "Switzerland"),
+        (145_450 * K, "France"),
+    }
+
+
+def test_the_report_shows_the_channels():
+    doc = report.here_json(*GENEVA, to="US")
+    here = doc["channels"]
+    assert here["country"] == "CH" and here["name"] == "Switzerland"
+    assert "Aeronautical" in here["listening"]
+    row = next(r for r in here["rows"] if r["freq"] == 161_300 * K)
+    assert row["kind"] == "distress" and row["mode"] == "fm"
+    assert here["sources"][row["source"]]["url"].startswith("https://www.bakom.admin.ch/")
+    assert doc["across"][0]["channels"]["country"] == "FR"
+    assert doc["to"]["channels"]["country"] == "US"
+    text = report.as_text(doc)
+    for words in ("Calling and emergency frequencies in Switzerland", "145.500, 433.500", "FM calling",
+                  "listen only, never transmit", "(fm): 161.300"):  # fmt: skip
+        assert words in text
+    # Where no licence may transmit, they are still good to know.
+    refused = report.here_json(*ANNEMASSE, licence="CH-HB3")
+    assert not refused["allowed"] and refused["channels"]["country"] == "FR"
+    # Without a country file: the plan of the region alone.
+    tokyo = report.here_json(35.68, 139.69)["channels"]
+    assert tokyo["country"] == "JP" and any(r["freq"] == 3600 * K for r in tokyo["rows"])
+    assert "channels" not in report.here_json(40.0, -40.0)  # at sea
+    doc = report.country_json("CH")
+    assert doc["channels"]["rows"] == here["rows"]
+    assert "Calling and emergency frequencies" in report.as_text(doc)
+
+
+def test_listening_is_said_only_where_the_receive_notes_say_it():
+    """A country's `listening` line repeats sdrbox's receive notes, never more."""
+    yaml = pytest.importorskip("yaml")
+    folder = ROOT / "sdrbox" / "src" / "sdrbox" / "regions"
+    words = {"CH": ["aeronautical radio"], "GB": ["CB radio"],
+             "US": ["distress calls", "marine", "aeronautical", "CB"]}  # fmt: skip
+    for code in BUILT_IN:
+        said = countries.load(code).listening
+        assert bool(said) == (code in words)
+        notes = " ".join(
+            yaml.safe_load((folder / f"{code.lower()}.yaml").read_text("utf-8"))["notes"]
+        )
+        for word in words.get(code, ()):
+            assert word.lower() in said.lower() and word.lower() in notes.lower()
