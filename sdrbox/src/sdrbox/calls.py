@@ -1,8 +1,8 @@
 """Clear calls: record the DMR and TETRA calls that are not encrypted, and hear them.
 
 A radio runs `sdrdsp calls live` as a quick station "calls@<radio>" and follows up
-to 16 channels of one band slice (a TETRA carrier counts as two). What it keeps lies in calls/ of the data folder,
-and `sdrdsp calls` alone decides what that is: encrypted calls never, and outside
+to 16 channels of one band slice (a TETRA carrier counts as two). What it keeps lies in
+calls/ of the data folder, and `sdrdsp calls` alone decides what that is: encrypted calls never, and outside
 the amateur bands only while test mode or the permanent switch opens them
 (docs/clear-traffic.md). This module starts and shows, it opens nothing itself:
 
@@ -46,7 +46,12 @@ MAX_ABOUT = 4096
 CALL_ID = re.compile(r"\d{4}-\d\d-\d\d/\d{6}-\d+\.\d{5}-[1-4x](-\d{1,3})?")
 AMATEUR = "amateur"
 FEATURE = capabilities.Feature(
-    NAME, "Record clear calls (DMR, TETRA)", "Record", "sdrdsp", fields={"command": NAME}, sdrdsp=True
+    NAME,
+    "Record clear calls (DMR, TETRA)",
+    "Record",
+    "sdrdsp",
+    fields={"command": NAME},
+    sdrdsp=True,
 )
 NO_LOGIN = (
     "This needs a dashboard with a login: anybody who reaches this one could use it. "

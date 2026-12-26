@@ -4,8 +4,8 @@
     calls/2026-12-26/190233-438.51250-1.dmr    the speech as received, piece by piece of 60 ms
     calls/2026-12-26/190233-438.51250-1.wav    the sound, once a voice decoder has made it
 
-A TETRA call has .tetra in place of .dmr. Every call says until when it is kept. `tidy` deletes what is past that, and the
-oldest calls when the folder grows over MAX_BYTES.
+A TETRA call has .tetra in place of .dmr. Every call says until when it is kept. `tidy`
+deletes what is past that, and the oldest calls when the folder grows over MAX_BYTES.
 """
 
 from __future__ import annotations
