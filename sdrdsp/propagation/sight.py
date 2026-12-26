@@ -25,6 +25,7 @@ from __future__ import annotations
 
 import itertools
 import math
+from collections.abc import Sequence
 
 import numpy as np
 
@@ -35,6 +36,7 @@ from .terrain import Profile as _Profile
 K = 4 / 3
 RADIUS_M = 50_000.0
 STEP_M = 90.0
+FAR_STEP_M = 250.0  # past RADIUS_M, where the terrain is read in 90 m cells
 AZIMUTHS = 360
 RISE_DEG = 0.02  # a skyline step smaller than this is not worth a table row
 RISE_SHARE = 0.05  # ... nor one under this share of the angle itself
@@ -53,18 +55,36 @@ SPOT_STEPS = 160  # of growing length, on each of them
 MAX_SPOTS_M = 20_000.0
 
 
+class Rays:
+    """Terrain heights along every azimuth around a place, read once for any
+    number of antenna heights: every `step` to `radius`, then coarser to `far`."""
+
+    def __init__(self, dem, lat: float, lon: float, radius: float = RADIUS_M, step: float = STEP_M,
+                 azimuths: int = AZIMUTHS, far: float = 0.0, far_step: float = FAR_STEP_M):  # fmt: skip
+        if not 2 <= azimuths <= 3600 or step <= 0 or radius < step:
+            raise ValueError("invalid sight line grid")
+        self.radius, self.step, self.azimuths = radius, step, azimuths
+        near = np.arange(step, radius + step / 2, step)
+        self.dist = np.concatenate([near, np.arange(near[-1] + far_step, far + 1, far_step)])
+        self.base = float(np.asarray(dem.height(lat, lon)).reshape(-1)[0])
+        self.heights = np.empty((azimuths, len(self.dist)), np.float32)
+        for i in range(azimuths):
+            la, lo = destination(lat, lon, i * 360 / azimuths, self.dist)
+            self.heights[i] = np.asarray(dem.height(la, lo), float)
+
+
 class Sweep:
     """The terrain once around an antenna: for every azimuth the highest angle
     seen up to each distance. sight_lines() and cover() read it."""
 
     def __init__(self, dem, site, radius: float = RADIUS_M, step: float = STEP_M,
-                 azimuths: int = AZIMUTHS, k: float = K):  # fmt: skip
-        if not 2 <= azimuths <= 3600 or step <= 0 or radius < step:
-            raise ValueError("invalid sight line grid")
-        self.site, self.radius, self.step, self.kr = site, radius, step, k * R_EARTH
+                 azimuths: int = AZIMUTHS, k: float = K, rays: Rays | None = None):  # fmt: skip
+        rays = rays or Rays(dem, site[0], site[1], radius, step, azimuths)
+        self.site, self.radius, self.kr = site, rays.radius, k * R_EARTH
         kr = self.kr
-        self.h0 = h0 = float(np.asarray(dem.height(site[0], site[1])).reshape(-1)[0]) + site[2]
-        dist = np.arange(step, radius + step / 2, step)
+        self.h0 = h0 = rays.base + site[2]
+        dist = rays.dist
+        radius = max(rays.radius, float(dist[-1]))
         # The sea-level sphere past the terrain: its highest angle is at the
         # optical horizon, so nothing further out can matter.
         sea = np.arange(
@@ -72,10 +92,9 @@ class Sweep:
         )
         sea_angle = np.degrees(np.arctan2(-h0 - sea**2 / (2 * kr), sea))
         self.dist = np.concatenate([dist, sea])
-        self.top = np.empty((azimuths, len(self.dist)))
-        for i in range(azimuths):
-            lat, lon = destination(site[0], site[1], i * 360 / azimuths, dist)
-            ground = np.asarray(dem.height(lat, lon), float) - dist**2 / (2 * kr)
+        self.top = np.empty((rays.azimuths, len(self.dist)))
+        for i, heights in enumerate(rays.heights):
+            ground = heights - dist**2 / (2 * kr)
             angle = np.concatenate([np.degrees(np.arctan2(ground - h0, dist)), sea_angle])
             self.top[i] = np.maximum.accumulate(angle)
 
@@ -89,7 +108,7 @@ def sight_lines(
 
     A target at elevation e and distance d is in direct sight when e is above
     the last row with a distance under d; that row also says where the edge
-    is. Beyond `radius` the Earth is taken as a sphere at sea level.
+    is. Past the terrain that was read the Earth is a sphere at sea level.
     site: (lat, lon, antenna height above ground in m)."""
     sweep = sweep or Sweep(dem, site, radius, step, azimuths, k)
     out = []
@@ -128,7 +147,7 @@ def cover(dem, sweep: Sweep, cells: int) -> list[int | None]:
     ))  # fmt: skip
     az = np.rint(bearing * n / 360).astype(int) % n
     # The terrain before the cell: its own ground must not hide it.
-    before = np.minimum((d / sweep.step).astype(int) - 2, sweep.top.shape[1] - 1)
+    before = np.searchsorted(sweep.dist, d, side="right") - 2
     angle = np.where(before < 0, -90.0, sweep.top[az, np.maximum(before, 0)])
     line = sweep.h0 + d * np.tan(np.radians(angle)) + d**2 / (2 * sweep.kr)
     need = np.maximum(0.0, np.where(before < 0, 0.0, line - ground))
@@ -231,12 +250,15 @@ def _drawn(p: _Profile, most: int = DRAWN_SAMPLES) -> tuple[list[float], list[fl
 
 
 def path_report(
-    dem, site, target, alt: float | None, freq: float, k: float = K, reflect: bool = True
-) -> dict:
+    dem, site, target, alt: float | None, freq: float, k: float = K, reflect: bool = True,
+    agl: float = GROUND_AGL, bands: Sequence[float] = (),
+) -> dict:  # fmt: skip
     """How the signal of one received point can have arrived.
 
     site: (lat, lon, antenna metres above ground); target: (lat, lon); alt:
-    its height above sea level, None for something on the ground."""
+    its height above sea level, None for something on the ground, with an
+    antenna `agl` metres up. bands: frequencies to work out the way along the
+    ground and through the troposphere for."""
     if not 1e6 <= freq <= 1e11:
         raise ValueError("frequency out of range")
     length = float(distance_m(site[0], site[1], target[0], target[1]))
@@ -246,7 +268,7 @@ def path_report(
     lat, lon = gc_points(site, target, n)
     ground = np.asarray(dem.height(lat, lon), float).reshape(-1)
     ha = float(ground[0]) + site[2]
-    hb = float(ground[-1]) + GROUND_AGL if alt is None else max(float(alt), float(ground[-1]) + 0.5)
+    hb = float(ground[-1]) + agl if alt is None else max(float(alt), float(ground[-1]) + 0.5)
     p = _Profile(np.linspace(0, length, n), ground, lat, lon, ha, hb)
     res = loss.path_loss(p, freq, k)
     clear = clearance(p, freq, k)
@@ -298,6 +320,10 @@ def path_report(
         "free_space_db": round(free, 1),
         "edges": [{"km": round(e.at_m / 1000, 2), "db": round(e.loss_db, 1)} for e in res.edges],
         "ways": ways,
+        "bands": [
+            {key: v if key == "freq" else round(v, 1) for key, v in row.items()}
+            for row in loss.ground_path(p, bands, k)
+        ],
         "faces": faces,
         "profile": {"km": d_km, "ground_m": g},
     }

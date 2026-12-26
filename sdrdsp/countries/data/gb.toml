@@ -15,6 +15,8 @@ itu_region = 1
 covers = ["GB", "GG", "IM", "JE"]   # condition 4: the UK, the Channel Islands, the Isle of Man and their territorial seas
 regulator = "Ofcom"
 checked = 2026-12-26
+# From the receive notes in sdrbox/src/sdrbox/regions; nothing more is claimed here.
+listening = "CB radio may be listened to. The receive notes do not name the other services listed here."
 
 [[source]]
 about = "bands, status, power, unattended stations, places covered"
@@ -56,6 +58,46 @@ about = "visitors: prefixes and national class"
 title = "CEPT recommendation T/R 61-01"
 url = "https://docdb.cept.org/download/4541"
 date = 2024-10-18
+reuse = "facts only, own words"
+
+[[source]]
+id = "iaru-emergency"
+about = "emergency frequencies by country"
+title = "IARU Region 1, Emergency communications frequencies"
+url = "https://www.iaru-r1.org/index.php/emergency-communications/emergency-communications-frequencies"
+date = 2026-06-05
+reuse = "facts only, own words"
+
+[[source]]
+id = "rsgb-5"
+about = "emergency traffic on 5 MHz"
+title = "RSGB, 5 MHz band plan"
+url = "https://rsgb.org/main/operating/band-plans/hf/5mhz/"
+date = 2026-12-26       # no date on the page: the day it was read
+reuse = "facts only, own words"
+
+[[source]]
+id = "rsgb-70"
+about = "AM calling"
+title = "RSGB, 70 MHz band plan"
+url = "https://rsgb.org/main/operating/band-plans/vhf-uhf/70mhz-band/"
+date = 2026-12-26       # no date on the page: the day it was read
+reuse = "facts only, own words"
+
+[[source]]
+id = "rsgb-432"
+about = "digital voice calling, first channel for emergency traffic"
+title = "RSGB, 432 MHz band plan"
+url = "https://rsgb.org/main/operating/band-plans/vhf-uhf/432mhz-band/"
+date = 2026-12-26       # no date on the page: the day it was read
+reuse = "facts only, own words"
+
+[[source]]
+id = "ofcom-cb"
+about = "CB channel 9"
+title = "Ofcom, Citizens' Band radio"
+url = "https://www.ofcom.org.uk/__data/assets/pdf_file/0022/84406/citizens-band.pdf"
+date = 2018-03-01       # only the month is known
 reuse = "facts only, own words"
 
 [[licence]]
@@ -508,3 +550,65 @@ low = "248G"
 high = "250G"
 status = "primary"
 power = {INTERMEDIATE = "100 W PEP", FULL = "1000 W PEP"}
+
+# Calling and emergency frequencies of this country. Those of all of its ITU region are in ../itu.toml.
+# The repeaters and 144.800 MHz (APRS) of the IARU list are left out.
+[[channel]]
+freq = "3663k"
+name = "National emergency traffic"
+mode = "any"
+kind = "emergency"
+source = "iaru-emergency"
+
+[[channel]]
+freq = "5278.5k"
+name = "National emergency traffic"
+mode = "ssb"
+kind = "emergency"
+source = "rsgb-5"
+
+[[channel]]
+freq = "144.26M"
+name = "National emergency traffic"
+mode = "ssb"
+kind = "emergency"
+source = "iaru-emergency"
+
+[[channel]]
+freq = [
+  "51.65M", "51.75M", "51.77M", "51.79M", "70.35M", "70.375M", "70.4M", "144.625M", "144.6375M", "144.65M",
+  "144.6625M", "144.675M", "144.775M", "145.2M", "145.225M", "433.7125M", "433.725M", "433.7375M", "433.75M",
+  "433.7625M", "433.775M",
+]
+name = "National emergency traffic"
+mode = "fm"
+kind = "emergency"
+source = "iaru-emergency"
+
+[[channel]]
+freq = "433.7M"
+name = "Priority channel for emergency traffic"
+mode = "fm"
+kind = "emergency"
+source = "rsgb-432"
+
+[[channel]]
+freq = "70.26M"
+name = "AM calling"
+mode = "am"
+kind = "calling"
+source = "rsgb-70"
+
+[[channel]]
+freq = "438.6125M"
+name = "Digital voice calling"
+mode = "dv"
+kind = "calling"
+source = "rsgb-432"
+
+[[channel]]
+freq = ["27.68125M", "27.065M"]
+name = "CB channel 9, kept clear for emergencies (UK and European channels)"
+mode = "fm"
+kind = "distress"
+source = "ofcom-cb"

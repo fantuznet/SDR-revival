@@ -97,6 +97,8 @@
       notice();
       return json({detail: "This is a recorded demo: buttons do not change anything here."}, 403);
     }
+    // Large answers are files of their own, read by the page that asks for them.
+    if (!real && url in (rec.files || {})) return realFetch(`../data/${rec.files[url]}`);
     const body = lookup(rec, url);
     if (body === null) return new Response(null, {status: 204});
     if (body !== undefined) return json(body);
@@ -176,7 +178,7 @@
       bar.innerHTML = `<b>Real capture</b><span style="flex:1 1 300px"></span><a href="../measured.html#coverage" style="color:#fff">Back to the measurements</a>${project}`;
       const style = document.createElement("style");
       // The land, the levels and the times are not in the file: nothing that needs them.
-      style.textContent = `[id^="p-"]:not(#p-3d-reception-map), nav, #r3-controls, #r3-colour-box, #r3-live-box, #r3-seen-box, #r3-point,
+      style.textContent = `[id^="p-"]:not(#p-3d-reception-map), nav, #r3-controls, #r3-colour-box, #r3-live-box, #r3-land-box, #r3-point,
         #r3-helper, #r3-plan, #r3-manage, #r3-paths, #r3-trend, #r3-now, #r3-judged, #r3-notes a, body > header, h3:has(+ #r3-paths), h3:has(+ #r3-helper) { display: none !important; }`;
       document.head.append(style);
       document.body.prepend(bar);

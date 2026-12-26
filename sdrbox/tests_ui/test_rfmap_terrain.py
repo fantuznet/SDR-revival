@@ -110,6 +110,10 @@ def test_terrain_from_an_empty_map(page, server):
     expect(page.locator("#rm-terrain-clear")).to_be_hidden()
     page.select_option("#rm-terrain-area", "50k")
     expect(status).to_contain_text("2 missing", timeout=15000)
+    expect(page.locator("#rm-elevation")).to_be_enabled()
+    page.select_option("#rm-terrain-area", "200k")  # coarse tiles, for the 3D map only
+    expect(status).to_contain_text("1 of ", timeout=15000)
+    expect(page.locator("#rm-elevation")).to_be_disabled()
     page.check("#rm-demo")
     expect(page.locator("#rm-summary")).to_contain_text("score at map centre", timeout=20000)
     expect(page.locator("#rm-terrain-fetch")).to_be_disabled()

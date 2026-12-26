@@ -327,7 +327,11 @@ def test_geo_radio_locators_and_sun():
     assert g.locator_to_latlon("JN18du45")[0] == pytest.approx(lat, abs=0.03)
     km, brg = g.path("JN18", "FN42")
     assert 5000 < km < 6000 and 270 < brg < 310
-    for bad in ("J", "JN1", "ZZ99"):
+    # The edges of the world, and a longitude written the other way round.
+    assert (
+        g.latlon_to_locator(90, 180) == "AR09ax" and g.latlon_to_locator(46.2, 366.1)[:4] == "JN36"
+    )
+    for bad in ("J", "JN1", "ZZ99", "JNxx", "JN36zz", "JN36bfxx"):
         with pytest.raises(ValueError):
             g.locator_to_latlon(bad)
     noon = 1781870400.0  # 2026-06-19 12:00 UTC

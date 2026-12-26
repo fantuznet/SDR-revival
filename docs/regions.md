@@ -21,6 +21,10 @@ sdrbox setup --callsign HB9XYZ    # writes both lines for you
 
 `GET /api/regions` returns the same for the dashboard and scripts.
 
+The country of `licence:` also decides whether the dashboard says km or miles.
+`units: km` or `units: miles` in the same file changes that, see
+[dashboard.md](dashboard.md#kilometres-or-miles).
+
 ## What a region changes
 
 | Part | Effect |

@@ -101,20 +101,30 @@ def troposcatter_db(d_m: float, freq: float, theta_t: float = 0.0, theta_r: floa
     """Basic troposcatter loss, ITU-R P.452 eq. 45 (no gaseous absorption).
 
     theta_t / theta_r are the horizon elevation angles at each end in
-    radians, n0 the sea-level surface refractivity (about 320 in central
-    Europe), p the percentage of time the loss is not exceeded.
+    radians (over the level there: a little negative on a flat Earth), n0 the
+    sea-level surface refractivity (about 320 in central Europe), p the
+    percentage of time the loss is not exceeded.
     """
+    theta = d_m / (4 / 3 * R_EARTH) + theta_t + theta_r
+    return float(scatter_db(d_m, freq, theta, n0, p, gains_dbi))
+
+
+def scatter_db(d_m, freq: float, theta, n0: float = 320.0, p: float = 50.0,
+               gains_dbi: float = 0.0) -> np.ndarray:  # fmt: skip
+    """The same for arrays, from the whole scatter angle (radians): the angle
+    between the two rays that just clear the terrain at each end."""
     f = freq / 1e9
-    d = d_m / 1000
-    ae = 4 / 3 * R_EARTH / 1000
-    theta = 1000 * d / ae + 1000 * (theta_t + theta_r)  # mrad
     lf = 25 * math.log10(f) - 2.5 * math.log10(f / 2) ** 2
     lc = 0.051 * math.exp(0.055 * gains_dbi)
     tp = 10.1 * (-math.log10(p / 50)) ** 0.7 if p < 50 else 0.0
-    return 190 + lf + 20 * math.log10(max(d, 1e-3)) + 0.573 * theta - 0.15 * n0 + lc - tp
+    d = np.maximum(np.asarray(d_m, float) / 1000, 1e-3)
+    theta = np.asarray(theta, float)
+    return 190 + lf + 20 * np.log10(d) + 573 * theta - 0.15 * n0 + lc - tp
 
 
 def _horizon_angle(p: Profile, k: float, from_a: bool) -> float:
+    """How high the terrain stands for one end, over the straight line at sea
+    level to the other end (which itself points d / 2kR below level)."""
     obst = p.obstacles(k)
     if from_a:
         d = p.d[1:]
@@ -140,14 +150,10 @@ def path_loss(p: Profile, freq: float, k: float = 4 / 3, time_pct: float = 50.0,
     fs = float(fspl_db(p.length, freq))
     diff, edges = deygout(p, freq, k)
     los = bool(np.all(p.ray()[1:-1] > p.obstacles(k)[1:-1])) if len(p.d) > 2 else True
-    ts = troposcatter_db(
-        p.length,
-        freq,
-        max(_horizon_angle(p, k, True), 0.0),
-        max(_horizon_angle(p, k, False), 0.0),
-        n0,
-        time_pct,
-    )
+    # The two angles over the same line add up to the scatter angle: the
+    # curve of the Earth is in them already.
+    theta = max(_horizon_angle(p, k, True) + _horizon_angle(p, k, False), 0.0)
+    ts = float(scatter_db(p.length, freq, theta, n0, time_pct))
     via_diff = fs + diff
     total = -10 * math.log10(10 ** (-via_diff / 10) + 10 ** (-ts / 10))
     if ts < via_diff - 3:
@@ -155,6 +161,47 @@ def path_loss(p: Profile, freq: float, k: float = 4 / 3, time_pct: float = 50.0,
     else:
         mode = "line of sight" if los and diff < 6.0 else "diffraction"
     return Loss(total, fs, diff, ts, mode, edges, los)
+
+
+def plane_earth_db(d_m, product_m2, freq: float) -> np.ndarray:
+    """What the reflection from the ground in front of low antennas costs over
+    free space: 40 log d - 20 log (h1 h2) instead of 20 log d. 0 where the
+    antennas stand high enough. product_m2: h1 times h2."""
+    d = np.maximum(np.asarray(d_m, float), 1.0)
+    return np.maximum(0.0, 40 * np.log10(d) - 20 * np.log10(product_m2) - fspl_db(d, freq))
+
+
+def effective_heights(p: Profile, k: float = 4 / 3) -> tuple[float, float]:
+    """Both antennas above the straight line through the land between them
+    (least squares), at least their height above the ground at their feet."""
+    slope, level = np.polyfit(p.d, p.obstacles(k), 1)
+    return (
+        max(p.ha - float(p.ground[0]), p.ha - float(level), 0.5),
+        max(p.hb - float(p.ground[-1]), p.hb - float(level + slope * p.length), 0.5),
+    )
+
+
+def ground_path(p: Profile, freqs, k: float = 4 / 3) -> list[dict]:
+    """What a path between two stations on the ground costs in several bands,
+    over free space: along the terrain, and scattered in the troposphere.
+
+    Bending and the loss of low antennas are joined as Blomquist and Ladell
+    (1974) found it: the root of the sum of squares."""
+    ha, hb = effective_heights(p, k)
+    out = []
+    for freq in freqs:
+        res = path_loss(p, freq, k)
+        plane = float(plane_earth_db(p.length, ha * hb, freq))
+        out.append(
+            {
+                "freq": freq,
+                "free_db": res.free_space_db,
+                "bent_db": math.hypot(res.diffraction_db, plane),
+                "ground_db": plane,
+                "scatter_db": res.troposcatter_db - res.free_space_db,
+            }
+        )
+    return out
 
 
 @dataclass

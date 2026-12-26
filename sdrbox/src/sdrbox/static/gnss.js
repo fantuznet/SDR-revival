@@ -1,7 +1,7 @@
 // One-shot receiver on Overview. Tracking owns the sky, history and explicit saves.
 // Both pages use the same GPS scheduler, radio lease and authenticated actions.
 (() => {
-  const {api} = sdrbox;
+  const {api, units} = sdrbox;
   const $ = (id) => document.getElementById("gnss-" + id);
   const box = document.createElement("div");
   box.id = "p-gnss-sdr";
@@ -55,7 +55,7 @@
     parts.push(sdrbox.when(last.time));
     const p = last.fix?.position;
     if (last.fix?.ok && p) {
-      parts.push(p.lat.toFixed(6) + ", " + p.lon.toFixed(6) + " · " + Math.round(p.alt) + " m",
+      parts.push(p.lat.toFixed(6) + ", " + p.lon.toFixed(6) + " (" + sdrboxPlace.locator(p.lat, p.lon) + ") · " + units.tall(p.alt),
         p.sats + " satellites in fix");
     } else if (last.fix) {
       parts.push("No fix · " + (last.fix.why || "Check the antenna and sky view."));

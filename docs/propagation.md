@@ -24,12 +24,14 @@ to prepare an area without a shell. The dashboard and command-line tools
 read the same one-degree tiles when running with the same DEM directory.
 `$SDRDSP_DEM` overrides the default of `/var/lib/sdrbox/dem` when the box
 directory is writable, otherwise `~/.cache/sdrdsp/dem`. Manually supplied
-files take priority over dashboard downloads in `dashboard-glo30/`.
+files take priority over dashboard downloads in `dashboard-glo30/`, and the
+coarser ones for the [3D reception map](reception-3d.md#get-the-terrain) in
+`dashboard-glo90/`.
 
 - **Copernicus GLO-30** (30 m, free licence, no account) from the
   [public AWS bucket](https://registry.opendata.aws/copernicus-dem/);
   `prop dem-fetch` or `--fetch` downloads what a command needs (about 40 MB
-  per tile; GLO-90 with `--res 90` is a tenth of that).
+  per tile; GLO-90 with `--res 90` is about an eighth of that).
 - **SRTM** `.hgt` files (1" or 3") dropped into the same folder.
 
 The GeoTIFF reader is numpy and zlib only (tiles or strips, Deflate,
@@ -52,7 +54,8 @@ or detail if the map reaches either limit. A terrain grid must have 2 to
 | `prop reflectors A B` | Mountain faces both ends see, ranked by echo strength, with the extra delay: multipath and passive-radar clutter |
 
 The dashboard's [3D reception map](reception-3d.md) runs the same terrain,
-diffraction and reflection code against signals the box really received.
+diffraction and reflection code against signals the box really received, and
+colours the land up to 200 km around by how a signal gets here.
 
 ## What the loss model does
 
@@ -61,7 +64,7 @@ diffraction and reflection code against signals the box really received.
 | Free space | Friis |
 | Earth curvature and refraction | Effective Earth radius k x 6371 km (k = 4/3 standard; `--k` or from the weather) |
 | Obstacles | Knife-edge diffraction, ITU-R P.526 J(v), several edges by the Deygout method (up to three) |
-| Ground reflection | Two-ray over a flat reflector (lakes, plains) |
+| Ground reflection | Two-ray over a flat reflector (lakes, plains). On the 3D map, for stations on the ground: plane-earth loss, joined to the diffraction as the root of the sum of squares (Blomquist and Ladell) |
 | Beyond the horizon | Troposcatter, ITU-R P.452 (time percentage `--time-pct`) |
 | Echoes from terrain | Bistatic radar equation per DEM cell, with how squarely the slope faces both ends |
 

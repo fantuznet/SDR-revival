@@ -77,7 +77,8 @@ start a download. In the browser network inspector, the response header
    location unchanged. You can also use the browser's position on trusted
    HTTPS or localhost.
 2. Open **Terrain tiles** (`/spectrum#rm-terrain-tools`). Check the displayed
-   coordinates and choose **Current map** or **50 km antenna survey**.
+   coordinates and choose **Current map**, **50 km antenna survey** or **200 km
+   3D reception map** (coarser tiles, which only that map reads).
    **Check tiles** reads local coverage. It costs no network download.
 3. Press **Download missing tiles**. The box checks each file before keeping
    it, then displays **Terrain elevation**. For cached data press **Show
@@ -98,7 +99,7 @@ Terrain view produced using Copernicus WorldDEM-30 © DLR e.V. 2010-2014 and
 European Union and ESA; all rights reserved.
 
 Only the download button asks the [public Copernicus
-GLO-30 bucket](https://registry.opendata.aws/copernicus-dem/) for elevation.
+store](https://registry.opendata.aws/copernicus-dem/) for elevation.
 AWS receives one-degree tile names and the box's network address. Street
 maps and Overpass use separate data sources. The box needs internet access
 and a writable [terrain directory](propagation.md#terrain) for the initial
@@ -107,8 +108,9 @@ tiles. **Clear downloaded tiles here** removes dashboard downloads for this
 area after confirmation. Nearby areas may share them. Manually installed
 tiles are preserved.
 
-Each request allows up to 12 tiles, 96 MiB per tile and 384 MiB in total.
-The dashboard cache is limited to 1 GiB and reserves 128 MiB of free space.
+Each request allows up to 12 tiles, 96 MiB per tile and 384 MiB in total. The
+200 km area allows 72 tiles of its smaller kind. The dashboard cache is limited to
+1 GiB, plus 512 MiB for the 200 km tiles, and reserves 128 MiB of free space.
 Choose a smaller radius if the area needs too many tiles. After a timeout
 or interrupted download, check local coverage and request the remainder.
 

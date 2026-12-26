@@ -1,0 +1,326 @@
+"""Recorded satellite passes: reduced, decoded and listed, with a stand-in for SatDump."""
+
+import json
+import os
+import struct
+import sys
+import textwrap
+import time
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+from sdrbox.cli import main as cli
+from sdrbox.satpictures import Decode, Decoder, PictureError, Worker
+
+from sdrbox import satpictures
+
+pytest.importorskip("numpy")  # sdrdsp reduce needs it
+
+ROOT = Path(__file__).resolve().parents[2]
+START = datetime(2026, 12, 26, 3, 40, 10, tzinfo=UTC)
+METEOR = Decode("meteor_m2-x_lrpt")
+
+# What SatDump 1.2.2 leaves behind, with and without a signal. Its text ends
+# with "Done! Goodbye" either way.
+FAKE = """
+import json, os, struct, sys, zlib
+from pathlib import Path
+
+here = Path(__file__).parent
+(here / "calls").open("a").write(json.dumps(sys.argv[1:]) + "\\n")
+out = Path(sys.argv[4])
+mode = (here / "mode").read_text()
+if mode == "crash":
+    print("\\x1b[31mterminate called after throwing an instance\\x1b[0m", file=sys.stderr)
+    sys.exit(134)
+(out / "MSU-MR").mkdir()
+(out / "meteor_m2-x_lrpt.cadu").write_bytes(b"\\0" * (753 * 1024 if mode == "good" else 0))
+if mode == "good":
+    def chunk(kind, body):
+        return struct.pack(">I", len(body)) + kind + body + struct.pack(">I", zlib.crc32(kind + body))
+    png = b"\\x89PNG\\r\\n\\x1a\\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", 4, 3, 8, 0, 0, 0, 0))
+    png += chunk(b"IDAT", zlib.compress(b"\\0" * 15)) + chunk(b"IEND", b"")
+    for name in ("MSU-MR-1", "msu_mr_rgb_MCIR", "msu_mr_rgb_MCIR_corrected_map",
+                 "msu_mr_rgb_AVHRR_221_False_Color_corrected",
+                 "msu_mr_3.9_um_Shortwave_IR_(Uncalibrated)_corrected"):
+        (out / "MSU-MR" / f"{name}.png").write_bytes(png)
+print("(I) Done! Goodbye")
+"""
+
+
+def recording(data: Path, name="iq/2026-12-26/20261226T034010Z_airspy_137.9000MHz_meteor-m2-4",
+              rate=2.5e6, seconds=0.1, age=0.0, **fields) -> Path:  # fmt: skip
+    base = data / name
+    base.parent.mkdir(parents=True, exist_ok=True)
+    samples = Path(f"{base}.sigmf-data")
+    samples.write_bytes(os.urandom(int(rate * seconds) * 4))
+    meta = Path(f"{base}.sigmf-meta")
+    meta.write_text(json.dumps({
+        "global": {"core:datatype": "ci16_le", "core:sample_rate": rate,
+                   "core:version": "1.2.0", **fields},
+        "captures": [{"core:sample_start": 0, "core:frequency": 137.9e6,
+                      "core:datetime": "2026-12-26T03:40:10Z"}],
+        "annotations": [],
+    }))  # fmt: skip
+    for path in (samples, meta):
+        os.utime(path, (time.time() - age,) * 2)
+    return meta
+
+
+@pytest.fixture
+def box(tmp_path):
+    """A decoder whose SatDump is a small Python program."""
+    fake = tmp_path / "satdump"
+    fake.mkdir()
+    (fake / "fake.py").write_text(textwrap.dedent(FAKE))
+    (fake / "mode").write_text("good")
+
+    class Fake(Decoder):
+        def _run(self, argv, *more, **options):
+            if argv[0] == "satdump":
+                argv = [sys.executable, str(fake / "fake.py"), *argv[1:]]
+            return super()._run(argv, *more, **options)
+
+    data = tmp_path / "data"
+    decoder = Fake(data, sys.executable, ROOT, program=lambda: "satdump")
+    return SimpleNamespace(
+        data=data,
+        decoder=decoder,
+        mode=lambda text: (fake / "mode").write_text(text),
+        calls=lambda: [json.loads(x) for x in (fake / "calls").read_text().splitlines()],
+    )
+
+
+def test_which_passes_are_decoded():
+    for name in ("METEOR-M2-3", "METEOR-M2 4", "Meteor-M 2-4"):
+        assert satpictures.parse(None, name) == METEOR
+    assert satpictures.parse(None, "ISS (ZARYA)") is None
+    assert satpictures.parse(False, "METEOR-M2-4") is None
+    got = satpictures.parse({"freq": "137.1M", "width": "150k", "keep": "reduced"}, "METEOR-M2-3")
+    assert got == Decode("meteor_m2-x_lrpt", 137.1e6, 150e3, "reduced")
+    assert satpictures.parse({"pipeline": "noaa_apt"}, "NOAA 19").pipeline == "noaa_apt"
+    for bad in (True, {}, {"pipeline": "a b"}, "yes", {"keep": "none"}, {"rate": 1}):
+        with pytest.raises(PictureError):
+            satpictures.parse(bad, "ISS (ZARYA)")
+    with pytest.raises(PictureError):
+        satpictures.parse({"width": "10"}, "METEOR-M2-3")
+
+
+def test_a_pass_becomes_pictures(box):
+    meta = recording(box.data)
+    note = box.decoder.add(meta, METEOR, "METEOR-M2-4", max_elevation=29.0)
+    assert note["state"] == "waiting" and note["id"] == "20261226T034010Z_meteor-m2-4"
+    got = box.decoder.decode(note)
+    assert got["state"] == "done", got
+    assert got["frames"] == 753 and got["max_elevation"] == 29.0
+    # SatDump gets the channel alone at the reduced rate, never the full recording.
+    (call,) = box.calls()
+    assert call[:2] == ["meteor_m2-x_lrpt", "baseband"]
+    assert call[4:] == ["--samplerate", "250000", "--baseband_format", "cs16"]
+    # Finished pictures come first and carry names a person can read.
+    assert [p["title"] for p in got["pictures"]] == [
+        "MCIR corrected map",
+        "AVHRR 221 False Color corrected",
+        "MCIR",
+        "3.9 um Shortwave IR (Uncalibrated) corrected",
+        "MSU-MR-1",
+    ]
+    assert (got["pictures"][0]["width"], got["pictures"][0]["height"]) == (4, 3)
+    folder = box.decoder.folder(got["id"])
+    assert sorted(p.name for p in folder.iterdir()) == ["pass.json", "satdump", "satdump.log"]
+    assert json.loads((folder / "pass.json").read_text()) == got == box.decoder.passes()[0]
+    assert meta.is_file() and meta.with_suffix(".sigmf-data").is_file()  # nothing is deleted
+    assert box.decoder.picture(got["id"], 0).name == "msu_mr_rgb_MCIR_corrected_map.png"
+    for rid, number in ((got["id"], 5), (got["id"], -1), ("../x", 0), ("20261226T000000Z_x", 0)):
+        with pytest.raises(PictureError):
+            box.decoder.picture(rid, number)
+
+
+def test_a_list_changed_by_hand_opens_no_other_file(box):
+    note = box.decoder.decode(box.decoder.add(recording(box.data), METEOR, "METEOR-M2-4"))
+    outside = box.data / "secret.png"
+    outside.write_bytes(b"x")
+    note["pictures"][0]["file"] = "../../../secret.png"
+    satpictures._write(box.decoder.folder(note["id"]), note)
+    with pytest.raises(PictureError):
+        box.decoder.picture(note["id"], 0)
+
+
+def test_a_weak_pass_says_so(box):
+    """SatDump prints "Done!" without a frame too: its files tell the truth."""
+    box.mode("weak")
+    got = box.decoder.decode(box.decoder.add(recording(box.data), METEOR, "METEOR-M2-4"))
+    assert (got["state"], got["frames"], got["pictures"]) == ("empty", 0, [])
+    assert satpictures.summary(got) == "no picture, 0 frames"
+
+
+def test_failures_keep_the_recording_and_older_pictures(box):
+    meta = recording(box.data)
+    note = box.decoder.decode(box.decoder.add(meta, METEOR, "METEOR-M2-4"))
+    box.mode("crash")
+    got = box.decoder.decode(note)
+    assert got["state"] == "failed" and "134: terminate called" in got["error"]
+    assert "\x1b" not in got["error"]
+    assert box.decoder.picture(note["id"], 0).is_file()
+    # Reduction refused: the reason is sdrdsp's own.
+    how = Decode("meteor_m2-x_lrpt", freq=150e6)
+    got = box.decoder.decode(box.decoder.add(meta, how, "METEOR-M2-4"))
+    assert "outside the recording" in got["error"]
+    # No SatDump.
+    bare = Decoder(box.data, sys.executable, ROOT, program=lambda: None)
+    got = bare.decode(bare.add(meta, METEOR, "METEOR-M2-4"))
+    assert got["state"] == "failed" and "more-decoders" in got["error"]
+    assert meta.is_file()
+    folder = box.decoder.folder(note["id"])
+    assert not [p.name for p in folder.iterdir() if p.name.startswith(".")]
+
+
+def test_keep_reduced_deletes_the_full_recording_later(box):
+    how = Decode("meteor_m2-x_lrpt", keep="reduced")
+    meta = recording(box.data)
+    got = box.decoder.decode(box.decoder.add(meta, how, "METEOR-M2-4"))
+    small = box.decoder.recording(got)
+    assert small.name.endswith("_meteor-m2-4_reduced.sigmf-meta") and small.parent == meta.parent
+    assert small.with_suffix(".sigmf-data").stat().st_size == 100_000
+    box.decoder.tidy()
+    assert meta.is_file()  # too recent
+    old = time.time() - satpictures.MIN_AGE_S - 60
+    for path in (meta, meta.with_suffix(".sigmf-data")):
+        os.utime(path, (old, old))
+    box.decoder.tidy()
+    assert not meta.exists() and not meta.with_suffix(".sigmf-data").exists()
+    assert small.is_file() and small.with_suffix(".sigmf-data").is_file()
+    assert box.decoder.passes()[0]["saved"] >= 1_000_000
+    # Once more from the small one: it is not reduced into a third file.
+    got = box.decoder.decode(got)
+    assert got["state"] == "done" and box.decoder.recording(got) == small
+    assert len(list(meta.parent.iterdir())) == 2
+
+
+@pytest.mark.parametrize("why", ["kept", "no picture", "small one gone"])
+def test_the_full_recording_stays(box, why):
+    how = Decode("meteor_m2-x_lrpt", keep="reduced")
+    fields = {"sdrbox:keep": True} if why == "kept" else {}
+    meta = recording(box.data, age=satpictures.MIN_AGE_S + 60, **fields)
+    if why == "no picture":
+        box.mode("weak")
+    got = box.decoder.decode(box.decoder.add(meta, how, "METEOR-M2-4"))
+    if why == "small one gone":
+        box.decoder.recording(got).unlink()
+    box.decoder.tidy()
+    box.decoder.tidy()
+    assert meta.is_file() and meta.with_suffix(".sigmf-data").is_file()
+
+
+def test_the_recording_of_a_pass_is_found(box):
+    end = START + timedelta(minutes=13)
+    find = lambda: satpictures.find_recording(box.data, "meteor", "meteor-m2-4", START, end)  # noqa: E731
+    assert find() is None
+    day = "iq/2026-12-26/"
+    recording(box.data, day + "20261226T034009Z_airspy_137.9000MHz_meteor-m2-4", seconds=0.01)
+    recording(box.data, day + "20261226T034012Z_airspy_137.9000MHz_meteor-m2-3")
+    recording(box.data, day + "20261226T020012Z_airspy_137.9000MHz_meteor-m2-4")
+    assert find().name.startswith("20261226T034009Z")
+    # A recorder that started twice left two files: the longer one counts.
+    longer = recording(
+        box.data, "recordings/meteor/20261226T034112Z_airspy_137.9000MHz_meteor-m2-4", seconds=0.02
+    )
+    assert find() == longer
+
+
+def test_the_worker_goes_on_after_a_restart_and_an_error(box):
+    note = box.decoder.add(recording(box.data), METEOR, "METEOR-M2-4")
+    worker = Worker(box.decoder)
+    worker.put("pass", (None, None))  # breaks: the next one is decoded all the same
+    worker.start()
+    try:
+        until = time.monotonic() + 30
+        while box.decoder.note(note["id"])["state"] != "done" and time.monotonic() < until:
+            time.sleep(0.05)
+        assert box.decoder.note(note["id"])["state"] == "done"
+    finally:
+        worker.stop()
+    assert not worker._thread.is_alive()
+
+
+def test_a_stopped_service_decodes_again_later(box):
+    note = box.decoder.add(recording(box.data), METEOR, "METEOR-M2-4")
+    box.decoder.stop()
+    assert box.decoder.decode(note)["state"] == "waiting"
+
+
+def test_the_scheduler_hands_over_a_finished_pass(box):
+    """From the end of a run to the pictures, over the manager's own event."""
+    heard = {}
+    schedule = SimpleNamespace(
+        name="passes", decode=None, enabled=True, satellites=("METEOR-M2-4",)
+    )
+    manager = SimpleNamespace(
+        settings=SimpleNamespace(
+            data_dir=box.data, demo=False, sdrdsp_python=sys.executable, sdrdsp_dir=str(ROOT)
+        ),
+        subscribe=lambda event, fn: heard.setdefault(event, fn),
+        scheduler=SimpleNamespace(by_name={"passes": schedule}, schedules=[schedule]),
+    )
+    ext = satpictures.make_extension(None, None, manager)
+    ext.decoder = ext.worker.decoder = box.decoder
+    ext.attach(manager)
+    app = FastAPI()
+    ext.routes(app)
+    recording(box.data)
+    run = SimpleNamespace(
+        schedule="passes", satellite="METEOR-M2-4", label="meteor-m2-4", station="meteor",
+        start=START, end=START + timedelta(minutes=13), max_elevation=29.0,
+    )  # fmt: skip
+    heard["run_finished"](run=run)
+    schedule.decode = False
+    heard["run_finished"](run=run)
+    assert len(ext.worker.queue) == 1
+    with TestClient(app) as web:
+        assert web.get("/api/satpictures").json()["passes"] == []
+        ext.worker.do(*ext.worker.queue.popleft())
+        got = web.get("/api/satpictures").json()
+        assert got["satdump"] and got["active"] is None and got["schedules"] == []
+        (one,) = got["passes"]
+        assert one["state"] == "done" and one["schedule"] == "passes"
+        res = web.get(f"/api/satpictures/{one['id']}/0")
+        assert res.headers["content-type"] == "image/png" and res.content[:4] == b"\x89PNG"
+        for bad in ("99", "-1"):
+            assert web.get(f"/api/satpictures/{one['id']}/{bad}").status_code == 404
+        assert web.get("/api/satpictures/..%2fx/0").status_code == 404
+        assert web.post(f"/api/satpictures/{one['id']}/decode").json() == {"ok": True}
+        assert web.post(f"/api/satpictures/{one['id']}/decode").status_code == 409  # waiting
+        ext.worker.do(*ext.worker.queue.popleft())
+        assert box.decoder.note(one["id"])["state"] == "done"
+        box.decoder.recording(one).unlink()
+        assert "gone" in web.post(f"/api/satpictures/{one['id']}/decode").json()["detail"]
+        assert web.post("/api/satpictures/20260101T000000Z_x/decode").status_code == 404
+
+
+def test_command_line(box, monkeypatch, capsys):
+    data = str(box.data)
+    assert cli(["satpictures", "--data", data]) == 0
+    assert "No pass decoded yet" in capsys.readouterr().out
+    monkeypatch.setattr(satpictures, "Decoder", lambda _data: box.decoder)
+    meta = recording(box.data)
+    assert cli(["satpictures", "decode", str(meta), "--data", data]) == 0
+    text = capsys.readouterr().out
+    assert "5 pictures, 753 frames" in text and "20261226T034010Z_meteor-m2-4" in text
+    assert cli(["satpictures", "list", "--data", data]) == 0
+    assert "METEOR-M2-4" in capsys.readouterr().out
+    other = recording(box.data, "iq/x")
+    assert cli(["satpictures", "decode", str(other), "--data", data]) == 2
+    assert "--satellite" in capsys.readouterr().out
+
+
+def test_png_sizes(tmp_path):
+    path = tmp_path / "a.png"
+    body = b"IHDR" + struct.pack(">II", 1568, 900) + b"\0" * 5
+    path.write_bytes(b"\x89PNG\r\n\x1a\n" + struct.pack(">I", 13) + body + b"\0" * 4)
+    assert satpictures.png_size(path) == (1568, 900)
+    path.write_bytes(b"GIF89a")
+    assert satpictures.png_size(path) is None

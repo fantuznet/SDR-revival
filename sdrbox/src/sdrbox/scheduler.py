@@ -7,6 +7,7 @@ A `schedules:` section in stations.yaml lists entries such as
         station: meteor              # a station from the stations section
         satellites: [METEOR-M2-3, METEOR-M2-4]
         min_elevation: 20            # skip passes lower than this (degrees)
+        decode: true                 # pictures afterwards, see satpictures.py
         priority: 10
       evening-airband:
         station: airband
@@ -38,7 +39,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, timedelta, tzinfo
 from typing import Any
 
-from . import satpass
+from . import satpass, satpictures
 from .extensions import Extension
 from .paths import native
 from .txguard import automation_session
@@ -172,6 +173,7 @@ class Schedule:
     horizon: float = 0.0
     location: satpass.Location | None = None
     enabled: bool = True
+    decode: Any = None  # pictures from a recorded pass (satpictures.py)
 
     @property
     def kind(self) -> str:
@@ -190,7 +192,7 @@ def parse_schedules(config: Any) -> list[Schedule]:
             raise ScheduleError(f"schedule {name!r}: expected a mapping")
         try:
             out.append(_schedule(str(name), entry, config, top_loc))
-        except (satpass.SatError, ScheduleError) as exc:
+        except (satpass.SatError, satpictures.PictureError, ScheduleError) as exc:
             raise ScheduleError(f"schedule {name!r}: {exc}") from None
     return out
 
@@ -218,6 +220,8 @@ def _schedule(name: str, e: dict, config: Any, top_loc: Any) -> Schedule:
         loc_raw = e.get("location", top_loc)
         if loc_raw is None:
             raise ScheduleError("satellite passes need a 'location: {lat, lon, alt}'")
+        for sat in sats:
+            satpictures.parse(e.get("decode"), str(sat))
         return Schedule(
             **common,
             satellites=tuple(str(s) for s in sats),
@@ -225,6 +229,7 @@ def _schedule(name: str, e: dict, config: Any, top_loc: Any) -> Schedule:
             horizon=float(e.get("horizon", 0)),
             location=satpass.Location.parse(loc_raw),
             duration=parse_duration(e["duration"]) if "duration" in e else None,
+            decode=e.get("decode"),
         )
     if "at" not in e:
         raise ScheduleError("needs 'at' (times) or 'satellites'")
@@ -594,6 +599,7 @@ class Scheduler:
         self.finished[run.id] = run
         result = self.manager.finish_timed(run.station, run.device, run.previous)
         self._note(f"{run.schedule}: {result}")
+        self.manager.emit("run_finished", run=run)
 
     def tick(self, now: datetime | None = None) -> None:
         now = now or self.now()

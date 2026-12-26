@@ -3,7 +3,7 @@
 // mode switch. An SVG drawing on the street map: its tiles come through sdrbox
 // (/api/basemap, cached on the box), and the drawing works without them.
 (() => {
-  const {esc, api, hz} = sdrbox;
+  const {esc, api, hz, units} = sdrbox;
   const box = document.createElement("div");
   box.innerHTML = `<h2>TDOA</h2>
     <div class="card">
@@ -97,10 +97,8 @@
       const [x, y] = pr.at(r);
       out.push(`<path d="M${x.toFixed(1)},${(y - 7).toFixed(1)} l6,11 h-12 z" fill="#ff7f0e"/><text x="${(x + 8).toFixed(1)}" y="${(y + 4).toFixed(1)}" font-size="12" fill="#ff7f0e" ${halo}>${esc(r.name)}</text>`);
     }
-    // Scale bar: a round length about a fifth of the map.
-    let bar = Math.pow(10, Math.floor(Math.log10(pr.span / 5)));
-    for (const mult of [5, 2, 1]) if (bar * mult <= pr.span / 5) { bar *= mult; break; }
-    out.push(`<path d="M12,405 h${(bar * pr.s).toFixed(1)}" stroke="currentColor" stroke-width="3"/><text x="${(16 + bar * pr.s).toFixed(1)}" y="409" font-size="11" fill="currentColor" ${halo}>${bar >= 1000 ? bar / 1000 + " km" : bar + " m"}</text>`);
+    const bar = units.bar(pr.span / 5);
+    out.push(`<path d="M12,405 h${(bar.m * pr.s).toFixed(1)}" stroke="currentColor" stroke-width="3"/><text x="${(16 + bar.m * pr.s).toFixed(1)}" y="409" font-size="11" fill="currentColor" ${halo}>${bar.text}</text>`);
     svg.innerHTML = out.join("");
   }
 
@@ -116,8 +114,8 @@
     $("tdoa-err").textContent = state.last_error ? "Last run: " + state.last_error : (state.error || "");
     draw(state);
     const f = state.fixes[state.fixes.length - 1];
-    sdrbox.patch($("tdoa-last"), f ? `Latest: <b>${f.lat.toFixed(5)}, ${f.lon.toFixed(5)}</b> ${f.ellipse_m ? "±" + Math.round(f.ellipse_m[0]) + " m" : ""}
-      ${f.ambiguous ? ' <span class="tag">ambiguous</span>' : ""}${f.error_m !== undefined ? ` · ${f.error_m} m from the simulated truth` : ""}
+    sdrbox.patch($("tdoa-last"), f ? `Latest: <b>${f.lat.toFixed(5)}, ${f.lon.toFixed(5)}</b> ${f.ellipse_m ? "±" + units.tall(f.ellipse_m[0]) : ""}
+      ${f.ambiguous ? ' <span class="tag">ambiguous</span>' : ""}${f.error_m !== undefined ? ` · ${units.tall(f.error_m)} from the simulated truth` : ""}
       · ${esc(f.time || "")} · <a href="https://www.openstreetmap.org/?mlat=${f.lat}&mlon=${f.lon}#map=15/${f.lat}/${f.lon}" target="_blank" rel="noopener">open in OpenStreetMap</a>`
       : '<span class="muted">No fixes yet: press Locate once, or start hunting.</span>');
   }

@@ -25,7 +25,7 @@
 // "antenna survey" lays the last survey's direction ring over the map as
 // wedges from the box: green heard well, orange short, red nothing.
 (() => {
-  const {esc, api, hz} = sdrbox;
+  const {esc, api, hz, units} = sdrbox;
   const versionHint = "This RF map needs matching sdrbox and sdrdsp versions. Update both packages together, restart the dashboard and reload this page.";
   const BANDS = [["3.6M", "80 m"], ["7.1M", "40 m"], ["14.2M", "20 m"], ["50.2M", "6 m"], ["98M", "FM broadcast"],
     ["125M", "Airband"], ["145M", "2 m"], ["223M", "1.25 m"], ["435M", "70 cm"], ["927M", "33 cm"], ["1296M", "23 cm"], ["1090M", "ADS-B"], ["1420.4M", "Hydrogen line"], ["2440M", "2.4 GHz"]];
@@ -53,7 +53,7 @@
       <div class="row" id="rm-bar">
         ${sel("rm-band", "Band", BANDS.map(([f, n]) => `<option value="${f}" ${f === "145M" ? "selected" : ""}>${n} (${f.replace("M", " MHz")})</option>`).join("") + `<option value="">Other…</option>`)}
         <input id="rm-freq" value="145M" aria-label="Frequency" size="8">
-        ${sel("rm-radius", "Radius", ["2k", "5k", "10k", "15k", "25k", "40k"].map((r) => `<option value="${r}" ${r === "15k" ? "selected" : ""}>${r.replace("k", " km")} around</option>`).join(""))}
+        ${sel("rm-radius", "Radius", ["2k", "5k", "10k", "15k", "25k", "40k"].map((r) => `<option value="${r}" ${r === "15k" ? "selected" : ""}>${units.dist(parseInt(r, 10))} around</option>`).join(""))}
         ${sel("rm-cells", "Detail", [[41, "coarse"], [61, "normal"], [81, "fine"], [101, "finest"]].map(([c, n]) => `<option value="${c}" ${c === 61 ? "selected" : ""}>${n} detail</option>`).join(""))}
         ${sel("rm-layer", "Layer", Object.entries(LAYERS).map(([k, l]) => `<option value="${k}">${l.label}</option>`).join(""))}
         <button class="primary" id="rm-go">Show</button>
@@ -205,7 +205,7 @@
         <button disabled class="primary small" id="rm-m-go" title="One noise reading at the map's frequency (receive only, about 2 s)">Measure here</button>
         <span class="muted">walk:</span>
         <select id="rm-m-every" aria-label="Seconds between readings">${[10, 20, 30, 60].map((v) => `<option value="${v}" ${v === 20 ? "selected" : ""}>every ${v} s</option>`).join("")}</select>
-        <select id="rm-m-move" aria-label="Distance before the next reading">${[10, 25, 50, 100].map((v) => `<option value="${v}" ${v === 25 ? "selected" : ""}>after ${v} m</option>`).join("")}</select>
+        <select id="rm-m-move" aria-label="Distance before the next reading">${[10, 25, 50, 100].map((v) => `<option value="${v}" ${v === 25 ? "selected" : ""}>after ${units.tall(v)}</option>`).join("")}</select>
         <button class="small" id="rm-m-walk" title="Take a reading every so often while this device moves (keep the page open)">Start walking</button>
         <a id="rm-m-csv" href="/api/rfmap/measurements.csv" download>readings as CSV</a>
         <span id="rm-m-info" class="muted"></span>
@@ -225,12 +225,13 @@
         <div id="rm-profile-table" style="max-height:240px;overflow:auto"></div>
       </details>
       <details id="rm-terrain-tools">
-        <summary>Terrain tiles <span class="muted">elevation and antenna surveys</span></summary>
+        <summary>Terrain tiles <span class="muted">elevation, antenna surveys, 3D reception map</span></summary>
         <p>Check local coverage at the mapped position. Downloading sends the one-degree tile names
-          to the public Copernicus GLO-30 bucket on AWS. Tiles stay on this box for offline use.</p>
+          to the public Copernicus store on AWS. Tiles stay on this box for offline use.</p>
         <div class="row">
           <label>Area <select id="rm-terrain-area"><option value="map">Current map</option>
-            <option value="50k">50 km antenna survey</option></select></label>
+            <option value="50k">${units.dist(50)} antenna survey</option>
+            <option value="200k">${units.dist(200)} 3D reception map</option></select></label>
           <button id="rm-terrain-check" disabled>Check tiles</button>
           <button class="primary" id="rm-terrain-fetch" disabled>Download missing tiles</button>
           <button id="rm-terrain-stop" hidden>Cancel download</button>
@@ -555,9 +556,8 @@
   }
 
   function drawScale(ctx, p, b) {
-    const metres = (b.north - b.south) * M_PER_DEG, most = metres * 0.3, ten = 10 ** Math.floor(Math.log10(most));
-    const step = [5, 2, 1].find((k) => k * ten <= most) * ten, w = step / metres * p.H;
-    const x = 12, y = p.H - 12, label = step >= 1000 ? step / 1000 + " km" : step + " m";
+    const metres = (b.north - b.south) * M_PER_DEG, {m, text: label} = units.bar(metres * 0.3), w = m / metres * p.H;
+    const x = 12, y = p.H - 12;
     ctx.save();
     ctx.font = "bold 11px sans-serif"; ctx.textBaseline = "bottom"; ctx.textAlign = "left"; ctx.lineJoin = "round";
     for (const [width, colour] of [[4, "rgba(255,255,255,.9)"], [1.5, "#1d2330"]]) {
@@ -589,7 +589,7 @@
     const next = moving ? undefined : viewArea();
     if (next === undefined) return;
     $("rm-view-go").hidden = !next;
-    if (next) say("rm-view-go", `Map this view (${next.km} km around)`);
+    if (next) say("rm-view-go", `Map this view (${units.dist(next.km)} around)`);
   }
 
   // What "Map this view" would calculate, null when that is what is here.
@@ -713,13 +713,13 @@
     if (key === "wifi_counted" && map.wifi && !["counted", "both"].includes(map.wifi.basis)) {
       return none("Nobody counted networks here yet: see WiFi for three ways to do it.");
     }
-    const fmt = (v) => (L.discrete ? "" : (+v.toFixed(2)) + (L.unit ? " " + L.unit : ""));
+    const fmt = (v) => (L.discrete ? "" : L.terrain ? units.tall(v, (n) => +n.toFixed(units.miles ? 0 : 2)) : (+v.toFixed(2)) + (L.unit ? " " + L.unit : ""));
     const steps = [0, 0.25, 0.5, 0.75, 1].map((t) => colour(t, L.good, L.terrain)).join(",");
     let out = L.discrete
       ? Object.entries(map.categories).map(([c, name]) => `<span class="rm-key" style="background:${CAT_COLOURS[c]}"></span>${esc(name)}`).join("")
       : `<div class="rm-ramp"><span>${esc(fmt(lo))}</span>
           <span style="background:linear-gradient(90deg,${steps})"></span>
-          <span>${esc(fmt(hi))}</span></div><div class="muted">${esc(L.label)}${L.terrain ? " · gaps are transparent" : L.good ? "" : ": green is quieter"} · ${map.cell_m} m cells${L.log ? " · colours follow the order of magnitude" : ""}</div>`;
+          <span>${esc(fmt(hi))}</span></div><div class="muted">${esc(L.label)}${L.terrain ? " · gaps are transparent" : L.good ? "" : ": green is quieter"} · ${units.tall(map.cell_m)} cells${L.log ? " · colours follow the order of magnitude" : ""}</div>`;
     const wifi = map.wifi || {};
     if (key === "wifi_per_km2" && wifi.basis === "estimated") out += `<div class="muted">Nobody counted networks here: these are typical numbers for the land use.</div>`;
     if (key === "wifi_per_km2" && wifi.basis === "both") out += `<div class="muted">Counted where someone did, typical for the land use elsewhere.</div>`;
@@ -800,7 +800,7 @@
     $("rm-ham-count").textContent = `· ${repeaters.length} listed${total > kept ? " shown from " + kept + " of " + total + " · exact matches first" : ""}`;
     $("rm-ham-table").innerHTML = repeaters.length
       ? "<table><tr><th>Call / site</th><th>Output</th><th>Mode</th><th>Distance</th><th>Source</th></tr>" +
-        repeaters.map(r => `<tr><td>${esc(r.name)}</td><td>${r.freq ? frequencyButton(r.freq) : "Unknown"}</td><td>${esc(siteMode(r) || "—")}</td><td>${esc(r.km)} km</td><td>${siteSource(r)}</td></tr>`).join("") + "</table>"
+        repeaters.map(r => `<tr><td>${esc(r.name)}</td><td>${r.freq ? frequencyButton(r.freq) : "Unknown"}</td><td>${esc(siteMode(r) || "—")}</td><td>${esc(units.dist(r.km))}</td><td>${siteSource(r)}</td></tr>`).join("") + "</table>"
       : "<p>No matching sites here. Check the band filter or try a larger area.</p>";
   }
   function fillProfile() {
@@ -1197,7 +1197,7 @@
       }
       const f = walk.fix, l = walk.last, min = +$("rm-m-move").value;
       const moved = l ? Math.hypot((f.lat - l.lat) * 110574, (f.lon - l.lon) * 111320 * Math.cos(f.lat * Math.PI / 180)) : Infinity;
-      if (moved < min) { $("rm-m-status").textContent = `Walking: ${Math.round(moved)} m since the last reading, next after ${min} m.`; return; }
+      if (moved < min) { $("rm-m-status").textContent = `Walking: ${units.tall(moved)} since the last reading, next after ${units.tall(min)}.`; return; }
       if (await measureAt(f) && walk === session) walk.last = f;
     };
     walk.timer = setInterval(tick, +$("rm-m-every").value * 1000);
@@ -1327,13 +1327,13 @@
       const box = placed().find((st) => st.kind === "box");
       if (box && pick.who !== "this box" || box && (box.lat !== lat || box.lon !== lon)) {
         const [km, deg] = sdrboxPlace.between([box.lat, box.lon], pick.mark);
-        text.push(`${km < 10 ? km.toFixed(1) : Math.round(km)} km ${["N", "NE", "E", "SE", "S", "SW", "W", "NW"][Math.round(deg / 45) % 8]} of the box`);
+        text.push(`${units.dist(km, km < 10 ? 1 : 0)} ${["N", "NE", "E", "SE", "S", "SW", "W", "NW"][Math.round(deg / 45) % 8]} of the box`);
       }
-      text.push(`dashed: the area “Map this spot” calculates (${radiusM() / 1000} km around)`);
+      text.push(`dashed: the area “Map this spot” calculates (${units.dist(radiusM() / 1000)} around)`);
     } else text.push("No mark yet: click the map, press Enter for its middle, or type a place.");
     drawScale(ctx, p, b);
-    const wide = pick.r / 500;
-    say("rm-legend", `Map ${wide >= 10 ? Math.round(wide) : wide.toFixed(1)} km wide. ` + text.join(" · ") + (pick.mark ? "." : ""));
+    const wide = pick.r / 500; // km
+    say("rm-legend", `Map ${units.dist(wide, wide >= 10 ? 0 : 1)} wide. ` + text.join(" · ") + (pick.mark ? "." : ""));
   }
 
   function setMark(lat, lon, centre) {
@@ -1641,7 +1641,7 @@
     const v = (k) => map.layers[k]?.[i]?.[j];
     const show = (k, u) => (v(k) == null ? "none" : `${v(k)}${u}`);
     return `<b>${lat.toFixed(4)}, ${lon.toFixed(4)}</b><br>` + ($("rm-layer").value === "elevation_m"
-      ? `Elevation ${esc(show("elevation_m", " m"))}`
+      ? `Elevation ${v("elevation_m") == null ? "none" : units.tall(v("elevation_m"), (n) => (units.miles ? Math.round(n) : n))}`
       : `Score ${show("score", "")} · ${esc(map.categories[v("category")] || "")}<br>
       Noise ${show("noise_db", " dB")} (land use ${show("manmade_db", " dB")}, lines ${show("lines_db", " dB")})<br>
       In band ${show("inband_dbm", " dBm")} · overload ${show("overload_dbm", " dBm")}<br>
@@ -1794,7 +1794,7 @@
     $("rm-data-text").className = cov && cov.fraction < 0.98 && !$("rm-demo").checked ? "warn-text" : "muted";
     $("rm-areas").innerHTML = (n
       ? "<table><tr><th>Area</th><th>Got</th><th>Masts / lines / land use</th><th></th></tr>" + data.areas.map((a) => `<tr>
-          <td class="small">${esc(a.centre[0].toFixed(3))}, ${esc(a.centre[1].toFixed(3))}${a.radius_m ? ` · ${a.radius_m / 1000} km` : ""} <span class="muted">${esc(a.source)}</span></td>
+          <td class="small">${esc(a.centre[0].toFixed(3))}, ${esc(a.centre[1].toFixed(3))}${a.radius_m ? ` · ${units.dist(a.radius_m / 1000)}` : ""} <span class="muted">${esc(a.source)}</span></td>
           <td class="small ${a.stale ? "warn-text" : ""}">${esc(ago(a.age_days))}</td>
           <td class="small">${a.counts.emitters} / ${a.counts.lines} / ${a.counts.areas}</td>
           <td><button class="small" data-forget="${esc(a.id)}">Forget</button></td></tr>`).join("") + "</table>"
@@ -1961,7 +1961,7 @@
     if (window.SDRBOX_REPLAY || !map || $("rm-demo").checked || map.source === "demo" ||
         !(spot || map.has_location) || pick) return "";
     const params = where();
-    if ($("rm-terrain-area").value === "50k") params.set("radius", "50k");
+    if ($("rm-terrain-area").value !== "map") params.set("radius", $("rm-terrain-area").value);
     return params.toString();
   }
   function updateTileTools() {
@@ -1975,13 +1975,14 @@
     const target = new URLSearchParams(query);
     $("rm-terrain-target").textContent = window.SDRBOX_REPLAY
       ? "Terrain downloads require a live dashboard."
-      : query ? `${target.get("lat")}, ${target.get("lon")} · ${target.get("radius").replace("k", " km")} radius`
+      : query ? `${target.get("lat")}, ${target.get("lon")} · ${units.dist(parseInt(target.get("radius"), 10))} radius`
       : "Choose Pick a spot, then Map this spot, or set the box position. Turn off the demo town.";
     $("rm-terrain-check").disabled = terrainBusy || !query;
     $("rm-terrain-fetch").disabled = terrainBusy || !terrainInfo?.missing;
     $("rm-terrain-clear").hidden = !terrainInfo?.removable;
     $("rm-terrain-clear").disabled = terrainBusy;
-    $("rm-elevation").disabled = terrainBusy || !terrainInfo?.available;
+    // The coarse tiles of the 200 km around are for the 3D reception map only.
+    $("rm-elevation").disabled = terrainBusy || !terrainInfo?.available || terrainInfo.cell_m === 90;
     // A survey shortcut may change the area while a local check is pending.
     // Its stale response is ignored and the new query runs in finally.
     $("rm-terrain-area").disabled = terrainBusy === "POST" || terrainBusy === "DELETE";
@@ -2021,7 +2022,7 @@
       status.textContent = `${j.available} of ${j.total} local · ${j.missing} missing · ${cacheMB} MiB cached` +
         (j.downloaded ? ` · ${j.downloaded} downloaded` : "") + (j.removed ? ` · ${j.removed} removed` : "");
       error.textContent = j.errors.join(" ");
-      if (download && j.available) showElevation();
+      if (download && j.available && j.cell_m !== 90) showElevation();
       if (method === "DELETE" && ($("rm-terrain").checked || $("rm-layer").value === "elevation_m")) load();
     } catch (e) {
       if (tileQuery() !== query) return;

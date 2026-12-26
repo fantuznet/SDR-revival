@@ -179,6 +179,7 @@
   <span id="live" class="muted" title="How the page gets updates">connecting</span>
   <a id="owrx" href="#" target="_blank" rel="noopener" hidden>OpenWebRX+ ↗</a>
   <span id="notice" class="muted small" role="status"></span>
+  <select id="units" aria-label="Distances" title="Distances in this browser: km and m, or miles and feet"><option value="km">km</option><option value="miles">miles</option></select>
   <button id="rescan" onclick="rescan(this)" title="Look for radios plugged in or out">Rescan USB</button>
   <button id="logout" onclick="logout()" hidden>Log out</button>
 </header>
@@ -252,6 +253,7 @@
 <script src="/static/login.js"></script>
 <script src="/static/dom.js"></script>
 <script src="/static/svgtiles.js"></script>
+<script src="/static/landways.js"></script>
 <script>
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
@@ -277,7 +279,7 @@ function layout() {
 layout();
 // Feature panels (static/*.js) add their box to #panels-main or #panels-side
 // and register here: sdrbox.panels.push({render(status)}).
-window.sdrbox = {panels: [], esc, hz, when: window.sdrboxWhen, monitor: window.sdrboxMonitor, table: window.sdrboxTable, patch: sdrboxPatch, post: (u) => post(u), api: (u, o) => api(u, o), loaded: new Set()};
+window.sdrbox = {panels: [], esc, hz, when: window.sdrboxWhen, monitor: window.sdrboxMonitor, table: window.sdrboxTable, units: window.sdrboxUnits, patch: sdrboxPatch, post: (u) => post(u), api: (u, o) => api(u, o), loaded: new Set()};
 
 // Panels render (and fetch their own data) only while they are on screen or
 // near it, and not when folded away: a dozen panels each polling their API
@@ -625,6 +627,7 @@ async function flush() {
   pending = null;
   if (!p) return;
   lastStatus = p.status;
+  sdrboxUnits.use(p.status.units);
   if (!p.changed || MAIN_KEYS.some((k) => p.changed.has(k))) render(p.status);
   loadPanels(pagePanels(p.status));
   for (const panel of sdrbox.panels) await renderPanel(panel, p.status);

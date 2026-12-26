@@ -67,7 +67,6 @@ need_gb=$(( bytes / 1000000000 + 1 ))
 stamp=$(date -u +%Y%m%dT%H%M%SZ)
 base="$day/${stamp}_${dev}_$(awk -v f="$freq" 'BEGIN{printf "%.4fMHz", f/1e6}')${label:+_$label}"
 data="$base.sigmf-data"; meta="$base.sigmf-meta"
-iso=$(date -u +%Y-%m-%dT%H:%M:%SZ)
 
 blade() { bladeRF-cli ${serial:+-d "*:serial=$serial"} -e "$1"; }
 
@@ -91,19 +90,15 @@ remove_dc_offset() {
 info "Recording $dev at $(awk -v f="$freq" 'BEGIN{print f/1e6}') MHz, $rate S/s, ${secs}s, gain $shown"
 info "About $(awk -v b="$bytes" 'BEGIN{printf "%.0f", b/1e6}') MB to $data"
 
-case "$dev" in
-  rtlsdr)  rtl_sdr ${serial:+-d "$serial"} -f "$freq" -s "$rate" -g "$gain" -n "$samples" "$data" ;;
-  hackrf)  hackrf_transfer ${serial:+-d "$serial"} -r "$data" -f "$freq" -s "$rate" -n "$samples" -l "$gain" -g 20 \
-             -p "$bias" ;;
-  # airspy_rx takes a serial number without 0x for a decimal one and refuses it.
-  airspy)  airspy_rx ${serial:+-s "0x${serial#0x}"} -r "$data" -f "$(awk -v f="$freq" 'BEGIN{printf "%.6f", f/1e6}')" \
-             -a "$rate" -t 2 -g "$gain" -n "$samples" -b "$bias" ;;
-  bladerf) tuned="set frequency rx $freq; set samplerate rx $rate; set gain rx $gain"
-           remove_dc_offset
-           blade "$tuned; rx config file=$data format=bin n=$samples; rx start; rx wait" ;;
-esac
+if [[ "$dev" == bladerf ]]; then
+  tuned="set frequency rx $freq; set samplerate rx $rate; set gain rx $gain"
+  remove_dc_offset
+fi
 
-got=$(stat -c %s "$data" 2>/dev/null || echo 0)
+# The description comes first: a recording that is stopped early, at the end of a
+# satellite pass for example, must not lose it. Without samples it goes again.
+trap '[[ -s "$data" ]] || rm -f -- "$meta"' EXIT
+iso=$(date -u +%Y-%m-%dT%H:%M:%SZ)
 python3 -I - "$meta" "$dtype" "$rate" "$freq" "$iso" "$hw" "$shown" "$label" "$dev" "$serial" "$note" <<'PY'
 import json, sys
 meta, dtype, rate, freq, iso, hw, gain, label, dev, serial, note = sys.argv[1:]
@@ -123,6 +118,17 @@ with open(meta, "w") as f:
     json.dump(doc, f, indent=2)
 PY
 
+case "$dev" in
+  rtlsdr)  rtl_sdr ${serial:+-d "$serial"} -f "$freq" -s "$rate" -g "$gain" -n "$samples" "$data" ;;
+  hackrf)  hackrf_transfer ${serial:+-d "$serial"} -r "$data" -f "$freq" -s "$rate" -n "$samples" -l "$gain" -g 20 \
+             -p "$bias" ;;
+  # airspy_rx takes a serial number without 0x for a decimal one and refuses it.
+  airspy)  airspy_rx ${serial:+-s "0x${serial#0x}"} -r "$data" -f "$(awk -v f="$freq" 'BEGIN{printf "%.6f", f/1e6}')" \
+             -a "$rate" -t 2 -g "$gain" -n "$samples" -b "$bias" ;;
+  bladerf) blade "$tuned; rx config file=$data format=bin n=$samples; rx start; rx wait" ;;
+esac
+
+got=$(stat -c %s "$data" 2>/dev/null || echo 0)
 if (( got < bytes * 95 / 100 )); then
   warn "Got $got of $bytes bytes: the device stopped early or dropped samples."
 else

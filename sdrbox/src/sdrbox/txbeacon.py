@@ -17,6 +17,11 @@ channel first, and the beacon waits for a free one. The beacon ends when its tim
 sdrbox stops, when a check refuses it, or after GIVE_UP failures in a row. It
 is never started again by itself, not after a restart either.
 
+Nobody answers for a beacon at the moment it sends, so it keeps off the calling
+and emergency frequencies of the country the box stands in (`sdrdsp tx-bands`
+names them). That too is checked when arming and before every transmission, and
+without the list there is no beacon.
+
 An unattended station needs a notification or a permit in most countries, in
 Switzerland a notification to OFCOM, before it goes on air. sdrbox cannot know whether that was done, so `unattended:` holds what
 the owner writes about it, and it goes into the audit log with each such run.
@@ -45,6 +50,13 @@ MAX_DAYS = 30.0
 LATE = 30.0  # seconds after its minute that a transmission may still start
 GIVE_UP = 3  # failures in a row
 POLL = 0.5
+
+CHANNELS_MAX = 1024  # rows of `sdrdsp tx-bands` channels: two or three countries at a border
+KINDS = {  # sdrdsp/countries: amateur radio's own, and those of other services
+    "calling": "a calling frequency",
+    "emergency": "an emergency frequency",
+    "distress": "a distress frequency of another service",
+}
 
 monotonic = time.monotonic
 
@@ -195,6 +207,49 @@ def parse_plan(body: Any, conf: BeaconConfig | None, request: dict, seconds: flo
     if hours is None or not 0 < hours <= conf.hours:
         raise Refused(f"hours: up to {conf.hours:g} hours for each confirmation")
     return Plan(every, minute, hours * 3600, listen=listen)
+
+
+# -- calling and emergency frequencies -------------------------------------------
+
+
+def parse_channels(rows: Any) -> list[dict] | None:
+    """The channels that `sdrdsp tx-bands` names; None when one of them is not
+    sound or there are none: a beacon must not take that for "all clear"."""
+    if not isinstance(rows, list) or not 1 <= len(rows) <= CHANNELS_MAX:
+        return None
+    for row in rows:
+        if not isinstance(row, dict) or str(row.get("kind")) not in KINDS:
+            return None
+        low, freq, high = (row.get(k) for k in ("low", "freq", "high"))
+        if any(type(x) is not int for x in (low, freq, high)) or not 0 < low <= freq <= high:
+            return None
+        for text in (row.get("name"), row.get("country")):
+            if not isinstance(text, str) or not text.isprintable() or not 0 < len(text) <= 200:
+                return None
+    return rows
+
+
+def on_channel(
+    channels: list[dict], kinds: tuple[str, ...], freq: float, width: float, lo: float | None
+) -> str | None:
+    """Which channel a signal falls on, in words, of the first of these kinds that
+    has one. The radio's own carrier (LO) leaks, so it counts too."""
+    rows = [r for kind in kinds for r in channels if r["kind"] == kind]
+    for r in rows:
+        if freq - width / 2 < r["high"] and r["low"] < freq + width / 2:
+            return _words(r)
+    for r in rows:
+        if lo is not None and r["low"] <= lo <= r["high"]:
+            return f"the radio's own carrier (LO) at {_mhz(lo)} would go out there: {_words(r)}"
+    return None
+
+
+def _mhz(hz: float) -> str:
+    return f"{hz / 1e6:.10g} MHz"
+
+
+def _words(row: dict) -> str:
+    return f"{_mhz(row['freq'])} is {KINDS[row['kind']]} in {row['country']} ({row['name']})"
 
 
 # -- the run --------------------------------------------------------------------

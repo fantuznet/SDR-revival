@@ -74,6 +74,27 @@ def test_the_form_offers_what_the_mode_and_the_box_allow(tx):
     expect(tx.locator("#plan")).not_to_contain_text("Repeat")
 
 
+def test_calling_and_emergency_frequencies(tx):
+    """A beacon is refused on them; once, by hand, an emergency one is a warning."""
+    tx.fill("#t-freq", "433.5")
+    tx.select_option("#b-every", "10")
+    tx.check("#b-present")
+    tx.click("#arm")
+    expect(tx.locator("#arm-err")).to_contain_text("433.5 MHz is an emergency", timeout=30000)
+    expect(tx.locator("#arm-err")).to_contain_text("choose another")
+    expect(tx.locator("#armed")).to_be_hidden()
+    tx.select_option("#b-every", "0")
+    tx.click("#arm")
+    expect(tx.locator("#plan-warning")).to_contain_text(
+        "433.5 MHz is an emergency frequency in Switzerland", timeout=30000
+    )
+    expect(tx.locator("#fire")).to_have_text("Transmit")
+    tx.fill("#t-freq", "432.2")  # calling only: that is what it is for
+    tx.click("#arm")
+    expect(tx.locator("#plan")).to_contain_text("432.2 MHz", timeout=30000)
+    expect(tx.locator("#plan-warning")).to_have_count(0)
+
+
 def test_escape_ends_a_waiting_beacon(tx):
     tx.select_option("#b-every", "60")
     tx.check("#b-present")

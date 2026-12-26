@@ -371,8 +371,9 @@ def parse(data: dict[str, Any]) -> Config:
                 "the others from the dashboard"
             )
     sections = {k: v for k, v in data.items() if k not in ("devices", "stations")}
-    from . import alerts, autopilot, bodnar, dirfinder, gpsdo, netplan, remotes
+    from . import alerts, autopilot, bodnar, dirfinder, gpsdo, netplan, regions, remotes
 
+    conf = Config(devices=devices, stations=stations, sections=sections)
     try:
         local_drivers(devices.values())
         remotes.parse(sections.get("remotes"))
@@ -382,9 +383,10 @@ def parse(data: dict[str, Any]) -> Config:
         dirfinder.parse(sections.get(dirfinder.SECTION))
         bodnar.parse_conf(sections.get("gpsdo"), devices)
         netplan.parse_conf(sections.get("netwatch"), devices)
+        regions.units(conf)
     except ValueError as exc:
         raise ConfigError(str(exc)) from None
-    return Config(devices=devices, stations=stations, sections=sections)
+    return conf
 
 
 def load(path: str | Path = DEFAULT_PATH) -> Config:

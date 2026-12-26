@@ -46,7 +46,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
-from . import landing
+from . import landing, regions
 from .adsb import read_json
 from .paths import native
 from .positions import bearing_deg, distance_km, maidenhead, position_ident, position_of
@@ -728,6 +728,7 @@ def make_extension(args, config, manager):
                 "window": window,
                 "home": {"lat": here[0], "lon": here[1]} if here else None,
                 "demo": demo(),
+                "units": regions.units(manager.config),
                 "truncated": truncated,
                 "layers": {
                     k: tracks.get(k, []) for k in LAYERS if k in layers and k not in SQUARE_LAYERS

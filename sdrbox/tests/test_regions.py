@@ -247,6 +247,46 @@ def test_licence():
     assert regions.licence(conf(licence={"country": "jp"}))["country"] == "JP"
 
 
+@pytest.mark.parametrize(
+    "sections, want",
+    [
+        ({}, "km"),
+        ({"regions": ["US"]}, "km"),  # what it listens to says nothing about the reader
+        ({"licence": {"country": "CH"}}, "km"),
+        ({"licence": {"country": False}}, "km"),  # YAML's NO
+        ({"licence": {"country": "us", "callsign": "W1XYZ"}}, "miles"),
+        ({"licence": {"country": "GB"}}, "miles"),
+        ({"licence": {"country": "PR"}}, "miles"),
+        ({"licence": {"country": "IM"}}, "miles"),
+        ({"licence": {"country": "CA"}}, "km"),
+        ({"licence": {"country": "US"}, "units": "km"}, "km"),
+        ({"licence": {"country": "CH"}, "units": "Miles"}, "miles"),
+        ({"units": None}, "km"),
+    ],
+)
+def test_units(sections, want):
+    assert regions.units(conf(**sections)) == want
+
+
+@pytest.mark.parametrize("bad", ["furlongs", ["km"], 5, False])
+def test_wrong_units_are_refused(bad):
+    with pytest.raises(cfg.ConfigError, match="units: is km or miles"):
+        conf(units=bad)
+
+
+@pytest.mark.checkout
+def test_sdrdsp_decides_the_units_the_same_way(tmp_path, monkeypatch):
+    monkeypatch.syspath_prepend(str(REPO))
+    from sdrdsp import site
+
+    path = tmp_path / "stations.yaml"
+    choices = [{}, *({"licence": {"country": c}} for c in sorted(callprefixes.KNOWN))]
+    choices += [{**c, "units": u} for c in choices[:1] + choices[-1:] for u in ("km", "miles")]
+    for sections in choices:
+        path.write_text(yaml.safe_dump(sections))
+        assert site.units(path) == regions.units(conf(**sections)), sections
+
+
 def test_licence_notes():
     def notes(**lic):
         return regions.licence_notes(conf(licence=lic))

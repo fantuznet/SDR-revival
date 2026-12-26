@@ -3,15 +3,18 @@
 from __future__ import annotations
 
 import math
+import re
 from datetime import UTC, datetime
 
 from ._common import bearing_deg, haversine_m
+
+_LOCATOR = re.compile(r"[A-R]{2}[0-9]{2}([A-X]{2}([0-9]{2})?)?", re.I)
 
 
 def locator_to_latlon(loc: str) -> tuple[float, float]:
     """Centre of a 4-, 6- or 8-character Maidenhead locator (e.g. JN18, JN18du)."""
     loc = loc.strip()
-    if len(loc) < 4 or len(loc) % 2:
+    if not _LOCATOR.fullmatch(loc):
         raise ValueError(f"bad locator {loc!r}")
     u = loc.upper()
     lon = (ord(u[0]) - 65) * 20 - 180
@@ -27,14 +30,12 @@ def locator_to_latlon(loc: str) -> tuple[float, float]:
         dlon, dlat = dlon / 10, dlat / 10
         lon += int(u[6]) * dlon
         lat += int(u[7]) * dlat
-    if not (-180 <= lon < 180 and -90 <= lat < 90):
-        raise ValueError(f"bad locator {loc!r}")
     return lat + dlat / 2, lon + dlon / 2
 
 
 def latlon_to_locator(lat: float, lon: float, chars: int = 6) -> str:
     """Maidenhead locator; 4 characters (about 100 km) is the usual shared precision."""
-    lon, lat = lon + 180, lat + 90
+    lon, lat = (lon + 180) % 360, min(lat + 90, 180 - 1e-9)  # the North Pole too
     out = chr(65 + int(lon // 20)) + chr(65 + int(lat // 10))
     out += str(int(lon % 20 // 2)) + str(int(lat % 10))
     if chars >= 6:

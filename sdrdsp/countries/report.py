@@ -9,7 +9,20 @@ from __future__ import annotations
 import itertools
 
 from .. import bands as tx
-from . import Band, Country, covering, known, load, watts
+from .. import site
+from ..units import distance
+from . import (
+    Band,
+    Channel,
+    Country,
+    channels_of,
+    covering,
+    known,
+    load,
+    region_channels,
+    region_of,
+    watts,
+)
 from .where import Where, locate
 
 ACROSS = 3  # how many neighbouring countries with other rules are compared
@@ -55,6 +68,45 @@ def _where(where: Where | None) -> dict | None:
             for b in where.borders
         ],
     }
+
+
+def _channels(iso: str) -> tuple[Channel, ...]:
+    c = covering(iso)
+    return channels_of(c) if c else region_channels(region_of(iso))
+
+
+def channels_json(iso: str, name: str) -> dict:
+    """The calling and emergency frequencies of a place, with their sources.
+    A country without a file has those of its ITU region."""
+    c = covering(iso)
+    rows, sources = [], []
+    for r in _channels(iso):
+        source = {**r.source, "read": r.read}
+        if source not in sources:
+            sources.append(source)
+        rows.append({"freq": r.freq, "name": r.name, "mode": r.mode, "kind": r.kind,
+                     "source": sources.index(source)})  # fmt: skip
+    return {
+        "country": c.code if c else iso,
+        "name": c.name if c else name,
+        "listening": c.listening if c else "",
+        "rows": rows,
+        "sources": sources,
+    }
+
+
+def channels_near(limits: tx.Limits) -> list[dict]:
+    """What sdrbox keeps its beacons off: the channels of the country the station
+    stands in, at a border also those of the other side."""
+    codes = limits.where.codes if limits.where else (limits.stands.country.code,)
+    out: dict[tuple[int, str], dict] = {}
+    for iso in codes:
+        name = covering(iso).name
+        for r in _channels(iso):
+            row = {"freq": r.freq, "low": r.low, "high": r.high, "name": r.name,
+                   "mode": r.mode, "kind": r.kind, "country": name}  # fmt: skip
+            out.setdefault((r.freq, r.kind), row)
+    return list(out.values())
 
 
 def prefix(limits: tx.Limits) -> str | None:
@@ -116,6 +168,7 @@ def country_json(code: str) -> dict:
             }
             for b in c.bands
         ],
+        "channels": channels_json(c.code, c.name),
     }
 
 
@@ -131,12 +184,21 @@ def _side(limits: tx.Limits | None, low: int, high: int) -> dict | None:
     return out
 
 
+EIRP_PER_ERP = 1.64  # 0 dBd is 2.15 dBi
+
+
+def as_eirp(erp: str) -> str:
+    """ "1 W ERP" -> "1.64 W EIRP": the same transmission, counted from an
+    isotropic antenna instead of a dipole."""
+    return f"{float(f'{watts(erp)[0] * EIRP_PER_ERP:.3g}'):.10g} W EIRP"
+
+
 def _change(a: str, b: str) -> str:
     """From power a to power b: "more there", "less there", "power" when one is
     the transmitter's and the other the antenna's, or "same"."""
     (wa, ka), (wb, kb) = watts(a), watts(b)
-    if {ka, kb} == {"ERP", "EIRP"}:  # 0 dBd is 2.15 dBi
-        wa, wb = (w * 1.64 if k == "ERP" else w for w, k in ((wa, ka), (wb, kb)))
+    if {ka, kb} == {"ERP", "EIRP"}:
+        wa, wb = (w * EIRP_PER_ERP if k == "ERP" else w for w, k in ((wa, ka), (wb, kb)))
     elif ka != kb:
         return "power"
     return "same" if abs(wa - wb) < 0.02 * wa else "more there" if wb > wa else "less there"
@@ -144,7 +206,8 @@ def _change(a: str, b: str) -> str:
 
 def compare(here: tx.Limits | None, there: tx.Limits | None) -> list[dict]:
     """What two places allow this licence, side by side in ascending order. A
-    row's kind is "same" or how the second place differs. None: nothing there."""
+    row's kind is "same" or how the second place differs. None: nothing there.
+    Where one side counts ERP and the other EIRP, `as_eirp` makes them comparable."""
     sides = [x for x in (here, there) if x]
     edges = {e for lim in sides for x in lim.layers for r in x.country.bands
              for e in (r.low, r.high)}  # fmt: skip
@@ -162,6 +225,9 @@ def compare(here: tx.Limits | None, there: tx.Limits | None) -> list[dict]:
             kind = change
         elif {**a, "power": "", "name": ""} == {**b, "power": "", "name": ""}:
             kind = "same"
+        if a and b and {watts(s["power"])[1] for s in (a, b)} == {"ERP", "EIRP"}:
+            erp = a if watts(a["power"])[1] == "ERP" else b
+            erp["as_eirp"] = as_eirp(erp["power"])
         name = (a or b).pop("name")
         if b:
             b.pop("name", None)
@@ -186,7 +252,7 @@ def compare(here: tx.Limits | None, there: tx.Limits | None) -> list[dict]:
 def visit_json(licence: str, here: tx.Limits | None, iso: str, name: str) -> dict:
     """What a licence may do in another country, next to what it may do here."""
     c = covering(iso)
-    out = {"country": iso, "name": name}
+    out = {"country": iso, "name": name, "channels": channels_json(iso, name)}
     beyond = Where(iso, name, None, (), ())
     try:
         there = tx.limits(licence, beyond)
@@ -216,6 +282,7 @@ def here_json(lat=None, lon=None, licence=None, to=None, fix=None) -> dict:
     if (lat is None) != (lon is None):
         raise ValueError("give both --lat and --lon, or neither")
     where = tx.here() if lat is None else locate(lat, lon)
+    at = (lat, lon) if lat is not None else site.saved() if where else None
     licence = str(licence or tx.licence_in_use()).upper()
     home, cls = tx.licence_parts(licence)
     out = {
@@ -226,6 +293,10 @@ def here_json(lat=None, lon=None, licence=None, to=None, fix=None) -> dict:
         "licences": tx.licences(),
         "countries": {k: c.name for k, c in sorted(known().items())},
     }
+    if at:
+        from ..inventions.geo_radio import latlon_to_locator
+
+        out["locator"] = latlon_to_locator(*at)
     try:
         limits = tx.limits(licence, where)
         out |= {"allowed": True, "ceiling": [list(s) for s in limits.segments]}
@@ -246,6 +317,12 @@ def here_json(lat=None, lon=None, licence=None, to=None, fix=None) -> dict:
                 {"title": str(s.get("title", "")), "url": s["url"]} for s in stands.sources
             ],
         }
+    if stands or (where and where.code):
+        out["channels"] = (
+            channels_json(where.code, where.name)
+            if where
+            else channels_json(stands.code, stands.name)
+        )
     seen = {stands.code} if stands else set()
     across = []
     for border in where.borders if where else ():
@@ -291,9 +368,47 @@ _KINDS = {
 }
 
 
-def _here_text(doc: dict) -> list[str]:
+_CHANNELS = {
+    "emergency": "Emergency traffic, amateur radio",
+    "calling": "Calling and centres of activity",
+    "distress": "Other services: listen only, never transmit",
+}
+
+
+def _mhz(hz: int) -> str:
+    """145.500, 145.4625: three decimals, more where they are needed."""
+    whole, part = f"{hz / 1e6:.6f}".split(".")
+    return f"{whole}.{part[:3]}{part[3:].rstrip('0')}"
+
+
+def _channels_text(doc: dict) -> list[str]:
+    lines = ["", f"Calling and emergency frequencies in {doc['name']} (MHz):"]
+    for kind, title in _CHANNELS.items():
+        groups: dict[tuple[str, str], list[str]] = {}
+        for r in doc["rows"]:
+            if r["kind"] == kind:
+                groups.setdefault((r["name"], r["mode"]), []).append(_mhz(r["freq"]))
+        if groups:
+            lines.append(f"  {title}")
+        lines += [f"    {name} ({m}): {', '.join(f)}" for (name, m), f in groups.items()]
+    if doc["listening"]:
+        lines.append(f"  Listening: {doc['listening']}")
+    return lines
+
+
+def _power(side: dict | None) -> str:
+    if not side:
+        return "-"
+    return side["power"] + (f" ({side['as_eirp']})" if "as_eirp" in side else "")
+
+
+def _here_text(doc: dict, units: str) -> list[str]:
     where = doc["where"]
-    at = f"in {where['name']}" if where else "no position saved, so the rules of home"
+    at = (
+        f"in {where['name']}, {doc['locator']}"
+        if where
+        else "no position saved, so the rules of home"
+    )
     lines = [f"Licence {doc['licence']} ({doc['licence_name']}), {at}"]
     if not doc["allowed"]:
         lines.append(f"No transmitting here: {doc['why']}")
@@ -311,16 +426,19 @@ def _here_text(doc: dict) -> list[str]:
                     lines.append(f"  {r['name']:8} {_range(a, b):32} {r['power']}{only}")
         if rule := doc["unattended"].get("rule"):
             lines.append(f"Unattended: {rule}")
+    if "channels" in doc:
+        lines += _channels_text(doc["channels"])
     for x in doc["across"]:
         if x is not doc["across"][0] and x["km"] > FAR_KM:
             continue
-        lines += ["", f"{x['name']}, {x['km']:g} km away:"]
+        far, unit = distance(x["km"], units)
+        lines += ["", f"{x['name']}, {round(far, 1):g} {unit} away:"]
         if not x["allowed"]:
             lines.append(f"  no transmitting there: {x['why']}")
             continue
         changes = [d for d in x["bands"] if d["kind"] != "same"]
         for d in changes:
-            power = " / ".join(s["power"] if s else "-" for s in (d["here"], d["there"]))
+            power = " / ".join(map(_power, (d["here"], d["there"])))
             lines.append(
                 f"  {d['name']:8} {_range(d['low'], d['high']):32} {_KINDS[d['kind']]} ({power})"
             )
@@ -345,10 +463,12 @@ def _country_text(doc: dict) -> list[str]:
             lines.append(f"           {b['note']}")
     if rule := doc["unattended"].get("rule"):
         lines.append(f"Unattended: {rule}")
-    lines += ["Sources:"] + [f"  {s['title']} {s['url']}" for s in doc["sources"]]
+    lines += _channels_text(doc["channels"])
+    sources = {s["url"]: s["title"] for s in (*doc["sources"], *doc["channels"]["sources"])}
+    lines += ["", "Sources:"] + [f"  {title} {url}" for url, title in sources.items()]
     return lines
 
 
-def as_text(doc: dict) -> str:
-    body = _country_text(doc) if "bands" in doc else _here_text(doc)
+def as_text(doc: dict, units: str = "km") -> str:
+    body = _country_text(doc) if "visitors" in doc else _here_text(doc, units)
     return "\n".join([*body, "", "A summary to find the rules, not legal advice."])

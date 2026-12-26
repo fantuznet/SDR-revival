@@ -98,8 +98,8 @@ which radio produced an unlabelled timeout. Do not supply IQ or audio.
 - `timeouts_with_nothing_near` are the timeouts that follow none of these and
   have no USB message beside them. Many of them point to single bad USB
   transfers, so try another cable or port. Timeouts that come after
-  `sample_rate` point to the restart of the stream at the new rate: `rate: 2.5M`
-  on the station avoids those. Measured on an Airspy R2 (26 December 2026,
+  `sample_rate` point to the restart of the stream at the new rate: one rate for all
+  bands avoids those ([how](openwebrx-devices.md#an-airspy-that-stops-for-6-seconds-between-bands)). Measured on an Airspy R2 (26 December 2026,
   OpenWebRX+ 1.2.133, one listener, a new band every 15 seconds): each of 6
   changes between 2.5 and 10 MS/s gave one timeout after a second and no picture
   for 6 seconds, because OpenWebRX+ waits 5 seconds before it opens the radio

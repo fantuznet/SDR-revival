@@ -11,7 +11,7 @@
 // The form is built once and only rebuilt when the radios change; refreshes
 // rewrite the progress and result parts.
 (() => {
-  const {esc, api} = sdrbox;
+  const {esc, api, units} = sdrbox;
   const patch = (el, html) => (sdrbox.patch ? sdrbox.patch(el, html) : (el.innerHTML = html));
   const box = document.createElement("div");
   box.innerHTML = `<h2>Antenna survey <span class="sub">which antenna hears how far, and where · receive only</span></h2>
@@ -25,8 +25,8 @@
           <label>Listen for <select id="sv-dur" aria-label="How long to listen"></select></label>
           <label title="Short noise check per band on each radio the survey frees (sdrdsp noisemap)"><input type="checkbox" id="sv-noise" checked> noise check</label>
           <label title="Start:stop in MHz (144:146, 430-440), one frequency (1090), or a band name (2m, gps); several with commas">extra bands <input id="sv-bands" placeholder="144:146, 430-440, 1090" style="width:170px" aria-label="Extra bands for the noise check"></label>
-          <label title="Use local elevation tiles for the skyline out to 50 km"><input type="checkbox" id="sv-terrain" checked> terrain</label>
-          <a id="sv-tiles" href="#rm-terrain-tools" hidden>Check terrain tiles (50 km)</a>
+          <label title="Use local elevation tiles for the skyline out to ${units.dist(50)}"><input type="checkbox" id="sv-terrain" checked> terrain</label>
+          <a id="sv-tiles" href="#rm-terrain-tools" hidden>Check terrain tiles (${units.dist(50)})</a>
           <label>compare with <select id="sv-compare" aria-label="Survey to compare with"></select></label>
           <button class="primary" id="sv-start">Start survey</button>
         </div>
@@ -74,7 +74,8 @@
   const VERDICT = {good: "ok", fair: "warn", poor: "fail", "no data": ""};
   const when = (t) => sdrbox.when(t, {none: ""});
   const mins = (s) => (s >= 3600 ? `${(s / 3600).toFixed(s % 3600 ? 1 : 0)} h` : s >= 60 ? `${Math.round(s / 60)} min` : `${s} s`);
-  const km = (v) => (v == null ? "—" : `${Math.round(v)} km`);
+  const km = (v) => (v == null ? "—" : units.dist(v, 0));
+  const area = (km2) => units.area(km2, (v) => Math.round(v).toLocaleString());
   async function detail(r) { try { return (await r.json()).detail || r.statusText; } catch { return r.statusText; } }
 
   // ---- the wizard ----
@@ -314,12 +315,14 @@
     $("sv-attrib").textContent = "";
     $("sv-mapnote").textContent = !$("sv-map").checked ? "" : res.demo ? "No street map under made-up traffic." : drawTiles(ctx, size, p);
     // range rings
-    const ringKm = [1, 2, 5, 10, 25, 50, 100, 150, 200, 300, 400, 600, 800].filter((k) => k < reach).slice(-4);
+    const {name, km: unit} = units.far;
+    const rings = [1, 2, 5, 10, 25, 50, 100, 150, 200, 300, 400, 600, 800].filter((n) => n * unit < reach).slice(-4);
     ctx.strokeStyle = "rgba(128,128,128,.45)"; ctx.fillStyle = "rgba(128,128,128,.9)"; ctx.lineWidth = 1;
     ctx.font = "11px sans-serif"; ctx.textAlign = "left"; ctx.textBaseline = "bottom";
-    for (const k of ringKm) {
+    for (const n of rings) {
+      const k = n * unit;
       ctx.beginPath(); ctx.arc(c, c, k * p.pxKm, 0, 2 * Math.PI); ctx.stroke();
-      ctx.fillText(`${k} km`, c + 3, c - k * p.pxKm - 1);
+      ctx.fillText(`${n} ${name}`, c + 3, c - k * p.pxKm - 1);
     }
     for (const [lbl, b] of [["N", 0], ["E", 90], ["S", 180], ["W", 270]]) {
       const [x, y] = p.polar(b, reach * 0.97);
@@ -455,10 +458,10 @@
     return `<div class="job" style="margin:6px 0;border-left:4px solid ${r.colour}">
       <div><span class="dot ${VERDICT[r.verdict] || ""}" style="display:inline-block"></span> <b>${esc(r.device)}</b> · ${esc(r.verdict)}
         <span class="muted">· ${esc(ant.label)}, ${ant.height_m} m, ${esc((ov.places[ant.place] || "").toLowerCase())}</span></div>
-      <div>${kinds} · ${r.targets} targets · furthest ${km(r.furthest_km)} · median ${km(r.median_km)} · ${(r.area_km2 || 0).toLocaleString()} km²</div>
+      <div>${kinds} · ${r.targets} targets · furthest ${km(r.furthest_km)} · median ${km(r.median_km)} · ${area(r.area_km2 || 0)}</div>
       ${dir ? `<div class="muted">${esc(dir)}</div>` : ""}
       ${r.gaps.length ? `<div>Gaps: ${r.gaps.map((g) => `${esc(g.label)} ${esc(g.toward)} (${g.status === "silent" ? "nothing heard" : "short"})`).join(", ")}</div>` : ""}
-      ${r.advice.length ? `<ul style="margin:4px 0 0 18px;padding:0">${r.advice.map((a) => `<li>${esc(a)}</li>`).join("")}</ul>` : ""}
+      ${r.advice.length ? `<ul style="margin:4px 0 0 18px;padding:0">${r.advice.map((a) => `<li>${esc(units.words(a))}</li>`).join("")}</ul>` : ""}
       ${nz}
     </div>`;
   }
@@ -488,7 +491,7 @@
     const cmpRows = cmp && cmp.receivers.length
       ? `<h3>Compared with “${esc(cmp.name || cmp.with)}” <span class="muted">${when(cmp.finished)}</span></h3><table>
           <tr><th>Radio</th><th>Area before</th><th>now</th><th>Change</th><th>Directions better / worse</th><th>Antenna changed</th></tr>
-          ${cmp.receivers.map((c) => `<tr><td>${esc(c.device)}</td><td>${c.area_before.toLocaleString()} km²</td><td>${c.area_after.toLocaleString()} km²</td>
+          ${cmp.receivers.map((c) => `<tr><td>${esc(c.device)}</td><td>${area(c.area_before)}</td><td>${area(c.area_after)}</td>
             <td><b style="color:${c.change_pct >= 0 ? "var(--ok)" : "var(--fail)"}">${c.change_pct > 0 ? "+" : ""}${c.change_pct} %</b></td>
             <td>${c.sectors_better} / ${c.sectors_worse}</td><td>${esc(c.antenna_changed.join(", ") || "no")}</td></tr>`).join("")}</table>` : "";
     before = cmp ? {receivers: (shown.receivers || []).filter((r) => cmp.receivers.some((c) => c.device === r.device)).map((r) => {
@@ -499,14 +502,14 @@
     })} : null;
     const tips = [...(comp.advice || []), ...(shown.noise_advice || [])];
     patch($("sv-result"), `
-      ${shown.receivers.length > 1 ? `<div><b>All radios together:</b> ${(comp.area_km2 || 0).toLocaleString()} km²</div>` : ""}
-      ${tips.length ? `<ul style="margin:4px 0 6px 18px;padding:0">${tips.map((t) => `<li>${esc(t)}</li>`).join("")}</ul>` : ""}
+      ${shown.receivers.length > 1 ? `<div><b>All radios together:</b> ${area(comp.area_km2 || 0)}</div>` : ""}
+      ${tips.length ? `<ul style="margin:4px 0 6px 18px;padding:0">${tips.map((t) => `<li>${esc(units.words(t))}</li>`).join("")}</ul>` : ""}
       ${shown.receivers.map((r) => receiverCard(r, (run.noise || {})[r.device])).join("")}
       ${(shown.sky || []).map(skyCard).join("")}
       ${Object.entries(run.noise || {}).filter(([d]) => ![...shown.receivers, ...(shown.sky || [])].some((r) => r.device === d)).map(([d, rows]) =>
         `<div class="job" style="margin:6px 0"><b>${esc(d)}</b> <span class="muted">noise check only</span>${noiseRows(rows)}</div>`).join("")}
       ${cmpRows}
-      ${(run.notes || []).length ? `<div class="muted" style="margin-top:6px">${run.notes.map((n) => `<div>${esc(n)}</div>`).join("")}</div>` : ""}
+      ${(run.notes || []).length ? `<div class="muted" style="margin-top:6px">${run.notes.map((n) => `<div>${esc(units.words(n))}</div>`).join("")}</div>` : ""}
       ${!shown.receivers.length ? "" : `<details style="margin-top:6px"><summary>Every direction</summary><div style="overflow:auto"><table>
         <tr><th>Sector</th>${shown.receivers.map((r) => `<th style="color:${r.colour}">${esc(r.device)}</th>`).join("")}</tr>
         ${shown.receivers[0].sectors.map((s0, i) => `<tr><td>${s0.from_deg}-${s0.to_deg}°</td>${shown.receivers.map((r) => {
@@ -586,14 +589,14 @@
       patch($("sv-progress"), `<div class="job"><b>${esc(cur.name)}</b> · ${cur.state === "listening" ? `listening, ${mins(left)} left` : "analysing (noise check, terrain)…"}
         <div style="height:6px;background:var(--line);border-radius:3px;margin:6px 0"><div style="height:6px;width:${pct}%;background:var(--accent);border-radius:3px"></div></div>
         <div class="small">${counts ? "Decodes with a position so far: " + counts : "Waiting for the first positions…"}</div>
-        ${(cur.notes || []).map((n) => `<div class="small muted">${esc(n)}</div>`).join("")}
+        ${(cur.notes || []).map((n) => `<div class="small muted">${esc(units.words(n))}</div>`).join("")}
         ${cur.state === "listening" ? `<div class="row"><button id="sv-finish" class="primary">Finish now and analyse</button><button id="sv-abandon">Abandon</button></div>` : ""}</div>`);
       if (cur.state === "listening" && cur.preview && shownId === cur.id) showResult(cur);
     } else patch($("sv-progress"), "");
     patch($("sv-list"), ov.surveys.length
       ? `<tr><th>When</th><th>Name</th><th>Radios</th><th>Listened</th><th>Area</th><th>Verdicts</th><th></th></tr>` + ov.surveys.map((s) => `<tr>
           <td>${when(s.started)}</td><td>${esc(s.name)}${s.demo ? ' <span class="tag">demo</span>' : ""}</td><td>${esc(s.radios.join(", "))}</td><td>${s.listened_s == null ? "—" : mins(s.listened_s)}</td>
-          <td>${s.area_km2 != null ? s.area_km2.toLocaleString() + " km²" : esc(s.state)}</td>
+          <td>${s.area_km2 != null ? area(s.area_km2) : esc(s.state)}</td>
           <td>${Object.entries(s.verdicts).map(([d, v]) => `<span class="dot ${VERDICT[v] || ""}" style="display:inline-block"></span> ${esc(d)}`).join(" ")}</td>
           <td style="white-space:nowrap">${s.state === "done" ? `<button data-show="${esc(s.id)}">Show</button> <button data-space="${esc(s.id)}" title="Its receptions in the 3D reception map below">3D</button>` : ""}
             ${["listening", "analysing"].includes(s.state) ? "" : `<button data-del="${esc(s.id)}" title="Delete this survey">✕</button>`}</td></tr>`).join("")
@@ -620,7 +623,7 @@
         $("sv-view").hidden = true;
         shown = null;
         shownId = null;
-        if (current.state === "failed") $("sv-err").textContent = current.notes.join(" ");
+        if (current.state === "failed") $("sv-err").textContent = units.words(current.notes.join(" "));
       }
     }
     // The demo website opens on a result, not on the questions.

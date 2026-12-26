@@ -3,7 +3,7 @@
 // that the troposphere or the ionosphere carries far today. A radio watches one
 // slice of the band live (the `fm-stations` experiment, one scan per 3 s block).
 (() => {
-  const {api, when} = sdrbox;
+  const {api, when, units} = sdrbox;
   const box = document.createElement("div");
   box.innerHTML = `<h2>FM stations <span class="sub">names, countries, distances and distant reception</span></h2>
     <div class="card" id="fm-card" style="overflow-wrap:anywhere">
@@ -32,8 +32,8 @@
 
   function distance(s) {
     if (s.km == null) return "";
-    if (s.at_least) return `at least ${s.km} km`;
-    return `${s.km} km` + (s.bearing_deg == null ? "" : " " + COMPASS[Math.round(s.bearing_deg / 45) % 8]);
+    if (s.at_least) return `at least ${units.dist(s.km)}`;
+    return units.dist(s.km) + (s.bearing_deg == null ? "" : " " + COMPASS[Math.round(s.bearing_deg / 45) % 8]);
   }
 
   function name(s) {

@@ -2,7 +2,9 @@
 
 import json
 import os
+import signal
 import subprocess
+import time
 from pathlib import Path
 
 import pytest
@@ -125,3 +127,57 @@ def test_an_airspy_is_opened_by_its_serial_number(tmp_path, serial):
     about = json.loads(meta.read_text())["global"]["core:description"]
     assert "gain step 17" in about and "gain step 17" in res.stdout
     assert "dB" not in about + res.stdout
+
+
+# Records until it is told to stop, as airspy_rx does with a long pass.
+SLOW = r"""#!/usr/bin/env bash
+while getopts s:r:f:a:t:g:n:b: o; do case $o in r) out=$OPTARG ;; *) ;; esac; done
+[[ -e "$FAKE_DIR/broken" ]] && { echo "AIRSPY_ERROR_NOT_FOUND"; exit 1; }
+trap 'exit 1' TERM
+head -c 4000 /dev/zero > "$out"
+touch "$FAKE_DIR/started"
+while :; do sleep 0.05; done
+"""
+
+
+@pytest.fixture
+def slow(tmp_path):
+    fake = tmp_path / "bin"
+    fake.mkdir()
+    (fake / "airspy_rx").write_text(SLOW)
+    (fake / "airspy_rx").chmod(0o755)
+    env = {
+        **os.environ,
+        "PATH": f"{fake}:{os.environ['PATH']}",
+        "FAKE_DIR": str(fake),
+        "SDR_DATA": str(tmp_path / "data"),
+        "SDRBOX_CONF": str(tmp_path / "none.conf"),
+        "SDRBOX_LOG_DIR": str(tmp_path),
+        "MIN_FREE_GB": "0",
+    }
+    cmd = [str(SCRIPT), "airspy", "137.9M", "2.5M", "900", "17", "meteor-m2-4"]
+    return fake, lambda **kw: subprocess.Popen(cmd, env=env, stdout=subprocess.DEVNULL, **kw)
+
+
+def test_a_recording_stopped_early_keeps_its_description(slow, tmp_path):
+    """The scheduler stops the recorder when the satellite sets, often before
+    the last second of the recording."""
+    fake, start = slow
+    proc = start(start_new_session=True)
+    until = time.monotonic() + 20
+    while not (fake / "started").exists() and time.monotonic() < until:
+        time.sleep(0.02)
+    os.killpg(proc.pid, signal.SIGTERM)
+    proc.wait(20)
+    (meta,) = (tmp_path / "data").rglob("*.sigmf-meta")
+    doc = json.loads(meta.read_text())
+    assert doc["global"]["core:sample_rate"] == 2.5e6
+    assert doc["captures"][0]["core:frequency"] == 137.9e6
+    assert meta.with_suffix(".sigmf-data").stat().st_size == 4000
+
+
+def test_a_radio_that_does_not_open_leaves_no_description(slow, tmp_path):
+    fake, start = slow
+    (fake / "broken").touch()
+    assert start().wait(20) != 0
+    assert not list((tmp_path / "data").rglob("*.sigmf-*"))

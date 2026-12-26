@@ -121,12 +121,14 @@ window.sdrboxPlace = {
     if (s.length >= 8) { lon += +s[6] * 0.5 / 60; lat += +s[7] * 0.25 / 60; w = 0.5 / 60; h = 0.25 / 60; }
     return [+(lat + h / 2).toFixed(5), +(lon + w / 2).toFixed(5)];
   },
-  locator(lat, lon) {
+  locator(lat, lon, chars = 6) {
     let x = Math.min(359.999, lon + 180), y = Math.min(179.999, lat + 90);
     const letter = (n, from = 65) => String.fromCharCode(from + Math.floor(n));
     let out = letter(x / 20) + letter(y / 10); x %= 20; y %= 10;
     out += Math.floor(x / 2) + "" + Math.floor(y); x %= 2; y %= 1;
-    return out + letter(x * 12, 97) + letter(y * 24, 97);
+    x *= 12; y *= 24;
+    out += letter(x, 97) + letter(y, 97);
+    return chars > 6 ? out + Math.floor(x % 1 * 10) + Math.floor(y % 1 * 10) : out;
   },
   // [lat, lon] in degrees, or null when it is not a place.
   parse(text) {
@@ -224,7 +226,7 @@ window.sdrboxPlace = {
       chips.push(href ? `<a class="tag" href="${esc(href)}" title="Show the latest position and path on the map">${coords}</a>`
         : `<span class="tag" title="Position in this message">${coords}</span>`);
     }
-    const facts = (x.facts || []).filter(([, v]) => v !== x.label && v !== x.ident).map(([k, v]) => `<span class="muted">${esc(k)}</span> ${esc(v)}`).join(" · ");
+    const facts = (x.facts || []).filter(([, v]) => v !== x.label && v !== x.ident).map(([k, v]) => `<span class="muted">${esc(k)}</span> ${esc(sdrboxUnits.fact(k, v))}`).join(" · ");
     const raw = Object.entries(m.data).map(([k, v]) => k + "=" + (typeof v === "object" ? JSON.stringify(v) : v)).join("  ");
     return `<div class="msg">${head.join(" ")}` +
       (chips.join("") ? `<div class="fv-chips">${chips.join("")}</div>` : "") +
@@ -334,3 +336,80 @@ window.sdrboxWhen = (t, opts = {}) => {
   if (d.getFullYear() !== new Date().getFullYear()) o.year = "numeric";
   return d.toLocaleString([], o);
 };
+
+// Distances and heights in what the reader knows: km and m, or miles and feet.
+// Data, answers and stored values are always km and m: only what a person
+// reads is converted, here and nowhere else. The box says which (`units` in
+// /api/status and /api/map/traffic, from regions.units), and the switch in the
+// header (#units) wins in this browser. index.html exposes it as sdrbox.units.
+window.sdrboxUnits = (() => {
+  const KEY = "sdrbox.units", MILE = 1.609344, FOOT = 0.3048;
+  let box = null, mine = null;
+  try { mine = localStorage.getItem(KEY); } catch { /* private mode */ }
+  if (!["km", "miles"].includes(mine)) mine = null;
+  // show: the digits after the point, or a function that writes the number.
+  const write = (v, show) => (typeof show === "function" ? show(v) : v.toFixed(show));
+
+  const units = {
+    // What the box says; the header's switch shows what counts. When the stations
+    // file changed under an open page, the words already on it are the old ones.
+    use(said) {
+      const before = box && units.miles;
+      box = said === "miles" ? "miles" : "km";
+      const el = document.getElementById("units"), now = mine || box;
+      if (el && el.value !== now) el.value = now;
+      if (before !== null && before !== units.miles) location.reload();
+    },
+    get miles() { return (mine || box) === "miles"; },
+    // The two units, for table heads and for scales with round numbers.
+    get far() { return units.miles ? {name: "mi", km: MILE} : {name: "km", km: 1}; },
+    get short() { return units.miles ? {name: "ft", m: FOOT} : {name: "m", m: 1}; },
+    // A distance without its unit. Without `show`, km come as they are.
+    num(km, show) {
+      const v = km / units.far.km;
+      if (!units.miles) return show === undefined ? String(km) : write(v, show);
+      return typeof show === "function" ? show(v) : write(v, Math.max(show || 0, Math.abs(v) < 10 ? 1 : 0));
+    },
+    dist: (km, show) => `${units.num(km, show)} ${units.far.name}`,
+    // A height, or a distance too short for km.
+    tall: (m, show = 0) => `${write(m / units.short.m, show)} ${units.short.name}`,
+    // A distance in m that may be short or long.
+    near(m) {
+      if (!units.miles) return m < 1000 ? units.tall(m) : units.dist(m / 1000, 1);
+      return m < 1000 * FOOT ? units.tall(m) : units.dist(m / 1000, m < 1000 * MILE ? 2 : 1);
+    },
+    area: (km2, show = 0) => `${write(km2 / units.far.km ** 2, show)} ${units.far.name}²`,
+    // Aircraft and ships count in knots wherever people drive in miles.
+    speed(kmh, knots = false) {
+      const [size, name] = !units.miles ? [1, "km/h"] : knots ? [1.852, "kt"] : [MILE, "mph"];
+      return `${Math.round(kmh / size)} ${name}`;
+    },
+    // One of the facts of tracks.py: a balloon's "height" is in m; ft, kt and m/s stay.
+    fact: (key, text) => (units.miles && key === "height" ? units.tall(parseFloat(text)) : text),
+    // The longest round length up to `most` metres, for a map's scale bar.
+    bar(most) {
+      const far = units.far.km * 1000, unit = most >= far ? far : units.short.m;
+      const ten = 10 ** Math.floor(Math.log10(most / unit));
+      const n = [5, 2, 1].find((k) => k * ten * unit <= most) * ten;
+      return {m: n * unit, text: `${n} ${most >= far ? units.far.name : units.short.name}`};
+    },
+    // A sentence the box wrote with km in it: "500/1000-2000 km", "12 km²", "30 km/h".
+    words(text) {
+      if (!units.miles) return text;
+      const number = /\d(?:[\d,.]*\d)?/g;
+      return String(text).replace(/((?:\d[\d,.]*\s?(?:-|–|\/|to|or|and)\s?)*\d(?:[\d,.]*\d)?) ?km(²|\/h)?(?![\w/])/g, (_all, list, more = "") =>
+        list.replace(number, (n) => {
+          const v = +n.replaceAll(",", "") / (more === "²" ? MILE ** 2 : MILE);
+          return v < 10 ? String(+v.toFixed(1)) : Math.round(v).toLocaleString("en-US", {useGrouping: n.includes(",")});
+        }) + (more === "/h" ? " mph" : " mi" + more));
+    },
+  };
+  document.addEventListener("change", (e) => {
+    if (e.target.id !== "units") return;
+    try {
+      if (e.target.value === box) localStorage.removeItem(KEY); else localStorage.setItem(KEY, e.target.value);
+    } catch { /* private mode */ }
+    location.reload(); // every panel has words of its own on the page
+  });
+  return units;
+})();

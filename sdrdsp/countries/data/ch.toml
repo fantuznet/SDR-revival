@@ -12,6 +12,8 @@ itu_region = 1
 covers = ["CH"]
 regulator = "OFCOM (BAKOM)"
 checked = 2026-12-26
+# From the receive notes in sdrbox/src/sdrbox/regions; nothing more is claimed here.
+listening = "Aeronautical radio may be listened to freely, as OFCOM's exception. It does not name the other services listed here, and listening to what is not public is illegal."
 
 [[source]]
 about = "bands, status, power, conditions"
@@ -54,6 +56,38 @@ title = "ECC Recommendation (05)06"
 url = "https://docdb.cept.org/download/4413"
 date = 2024-02-16
 reuse = "public CEPT document, facts only"
+
+[[source]]
+id = "iaru-emergency"
+about = "emergency frequencies by country"
+title = "IARU Region 1, Emergency communications frequencies"
+url = "https://www.iaru-r1.org/index.php/emergency-communications/emergency-communications-frequencies"
+date = 2026-06-05
+reuse = "facts only, own words"
+
+[[source]]
+id = "bakom-emergency"
+about = "161.300 MHz"
+title = "OFCOM, Emergency radio in Switzerland (161.300 MHz) and the use of PLB"
+url = "https://www.bakom.admin.ch/en/emergency-radio-in-switzerland-161300-mhz-and-the-use-of-plb"
+date = 2026-02-20
+reuse = "facts only, own words"
+
+[[source]]
+id = "darc-2m"
+about = "digital calling frequencies on 2 m; the USKA names this plan as its own on https://uska.ch/en/bandplan/"
+title = "DARC, 2 m band plan of August 2017"
+url = "https://www.darc.de/fileadmin/filemounts/distrikte/h/ortsverbaende/02/Nuetzliches/Bandplan_2_m_August_2017.pdf"
+date = 2017-08-13
+reuse = "facts only, own words"
+
+[[source]]
+id = "darc-70cm"
+about = "digital calling frequencies on 70 cm; the USKA names this plan as its own on https://uska.ch/en/bandplan/"
+title = "DARC, 70 cm band plan of May 2025"
+url = "https://www.darc.de/fileadmin/filemounts/referate/vus/bandplaene/UHF_Bandplan_70_cm_Mai_2025.pdf"
+date = 2025-05-07
+reuse = "facts only, own words"
 
 [[licence]]
 id = "HB9"
@@ -341,3 +375,39 @@ low = "248G"
 high = "250G"
 status = "primary"
 power = {HB9 = "10 W PEP"}
+
+# Calling and emergency frequencies of this country. Those of all of its ITU region are in ../itu.toml.
+[[channel]]
+freq = ["1873k", "3643k", "7085k", "10138k"]
+name = "National emergency traffic"
+mode = "any"
+kind = "emergency"
+source = "iaru-emergency"
+
+[[channel]]
+freq = ["145.5M", "433.5M"]
+name = "National emergency traffic"
+mode = "fm"
+kind = "emergency"
+source = "iaru-emergency"
+
+[[channel]]
+freq = ["144.138M", "144.17M", "144.37M"]
+name = "Digital calling"
+mode = "data"
+kind = "calling"
+source = "darc-2m"
+
+[[channel]]
+freq = ["432.088M", "432.37M"]
+name = "Digital calling"
+mode = "data"
+kind = "calling"
+source = "darc-70cm"
+
+[[channel]]
+freq = "161.3M"
+name = "Emergency radio to call the rescue services"
+mode = "fm"
+kind = "distress"
+source = "bakom-emergency"

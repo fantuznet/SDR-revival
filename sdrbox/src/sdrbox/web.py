@@ -22,7 +22,7 @@ from fastapi.staticfiles import StaticFiles
 from starlette.datastructures import Headers, MutableHeaders
 from starlette.middleware.gzip import GZipMiddleware
 
-from . import capabilities, health
+from . import capabilities, health, regions
 from .commands import DECODERS
 from .config import RUN_TYPES
 from .editor import EditError, StationsFile
@@ -596,6 +596,7 @@ def create_app(
                 snap[ext.name] = extra
         if "features" in snap:
             snap["feature_names"] = capabilities.names(manager.config)
+        snap["units"] = regions.units(manager.config)
         snap["editable"] = stations_file is not None and stations_file.writable() is None
         return snap
 

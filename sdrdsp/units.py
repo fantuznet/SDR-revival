@@ -1,7 +1,8 @@
-"""Parse and format frequencies and rates written the way people type them."""
+"""Parse and format frequencies, rates and distances the way people write them."""
 
 import math
 
+KM_PER_MILE = 1.609344
 _SUFFIX = {"k": 1e3, "m": 1e6, "g": 1e9}
 
 
@@ -34,3 +35,8 @@ def fmt_hz(hz: float) -> str:
         if abs(hz) >= div:
             return f"{hz / div:.3f} {unit}"
     return f"{hz:.0f} Hz"
+
+
+def distance(km: float, units: str) -> tuple[float, str]:
+    """A distance in what the reader uses: (5.0, "miles") -> (3.1, "mi")."""
+    return (km / KM_PER_MILE, "mi") if units == "miles" else (km, "km")
