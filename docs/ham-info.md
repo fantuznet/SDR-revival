@@ -11,7 +11,7 @@ put what a radio amateur checks before operating in one place:
 | Alerts | SWPC alerts, warnings, watches and summaries of the last 72 h, full text on click | `alerts.json` |
 | Flares | C1 and bigger of the last 7 days, the biggest of 24 h and 7 days, an X-ray sparkline of 6 h | GOES primary |
 | 3-day forecast | Kp per 3 hours and the daily maximum (with G level), S1 and R1-R2 / R3 odds, the rationale | `3-day-forecast.txt` |
-| Band outlook | A 24-hour grid, one row per amateur band from 160 m to 23 cm, green where the band is likely open; MUF and LUF for 500, 1500 and 3000 km; foF2 (from the nearest ionosonde when one is within 1000 km and fresh, else the model); the best openings | the TX-window planner ([propagation.md](propagation.md)) fed with the live SFI, Kp and X-ray |
+| Band outlook | A 24-hour grid, one row per amateur band from 160 m to 23 cm as your licence country has them ([edges](propagation.md#which-bands-it-looks-at) on hover), green where the band is likely open; MUF and LUF for 500, 1500 and 3000 km; foF2 (from the nearest ionosonde when one is within 1000 km and fresh, else the model); the best openings | the TX-window planner ([propagation.md](propagation.md)) fed with the live SFI, Kp and X-ray |
 | Sun | Elevation now, dawn, sunrise, sunset, dusk, solar noon, day length | computed for `location:` |
 | Grey line | Windows when the Sun is between 6° below and 6° above the horizon, the low-band DX time along the terminator | computed |
 | Aurora | Your geomagnetic latitude, the Kp at which radio aurora (6 m / 2 m auroral scatter) and visible aurora reach you, and the odds now and over the next 3 days | rule of thumb (below) |

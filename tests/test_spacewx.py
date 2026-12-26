@@ -135,6 +135,16 @@ def test_build_from_fixtures_then_offline(tmp_path):
     assert all(v["error"] is None and v["fetched"] for v in s["sources"].values())
     assert "Space weather at" in sw.text_report(s)
 
+    # Another country: its bands and edges, and a note when there is no file for it.
+    assert "country" not in b and "Bands as in" not in sw.text_report(s)
+    us = sw.build(LAT, LON, tmp_path, offline=True, now=NOW, country="US")
+    rows = {r["band"]: r for r in us["bands"]["rows"]}
+    assert rows["2 m"]["edges"] == "144-148 MHz" and rows["33 cm"]["kind"] == "vhf"
+    assert rows["60 m"]["edges"].startswith("5.3306-5.3334, ")
+    assert us["bands"]["country"] == "US" and "Bands as in United States" in sw.text_report(us)
+    ca = sw.build(LAT, LON, tmp_path, offline=True, now=NOW, country="CA")
+    assert "No band data for CA" in sw.text_report(ca)
+
     # The network goes away: every source keeps its cached copy and says so.
     def down(url):
         raise OSError("network unreachable")

@@ -397,6 +397,41 @@ def test_airspy_offers_aprs_when_no_rtl_stick_is_left_for_it():
     assert sum(s.decoder == "direwolf" for s in conf.stations.values()) == 1
 
 
+def test_callsign_sets_the_place_and_the_frequencies(tmp_path):
+    f = sim(tmp_path, EDGE_RADIOS[:4])
+    out = io.StringIO()
+    a = args(tmp_path, simulate=f, yes=True, callsign="w1abc", profile="full")
+    assert wizard.run_setup(a, out) == 0
+    conf = cfg.load(tmp_path / "stations.yaml")
+    assert conf.sections["regions"] == ["US"]
+    assert conf.sections["licence"] == {"country": "US", "callsign": "W1ABC"}
+    assert conf.stations["aprs"].freq == 144_390_000
+    assert conf.stations["acars"].freq == 131_550_000
+    assert "131.55M" in conf.stations["acars"].extra["channels"]
+    # At home in Region 1 nothing but the two lines is new.
+    base, swiss = tmp_path / "base.yaml", tmp_path / "ch.yaml"
+    assert wizard.run_setup(args(tmp_path, simulate=f, yes=True, config=str(base)), out) == 0
+    a = args(tmp_path, simulate=f, yes=True, config=str(swiss), callsign="HB9XYZ")
+    assert wizard.run_setup(a, out) == 0
+    assert cfg.load(swiss).stations == cfg.load(base).stations
+    assert "licence: {country: CH, callsign: HB9XYZ}" in swiss.read_text()
+    assert "licence" not in base.read_text()
+
+
+def test_country_that_yaml_would_read_as_false(tmp_path):
+    a = args(tmp_path, yes=True, country="no")
+    assert wizard.run_setup(a, io.StringIO()) == 0
+    assert cfg.load(tmp_path / "stations.yaml").sections["licence"] == {"country": "NO"}
+
+
+def test_unknown_country_or_call_writes_nothing(tmp_path):
+    for bad in ({"country": "XY"}, {"callsign": "nonsense"}):
+        out = io.StringIO()
+        assert wizard.run_setup(args(tmp_path, yes=True, **bad), out) == 2
+        assert "error:" in out.getvalue()
+    assert not (tmp_path / "stations.yaml").exists()
+
+
 def test_setup_explicit_local_drivers(tmp_path, monkeypatch):
     from sdrbox import cli, inventory
 

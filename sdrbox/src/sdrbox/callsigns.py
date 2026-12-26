@@ -1,7 +1,8 @@
 """Callsign log: every station heard by callsign, across decoders.
 
 One row per callsign with when it was first and last heard, how often,
-by which sdrbox stations, its country (from the callsign prefix), where it
+by which sdrbox stations, its country (from the callsign prefix, see
+callprefixes.py: F/HB9XYZ is in France with a Swiss licence), where it
 last said it was and how far that is, and your own note. Sources:
 
     APRS   every packet Dire Wolf decoded (message store, kind aprs)
@@ -32,202 +33,11 @@ import time
 from pathlib import Path
 from typing import Any
 
+from . import callprefixes
 from .sensors import window_seconds
 
-HAM = re.compile(r"^(?:[A-Z0-9]{1,3}/)?[A-Z0-9]{0,2}[A-Z][0-9]{1,2}[A-Z]{1,4}(?:/[A-Z0-9]{1,4})?$")
+HAM = re.compile(r"^(?:[A-Z0-9]{1,4}/)?[A-Z0-9]{0,2}[A-Z][0-9]{1,2}[A-Z]{1,4}(?:/[A-Z0-9]{1,4})?$")
 PORTABLE = {"P", "M", "MM", "AM", "QRP", "A", "R"}
-
-# ITU prefixes of the countries most heard from central Europe, longest match wins.
-PREFIXES: dict[str, str] = {
-    "HB0": "Liechtenstein",
-    "HB": "Switzerland",
-    "F": "France",
-    "TK": "Corsica",
-    "TM": "France",
-    "D": "Germany",
-    "I": "Italy",
-    "IS0": "Sardinia",
-    "OE": "Austria",
-    "G": "England",
-    "M": "England",
-    "2E": "England",
-    "GM": "Scotland",
-    "MM": "Scotland",
-    "GW": "Wales",
-    "MW": "Wales",
-    "GI": "Northern Ireland",
-    "MI": "Northern Ireland",
-    "EI": "Ireland",
-    "ON": "Belgium",
-    "OO": "Belgium",
-    "OP": "Belgium",
-    "OQ": "Belgium",
-    "OR": "Belgium",
-    "OS": "Belgium",
-    "OT": "Belgium",
-    "PA": "Netherlands",
-    "PB": "Netherlands",
-    "PC": "Netherlands",
-    "PD": "Netherlands",
-    "PE": "Netherlands",
-    "PF": "Netherlands",
-    "PG": "Netherlands",
-    "PH": "Netherlands",
-    "PI": "Netherlands",
-    "LX": "Luxembourg",
-    "EA": "Spain",
-    "EB": "Spain",
-    "EC": "Spain",
-    "ED": "Spain",
-    "EE": "Spain",
-    "EF": "Spain",
-    "EG": "Spain",
-    "EH": "Spain",
-    "CT": "Portugal",
-    "CS": "Portugal",
-    "SM": "Sweden",
-    "SA": "Sweden",
-    "SB": "Sweden",
-    "SK": "Sweden",
-    "SL": "Sweden",
-    "LA": "Norway",
-    "LB": "Norway",
-    "LC": "Norway",
-    "LD": "Norway",
-    "LE": "Norway",
-    "OH": "Finland",
-    "OG": "Finland",
-    "OZ": "Denmark",
-    "OU": "Denmark",
-    "OV": "Denmark",
-    "SP": "Poland",
-    "SN": "Poland",
-    "SO": "Poland",
-    "SQ": "Poland",
-    "SR": "Poland",
-    "3Z": "Poland",
-    "OK": "Czechia",
-    "OL": "Czechia",
-    "OM": "Slovakia",
-    "HA": "Hungary",
-    "HG": "Hungary",
-    "S5": "Slovenia",
-    "9A": "Croatia",
-    "E7": "Bosnia and Herzegovina",
-    "YU": "Serbia",
-    "YT": "Serbia",
-    "4O": "Montenegro",
-    "Z3": "North Macedonia",
-    "ZA": "Albania",
-    "YO": "Romania",
-    "YP": "Romania",
-    "YQ": "Romania",
-    "YR": "Romania",
-    "LZ": "Bulgaria",
-    "SV": "Greece",
-    "SX": "Greece",
-    "SY": "Greece",
-    "SZ": "Greece",
-    "TA": "Turkey",
-    "TC": "Turkey",
-    "YM": "Turkey",
-    "UR": "Ukraine",
-    "US": "Ukraine",
-    "UT": "Ukraine",
-    "UX": "Ukraine",
-    "EM": "Ukraine",
-    "EO": "Ukraine",
-    "R": "Russia",
-    "UA": "Russia",
-    "EW": "Belarus",
-    "ES": "Estonia",
-    "YL": "Latvia",
-    "LY": "Lithuania",
-    "ER": "Moldova",
-    "3A": "Monaco",
-    "T7": "San Marino",
-    "HV": "Vatican",
-    "C3": "Andorra",
-    "9H": "Malta",
-    "5B": "Cyprus",
-    "TF": "Iceland",
-    "OY": "Faroe Islands",
-    "OX": "Greenland",
-    "K": "USA",
-    "N": "USA",
-    "W": "USA",
-    "AA": "USA",
-    "AB": "USA",
-    "AC": "USA",
-    "AD": "USA",
-    "AE": "USA",
-    "AF": "USA",
-    "AG": "USA",
-    "AI": "USA",
-    "AJ": "USA",
-    "AK": "USA",
-    "KL": "Alaska",
-    "KH6": "Hawaii",
-    "VE": "Canada",
-    "VA": "Canada",
-    "VO": "Canada",
-    "VY": "Canada",
-    "XE": "Mexico",
-    "PY": "Brazil",
-    "PP": "Brazil",
-    "PQ": "Brazil",
-    "PR": "Brazil",
-    "PS": "Brazil",
-    "PT": "Brazil",
-    "PU": "Brazil",
-    "LU": "Argentina",
-    "CE": "Chile",
-    "CX": "Uruguay",
-    "ZS": "South Africa",
-    "CN": "Morocco",
-    "7X": "Algeria",
-    "3V": "Tunisia",
-    "SU": "Egypt",
-    "4X": "Israel",
-    "4Z": "Israel",
-    "A6": "United Arab Emirates",
-    "VU": "India",
-    "JA": "Japan",
-    "JE": "Japan",
-    "JF": "Japan",
-    "JG": "Japan",
-    "JH": "Japan",
-    "JI": "Japan",
-    "JJ": "Japan",
-    "JK": "Japan",
-    "JL": "Japan",
-    "JM": "Japan",
-    "JN": "Japan",
-    "JO": "Japan",
-    "JP": "Japan",
-    "JQ": "Japan",
-    "JR": "Japan",
-    "JS": "Japan",
-    "7J": "Japan",
-    "7K": "Japan",
-    "7L": "Japan",
-    "7M": "Japan",
-    "7N": "Japan",
-    "HL": "South Korea",
-    "DS": "South Korea",
-    "B": "China",
-    "BV": "Taiwan",
-    "VR": "Hong Kong",
-    "HS": "Thailand",
-    "9V": "Singapore",
-    "9M": "Malaysia",
-    "YB": "Indonesia",
-    "DU": "Philippines",
-    "VK": "Australia",
-    "ZL": "New Zealand",
-}
-# D is Germany only for DA..DR; DS/DT are South Korea.
-_NOT_GERMANY = ("DS", "DT", "DU", "DV", "DW", "DX", "DY", "DZ")
 
 
 def base_call(call: str) -> str:
@@ -235,12 +45,29 @@ def base_call(call: str) -> str:
     return call.split("-", 1)[0].upper()
 
 
-def home_part(call: str) -> str:
-    """The part of F/HB9XYZ/P that says where: the prefix when one is given."""
-    parts = [p for p in base_call(call).split("/") if p and p not in PORTABLE and not p.isdigit()]
+def split_call(call: str) -> tuple[str, str | None]:
+    """(call the licence is for, call or prefix that says where the station is).
+
+    A visitor puts the prefix of the country visited in front (F/HB9XYZ, the
+    CEPT form) or behind (HB9XYZ/VE3). /P, /M, /QRP or a digit behind the call
+    change nothing, and /MM (at sea) and /AM (in the air) are in no country:
+    then the second value is None. In front of a call, M and MM are England
+    and Scotland.
+    """
+    parts = [p for p in base_call(call).split("/") if p]
     if not parts:
-        return base_call(call)
-    return min(parts, key=len) if len(parts) > 1 else parts[0]
+        return "", None
+    behind = [p for p in parts[1:] if p not in PORTABLE and not p.isdigit()]
+    if not behind:
+        return parts[0], None if {"MM", "AM"} & set(parts[1:]) else parts[0]
+    a, b = parts[0], behind[0]
+    # The visited prefix is the shorter part. VP2E/W1A is the exception: VP2E
+    # looks like a call and is longer, but it is a known prefix.
+    if (a in callprefixes.AREAS) == (b in callprefixes.AREAS):
+        front = len(a) <= len(b)
+    else:
+        front = a in callprefixes.AREAS
+    return (b, a) if front else (a, b)
 
 
 def is_ham(call: str) -> bool:
@@ -248,14 +75,33 @@ def is_ham(call: str) -> bool:
 
 
 def country(call: str) -> str | None:
-    part = home_part(call)
-    for n in range(min(len(part), 4), 0, -1):
-        hit = PREFIXES.get(part[:n])
-        if hit:
-            if hit == "Germany" and part[:2] in _NOT_GERMANY:
-                continue
-            return hit
-    return None
+    """The name of the country the station is in; at sea, that of its licence."""
+    home, place = split_call(call)
+    hit = callprefixes.lookup(place or home)
+    return hit[1] if hit else None
+
+
+def station_in(call: str) -> str | None:
+    """ISO code of the country the call says the station is in: FR for F/HB9XYZ."""
+    place = split_call(call)[1]
+    hit = callprefixes.lookup(place) if place else None
+    return hit[0] if hit else None
+
+
+def licensed_in(call: str) -> str | None:
+    """ISO code of the country that gave the operator the call: CH for F/HB9XYZ."""
+    hit = callprefixes.lookup(split_call(call)[0])
+    return hit[0] if hit else None
+
+
+def licence_country(call: str) -> str | None:
+    """What to write in `licence: country` for this call, as a suggestion.
+
+    The same as licensed_in, but with the country whose rules apply where a
+    place has none of its own: US for KP4ABC, GB for GM0ABC and MD0ABC.
+    """
+    iso = licensed_in(call)
+    return callprefixes.LICENSED_BY.get(iso, iso) if iso else None
 
 
 def km_between(a: tuple[float, float], b: tuple[float, float]) -> float:
@@ -390,6 +236,8 @@ class Callsigns:
                 base=base_call(call),
                 ham=ham,
                 country=country(call) if ham else None,
+                iso=station_in(call) if ham else None,
+                licensed_in=licensed_in(call) if ham else None,
                 note=n.get("note", ""),
                 star=bool(n.get("star")),
             )
@@ -447,6 +295,8 @@ class Callsigns:
             "base": base_call(call),
             "ham": is_ham(call),
             "country": country(call) if is_ham(call) else None,
+            "iso": station_in(call) if is_ham(call) else None,
+            "licensed_in": licensed_in(call) if is_ham(call) else None,
             "note": n.get("note", ""),
             "star": bool(n.get("star")),
             "items": items[:limit],

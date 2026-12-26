@@ -100,6 +100,7 @@ openwebrx:
     #   aviation:  hf-aero airband airband-high acars adsb     marine: marine
     #   pmr:       cb pmr446                       ism: ism433 ism868 ism2400 ism5800
     #   satellite: wxsat 2m-sat 70cm-sat lband-wx  utility: from regions (radiosonde, dcf77)
+    # (the plan of Europe and Africa; `regions:` below changes it elsewhere)
     # Change one field of one:
     2m: {start_freq: 145.6M}
     # or add your own (group: puts it in a group, so [all] and [ham] include it):
@@ -108,10 +109,12 @@ openwebrx:
 
 # Countries this box listens in (several at once, receive only): extra
 # OpenWebRX+ profiles, suggested stations and receive rules. `sdrbox regions`
-# lists them; add your own in /etc/sdrbox/regions/. TX limits are not changed:
-# they follow the licence country (/etc/sdrdsp/tx-bands.toml).
+# lists them; add your own in /etc/sdrbox/regions/. The first one decides the
+# band plan: ITU2 for the Americas, ITU3 for Asia and the Pacific (docs/regions.md).
 regions: [CH, FR]
-# licence: {country: CH, callsign: HB9GUS}
+# Who transmits: any ISO country code. TX limits follow the licence and the
+# country the station stands in, not `regions:`. `sdrbox setup --callsign` writes both.
+# licence: {country: CH, callsign: HB9XYZ}
 
 # Radios that a transmission nearby could hurt are paused while sdrdsp
 # tx-test runs (sdrbox asks nothing of you; see docs/rf-frontend.md).

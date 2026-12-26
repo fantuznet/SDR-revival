@@ -34,6 +34,7 @@ import contextlib
 import json
 import math
 import re
+import sys
 import time
 import urllib.request
 from collections.abc import Callable
@@ -692,8 +693,11 @@ def summary(
     now: datetime,
     status: dict | None = None,
     observatory: str | None = None,
+    country: str | None = None,
 ) -> dict:
-    """Everything the panel shows, from parsed cached bodies `raw` (see load())."""
+    """Everything the panel shows, from parsed cached bodies `raw` (see load()).
+
+    country: whose bands the outlook covers (windows.country_bands)."""
     from .propagation import hf, windows
 
     status = status or {}
@@ -769,7 +773,8 @@ def summary(
         xray=[(_t(t), f) for t, f in xray.get("series", [])],
         fof2=measured,
     )
-    plan = windows.plan(lat, lon, now, 24, cond)
+    here = windows.country_bands(country)
+    plan = windows.plan(lat, lon, now, 24, cond, here.bands)
     bands = list(dict.fromkeys(w.band for w in plan))
     hours = sorted({w.time for w in plan})
     grid = {b: [None] * len(hours) for b in bands}
@@ -778,7 +783,7 @@ def summary(
         grid[w.band][hours.index(w.time)] = w.score
         if w.time == hours[0]:
             reasons[w.band] = {"modes": w.modes, "why": w.reasons}
-    kinds = {b.name: b.kind for b in windows.load_bands()}
+    by_name = {b.name: b for b in here.bands}
     kp_cur = kp_now if kp_now is not None else 2.0
     xr_cur = xray.get("flux") or 1e-7
     muf = []
@@ -794,7 +799,11 @@ def summary(
         )
     out["bands"] = {
         "hours": [h.isoformat() for h in hours],
-        "rows": [{"band": b, "kind": kinds.get(b, ""), "scores": grid[b]} for b in bands],
+        "rows": [
+            {"band": b, "kind": by_name[b].kind, "scores": grid[b], "edges": _edges(by_name[b])}
+            for b in bands
+        ],
+        **here.as_dict(),
         "now": reasons,
         "muf": muf,
         "fof2_mhz": round(measured, 2)
@@ -814,6 +823,11 @@ def summary(
     out["geomag"] = geomag_summary(raw, lat, lon, now, observatory, alt)
     out["warnings"] = _warnings(out, now)
     return out
+
+
+def _edges(band) -> str:
+    """Such as "7-7.2 MHz", or every piece of a band that a country opens in pieces."""
+    return ", ".join(f"{lo:.7g}-{hi:.7g}" for lo, hi in band.edges_mhz) + " MHz"
 
 
 def geomag_summary(
@@ -931,6 +945,7 @@ def build(
     get: Callable[[str], str] | None = None,
     now: datetime | None = None,
     observatory: str | None = None,
+    country: str | None = None,
 ) -> dict:
     cache = Cache(cache_dir)
     now = now or datetime.now(UTC)
@@ -946,7 +961,7 @@ def build(
             if key is not None and e.get("key") != key:
                 e = {}
             status[n] = {"fetched": e.get("fetched"), "error": e.get("error")}
-    out = summary(load(cache, lat, lon, observatory), lat, lon, now, status, observatory)
+    out = summary(load(cache, lat, lon, observatory), lat, lon, now, status, observatory, country)
     out["offline"] = offline
     out["cache"] = str(cache.folder)
     return out
@@ -1002,6 +1017,9 @@ def text_report(s: dict) -> str:
         if r["scores"] and r["scores"][0] is not None
     )
     lines.append(now_row)
+    if b.get("country"):
+        lines.append(f"  Bands as in {b['rules']}")
+        lines += [f"  ~ {note}" for note in b["notes"]]
     sun = s["sun"]
     lines.append(
         f"  Sun {sun['elevation']}° ({sun['state']}); next: "
@@ -1066,6 +1084,8 @@ def text_report(s: dict) -> str:
 
 
 def add_parser(sub) -> None:
+    from . import site
+
     p = sub.add_parser(
         "spacewx",
         help="space weather, band outlook, sun times and aurora odds for hams",
@@ -1084,6 +1104,7 @@ def add_parser(sub) -> None:
         help="INTERMAGNET observatory code for the local magnetometer (default: nearest,"
         " or $SDRDSP_MAGOBS)",
     )
+    p.add_argument("--country", metavar="CODE", help=site.COUNTRY_HELP)
     p.set_defaults(fn=run_cli)
 
 
@@ -1101,12 +1122,19 @@ def default_observatory(explicit: str | None = None) -> str | None:
 
 def run_cli(args) -> int:
     from . import site
+    from .propagation import windows
 
     lat, lon = site.resolve(args.lat, args.lon)
     get = fixture_getter(args.from_dir) if args.from_dir else None
+    country = args.country or site.country()
+    try:
+        windows.country_bands(country)
+    except ValueError as exc:
+        print(f"--country: {exc}", file=sys.stderr)
+        return 2
     s = build(
         lat, lon, default_cache(args.cache), args.offline, args.force, get,
-        observatory=default_observatory(args.observatory),
+        observatory=default_observatory(args.observatory), country=country,
     )  # fmt: skip
     if args.json:
         print(json.dumps(tidy(s), indent=2, ensure_ascii=False))

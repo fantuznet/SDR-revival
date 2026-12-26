@@ -447,8 +447,9 @@ names or hides one.
 The **Callsign log** lists every callsign the box heard: APRS packets from
 the message log (Dire Wolf stations) and WSPR spots from the radio log's
 `ALL_WSPR.TXT` (`--wspr-log`). One row per callsign with its country (from
-the prefix: `HB9` Switzerland, `F` France, `F/HB9XYZ` France...), when it
-was last and first heard, how often, by which station, how far away its
+the prefix, for every country the ITU gives call signs to: `HB9` Switzerland,
+`JA` Japan; a visitor such as `F/HB9XYZ` shows as France with a licence from
+`CH`), when it was last and first heard, how often, by which station, how far away its
 last position was (with `sdrbox serve --radio-home lat:lon`), its last
 message and the digipeater it came through, or for WSPR its locator, best
 SNR and bands. APRS objects and tactical names (`WIDE1`, `RELAY`, `BEACON`)

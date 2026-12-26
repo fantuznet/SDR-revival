@@ -1,0 +1,46 @@
+# Germany. Receive presets, extra OpenWebRX+ profiles and notes for sdrbox.
+# Notes are a summary to point you to the rules, not legal advice; the
+# regulator's pages and the law are what count.
+# Sources: TDDDG section 5 (https://www.gesetze-im-internet.de/ttdsg/__5.html);
+# Freenet: Bundesnetzagentur Vfg. 45/2025, valid to 30 September 2035; CB radio:
+# Vfg. 88/2026, valid to 31 December 2036; radiosondes: DWD, "Thema des Tages",
+# https://www.wetterdienst.de. Visitors: sdrdsp/countries/data/de.toml.
+code: DE
+name: Germany
+itu_region: 1
+iaru_region: 1
+links:
+  - [Bundesnetzagentur, regulator for radio and amateur licences, "https://www.bundesnetzagentur.de/amateurfunk"]
+  - [DARC, German amateur radio club and band plans, "https://www.darc.de"]
+notes:
+  - >-
+    Section 5 of the TDDDG says what may be listened to: messages meant for
+    you, for radio amateurs, for the general public or for no particular group
+    of people. That covers broadcast, amateur radio and CB.
+  - >-
+    Everything else (pagers, company and public-service radio, phones) may not
+    be listened to. If you hear it by accident, you may tell nobody what was
+    said, nor that you received it.
+tx: >-
+  Visitors with a CEPT licence (T/R 61-01) put DL/ in front of their call,
+  those with a CEPT novice licence DO/, for up to three months. The software
+  allows only what your home licence and Germany both allow (docs/transmit.md).
+profiles:
+  radiosonde: {name: "Radiosondes 400-406 MHz (DWD)", low: 400M, high: 406M,
+               start_freq: 403M, start_mod: nfm, tuning_step: 10000, group: utility}
+  dcf77:      {name: "DCF77 time signal 77.5 kHz (Mainflingen)", low: 70k, high: 85k,
+               start_freq: 77.5k, start_mod: am, tuning_step: 100, group: utility}
+  freenet:    {name: "Freenet 149 MHz", low: 149.01875M, high: 149.11875M,
+               start_freq: 149.025M, start_mod: nfm, tuning_step: 12500, group: pmr}
+  cb-de:      {name: "CB 27 MHz, 80 channels", low: 26.565M, high: 27.405M,
+               start_freq: 26.965M, start_mod: nfm, tuning_step: 10000, group: pmr}
+presets:
+  - {name: ADS-B aircraft, freq: 1090M, how: "decoder readsb"}
+  - {name: Radiosondes, freq: 400M-406M, how: "experiment radiosonde, profile radiosonde",
+     note: "DWD and Bundeswehr launch at 00 and 12 UTC, some places four times a day"}
+  - {name: Weather satellites (Meteor-M LRPT), freq: 137.9M, how: "recorder on a satellite schedule"}
+  - {name: Sensors on 433 and 868 MHz, freq: 433.92M, how: "decoder rtl_433"}
+  - {name: APRS, freq: 144.8M, how: "decoder direwolf"}
+  - {name: FM and DAB+ broadcast, freq: 87.5M-108M, how: "profile fm"}
+  - {name: DCF77 clock reference, freq: 77.5k, how: "profile dcf77 (SpyVerter or direct sampling)",
+     note: "carrier steered by an atomic clock"}

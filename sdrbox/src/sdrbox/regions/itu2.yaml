@@ -1,0 +1,63 @@
+# ITU Region 2: the Americas, Greenland and Hawaii. Not a country: what is
+# different there from sdrbox's built-in profiles, which are the plan of
+# Region 1. It is used by itself for a station in Region 2, under the regions
+# named in the stations file. For a country without a file of its own, name it:
+# `regions: [ITU2]`.
+# Sources: IARU Region 2 band plan (https://www.iaru-r2.org), ARRL band plan
+# (simplex and calling frequencies), sigidwiki (APRS by country, ACARS).
+# National limits differ and count: this is a plan for listening.
+code: ITU2
+name: The Americas (ITU Region 2)
+itu_region: 2
+iaru_region: 2
+links:
+  - [IARU Region 2, band plan and national associations, "https://www.iaru-r2.org"]
+notes:
+  - >-
+    This is only the band plan. What may be received and passed on (pagers,
+    company and public-service radio) is a matter of the country you are in:
+    ask its regulator.
+tx: >-
+  The software allows only what your home licence and the country you stand in
+  both allow. Without data for a country it uses the amateur bands of ITU
+  Region 2, which your national rules may narrow (docs/transmit.md).
+# No long-wave broadcast, no 4 m, PMR446 or 868 MHz devices, no DAB, and
+# 3.9-4.0 MHz is an amateur band.
+without: [lw, 75m, 4m, dab, pmr446, ism868]
+aprs: {default: 144.39M, AR: 144.93M, UY: 144.93M, BR: 145.57M}
+profiles:
+  mw:       {low: 530k, high: 1700k, start_freq: 1000k, tuning_step: 10000}
+  160m:     {low: 1.8M}
+  80m:      {name: "80 m / 75 m", high: 4.0M, start_freq: 3.85M}
+  40m:      {high: 7.3M, start_freq: 7.2M}
+  41m:      {low: 7.3M, start_freq: 7.35M}
+  6m:       {high: 54M, start_freq: 50.125M}
+  airband:      {tuning_step: 25000}
+  airband-high: {tuning_step: 25000}
+  acars:    {start_freq: 131.55M}
+  2m:       {high: 148M, start_freq: 146.52M, tuning_step: 5000}
+  2m-ssb:   {start_freq: 144.2M}
+  1.25m:    {name: "1.25 m", low: 220M, high: 225M, start_freq: 223.5M, start_mod: nfm,
+             tuning_step: 5000, group: ham}
+  70cm:     {low: 420M, high: 450M, start_freq: 446M}
+  70cm-rpt: {name: "70 cm repeaters 440-450", low: 440M, high: 450M, start_freq: 443M}
+  33cm:     {name: "33 cm", low: 902M, high: 928M, start_freq: 927.5M, start_mod: nfm,
+             tuning_step: 12500, group: ham}
+  ism915:   {name: "ISM / LoRa 902-928 MHz", low: 902M, high: 928M, start_freq: 915M,
+             start_mod: nfm, tuning_step: 25000, group: ism}
+  23cm:     {start_freq: 1294.5M}
+  9cm:      {name: "9 cm 3300-3500", low: 3300M, high: 3500M}
+  6cm:      {name: "5 cm 5650-5925", high: 5925M}
+features:
+  ism868:     {id: ism915, label: "ISM sensors 915 MHz (rtl_433)", freq: 915M}
+  hunt-868:   {id: hunt-915, label: "Burst hunter 915 MHz (gadget hunt)", freq: 915M,
+               fields: {band: "915"}}
+  watch-2m:   {label: "Watch 2 m calling 146.520 MHz (signal events)", freq: 146.52M}
+  watch-70cm: {label: "Watch 70 cm calling 446.000 MHz (signal events)", freq: 446M}
+  acars:      {label: "Aircraft messages (ACARS 130.0-131.6 MHz, acarsdec)", freq: 131.55M,
+               fields: {channels: [130.025M, 130.45M, 131.125M, 131.55M]}}
+presets:
+  - {name: ADS-B aircraft, freq: 1090M, how: "decoder readsb"}
+  - {name: APRS, freq: 144.39M, how: "decoder direwolf",
+     note: "144.930 MHz in Argentina and Uruguay, 145.570 MHz in Brazil"}
+  - {name: Sensors on 433 and 915 MHz, freq: 433.92M, how: "decoder rtl_433"}
