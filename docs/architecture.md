@@ -217,7 +217,11 @@ real radios the slice heard 155 messages in six minutes on an Airspy R2 where
 the whole band gave 72, and 87 in 12 minutes on a HackRF One where it gave 10 in
 six. Two cases keep the wide view: a station with `rate:` (`rate: 2.5M` hears sensors
 spread over the whole band), and a computer without GNU Radio, where rtl_433
-opens the radio itself and the log says so. On Windows the
+opens the radio itself and the log says so. On a HackRF avoid both: the constant at its
+centre, 25 dB above the noise of the slice at LNA 32 and VGA 32, then lies in the band
+rtl_433 listens to. Right on it a HackRF One heard 2 messages in 85 seconds, and 9 to 12
+from beside it, where the slice is taken
+([measured](https://github.com/fantuznet/SDR-revival/issues/268)). On Windows the
 samples reach rtl_433 and AIS-catcher through a named pipe
 ([windows.md](windows.md#samples-for-the-decoders)).
 

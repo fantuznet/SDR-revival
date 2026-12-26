@@ -26,7 +26,8 @@ otherwise.
    [why the signal is moved](#why-the-signal-is-moved-to-the-middle).
 2. SatDump decodes that and writes its pictures.
 3. The pass appears in the panel with its highest elevation, the number of frames
-   and the pictures. The most finished picture opens first.
+   and the pictures. The most finished picture opens first, with the
+   north on top.
 
 One pass is decoded at a time, at the lowest priority for processor and disk, so
 that running receivers do not suffer. On an Intel i5 from 2012 a pass of 13 minutes
@@ -161,8 +162,10 @@ A second pass of the same day, highest 88°, gave 2483, 2359 and 2622 frames at 
   tried, and so is the 80 kBd mode (`pipeline: meteor_m2-x_lrpt_80k`).
 - Following the signal needs one that is clear for 3 seconds. A steady interference line in
   the channel can be taken for it when the satellite is weak.
-- A pass towards the north gives pictures that are upside down
-  ([issue 406](https://github.com/fantuznet/SDR-revival/issues/406)).
+- SatDump writes the first line it received on top, so the files of a pass towards the
+  north are upside down. The dashboard turns those pictures, also for **Full size**. It
+  knows the direction from the orbit, so not for a pass decoded with
+  `sdrbox satpictures decode` or before the box could do this.
 - The pictures show the region around the box. Think of that before you publish them.
 - SatDump can also decode during the pass, with its own
   [autotrack](https://docs.satdump.org/autotrack.html). sdrbox records first, so a
