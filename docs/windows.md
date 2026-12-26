@@ -202,14 +202,19 @@ receivers work as usual.
   may be 2.4M to 12M; without it each radio uses a rate that suits it.
 - Several stations do not merge into one Beast stream for tar1090 or a feeder.
   The box's own map shows them together.
-- It leaves out what readsb also does: Mode A/C, MLAT, TIS-B details, two
-  repaired bits in one frame.
+- It leaves out what readsb also does: Mode A/C, MLAT, TIS-B details.
+- Weak messages arrive with a few wrong bits. It looks for them among the bits where
+  pulse and pause were almost equal, and repairs up to three. What such a message says
+  counts only if it fits the aircraft: the address must be known or come twice, and the
+  altitude and position must be near the last ones.
+- An aircraft is shown from its second message on, as with readsb.
 
-On made-up signals at 2.4 MS/s it read as many frames as dump1090-mutability 1.15
-(345 against 326 of 400 at 13 dB over the noise, 65 against 66 at 10 dB), and none
-in noise alone. It has not met real aircraft yet
-([#336](https://github.com/fantuznet/SDR-revival/issues/336)). On Linux readsb
-stays the decoder. By hand, on any system:
+On made-up signals at 2.4 MS/s it read more frames than dump1090-mutability 1.15 with
+`--fix`: of 400 each, 395 against 366 at 13 dB over the noise, 314 against 193 at 11 dB
+and 177 against 68 at 10 dB. In three minutes of noise and other pulses it showed no
+aircraft. Its first real aircraft came on 2026-12-26
+([#336](https://github.com/fantuznet/SDR-revival/issues/336)); a comparison on real
+signals is still to do. On Linux readsb stays the decoder. By hand, on any system:
 
 ```text
 sdrdsp adsb rtlsdr                       what the radio hears, listed on Ctrl-C

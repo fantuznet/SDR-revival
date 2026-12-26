@@ -81,12 +81,13 @@ def test_frames_across_two_blocks_are_not_lost():
         assert set(got) == whole and len(got) == len(whole)
 
 
-def test_weak_frames():
-    # A peak 13 dB over the noise of 2.4 MHz: dump1090 (mutability 1.15, --fix)
-    # hears 4 of 5 of these, this receiver as many.
+@pytest.mark.parametrize(("snr_db", "share"), [(13, 0.93), (11, 0.7)])
+def test_weak_frames(snr_db, share):
+    # A peak 13 dB over the noise of 2.4 MHz: dump1090 (mutability 1.15, --fix) hears
+    # 4 of 5 of these. Without the repair of unsure bits it was 0.78 and 0.32 here.
     frames = [modes.encode_position(0x400000 + i, 47, 8, 30000, i % 2) for i in range(200)]
-    got = {f.msg for _, f in receive(signal(frames, seconds=2, snr_db=13))}
-    assert got <= set(frames) and len(got) > 0.7 * len(frames)
+    got = {f.msg for _, f in receive(signal(frames, seconds=2, snr_db=snr_db))}
+    assert got <= set(frames) and len(got) > share * len(frames)
 
 
 def test_noise_is_no_aircraft():
@@ -102,9 +103,40 @@ def test_one_wrong_bit_is_repaired_but_starts_no_aircraft():
     sky = adsb.Sky()
     sky.add(t, frame)
     assert not sky.aircraft
-    sky.add(t, adsb.Frame(0, good, 0.1, modes.crc24(b"") or 0x4B1800))
+    sky.add(t, adsb.Frame(0, good, 0.1, 0x4B1800))
     sky.add(t, frame)
     assert sky.aircraft[0x4B1800].messages == 2
+
+
+def test_two_repaired_frames_with_one_address_start_an_aircraft():
+    def frame(address):
+        return adsb.Frame(0, modes.encode_position(address, 47, 8, 30000, 0), 0.1, address, 2)
+
+    sky = adsb.Sky()
+    for t, address in ((0, 0x4B1800), (1, 0x4B1801), (90, 0x4B1801), (91, 0x4B1802)):
+        sky.add(t, frame(address))
+    assert not sky.aircraft  # another address each time, or too long ago
+    sky.add(100, frame(0x4B1802))
+    assert list(sky.aircraft) == [0x4B1802]
+
+
+def test_a_wrong_repair_moves_no_aircraft():
+    def frame(lat, feet, odd, repaired):
+        msg = modes.encode_position(0x4B1800, lat, 8.0, feet, odd)
+        return adsb.Frame(0, msg, 0.1, 0x4B1800, repaired)
+
+    sky = adsb.Sky()
+    row = lambda t: sky.report(t, t)["aircraft"][0]  # noqa: E731
+    sky.add(0.0, frame(47.0, 30000, 0, 0))
+    sky.add(0.5, frame(47.0, 30000, 1, 0))
+    sky.add(1.0, frame(47.0, 12000, 0, 2))
+    assert row(1.0)["alt_baro"] == 30000 and row(1.0)["messages"] == 2
+    sky.add(1.5, frame(47.3, 30000, 0, 2))
+    assert row(1.5)["lat"] == pytest.approx(47.0, abs=1e-3)
+    sky.add(2.0, frame(47.002, 30100, 0, 2))  # a right one
+    assert row(2.0)["lat"] == pytest.approx(47.002, abs=1e-3) and row(2.0)["alt_baro"] == 30100
+    sky.add(2.5, frame(47.3, 12000, 0, 0))  # a whole frame is believed
+    assert row(2.5)["lat"] == pytest.approx(47.3, abs=1e-3) and row(2.5)["alt_baro"] == 12000
 
 
 def test_answers_to_radars_need_a_known_address():

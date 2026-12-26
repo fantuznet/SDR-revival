@@ -11,6 +11,14 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 ## [Unreleased]
 
+### Changed
+
+- **Windows: aircraft from weaker signals.** `sdrdsp adsb` repairs up to three wrong bits,
+  chosen among those it was least sure of, and reads each message at three moments. On
+  made-up signals it reads 314 of 400 messages at 11 dB over the noise, where it read 129
+  and dump1090-mutability reads 193. A repaired message must fit what is known of the
+  aircraft ([docs/windows.md](docs/windows.md#aircraft)).
+
 ### Fixed
 
 - **Windows: recorder stations work.** `run: recorder` called a Linux script that the
