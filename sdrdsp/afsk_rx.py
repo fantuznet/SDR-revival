@@ -64,6 +64,7 @@ OVERLAP_S = 3.5  # ... overlapping by more than the longest frame (2.7 s)
 MAX_SECONDS = 3600.0
 
 _CALL = re.compile(r"^[A-Z0-9]{1,6}$")
+NAME = re.compile(r"^[!-~]{1,6}$")  # satellites also send names such as GS-H20
 
 
 def _crc_table() -> list[int]:
@@ -89,9 +90,9 @@ def crc_register(data: bytes, crc: int = 0xFFFF) -> int:
 # -- AX.25 ----------------------------------------------------------------
 
 
-def ax25_decode(body: bytes) -> dict | None:
+def ax25_decode(body: bytes, names: re.Pattern = _CALL) -> dict | None:
     """An AX.25 frame (no FCS) to {src, dst, path, control, pid, info, ui,
-    tnc2}, or None when its addresses are not valid callsigns."""
+    tnc2}, or None when its addresses are not valid callsigns (`names`)."""
     addrs: list[tuple[str, bool]] = []
     i = 0
     while True:
@@ -101,7 +102,7 @@ def ax25_decode(body: bytes) -> dict | None:
         if any(c & 1 for c in a[:6]):
             return None
         name = "".join(chr(c >> 1) for c in a[:6]).rstrip(" ")
-        if not _CALL.match(name):
+        if not names.match(name):
             return None
         ssid = (a[6] >> 1) & 0x0F
         addrs.append((f"{name}-{ssid}" if ssid else name, bool(a[6] & 0x80)))
@@ -157,16 +158,22 @@ def _flip(chunk: str, at: list[int]) -> str:
     return "".join(s)
 
 
-def hdlc_frames(bits, margin=None, times=None, repair: bool = True) -> list[dict]:
+def flags(bits: str) -> list[int]:
+    """Where every flag (01111110) in a string of bits begins."""
+    return [m.start() for m in re.finditer("(?=01111110)", bits)]
+
+
+def hdlc_frames(
+    bits, margin=None, times=None, repair: bool = True, names: re.Pattern = _CALL
+) -> list[dict]:
     """Frames between flags: [{frame (no FCS), repaired (bits changed), time}].
 
     margin: how clearly each bit was read (lower = weaker); a frame that fails
     the check is retried with its weakest bits changed (no margin: no
     repair). times: the time of each bit."""
     s = bits if isinstance(bits, str) else "".join("1" if b else "0" for b in bits)
-    flags = [m.start() for m in re.finditer("(?=01111110)", s)]
     out = []
-    for a, b in itertools.pairwise(flags):
+    for a, b in itertools.pairwise(flags(s)):
         lo, hi = a + 8, b
         if not MIN_FRAME * 8 <= hi - lo <= MAX_FRAME * 8 * 6 // 5 + 8:
             continue
@@ -177,11 +184,11 @@ def hdlc_frames(bits, margin=None, times=None, repair: bool = True) -> list[dict
             cand = np.argsort(seg, kind="stable")[:REPAIR_CANDIDATES].tolist()
             for flips in [[i] for i in cand] + [[i, i + 1] for i in cand if i + 1 < hi - lo]:
                 data = _frame_bytes(_flip(chunk, flips))
-                if data is not None and ax25_decode(data[:-2]) is not None:
+                if data is not None and ax25_decode(data[:-2], names) is not None:
                     fixed = len(flips)
                     break
                 data = None
-        if data is None or ax25_decode(data[:-2]) is None:
+        if data is None or ax25_decode(data[:-2], names) is None:
             continue
         t = float(times[lo]) if times is not None and lo < len(times) else None
         out.append({"frame": data[:-2], "repaired": fixed, "time": t})
