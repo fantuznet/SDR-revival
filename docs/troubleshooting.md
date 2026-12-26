@@ -85,7 +85,9 @@ the container is from before these folders were shared: run
 
 `02-check-devices.sh all --together` fails, `sdrbox bench --together` shows
 dropped samples, the health log warns about "dropped samples" or "kernel
-errors", or OpenWebRX+ shows gaps ([monitoring.md](monitoring.md)).
+errors", the live spectrum says "The radio is losing samples", or OpenWebRX+
+shows gaps. [monitoring.md](monitoring.md#lost-samples) says what the numbers
+mean for each radio.
 
 - USB bandwidth: `lsusb -t` shows which controller each radio is on. Put the
   bladeRF on a USB 3 (blue, `5000M`) port, give HackRF and Airspy their own

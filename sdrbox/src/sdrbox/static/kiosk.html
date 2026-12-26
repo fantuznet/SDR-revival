@@ -187,6 +187,7 @@
     </div>
     <div class="card" id="live-card" hidden style="margin-bottom:12px">
       <div class="head"><b>Live</b><span class="muted small" id="lv-info"></span></div>
+      <div class="small" id="lv-loss" role="status" hidden></div>
       <div class="chips" id="lv-radios"></div>
       <div class="small" id="lv-values"><span id="lv-cursor"></span><span id="lv-floor"></span></div>
       <div class="wf" id="lv-plot">
@@ -627,6 +628,16 @@ function liveStop(why) {
   for (const id of ["lv-stop", "lv-up", "lv-down"]) $(id).disabled = true;
   for (const b of $("lv-radios").querySelectorAll("button")) b.classList.remove("on");
   $("lv-info").textContent = why || "";
+  $("lv-loss").hidden = true;
+}
+// Samples the radio lost on their way here: the dashboard's Spectrum page says more.
+function liveLoss(row) {
+  const times = row.overflows || 0, seconds = row.lost_s || 0, box = $("lv-loss");
+  box.hidden = !(times || seconds) || !Number.isFinite(row.lost_first_t);
+  if (box.hidden) return;
+  const since = new Date(Date.now() - (row.t - row.lost_first_t) * 1000).toLocaleTimeString([], {hour: "2-digit", minute: "2-digit"});
+  const text = `The radio has lost samples since ${since}${seconds >= 0.05 ? `, about ${seconds.toFixed(1)} s of signal` : ""}. A lower sample rate or another USB port helps.`;
+  if (box.textContent !== text) box.textContent = text;
 }
 function liveStart(name, freq) {
   liveStop();
@@ -689,6 +700,7 @@ function liveRow(row) {
   let data;
   try { data = atob(row.data); } catch { return liveStop("invalid spectrum row"); }
   if (data.length !== LV.head.bins) return liveStop("invalid spectrum row");
+  liveLoss(row);
   const bytes = Uint8Array.from(data, (ch) => ch.charCodeAt(0)), n = bytes.length;
   const wf = $("lv-wf"), c = wf.getContext("2d");
   c.drawImage(wf, 0, 0, n, wf.height - 1, 0, 1, n, wf.height - 1);

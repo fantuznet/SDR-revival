@@ -63,8 +63,10 @@ def _settings(pairs):
     return out
 
 
-def _run(tb, seconds=None, meter=None):
-    """Run a flowgraph until it ends, Ctrl-C, or `seconds` pass."""
+def _run(tb, seconds=None, meter=None, watches=()):
+    """Run a flowgraph until it ends, Ctrl-C, or `seconds` pass. watches: of the
+    radios in it (sources.watch_losses), None for a recording."""
+    watches = [w for w in watches if w is not None]
     tb.start()
     stop = {"now": False}
     signal.signal(signal.SIGINT, lambda *_: stop.update(now=True))
@@ -87,9 +89,15 @@ def _run(tb, seconds=None, meter=None):
         now = time.monotonic() - t0
         if seconds and now >= seconds:
             break
-        if meter and now - last >= 1.0:
-            meter()
+        second = now - last >= 1.0
+        for watch in watches:  # before the meter: it ends the driver's line of "O"
+            watch.tick(tell=second)
+        if second:
             last = now
+            if meter:
+                meter()
+    for watch in watches:
+        watch.tick(last=True)
     tb.stop()
     tb.wait()
 
@@ -194,7 +202,7 @@ def cmd_rx(args):
     from . import localbands
     from .chains import MODES, Receiver
     from .sinks import audio_sink
-    from .sources import open_source
+    from .sources import open_source, watch_losses
 
     spec = parse_spec(args.device)
     freq = parse_hz(args.freq)
@@ -229,7 +237,8 @@ def cmd_rx(args):
         file=sys.stderr,
     )
     meter = _rx_meter(rx) if args.meter else None
-    _run(tb, args.seconds, _with_heartbeat([rx], meter) if args.heartbeat else meter)
+    meter = _with_heartbeat([rx], meter) if args.heartbeat else meter
+    _run(tb, args.seconds, meter, [watch_losses(tb, src)])
 
 
 def _threshold(args):
@@ -272,7 +281,7 @@ def cmd_multi(args):
     report = meter if args.meter else None
     if args.heartbeat:
         report = _with_heartbeat([r["rx"] for r in receivers], report)
-    _run(tb, args.seconds, report)
+    _run(tb, args.seconds, report, tb.watches)
 
 
 def cmd_iq(args):
@@ -282,7 +291,7 @@ def cmd_iq(args):
 
     from .chains import Channelizer
     from .sinks import fd_number, sample_fd
-    from .sources import open_source
+    from .sources import open_source, watch_losses
 
     spec = parse_spec(args.device)
     freq = parse_hz(args.freq)
@@ -311,6 +320,7 @@ def cmd_iq(args):
         chain.append(Channelizer(src.sample_rate, freq - src.center, out_rate, out_rate * 0.4))
     if args.seconds:
         chain.append(blocks.head(gr.sizeof_gr_complex, int(out_rate * args.seconds)))
+    watch = watch_losses(tb, src, chain[-1], out_rate if len(chain) > 1 else None)
     chain += [
         blocks.complex_to_interleaved_short(False, 32767.0),
         blocks.file_descriptor_sink(gr.sizeof_short, fd),
@@ -320,7 +330,7 @@ def cmd_iq(args):
         f"{src.description}\nIQ at {fmt_hz(freq)}, {out_rate / 1e3:g} kS/s ci16_le -> fd {fd}",
         file=sys.stderr,
     )
-    _run(tb, None)
+    _run(tb, None, watches=[watch])
 
 
 def cmd_record(args):
@@ -328,7 +338,7 @@ def cmd_record(args):
 
     from . import sigmf_io
     from .chains import Channelizer
-    from .sources import open_source
+    from .sources import open_source, watch_losses
 
     spec = parse_spec(args.device)
     freq = parse_hz(args.freq)
@@ -362,6 +372,7 @@ def cmd_record(args):
     chain = [last]
     if args.seconds:
         chain.append(blocks.head(gr.sizeof_gr_complex, int(rate * args.seconds)))
+    watch = watch_losses(tb, src, chain[-1], rate)
     if args.format == "ci16_le":
         chain += [
             blocks.complex_to_interleaved_short(False, 32767.0),
@@ -391,7 +402,10 @@ def cmd_record(args):
 
         emit({**info, "state": "start"})
     t0 = time.monotonic()
-    _run(tb, None)
+    _run(tb, None, watches=[watch])
+    lost = watch.loss.counts() if watch else {}
+    if watch and watch.loss.any:  # the file has no gap to see: its description has to say it
+        sigmf_io.add_fields(base, lost)
     if args.events:
         size = data.stat().st_size if data.exists() else 0
         per_sample = 4 if args.format == "ci16_le" else 8
@@ -402,6 +416,7 @@ def cmd_record(args):
                 "bytes": size,
                 "seconds": round(size / per_sample / rate, 3),
                 "wall_s": round(time.monotonic() - t0, 3),
+                **lost,
             }
         )
 

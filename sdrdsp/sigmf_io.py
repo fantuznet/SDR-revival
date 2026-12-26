@@ -77,6 +77,15 @@ def write_meta(
     return meta_path
 
 
+def add_fields(base, pairs: dict) -> None:
+    """Put more sdrbox:<key> fields into a recording's description."""
+    _, meta_path = paths(base)
+    meta = json.loads(meta_path.read_text())
+    meta["global"].update(namespaced(pairs))
+    meta["global"].setdefault("core:extensions", [EXTENSION])
+    meta_path.write_text(json.dumps(meta, indent=2) + "\n")
+
+
 def _os_name() -> str:
     try:
         for line in Path("/etc/os-release").read_text().splitlines():

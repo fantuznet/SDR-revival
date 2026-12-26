@@ -15,6 +15,11 @@ lease ("spectrum view"), so nothing else opens it meanwhile, and gives way
 at once when a station starts on that radio (or `Free` is pressed): the
 station always wins and the page says why the view stopped.
 
+A row of a radio carries what the radio lost so far (sdrdsp's streamloss.py):
+`overflows`, and after a loss `lost_s`, `lost_first_t` and `lost_last_t`. The
+status has the same for each feed, with the time of day in `lost_since` and
+`lost_last`, and the overflows count in the metrics under "spectrum view".
+
 With simulated radios (`--simulate demo`) the view shows a made-up busy band
 at the tuned frequency, also on radios whose (stand-in) station runs, so the
 dashboard and the touch kiosk can be tried without hardware. Recordings play
@@ -148,11 +153,21 @@ class Viewer:
 class Feed:
     """One running `sdrdsp spectrum` and the pages that watch it."""
 
-    def __init__(self, key: str, argv: list[str], params: dict, popen: Popen, on_exit):
+    def __init__(
+        self,
+        key: str,
+        argv: list[str],
+        params: dict,
+        popen: Popen,
+        on_exit,
+        on_lost: Callable[[int], None] = lambda count: None,
+    ):
         self.key = key
         self.argv = argv
         self.params = params
         self.on_exit = on_exit
+        self.on_lost = on_lost  # so many more overflows
+        self.lost: dict = {}
         self.header: str | None = None
         self.rows = 0
         self.started = time.time()
@@ -204,6 +219,25 @@ class Feed:
         for v in viewers:
             v.put(event, data)
 
+    def _count_lost(self, row: dict) -> None:
+        """What the radio lost so far, as the row says it: the pages read the
+        row itself, the status gets it with the time of day."""
+        count = row.get("overflows")
+        if type(count) is not int or count < 0:
+            return  # a recording or a made-up band loses nothing
+        new = count - self.lost.get("overflows", 0)
+        self.lost = {"overflows": count}
+        with contextlib.suppress(KeyError, TypeError, ValueError):
+            began = time.time() - float(row["t"])
+            self.lost = {
+                "overflows": count,
+                "lost_since": round(began + float(row["lost_first_t"]), 1),
+                "lost_last": round(began + float(row["lost_last_t"]), 1),
+                "lost_s": round(float(row.get("lost_s", 0)), 2),
+            }
+        if new > 0:
+            self.on_lost(new)
+
     def _read(self) -> None:
         last: tuple[str, str] | None = None
         try:
@@ -212,14 +246,16 @@ class Feed:
                 if not line:
                     continue
                 try:
-                    kind = json.loads(line).get("type")
+                    msg = json.loads(line)
+                    kind = msg.get("type")
                 except (ValueError, AttributeError):
                     continue
                 if kind == "start":
-                    self.header = json.dumps({**json.loads(line), **self.params})
+                    self.header = json.dumps({**msg, **self.params})
                     self._send("start", self.header)
                 elif kind == "row":
                     self.rows += 1
+                    self._count_lost(msg)
                     self._send("row", line)
                 elif kind in ("end", "error"):
                     last = (kind, line)
@@ -288,6 +324,7 @@ class Feed:
             "viewers": len(self.viewers),
             "rows": self.rows,
             "since": self.started,
+            **self.lost,
             **self.params,
         }
 
@@ -360,6 +397,11 @@ class SpectrumExtension(Extension):
         for f in feeds:
             if not f.params.get("simulated"):
                 f.stop(why or "a station started on this radio")
+
+    def _lost(self, count: int) -> None:
+        metrics = getattr(self.manager, "metrics", None)  # none with --no-metrics
+        if metrics is not None:
+            metrics.lost(OWNER, count)
 
     def _exited(self, feed: Feed, lease: Lease | None = None) -> None:
         with self._lock:
@@ -606,7 +648,7 @@ class SpectrumExtension(Extension):
                 self._exited(f, lease)
 
             try:
-                feed = Feed(key, argv, params, self.popen, exited)
+                feed = Feed(key, argv, params, self.popen, exited, self._lost)
             except OSError as exc:
                 if lease is not None:
                     self.manager.leases.release(dk, OWNER, lease)

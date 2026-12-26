@@ -440,7 +440,7 @@ def test_spectrum_auto_selects_native_airspy_rate(monkeypatch, rates, expected):
     mod = types.SimpleNamespace(Device=Airspy, SOAPY_SDR_RX=0, SOAPY_SDR_CF32="CF32")
     monkeypatch.setitem(sys.modules, "SoapySDR", mod)
     args = build_parser().parse_args(["spectrum", "--source", "airspy:serial=42", "--freq", "100M"])
-    source, header = sp.open_stream(args)
+    source, header, _loss = sp.open_stream(args)
     assert header["sample_rate"] == expected
     assert len(next(source)[1]) == args.bins * args.average
     source.close()

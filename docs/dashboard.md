@@ -272,6 +272,23 @@ row, so rows come more slowly at low sample rates.
 **auto levels** lets the colour range follow the band. Untick it and type the
 lowest and highest dB to compare two bands or antennas with the same colours.
 
+### Lost samples
+
+When the computer or the USB link cannot keep up, samples go missing on their
+way from the radio, and the picture does not show it. The panel then says so
+above the trace: how often, since when, when last, and about how many seconds
+of signal are missing. A short signal can fall into such a gap. An orange mark
+at the left edge of the waterfall shows each row with one. The line starts with
+"The radio is losing samples" while it goes on, and with "The radio lost
+samples" once 20 seconds passed without a new loss. **Start** and **Retune**
+count from 0 again.
+
+The panel names what helps: the next lower sample rate this radio has, another
+USB port on the computer itself, less work for the computer. Now and then a
+radio's driver keeps a loss quiet. The panel finds the longer ones with the
+clock and says that the driver did not report them. What the numbers mean for
+each radio is in [monitoring](monitoring.md#lost-samples).
+
 ### Levels, markers and averaging
 
 **Gain** takes a number of dB, or stays empty for the radio's automatic gain.
@@ -365,6 +382,12 @@ Decode `data` from base64 and use `min_db + byte / 255 * (max_db - min_db)`
 for each displayed bin, lowest frequency first. The colour range follows
 the band over a few seconds. Older feeds show an approximate floor from
 the displayed bins.
+
+A radio's rows also carry `overflows`, the number of times its driver
+reported lost samples since the start, and after a loss `lost_s`,
+`lost_first_t` and `lost_last_t`: how many seconds of signal are missing, and
+when the first and the last loss came, on the clock of the row's `t`. No FFT
+goes across a gap.
 
 ### Comparing noise measurements
 
@@ -1269,8 +1292,8 @@ behind a proxy that decodes `%2F`. A call has at most 20 characters.
 | `DELETE /api/stations/{name}` | delete a station |
 | `GET /api/auth`, `POST /api/login`, `POST /api/logout` | login state, log in with `{"token": ...}`, log out |
 | `GET /api/spectrum/sources` | radios (free or why not, default tuning, their stations and bands) and recordings for the live spectrum |
-| `GET /api/spectrum/stream?source=device:{name}&freq=&rate=&bins=&fps=&gain=&average=` | server-sent events `start`, `row`, `end`, `error` ([live spectrum](#live-spectrum)); `source=capture:{id}` plays a recording. `bins` is a power of two up to 16384; `gain` is `auto` or -20 to 130 dB; `average` is 1 to 32 FFTs per row (default 4). `start` carries `units` (`dBFS`), `enbw_bins`, `gain` and `average` |
-| `GET /api/spectrum` | the views running now, their pages and rows |
+| `GET /api/spectrum/stream?source=device:{name}&freq=&rate=&bins=&fps=&gain=&average=` | server-sent events `start`, `row`, `end`, `error` ([live spectrum](#live-spectrum)); `source=capture:{id}` plays a recording. `bins` is a power of two up to 16384; `gain` is `auto` or -20 to 130 dB; `average` is 1 to 32 FFTs per row (default 4). `start` carries `units` (`dBFS`), `enbw_bins`, `gain` and `average`. A radio's `row` carries `overflows` and what was [lost](#lost-samples) |
+| `GET /api/spectrum` | the views running now, their pages and rows, and for a radio `overflows`, `lost_s`, `lost_since` and `lost_last` ([lost samples](monitoring.md#lost-samples)) |
 | `GET /api/gain`; `POST /api/gain/tune`, `/pin`, `/unpin`, `/forget`, `/policy`, `/cancel` | gain stages, stored settings per radio and band, tuning, pins and the auto-tune policy ([gain](gain.md)) |
 | `GET /api/calibration` | clock history and drift per radio, antenna ranking ([calibration](calibration.md)) |
 | `POST /api/calibration/measure`, `POST /api/calibration/apply` | measure DAB or a continuous carrier, apply a verified correction with station editing enabled |

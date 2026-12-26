@@ -126,12 +126,18 @@ python3 -m sdrdsp rx airspy 145.5M nbfm --squelch -45 --out null --events signal
 - `t` counts seconds of stream, so a recording that plays faster than real
   time gives the same numbers as the live signal.
 - `record --events` prints a line when the recording starts and when it is done
-  (path, rate, length). In `multi`, a channel can set `events = "signal"` and
+  (path, rate, length, and `overflows`: how often the radio lost samples
+  meanwhile, with `lost_s` for how many seconds). In `multi`, a channel can set `events = "signal"` and
   `threshold = -50` itself; lines carry the channel name.
 
 `sdrdsp record` and `scripts/record-iq.sh` (`sdr-record`) write the same SigMF
 metadata. Use `sdr-record` for the radio's native format at full rate with
 nothing in between; use `sdrdsp record` to cut a narrow slice, or from Python.
+If the radio lost samples, `sdrdsp record` writes `sdrbox:overflows` and
+`sdrbox:lost_s` into the metadata: the recording is shorter than the time it
+took, and its later parts come too early. Every sdrdsp command that reads a
+radio says on stderr when samples are lost
+([docs/monitoring.md](../docs/monitoring.md#lost-samples)).
 
 ## Transmit tests (licensed amateurs only)
 

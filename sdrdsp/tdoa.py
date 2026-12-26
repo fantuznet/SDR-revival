@@ -54,9 +54,10 @@ from pathlib import Path
 
 import numpy as np
 
-from . import geo
+from . import geo, streamloss
 
 C = geo.C
+MAX_SILENT = 5  # reads of a second each without a sample: the radio is gone
 
 
 # ------------------------------------------------------------------ signal side
@@ -1096,15 +1097,21 @@ def capture_all(
         buf = out[name]
         barrier.wait()
         sdr.activateStream(st)
-        have = 0
+        have = silent = 0
         while have < n:
             sr = sdr.readStream(st, [buf[have:]], n - have, timeoutUs=1_000_000)
             if sr.ret > 0:
                 have += sr.ret
-            elif sr.ret == soapy.SOAPY_SDR_OVERFLOW:
+                silent = 0
+            if streamloss.told(sr) and have < n:  # behind the last sample it does not matter
                 errors.append(f"{name}: dropped samples")
                 break
-            elif sr.ret != soapy.SOAPY_SDR_TIMEOUT:
+            if sr.ret == soapy.SOAPY_SDR_TIMEOUT:
+                silent += 1
+                if silent >= MAX_SILENT:
+                    errors.append(f"{name}: the radio sends no samples")
+                    break
+            elif sr.ret < 0:
                 errors.append(f"{name}: stream error {sr.ret}")
                 break
         sdr.deactivateStream(st)

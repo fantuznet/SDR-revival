@@ -249,7 +249,7 @@ def build(cfg, events=None, accel_mode=None, *, managed=False):
     from . import accel
     from .chains import Receiver
     from .sinks import audio_sink
-    from .sources import open_source
+    from .sources import open_source, watch_losses
 
     mode = accel.resolve_mode(accel_mode or cfg.get("accel"))
     tb = gr.top_block("sdrdsp multi")
@@ -257,6 +257,7 @@ def build(cfg, events=None, accel_mode=None, *, managed=False):
     # Python block here matters: GNU Radio only keeps a C++ reference, and a
     # collected Python block crashes the scheduler.
     tb.accel = []
+    tb.watches = []  # of what each radio loses
     channels = []
     for r in cfg["receiver"]:
         if r.get("enabled", True) is False:
@@ -276,6 +277,7 @@ def build(cfg, events=None, accel_mode=None, *, managed=False):
             repeat=bool(r.get("repeat", False)),
             check_recording=managed,
         )
+        tb.watches.append(watch_losses(tb, src))
         if not r.get("channel"):
             raise ValueError(f"receiver {r.get('name', r['device'])}: no [[receiver.channel]]")
         shared = None

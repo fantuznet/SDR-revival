@@ -114,6 +114,11 @@ made-up signals only.
 | text lines only | remote-id, trunk-stats, inmarsat, wifi-census, aircraft-weather, gps-watch and sky-bingo (`json:<dir>/aircraft.json`) | the last lines received, every `--every` s |
 | not live | passive-radar (two coherent channels), crystal-tempco, sidereal, refraction (hours or days of data), johnson-noise, gain-linearity (measurement steps), fuzz (makes its own inputs) | record, then `run` |
 
+Each update of an experiment that listens to a radio's IQ carries `overflows`,
+the number of times the radio's driver reported lost samples since the start,
+and `lost_s` once signal is missing. The others say it on stderr
+([monitoring.md](monitoring.md#lost-samples)).
+
 ### Which radio runs which experiment
 
 `sdrdsp invent live-list` prints this for the radios in the box, and

@@ -32,6 +32,8 @@ from dataclasses import asdict, dataclass
 
 import numpy as np
 
+from . import streamloss
+
 KEEP_MAX = 1 << 22  # samples kept for analysis (32 MB as complex64)
 NFFT_MAX = 1 << 20
 WARMUP_S = 0.5  # first samples after start are dropped: PLLs and AGC settle
@@ -214,6 +216,8 @@ def stream_soapy(
                     take = min(ret, keep - have)
                     kept.append(buf[:take].copy())
                     have += take
+                if streamloss.told(sr):  # these came, and what followed them was lost
+                    st.overflows += 1
             elif ret == soapy.SOAPY_SDR_OVERFLOW:
                 if t0 is not None:
                     st.overflows += 1
