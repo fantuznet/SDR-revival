@@ -878,7 +878,7 @@
   }
   // A spot on the land: what a station there would need to be heard here.
   async function pickLand(km, deg) {
-    const [lat, lon] = dest(data.home, deg, km), up = LAND.STATIONS[$("r3-station").value][3], mhz = Number($("r3-band").value);
+    const [lat, east] = dest(data.home, deg, km), lon = (east + 540) % 360 - 180, up = LAND.STATIONS[$("r3-station").value][3], mhz = Number($("r3-band").value);
     const mine = ++ticket;
     chosen = report = null; cut = null;
     picked = {lat, lon, km, az: deg, up, ground: ground(deg, km), pos: at(deg, km, zOf(deg, km) + up / 1000), report: null};
