@@ -120,7 +120,9 @@ If step 6 shows USB errors: a different cable or powered hub first, then
 ```
 
 - **dropped samples**: overflow reports from the driver. Anything above 0 is
-  a USB, CPU or power problem, never normal.
+  a USB, CPU or power problem, never normal. One report can stand for a lot of
+  signal, and how much depends on the radio
+  ([monitoring.md](monitoring.md#what-one-overflow-means)).
 - **sample rate**: samples that really arrived per second. Far below the
   asked rate means the radio or its USB link cannot keep up.
 - **level**: total power in dBFS. With a terminator it is the radio's own

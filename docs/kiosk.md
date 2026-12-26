@@ -82,7 +82,10 @@ the centre and shows that bin's frequency and level as new rows arrive.
 You can also move it with the pointer, the left and right arrow keys or
 Home and End. Levels are limited to the displayed range and change with
 automatic gain. **Floor** shows the receiver's estimated noise density
-in dBFS/Hz when the spectrum stream supplies it.
+in dBFS/Hz when the spectrum stream supplies it. When samples get lost on
+their way from the radio, a line above the trace says since when, how many
+seconds of signal are missing and what helps
+([lost samples](monitoring.md#lost-samples)).
 
 The saved waterfall checks for new recordings every five minutes. At startup
 it skips the extra scan if the box reports a complete, empty catalogue. If
