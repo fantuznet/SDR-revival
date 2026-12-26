@@ -140,8 +140,9 @@ def _p(id_, name, low, high, start, mod, step, group) -> Profile:
 
 
 # IARU Region 1 band plans (Switzerland HB9, France F) and European
-# allocations; regions add their own (radiosondes, time signals). Override or
-# add in stations.yaml. Ordered by frequency, which is the order OpenWebRX+
+# allocations. Regions add their own (radiosondes, time signals), and in ITU
+# Regions 2 and 3 regions/itu2.yaml and itu3.yaml change this list to the plan
+# there. Override or add in stations.yaml. Ordered by frequency, which is the order OpenWebRX+
 # lists them in. A band with one purpose (APRS, ACARS, DAB+, ADS-B) opens with
 # its decoder on. scripts/ci/owrx-profiles.py checks every start_mod against
 # the pinned image. The other decoders (FT8, AIS, ...) are picked in the receiver.
@@ -606,10 +607,14 @@ def parse_section(raw: Any, extra_profiles: dict[str, Any] | None = None) -> Bri
     """The optional `openwebrx:` section of stations.yaml.
 
     extra_profiles: profiles from the active regions, added to the built-in
-    catalogue before the section's own profiles (which win)."""
+    catalogue before the section's own profiles (which win); None takes a
+    built-in profile away."""
     base = dict(CATALOGUE)
     for pid, praw in (extra_profiles or {}).items():
-        base[str(pid)] = _profile(str(pid), praw, base.get(str(pid)))
+        if praw is None:
+            base.pop(str(pid), None)
+        else:
+            base[str(pid)] = _profile(str(pid), praw, base.get(str(pid)))
     if raw is None:
         user, password_file = _parse_login(_DEFAULT)
         return BridgeConfig(

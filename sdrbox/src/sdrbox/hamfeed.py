@@ -1,8 +1,9 @@
-"""Box-wide, opt-in acquisition of a public receive directory.
+"""Box-wide, opt-in acquisition of the public receive directories.
 
-Only the bounded DSP worker uses the network. It takes no coordinates. A
-successful update swaps one complete snapshot for the previous one. The
-small, separate opt-in marker survives a restart, never a Forget action.
+Only the bounded DSP worker uses the network. It takes no coordinates: each
+directory comes whole. A successful update swaps one complete snapshot for
+the previous one. The small, separate opt-in marker survives a restart,
+never a Forget action.
 """
 
 from __future__ import annotations
@@ -27,6 +28,9 @@ TIMEOUT = 45
 MAX_BYTES = 8 << 20
 MAX_ROWS = 50_000
 OPT_IN = b"daily\n"
+# <id>.json is the snapshot, <id>.auto the marker, rfmap-<id> the DSP worker's
+# command. HearHam covers the world; ÖVSV is Austria's own list (CC BY 4.0).
+FEEDS = {"hearham": "HearHam", "oevsv": "ÖVSV"}
 
 
 def _write(path: Path, data: bytes) -> None:
@@ -38,7 +42,8 @@ def _write(path: Path, data: bytes) -> None:
 
 
 class Directory:
-    def __init__(self, args, manager):
+    def __init__(self, args, manager, source="hearham"):
+        self.source, self.name = source, FEEDS[source]
         self.manager = manager
         self.generation = 0
         self.folder = None
@@ -62,7 +67,9 @@ class Directory:
         if not self.folder:
             return False
         try:
-            flag = read_regular_bytes_rooted(self.folder, self.folder / "hearham.auto", len(OPT_IN))
+            flag = read_regular_bytes_rooted(
+                self.folder, self.folder / f"{self.source}.auto", len(OPT_IN)
+            )
             return flag.data == OPT_IN
         except (FileBoundaryError, OSError):
             return False
@@ -82,10 +89,10 @@ class Directory:
         if not self.folder:
             reason = "Install sdrdsp or set --rfmap-dir to use the repeater directory."
         elif self.offline:
-            reason = "HearHam downloads are off in offline, demo and saved-response modes."
+            reason = f"{self.name} downloads are off in offline, demo and saved-response modes."
         elif not location:
             reason = "Save the box position to find nearby repeaters."
-        updated = self._mtime("hearham.json") if self.folder else None
+        updated = self._mtime(f"{self.source}.json") if self.folder else None
         enabled = self._enabled()
         # Clamped: a coarse clock (Windows) can make the difference a hair over COOLDOWN.
         cooldown = min(COOLDOWN, max(0, math.ceil(self._retry - time.monotonic())))
@@ -105,7 +112,7 @@ class Directory:
 
     def apply(self, action):
         if not self._lock.acquire(blocking=False):
-            raise PanelError("A HearHam update is already running.")
+            raise PanelError(f"A {self.name} update is already running.")
         try:
             self._apply(action)
         except OSError:
@@ -120,8 +127,8 @@ class Directory:
         current = self.status()
         if not self.folder or self._stop.is_set():
             raise PanelError(current["reason"] or "The dashboard is stopping.")
-        marker = self.folder / "hearham.auto"
-        snapshot = self.folder / "hearham.json"
+        marker = self.folder / f"{self.source}.auto"
+        snapshot = self.folder / f"{self.source}.json"
         if action in ("disable", "forget"):
             marker.unlink(missing_ok=True)
             if action == "forget":
@@ -135,20 +142,20 @@ class Directory:
             return
         if action == "refresh" or not current["fresh"]:
             if current["retry_after"]:
-                raise PanelError("Please wait before downloading HearHam again.")
+                raise PanelError(f"Please wait before downloading {self.name} again.")
             self._retry = time.monotonic() + COOLDOWN
             try:
-                answer = sdrdsp_json(["rfmap-hearham"], TIMEOUT, slot=self._slot)
+                answer = sdrdsp_json([f"rfmap-{self.source}"], TIMEOUT, slot=self._slot)
                 rows = answer.get("sites")
                 if not isinstance(rows, list) or not 1 <= len(rows) <= MAX_ROWS:
-                    raise PanelError("Invalid HearHam directory.")
+                    raise PanelError(f"Invalid {self.name} directory.")
                 data = json.dumps(
                     rows, ensure_ascii=False, separators=(",", ":"), allow_nan=False
                 ).encode()
                 if len(data) > MAX_BYTES or self._stop.is_set():
-                    raise PanelError("HearHam update stopped.")
+                    raise PanelError(f"{self.name} update stopped.")
             except (PanelError, ValueError, OSError, AttributeError, TypeError):
-                self._error = "HearHam update failed. Check the connection and try again later. Existing listings were kept."
+                self._error = f"{self.name} update failed. Check the connection and try again later. Existing listings were kept."
                 raise PanelError(self._error) from None
             _write(snapshot, data)
             self.generation += 1
@@ -183,7 +190,7 @@ class Directory:
         if self.offline or not self.folder or (self._thread and self._thread.is_alive()):
             return
         self._stop.clear()
-        self._thread = threading.Thread(target=self._loop, name="hearham", daemon=True)
+        self._thread = threading.Thread(target=self._loop, name=self.source, daemon=True)
         self._thread.start()
 
     def stop(self):

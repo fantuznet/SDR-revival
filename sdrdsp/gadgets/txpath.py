@@ -3,7 +3,8 @@
 1. The band check (sdrdsp.bands.check_tx): the signal and the radio's LO
    (which leaks) must both sit inside one allowed amateur band.
 2. A callsign is required, and a Morse ID (FM tone for FM signals, keyed
-   carrier otherwise) follows every transmission.
+   carrier otherwise) follows every transmission, abroad with the country's
+   prefix in front.
 3. Without --tx the baseband goes to a SigMF file and nothing is keyed.
 4. With --tx: --dummy-load must confirm a dummy load or a filtered antenna,
    sdrbox's TX guard pauses nearby receive stations (unless --no-guard),
@@ -21,7 +22,8 @@ from dataclasses import dataclass
 import numpy as np
 
 from .. import morse, sigmf_io, txplan
-from ..bands import TxNotAllowed, occupied_span
+from ..bands import TxNotAllowed, load_tx_bands, occupied_span
+from ..countries import MODES
 from ..units import fmt_hz
 from .common import GadgetError
 
@@ -56,10 +58,15 @@ def with_id(iq: np.ndarray, callsign: str, fm: bool, wpm: float = 20.0) -> np.nd
 
 
 def plan(
-    freq: float, bw: float, seconds: float, lo_offset: float = txplan.DEFAULT_LO_OFFSET
+    freq: float,
+    bw: float,
+    seconds: float,
+    lo_offset: float = txplan.DEFAULT_LO_OFFSET,
+    needs: tuple[str, ...] = MODES,
+    bands=None,
 ) -> Plan:
     try:
-        lo, band = txplan.plan_offset(freq, bw, lo_offset, tx_rate=TX_RATE)
+        lo, band = txplan.plan_offset(freq, bw, lo_offset, TX_RATE, bands, needs)
     except (TxNotAllowed, txplan.PlanError) as exc:
         raise GadgetError(f"refused: {exc}") from None
     return Plan(freq, lo, band.name, seconds, occupied_span(freq, lo, bw))
@@ -160,10 +167,18 @@ def transmit(args, iq: np.ndarray, p: Plan) -> None:  # pragma: no cover - needs
                 print(f"TX guard: {exc}; stations resume after max_seconds", file=sys.stderr)
 
 
-def send(args, iq: np.ndarray, bw: float, fm: bool, what: str) -> str:
-    """Add the ID, check the band, then dry-run (default) or transmit (--tx)."""
-    full = with_id(iq, args.callsign, fm)
-    p = plan(args.freq_hz, bw, full.size / RATE)
+def send(args, iq: np.ndarray, bw: float, fm: bool, what: str, needs=MODES) -> str:
+    """Add the ID, check the band, then dry-run (default) or transmit (--tx).
+
+    `needs` is what the signal counts as (sdrdsp.bands.check_tx): cw, data, voice.
+    """
+    try:
+        bands = load_tx_bands()
+        call = txplan.on_air(args.callsign, bands.limits, getattr(args, "abroad_as", None))
+    except (TxNotAllowed, txplan.PlanError) as exc:
+        raise GadgetError(f"refused: {exc}") from None
+    full = with_id(iq, call, fm)
+    p = plan(args.freq_hz, bw, full.size / RATE, needs=needs, bands=bands)
     if not getattr(args, "tx", None):
         return dry_run(args.out, full, p, what)
     transmit(args, full, p)
@@ -175,6 +190,9 @@ def add_tx_args(p, default_out: str) -> None:
         "--freq", required=True, help="where the signal goes, e.g. 433.4M (amateur band)"
     )
     p.add_argument("--callsign", required=True, help="your callsign, sent as a Morse ID at the end")
+    p.add_argument(
+        "--abroad-as", metavar="PREFIX", help="the prefix with its district, e.g. W6 in California"
+    )
     p.add_argument("--out", default=default_out, help="SigMF file written without --tx")
     p.add_argument(
         "--tx", metavar="RADIO", help="transmit with hackrf or bladerf instead of writing a file"

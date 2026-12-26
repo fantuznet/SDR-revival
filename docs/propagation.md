@@ -104,21 +104,49 @@ Bradley, as in ITU-R P.533) for the LUF, raised by X-ray flares. With
 
 ## TX windows
 
-`prop windows` scores every hour and band from `sdrdsp/propagation/bands.toml`
-(IARU Region 1 edges; check the OFCOM table, especially 60 m) from 0 to 1
-with the modes and reasons:
+`prop windows` scores every hour and amateur band from 0 to 1 with the modes
+and reasons:
 
 | Band | Modes considered |
 | --- | --- |
 | 160 m to 10 m | F2 between LUF and 0.85 x MUF for 500, 1500, 3000 and 8000 km; sporadic E from 15 m up in season; flare fade-outs; storm flutter |
 | 6 m | F2 when the 4000 km MUF passes 50 MHz; sporadic E (May to August, mornings and evenings); aurora at Kp 6+; meteor showers; tropo |
 | 2 m | Tropo and ducts; meteor showers (best before noon); aurora at Kp 7+; rare sporadic E at the June peak |
-| 70 cm, 23 cm | Tropo and ducts (with the duct's lowest trapped frequency) |
+| 1.25 m, 70 cm, 33 cm, 23 cm | Tropo and ducts (with the duct's lowest trapped frequency) |
 
 ```json
 {"band": "70 cm", "from": "2026-12-14T00:00:00+00:00", "to": "2026-12-14T09:00:00+00:00",
  "peak": 0.85, "modes": ["tropo duct"], "why": ["duct 472-773 m traps above 161 MHz"]}
 ```
+
+### Which bands it looks at
+
+```bash
+sdrdsp prop windows                    # the country of your licence
+sdrdsp prop windows --country US       # as in the USA
+sdrdsp prop windows --country CH,FR    # what Switzerland and France both allow
+```
+
+The bands and their edges come from the country data in
+`sdrdsp/countries/data/`. A band that the country does not open is left out,
+and 1.25 m and 33 cm show only where a country has them. Without `--country`,
+`licence: {country: ...}` in the stations file counts. The Ham info panel and
+`sdrdsp spacewx` do the same. The output names the country (`rules`) and the
+edges (`bands_mhz`).
+
+- Abroad, both sets of rules count. With a saved position the Ham info panel,
+  `sdrdsp spacewx` and `sdrdsp prop windows` see by themselves that the box is in another country; on the
+  command line `--country CH,FR` asks for a Swiss guest in France
+  ([docs/countries.md](countries.md)).
+- For a country without a file the planner takes the amateur bands of its ITU
+  region and says so in `notes`. The country may allow less.
+- With no country at all it uses `sdrdsp/propagation/bands.toml`, the plan of
+  IARU Region 1.
+- All licence classes of a country count. A novice licence may allow less.
+- 4 m is not planned yet, although some countries open it.
+
+This is advice only. What may be sent is decided elsewhere
+([transmit.md](transmit.md#limits)).
 
 It uses whatever `sdrdsp context fetch` stored (Kp and its forecast, solar
 flux, X-ray flux, weather); `--kp` and `--f107` override them for a

@@ -134,6 +134,15 @@ failures, so every Linux job starts with the
   `cdn-aws.deb.debian.org`). Any other failure, such as a missing package or
   a conflict, returns at once. The **Packages** job warns if a fallback
   mirror stops answering.
+- **A mirror that is only slow** never fails, so fetching also has a time
+  limit: 90 seconds for the package lists, 180 for the packages of one
+  command. Packages are fetched first, on their own (`--download-only`), and
+  only fetching is ever stopped, never unpacking or configuring. At the limit
+  the sources move to the second mirror at once and the download goes on from
+  where it was. The last try has no limit, so a slow day everywhere is slow,
+  not red. GitHub's Ubuntu runners name a mirror list in their sources
+  (`/etc/apt/apt-mirrors.txt`); there the switch moves Azure's mirror to the
+  end of that list.
 - **Job containers** are pulled before any hardening step runs. If the
   runner reports a registry data limit while starting the container, use
   **Re-run failed jobs**. The default for Debian and Ubuntu is Google's
@@ -154,7 +163,13 @@ failures, so every Linux job starts with the
 - **Pinned downloads** use `curl --retry 5 --retry-all-errors` and are still
   checked by SHA-256.
 
-Retries are only for fetching. Tests are never retried (see below).
+Retries are only for fetching. Tests are never retried (see below), with one
+exception that says so in its log: when GNSS-SDR ends well but finds no
+position in the public GPS recording, `scripts/ci/gps_fix.py` prints
+GNSS-SDR's own last lines and runs it once more, with a warning on the job.
+GNSS-SDR is not repeatable from run to run: in one run in five it loses one
+of the only four usable satellites once and starts on it again. A crash, a
+wrong position or a missing navigation file still fails at once.
 
 ### Live data sources
 

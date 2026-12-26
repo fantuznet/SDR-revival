@@ -1,0 +1,338 @@
+# France: amateur bands and visitors. Written in own words from the sources below.
+# Not listed on purpose:
+#   1850-2000 kHz, 52-54, 70, 146-148, 220-225 MHz, 3.3-3.5 and 5.85-5.925 GHz: not allocated in ITU Region 1 by the decision.
+#   Class 3 has one band only (144-146 MHz).
+#   Overseas: Reunion (FR) and Mayotte (FH) are in ITU Region 1 too, but the decision names no territories and we found
+#   no text that says the Region 1 column holds there unchanged, so they are not covered. The territories in ITU Region 2 use
+#   another column of the same table (other bands) and are not covered either.
+code = "FR"
+name = "France"
+itu_region = 1
+covers = ["FR"]         # mainland and Corsica
+regulator = "ANFR and ARCEP"
+checked = 2026-12-26
+
+[[source]]
+about = "bands, status and power (annex now in force)"
+title = "ARCEP decision 2019-1412, amending the annex of decision 2012-1241"
+url = "https://arcep.fr/uploads/tx_gsavis/19-1412.pdf"
+date = 2019-09-24
+reuse = "public legal act"
+
+[[source]]
+about = "operating rules, class 3 emissions, automatic stations"
+title = "ARCEP decision 2012-1241"
+url = "https://www.arcep.fr/uploads/tx_gsavis/12-1241.pdf"
+date = 2012-10-02
+reuse = "public legal act"
+
+[[source]]
+about = "the same table in the Journal officiel, to settle which rows each power figure spans"
+title = "ARCEP decision 2013-1515 (Journal officiel of 12 March 2014)"
+url = "https://www.r-e-f.org/images/stories/ARCEP/joe_20140312_0062.pdf"
+date = 2013-12-17
+reuse = "public legal act"
+
+[[source]]
+about = "power limits written out by range: 500 W below 28 MHz, 250 W to 29.7 MHz, 120 W above (superseded, same figures)"
+title = "ARCEP decision 2008-0841"
+url = "https://www.arcep.fr/uploads/tx_gsavis/08-0841.pdf"
+date = 2008-07-24
+reuse = "public legal act"
+
+[[source]]
+about = "note F53b: lower limits on 23 cm from 27 June 2028"
+title = "ANFR: changes to the national frequency table (TNRBF) of 26 May 2026"
+url = "https://www.anfr.fr/fileadmin/TNRBF/2026/Modifications-TNRBF_2026-05-26__Mod2_.pdf"
+date = 2026-05-26
+reuse = "public legal act"
+
+[[source]]
+about = "stays of foreign amateurs, novice licences not recognised"
+title = "ANFR form for foreign amateurs, edition of February 2023"
+url = "https://anfr.fr/fileadmin/Radioamateurs/FORM_INDIC_ETRANGER_Version_FR_Fev23.pdf"
+date = 2023-02-01
+reuse = "facts only, own words"
+
+[[source]]
+about = "call signs, repeaters and beacons, declaration above 5 W ERP"
+title = "Order of 2 March 2021 amending the order of 21 September 2000"
+url = "https://www.leradioscope.fr/images/blog_04/arrete_du_02_03_2021.pdf"
+date = 2021-03-02
+reuse = "public legal act"
+
+[[source]]
+about = "unattended repeaters"
+title = "ANFR form for repeater stations, edition of February 2023"
+url = "https://Anfr.fr/fileadmin/Radioamateurs/FORM_ST_REPET_Fev_23.pdf"
+date = 2023-02-01
+reuse = "facts only, own words"
+
+[[source]]
+about = "visitors: prefixes and national classes"
+title = "CEPT recommendation T/R 61-01"
+url = "https://docdb.cept.org/download/4541"
+date = 2024-10-18
+reuse = "facts only, own words"
+
+[[licence]]
+id = "HAREC"
+name = "HAREC certificate, and the old classes 1 and 2"
+cept = "full"
+calls = "F1, F2, F3, F4, F5, F6, F8, F9 and TK with the same digits"
+match = '(F|TK)[1-689]'
+
+[[licence]]
+id = "3"
+name = "Old class 3 (no longer issued)"
+cept = "none"
+calls = "F0, TK0"
+match = '(F|TK)0'
+
+[[visitor]]
+cept = "full"
+as = "HAREC"
+prefix = "F"
+areas = {FR-20R = "TK"}   # Corsica
+note = "Stays under three months. A longer stay needs a French call sign from the ANFR. Foreign novice licences are not recognised."
+
+[unattended]
+notice = true
+rule = "Repeaters and beacons need their own call sign, asked for at the ANFR by a holder of the HAREC class. Any automatic station must have a remote switch that stops it at once."
+url = "https://Anfr.fr/fileadmin/Radioamateurs/FORM_ST_REPET_Fev_23.pdf"
+
+[[band]]
+name = "2200 m"
+low = "135.7k"
+high = "137.8k"
+status = "secondary"
+power = {HAREC = "1 W EIRP"}
+width = "6k"
+
+[[band]]
+name = "630 m"
+low = "472k"
+high = "479k"
+status = "secondary"
+power = {HAREC = "1 W EIRP"}
+width = "6k"
+
+[[band]]
+name = "160 m"
+low = "1810k"
+high = "1850k"
+status = "primary"
+power = {HAREC = "500 W PEP"}
+width = "6k"
+
+[[band]]
+name = "80 m"
+low = "3500k"
+high = "3800k"
+status = "primary"
+power = {HAREC = "500 W PEP"}
+width = "6k"
+note = "Shared on equal rights with other primary services."
+
+[[band]]
+name = "60 m"
+low = "5351.5k"
+high = "5366.5k"
+status = "secondary"
+power = {HAREC = "15 W EIRP"}
+width = "6k"
+
+[[band]]
+name = "40 m"
+low = "7000k"
+high = "7200k"
+status = "primary"
+power = {HAREC = "500 W PEP"}
+width = "6k"
+
+[[band]]
+name = "30 m"
+low = "10100k"
+high = "10150k"
+status = "secondary"
+power = {HAREC = "500 W PEP"}
+width = "6k"
+
+[[band]]
+name = "20 m"
+low = "14000k"
+high = "14350k"
+status = "primary"
+power = {HAREC = "500 W PEP"}
+width = "6k"
+
+[[band]]
+name = "17 m"
+low = "18068k"
+high = "18168k"
+status = "primary"
+power = {HAREC = "500 W PEP"}
+width = "6k"
+
+[[band]]
+name = "15 m"
+low = "21000k"
+high = "21450k"
+status = "primary"
+power = {HAREC = "500 W PEP"}
+width = "6k"
+
+[[band]]
+name = "12 m"
+low = "24890k"
+high = "24990k"
+status = "primary"
+power = {HAREC = "500 W PEP"}
+width = "6k"
+
+[[band]]
+name = "10 m"
+low = "28M"
+high = "29.7M"
+status = "primary"
+power = {HAREC = "250 W PEP"}
+width = "12k"
+
+[[band]]
+name = "6 m"
+low = "50M"
+high = "52M"
+status = "secondary"
+power = {HAREC = "120 W PEP"}
+width = "12k"
+
+[[band]]
+name = "2 m"
+low = "144M"
+high = "146M"
+status = "primary"
+power = {HAREC = "120 W PEP", 3 = "10 W PEP"}
+width = "20k"
+class_modes = {3 = ["cw", "voice"]}   # A1A, A2A, A3E, G3E, J3E, F3E
+
+[[band]]
+name = "70 cm"
+low = "430M"
+high = "434M"
+status = "secondary"
+power = {HAREC = "120 W PEP"}
+
+[[band]]
+name = "70 cm"
+low = "434M"
+high = "440M"
+status = "primary"
+power = {HAREC = "120 W PEP"}
+note = "Shared on equal rights with other primary services."
+
+[[band]]
+name = "23 cm"
+low = "1240M"
+high = "1300M"
+status = "secondary"
+power = {HAREC = "120 W PEP"}
+note = "Must not disturb satellite navigation receivers such as Galileo (ITU footnote 5.332A). From 27 June 2028 on, 1258 to 1300 MHz only within the lower limits of ECC Decision (25)01, for example 0.02 W EIRP between 1258 and 1296 MHz."
+
+[[band]]
+name = "13 cm"
+low = "2300M"
+high = "2450M"
+status = "secondary"
+power = {HAREC = "120 W PEP"}
+
+[[band]]
+name = "6 cm"
+low = "5650M"
+high = "5850M"
+status = "secondary"
+power = {HAREC = "120 W PEP"}
+
+[[band]]
+name = "3 cm"
+low = "10G"
+high = "10.5G"
+status = "secondary"
+power = {HAREC = "120 W PEP"}
+note = "10.45 to 10.5 GHz is primary inside France only; primary services abroad come first."
+
+[[band]]
+name = "1.2 cm"
+low = "24G"
+high = "24.05G"
+status = "primary"
+power = {HAREC = "120 W PEP"}
+
+[[band]]
+name = "1.2 cm"
+low = "24.05G"
+high = "24.25G"
+status = "secondary"
+power = {HAREC = "120 W PEP"}
+
+[[band]]
+name = "6 mm"
+low = "47G"
+high = "47.2G"
+status = "primary"
+power = {HAREC = "120 W PEP"}
+
+[[band]]
+name = "4 mm"
+low = "76G"
+high = "77.5G"
+status = "secondary"
+power = {HAREC = "120 W PEP"}
+
+[[band]]
+name = "4 mm"
+low = "77.5G"
+high = "78G"
+status = "primary"
+power = {HAREC = "120 W PEP"}
+
+[[band]]
+name = "4 mm"
+low = "78G"
+high = "81.5G"
+status = "secondary"
+power = {HAREC = "120 W PEP"}
+
+[[band]]
+name = "2.5 mm"
+low = "122.25G"
+high = "123G"
+status = "secondary"
+power = {HAREC = "120 W PEP"}
+
+[[band]]
+name = "2 mm"
+low = "134G"
+high = "136G"
+status = "primary"
+power = {HAREC = "120 W PEP"}
+
+[[band]]
+name = "2 mm"
+low = "136G"
+high = "141G"
+status = "secondary"
+power = {HAREC = "120 W PEP"}
+
+[[band]]
+name = "1 mm"
+low = "241G"
+high = "248G"
+status = "secondary"
+power = {HAREC = "120 W PEP"}
+
+[[band]]
+name = "1 mm"
+low = "248G"
+high = "250G"
+status = "primary"
+power = {HAREC = "120 W PEP"}

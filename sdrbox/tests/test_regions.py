@@ -1,4 +1,7 @@
 import io
+import re
+import tomllib
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -7,8 +10,11 @@ from fastapi.testclient import TestClient
 from sdrbox.cli import main
 from sdrbox.web import create_app
 
+from sdrbox import callprefixes, capabilities, hamwx, openwebrx, pagers, regions, survey, tetra
 from sdrbox import config as cfg
-from sdrbox import openwebrx, regions
+
+REPO = Path(__file__).resolve().parents[2]
+COUNTRIES = ("AT", "CH", "DE", "ES", "FR", "GB", "IT", "US")
 
 
 def conf(**sections):
@@ -17,7 +23,7 @@ def conf(**sections):
 
 def test_builtin_regions_load():
     known = regions.known([regions.BUILTIN_DIR])
-    assert {"CH", "FR"} <= set(known)
+    assert set(known) == {*COUNTRIES, "ITU2", "ITU3"}
     ch = known["CH"]
     assert ch.itu_region == 1 and ch.links and ch.notes and ch.tx
     assert "radiosonde" in ch.profiles and "dcf77" in ch.profiles
@@ -26,6 +32,44 @@ def test_builtin_regions_load():
     # Every built-in profile is a valid OpenWebRX+ profile.
     for r in known.values():
         openwebrx.parse_section(None, r.profiles)
+        assert set(r.without) <= set(openwebrx.CATALOGUE)
+        assert set(r.features) <= {f.id for f in capabilities.FEATURES}
+
+
+@pytest.mark.parametrize("code", COUNTRIES)
+def test_every_country_says_the_rules(code):
+    r = regions.known([regions.BUILTIN_DIR])[code]
+    assert r.itu_region == r.iaru_region == callprefixes.itu_region(code)
+    assert "radiosonde" in r.profiles and r.links and r.presets
+    assert all(url.startswith("https://") for _, _, url in r.links)
+    # The Pagers and TETRA panels show what the country says about secrecy.
+    assert pagers.region_notes(conf(regions=[code])) and tetra.region_notes(conf(regions=[code]))
+    text = " ".join([*r.notes, r.tx])
+    assert "\u2014" not in text and "\u2013" not in text
+
+
+@pytest.mark.checkout
+@pytest.mark.parametrize("code", COUNTRIES)
+def test_tx_note_agrees_with_the_country_file(code):
+    """The words about visitors, against the data sdrdsp decides with."""
+    data = tomllib.loads(
+        (REPO / f"sdrdsp/countries/data/{code.lower()}.toml").read_text(encoding="utf-8")
+    )
+    tx = regions.known([regions.BUILTIN_DIR])[code].tx
+    visitors = {v["cept"]: v for v in data["visitor"]}
+    for v in visitors.values():
+        prefixes = [v["prefix"], *v.get("areas", {}).values()]
+        if v.get("needs_digit"):
+            assert v["prefix"] == "W" and "the digit of the district" in tx
+            prefixes = prefixes[1:]
+        assert all(re.search(rf"\b{p}/", tx) for p in prefixes), (code, prefixes)
+    if "novice" in visitors:
+        assert "novice licence" in tx and "not accepted" not in tx
+    else:
+        assert re.search("novice licen[cs]es? (are|is) not (accepted|recognised)", tx) or (
+            code == "ES" and "novice licence needs a temporary authorisation" in tx
+        )
+    assert "home licence" in tx and "both allow" in tx
 
 
 def test_active_and_profiles_merge(tmp_path):
@@ -61,12 +105,126 @@ def test_local_region_files_add_and_override(tmp_path, monkeypatch):
     assert regions.active(conf(regions=["DE"]))[0].source.endswith("de.yaml")
 
 
+def test_region_1_changes_nothing():
+    """No regions, Swiss, French or any other Region 1 country: the built-in plan."""
+    for c in (
+        conf(),
+        conf(regions=["CH", "FR"]),
+        conf(licence={"country": "CH"}),
+        conf(licence={"country": "PL", "callsign": "SP1ABC"}),
+        conf(licence="broken"),
+    ):
+        got = openwebrx.section_for(c).profiles
+        assert {k: got[k] for k in openwebrx.CATALOGUE} == openwebrx.CATALOGUE
+        assert capabilities.features_for(c) is capabilities.FEATURES
+        assert hamwx.bands_for(c) is hamwx.BANDS
+        assert survey.local_bands(c) is survey.NOISE_BANDS
+        assert survey.job_labels(c) == survey.JOB_LABELS
+        assert survey.job_band("aprs", c) == survey.JOB_BAND["aprs"]
+        assert regions.aprs_hz(c) == 144_800_000
+
+
+@pytest.mark.parametrize("sections", [{"licence": {"country": "ca"}}, {"regions": ["US"]}])
+def test_region_2_band_plan(sections):
+    c = conf(**sections)
+    p = openwebrx.section_for(c).profiles
+    edges = {k: (p[k].low / 1e6, p[k].high / 1e6) for k in ("80m", "40m", "6m", "2m", "70cm")}
+    assert edges == {"80m": (3.5, 4), "40m": (7, 7.3), "6m": (50, 54), "2m": (144, 148),
+                     "70cm": (420, 450)}  # fmt: skip
+    assert p["33cm"].low == 902_000_000 and p["1.25m"].high == 225_000_000
+    assert p["aprs"].start_freq == 144_390_000 and p["aprs"].name == "APRS 144.390"
+    assert p["mw"].tuning_step == 10_000 and p["airband"].tuning_step == 25_000
+    assert not {"pmr446", "ism868", "4m", "75m", "dab", "lw"} & set(p)
+    for prof in p.values():
+        assert prof.low <= prof.start_freq <= prof.high, prof.id
+    jobs = {f.id: f for f in capabilities.features_for(c)}
+    assert jobs["aprs"].freq == 144.39e6 and "144.390" in jobs["aprs"].label
+    assert jobs["ism915"].freq == 915e6 and "ism868" not in jobs
+    assert jobs["hunt-915"].fields == {"command": "hunt", "band": "915"}
+    assert len(jobs) == len(capabilities.FEATURES)
+    assert "915" in capabilities.names(c)["ism915"]["label"]
+
+
+def test_us_extras_and_what_the_dashboard_calls_them():
+    c = conf(regions=["US"])
+    p = openwebrx.section_for(c).profiles
+    assert {"wxradio", "wwvb", "wwv", "chu", "frs", "murs", "srd315"} <= set(p)
+    assert "9cm" not in p and p["1.25m"].low == 222_000_000
+    table = hamwx.bands_for(c)
+    want = {147e6: "2 m", 223e6: "1.25 m", 915e6: "ISM 915", 162.55e6: "Weather radio",
+            7.25e6: "40 m", 446.1e6: "70 cm", 868e6: "other"}  # fmt: skip
+    assert {f: hamwx.band_of(f, table) for f in want} == want
+    bands = survey.local_bands(c)
+    assert bands["2m"] == ("Amateur", "2 m 144-148 MHz", 144e6, 148e6)
+    assert bands["ism915"][0] == "Utility and ISM" and "pmr446" not in bands
+    assert all(len(re.findall(r"[0-9]-[0-9.]+ ", b[1] + " ")) == 1 for b in bands.values())
+    assert bands["wxradio"][1] == "NOAA Weather Radio 162.39-162.56 MHz"
+    assert survey.parse_bands("2m", bands) == [(144e6, 148e6)]
+    assert survey.job_band("aprs", c) == (144.29e6, 144.49e6)
+
+
+@pytest.mark.parametrize(
+    "country,hz",
+    [
+        ("US", 144_390_000),
+        ("BR", 145_570_000),
+        ("AR", 144_930_000),
+        ("AU", 145_175_000),
+        ("JP", 144_660_000),
+        ("TH", 144_390_000),
+        ("IN", 144_800_000),
+        ("ZA", 144_800_000),
+    ],
+)
+def test_aprs_frequency_by_country(country, hz):
+    assert regions.aprs_hz(conf(licence={"country": country})) == hz
+    if country not in ("US", "ZA"):  # also when the region itself is named
+        itu = f"ITU{callprefixes.itu_region(country)}"
+        assert regions.aprs_hz(conf(regions=[itu], licence={"country": country})) == hz
+
+
+def test_region_3_and_visitors():
+    p = openwebrx.section_for(conf(licence={"country": "AU"})).profiles
+    assert p["2m"].high == 148_000_000 and p["80m"].high == 3_900_000 and "4m" not in p
+    assert "pmr446" in p  # sold in parts of Asia
+    # The first region decides, not the licence: a Swiss operator in Canada or at home.
+    away = conf(regions=["ITU2"], licence={"country": "CH"})
+    assert regions.plan(away).itu_region == 2 and regions.aprs_hz(away) == 144_390_000
+    assert regions.plan(conf(regions=["CH", "US"])).itu_region == 1
+    assert regions.plan(conf(regions=["US", "CH"])).country == "US"
+
+
+def test_a_local_file_can_say_the_same(tmp_path, monkeypatch):
+    (tmp_path / "be.yaml").write_text(
+        "code: BE\nname: Belgium\nitu_region: 1\niaru_region: 1\nwithout: [lw]\n"
+        "aprs: {default: 144.8M}\nfeatures: {watch-2m: {freq: 145.6M}}\n"
+        "profiles: {2m: {start_freq: 145.6M}}\n"
+    )
+    monkeypatch.setenv("SDRBOX_REGIONS_DIR", str(tmp_path))
+    c = conf(regions=["BE"])
+    p = openwebrx.section_for(c).profiles
+    assert "lw" not in p and p["2m"].start_freq == 145_600_000 and p["2m"].high == 146_000_000
+    watch = next(f for f in capabilities.features_for(c) if f.id == "watch-2m")
+    assert watch.freq == 145.6e6 and watch.fields["mode"] == "nbfm"
+    # An edited file is read again.
+    (tmp_path / "be.yaml").write_text("code: BE\nname: Belgium\nitu_region: 1\n")
+    assert "lw" in openwebrx.section_for(c).profiles
+
+
+def test_a_wrong_region_does_not_stop_the_status_page():
+    c = conf(regions=["XX"])
+    assert capabilities.features_for(c) is capabilities.FEATURES
+    assert regions.bands(c) == {} and regions.aprs_hz(c) == 144_800_000
+
+
 @pytest.mark.parametrize(
     "text,msg",
     [
         ("code: X", "needs at least code and name"),
         ("code: X\nname: Y\nlinks: [[a]]", "malformed"),
         ("code: X\nname: Y\nitu_region: one", "malformed"),
+        ("code: X\nname: Y\naprs: {default: often}", "malformed"),
+        ("code: X\nname: Y\nfeatures: {ism: {colour: red}}", "malformed.*colour"),
         ("code: [", "while parsing|expected"),
     ],
 )
@@ -83,6 +241,51 @@ def test_licence():
     )
     with pytest.raises(cfg.ConfigError, match="licence"):
         regions.licence(conf(licence={"callsign": "X"}))
+    # Any ISO code; YAML reads a bare NO as false.
+    norway = conf(**yaml.safe_load("licence: {country: NO, callsign: LA1ABC}"))
+    assert regions.licence(norway)["country"] == "NO"
+    assert regions.licence(conf(licence={"country": "jp"}))["country"] == "JP"
+
+
+def test_licence_notes():
+    def notes(**lic):
+        return regions.licence_notes(conf(licence=lic))
+
+    assert regions.licence_notes(conf()) == []
+    assert notes(country="CH", callsign="HB9XYZ") == notes(country="GB", callsign="GM0ABC") == []
+    assert notes(country="US", callsign="KP4ABC") == notes(country="PR", callsign="KP4ABC") == []
+    assert notes(country="JP") == notes(country="CH", callsign="a club") == []
+    assert "not an ISO country code" in notes(country="SUI")[0]
+    assert notes(country="FR", callsign="HB9XYZ") == [
+        "licence: HB9XYZ is a call from CH, but country says FR"
+    ]
+
+
+@pytest.mark.parametrize(
+    "call,country,want",
+    [
+        ("hb9xyz", "", {"regions": ["CH"], "licence": {"country": "CH", "callsign": "HB9XYZ"}}),
+        ("F/HB9XYZ", "", {"regions": ["FR"], "licence": {"country": "CH", "callsign": "HB9XYZ"}}),
+        ("GM0ABC", "", {"regions": ["GB"], "licence": {"country": "GB", "callsign": "GM0ABC"}}),
+        ("KP4ABC", "", {"regions": ["US"], "licence": {"country": "US", "callsign": "KP4ABC"}}),
+        ("VE3ABC", "", {"regions": ["ITU2"], "licence": {"country": "CA", "callsign": "VE3ABC"}}),
+        ("SP1ABC", "", {"licence": {"country": "PL", "callsign": "SP1ABC"}}),
+        ("", "jp", {"regions": ["ITU3"], "licence": {"country": "JP"}}),
+        ("DL1ABC", "CH", {"regions": ["CH"], "licence": {"country": "CH", "callsign": "DL1ABC"}}),
+    ],
+)
+def test_suggest_from_a_callsign(call, country, want):
+    assert regions.suggest(call, country) == want
+    assert regions.plan(conf(**want))
+
+
+@pytest.mark.parametrize(
+    "call,country,msg",
+    [("beacon", "", "does not look like"), ("QQ1ABC", "", "--country"), ("", "XY", "unknown")],
+)
+def test_suggest_refuses(call, country, msg):
+    with pytest.raises(cfg.ConfigError, match=msg):
+        regions.suggest(call, country)
 
 
 def test_describe_has_everything():
@@ -127,6 +330,7 @@ def test_extension_and_api():
         health.check = orig
     assert [r["code"] for r in data["active"]] == ["CH", "FR"]
     assert data["active"][1]["links"][0]["name"] == "ANFR"
+    assert data["plan"] == {"country": "CH", "itu_region": 1}
 
 
 def test_cli(tmp_path, example_config_path):
@@ -152,6 +356,10 @@ def test_cli(tmp_path, example_config_path):
     out = io.StringIO()
     assert main(["--config", str(lic), "regions"], out) == 0
     assert "Licence: HB9GUS CH" in out.getvalue()
+    lic.write_text("devices: {}\nstations: {}\nlicence: {country: FR, callsign: HB9XYZ}\n")
+    out = io.StringIO()
+    assert main(["--config", str(lic), "check"], out) == 0
+    assert "OK\nnote: licence: HB9XYZ is a call from CH" in out.getvalue()
 
 
 def test_cli_reports_broken_region_files(tmp_path, monkeypatch, example_config_path):
@@ -160,3 +368,12 @@ def test_cli_reports_broken_region_files(tmp_path, monkeypatch, example_config_p
     out = io.StringIO()
     args = SimpleNamespace(config=str(example_config_path), codes=[])
     assert regions.cmd_regions(args, out) == 2
+
+
+@pytest.mark.parametrize("code", sorted(regions.known([])))
+def test_every_region_has_a_note_for_the_pager_and_network_panels(code):
+    """They pick the notes about private traffic by their words."""
+    from sdrbox import pagers, tetra
+
+    config = SimpleNamespace(sections={"regions": [code]})
+    assert pagers.region_notes(config) and tetra.region_notes(config)

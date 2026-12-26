@@ -10,17 +10,23 @@
 #                                       mirror.gcr.io (falls back to the Hub)
 #   scripts/ci/harden.sh --use-fallback switch apt to the second mirror now
 #                                       (the wrapper does this itself on the
-#                                       third try; CI also uses it to prove
-#                                       the fallback mirrors work)
+#                                       third try, or at once when a mirror is
+#                                       too slow; CI also uses it to prove the
+#                                       fallback mirrors work)
 #
 # apt: Acquire::Retries for single files, and scripts/ci/apt-retry.sh as
 # /usr/local/sbin/apt-get, which repeats a whole run that failed on a mirror
-# or network error (see its header). Fallback mirrors are other official
-# hosts of the same signed archives, so apt's signature checks still apply:
+# or network error or was too slow (see its header). Fallback mirrors are
+# other official hosts of the same signed archives, so apt's signature checks
+# still apply:
 #   archive.ubuntu.com, security.ubuntu.com -> azure.archive.ubuntu.com
 #   azure.archive.ubuntu.com (runners)      -> archive.ubuntu.com
 #   deb.debian.org, security.debian.org     -> cdn-aws.deb.debian.org
 # ports.ubuntu.com (Ubuntu arm64) has no second host; it gets retries only.
+# GitHub's own Ubuntu runners name no host in their sources but a list,
+# "mirror+file:/etc/apt/apt-mirrors.txt": Azure's mirror first, then the main
+# archive. apt leaves the first one only when it fails, so the switch moves it
+# to the end of that list.
 set -euo pipefail
 
 # SDRBOX_APT_ETC points the fallback switch at a copy of /etc/apt (tests).
@@ -38,6 +44,17 @@ for a in "$@"; do
     *) echo "usage: $0 [--docker] [--use-fallback]" >&2; exit 2 ;;
   esac
 done
+
+# The mirror lists that the sources name ("mirror+file:/etc/apt/..."), if any.
+mirror_lists() {
+  local f
+  while read -r f; do
+    f="${f#mirror+file:}"
+    f="$APT_ETC${f#/etc/apt}"
+    [[ -f "$f" ]] && printf '%s\n' "$f"
+  done < <(source_files | xargs -r grep -hoE 'mirror\+file:/etc/apt/[^] ]+' | sort -u)
+  return 0
+}
 
 source_files() {
   local f
@@ -58,9 +75,12 @@ use_fallback() {
       -e 's#://(deb|security)\.debian\.org/#://cdn-aws.deb.debian.org/#g' \
       "$f"
   done < <(source_files)
+  while read -r f; do
+    sed -i -E 's/^([^#]*[[:space:]]priority:)1([[:space:]]|$)/\199\2/' "$f"
+  done < <(mirror_lists)
   touch "$marker"
   echo "apt now uses the fallback mirrors:"
-  source_files | xargs -r grep -hoE '(https?|mirror\+file)://[^ ]+' | sort -u | sed 's/^/  /'
+  { source_files; mirror_lists; } | xargs -r grep -hoE 'https?://[^[:space:]]+([[:space:]]+priority:[0-9]+)?' | sort -u | sed 's/^/  /'
 }
 
 harden_apt() {
@@ -75,7 +95,7 @@ EOF
   install -m 0755 "$HERE/harden.sh" "$LIBDIR/harden.sh"
   install -m 0755 "$HERE/apt-retry.sh" /usr/local/sbin/apt-get
   hash -r
-  echo "apt-get now retries mirror and network errors ($(command -v apt-get))"
+  echo "apt-get now retries mirror and network errors and leaves slow mirrors ($(command -v apt-get))"
 }
 
 harden_docker() {

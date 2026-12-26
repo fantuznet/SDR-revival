@@ -1,8 +1,9 @@
 """DMR channels in depth and wideband scans, on made-up signals.
 
 The generator's random speech, data and addresses must never reappear in a
-result. DSDcc, an independent decoder, checks the generator and the decoder
-in CI (scripts/ci/dmr-reference.sh); those tests skip where it is missing.
+result. Two independent decoders check the generator and the decoder in CI:
+DSDcc (scripts/ci/dmr-reference.sh) and dsd-fme for what a control channel says
+(scripts/ci/dmr-control-reference.sh). Those tests skip where one is missing.
 """
 
 import json
@@ -11,6 +12,7 @@ import re
 import shutil
 import subprocess
 import tokenize
+import wave
 from collections import Counter
 from io import BytesIO, StringIO
 from pathlib import Path
@@ -615,3 +617,50 @@ def test_we_agree_with_dsdcc_on_a_real_repeater(tmp_path):
         first, second = got["slots"]
         assert set(first["bursts"]) == {"idle"} and second["bursts"]["voice"] > 40
         assert got["encryption"] == "clear" and got["readable_share"] == 1
+
+
+# --- agreement with dsd-fme ------------------------------------------------
+
+DSD_FME = os.environ.get("DSD_FME")  # built by scripts/ci/dmr-control-reference.sh
+
+
+@pytest.mark.skipif(not DSD_FME, reason="dsd-fme (DSD_FME) not built")
+def test_dsd_fme_reads_our_control_channel(tmp_path):
+    """The same channels handed out, equally often, on the same frequencies, by the same site."""
+    ch = synth.Channel(
+        colour=7, slots=("control", "idle"), system=HOME, neighbours=NEIGHBOURS, plan=PLAN,
+        grants=(PLAN[0][0], PLAN[0][0], PLAN[1][0], 1, 4094),
+    )  # fmt: skip
+    iq = synth.baseband(ch, decoder.MAX_SECONDS)
+    hz = np.angle(iq[1:] * iq[:-1].conj()) * (synth.BASE_RATE / (2 * np.pi))
+    path = tmp_path / "ours.wav"
+    with wave.open(str(path), "wb") as sound:
+        sound.setnchannels(1)
+        sound.setsampwidth(2)
+        sound.setframerate(int(synth.BASE_RATE))
+        sound.writeframes((hz * 5).astype("<i2").tobytes())
+    done = subprocess.run(
+        [DSD_FME, "-fs", "-i", str(path), "-o", "null"],
+        cwd=tmp_path, stdin=subprocess.DEVNULL, capture_output=True, timeout=120, check=True,
+    )  # fmt: skip
+    log = done.stderr.decode(errors="replace")
+
+    ours = decoder.decode(iq, synth.BASE_RATE)
+    granted = Counter(int(n) for n in re.findall(r"LPCN: (\d{4}); TS:", log))
+    assert set(granted) == set(ch.grants)
+    assert granted == {g["channel"]: g["times"] for g in ours["granted"]}
+    assert min(granted.values()) > 3 and granted[PLAN[0][0]] == 2 * granted[1]
+    plan = re.findall(r"APCN: (\d+); .*?RX Freq: (\d+);.*?TX Freq: (\d+);", log, re.DOTALL)
+    assert {tuple(map(int, line)) for line in plan} == {
+        (c["channel"], c["frequency_hz"], c["uplink_hz"]) for c in ours["channel_plan"]
+    }
+    own = set(re.findall(r"C_ALOHA_SYS_PARMS: .*?SYS: (\w{4});", log))
+    near = re.findall(r"Adjacent_Site\)\s+.*?SYS: (\w{4});.*?LPCN: +(\d+);", log)
+    assert own == {_hex(HOME)}
+    assert {(code, int(n)) for code, n in near} == {(_hex(s), n) for s, n in NEIGHBOURS}
+    assert set(re.findall(r"Color Code=(\d+)", log)) == {"07"}
+
+
+def _hex(system):
+    """A system identity code the way dsd-fme prints it."""
+    return f"{coding.bits_int(system.bits()):04X}"

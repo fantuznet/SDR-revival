@@ -228,6 +228,39 @@ def test_fm_decoder_station_on_a_non_rtl_radio_decodes(
         assert len(got) == 8, p.stdout[-2000:] + p.stderr[-2000:]
 
 
+def test_direwolf_hears_a_normal_packet_at_a_normal_level(tmp):
+    """sdrdsp's own APRS signal (dry run, no radio) through the station's command.
+
+    At full volume Dire Wolf read 172 here, called every packet too loud and
+    printed that between the level and the packet (#313). Around 50 is ideal."""
+    import re
+    import shutil
+
+    from sdrbox.inventory import Device
+
+    from sdrbox import commands
+
+    if not shutil.which("direwolf") or sys.platform == "win32":
+        pytest.skip("needs Dire Wolf reading standard input")
+    subprocess.run(
+        [sys.executable, "-m", "sdrdsp", "tx-test", "hackrf", "144.8M", "aprs", "--callsign",
+         "HB9XYZ-7", "--aprs-text", ">level", "--packets", "3", "--dry-run", tmp / "aprs"],
+        cwd=ROOT, check=True, capture_output=True, timeout=120,
+    )  # fmt: skip
+    station = {"device": "r", "run": "decoder", "decoder": "direwolf", "freq": "144.8M",
+               "source": f"file:{tmp}/aprs.sigmf-meta"}  # fmt: skip
+    conf = cfg.parse(
+        {"devices": {"r": {"match": {"driver": "hackrf"}}}, "stations": {"aprs": station}}
+    )
+    s = Settings(scripts_dir=ROOT / "scripts", sdrdsp_dir=ROOT, sdrdsp_python=sys.executable)
+    argv = commands.build(conf.stations["aprs"], Device("hackrf", "a7"), conf.devices["r"], s)
+    p = subprocess.run(argv, cwd=ROOT, capture_output=True, text=True, timeout=120)
+    levels = [int(x) for x in re.findall(r"audio level = ([0-9]+)", p.stdout)]
+    assert len(levels) == 3, p.stdout[-2000:] + p.stderr[-2000:]
+    assert all(25 <= level <= 80 for level in levels), levels
+    assert "too high" not in p.stdout
+
+
 def _station_command(driver, extra, options=None):
     from sdrbox.inventory import Device
 

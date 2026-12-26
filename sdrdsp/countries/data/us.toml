@@ -1,0 +1,686 @@
+# United States: amateur bands and visitors, ITU Region 2 column. Written in own words from the sources below.
+# Not listed on purpose:
+#   219-220 MHz: fixed digital message forwarding only, after written notice to the ARRL and to nearby AMTS stations.
+#   3.3-3.5 GHz: no longer in section 97.301. Some older band charts still show 3.3-3.45 GHz.
+#   75.5-76 GHz: no longer in section 97.301.
+#   The old 60 m channel around 5358.5 kHz lies inside 5351.5-5366.5 kHz now and has its low power limit.
+# The four 60 m channels are outside the ITU allocation (5351.5-5366.5 kHz); footnote US23 grants them. Not a mistake here.
+#   Edges here: centre frequency plus and minus 1.4 kHz (2.8 kHz is the widest signal allowed).
+# Every station is also held to 1500 W PEP at most and to no more power than the contact needs.
+# Below 29 MHz a frequency-modulated signal may not have a modulation index above 1 (97.307(f)(1)), which rules out the usual
+#   narrow-band FM. The voice rows there have a width of 6 kHz, that of an AM signal; the rule itself names no figure.
+# Hawaii and Alaska are states and in ITU Region 2. Guam, American Samoa and the Northern Mariana Islands are in Region 3, with other
+#   bands: not covered.
+code = "US"
+name = "United States"
+itu_region = 2
+covers = ["US", "PR", "VI"]   # all 50 states, Puerto Rico and the US Virgin Islands
+regulator = "FCC"
+checked = 2026-12-26
+
+[[source]]
+about = "bands by class"
+title = "47 CFR 97.301 (eCFR, compared with the Cornell copy of 9 December 2026)"
+url = "https://www.ecfr.gov/current/title-47/chapter-I/subchapter-D/part-97/subpart-D/section-97.301"
+date = 2026-12-09
+reuse = "US federal law, public domain"
+
+[[source]]
+about = "sharing and closed areas, 60 m channels, notice for 2200 m and 630 m"
+title = "47 CFR 97.303"
+url = "https://www.ecfr.gov/current/title-47/chapter-I/subchapter-D/part-97/subpart-D/section-97.303"
+date = 2026-10-24
+reuse = "US federal law, public domain"
+
+[[source]]
+about = "emissions by band"
+title = "47 CFR 97.305"
+url = "https://www.ecfr.gov/current/title-47/chapter-I/subchapter-D/part-97/subpart-D/section-97.305"
+date = 2026-10-26
+reuse = "US federal law, public domain"
+
+[[source]]
+about = "emission limits by class"
+title = "47 CFR 97.307"
+url = "https://www.law.cornell.edu/cfr/text/47/97.307"
+date = 2026-12-04
+reuse = "US federal law, public domain"
+
+[[source]]
+about = "power"
+title = "47 CFR 97.313"
+url = "https://www.ecfr.gov/current/title-47/chapter-I/subchapter-D/part-97/subpart-D/section-97.313"
+date = 2026-10-27
+reuse = "US federal law, public domain"
+
+[[source]]
+about = "60 m rules in force since 13 February 2026: classes, channels, power"
+title = "FCC final rule, Federal Register 91, number 9, document 2026-00587"
+url = "https://www.govinfo.gov/content/pkg/FR-2026-01-14/html/2026-00587.htm"
+date = 2026-01-14
+reuse = "US federal publication, public domain"
+
+[[source]]
+about = "primary or secondary status (US non-federal column)"
+title = "FCC Table of Frequency Allocations, 47 CFR 2.106"
+url = "https://www.fcc.gov/sites/default/files/fcctable.pdf"
+date = 2025-03-31
+reuse = "US federal law, public domain"
+
+[[source]]
+about = "areas with 50 W on 70 cm"
+title = "ARRL page on footnote US270"
+url = "https://www.arrl.org/us270"
+date = 2026-12-26
+reuse = "facts only, own words"
+
+[[source]]
+about = "beacons"
+title = "47 CFR 97.203"
+url = "https://www.ecfr.gov/current/title-47/chapter-I/subchapter-D/part-97/subpart-C/section-97.203"
+date = 2026-10-11
+reuse = "US federal law, public domain"
+
+[[source]]
+about = "local, remote and automatic control"
+title = "47 CFR 97.109"
+url = "https://www.ecfr.gov/current/title-47/chapter-I/subchapter-D/part-97/subpart-B/section-97.109"
+date = 2026-10-20
+reuse = "US federal law, public domain"
+
+[[source]]
+about = "visitors under a reciprocal arrangement"
+title = "47 CFR 97.107"
+url = "https://www.ecfr.gov/current/title-47/chapter-I/subchapter-D/part-97/subpart-B/section-97.107"
+date = 2026-10-18
+reuse = "US federal law, public domain"
+
+[[source]]
+about = "how visitors identify"
+title = "47 CFR 97.119"
+url = "https://www.law.cornell.edu/cfr/text/47/97.119"
+date = 2026-12-20
+reuse = "US federal law, public domain"
+
+[[source]]
+about = "territories and their ITU region"
+title = "47 CFR part 97, appendix 1"
+url = "https://www.law.cornell.edu/cfr/text/47/appendix-1_to_part_97"
+date = 2026-11-17
+reuse = "US federal law, public domain"
+
+[[source]]
+about = "visitors with a full licence: prefixes, class granted"
+title = "CEPT recommendation T/R 61-01, annex 4"
+url = "https://docdb.cept.org/download/4541"
+date = 2024-10-18
+reuse = "facts only, own words"
+
+[[source]]
+about = "visitors with a novice licence"
+title = "CEPT recommendation ECC/REC/(05)06, annex 4"
+url = "https://docdb.cept.org/download/4413"
+date = 2024-02-16
+reuse = "facts only, own words"
+
+# US call signs do not show the class reliably, so there is no calls line.
+[[licence]]
+id = "NOVICE"
+name = "Novice (no longer issued)"
+cept = "none"
+match = '(?!N0CALL)([KNW]|A[A-L])'
+
+[[licence]]
+id = "TECHNICIAN"
+name = "Technician"
+cept = "none"
+match = '(?!N0CALL)([KNW]|A[A-L])'
+
+[[licence]]
+id = "GENERAL"
+name = "General"
+cept = "novice"
+match = '(?!N0CALL)([KNW]|A[A-L])'
+
+[[licence]]
+id = "ADVANCED"
+name = "Advanced (no longer issued)"
+cept = "full"
+match = '(?!N0CALL)([KNW]|A[A-L])'
+
+[[licence]]
+id = "EXTRA"
+name = "Amateur Extra"
+cept = "full"
+match = '(?!N0CALL)([KNW]|A[A-L])'
+
+[[visitor]]
+cept = "full"
+as = "EXTRA"
+prefix = "W"
+areas = {US-HI = "KH6", US-AK = "KL7", PR = "KP4", VI = "KP2"}
+needs_digit = true     # W alone does not say where: the digit of the call district is part of it
+note = "Always add the digit of the district, for example W6. Say the city and state once in every contact. Not for US citizens or residents, nor for holders of an FCC licence. The limits of the home licence hold too."
+
+[[visitor]]
+cept = "novice"
+as = "GENERAL"
+prefix = "W"
+areas = {US-HI = "KH6", US-AK = "KL7", PR = "KP4", VI = "KP2"}
+needs_digit = true     # W alone does not say where: the digit of the call district is part of it
+note = "The bands and power of the home novice licence are the limit: use only what both the home licence and the General class allow. Always add the digit of the district, for example W6. Say the city and state once in every contact."
+
+[districts]             # W and the digit
+W0 = "Colorado, Iowa, Kansas, Minnesota, Missouri, Nebraska, North Dakota, South Dakota"
+W1 = "Connecticut, Maine, Massachusetts, New Hampshire, Rhode Island, Vermont"
+W2 = "New Jersey, New York"
+W3 = "Delaware, District of Columbia, Maryland, Pennsylvania"
+W4 = "Alabama, Florida, Georgia, Kentucky, North Carolina, South Carolina, Tennessee, Virginia"
+W5 = "Arkansas, Louisiana, Mississippi, New Mexico, Oklahoma, Texas"
+W6 = "California"
+W7 = "Arizona, Idaho, Montana, Nevada, Oregon, Utah, Washington, Wyoming"
+W8 = "Michigan, Ohio, West Virginia"
+W9 = "Illinois, Indiana, Wisconsin"
+
+[unattended]
+notice = false
+rule = "Without an operator at the controls only the station types that part 97 names may run, such as repeaters and beacons. A beacon may do so only on 28.2 to 28.3, 50.06 to 50.08, 144.275 to 144.3, 222.05 to 222.06 and 432.3 to 432.4 MHz and on the bands from 902 MHz up, with 100 W at most, and not by a Novice. Near the radio observatories at Green Bank and Arecibo they must be told first."
+url = "https://www.ecfr.gov/current/title-47/chapter-I/subchapter-D/part-97/subpart-C/section-97.203"
+
+[[band]]
+name = "2200 m"
+low = "135.7k"
+high = "137.8k"
+status = "secondary"
+power = {GENERAL = "1 W EIRP", ADVANCED = "1 W EIRP", EXTRA = "1 W EIRP"}
+note = "Fixed place only, not within 1 km of a power line that carries signals. Tell the Utilities Technology Council 30 days before the first use."
+
+[[band]]
+name = "630 m"
+low = "472k"
+high = "479k"
+status = "secondary"
+power = {GENERAL = "5 W EIRP", ADVANCED = "5 W EIRP", EXTRA = "5 W EIRP"}
+note = "Fixed place only, not within 1 km of a power line that carries signals. Tell the Utilities Technology Council 30 days before the first use. In Alaska within 800 km of Russia 1 W EIRP."
+
+[[band]]
+name = "160 m"
+low = "1800k"
+high = "2000k"
+status = "primary"
+power = {GENERAL = "1500 W PEP", ADVANCED = "1500 W PEP", EXTRA = "1500 W PEP"}
+width = "6k"
+
+[[band]]
+name = "80 m"
+low = "3500k"
+high = "3525k"
+status = "primary"
+power = {EXTRA = "1500 W PEP"}
+modes = ["cw", "data"]
+
+[[band]]
+name = "80 m"
+low = "3525k"
+high = "3600k"
+status = "primary"
+power = {NOVICE = "200 W PEP", TECHNICIAN = "200 W PEP", GENERAL = "1500 W PEP", ADVANCED = "1500 W PEP", EXTRA = "1500 W PEP"}
+modes = ["cw", "data"]
+class_modes = {NOVICE = ["cw"], TECHNICIAN = ["cw"]}
+
+[[band]]
+name = "75 m"
+low = "3600k"
+high = "3700k"
+status = "primary"
+power = {EXTRA = "1500 W PEP"}
+modes = ["cw", "voice"]
+width = "6k"
+
+[[band]]
+name = "75 m"
+low = "3700k"
+high = "3800k"
+status = "primary"
+power = {ADVANCED = "1500 W PEP", EXTRA = "1500 W PEP"}
+modes = ["cw", "voice"]
+width = "6k"
+
+[[band]]
+name = "75 m"
+low = "3800k"
+high = "4000k"
+status = "primary"
+power = {GENERAL = "1500 W PEP", ADVANCED = "1500 W PEP", EXTRA = "1500 W PEP"}
+modes = ["cw", "voice"]
+width = "6k"
+
+[[band]]
+name = "60 m"
+low = "5330.6k"
+high = "5333.4k"
+status = "secondary"
+power = {GENERAL = "100 W ERP", ADVANCED = "100 W ERP", EXTRA = "100 W ERP"}
+width = "2.8k"
+note = "One channel, centre 5332 kHz, 2.8 kHz at most. CW on the centre; for voice and data the carrier sits 1.5 kHz below it."
+
+[[band]]
+name = "60 m"
+low = "5346.6k"
+high = "5349.4k"
+status = "secondary"
+power = {GENERAL = "100 W ERP", ADVANCED = "100 W ERP", EXTRA = "100 W ERP"}
+width = "2.8k"
+note = "One channel, centre 5348 kHz, 2.8 kHz at most. CW on the centre; for voice and data the carrier sits 1.5 kHz below it."
+
+[[band]]
+name = "60 m"
+low = "5351.5k"
+high = "5366.5k"
+status = "secondary"
+power = {GENERAL = "9.15 W ERP", ADVANCED = "9.15 W ERP", EXTRA = "9.15 W ERP"}
+width = "2.8k"
+note = "Signals no wider than 2.8 kHz."
+
+[[band]]
+name = "60 m"
+low = "5371.6k"
+high = "5374.4k"
+status = "secondary"
+power = {GENERAL = "100 W ERP", ADVANCED = "100 W ERP", EXTRA = "100 W ERP"}
+width = "2.8k"
+note = "One channel, centre 5373 kHz, 2.8 kHz at most. CW on the centre; for voice and data the carrier sits 1.5 kHz below it."
+
+[[band]]
+name = "60 m"
+low = "5403.6k"
+high = "5406.4k"
+status = "secondary"
+power = {GENERAL = "100 W ERP", ADVANCED = "100 W ERP", EXTRA = "100 W ERP"}
+width = "2.8k"
+note = "One channel, centre 5405 kHz, 2.8 kHz at most. CW on the centre; for voice and data the carrier sits 1.5 kHz below it."
+
+[[band]]
+name = "40 m"
+low = "7000k"
+high = "7025k"
+status = "primary"
+power = {EXTRA = "1500 W PEP"}
+modes = ["cw", "data"]
+
+[[band]]
+name = "40 m"
+low = "7025k"
+high = "7125k"
+status = "primary"
+power = {NOVICE = "200 W PEP", TECHNICIAN = "200 W PEP", GENERAL = "1500 W PEP", ADVANCED = "1500 W PEP", EXTRA = "1500 W PEP"}
+modes = ["cw", "data"]
+class_modes = {NOVICE = ["cw"], TECHNICIAN = ["cw"]}
+note = "Voice from 7075 to 7100 kHz only from places west of 130 W or south of 20 N, such as Hawaii and Puerto Rico."
+
+[[band]]
+name = "40 m"
+low = "7125k"
+high = "7175k"
+status = "primary"
+power = {ADVANCED = "1500 W PEP", EXTRA = "1500 W PEP"}
+modes = ["cw", "voice"]
+width = "6k"
+
+[[band]]
+name = "40 m"
+low = "7175k"
+high = "7300k"
+status = "primary"
+power = {GENERAL = "1500 W PEP", ADVANCED = "1500 W PEP", EXTRA = "1500 W PEP"}
+modes = ["cw", "voice"]
+width = "6k"
+
+[[band]]
+name = "30 m"
+low = "10100k"
+high = "10150k"
+status = "primary"
+power = {GENERAL = "200 W PEP", ADVANCED = "200 W PEP", EXTRA = "200 W PEP"}
+modes = ["cw", "data"]
+note = "Must give way to fixed stations outside the US."
+
+[[band]]
+name = "20 m"
+low = "14000k"
+high = "14025k"
+status = "primary"
+power = {EXTRA = "1500 W PEP"}
+modes = ["cw", "data"]
+
+[[band]]
+name = "20 m"
+low = "14025k"
+high = "14150k"
+status = "primary"
+power = {GENERAL = "1500 W PEP", ADVANCED = "1500 W PEP", EXTRA = "1500 W PEP"}
+modes = ["cw", "data"]
+
+[[band]]
+name = "20 m"
+low = "14150k"
+high = "14175k"
+status = "primary"
+power = {EXTRA = "1500 W PEP"}
+modes = ["cw", "voice"]
+width = "6k"
+
+[[band]]
+name = "20 m"
+low = "14175k"
+high = "14225k"
+status = "primary"
+power = {ADVANCED = "1500 W PEP", EXTRA = "1500 W PEP"}
+modes = ["cw", "voice"]
+width = "6k"
+
+[[band]]
+name = "20 m"
+low = "14225k"
+high = "14350k"
+status = "primary"
+power = {GENERAL = "1500 W PEP", ADVANCED = "1500 W PEP", EXTRA = "1500 W PEP"}
+modes = ["cw", "voice"]
+width = "6k"
+
+[[band]]
+name = "17 m"
+low = "18068k"
+high = "18110k"
+status = "primary"
+power = {GENERAL = "1500 W PEP", ADVANCED = "1500 W PEP", EXTRA = "1500 W PEP"}
+modes = ["cw", "data"]
+
+[[band]]
+name = "17 m"
+low = "18110k"
+high = "18168k"
+status = "primary"
+power = {GENERAL = "1500 W PEP", ADVANCED = "1500 W PEP", EXTRA = "1500 W PEP"}
+modes = ["cw", "voice"]
+width = "6k"
+
+[[band]]
+name = "15 m"
+low = "21000k"
+high = "21025k"
+status = "primary"
+power = {EXTRA = "1500 W PEP"}
+modes = ["cw", "data"]
+
+[[band]]
+name = "15 m"
+low = "21025k"
+high = "21200k"
+status = "primary"
+power = {NOVICE = "200 W PEP", TECHNICIAN = "200 W PEP", GENERAL = "1500 W PEP", ADVANCED = "1500 W PEP", EXTRA = "1500 W PEP"}
+modes = ["cw", "data"]
+class_modes = {NOVICE = ["cw"], TECHNICIAN = ["cw"]}
+
+[[band]]
+name = "15 m"
+low = "21200k"
+high = "21225k"
+status = "primary"
+power = {EXTRA = "1500 W PEP"}
+modes = ["cw", "voice"]
+width = "6k"
+
+[[band]]
+name = "15 m"
+low = "21225k"
+high = "21275k"
+status = "primary"
+power = {ADVANCED = "1500 W PEP", EXTRA = "1500 W PEP"}
+modes = ["cw", "voice"]
+width = "6k"
+
+[[band]]
+name = "15 m"
+low = "21275k"
+high = "21450k"
+status = "primary"
+power = {GENERAL = "1500 W PEP", ADVANCED = "1500 W PEP", EXTRA = "1500 W PEP"}
+modes = ["cw", "voice"]
+width = "6k"
+
+[[band]]
+name = "12 m"
+low = "24890k"
+high = "24930k"
+status = "primary"
+power = {GENERAL = "1500 W PEP", ADVANCED = "1500 W PEP", EXTRA = "1500 W PEP"}
+modes = ["cw", "data"]
+
+[[band]]
+name = "12 m"
+low = "24930k"
+high = "24990k"
+status = "primary"
+power = {GENERAL = "1500 W PEP", ADVANCED = "1500 W PEP", EXTRA = "1500 W PEP"}
+modes = ["cw", "voice"]
+width = "6k"
+
+[[band]]
+name = "10 m"
+low = "28M"
+high = "28.3M"
+status = "primary"
+power = {NOVICE = "200 W PEP", TECHNICIAN = "200 W PEP", GENERAL = "1500 W PEP", ADVANCED = "1500 W PEP", EXTRA = "1500 W PEP"}
+modes = ["cw", "data"]
+
+[[band]]
+name = "10 m"
+low = "28.3M"
+high = "28.5M"
+status = "primary"
+power = {NOVICE = "200 W PEP", TECHNICIAN = "200 W PEP", GENERAL = "1500 W PEP", ADVANCED = "1500 W PEP", EXTRA = "1500 W PEP"}
+modes = ["cw", "voice"]
+width = "3k"
+note = "Novice and Technician: CW and single sideband voice only, so 3 kHz is the limit taken here for all."
+
+[[band]]
+name = "10 m"
+low = "28.5M"
+high = "29M"
+status = "primary"
+power = {GENERAL = "1500 W PEP", ADVANCED = "1500 W PEP", EXTRA = "1500 W PEP"}
+modes = ["cw", "voice"]
+width = "6k"
+
+[[band]]
+name = "10 m"
+low = "29M"
+high = "29.7M"
+status = "primary"
+power = {GENERAL = "1500 W PEP", ADVANCED = "1500 W PEP", EXTRA = "1500 W PEP"}
+modes = ["cw", "voice"]
+
+[[band]]
+name = "6 m"
+low = "50M"
+high = "50.1M"
+status = "primary"
+power = {TECHNICIAN = "1500 W PEP", GENERAL = "1500 W PEP", ADVANCED = "1500 W PEP", EXTRA = "1500 W PEP"}
+modes = ["cw"]
+
+[[band]]
+name = "6 m"
+low = "50.1M"
+high = "54M"
+status = "primary"
+power = {TECHNICIAN = "1500 W PEP", GENERAL = "1500 W PEP", ADVANCED = "1500 W PEP", EXTRA = "1500 W PEP"}
+
+[[band]]
+name = "2 m"
+low = "144M"
+high = "144.1M"
+status = "primary"
+power = {TECHNICIAN = "1500 W PEP", GENERAL = "1500 W PEP", ADVANCED = "1500 W PEP", EXTRA = "1500 W PEP"}
+modes = ["cw"]
+
+[[band]]
+name = "2 m"
+low = "144.1M"
+high = "148M"
+status = "primary"
+power = {TECHNICIAN = "1500 W PEP", GENERAL = "1500 W PEP", ADVANCED = "1500 W PEP", EXTRA = "1500 W PEP"}
+
+[[band]]
+name = "1.25 m"
+low = "222M"
+high = "225M"
+status = "primary"
+power = {NOVICE = "25 W PEP", TECHNICIAN = "1500 W PEP", GENERAL = "1500 W PEP", ADVANCED = "1500 W PEP", EXTRA = "1500 W PEP"}
+
+[[band]]
+name = "70 cm"
+low = "420M"
+high = "430M"
+status = "secondary"
+power = {TECHNICIAN = "1500 W PEP", GENERAL = "1500 W PEP", ADVANCED = "1500 W PEP", EXTRA = "1500 W PEP"}
+partly = true
+note = "Closed north of Line A, near the border with Canada. Must not disturb land mobile stations within 80.5 km of Buffalo, Cleveland and Detroit. 50 W PEP at most in Arizona, Florida and New Mexico, in California and Nevada south of 37 N, in Texas west of 104 W, and around these bases: 322 km from Eglin and Patrick (FL) and Point Mugu (CA), 240 km from Beale (CA), 200 km from Goodfellow (TX) and Warner Robins (GA), 160 km from Clear (AK), Concrete (ND) and Otis (MA)."
+
+[[band]]
+name = "70 cm"
+low = "430M"
+high = "450M"
+status = "secondary"
+power = {TECHNICIAN = "1500 W PEP", GENERAL = "1500 W PEP", ADVANCED = "1500 W PEP", EXTRA = "1500 W PEP"}
+note = "50 W PEP at most in Arizona, Florida and New Mexico, in California and Nevada south of 37 N, in Texas west of 104 W, and around these bases: 322 km from Eglin and Patrick (FL) and Point Mugu (CA), 240 km from Beale (CA), 200 km from Goodfellow (TX) and Warner Robins (GA), 160 km from Clear (AK), Concrete (ND) and Otis (MA)."
+
+[[band]]
+name = "33 cm"
+low = "902M"
+high = "928M"
+status = "secondary"
+power = {TECHNICIAN = "1500 W PEP", GENERAL = "1500 W PEP", ADVANCED = "1500 W PEP", EXTRA = "1500 W PEP"}
+partly = true
+note = "Closed in the part of Texas and New Mexico between 31 deg 41 min and 34 deg 30 min N, 104 deg 11 min and 107 deg 30 min W. 50 W PEP within 241 km of White Sands. In Colorado and Wyoming (39 to 42 N, 103 to 108 W) 902.4-902.6, 904.3-904.7, 925.3-925.7 and 927.3-927.7 MHz are closed."
+
+[[band]]
+name = "23 cm"
+low = "1240M"
+high = "1270M"
+status = "secondary"
+power = {TECHNICIAN = "1500 W PEP", GENERAL = "1500 W PEP", ADVANCED = "1500 W PEP", EXTRA = "1500 W PEP"}
+
+[[band]]
+name = "23 cm"
+low = "1270M"
+high = "1295M"
+status = "secondary"
+power = {NOVICE = "5 W PEP", TECHNICIAN = "1500 W PEP", GENERAL = "1500 W PEP", ADVANCED = "1500 W PEP", EXTRA = "1500 W PEP"}
+
+[[band]]
+name = "23 cm"
+low = "1295M"
+high = "1300M"
+status = "secondary"
+power = {TECHNICIAN = "1500 W PEP", GENERAL = "1500 W PEP", ADVANCED = "1500 W PEP", EXTRA = "1500 W PEP"}
+
+[[band]]
+name = "13 cm"
+low = "2300M"
+high = "2310M"
+status = "secondary"
+power = {TECHNICIAN = "1500 W PEP", GENERAL = "1500 W PEP", ADVANCED = "1500 W PEP", EXTRA = "1500 W PEP"}
+
+[[band]]
+name = "13 cm"
+low = "2390M"
+high = "2417M"
+status = "primary"
+power = {TECHNICIAN = "1500 W PEP", GENERAL = "1500 W PEP", ADVANCED = "1500 W PEP", EXTRA = "1500 W PEP"}
+
+[[band]]
+name = "13 cm"
+low = "2417M"
+high = "2450M"
+status = "secondary"
+power = {TECHNICIAN = "1500 W PEP", GENERAL = "1500 W PEP", ADVANCED = "1500 W PEP", EXTRA = "1500 W PEP"}
+
+[[band]]
+name = "5 cm"
+low = "5650M"
+high = "5925M"
+status = "secondary"
+power = {TECHNICIAN = "1500 W PEP", GENERAL = "1500 W PEP", ADVANCED = "1500 W PEP", EXTRA = "1500 W PEP"}
+
+[[band]]
+name = "3 cm"
+low = "10G"
+high = "10.5G"
+status = "secondary"
+power = {TECHNICIAN = "1500 W PEP", GENERAL = "1500 W PEP", ADVANCED = "1500 W PEP", EXTRA = "1500 W PEP"}
+note = "No pulse emissions."
+
+[[band]]
+name = "1.2 cm"
+low = "24G"
+high = "24.05G"
+status = "primary"
+power = {TECHNICIAN = "1500 W PEP", GENERAL = "1500 W PEP", ADVANCED = "1500 W PEP", EXTRA = "1500 W PEP"}
+
+[[band]]
+name = "1.2 cm"
+low = "24.05G"
+high = "24.25G"
+status = "secondary"
+power = {TECHNICIAN = "1500 W PEP", GENERAL = "1500 W PEP", ADVANCED = "1500 W PEP", EXTRA = "1500 W PEP"}
+
+[[band]]
+name = "6 mm"
+low = "47G"
+high = "47.2G"
+status = "primary"
+power = {TECHNICIAN = "1500 W PEP", GENERAL = "1500 W PEP", ADVANCED = "1500 W PEP", EXTRA = "1500 W PEP"}
+
+[[band]]
+name = "4 mm"
+low = "76G"
+high = "81G"
+status = "secondary"
+power = {TECHNICIAN = "316 W EIRP", GENERAL = "316 W EIRP", ADVANCED = "316 W EIRP", EXTRA = "316 W EIRP"}
+note = "Peak EIRP. Must protect vehicle radar and other radiolocation."
+
+[[band]]
+name = "2.5 mm"
+low = "122.25G"
+high = "123G"
+status = "secondary"
+power = {TECHNICIAN = "1500 W PEP", GENERAL = "1500 W PEP", ADVANCED = "1500 W PEP", EXTRA = "1500 W PEP"}
+
+[[band]]
+name = "2 mm"
+low = "134G"
+high = "136G"
+status = "primary"
+power = {TECHNICIAN = "1500 W PEP", GENERAL = "1500 W PEP", ADVANCED = "1500 W PEP", EXTRA = "1500 W PEP"}
+
+[[band]]
+name = "2 mm"
+low = "136G"
+high = "141G"
+status = "secondary"
+power = {TECHNICIAN = "1500 W PEP", GENERAL = "1500 W PEP", ADVANCED = "1500 W PEP", EXTRA = "1500 W PEP"}
+
+[[band]]
+name = "1 mm"
+low = "241G"
+high = "248G"
+status = "secondary"
+power = {TECHNICIAN = "1500 W PEP", GENERAL = "1500 W PEP", ADVANCED = "1500 W PEP", EXTRA = "1500 W PEP"}
+
+[[band]]
+name = "1 mm"
+low = "248G"
+high = "250G"
+status = "primary"
+power = {TECHNICIAN = "1500 W PEP", GENERAL = "1500 W PEP", ADVANCED = "1500 W PEP", EXTRA = "1500 W PEP"}

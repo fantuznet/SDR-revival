@@ -12,7 +12,7 @@ simulated recordings; not yet run on real nodes ([#334](https://github.com/fantu
 | --- | --- | --- | --- |
 | A radio on the PC | The PC records it | none | `device = "rtlsdr:serial=..."` |
 | A Pi on the same LAN | The PC streams it live through SoapyRemote | ~10 MB/s for the whole run (2.4 MS/s) | `device = "driver=remote,remote=tcp://..."` |
-| A node anywhere (LAN or VPN) | The node records itself at an agreed time; the PC downloads the file | the file once: ~5-10 MB per second recorded | `agent = "https://10.8.0.2:8080"` |
+| A node anywhere (LAN or VPN) | The node records itself at an agreed time; the PC downloads the file | the file once: ~5-10 MB per second recorded | `box = "pi-north"` |
 
 The third way is the one for WireGuard. The PC picks a start time a few
 seconds ahead, every agent node records its own radio at that moment (and
@@ -38,9 +38,8 @@ sequenceDiagram
 ```
 
 The same tunnel also carries the [Fleet page](fleet.md#boxes-at-other-sites),
-which shows the health and stations of every node on the PC's dashboard. For
-that a node hands out a narrow key; TDOA still uses its full login token
-([#350](https://github.com/fantuznet/SDR-revival/issues/350)).
+which shows the health and stations of every node on the PC's dashboard. One
+pairing does both.
 
 ## 1. WireGuard: the PC as hub
 
@@ -165,70 +164,50 @@ tdoa_node:
   format: ci16            # ci8 halves the download; fine for RTL sticks
 ```
 
-Create a token so that only the PC can ask for recordings, and restart:
+Restart it and print a pairing code, with the node's VPN address first:
 
 ```sh
-sudo sdrbox token          # prints the token
-sudo sdrbox check
-sudo systemctl restart sdrbox
+sudo sdrbox check && sudo systemctl restart sdrbox
+sudo sdrbox fleet share --record --host 10.8.0.2
 ```
 
-The node then answers on its configured HTTPS listener (port 8080 by default) under
-`/api/tdoa-node`; see `sdrbox.tdoa_node` for the full API. It only ever
-records: nothing is transmitted, the radio is leased like a station
-takes it (a busy radio answers "busy" instead of being shared), and the
-files are deleted once the PC has fetched them (or after an hour).
+The key in this code lets the PC look at the node on the
+[Fleet page](fleet.md) and ask it for TDOA recordings, nothing else: no
+settings, no other files, no transmitting. `--record-only` leaves the looking out.
+`sudo sdrbox fleet share --off` or `--new` ends it at once.
 
-The example below addresses this node by its stable WireGuard IP. Add that
-address to the managed certificate before copying it to the PC:
-
-```sh
-# on pi-north
-sudo sdrbox certificate --ip-san 10.8.0.2
-sudo systemctl restart sdrbox
-openssl x509 -in /etc/sdrbox/tls/server.crt -noout -fingerprint -sha256
-```
-
-Issuing the certificate changes its fingerprint. Verify the new fingerprint
-over a trusted local/SSH session, then securely copy
-`/etc/sdrbox/tls/server.crt` to
-`/etc/sdrbox/certs/pi-north.crt` on the PC. Future packaged
-`certificate --if-missing` runs preserve this configured SAN. Repeat the
-explicit `--ip-san` command and re-copy the certificate if the VPN address
-changes. A stable DNS name is also supported with `--dns-san`; use that name
-in `agent` and resolve it to the VPN address through private DNS or
-`/etc/hosts`.
+The node answers under `/api/tdoa-node`; see `sdrbox.tdoa_node` for the full
+API. It only ever records: nothing is transmitted, the radio is leased like a
+station takes it (a busy radio answers "busy" instead of being shared), and the
+files are deleted once the PC has fetched them (or after an hour). Whoever holds
+the key can have that radio record any frequency it reaches, for at most
+`max_seconds` at a time.
 
 ## 4. The PC
 
-Store each node's token in a file readable by the sdrbox user:
+Pair each node under a name:
 
 ```sh
-sudo install -d -m 750 -g plugdev /etc/sdrbox/tokens
-echo '<token printed on pi-north>' | sudo tee /etc/sdrbox/tokens/pi-north
-sudo chmod 640 /etc/sdrbox/tokens/pi-north && sudo chgrp plugdev /etc/sdrbox/tokens/pi-north
+sudo sdrbox fleet join --name pi-north     # paste the code
 ```
 
-In the nodes file (`/etc/sdrbox/tdoa-nodes.toml`):
+In the nodes file (`/etc/sdrbox/tdoa-nodes.toml`) that name stands for its
+address, its key and its certificate:
 
 ```toml
 [nodes.pi-north]
 lat = 47.0300
 lon = 8.0100
 alt = 460
-agent = "https://10.8.0.2:8080"
-token_file = "/etc/sdrbox/tokens/pi-north"
-ca_cert = "/etc/sdrbox/certs/pi-north.crt" # copied self-signed leaf cert, or its CA
+box = "pi-north"
 ```
 
-HTTPS uses normal hostname/IP and certificate verification: a raw IP in
-`agent` must be present in the certificate's IP SAN. `ca_cert` names the copied
-self-signed leaf certificate, or the CA certificate that issued it; it is used
-for status, control and recording downloads. Plain HTTP remains available only
-when the node listener was explicitly configured without TLS (for example
-inside an already protected test network).
+The PC sends the key only to the machine with the certificate key it was paired
+with. The node's yearly certificate renewal changes nothing; when it gets a
+new address, run `fleet join` again. Without a pairing, and for nodes set up before
+there was one: [by hand](#a-node-by-hand).
 
-and, if needed, in the `tdoa:` section of the stations file:
+If needed, in the `tdoa:` section of the stations file:
 
 ```yaml
 tdoa:
@@ -253,7 +232,47 @@ sdrbox tdoa run
 
 The **TDOA** panel on the dashboard's **Tracking** page (`/track`) has the same check behind **Check nodes**.
 A node with a clock off by more than half of `max_offset`, a busy radio,
-or chrony not synchronised shows as FAIL with the reason.
+chrony not synchronised, or a key that may not record shows as FAIL with the
+reason.
+
+### A node by hand
+
+`agent`, `token_file` and a certificate check do the same as `box`, for a node
+behind a reverse proxy or one that is not paired:
+
+```toml
+[nodes.pi-north]
+lat = 47.0300
+lon = 8.0100
+alt = 460
+agent = "https://10.8.0.2:8080"
+token_file = "/etc/sdrbox/tokens/pi-north"
+cert_pin = "5f1c...64 hexadecimal digits"
+```
+
+| Key | Meaning |
+| --- | --- |
+| `token_file` | file with the node's fleet key (the part after the colon in its `/etc/sdrbox/fleet.key`). The node's dashboard token works too, as before, but opens the whole dashboard: replace it |
+| `cert_pin` | which machine it is: the SHA-256 of its certificate's public key, as [`dashboard_pin`](fleet.md#pair-a-box) |
+| `ca_cert` | instead of the pin: the copied self-signed certificate, or its CA. The address in `agent` must then be in the certificate: `sudo sdrbox certificate --ip-san 10.8.0.2` (or `--dns-san`) on the node, restart it, compare the fingerprint over SSH and copy `/etc/sdrbox/tls/server.crt` again, also after each renewal |
+
+The files must be readable for the service:
+
+```sh
+sudo install -d -m 750 -g plugdev /etc/sdrbox/tokens
+sudo install -m 640 -g plugdev /dev/stdin /etc/sdrbox/tokens/pi-north   # paste the key, then Ctrl+D
+```
+
+The pin of a node, on the node:
+
+```sh
+openssl x509 -in /etc/sdrbox/tls/server.crt -noout -pubkey |
+  openssl pkey -pubin -outform DER | sha256sum
+```
+
+Plain HTTP works only when the node's listener was set up without TLS, for
+example inside a protected test network. Neither `cert_pin` nor `ca_cert` is allowed
+with it.
 
 ## How much data
 

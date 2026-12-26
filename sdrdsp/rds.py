@@ -13,6 +13,7 @@ the regulator gives out.
 from __future__ import annotations
 
 import math
+import re
 from collections import Counter
 
 import numpy as np
@@ -36,6 +37,15 @@ TYPES = (
     "Serious classical", "Other music", "Weather", "Finance", "Children's programmes",
     "Social affairs", "Religion", "Phone-in", "Travel", "Leisure", "Jazz music", "Country music",
     "National music", "Oldies music", "Folk music", "Documentary", "Alarm test", "Alarm",
+)  # fmt: skip
+
+# The same numbers mean other things in North America (NRSC-4).
+AMERICAN_TYPES = (
+    "", "News", "Information", "Sports", "Talk", "Rock", "Classic rock", "Adult hits", "Soft rock",
+    "Top 40", "Country", "Oldies", "Soft", "Nostalgia", "Jazz", "Classical", "Rhythm and blues",
+    "Soft rhythm and blues", "Foreign language", "Religious music", "Religious talk",
+    "Personality", "Public", "College", "Spanish talk", "Spanish music", "Hip hop", "", "",
+    "Weather", "Emergency test", "Emergency",
 )  # fmt: skip
 
 # Characters from 0x80 on: the standard's own Latin set, not ISO 8859-1.
@@ -198,6 +208,27 @@ def country(pi: str, ecc: int | None) -> list[str]:
     rows = [COUNTRIES[ecc]] if ecc in COUNTRIES else COUNTRIES.values()
     found = [row.split()[digit - 1] for row in rows]
     return [c for c in dict.fromkeys(found) if c != "--"]
+
+
+def american_country(pi: str) -> list[str]:
+    """In North America the first digit alone tells the country. Networks in Canada and
+    Mexico can use an American one."""
+    return {"0": [], "C": ["CA"], "F": ["MX"]}.get(pi[0], ["US"])
+
+
+def call_code(call: str) -> str | None:
+    """The code of an American station, worked out from its call sign (NRSC-4, annex D).
+
+    Calls of three letters have a table of their own: None. Some stations send another code.
+    """
+    letters = call.upper().partition("-")[0]
+    if not re.fullmatch("[KW][A-Z]{3}", letters):
+        return None
+    a, b, c = (ord(x) - 65 for x in letters[1:])
+    code = f"{(4096 if letters[0] == 'K' else 21672) + 676 * a + 26 * b + c:04X}"
+    if code[1] == "0":  # receivers take this for "no other frequencies"
+        code = "A" + code[0] + code[2:]
+    return "AF" + code[:2] if code.endswith("00") else code
 
 
 # -- the signal -------------------------------------------------------------

@@ -1,0 +1,68 @@
+# United States. Receive presets, extra OpenWebRX+ profiles and notes for sdrbox.
+# The band plan of the Americas is in itu2.yaml; this file adds what is US only.
+# Notes are a summary to point you to the rules, not legal advice; the
+# regulator's pages and the law are what count.
+# Sources: 47 USC 605(a) (https://www.law.cornell.edu/uscode/text/47/605),
+# 18 USC 2511(2)(g), 47 CFR 15.121 (scanners and cellular bands), 95.563 (FRS),
+# 95.1763 (GMRS), 95.2763 (MURS). NOAA Weather Radio: https://www.weather.gov/nwr
+# WWV, WWVB: NIST; CHU: NRC Canada, both in the BIPM list of time signals.
+# Visitors: sdrdsp/countries/data/us.toml.
+code: US
+name: United States
+itu_region: 2
+iaru_region: 2
+links:
+  - [FCC, regulator for radio and amateur licences, "https://www.fcc.gov/wireless/bureau-divisions/mobility-division/amateur-radio-service"]
+  - [ARRL, national association for amateur radio and band plans, "https://www.arrl.org/band-plan"]
+  - [NOAA Weather Radio, stations and coverage, "https://www.weather.gov/nwr"]
+notes:
+  - >-
+    18 USC 2511(2)(g) lets anyone listen to radio that is readily open to the
+    general public: broadcasts, distress calls, amateur, CB and GMRS, marine
+    and aeronautical radio, and unencrypted public-service radio.
+  - >-
+    47 USC 605 forbids passing on, or using for your own gain, what you hear in
+    traffic not meant for you. Broadcasts, distress calls, amateur and CB radio
+    are free of that rule. Do not decode or publish pagers or phone traffic, or
+    break encryption, and do not tune scanners to the cellular bands (47 CFR
+    15.121). Some states have further rules, for example for scanners in cars.
+tx: >-
+  Visitors with a CEPT licence (T/R 61-01) put W and the digit of the district
+  in front of their call, for example W6/ in California (KH6/ Hawaii, KL7/
+  Alaska, KP4/ Puerto Rico, KP2/ US Virgin Islands); a CEPT novice licence is
+  accepted too, with the limits of that licence. US citizens, residents and
+  holders of an FCC licence cannot use this. The software allows only what
+  your home licence and the USA both allow (docs/transmit.md).
+without: [9cm]   # no amateur allocation left there
+profiles:
+  radiosonde: {name: "Radiosondes 400-406 MHz (National Weather Service)", low: 400M, high: 406M,
+               start_freq: 403M, start_mod: nfm, tuning_step: 10000, group: utility}
+  wxradio:    {name: "NOAA Weather Radio 162.400-162.550", low: 162.39M, high: 162.56M,
+               start_freq: 162.55M, start_mod: nfm, tuning_step: 25000, group: utility}
+  wwvb:       {name: "WWVB time signal 60 kHz (Fort Collins)", low: 52k, high: 68k,
+               start_freq: 60k, start_mod: am, tuning_step: 100, group: utility}
+  wwv:        {name: "WWV time signal 10 MHz", low: 9.99M, high: 10.01M,
+               start_freq: 10M, start_mod: am, tuning_step: 1000, group: utility}
+  chu:        {name: "CHU time signal 7.850 MHz (Canada)", low: 7.84M, high: 7.86M,
+               start_freq: 7.85M, start_mod: usb, tuning_step: 1000, group: utility}
+  60m:        {name: "60 m (US channels)", low: 5.3306M, high: 5.4064M}
+  1.25m:      {name: "1.25 m", low: 222M, high: 225M, start_freq: 223.5M, start_mod: nfm,
+               tuning_step: 5000, group: ham}
+  murs:       {name: "MURS 151.8-154.6 MHz", low: 151.81M, high: 154.61M,
+               start_freq: 151.82M, start_mod: nfm, tuning_step: 10000, group: pmr}
+  frs:        {name: "FRS / GMRS 462-467 MHz", low: 462.54M, high: 467.735M,
+               start_freq: 462.5625M, start_mod: nfm, tuning_step: 12500, group: pmr}
+  srd315:     {name: "Remotes and sensors 315 MHz", low: 314M, high: 316M,
+               start_freq: 315M, start_mod: nfm, tuning_step: 25000, group: ism}
+presets:
+  - {name: ADS-B aircraft, freq: 1090M, how: "decoder readsb"}
+  - {name: Radiosondes, freq: 400M-406M,
+     how: "experiment radiosonde (reads the RS41 and the DFM-17), profile radiosonde",
+     note: "the National Weather Service launches at 00 and 12 UTC"}
+  - {name: NOAA Weather Radio, freq: 162.4M-162.55M, how: "profile wxradio"}
+  - {name: Weather satellites (Meteor-M LRPT), freq: 137.9M, how: "recorder on a satellite schedule"}
+  - {name: Sensors on 433 and 915 MHz, freq: 433.92M, how: "decoder rtl_433 (also 315M and 915M)"}
+  - {name: APRS, freq: 144.39M, how: "decoder direwolf"}
+  - {name: FM broadcast, freq: 87.9M-107.9M, how: "profile fm"}
+  - {name: WWV clock reference, freq: 10M, how: "profile wwv (SpyVerter or direct sampling)",
+     note: "also on 2.5, 5, 15, 20 and 25 MHz; steered by an atomic clock"}

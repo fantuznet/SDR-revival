@@ -1,6 +1,12 @@
 # Switzerland. Receive presets, extra OpenWebRX+ profiles and notes for sdrbox.
 # Notes are a summary to point you to the rules, not legal advice; the
 # regulator's pages and the law are what count.
+# Sources: OFCOM's radio questions and answers
+# (https://www.bakom.admin.ch/bakom/en/homepage/frequencies-and-antennas/faq/funk.html):
+# only public radio traffic, such as CB, amateur radio and as an exception aeronautical
+# radio, may be listened to without restrictions; other traffic is punishable by law.
+# Telecommunications Act (FMG/TCA) article 50: using or passing on information that
+# was not meant for you is an offence. Visitors: sdrdsp/countries/data/ch.toml.
 code: CH
 name: Switzerland
 itu_region: 1
@@ -9,20 +15,23 @@ links:
   - [OFCOM (BAKOM), regulator for radio and amateur licences, "https://www.bakom.admin.ch"]
   - [USKA, Swiss amateur radio association and band plans, "https://www.uska.ch"]
 notes:
-  - Receiving needs no licence and no registration.
   - >-
-    Communications not meant for the public (pagers, company and public-service
-    radio, cordless and mobile phones) are protected by telecommunications
-    secrecy: do not decode, record, use or pass on their content. Broadcast,
-    amateur, weather satellites, radiosondes, time signals and ADS-B are sent
-    for anyone to receive.
+    OFCOM lets you listen freely to public radio traffic only: it names CB,
+    amateur radio and, as an exception, aeronautical radio.
+  - >-
+    Listening to other traffic (pagers, company and public-service radio,
+    phones) is illegal, and article 50 of the Telecommunications Act punishes
+    using it or passing it on. Do not decode, record, use or pass on its
+    content.
   - >-
     2G (GSM) is switched off in Switzerland, so kalibrate-style clock
     calibration does not work here: use DCF77 or a GPS-locked reference
     (docs/bringup.md).
 tx: >-
-  Transmitting needs a Swiss amateur licence and follows the Swiss band plan;
-  sdrdsp enforces /etc/sdrdsp/tx-bands.toml, which a receive region never changes.
+  A Swiss amateur licence and the Swiss band plan apply. Visitors with a CEPT
+  licence put HB9/ in front of their call, those with a CEPT novice licence
+  HB3/, for up to three months. Abroad, only what your home licence and the
+  country you stand in both allow may be sent (docs/transmit.md).
 profiles:
   radiosonde: {name: "Radiosondes 400-406 MHz (MeteoSwiss, Payerne)", low: 400M, high: 406M,
                start_freq: 403M, start_mod: nfm, tuning_step: 10000, group: utility}
@@ -30,7 +39,7 @@ profiles:
                start_mod: am, tuning_step: 100, group: utility}
 presets:
   - {name: ADS-B aircraft, freq: 1090M, how: "decoder readsb (RTL-SDR Blog V3 with bias tee LNA)"}
-  - {name: Radiosondes, freq: 400M-406M, how: "experiment radiosonde (RS41), profile radiosonde",
+  - {name: Radiosondes, freq: 400M-406M, how: "experiment radiosonde (reads the RS41), profile radiosonde",
      note: "MeteoSwiss launches an RS41 from Payerne at 11:00 and 23:00 UTC"}
   - {name: Weather satellites (Meteor-M LRPT), freq: 137.9M, how: "recorder on a satellite schedule"}
   - {name: Sensors on 433 and 868 MHz, freq: 433.92M, how: "decoder rtl_433"}

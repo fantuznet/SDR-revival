@@ -1144,7 +1144,7 @@ no loops that take time to lock, and a second of signal is enough for the code.
 
 | Known | Distance shown |
 | --- | --- |
-| The transmitter is in a [register](rf-map.md#official-registers) of the RF map (Switzerland, Austria, United Kingdom) by its code, name or channel | kilometres and direction to that transmitter |
+| The transmitter is in a [register](rf-map.md#official-registers) of the RF map (Switzerland, Austria, United Kingdom, Italy, United States, Canada) by its code, name or channel | kilometres and direction to that transmitter |
 | Only the country is known from the code | "at least" the distance to the nearest point of a circle round that country |
 | Nothing | no distance |
 
@@ -1152,6 +1152,11 @@ A station is *distant* from 250 km on (`--set far=`). The first digit of the
 code is shared by several countries. Stations that also send the extended code
 name theirs exactly; for the others the finder takes the nearest candidate, so
 it calls a station distant only if every candidate is.
+
+With a position in the United States, Canada or Mexico, codes and programme
+types are read by the North American rules (NRSC-4): there the first digit
+names the country, and an American station's code follows from its call
+sign.
 
 **Limits.** One radio sees one slice of the band (2.4 MHz by default); the
 band is 20.5 MHz wide. A weak station 200 kHz beside one that is 30 dB

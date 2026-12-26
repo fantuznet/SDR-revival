@@ -30,14 +30,19 @@ nodes') are taken like a station takes them: a station using one of them
 makes the run fail with "busy" rather than fight over it. Edge-node radios
 are opened through SoapyRemote.
 
-A node with `agent = "https://10.8.0.2:8080"` in the nodes file (a node far
-away, over WireGuard; docs/wireguard.md) is not streamed: the PC asks it to
-record at an agreed time (now + `lead`), records its own radios at that
-moment too, downloads the node's file, and lines the recordings up on the
-reference (`locate --max-offset`). See sdrbox.tdoa_node for the node side.
-When `agent` uses a raw VPN address, that address must be present in the node
-certificate's IP SAN; docs/wireguard.md shows the managed-certificate command
-and certificate pinning workflow.
+A node with `box = "attic"` in the nodes file (a node far away, over WireGuard;
+docs/wireguard.md) is not streamed: the PC asks it to record at an agreed time
+(now + `lead`), records its own radios at that moment too, downloads the
+node's file, and lines the recordings up on the reference (`locate
+--max-offset`). See sdrbox.tdoa_node for the node side. The name is one that
+`sudo sdrbox fleet join` paired: its address, its fleet key and the pin of its
+certificate are in the stations file's `remotes:`. The node must allow it with
+`sudo sdrbox fleet share --record`.
+
+Without a pairing a node is described by hand: `agent = "https://10.8.0.2:8080"`,
+`token_file` (its fleet key, or its dashboard token) and either `cert_pin` (which
+machine it is, tlspin.py) or `ca_cert`. With `ca_cert`, a raw VPN address in
+`agent` must be in the node certificate's IP SAN.
 `sdrbox tdoa nodes` shows whether each node answers, its round trip, how
 far its clock is from the PC's, and whether its radio is free. With --simulate,
 recordings are synthetic and the target circles the nodes, so the map and
@@ -68,10 +73,14 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+import yaml
+
 from . import bench, boxconf, sdrdsp_jobs
 from . import config as cfg
 from .leases import DeviceBusy, Lease
 from .paths import native
+from .remotes import Remote
+from .tlspin import PIN_RE, PinnedContext
 from .units import format_hz, parse_hz
 
 DEFAULT_FIXES = native("/var/lib/sdrbox/tdoa/fixes.jsonl")
@@ -281,11 +290,43 @@ def read_nodes(path: Path) -> dict:
                     "agent": str(d.get("agent", "")).rstrip("/"),
                     "token_file": str(d.get("token_file", "")),
                     "ca_cert": str(d.get("ca_cert", "")),
+                    "cert_pin": str(d.get("cert_pin", "")),
+                    "box": str(d.get("box", "")),
                 }
             )
         return out
 
     return {"nodes": places(nodes), "references": places(references)}
+
+
+def by_box(node: dict, remotes: list[Remote]) -> dict:
+    """The node with `box` turned into its address, key and certificate check, or
+    with `problem`: why it cannot be asked. Nodes without a box pass through."""
+    pin, box = node.get("cert_pin"), node.get("box")
+    problem = None
+    if box:
+        found = next((r for r in remotes if r.name == box), None)
+        if any(node.get(k) for k in ("agent", "token_file", "ca_cert", "cert_pin")):
+            problem = "box stands alone: agent, token_file, ca_cert and cert_pin come from it"
+        elif found is None:
+            problem = f"no box named {box} in remotes: (sudo sdrbox fleet join)"
+        elif not found.key_file:
+            problem = f"{box} is not paired yet (sudo sdrbox fleet join)"
+        else:
+            return {
+                **node,
+                "agent": found.dashboard_url,
+                "token_file": found.key_file,
+                "ca_cert": found.dashboard_ca or "",
+                "cert_pin": found.dashboard_pin or "",
+            }
+    elif pin and not PIN_RE.fullmatch(pin):
+        problem = "cert_pin must be 64 hexadecimal digits"
+    elif pin and node.get("ca_cert"):
+        problem = "cert_pin and ca_cert: give one of them"
+    elif pin and not node.get("agent", "").startswith("https://"):
+        problem = "cert_pin needs an https:// agent"
+    return {**node, "problem": problem} if problem else node
 
 
 def expected_run_bytes(hc: HuntConfig, nodes: list[dict], simulate: bool = False) -> int:
@@ -530,6 +571,7 @@ class _RequestWatchdog:
     def __init__(self, conn: http_client.HTTPConnection, timeout: float):
         self.conn = conn
         self.response: http_client.HTTPResponse | None = None
+        self.sent = self.answered = 0.0  # time.perf_counter()
         self.deadline = time.monotonic() + max(0.01, timeout)
         self.expired = threading.Event()
         self._lock = threading.Lock()
@@ -592,8 +634,8 @@ def _open_response(
             parsed.hostname, parsed.port, timeout=max(0.01, timeout), context=context
         )
     else:
-        if ca_cert:
-            raise ValueError("ca_cert is only valid for an https node URL")
+        if ca_cert or context is not None:
+            raise ValueError("a certificate check is only valid for an https node URL")
         conn = http_client.HTTPConnection(parsed.hostname, parsed.port, timeout=max(0.01, timeout))
     watchdog = _RequestWatchdog(conn, timeout)
     path = urllib.parse.urlunsplit(("", "", parsed.path or "/", parsed.query, ""))
@@ -611,8 +653,10 @@ def _open_response(
         conn.auto_open = 0
         if watchdog.expired.is_set() or time.monotonic() >= watchdog.deadline:
             raise TimeoutError("absolute request deadline exceeded before send")
+        watchdog.sent = time.perf_counter()
         conn.request(method, path, body=data, headers=headers)
         response = conn.getresponse()
+        watchdog.answered = time.perf_counter()
         watchdog.set_response(response)
         return response, watchdog
     except BaseException:
@@ -653,13 +697,17 @@ def http(
     timeout: float,
     ca_cert: str | None = None,
     context: ssl.SSLContext | None = None,
+    timing: dict | None = None,
 ):
     """A request to a node's sdrbox (stdlib only). Status 0 means no answer.
-    `context` is a ready TLS context, for a caller that asks often."""
+    `context` is a ready TLS context, for a caller that asks often. `timing` gets
+    when the request left and the answer began, without connecting and TLS."""
     data = None if body is None else json.dumps(body).encode()
     watchdog: _RequestWatchdog | None = None
     try:
         response, watchdog = _open_response(method, url, token, data, timeout, ca_cert, context)
+        if timing is not None:
+            timing.update(sent=watchdog.sent, answered=watchdog.answered)
         return response.status, _bounded_read(response, watchdog)
     except (OSError, TimeoutError, ValueError, http_client.HTTPException) as exc:
         return 0, str(exc).encode()
@@ -675,6 +723,7 @@ def download(
     timeout: float,
     max_bytes: int,
     ca_cert: str | None = None,
+    pin: str | None = None,
 ) -> tuple[int, bytes]:
     """Stream one remote recording into place, never buffering it in RAM.
 
@@ -684,7 +733,8 @@ def download(
     tmp: Path | None = None
     watchdog: _RequestWatchdog | None = None
     try:
-        response, watchdog = _open_response("GET", url, token, None, timeout, ca_cert)
+        context = PinnedContext(pin) if pin else None
+        response, watchdog = _open_response("GET", url, token, None, timeout, ca_cert, context)
         if response.status != 200:
             return response.status, _bounded_read(response, watchdog)
         length = response.headers.get("Content-Length")
@@ -743,6 +793,16 @@ def _detail(status: int, body: bytes) -> str:
     return text or f"HTTP {status}" if status else (text or "no answer")
 
 
+def _refusal(status: int, body: bytes) -> str:
+    """What a node said instead of recording, in words that help."""
+    if status == 401:
+        return (
+            "it does not accept our key for recording: run `sudo sdrbox fleet share "
+            "--record` there, and check that it has a tdoa_node: section"
+        )
+    return _detail(status, body)
+
+
 def _token(node: dict) -> str | None:
     path = node.get("token_file")
     if not path:
@@ -760,7 +820,7 @@ def _token(node: dict) -> str | None:
 
 
 def node_mode(node: dict) -> str:
-    if node.get("agent"):
+    if node.get("agent") or node.get("box"):
         return "agent"
     if "remote=" in node.get("device", ""):
         return "soapyremote"
@@ -785,6 +845,7 @@ class Hunter:
         *,
         data_dir: Path,
         fixes: Path = DEFAULT_FIXES,
+        stations: str | Path | None = None,
         manager: Any = None,
         simulate: bool = False,
         runner: Runner | None = None,
@@ -807,6 +868,7 @@ class Hunter:
         self.clock = clock
         self.data_dir = Path(data_dir)
         self.fixes = fixes
+        self.stations = stations  # its remotes: name the boxes of the nodes file
         self.manager = manager
         self.simulate = simulate
         self.runner = runner
@@ -825,6 +887,20 @@ class Hunter:
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
 
+    def nodes(self) -> list[dict]:
+        """The nodes, each with what it takes to ask it. The stations file is read
+        again every time: a pairing made or ended meanwhile counts."""
+        found = read_nodes(self.hc.nodes)["nodes"]
+        paired: list[Remote] = []
+        if self.stations and any(n["box"] for n in found):
+            from .fleet import read_remotes
+
+            try:
+                paired = read_remotes(self.stations)
+            except (OSError, ValueError, yaml.YAMLError) as exc:
+                raise ValueError(f"remotes: of {self.stations}: {exc}") from None
+        return [by_box(n, paired) for n in found]
+
     def _node_http(
         self,
         method: str,
@@ -833,9 +909,13 @@ class Hunter:
         token: str | None,
         body: dict | None,
         timeout: float,
+        timing: dict | None = None,
     ) -> tuple[int, bytes]:
         if self._native_http:
-            return self.http(method, url, token, body, timeout, node.get("ca_cert") or None)
+            pin = node.get("cert_pin")
+            context = PinnedContext(pin) if pin else None
+            ca = node.get("ca_cert") or None
+            return self.http(method, url, token, body, timeout, ca, context, timing)
         return self.http(method, url, token, body, timeout)
 
     def _node_download(
@@ -848,9 +928,8 @@ class Hunter:
         max_bytes: int,
     ) -> tuple[int, bytes]:
         if self._native_downloader:
-            return self.downloader(
-                url, token, dest, timeout, max_bytes, node.get("ca_cert") or None
-            )
+            ca, pin = node.get("ca_cert") or None, node.get("cert_pin") or None
+            return self.downloader(url, token, dest, timeout, max_bytes, ca, pin)
         return self.downloader(url, token, dest, timeout, max_bytes)
 
     def _buffered_download(
@@ -922,18 +1001,21 @@ class Hunter:
         folder = self.data_dir / "tdoa" / f"{stamp}-{self.runs:04d}"
         self.last_run = time.time()
         try:
-            nodes = read_nodes(self.hc.nodes)["nodes"]
+            nodes = self.nodes()
         except (OSError, ValueError, tomllib.TOMLDecodeError) as exc:
             return self._fail(f"nodes file {self.hc.nodes}: {exc}")
         if not nodes:
             return self._fail(f"nodes file {self.hc.nodes}: no valid nodes")
+        for n in nodes:
+            if n.get("problem") and not self.simulate:
+                return self._fail(f"node {n['name']}: {n['problem']}")
         run_bytes = expected_run_bytes(self.hc, nodes, self.simulate)
         if run_bytes > self.hc.max_run_bytes:
             return self._fail(
                 f"TDOA run needs {run_bytes} bytes for {len(nodes)} nodes; "
                 f"max_run_bytes is {self.hc.max_run_bytes}"
             )
-        agents = [n for n in nodes if n["agent"]]
+        agents = [n for n in nodes if node_mode(n) == "agent"]
         locate = [*self.prefix, "locate", str(self.hc.nodes), str(folder)]
         if agents:
             locate += ["--max-offset", f"{self.hc.max_offset:g}"]
@@ -1069,7 +1151,7 @@ class Hunter:
             status, raw = result
             if status != 202:
                 self._cleanup_agents(asked)
-                raise RuntimeError(f"node {node['name']}: {_detail(status, raw)}")
+                raise RuntimeError(f"node {node['name']}: {_refusal(status, raw)}")
         return asked
 
     def _cleanup_agents(self, asked: list[tuple]) -> None:
@@ -1112,7 +1194,7 @@ class Hunter:
                     raise RuntimeError(f"node {node['name']}: control request deadline exceeded")
                 status, raw = result
                 if status != 200:
-                    raise RuntimeError(f"node {node['name']}: {_detail(status, raw)}")
+                    raise RuntimeError(f"node {node['name']}: {_refusal(status, raw)}")
                 try:
                     rec = json.loads(raw)
                 except (TypeError, ValueError):
@@ -1186,13 +1268,13 @@ class Hunter:
                 raise RuntimeError(f"node {node['name']}: download {name}: deadline exceeded")
             status, raw = result
             if status != 200:
-                raise RuntimeError(f"node {node['name']}: download {name}: {_detail(status, raw)}")
+                raise RuntimeError(f"node {node['name']}: download {name}: {_refusal(status, raw)}")
 
     # -- node health ----------------------------------------------------------
     def nodes_health(self) -> list[dict]:
         """For each node: how it records, whether it answers, the round trip,
         how far its clock is from this one, and its radio's state."""
-        nodes = read_nodes(self.hc.nodes)["nodes"]
+        nodes = self.nodes()
         if not nodes:
             return []
         results = _fanout(
@@ -1218,7 +1300,9 @@ class Hunter:
     def _node_health(self, node: dict) -> dict:
         mode = node_mode(node)
         row: dict = {"name": node["name"], "mode": mode, "ok": True}
-        if mode == "agent":
+        if node.get("problem"):
+            row.update(ok=False, error=node["problem"])
+        elif mode == "agent":
             row.update(self._agent_health(node))
         elif mode == "soapyremote":
             hp = _soapy_host(node["device"])
@@ -1240,12 +1324,18 @@ class Hunter:
             token = _token(node)
         except RuntimeError as exc:
             return {"ok": False, "error": str(exc)}
+        timing: dict = {}
         t0 = self.clock()
-        m0 = time.monotonic()
-        status, raw = self._node_http("GET", f"{node['agent']}/api/tdoa-node", node, token, None, 5)
-        rtt = time.monotonic() - m0
+        m0 = time.perf_counter()
+        status, raw = self._node_http(
+            "GET", f"{node['agent']}/api/tdoa-node", node, token, None, 5, timing
+        )
+        # Connecting and TLS take several round trips (and on Windows the
+        # certificate store is read first): they would look like a wrong clock.
+        sent, answered = timing.get("sent", m0), timing.get("answered", time.perf_counter())
+        rtt = answered - sent
         if status != 200:
-            return {"ok": False, "error": _detail(status, raw), "agent": node["agent"]}
+            return {"ok": False, "error": _refusal(status, raw), "agent": node["agent"]}
         try:
             st = json.loads(raw)
         except (TypeError, ValueError):
@@ -1264,8 +1354,12 @@ class Hunter:
             clock = {}
         elif not isinstance(clock, dict):
             return {"ok": False, "error": "invalid node clock status", "agent": node["agent"]}
-        # NTP-style: the node read its clock about halfway through the round trip.
-        offset = float(node_time) - (t0 + rtt / 2)
+        # NTP-style: the node read its clock halfway through the time on the way,
+        # and `took` after the question reached it (0 from an older node).
+        took = st.get("took")
+        if isinstance(took, bool) or not isinstance(took, int | float) or not 0 <= took <= rtt:
+            took = 0.0
+        offset = float(node_time) - (t0 + (sent - m0) + (rtt + took) / 2)
         problems = []
         if st.get("problem"):
             problems.append(st["problem"])
@@ -1366,6 +1460,7 @@ def _hunter(args, out) -> Hunter | None:
         hc,
         data_dir=Path(args.data_dir) if args.data_dir else boxconf.data_dir(),
         fixes=Path(args.fixes),
+        stations=args.config,
         simulate=args.simulate is not None,
     )
 
@@ -1467,6 +1562,7 @@ def make_extension(args, config, manager):
         hc,
         data_dir=manager.settings.data_dir,
         fixes=fixes,
+        stations=getattr(args, "config", None),
         manager=manager,
         simulate=getattr(args, "simulate", None) is not None,
     )
@@ -1494,10 +1590,9 @@ def make_extension(args, config, manager):
                 except (OSError, ValueError, tomllib.TOMLDecodeError) as exc:
                     places = {"nodes": [], "references": [], "error": str(exc)}
                 for n in places["nodes"]:
-                    n.pop("device", None)
-                    n.pop("token_file", None)
-                    n.pop("ca_cert", None)
-                    n["mode"] = "agent" if n.pop("agent", "") else "direct"
+                    n["mode"] = "agent" if node_mode(n) == "agent" else "direct"
+                    for key in ("device", "agent", "box", "token_file", "ca_cert", "cert_pin"):
+                        n.pop(key, None)
                 return {
                     **hunter.status(),
                     **places,

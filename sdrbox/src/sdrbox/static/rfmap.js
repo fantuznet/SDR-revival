@@ -123,14 +123,16 @@
         <div id="rm-import" class="row" hidden>
           <select id="rm-import-kind" aria-label="What the file is">
             <option value="transmitters">Transmitter list CSV (name,lat,lon,freq_mhz,erp_kw,kind)</option>
-            <option value="repeaters">HAM repeaters CSV (callsign,lat,lon,freq_mhz,mode)</option>
+            <option value="repeaters">HAM repeaters CSV (callsign,lat,lon,freq_mhz,mode,shift_mhz,tone,cc,kind)</option>
             <option value="opencellid">OpenCelliD CSV export</option>
             <option value="wigle">WiGLE CSV export (counts only are kept)</option>
             <option value="overpass">Overpass JSON (for a box that is never online)</option>
             <option value="measurements">Measured points CSV (lat,lon,freq_mhz,floor_db)</option>
-            <option value="ofcom">Ofcom TxParams CSV (VHF or DAB)</option>
+            <option value="ofcom">UK: Ofcom TxParams CSV (VHF or DAB) or TV spreadsheet</option>
+            <option value="agcom">Italy: AGCOM register export, saved as CSV</option>
+            <option value="fcc">US: FCC FM or TV Query, saved as text</option>
           </select>
-          <input type="file" id="rm-import-file" aria-label="File to import" accept=".csv,.json,.txt,.gz,text/csv,application/json,application/gzip">
+          <input type="file" id="rm-import-file" aria-label="File to import" accept=".csv,.json,.txt,.gz,.xlsx,text/csv,application/json,application/gzip">
           <label><input type="checkbox" id="rm-import-replace"> replace what is there</label>
           <button class="primary small" id="rm-import-go">Import</button>
           <a id="rm-query" download="rfmap-area.overpassql" title="Run it at overpass-turbo.eu on any computer, export the result as raw JSON, import it here">Overpass query for this area</a>
@@ -256,6 +258,18 @@
           </div>
           <div id="rm-hearham-status" class="muted" role="status"></div>
           <div id="rm-hearham-error" class="err" role="alert"></div>
+        </div>
+        <div id="rm-oevsv" hidden>
+          <p>Austria: the <a href="https://repeater.oevsv.at/" target="_blank" rel="noopener noreferrer">ÖVSV repeater database</a>
+            (<a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener noreferrer">CC BY 4.0</a>)
+            lists repeaters and beacons with shifts and tones. The box downloads all of it, without coordinates.</p>
+          <div class="row">
+            <button id="rm-oevsv-fetch" disabled>Download ÖVSV</button>
+            <button id="rm-oevsv-auto" disabled>Enable daily updates</button>
+            <button id="rm-oevsv-forget" hidden>Forget ÖVSV</button>
+          </div>
+          <div id="rm-oevsv-status" class="muted" role="status"></div>
+          <div id="rm-oevsv-error" class="err" role="alert"></div>
         </div>
         <p>Diamonds mark approximate sites. Activity is unverified.
           Select an output frequency to change the map. Only a survey takes a reading.</p>
@@ -773,18 +787,21 @@
     ctx.restore();
   }
   function frequencyButton(freq) {
+    if (freq > 6e9) return Number(freq) / 1e6 + " MHz";  // a microwave beacon, above every map
     return `<button class="small" data-rx="${Number(freq)}">${Number(freq) / 1e6} MHz</button>`;
   }
   function siteSource(site) {
-    return site.source === "hearham" ? "HearHam" : site.source === "osm" ? "OpenStreetMap" : "CSV";
+    return {hearham: "HearHam", osm: "OpenStreetMap", oevsv: "ÖVSV"}[site.source] || "CSV";
   }
+  const siteMode = (site) => [site.kind === "beacon" ? "Beacon" : "", site.mode].filter(Boolean).join(" ");
   function fillDirectory() {
+    feeds.forEach(feed => feed.offer());
     repeaters = selectedSites();
     const total = map.repeaters?.total || 0, kept = map.repeaters?.sites?.length || 0;
     $("rm-ham-count").textContent = `· ${repeaters.length} listed${total > kept ? " shown from " + kept + " of " + total + " · exact matches first" : ""}`;
     $("rm-ham-table").innerHTML = repeaters.length
       ? "<table><tr><th>Call / site</th><th>Output</th><th>Mode</th><th>Distance</th><th>Source</th></tr>" +
-        repeaters.map(r => `<tr><td>${esc(r.name)}</td><td>${r.freq ? frequencyButton(r.freq) : "Unknown"}</td><td>${esc(r.mode || "—")}</td><td>${esc(r.km)} km</td><td>${siteSource(r)}</td></tr>`).join("") + "</table>"
+        repeaters.map(r => `<tr><td>${esc(r.name)}</td><td>${r.freq ? frequencyButton(r.freq) : "Unknown"}</td><td>${esc(siteMode(r) || "—")}</td><td>${esc(r.km)} km</td><td>${siteSource(r)}</td></tr>`).join("") + "</table>"
       : "<p>No matching sites here. Check the band filter or try a larger area.</p>";
   }
   function fillProfile() {
@@ -822,76 +839,90 @@
 
   // Daily downloads belong to the box. Opening or moving the map only reads
   // local status. The source never receives the user's location or map bounds.
-  const feedUrl = "/api/rfmap/hearham";
-  let feed = null, feedRead = null, feedTimer = null, feedAction = "";
-  function showFeed(problem = "") {
-    const busy = !!feedAction || feed?.busy;
-    const cooling = feed?.retry_after > 0;
-    const status = [];
-    if (feed) {
-      status.push(feed.enabled ? (feed.available ? "Daily updates on" : "Daily updates paused") : "Daily updates off");
-      status.push(feed.updated ? "Downloaded " + sdrbox.when(feed.updated) : "No local copy");
-      if (!feed.available) status.push(feed.reason);
-      else if (cooling) status.push("Refresh available in " + Math.ceil(feed.retry_after / 60) + " min");
+  // near(): whether a national list is worth offering for the map on screen.
+  function directoryFeed(id, name, near = () => true) {
+    const url = "/api/rfmap/" + id, el = (part) => $(`rm-${id}-${part}`), box = $("rm-" + id);
+    let feed = null, reading = null, timer = null, action = "";
+    const off = () => !!window.SDRBOX_REPLAY || $("rm-demo").checked;
+    function offer() {
+      box.hidden = off() || !(feed?.updated || feed?.enabled || near());
     }
-    if (busy) status.push("Updating…");
-    $("rm-hearham-status").textContent = status.filter(Boolean).join(" · ");
-    $("rm-hearham-error").textContent = problem || feed?.error || "";
-    $("rm-hearham-error").hidden = !$("rm-hearham-error").textContent;
-    $("rm-hearham-fetch").textContent = feed?.updated ? "Refresh HearHam" : "Download HearHam";
-    $("rm-hearham-fetch").disabled = busy || !feed?.available || cooling;
-    $("rm-hearham-auto").textContent = feed?.enabled ? "Stop daily updates" : "Enable daily updates";
-    $("rm-hearham-auto").disabled = busy || (!feed?.enabled && (!feed?.available || (cooling && !feed.fresh)));
-    $("rm-hearham-forget").hidden = !feed?.updated;
-    $("rm-hearham-forget").disabled = busy;
-  }
-  async function checkFeed(problem = "") {
-    clearTimeout(feedTimer);
-    feedRead?.abort();
-    $("rm-hearham").hidden = !!window.SDRBOX_REPLAY || $("rm-demo").checked;
-    if ($("rm-hearham").hidden || feedAction) return;
-    const ctl = new AbortController();
-    feedRead = ctl;
-    try {
-      const r = await api(feedUrl, {signal: ctl.signal});
-      if (!r.ok) throw new Error();
-      const next = await r.json();
-      if (ctl.signal.aborted) return;
-      const changed = feed?.busy && feed.updated !== next.updated;
-      feed = next;
-      showFeed(problem);
-      if (changed) load();
-      else if (feed.busy || feed.retry_after > 0) {
-        feedTimer = setTimeout(() => checkFeed(), feed.busy ? 5000 : Math.min(feed.retry_after, 86400) * 1000);
+    function show(problem = "") {
+      const busy = !!action || feed?.busy;
+      const cooling = feed?.retry_after > 0;
+      const status = [];
+      if (feed) {
+        status.push(feed.enabled ? (feed.available ? "Daily updates on" : "Daily updates paused") : "Daily updates off");
+        status.push(feed.updated ? "Downloaded " + sdrbox.when(feed.updated) : "No local copy");
+        if (!feed.available) status.push(feed.reason);
+        else if (cooling) status.push("Refresh available in " + Math.ceil(feed.retry_after / 60) + " min");
       }
-    } catch {
-      if (ctl.signal.aborted) return;
-      feed = null;
-      showFeed(problem || "HearHam status unavailable. Press Show to retry.");
+      if (busy) status.push("Updating…");
+      el("status").textContent = status.filter(Boolean).join(" · ");
+      el("error").textContent = problem || feed?.error || "";
+      el("error").hidden = !el("error").textContent;
+      el("fetch").textContent = (feed?.updated ? "Refresh " : "Download ") + name;
+      el("fetch").disabled = busy || !feed?.available || cooling;
+      el("auto").textContent = feed?.enabled ? "Stop daily updates" : "Enable daily updates";
+      el("auto").disabled = busy || (!feed?.enabled && (!feed?.available || (cooling && !feed.fresh)));
+      el("forget").hidden = !feed?.updated;
+      el("forget").disabled = busy;
+      offer();
     }
-  }
-  async function changeFeed(action) {
-    if (!feed || feedAction || $("rm-hearham").hidden) return;
-    if (action === "forget" && !confirm("Remove the HearHam directory and stop daily updates? CSV imports and OpenStreetMap data will stay on the box.")) return;
-    clearTimeout(feedTimer);
-    feedRead?.abort();
-    feedAction = action;
-    showFeed();
-    let problem = "";
-    try {
-      const r = await api(feedUrl + "?action=" + action, {method: "POST"});
-      if (!r.ok) problem = (await r.json().catch(() => ({}))).detail || "Could not update HearHam.";
-    } catch {
-      problem = "Could not reach the box. Check HearHam status before retrying.";
-    } finally {
-      feedAction = "";
+    async function check(problem = "") {
+      clearTimeout(timer);
+      reading?.abort();
+      offer();
+      if (off() || action) return;
+      const ctl = new AbortController();
+      reading = ctl;
+      try {
+        const r = await api(url, {signal: ctl.signal});
+        if (!r.ok) throw new Error();
+        const next = await r.json();
+        if (ctl.signal.aborted) return;
+        const changed = feed?.busy && feed.updated !== next.updated;
+        feed = next;
+        show(problem);
+        if (changed) load();
+        else if (feed.busy || feed.retry_after > 0) {
+          timer = setTimeout(() => check(), feed.busy ? 5000 : Math.min(feed.retry_after, 86400) * 1000);
+        }
+      } catch {
+        if (ctl.signal.aborted) return;
+        feed = null;
+        show(problem || name + " status unavailable. Press Show to retry.");
+      }
     }
-    if (problem || action === "disable" || $("rm-hearham").hidden) checkFeed(problem);
-    else load();
+    async function change(next) {
+      if (!feed || action || box.hidden) return;
+      if (next === "forget" && !confirm(`Remove the ${name} directory and stop daily updates? CSV imports and OpenStreetMap data will stay on the box.`)) return;
+      clearTimeout(timer);
+      reading?.abort();
+      action = next;
+      show();
+      let problem = "";
+      try {
+        const r = await api(url + "?action=" + next, {method: "POST"});
+        if (!r.ok) problem = (await r.json().catch(() => ({}))).detail || `Could not update ${name}.`;
+      } catch {
+        problem = `Could not reach the box. Check ${name} status before retrying.`;
+      } finally {
+        action = "";
+      }
+      if (problem || next === "disable" || box.hidden) check(problem);
+      else load();
+    }
+    el("fetch").addEventListener("click", () => change("refresh"));
+    el("auto").addEventListener("click", () => change(feed?.enabled ? "disable" : "enable"));
+    el("forget").addEventListener("click", () => change("forget"));
+    return {check, offer};
   }
-  $("rm-hearham-fetch").addEventListener("click", () => changeFeed("refresh"));
-  $("rm-hearham-auto").addEventListener("click", () => changeFeed(feed?.enabled ? "disable" : "enable"));
-  $("rm-hearham-forget").addEventListener("click", () => changeFeed("forget"));
+  const feeds = [
+    directoryFeed("hearham", "HearHam"),
+    // Austria and what is in reach of its mountains.
+    directoryFeed("oevsv", "ÖVSV", () => map?.centre && map.centre[0] > 45.4 && map.centre[0] < 50 && map.centre[1] > 8.5 && map.centre[1] < 18.2),
+  ];
 
   // ---- the last antenna survey: its direction ring as wedges from the box ----
   // Shows which way the antenna is blocked against the streets and buildings
@@ -1591,7 +1622,7 @@
     const sites = repeaterMarks.filter(r => Math.hypot(r.x - x, r.y - y) <= 10);
     if (sites.length) {
       sites.sort((a, b) => (b.site.freq === map.freq) - (a.site.freq === map.freq));
-      return esc(sites.slice(0, 6).map(({site}) => [site.name, site.freq ? site.freq / 1e6 + " MHz" : "amateur site", site.mode, siteSource(site)].filter(Boolean).join(" · ")).join(" / "));
+      return esc(sites.slice(0, 6).map(({site}) => [site.name, site.freq ? site.freq / 1e6 + " MHz" : "amateur site", siteMode(site), siteSource(site)].filter(Boolean).join(" · ")).join(" / "));
     }
     const here = $("rm-overlay").checked ? stationsAt(x, y) : [];
     if (here.length) {
@@ -1734,7 +1765,7 @@
     const rows = window.SDRBOX_REPLAY || $("rm-demo").checked ? [] : (data?.registers || []).filter((r) => r.here || r.kept);
     say("rm-registers", rows.map((r) => `<div class="row"><span>${esc(r.title)} <a href="${esc(r.link)}" target="_blank" rel="noopener noreferrer">${esc(r.credit.split(": ").pop())}</a>
       <span class="${r.stale ? "warn-text" : "muted"}">${r.kept ? `${esc(r.sites)} site${r.sites === 1 ? "" : "s"}, got ${esc(ago(r.age_days))}` : "not on the box"}</span></span>
-      ${r.by_hand ? `<button class="small" data-by-hand="${esc(r.by_hand)}" title="Its site answers browsers only: open the link, download the files there and import them here">Import a file…</button>`
+      ${r.by_hand ? `<button class="small" data-by-hand="${esc(r.by_hand)}" title="No program can download it: open the link, get the files there and import them here">Import a file…</button>`
         : `<button class="small" data-register="${esc(r.id)}" title="Download the whole register once; nothing about this place is sent">${r.kept ? "Refresh" : "Get"}</button>`}
       ${r.kept ? `<button class="small" data-forget="${esc(r.id)}">Forget</button>` : ""}</div>`).join(""), true);
   }
@@ -2038,7 +2069,7 @@
 
   async function load() {
     if (inflight) inflight.abort();
-    checkFeed();
+    feeds.forEach(feed => feed.check());
     cancelPendingPosition();
     if (radioFrequency !== $("rm-freq").value.trim() || $("rm-demo").checked) {
       stopWalk();

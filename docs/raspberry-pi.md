@@ -341,7 +341,12 @@ user, the wizard in a chroot. Then each one boots on an emulated Pi 3 (QEMU
 grows its file system, takes the login from `sdrbox-credentials.txt`, comes up
 with SSH, the firewall and compressed swap, and shows the dashboard of a box
 without radios. An emulator says nothing about the Pi's own firmware, power,
-USB ports, Wi-Fi, touch screens or speed.
+USB ports, Wi-Fi, touch screens or speed. It is so slow that Ubuntu's
+`netplan-configure.service` ran into a limit of 60 s there, in Ubuntu's own
+image as well, so the test gives that step 10 minutes. The image itself is
+unchanged. If the unit fails on your Pi, please add its lines from
+`journalctl -b -u netplan-configure` to
+[#343](https://github.com/fantuznet/sdr-revival/issues/343).
 **No image has been booted on a real Pi yet.**
 The first boot on your Pi 3 and Pi 4 is part of the hardware bring-up
 ([bringup.md](bringup.md)), and the rates above become measured values then.

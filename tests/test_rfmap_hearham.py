@@ -43,8 +43,27 @@ def test_streamed_names_and_multiple_modes():
         row(frequency=439_500_000),
     )
     first, second = hearham._parse(SmallReads(data), len(data))
-    assert first == dict(name="TEST-1", lat=46.5, lon=7.0, freq=145_625_000, mode="FM/DMR")
-    assert second == {**first, "freq": 439_500_000, "mode": "FM"}
+    assert first == dict(
+        name="TEST-1", lat=46.5, lon=7.0, freq=145_625_000, mode="FM/DMR", input=145_025_000
+    )
+    assert second == {**first, "freq": 439_500_000, "mode": "FM", "input": 438_900_000}
+
+
+def test_shift_tones_and_colour_code():
+    """offset is Hz, encode and decode are text, as other programs read this feed."""
+    fm = row(encode="88.5", decode="123.0")
+    (site,) = hearham._parse(io.BytesIO(feed(fm, row(mode="DMR", encode="CC1", offset=0))))
+    assert site["mode"] == "FM/DMR" and site["cc"] == 1
+    assert (site["input"], site["tone"], site["tone_out"]) == (145_025_000, "88.5", "123.0")
+    # Nothing, a simplex channel or nonsense leaves the facts out, not the listing.
+    for odd in (
+        dict(offset=0, encode="", decode=None),
+        dict(offset="-600000", encode="0.00", decode="CSQ"),
+        dict(offset=-200_000_000, encode=True, decode="CC1"),
+        dict(offset=None, encode="CC16", decode="9999999999999999999999999999"),
+    ):
+        (site,) = hearham._parse(io.BytesIO(feed(row(**odd))))
+        assert set(site) == {"name", "lat", "lon", "freq", "mode"}, odd
 
 
 def test_ignore_inactive_restricted_or_unusable_entries():

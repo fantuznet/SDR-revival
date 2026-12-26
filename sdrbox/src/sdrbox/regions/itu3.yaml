@@ -1,0 +1,43 @@
+# ITU Region 3: Asia from Iran eastward without the former Soviet Union and
+# Mongolia, Australia, New Zealand and the Pacific islands. Not a country: what
+# is different there from sdrbox's built-in profiles, which are the plan of
+# Region 1. It is used by itself for a station in Region 3, under the regions
+# named in the stations file. For a country without a file of its own, name it:
+# `regions: [ITU3]`.
+# Sources: IARU Region 3 band plan (https://www.iaru-r3.org), sigidwiki (APRS by
+# country). National limits differ and count: this is a plan for listening.
+code: ITU3
+name: Asia and the Pacific (ITU Region 3)
+itu_region: 3
+iaru_region: 3
+links:
+  - [IARU Region 3, band plan and national associations, "https://www.iaru-r3.org"]
+notes:
+  - >-
+    This is only the band plan. What may be received and passed on (pagers,
+    company and public-service radio) is a matter of the country you are in:
+    ask its regulator.
+tx: >-
+  The software allows only what your home licence and the country you stand in
+  both allow. Without data for a country it uses the amateur bands of ITU
+  Region 3, which your national rules may narrow (docs/transmit.md).
+without: [lw, 4m]
+aprs: {default: 144.8M, TH: 144.39M, MY: 144.39M, SG: 144.39M, ID: 144.39M, CN: 144.64M,
+       TW: 144.64M, HK: 144.64M, AU: 145.175M, NZ: 144.575M, JP: 144.66M}
+profiles:
+  160m:   {low: 1.8M}
+  80m:    {high: 3.9M}
+  6m:     {high: 54M}
+  airband:      {tuning_step: 25000}
+  airband-high: {tuning_step: 25000}
+  acars:  {start_freq: 131.55M}
+  2m:     {high: 148M}
+  2m-ssb: {start_freq: 144.1M}
+  ism915: {name: "ISM / LoRa 915-928 MHz", low: 915M, high: 928M, start_freq: 923.2M,
+           start_mod: nfm, tuning_step: 25000, group: ism}
+  9cm:    {name: "9 cm 3300-3500", low: 3300M, high: 3500M}
+presets:
+  - {name: ADS-B aircraft, freq: 1090M, how: "decoder readsb"}
+  - {name: APRS, freq: 144.8M, how: "decoder direwolf",
+     note: "other frequencies in many countries: the profile and the quick start follow yours"}
+  - {name: Sensors on 433 MHz, freq: 433.92M, how: "decoder rtl_433"}
