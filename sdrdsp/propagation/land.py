@@ -261,9 +261,14 @@ def faces(dem, site, seen, radius: float = FACE_RINGS_M[-1]) -> Faces:
     return Faces(*(np.concatenate(v) for v in zip(*picked, strict=True)))
 
 
+def _east(degrees, lat: float) -> np.ndarray:
+    """Metres to the east for a difference in longitude, also across 180 degrees."""
+    return ((degrees + 180) % 360 - 180) * 111_200.0 * math.cos(math.radians(lat))
+
+
 def _toward(la, lo, h, lat, lon, height) -> np.ndarray:
     """Unit vectors (east, north, up) from places to one place."""
-    east = (lon - np.asarray(lo)) * 111_200.0 * math.cos(math.radians(lat))
+    east = _east(lon - np.asarray(lo), lat)
     v = np.stack([east, (lat - np.asarray(la)) * 111_200.0, height - np.asarray(h)], -1)
     return v / np.maximum(np.linalg.norm(v, axis=-1, keepdims=True), 1e-9)
 
@@ -310,7 +315,7 @@ def echoes(dem, site, f: Faces, dist: np.ndarray, ground: np.ndarray, other: flo
         own = (ground[near] + other - r2[near] ** 2 / (2 * kr) - z - 2.0) / r2[near]
         r1 = float(distance_m(lat, lon, la, lo))
         back = _toward(la, lo, z, lat, lon, h0)
-        east = (LO[near] - lo) * 111_200.0 * math.cos(math.radians(la))
+        east = _east(LO[near] - lo, la)
         out = np.stack([east, (LA[near] - la) * 111_200.0, ground[near] + other - z], -1)
         out /= np.maximum(np.linalg.norm(out, axis=-1, keepdims=True), 1e-9)
         half = back + out

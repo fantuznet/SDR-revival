@@ -108,6 +108,22 @@ def read(text, kind):
     return np.frombuffer(base64.b64decode(text), kind)
 
 
+def test_echoes_are_the_same_across_the_180_degree_meridian():
+    def answer(lon0):
+        def height(lat, lon):
+            east = (np.asarray(lon, float) - lon0 + 180) % 360 - 180
+            x = east * 111.2 * math.cos(math.radians(46.5))
+            y = (np.asarray(lat, float) - 46.5) * 111.2
+            return 100 + 0 * y + 1500 * np.exp(-(((x - 6) / 2) ** 2 + ((y - 4) / 2) ** 2))
+
+        return land.around(dem.SyntheticDEM(height), (46.5, lon0, 10.0), 30_000, 10.0, False)
+
+    here, there = answer(7.0), answer(179.98)
+    a, b = (np.frombuffer(base64.b64decode(w["ways"]["echo"]), "u1") for w in (here, there))
+    assert (a < 255).sum() > 1000
+    assert np.mean(abs(a.astype(int) - b) <= 1) > 0.99
+
+
 def test_the_answer_keeps_gaps_and_can_leave_the_heights_out():
     class Holes:
         def height(self, lat, lon, missing=0.0):
