@@ -266,6 +266,10 @@ for any restore test.
   (up to 10 minutes). Revisit live additions when an upstream interface
   supports them. The live removal still needs a check on a box with real
   radios.
+- **Several boxes.** The [Fleet page](fleet.md) shows the PC and its nodes
+  together. It needs a check with [real Pis](https://github.com/fantuznet/SDR-revival/issues/349);
+  the map, the message log and nodes without a VPN
+  [come later](https://github.com/fantuznet/SDR-revival/issues/351).
 - **Transmit safety.** Country-specific allocation checks and conducted
   band-edge measurements take priority over automation. A reviewed
   country table and measured emissions are separate requirements.
