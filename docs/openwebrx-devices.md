@@ -168,15 +168,17 @@ device live and checks that the other device, the settings and another admin
 session are untouched; the job only warns when Docker Hub refuses the image).
 On a real box with one radio (2026-12-24), a station start waited while a
 listener was connected, and the bridge asked for the single restart about
-16 s after the listener left. Live removal has not been tried with real radios yet
+16 s after the listener left. With two radios (Airspy R2 and HackRF One,
+2026-12-26), freeing one left the listener on the other connected without a gap
+in the data, both ways round, and a station start waited the full ten minutes
+for a listener who stayed
 ([#204](https://github.com/fantuznet/SDR-revival/issues/204)). A failed live
 removal falls back to the restart and says so in the Decoded feed.
 
 ## Check listener continuity
 
 Select **Download listener report** in the dashboard's **OpenWebRX+ bridge**
-panel before and after the [two-radio test](field-checklist.md#3-keep-an-openwebrx-listener-connected)
-for [#204](https://github.com/fantuznet/SDR-revival/issues/204).
+panel before and after the [two-radio test](field-checklist.md#3-keep-an-openwebrx-listener-connected).
 The download reads the last 32 bridge decisions from memory via
 `GET /api/openwebrx/continuity.json`. It makes no request to OpenWebRX+.
 Leave **Sync now** alone during the test, as it overrides a hold.

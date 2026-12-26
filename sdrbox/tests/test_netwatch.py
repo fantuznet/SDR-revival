@@ -100,6 +100,24 @@ def test_radios_divide_the_networks_as_they_learn(box):
     assert box.get("/api/netwatch").json()["watch"] is None and box.ext.status() is None
 
 
+def test_a_new_plan_reaches_the_running_radios(box):
+    """The jobs whose part changed start again with it, the others keep running."""
+    m = box.manager
+    jobs = lambda: {d: m.supervisor.get(f"netwatch@{d}") for d in RADIOS}  # noqa: E731
+    box.post("/api/netwatch/start", json={"radios": RADIOS})
+    first, was = jobs(), {d: m.quick[f"netwatch@{d}"] for d in RADIOS}
+    listen(box)
+    later(box)
+    second = jobs()
+    changed = {d for d in RADIOS if m.quick[f"netwatch@{d}"] != was[d]}
+    assert changed and changed == {d for d in RADIOS if second[d] is not first[d]}
+    assert all(first[d].state == "stopped" for d in changed)
+    assert all(j.state in netwatch.LIVE for j in second.values())
+    listen(box)
+    later(box)  # nothing new
+    assert all(j is second[d] for d, j in jobs().items())
+
+
 def test_one_view_joins_what_the_radios_heard(box):
     box.post("/api/netwatch/start", json={"radios": RADIOS})
     listen(box, rounds=3)
@@ -222,6 +240,53 @@ def test_a_radio_taken_away_is_not_taken_back(box):
     assert box.ext.watch.watch is None
     assert m.supervisor.get("watch-2m").state in ("starting", "running")
     assert m.supervisor.get("netwatch@rtl-3").state == "stopped" and "hackrf" in m.freed
+
+
+@pytest.mark.parametrize("radios", [["nesdr", "hackrf"], ["nesdr"]])
+def test_a_radio_comes_back_from_a_scheduled_run(box, radios):
+    """A satellite pass takes a radio for minutes, then its job is started again."""
+    m = box.manager
+    box.post("/api/netwatch/start", json={"radios": radios, "bands": ["tetra-420"]})
+    asked = box.ext.watch.watch.started
+    m.start_station("watch-2m")  # as the scheduler does
+    later(box, 1)
+    watch = box.get("/api/netwatch").json()["watch"]
+    if len(radios) > 1:
+        assert watch["left"] == [{"device": "nesdr", "why": "runs watch-2m now"}]
+    else:
+        assert watch is None
+    m.finish_timed("watch-2m", "nesdr", "netwatch@nesdr")
+    later(box, 1)
+    watch = box.get("/api/netwatch").json()["watch"]
+    assert watch["left"] == [] and {r["device"] for r in watch["radios"]} == set(radios)
+    assert watch["started"] == asked and watch["bands"] == ["tetra-420"]
+    assert m.supervisor.get("netwatch@nesdr").state in netwatch.LIVE
+    assert sorted(box.post("/api/netwatch/stop").json()["stopped"]) == sorted(radios)
+
+
+def test_stop_also_ends_a_job_that_just_came_back(box):
+    m = box.manager
+    box.post("/api/netwatch/start", json={"radios": ["nesdr"]})
+    m.start_station("watch-2m")
+    later(box, 1)
+    m.finish_timed("watch-2m", "nesdr", "netwatch@nesdr")
+    assert box.post("/api/netwatch/stop").json()["stopped"] == ["nesdr"]
+    assert m.supervisor.get("netwatch@nesdr").state == "stopped"
+    later(box, 1)
+    assert box.ext.watch.watch is None
+
+
+def test_a_watch_stopped_during_a_scheduled_run_stays_stopped(box):
+    m = box.manager
+    box.post("/api/netwatch/start", json={"radios": ["nesdr", "hackrf"]})
+    m.start_station("watch-2m")
+    later(box, 1)
+    assert box.post("/api/netwatch/stop").json()["stopped"] == ["hackrf"]
+    said = m.finish_timed("watch-2m", "nesdr", "netwatch@nesdr")
+    assert "netwatch@nesdr was stopped meanwhile" in said
+    assert m.supervisor.get("netwatch@nesdr").state == "stopped"
+    later(box, 1)
+    assert box.ext.watch.watch is None
 
 
 def test_a_job_that_failed_leaves_the_plan_and_comes_back(box):

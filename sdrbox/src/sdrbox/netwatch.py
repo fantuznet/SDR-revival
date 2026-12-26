@@ -11,8 +11,9 @@ What the radios find changes the plan. Every few seconds the box looks whether
 there is something new that no radio visits, and then restarts the radios whose
 part changes, at most once in REPLAN_S. A radio leaves the watch when somebody
 frees it, stops its job or starts another station on it, and nothing here takes
-it back; a job that failed comes back with its radio. During a transmission the
-TX guard has the radios and the plan waits.
+it back. It is counted again when its job runs again: the scheduler starts it
+after a satellite pass, and a job that failed comes back with its radio. During a
+transmission the TX guard has the radios and the plan waits.
 
 Receive only: network and cell identity, layout, load and encryption flags. No
 voice, no messages, no radio or talkgroup numbers, no decryption.
@@ -113,7 +114,7 @@ class Watch:
     plan: netplan.Plan | None = None
     planned: float = 0.0
     left: dict[str, str] = field(default_factory=dict)  # radio -> why it is not with us
-    gone: set[str] = field(default_factory=set)  # refused or taken away: they stay out
+    gone: set[str] = field(default_factory=set)  # refused or taken away: not asked again
 
 
 class Coordinator:
@@ -122,6 +123,7 @@ class Coordinator:
     def __init__(self, manager: Any, clock: Callable[[], float] = time.time):
         self.manager, self.clock = manager, clock
         self.watch: Watch | None = None
+        self.over: Watch | None = None  # the last one, ended because its radios were taken
         self.waiting: set[str] = set()  # radios of an automatic start that are not there yet
         self._lock = threading.RLock()
 
@@ -207,9 +209,10 @@ class Coordinator:
             if tx is not None:
                 raise NotNow("a transmission has the radios: start again when it is over")
             asked = tuple(r.name for r in radios)
-            if self.watch:
-                for name in set(self.watch.asked) - set(asked):
+            if last := self.watch or self.over:
+                for name in set(last.asked) - set(asked):
                     self._stop_job(name)
+            self.over = None
             self.waiting = set()
             self.watch = Watch(asked, chosen, seconds, self.clock())
             self._apply(plan)
@@ -222,17 +225,18 @@ class Coordinator:
     def stop(self) -> list[str]:
         with self._lock:
             self.waiting = set()
-            if self.watch is None:
-                return []
-            stopped = [name for name in self.watch.asked if self._stop_job(name)]
-            self.watch = None
-            return stopped
+            last, self.watch, self.over = self.watch or self.over, None, None
+            return [name for name in last.asked if self._stop_job(name)] if last else []
 
     def _stop_job(self, name: str) -> bool:
-        job = self.manager.supervisor.get(station_name(name))
-        if job is None or job.state not in LIVE or self.manager.station(job.name) is None:
+        m, station = self.manager, station_name(name)
+        job = m.supervisor.get(station)
+        if job is None or m.station(station) is None:
             return False
-        self.manager.stop_station(job.name)
+        if job.state not in LIVE:
+            m.stopped.add(station)  # the scheduled run that has the radio must not start it again
+            return False
+        m.stop_station(station)
         return True
 
     def _station(self, name: str, plan: netplan.Plan, dwell: float) -> Station:
@@ -291,9 +295,25 @@ class Coordinator:
         watch.gone.add(name)
         return why
 
+    def _returned(self) -> None:
+        """Count a radio again whose job somebody started again, as the scheduler does
+        after its run. A watch that had lost all its radios goes on with it."""
+        watch, m = self.watch or self.over, self.manager
+        if watch is None:
+            return
+        for name in list(watch.gone):
+            station = station_name(name)
+            if name in m.freed or station in m.stopped or station not in m.quick:
+                continue
+            if self._runs(name) == station:
+                watch.gone.discard(name)
+                watch.left.pop(name, None)
+                self.watch, self.over = watch, None
+
     def _present(self) -> tuple[Watch, list[netplan.Radio]] | None:
         """The watch and its radios when it is time for a new plan."""
         with self._lock:
+            self._returned()
             watch = self.watch
             if watch is None:
                 return None
@@ -307,7 +327,7 @@ class Coordinator:
             here = [n for n in watch.asked if n not in watch.left]
             if not here:
                 if set(watch.asked) <= watch.gone:
-                    self.watch = None
+                    self.watch, self.over = None, watch
                 return None
             changed = set(here) != set(watch.plan.looks)
             if not changed and self.clock() - watch.planned < REPLAN_S:
@@ -368,6 +388,7 @@ class Coordinator:
 
     def view(self, latest: dict[str, dict]) -> dict | None:
         with self._lock:
+            self._returned()
             watch = self.watch
             if watch is None:
                 return None
