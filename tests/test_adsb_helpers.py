@@ -48,6 +48,41 @@ def test_it_goes_on_alone_when_a_helper_ends(blocks, capfd):
     assert "goes on with one core" in capfd.readouterr().err
 
 
+def test_helpers_start_when_one_is_too_slow(blocks, monkeypatch):
+    alone = decode(blocks)
+    given, clock = [], iter(np.arange(0, 1e4, 0.07))  # each block takes 70 % of its time
+
+    class Two(helpers.Helpers):
+        def give(self, job):
+            given.append(job)
+            super().give(job)
+
+    later = helpers.Later(lambda: Two(2))
+    assert later.ready() is None
+    monkeypatch.setattr(adsb, "PACE_S", 0.5)
+    monkeypatch.setattr(adsb.time, "monotonic", lambda: next(clock))
+
+    def slowly():
+        for k, block in enumerate(blocks):
+            if k == 8:  # asked for by now
+                later._thread.join(20)
+            yield block
+
+    docs, sky = [], adsb.Sky()
+    try:
+        adsb.run(slowly(), RATE, sky, docs.append, lambda: 0.0, True, later=later)
+    finally:
+        later.close()
+    assert len(given) == 12 and (docs, sky.messages) == alone and not later.ask()
+    assert all(p.returncode == 0 for p in (*later._helpers._free, *later._helpers._busy))
+
+
+def test_a_file_needs_no_helpers(blocks):
+    later = helpers.Later(lambda: pytest.fail("nobody asked for it"))
+    adsb.run(blocks, RATE, adsb.Sky(), lambda doc: None, lambda: 0.0, False, later=later)
+    later.close()
+
+
 def test_without_helpers_it_reads_alone(monkeypatch, capsys):
     monkeypatch.setattr(helpers.os, "cpu_count", lambda: 2)
     assert helpers.for_this_computer() is None
