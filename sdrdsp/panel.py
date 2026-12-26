@@ -60,6 +60,7 @@ LAYERS = (
     "noise_db",
     "manmade_db",
     "lines_db",
+    "lines_high_db",
     "inband_dbm",
     "overload_dbm",
     "wifi_per_km2",
@@ -190,7 +191,7 @@ def rfmap(
     dem_dir: str | None = None,
     elevation: bool = False,
 ) -> dict:
-    from .rfmap import cli, measured, model, registers, repeaters
+    from .rfmap import cli, linenoise, measured, model, registers, repeaters
     from .rfmap import store as rstore
 
     placed = lat is not None and lon is not None and not use_demo
@@ -300,11 +301,11 @@ def rfmap(
         }
         for e in drawn[:MAX_EMITTERS]
     ]
+    on_map = [ln for ln in scene.lines if any(inside(p[0], p[1]) for p in ln["points"])]
     lines = [
         {"kind": ln.get("kind", ""), "kv": ln.get("kv"), "points": ln["points"]}
-        for ln in scene.lines
-        if any(inside(p[0], p[1]) for p in ln["points"])
-    ][:MAX_LINES]
+        for ln in on_map[:MAX_LINES]
+    ]
     centre = cells // 2
     strip = []
     mid = strip_cells // 2
@@ -324,6 +325,7 @@ def rfmap(
         "noise_db": _grid(m.noise_db),
         "manmade_db": _grid(m.manmade_db),
         "lines_db": _grid(m.lines_db),
+        "lines_high_db": _grid(m.lines_high_db),
         "inband_dbm": _grid(m.inband_dbm, -199),
         "overload_dbm": _grid(m.overload_dbm, -199),
         "wifi_per_km2": _grid(m.wifi_per_km2),
@@ -397,6 +399,7 @@ def rfmap(
         "emitters_left_out": len(drawn) - len(emitters),
         "credits": credits,
         "lines": rounded(lines, 5),
+        "line_sources": rounded(linenoise.table(on_map, freq), 1),
         "scene": {
             "emitters": len(scene.emitters),
             "lines": len(scene.lines),

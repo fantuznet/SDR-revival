@@ -35,7 +35,8 @@
     measured_db: {label: "Measured noise (dB against the survey's median)", unit: "dB", sparse: true},
     noise_db: {label: "Noise above thermal", unit: "dB"},
     manmade_db: {label: "Man-made noise (land use)", unit: "dB"},
-    lines_db: {label: "Power lines and railways", unit: "dB"},
+    lines_db: {label: "Power lines, railways and plants", unit: "dB"},
+    lines_high_db: {label: "Power lines, railways and plants, upper end", unit: "dB"},
     inband_dbm: {label: "Strongest transmitter in band", unit: "dBm"},
     overload_dbm: {label: "Front-end overload (all strong signals)", unit: "dBm"},
     wifi_per_km2: {label: "WiFi networks per km² (typical where not counted)", unit: "/km²", log: true},
@@ -287,6 +288,11 @@
       <div style="max-height:200px;overflow:auto"><table id="rm-sites"></table></div>
       <h3>This spot across the bands</h3>
       <div style="overflow:auto"><table id="rm-strip"></table></div>
+      <div id="rm-lines" hidden>
+        <h3>Power lines, railways and plants</h3>
+        <p class="small muted" id="rm-lines-about"></p>
+        <div style="overflow:auto"><table id="rm-lines-table"></table></div>
+      </div>
     </div>`;
   document.getElementById("panels-main").appendChild(box);
   const $ = (id) => document.getElementById(id);
@@ -1611,6 +1617,13 @@
     return map.layers.wifi_counted ? `about ${v("wifi_per_km2")}/km² (typical here, not counted)` : `${v("wifi_per_km2")}/km²`;
   }
 
+  // A level without its range would look surer than it is.
+  function linesText(v) {
+    const at = v("lines_db"), most = v("lines_high_db");
+    if (!(at || most)) return "lines none";
+    return `lines ${at ? `${at} dB` : "none"}${most ? `, up to ${most} dB` : ""}`;
+  }
+
   function hoverText(x, y, at) {
     const dot = dotAt(x, y);
     if (dot) {
@@ -1644,7 +1657,7 @@
     return `<b>${lat.toFixed(4)}, ${lon.toFixed(4)}</b><br>` + ($("rm-layer").value === "elevation_m"
       ? `Elevation ${esc(show("elevation_m", " m"))}`
       : `Score ${show("score", "")} · ${esc(map.categories[v("category")] || "")}<br>
-      Noise ${show("noise_db", " dB")} (land use ${show("manmade_db", " dB")}, lines ${show("lines_db", " dB")})<br>
+      Noise ${show("noise_db", " dB")} (land use ${show("manmade_db", " dB")}, ${linesText(v)})<br>
       In band ${show("inband_dbm", " dBm")} · overload ${show("overload_dbm", " dBm")}<br>
       WiFi ${wifiText(v)}`);
   }
@@ -1687,7 +1700,25 @@
     return places.length ? "counted in " + places.join(" and ") : w.basis === "estimated" ? "typical for the land use, not counted" : "no numbers here";
   }
 
+  // What the noise of the lines and plants on this map rests on, and how sure it is.
+  const BASIS = {formula: "formula", measured: "measured", limit: "limit only", guess: "rough guess"};
+  function fillLines(m) {
+    const rows = m.line_sources || [], c = (m.cells - 1) / 2;
+    $("rm-lines").hidden = !rows.length;
+    if (!rows.length) { $("rm-lines-table").innerHTML = ""; return; }
+    const db = (v) => (v > 0 ? `${Math.round(v)} dB` : "below thermal");
+    const range = (r) => (r.high_db > 0 ? `${Math.max(0, Math.round(r.low_db))} to ${Math.round(r.high_db)} dB` : "below thermal");
+    const most = (r) => r.basis === "limit" ? `at most ${db(r.high_db)}` : r.peak_limit_db == null ? "not known" : `at most ${db(r.peak_limit_db)} in short peaks`;
+    const land = m.layers.manmade_db?.[c]?.[c];
+    $("rm-lines-about").textContent = `Estimates for ${hz(m.freq)} at ${rows[0].at_m} m, in dB above thermal noise.` +
+      (land == null ? "" : ` The land use at the map centre makes ${Math.round(land)} dB.`);
+    $("rm-lines-table").innerHTML = "<tr><th>Source</th><th>On this map</th><th>Estimate</th><th>Range</th><th>Upper bound</th><th>Rests on</th></tr>" +
+      rows.map((r) => `<tr><td>${esc(r.label)}</td><td>${esc(r.count)}</td><td>${db(r.db)}</td><td>${range(r)}</td><td>${most(r)}</td>
+        <td class="small" style="min-width:14em"><b>${esc(BASIS[r.basis] || r.basis)}</b>: ${esc(r.note)}</td></tr>`).join("");
+  }
+
   function fillResults(m, ms) {
+    fillLines(m);
     if (m.source === "none") {
       if (m.repeaters?.total) {
         $("rm-note").textContent = "Directory sites only. Add open data or readings to estimate RF conditions.";

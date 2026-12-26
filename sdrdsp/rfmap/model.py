@@ -6,8 +6,9 @@ receive frequency:
     man-made noise   ITU-R P.372 environment categories (city, residential,
                      rural, quiet rural) from OpenStreetMap land use, as dB
                      above thermal noise (Fam)
-    lines            power lines and electrified railways: corona and arcing
-                     noise, falling with distance and frequency (rough levels, issue #333)
+    lines            power lines, electrified railways, substations, wind turbines
+                     and solar plants, each with where its level comes from and
+                     how sure it is (linenoise.py)
     in-band signals  transmitters whose band covers the frequency, received
                      power with terrain shadowing when a DEM is given
     overload         total power of strong transmitters in any band an SDR
@@ -38,6 +39,8 @@ from ..propagation.terrain import (
     visibility_samples,
     visible_from,
 )
+from .linenoise import SILENT, estimate
+from .linenoise import line_noise_db as line_noise_db
 
 # ITU-R P.372 Table 2: Fam = c - d log10(f / MHz), dB above kT0b.
 P372 = {
@@ -261,6 +264,7 @@ class RFMap:
     category: np.ndarray  # 0 quiet rural .. 3 city
     manmade_db: np.ndarray  # dB above thermal
     lines_db: np.ndarray
+    lines_high_db: np.ndarray  # the same at the upper end of what is known
     noise_db: np.ndarray  # power sum of man-made, lines and galactic
     inband_dbm: np.ndarray  # strongest in-band transmitter, isotropic antenna
     overload_dbm: np.ndarray  # total strong-signal power
@@ -323,57 +327,14 @@ def _seg_dist(px, py, ax, ay, bx, by) -> np.ndarray:
     return np.hypot(px - (ax + t * dx), py - (ay + t * dy))
 
 
-# Highest gradient at the conductors (kV/cm) and their radius (cm) of usual lines,
-# from the voltage up: a twin bundle at 380 kV, single conductors at 220 kV.
-CONDUCTORS = ((300.0, 15.5, 1.6), (200.0, 14.5, 1.4))
-# Below that the conductors are quiet and insulators and fittings make the noise.
-# dBuV/m like corona_dbuv: a guess, for want of a published level.
-FITTINGS = ((100.0, 22.0), (50.0, 16.0), (0.0, 10.0))
-
-
-def corona_dbuv(kv: float, dist_m, freq: float) -> np.ndarray:
-    """Field of a power line in fair weather, dBuV/m quasi-peak in 9 kHz.
-
-    Level: CISPR TR 18-3 (2010), 5.3, the CIGRE formula for 200 to 765 kV at
-    0.5 MHz and 20 m. Frequency: the usual log-squared curve, and from 10 MHz
-    on the 20 dB per decade of the television bands (LWA memo 168, which has
-    the same curve for direct current). Distance: 33 dB per decade, between
-    the 20 beside the line and the 40 far away of that memo.
-    """
-    level = next(
-        (3.5 * g + 12 * r - 30 for low, g, r in CONDUCTORS if kv >= low),
-        next(e for low, e in FITTINGS if kv >= low or low == 0),
-    )
-    f = max(freq, 0.15e6) / 1e6
-    shape = 5 - 10 * math.log10(10 * min(f, 10.0)) ** 2 - 20 * math.log10(max(f / 10.0, 1.0))
-    d = np.maximum(np.asarray(dist_m, float), 20.0)
-    return level + shape - 33 * np.log10(d / 20.0)
-
-
-def line_noise_db(kind: str, kv: float, dist_m, freq: float) -> np.ndarray:
-    """Noise (dB above thermal) near a power line or electrified railway.
-
-    Power lines: corona_dbuv, 10 dB less from quasi-peak to rms (LWA memo 168)
-    and P.372's field strength of a noise figure. The other kinds are a rough
-    guess that falls 15 to 20 dB per decade of frequency.
-    """
-    if kind == "power_line":
-        rms = corona_dbuv(kv, dist_m, freq) - 10
-        lv = rms - 20 * math.log10(max(freq, 0.15e6) / 1e6) - 10 * math.log10(9e3) + 95.5
-        return np.where(lv > 0, lv, -200.0)
-    d = np.maximum(np.asarray(dist_m, float), 15.0)
-    if kind == "railway":
-        k, slope = 32.0, 15.0  # pantograph arcing reaches higher in frequency
-    elif kind == "substation":
-        k, slope = 30.0, 20.0
-    else:  # wind turbine, solar plant
-        k, slope = 28.0, 15.0  # power electronics: switching noise, strongest on HF
-    lv = k - 16 * np.log10(d / 30.0) - slope * math.log10(max(freq, 0.5e6) / 1e6)
-    return np.where(lv > 0, lv, -200.0)  # -200 dB: nothing to add
-
-
 def _psum(*dbs) -> np.ndarray:
     return 10 * np.log10(sum(10 ** (np.asarray(x, float) / 10) for x in dbs))
+
+
+def _above_thermal(power: np.ndarray) -> np.ndarray:
+    """dB of a sum of powers over thermal noise, 0 where there is less than 0.5 dB."""
+    db = 10 * np.log10(np.maximum(power, 10 ** (SILENT / 10)))
+    return np.where(db < 0.5, 0.0, db)
 
 
 def build(scene: Scene, lat0: float, lon0: float, freq: float, radius: float = 15_000.0,
@@ -420,8 +381,9 @@ def build(scene: Scene, lat0: float, lon0: float, freq: float, radius: float = 1
     names = {v: k for k, v in CATEGORY_CODE.items()}
     manmade = np.vectorize(lambda c: fam_db(names[int(c)], freq))(cat).astype(float)
 
-    # Power lines and railways.
-    lines = np.full(LA.shape, -200.0)
+    # Power lines, railways and plants: the estimate, and its upper end.
+    lines_power = np.zeros(LA.shape)
+    high_power = np.zeros(LA.shape)
     for ln in scene.lines:
         pts = np.array(ln["points"], float)
         lx, ly = xy(pts[:, 0], pts[:, 1])
@@ -433,8 +395,14 @@ def build(scene: Scene, lat0: float, lon0: float, freq: float, radius: float = 1
             for i in range(len(pts) - 1):
                 segment = _seg_dist(px, py, lx[i], ly[i], lx[i + 1], ly[i + 1])
                 np.minimum(d, segment, out=d)
-        lines = _psum(lines, line_noise_db(ln["kind"], float(ln.get("kv") or 110), d, freq))
-    lines = np.where(lines < 0.5, 0.0, lines)
+        source, level = estimate(ln["kind"], float(ln.get("kv") or 110), d, freq)
+        if source is None:
+            continue
+        power = 10 ** (level / 10)
+        # Below thermal noise it adds nothing worth counting.
+        lines_power += np.where(level > 0, power, 0.0)
+        high_power += np.where(level + source.up > 0, power * 10 ** (source.up / 10), 0.0)
+    lines, lines_high = (_above_thermal(p) for p in (lines_power, high_power))
 
     # Transmitters: in-band power and front-end overload.
     inband = np.full(LA.shape, -200.0)
@@ -462,7 +430,7 @@ def build(scene: Scene, lat0: float, lon0: float, freq: float, radius: float = 1
     noise = _psum(manmade, lines, np.full(LA.shape, galactic_db(freq)))
     score = score_of(noise, overload, inband, freq)
     return RFMap(
-        LA, LO, freq, cat, manmade, lines, noise, inband, overload, wifi, counted, score, cell,
+        LA, LO, freq, cat, manmade, lines, lines_high, noise, inband, overload, wifi, counted, score, cell,
         (lat0, lon0),
     )  # fmt: skip
 
@@ -559,7 +527,8 @@ def suggest(
                 {
                     "lat": float(m.lat[i, j]), "lon": float(m.lon[i, j]), "score": float(m.score[i, j]),
                     "environment": names[int(m.category[i, j])], "noise_db": float(m.noise_db[i, j]),
-                    "lines_db": float(m.lines_db[i, j]), "overload_dbm": float(m.overload_dbm[i, j]),
+                    "lines_db": float(m.lines_db[i, j]), "lines_high_db": float(m.lines_high_db[i, j]),
+                    "overload_dbm": float(m.overload_dbm[i, j]),
                     "inband_dbm": float(m.inband_dbm[i, j]) if m.inband_dbm[i, j] > -199 else None,
                 }
             )  # fmt: skip
