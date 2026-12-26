@@ -54,7 +54,7 @@ not beside another busy radio), less work for the computer. More under
 | `sdrdsp netwatch` | `overflows` in each JSON line. It counts only losses inside the decoded blocks, and has no `lost_s`, because the radio is retuned all the time |
 | `sdrdsp invent live` | `overflows` and `lost_s` in each update from a radio's IQ, and `blocks_left_out`, the blocks that a slow analysis did not get to. The Invent, TETRA, DMR and FM stations panels show all three. ADS-B lines keep the format other programs read, so there it is on stderr only |
 | `sdrdsp record` | the `done` event, and `sdrbox:overflows` and `sdrbox:lost_s` in the recording's metadata if something was lost |
-| `sdr-record`, and stations with `run: recorder` | `sdrbox:lost_s` in the metadata, and `sdrbox:overflows` where the program tells it. A warning from 0.1 s on ([below](#recordings-by-sdr-record)) |
+| `sdr-record`, and stations with `run: recorder` (on Windows those are `sdrdsp record`) | `sdrbox:lost_s` in the metadata, and `sdrbox:overflows` where the program tells it. A warning from 0.1 s on ([below](#recordings-by-sdr-record)) |
 | `sdrdsp invent run` | on a recording whose metadata names a loss: a warning, and `overflows` and `lost_s` in the result of `fm-stations` |
 | `sdrdsp autotune` | `overflows` in the result, and a warning |
 | `sdrdsp bench` | `overflows`, and `lost_s` if signal is missing; `sdrbox bench` fails on both |

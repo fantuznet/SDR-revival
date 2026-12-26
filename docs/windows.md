@@ -165,6 +165,7 @@ bladeRF have not been tried on Windows
 | Dire Wolf (APRS) | yes, with a sound card | Dire Wolf for Windows insists on an output device: the bundle's config names the first sound card (`ADEVICE stdin 0`); it plays nothing of its own and keys nothing (with [`kiss_port`](../sdrbox/README.md#aprs-packets-for-other-programs) another program can make it play packets). CI has no sound card, so it is not decoded there |
 | Sensors (rtl_433) and ships (AIS-catcher) | yes, on every radio | on an Airspy, a HackRF or a bladeRF they get a slice of the band from sdrdsp, as on Linux ([how](#samples-for-the-decoders)) |
 | Aircraft (ADS-B) | yes, on every radio | sdrdsp decodes them instead of readsb and serves no Beast port, so nothing feeds other maps or sites ([how](#aircraft)) |
+| Recorder stations (`run: recorder`) | yes | `sdrdsp record` instead of `record-iq.sh`: the same kind of file, in `srv\sdr\recordings\<station>` |
 | TX page and `sdrdsp tx-test` | yes | same allowlist, guard and audit log |
 | [Edge IQ](edge-iq.md), [station cgroups](station-limits.md), [private backup socket](security.md#dashboard-backups) | no | These services use Linux facilities |
 | OpenWebRX+ | no | Linux and Docker; Docker Desktop cannot pass USB radios through reliably |

@@ -202,7 +202,9 @@ def find_recording(
     """The .sigmf-meta a pass left: the longest one that began during it."""
     start, end = start.astimezone(UTC), end.astimezone(UTC)
     days = {f"{t:%Y-%m-%d}" for t in (start, end)}
-    folders = [data / "iq" / d for d in sorted(days)] + [data / "recordings" / station]
+    # record-iq.sh sorts by day, sdrdsp by the name the job runs under: the label.
+    folders = [data / "iq" / d for d in sorted(days)]
+    folders += [data / "recordings" / name for name in (station, label)]
     best: tuple[int, Path] | None = None
     for folder in folders:
         with contextlib.suppress(OSError):

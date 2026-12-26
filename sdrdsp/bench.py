@@ -196,6 +196,21 @@ def stream_soapy(
         gain_stages=gainenv.text(stages),
     )
     whole = streamloss.Whole(st.rate_configured or rate)
+
+    def store(count):
+        nonlocal have
+        if have < keep:
+            take = min(count, keep - have)
+            kept.append(buf[:take].copy())
+            have += take
+
+    def read_late():
+        """What waits in the driver when a busy computer let the time run out."""
+        sr = sdr.readStream(stream, [buf], mtu, timeoutUs=1_000_000)
+        if sr.ret > 0:
+            store(sr.ret)
+        return sr
+
     sdr.activateStream(stream)
     try:
         t_start = time.monotonic()
@@ -216,10 +231,7 @@ def stream_soapy(
                     continue  # this block's timing is unknown; count from the next
                 st.samples += ret
                 whole.came(sr, time.monotonic())
-                if have < keep:
-                    take = min(ret, keep - have)
-                    kept.append(buf[:take].copy())
-                    have += take
+                store(ret)
                 if streamloss.told(sr):  # these came, and what followed them was lost
                     st.overflows += 1
             elif ret == soapy.SOAPY_SDR_OVERFLOW:
@@ -230,9 +242,7 @@ def stream_soapy(
             else:
                 st.errors += 1
         st.elapsed = (time.monotonic() - t0) if t0 is not None else 0.0
-        whole.catch_up(
-            lambda: sdr.readStream(stream, [buf], mtu, timeoutUs=1_000_000), time.monotonic
-        )
+        whole.catch_up(read_late, time.monotonic)
         st.lost_s = round(whole.lost_s, 4)
     finally:
         sdr.deactivateStream(stream)

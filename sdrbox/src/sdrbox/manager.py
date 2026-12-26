@@ -236,6 +236,7 @@ class Manager:
         try:
             argv = commands.build(run_as, r.device, r.spec, self.settings)
             commands.check_direwolf_ports(run_as, self._running_stations())
+            commands.check_room(run_as, self.settings)
             watch = flowhealth.for_station(run_as, self.settings)
         except ValueError as exc:
             raise StationError(str(exc)) from None

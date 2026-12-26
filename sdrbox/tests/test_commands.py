@@ -1,3 +1,4 @@
+import itertools
 import math
 import os
 import shlex
@@ -5,6 +6,7 @@ import shutil
 import subprocess
 from dataclasses import replace
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from sdrbox.inventory import Device
@@ -552,6 +554,40 @@ def test_recorder_and_extra_args():
         "s",
         "--x",
     ]
+
+
+def test_a_recorder_on_windows_is_sdrdsp_record(monkeypatch):
+    """record-iq.sh needs awk, df and Unix pipes, which the Windows bundle has not."""
+    monkeypatch.setattr(commands.oscompat, "WINDOWS", True)
+    st, spec = station(
+        run="recorder", freq="100M", rate="2.4M", seconds=5, gain=30, bias_tee=True, args=["--x"]
+    )
+    argv = commands.build(st, RTL, spec, S)
+    assert not any("record-iq.sh" in a for a in argv) and argv[0] != "sh"
+    at = argv.index("sdrdsp")
+    assert argv[at + 1 : at + 4] == ["record", "rtlsdr:serial=00000001", "100000000"]
+    said = dict(itertools.pairwise(argv))
+    assert said["--rate"] == "2400000" and said["--seconds"] == "5" and said["--gain"] == "30"
+    assert said["--setting"] == "biastee=true" and said["--label"] == "s"
+    assert Path(said["--out"]) == S.data_dir / "recordings" / "s"
+    assert argv[-1] == "--x" and commands.restarts(st) is False
+    st, spec = station(run="recorder", freq="100M")
+    said = commands.build(st, RTL, spec, S)
+    assert said[said.index("--rate") + 1] == "2400000" and said[said.index("--seconds") + 1] == "60"
+
+
+def test_a_recorder_on_windows_leaves_room_on_the_disk(monkeypatch, tmp_path):
+    here = commands.Settings(data_dir=tmp_path / "not" / "there yet")
+    free = SimpleNamespace(total=500e9, free=21e9)
+    monkeypatch.setattr(commands.shutil, "disk_usage", lambda p: free if p == tmp_path else 1 / 0)
+    minute, _ = station(run="recorder", freq="100M", rate="2.4M", seconds=60)  # 0.6 GB
+    hour, _ = station(run="recorder", freq="100M", rate="2.4M", seconds=3600)  # 34.6 GB
+    commands.check_room(hour, here)  # on Linux record-iq.sh looks
+    monkeypatch.setattr(commands.oscompat, "WINDOWS", True)
+    commands.check_room(minute, here)
+    with pytest.raises(commands.CommandError, match=r"35 GB, and 21 GB are free.*20 GB"):
+        commands.check_room(hour, here)
+    commands.check_room(station(run="decoder", decoder="rtl_433", freq="433.92M")[0], here)
 
 
 def test_free_and_openwebrx_have_no_command():

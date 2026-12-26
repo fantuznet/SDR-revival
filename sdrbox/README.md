@@ -217,7 +217,8 @@ power an LNA or active antenna. Keep it off until you have verified the
 load. Edge IQ stations require antenna power off. See
 [docs/bias-tee.md](../docs/bias-tee.md).
 
-`run: recorder` uses `scripts/record-iq.sh` (SigMF). Extra flags in
+`run: recorder` uses `scripts/record-iq.sh` (SigMF); on Windows it runs
+`sdrdsp record`, and the files go to `srv\sdr\recordings\<station>`. Extra flags in
 `args: [...]` are unavailable on shared captures, edge IQ stations and
 jobs using progress checks. Decoders that print JSON lines (rtl_433,
 AIS-catcher) feed the dashboard's Decoded panel (Overview page); Direwolf and multimon-ng

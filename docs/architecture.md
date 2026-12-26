@@ -194,7 +194,8 @@ flowchart LR
 | recorder | record-iq.sh | record-iq.sh | record-iq.sh | record-iq.sh | no: use `run: sdrdsp`, `command: record` |
 
 On Windows readsb and dump1090 stations run `sdrdsp adsb` on all four radios, and
-over SoapyRemote too ([windows.md](windows.md#aircraft)).
+over SoapyRemote too ([windows.md](windows.md#aircraft)). Recorder stations run
+`sdrdsp record` there.
 
 For Dire Wolf and multimon-ng on anything but a local RTL stick (or an RTL
 stick behind an upconverter, `offset:`), sdrbox runs

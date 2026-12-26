@@ -230,6 +230,12 @@ def test_the_recording_of_a_pass_is_found(box):
         box.data, "recordings/meteor/20261226T034112Z_airspy_137.9000MHz_meteor-m2-4", seconds=0.02
     )
     assert find() == longer
+    # A scheduled `sdrdsp record` job runs under the satellite's name, its folder too.
+    longest = recording(
+        box.data, "recordings/meteor-m2-4/20261226T034212Z_airspy_137.9000MHz_meteor-m2-4",
+        seconds=0.03,
+    )  # fmt: skip
+    assert find() == longest
 
 
 def test_the_worker_goes_on_after_a_restart_and_an_error(box):

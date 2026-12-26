@@ -11,7 +11,22 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 ## [Unreleased]
 
-- Nothing yet.
+### Fixed
+
+- **Windows: recorder stations work.** `run: recorder` called a Linux script that the
+  Windows version could not run. It is `sdrdsp record` there now, with the same kind of
+  file, in `srv\sdr\recordings\<station>`
+  ([docs/windows.md](docs/windows.md#what-works),
+  [#391](https://github.com/fantuznet/SDR-revival/issues/391)).
+- **`sdrdsp listen` on a busy computer.** When the computer stood still for a moment, the
+  samples that waited in the driver were thrown away and the answer was "the radio gave
+  622592 of 960000 samples". They count now, and both messages about missing samples say
+  that the radio may be in use. `bench`, `noisemap` and `calibrate dab` keep them too
+  ([#405](https://github.com/fantuznet/SDR-revival/issues/405)).
+- **Pictures from a satellite pass that `sdrdsp record` recorded.** A schedule on a
+  `run: sdrdsp`, `command: record` station recorded the pass, but the box looked for the
+  recording in another folder and made no pictures
+  ([docs/satellite-pictures.md](docs/satellite-pictures.md)).
 
 ## [0.24.0] - 2026-12-26
 
