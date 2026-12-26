@@ -576,7 +576,7 @@ It takes a phone.
 
 It takes a Raspberry Pi 3 or 4 with sdrbox.
 
-Two PCs, one with Windows and one with Debian, were paired on 26 December 2026, and the message log of a week came over. No Pi yet.
+Two PCs, one with Windows and one with Debian, were paired on 26 December 2026, the message log of a week came over, and one started and stopped a station of the other. No Pi yet.
 
 - [ ] After “fleet share” on the Pi and “fleet join” on the PC the Pi appears without a restart.
 - [ ] Temperature, load, memory, disk and radios are those of the Pi.

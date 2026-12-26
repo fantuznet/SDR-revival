@@ -753,7 +753,7 @@ tests:
     area: boxes
     title: A Raspberry Pi on the Fleet page
     needs: a Raspberry Pi 3 or 4 with sdrbox
-    note: "Two PCs, one with Windows and one with Debian, were paired on 26 December 2026, and the message log of a week came over. No Pi yet."
+    note: "Two PCs, one with Windows and one with Debian, were paired on 26 December 2026, the message log of a week came over, and one started and stopped a station of the other. No Pi yet."
     with: []
     page: fleet
     panel: p-fleet-boxes
