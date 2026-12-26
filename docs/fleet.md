@@ -24,6 +24,7 @@ the dashboard over HTTPS. On the box to be watched, for example the Pi:
 ```bash
 sudo sdrbox fleet share              # may be looked at
 sudo sdrbox fleet share --control    # its stations may also be started and stopped
+sudo sdrbox fleet share --record     # may be looked at, and records for TDOA runs
 ```
 
 It prints a pairing code. On the main box:
@@ -58,9 +59,14 @@ To change or end it:
 | Wish | Command |
 | --- | --- |
 | Allow start and stop, or looking only again | `sudo sdrbox fleet share --control` or `--view` on that box. Pairing again is not needed |
+| Use it as a [TDOA node](wireguard.md#3-sdrbox-on-the-node) | `sudo sdrbox fleet share --record` on that box, with `--control` when it should keep that. `--record-only` allows the recordings and nothing else |
 | Stop watching a box | `sudo sdrbox fleet leave attic` on the main box |
 | Shut out every box that watches this one | `sudo sdrbox fleet share --off` |
 | The same, but go on with a new code | `sudo sdrbox fleet share --new` |
+
+The options say everything the key may do: `share --record` after
+`share --control` takes starting and stopping away again. Without one of them
+`share` prints the code again and changes nothing.
 
 ## Who trusts whom
 
@@ -70,8 +76,11 @@ pairing gives it much less:
 
 - **The node decides.** Its *fleet key* opens two things: a report (radios,
   stations, health, the last decodes, load and temperature) and, with
-  `--control`, start and stop of the stations already set up there. It never
-  opens settings, files, recordings, the log-in, or anything that transmits.
+  `--control`, start and stop of the stations already set up there. With
+  `--record` or `--record-only` it also has the radio of the node's
+  `tdoa_node:` section record a few seconds and fetches that file. It never
+  opens settings, other files or recordings, the log-in, or anything that
+  transmits.
   The permission is stored on the node only (`/etc/sdrbox/fleet.key`), so the
   main box cannot widen it.
 - **The main box knows the node by its key pair.** The code carries the
@@ -118,6 +127,7 @@ every 10 seconds.
 | **key refused** | the node made a new key or is not shared any more | `fleet share` there, `fleet join` here |
 | **another machine** | the machine at that address has another key pair | if you set the node up again, pair it again. If not, find out what answers there |
 | **needs an update** | its sdrbox is too old for the Fleet page | update it |
+| **TDOA recordings only** | shared with `--record-only`: it answers, but has no report | |
 | **not paired** | in `remotes:` without a fleet key | pair it, or leave it if only its radios matter |
 | **pairing incomplete** | its key file is missing or unreadable | `fleet join` again |
 

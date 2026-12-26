@@ -134,6 +134,19 @@ def test_this_box_starts_and_stops_its_own(open_fleet):
     expect(row.locator(".st-state")).to_contain_text("held", timeout=10000)
 
 
+def test_a_box_that_records_for_tdoa(open_fleet, fleet_server):
+    answer = answer_of(fleet_server)
+    boxes = {b["name"]: b for b in answer["boxes"]}
+    boxes["attic"]["report"]["record"] = True
+    boxes["clubhouse"].update(state="records", message="It records for TDOA runs.", report=None)
+    page = open_fleet(answer)
+    expect(box(page, "attic")).to_contain_text("records for TDOA")
+    expect(box(page, "garden")).not_to_contain_text("records for TDOA")
+    only = box(page, "clubhouse")
+    expect(only).to_contain_text("TDOA recordings only")
+    expect(only).not_to_contain_text("Never answered")
+
+
 def test_what_another_box_says_is_only_text(open_fleet, fleet_server):
     answer = answer_of(fleet_server)
     b = next(b for b in answer["boxes"] if b["name"] == "garden")

@@ -24,14 +24,19 @@ records::
       max_spool_bytes: 8GiB   # aggregate retained/reserved disk budget
       min_free_bytes: 1GiB    # disk space left after a reservation
 
-and `sdrbox serve` then answers the PC (same token as the dashboard,
-`Authorization: Bearer ...`, plus the X-Sdrbox header):
+and `sdrbox serve` then answers the PC (`Authorization: Bearer ...` plus the
+X-Sdrbox header):
 
     GET    /api/tdoa-node                    node name, radio, clock (chrony)
     POST   /api/tdoa-node/record             {id, freq, rate, seconds, start_at, gain}
     GET    /api/tdoa-node/record/{id}        waiting | recording | done | failed
     GET    /api/tdoa-node/record/{id}/{file} <name>.sigmf-meta / .sigmf-data
     DELETE /api/tdoa-node/record/{id}        drop the files once fetched
+
+The PC sends this box's fleet key with the right to record (`sudo sdrbox fleet
+share --record`, or `--record-only`; fleetnode.py). That key opens the
+addresses above, not the dashboard. The dashboard's own token works too, as in
+nodes files from before there was such a key, but it opens everything.
 
 The radio is leased for the recording like a station takes it, so a busy
 radio answers 409 instead of being shared. Recordings nobody fetched are
@@ -62,6 +67,14 @@ FORMATS = ("ci8", "ci16", "cf32")
 FORMAT_BYTES = {"ci8": 2, "ci16": 4, "cf32": 8}
 ID_RE = re.compile(r"^(?!\.{1,2}$)[A-Za-z0-9._-]{1,64}$")
 MAX_LEAD = 300.0  # a start time further ahead than this is refused
+# What a key that may record opens; a POST or DELETE elsewhere stays shut.
+API = "/api/tdoa-node"
+_RID = r"(?!\.{1,2}(?:/|$))[A-Za-z0-9._-]{1,64}"
+GRANTED = {
+    "GET": re.compile(rf"{API}(?:/record/{_RID}(?:/{_RID}\.sigmf-(?:meta|data))?)?"),
+    "POST": re.compile(rf"{API}/record"),
+    "DELETE": re.compile(rf"{API}/record/{_RID}"),
+}
 KEEP = 3600.0  # unfetched recordings are dropped after this
 SIGMF_META_MAX = 1 << 20
 RECORD_SLACK = 64 << 10
@@ -611,11 +624,13 @@ def make_extension(args, config, manager):
     from fastapi import Body, HTTPException
     from fastapi.responses import FileResponse
 
+    from . import fleetnode
     from .extensions import Extension
 
     nc = parse(config.sections.get("tdoa_node"))
     if nc is None:
         return None
+    grant = fleetnode.Grant(getattr(args, "fleet_key", None) or fleetnode.DEFAULT_KEY_FILE)
     st = manager.settings
     agent = Agent(
         nc,
@@ -636,6 +651,10 @@ def make_extension(args, config, manager):
 
         def stop(self):
             agent.stop_cleanup()
+
+        def grants(self, method, path, bearer):
+            known = GRANTED.get(method)
+            return bool(known and known.fullmatch(path) and grant.may(bearer, "record"))
 
         def routes(self, app):
             @app.get("/api/tdoa-node")

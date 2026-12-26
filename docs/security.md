@@ -113,7 +113,8 @@ rerun the edge installer to apply the new policy.
   so a mistaken trust decision does not pin an unusable origin in a browser.
 - Another box of yours: a [fleet key](fleet.md#who-trusts-whom), not the
   dashboard token. It opens a report and, if you allow it, start and stop of
-  stations; nothing else. `/etc/sdrbox/fleet.key` holds this box's,
+  stations and [TDOA recordings](wireguard.md#3-sdrbox-on-the-node); nothing
+  else. `/etc/sdrbox/fleet.key` holds this box's,
   `/etc/sdrbox/fleet/` those of the boxes it watches (`root:plugdev`, 0640).
 - OpenWebRX+: its own users (`docker exec -it openwebrx openwebrx admin adduser
   <name>`).

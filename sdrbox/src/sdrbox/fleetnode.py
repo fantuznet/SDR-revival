@@ -5,14 +5,18 @@ of them for one small report instead of logging in to its dashboard:
 
     GET  /api/fleet/box                              radios, stations, health, decodes
     POST /api/fleet/box/stations/{name}/start|stop   only with a key that may control
+    ...  /api/tdoa-node...                           only with a key that may record
 
 The caller sends this box's *fleet key* (`Authorization: Bearer ...`). The key
-opens these two addresses and nothing else: no settings, no files, no
-recordings, no transmitting. `sudo sdrbox fleet share` makes it, in
+opens these addresses and nothing else: no settings, no files, no
+transmitting, and of the recordings only those that a direction-finding run
+asked for (tdoa_node.py). `sudo sdrbox fleet share` makes it, in
 /etc/sdrbox/fleet.key::
 
-    view:<random>       the others may look
-    control:<random>    they may also start and stop this box's stations
+    view:<random>              the others may look
+    control:<random>           they may also start and stop this box's stations
+    record:<random>            they may only have this box record for TDOA
+    view+record:<random>       both, and control+record:<random>
 
 The role is read from this file only, so it changes here without pairing
 again. Without the file the addresses answer to the dashboard's own login.
@@ -40,8 +44,16 @@ DEFAULT_KEY_FILE = native("/etc/sdrbox/fleet.key")
 FORMAT = 1
 REPORT_PATH = "/api/fleet/box"
 ACTION_RE = re.compile(r"/api/fleet/box/stations/([^/]{1,80})/(start|stop)")
-ROLES = ("view", "control")
-KEY_RE = re.compile(r"(view|control):([A-Za-z0-9_-]{32,128})")
+# What the holder of a key may do, by the role in the key file.
+ROLES = {
+    "view": frozenset({"look"}),
+    "control": frozenset({"look", "control"}),
+    "record": frozenset({"record"}),
+    "view+record": frozenset({"look", "record"}),
+    "control+record": frozenset({"look", "control", "record"}),
+}
+KEY_RE = re.compile(rf"({'|'.join(map(re.escape, ROLES))}):([A-Za-z0-9_-]{{32,128}})")
+RECORD_ONLY = "this box is shared for TDOA recordings only"
 MAX_KEY_BYTES = 4096
 
 BOX_PREFIX = "box:"  # the health check's name for another box of the fleet
@@ -95,12 +107,16 @@ class Grant:
         return (match[1], match[2]) if match else None
 
     def role(self, bearer: str) -> str | None:
-        """What the holder of `bearer` may do: "view", "control", or None."""
+        """The role of the holder of `bearer` (a key of ROLES), or None."""
         now = self.current()
         if not now or not bearer:
             return None
         same = hmac.compare_digest(bearer.encode("utf-8", "surrogatepass"), now[1].encode())
         return now[0] if same else None
+
+    def may(self, bearer: str, what: str) -> bool:
+        """Does the key `bearer` allow this: "look", "control" or "record"?"""
+        return what in ROLES.get(self.role(bearer) or "", ())
 
 
 def bearer_of(request: Any) -> str:
@@ -301,19 +317,30 @@ def add_routes(app: Any, reporter: Reporter, grant: Grant) -> None:
     from .leases import DeviceBusy
     from .manager import StationError
 
-    def may_control(request: Request) -> bool:
-        # Whoever got this far holds the fleet key or the dashboard's login.
-        role = grant.role(bearer_of(request))
-        return role is None or role == "control"
+    def may(request: Request, what: str) -> bool:
+        # Whoever got this far holds the dashboard's login or a key (web.py says
+        # which). A key that ended since then is not a login.
+        bearer = bearer_of(request)
+        if grant.role(bearer) or getattr(request.state, "by_key", False):
+            return grant.may(bearer, what)
+        return True
 
     def box(request: Request):
         """This box for the Fleet page of another one."""
-        return {**reporter.report(), "control": may_control(request)}
+        if not may(request, "look"):
+            raise HTTPException(403, RECORD_ONLY)
+        return {
+            **reporter.report(),
+            "control": may(request, "control"),
+            "record": may(request, "record"),
+        }
 
     def act(name: str, verb: str, request: Request):
         if verb not in ("start", "stop"):
             raise HTTPException(404, "start or stop")
-        if not may_control(request):
+        if not may(request, "look"):
+            raise HTTPException(403, RECORD_ONLY)
+        if not may(request, "control"):
             raise HTTPException(
                 403,
                 "this box is shared for looking only; "
@@ -329,7 +356,11 @@ def add_routes(app: Any, reporter: Reporter, grant: Grant) -> None:
             raise HTTPException(404 if "unknown" in str(exc) else 409, str(exc)) from None
         except DeviceBusy as exc:
             raise HTTPException(409, str(exc)) from None
-        return {**reporter.report(fresh=True), "control": True}
+        return {
+            **reporter.report(fresh=True),
+            "control": True,
+            "record": may(request, "record"),
+        }
 
     # `from __future__ import annotations` leaves "Request" a string that FastAPI
     # looks up in this module, where fastapi (an optional extra) is not imported.
@@ -343,7 +374,7 @@ def granted(grant: Grant, method: str, path: str, bearer: str) -> bool:
     """May the holder of `bearer` make this request without the dashboard's login?
 
     Exactly the report and the two station actions; add_routes answers 403 to
-    a key that may only look."""
+    a key whose role is not enough. tdoa_node.py adds its own addresses."""
     if method == "GET":
         known = path == REPORT_PATH
     else:

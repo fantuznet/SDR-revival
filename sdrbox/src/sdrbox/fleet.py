@@ -20,8 +20,9 @@ Who trusts whom:
 
 - This box knows the other by that fingerprint. Another machine at the same
   address gets no key.
-- The other box lets this one read a report and, only if its owner said so
-  (`share --control`), start and stop stations. Never settings, files or TX.
+- The other box lets this one read a report and, only if its owner said so,
+  start and stop stations (`share --control`) or have it record for a TDOA run
+  (`share --record`, tdoa.py). Never settings, other files or TX.
 - A report is data from another machine: it is bounded and rebuilt field by
   field here (`tidy`), and the page shows it as text. The other box's own pages
   are never loaded into this one; "Open" is a plain link.
@@ -124,6 +125,7 @@ def tidy(raw: Any) -> dict:
         "time": _number(raw.get("time")),
         "started": _number(raw.get("started")),
         "control": raw.get("control") is True,
+        "record": raw.get("record") is True,
         "board": {"key": clip(board.get("key"), 20), "model": clip(board.get("model"), 80)},
         "system": {
             "temp_c": _number(system.get("temp_c"), -60, 200),
@@ -247,6 +249,8 @@ def explain(status: int, body: bytes, remote: Remote) -> tuple[str, str]:
                 return "certificate", f"{why} (then pair it again). Nothing was sent to it."
             return "certificate", f"{text}. Nothing was sent to it."
         return "down", text or "no answer"
+    if status == 403 and fleetnode.RECORD_ONLY in text:
+        return "records", "It records for TDOA runs and shows nothing else."
     if status in (401, 403):
         return "refused", "it does not accept our key: pair it again"
     if status == 404:
@@ -550,7 +554,7 @@ class Fleet:
         """One line per box for this box's health check, so its alerts cover them."""
         out = []
         for b in self.boxes():
-            if b.state in ("new", "unpaired"):
+            if b.state in ("new", "unpaired", "records"):
                 continue
             name = f"{BOX_PREFIX}{b.remote.name}"
             if b.state == "late":
@@ -587,7 +591,7 @@ class Fleet:
 
     def metrics(self, add: Callable[..., None]) -> None:
         for b in self.boxes():
-            if b.state == "unpaired":
+            if b.state in ("unpaired", "records"):
                 continue
             name = b.remote.name
             up = 1 if b.state == "up" else 0
@@ -732,8 +736,16 @@ def cmd_share(args, out) -> int:
             return 2
         out.write("Not shared any more: every box that watched this one is shut out now.\n")
         return 0
+    if args.record and args.record_only:
+        out.write("error: --record adds to looking, --record-only stands alone: give one\n")
+        return 2
     now = fleetnode.Grant(path).current()
-    role = "control" if args.control else "view" if args.view else now[0] if now else "view"
+    if args.record_only:
+        role = "record"
+    elif args.control or args.view or args.record:  # exactly what was asked for
+        role = ("control" if args.control else "view") + ("+record" if args.record else "")
+    else:
+        role = now[0] if now else "view"
     key = now[1] if now and not args.new else secrets.token_urlsafe(32)
     try:
         pin = pin_of_file(args.cert_file)
@@ -755,18 +767,35 @@ def cmd_share(args, out) -> int:
         pin,
         key,
     )
-    may = (
-        "look, and start and stop this box's stations"
-        if role == "control"
-        else "look (allow starting and stopping stations with --control)"
-    )
     out.write(
-        f"Whoever holds this code may {may}.\n"
-        "It never opens settings, files or transmitting. Keep it like a password.\n\n"
+        f"Whoever holds this code may {MAY[role]}.\n"
+        "It never opens settings, other files or transmitting. Keep it like a password.\n\n"
         f"{pairing.code()}\n\n"
         "On the main box run `sudo sdrbox fleet join` and paste it there.\n"
     )
+    if "record" in fleetnode.ROLES[role] and not _records(args.config):
+        out.write(
+            "Its stations file has no tdoa_node: section yet, so it cannot record "
+            "(docs/wireguard.md).\n"
+        )
     return 0
+
+
+MAY = {
+    "view": "look (--control allows starting and stopping stations, --record recording for TDOA)",
+    "control": "look, and start and stop this box's stations",
+    "record": "have this box record for TDOA, and nothing else",
+    "view+record": "look, and have this box record for TDOA",
+    "control+record": "look, start and stop this box's stations, and have it record for TDOA",
+}
+
+
+def _records(config: str | Path) -> bool:
+    """Has this box a radio for TDOA recordings? Yes too when nobody can tell."""
+    try:
+        return "tdoa_node" in _dict(yaml.safe_load(Path(config).read_text()))
+    except (OSError, ValueError, yaml.YAMLError):
+        return True
 
 
 def _join_name(pairing: Pairing, wanted: str | None) -> str:
@@ -846,9 +875,10 @@ def cmd_join(args, out) -> int:
         # The real question, before anything is kept.
         remote = remotes.parse({name: entry})[0]
         status, body = Asker(remote, pairing.key)("GET", REPORT_PATH, TIMEOUT)
-        if status != 200:
-            raise PairingError(f"{remote.host} answers, but {explain(status, body, remote)[1]}")
-        report = tidy(json.loads(body))
+        state, why = ("up", "") if status == 200 else explain(status, body, remote)
+        if state not in ("up", "records"):
+            raise PairingError(f"{remote.host} answers, but {why}")
+        report = tidy(json.loads(body)) if state == "up" else None
         code = cli.write_secret(remote.key_file, pairing.key, out)
         if code:
             return code
@@ -861,13 +891,24 @@ def cmd_join(args, out) -> int:
     except (OSError, ValueError, RecursionError) as exc:  # PairingError, EditError too
         out.write(f"error: {exc}\n")
         return 2
-    may = "look, start and stop stations" if report["control"] else "look only"
-    out.write(
-        f"Paired {name} at {remote.host}: sdrbox {report['version']}, "
-        f"{_count(len(report['radios']), 'radio')}, "
-        f"{_count(len(report['stations']), 'station')} ({may}).\n"
-        "It shows on the dashboard's Fleet page in a few seconds.\n"
-    )
+    if report is None:
+        out.write(
+            f"Paired {name} at {remote.host} for TDOA recordings. "
+            "It shows no radios or stations on the Fleet page.\n"
+        )
+    else:
+        may = "look, start and stop stations" if report["control"] else "look only"
+        out.write(
+            f"Paired {name} at {remote.host}: sdrbox {report['version']}, "
+            f"{_count(len(report['radios']), 'radio')}, "
+            f"{_count(len(report['stations']), 'station')} ({may}).\n"
+            "It shows on the dashboard's Fleet page in a few seconds.\n"
+        )
+    if report is None or report["record"]:
+        out.write(
+            f'To locate transmitters with it, put box = "{name}" and its position in the '
+            "TDOA nodes file (docs/wireguard.md).\n"
+        )
     if args.radios:
         out.write(
             "To use its radios here too: allow this box there (docs/raspberry-pi.md), "
@@ -930,7 +971,7 @@ def cmd_status(args, out) -> int:
     for w in watchers:
         b = w.view()
         if b.state != "up" or b.report is None:
-            bad += 1
+            bad += b.state != "records"
             out.write(f"{b.remote.name:<14} {b.state.upper():<12} {b.message or 'no answer'}\n")
             continue
         r = b.report
@@ -959,6 +1000,12 @@ def add_commands(sub) -> None:
     may = p.add_mutually_exclusive_group()
     may.add_argument("--control", action="store_true", help="also allow start and stop of stations")
     may.add_argument("--view", action="store_true", help="allow looking only (the default)")
+    may.add_argument(
+        "--record-only", action="store_true", help="allow TDOA recordings and nothing else"
+    )
+    p.add_argument(
+        "--record", action="store_true", help="also allow TDOA recordings (docs/wireguard.md)"
+    )
     p.add_argument("--new", action="store_true", help="a new key: boxes paired before are shut out")
     p.add_argument("--off", action="store_true", help="stop sharing this box")
     p.add_argument("--host", help="address the main box should try first, e.g. a WireGuard one")

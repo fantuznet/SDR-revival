@@ -8,6 +8,7 @@ import socket
 import subprocess
 import threading
 import time
+from pathlib import Path
 from types import SimpleNamespace
 from typing import ClassVar
 
@@ -27,7 +28,7 @@ from sdrbox.supervisor import Supervisor
 from sdrbox.web import create_app
 
 from sdrbox import config as cfg
-from sdrbox import fleet, fleetdemo, fleetnode, health, remotes, tlspin
+from sdrbox import fleet, fleetdemo, fleetnode, health, remotes, tdoa, tdoa_node, tlspin
 
 TOKEN = "fleet-test-token"
 KEY = "k" * 43
@@ -69,12 +70,30 @@ def make_manager(example_config_path, tmp_path, **settings):
 
 def make_app(example_config_path, tmp_path, found=(), make_asker=None, key_file=None):
     m = make_manager(example_config_path, tmp_path)
+    key_file = key_file or tmp_path / "fleet.key"
     ext = fleet.FleetExtension(
         fleet.Fleet(list(found), fleetnode.Reporter(m), make_asker=make_asker or fleet.Asker),
-        fleetnode.Grant(key_file or tmp_path / "fleet.key"),
+        fleetnode.Grant(key_file),
     )
-    app = create_app(m, autostart=False, health_interval=3600, extensions=[ext], token=TOKEN)
+    m.config.sections["tdoa_node"] = {"device": next(iter(m.config.devices)), "name": "pi-far"}
+    recorder = tdoa_node.make_extension(SimpleNamespace(fleet_key=str(key_file)), m.config, m)
+    recorder.agent.runner = fake_recording
+    app = create_app(
+        m, autostart=False, health_interval=3600, extensions=[ext, recorder], token=TOKEN
+    )
+    app.state.recorder = recorder.agent
     return app, ext.fleet, m
+
+
+def fake_recording(argv, timeout):
+    """`chronyc tracking` and `sdrdsp tdoa record` without either."""
+    if argv[0] == "chronyc":
+        return 0, "0,ntp,2,1,-0.0002,0.0001,0.0004,1,0,0,0,0,64,Normal\n"
+    folder, name = Path(argv[argv.index("record") + 2]), argv[argv.index("--node") + 1]
+    folder.mkdir(parents=True)
+    (folder / f"{name}.sigmf-meta").write_text("{}")
+    (folder / f"{name}.sigmf-data").write_bytes(b"IQ" * 500)
+    return 0, ""
 
 
 # -- what another box may do here ------------------------------------------------------
@@ -133,11 +152,125 @@ def test_the_key_opens_the_report_and_nothing_else(example_config_path, tmp_path
         assert ask("GET", report) == 401
 
 
+RECORDING = "/api/tdoa-node/record"
+
+
+def recording(rid="r1", **more):
+    return {"id": rid, "freq": "1M", "seconds": 0.1, "start_at": time.time(), **more}
+
+
+def test_a_record_key_opens_the_recordings_and_nothing_else(example_config_path, tmp_path):
+    app, _, _ = make_app(example_config_path, tmp_path)
+    key_file = tmp_path / "fleet.key"
+    key_file.write_text(f"record:{KEY}\n")
+    with TestClient(app, headers={"X-Sdrbox": "1"}) as c:
+
+        def ask(method, path, key=KEY, **more):
+            return c.request(method, path, headers={"Authorization": f"Bearer {key}"}, **more)
+
+        assert ask("GET", "/api/tdoa-node").json()["node"] == "pi-far"
+        assert ask("POST", RECORDING, json=recording()).status_code == 202
+        end = time.time() + 10
+        while (found := ask("GET", RECORDING + "/r1").json())["state"] != "done":
+            assert time.time() < end, found
+            time.sleep(0.01)
+        data = ask("GET", f"{RECORDING}/r1/pi-far.sigmf-data")
+        assert (data.status_code, data.content) == (200, b"IQ" * 500)
+        assert ask("DELETE", RECORDING + "/r1").status_code == 200
+
+        # Every address of this box, taken from the app itself, and a few made-up ones.
+        opened = {("GET", "/api/tdoa-node"), ("POST", RECORDING)}
+        opened |= {(m, RECORDING + "/{rid}") for m in ("GET", "DELETE")}
+        opened.add(("GET", RECORDING + "/{rid}/{name}"))
+        found = {(m, r.path) for r in app.routes for m in getattr(r, "methods", None) or ()}
+        assert opened < found and len(found) > 40
+        public = {"/api/auth", "/api/login", "/api/logout"}
+        for method, path in sorted(found - opened):
+            if path.startswith("/api") and path not in public:
+                r = ask(method, path.replace("{name}", "explore").replace("{verb}", "start"))
+                # The other box asks these two: they say why not, instead of "log in".
+                known = path.startswith("/api/fleet/box") and "boxes" not in path
+                assert r.status_code == (403 if known else 401), (method, path)
+                assert not known or r.json() == {"detail": fleetnode.RECORD_ONLY}
+        for method, path in [
+            ("GET", RECORDING),
+            ("PUT", RECORDING),
+            ("POST", "/api/tdoa-node"),
+            ("GET", "/api/tdoa-node/"),
+            ("GET", "/api/tdoa-nodes"),
+            ("GET", RECORDING + "/r1/a%2Fb"),
+            ("GET", RECORDING + "/r1/a/b"),
+            ("GET", RECORDING + "/" + "r" * 65),
+            ("DELETE", RECORDING + "/r1/pi-far.sigmf-data"),
+            ("GET", "/metrics"),
+            ("GET", "/docs"),
+            ("GET", "/tx"),
+            ("POST", "/api/tx/arm"),
+        ]:
+            assert ask(method, path).status_code in (401, 404), (method, path)
+        assert ask("GET", "/api/tdoa-node", OTHER).status_code == 401
+        assert ask("GET", "/api/tdoa-node", "").status_code == 401
+        # The dashboard's own login still works: nodes files from before this key.
+        assert ask("GET", "/api/tdoa-node", TOKEN).status_code == 200
+        c.headers.pop("X-Sdrbox")
+        assert ask("POST", RECORDING, json=recording("r2")).status_code == 403
+        c.headers["X-Sdrbox"] = "1"
+
+        # A key for looking, or for the stations, does not record.
+        for role, status in (("view", 401), ("control", 401), ("view+record", 200),
+                             ("control+record", 200), ("record+view", 401)):  # fmt: skip
+            key_file.write_text(f"{role}:{KEY}")
+            assert ask("GET", "/api/tdoa-node").status_code == status, role
+        # Shut out from the next request on, also in the middle of a run.
+        key_file.write_text(f"record:{OTHER}")
+        assert ask("GET", "/api/tdoa-node").status_code == 401
+        assert ask("POST", RECORDING, json=recording("r3")).status_code == 401
+        key_file.unlink()
+        assert ask("GET", "/api/tdoa-node", OTHER).status_code == 401
+
+
+def test_paths_a_record_key_opens_are_whole_names():
+    """The path as the server hands it over: clients tidy up `..` before sending."""
+    for method, rest, opened in [
+        ("GET", "", True),
+        ("GET", "/record/a.b-c_1", True),
+        ("GET", "/record/r1/pi.north.sigmf-meta", True),
+        ("GET", "/record/..", False),
+        ("GET", "/record/../../status", False),
+        ("GET", "/record/r1/../x.sigmf-data", False),
+        ("GET", "/record/r1/x.sigmf-data\n", False),
+        ("GET", "/record/r1/stations.yaml", False),
+        ("GET", "\n", False),
+        ("DELETE", "/record/.", False),
+        ("DELETE", "/record", False),
+        ("POST", "/record/r1", False),
+    ]:
+        known = tdoa_node.GRANTED[method].fullmatch("/api/tdoa-node" + rest)
+        assert bool(known) is opened, (method, rest)
+    assert set(tdoa_node.GRANTED) == {"GET", "POST", "DELETE"}
+
+
+def test_a_key_that_ends_between_the_door_and_the_answer_is_not_a_login(
+    example_config_path, tmp_path, monkeypatch
+):
+    app, _, _ = make_app(example_config_path, tmp_path)
+    (tmp_path / "fleet.key").write_text(f"view:{KEY}")
+    monkeypatch.setattr(fleet.fleetnode, "granted", lambda *a: True)
+    with TestClient(app, headers={"X-Sdrbox": "1", "Authorization": f"Bearer {OTHER}"}) as c:
+        assert c.get("/api/fleet/box").status_code == 403
+        assert c.post("/api/fleet/box/stations/explore/start").status_code == 403
+
+
 @pytest.mark.parametrize(
     ("text", "role"),
     [
         (f"view:{KEY}\n", "view"),
         (f"control:{KEY}", "control"),
+        (f"record:{KEY}", "record"),
+        (f"view+record:{KEY}", "view+record"),
+        (f"control+record:{KEY}", "control+record"),
+        (f"view+control:{KEY}", None),
+        (f"record+record:{KEY}", None),
         (KEY, None),
         (f"admin:{KEY}", None),
         ("view:short", None),
@@ -576,9 +709,11 @@ def openssl(*args):
     return subprocess.run(["openssl", *map(str, args)], check=True, capture_output=True).stdout
 
 
-def new_certificate(folder, name="server", key=None):
+def new_certificate(folder, name="server", key=None, san=None):
     cert, own = folder / f"{name}.crt", folder / f"{name}.key"
     new = ("-key", key) if key else ("-newkey", "rsa:2048", "-nodes", "-keyout", own)
+    if san:
+        new += ("-addext", f"subjectAltName={san}")
     openssl("req", "-x509", *new, "-out", cert, "-days", 2, "-subj", "/CN=not-its-address")
     return cert, key or own
 
@@ -708,6 +843,159 @@ def test_pair_watch_control_and_leave(node, stations, tmp_path):
     assert code == 0 and not (store / "attic.key").exists()
     assert stations.path.read_text() == STATIONS
     assert run(*here, "leave", "roof", "--store", store, "--backup-dir", tmp_path)[0] == 2
+
+
+NODES = """
+[nodes.attic]
+lat = 47.0
+lon = 8.0
+{how}
+"""
+
+
+def hunter(tmp_path, stations, how, **more):
+    """The PC's side with this one entry in its nodes file."""
+    nodes = tmp_path / "nodes.toml"
+    nodes.write_text(NODES.format(how=how))
+    hc = tdoa.HuntConfig(nodes=nodes, freq=1e6, rate=1e6, seconds=0.1, every=10, lead=0.5)
+    return tdoa.Hunter(
+        hc, data_dir=tmp_path / "pc", fixes=tmp_path / "fixes.jsonl", stations=stations.path,
+        runner=lambda argv, timeout: (0, '{"event": "tdoa", "lat": 47.0, "lon": 8.0}'), **more,
+    )  # fmt: skip
+
+
+def test_a_paired_box_records_for_tdoa(node, stations, tmp_path):
+    store = tmp_path / "etc"
+    join = ("--config", stations.path, "fleet", "join")
+    kept = ("--store", store, "--backup-dir", tmp_path)
+    assert run(*join, share(node), "--name", "attic", *kept)[0] == 0
+    h = hunter(tmp_path, stations, 'box = "attic"')
+    row = h.nodes_health()[0]
+    assert (row["mode"], row["ok"]) == ("agent", False)
+    assert "sudo sdrbox fleet share --record" in row["error"]
+    assert "--record" in h.run()["error"]
+
+    share(node, "--record")  # no pairing again
+    assert h.nodes_health()[0]["ok"], h.nodes_health()
+    f = fleet.Fleet(fleet.read_remotes(stations.path), SimpleNamespace())
+    w = f._watchers["attic"]
+    w.look()
+    report = w.view().report
+    assert report["record"] and not report["control"]
+    h.hc.keep_recordings = True
+    fix = h.run()
+    assert "error" not in fix, fix
+    assert (tmp_path / "pc/tdoa" / fix["run"] / "attic.sigmf-data").read_bytes() == b"IQ" * 500
+    assert node.app.state.recorder.recordings == {}  # fetched and dropped
+
+    # The key and the pin by hand, without the Fleet page.
+    by_hand = (
+        f'agent = "https://127.0.0.1:{node.port}"\ntoken_file = "{(store / "attic.key").as_posix()}"\n'
+        f'cert_pin = "{tlspin.pin_of_file(node.cert)}"'
+    )
+    assert hunter(tmp_path, stations, by_hand).nodes_health()[0]["ok"]
+    # A nodes file from before: the login of the node and its certificate.
+    (tmp_path / "token").write_text(TOKEN)
+    cert, key = new_certificate(tmp_path, "named", san="IP:127.0.0.1")
+    named = Running(node.app, cert, key)
+    try:
+        old = (
+            f'agent = "https://127.0.0.1:{named.port}"\n'
+            f'token_file = "{(tmp_path / "token").as_posix()}"\nca_cert = "{cert.as_posix()}"'
+        )
+        assert hunter(tmp_path, stations, old).nodes_health()[0]["ok"]
+    finally:
+        named.stop()
+
+    h = hunter(tmp_path, stations, 'box = "attic"')
+    share(node, "--view")
+    assert "--record" in h.run()["error"]
+    share(node, "--record", "--new")
+    assert "--record" in h.run()["error"]  # that key is not ours any more
+    share(node, "--off")
+    assert not h.nodes_health()[0]["ok"]
+
+
+def test_join_for_recordings_only(node, stations, tmp_path):
+    here = ("--config", stations.path, "fleet")
+    kept = ("--store", tmp_path / "etc", "--backup-dir", tmp_path)
+    code = share(node, "--record-only")
+    got, text = run(*here, "join", code, "--name", "attic", *kept)
+    assert got == 0 and 'box = "attic"' in text and "for TDOA recordings" in text, text
+    assert hunter(tmp_path, stations, 'box = "attic"').nodes_health()[0]["ok"]
+    f = fleet.Fleet(fleet.read_remotes(stations.path), SimpleNamespace())
+    w = f._watchers["attic"]
+    w.look()
+    assert (w.view().state, w.view().report) == ("records", None)
+    assert f.health() == []  # nothing is wrong with it
+    rows = []
+    f.metrics(lambda *a, **k: rows.append(a))
+    assert rows == []
+    got, text = run(*here, "status")
+    assert got == 0 and "RECORDS" in text
+    got, text = run(
+        *here, "share", "--record", "--key-file", tmp_path / "own", "--cert-file", node.cert
+    )
+    assert got == 0 and "no tdoa_node: section yet" in text
+    share(node, "--view")
+    w.look()
+    assert w.view().state == "up"
+    got, text = run("fleet", "share", "--record", "--record-only", "--key-file", tmp_path / "k")
+    assert got == 2 and "--record-only" in text and not (tmp_path / "k").exists()
+
+
+def test_recordings_are_asked_only_of_the_paired_machine(node, stations, tmp_path):
+    kept = ("--store", tmp_path / "etc", "--backup-dir", tmp_path)
+    code = share(node, "--record")
+    assert run("--config", stations.path, "fleet", "join", code, "--name", "attic", *kept)[0] == 0
+    asked = []
+
+    async def thief(scope, receive, send):
+        if scope["type"] == "http":
+            asked.append(scope["path"])
+
+    by_hand = (
+        f'agent = "https://127.0.0.1:{node.port}"\n'
+        f'token_file = "{(tmp_path / "etc/attic.key").as_posix()}"\n'
+        f'cert_pin = "{tlspin.pin_of_file(node.cert)}"'
+    )
+    node.stop()
+    other = Running(thief, *new_certificate(tmp_path, "other"), node.port)
+    try:
+        for how in ('box = "attic"', by_hand):
+            h = hunter(tmp_path, stations, how)
+            assert "another key than the paired one" in h.nodes_health()[0]["error"]
+            assert "another key than the paired one" in h.run()["error"]
+            status, why = tdoa.download(
+                f"https://127.0.0.1:{node.port}/x", KEY, tmp_path / "x", 5, 100,
+                pin=tlspin.pin_of_file(node.cert),
+            )  # fmt: skip
+            assert status == 0 and b"another key" in why and not (tmp_path / "x").exists()
+    finally:
+        other.stop()
+    assert asked == []
+
+
+@pytest.mark.parametrize(
+    ("how", "problem"),
+    [
+        ('box = "roof"', "not paired"),
+        ('box = "nobody"', "no box named nobody"),
+        ('box = "attic"\nagent = "https://h"', "box stands alone"),
+        ('agent = "http://h:1"\ncert_pin = "' + PIN + '"', "https"),
+        ('agent = "https://h:1"\ncert_pin = "abc"', "64 hexadecimal"),
+        ('agent = "https://h:1"\nca_cert = "/x"\ncert_pin = "' + PIN + '"', "ca_cert"),
+    ],
+)
+def test_a_node_that_cannot_be_asked_says_why(stations, tmp_path, how, problem):
+    asked = []
+    h = hunter(tmp_path, stations, how, http=lambda *a: asked.append(a) or (200, b"{}"))
+    row = h.nodes_health()[0]
+    assert not row["ok"] and problem in row["error"], row
+    assert problem in h.run()["error"]
+    assert asked == []
+    # The map still gets every position.
+    assert tdoa.read_nodes(h.hc.nodes)["nodes"][0]["lat"] == 47.0
 
 
 def test_only_the_paired_machine_gets_the_key(node, stations, tmp_path):
