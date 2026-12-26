@@ -450,7 +450,7 @@
     // 0..1 -> green (quiet) .. yellow .. red (noisy); good: high values are quiet.
     t = Math.max(0, Math.min(1, good ? 1 - t : t));
     // At night everything is red: green and red would look the same, so from dark to bright.
-    if (sdrboxTheme.now === "night" && !terrain) return `rgb(${Array(3).fill(Math.round(50 + 200 * t)).join(",")})`;
+    if (sdrboxTheme.now === "night" && !terrain) return `rgb(${Array(3).fill(Math.round(35 + 145 * t)).join(",")})`;
     const stops = terrain ? [[27, 82, 91], [211, 176, 111], [250, 251, 244]]
       : [[26, 152, 80], [254, 224, 139], [215, 48, 39]];
     const [a, b, u] = t < 0.5 ? [stops[0], stops[1], t * 2] : [stops[1], stops[2], (t - 0.5) * 2];
@@ -734,7 +734,7 @@
       ? Object.entries(map.categories).map(([c, name]) => `<span class="rm-key" style="background:${CAT_COLOURS[c]}"></span>${esc(name)}`).join("")
       : `<div class="rm-ramp"><span>${esc(fmt(lo))}</span>
           <span style="background:linear-gradient(90deg,${steps})"></span>
-          <span>${esc(fmt(hi))}</span></div><div class="muted">${esc(L.label)}${L.terrain ? " · gaps are transparent" : sdrboxTheme.now === "night" ? ": brighter is noisier" : L.good ? "" : ": green is quieter"} · ${units.tall(map.cell_m)} cells${L.log ? " · colours follow the order of magnitude" : ""}</div>`;
+          <span>${esc(fmt(hi))}</span></div><div class="muted">${esc(sdrboxTheme.now === "night" ? L.label.replace(" (green = quiet)", "") : L.label)}${L.terrain ? " · gaps are transparent" : sdrboxTheme.now === "night" ? ": brighter is noisier" : L.good ? "" : ": green is quieter"} · ${units.tall(map.cell_m)} cells${L.log ? " · colours follow the order of magnitude" : ""}</div>`;
     if (["score", "noise_db", "lines_db"].includes(key) && map.line_sources?.length) out += `<div class="muted">Each cell shows its average. Right beside a line or a plant it is louder: see the layer with the upper end.</div>`;
     if (key === "lines_high_db") out += `<div class="muted">The loudest spot of each cell, at the upper end of what is known.</div>`;
     const wifi = map.wifi || {};
