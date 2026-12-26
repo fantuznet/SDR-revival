@@ -415,7 +415,13 @@ def file_blocks(
 
 
 def radio_blocks(
-    spec, freq: float, rate: float | None, seconds: float, hw: dict, lv: Live | None = None
+    spec,
+    freq: float,
+    rate: float | None,
+    seconds: float,
+    hw: dict,
+    lv: Live | None = None,
+    lost: dict | None = None,
 ) -> Iterator[tuple[np.ndarray, float, float]]:  # pragma: no cover - needs a radio
     """Continuous IQ from a radio (GNU Radio + SoapySDR), handed over in blocks."""
     from ..sources import open_source
@@ -440,7 +446,7 @@ def radio_blocks(
     if spec.kind != "airspy" and not lv.centred:
         off = hw["rate"] / 4 if wide else DC_OFFSET_HZ
     src = open_source(spec, freq=freq + off, **hw)
-    yield from iq_blocks(src, freq, rate, seconds, lv.max_samples, lv.align)
+    yield from iq_blocks(src, freq, rate, seconds, lv.max_samples, lv.align, lost=lost)
 
 
 def iq_blocks(
@@ -453,6 +459,7 @@ def iq_blocks(
     drop: bool = True,
     clock: Callable[[], float] = time.time,
     name: str = "invent live",
+    lost: dict | None = None,
 ) -> Iterator[tuple[np.ndarray, float, float]]:
     """Blocks of IQ from an open source (sources.SourceInfo): a radio, or in
     tests a SigMF file played through the very same channelizer and collector.
@@ -461,14 +468,18 @@ def iq_blocks(
     brought to `rate`. max_samples: keep at most this many per block, spread
     evenly over it. align: start the first block on a multiple of `align`
     seconds of wall-clock time. drop: lose a block when the analysis is
-    slower than the radio (live), else wait (a recording)."""
+    slower than the radio (live), else wait (a recording). lost: filled with
+    what the radio lost so far (streamloss.Loss.counts)."""
     import queue
 
     from gnuradio import gr
 
     from ..chains import Channelizer
+    from ..sources import watch_losses
 
     tb = gr.top_block(f"sdrdsp {name}")
+    watch = watch_losses(tb, src)
+    lost = {} if lost is None else lost
     last, out_rate = src.block, src.sample_rate
     if rate and (rate < src.sample_rate or abs(freq - src.center) > 1):
         ch = Channelizer(src.sample_rate, freq - src.center, rate, rate * 0.4)
@@ -487,10 +498,17 @@ def iq_blocks(
             self.seen = 0  # samples of this block that went by
             self.kept = 0
             self.skip = -1  # samples to drop before the first block (align)
+            self.look = self.tell = 0.0  # when to look for lost samples, and tell, again
 
         def work(self, input_items, output_items):
             x = input_items[0]
             took = len(x)
+            if watch and (now := time.monotonic()) >= self.look:
+                self.look = now + 0.1
+                watch.tick(tell=now >= self.tell)
+                if now >= self.tell:
+                    self.tell = now + 1.0
+                lost.update(watch.loss.counts())
             if self.skip < 0:
                 self.skip = int(((align - clock() % align) % align) * out_rate) if align else 0
             if self.skip:
@@ -610,7 +628,9 @@ def run_iq(
     max_blocks: int = 0,
     tx_check: Callable[[float], str | None] = lambda f: None,
     emit: Callable[[dict], None] = _emit,
+    lost: dict | None = None,
 ) -> int:
+    """lost: what the radio lost since the start, told with every result."""
     from .. import sigmf_io
 
     count = 0
@@ -639,6 +659,7 @@ def run_iq(
                     "freq": centre,
                     "rate": rate,
                     "seconds": len(x) / rate,
+                    **(lost or {}),
                     "result": res,
                 }
             )
@@ -943,6 +964,7 @@ def cmd_live(args, reg: dict, opts: dict) -> int:
         print("  radios attached here: sdrdsp devices", file=sys.stderr)
         return 2
     seconds = args.seconds or lv.seconds
+    lost: dict = {}
     if spec.kind == "file":
         blocks = file_blocks(spec.args, seconds, realtime=args.realtime)
         tx_check = lambda f: None  # noqa: E731 - a recording cannot be hurt by TX
@@ -959,7 +981,7 @@ def cmd_live(args, reg: dict, opts: dict) -> int:
         hw = _hw(args)
         if rate and rate >= 1e6:
             hw["rate"], rate = rate, None  # wideband (hydrogen): the radio's own rate
-        blocks = radio_blocks(spec, freq, rate, seconds, hw, lv)
+        blocks = radio_blocks(spec, freq, rate, seconds, hw, lv, lost)
 
         def tx_check(f, kind=spec.kind):
             return tx_blocks(_get(url, "/api/tx"), kind, f)
@@ -981,7 +1003,7 @@ def cmd_live(args, reg: dict, opts: dict) -> int:
     elif verbose:
         print(f"{name}: {seconds:g} s blocks; one line per block below", file=sys.stderr)
     try:
-        n = run_iq(name, module, blocks, opts, args.blocks, tx_check, emit=emit)
+        n = run_iq(name, module, blocks, opts, args.blocks, tx_check, emit=emit, lost=lost)
     except ImportError as exc:  # pragma: no cover - depends on the machine
         print(
             f"cannot open the radio: {exc}. Live radio input needs GNU Radio and SoapySDR "

@@ -7,7 +7,7 @@ from collections.abc import Iterator
 
 import numpy as np
 
-from .. import sigmf_io
+from .. import sigmf_io, streamloss
 
 
 class GadgetError(ValueError):
@@ -178,7 +178,8 @@ def file_blocks(base: str, block: int) -> Iterator[tuple[int, np.ndarray]]:
 
 
 def radio_blocks(spec_text, freq, rate, gain, block, settings=(), seconds=None):
-    """Contiguous blocks from a radio through SoapySDR (python3-soapysdr)."""
+    """Contiguous blocks from a radio through SoapySDR (python3-soapysdr). What
+    the radio loses is said on stderr; the blocks close up over the gap."""
     try:
         import SoapySDR  # type: ignore[import-not-found]
         from SoapySDR import SOAPY_SDR_CF32, SOAPY_SDR_RX  # type: ignore[import-not-found]
@@ -213,16 +214,27 @@ def radio_blocks(spec_text, freq, rate, gain, block, settings=(), seconds=None):
     st = dev.setupStream(SOAPY_SDR_RX, SOAPY_SDR_CF32)
     dev.activateStream(st)
     buf = np.empty(block, np.complex64)
-    done, t0 = 0, time.monotonic()
+    loss = streamloss.Loss(rate)
+    teller = streamloss.Teller(loss)
+    done, errors, t0 = 0, 0, time.monotonic()
     try:
         while seconds is None or time.monotonic() - t0 < seconds:
             got = 0
             while got < block:
                 sr = dev.readStream(st, [buf[got:]], block - got, timeoutUs=1_000_000)
-                if sr.ret == -1:
+                if sr.ret == streamloss.TIMEOUT:
                     raise GadgetError("the radio sends no samples (timeout)")
                 if sr.ret > 0:
                     got += sr.ret
+                    errors = 0
+                elif sr.ret != streamloss.OVERFLOW:
+                    errors += 1
+                    if errors >= streamloss.MAX_ERRORS:
+                        raise GadgetError(f"the radio's stream failed (SoapySDR error {sr.ret})")
+                if streamloss.told(sr):
+                    loss.overflow(time.monotonic() - t0)
+            loss.progress(time.monotonic() - t0, done + block)
+            teller.tell()
             yield done, buf.copy()
             done += block
     finally:

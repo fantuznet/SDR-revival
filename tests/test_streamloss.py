@@ -11,14 +11,18 @@ import json
 import os
 import subprocess
 import sys
+import time
 from pathlib import Path
 from types import SimpleNamespace
 
 import numpy as np
 import pytest
 
+from sdrdsp import autotune, bench, netwatch, sigmf_io, streamloss, tdoa
 from sdrdsp import spectrum as sp
-from sdrdsp import streamloss
+from sdrdsp.devices import parse_spec
+from sdrdsp.gadgets import common
+from sdrdsp.inventions import feeds, live
 from sdrdsp.streamloss import END_ABRUPT, OVERFLOW, Loss, Teller
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -259,3 +263,170 @@ def test_recordings_and_made_up_bands_have_no_count(capsys):
     main(["spectrum", "--simulate", "--frames", "2", "--fps", "30"])
     rows = [json.loads(x) for x in capsys.readouterr().out.splitlines()]
     assert rows[1]["type"] == "row" and "overflows" not in rows[1]
+
+
+# --- the other readers of a radio -------------------------------------------------
+
+HW = {"rate": 1e6, "gain": 20, "settings": {}, "ppm": 0, "upconverter": 0}
+
+
+def test_the_network_watch_tells_it_with_every_result(monkeypatch, capsys):
+    soapy = Soapy([1000, OVERFLOW, 1000, (1000, END_ABRUPT), OVERFLOW, 1000])
+    radio = netwatch.SoapyRadio(parse_spec("rtlsdr"), 440e6, HW, soapy=soapy)
+    block = radio.read(3000)
+    radio.skip(2000)  # a loss in what is thrown away anyway costs nothing
+    assert radio.loss.counts() == {"overflows": 2}
+    assert "lost samples: 2 overflows" in capsys.readouterr().err
+    found = SimpleNamespace(run=lambda path, opts: {"carriers": []})
+    monkeypatch.setattr(netwatch, "_decoders", lambda: {"tetra": found})
+    lines = []
+    here = netwatch.Slice(("tetra",), 440e6)
+    netwatch.watch([(here, False, block, 1.0)], 1e6, lines.append, loss=radio.loss)
+    assert lines[0]["overflows"] == 2
+
+
+def test_the_gain_test_warns(monkeypatch, capsys):
+    monkeypatch.setitem(sys.modules, "SoapySDR", Soapy([OVERFLOW] * 3 + [1000] * 150 + [OVERFLOW]))
+    monkeypatch.setattr(
+        autotune, "run", lambda radio, *a, **k: {"warnings": [], "n": len(radio.grab(0.1))}
+    )
+    args = ["autotune", "rtlsdr", "100M", "--rate", "1M", "--candidates", '[{"gain": 1}]']
+    from sdrdsp.__main__ import main
+
+    main(args)
+    got = json.loads(capsys.readouterr().out)
+    # The three in front came while the gain settled, and are not measured.
+    assert got["overflows"] == 1 and got["n"] == 100_000
+    assert "lost samples 1 time" in got["warnings"][0]
+
+
+def test_a_sweep_measures_again_what_a_loss_cut(capsys):
+    soapy = Soapy([1000] * 40 + [OVERFLOW])
+    hw = {**HW, "rate": 1e6}
+    row = next(feeds.soapy_sweep_lines(parse_spec("rtlsdr"), 100e6, 100.5e6, 10e3, hw, soapy))
+    assert int(row.split(",")[5]) == 50_000  # the whole dwell, from one side of the gap
+    assert "1 overflow" in capsys.readouterr().err
+
+
+def test_gadgets_say_it(monkeypatch, capsys):
+    monkeypatch.setitem(sys.modules, "SoapySDR", Soapy([100, OVERFLOW]))
+    blocks = common.radio_blocks("rtlsdr", 100e6, 1e6, 20, 1000)
+    assert [next(blocks)[0], next(blocks)[0]] == [0, 1000]
+    blocks.close()
+    assert "1 overflow" in capsys.readouterr().err
+    monkeypatch.setitem(sys.modules, "SoapySDR", Soapy(after=-2))
+    with pytest.raises(common.GadgetError, match="error -2"):
+        next(common.radio_blocks("rtlsdr", 100e6, 1e6, 20, 1000))
+
+
+def test_the_bench_test_counts_the_flag_too(monkeypatch):
+    soapy = Soapy(after=(1000, END_ABRUPT))
+    monkeypatch.setitem(sys.modules, "SoapySDR", soapy)
+    monkeypatch.setattr(bench, "WARMUP_S", 0.0)
+    stats, _ = bench.stream_soapy("driver=rtlsdr", 100e6, 1e6, None, {}, 0.02)
+    assert stats.overflows == stats.samples // 1000 > 0
+
+
+@pytest.mark.parametrize(
+    ("script", "after", "why"),
+    [([500, OVERFLOW], 1000, "dropped samples"), ([(500, END_ABRUPT)], 1000, "dropped samples"),
+     ([500], -1, "sends no samples"), ([500], -2, "stream error -2")],
+)  # fmt: skip
+def test_a_position_recording_never_has_a_gap(script, after, why):
+    with pytest.raises(RuntimeError, match=f"a: .*{why}"):
+        tdoa.capture_all({"a": "driver=x"}, 1e8, 1e4, 0.2, soapy=Soapy(script, after))
+
+
+# --- GNU Radio's flowgraphs -----------------------------------------------------
+
+
+def lossy_block(rate, every, lose):
+    """What gr-soapy's source does: real time, and a rate tag behind each overflow."""
+    gr = pytest.importorskip("gnuradio.gr")
+    import pmt
+
+    class Source(gr.sync_block):
+        def __init__(self):
+            gr.sync_block.__init__(self, "made-up radio", None, [np.complex64])
+            self.due, self.next, self.tag = None, every, True
+
+        def work(self, _inputs, outputs):
+            out = outputs[0]
+            self.due = self.due or time.monotonic()
+            self.due += len(out) / rate
+            if self.nitems_written(0) >= self.next:
+                self.next += every
+                self.due += lose
+                self.tag = True
+            time.sleep(max(0.0, self.due - time.monotonic()))
+            if self.tag:
+                self.tag = False
+                key = pmt.intern("rx_rate")
+                self.add_item_tag(0, self.nitems_written(0), key, pmt.from_double(rate))
+            out[:] = 0.1
+            return len(out)
+
+    return Source()
+
+
+@pytest.fixture
+def lossy_source(monkeypatch):
+    pytest.importorskip("gnuradio.gr")
+    from sdrdsp import sources
+
+    kept = []
+
+    def open_source(spec, freq=None, rate=None, **_):
+        block = lossy_block(240e3, 96_000, 0.3)  # 0.3 s lost after every 0.4 s
+        kept.append(block)  # GNU Radio holds no Python reference
+        return sources.SourceInfo(block, 240e3, 145e6, "made-up radio", soapy=block)
+
+    monkeypatch.setattr(sources, "open_source", open_source)
+
+
+@pytest.mark.parametrize("channel", [None, "48k"])
+def test_a_recording_with_gaps_says_so_and_still_ends(lossy_source, tmp_path, capsys, channel):
+    from sdrdsp.__main__ import main
+
+    argv = ["record", "rtlsdr", "145M", "--seconds", "1.4", "--out", str(tmp_path), "--events"]
+    main([*argv, "--channel", channel] if channel else argv)
+    out, err = capsys.readouterr()
+    done = json.loads(out.splitlines()[-1])
+    assert done["overflows"] in (2, 3) and done["seconds"] == pytest.approx(1.4, abs=0.02)
+    assert done["lost_s"] == pytest.approx(0.3 * done["overflows"], abs=0.2)
+    fields = json.loads(next(tmp_path.glob("*.sigmf-meta")).read_text())["global"]
+    assert fields["sdrbox:overflows"] == done["overflows"]
+    assert fields["sdrbox:lost_s"] == done["lost_s"] and "core:extensions" in fields
+    assert "lost samples" in err
+
+
+def test_a_receiver_tells_before_its_heartbeat(lossy_source, capsys):
+    from sdrdsp.__main__ import main
+
+    main(["rx", "rtlsdr", "145M", "nbfm", "--out", "null", "--seconds", "2.4", "--heartbeat"])
+    err = capsys.readouterr().err.splitlines()
+    assert next(i for i, x in enumerate(err) if "lost samples" in x) < err.index(
+        "sdrdsp: sample progress"
+    )
+
+
+def test_live_monitors_tell_it_with_every_result(lossy_source):
+    from sdrdsp import sources
+
+    src = sources.open_source(None)
+    lost, lines = {}, []
+    blocks = live.iq_blocks(src, 145e6, None, 1.2, lost=lost)
+    module = SimpleNamespace(run=lambda path, opts: {"heard": 0})
+    live.run_iq("dmr", module, blocks, {}, max_blocks=2, emit=lines.append, lost=lost)
+    blocks.close()
+    assert lines[-1]["overflows"] >= 2 and lines[-1]["result"] == {"heard": 0}
+
+
+def test_a_recording_played_back_is_not_watched(tmp_path):
+    pytest.importorskip("gnuradio.gr")
+    from gnuradio import gr
+    from sdrdsp import sources
+
+    sigmf_io.write_samples(tmp_path / "x", np.zeros(1000, np.complex64), 48e3, 1e8)
+    src = sources.open_source(parse_spec(f"file:{tmp_path / 'x'}"))
+    assert sources.watch_losses(gr.top_block(), src) is None
