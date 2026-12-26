@@ -51,7 +51,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
-from . import oscompat
+from . import fileio, oscompat
 from .fileio import read_regular_bytes
 from .processio import bounded_run
 from .recordings import MIN_AGE_S, Recordings, RecordingsError, item_id
@@ -209,7 +209,7 @@ def _read(path: Path) -> dict | None:
 def _write(folder: Path, note: dict) -> None:
     tmp = folder / "pass.json.tmp"
     tmp.write_text(json.dumps(note, indent=1) + "\n", encoding="utf-8")
-    os.replace(tmp, folder / "pass.json")
+    fileio.replace(tmp, folder / "pass.json")
 
 
 def png_size(path: Path) -> tuple[int, int] | None:

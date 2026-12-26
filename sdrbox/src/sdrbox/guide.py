@@ -24,13 +24,13 @@ from __future__ import annotations
 
 import json
 import logging
-import os
 import threading
 import time
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
+from . import fileio
 from .extensions import Extension
 from .guidechecks import Box, Found
 from .guidepaths import GOALS, STEPS, Step
@@ -78,7 +78,7 @@ class Done:
             self.path.parent.mkdir(parents=True, exist_ok=True)
             text = json.dumps({"version": 1, "done": self.steps}, indent=1, sort_keys=True)
             tmp.write_text(text + "\n", encoding="utf-8")
-            os.replace(tmp, self.path)
+            fileio.replace(tmp, self.path)
         except OSError as exc:  # it still counts until the next restart
             if not self._warned:
                 log.warning("cannot keep the guide's progress in %s: %s", self.path, exc)

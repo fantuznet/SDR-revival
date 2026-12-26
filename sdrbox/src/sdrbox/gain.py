@@ -67,6 +67,7 @@ from . import (
     biastee,
     callchannels,
     dccal,
+    fileio,
     gainmodel,
     gainstore,
     netplan,
@@ -298,7 +299,7 @@ def write_plan(folder: Path, plan: dict) -> Path:
     path = folder / f"{safe}.json"
     tmp = path.with_suffix(".tmp")
     tmp.write_text(json.dumps(_jsonable(plan), indent=1), encoding="utf-8")
-    os.replace(tmp, path)
+    fileio.replace(tmp, path)
     return path
 
 

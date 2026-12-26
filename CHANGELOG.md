@@ -204,8 +204,9 @@ cut one: [docs/releasing.md](docs/releasing.md).
   of its carrier, takes steady carriers near 1090 MHz out first, and repairs up to four of the
   bits it was least sure of. On made-up signals it reads 397 of 400 messages at 9 dB over the
   noise, where SDR box 0.24.0 reads 8. On nine real recordings of a minute it read
-  26426 messages, dump1090x 15102. That costs computing: with made-up traffic near an airport
-  27 % of a core of a 2.1 GHz server processor and 80 MB, where 0.24.0 took 19 % and 52 MB. Two
+  26426 messages, dump1090x 15102. On a Ryzen 5 3500U it takes as much computing for
+  a real recording as 0.24.0, 27 % of a core, and reads 381 messages in 30 s instead of 50; with
+  made-up traffic on a server processor 27 % instead of 19 %. It needs 80 MB instead of 52 MB. Two
   more processes start above half a core. A repaired message must fit what is known of the aircraft
   ([docs/windows.md](docs/windows.md#aircraft),
   [#413](https://github.com/fantuznet/SDR-revival/issues/413)).
@@ -353,12 +354,19 @@ cut one: [docs/releasing.md](docs/releasing.md).
 - **Network watch and band sweeps with an RTL-SDR: the frequency correction stays.** Its driver
   sets `ppm:` back to 0 whenever it is tuned, so a real stick that is 67 ppm off heard every
   slice 28 kHz beside its place. The watch also learns such a large error by itself now, from
-  two TETRA cells that are off by the same ppm
+  two TETRA cells that are off by the same ppm, and the dashboard shows where a carrier really
+  is. Both were tried on that stick
   ([#460](https://github.com/fantuznet/SDR-revival/issues/460)).
 - **`sdrdsp` in a Python environment of one's own no longer keeps all cores busy.** The math
   library of the NumPy that pip installs has a thread waiting on every core, each with its core
   at work: 321 % of a core for `sdrdsp adsb` where 23 % are enough. The box's own installations
   did not have this ([#456](https://github.com/fantuznet/SDR-revival/issues/456)).
+- **Your own entries no longer get lost when their file cannot be read for a moment.** Sensor
+  names, call sign notes, measured gains, the checks of the pointing page, chosen satellite
+  passes and the measurements of the RF map took such a file for an empty one, and wrote it
+  back with the newest entry alone. Now the change is refused, or tried again for a second on
+  Windows, where a file cannot be replaced while a program reads it. A damaged file is kept as
+  `<name>.broken` ([#436](https://github.com/fantuznet/SDR-revival/issues/436)).
 
 ## [0.24.0] - 2026-12-26
 

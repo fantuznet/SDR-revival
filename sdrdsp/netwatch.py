@@ -409,7 +409,9 @@ class RadioError:
     def correct(self, result: dict) -> None:
         if self.ppm is None or self.clock() - self.at > ERROR_VALID_S:
             return
-        for c in result["channels"]:
+        if result.get("radio_error_ppm") is not None:
+            return  # a TETRA slice that told the error itself
+        for c in result.get("channels") or result.get("carriers") or []:
             c["frequency_hz"] = round(c["frequency_hz"] / (1 + self.ppm * 1e-6))
         result["radio_error_ppm"] = self.ppm
 
@@ -461,7 +463,9 @@ def watch(
                 except Exception as exc:  # one bad block must not end a night's watch
                     emit({**head, "name": system, "error": str(exc), **tail})
                     continue
-                error.learn(result) if system == "tetra" else error.correct(result)
+                if system == "tetra":
+                    error.learn(result)
+                error.correct(result)
                 news.heard(s, system, result, t)
                 if every_block or news.worth(s, system, result):
                     here = {**tail["watch"], **news.told(s, system, result)}

@@ -19,7 +19,7 @@ import tempfile
 import time
 from pathlib import Path
 
-from ..boxpaths import native
+from ..boxpaths import native, replace
 from . import dmr, tetra
 from .permit import Grant
 from .texts import Text
@@ -55,7 +55,7 @@ def _write(path: Path, data: bytes) -> None:
             fh.write(data)
         with contextlib.suppress(OSError):  # not on every file system
             os.chmod(name, 0o640)
-        os.replace(name, path)
+        replace(name, path)
     except BaseException:
         with contextlib.suppress(OSError):
             os.unlink(name)

@@ -44,7 +44,7 @@ import time
 from pathlib import Path
 from typing import Any
 
-from . import coverage
+from . import coverage, fileio
 from .gainmodel import stored_stages
 from .paths import native
 
@@ -360,7 +360,7 @@ class Folder:
         self.path.mkdir(parents=True, exist_ok=True)
         tmp = path.with_suffix(".tmp")
         tmp.write_text(json.dumps(doc, default=str))
-        os.replace(tmp, path)
+        fileio.replace(tmp, path)
 
     def new_id(self, now: float) -> str:
         base = time.strftime("%Y%m%d-%H%M%S", time.localtime(now))

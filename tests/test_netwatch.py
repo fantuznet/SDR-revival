@@ -262,6 +262,13 @@ def test_radio_error_moves_dmr_channels_until_it_is_old():
     e.learn(_tetra())  # a block without a main carrier keeps it
     e.correct(fresh)
     assert fresh["channels"][0]["frequency_hz"] == 438_700_000 and fresh["radio_error_ppm"] == 2.0
+    # A TETRA slice with traffic carriers only, and one that knows the error itself:
+    alone = {"carriers": [{"frequency_hz": 420_000_840}], "radio_error_ppm": None}
+    e.correct(alone)
+    assert alone["carriers"][0]["frequency_hz"] == 420_000_000
+    known = {"carriers": [{"frequency_hz": 420_000_840}], "radio_error_ppm": 0.1}
+    e.correct(known)
+    assert known["carriers"][0]["frequency_hz"] == 420_000_840
     now[0] = netwatch.ERROR_VALID_S + 1
     late = _dmr(hz=438_700_877)
     e.correct(late)

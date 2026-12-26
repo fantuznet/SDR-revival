@@ -15,6 +15,7 @@ import numpy as np
 import pytest
 
 from sdrdsp import sigmf_io
+from sdrdsp.inventions import tetra_monitor
 from sdrdsp.tetra import coding, mac, mle, phy, receiver, scan, synth
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -176,6 +177,11 @@ def test_a_stick_that_is_far_off_is_noticed_from_two_cells(ppm):
     res = scan.scan_iq(x, 2.048e6, 420e6)
     assert res["radio_error_ppm"] == pytest.approx(ppm, abs=0.3)
     assert [c["cell"]["is_main_carrier"] for c in res["carriers"] if c.get("cell")] == [True] * 2
+    # The dashboard gets where they really are, or it would list each of them beside itself.
+    rows = tetra_monitor._compact(res)["carriers"]
+    assert sorted(r["frequency_hz"] for r in rows) == pytest.approx(
+        [420.1125e6, 420.3375e6], abs=200
+    )
 
 
 def _told(*rows):
