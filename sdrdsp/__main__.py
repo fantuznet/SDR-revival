@@ -50,7 +50,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from . import site
-from .devices import DEVICES, parse_spec
+from .devices import CLOCK_PPM_HELP, DEVICES, parse_spec
 from .units import fmt_hz, parse_hz
 
 
@@ -79,11 +79,12 @@ def _run(tb, seconds=None, meter=None, watches=()):
 
     import threading
 
-    def waiter():
+    def wait():  # here alone: two threads waiting may hang on Windows (#421)
         tb.wait()
         done["flag"] = True
 
-    threading.Thread(target=waiter, daemon=True).start()
+    waiter = threading.Thread(target=wait, daemon=True)
+    waiter.start()
     last = 0.0
     while not (stop["now"] or done["flag"]):
         time.sleep(0.1)
@@ -100,7 +101,7 @@ def _run(tb, seconds=None, meter=None, watches=()):
     for watch in watches:
         watch.tick(last=True)
     tb.stop()
-    tb.wait()
+    waiter.join()
 
 
 # ------------------------------------------------------------------ commands
@@ -510,6 +511,7 @@ def _tx_summary(args, freq):
             recording=args.file,
             max_seconds=args.max_seconds,
             abroad_as=args.abroad_as,
+            clock_ppm=args.clock_ppm,
         )
     except (PlanError, TxNotAllowed) as exc:
         if args.check:
@@ -541,13 +543,22 @@ def cmd_tx_test(args):
 
         bb = PlaybackSource(args.file, call, args.wpm)
         tx_rate = bb.rate
+        if tx_rate != plan["tx_rate"]:  # its width and length are those of the rate
+            raise SystemExit("refused: the recording was replaced after the check, start again")
     else:
         tx_rate = plan["tx_rate"]
         if args.mode == "aprs":
             msg = aprs_message(plan["callsign"], plan["aprs_info"], args.packets)
             bb = TxBaseband("aprs", msg, tx_rate, freq - lo, deviation=APRS_DEVIATION)
         else:
-            msg = baseband_message(args.mode, call, args.carrier_seconds, args.wpm, args.text)
+            msg = baseband_message(
+                args.mode,
+                call,
+                args.carrier_seconds,
+                args.wpm,
+                args.text,
+                max_seconds=args.max_seconds,
+            )
             bb = TxBaseband(args.mode, msg, tx_rate, freq - lo)
     tb = gr.top_block("sdrdsp tx-test")
     secs = plan["seconds"]
@@ -555,6 +566,8 @@ def cmd_tx_test(args):
         f"{plan['what']} on {fmt_hz(freq)} ({plan['band']}), LO {fmt_hz(lo)}, {secs:.1f} s",
         file=sys.stderr,
     )
+    if plan["emergency"]:
+        print(f"warning: {plan['emergency']}.", file=sys.stderr)
 
     if args.preview:
         from . import txpreview
@@ -611,7 +624,7 @@ def cmd_tx_test(args):
         paused = ", ".join(sorted(got.get("paused") or {})) or "none"
         print(f"TX guard: paused receive stations: {paused}", file=sys.stderr)
     try:
-        _transmit(args, spec, tb, bb, tx_rate, lo, gain, secs, soapy, began)
+        _transmit(args, spec, tb, bb, plan, gain, soapy, began)
     finally:
         if guarded:
             try:
@@ -622,10 +635,10 @@ def cmd_tx_test(args):
                 print(f"TX guard: {exc}; stations resume after max_seconds", file=sys.stderr)
 
 
-def _transmit(args, spec, tb, bb, tx_rate, lo, gain, secs, soapy, began):
+def _transmit(args, spec, tb, bb, plan, gain, soapy, began):
     sink = soapy.sink(spec.soapy_args(), "fc32", 1, "", "", [""], [""])
-    sink.set_sample_rate(0, tx_rate)
-    sink.set_frequency(0, lo)
+    sink.set_sample_rate(0, plan["tx_rate"])
+    sink.set_frequency(0, plan["lo"])
     if spec.kind == "hackrf":
         sink.set_gain(0, "AMP", 14.0 if args.allow_amp else 0.0)
         sink.set_gain(0, "VGA", float(gain))
@@ -634,14 +647,15 @@ def _transmit(args, spec, tb, bb, tx_rate, lo, gain, secs, soapy, began):
     for k, v in _settings(args.setting).items():
         sink.write_setting(k, v)
     tb.connect(bb, sink)
-    from .bands import load_tx_bands
     from .gpsfix import watched
+    from .txplan import NEEDS, allowed_now
 
-    with watched(tb.stop, load_tx_bands, began=began) as moved:
+    ok = allowed_now(plan["freq"], plan["lo"], plan["occupied_bw"], NEEDS[args.mode], plan["ppm"])
+    with watched(tb.stop, ok, began=began) as moved:
         if not moved:
             print("transmitting; Ctrl-C stops", file=sys.stderr)
             # Never longer than the plan said (plus the radio's start-up), whatever happens.
-            _run(tb, min(secs + 1.0, args.max_seconds + 1.0))
+            _run(tb, min(plan["seconds"] + 1.0, args.max_seconds + 1.0))
     if moved:
         raise SystemExit(f"stopped: {moved[0]}")
 
@@ -665,6 +679,7 @@ def cmd_tx_bands(args):
         "lo_offset": DEFAULT_LO_OFFSET,
         "offset_fraction": OFFSET_FRACTION,
         "occupied_bw": {m: occupied_bw(m) for m in ("cw", "nbfm", "aprs")},
+        "ppm": {k: d.tx_ppm for k, d in DEVICES.items() if d.tx},  # not for playback
     }
     out = {
         "bands": bands,
@@ -1022,6 +1037,7 @@ def build_parser() -> argparse.ArgumentParser:
         help="LO sits this far below the signal (above it near a band's lower edge)",
     )
     tx.add_argument("--carrier-seconds", type=float, default=5.0)
+    tx.add_argument("--clock-ppm", type=float, metavar="PPM", help=CLOCK_PPM_HELP)
     tx.add_argument("--wpm", type=float, default=18)
     tx.add_argument("--text", default="", help="cw/nbfm: sent before 'DE <call>' (default VVV)")
     tx.add_argument("--aprs-text", default="", help="aprs: the packet's info field")

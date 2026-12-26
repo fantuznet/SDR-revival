@@ -7,7 +7,8 @@ that need no GNU Radio.
 The guard (sdrdsp.bands.check_tx, via txplan.plan) runs before the radio is opened: the signal
 and the LO must both fall inside one allowed band. The LO is offset from the
 signal so that LO leakage does not sit on top of it, and the guard checks
-that leakage is still in band. Power starts at the lowest gain.
+that leakage is still in band. Power starts at the lowest gain. While it sends, the
+position, the GPS and the limits are looked at again (gpsfix.watched).
 
 Always connect a dummy load (and an attenuator if you listen with another
 SDR) for first tests, and use a band-pass filter before any antenna: the
@@ -19,20 +20,44 @@ import numpy as np
 from gnuradio import analog, blocks, filter, gr
 
 from .bands import load_tx_bands  # noqa: F401  (re-exported like the names below)
+from .devices import DEVICES
+from .gpsfix import place, watched  # noqa: F401
 from .txplan import (  # noqa: F401  (re-exported: flowgraphs import sdrdsp.tx)
     APRS_DEVIATION,
     AUDIO_RATE,
     FM_DEVIATION,
     ID_OFFSET,
     MCW_TONE,
+    NEEDS,
     TEST_TONE,
+    allowed_now,
     aprs_message,
     baseband_message,
     id_envelope,
     occupied_bw,
     on_air,
     plan,
+    tx_ppm,
 )
+
+
+def watch(tb, freq, lo, mode, began, device=None):
+    """Stop a flowgraph made in GNU Radio Companion as soon as what it sends is not
+    allowed any more, as tx-test does by itself. To be called before it starts, with the
+    position that the plan was made for (`place()`, read before the plan)."""
+    ok = allowed_now(freq, lo, occupied_bw(mode), NEEDS[mode], tx_ppm(device))
+    tb.tx_watch = watched(tb.stop, ok, began=began)  # it lasts as long as the flowgraph
+    if why := tb.tx_watch.__enter__():
+        raise SystemExit(f"refused: {why[0]}")
+
+
+def set_tx_gain(sink, gain, device):
+    """The gain as asked for. GNU Radio's own bladeRF block is made for the bladeRF 2.0:
+    it makes 17 dB of anything lower, on a bladeRF 1 almost the most there is."""
+    low, high = DEVICES[device].tx_gain_range
+    if not low <= gain <= high:
+        raise SystemExit(f"refused: TX gain for {device} must be {low}..{high} dB")
+    sink.set_gain(0, float(gain))
 
 
 class TxBaseband(gr.hier_block2):

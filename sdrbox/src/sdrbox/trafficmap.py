@@ -31,7 +31,8 @@ default) through positions.position_of. The base map tiles come from
 /api/basemap (basemap.py); receivers, edge and TDOA nodes from
 /api/location (rfmap.py); measured antenna coverage from /api/survey/layer,
 ADS-B range per receiver from /api/adsb/compare and the received points of
-the last 30 days from /api/reception/layer when those exist.
+the last 30 days from /api/reception/layer, the bearings of a fox hunt from
+/api/fox/layer, when those exist.
 """
 
 from __future__ import annotations
@@ -740,6 +741,9 @@ def make_extension(args, config, manager):
             self._stop = threading.Event()
             self._thread: threading.Thread | None = None
 
+        def attach(self, m) -> None:
+            m.traffic_map = self
+
         # satellites: elements fetched in the background, never on a request
         def _refresh_orbits(self) -> None:
             from .scheduler import element_source
@@ -924,6 +928,7 @@ def make_extension(args, config, manager):
                     "survey": "/api/survey/layer" in paths,
                     "adsbrange": "/api/adsb/compare" in paths,
                     "reception": "/api/reception/layer" in paths,
+                    "fox": "/api/fox/layer" in paths,
                 }
 
             @app.get("/api/map/traffic")

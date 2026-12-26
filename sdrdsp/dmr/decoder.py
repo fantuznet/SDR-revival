@@ -10,7 +10,9 @@ The sync check in `receiver` proves that a channel is DMR. This follows the
   equipment and whether a call is flagged as encrypted;
 * announcements of a Tier III control channel name the neighbour sites and
   the frequencies behind the network's channel numbers, and its grants say
-  which of these channels it uses.
+  which of these channels it uses, and when. With the times at which the
+  slots of a Tier III traffic channel are in use, a number can be matched to
+  a carrier although the site never sends its frequency (sdrbox does that).
 
 Speech frames, user data and addresses are never extracted (see `link`).
 """
@@ -18,11 +20,12 @@ Speech frames, user data and addresses are never extracted (see `link`).
 from __future__ import annotations
 
 from collections import Counter
+from dataclasses import replace
 
 import numpy as np
 
 from . import coding, link
-from .receiver import MIN_SYNCS, SLOT, SPS, _discriminator
+from .receiver import MIN_SYNCS, SLOT, SPS, SYMBOL_RATE, _discriminator
 
 MAX_SECONDS = 4.0
 SYNC_AT = 66  # symbols from the start of the CACH to the sync word
@@ -32,6 +35,8 @@ SYNC_MATCH = 0.85  # normalised correlation of a slot's middle with a sync word
 SHORT_LC_VOTES = 3  # readings of a vendor's Short LC (8-bit check) before it counts
 MAX_NEIGHBOURS = 64
 MAX_PLAN = 128  # channels
+MAX_TIMES = 64  # grants, and stretches of use per slot, that a result times
+SAME_CALL_S = 0.25  # a slot that pauses for less is in use all along
 
 # Bit ranges in a 288-bit slot.
 INFO = np.r_[24:122, 190:288]
@@ -89,8 +94,9 @@ def _runs(hits: list) -> list[list[tuple]]:
     return [run for run in runs if len(run) >= MIN_SYNCS]
 
 
-def _soft_slots(hz: np.ndarray, run: list) -> tuple[np.ndarray, np.ndarray]:
-    """Soft symbols (nominally ±1, ±3) of consecutive slots, and their slot numbers."""
+def _soft_slots(hz: np.ndarray, run: list) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Soft symbols (nominally ±1, ±3) of consecutive slots, their slot numbers, and when
+    each was on the air, in seconds."""
     at = np.array([h[0] for h in run], float)
     number = np.concatenate([[0], np.cumsum(np.rint(np.diff(at) / SLOT))])
     slots = np.arange(-EDGE_SLOTS, number[-1] + EDGE_SLOTS + 1)
@@ -102,7 +108,8 @@ def _soft_slots(hz: np.ndarray, run: list) -> tuple[np.ndarray, np.ndarray]:
     values = np.interp(x.ravel(), np.arange(len(hz)), hz).reshape(x.shape)
     level = np.interp(slots, number, [h[1] for h in run])
     centre = np.interp(slots, number, [h[2] for h in run])
-    return 3 * (values - centre[:, None]) / level[:, None], slots.astype(int)
+    soft = 3 * (values - centre[:, None]) / level[:, None]
+    return soft, slots.astype(int), start / (SYMBOL_RATE * SPS)
 
 
 class _Reading:
@@ -119,6 +126,9 @@ class _Reading:
         self.neighbours: dict = {}  # (announcing system, system) -> Neighbour, newest
         self.plan: dict = {}  # (announcing system, channel) -> (downlink, uplink), newest
         self.granted: Counter = Counter()  # channel number -> grants
+        self.grant_times: list = []  # (seconds, channel number, slot)
+        self.own_control: dict = {}  # (announcing system, channel) -> ControlChannel, newest
+        self.used: list[list] = [[], []]  # per slot: seconds of every burst of a call
         self.use = [Counter(), Counter()]
         self.privacy = [Counter(), Counter()]  # voice link control: False clear, True flagged
         self.numbered = 0
@@ -156,23 +166,49 @@ def _read_cach(soft: np.ndarray, slots: np.ndarray, r: _Reading) -> int:
     return parity
 
 
-def _note_control(block: np.ndarray, r: _Reading) -> dict:
+def _note_grant(channel: int, slot: int, when: float, r: _Reading) -> None:
+    r.granted[channel] += 1
+    if len(r.grant_times) < MAX_TIMES:
+        r.grant_times.append((round(float(when), 2), channel, slot))
+
+
+def _note_control(block: np.ndarray, when: float, r: _Reading) -> dict:
     c = link.parse_csbk(block)
     r.control[c["kind"]] += 1
     r.makers[c["fid"]] += 1
     if c["trunking"]:
         r.trunking[c["trunking"]] += 1
     if c.get("granted"):
-        r.granted[c["granted"]] += 1
+        _note_grant(c["granted"], c["slot"], when, r)
     if "system" in c:
         r.systems[c["system"]] += 2  # a 16-bit check, against 8 in the Short LC
     if "neighbour" in c and len(r.neighbours) < MAX_NEIGHBOURS:
         r.neighbours[c["system"], c["neighbour"].system] = c["neighbour"]
+    for own in c.get("control_channels", ()):
+        if len(r.own_control) < MAX_NEIGHBOURS:
+            r.own_control[c["system"], own.channel] = own
     return c
 
 
+def _note_channel(channel: tuple[int, int, int], first: tuple[dict, float], r: _Reading) -> None:
+    """A second block: the number and frequency of what the first one was about."""
+    c, when = first
+    number, system = channel[0], c.get("system")  # a grant does not name its system
+    if len(r.plan) < MAX_PLAN:
+        r.plan[system, number] = channel[1:]
+    if "slot" in c:
+        _note_grant(number, c["slot"], when, r)
+    elif near := c.get("neighbour"):
+        r.neighbours[system, near.system] = replace(near, channel=number)
+
+
 def _read_blocks(
-    kinds: np.ndarray, hard: np.ndarray, index: np.ndarray, slots: np.ndarray, r: _Reading
+    kinds: np.ndarray,
+    hard: np.ndarray,
+    index: np.ndarray,
+    slots: np.ndarray,
+    times: np.ndarray,
+    r: _Reading,
 ) -> None:
     """Check and parse the control, voice header and privacy blocks among data bursts."""
     wanted = np.isin(
@@ -182,23 +218,22 @@ def _read_blocks(
     if not wanted.any():
         return
     blocks, clean = coding.bptc_decode(hard[wanted][:, INFO])
-    expected: dict = {}  # number of the slot where a second block is due -> who announces
-    for kind, slot, at, block, ok in zip(
-        kinds[wanted], index[wanted], slots[wanted], blocks, clean, strict=True
+    expected: dict = {}  # number of the slot where a second block is due -> the first one
+    for kind, slot, at, when, block, ok in zip(
+        kinds[wanted], index[wanted], slots[wanted], times[wanted], blocks, clean, strict=True
     ):
         if kind == link.CSBK and ok and coding.crc16_ok(block, "csbk"):
-            _note_control(block, r)
+            _note_control(block, when, r)
         elif kind == link.MBC and ok and coding.crc16_ok(block, "mbc"):
-            c = _note_control(block, r)
+            c = _note_control(block, when, r)
             if "channel_follows" in c:
-                expected[at + 2] = c["system"]  # two slots on is the same time slot again
+                expected[at + 2] = c, when  # two slots on is the same time slot again
         elif kind == link.MBC_NEXT:
-            # Second blocks of grants and longer messages are not looked into.
-            own = expected.pop(at, None)
-            if own and ok and coding.crc16_ok(block, "mbc-last"):
-                channel = link.parse_channel(block)
-                if channel and len(r.plan) < MAX_PLAN:
-                    r.plan[own, channel[0]] = channel[1:]
+            # Second blocks of other and of longer messages are not looked into.
+            first = expected.pop(at, None)
+            told = first and ok and coding.crc16_ok(block, "mbc-last")
+            if told and (channel := link.parse_channel(block)):
+                _note_channel(channel, first, r)
         elif kind == link.PI and ok and coding.crc16_ok(block, "pi"):
             pi = link.parse_pi(block)
             r.algorithms[pi["algorithm"]] += 1
@@ -221,7 +256,9 @@ def _note_lc(lc: np.ndarray, slot: int, r: _Reading) -> None:
         r.makers[call["fid"]] += 1
 
 
-def _read_run(symbols: np.ndarray, slots: np.ndarray, mode: str, r: _Reading) -> None:
+def _read_run(
+    symbols: np.ndarray, slots: np.ndarray, times: np.ndarray, mode: str, r: _Reading
+) -> None:
     soft = np.empty((len(symbols), 288))
     soft[:, 0::2] = np.clip(-symbols, -1, 1)
     soft[:, 1::2] = np.clip(np.abs(symbols) - 2, -1, 1)
@@ -256,11 +293,17 @@ def _read_run(symbols: np.ndarray, slots: np.ndarray, mode: str, r: _Reading) ->
     for i in range(len(slots)):
         if voice[i] or embedded[i]:
             r.use[index[i]]["voice"] += 1
+            r.used[index[i]].append(times[i])
         elif data_ok[i]:
-            r.use[index[i]][link.USE.get(int(types[i]) & 15, "other")] += 1
+            use = link.USE.get(int(types[i]) & 15, "other")
+            r.use[index[i]][use] += 1
+            if use in ("voice", "data"):
+                r.used[index[i]].append(times[i])
         elif mode == "repeater" and 0 <= slots[i] <= slots[-1] - EDGE_SLOTS:
             r.use[index[i]]["unreadable"] += 1
-    _read_blocks(types[data_ok] & 15, hard[data_ok], index[data_ok], slots[data_ok], r)
+    _read_blocks(
+        types[data_ok] & 15, hard[data_ok], index[data_ok], slots[data_ok], times[data_ok], r
+    )
 
     # Embedded link control: four voice bursts of one slot, marked first to last.
     lcss = np.where(embedded, emb & 3, 0)
@@ -291,11 +334,29 @@ def _encryption(clear: int, flagged: int, voice: int) -> str | None:
     return "unknown" if voice else None
 
 
+def _stretches(times: list[float]) -> list[list[float]]:
+    """[start, end] of every stretch in which a slot was in use without a pause."""
+    out: list[list[float]] = []
+    for t in sorted(times):
+        if out and t - out[-1][1] <= SAME_CALL_S:
+            out[-1][1] = t
+        elif len(out) < MAX_TIMES:
+            out.append([t, t])
+    return [[round(float(a), 2), round(float(b) + 0.03, 2)] for a, b in out]
+
+
 def _layout(own: link.SystemCode, r: _Reading) -> dict:
     """Neighbour sites and channel frequencies as this network announces them."""
     near = {n.system: n for (by, _), n in r.neighbours.items() if by == own}
-    plan = {channel: pair for (by, channel), pair in r.plan.items() if by == own}
+    # A grant with a frequency does not say whose it is: its carrier does.
+    plan = {channel: pair for (by, channel), pair in r.plan.items() if by in (own, None)}
     return {
+        "own_control_channels": [
+            {"channel": c.channel, "colour_code": c.colour_code, "active": c.active}
+            for (by, _), c in sorted(r.own_control.items(), key=lambda kv: kv[1].channel)
+            if by == own
+        ],
+        "grant_times": [list(g) for g in r.grant_times],
         "neighbours": [
             {**code.describe(), "channel": near[code].channel, "online": near[code].online}
             for code in sorted(near, key=lambda c: (c.model, c.net, c.site))
@@ -332,6 +393,8 @@ def _describe(mode: str, hits: list, r: _Reading) -> dict:
         "neighbours": [],
         "channel_plan": [],
         "granted": [],
+        "own_control_channels": [],
+        "grant_times": [],
         "trunking": None,
         "makers": sorted({m for fid in r.makers if (m := link.manufacturer(fid))}),
         "control": dict(r.control),
@@ -360,7 +423,7 @@ def _describe(mode: str, hits: list, r: _Reading) -> dict:
     if mode.startswith("direct"):
         names = [mode[-1]] * 2
         r.use, r.privacy = ([a + b, Counter()] for a, b in (r.use, r.privacy))
-    for name, use, privacy in zip(names, r.use, r.privacy, strict=True):
+    for name, use, privacy, used in zip(names, r.use, r.privacy, r.used, strict=True):
         readable = use.total() - use["unreadable"]
         if not use.total() or (mode != "repeater" and not readable):
             continue
@@ -373,6 +436,8 @@ def _describe(mode: str, hits: list, r: _Reading) -> dict:
                 "encryption": _encryption(privacy[False], privacy[True], use["voice"]),
             }
         )
+        if out["type"] == "tier3":  # elsewhere nobody hands out channels
+            out["slots"][-1]["in_use"] = _stretches(used)
     clear = sum(p[False] for p in r.privacy)
     flagged = sum(p[True] for p in r.privacy)
     out["encryption"] = _encryption(clear, flagged, sum(u["voice"] for u in r.use))
@@ -395,9 +460,9 @@ def _read(hz: np.ndarray) -> dict | None:
         return None
     reading = _Reading()
     for run in found[mode]:
-        symbols, slots = _soft_slots(hz, run)
+        symbols, slots, times = _soft_slots(hz, run)
         if len(slots):
-            _read_run(symbols, slots, mode, reading)
+            _read_run(symbols, slots, times, mode, reading)
     return _describe(mode, [h for run in found[mode] for h in run], reading)
 
 

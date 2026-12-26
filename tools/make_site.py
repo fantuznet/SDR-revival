@@ -53,7 +53,7 @@ NODES = ROOT / "config" / "tdoa-nodes.example.toml"  # made-up positions
 STATIC = ROOT / "sdrbox" / "src" / "sdrbox" / "static"
 # The dashboard's pages: the keys of sdrbox/extensions.py PAGES (a test checks).
 PAGES = ("home", "decode", "track", "spectrum", "ham", "lab", "fleet", "system")
-OWN_PAGES = ("map", "tx", "kiosk")  # pages of their own, not panels of index.html
+OWN_PAGES = ("map", "point", "tx", "kiosk")  # pages of their own, not panels of index.html
 
 SITE_IMAGES = ["architecture.svg"]
 
@@ -74,6 +74,7 @@ SHARE_PICTURES = {
     "dashboard/fleet.html": "fleet",
     "dashboard/system.html": "system",
     "dashboard/map.html": "traffic",
+    "dashboard/point.html": "point",
     "dashboard/tx.html": "transmit",
     "dashboard/kiosk.html": "kiosk",
 }

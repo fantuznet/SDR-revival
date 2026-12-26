@@ -165,8 +165,12 @@ def page(server, request):
         pg.on("pageerror", lambda e: errors.append(str(e)))
         pg.goto(server["url"])
         yield pg
-        # Kept for the CI artifact when a test fails.
-        pg.screenshot(path=f"/tmp/sdrbox-ui-{request.node.name}.png", full_page=True)
+        # Kept for the CI artifact when a test fails. A busy computer may not manage it in time:
+        # what the test found counts.
+        with contextlib.suppress(playwright.Error):
+            pg.screenshot(
+                path=f"/tmp/sdrbox-ui-{request.node.name}.png", full_page=True, timeout=10_000
+            )
         browser.close()
         # 401 before login and 422 for a refused edit are expected; anything else is a bug.
         expected = ("status of 401", "status of 422")
@@ -277,6 +281,27 @@ def test_edit_station(page, server):
     page.get_by_role("button", name="Save").click()
     expect(page.locator("#edit-err")).to_contain_text("decoder")
     page.get_by_role("button", name="Cancel").click()
+
+
+def test_what_did_not_follow_an_edit_is_said(page, server):
+    """The change is saved, so the dialog closes; the rest stands on the page."""
+    log_in(page)
+    row = page.locator("#stations tr", has_text="watch-2m")
+
+    def answer(route):
+        got = route.fetch()
+        results = {"watch-2m": "error: hackrf is busy"}
+        route.fulfill(json=got.json() | {"results": results, "note": "Its comments are gone."})
+
+    page.route("**/api/stations/watch-2m", answer)
+    row.get_by_role("button", name="Edit").click()
+    page.fill("#f-freq", "145.575M")
+    page.get_by_role("button", name="Save").click()
+    expect(page.locator("#edit-dlg")).to_be_hidden()
+    notice = page.locator("#notice")
+    expect(notice).to_contain_text("Saved, but watch-2m did not take it · hackrf is busy")
+    expect(notice).to_contain_text("Its comments are gone.")
+    expect(row).to_contain_text("145.575 MHz")
 
 
 def test_add_and_delete_station(page, server):
@@ -902,6 +927,17 @@ def test_transmit_page_arm_confirm_stop(page, server):
     page.check("#t-dummy")
     page.click("#arm")
     expect(page.locator("#arm-err")).to_contain_text("not inside one allowed band", timeout=15000)
+
+    # 9 kHz of FM fit here, but a HackRF can be 2.9 kHz off and a bladeRF 0.3 kHz.
+    page.select_option("#t-mode", "nbfm")
+    page.fill("#t-freq", "145.993")
+    expect(page.locator("#t-freq-hint")).to_contain_text("2.9 kHz for the radio's own error")
+    page.select_option("#t-device", "bladerf")
+    expect(page.locator("#t-freq-hint")).to_contain_text("145.993 MHz · 2 m")
+    expect(page.locator("#placement-range")).to_contain_text("may be 292 Hz off")
+    page.select_option("#t-device", "hackrf")
+    expect(page.locator("#t-freq-hint")).to_contain_text("move away from the band edge")
+    page.select_option("#t-mode", "cw")
 
     page.fill("#t-freq", "432.5")  # a plain number is MHz
     expect(page.locator("#t-freq-hint")).to_contain_text("432.5 MHz · 70 cm")
@@ -1623,7 +1659,7 @@ def test_panels_share_one_look(server, scheme):
         assert seen.get("p-gnss-sdr") == "home", seen
         assert seen.get("p-gps") == "track", seen
         # The other pages take the same colours from the same file.
-        for path in ("/map", "/tx"):
+        for path in ("/map", "/point", "/tx"):
             pg.goto(server["url"] + path)
             # The same row of page tabs, with this page marked.
             expect(pg.locator("#pages a[aria-current=page]")).to_have_attribute("href", path)

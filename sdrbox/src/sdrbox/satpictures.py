@@ -300,7 +300,7 @@ class Decoder:
 
     # -- what is there -----------------------------------------------------
     def folder(self, rid: str) -> Path:
-        if not ID.match(rid):
+        if not ID.fullmatch(rid):
             raise PictureError("no such pass")
         return self.root / rid
 

@@ -276,6 +276,7 @@ low = "1258M"
 high = "1296M"
 status = "secondary"
 power = {A = "0.0199 W EIRP"}
+wide = {over = "150k", power = "0.0199 W EIRP"}
 note = "Limit of ECC Decision (25)01, taken ahead of the Belgian text: see the head of the file. Signals wider than 150 kHz only 20 mW EIRP in each MHz."
 
 [[band]]
@@ -284,6 +285,7 @@ low = "1296M"
 high = "1298M"
 status = "secondary"
 power = {A = "50 W PEP"}
+wide = {over = "150k", power = "0.0199 W EIRP"}
 note = "Limit of ECC Decision (25)01, taken ahead of the Belgian text: see the head of the file. Signals wider than 150 kHz only 20 mW EIRP in each MHz."
 
 [[band]]
@@ -292,6 +294,7 @@ low = "1298M"
 high = "1300M"
 status = "secondary"
 power = {A = "158 W PEP"}
+wide = {over = "150k", power = "0.0199 W EIRP"}
 note = "Limit of ECC Decision (25)01, taken ahead of the Belgian text: see the head of the file. Signals wider than 150 kHz only 20 mW EIRP in each MHz."
 
 [[band]]

@@ -579,6 +579,11 @@ def cmd_tx(args, out) -> int:
             out.write(f"error: cannot change {switch}: {exc} (run it with sudo)\n")
             return 1
         out.write(f"TX page switched {args.action} ({switch}); no restart needed.\n")
+        if args.action == "off":
+            out.write(
+                "What the page has on the air stops within a second, unless sdrbox runs with "
+                "--allow-tx.\n"
+            )
     token = Path(args.token_file or DEFAULT_TOKEN_FILE)
     from .regions import licence
 

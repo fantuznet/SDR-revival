@@ -119,12 +119,20 @@ phone or laptop:
    needs a level, a bearing, a position or a note: an empty **Mark** is
    refused (the API answers 422).
 4. After two bearings from different places the panel draws the lines and
-   **where they cross** (least squares over all bearings), with how far
-   the lines miss the crossing. A bearing that points away from the
+   **where they cross**, with how far the lines miss the crossing and the
+   area the fox is in 95 % of the time. A bearing is off by an angle, so one
+   taken nearby counts for more than one from far away, and one that you call
+   sure counts for more than a guess. A bearing that points away from the
    crossing can indicate a reflection or the antenna's back lobe.
 
+On a phone in the field use the [Point page](pointing.md) instead: a larger
+meter, a compass rose, the phone's compass and the same readings. The
+[traffic map](traffic-map.md) draws the bearings and the crossing on a real map.
+
 Readings are kept per hunt name in `<data dir>/fox/<hunt>.jsonl` and export
-as GeoJSON (with the crossing) or CSV. Under the readings the panel lists
+as GeoJSON (with the crossing and its area) or CSV. A reading may say how sure
+its bearing is: `accuracy`, in degrees either side (one standard deviation).
+Without it 8° count, for a Yagi turned by hand. Under the readings the panel lists
 what else the box saw near the fox's frequency since the hunt began:
 signal-hunter catches, decoded senders with a frequency, and TDOA fixes
 ([tdoa.md](tdoa.md)): when the fox is a key fob or a sensor, rtl_433 may
@@ -242,5 +250,9 @@ for a single survey reading.
 - [KrakenSDR](https://github.com/krakenrf/krakensdr_doa) draws bearing lines
   from several places on a map and intersects them. The fox hunt does the
   same with bearings taken by hand, or [from such a receiver](#bearings-from-a-direction-finder).
+- [df-aggregator](https://github.com/ckoval7/df-aggregator) draws an ellipse
+  around where the bearings of several direction finders cross. The fox hunt
+  works its area out from how sure each bearing is and how far away it was taken.
+  More comparisons: [pointing.md](pointing.md#how-other-projects-do-it).
 - PortaPack Mayhem's Fox Hunt / Level apps are the model for the meter and
   its beep.

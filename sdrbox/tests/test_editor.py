@@ -1,5 +1,6 @@
 import io
 import shutil
+from pathlib import Path
 
 import pytest
 import yaml
@@ -85,7 +86,8 @@ def test_a_change_made_meanwhile_is_not_lost(sf, monkeypatch):
     assert not list(sf.backup_dir.iterdir())
 
 
-def test_a_full_disk_leaves_the_old_file(sf, monkeypatch):
+@pytest.mark.parametrize("while_writing", [False, True])
+def test_a_full_disk_leaves_the_old_file(sf, monkeypatch, while_writing):
     before = sf.path.read_bytes()
 
     class Full(io.TextIOWrapper):
@@ -97,10 +99,97 @@ def test_a_full_disk_leaves_the_old_file(sf, monkeypatch):
             self.flush()
             raise OSError(28, "No space left on device")
 
-    monkeypatch.setattr(editor, "open", Full, raising=False)
+    opened = []
+
+    def on(path, mode="r", **kw):
+        opened.append(Path(path))
+        return (
+            Full(path, mode) if (Path(path) == sf.path) == while_writing else open(path, mode, **kw)
+        )
+
+    monkeypatch.setattr(editor, "open", on, raising=False)
     with pytest.raises(EditError, match="No space left"):
         sf.set_location(46.2, 6.14)
     assert sf.path.read_bytes() == before
+    assert (sf.path in opened) == while_writing  # else it is not even touched
+    assert [f.suffix for f in sf.backup_dir.iterdir()] == [".bak"]
+
+
+class PowerCut(BaseException):
+    """Nothing runs after it, no `except OSError` and no clean-up on the disk."""
+
+
+@pytest.mark.parametrize("left", ["empty", "half", "zeros", "whole", "untouched"])
+def test_a_power_cut_loses_no_change(sf, monkeypatch, left):
+    before = sf.path.read_bytes()
+    real = editor._write
+
+    def write(path, text, newline):
+        if path != sf.path:
+            return real(path, text, newline)
+        real(path, text, newline)
+        done = path.read_bytes()
+        cut = {"empty": b"", "half": done[:900], "zeros": done[:900] + b"\0" * 500, "whole": done}
+        path.write_bytes(cut.get(left, before))
+        kept.append(sf.pending.read_bytes())
+        raise PowerCut
+
+    kept = []
+    monkeypatch.setattr(editor, "_write", write)
+    with pytest.raises(PowerCut):
+        sf.set_location(46.2, 6.14)
+    monkeypatch.undo()
+    sf.pending.write_bytes(kept[0])  # the clean-up did not run
+    again = StationsFile(sf.path, sf.backup_dir)
+    said = again.finish()
+    where = again.raw()["location"]
+    if left == "untouched":  # cut before the file was opened: the old one is whole
+        assert said is None and sf.path.read_bytes() == before
+    else:
+        assert (where["lat"], where["lon"]) == (46.2, 6.14)
+        assert (said is None) == (left == "whole")
+    assert not sf.pending.exists() and again.finish() is None
+
+
+def test_what_somebody_wrote_after_a_power_cut_stays(sf):
+    text = sf.path.read_text()
+    sf.pending.write_text(text.replace("47.37", "46.2"))
+    sf.path.write_text(text + "# mine\n")
+    assert sf.finish() is None
+    assert sf.path.read_text() == text + "# mine\n" and not sf.pending.exists()
+    # A copy that is no stations file is never put in its place.
+    sf.path.write_text("")
+    sf.pending.write_text("stations: {x: {device: nope}}\n")
+    assert "could not replace it" in sf.finish()
+    assert sf.path.read_text() == "" and sf.pending.exists()
+
+
+def test_serve_names_the_newest_backup_that_loads(sf, monkeypatch):
+    from sdrbox import cli
+
+    def serve():
+        out = io.StringIO()
+        code = cli.main(
+            ["--config", str(sf.path), "serve", "--backup-dir", str(sf.backup_dir),
+             "--host", "0.0.0.0", "--token-file", str(sf.path.parent / "none")], out=out,
+        )  # fmt: skip
+        return code, out.getvalue()
+
+    good = sf.set_location(46.2, 6.14).backup
+    (sf.backup_dir / "stations.yaml.20990101-000000-000000.bak").write_text("devices: [")
+    (sf.backup_dir / "stations.yaml.20980101-000000-000000.bak").write_text("")
+    older = sf.path.with_name("stations.yaml.20200101-120000.bak")  # by `sdrbox setup`
+    shutil.copy(good, older)
+    # A server that nobody may use without a token stops before it opens a port.
+    code, said = serve()
+    assert code == 2 and "backup" not in said and "refusing" in said
+    sf.path.write_text("devices: {a: [")
+    code, said = serve()
+    assert code == 2 and "is not valid YAML" in said and f"loads: {good}" in said
+    sf.path.write_text("")
+    assert f"has some: {good}" in serve()[1]
+    good.unlink()
+    assert f"has some: {older}" in serve()[1]
 
 
 def test_a_shared_anchor_is_written_anew(sf):
@@ -114,6 +203,11 @@ def test_a_shared_anchor_is_written_anew(sf):
     saved = sf.upsert("a", {"device": "r", "run": "recorder", "freq": "145M"})
     assert sf.raw()["stations"]["b"] == {"device": "r", "run": "free", "autostart": False}
     assert "# mine" not in sf.path.read_text() and "# mine" in saved.backup.read_text()
+    assert "written anew" in saved.note and str(saved.backup) in saved.note
+    # Without comments there is nothing to look for in the backup.
+    text = sf.path.read_text()
+    sf.path.write_text("\n".join(ln for ln in text.splitlines() if not ln.startswith("#")))
+    assert sf.set_location(46.2, 6.14).note is None
 
 
 def test_invalid_change_writes_nothing(sf):
@@ -207,6 +301,7 @@ def test_api_edit_restarts_only_the_changed_station(edit_client):
     )
     assert r.status_code == 200, r.text
     assert r.json()["results"] == {"ism": "restarted"}
+    assert r.json()["note"] is None and "stations.yaml" in r.json()["backup"]
     assert c.manager.config.stations["ism"].freq == 868_300_000
     assert c.manager.supervisor.get("adsb") is adsb_job  # untouched
 

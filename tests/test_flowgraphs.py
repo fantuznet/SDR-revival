@@ -177,6 +177,16 @@ def test_tx_nbfm_loopback(tmp):
     assert peak_hz(first) == pytest.approx(800, abs=10)
 
 
+def test_tx_warns_of_an_emergency_frequency(tmp):
+    said = [
+        sdrdsp("tx-test", "hackrf", freq, "nbfm", "--callsign", "HB9GUS", "--carrier-seconds", "1",
+               "--dry-run", tmp / "sos").stderr
+        for freq in ("433.5M", "433.45M")
+    ]  # fmt: skip
+    assert "warning: 433.500 MHz is an emergency frequency in Switzerland" in said[0]
+    assert "warning" not in said[1]
+
+
 def test_tx_cw_envelope_keys_the_callsign(tmp):
     from sdrdsp import morse, sigmf_io
 
@@ -281,6 +291,29 @@ def test_tx_playback_sends_the_recording_between_two_ids(tmp):
     body = x[n_id : n_id + (1 << 18)]
     f = np.fft.fftfreq(body.size, 1 / rate)[np.argmax(np.abs(np.fft.fft(body)))]
     assert f == pytest.approx(100e3, abs=5e3)
+
+
+def test_a_recording_replaced_after_the_check_is_not_sent(tmp, monkeypatch):
+    """Its sample rate is the width that the band check counted with."""
+    from sdrdsp import __main__ as cli
+
+    make = lambda rate: write_test_recording(  # noqa: E731
+        tmp / "swap", "nbfm", seconds=0.1, rate=rate, center=433e6, offset=100e3
+    )
+    checked = cli._tx_summary
+
+    def check_and_replace(args, freq):
+        plan = checked(args, freq)
+        make(4e6)
+        return plan
+
+    make(2e6)
+    monkeypatch.setattr(cli, "_tx_summary", check_and_replace)
+    argv = ["tx-test", "hackrf", "433M", "playback", "--file", str(tmp / "swap.sigmf-meta"),
+            "--callsign", "HB9GUS", "--dry-run", str(tmp / "swapped")]  # fmt: skip
+    with pytest.raises(SystemExit, match="replaced after the check"):
+        cli.main(argv)
+    assert not (tmp / "swapped.sigmf-data").exists()
 
 
 def test_tx_needs_dummy_load_confirmation():

@@ -542,6 +542,16 @@ def test_units_of_the_stations_file(tmp_path):
         assert site.units(f) == want
 
 
+def test_the_stations_file_that_sdrbox_runs_with(tmp_path, monkeypatch):
+    f = tmp_path / "other.yaml"
+    f.write_text("location: {lat: 46.5, lon: 7.0}\nlicence: {country: GB, callsign: M7ABC}\n")
+    assert site.saved() is None and site.country() is None  # not of the computer it runs on
+    monkeypatch.setenv("SDRBOX_STATIONS", str(f))
+    assert site.saved() == site.from_stations() == site.resolve() == (46.5, 7.0)
+    assert (site.country(), site.licence(), site.units()) == ("GB", "GB-FOUNDATION", "miles")
+    assert site.listening() == "CH"  # where it stands
+
+
 def test_place_by_locator(capsys):
     import argparse
 

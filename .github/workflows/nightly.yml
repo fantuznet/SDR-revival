@@ -10,8 +10,8 @@ name: Nightly tests
 #   random orders. One failure in fifty runs is a flake worth fixing.
 # - Soak: the real server for 30 minutes under start/stop churn; memory,
 #   threads and open files must level off (samples kept as an artifact).
-# - Mutation testing, one module per job, report only: which behaviour the
-#   tests would not notice changing.
+# - Mutation testing, one module per job: which behaviour the tests would not
+#   notice changing. Survivors never fail it, testing nothing does.
 #
 # A failed scheduled run opens (or comments on) an issue labelled "nightly".
 on:
@@ -215,14 +215,18 @@ jobs:
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: '3.13'
-      - name: Install sdrbox and mutmut
-        run: python -m pip install -q -e './sdrbox[web,test,sat]' -r .github/nightly-requirements.txt
-      - name: Mutate, test, report (report only)
+      - name: Install sdrbox, the test tools and mutmut
+        run: >-
+          python -m pip install -q -e './sdrbox[web,test,sat]'
+          -r .github/ui-requirements.txt -r .github/nightly-requirements.txt
+      - name: Mutate, test, report (survivors do not fail it)
         working-directory: sdrbox
         env:
           HYPOTHESIS_PROFILE: ci
           MODULE: ${{ matrix.module }}
-        run: python ../scripts/ci/mutation.py "src/sdrbox/${MODULE}.py"
+        # Stops by itself before the job limit and reports what it got to. Fails when
+        # nothing at all was tested, so the job cannot be green and empty again.
+        run: python ../scripts/ci/mutation.py "src/sdrbox/${MODULE}.py" --max-minutes 100
 
   report:
     # A scheduled run that failed opens an issue (or adds to the open one), so

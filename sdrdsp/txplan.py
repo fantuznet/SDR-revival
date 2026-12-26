@@ -35,6 +35,8 @@ from .bands import (
 )
 from .countries import MODES as KINDS
 from .countries import licences_of
+from .devices import DEVICES
+from .units import fmt_hz
 
 AUDIO_RATE = 48000
 MCW_TONE = 800.0
@@ -171,6 +173,13 @@ def morse_text(text):
     return kept
 
 
+def tx_ppm(device=None) -> float:
+    """How far a radio's clock may be off; the worst of those that transmit when not known."""
+    kind = str(device or "").partition(":")[0].lower()
+    known = {k: d.tx_ppm for k, d in DEVICES.items() if d.tx}
+    return known.get(kind, max(known.values()))
+
+
 def _ramped_carrier(seconds):
     n = int(seconds * AUDIO_RATE)
     steady = np.ones(n)
@@ -181,8 +190,14 @@ def _ramped_carrier(seconds):
     return steady
 
 
-def baseband_message(mode, call, carrier_s=5.0, wpm=18, text=""):
+def baseband_message(
+    mode, call, carrier_s=5.0, wpm=18, text="", *, max_seconds=DEFAULT_MAX_SECONDS
+):
     """Float samples at 48 kHz: CW envelope (cw), or FM audio (nbfm)."""
+    if not (isinstance(carrier_s, (int, float)) and math.isfinite(carrier_s) and carrier_s >= 0):
+        raise PlanError("--carrier-seconds must be 0 or more")
+    if carrier_s > max_seconds:
+        raise PlanError(f"{carrier_s:g} s of carrier is longer than the {max_seconds:g} s limit")
     call = call.upper()
     head = morse.envelope(f"{morse_text(text) or 'VVV'} DE {call}", wpm, AUDIO_RATE)
     tail = morse.envelope(f"DE {call} K", wpm, AUDIO_RATE)
@@ -267,20 +282,23 @@ def _check_offset(freq, lo, bw, tx_rate):
         )
 
 
-def plan(freq, mode, lo_offset, rate=None, tx_rate=None, bands=None):
+def plan(freq, mode, lo_offset, rate=None, tx_rate=None, bands=None, ppm=None):
     """Validate and return (lo frequency, band). Playback: LO at the centre.
 
     The LO goes lo_offset below the signal; when that would leave the band
     (the CW segment at the bottom of 2 m), it goes lo_offset above instead.
-    `tx_rate` (not playback) is the rate the baseband is sent at.
+    `tx_rate` (not playback) is the rate the baseband is sent at, `ppm` how far the
+    radio's clock may be off (None: the worst of them). Playback counts with the whole
+    sample rate instead: at its edges the filters of both radios leave nothing.
     """
+    ppm = tx_ppm() if ppm is None else ppm
     bw = occupied_bw(mode, rate)
     if mode == "playback":
         return freq, check_tx(freq, freq, bw, bands)
-    return plan_offset(freq, bw, lo_offset, tx_rate, bands, NEEDS[mode])
+    return plan_offset(freq, bw, lo_offset, tx_rate, bands, NEEDS[mode], ppm)
 
 
-def plan_offset(freq, bw, lo_offset, tx_rate, bands=None, needs=KINDS):
+def plan_offset(freq, bw, lo_offset, tx_rate, bands=None, needs=KINDS, ppm=0.0):
     """Use one allowlist snapshot for both candidate LOs, including gadgets."""
     bands = load_tx_bands() if bands is None else bands
     sides = [freq - lo_offset] if lo_offset == 0 else [freq - lo_offset, freq + lo_offset]
@@ -288,7 +306,7 @@ def plan_offset(freq, bw, lo_offset, tx_rate, bands=None, needs=KINDS):
     for lo in sides:
         _check_offset(freq, lo, bw, tx_rate)
         try:
-            return lo, check_tx(freq, lo, bw, bands, needs)
+            return lo, check_tx(freq, lo, bw, bands, needs, ppm)
         except TxNotAllowed as exc:
             # The more telling reason: the LO above the signal may fit the band
             # where the signal itself is of a kind not allowed there.
@@ -318,6 +336,21 @@ def recording_info(base):
     }
 
 
+def emergency(freq, lo, bw, limits) -> str | None:
+    """A warning when the signal or the leak of the LO falls on an emergency frequency."""
+    from .countries.report import channels_near
+
+    for r in channels_near(limits):
+        on_it = freq - bw / 2 < r["high"] and r["low"] < freq + bw / 2
+        if r["kind"] == "emergency" and (on_it or r["low"] <= lo <= r["high"]):
+            what = "" if on_it else f"the radio's own carrier (LO) goes out at {fmt_hz(lo)}, and "
+            return (
+                f"{what}{fmt_hz(r['freq'])} is an emergency frequency in {r['country']} "
+                f"({r['name']}). Listen first, and send nothing while emergency traffic is on it"
+            )
+    return None
+
+
 def summary(
     device,
     freq,
@@ -334,6 +367,7 @@ def summary(
     recording=None,
     max_seconds=DEFAULT_MAX_SECONDS,
     abroad_as=None,
+    clock_ppm=None,
 ):
     """Everything --check reports: band, LO, how long, what is sent.
 
@@ -344,8 +378,6 @@ def summary(
     call = callsign(str(call).rpartition("/")[2])
     if not (isinstance(wpm, (int, float)) and math.isfinite(wpm) and 5 <= wpm <= 60):
         raise PlanError("--wpm must be between 5 and 60")
-    if not (isinstance(carrier_s, (int, float)) and math.isfinite(carrier_s) and carrier_s >= 0):
-        raise PlanError("--carrier-seconds must be 0 or more")
     rate = None
     rec = None
     kind = str(device).partition(":")[0].lower()
@@ -364,10 +396,15 @@ def summary(
                 f"the recording is {rate / 1e6:g} MS/s; {kind} sends "
                 f"{lo_rate / 1e6:g}-{hi_rate / 1e6:g} MS/s"
             )
-    lo, band = plan(freq, mode, lo_offset, rate, None if mode == "playback" else tx_rate, bands)
+    ppm = tx_ppm(device) if clock_ppm is None else clock_ppm
+    ppm = 0.0 if mode == "playback" else ppm
+    lo, band = plan(
+        freq, mode, lo_offset, rate, None if mode == "playback" else tx_rate, bands, ppm
+    )
     info = None
     if mode in ("cw", "nbfm"):
-        seconds = baseband_message(mode, air, carrier_s, wpm, text).size / AUDIO_RATE
+        message = baseband_message(mode, air, carrier_s, wpm, text, max_seconds=max_seconds)
+        seconds = message.size / AUDIO_RATE
         what = f"{'CW beacon' if mode == 'cw' else 'NBFM test tone'} with ID {air}"
     elif mode == "aprs":
         info = aprs_info(aprs_text, call, air)
@@ -394,6 +431,7 @@ def summary(
         # pauses receivers near any of it, not only near the centre).
         "span_low": low,
         "span_high": high,
+        "ppm": ppm,  # how far the radio may be off; the band's edges are farther away
         "tx_rate": rate if mode == "playback" else tx_rate,
         "seconds": round(seconds, 2),
         "callsign": call,
@@ -402,11 +440,18 @@ def summary(
         "visiting": bands.limits.visitor is not None,
         "limits": bands.limits.text,
         # What the tables say about power here: shown, not measured.
-        "power": bands.limits.power(low, high),
+        "power": bands.limits.power(low, high, bw),
         "what": what,
+        "emergency": emergency(freq, lo, bw, bands.limits),
     }
     if info is not None:
         out["aprs_info"] = info
     if rec:
         out["recording"] = {k: rec[k] for k in ("datatype", "sample_rate", "seconds")}
     return out
+
+
+def allowed_now(freq, lo, bw, needs=KINDS, ppm=0.0):
+    """The check of a plan, to be asked again while it is on the air (gpsfix.watched):
+    raises TxNotAllowed once the limits, by position or date, do not allow it any more."""
+    return lambda: check_tx(freq, lo, bw, load_tx_bands(), needs, ppm)

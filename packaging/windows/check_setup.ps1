@@ -34,8 +34,20 @@ function Install([string[]]$More) {
   $script:SetupExit = $p.ExitCode
 }
 function Uninstall {
-  $p = Start-Process -PassThru -Wait "$App\unins000.exe" -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART'
+  $script:UninstallLog = Join-Path $Temp "uninstall-$(Get-Random).log"
+  $watch = [Diagnostics.Stopwatch]::StartNew()
+  $p = Start-Process -PassThru -Wait "$App\unins000.exe" -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', "/LOG=`"$UninstallLog`""
+  Write-Output "     uninstaller: exit code $($p.ExitCode) after $([int]$watch.Elapsed.TotalSeconds) s"
   $script:UninstallExit = $p.ExitCode
+}
+# Why files are still there: what they are, who has them open, what the uninstaller said.
+function Show-Left {
+  $left = @(Get-ChildItem -Recurse -Force $App -ErrorAction SilentlyContinue)
+  Write-Output "     left in the program folder: $($left.Count)"
+  $left | Select-Object -First 40 | ForEach-Object { "       $($_.FullName.Substring($App.Length))  $($_.Attributes)" }
+  Ours | ForEach-Object { "       running: $($_.ProcessId) $($_.CommandLine)" }
+  Select-String -Path $UninstallLog -Pattern 'fail|error|in use|denied|not empty|exit code' | Select-Object -Last 40 | ForEach-Object { "       log: $($_.Line)" }
+  Get-Content $UninstallLog -Tail 15 | ForEach-Object { "       end of the log: $_" }
 }
 function Start-Dashboard {
   $script:Dashboard = Start-Process -PassThru -WindowStyle Minimized "$App\sdrbox-dashboard.cmd" -ArgumentList '--simulate', 'demo', '--no-open', '--port', '8099'
@@ -101,7 +113,10 @@ Expect ($SetupExit -eq 0 -and (Get-FileHash "$Data\etc\sdrbox\stations.yaml").Ha
 
 Write-Output '==> uninstall'
 Uninstall
-Expect ($UninstallExit -eq 0 -and (Wait-Gone { Test-Path $App })) 'the program folder is gone'
+Expect ($UninstallExit -eq 0) 'the uninstaller ends well'
+$gone = Wait-Gone { Test-Path $App }
+if (-not $gone) { Show-Left }
+Expect $gone 'the program folder is gone'
 Expect (-not (Test-Path $Entry) -and -not (Test-Path $Menu)) 'and so are the Start menu entries and the entry in Windows'
 Expect (Test-Path "$Data\srv\sdr\iq\mine.cs8") 'the recordings are still there'
 Remove-Item -Recurse -Force $Data

@@ -62,11 +62,10 @@
     </div>`;
   document.getElementById("panels-main").appendChild(box);
   const $ = (id) => document.getElementById(id);
-  const SPAN = 40, OFFSET = 250e3;  // tune beside the fox: no DC spike on it
-  const MAX_LEVEL_AGE_MS = 1500;  // the meter requests 10 rows per second
-  let es = null, head = null, hist = [], peak = -200, cur = null, view = null, last = 0, sources = null;
-  let levelTimer = 0;
-  let audio = null, osc = null, gainNode = null, beepTimer = 0;
+  const {measure, listen, tone, MAX_AGE_MS} = sdrboxMeter;
+  const SPAN = 40;
+  let meter = null, hist = [], peak = -200, cur = null, view = null, last = 0, sources = null;
+  let levelTimer = 0, beep = null;
   const when = (t) => sdrbox.when(t, {seconds: true});
   const info = (t, bad) => { $("fx-info").textContent = t; $("fx-info").className = bad ? "err small" : "muted small"; };
 
@@ -84,19 +83,8 @@
     }
   }
 
-  function level(row) {
-    const bytes = Uint8Array.from(atob(row.data), (c) => c.charCodeAt(0));
-    const n = bytes.length, f = parseFloat($("fx-freq").value) * 1e6, bw = parseFloat($("fx-bw").value);
-    const lo = head.frequency - head.sample_rate / 2, hz = head.sample_rate / n;
-    let a = Math.floor((f - bw / 2 - lo) / hz), b = Math.ceil((f + bw / 2 - lo) / hz);
-    a = Math.max(0, a); b = Math.min(n - 1, Math.max(a, b));
-    let p = 0;
-    for (let i = a; i <= b; i++) p += Math.pow(10, (row.min_db + bytes[i] / 255 * (row.max_db - row.min_db)) / 10);
-    return 10 * Math.log10(p / (b - a + 1));
-  }
-
   function freshLevel() {
-    return !!cur && es?.readyState === EventSource.OPEN && performance.now() - cur.at < MAX_LEVEL_AGE_MS;
+    return !!cur && !!meter?.live && performance.now() - cur.at < MAX_AGE_MS;
   }
 
   function clearLevel() {
@@ -105,7 +93,7 @@
     hist = [];
     peak = -200;
     $("fx-level").textContent = "— dB";
-    $("fx-rise").textContent = es ? "Waiting for a fresh reading" : "over floor —";
+    $("fx-rise").textContent = meter ? "Waiting for a fresh reading" : "over floor —";
     $("fx-bar").style.width = $("fx-peak").style.left = "0";
     $("fx-spark").replaceChildren();
     canMark();
@@ -120,7 +108,7 @@
     peak = Math.max(lv, peak - 0.3);  // ~3 dB/s at 10 rows/s
     cur = {level: lv, floor, peak, at: performance.now()};
     clearTimeout(levelTimer);
-    levelTimer = setTimeout(clearLevel, MAX_LEVEL_AGE_MS);
+    levelTimer = setTimeout(clearLevel, MAX_AGE_MS);
     const x = (v) => Math.min(1, Math.max(0, (v - floor) / SPAN));
     $("fx-level").textContent = `${lv.toFixed(1)} dB`;
     $("fx-rise").textContent = `+${(lv - floor).toFixed(1)} dB over the floor of the last minute · peak ${peak.toFixed(1)}`;
@@ -129,24 +117,17 @@
     const t0 = now - 60, lo = floor - 1, hi = Math.max(floor + 6, ...hist.map((h) => h[1])) + 1;
     $("fx-spark").innerHTML = `<polyline fill="none" style="stroke:var(--accent)" stroke-width="1.5" points="${hist.map((h) =>
       `${((h[0] - t0) / 60 * 300).toFixed(1)},${(40 - (h[1] - lo) / (hi - lo) * 40).toFixed(1)}`).join(" ")}"/>`;
-    if (osc) osc.frequency.setTargetAtTime(300 * Math.pow(2000 / 300, x(lv)), audio.currentTime, 0.05);
+    beep?.set(x(lv));
   }
 
   function beepOn(on) {
-    if (on && !audio) {
-      audio = new (window.AudioContext || window.webkitAudioContext)();
-      osc = audio.createOscillator(); gainNode = audio.createGain();
-      gainNode.gain.value = 0; osc.connect(gainNode).connect(audio.destination); osc.start();
-      let s = false;
-      beepTimer = setInterval(() => { s = !s; gainNode.gain.setTargetAtTime(s && freshLevel() ? 0.15 : 0, audio.currentTime, 0.01); }, 125);
-    } else if (!on && audio) {
-      clearInterval(beepTimer); audio.close(); audio = osc = gainNode = null;
-    }
+    beep?.stop();
+    beep = on ? tone(freshLevel) : null;
   }
 
   function stop(msg) {
-    if (es) { es.close(); es = null; }
-    head = null;
+    meter?.close();
+    meter = null;
     clearLevel();
     $("fx-stop").disabled = true; $("fx-go").textContent = "Start meter";
     if (msg) info(msg);
@@ -165,42 +146,28 @@
     const radio = $("fx-radio").value, f = parseFloat($("fx-freq").value);
     if (!radio || !(f > 0)) { info("Pick a radio and the fox's frequency.", true); return; }
     stop();
-    const q = new URLSearchParams({source: "device:" + radio, freq: String(Math.round(f * 1e6 + OFFSET)), bins: "2048", fps: "10"});
-    const url = "/api/spectrum/stream?" + q;
-    es = new EventSource(url);
-    $("fx-stop").disabled = false; $("fx-go").textContent = "Retune";
-    info("starting…");
-    es.addEventListener("start", (e) => {
-      if (e.currentTarget !== es) return;
-      clearLevel();
-      head = JSON.parse(e.data);
-      info(`${head.label} · fox at ${f} MHz (tuned ${(head.frequency / 1e6).toFixed(3)}) · ${(head.sample_rate / head.bins / 1e3).toFixed(1)} kHz per bin` +
-        (head.source === "simulated" ? " · simulated band" : ""));
-    });
-    es.addEventListener("row", (e) => {
-      if (e.currentTarget !== es || !head) return;
-      show(level(JSON.parse(e.data)));
-      if ($("fx-mark").disabled) canMark();
-    });
-    es.addEventListener("end", (e) => {
-      if (e.currentTarget !== es) return;
-      stop(`Stopped: ${JSON.parse(e.data).reason}.`); loadSources();
-    });
-    es.addEventListener("error", async (e) => {
-      if (e.currentTarget !== es) return;
-      if (e.data) { stop(); info(JSON.parse(e.data).error, true); return; }
-      if (es.readyState === EventSource.CLOSED) {
-        stop();
-        const r = await api(url + "&once=1").catch(() => null);
-        let why = "the meter stopped";
-        if (r && !r.ok) { try { why = (await r.json()).detail; } catch { /* keep */ } }
-        if (!es) { info(why, true); loadSources(); }
-      } else {
-        head = null;
+    const mine = meter = listen({radio, freq: f * 1e6}, {
+      start(head) {
+        clearLevel();
+        info(`${head.label} · fox at ${f} MHz (tuned ${(head.frequency / 1e6).toFixed(3)}) · ${(head.sample_rate / head.bins / 1e3).toFixed(1)} kHz per bin` +
+          (head.source === "simulated" ? " · simulated band" : ""));
+      },
+      row(row, head) {
+        show(measure(head, row, parseFloat($("fx-freq").value) * 1e6, parseFloat($("fx-bw").value)).level);
+        if ($("fx-mark").disabled) canMark();
+      },
+      lost() {
         clearLevel();
         info("Meter disconnected. Reconnecting…", true);
-      }
-    });
+      },
+      over: () => { if (meter === mine) stop(); },
+      why(text, bad) {
+        if (!meter) info(text, bad);
+        loadSources();
+      },
+    }, api);
+    $("fx-stop").disabled = false; $("fx-go").textContent = "Retune";
+    info("starting…");
   }
 
   async function load(hunt) {
@@ -271,7 +238,7 @@
     const xy = (lat, lon) => [(lon - lon0) * k * 111320, (lat - lat0) * 111320];
     const m = all.map((p) => xy(...p));
     let ext = Math.max(50, ...m.map(([x, y]) => Math.max(Math.abs(x), Math.abs(y)))) * 1.25;
-    if (est) ext = Math.max(ext, est.spread_m * 1.2);
+    if (est) ext = Math.max(ext, est.spread_m * 1.2, Math.min(ext * 2, (est.ellipse?.a_m || 0) * 1.1));
     const P = ([x, y]) => [150 + x / ext * 140, 150 - y / ext * 140];
     const scale = ext >= 2000 ? units.dist(ext / 1000, 1) : units.tall(ext);
     const caption = `<text x="6" y="294" font-size="10" style="fill:var(--muted)">edge ≈ ${scale} · north up</text>`;
@@ -282,18 +249,20 @@
     for (const p of pts) {
       const [x, y] = P(xy(p.lat, p.lon));
       if (p.bearing !== undefined) {
-        const b = p.bearing * Math.PI / 180, L = 420;
-        svg += `<line x1="${x.toFixed(1)}" y1="${y.toFixed(1)}" x2="${(x + Math.sin(b) * L).toFixed(1)}" y2="${(y - Math.cos(b) * L).toFixed(1)}" style="stroke:var(--accent)" stroke-opacity=".55" stroke-width="1.2"/>`;
+        const b = p.bearing * Math.PI / 180, L = 420, off = (p.accuracy ?? 8) * Math.PI / 180;
+        const edge = (a) => `${(x + Math.sin(a) * L).toFixed(1)} ${(y - Math.cos(a) * L).toFixed(1)}`;
+        svg += `<polygon points="${x.toFixed(1)} ${y.toFixed(1)} ${edge(b - off)} ${edge(b + off)}" style="fill:var(--accent)" fill-opacity=".07"/><line x1="${x.toFixed(1)}" y1="${y.toFixed(1)}" x2="${(x + Math.sin(b) * L).toFixed(1)}" y2="${(y - Math.cos(b) * L).toFixed(1)}" style="stroke:var(--accent)" stroke-opacity=".55" stroke-width="1.2"/>`;
       }
-      svg += `<circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="${(3 + 4 * rise(p) / maxRise).toFixed(1)}" style="fill:var(--accent)"><title>#${p.i + 1} ${when(p.time)}${p.level !== undefined ? ` ${p.level} dB` : ""}${p.bearing !== undefined ? ` → ${p.bearing}°` : ""}</title></circle>`;
+      svg += `<circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="${(3 + 4 * rise(p) / maxRise).toFixed(1)}" style="fill:var(--accent)"><title>#${p.i + 1} ${when(p.time)}${p.level !== undefined ? ` ${p.level} dB` : ""}${p.bearing !== undefined ? ` → ${p.bearing}°${p.accuracy ? ` ± ${p.accuracy}°` : ""}` : ""}</title></circle>`;
     }
     if (homeNear) {
       const [x, y] = P(xy(view.home.lat, view.home.lon));
       svg += `<rect x="${(x - 4).toFixed(1)}" y="${(y - 4).toFixed(1)}" width="8" height="8" style="fill:var(--muted)"><title>The box</title></rect>`;
     }
     if (est) {
-      const [x, y] = P(xy(est.lat, est.lon)), r = Math.max(4, est.spread_m / ext * 140);
-      svg += `<circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="${r.toFixed(1)}" style="fill:var(--fail);stroke:var(--fail)" fill-opacity=".12"/>
+      const [x, y] = P(xy(est.lat, est.lon)), size = (m) => Math.max(4, m / ext * 140).toFixed(1);
+      const {a_m, b_m, bearing} = est.ellipse || {a_m: est.spread_m, b_m: est.spread_m, bearing: 0};
+      svg += `<ellipse cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" rx="${size(b_m)}" ry="${size(a_m)}" transform="rotate(${bearing} ${x.toFixed(1)} ${y.toFixed(1)})" style="fill:var(--fail);stroke:var(--fail)" fill-opacity=".12"/>
         <path d="M${x - 7} ${y - 7}L${x + 7} ${y + 7}M${x - 7} ${y + 7}L${x + 7} ${y - 7}" style="stroke:var(--fail)" stroke-width="2.5"><title>Where the bearings cross</title></path>`;
     }
     return svg + caption;
@@ -308,11 +277,14 @@
     let est = "";
     if (e && e.ok) {
       est = `<b>Fox about here:</b> ${e.lat.toFixed(5)}, ${e.lon.toFixed(5)} · ${e.lines} bearings, lines within ±${units.tall(e.spread_m)}` +
+        (e.ellipse ? ` · 95 % sure within ${units.near(e.ellipse.a_m)} by ${units.near(e.ellipse.b_m)} of it` : "") +
         (view.from_box ? ` · ${units.dist(view.from_box.km)} from the box at ${view.from_box.bearing}°` : "") +
         (e.why ? `<div class="warn-text">${esc(e.why)}</div>` : "");
     } else if (e) est = `<span class="warn-text">${esc(e.why)}</span>`;
     else est = `<span class="muted">Two bearings from different places give a crossing.</span>`;
     if (s) est += `<div>Reading #${s.index + 1} had the highest rise in this hunt (+${s.rise_db} dB over its floor)${s.lat !== undefined ? ` at ${s.lat.toFixed(5)}, ${s.lon.toFixed(5)}` : ""}.</div>`;
+    est += `<div><a href="/point?hunt=${encodeURIComponent(view.hunt)}">Point page</a>: a large meter and a compass rose, for a phone in the field${
+      view.readings.some((r) => r.bearing !== undefined && r.lat !== undefined) ? ` · <a href="/map?hunt=${encodeURIComponent(view.hunt)}">these bearings on the map</a>` : ""}</div>`;
     $("fx-est").innerHTML = est;
     const drawn = plot();
     $("fx-plot").innerHTML = drawn;
@@ -412,7 +384,7 @@
   $("fx-stop").addEventListener("click", () => stop("Stopped."));
   // Do not attach an old sample to new receiver settings.
   for (const id of ["fx-freq", "fx-radio", "fx-bw"]) $(id).addEventListener("input", () => {
-    if (es) stop("Settings changed. Start the meter again to measure at these settings.");
+    if (meter) stop("Settings changed. Start the meter again to measure at these settings.");
   });
   $("fx-heat").addEventListener("change", () => { heatChoice = $("fx-heat").checked; draw(); });
   $("fx-mark").addEventListener("click", mark);
@@ -457,13 +429,13 @@
   });
   // Other panels (signal hunter catches) send a frequency to hunt.
   document.addEventListener("sdrbox-fox", (e) => {
-    if (es) stop();
+    if (meter) stop();
     $("fx-freq").value = (e.detail.freq / 1e6).toFixed(4);
     box.scrollIntoView({block: "start"});
     info(`Fox frequency set to ${$("fx-freq").value} MHz: pick a free radio and press Start meter.`);
   });
-  document.addEventListener("visibilitychange", () => { if (document.hidden && es && !$("fx-beep").checked) stop("Paused while the page was hidden."); });
-  window.addEventListener("pagehide", () => { if (es) stop("Stopped."); });
+  document.addEventListener("visibilitychange", () => { if (document.hidden && meter && !$("fx-beep").checked) stop("Paused while the page was hidden."); });
+  window.addEventListener("pagehide", () => { if (meter) stop("Stopped."); });
 
   sdrbox.panels.push({ render() {
     if (!sources) loadSources();

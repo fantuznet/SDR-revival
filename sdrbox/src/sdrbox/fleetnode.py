@@ -257,11 +257,8 @@ def decode_row(item: dict) -> dict:
 def host_facts(data_dir: Path | None) -> dict[str, Any]:
     from . import kiosk
 
-    try:
-        load = round(os.getloadavg()[0], 2)
-    except (OSError, AttributeError):  # Windows has no load average
-        load = None
-    disk = None
+    load = kiosk.loadavg()
+    disk: dict[str, int] = {}
     for folder in (data_dir, Path(Path.cwd().anchor or "/")):
         if folder is not None and folder.exists():
             usage = shutil.disk_usage(folder)
@@ -269,9 +266,9 @@ def host_facts(data_dir: Path | None) -> dict[str, Any]:
             break
     return {
         "temp_c": kiosk.cpu_temp(),
-        "load": load,
+        "load": round(load[0], 2) if load else None,
         "cpus": os.cpu_count(),
-        "memory": kiosk.meminfo(),
+        "memory": kiosk.meminfo() or {},
         "uptime_s": kiosk.uptime(),
         "disk": disk,
     }

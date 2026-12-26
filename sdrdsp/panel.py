@@ -285,7 +285,7 @@ def rfmap(
             dem = None
     visibility = model.VisibilityCache(dem) if dem is not None else None
     m = model.build(scene, lat, lon, freq, radius, cells, dem, visibility=visibility)
-    fused = measured.fuse(m, pts)
+    fused = measured.fuse(m, pts, scene)
     sites = model.suggest(m, count, min_sep) if source != "none" else []
     north, south = float(m.lat[0, 0]), float(m.lat[-1, 0])
     west, east = float(m.lon[0, 0]), float(m.lon[0, -1])

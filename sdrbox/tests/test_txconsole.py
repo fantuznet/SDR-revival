@@ -9,6 +9,7 @@ import json
 import subprocess
 import sys
 import threading
+import time
 from concurrent.futures import ThreadPoolExecutor
 
 import pytest
@@ -974,6 +975,21 @@ def test_switch_file_turns_it_on_without_a_restart(tmp_path, sdrdsp_env):
     assert c.state()["switched_on_by"].endswith("(sudo sdrbox tx on)")
 
 
+def test_turning_it_off_stops_what_is_on_the_air(tmp_path, sdrdsp_env):
+    _, guard, c = make(tmp_path, allow_tx=False, simulate=False, popen=FakeProc)
+    c.switch.write_text("on\n")
+    armed = c.arm(GOOD, "x")
+    c.fire({"arm_id": armed["arm_id"], "confirm": "HB9GUS"}, "x")
+    tx = c.current
+    time.sleep(0.5)
+    assert c.current is tx and tx.stop_reason is None
+    c.switch.unlink()  # sudo sdrbox tx off
+    assert wait_for(lambda: c.current is None and guard.session is None)
+    assert "switched off" in tx.stop_reason
+    assert [e["event"] for e in audit(tmp_path)][-2:] == ["stop", "ended"]
+    assert "switched off" in audit(tmp_path)[-1]["stopped"]
+
+
 def test_plain_numbers_are_mhz():
     assert txconsole.parse_freq("432.5") == 432_500_000
     assert txconsole.parse_freq("144.8M") == 144_800_000
@@ -1192,4 +1208,4 @@ def test_sdrbox_tx_command(tmp_path):
     code, text = run("on")
     assert switch.is_file() and "can transmit" in text
     code, text = run("off")
-    assert not switch.exists() and "is off" in text
+    assert not switch.exists() and "is off" in text and "on the air stops" in text

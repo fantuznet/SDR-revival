@@ -174,6 +174,74 @@ def test_tx_flowgraph_guards(compiled, name):
     assert r.returncode != 0 and "dummy load" in r.stderr
 
 
+STAND_IN = """
+import sys, threading, time
+from pathlib import Path
+from gnuradio import blocks, gr, soapy
+
+class Sink(gr.hier_block2):  # a radio that takes the samples in real time and notes its settings
+    def __init__(self, *_args):
+        super().__init__("radio", gr.io_signature(1, 1, 8), gr.io_signature(0, 0, 0))
+        self.connect(self, blocks.throttle(8, 2e6), blocks.null_sink(8))
+    def __getattr__(self, name):
+        if not name.startswith("set_"):
+            raise AttributeError(name)
+        return lambda *args: print(name, *args, flush=True)
+
+soapy.sink = Sink
+sys.path.insert(0, {folder!r})
+sys.argv = [{name!r}, "--dummy-load", "yes", *{args!r}]
+import {name} as flowgraph
+start = flowgraph.{name}.start
+def started(tb, *args):
+    print("on the air", flush=True)
+    if {then!r}:
+        threading.Timer(1.0, lambda: Path({place!r}).write_text({then!r})).start()
+    start(tb, *args)
+flowgraph.{name}.start = started
+began = time.monotonic()
+flowgraph.main()
+print("ended after", time.monotonic() - began)
+"""
+
+
+def on_a_stand_in(compiled, tmp_path, name, *args, then=""):
+    """Run a TX flowgraph with a made-up radio, with `then` as the saved position after a second."""
+    place, script = tmp_path / "location.yaml", tmp_path / "run.py"
+    place.write_text("lat: 46.204\nlon: 6.143\n")  # Geneva
+    script.write_text(
+        STAND_IN.format(folder=str(compiled), name=name, args=args, then=then, place=str(place))
+    )
+    e = {**env(), "SDRBOX_LOCATION_FILE": str(place)}
+    return subprocess.run(
+        [sys.executable, str(script)], capture_output=True, text=True, env=e, timeout=120
+    )
+
+
+@needs_grcc
+def test_the_bladerf_flowgraph_sends_with_the_gain_it_shows(compiled, tmp_path):
+    """GNU Radio's bladeRF block makes 17 dB of -20: 37 dB more than asked for."""
+    r = on_a_stand_in(compiled, tmp_path, "tx_bladerf_cw_test", "--carrier-s", "0.1")
+    assert r.returncode == 0, r.stderr
+    before = r.stdout.partition("on the air")[0].splitlines()
+    assert [x for x in before if x.startswith("set_gain")][-1] == "set_gain 0 -20.0"
+    assert "set_gain" not in r.stdout.partition("on the air")[2]
+    r = on_a_stand_in(compiled, tmp_path, "tx_bladerf_cw_test", "--gain", "26")
+    assert r.returncode != 0 and "-35..25 dB" in r.stderr and "on the air" not in r.stdout
+
+
+@needs_grcc
+@pytest.mark.parametrize("name", ["tx_hackrf_nbfm_test", "tx_bladerf_cw_test"])
+def test_a_tx_flowgraph_stops_when_the_box_moves(compiled, tmp_path, name):
+    como = "lat: 45.808\nlon: 9.085\n"
+    r = on_a_stand_in(compiled, tmp_path, name, "--carrier-s", "60", then=como)
+    assert r.returncode == 0, r.stderr
+    assert "stopping: the saved position has changed" in r.stderr
+    assert float(r.stdout.split()[-1]) < 30, r.stdout
+    r = on_a_stand_in(compiled, tmp_path, name, "--carrier-s", "301")
+    assert r.returncode != 0 and "longer than the 300 s limit" in r.stderr
+
+
 # The stage-budget harness itself, with a plain Python child (no GNU Radio).
 def _child(tmp_path, body):
     stage = tmp_path / "stage"

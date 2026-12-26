@@ -31,8 +31,10 @@ prints sample decodes; `sdrdsp testsignal` writes recordings to receive from.
 - Docs change with the code: README for the quick start, `docs/` for the
   details, `sdrbox/README.md` for the controller.
 - Pull requests are merged with a merge commit (no squash), so the history
-  keeps every change. `main` needs a green **CI gate** and an up-to-date
-  branch ([ruleset](.github/rulesets/main.json)).
+  keeps every change. `main` needs a green **CI gate**, an up-to-date
+  branch and no new CodeQL alert of high severity
+  ([ruleset](.github/rulesets/main.json),
+  [what to do with an alert](docs/security-review.md#code-scanning-alerts)).
 - Shell scripts must pass shellcheck, Python ruff (`ruff.toml`), Markdown
   markdownlint. Never add anything that transmits outside `sdrdsp tx-test`
   and its guards ([gnuradio/README.md](gnuradio/README.md#transmit-tests-licensed-amateurs-only)).

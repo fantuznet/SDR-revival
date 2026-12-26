@@ -598,7 +598,8 @@ Open data says where noise *should* be; readings say where it *is*.
 `sdrdsp.rfmap.measured` keeps noise-floor readings (dBFS from `sdrdsp
 noisemap`, with radio, gain, place and time) in `rfmap/measurements.json`
 and bends the estimate towards them: per group (same radio, gain and gain stages, antenna label, power state and band)
-each reading's residual against the estimate, minus the group's median,
+each reading's residual against the estimate for its exact place (20 m from a
+power line that is far more than the average of the map cell), minus the group's median,
 is spread with a Gaussian of a few cells (at least 700 m) and added to
 `noise_db`; the score is recomputed from it. A group needs two readings to
 say anything relative. The dashboard takes readings ("Measure here", a

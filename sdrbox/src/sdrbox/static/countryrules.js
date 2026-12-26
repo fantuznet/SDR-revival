@@ -52,7 +52,10 @@
   function side(s) {
     if (!s) return "not allowed";
     const only = s.modes.length < 3 ? `, ${s.modes.map((m) => MODES[m] || m).join(" and ")} only` : "";
-    return s.power.replace(" unstated", "") + (s.as_eirp ? ` (${s.as_eirp})` : "") + only + (s.width ? `, up to ${s.width / 1e3} kHz wide` : "");
+    const width = s.width ? `, up to ${s.width / 1e3} kHz wide` : "";
+    const widths = Object.entries(s.widths || {}).map(([m, w]) => `, ${MODES[m] || m} up to ${w / 1e3} kHz wide`).join("");
+    const wide = s.wide ? `, over ${s.wide.over / 1e3} kHz wide ${s.wide.power} in each MHz` : "";
+    return s.power.replace(" unstated", "") + (s.as_eirp ? ` (${s.as_eirp})` : "") + only + width + widths + wide;
   }
   const KIND = {"only here": "fail", "only there": "ok", "less there": "warn", "more there": "", power: "", signals: "warn", same: ""};
 

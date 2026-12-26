@@ -90,6 +90,7 @@ def test_setup_answers_checked():
         ({"receivers": [{"device": "airspy"}], "noise_presets": ["2m", "5g"]}, "unknown band '5g'"),
         ({"receivers": [{"device": "airspy", "antenna": {"type": "yagi"}}]}, "heading"),
         ({"receivers": [{"device": "airspy"}], "compare": "../etc"}, "compare"),
+        ({"receivers": [{"device": "airspy"}], "compare": "20261226-120000\n"}, "compare"),
     ]
     for raw, msg in bad:
         with pytest.raises(survey.SurveyError, match=msg):
@@ -1161,3 +1162,11 @@ def test_noise_reading_of_the_radio_itself_is_explained_and_not_compared(box):
     (tip,) = coverage.noise_advice({"hackrf": [kept], "other": [loud]})
     assert "hackrf" in tip and "the radio itself" in tip
     assert "adc_limited" not in survey.noise_row(json.dumps({**row, "adc_limited": "yes"}))
+
+
+def test_only_a_survey_id_names_a_file(tmp_path):
+    folder = survey.Folder(tmp_path)
+    assert folder._file("20261226-120000-2").parent == tmp_path
+    for sid in ("", "..", "/etc", "last-setup", "20261226-120000/../x", "20261226-120000\n"):
+        with pytest.raises(survey.SurveyError):
+            folder._file(sid)

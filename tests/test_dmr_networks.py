@@ -194,10 +194,60 @@ def test_neighbours_without_a_channel_number_and_other_announcements():
     assert block(6, code, 0)["neighbour"] == link.Neighbour(link.SystemCode(1, 31, 6), None, None)
     assert block(2, code, 0x800FFF)["neighbour"].channel is None
     assert block(2, code, 0x800FFF)["neighbour"].online is False
-    # Control channel changes, timers, the clock, mass registration (it holds an
-    # address), site parameters: nothing is kept but whose block it is.
-    for kind in (0, 1, 3, 4, 7, 8, 31):
+    # Timers, the clock, mass registration (it holds an address), site parameters:
+    # nothing is kept but whose block it is.
+    for kind in (1, 3, 4, 7, 8, 31):
         assert set(block(kind, 0x2AAA, 0xABCDEF)) == {"kind", "fid", "system", "trunking"}
+    # The site's own control channels: colour codes 3 and 7, the second one withdrawn.
+    got = block(0, (3 << 4 | 7) << 2 | 0b01, 12 << 12 | 13)["control_channels"]
+    assert got == [link.ControlChannel(12, 3, True), link.ControlChannel(13, 7, False)]
+    assert block(0, 0, 0xFFF000)["control_channels"] == []  # neither is a number
+
+
+def test_frequencies_that_come_with_a_grant_or_a_neighbour():
+    """0xFFF in the first block: number and frequency are in the second one."""
+    six = link.SystemCode(1, 31, 6)
+    ch = synth.Channel(
+        colour=3, slots=("control", "idle"), system=HOME, neighbours=((six, link.FOLLOWS),),
+        absolute=((77, 438_712_500),), own_control=(link.ControlChannel(12, 3, True),),
+    )  # fmt: skip
+    got = decoder.decode(_noisy(ch, 3.0), 48_000)
+    assert got["failed_checks"] == 0
+    (near,) = got["neighbours"]
+    assert near["site"] == 6 and near["channel"] is None  # it said so, and nothing followed
+    (granted,) = got["granted"]
+    assert granted["channel"] == 77 and granted["frequency_hz"] == 438_712_500
+    assert granted["times"] == len(got["grant_times"]) > 5
+    assert got["own_control_channels"] == [{"channel": 12, "colour_code": 3, "active": True}]
+
+    r = decoder._Reading()
+    r.neighbours[HOME, six] = link.Neighbour(six, None, True)
+    first = {"system": HOME, "neighbour": r.neighbours[HOME, six]}
+    decoder._note_channel((206, 438_212_500, 430_612_500), (first, 1.0), r)
+    assert decoder._layout(HOME, r)["neighbours"][0]["channel"] == 206
+    assert decoder._layout(HOME, r)["channel_plan"][0]["frequency_hz"] == 438_212_500
+
+
+def test_when_channels_are_handed_out_and_when_slots_are_in_use():
+    control = synth.Channel(
+        colour=3, slots=("control", "idle"), system=HOME, grants_at=((0.6, 206, 2), (1.8, 206, 1))
+    )
+    got = decoder.decode(_noisy(control, 3.0), 48_000)
+    assert [(n, slot) for _, n, slot in got["grant_times"]] == [(206, 2)] * 2 + [(206, 1)] * 2
+    assert [round(t) for t, _, _ in got["grant_times"]] == [1, 1, 2, 2]
+
+    traffic = synth.Channel(
+        colour=3, slots=("idle", "idle"), system=HOME, calls_at=((2, 0.8, 1.6), (1, 2.0, 2.6))
+    )
+    got = decoder.decode(_noisy(traffic, 3.0), 48_000)
+    one, two = got["slots"]
+    ((a, b),), ((c, d),) = one["in_use"], two["in_use"]
+    assert abs(a - 2.0) < 0.1 and 2.4 < b < 3.0 and abs(c - 0.8) < 0.1 and 1.4 < d < 1.9
+    # A repeater outside a trunked network: when people talk there is not told.
+    other = synth.Channel(colour=3, slots=("idle", "idle"), calls_at=((1, 0.5, 1.5),))
+    assert all("in_use" not in s for s in decoder.decode(_noisy(other, 2.0), 48_000)["slots"])
+    assert decoder._stretches([0.0, 0.06, 0.5, 0.56, 0.62]) == [[0.0, 0.09], [0.5, 0.65]]
+    assert len(decoder._stretches(list(range(1000)))) == decoder.MAX_TIMES
 
 
 def test_channel_frequency_in_a_second_block():
@@ -622,6 +672,8 @@ def test_we_agree_with_dsdcc_on_a_real_repeater(tmp_path):
 # --- agreement with dsd-fme ------------------------------------------------
 
 DSD_FME = os.environ.get("DSD_FME")  # built by scripts/ci/dmr-control-reference.sh
+ABSOLUTE = (77, 438_712_500)
+OWN = (link.ControlChannel(12, 7, True), link.ControlChannel(13, 5, False))
 
 
 @pytest.mark.skipif(not DSD_FME, reason="dsd-fme (DSD_FME) not built")
@@ -629,7 +681,7 @@ def test_dsd_fme_reads_our_control_channel(tmp_path):
     """The same channels handed out, equally often, on the same frequencies, by the same site."""
     ch = synth.Channel(
         colour=7, slots=("control", "idle"), system=HOME, neighbours=NEIGHBOURS, plan=PLAN,
-        grants=(PLAN[0][0], PLAN[0][0], PLAN[1][0], 1, 4094),
+        grants=(PLAN[0][0], PLAN[0][0], PLAN[1][0], 1, 4094), absolute=(ABSOLUTE,), own_control=OWN,
     )  # fmt: skip
     iq = synth.baseband(ch, decoder.MAX_SECONDS)
     hz = np.angle(iq[1:] * iq[:-1].conj()) * (synth.BASE_RATE / (2 * np.pi))
@@ -646,13 +698,25 @@ def test_dsd_fme_reads_our_control_channel(tmp_path):
     log = done.stderr.decode(errors="replace")
 
     ours = decoder.decode(iq, synth.BASE_RATE)
-    granted = Counter(int(n) for n in re.findall(r"LPCN: (\d{4}); TS:", log))
-    assert set(granted) == set(ch.grants)
+    granted = Counter(int(n) for n in re.findall(r"LPCN: (\d{4}); TS: 1;", log))
+    # A grant with the frequency in its second block: "RX APCN" gives the number.
+    given = re.findall(r"RX APCN: (\d+);.*?\n +Frequency: ([\d.]+) MHz", log)
+    assert given.count((f"{ABSOLUTE[0]:04d}", f"{ABSOLUTE[1] / 1e6:.6f}")) == len(given)
+    granted[ABSOLUTE[0]] = len(given)
+    assert abs(granted.pop(link.FOLLOWS) - len(given)) <= 1
+    assert set(granted) == {*ch.grants, ABSOLUTE[0]}
     assert granted == {g["channel"]: g["times"] for g in ours["granted"]}
+    assert {(n, slot) for _, n, slot in ours["grant_times"]} == {(n, 1) for n in granted}
     assert min(granted.values()) > 3 and granted[PLAN[0][0]] == 2 * granted[1]
-    plan = re.findall(r"APCN: (\d+); .*?RX Freq: (\d+);.*?TX Freq: (\d+);", log, re.DOTALL)
+    own = re.findall(r"LPCN CH1: (\d+); CC: (\d+); Add; LPCN CH2: (\d+); CC: (\d+); Remove;", log)
+    assert {tuple(map(int, line)) for line in own} == {
+        tuple(n for c in ours["own_control_channels"] for n in (c["channel"], c["colour_code"]))
+    }
+    plan = re.findall(r"\n APCN: (\d+); .*?RX Freq: (\d+);.*?TX Freq: (\d+);", log, re.DOTALL)
     assert {tuple(map(int, line)) for line in plan} == {
-        (c["channel"], c["frequency_hz"], c["uplink_hz"]) for c in ours["channel_plan"]
+        (c["channel"], c["frequency_hz"], c["uplink_hz"])
+        for c in ours["channel_plan"]
+        if c["channel"] != ABSOLUTE[0]
     }
     own = set(re.findall(r"C_ALOHA_SYS_PARMS: .*?SYS: (\w{4});", log))
     near = re.findall(r"Adjacent_Site\)\s+.*?SYS: (\w{4});.*?LPCN: +(\d+);", log)

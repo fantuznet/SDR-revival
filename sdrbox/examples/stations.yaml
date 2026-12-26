@@ -167,7 +167,10 @@ location: {lat: 47.37, lon: 8.54, alt: 410}
 #   radios: [nesdr, hackrf]
 #   bands: [tetra-420, dmr-70cm]
 #   dwell: 10            seconds per slice
+#   follow: true         false = stay in these bands wherever a network leads
 #   autostart: false     true starts it with the box
+#   plans:               frequencies of DMR channel numbers you know
+#     31 (small): {206: 438.2125M}
 
 # Orbital elements for satellite schedules (needs: pip install 'sdrbox[sat]').
 # By default they are fetched from CelesTrak (OMM JSON) and cached for 12 h;
