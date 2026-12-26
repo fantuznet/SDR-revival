@@ -36,7 +36,9 @@ python3 -m sdrdsp country --licence CH-HB3 --json
 
 The position comes from the dashboard (**Location**) or from `location:` in
 the stations file, read again before every transmission. One that is there and
-cannot be read stops transmitting; it is never taken for "not set".
+cannot be read stops transmitting; it is never taken for "not set". The same
+goes for an empty `location.yaml`, which a power failure can leave behind: save
+the position again, or delete the file.
 
 - **At home** the licence's own bands apply. Without a position the box takes
   itself to be at home and says so.

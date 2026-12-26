@@ -378,6 +378,8 @@ def test_a_position_that_cannot_be_read_stops_transmitting(tmp_path):
         ("location.yaml", "position: {lat: 48.85, lon: 2.35}\n"),
         ("location.yaml", "lat: 48.85\n"),
         ("location.yaml", "48.85, 2.35\n"),
+        ("location.yaml", ""),  # a power failure in the middle of a write
+        ("location.yaml", "\n"),
         ("stations.yaml", "location: {latitude: 48.85, longitude: 2.35}\n"),
         ("stations.yaml", "location: 48.85 2.35\n"),
         ("stations.yaml", "Location: {lat: 48.85, lon: 2.35}\n"),
@@ -393,8 +395,8 @@ def test_a_position_written_another_way_is_not_taken_for_none(tmp_path, file, te
 @pytest.mark.parametrize(
     ("file", "text"),
     [
-        ("location.yaml", ""),
         ("location.yaml", "lat: null\nlon: null\n"),
+        ("stations.yaml", ""),
         ("stations.yaml", "devices: {}\n"),
         ("stations.yaml", "location: {alt: 400}\n"),
         ("stations.yaml", "location:\n"),

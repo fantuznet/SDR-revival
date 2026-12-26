@@ -159,6 +159,8 @@ def saved(stations=None) -> tuple[float, float] | None:
             continue
         except (OSError, UnicodeError) as exc:
             raise ValueError(f"cannot read the position in {path}: {exc}") from None
+        if not key and not text.strip():  # cut off by a power failure: a position was there
+            raise ValueError(f"the position file {path} is empty: save the position again")
         try:
             import yaml
 

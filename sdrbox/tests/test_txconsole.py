@@ -270,7 +270,8 @@ def test_a_move_after_arming_asks_to_arm_again(tmp_path, sdrdsp_env):
 
 
 @pytest.mark.parametrize(
-    "file", ["lat: 45.8\nlon: [9.0", "latitude: 45.8\nlongitude: 9.0\n", "lat: 45.8N\nlon: 9E\n"]
+    "file",
+    ["lat: 45.8\nlon: [9.0", "latitude: 45.8\nlongitude: 9.0\n", "lat: 45.8N\nlon: 9E\n", "", "\n"],
 )
 def test_a_position_that_cannot_be_read_stops_the_page(tmp_path, sdrdsp_env, monkeypatch, file):
     saved = tmp_path / "location.yaml"
