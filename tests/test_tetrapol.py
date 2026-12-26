@@ -241,6 +241,17 @@ def test_receiver_says_no_on_noise_and_on_other_signals():
         _read(noise, 10e3)
 
 
+def test_another_system_that_repeats_a_frame_is_not_taken_for_tetrapol():
+    """Any 160 bits, again and again, with the first eight nearly right."""
+    r = np.random.default_rng(4)
+    for k in range(40):
+        frame = r.integers(0, 2, coding.FRAME_BITS).astype(np.uint8)
+        frame[:8] = coding.SYNC ^ (np.arange(8) == k % 9)
+        x = phy.modulate(np.tile(frame, 60))
+        x = x + 0.05 * (r.normal(size=len(x)) + 1j * r.normal(size=len(x)))
+        assert not _read(x)["tetrapol"], k
+
+
 @pytest.mark.parametrize("snr", [25, 6])
 def test_a_traffic_channel_in_a_call_and_at_rest(snr):
     for seed in range(8):

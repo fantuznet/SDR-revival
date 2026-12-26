@@ -26,9 +26,12 @@ from . import coding, link, phy
 MAX_SECONDS = 120.0
 PIECE_S = 10.0
 CODE_FRAMES = 40  # frames that decide the scrambling code
+FIRST_FRAMES = 12  # and as many that are enough where the signal is good
 MIN_MARGIN = 0.02  # by how much the best code must beat the next: noise gives 0.005
 MIN_FRAMES = 8
 MIN_READ = 0.3  # share of frames whose check fits: noise gives 0.08
+STEADY = 0.5  # what is left of a frame when all are averaged: of frames that differ, a third
+STEADY_FIT = 0.95  # the average of a repeated frame has few errors, or is no TETRAPOL
 SURE_READ, SURE_MARGIN = 0.8, 0.1  # no need to try another place
 CONTROL, TRAFFIC, OTHER = "control", "traffic", "data"
 NO_CELL_FRAMES = 110  # a cell names itself in every 100 frames: with these read, it is none
@@ -113,9 +116,17 @@ def _read(places: list[phy.Frames]) -> tuple[phy.Frames, int, np.ndarray, np.nda
     best, found = 0.0, None
     for run in places:
         coded = coding.coded_soft(run.soft)
-        middle = max(0, (len(coded) - CODE_FRAMES) // 2)
-        code, margin = coding.find_scramble(coded[middle : middle + CODE_FRAMES])
-        if margin < MIN_MARGIN:
+        mean = coded.mean(axis=0, keepdims=True)
+        # One frame again and again: chance would read it a hundred times, so it must fit well.
+        steady = np.abs(mean).sum() > STEADY * np.abs(coded).sum() / max(1, len(coded))
+        for many in (1,) if steady else (FIRST_FRAMES, CODE_FRAMES):
+            middle = max(0, (len(coded) - many) // 2)
+            code, margin, fit = coding.find_scramble(
+                mean if steady else coded[middle : middle + many]
+            )
+            if margin > SURE_MARGIN:
+                break
+        if margin < MIN_MARGIN or (steady and fit < STEADY_FIT):
             continue
         kind, data = coding.decode_frames(coded, code)
         share = float(np.mean(kind != coding.BROKEN))

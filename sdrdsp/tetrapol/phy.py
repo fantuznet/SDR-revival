@@ -110,6 +110,8 @@ def channel(spec: np.ndarray, rate: float, offset_hz: float) -> np.ndarray:
 
 # --- from samples to bits -----------------------------------------------------
 
+_BEAT = np.exp(-1j * math.pi * BIT_RATE / WORK_RATE * np.arange(2 * SPS))  # half the bit rate
+
 
 @dataclass
 class Bits:
@@ -124,7 +126,9 @@ class Bits:
 def _lines(x: np.ndarray) -> float:
     """The frequency error (Hz) at which the square of x has its two lines."""
     size = fastfft.good_size(2 * len(x))
-    power = np.abs(np.fft.fft(x * x, size))
+    longer = np.zeros(size, np.complex64)
+    longer[: len(x)] = x * x
+    power = np.abs(fastfft.fft(longer))
     hz = WORK_RATE / size
     half, reach = round(BIT_RATE / 2 / hz), round(2 * SEARCH_HZ / hz)
     at = np.arange(-reach, reach + 1)
@@ -138,7 +142,7 @@ def _tuned(x: np.ndarray, n: np.ndarray, error: float) -> tuple[np.ndarray, floa
     `n`: the numbers of the samples of x. Quality is the strength of the two lines."""
     y = fastfft.filter_same(x * np.exp(-2j * math.pi * error / WORK_RATE * n), _PULSE)
     square = y * y
-    beat = np.exp(-1j * math.pi * BIT_RATE / WORK_RATE * n)
+    beat = _BEAT[n % len(_BEAT)]
     above, below = np.sum(square * beat), np.sum(square * np.conj(beat))
     quality = 2 * math.sqrt(abs(above) * abs(below)) / max(np.sum(np.abs(square)), 1e-30)
     return y, float(np.angle(below * np.conj(above))) / (2 * math.pi) * SPS, quality

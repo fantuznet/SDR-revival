@@ -133,6 +133,23 @@ def test_a_cell_places_its_channels_and_neighbours():
     assert sites["3-2-6"]["named_by"] == ["3-2-5"]
 
 
+def test_cells_of_another_network_do_not_blur_the_rule():
+    """Six cells that name each other, and five of another network 200 kHz higher."""
+    base, numbers = netdemo.POL_CARRIERS[1], [3012, 3031, 3055, 3074, 3090, 3111]
+    ours = [
+        {**base, "frequency_hz": _hz(n), "site": f"1-1-{n}", "level_db": 9.0,
+         "neighbours": [m for m in numbers if m != n]} for n in numbers
+    ]  # fmt: skip
+    theirs = [
+        {**base, "frequency_hz": _hz(n + 20), "network": "98-2", "site": f"1-1-{n}",
+         "level_db": 9.0, "neighbours": []} for n in numbers[:5]
+    ]  # fmt: skip
+    view = _view(_raw(("a@x", _line(_hz(3060), [*ours, *theirs]))))
+    net = next(n for n in view["networks"] if n["id"] == "99-1")
+    assert net["numbers"]["rule"] == {"step_hz": 10_000, "fits": 6}
+    assert {c["number"] for c in net["channels"]} == set(numbers)
+
+
 def test_without_a_rule_a_number_stays_a_number():
     view = _view(_raw(*_scene(391.055e6, rate=100e3)))  # the cell alone
     (net,) = view["networks"]

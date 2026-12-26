@@ -190,8 +190,8 @@ cut one: [docs/releasing.md](docs/releasing.md).
   - Channel numbers get their frequency from the even grid of a network
   - `sdrdsp tetrapol` does the same for a recording
 
-  TETRAPOL-kit reads the same made-up signal in CI. On real recordings of a few seconds the reader
-  read four of five carriers. A live watch on real networks is still to be done
+  TETRAPOL-kit reads the same made-up signal in CI. On real networks the reader read four of five
+  carriers and ran live for some minutes. Hours of listening and the planner are still to be tried
   ([#461](https://github.com/fantuznet/SDR-revival/issues/461)).
 
 ### Changed

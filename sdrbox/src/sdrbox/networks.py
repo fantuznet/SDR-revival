@@ -361,7 +361,6 @@ def _tetrapol(rows: list[dict], looks: Looks, device_of) -> tuple[list[_Network]
     cells = [r for r in rows if r["network"] and r["site"]]
     cells.sort(key=lambda r: -r["last"])
     rest = [r for r in rows if not (r["network"] and r["site"])]
-    controls = [r["frequency_hz"] for r in cells]
     traffic = [(r["frequency_hz"], code) for r in rest for code in r["codes"]]
     for r in cells:
         net = nets.setdefault(r["network"], _Network("tetrapol", r["network"]))
@@ -375,6 +374,8 @@ def _tetrapol(rows: list[dict], looks: Looks, device_of) -> tuple[list[_Network]
         handed = {key for r in mine for key in r["granted"]}
         handed |= {(number, code) for r in mine for number, code, _ in r["own"]}
         near = {n for r in mine for n in r["neighbours"]}
+        # Cells announce those of their own network, so only these are candidates.
+        controls = [r["frequency_hz"] for r in mine]
         rule = tetrapol.numbering(handed, near, controls, traffic)
         named = {n for n, _ in handed} | near
         if named:

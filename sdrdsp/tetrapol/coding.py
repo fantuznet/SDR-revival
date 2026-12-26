@@ -194,21 +194,22 @@ def coded_soft(frames: np.ndarray) -> np.ndarray:
     return _add(frames[:, at], frames[:, at - back])[:, INTERLEAVE]
 
 
-def find_scramble(coded: np.ndarray) -> tuple[int, float]:
-    """(code, how much better than the next one) that fits all these frames best.
+def find_scramble(coded: np.ndarray) -> tuple[int, float, float]:
+    """(code, how much better than the next one, how well) that fits all these frames best.
 
     Every code is tried on the first block, which data and voice frames share: the right one
     leaves bits that the convolutional code could have made.
     """
     n = len(coded)
     if not n:
-        return 0, 0.0
+        return 0, 0.0, 0.0
     first = coded[:, : 2 * FIRST]
     tried = first[:, None, :] * _FLIPS[None, :, : 2 * FIRST]
     _, score = decode_blocks(tried.reshape(n * SCRAMBLES, -1), closed=True)
     total = score.reshape(n, SCRAMBLES).sum(axis=0) / max(np.abs(first).sum(), 1e-30)
     order = np.argsort(total)
-    return int(order[-1]), float(total[order[-1]] - total[order[-2]])
+    best = float(total[order[-1]])
+    return int(order[-1]), best - float(total[order[-2]]), best
 
 
 DATA, VOICE, BROKEN = 1, 0, -1

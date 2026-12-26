@@ -337,8 +337,8 @@ Bad input gets a 422, a start while the box transmits a 409.
   no plan, but [call timing](#dmr-channel-numbers) gave 10 of its 12 numbers a frequency. No
   number was contradicted. None could be compared with a source that is certain.
 
-TETRAPOL has not run in the watch on a live radio for hours yet, only its reader on real
-recordings: [tetrapol.md](tetrapol.md#how-far-it-is-proven).
+TETRAPOL ran live for minutes only, on one radio and started by hand:
+[tetrapol.md](tetrapol.md#how-far-it-is-proven).
 
 Still open: hours with more traffic, more than two real radios, a DMR number compared with
 the network's own plan, and the history over days. What to check is in

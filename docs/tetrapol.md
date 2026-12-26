@@ -73,7 +73,7 @@ A recording also holds everything the box does not read: keep it no longer than 
 | --- | --- |
 | `control` | A cell names itself here, or the signal was too short or too weak to tell |
 | `traffic` | Speech, or a free channel: it repeats one frame all the time |
-| `data` | Signalling or data without the name of a cell for more than 2 seconds. Some cell keeps this channel for data or as a second control channel |
+| `data` | Signalling or data without the name of a cell for more than 2 seconds: a channel that a cell keeps for data, a second control channel, or a data connection |
 
 ## Channel numbers
 
@@ -81,7 +81,7 @@ A cell names channels by number, and the published interface says that the frequ
 behind a number depends on the network. TETRAPOL networks space their channels
 evenly, so the box looks for the first channel and the step (10 or 12.5 kHz) with which most of
 the numbers fall on a carrier that it hears. A channel handed out has to have the right
-scrambling code too. The rule counts when at least three numbers fit and no other rule
+scrambling code too, and a cell next door has to belong to the same network. The rule counts when at least three numbers fit and no other rule
 fits half as many. The view marks such a frequency as "guessed from the grid".
 
 In 40 made-up bands with 15 carriers of others, the rule came out wrong in none.
@@ -103,6 +103,8 @@ flowchart LR
 
 * A channel at rest repeats one frame, so its first 8 bits are not the only pattern that
   comes back every 20 ms. The reader tries up to eight places and keeps the one that reads best.
+  A repeated frame must also have next to no errors on average. Without that rule, one in
+  three signals of other systems that repeat 160 bits was taken for TETRAPOL.
 * On made-up signals every frame is right down to 4 dB (energy per bit over noise), and
   95 of 100 at 3 dB.
 * Only the UHF form of TETRAPOL is read. The one for 70 to 150 MHz scrambles in another way.
@@ -117,14 +119,17 @@ reads the same made-up control and traffic channels in CI (`scripts/ci/tetrapol-
 finds the same cell, neighbours and channels. It does not know the messages about a cell's own
 data channels: those were compared with the source of sdrtrunk by hand.
 
-**On real signals**, in recordings of 4 seconds with an Airspy R2 in the night to 27 December 2026:
-the reader read four of five carriers that the scan found, control channels with network and
-cell among them, and the numbers of handed-out channels and neighbours fell on carriers
-of one even grid. The rest were weak or have a form that is still to be found out. No second
-decoder has read these recordings.
+**On real signals**, with an Airspy R2 in the night to 27 December 2026. In recordings of
+4 seconds the reader read four of five carriers that the scan found, control channels with
+network and cell among them. The rest were weak, or have a form that is not known yet. Then
+`sdrdsp netwatch` ran live, twice for two minutes on two slices of 2.5 MHz. No samples were
+lost, at the load of one core of a PC from 2012. From the output of each run the box worked out the
+same rule for the channel numbers, for every network it heard. The best proof is this: cells announced six channels that they
+keep for data, and on each of the six frequencies stood a carrier with the announced
+scrambling code. No second decoder has read these signals.
 
-Not tried yet: the network watch on a live radio for hours, the history over days, a
-known list of cells to compare with, and radios that talk directly to each other. What to
+Not tried yet: the dashboard's planner with a live TETRAPOL network, hours and days of
+listening, a known list of cells to compare with, and radios that talk directly to each other. What to
 check is in [#461](https://github.com/fantuznet/SDR-revival/issues/461).
 
 ## Compared with other open-source projects
