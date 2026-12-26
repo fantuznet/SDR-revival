@@ -34,9 +34,9 @@ cut one: [docs/releasing.md](docs/releasing.md).
 - **Windows: the kiosk page and the Fleet page.** The kiosk's data ended in an error, and
   the Fleet page did not show the PC itself. Both show its memory and how long it is on.
 - **Closing a radio on Windows could hang.** One of six runs of `sdrdsp adsb` with a real
-  RTL-SDR did not end and kept the radio. Two threads waited there for the same flowgraph,
-  which its library does not promise to survive on Windows. One thread waits now, in the
-  live tools and in every `sdrdsp` command that runs for some seconds.
+  RTL-SDR did not end and kept the radio. The likely cause: two threads waited for the end
+  of the same flowgraph. One thread alone waits now, in the live tools and in every
+  `sdrdsp` command that runs for some seconds.
 - **`sdrdsp listen` on a busy computer.** When the computer stood still for a moment, the
   samples that waited in the driver were thrown away and the answer was "the radio gave
   622592 of 960000 samples". They count now, and both messages about missing samples say
@@ -46,6 +46,10 @@ cut one: [docs/releasing.md](docs/releasing.md).
   `run: sdrdsp`, `command: record` station recorded the pass, but the box looked for the
   recording in another folder and made no pictures
   ([docs/satellite-pictures.md](docs/satellite-pictures.md)).
+- **A stopped DMR, TETRA or experiment job leaves no samples behind.** Its last block, 20 to
+  150 MB, stayed in the temporary folder at every stop. On Debian 13 that folder is memory,
+  and old files leave it after 10 days or at a restart. The job now removes the block and
+  closes the radio before it ends ([#403](https://github.com/fantuznet/SDR-revival/issues/403)).
 
 ## [0.24.0] - 2026-12-26
 

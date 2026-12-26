@@ -131,6 +131,7 @@ class SoapyRadio:
         self.loss = streamloss.Loss()
         self.teller = streamloss.Teller(self.loss)
         self.kind, self.up = spec.kind, float(hw.get("upconverter") or 0)
+        self.stopping = threading.Event()  # set: reading ends at once, samples missing
         self.settings = driver_settings({**DEVICES[spec.kind].settings, **hw["settings"]})
         self.rx = rx = soapy.SOAPY_SDR_RX
         rate = float(hw.get("rate") or 0)
@@ -171,7 +172,7 @@ class SoapyRadio:
 
     def _fill(self, out: np.ndarray, wanted: bool = True) -> None:
         got, last = 0, time.monotonic()
-        while got < len(out):
+        while got < len(out) and not self.stopping.is_set():
             part = out[got : got + (1 << 16)]
             sr = self.dev.readStream(self.stream, [part], len(part), timeoutUs=500_000)
             if sr.ret > 0:
@@ -206,7 +207,7 @@ class Captures:
     def __init__(self, radio, plan: Iterable[tuple[Slice, bool]]):
         self.radio, self.plan = radio, plan
         self.ready: queue.Queue = queue.Queue(maxsize=1)
-        self.stopping = threading.Event()
+        self.stopping = getattr(radio, "stopping", None) or threading.Event()
         self.thread = threading.Thread(target=self._run, name="netwatch capture", daemon=True)
 
     def _hand_over(self, item) -> None:
@@ -424,7 +425,7 @@ def _open(args, slices: list[Slice], search: list[Slice], url: str):
 
 
 def cmd_netwatch(args) -> int:
-    from .inventions.live import DEFAULT_SDRBOX
+    from .inventions.live import DEFAULT_SDRBOX, cleans_up
 
     if args.radio == "demo":
         from .netwatch_sim import demo
@@ -443,8 +444,9 @@ def cmd_netwatch(args) -> int:
             f"{radio.description}: {len(slices)} slices, {len(search)} to search", file=sys.stderr
         )
         blocks = Captures(radio, visits(slices, search, args.dwell, args.rounds))
-        n = watch(iter(blocks), radio.rate, tx_check=tx_check, every_block=args.all,
-                  loss=getattr(radio, "loss", None))  # fmt: skip
+        with cleans_up():
+            n = watch(iter(blocks), radio.rate, tx_check=tx_check, every_block=args.all,
+                      loss=getattr(radio, "loss", None))  # fmt: skip
     except ImportError as exc:  # pragma: no cover - depends on the machine
         print(
             f"cannot open the radio: {exc}. It needs SoapySDR (scripts/01-install.sh)",
