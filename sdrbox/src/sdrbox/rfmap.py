@@ -246,7 +246,9 @@ def make_extension(args, config, manager):
 
     store = getattr(args, "rfmap_dir", None)
     stations_file = None
-    if getattr(args, "allow_edit", False) and getattr(args, "config", None):
+    # Until the setup ran, the file is the packaged example and belongs to it (firstrun.py).
+    first_run = bool(getattr(args, "first_run", False))
+    if getattr(args, "allow_edit", False) and getattr(args, "config", None) and not first_run:
         from .editor import StationsFile
 
         backups = getattr(args, "backup_dir", None)
@@ -265,12 +267,14 @@ def make_extension(args, config, manager):
     def config_now():
         """The stations file as it is now, with the dashboard's position."""
         from . import config as cfg_mod
+        from . import firstrun
 
         path = getattr(args, "config", None)
         conf = getattr(manager, "config", None)
         if path:
             with contextlib.suppress(cfg_mod.ConfigError, OSError, ValueError):
-                return cfg_mod.load(path)
+                now = cfg_mod.load(path)
+                return firstrun.blank(now) if first_run else now
         if conf is not None:
             return cfg_mod.with_location(
                 dataclasses.replace(conf, sections={k: v for k, v in conf.sections.items()})
