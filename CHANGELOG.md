@@ -130,6 +130,41 @@ cut one: [docs/releasing.md](docs/releasing.md).
 - **`sdrdsp dmr` reads frequencies sent with a grant** and the numbers of a site's own control
   channels. dsd-fme reads the same from the same made-up signal in CI
   ([docs/dmr.md](docs/dmr.md#read-a-result)).
+- **Field tests: what was tried on real radios, and what was not.** A panel at the end of the
+  Guide page lists every check, one test for each GitHub issue, and names the day, the radio
+  and what was seen where one passed. Note your own results there: they stay on the box, go
+  into its backup, and one button makes a text for the issue. A simulated box takes none. The
+  dashboard never asks GitHub; a weekly job compares the list with the issues. Also as `sdrbox
+  fieldtests` and as a page ([docs/field-tests.md](docs/field-tests.md)). The Guide page links
+  to two more new texts:
+  - [Your first evening with the box](docs/first-evening.md): seven things to do in order, with
+    what came out on real radios.
+  - Six faults that a radio does not report, in
+    [Troubleshooting](docs/troubleshooting.md#reception-is-weak-silent-or-wrong): a broken HackRF
+    amplifier, an Airspy that lost its 10 MHz, a clock's line near 1090 MHz, stations that fold
+    in, satellite passes without a picture, a low gain on FM radio.
+- **The box says when a radio stands still, and why** ([docs/clock-reference.md](docs/clock-reference.md#when-the-10-mhz-goes-away)).
+  An Airspy R2 that started on a 10 MHz reference stops when the reference goes away:
+  - its card, the health check and the alerts say since when, what to do, and which satellite pass
+    is planned on it. The box asks each idle radio every 10 seconds whether it still answers
+  - its stations go on by themselves after the radio was plugged in again. That holds for every
+    HackRF, Airspy, bladeRF and RTL-SDR, whatever the reason was
+  - **USB resets** in the Automation panel, `sdrbox usb-reset` and a button in Clock reference reset
+    the USB of a radio that does not answer. By itself the box does it only when switched on,
+    3 times at most
+  - a radio that a station could not open shows which program has it, on the dashboard and the Fleet
+    page
+
+  Tested with a made-up USB bus. The trial on a real Airspy is
+  [#449](https://github.com/fantuznet/SDR-revival/issues/449). Closes
+  [#437](https://github.com/fantuznet/SDR-revival/issues/437).
+- **Station check-up**: how quiet the place of the antenna is, and what disturbs it
+  ([docs/checkup.md](docs/checkup.md)). A panel on the System page, `sdrbox checkup` and
+  `sdrdsp steady`. In about 20 seconds with one radio it measures the noise and every carrier that
+  never stops, tells those on the air from the radio's own, and finds a 10 MHz clock that leaks into
+  the antenna. It compares with the check before and says in plain words what to do. Tried on
+  made-up signals only: the list for real radios is
+  [#453](https://github.com/fantuznet/SDR-revival/issues/453).
 - **The box's own aircraft decoder on every system**, not only on Windows: `own_decoder: true` on
   an aircraft station reads weaker messages along the phase of their carrier. It serves no Beast
   data for tar1090 and feeders. Not yet measured on a Raspberry Pi
@@ -165,21 +200,20 @@ cut one: [docs/releasing.md](docs/releasing.md).
 - **"In use" in the networks panel is the share of time slots over the time a radio
   listened.** Before it was the mean of the looks at a TETRA channel that found it on the air,
   and DMR channels had none.
+- **A station that keeps failing is started again 10 times, then the box gives up** and says so
+  with one alert (`autopilot: {tries: 10}`). Before, it tried every hour for ever. Try now, Start or
+  half an hour on the air gives all tries back
+  ([docs/maintenance.md](docs/maintenance.md#recovery-stations-come-back-by-themselves)).
 - **The box's own aircraft decoder needs two to two and a half times less computing** for the same
   messages, and one process of 60 MB instead of three. Two more start only when it needs more than
   half a core.
 
 ### Fixed
 
-- **Network watch and band sweeps with an RTL-SDR: the frequency correction stays.** Its driver
-  sets `ppm:` back to 0 whenever it is tuned, so a real stick that is 67 ppm off heard every
-  slice 28 kHz beside its place. The watch also learns such a large error by itself now, from
-  two TETRA cells that are off by the same ppm
-  ([#460](https://github.com/fantuznet/SDR-revival/issues/460)).
-- **`sdrdsp` in a Python environment of one's own no longer keeps all cores busy.** The math
-  library of the NumPy that pip installs has a thread waiting on every core, each with its core
-  at work: 321 % of a core for `sdrdsp adsb` where 23 % are enough. The box's own installations
-  did not have this ([#456](https://github.com/fantuznet/SDR-revival/issues/456)).
+- **Networks across radios:** after another station had taken a radio of the watch and ended, the
+  page still said that the radio runs it. It now says that the radio is free again.
+- `sdrbox satpictures decode` with a data folder given from the current folder (`--data mine`)
+  ended in "No such file or directory".
 - **Networks across radios: a HackRF no longer hears channels that do not exist.** At 4 MS/s its
   own filter let strong stations beside the slice through, 4 MHz away from their real place. On
   the real box 8 of the 9 channels that the watch sent it to were such ghosts. It now runs at
@@ -291,6 +325,26 @@ cut one: [docs/releasing.md](docs/releasing.md).
   refuses the second look while it is still busy with the first. It asks once at a time now.
   When another browser is first, it asks again after a second, where the list stayed empty
   for ten.
+- The panel Clock reference stayed empty when it was opened through a link to it.
+- **A radio that you use yourself during a transmission.** The TX guard pauses the receive
+  radios near a transmission and starts their stations again afterwards. It also took a
+  radio back from a program that you had started on it in the meantime. That program stays
+  now, the paused station stays stopped, and the record of the transmission, the audit log
+  and `sdrdsp tx-test` name both. All other stations come back as before
+  ([docs/transmit.md](docs/transmit.md#the-tx-guard-and-the-radio),
+  [#442](https://github.com/fantuznet/SDR-revival/issues/442)).
+- **`sdrbox backup` says what went wrong.** With a full disk, or a file that got shorter
+  while it was read, the message was about an "unsafe restore parent". It names the file and
+  the reason now ([#442](https://github.com/fantuznet/SDR-revival/issues/442)).
+- **Network watch and band sweeps with an RTL-SDR: the frequency correction stays.** Its driver
+  sets `ppm:` back to 0 whenever it is tuned, so a real stick that is 67 ppm off heard every
+  slice 28 kHz beside its place. The watch also learns such a large error by itself now, from
+  two TETRA cells that are off by the same ppm
+  ([#460](https://github.com/fantuznet/SDR-revival/issues/460)).
+- **`sdrdsp` in a Python environment of one's own no longer keeps all cores busy.** The math
+  library of the NumPy that pip installs has a thread waiting on every core, each with its core
+  at work: 321 % of a core for `sdrdsp adsb` where 23 % are enough. The box's own installations
+  did not have this ([#456](https://github.com/fantuznet/SDR-revival/issues/456)).
 
 ## [0.24.0] - 2026-12-26
 

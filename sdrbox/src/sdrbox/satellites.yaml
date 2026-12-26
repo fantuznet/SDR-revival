@@ -69,7 +69,7 @@ satellites:
     also: [LUCA, LUCA-1]
     amsat: RS90S
     heard: [50, 50]
-    downlinks: [{freq: 437.18M, modes: [sstv], note: "pictures now and then, else telemetry"}]
+    downlinks: [{freq: 437.18M, modes: [sstv], note: "pictures now and then, else telemetry in USP, 9600 baud"}]
   - name: RS95S
     norad: 67291
     also: [QMR-KWT-2]

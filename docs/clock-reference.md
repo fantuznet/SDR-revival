@@ -78,11 +78,63 @@ are discarded on upgrade.
 
 None of these tools can open a radio that another program is streaming from. A radio that sdrbox cannot open because it is in use does not lose its state: sdrbox shows the **last reading** with its time and why it is old, for example `last known, read 14:02:11; now radio in use by sdrdsp (pid 4242)`. sdrbox reads only radios that nothing has open. When run as a normal user, `sdrbox clock` cannot see processes that belong to the sdrbox service, so a read can fail on a radio the service is using. It then falls back to the last reading in the same way.
 
-**An Airspy R2 that started on the 10 MHz stops when the 10 MHz goes away.** Its program ends, and the radio answers no program any more, although `lsusb` still lists it. This was seen on 2026-12-26, when the GPS clock lost its power. Bring the clock back first, then unplug the Airspy's USB cable and plug it in again. Without the clock, take its cable off the Airspy before that, and the radio starts on its own crystal. The HackRF kept receiving in the same test. It looks for the clock at each start.
-
 A reading does not outlive the USB connection it was made on. An Airspy R2 picks its clock at power-up, and cables are often moved together with the radio. When the radio was plugged in after its last reading, sdrbox shows `unknown` and names the old result in the detail, for example `plugged in again at 01:23:50, after this reading (on its own crystal)`. The time comes from Linux (`power/connected_duration` in sysfs). Where the system does not give it, the last reading stays with its time.
 
 SoapyHackRF's `getHardwareInfo()` also has a "clock source" entry. It reads the Si5351C status register once, when a program opens the radio. It is not a sensor, and another program cannot read it while a stream runs, so sdrbox does not use it.
+
+## When the 10 MHz goes away
+
+**An Airspy R2 that started on the 10 MHz stops when the 10 MHz goes away.** Its program
+ends, and the radio answers no program any more, although `lsusb` still lists it. This was
+seen on 2026-12-26, when the GPS clock lost its power. The HackRF kept receiving in the same
+test. It looks for the clock at each start.
+
+The reason is in the Airspy's
+[firmware](https://github.com/airspy/airspyone_firmware) (`common/airspy_core.c`): it looks
+for the 10 MHz once, when it gets power. If it is there, the radio's processor and its USB
+run from it too, and the processor's own crystal is switched off. Without the 10 MHz nothing
+in the radio moves. No command can reach it, so no software can switch it to its crystal.
+
+The box asks each configured radio that no program has open, every 10 seconds, the one
+question that every USB device must answer (Linux only). After two looks without an answer:
+
+- the radio's card on the Overview, the health check and the panel **Clock reference** say
+  since when, why, what to do, which radios are on the same clock, and which satellite pass is
+  planned on this radio. An alert goes out if `alerts:` is set up. The log of the failed station
+  gets the same line
+- if a pass is planned on it, a second alert comes an hour before
+- its stations wait, and their tries are not used up ([maintenance](maintenance.md#recovery-stations-come-back-by-themselves))
+
+What you do:
+
+1. Bring the 10 MHz back. The box tells you what the GPS clock says of it. A clock that runs
+   from another supply, such as a power bank, is not on the box's USB, so look at the clock itself.
+2. Unplug the Airspy's USB cable and plug it in again. Without the 10 MHz it then starts on its
+   own crystal, and works.
+3. Nothing else. The stations of a radio that was plugged in again start within half a minute,
+   unless you stopped them, or another program has the radio.
+
+A hub that can switch its ports does step 2 without hands:
+`power:` and `--auto-power-cycle` ([monitoring](monitoring.md)). That is the only way that is sure
+to work, because it takes the power away.
+
+**USB reset.** A radio that only hangs can come back after a reset of its USB. An Airspy whose
+10 MHz is back may do so as well, but nobody has tried it yet
+([#449](https://github.com/fantuznet/SDR-revival/issues/449)). By hand:
+
+```sh
+sdrbox usb-reset airspy      # or the button "Reset USB" in the panel Clock reference
+```
+
+The box does it by itself only after you switch on **USB resets** in the Automation panel, or
+write `usb_reset: true` under `autopilot:`. Then it makes at most 3 tries, 30 seconds, 5 minutes
+and 15 minutes apart, and none while the GPS clock says that it gives no 10 MHz. After the third it
+stops, says so on the radio's card and sends one alert. The count begins again when you press a
+button, or after the radio worked for half an hour. If Linux cannot reach the radio after a reset,
+it can leave the USB list until you plug it in again.
+
+A program that keeps the radio open although no samples come hides all this. `stall_timeout` ends
+such a station ([station-health.md](station-health.md)), and then the box can ask.
 
 ## Is the 10 MHz right? Measure it against DAB+
 

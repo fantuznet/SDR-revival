@@ -281,7 +281,7 @@ Start with the page for the task at hand:
 | --- | --- |
 | See current priorities and follow-up issues | [Project roadmap](docs/roadmap.md) |
 | Choose a platform and understand what has actually been tested | [Support and qualification levels](docs/support-levels.md), then [Platforms and radios](docs/platforms.md) |
-| Install or update a Linux PC | [Installation](docs/install.md) |
+| Install or update a Linux PC | [Installation](docs/install.md), then [Your first evening with the box](docs/first-evening.md) |
 | Boot a live system, prepare a Pi or use Windows | [USB images](image/README.md), [Raspberry Pi](docs/raspberry-pi.md), [Windows](docs/windows.md) |
 | Configure and operate the controller | [Dashboard](docs/dashboard.md), [Controller reference](sdrbox/README.md), [Troubleshooting](docs/troubleshooting.md) |
 | Bring up a physical radio | [Bring-up plan](docs/bringup.md), [Hardware reference](docs/hardware.md), [Inventory](docs/inventory.md) |
@@ -306,7 +306,9 @@ Detailed reference:
 | [docs/traffic-map.md](docs/traffic-map.md) | **Map page** (`/map`): APRS, aircraft, ships, sensors, sondes, WSPR spots, satellites, receivers and fox hunt bearings on one map, with trails, a time slider and replay |
 | [docs/pointing.md](docs/pointing.md) | **Point page** (`/point`): a Yagi or another directional antenna turned by hand, with a phone as its instrument panel: signal meter with a tone, compass, bearings that cross on the map, the antenna's pattern, where to point through a satellite pass, and a check against known directions. Tested on simulated radios only so far |
 | [docs/transmit.md](docs/transmit.md) | **TX page** (`serve --allow-tx`): CW beacon, test tone, APRS, playback of your recordings from the HackRF or bladeRF; band allowlist, callsign ID, arm and confirm, STOP, audit log |
-| [docs/troubleshooting.md](docs/troubleshooting.md) | Symptoms and fixes for the first run on the radios; `sdrbox doctor` |
+| [docs/first-evening.md](docs/first-evening.md) | **Your first evening with the box**: seven things to do, from the update to aircraft on a Windows PC, with what came out on real radios |
+| [docs/troubleshooting.md](docs/troubleshooting.md) | Symptoms and fixes for the first run on the radios, and for reception that is weak, silent or wrong; `sdrbox doctor` |
+| [docs/field-tests.md](docs/field-tests.md) | **Field tests**: every check on a real radio, which ones passed, when and with which radio, and which are still open; the same list as in the dashboard (Guide page), where you note your own |
 | [sdrbox/README.md](sdrbox/README.md) | The controller: stations file, decoders, message store, schedules, commands |
 | [docs/architecture.md](docs/architecture.md) | How sdrbox is built |
 | [docs/diagrams.md](docs/diagrams.md) | System, software layers, receive chain, multi-receiver and TX sequence (Mermaid) |
@@ -323,6 +325,7 @@ Detailed reference:
 | [docs/wireguard.md](docs/wireguard.md) | **Remote TDOA nodes over WireGuard**: nodes record at an agreed time and send the file; WireGuard, chrony and pairing |
 | [docs/gain.md](docs/gain.md) | **Gain and sensitivity**: every radio's real gain stages, auto-tuning per radio and band before a station starts, learning from decoded traffic, pins from the dashboard |
 | [docs/calibration.md](docs/calibration.md) | **Calibration**: clock error from DAB+ (no generator), carrier or GPSDO lock, drift log, gain and noise-floor maps, antenna ranking, report |
+| [docs/checkup.md](docs/checkup.md) | **Station check-up** (`sdrbox checkup`, System page): noise and carriers that never stop at one radio, a leaking 10 MHz clock among them, compared with the check before, and what to do |
 | [docs/rf-chain.md](docs/rf-chain.md) | RF chain per radio and 10 MHz clock distribution (Mermaid) |
 | [docs/clock-reference.md](docs/clock-reference.md) | **Clock reference**: which radio runs from the 10 MHz GPSDO and which from its crystal (`sdrbox clock`), compared with `clock:`; the 10 MHz checked against DAB+ transmitters; GPSDO fix, satellites and PPS from gpsd; kernel PPS; Leo Bodnar GPS clock status, guarded settings, [passive and on-demand satellite readings](docs/bodnar-telemetry.md) and [read-only LBE-142x checks](docs/bodnar-142x.md) |
 | [Field checklist](docs/field-checklist.md) | Verify GPSDO identity and lock flags, OpenWebRX+ listener continuity, TETRA frequency measurements and the DMR channel scan. |

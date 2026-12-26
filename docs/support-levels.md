@@ -24,6 +24,9 @@ combinations, not an automatic guarantee for them.
 
 ## Current project evidence
 
+[Field tests](field-tests.md) names single points that were seen to work on a real radio, with
+the day and what was seen, and those that nobody has tried. The dashboard shows the same list.
+
 This table is a project snapshot, not a permanent compatibility promise. The
 [hardware bring-up milestone](https://github.com/fantuznet/SDR-revival/milestone/1)
 and linked records are authoritative for physical results.
