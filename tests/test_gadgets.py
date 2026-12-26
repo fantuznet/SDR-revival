@@ -6,15 +6,12 @@ import json
 import sqlite3
 import sys
 import time
-from pathlib import Path
 from types import SimpleNamespace
 
 import numpy as np
 import pytest
 from hypothesis import given
 from hypothesis import strategies as st
-
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from sdrdsp import sigmf_io
 from sdrdsp.__main__ import main

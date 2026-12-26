@@ -5,7 +5,6 @@ import dataclasses
 import json
 import math
 import os
-import sys
 import time
 from datetime import UTC, datetime
 from pathlib import Path
@@ -116,7 +115,6 @@ def test_aprs_object_and_item():
 
 
 def test_aprs_compressed_and_mic_e_match_sdrdsp_encoder():
-    sys.path.insert(0, str(ROOT))
     enc = pytest.importorskip("sdrdsp.inventions.aprs")
     body = enc.enc_compressed(46.5, 7.25, "/O", alt_ft=12000)
     c = aprs({"dst": "APRS", "info": "!" + body})
@@ -348,7 +346,6 @@ def test_satellite_subpoint_and_footprint():
 
 @pytest.fixture
 def box(example_config_path, tmp_path):
-    sys.path.insert(0, str(ROOT))
     conf = cfg.load(example_config_path)
     conf = dataclasses.replace(
         conf, sections={**conf.sections, "location": {"lat": 47.0, "lon": 8.0}}
@@ -526,7 +523,6 @@ def test_orbits_are_fetched_in_the_background(box, monkeypatch):
 
 
 def test_demo_traffic_moves(example_config_path, tmp_path):
-    sys.path.insert(0, str(ROOT))
     conf = cfg.load(example_config_path)
     m = Manager(conf, SimulatedBackend(DEMO_DEVICES), Settings(demo=True, data_dir=tmp_path))
     ext = trafficmap.make_extension(SimpleNamespace(), conf, m)
@@ -737,7 +733,6 @@ def test_a_huge_ft8_log_is_read_from_its_end_only(tmp_path):
 
 
 def test_wspr_without_sdrdsp_reads_the_same_spots():
-    sys.path.insert(0, str(ROOT))
     full = pytest.importorskip("sdrdsp.inventions.wspr")
     lines = [
         "261214 0102  -12  0.2   14.097104  0  K1ABC FN42 37",

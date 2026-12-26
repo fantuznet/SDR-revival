@@ -1,6 +1,5 @@
 """What differs by country in receiving (sdrdsp/localbands.py), on made-up signals."""
 
-import sys
 from pathlib import Path
 
 import numpy as np
@@ -8,7 +7,6 @@ import pytest
 import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT))
 from sdrdsp import localbands, site
 
 REGIONS = ROOT / "sdrbox" / "src" / "sdrbox" / "regions"

@@ -30,6 +30,10 @@ take about an hour of runner time spread over a dozen parallel jobs.
 | `tests/release/` | `python3 -m unittest discover -s tests/release` | release notes and asset tooling; the CI hardening (`test_ci_harden.py`) |
 | `scripts/ci/` | CI jobs | install, upgrade, edge, Vulkan, ADS-B, firewall tests in clean containers; `cli_docs.py` and `mutation.py` |
 
+Both suites use the code of their own checkout, also on a computer where SDR box
+is installed: `tests/conftest.py` and `sdrbox/conftest.py` put it first, for the
+programs that tests start too. A test needs no `sys.path` line of its own.
+
 Test files are named after the module they test (`test_store.py` for
 `store.py`). Cross-cutting suites are named after the quality they check:
 

@@ -7,7 +7,6 @@ this checkout, whose own rules tests/test_gpsfix.py covers).
 import io
 import json
 import os
-import sys
 import time
 from datetime import UTC, datetime
 from types import SimpleNamespace
@@ -64,7 +63,6 @@ def refused(fn, *args, status, match):
 
 
 def test_both_packages_mean_the_same_files_and_place():
-    sys.path.insert(0, str(txconsole.Path(__file__).resolve().parents[2]))
     from sdrdsp import gpsfix
 
     assert gpsfix.fix_file() == gpsplace.fix_file()
