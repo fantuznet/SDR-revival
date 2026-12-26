@@ -307,8 +307,12 @@ Bad input gets a 422, a start while the box transmits a 409.
   first 13 minutes, and both programs had their new part within 10 seconds. A
   scheduled run took the Airspy for two minutes, the HackRF took over its work, and
   the Airspy was back in the watch within 10 seconds of the end.
+* TETRA for three and a half hours on the same radios: the plan changed once, after nine
+  minutes, and then stayed for three hours. A satellite pass took the Airspy, the HackRF
+  took over within 25 seconds, and the Airspy came back within 30 seconds of the end.
+  No samples were lost, at 49 % processor load on average.
 
-Still open: hours with more traffic, whether the plan settles over hours, more
+Still open: hours with more traffic, more
 than two real radios, and everything about DMR channel numbers, following a network out
 of the bands and the history, which are newer than these runs. That DMR network
 sent no plan, and its traffic carriers were busy whenever a radio looked, so call timing
