@@ -67,9 +67,16 @@ def _place(row: dict) -> tuple[float, float] | None:
 
 def positions(lines: Iterable[str]) -> list[tuple[float, float]]:
     """One (lat, lon) per WiFi network: where it was heard best."""
+    try:
+        return _positions(csv.DictReader(lines))
+    except csv.Error:  # a quote that never ends
+        raise ValueError("a row of the file is damaged: export it again") from None
+
+
+def _positions(rows: Iterable[dict]) -> list[tuple[float, float]]:
     best: dict[str, tuple[float, float, float]] = {}
     unnamed = []
-    for row in csv.DictReader(lines):
+    for row in rows:
         if (row.get("Type") or "WIFI").strip().upper() != "WIFI":
             continue
         place = _place(row)

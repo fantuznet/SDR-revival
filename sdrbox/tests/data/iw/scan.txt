@@ -1,0 +1,89 @@
+BSS 00:00:5e:00:53:01(on wlan0) -- associated
+	last seen: 123.456s [boottime]
+	TSF: 123456789 usec (0d, 00:02:03)
+	freq: 2412.0
+	beacon interval: 100 TUs
+	capability: ESS Privacy ShortPreamble ShortSlotTime RadioMeasure (0x1431)
+	signal: -57.00 dBm
+	last seen: 40 ms ago
+	SSID: made-up
+	Supported rates: 1.0* 2.0* 5.5* 11.0* 6.0 9.0 12.0 18.0 
+	RSN:	 * Version: 1
+		 * Group cipher: CCMP
+		 * Pairwise ciphers: CCMP
+		 * Authentication suites: SAE
+		 * Capabilities: 1-PTKSA-RC 1-GTKSA-RC MFP-capable (0x0080)
+BSS 00:00:5e:00:53:02(on wlan0)
+	last seen: 123.456s [boottime]
+	TSF: 123456789 usec (0d, 00:02:03)
+	freq: 5180.0
+	beacon interval: 100 TUs
+	capability: ESS Privacy ShortPreamble ShortSlotTime RadioMeasure (0x1431)
+	signal: -57.00 dBm
+	last seen: 40 ms ago
+	Supported rates: 1.0* 2.0* 5.5* 11.0* 6.0 9.0 12.0 18.0 
+	RSN:	 * Version: 1
+		 * Group cipher: CCMP
+		 * Pairwise ciphers: CCMP
+		 * Authentication suites: SAE
+		 * Capabilities: 1-PTKSA-RC 1-GTKSA-RC MFP-capable (0x0080)
+BSS 00:00:5e:00:53:03(on wlan0)
+	last seen: 123.456s [boottime]
+	TSF: 123456789 usec (0d, 00:02:03)
+	freq: 5975.0
+	beacon interval: 100 TUs
+	capability: ESS Privacy ShortPreamble ShortSlotTime RadioMeasure (0x1431)
+	signal: -57.00 dBm
+	last seen: 40 ms ago
+	SSID: \x00\x00\x00\x00\x00
+	Supported rates: 1.0* 2.0* 5.5* 11.0* 6.0 9.0 12.0 18.0 
+	RSN:	 * Version: 1
+		 * Group cipher: CCMP
+		 * Pairwise ciphers: CCMP
+		 * Authentication suites: SAE
+		 * Capabilities: 1-PTKSA-RC 1-GTKSA-RC MFP-capable (0x0080)
+BSS 00:00:5e:00:53:04(on wlan0)
+	last seen: 123.456s [boottime]
+	TSF: 123456789 usec (0d, 00:02:03)
+	freq: 6135.0
+	beacon interval: 100 TUs
+	capability: ESS Privacy ShortPreamble ShortSlotTime RadioMeasure (0x1431)
+	signal: -57.00 dBm
+	last seen: 40 ms ago
+	SSID: \x20caf\xc3\xa9 \x5c\x20
+	Supported rates: 1.0* 2.0* 5.5* 11.0* 6.0 9.0 12.0 18.0 
+	RSN:	 * Version: 1
+		 * Group cipher: CCMP
+		 * Pairwise ciphers: CCMP
+		 * Authentication suites: SAE
+		 * Capabilities: 1-PTKSA-RC 1-GTKSA-RC MFP-capable (0x0080)
+BSS 00:00:5e:00:53:05(on wlan0)
+	last seen: 123.456s [boottime]
+	TSF: 123456789 usec (0d, 00:02:03)
+	freq: 2437.0
+	beacon interval: 100 TUs
+	capability: ESS Privacy ShortPreamble ShortSlotTime RadioMeasure (0x1431)
+	signal: -57.00 dBm
+	last seen: 40 ms ago
+	SSID: x\x0aBSS 02:00:00:00:00:00
+	Supported rates: 1.0* 2.0* 5.5* 11.0* 6.0 9.0 12.0 18.0 
+	RSN:	 * Version: 1
+		 * Group cipher: CCMP
+		 * Pairwise ciphers: CCMP
+		 * Authentication suites: SAE
+		 * Capabilities: 1-PTKSA-RC 1-GTKSA-RC MFP-capable (0x0080)
+BSS 00:00:5e:00:53:06(on wlan0)
+	last seen: 123.456s [boottime]
+	TSF: 123456789 usec (0d, 00:02:03)
+	freq: 2462.0
+	beacon interval: 100 TUs
+	capability: ESS Privacy ShortPreamble ShortSlotTime RadioMeasure (0x1431)
+	signal: -57.00 dBm
+	last seen: 40 ms ago
+	SSID: -- associated
+	Supported rates: 1.0* 2.0* 5.5* 11.0* 6.0 9.0 12.0 18.0 
+	RSN:	 * Version: 1
+		 * Group cipher: CCMP
+		 * Pairwise ciphers: CCMP
+		 * Authentication suites: SAE
+		 * Capabilities: 1-PTKSA-RC 1-GTKSA-RC MFP-capable (0x0080)

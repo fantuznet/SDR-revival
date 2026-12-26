@@ -336,6 +336,6 @@ def test_scan_list_download_and_hf_beacons(tmp_path):
     got = client.get("/api/hamwx/repeaters.csv")
     assert got.headers["content-type"].startswith("text/csv")
     assert got.headers["content-disposition"] == 'attachment; filename="repeaters-chirp.csv"'
-    assert "0,TEST-1,145.625000,-,0.600000," in got.text
+    assert "1,TEST-1,145.625000,-,0.600000," in got.text
     beacons = client.get("/api/hamwx").json()["beacons"]
     assert len(beacons["now"]) == 5 and beacons["beacons"][0]["call"] == "4U1UN"

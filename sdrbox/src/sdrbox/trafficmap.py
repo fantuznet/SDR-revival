@@ -54,7 +54,7 @@ from .positions import bearing_deg, distance_km, maidenhead, position_ident, pos
 STORE_KINDS = ("aprs", "adsb", "ais", "ism", "acars", "other")
 LAYERS = ("aprs", "adsb", "ais", "ism", "other", "wspr", "ft8")
 SQUARE_LAYERS = ("wspr", "ft8")  # locator squares from a log, not tracks from the store
-FT8_LOG = native("/var/lib/sdrbox/wsjtx/ALL.TXT")
+FT8_LOG = native("/var/lib/sdrbox/wsjtx")  # a folder: ALL.TXT, or one per month
 MAX_WINDOW_S = 7 * 86400
 # Newest rows read from the store per request: a busy ADS-B day is ~100k
 # rows; the newest 25k give every aircraft of the last hours its trail.
@@ -275,6 +275,7 @@ class WsprLite:
              (5.2, 5.5, "60m"), (7.0, 7.3, "40m"), (10.1, 10.15, "30m"), (14.0, 14.35, "20m"),
              (18.06, 18.17, "17m"), (21.0, 21.45, "15m"), (24.89, 24.99, "12m"), (28.0, 29.7, "10m"),
              (50.0, 54.0, "6m"), (144.0, 146.0, "2m"))  # fmt: skip
+    CALL = re.compile(r"(?=.*\d)[A-Z0-9/]{3,12}")
 
     @staticmethod
     def band(mhz: float) -> str:
@@ -290,10 +291,12 @@ class WsprLite:
             if re.fullmatch(r"\d{1,3}\.\d{4,7}", t):
                 rest = tok[i + 1 :]
                 for j in range(len(rest) - 2):
-                    if maidenhead(rest[j + 1]) and re.fullmatch(r"\d{1,2}", rest[j + 2]):
+                    call = rest[j].strip("<>")  # "<PJ4/K1ABC>": sent as a hash
+                    if (WsprLite.CALL.fullmatch(call) and maidenhead(rest[j + 1])
+                            and re.fullmatch(r"\d{1,2}", rest[j + 2])):  # fmt: skip
                         when = datetime.strptime(tok[0] + tok[1], "%y%m%d%H%M").replace(tzinfo=UTC)
                         return {"time": when.timestamp(), "snr": snr, "mhz": float(t),
-                                "tx_call": rest[j], "tx_loc": rest[j + 1], "dbm": int(rest[j + 2])}  # fmt: skip
+                                "tx_call": call, "tx_loc": rest[j + 1], "dbm": int(rest[j + 2])}  # fmt: skip
                 return None
             if snr is None and re.fullmatch(r"[+-]?\d{1,2}", t):
                 snr = int(t)
@@ -302,15 +305,19 @@ class WsprLite:
 
 # -- FT8 and FT4 spots ----------------------------------------------------
 
-# WSJT-X, one line per message: UTC, dial frequency (MHz), Rx or Tx, mode,
-# SNR (dB), time offset (s), audio frequency (Hz), message:
+# WSJT-X 2.1 to 3.0, one line per message: UTC, dial frequency (MHz), Rx or Tx, mode
+# (FT8_SH while listening for a SuperFox), SNR (dB), time offset (s), audio frequency
+# (Hz), message. The columns touch when a number needs all of its room.
 #   261225_120000    14.074 Rx FT8    -12  0.3 1234 CQ K1ABC FN42
 _FT8_LINE = re.compile(
-    r"(?P<time>\d{6}_\d{6})\s+(?P<mhz>\d{1,5}\.\d{1,6}) Rx (?P<mode>FT[48])\s+"
+    r"(?P<time>\d{6}_\d{6})\s*(?P<mhz>\d{1,6}\.\d{1,6}) Rx (?P<mode>FT[48])(?:_S[FH])?\s+"
     r"(?P<snr>[+-]?\d{1,2})\s+-?\d{1,2}\.\d\s+\d{1,5}\s+(?P<message>\S.*)"
 )
+_WSJTX_LINE = re.compile(r"\d{6}_\d{4,6}\s*\d{1,6}\.\d{1,6} [A-Z][a-z] ")  # any mode
 _FT8_CALL = re.compile(r"(?=.*\d)(?=.*[A-Z])[A-Z0-9/]{3,11}")
 _FT8_SQUARE = re.compile(r"[A-R]{2}\d{2}")
+_FT8_SUBSQUARE = re.compile(r"[A-R]{2}\d{2}[A-X]{2}")
+_FT8_SERIAL = re.compile(r"\d{6}")  # report and number, in the European VHF contests
 _FT8_REMARK = re.compile(r"\?|a\d{1,2}|q\d")  # how sure WSJT-X is, after the message
 FT8_REPEAT_S = 900  # a station calling for an hour is a few spots, not a hundred
 
@@ -333,17 +340,25 @@ def ft8_sender(message: str) -> tuple[str, str] | None:
     """(callsign, locator) of the station that sent an FT8 or FT4 message.
 
     The locator comes last, right after the sender's call: "CQ K1ABC FN42",
-    "HB9XYZ K1ABC FN42" or, in contests, "HB9XYZ K1ABC R FN42". Most other
-    messages carry none.
+    "HB9XYZ K1ABC FN42" or, in contests, "HB9XYZ K1ABC R FN42" and
+    "<HB9XYZ> <G4ABC/P> R 590003 IO91NP", of which the square is kept. Most other
+    messages carry none, and a call that WSJT-X does not know yet is "<...>".
     """
     words = message.split()
     while words and _FT8_REMARK.fullmatch(words[-1]):
         words.pop()
-    if len(words) < 3 or words[-1] == "RR73" or not _FT8_SQUARE.fullmatch(words[-1]):
+    if len(words) < 3 or words[-1] == "RR73":
         return None
-    call = words[-3] if words[-2] == "R" else words[-2]
-    call = call.strip("<>")
-    return (call, words[-1]) if _FT8_CALL.fullmatch(call) else None
+    locator, before = words[-1], words[:-1]
+    if _FT8_SUBSQUARE.fullmatch(locator) and _FT8_SERIAL.fullmatch(before[-1]):
+        locator = locator[:4]
+        before.pop()
+    if not _FT8_SQUARE.fullmatch(locator):
+        return None
+    if before[-1] == "R":
+        before.pop()
+    call = before[-1].strip("<>") if len(before) > 1 else ""
+    return (call, locator) if _FT8_CALL.fullmatch(call) else None
 
 
 def ft8_spots(lines: list[str], since: float, until: float) -> list[dict]:
@@ -375,17 +390,18 @@ def ft8_spots(lines: list[str], since: float, until: float) -> list[dict]:
     return list(out.values())
 
 
-def ft8_file(path: Path) -> Path:
-    """The log to read: `path`, or the newest ...ALL.TXT when it is a folder.
+def ft8_files(path: Path) -> list[Path]:
+    """The logs to read, newest first: `path`, or the ...ALL.TXT files of a folder.
 
-    WSJT-X can start a new file every month or year."""
+    WSJT-X can start a new file every month or year. The one before it still
+    holds the last hours when that happens, so there are up to two."""
     if not path.is_dir():
-        return path
+        return [path]
     logs = []
     for p in path.glob("*ALL.TXT"):
         with contextlib.suppress(OSError):
             logs.append((p.stat().st_mtime, p))
-    return max(logs)[1] if logs else path / "ALL.TXT"
+    return [p for _, p in sorted(logs, reverse=True)[:2]]
 
 
 # -- satellites -----------------------------------------------------------
@@ -751,16 +767,26 @@ def make_extension(args, config, manager):
         def _ft8(self, since: float, until: float, notes: list[str]) -> list[dict]:
             if demo():
                 return ft8_spots(_demo_ft8(until), since, until)
-            log = ft8_file(ft8_log)
-            lines = tail_lines(log)
-            first = next(filter(None, map(ft8_time, lines)), None)
-            if first and first > since:
+            lines: list[str] = []
+            for log in ft8_files(ft8_log):
+                newest = tail_lines(log)
+                lines = (newest + lines)[-TAIL_RECORDS:]
+                if newest and not any(map(_WSJTX_LINE.match, newest)):
+                    notes.append(
+                        f"{log.name} is not written as WSJT-X 2.1 or newer does, so the FT8 "
+                        "spots in it are not on the map."
+                    )
+                first = next(filter(None, map(ft8_time, lines)), None)
+                if first and first <= since:
+                    break  # the file before this one is older still
                 with contextlib.suppress(OSError):
                     if len(lines) >= TAIL_RECORDS or log.stat().st_size > TAIL_BYTES:
-                        notes.append(
-                            f"Busy FT8 log: only its newest {len(lines):,} messages are on the "
-                            f"map, from {datetime.fromtimestamp(first, UTC):%H:%M} UTC on."
-                        )
+                        if first:
+                            notes.append(
+                                f"Busy FT8 log: only its newest {len(lines):,} messages are on "
+                                f"the map, from {datetime.fromtimestamp(first, UTC):%H:%M} UTC on."
+                            )
+                        break
             return ft8_spots(lines, since, until)
 
         def _wspr(self, since: float, until: float) -> list[dict]:

@@ -437,14 +437,14 @@ its lowest and highest value in the window, the change over the last hour
 | --- | --- | --- |
 | Temperature (and a second probe) | °C | `temperature_C`, `_F`, `_K`, `temperature_1_C`, `temperature_2_C` |
 | Humidity, soil moisture | % | `humidity`, `moisture` |
-| Pressure | hPa | `pressure_hPa`, `pressure_kPa`, `pressure_PSI` |
-| Wind, gust | km/h | `wind_avg_km_h`, `_m_s`, `_mi_h`, `wind_max_*` |
+| Pressure | hPa | `pressure_hPa`, `pressure_kPa`, `pressure_PSI`, `pressure_psi` |
+| Wind, gust | km/h | `wind_avg_km_h`, `_m_s`, `_mi_h`, `wind_spd_km_h`, `wind_max_*`, `wind_gust_km_h` |
 | Wind direction | ° | `wind_dir_deg` |
 | Rain total, rain rate | mm, mm/h | `rain_mm`, `rain_in`, `rain_rate_mm_h`, `rain_rate_in_h` |
-| UV index, light | -, lux | `uvi`, `uv`, `light_lux` |
-| Power, energy, current, voltage | W, kWh, A, V | `power_W`, `energy_kWh`, `current_A`, `voltage_V` |
-| CO2, PM2.5, PM10 | ppm, µg/m³ | `co2_ppm`, `pm2_5_ug_m3`, `pm10_ug_m3` |
-| Battery | ok / low / %, V | `battery_ok`, `battery_V`, `battery_mV` |
+| UV index, light | -, lux | `uvi`, `uv_index`, `uv`, `light_lux`, `light_klx` |
+| Power, energy, current, voltage | W, kWh, A, V | `power_W`, `energy_kWh`, `total_kWh`, `cumulative_kWh`, `reading_kWh`, `current_A`, `voltage_V` |
+| CO2, PM2.5, PM10 | ppm, µg/m³ | `co2_ppm`, `pm2_5_ug_m3`, `pm10_ug_m3`, `estimated_pm10_0_ug_m3` |
+| Battery | ok / low / %, V | `battery_ok`, `battery_pct`, `battery_V`, `battery_mV` |
 | Signal | dB | `rssi`, `snr` (rtl_433 `-M level`) |
 
 Other values a sensor sends (codes, counters) are listed as they come, and
@@ -454,7 +454,9 @@ count once). **Name** gives a sensor a name ("Garden", "Freezer"),
 `/var/lib/sdrbox/sensors.json` (`sdrbox serve --sensor-names` for another
 file). Sensors heard fewer than three times in the window and tyre-pressure
 sensors (other people's cars) are left out unless **Passers-by and tyre
-sensors** is ticked. On the command line:
+sensors** is ticked. rtl_433 marks them with `"type": "TPMS"`; the model is only
+the name of the car, such as `Toyota`. The names in the table were compared with the
+decoders of rtl_433 23.11 and of December 2026. On the command line:
 
 ```sh
 sdrbox sensors                  # the last 24 hours
@@ -932,7 +934,8 @@ so. The **WiFi** section replaces that with real numbers:
 - **Count with this box's WiFi card** asks the box's own card (not this
   device's) how many networks it hears, and keeps the number at the box, at
   this device or where you click. The box needs a WiFi card and `nmcli` or
-  `iw`.
+  `iw`. The page names the bands that the card cannot hear, because their
+  networks are missing from the number.
 - **Ask WiGLE for this map** asks wigle.net, with your own free account, how
   many networks others have seen in each of 25 squares. **remember on the
   box** keeps the token in a file that only sdrbox's user can read. **Forget

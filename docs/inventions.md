@@ -814,6 +814,9 @@ the path; APRS-IS hops such as `TCPIP*` or `qAR` do not count), how far it
 is and how far it moved. Messages between stations are counted, not kept.
 A recording can be turned into such a log without Dire Wolf with
 `sdrdsp gadget aprs decode` ([gadgets](gadgets.md#aprs-packets)).
+Dire Wolf writes control characters as text, such as `<0x1c>`, and Mic-E
+positions are full of them; they are read back. Tested with made-up stations
+sent and printed by the real Dire Wolf 1.7, not on the air.
 
 **Use cases.** Which digipeaters cover the house; a live weather map from
 the amateur weather stations around; balloon flights (altitude and

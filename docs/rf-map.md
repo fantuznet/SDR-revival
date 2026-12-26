@@ -381,7 +381,8 @@ file…**:
    network, though the card itself may look for networks to answer
    ([allow it to](#let-the-card-look-again)).
 2. **A WiGLE export** from the phone app, packed (`.csv.gz`) or plain. Each
-   network counts once, where it was heard strongest.
+   network counts once, where it was heard strongest. Phone cells and
+   Bluetooth devices in the file are left out.
 3. **Your WiGLE account.** The box asks wigle.net for the total in each of
    25 squares of the map. WiGLE receives your account
    and the edges of each square. It limits questions per day: squares
@@ -420,13 +421,19 @@ EOF
 The rule allows this one action. Without NetworkManager (`iw` only) the kernel
 lists what the card heard in the last half minute, and only root can start a scan.
 
-The card count works on a real box with NetworkManager. The count without
-NetworkManager and the WiGLE account are only tested with saved answers
-([#276](https://github.com/fantuznet/SDR-revival/issues/276)).
+The card count works on a real box with NetworkManager. Not tried yet for real
+([#276](https://github.com/fantuznet/SDR-revival/issues/276)):
 
-A card counts only the bands its driver supports. The BCM4331 of a 2012 iMac hears
-2.4 GHz only with Debian's `b43` driver, so networks on 5 GHz are missing from its
-count. `/usr/sbin/iw phy` lists the frequencies of a card.
+- The count without NetworkManager. The box reads what `iw` 6.7 and 6.17 print
+  about made-up networks, hidden and 6 GHz ones among them, but no card was asked.
+- The import of a phone's export. The box reads a file of made-up networks
+  written the way the app's source code of December 2026 writes it (format 1.6).
+- The WiGLE account, tested with saved answers only.
+
+A card counts only the bands that it and its driver support. The BCM4331 of a 2012
+iMac hears 2.4 GHz only with Debian's `b43` driver, so networks that only use 5 GHz
+are missing from its count. The panel says so next to the number when `iw` or
+NetworkManager names the card's bands. `/usr/sbin/iw phy` lists its frequencies.
 
 The [`wifi-census` invention](inventions.md#wifi-census) counts devices
 (clients) around the box. It is not a source for this map.

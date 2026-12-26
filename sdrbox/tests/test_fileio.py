@@ -410,3 +410,38 @@ def test_tail_reader_bounds_sparse_file_and_keeps_newest_complete_lines(tmp_path
 
     assert fileio.read_tail_lines(path, 64, 3) == [b"new-1", b"\xffbad", b"new-2"]
     assert fileio.read_tail_lines(path, 64, 2) == [b"\xffbad", b"new-2"]
+
+
+def test_tail_reader_reads_a_log_that_grows_meanwhile(tmp_path, monkeypatch):
+    path = tmp_path / "ALL.TXT"
+    path.write_bytes(b"one\ntwo\n")
+    real_read = fileio.os.read
+
+    def growing(fd, amount):
+        with path.open("ab") as log:
+            log.write(b"more\n")
+        return real_read(fd, min(amount, 8))
+
+    monkeypatch.setattr(fileio.os, "read", growing)
+    lines = fileio.read_tail_lines(path, 64, 100)
+    assert lines[:2] == [b"one", b"two"]
+    assert sum(len(line) + 1 for line in lines) <= 64 + 1  # still no more than asked for
+
+
+def test_tail_reader_refuses_a_log_that_keeps_changing(tmp_path, monkeypatch):
+    path = tmp_path / "ALL.TXT"
+    path.write_bytes(b"one\ntwo\n")
+    real_read = fileio.os.read
+    reads = []
+
+    def shrinking(fd, amount):
+        reads.append(1)
+        data = real_read(fd, amount)
+        path.write_bytes(b"x" * (100 - len(reads)))
+        return data
+
+    path.write_bytes(b"x" * 100)
+    monkeypatch.setattr(fileio.os, "read", shrinking)
+    with pytest.raises(fileio.FileBoundaryError, match="changed while its tail was read"):
+        fileio.read_tail_lines(path, 1000, 100)
+    assert len(reads) < 50

@@ -461,10 +461,12 @@ def parse_opencellid(text: str) -> list[dict]:
 
 def parse_wigle_csv(text: str) -> list[tuple[float, float]]:
     """One position (lat, lon) per WiFi network in a WiGLE export; identities are dropped."""
-    lines = text.splitlines()
-    if lines and lines[0].startswith("WigleWifi"):
-        lines = lines[1:]
-    return wifi.positions(lines)
+    # Only the CSV reader knows where a row ends: a network's name may hold
+    # any character, such as the ones that str.splitlines takes for a new line.
+    rows = io.StringIO(text, newline="")
+    if not rows.readline().startswith("WigleWifi"):
+        rows.seek(0)
+    return wifi.positions(rows)
 
 
 class WigleError(Exception):

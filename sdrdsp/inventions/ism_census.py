@@ -51,7 +51,7 @@ BANDS = [
 ]
 
 CATEGORIES = [
-    ("tpms", ("tpms", "tyre", "tire", "schrader", "toyota", "renault", "citroen", "ford")),
+    ("tpms", ("tpms", "tyre", "tire", "schrader", "toyota", "renault", "citroen")),
     ("weather", ("acurite", "oregon", "lacrosse", "bresser", "nexus", "tfa", "infactory",
                  "fineoffset", "fine-offset", "wh", "ambient", "hideki", "rubicson", "thermo", "ws")),
     ("security", ("smoke", "door", "window", "pir", "motion", "alarm", "contact", "secplus")),

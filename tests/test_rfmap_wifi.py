@@ -5,6 +5,7 @@ import gzip
 import io
 import json
 import math
+import re
 import urllib.error
 
 import numpy as np
@@ -62,6 +63,54 @@ def test_a_network_heard_many_times_counts_once_where_it_was_strongest():
         ("00:00:5e:00:00:05", 1, -60, 99, 7, "WIFI"),
     )
     assert sources.parse_wigle_csv(text) == [(46.503, 7.004), (46.503, 7.004)]
+
+
+def app_export(*rows):
+    """What the app writes today (its ObservationUploader.java): WiGLE CSV 1.6, printed by
+    Apache Commons CSV, which quotes commas, quotes, CR and LF, and no other character."""
+
+    def cell(value):
+        text = str(value)
+        return '"{}"'.format(text.replace('"', '""')) if re.search('[,"\r\n]', text) else text
+
+    head = 'WigleWifi-1.6,appRelease=2.99,"model=made, up",release=15,device=x,display=x,board=x,'
+    columns = "MAC,SSID,AuthMode,FirstSeen,Channel,Frequency,RSSI,CurrentLatitude,CurrentLongitude"
+    out = [head + "brand=x,star=Sol,body=3,subBody=0", columns + ",AltitudeMeters,AccuracyMeters,RCOIs,MfgrId,Type"]  # fmt: skip
+    for mac, name, mhz, kind in rows:
+        values = [mac, name, "[WPA3-SAE-CCMP][ESS]", "2026-12-26 11:00:00", 5, mhz, -61, 46.503, 7.004,
+                  612.4000244140625, 3.9000000953674316, "", "", kind]  # fmt: skip
+        out.append(",".join(map(cell, values)))
+    return "\n".join(out) + "\n"
+
+
+def test_the_export_of_todays_app(tmp_path):
+    odd = [
+        "plain",
+        "",
+        'a, "b"',
+        "two\nlines",
+        "cr\rhere",
+        "a\u2028b",
+        "a\x85b",
+        "a\x0b\x1c\x00b",
+        "📡 é",
+    ]
+    rows = [(f"00:00:5e:00:53:{i:02x}", name, 2437, "WIFI") for i, name in enumerate(odd)]
+    others = ("BT", "BLE", "GSM", "WCDMA", "CDMA", "LTE", "NR", "NFC")
+    rows += [(f"99901_1234_{i}", "Made-up", "", kind) for i, kind in enumerate(others)]
+    path = tmp_path / "WigleWifi_20261226120000.csv.gz"
+    path.write_bytes(gzip.compress(app_export(*rows).encode()))
+    assert sources.parse_wigle_csv(wifi.read_export(path)) == [(46.503, 7.004)] * len(odd)
+
+
+def test_a_damaged_export_is_refused_in_words():
+    text = (
+        app_export(("00:00:5e:00:53:01", "x", 2437, "WIFI"))
+        + '00:00:5e:00:53:02,"'
+        + "x\n" * 99_999
+    )
+    with pytest.raises(ValueError, match="damaged"):
+        sources.parse_wigle_csv(text)
 
 
 def test_rows_without_an_address_still_count():
