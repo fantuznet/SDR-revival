@@ -5,8 +5,8 @@ import re
 import shutil
 import struct
 import sys
-import time
 import zlib
+from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
@@ -118,15 +118,19 @@ def test_a_pass_towards_the_north_is_turned(page, server, passes):  # noqa: F811
 
 @pytest.fixture
 def curves(server, passes, tmp_path):  # noqa: F811
-    """A made-up pass of LASARSAT with a second satellite in it (tools/site_day.py)."""
+    """A made-up pass of LASARSAT with CO-66 in it (tools/site_day.py)."""
     sys.path[:0] = [str(ROOT), str(ROOT / "tools")]
     try:
         import site_day
         import site_record
     finally:
         del sys.path[:2]
+    # Always the same evening: which satellites were up must not depend on the clock.
+    path, now = site_record._elements(tmp_path), datetime(2026, 12, 26, 22, 10, tzinfo=UTC)
+    rows = [{**r, "EPOCH": f"{now:%Y-%m-%dT%H:%M:%S}.000000"} for r in json.loads(path.read_text())]
+    path.write_text(json.dumps(rows))
     root = server["stations"].parent / "data" / "satellites"
-    return site_day.satellite_pass(root, site_record._elements(tmp_path), time.time())
+    return site_day.satellite_pass(root, path, now.timestamp())
 
 
 def test_the_doppler_shift_of_a_pass(server, curves):  # noqa: F811
@@ -136,11 +140,11 @@ def test_the_doppler_shift_of_a_pass(server, curves):  # noqa: F811
             go(pg, "decode")
             show(pg, "#sp-card")
             row = pg.locator("#sp-list tr", has_text="LASARSAT")
-            expect(row).to_contain_text("2 packets; also HC1PX", timeout=15000)
+            expect(row).to_contain_text("2 packets; also CO-66", timeout=15000)
             row.get_by_role("button", name=re.compile("^Show what came from")).click()
             said = pg.locator("#sp-said")
             expect(said).to_contain_text("LASARSAT, by its curve and its frequency")
-            expect(said).to_contain_text("HC1PX, by its curve")
+            expect(said).to_contain_text("CO-66, by its curve")
             expect(said).to_contain_text(re.compile(r"nearest at \d+:\d\d:\d\d"))
             expect(said).not_to_contain_text("{")
             fall = pg.locator("#sp-fall")
@@ -156,7 +160,7 @@ def test_the_doppler_shift_of_a_pass(server, curves):  # noqa: F811
             pg.locator("#sp-zoom").select_option("all")
             assert drop(pg) < slope  # more of the frequencies in the same height
             fall.hover(position={"x": 150, "y": 100})
-            expect(fall).to_contain_text(re.compile(r"HC1PX|LASARSAT: 436\.\d{4} MHz, shift"))
+            expect(fall).to_contain_text(re.compile(r"(CO-66|LASARSAT): 436\.\d{4} MHz, shift"))
             pg.locator("#sp-doppler summary").click()
             expect(pg.locator("#sp-looks")).to_contain_text("436.9")
             no_sideways_scroll(pg)
