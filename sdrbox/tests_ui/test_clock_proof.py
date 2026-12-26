@@ -1,5 +1,7 @@
 """The clock panel's check against DAB+, using simulated dashboard responses."""
 
+import re
+
 import pytest
 from test_dashboard import go, log_in, server, show  # noqa: F401
 from test_dashboard import page as dashboard_page  # noqa: F401
@@ -122,7 +124,8 @@ def test_a_running_measurement_shows_its_time_and_can_be_cancelled(dashboard_pag
     box = open_panel(page, answer(a=row("airspy")))
     box.get_by_role("button", name="Measure airspy against DAB+").click()
     status = page.locator("#clk-proof-status")
-    expect(status).to_contain_text("2 s")
+    # A slow computer skips a second: the one after 1 is not always 2.
+    expect(status).to_have_text(re.compile(r" ([2-9]|\d\d) s$"))
     page.get_by_role("button", name="Cancel measurement").click()
     expect(status).to_contain_text("cancelled")
     expect(box.get_by_role("button", name="Measure airspy against DAB+")).to_be_enabled()
