@@ -55,13 +55,13 @@ cut one: [docs/releasing.md](docs/releasing.md).
 - **The fox hunt finds a better crossing.** A bearing is off by an angle, so the box now gives one
   taken nearby more weight than one from far away, and heeds how sure each one is (`accuracy`,
   new in readings and exports). It also gives the area that holds the fox 95 % of the time.
-- **Windows: aircraft from weaker signals.** `sdrdsp adsb` repairs up to three wrong bits,
-  chosen among those it was least sure of, and reads each message at three moments. On
-  made-up signals it reads 314 of 400 messages at 11 dB over the noise, where it read 129
-  and dump1090-mutability reads 193. On three real recordings it read 546 messages with
-  aircraft data, SDR box 0.24.0 383 and the bundle's dump1090 421. It also reads weaker
-  answers to radars: 1399, where that dump1090 read 1180. A repaired message must fit what
-  is known of the aircraft ([docs/windows.md](docs/windows.md#aircraft)).
+- **Windows: aircraft from much weaker signals.** `sdrdsp adsb` reads a message along the phase
+  of its carrier, takes steady carriers near 1090 MHz out first, and repairs up to four of the
+  bits it was least sure of. On made-up signals it reads 398 of 400 messages at 9 dB over the
+  noise, where SDR box 0.24.0 reads 8. On six real recordings of a minute it read
+  16220 messages, dump1090x 11360. A repaired message must fit what is known of the aircraft
+  ([docs/windows.md](docs/windows.md#aircraft),
+  [#413](https://github.com/fantuznet/SDR-revival/issues/413)).
 - **Closing a radio: one thread alone waits for it**, in the live tools and in every
   `sdrdsp` command that runs for some seconds. Two did before, which is a possible reason
   why one run of `sdrdsp adsb` on Windows did not end and kept the radio. The hang did not
@@ -73,6 +73,9 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 ### Fixed
 
+- **Windows: each Python program of the box takes less memory.** OpenBLAS set memory aside
+  for every core, though the box's programs use one
+  ([#429](https://github.com/fantuznet/SDR-revival/issues/429)).
 - **Pictures of a satellite on its way north are no longer upside down** on the Decoders
   page. The files stay as SatDump wrote them
   ([issue 406](https://github.com/fantuznet/SDR-revival/issues/406)).

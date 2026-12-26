@@ -203,24 +203,52 @@ receivers work as usual.
 - Several stations do not merge into one Beast stream for tar1090 or a feeder.
   The box's own map shows them together.
 - It leaves out what readsb also does: Mode A/C, MLAT, TIS-B details.
-- Weak messages arrive with a few wrong bits. It looks for them among the bits where
-  pulse and pause were almost equal, and repairs up to three. What such a message says
-  counts only if it fits the aircraft: the address must be known or come twice, and the
-  altitude and position must be near the last ones.
-- Answers to radars carry no address of their own, so they count for known aircraft only.
-  One whose altitude or squawk is far from the last one counts when it comes twice.
+- **Weak messages** are read along the phase of their carrier, where only half of the noise
+  counts. The preamble is looked for against the noise of all samples.
+- **Steady carriers** near 1090 MHz are taken out first. Reference clocks of 10 MHz have
+  their 109th harmonic there, and so do other devices. One that is as strong as all the
+  noise costs nothing then.
+- **Wrong bits** are looked for among those where pulse and pause were almost equal: up to
+  three, and up to four in messages of an aircraft that the antenna heard in the last
+  minute, because its address is no guess then. What a repaired message says counts only if
+  it fits the aircraft: the address must be known or come twice, and the altitude and
+  position must be near the last ones.
+- **Answers to radars** carry no address of their own, so they count for known aircraft only.
+  One whose altitude or squawk is far from the last one counts when it comes twice. A
+  repaired one must say what the aircraft said before.
+- All of that comes from the antenna alone. Nothing is asked online.
+- A PC that cannot keep up leaves the weakest messages out for a minute and says so in the
+  station's log.
 - An aircraft is shown from its second message on, as with readsb.
 
-On made-up signals at 2.4 MS/s it read more frames than dump1090-mutability 1.15 with
-`--fix`: of 400 each, 395 against 366 at 13 dB over the noise, 314 against 193 at 11 dB
-and 177 against 68 at 10 dB. In three minutes of noise and other pulses it showed no
-aircraft. On real signals (three recordings of a minute with an RTL-SDR and an antenna for
-1090 MHz, 2026-12-26) it read 546 messages of the kind that carries positions, the
-bundle's Dump1090 1.0.1 421 and SDR box 0.24.0 383. Of the 114 that no other decoder had,
-110 came from aircraft that Dump1090 heard too, and no repaired message contradicted its
-aircraft. It read 1399 answers to radars, Dump1090 1180. The recordings played backwards
-gave no message at all
-([#336](https://github.com/fantuznet/SDR-revival/issues/336)). On Linux readsb stays the
+How it compares, on made-up signals at 2.4 MS/s in 8 bits, of 400 messages with a position
+and 400 answers to radars (2026-12-26):
+
+| Over the noise | sdrdsp | [dump1090x](https://github.com/CharlesBaud/dump1090x) | FlightAware's dump1090 11.1 |
+| --- | --- | --- | --- |
+| 11 dB | 400 and 397 | 398 and 362 | 211 and 131 |
+| 10 dB | 400 and 389 | 393 and 292 | 92 and 80 |
+| 9 dB | 398 and 357 | 375 and 176 | 23 and 24 |
+| 8 dB | 368 and 277 | 301 and 78 | 2 and 6 |
+
+Both others ran with `--fix`. On real signals, an RTL-SDR with an antenna for 1090 MHz on
+the same day, three minutes at each of two places of the antenna, all messages:
+
+| | sdrdsp | dump1090x | dump1090x, steady carrier taken out for it |
+| --- | --- | --- | --- |
+| First place | 9202 | 6291 | 7987 |
+| Second place | 7018 | 5069 | 5621 |
+
+- A reference clock near by sent such a carrier, with 17 to 61 % of all the noise.
+- Without that carrier dump1090x read more messages of the kind that carries positions at
+  the first place, 1715 against 1541.
+- About three in ten of sdrdsp's messages had a repaired bit. Of the repaired positions,
+  315 could be compared with the aircraft's track, and none was off it.
+- The recordings played backwards gave no message that would be counted.
+- sdrdsp needs far more computing: dump1090x takes 3 s for a minute of these signals.
+
+The measurements are in [#413](https://github.com/fantuznet/SDR-revival/issues/413) and
+[#336](https://github.com/fantuznet/SDR-revival/issues/336). On Linux readsb stays the
 decoder. By hand, on any system:
 
 ```text
