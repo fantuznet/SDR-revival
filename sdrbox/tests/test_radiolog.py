@@ -2,6 +2,7 @@
 
 import os
 import stat
+import sys
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -24,6 +25,7 @@ N0WX>APRS,RELAY*,WIDE2-1:@141200z4631.08N/00650.59E_220/004g010t041r000p012h85b1
 
 
 def _client(tmp_path, **kw):
+    sys.path.insert(0, str(ROOT))  # sdrdsp lives at the repository root
     (tmp_path / "wspr.txt").write_text(WSPR)
     (tmp_path / "aprs.log").write_text(APRS)
     args = SimpleNamespace(

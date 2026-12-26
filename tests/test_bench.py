@@ -252,6 +252,7 @@ def test_cmd_bench_with_a_fake_radio(monkeypatch, capsys):
 def test_sdrbox_bench_runs_real_sdrdsp_simulated(tmp_path):
     """sdrbox bench -> python -m sdrdsp bench simulate, for every demo radio."""
     pytest.importorskip("yaml")
+    sys.path.insert(0, str(ROOT / "sdrbox" / "src"))
     from sdrbox.cli import main
 
     out = io.StringIO()
