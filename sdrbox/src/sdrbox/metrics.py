@@ -373,7 +373,8 @@ class MetricsExtension(Extension):
                     rss,
                     station=name,
                 )
-        e.add("sdrbox_usb_errors_total", "counter", "USB errors in the kernel log", usb)
+        if self.kernel_cmd:
+            e.add("sdrbox_usb_errors_total", "counter", "USB errors in the kernel log", usb)
         disk = self.disk()
         if disk:
             e.add(
@@ -407,7 +408,8 @@ class MetricsExtension(Extension):
         with self._lock:
             return {
                 "overflows": dict(self.overflows),
-                "usb_errors": self.usb_errors,
+                # Without a kernel log to read (Windows) nobody counts them.
+                "usb_errors": self.usb_errors if self.kernel_cmd else None,
                 "usb_recent": list(self.usb_recent)[-5:],
                 "disk_free_gb": round(disk[0] / 1e9, 1) if disk else None,
                 "temperature_c": self.temperature(),

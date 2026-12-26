@@ -1,3 +1,5 @@
+from dataclasses import replace
+
 import pytest
 from helpers import py, wait_for
 from sdrbox.inventory import DEMO_DEVICES, SimulatedBackend
@@ -53,6 +55,21 @@ def test_autostart_starts_one_station_per_device(mgr):
         "hackrf": "explore",
     }
     assert wait_for(lambda: {m["station"] for m in mgr.feed} >= {"adsb", "ism"})
+
+
+def test_a_second_station_does_not_get_a_port_that_is_taken(mgr):
+    aprs = mgr.config.stations["aprs"]
+    mgr.config.stations["aprs"] = replace(aprs, extra={"kiss_port": 8001})
+    mgr.config.stations["aprs2"] = replace(
+        aprs, name="aprs2", device="nesdr", extra={"kiss_port": 8001}
+    )
+    mgr.start_station("aprs")
+    with pytest.raises(StationError, match="port 8001 belongs to station 'aprs' already"):
+        mgr.start_station("aprs2")
+    with pytest.raises(ValueError, match="port 8001 belongs"):
+        mgr.check_command(mgr.config, "aprs2")
+    mgr.stop_station("aprs")
+    assert mgr.start_station("aprs2").state != "failed"
 
 
 def test_switching_station_on_a_device(mgr):

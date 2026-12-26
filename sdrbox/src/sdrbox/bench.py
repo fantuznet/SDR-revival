@@ -86,9 +86,11 @@ class Outcome:
 
 
 def run(argv: Sequence[str], timeout: float) -> tuple[int, str]:
+    command, env = oscompat.direct(argv)
     try:
         proc = subprocess.Popen(
-            list(argv),
+            command,
+            env=env,
             stdin=subprocess.DEVNULL,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,

@@ -146,7 +146,8 @@ class Slot:
                         "cancel it or try again in a moment"
                     )
                 self._stop_locked()
-            self._proc = subprocess.Popen(argv, **(oscompat.GROUP | popen))
+            usual = {"stdin": subprocess.DEVNULL, **oscompat.GROUP}
+            self._proc = subprocess.Popen(argv, **(usual | popen))
             self._owner = owner
             self.what, self.since = what, time.time()
             return self._proc

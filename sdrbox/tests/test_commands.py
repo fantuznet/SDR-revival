@@ -1,5 +1,6 @@
 import os
 import shlex
+import shutil
 import subprocess
 from dataclasses import replace
 from pathlib import Path
@@ -13,6 +14,7 @@ from sdrbox import config as cfg
 RTL = Device("rtlsdr", "00000001")
 AIR = Device("airspy", "a7")
 linux_only = pytest.mark.skipif(os.name == "nt", reason="runs the station's bash script")
+ROOT = Path(__file__).resolve().parents[2]
 S = commands.Settings(scripts_dir=Path("/opt/box/scripts"), data_dir=Path("/srv/sdr"))
 
 
@@ -210,6 +212,92 @@ def test_direwolf_pipe():
         argv[2]
         == "rtl_fm -d 00000001 -f 144800000 -s 22050 - | direwolf -c /opt/box/scripts/direwolf-rx.conf -r 22050 -t 0 -"
     )
+
+
+def test_direwolf_on_windows_starts_beside_its_config_file(monkeypatch):
+    """It reads 99 letters of a path there: a longer one was cut short."""
+    monkeypatch.setattr(commands.oscompat, "WINDOWS", True)
+    deep = commands.Settings(scripts_dir=Path("/" + "/".join(["long folder"] * 12)))
+    line = commands.direwolf_cmd(deep, 48000)
+    before, run = line.split(" && exec ")
+    assert before == f"(cd '{deep.scripts_dir}'"
+    # and winpipe has it write each packet at once, not 4 KB at a time
+    helper = ["env", f"PYTHONPATH={deep.sdrdsp_dir}", deep.sdrdsp_python, "-m", "sdrdsp.winpipe"]
+    assert (
+        run == f"{shlex.join([*helper, '--lines'])} direwolf -c direwolf-rx.conf -r 48000 -t 0 -)"
+    )
+    st, spec = station(run="decoder", decoder="direwolf", freq="144.8M")
+    assert commands.build(st, RTL, spec, deep)[-1].endswith("-r 22050 -t 0 -)")
+
+
+def test_direwolf_opens_the_ports_a_station_asks_for(monkeypatch, tmp_path):
+    st, spec = station(
+        run="decoder", decoder="direwolf", freq="144.8M", kiss_port=8001, agw_port="8000"
+    )
+    here = replace(S, data_dir=tmp_path / "it's data", scripts_dir=ROOT / "scripts")
+    folder = commands.live_json_dir(here, st.name)
+    for windows in (False, True):
+        monkeypatch.setattr(commands.oscompat, "WINDOWS", windows)
+        line = commands.build(st, RTL, spec, here)[-1]
+        assert f"cd {shlex.quote(str(folder))} && " in line
+        assert line.endswith("direwolf -c direwolf.conf -r 22050 -t 0 -)")
+    monkeypatch.undo()
+    # The replay of a recording must not take the ports of the running station.
+    assert "PORT" not in commands.direwolf_cmd(here, 48000)
+    if shutil.which("sh") is None:
+        return
+    # And what Dire Wolf then reads: `cat` stands in for it.
+    line = commands.direwolf_cmd(here, 48000, folder, commands.direwolf_ports(st))
+    line = line.rsplit("exec ", 1)[0] + "cat direwolf.conf)"
+    out = subprocess.run(["sh", "-c", line], capture_output=True, text=True, check=True).stdout
+    shipped = (ROOT / "scripts" / "direwolf-rx.conf").read_text()
+    assert out == shipped + "KISSPORT 8001\nAGWPORT 8000\n"
+
+
+@pytest.mark.parametrize(
+    ("options", "problem"),
+    [
+        ({"kiss_port": 80}, "kiss_port is a port from 1024 to 65535"),
+        ({"agw_port": 70000}, "agw_port is a port from 1024 to 65535"),
+        ({"kiss_port": True}, "kiss_port is a port"),
+        ({"kiss_port": "8001; reboot"}, "kiss_port is a port"),
+        ({"kiss_port": 8001, "agw_port": 8001}, "need two ports"),
+    ],
+)
+def test_direwolf_refuses_other_ports(options, problem):
+    st, spec = station(run="decoder", decoder="direwolf", freq="144.8M", **options)
+    with pytest.raises(commands.CommandError, match=problem):
+        commands.build(st, RTL, spec, S)
+
+
+def test_direwolf_ports_can_be_zero():
+    st, _spec = station(run="decoder", decoder="direwolf", freq="144.8M", kiss_port=0, agw_port=0)
+    assert commands.direwolf_ports(st) == {}
+
+
+def test_two_direwolfs_need_their_own_ports():
+    def aprs(name, device, **ports):
+        return cfg.Station(name, device, "decoder", decoder="direwolf", extra=ports)
+
+    here = aprs("here", "a", kiss_port=8001)
+    fine = [
+        here,
+        aprs("same-radio", "a", kiss_port=8001),
+        aprs("closed", "b"),
+        aprs("own", "b", kiss_port=8002, agw_port=8000),
+        aprs("wrong", "b", kiss_port="x"),
+        cfg.Station("ships", "b", "decoder", decoder="ais-catcher", extra={"kiss_port": 8001}),
+    ]
+    commands.check_direwolf_ports(here, fine)
+    with pytest.raises(commands.CommandError, match="port 8001 belongs to station 'there'"):
+        commands.check_direwolf_ports(here, [*fine, aprs("there", "b", agw_port=8001)])
+    commands.check_direwolf_ports(aprs("closed", "b"), [here])
+
+
+def test_direwolf_opens_no_network_ports():
+    """Its defaults are 8000 and 8001, for everyone who reaches the computer."""
+    conf = (ROOT / "scripts" / "direwolf-rx.conf").read_text()
+    assert {"AGWPORT 0", "KISSPORT 0"} <= set(conf.splitlines())
 
 
 HACKRF = Device("hackrf", "0000000000000000457863c82b3b4c1f")
@@ -550,7 +638,18 @@ def test_decoder_aliases():
         assert st.decoder == real
 
 
-def test_ais_catcher_drives_rtl_airspy_and_hackrf_itself():
+def test_the_ship_map_is_for_this_computer_on_windows(monkeypatch):
+    """Open to others, Windows Firewall asked about it at the station's start."""
+    monkeypatch.setattr(commands.oscompat, "WINDOWS", True)
+    st, spec = station(run="decoder", decoder="ais-catcher", freq="162M")
+    argv = commands.build(st, RTL, spec, S)
+    at = argv.index("-N")
+    assert argv[at : at + 4] == ["-N", "8100", "IP_BIND", "127.0.0.1"]
+    st, spec = station(run="decoder", decoder="ais-catcher", freq="162M", map_port=0)
+    assert "IP_BIND" not in commands.build(st, RTL, spec, S)
+
+
+def test_ais_catcher_drives_rtl_airspy_and_hackrf_itself(as_linux):
     st, spec = station(run="decoder", decoder="ais-catcher", freq="162M", gain=38.6)
     here = commands.Settings(location=(46.2, 6.1))
     assert commands.build(st, RTL, spec, here) == [

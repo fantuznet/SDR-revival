@@ -136,9 +136,16 @@ Set `SDRBOX_ROOT` yourself to keep them elsewhere. Without the launchers
 ## What works
 
 CI checks all of this on a Windows runner without radios. With a real one there
-is a single record so far, an RTL-SDR on Windows 11 with a small stick antenna:
-setup program, driver step, **Find radios**, sensors and FM reception worked. No
-aircraft came in during five minutes at night. An Airspy, a HackRF and a
+is a single record so far, an RTL-SDR on Windows 11 with a small stick antenna on
+2026-12-26. These worked:
+
+- the setup program, its update of an older copy, the driver step and **Find radios**;
+- FM reception, and sensors: eight messages in five minutes, 22 to 31 dB over the noise;
+- starting, stopping and switching between the sensor, aircraft, ship and APRS stations;
+- the live spectrum at 2.4 MS/s for a minute without a gap.
+
+Nothing came in on the aircraft station in five minutes at night, and the ship
+and APRS stations ran only briefly. An Airspy, a HackRF and a
 bladeRF have not been tried on Windows
 ([#336](https://github.com/fantuznet/SDR-revival/issues/336), [docs/bringup.md](bringup.md) applies).
 
@@ -151,7 +158,7 @@ bladeRF have not been tried on Windows
 | Driver tools (`rtl_test`, `hackrf_info`, `airspy_info`, `bladeRF-cli`) | yes | |
 | Decoder pipelines (`rtl_fm \| multimon-ng`) | yes | run by the bundled MSYS2 `sh` |
 | Decoders with official Windows builds | yes | rtl_433, multimon-ng, Dire Wolf, AIS-catcher, dump1090 (Windows port); pinned in `packaging/windows/decoders.json` |
-| Dire Wolf (APRS) | yes, with a sound card | Dire Wolf for Windows insists on an output device: the bundle's config names the first sound card (`ADEVICE stdin 0`); it never plays or keys anything. CI has no sound card, so it is not decoded there |
+| Dire Wolf (APRS) | yes, with a sound card | Dire Wolf for Windows insists on an output device: the bundle's config names the first sound card (`ADEVICE stdin 0`); it plays nothing of its own and keys nothing (with [`kiss_port`](../sdrbox/README.md#aprs-packets-for-other-programs) another program can make it play packets). CI has no sound card, so it is not decoded there |
 | Sensors (rtl_433) and ships (AIS-catcher) | yes, on every radio | on an Airspy, a HackRF or a bladeRF they get a slice of the band from sdrdsp, as on Linux ([how](#samples-for-the-decoders)) |
 | Aircraft (ADS-B) | yes, on every radio | sdrdsp decodes them instead of readsb and serves no Beast port, so nothing feeds other maps or sites ([how](#aircraft)) |
 | TX page and `sdrdsp tx-test` | yes | same allowlist, guard and audit log |
@@ -172,6 +179,10 @@ them. On Windows `python -m sdrdsp.winpipe` starts the decoder, gives it a named
 pipe instead of standard input and copies the samples there unchanged. It adds
 a small copy and no decoding of its own. CI decodes a made-up sensor and
 made-up ships through it.
+
+Dire Wolf reads its input properly, but on Windows it keeps its text until 4 KB have
+come together, and on a quiet channel a packet would wait for hours. The same
+helper starts it so that it takes its output for a screen and writes each packet at once.
 
 ## Aircraft
 

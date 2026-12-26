@@ -21,7 +21,7 @@ import shutil
 import signal
 import subprocess
 import sys
-from collections.abc import Callable
+from collections.abc import Callable, Mapping, Sequence
 
 WINDOWS = sys.platform == "win32"
 SIGKILL = getattr(signal, "SIGKILL", 9)
@@ -62,26 +62,50 @@ def sample_reader(argv: list[str], stdin: str, python: str, sdrdsp_dir: str | os
     """
     if not WINDOWS:
         return shlex.join([a.replace(SAMPLES, stdin) for a in argv])
-    helper = ["env", f"PYTHONPATH={sdrdsp_dir}", python, "-m", "sdrdsp.winpipe"]
-    return shlex.join([*helper, *argv])
+    return shlex.join([*_winpipe(python, sdrdsp_dir), *argv])
 
 
-def station_process(argv: list[str]) -> tuple[list[str], dict]:
-    """Pass native sdrdsp arguments straight to Windows Python.
+def prompt_lines(python: str, sdrdsp_dir: str | os.PathLike) -> str:
+    """What goes before a decoder that holds its text back on Windows.
 
-    The bundle's MSYS2 env.exe can interpret an inline JSON plan containing
-    drive letters as a path list. Set PYTHONPATH on the child directly so
-    quotes and paths survive. Keep shell pipelines and Linux wrappers intact.
+    Written to a pipe there, Dire Wolf's text waits until 4 KB have come
+    together; ``sdrdsp.winpipe`` tells it that it writes to a screen.
     """
+    return shlex.join([*_winpipe(python, sdrdsp_dir), "--lines"]) + " " if WINDOWS else ""
+
+
+def _winpipe(python: str, sdrdsp_dir: str | os.PathLike) -> list[str]:
+    return ["env", f"PYTHONPATH={sdrdsp_dir}", python, "-m", "sdrdsp.winpipe"]
+
+
+def direct(
+    argv: Sequence[str], env: Mapping[str, str] | None = None
+) -> tuple[list[str], Mapping[str, str] | None]:
+    """``env PYTHONPATH=... python -m sdrdsp ...`` without the ``env`` on Windows.
+
+    On Linux ``env`` becomes the Python it starts. On Windows env.exe stays in
+    front of it: ending the process sdrbox knows then leaves sdrdsp running,
+    and it keeps the radio. The bundle's MSYS2 env.exe can also take an inline
+    JSON plan containing drive letters for a path list. So Python is started
+    directly there, with PYTHONPATH in its environment. Shell pipelines and
+    everything on Linux stay as they are. ``env`` None: this process's own.
+    """
+    argv = list(argv)
     if (
         WINDOWS
         and argv[:1] == ["env"]
         and argv[3:5] == ["-m", "sdrdsp"]
         and argv[1].startswith("PYTHONPATH=")
     ):
-        env = {**os.environ, "PYTHONPATH": argv[1].removeprefix("PYTHONPATH=")}
-        return argv[2:], {**GROUP, "env": env}
-    return argv, GROUP
+        base = os.environ if env is None else env
+        return argv[2:], {**base, "PYTHONPATH": argv[1].removeprefix("PYTHONPATH=")}
+    return argv, env
+
+
+def station_process(argv: list[str]) -> tuple[list[str], dict]:
+    """How a station's command is started: its arguments and Popen's options."""
+    argv, env = direct(argv)
+    return argv, GROUP if env is None else {**GROUP, "env": env}
 
 
 def signal_group(pid: int, sig: int, *, fallback: Callable[[], None] | None = None) -> None:

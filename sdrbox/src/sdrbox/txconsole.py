@@ -574,8 +574,10 @@ class TxConsole:
                 f"{TX_CONTROL_JOBS} TX preflight commands are already running; retry shortly"
             )
         try:
+            command, env = oscompat.direct(argv)
             proc = self.control_popen(
-                argv,
+                command,
+                env=env,
                 cwd=cwd,
                 stdin=subprocess.DEVNULL,
                 stdout=subprocess.PIPE,
@@ -1137,8 +1139,11 @@ class TxConsole:
                 guard_view = self._guard(armed, seconds + START_SLACK + 30)
             if not self.simulated:
                 leased = self.manager.leases.acquire(armed.device_key, OWNER)
+            command, env = oscompat.direct(argv)
             proc = self.popen(
-                argv,
+                command,
+                env=env,
+                stdin=subprocess.DEVNULL,
                 stdout=subprocess.PIPE,
                 stderr=subprocess.STDOUT,
                 # A text iterator's readline grows without limit when a broken

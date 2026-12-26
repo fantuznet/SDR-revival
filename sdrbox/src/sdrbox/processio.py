@@ -211,8 +211,9 @@ def bounded_run(
     if stdout_limit < 0 or stderr_limit < 0 or (timeout is not None and timeout < 0):
         raise ValueError("output limits and timeout must be non-negative")
     output = subprocess.DEVNULL if status_only else subprocess.PIPE
+    command, env = oscompat.direct(argv, env)
     proc = popen(
-        list(argv),
+        command,
         stdin=subprocess.DEVNULL if confirmation is None else subprocess.PIPE,
         stdout=output,
         stderr=output,

@@ -9,6 +9,7 @@ from __future__ import annotations
 import os
 import shlex
 import sys
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 
@@ -703,14 +704,81 @@ def _sdrdsp_fm_pipe(
     )
 
 
-def direwolf_cmd(s: Settings, rate: int | str = "{rate}") -> str:
+# A station's options that let other APRS programs read its packets from Dire
+# Wolf, and the word for each in Dire Wolf's settings.
+DIREWOLF_PORTS = {"kiss_port": "KISSPORT", "agw_port": "AGWPORT"}
+
+
+def direwolf_ports(st: Station) -> dict[str, int]:
+    """The ports this station asks for, by Dire Wolf's word; none by default."""
+    ports: dict[str, int] = {}
+    if st.run != "decoder" or st.decoder != "direwolf":
+        return ports
+    for option, word in DIREWOLF_PORTS.items():
+        port = st.extra.get(option) or 0
+        if isinstance(port, str) and port.isdecimal():
+            port = int(port)
+        if type(port) is not int or (port and not 1024 <= port <= 65535):
+            raise CommandError(
+                f"station {st.name!r}: {option} is a port from 1024 to 65535, or 0 for none, "
+                f"not {st.extra[option]!r}"
+            )
+        if port in ports.values():
+            raise CommandError(f"station {st.name!r}: kiss_port and agw_port need two ports")
+        if port:
+            ports[word] = port
+    return ports
+
+
+def check_direwolf_ports(st: Station, others: Iterable[Station]) -> None:
+    """Refuse a port that another station has: the second Dire Wolf would run
+    without it and say so only in its log."""
+    mine = set(direwolf_ports(st).values())
+    for other in others if mine else ():
+        # Two stations on one radio never run together.
+        if other.name == st.name or other.device == st.device:
+            continue
+        try:
+            theirs = mine & set(direwolf_ports(other).values())
+        except CommandError:
+            continue  # its own start says what is wrong
+        if theirs:
+            raise CommandError(
+                f"station {st.name!r}: port {min(theirs)} belongs to station {other.name!r} "
+                "already; give each its own kiss_port and agw_port"
+            )
+
+
+def direwolf_cmd(
+    s: Settings,
+    rate: int | str = "{rate}",
+    folder: Path | None = None,
+    ports: Mapping[str, int] | None = None,
+) -> str:
     # Dire Wolf refuses to start without a config file: ship a receive-only one.
-    conf = shlex.quote(str(s.scripts_dir / "direwolf-rx.conf"))
-    return f"direwolf -c {conf} -r {rate} -t 0 -"
+    shipped = s.scripts_dir / "direwolf-rx.conf"
+    at_once = oscompat.prompt_lines(s.sdrdsp_python, s.sdrdsp_dir)
+    run = f"{at_once}direwolf -c {{conf}} -r {rate} -t 0 -"
+    if ports and folder:
+        # The shipped file turns both ports off, and a later line wins.
+        here = shlex.quote(str(folder))
+        lines = "; ".join(f"echo {word} {port}" for word, port in ports.items())
+        return (
+            f"(mkdir -p {here} && cd {here} && "
+            f"(cat {shlex.quote(str(shipped))}; {lines}) > direwolf.conf && "
+            f"exec {run.replace('{conf}', 'direwolf.conf')})"
+        )
+    if oscompat.WINDOWS:
+        # It takes 99 letters of the file's path there, so it starts in that folder.
+        beside = shlex.quote(str(s.scripts_dir))
+        return f"(cd {beside} && exec {run.replace('{conf}', shipped.name)})"
+    return run.replace("{conf}", shlex.quote(str(shipped)))
 
 
 def _direwolf(st: Station, dev: Device, spec: DeviceSpec, s: Settings) -> list[str]:
-    return _fm_pipe(st, dev, spec, s, direwolf_cmd(s))
+    ports = direwolf_ports(st)
+    run = direwolf_cmd(s, folder=live_json_dir(s, st.name) if ports else None, ports=ports)
+    return _fm_pipe(st, dev, spec, s, run)
 
 
 def _multimon(st: Station, dev: Device, spec: DeviceSpec, s: Settings) -> list[str]:
@@ -755,6 +823,10 @@ def _ais_catcher(st: Station, dev: Device, spec: DeviceSpec, s: Settings) -> lis
     port = st.extra.get("map_port", AIS_MAP_PORT)
     if port:
         out += ["-N", str(int(port))]
+        if oscompat.WINDOWS:
+            # The dashboard is for this computer only there, too. Open to others,
+            # Windows Firewall asks the person about it.
+            out += ["IP_BIND", "127.0.0.1"]
     if s.location:
         out += ["-Z", f"{s.location[0]:.5f}", f"{s.location[1]:.5f}"]
     bias = ["BIASTEE", "on"] if biastee.wanted(st, spec) else []

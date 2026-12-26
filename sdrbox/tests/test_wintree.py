@@ -4,10 +4,13 @@ Found with a real RTL-SDR: `sdrbox gain launch` went at the Ctrl-Break, rtl_433
 behind it took that as "next frequency" and kept the radio.
 """
 
+import json
 import os
+import shutil
 import subprocess
 import sys
 import time
+from pathlib import Path
 
 import pytest
 from helpers import py, wait_for
@@ -87,6 +90,66 @@ def test_stations_go_when_sdrbox_itself_is_ended():
     tree._api.CloseHandle(tree._handle)  # what Windows does with every handle of a dead process
     tree._handle = None
     assert child.wait(10) is not None
+
+
+# Runs in a window of its own. Its input mode decides whether Ctrl-C is a signal.
+WINDOW = """
+import ctypes, json, msvcrt, os, shlex, subprocess, sys
+from sdrbox.leases import LeaseManager
+from sdrbox.supervisor import Supervisor
+from sdrbox import oscompat, wintree
+from helpers import wait_for
+
+kernel32 = ctypes.WinDLL("kernel32")
+window = ctypes.c_void_p(msvcrt.get_osfhandle(os.open("CONIN$", os.O_RDWR)))
+
+def mode():
+    value = ctypes.c_ulong()
+    assert kernel32.GetConsoleMode(window, ctypes.byref(value))
+    return value.value
+
+radio = shlex.join([sys.executable, "-u", "-c", "import time; print(1); time.sleep(60)"])
+station = ["sh", "-c", f"echo receiving; {radio} | (cd / && exec cat)"]
+before = mode()
+
+# The old way: the station's shell has the window as its input.
+proc = subprocess.Popen(station, stdout=subprocess.PIPE, **oscompat.GROUP)
+tree = wintree.around(proc)
+assert proc.stdout.readline().split() == [b"receiving"] and proc.stdout.readline()
+tree.close()
+proc.wait(10)
+old_way = mode()
+kernel32.SetConsoleMode(window, before)
+
+sup = Supervisor(LeaseManager())
+job = sup.start("aprs", "rtlsdr:1", station)
+assert wait_for(lambda: len(job.log) >= 2, timeout=20), list(job.log)
+running = mode()
+sup.stop("aprs")
+json.dump([before, old_way, running, mode()], open(sys.argv[1], "w"))
+"""
+
+
+@windows
+def test_ctrl_c_still_works_after_a_station_with_a_shell(tmp_path):
+    """After an APRS station the dashboard's window took Ctrl-C for a plain key."""
+    if shutil.which("sh") is None:
+        pytest.skip("no sh here")
+    out, log = tmp_path / "modes.json", tmp_path / "log"
+    hidden = subprocess.STARTUPINFO(dwFlags=subprocess.STARTF_USESHOWWINDOW, wShowWindow=0)
+    argv = [sys.executable, "-c", f"import sys; sys.stderr = open({str(log)!r}, 'w')\n{WINDOW}"]
+    subprocess.run(
+        [*argv, str(out)],
+        cwd=Path(__file__).parent,
+        startupinfo=hidden,
+        creationflags=subprocess.CREATE_NEW_CONSOLE,
+        timeout=90,
+    )
+    assert out.exists(), log.read_text()
+    before, old_way, running, after = json.loads(out.read_text())
+    assert before & 1 and running == before and after == before, (before, old_way, running, after)
+    if old_way == before:
+        pytest.skip(f"this sh leaves the window's input alone ({before:#x})")
 
 
 @pytest.mark.skipif(os.name == "nt", reason="Linux has process groups")
