@@ -247,6 +247,7 @@ def test_the_dashboard_comes_back_with_the_new_stations(box):
         port = s.getsockname()[1]
     argv = [sys.executable, "-c", PROGRAM, str(box.dir), "--simulate", str(radios), "serve"]
     argv += ["--host", "127.0.0.1", "--port", str(port), "--no-store", "--demo-jobs"]
+    argv += ["--token-file", str(box.dir / "token")]  # none: no login
     server = subprocess.Popen(argv, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
     page = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 

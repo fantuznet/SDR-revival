@@ -271,7 +271,7 @@ def test_devices_lists_node_column(tmp_path):
     assert lines[2].split()[:3] == ["rtlsdr", "1", "local"]
 
 
-def test_soapy_backend_adds_node_radios(monkeypatch):
+def test_soapy_backend_adds_node_radios(monkeypatch, tmp_path):
     import sys
     import types
 
@@ -292,7 +292,9 @@ def test_soapy_backend_adds_node_radios(monkeypatch):
     fake = types.SimpleNamespace(Device=types.SimpleNamespace(enumerate=enumerate_))
     monkeypatch.setitem(sys.modules, "SoapySDR", fake)
     nodes = remotes.parse({"pi4": {"host": "sdrbox-pi.local"}, "gone": "10.9.9.9"})
-    found = SoapyBackend(nodes).enumerate()
+    backend = SoapyBackend(nodes)
+    backend.usb_root = tmp_path  # not the radios plugged into this computer
+    found = backend.enumerate()
     assert [d.key for d in found] == ["rtlsdr:1", "airspy:a7@pi4"]
     assert [q for q in calls if q["driver"] == "remote"] == [
         {"driver": "remote", "remote": node.url, "remote:timeout": "2000000"} for node in nodes
