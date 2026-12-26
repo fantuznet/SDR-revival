@@ -354,6 +354,22 @@ def test_decodes_become_plain_words():
     assert fleetnode.decode_row({"station": "x", "data": {"t": "a\nb\u202ec"}})["text"] == "t=a b c"
 
 
+def test_a_block_of_a_network_watch_becomes_one_short_line():
+    def said(**data):
+        head = {"event": "invent", "block": 0, "name": "dmr", "t": 1.0, "freq": 461675000}
+        return fleetnode.decode_row({"station": "w", "data": {**head, **data}})["text"]
+
+    found = {"channels": [{}, {}], "networks": [{}], "candidates": 5, "capped": False}
+    watch = {"slice": "461.675M", "search": False}
+    assert said(watch=watch, result=found) == "DMR at 461.675 MHz: 2 channels, 1 network"
+    assert said(name="tetra", result={"carriers": []}) == "TETRA at 461.675 MHz: 0 carriers"
+    assert said(error="too short") == "DMR at 461.675 MHz: too short"
+    assert said(state="paused", why="transmitting") == "DMR at 461.675 MHz: transmitting"
+    # Other experiments have results of their own, and a wrong line must not end the report.
+    assert "score" in said(name="echo", result={"score": 3})
+    assert said(name="dmr", freq="x", result=None).startswith("event=invent")
+
+
 def test_messages_of_the_last_hour():
     now = [0.0]
     c = fleetnode.HourCount(clock=lambda: now[0])
@@ -438,6 +454,19 @@ def watch(answers, now, remote=None):
         clock=lambda: now[0],
     )
     return w, news
+
+
+def test_a_slow_answer_is_no_clock_that_is_off():
+    w, _ = watch([answer()], [1000.0])
+    w._answered(answer(time=1000.03)[1], 1000.0, 0.02)
+    assert w.view().offset_s == 0.02
+    # The box took a second to answer and looked at its clock at the end of it.
+    w._answered(answer(time=1001.0)[1], 1000.0, 1.0)
+    assert w.view().offset_s == 0.02
+    w._answered(answer(time=1004.0)[1], 1000.0, 1.0)  # more than the waiting explains
+    assert w.view().offset_s == 3.5
+    w._answered(answer(time=1000.0)[1], 1000.0, 0.02)
+    assert w.view().offset_s == -0.01
 
 
 def test_states_of_a_box():

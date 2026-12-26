@@ -218,6 +218,17 @@ def test_the_first_repaired_frame_counts_once_the_aircraft_is_sure():
     assert sky.aircraft[0x4B1800].messages == 1
 
 
+def test_a_repaired_message_without_an_altitude_is_not_refused_for_one():
+    """The parity of a DF 11 stands where a DF 17 has its type: it looked like an altitude."""
+    replies = ((a, all_call(a)) for a in range(0x4B0000, 0x4C0000, 257))
+    address, reply = next((a, m) for a, m in replies if 9 <= modes.typecode(m) <= 18)
+    sky = adsb.Sky()
+    sky.add(0.0, adsb.Frame(0, modes.encode_position(address, 47, 8, 9000, 0), 0.1, address))
+    sky.add(1.0, adsb.Frame(0, reply, 0.1, address, 2))
+    assert sky.aircraft[address].messages == 2
+    assert sky.aircraft[address].data["alt_baro"] == 9000
+
+
 def test_a_wrong_repair_moves_no_aircraft():
     def frame(lat, feet, odd, repaired):
         msg = modes.encode_position(0x4B1800, lat, 8.0, feet, odd)
@@ -305,6 +316,20 @@ def all_call(address, radar=0):
     """DF 11: what an aircraft sends by itself (radar 0), or answers to that radar."""
     head = bytes([11 << 3 | 5]) + address.to_bytes(3, "big")
     return head + (modes.crc24(head) ^ radar).to_bytes(3, "big")
+
+
+@pytest.mark.parametrize(
+    "first, kind",
+    [(0x8D, "mode_s"), (0x90, "adsb_icao_nt"), (0x91, "adsb_other"), (0x92, "mode_s")],
+)
+def test_a_ground_station_is_told_from_an_aircraft(first, kind):
+    # The box's antenna meter needs senders that never fly. 24: the state of a ground system.
+    head = bytes([first]) + (0x4B3FFF).to_bytes(3, "big") + bytes([24 << 3, 0, 0, 0, 0, 0, 0])
+    sky = adsb.Sky()
+    for t in range(3):
+        sky.add(float(t), adsb.Frame(0, head + modes.crc24(head).to_bytes(3, "big"), 0.1, 0x4B3FFF))
+    (row,) = sky.report(3.0, 1e9)["aircraft"]
+    assert (row["type"], row["messages"]) == (kind, 3) and "alt_baro" not in row
 
 
 def test_an_answer_with_a_radar_number_names_no_new_aircraft():
