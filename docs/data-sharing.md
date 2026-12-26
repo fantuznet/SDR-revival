@@ -25,7 +25,9 @@ flowchart LR
 ```
 
 Everything here is a command you type (or a timer you set up yourself).
-Nothing connects to the internet on its own.
+Nothing connects to the internet on its own. The Map page has one more
+question of this kind: which aircraft the antenna misses
+([adsb.md](adsb.md#what-the-antenna-misses)), also only when you press the button.
 
 ## Fetch
 

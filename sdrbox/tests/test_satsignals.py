@@ -371,7 +371,9 @@ def test_command_line(heard, orbit, tmp_path, monkeypatch, capsys):
     stations.write_text(yaml.safe_dump(doc))
     meta = record(tmp_path / "mine", samples, start, tuned.freq, "lasarsat")
     data = tmp_path / "data"
-    argv = ["--config", str(stations), "satpictures", "decode", str(meta), "--data", str(data)]
+    # Paths from the folder somebody is in; the helper programs run in another one.
+    monkeypatch.chdir(meta.parent)
+    argv = ["--config", str(stations), "satpictures", "decode", meta.name, "--data", "../data"]
     assert main([*argv, "--tle-file", str(elements)]) == 0, capsys.readouterr().out
     assert "3 packets, 1 Morse text" in capsys.readouterr().out
     assert main(["satpictures", "list", "--data", str(data)]) == 0

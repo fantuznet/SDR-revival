@@ -236,14 +236,31 @@ def what(st: dict) -> str:
     return f"{job} @ {format_hz(st['freq'])}" if st.get("freq") else job
 
 
+FOUND = ("channels", "carriers", "networks")  # what a network watch counts
+
+
+def _experiment(data: dict) -> str:
+    """A block of an experiment or a network watch in short: "DMR at 461.675 MHz: 2 channels".
+    Empty for what has no such short form."""
+    if data.get("event") != "invent" or not isinstance(data.get("freq"), int | float):
+        return ""
+    result, said = data.get("result"), data.get("error") or data.get("why")
+    if not said and isinstance(result, dict):
+        found = {k: len(v) for k, v in result.items() if k in FOUND and isinstance(v, list)}
+        said = ", ".join(f"{n} {k.removesuffix('s') if n == 1 else k}" for k, n in found.items())
+    name = str(data.get("name"))
+    name = name.upper() if name in ("dmr", "tetra") else name
+    return f"{name} at {format_hz(data['freq'])}: {said}" if said else ""
+
+
 def decode_row(item: dict) -> dict:
     """A decode of the live feed as plain words: who sent it and what it said."""
     meta = item.get("meta") or {}
     data = item.get("data") or {}
     facts = [f"{k} {v}" for k, v in meta.get("facts") or []]
     own = data.get("text")  # what a decoder or job says in its own words
-    text = own if isinstance(own, str) and own else "  ".join(f"{k}={v}" for k, v in data.items())
-    text = " · ".join(facts) or text
+    own = own if isinstance(own, str) and own else _experiment(data)
+    text = " · ".join(facts) or own or "  ".join(f"{k}={v}" for k, v in data.items())
     return {
         "station": clip(item.get("station"), 80),
         "received": item.get("received"),

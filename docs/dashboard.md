@@ -22,7 +22,7 @@ the demo website is this page fed a recording of
 | Tab | Address | Panels |
 | --- | --- | --- |
 | **Overview** | `/` | Receivers (each radio's card and menu), Stations, Health, Decoded (newest decodes), [GNSS-SDR](gps.md#one-run-from-overview), Schedule, Automation ([recovery, rules, alerts](maintenance.md#recovery-stations-come-back-by-themselves)), OpenWebRX+ bridge |
-| **Guide** | `/guide` | [Goals and the steps to each](guide.md): Goals, Steps |
+| **Guide** | `/guide` | [Goals and the steps to each](guide.md): Goals, Steps; [Field tests](field-tests.md): what was tried on real radios and what was not |
 | **Decoders** | `/decode` | Message log, Pagers, [TETRA networks](tetra.md#dashboard), [DMR networks](dmr.md#dashboard), [Networks across radios](network-watch.md), [Clear calls](#clear-calls-panel), [Satellites worth recording](#satellites-worth-recording-panel), [Satellite pictures](#satellite-pictures-panel), Sensors |
 | **Tracking** | `/track` | ADS-B receivers, GPS, TDOA (direction finding and hunting), Gadgets (signal hunter, bestiary), Tracks (senders over time and their links), Fox hunt ([tracks.md](tracks.md)), [GPS interference](#gps-interference-panel) |
 | **Spectrum & RF** | `/spectrum` | Live spectrum, RF map, Antenna survey, [3D reception map](reception-3d.md), [FM stations](#fm-stations-panel), Gain & sensitivity, Calibration, [Clock reference](clock-reference.md) |
@@ -109,7 +109,7 @@ values stay in km and m. These are not converted:
   nothing). Restoring stays on the command line (`sudo sdrbox restore
   FILE`), because it overwrites settings.
 - **Diagnostics report**: the [`sdrbox doctor`](#diagnostics-sdrbox-doctor)
-  report, secrets redacted, to copy or download. All probes share one time
+  report, without secrets, positions and names, to copy or download. All probes share one time
   limit, so a stuck tool cannot hang the dashboard. **Download hardware JSON**
   saves a smaller [hardware snapshot](support-levels.md#hardware-snapshot)
   from existing readings without running any probes. Review both files
@@ -1409,6 +1409,8 @@ behind a proxy that decodes `%2F`. A call has at most 20 characters.
 | `POST /api/pagers/start` / `decode` / `demo` | listen on a radio `{"device", "freq", "modes"}`, decode a data-folder recording `{"path", "freq", "baud", "decoders"}`, the self-test |
 | `GET /api/satplan?hours=24` (1 to 48), `POST /api/satplan/choose` | passes of amateur satellites, rated, with reasons; record one or leave it out: `{"satellite", "start", "record": true}`, `false`, or `null` for neither ([Satellites worth recording panel](#satellites-worth-recording-panel)) |
 | `GET /api/satpictures`, `GET /api/satpictures/{id}/{number}`, `POST /api/satpictures/{id}/decode` | decoded satellite passes and what is being decoded now; one picture (PNG); decode a pass again ([Satellite pictures panel](#satellite-pictures-panel)) |
+| `GET /api/adsb/online`, `POST /api/adsb/online` (`{"minutes": 10}`), `POST /api/adsb/online/stop` | Aircraft that the antenna misses, against online data; asks the service only after the POST ([adsb.md](adsb.md#what-the-antenna-misses)) |
+| `GET /api/adsb/meter`, `POST /api/adsb/meter/zero` | Level of senders that stand still, and the change since zero, for moving the antenna ([adsb.md](adsb.md#a-meter-for-turning-and-moving-it)) |
 | `GET /api/adsb/compare`, `POST /api/adsb/compare/reset` | ADS-B receivers compared, state of the merged readsb and the map, ports; start the comparison again ([ADS-B receivers panel](#ads-b-receivers-panel)) |
 | `POST /api/hamwx/downlinks/{norad}` | [SatNOGS downlinks](ham-info.md#satellite-downlinks) for a satellite on the current pass list |
 | `GET /api/hamwx` | space weather, band outlook, sun, passes and box statistics ([Ham info panel](#ham-info-panel)) |
@@ -1461,5 +1463,12 @@ limit, `SoapySDRUtil --info` and `--find`, `rtl_test -t`, `airspy_info`,
 `hackrf_info`, `bladeRF-cli`, kernel modules that grab SDRs, USB lines of the
 kernel log, sdrbox and package versions, service state and log, containers,
 time sync, the health log and the stations file (checked). Missing tools are
-listed in the summary at the top. Tokens and passwords are redacted. Run it
-with sudo for the kernel log.
+listed in the summary at the top. Run it with sudo for the kernel log. On
+Windows it asks for less: the drivers, the CPU, the tools of the radios, the
+clock, the health log and the stations file.
+
+A report is meant for an issue, so it leaves out tokens and passwords, positions,
+the user's name in paths, and the names, addresses and fingerprints of this box and
+of the paired ones. Still read it before you post it: station names and callsigns
+are in it. The tools of the radios open a free one for a moment. One that a station
+uses cannot be opened: they then find none or ask for permissions, and nothing is wrong.

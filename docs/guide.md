@@ -35,6 +35,16 @@ sense.
 address (`?guide=clock.measure`), so Back, a reload and a bookmark work. The
 Guide page opens at the goal that this browser followed last.
 
+New to the box? [Your first evening with it](first-evening.md) is the same in one read, with
+what came out on real radios. If something does not work, look in
+[Troubleshooting](troubleshooting.md). The page links to both.
+
+## Field tests
+
+The last panel of the page, **Field tests**, lists what was seen to work on a real radio and
+what nobody has tried yet. You can note there what works on your box, with the day and the
+radio: [field-tests.md](field-tests.md).
+
 ## Where the ticks come from
 
 From the box, not from you. A step is done when its trace is there: a

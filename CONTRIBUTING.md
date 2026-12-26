@@ -83,6 +83,9 @@ order, thousands of property-test examples, a flake hunt, a 30-minute soak
 and mutation testing ([nightly.yml](.github/workflows/nightly.yml)). How the
 tests are laid out, the markers, and how to add one: [docs/testing.md](docs/testing.md).
 
+What only simulated radios have shown gets an issue with the label `hardware` and its points
+in the list of [field tests](docs/field-tests.md#how-the-list-stays-true).
+
 External links are checked weekly ([links.yml](.github/workflows/links.yml)),
 and Dependabot proposes GitHub Actions and Python updates every Monday.
 
