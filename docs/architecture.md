@@ -143,7 +143,9 @@ flowchart LR
     `satellites.yaml` (`satcatalog.py`). The **pass planner** (`satplan.py`)
     rates every pass, the scheduler takes the best ones and tunes the station
     for each. `satsignals.py` then has `sdrdsp downlink` take the Doppler shift
-    off the recording and decode it, in the same worker thread. API:
+    off the recording and decode it, in the same worker thread. `sdrdsp doppler`
+    measures every moving signal in the recording, and `satdoppler.py` compares
+    them with the orbits of all satellites that were up. API:
     `/api/satplan`; CLI: `sdrbox satplan`
     ([amateur-satellites.md](amateur-satellites.md)).
 11. **Metrics** (`metrics.py`). Subscribes to `line` and `message` events,

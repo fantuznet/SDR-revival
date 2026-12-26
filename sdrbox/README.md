@@ -164,6 +164,7 @@ sudo systemctl edit sdrbox   # [Service] ExecStart= then ExecStart=/opt/sdr-box/
 | `sdrbox messages stats` | Stored decodes per kind and station |
 | `sdrbox schedule list [--hours 24]` | Upcoming scheduled runs and satellite passes, conflicts resolved |
 | `sdrbox satpictures [list]`, `sdrbox satpictures decode RECORDING` | Decoded satellite passes; decode a recording of a weather satellite with SatDump ([docs/satellite-pictures.md](../docs/satellite-pictures.md)), of an amateur satellite with sdrdsp |
+| `sdrbox satpictures doppler [PASS or RECORDING]` | Which satellites a pass holds by their Doppler curves, how far off their frequencies are, how near they came ([docs/amateur-satellites.md](../docs/amateur-satellites.md#the-doppler-shift)) |
 | `sdrbox satplan [--hours 24] [--all]` | Passes of amateur satellites and the ISS that are worth recording, with the reasons ([docs/amateur-satellites.md](../docs/amateur-satellites.md)) |
 | `sdrbox setup` | Detect the radios and write a stations file, or [add new radios to the one you have](#running-setup-again) |
 | `sdrbox doctor [-o FILE \| --stdout]` | Read-only diagnostic report of the whole box, to attach to an issue |
