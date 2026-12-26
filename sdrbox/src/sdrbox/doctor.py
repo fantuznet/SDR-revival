@@ -21,6 +21,8 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
+import yaml
+
 from . import __version__, oscompat
 from .paths import native
 from .processio import run_control
@@ -94,9 +96,10 @@ PROBES: tuple[Probe, ...] = (
     Probe("Time sync", ["timedatectl", "show", "-p", "NTPSynchronized", "-p", "Timezone"]),
 )
 
+STATIONS = "/etc/sdrbox/stations.yaml"
 FILES: tuple[tuple[str, str], ...] = (
     ("Health log (last lines)", "/var/log/sdr-box/health.log"),
-    ("Stations file", "/etc/sdrbox/stations.yaml"),
+    ("Stations file", STATIONS),
     ("Box settings", "/etc/sdr-box.conf"),
 )
 
@@ -120,6 +123,17 @@ WINDOWS_PROBES: tuple[Probe, ...] = (
 
 # Never copied into a report, whatever file or command they appear in.
 SECRET_RE = re.compile(r"(?i)(token|password|passwd|secret|api[_-]?key)(\s*[:=]\s*)\S+")
+# Reports are pasted into public issues: not where the antenna is, nor who the user is.
+PLACE_RE = re.compile(
+    r"(?i)(\b(?:lat|lon|latitude|longitude|locator)[\"']?(?:\s*[:=]\s*|\s+)[\"']?)"
+    r"(?:-?\d+(?:\.\d+)?|[A-R]{2}\d{2}(?:[A-X]{2}(?:\d{2})?)?\b)"
+)
+USER_RE = re.compile(  # a name in Windows may have a space
+    r"(?i)([\\/](?:users|home)[\\/]+)(?!public\b)"
+    r"(?:[^\\/\"':;,<>|\r\n]{1,40}(?=[\\/])|[^\\/\s\"':;,<>|]+)"
+)
+# Computer names that say nothing, and are words of a report as well.
+COMMON = frozenset({"localhost", "debian", "ubuntu", "raspberrypi", "sdr", "sdrbox"})
 
 
 Runner = Callable[[Sequence[str], float], tuple[int, str]]
@@ -244,7 +258,37 @@ def run(argv: Sequence[str], timeout: float) -> tuple[int, str]:
 
 
 def redact(text: str) -> str:
-    return SECRET_RE.sub(r"\1\2<redacted>", text)
+    text = SECRET_RE.sub(r"\1\2<redacted>", text)
+    text = PLACE_RE.sub(r"\1<redacted>", text)
+    return USER_RE.sub(r"\1<user>", text)
+
+
+def _names(config: str) -> dict[str, str]:
+    """This computer and the boxes it is paired with, and what a report calls them."""
+    out = {platform.node(): "<this-box>"}
+    try:
+        remotes = yaml.safe_load(Path(config).read_text(encoding="utf-8")).get("remotes")
+        rows = list(remotes.items())
+    except (OSError, ValueError, AttributeError, yaml.YAMLError):
+        rows = []
+    for number, (name, entry) in enumerate(rows, 1):
+        out[str(name)] = f"<box-{number}>"
+        if isinstance(entry, dict):
+            for key in ("host", "dashboard_pin"):
+                out[str(entry.get(key) or "")] = f"<{key}-{number}>"
+    return {name: other for name, other in out.items() if len(name) > 2 and name not in COMMON}
+
+
+def _unnamed(text: str, names: dict[str, str]) -> str:
+    if not names:
+        return text
+    words = "|".join(re.escape(name) for name in sorted(names, key=len, reverse=True))
+    return re.sub(rf"(?<![\w-])({words})(?![\w-])", lambda m: names[m[0]], text)
+
+
+def _exit_code(code: int) -> int:
+    """Windows gives -1 as 4294967295."""
+    return code - (1 << 32) if code >= 1 << 31 else code
 
 
 def _tail(text: str, grep: str | None = None, limit: int = MAX_LINES) -> str:
@@ -293,12 +337,15 @@ def report(
     out = [
         f"# sdrbox doctor report, {platform.node()}, {started}\n",
         f"sdrbox {__version__}, Python {platform.python_version()}, running as {who}\n",
-        "Read-only: nothing was started, stopped, flashed or transmitted. Secrets are redacted.\n",
+        "Nothing was changed, started, stopped, flashed or transmitted; the tools of the radios\n"
+        "open each free one for a moment. A radio that a station uses cannot be opened: the tools\n"
+        "then find none, or ask for permissions, and nothing is wrong.\n",
+        "Secrets, positions, and the names of the user and the boxes are left out.\n",
     ]
     summary: list[str] = []
     for p in probes:
         code, text = runner(p.argv, p.timeout)
-        note = "" if code == 0 else ("missing" if code == 127 else f"exit {code}")
+        note = "" if code == 0 else ("missing" if code == 127 else f"exit {_exit_code(code)}")
         if note:
             summary.append(f"- {p.title}: {note}")
         out.append(_section(p.title, redact(_tail(text, p.grep)), note))
@@ -330,7 +377,7 @@ def report(
         out.append(_section("Stations file check", stations_check()))
     head = "\n".join(summary) if summary else "- every probe answered"
     out.insert(3, f"## Summary\n\n{head}\n")
-    return "\n".join(out)
+    return _unnamed("\n".join(out), _names(str(native(STATIONS))))
 
 
 def _check_stations(config_path: str) -> Callable[[], str]:

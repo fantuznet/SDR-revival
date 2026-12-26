@@ -310,16 +310,10 @@ What counts: aircraft in the air, above the horizon of flat ground, there for at
 30 seconds, with a position no older than that. Each one counts once a minute. A share needs
 20 of those from 5 aircraft.
 
-**Without a position.** The comparison needs to know where the antenna is. If you have set no
-position (on the RF map, or `location:` in the stations file), the box works out roughly
-where it is, from the aircraft alone: each one says where it is, and its signal gets weaker
-with the distance, so only some places explain what all flights showed. That takes 25
-aircraft or more that fly some way while they are heard. The map then draws a dashed circle,
-and the antenna should be somewhere in it. In 144 made-up trials, three quarters of them with
-walls around the antenna, the box named a circle 77 times and the true place was outside once,
-by 3 km. The other times it said that it does not know yet. The radius is 5 to 20 km, enough
-for a comparison, not for the terrain of the 3D map. Nothing of it is kept on the disk, and a
-position that you set always counts instead.
+The comparison needs the antenna's position: set it on the RF map, or as `location:` in the
+stations file. Working it out from the aircraft alone was tried on an hour from a real antenna
+and gave a wrong place, so the box does not do that
+([#426](https://github.com/fantuznet/SDR-revival/issues/426)).
 
 #### A meter for turning and moving it
 
