@@ -43,6 +43,10 @@
 :root[data-theme="night"] .dot.warn { background: none; border: 2px solid var(--warn); }
 :root[data-theme="night"] .dot.fail { border-radius: 0; rotate: 45deg; }
 :root[data-theme="night"] .err:not(:empty) { font-weight: 600; }
+/* On air, and the button that stops it: the brightest things on the page. */
+:root[data-theme="night"] :is(nav.pages a.on-air, button.danger) { background: #fff; color: #000; }
+/* The street map under an SVG drawing (svgtiles.js), made for paper. */
+:root:not([data-theme="light"]) #tdoa-tiles { filter: url("#map-dark"); }
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }
 body { margin: 0; font: 14px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; background: var(--bg); color: var(--text); accent-color: var(--accent); }

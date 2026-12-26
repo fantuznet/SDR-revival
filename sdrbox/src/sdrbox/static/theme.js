@@ -78,10 +78,13 @@ window.sdrboxTheme = (() => {
   });
 
   document.addEventListener("DOMContentLoaded", () => {
-    // What base.css makes a dialog red with: the brightness of each point, as red.
+    // Two filters that base.css uses. For a dialog at night: the brightness of each
+    // point, as red. For a street map in an SVG drawing: light and dark turned around.
     document.body.insertAdjacentHTML("beforeend", `<svg width="0" height="0" style="position:absolute" aria-hidden="true">
       <filter id="night-red" color-interpolation-filters="sRGB">
-        <feColorMatrix values=".21 .72 .07 0 0  0 0 0 0 0  0 0 0 0 0  0 0 0 1 0"/></filter></svg>`);
+        <feColorMatrix values=".21 .72 .07 0 0  0 0 0 0 0  0 0 0 0 0  0 0 0 1 0"/></filter>
+      <filter id="map-dark" color-interpolation-filters="sRGB">
+        <feColorMatrix values=".46 -1.14 -.12 0 .8  -.34 -.34 -.12 0 .8  -.34 -1.14 .68 0 .8  0 0 0 1 0"/></filter></svg>`);
     // The choice in the header, before the units or whatever stands last there.
     const header = document.querySelector("body > header");
     if (!header) return;
