@@ -124,7 +124,7 @@ The setup also runs by itself at each boot until it has found radios, and by
 hand with `sudo sdrbox setup`. The button exists only until then: it never
 changes a stations file somebody wrote or a box that is set up. Later radios
 go into the [stations file](#editing-stations), or run `sudo sdrbox setup`
-again.
+again: it adds them and [keeps what you wrote](../sdrbox/README.md#running-setup-again).
 
 The dashboard runs without root rights. The button writes
 `/var/lib/sdrbox/find-radios`, which makes `sdrbox-find-radios.path` start

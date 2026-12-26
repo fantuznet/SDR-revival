@@ -71,11 +71,55 @@ current file, and writes it with a timestamped backup
 `--dry-run`, `--spyverter/--no-spyverter`, `--xb200/--no-xb200`,
 `--profile auto|edge|full` (edge is automatic on a Raspberry Pi),
 `--callsign CALL` and `--country CODE` (write `licence:` and `regions:`, pick the
-APRS and ACARS frequencies), `--firstboot` (what `sdrbox-firstboot.service` runs),
-`--config FILE`. With no
+APRS and ACARS frequencies), `--new-stations` (below),
+`--firstboot` (what `sdrbox-firstboot.service` runs), `--config FILE`. When a
+position is saved, setup also suggests the
+[regions to receive in](../docs/regions.md#suggested-by-setup). With no
 radios it writes nothing ([what the dashboard shows then](../docs/dashboard.md#no-radios-found-yet)).
 Try it without hardware:
 `sdrbox --config /tmp/s.yaml setup --simulate demo`.
+
+### Running setup again
+
+Run `sudo sdrbox setup` again after plugging in another radio. It adds to the
+stations file and leaves alone what is yours:
+
+| In the file | What setup does with it |
+| --- | --- |
+| A radio | Keeps its name and all its settings: `ppm`, `bias_tee`, `clock`, `power`, `options`, a converter |
+| Its stations | Keeps them as they are, whoever made them. It adds none to a radio that has some, so a station you deleted stays deleted |
+| A radio that is new | Adds it, with the stations of the table above, under names that are free. A job that another RTL stick does already is not given twice |
+| A radio that is not plugged in | Warns, and keeps it with its stations. It goes only when you answer **n** to "Keep it?" on the terminal, never with `--yes` |
+| `licence:` | Sets `country` and `callsign`, and only with `--callsign` or `--country`. `abroad_as` stays |
+| `regions:` | Adds to the list only when you say so |
+| Every other section, the comments, the order of the lines | Leaves them as they are |
+
+What setup changes in a radio you have, always shown in the diff:
+
+- `upconverter: spyverter` and `options: xb200` follow your answer or the
+  option. The default answer is what the file says. An `xb200: auto` that nobody
+  confirmed is asked about, and stops `--yes`
+  ([why](../docs/bladerf.md#select-the-expansion-in-setup)).
+- `match:` gets a serial number when an entry fits two radios, for example after
+  you bought a second RTL stick. Setup asks which one it is. The same helps
+  after `sdrbox rtl-serial set`, and to put a new stick in the place of a broken one.
+
+Before it asks **Write?**, setup prints the diff and one line each for what is
+new, what changed and what goes. Running it a second time changes nothing.
+
+`--new-stations` starts over with the stations: those of the radios that are
+plugged in are replaced by new proposals. The radios' settings, the stations
+of other radios and all other sections stay. Use it to change to another
+`--profile`, or to give ADS-B to another stick.
+
+The packaged example is not yours yet, so over an untouched example setup starts
+from nothing. A file with a mistake is not touched at all: setup says what is
+wrong. When the layout does not allow a change in place (two radios share one
+YAML anchor), the file is written out whole, setup says so, and only the
+backup has its comments.
+
+All of this was tested with made-up radios, with a file that uses every section
+of the documentation, and with random files and radios.
 
 ### From a source checkout instead
 
@@ -100,7 +144,7 @@ sudo systemctl edit sdrbox   # [Service] ExecStart= then ExecStart=/opt/sdr-box/
 | `sdrbox messages search [words] [--kind --station --since --until]` | Search stored decodes (`--json`, `--csv`) |
 | `sdrbox messages stats` | Stored decodes per kind and station |
 | `sdrbox schedule list [--hours 24]` | Upcoming scheduled runs and satellite passes, conflicts resolved |
-| `sdrbox setup` | Detect the radios and write a stations file (first-boot wizard) |
+| `sdrbox setup` | Detect the radios and write a stations file, or [add new radios to the one you have](#running-setup-again) |
 | `sdrbox doctor [-o FILE \| --stdout]` | Read-only diagnostic report of the whole box, to attach to an issue |
 | `sdrbox token [--file]` | Create the dashboard login token (`/etc/sdrbox/token`) |
 | `sdrbox fleet share`, `sdrbox fleet join`, `sdrbox fleet status`, `sdrbox fleet leave <name>` | Show other boxes on this one's Fleet page ([docs/fleet.md](../docs/fleet.md)) |

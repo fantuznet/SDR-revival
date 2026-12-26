@@ -203,15 +203,17 @@ class _Editor:
         return self.end(node.value[i - 1][1]), self.end(value), ""
 
     def added(self, node: yaml.MappingNode, more: dict[Any, Any], top: bool) -> Edit:
-        first, (key, value) = node.value[0], node.value[-1]
+        first, (key, value) = node.value[0][0], node.value[-1]
         self.no_alias(key, value)
         end = self.end(value)
         if node.flow_style:
             return end, end, "".join(f", {entry(k, v)}" for k, v in more.items())
         if top:
             return len(self.text), len(self.text), _sections(self.text, more)
-        column = first[0].start_mark.column
-        same_line = first[1].start_mark.line == first[0].start_mark.line
-        width = first[1].start_mark.column - column if same_line else 0
+        column = first.start_mark.column
+        width = 0  # values in one column, when the last one-line entry has it so
+        for k, v in node.value:
+            if v.start_mark.line == k.start_mark.line:
+                width = v.start_mark.column - column
         at = self.line_end(end)
         return at, at, self.fresh_line(end) + _lines(more, " " * column, width)

@@ -156,7 +156,8 @@ def test_dry_run(tmp_path):
 
 def test_diff_and_backup(tmp_path, example_config_path):
     target = tmp_path / "stations.yaml"
-    target.write_text(example_config_path.read_text())
+    for f in (target, tmp_path / "pristine.yaml"):  # the packaged example, untouched
+        f.write_text(example_config_path.read_text())
     out = io.StringIO()
     assert wizard.run_setup(args(tmp_path, yes=True), out) == 0
     text = out.getvalue()
@@ -377,7 +378,12 @@ def test_profile_option(tmp_path, monkeypatch):
     assert "run: openwebrx" not in text and "-shared" in text
     assert "Edge-node profile" in out.getvalue()
     monkeypatch.setenv("SDRBOX_BOARD", "pi4")
-    assert wizard.run_setup(args(tmp_path, yes=True, profile="full"), io.StringIO()) == 0
+    # The stations that are there stay, unless new ones are asked for.
+    out = io.StringIO()
+    assert wizard.run_setup(args(tmp_path, yes=True, profile="full"), out) == 0
+    assert (tmp_path / "stations.yaml").read_text() == text and "--new-stations" in out.getvalue()
+    a = args(tmp_path, yes=True, profile="full", new_stations=True)
+    assert wizard.run_setup(a, io.StringIO()) == 0
     assert "run: openwebrx" in (tmp_path / "stations.yaml").read_text()
 
 
@@ -508,13 +514,13 @@ def test_confirmed_filter_survives_unattended_rerun(tmp_path, value):
     )
     devices = sim(tmp_path, [dev])
     assert wizard.run_setup(args(tmp_path, simulate=devices, yes=True), io.StringIO()) == 0
-    result = cfg.load(target).devices["bladerf"]
+    result = cfg.load(target).devices["b"]
     assert result.match == dev and result.options == {"xb200": value}
     assert (
         wizard.run_setup(args(tmp_path, simulate=devices, yes=True, xb200=False), io.StringIO())
         == 0
     )
-    assert not cfg.load(target).devices["bladerf"].options
+    assert not cfg.load(target).devices["b"].options
 
 
 @pytest.mark.parametrize("serials", [["11223344"], ["11223344", "55667788"]])
@@ -604,8 +610,10 @@ def test_unattended_setup_keeps_an_unplugged_confirmed_expansion(tmp_path):
     target.write_text(old)
     devices = sim(tmp_path, [{"driver": "hackrf", "serial": "1234"}])
     out = io.StringIO()
-    assert wizard.run_setup(args(tmp_path, simulate=devices, yes=True), out) == 2
-    assert "--no-xb200" in out.getvalue() and target.read_text() == old
+    assert wizard.run_setup(args(tmp_path, simulate=devices, yes=True), out) == 0
+    assert "WARNING: b (bladerf abcdef01) is not plugged in" in out.getvalue()
+    conf = cfg.load(target)
+    assert conf.devices["b"].options == {"xb200": "custom"} and "hackrf" in conf.devices
 
 
 # -- Windows -------------------------------------------------------------------

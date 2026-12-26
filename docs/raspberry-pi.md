@@ -160,6 +160,11 @@ The edge profile (`sdrbox setup --profile edge`, automatic on a Pi):
 | 3rd RTL stick | left free (USB budget) | APRS (direwolf, 144.800 MHz) |
 | Airspy, bladeRF, HackRF | free, shared with the main box | free, shared with the main box |
 
+Over a stations file that has stations already, the profile counts only for
+radios that are new. `sudo sdrbox setup --profile edge --new-stations` makes the
+stations of all of them anew
+([what stays](../sdrbox/README.md#running-setup-again)).
+
 "Free" radios are the ones the SoapyRemote server can lend to the main box
 after an administrator enables that service. A radio that a local job holds
 is busy for remote use.

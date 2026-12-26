@@ -43,6 +43,10 @@ from .units import parse_hz
 BUILTIN_DIR = Path(__file__).parent / "regions"
 LOCAL_DIR = native("/etc/sdrbox/regions")
 APRS_HZ = 144_800_000  # Region 1, and wherever no file says otherwise
+# Suggestions from the position: stations this far across a border are heard here.
+NEAR_KM = 50.0
+MOST_NEAR = 3
+WHERE_TIMEOUT_S = 30.0
 
 
 @dataclass(frozen=True)
@@ -90,7 +94,7 @@ def _feature(raw: dict[str, Any]) -> dict[str, Any]:
     return out
 
 
-def _country(value: Any) -> str:
+def country_code(value: Any) -> str:
     """A country code as written; YAML reads a bare NO (Norway) as false."""
     return "NO" if value is False else str(value or "").strip().upper()
 
@@ -164,7 +168,7 @@ def active(config: Config, dirs: list[Path] | None = None) -> list[Region]:
     regions = known(dirs)
     out = []
     for code in raw:
-        r = regions.get(_country(code))
+        r = regions.get(country_code(code))
         if r is None:
             raise ConfigError(
                 f"regions: unknown region {code!r} (known: {', '.join(sorted(regions))}; "
@@ -178,10 +182,10 @@ def licence(config: Config) -> dict[str, str] | None:
     raw = config.sections.get("licence")
     if raw is None:
         return None
-    if not isinstance(raw, dict) or not _country(raw.get("country")):
+    if not isinstance(raw, dict) or not country_code(raw.get("country")):
         raise ConfigError("licence: needs at least {country: <code>}")
     out = {str(k): str(v) for k, v in raw.items()}
-    out["country"] = _country(raw["country"])
+    out["country"] = country_code(raw["country"])
     return out
 
 
@@ -198,7 +202,7 @@ def plan(config: Config, dirs: list[Path] | None = None) -> Plan:
     """The first active region decides, or without any the licence country."""
     on = active(config, dirs)
     lic = config.sections.get("licence")
-    country = _country(lic.get("country")) if isinstance(lic, dict) else ""
+    country = country_code(lic.get("country")) if isinstance(lic, dict) else ""
     if on and on[0].code in callprefixes.KNOWN:
         country = on[0].code
     itu = (on[0].itu_region if on else callprefixes.itu_region(country)) or 1
@@ -278,6 +282,43 @@ def _mhz(hz: int | None) -> str:
     return f"{(hz or APRS_HZ) / 1e6:.3f} MHz"
 
 
+def region_of(iso: str, itu: bool = False) -> str | None:
+    """The region file that goes with a country: its own, or that of its ITU region."""
+    iso = callprefixes.LICENSED_BY.get(iso, iso)
+    code = f"ITU{callprefixes.itu_region(iso)}" if itu else iso
+    return code if code in known() else None
+
+
+def near(lat: float, lon: float) -> list[tuple[str, str]]:
+    """Regions to receive in at a position: [(code, why)], that of the country first,
+    then those behind the next borders.
+
+    The outlines are sdrdsp's (`sdrdsp country`), so this starts a process and
+    asks nothing on the internet. PanelError when it does not answer.
+    """
+    from .invent import PanelError, sdrdsp_json
+
+    argv = ["country", f"--lat={lat}", f"--lon={lon}"]
+    where = sdrdsp_json(argv, timeout=WHERE_TIMEOUT_S).get("where")
+    try:
+        here = str(where["country"] or "")
+        out = {}
+        if code := region_of(here):
+            out[code] = f"{where['name']}, where the position is"
+        elif code := region_of(here, itu=True):
+            out[code] = f"{where['name']}, where the position is, has no file of its own"
+        across = [(str(b["country"]), str(b["name"]), float(b["km"])) for b in where["borders"]]
+    except (KeyError, TypeError, ValueError):
+        raise PanelError("sdrdsp gave an answer without a country") from None
+    beyond = 0
+    for iso, name, km in sorted(across, key=lambda b: b[2]):
+        code = region_of(iso)
+        if km <= NEAR_KM and beyond < MOST_NEAR and code and code not in out:
+            out[code] = f"{name}, {km:.0f} km away" if km >= 1 else f"{name}, at the border"
+            beyond += 1
+    return list(out.items())
+
+
 def suggest(callsign: str = "", country: str = "") -> dict[str, Any]:
     """The `licence:` and `regions:` lines for one operator, for `sdrbox setup`.
 
@@ -298,12 +339,17 @@ def suggest(callsign: str = "", country: str = "") -> dict[str, Any]:
         )
     home, where = callsigns.split_call(call)
     place = (callsigns.station_in(call) if where != home else None) or own
-    place = callprefixes.LICENSED_BY.get(place, place)
-    itu = f"ITU{callprefixes.itu_region(place)}"
-    have = known()
-    code = place if place in have else itu if itu in have else None
+    code = region_of(place) or region_of(place, itu=True)
     lic = {"country": own, "callsign": home} if home else {"country": own}
     return {"regions": [code], "licence": lic} if code else {"licence": lic}
+
+
+def names_a_place(callsign: str) -> bool:
+    """Whether a call says that its station is abroad: F/HB9XYZ, HB9XYZ/VE3."""
+    from . import callsigns
+
+    home, place = callsigns.split_call(callsign.strip())
+    return place not in (None, home)
 
 
 def licence_notes(config: Config) -> list[str]:
