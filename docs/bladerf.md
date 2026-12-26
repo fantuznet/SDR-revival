@@ -89,10 +89,14 @@ With just one bladeRF, `--xb200` also selects it. Setup pins the option to
 that serial. Older versions could save `xb200: auto` on every board, even with
 a serial in the file. When rerunning setup, confirm the intended serial
 once or choose `--no-xb200` to remove the option. Setup records a confirmation
-comment for each selected `auto` filter. Without that comment an unattended
-rerun stops and keeps the file intact. This check applies only to setup.
+comment for each selected `auto` filter; it stays when a station is edited on
+the dashboard. Without that comment an unattended
+rerun stops and keeps the file intact. For a bladeRF that is not plugged in,
+setup leaves the option as it is and says that nobody confirmed it. This check
+applies only to setup.
 Review existing station files before starting a radio. The wizard checks the FPGA size,
-serial and SMB mode via `bladeRF-cli` before saving an enabled expansion.
+serial and SMB mode via `bladeRF-cli` before it saves an expansion that was
+not confirmed before.
 An active input, output or unreadable mode stops setup. **Unavailable** can
 mean an expansion has reserved J62. Only the operator can confirm which
 board is fitted. Recheck the cables and mode whenever hardware changes.
@@ -190,7 +194,8 @@ keeps the offset out of the channel:
 | OpenWebRX+ bands | tunes beside the band or its opening frequency; ADS-B samples at 10 MS/s to get its whole channel beside the offset |
 | Recordings with `sdr-record` | sets the radio's own correction (`cal dc rx`) for the recording's frequency and gain |
 
-A recording says in its metadata whether the offset was removed. It goes on when
+A recording says in its metadata whether the offset was removed, and how much
+signal is [missing](monitoring.md#recordings-by-sdr-record). It goes on when
 the correction fails, with a warning. The last two rows were tested without a
 radio ([#268](https://github.com/fantuznet/SDR-revival/issues/268)).
 

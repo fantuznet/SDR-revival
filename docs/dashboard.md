@@ -97,8 +97,9 @@ values stay in km and m. These are not converted:
 **System** shows the box itself, for the jobs that used to need a shell:
 
 - **Storage**: the data folder, whether the `SDRBOX-DATA` disk is mounted,
-  space used and free against the cleaner's goal, the last `sdrbox clean`
-  run and flash wear ([storage](storage-and-profiles.md)).
+  space used and free against the cleaner's goal, how much of [its
+  limit](../sdrbox/README.md#how-large-it-may-get) the message log takes, the last
+  `sdrbox clean` run and flash wear ([storage](storage-and-profiles.md)).
 - **Backups**: the archives in `--archive-dir` (default
   `/var/backups/sdrbox`, where the weekly timer writes them), with **Back up
   now**, **Verify** and **What restore would write** (a dry run that writes
@@ -150,7 +151,7 @@ The setup also runs by itself at each boot until it has found radios, and by
 hand with `sudo sdrbox setup`. The button exists only until then: it never
 changes a stations file somebody wrote or a box that is set up. Later radios
 go into the [stations file](#editing-stations), or run `sudo sdrbox setup`
-again.
+again: it adds them and [keeps what you wrote](../sdrbox/README.md#running-setup-again).
 
 The dashboard runs without root rights. The button writes
 `/var/lib/sdrbox/find-radios`, which makes `sdrbox-find-radios.path` start
@@ -298,6 +299,23 @@ row, so rows come more slowly at low sample rates.
 **auto levels** lets the colour range follow the band. Untick it and type the
 lowest and highest dB to compare two bands or antennas with the same colours.
 
+### Lost samples
+
+When the computer or the USB link cannot keep up, samples go missing on their
+way from the radio, and the picture does not show it. The panel then says so
+above the trace: how often, since when, when last, and about how many seconds
+of signal are missing. A short signal can fall into such a gap. An orange mark
+at the left edge of the waterfall shows each row with one. The line starts with
+"The radio is losing samples" while it goes on, and with "The radio lost
+samples" once 20 seconds passed without a new loss. **Start** and **Retune**
+count from 0 again.
+
+The panel names what helps: the next lower sample rate this radio has, another
+USB port on the computer itself, less work for the computer. Now and then a
+radio's driver keeps a loss quiet. The panel finds the longer ones with the
+clock and says that the driver did not report them. What the numbers mean for
+each radio is in [monitoring](monitoring.md#lost-samples).
+
 ### Levels, markers and averaging
 
 **Gain** takes a number of dB, or stays empty for the radio's automatic gain.
@@ -392,6 +410,12 @@ for each displayed bin, lowest frequency first. The colour range follows
 the band over a few seconds. Older feeds show an approximate floor from
 the displayed bins.
 
+A radio's rows also carry `overflows`, the number of times its driver
+reported lost samples since the start, and after a loss `lost_s`,
+`lost_first_t` and `lost_last_t`: how many seconds of signal are missing, and
+when the first and the last loss came, on the clock of the row's `t`. No FFT
+goes across a gap.
+
 ### Comparing noise measurements
 
 `sdrdsp spectrum`, `waterfall`, `autotune` and `noisemap` share the same
@@ -440,14 +464,14 @@ its lowest and highest value in the window, the change over the last hour
 | --- | --- | --- |
 | Temperature (and a second probe) | °C | `temperature_C`, `_F`, `_K`, `temperature_1_C`, `temperature_2_C` |
 | Humidity, soil moisture | % | `humidity`, `moisture` |
-| Pressure | hPa | `pressure_hPa`, `pressure_kPa`, `pressure_PSI` |
-| Wind, gust | km/h | `wind_avg_km_h`, `_m_s`, `_mi_h`, `wind_max_*` |
+| Pressure | hPa | `pressure_hPa`, `pressure_kPa`, `pressure_PSI`, `pressure_psi` |
+| Wind, gust | km/h | `wind_avg_km_h`, `_m_s`, `_mi_h`, `wind_spd_km_h`, `wind_max_*`, `wind_gust_km_h` |
 | Wind direction | ° | `wind_dir_deg` |
 | Rain total, rain rate | mm, mm/h | `rain_mm`, `rain_in`, `rain_rate_mm_h`, `rain_rate_in_h` |
-| UV index, light | -, lux | `uvi`, `uv`, `light_lux` |
-| Power, energy, current, voltage | W, kWh, A, V | `power_W`, `energy_kWh`, `current_A`, `voltage_V` |
-| CO2, PM2.5, PM10 | ppm, µg/m³ | `co2_ppm`, `pm2_5_ug_m3`, `pm10_ug_m3` |
-| Battery | ok / low / %, V | `battery_ok`, `battery_V`, `battery_mV` |
+| UV index, light | -, lux | `uvi`, `uv_index`, `uv`, `light_lux`, `light_klx` |
+| Power, energy, current, voltage | W, kWh, A, V | `power_W`, `energy_kWh`, `total_kWh`, `cumulative_kWh`, `reading_kWh`, `current_A`, `voltage_V` |
+| CO2, PM2.5, PM10 | ppm, µg/m³ | `co2_ppm`, `pm2_5_ug_m3`, `pm10_ug_m3`, `estimated_pm10_0_ug_m3` |
+| Battery | ok / low / %, V | `battery_ok`, `battery_pct`, `battery_V`, `battery_mV` |
 | Signal | dB | `rssi`, `snr` (rtl_433 `-M level`) |
 
 Other values a sensor sends (codes, counters) are listed as they come, and
@@ -457,7 +481,9 @@ count once). **Name** gives a sensor a name ("Garden", "Freezer"),
 `/var/lib/sdrbox/sensors.json` (`sdrbox serve --sensor-names` for another
 file). Sensors heard fewer than three times in the window and tyre-pressure
 sensors (other people's cars) are left out unless **Passers-by and tyre
-sensors** is ticked. On the command line:
+sensors** is ticked. rtl_433 marks them with `"type": "TPMS"`; the model is only
+the name of the car, such as `Toyota`. The names in the table were compared with the
+decoders of rtl_433 23.11 and of December 2026. On the command line:
 
 ```sh
 sdrbox sensors                  # the last 24 hours
@@ -476,7 +502,8 @@ the message log (Dire Wolf stations) and WSPR spots from the radio log's
 the prefix, for every country the ITU gives call signs to: `HB9` Switzerland,
 `JA` Japan; a visitor such as `F/HB9XYZ` shows as France with a licence from
 `CH`), when it was last and first heard, how often, by which station, how far away its
-last position was (with `sdrbox serve --radio-home lat:lon`), its last
+last position was (with `sdrbox serve --radio-home lat:lon`; the place of an
+APRS object it sent does not count as its own), its last
 message and the digipeater it came through, or for WSPR its locator, best
 SNR and bands. APRS objects and tactical names (`WIDE1`, `RELAY`, `BEACON`)
 are counted but only listed when **APRS objects and tactical names** is
@@ -492,10 +519,13 @@ list. On the command line:
 sdrbox calls                    # the last 7 days (same as sdrbox calls list)
 sdrbox calls list --window 30d --search HB9 --csv > calls.csv
 sdrbox calls show HB9XYZ-9
+sdrbox calls show F/HB9XYZ
 ```
 
 The **Message log** on the **Decoders** page has a time window, **Show more** (up to 1000
-rows) and a click on a sender searches for its messages.
+rows) and a click on a sender searches for its messages. When the messages of
+[paired boxes](fleet.md#one-message-log) are kept here too, it also has a choice of
+box: all, this one or another. The CSV holds what the filters show.
 
 ## Clean up recordings
 
@@ -659,9 +689,16 @@ country, distance, transmitter, programme type, code, level and when it was
 last heard. Stations from far away stand first with the mark **distant**,
 because that kind of reception can end within the hour. Distances need the
 box's position. They are exact where a [register](rf-map.md#official-registers)
-on the RF map knows the transmitter, and "at least" where only the country is
-known. How it works and its limits:
+on the RF map or [your own list](rf-map.md#your-own-list) there knows the
+transmitter, and "at least" where only the country is known. The registers used
+are named below the list. The band is that of the country in `regions:` or
+`licence:` (from 76 MHz in Japan and Brazil). How it works and its limits:
 [inventions.md](inventions.md#fm-stations).
+
+If the radio [lost samples](monitoring.md#lost-samples), or the computer was too
+slow to scan every block, a line under the running station says how often and
+how much. A station can then be missing from the list, or have no name yet. The
+TETRA and DMR panels show the same line.
 
 `GET /api/fm?hours=24` gives the list, `POST /api/fm/listen`
 (`{"device": "rtl", "freq": "98M"}`) starts the finder.
@@ -739,7 +776,9 @@ and how it works, then:
   TX guard apply as for any station. A radio the TX guard holds is greyed
   out; a radio that runs another station asks for a second click before that
   station is stopped. Results arrive with the live updates, as a table and a
-  plot of each number per block. **Stop** ends the run.
+  plot of each number per block. A line above them says when blocks were left
+  out because the analysis is too slow, or when the radio lost samples
+  ([monitoring.md](monitoring.md#lost-samples)). **Stop** ends the run.
 
 Results are plotted: every list of numbers or records in a result can be
 picked as a chart, and the whole result is there as JSON. The analysis runs
@@ -843,15 +882,18 @@ The **RF map** panel lives on **Spectrum & RF** at
 estimated noise around the box for one frequency, on a grid around the
 stations file's `location:`. Pick a band (80 m to 2.4 GHz) or type a
 frequency, a radius (2 to 40 km) and the detail, then a layer: the
-quietness score, total noise, man-made noise from land use, power lines and
-railways, the strongest transmitter in the band, front-end overload from all
+quietness score, total noise, man-made noise from land use, power lines, railways
+and plants (the estimate or its upper end), the strongest transmitter in the band, front-end overload from all
 strong signals, WiFi density (or only the places where somebody counted), or the
-ITU-R P.372 environment. Hover a cell
-for every layer at that spot. On top: the box (cross), the suggested quiet
+ITU-R P.372 environment. A cell shows the
+average over its area ([what a cell stands for](rf-map.md#what-a-cell-stands-for)). Hover it
+for every layer there. On top: the box (cross), the suggested quiet
 sites (numbered, also listed with a map link), transmitters (triangles,
 filled when they are in the band; mobile base stations are small dots) and
 lines. Hover a transmitter for its name, channels and power. A strip shows the box's spot
-across all the bands.
+across all the bands. A table below it says for each kind of line and plant how loud it is
+at 30 m, how sure that is and
+[what it rests on](rf-map.md#power-lines-railways-and-plants).
 
 Zoom with **+** and **−** on the map, Ctrl + wheel, a double-click, two
 fingers or the keyboard, and drag to move. **Map this view** calculates the
@@ -929,7 +971,7 @@ as another user lands in that user's folder unless `--dir` points at the
 box's store. `GET /api/rfmap/data?lat=&lon=&radius=`,
 `POST /api/rfmap/fetch` `{"lat", "lon", "radius"}`,
 `POST /api/rfmap/register` `{"id": "ch-broadcast"}`,
-`POST /api/rfmap/import?kind=repeaters|transmitters|opencellid|wigle|overpass|measurements|ofcom|agcom|fcc&replace=0`
+`POST /api/rfmap/import?kind=repeaters|transmitters|opencellid|wigle|overpass|measurements|ofcom|agcom|fcc|acma&replace=0`
 (streamed file body, 2 MiB for repeaters or up to 64 MiB otherwise),
 `DELETE /api/rfmap/data/<area or kind>`,
 `GET /api/rfmap/query?lat=&lon=&radius=`.
@@ -944,7 +986,8 @@ so. The **WiFi** section replaces that with real numbers:
 - **Count with this box's WiFi card** asks the box's own card (not this
   device's) how many networks it hears, and keeps the number at the box, at
   this device or where you click. The box needs a WiFi card and `nmcli` or
-  `iw`.
+  `iw`. The page names the bands that the card cannot hear, because their
+  networks are missing from the number.
 - **Ask WiGLE for this map** asks wigle.net, with your own free account, how
   many networks others have seen in each of 25 squares. **remember on the
   box** keeps the token in a file that only sdrbox's user can read. **Forget
@@ -1140,14 +1183,20 @@ station; [bias-tee.md](bias-tee.md)), start at boot, and any other keys as
 `key: value` lines. A station with the bias tee on shows a **bias tee** tag
 in the Stations panel and on its radio's card.
 
+- A new name has [letters, digits, `-`, `_` and `.`](../sdrbox/README.md#names). A station with another
+  name in the file needs a new one with its first change here.
 - Each change is checked like `sdrbox check`, and against the schedules (a
   station a schedule uses cannot be deleted). A refused change writes nothing
   and the dialog shows why.
 - **Delete** asks once more on the button itself (**Delete?**) before it
   removes the station.
 - The old file is copied to the backup folder first
-  (`/var/lib/sdrbox/backups/stations.yaml.<time>.bak`). Comments in the file
-  are not kept by a dashboard edit; the backup has them.
+  (`/var/lib/sdrbox/backups/stations.yaml.<time>.bak`). Only the changed values
+  are written: comments and layout stay. When that is not possible, for
+  example because two stations share one YAML anchor, the file is written out
+  whole and only the backup has its comments.
+- When something else changed the file at the same moment, nothing is written
+  and the dialog asks you to try again.
 - Only the changed station restarts; the others keep running.
 - `args:` (extra command-line arguments) cannot be set from the page; edit
   the file for those. Existing `args` are kept.
@@ -1282,6 +1331,10 @@ pages open in a LAN browser cannot drive the dashboard.
 
 ## API
 
+A name or a call in an address may have a slash, as in `F/HB9XYZ` or
+`HB9XYZ/P`. Write it as it is or as `%2F`: both reach the same place, also
+behind a proxy that decodes `%2F`. A call has at most 20 characters.
+
 | Request | What it does |
 | --- | --- |
 | `GET /api/status` | devices, stations, health, extension data, `editable`. `features` holds `id`, `ok` and `why` per radio, `feature_names` each feature's `label`, `group` and `run` once |
@@ -1300,8 +1353,8 @@ pages open in a LAN browser cannot drive the dashboard.
 | `DELETE /api/stations/{name}` | delete a station |
 | `GET /api/auth`, `POST /api/login`, `POST /api/logout` | login state, log in with `{"token": ...}`, log out |
 | `GET /api/spectrum/sources` | radios (free or why not, default tuning, their stations and bands) and recordings for the live spectrum |
-| `GET /api/spectrum/stream?source=device:{name}&freq=&rate=&bins=&fps=&gain=&average=` | server-sent events `start`, `row`, `end`, `error` ([live spectrum](#live-spectrum)); `source=capture:{id}` plays a recording. `bins` is a power of two up to 16384; `gain` is `auto` or -20 to 130 dB; `average` is 1 to 32 FFTs per row (default 4). `start` carries `units` (`dBFS`), `enbw_bins`, `gain` and `average` |
-| `GET /api/spectrum` | the views running now, their pages and rows |
+| `GET /api/spectrum/stream?source=device:{name}&freq=&rate=&bins=&fps=&gain=&average=` | server-sent events `start`, `row`, `end`, `error` ([live spectrum](#live-spectrum)); `source=capture:{id}` plays a recording. `bins` is a power of two up to 16384; `gain` is `auto` or -20 to 130 dB; `average` is 1 to 32 FFTs per row (default 4). `start` carries `units` (`dBFS`), `enbw_bins`, `gain` and `average`. A radio's `row` carries `overflows` and what was [lost](#lost-samples) |
+| `GET /api/spectrum` | the views running now, their pages and rows, and for a radio `overflows`, `lost_s`, `lost_since` and `lost_last` ([lost samples](monitoring.md#lost-samples)) |
 | `GET /api/gain`; `POST /api/gain/tune`, `/pin`, `/unpin`, `/forget`, `/policy`, `/cancel` | gain stages, stored settings per radio and band, tuning, pins and the auto-tune policy ([gain](gain.md)) |
 | `GET /api/calibration` | clock history and drift per radio, antenna ranking ([calibration](calibration.md)) |
 | `POST /api/calibration/measure`, `POST /api/calibration/apply` | measure DAB or a continuous carrier, apply a verified correction with station editing enabled |
@@ -1345,7 +1398,9 @@ pages open in a LAN browser cannot drive the dashboard.
 | `POST /api/autopilot/recover/{station}` | try a waiting station now |
 | `POST /api/alerts/test` | Automation panel test alert. Requires `--allow-edit` and configured targets. Shares the System page limit of one test per minute |
 | `GET /api/fleet` | this box and every paired one: state, health, radios, stations, newest decodes ([fleet.md](fleet.md)) |
-| `POST /api/fleet/boxes/{name}/stations/{station}/start`, `/stop` | start or stop a station on a paired box that allows it |
+| `POST /api/fleet/boxes/{name}/stations/{station}/start`, `/stop` | start or stop a station on a paired box that allows it; 409 for a station with a slash in its name, which only that box's own dashboard starts |
+| `POST /api/fleet/boxes/{name}/messages/keep`, `/stop` | keep a copy of a paired box's [message log](fleet.md#one-message-log) here, or stop (with `--allow-edit`) |
+| `GET /api/fleet/box/messages?source=&after=&at=&since=&limit=` | one page of this box's own message log, as another box asks for it; only with a key that may read it |
 | `GET /api/fleet/box`, `GET /api/fleet/box/places`, `POST /api/fleet/box/stations/{name}/start`, `/stop` | the same for this box alone, as others ask it, and where the senders are that it heard in the last hour. Opens with the dashboard's token or this box's [fleet key](fleet.md#who-trusts-whom); a key made without `--control` gets 403 on the last two |
 | `GET /api/system/qualification.json` | Download a hardware snapshot from memory. Available without editing. See [fields and limits](support-levels.md#hardware-snapshot). |
 | `GET /api/system/storage`, `/backups`, `/backups/plan?name=`, `/report`, `/biastee`, `/alerts`, `/host` | the [System page](#system-page): storage, archives, a restore dry run, the diagnostics report job, bias tee, alert targets, host checks |

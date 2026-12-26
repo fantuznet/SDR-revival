@@ -53,7 +53,8 @@ def _times(k: float) -> Callable[[float], float]:
     return lambda v: v * k
 
 
-# metric -> (label, unit, [(rtl_433 field, conversion to the unit)])
+# metric -> (label, unit, [(rtl_433 field, conversion to the unit)]), the names in
+# the decoders of rtl_433 23.11 and of its main branch in December 2026.
 METRICS: dict[str, tuple[str, str, list[tuple[str, Conv]]]] = {
     "temp": (
         "Temperature",
@@ -65,14 +66,24 @@ METRICS: dict[str, tuple[str, str, list[tuple[str, Conv]]]] = {
             ("temperature_1_F", _f2c),
             ("temperature_K", _k2c),
             ("temp_C", None),
+            ("temp1_C", None),
         ],
     ),
-    "temp2": ("Temperature 2", "°C", [("temperature_2_C", None), ("temperature_2_F", _f2c)]),
+    "temp2": (
+        "Temperature 2",
+        "°C",
+        [("temperature_2_C", None), ("temperature_2_F", _f2c), ("temp2_C", None)],
+    ),
     "humidity": ("Humidity", "%", [("humidity", None), ("humidity_1", None)]),
     "pressure": (
         "Pressure",
         "hPa",
-        [("pressure_hPa", None), ("pressure_kPa", _times(10)), ("pressure_PSI", _times(68.9476))],
+        [
+            ("pressure_hPa", None),
+            ("pressure_kPa", _times(10)),
+            ("pressure_PSI", _times(68.9476)),
+            ("pressure_psi", _times(68.9476)),
+        ],
     ),
     "wind": (
         "Wind",
@@ -81,6 +92,7 @@ METRICS: dict[str, tuple[str, str, list[tuple[str, Conv]]]] = {
             ("wind_avg_km_h", None),
             ("wind_avg_m_s", _times(3.6)),
             ("wind_avg_mi_h", _times(1.609344)),
+            ("wind_spd_km_h", None),
             ("wind_speed_km_h", None),
             ("wind_speed_m_s", _times(3.6)),
         ],
@@ -92,6 +104,7 @@ METRICS: dict[str, tuple[str, str, list[tuple[str, Conv]]]] = {
             ("wind_max_km_h", None),
             ("wind_max_m_s", _times(3.6)),
             ("wind_max_mi_h", _times(1.609344)),
+            ("wind_gust_km_h", None),
             ("gust_speed_km_h", None),
             ("gust_speed_m_s", _times(3.6)),
         ],
@@ -103,16 +116,34 @@ METRICS: dict[str, tuple[str, str, list[tuple[str, Conv]]]] = {
         "mm/h",
         [("rain_rate_mm_h", None), ("rain_rate_in_h", _times(25.4))],
     ),
-    "uv": ("UV index", "", [("uvi", None), ("uv", None)]),
-    "light": ("Light", "lux", [("light_lux", None), ("lux", None)]),
+    "uv": ("UV index", "", [("uvi", None), ("uv_index", None), ("uv", None)]),
+    "light": ("Light", "lux", [("light_lux", None), ("lux", None), ("light_klx", _times(1000))]),
     "moisture": ("Soil moisture", "%", [("moisture", None)]),
     "power": ("Power", "W", [("power_W", None), ("power0_W", None), ("power_kW", _times(1000))]),
-    "energy": ("Energy", "kWh", [("energy_kWh", None)]),
+    "energy": (
+        "Energy",
+        "kWh",
+        [
+            ("energy_kWh", None),
+            ("total_kWh", None),
+            ("cumulative_kWh", None),
+            ("reading_kWh", None),
+        ],
+    ),
     "current": ("Current", "A", [("current_A", None)]),
     "voltage": ("Voltage", "V", [("voltage_V", None)]),
     "co2": ("CO₂", "ppm", [("co2_ppm", None)]),
-    "pm25": ("PM2.5", "µg/m³", [("pm2_5_ug_m3", None)]),
-    "pm10": ("PM10", "µg/m³", [("pm10_ug_m3", None), ("pm10_0_ug_m3", None)]),
+    "pm25": ("PM2.5", "µg/m³", [("pm2_5_ug_m3", None), ("pm_2_5_ug_m3", None)]),
+    "pm10": (
+        "PM10",
+        "µg/m³",
+        [
+            ("pm10_ug_m3", None),
+            ("pm10_0_ug_m3", None),
+            ("pm_10_ug_m3", None),
+            ("estimated_pm10_0_ug_m3", None),
+        ],
+    ),
     "depth": ("Depth", "cm", [("depth_cm", None)]),
     "battery_v": ("Battery", "V", [("battery_V", None), ("battery_mV", _times(0.001))]),
     "rssi": ("RSSI", "dB", [("rssi", None)]),
@@ -135,6 +166,7 @@ NOT_READINGS = {
     "freq2",
     "noise",
     "battery_ok",
+    "battery_pct",
     "button",
     "sequence",
     "flags",
@@ -159,9 +191,10 @@ def sensor_key(data: dict) -> str:
     return "/".join(parts)
 
 
-def is_tpms(model: str) -> bool:
-    m = model.lower()
-    return any(w in m for w in TPMS_WORDS)
+def is_tpms(data: dict) -> bool:
+    """A tyre sensor. rtl_433 names it after the car ("Toyota") and says so in ``type``."""
+    text = f"{data.get('model', '')} {data.get('type', '')}".lower()
+    return any(w in text for w in TPMS_WORDS)
 
 
 def _num(v: Any) -> float | None:
@@ -188,15 +221,15 @@ def readings(data: dict) -> dict[str, float]:
 
 
 def battery(data: dict) -> str | None:
-    """ok / low / 40 % from battery_ok (rtl_433 sends 1, 0 or a 0..1 level)."""
-    if "battery_ok" not in data:
-        return None
-    v = _num(data["battery_ok"])
+    """ok / low / 40 % from battery_ok (rtl_433 sends 1, 0 or a 0..1 level) and battery_pct."""
+    v, percent = _num(data.get("battery_ok")), _num(data.get("battery_pct"))
+    if v == 0:
+        return "low"
+    if percent is not None:
+        return f"{min(100, max(0, round(percent)))} %"  # one sensor counts up to 255
     if v is None:
         return None
-    if v in (0.0, 1.0):
-        return "ok" if v else "low"
-    return f"{round(v * 100)} %"
+    return "ok" if v == 1 else f"{round(v * 100)} %"
 
 
 def extras(data: dict) -> dict[str, Any]:
@@ -288,7 +321,7 @@ def summarize(
                 "stations": sorted(s["stations"]),
                 "name": meta.get("name") or "",
                 "hidden": bool(meta.get("hidden")),
-                "tpms": is_tpms(s["model"]),
+                "tpms": is_tpms(data),
                 "readings": len(times),
                 "interval_s": round(statistics.median(gaps)) if gaps else None,
                 "battery": battery(data),

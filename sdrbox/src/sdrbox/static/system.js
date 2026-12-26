@@ -79,9 +79,19 @@
         ${u.path !== d.data_dir ? `<span class="muted">· measured on <code>${esc(u.path)}</code></span>` : ""}</div>
         ${low ? '<div class="small warn-text">Below the free-space goal.</div>' : ""}`]);
     } else rows.push(["Space", `<span class="err">${esc(d.usage_error || "unknown")}</span>`]);
+    // This box's own messages and their limit (sdrbox/logroom.py).
+    const m = d.messages, note = m && m.advice ? `<div class="note warn">Message log: ${esc(m.advice)}</div>` : "";
+    if (m) {
+      const pct = Math.round(m.bytes / m.limit * 100);
+      rows.push(["Message log", `<div role="meter" aria-label="Message log" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${Math.min(100, pct)}"
+          style="height:10px;border-radius:5px;background:var(--line);overflow:hidden;max-width:420px">
+          <div style="height:100%;width:${Math.min(100, pct)}%;background:var(${m.advice ? "--warn" : "--accent"})"></div></div>
+        <div class="small">${size(m.bytes)} of ${size(m.limit)} (${pct} %) for ${esc(m.count)} messages of this box${m.first ? `, the oldest from ${esc(when(m.first))}` : ""}
+        <span class="muted">· ${m.default ? "default limit" : "limit from the stations file"}</span></div>`]);
+    }
     const c = d.clean, w = d.wear;
     if (d.windows) {
-      sdrbox.patch($("sy-st"), `<table>${rows.map(([k, v]) => `<tr><th style="width:150px">${k}</th><td>${v}</td></tr>`).join("")}</table>`);
+      sdrbox.patch($("sy-st"), `<table>${rows.map(([k, v]) => `<tr><th style="width:150px">${k}</th><td>${v}</td></tr>`).join("")}</table>${note}`);
       return;
     }
     rows.push(["Last cleaner run", c ? `${esc(when(c.time))} <span class="muted small">(${esc(ago(c.time))})</span>${c.dry_run ? ' <span class="tag">dry run</span>' : ""}
@@ -89,7 +99,7 @@
         ${(c.still_low || []).length ? `<div class="small warn-text">Still low after cleaning: ${esc(c.still_low.join(", "))}</div>` : ""}`
       : '<span class="muted">No run yet. sdrbox-clean.timer runs it every hour.</span>']);
     rows.push(["System runs from", `${esc(w.media_name)}${w.flash ? ' <span class="tag warn">flash</span>' : ""} · offload to the data disk ${w.offload ? "on" : "off"}`]);
-    sdrbox.patch($("sy-st"), `<table>${rows.map(([k, v]) => `<tr><th style="width:150px">${k}</th><td>${v}</td></tr>`).join("")}</table>
+    sdrbox.patch($("sy-st"), `<table>${rows.map(([k, v]) => `<tr><th style="width:150px">${k}</th><td>${v}</td></tr>`).join("")}</table>${note}
       ${w.hints.map((h) => `<div class="note warn">${esc(h.check)}: ${esc(h.advice)}</div>`).join("")}
       <details style="margin-top:6px"><summary class="small">Flash wear report</summary><pre ${pre}>${esc(w.report)}</pre></details>`);
   });

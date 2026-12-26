@@ -1,5 +1,6 @@
 import json
 import subprocess
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -110,6 +111,7 @@ def test_extra_args_are_checked_on_full_command(monkeypatch):
         ({"command": "rx", "freq": "1M", "mode": "usb"}, "needs mode"),
         ({"command": "rx", "freq": "1M", "mode": "am", "events": "ft8"}, "events must be"),
         ({"command": "rx", "freq": "1M", "mode": "am", "source": "rtlsdr"}, "source must be"),
+        ({"command": "rx", "freq": "1M", "mode": "wbfm", "deemphasis": 60}, "50 or 75"),
         ({"command": "record", "freq": "1M", "format": "wav"}, "format must be"),
         ({"command": "multi"}, "needs receivers"),
         ({"command": "multi", "receivers": "r.toml", "source": "file:x"}, "not source"),
@@ -134,6 +136,39 @@ def test_rx_rtl():
     assert argv[argv.index("--squelch") + 1] == "-45"
     assert argv[argv.index("--out") + 1] == "null"
     assert argv[-2:] == ["--events", "signal"]
+
+
+def test_broadcast_sound_follows_the_country():
+    def tau(conf_sections, **kw):
+        fm = {"device": "d", "run": "sdrdsp", "command": "rx", "freq": "98.5M", "mode": "wbfm"}
+        conf = cfg.parse(
+            {
+                "devices": {"d": {"match": {"driver": "rtlsdr"}}},
+                "stations": {"s": {**fm, **kw}},
+                **conf_sections,
+            }
+        )
+        s = Manager(
+            conf, SimulatedBackend([{"driver": "rtlsdr", "serial": "00000001"}]), S
+        ).settings
+        argv = commands.build(conf.stations["s"], RTL, conf.devices["d"], s)
+        return argv[argv.index("--deemphasis") + 1] if "--deemphasis" in argv else None
+
+    assert tau({}) == tau({"licence": {"country": "CH"}}) == "50"
+    assert tau({"licence": {"country": "US"}}) == tau({"regions": ["US"]}) == "75"
+    assert tau({"regions": ["US"]}, deemphasis=50) == "50"
+    assert tau({"licence": {"country": "BR"}}) == "50"
+    assert tau({"regions": ["US"]}, mode="nbfm") is None  # narrow FM has no country
+
+
+def test_a_reload_takes_the_new_country():
+    st = {"device": "d", "run": "free"}
+    raw = {"devices": {"d": {"match": {"driver": "rtlsdr"}}}, "stations": {"s": st}}
+    m = Manager(cfg.parse(raw), SimulatedBackend([{"driver": "rtlsdr", "serial": "00000001"}]), S)
+    assert (m.settings.country, m.settings.deemphasis_us) == (None, 50)
+    m.reload(cfg.parse({**raw, "regions": ["US"]}))
+    assert (m.settings.country, m.settings.deemphasis_us) == ("US", 75)
+    assert m.settings.data_dir == S.data_dir
 
 
 def test_rx_airspy_spyverter_center_and_settings():
@@ -376,11 +411,15 @@ def test_invent_live():
     argv = commands.build(st, AIR, spec, S)
     assert argv[5:10] == ["invent", "live", "meteors", "airspy:serial=a74068c82f531693", "--leased"]
     assert "--freq" not in argv  # meteors listens on GRAVES by default
+    assert argv[argv.index("--country") + 1] == "ITU1"  # what the menu shows, wherever the box is
     assert argv[argv.index("--seconds") + 1] == "30"
     assert argv[argv.index("--gain") + 1] == "12"
     assert argv[argv.index("--setting") + 1].startswith("biastee=")
     assert argv[-2:] == ["--set", "snr=12"]
     assert commands.restarts(st) is True
+    # The experiment knows the frequencies of the country, or why there are none.
+    argv = commands.build(st, AIR, spec, replace(S, country="US"))
+    assert argv[argv.index("--country") + 1] == "US" and "--freq" not in argv
     st, spec = station(
         run="sdrdsp",
         command="invent",

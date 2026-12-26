@@ -199,9 +199,11 @@ it writes a stations file for the radios it finds, then enables the dashboard
 on port 8080. With no radio plugged in the dashboard starts all the same, with
 a **Find radios** button for later. To choose yourself (SpyVerter on the
 Airspy? XB-200 on the bladeRF? which RTL stick does ADS-B?), run
-`sudo sdrbox setup`; it shows the proposal and a diff and keeps a backup.
-With `--callsign HB9XYZ` or `--country US` it also writes your licence country
-and the regions to receive in.
+`sudo sdrbox setup`; it shows the proposal and a diff and keeps a backup. Run
+it again after you plug in another radio: it adds what is new and keeps what you
+wrote. With `--callsign HB9XYZ` or `--country US` it also writes your licence
+country and the regions to receive in. With a saved position it suggests the
+regions, and the neighbours near a border.
 Remove everything with `sudo apt purge sdr-box sdrbox sdrdsp`.
 
 The packages are architecture-independent, except
@@ -299,7 +301,7 @@ Detailed reference:
 | [docs/demo-site.md](docs/demo-site.md) | **Demo website**: replays of the dashboard, a TDOA hunt, ADS-B, a waterfall and the inventions on synthetic data; how it is built and published |
 | [docs/storage-and-profiles.md](docs/storage-and-profiles.md) | **External data disk and box profiles**: recordings and validation results on a disk labelled `SDRBOX-DATA`, profiles for RAM-only live boots, permanent installs and Pi cards, zram and live-session speed |
 | [docs/dashboard.md](docs/dashboard.md) | The dashboard: pages by theme (Overview, Decoders, Tracking, Spectrum & RF, Ham radio, Lab, Fleet, System, Map, Transmit), live view, job logs, editing stations, login token, API |
-| [docs/fleet.md](docs/fleet.md) | **Several boxes on one page** (`/fleet`): the PC and its Pi nodes with health, radios, stations and decodes; pairing with a code, what a node lets the main box do, TDOA recordings with a key that opens nothing else, what the other boxes hear on the map |
+| [docs/fleet.md](docs/fleet.md) | **Several boxes on one page** (`/fleet`): the PC and its Pi nodes with health, radios, stations and decodes; pairing with a code, what a node lets the main box do, TDOA recordings with a key that opens nothing else, what the other boxes hear on the map and, if both sides want it, in one message log |
 | [docs/traffic-map.md](docs/traffic-map.md) | **Map page** (`/map`): APRS, aircraft, ships, sensors, sondes, WSPR spots, satellites and receivers on one map, with trails, a time slider and replay |
 | [docs/transmit.md](docs/transmit.md) | **TX page** (`serve --allow-tx`): CW beacon, test tone, APRS, playback of your recordings from the HackRF or bladeRF; band allowlist, callsign ID, arm and confirm, STOP, audit log |
 | [docs/troubleshooting.md](docs/troubleshooting.md) | Symptoms and fixes for the first run on the radios; `sdrbox doctor` |
@@ -337,7 +339,7 @@ Detailed reference:
 | [docs/ham-info.md](docs/ham-info.md) | **Ham info** (`sdrdsp spacewx`, dashboard panel): solar flux, sunspots, Kp, flares, protons, NOAA scales and alerts, 3-day forecast, band outlook and MUF, grey line, aurora odds, satellite passes with optional SatNOGS downlinks, nearby repeaters with shift and tone from HearHam, the ÖVSV (Austria) and local directories, a scan list for CHIRP, HF beacons sending now (`sdrdsp beacons`), APRS and WSPR matches, local noise readings, and checked references (IARU R1 band plans, Swiss rules, SWPC) |
 | [docs/antenna-survey.md](docs/antenna-survey.md) | **Antenna survey**: coverage per antenna and direction from ADS-B, AIS and APRS positions, gaps, horizon, composite of all radios, before/after; noise check on ticked bands (satellite downlinks too) and a GPS sky view |
 | [docs/reception-3d.md](docs/reception-3d.md) | **3D reception map**: the space the antenna really covers over the terrain, every place a signal came from in the kept history, direct against bent or reflected per point, the land up to 200 km around by how a signal gets here and which bands should be open, live traffic, antenna positioning advice, what another height or place would bring, the best places nearby, a file for Google Earth, before/after an antenna change and over time |
-| [docs/rf-map.md](docs/rf-map.md) | **RF-pollution map** (`sdrdsp rfmap`): noisy and quiet places from OpenStreetMap, the transmitter registers of Switzerland, Austria, France, Italy, the UK, the USA and Canada, your own lists, OpenCelliD and WiFi counts, got from the panel; zoom, move and pick any spot; [automatic repeater overlays](docs/rf-map.md#find-nearby-repeaters-without-a-csv); measured points from a radio on a walk; quiet sites and TDOA node layouts |
+| [docs/rf-map.md](docs/rf-map.md) | **RF-pollution map** (`sdrdsp rfmap`): noisy and quiet places from OpenStreetMap, the transmitter registers of Switzerland, Austria, France, Italy, the UK, the USA and Canada (Australia: not tried on the real file yet), your own lists, OpenCelliD and WiFi counts, got from the panel; zoom, move and pick any spot; [automatic repeater overlays](docs/rf-map.md#find-nearby-repeaters-without-a-csv); measured points from a radio on a walk; quiet sites and TDOA node layouts |
 | [docs/ideas.md](docs/ideas.md) | Techniques from other SDR projects: what was taken, what is still open |
 | [docs/inventory.md](docs/inventory.md) | Inventory per item (serials, revisions, firmware, photos) and what is still to get |
 | [docs/gpu.md](docs/gpu.md) | **GPU acceleration** (Vulkan, optional): many channels from one stream through one shared FFT, on an old GTX 750, Intel/AMD graphics or a Pi 4; automatic CPU fallback |
@@ -349,11 +351,11 @@ Detailed reference:
 | [Shared capture](docs/shared-capture.md) and [edge IQ](docs/edge-iq.md) | Multiple receive channels on one radio or a fixed stream to a restricted SSH reader |
 | [Dashboard backups](docs/security.md#dashboard-backups) | Request a private snapshot from the System page and check it on the host |
 | [docs/maintenance.md](docs/maintenance.md) | **Unattended running**: `sdrbox clean` (disk space, file owners, hourly), alerts by ntfy, webhook or e-mail, recovery of failed stations and radios plugged in late, rules that react to decodes (alert, start a station), schedules that retry and refresh orbital elements, the sdrbox and Raspberry Pi watchdogs |
-| [docs/monitoring.md](docs/monitoring.md) | Dropped samples, USB errors, Prometheus `/metrics`, power-cycling a hung radio |
+| [docs/monitoring.md](docs/monitoring.md) | Lost samples and what they mean for each radio, USB errors, Prometheus `/metrics`, power-cycling a hung radio |
 | [docs/security.md](docs/security.md) | Firewall for the web ports (Docker-proof), logins, pinned OpenWebRX+ image, backups |
 | [SECURITY.md](SECURITY.md) | Supported security-fix policy and vulnerability reporting without publishing sensitive details |
-| [docs/regions.md](docs/regions.md) | Receiving in your country: CH, FR, IT, DE, AT, ES, GB and US built in, a band plan for each ITU region, several countries at once; what may be received; visiting prefixes |
-| [docs/countries.md](docs/countries.md) | **Rules by country** (`sdrdsp country`, dashboard panel): amateur bands, power, licence classes and visitors in the same eight countries; transmitting abroad as F/HB9XYZ; what changes across the next border; calling and emergency frequencies; add your own country |
+| [docs/regions.md](docs/regions.md) | Receiving in your country: CH, FR, IT, DE, AT, ES, GB and US built in, a band plan for each ITU region, several countries at once; which country counts (`regions:`, the position or the licence); what may be received; visiting prefixes |
+| [docs/countries.md](docs/countries.md) | **Rules by country** (`sdrdsp country`, dashboard panel): amateur bands, power, licence classes and visitors in 14 countries; transmitting abroad as F/HB9XYZ, in the USA with the call district; no transmitting while the GPS says another country; what changes across the next border; calling and emergency frequencies; add your own country |
 | [docs/hardware.md](docs/hardware.md) | The radios, the rest of the inventory (antennas, GPSDO, test gear), coverage chart, TX bench, USB layout, makers' links |
 | [docs/firmware.md](docs/firmware.md) | Firmware versions and recovery |
 | [docs/openwebrx-devices.md](docs/openwebrx-devices.md) | OpenWebRX+ device profiles |

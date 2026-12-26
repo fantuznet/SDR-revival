@@ -32,6 +32,10 @@ Third-party packets (`}`) are unwrapped once: the result is the inner
 packet with third_party: {from, path} for the station that relayed it, and
 the outer path decides via and digipeated.
 
+Dire Wolf prints a control character as <0x1c>. A Mic-E position is full of
+them (9 degrees east, a speed or a hundredth of a minute of zero), so they are
+turned back into characters first, as Dire Wolf's own tools do.
+
 Message contents are not kept (kind message only). Input is bounded:
 MAX_INFO characters of information field, MAX_PATH path elements.
 """
@@ -72,6 +76,8 @@ _ALT = re.compile(r"/A=(-\d{5}|\d{6})")
 _DAO = re.compile(r"!([Ww])([\x21-\x7b])([\x21-\x7b])!")
 _LOCATOR = re.compile(r"^([A-Ra-r]{2}\d{2}(?:[A-Xa-x]{2})?)$")
 _STATUS_LOCATOR = re.compile(r"^([A-Ra-r]{2}\d{2}(?:[A-Xa-x]{2})?)([/\\].)(?: (.*))?$", re.S)
+_PRINTED = re.compile(r"<0x([0-9a-f]{2})>")
+_CONTROL = re.compile(r"[\x00-\x1f\x7f]+")
 _TIMESTAMP = re.compile(r"^\d{6}[zh/]")
 _MIC_E_TYPES = "`'\x1c\x1d"
 
@@ -309,7 +315,7 @@ def mic_e(dest: str, info: str) -> dict | None:
         out["mic_e"] = "Unknown"
     else:
         out["mic_e"] = f"Custom-{7 - code}" if custom else _MIC_E_STD[code]
-    rest = info[9:]
+    rest = info[9:].rstrip("\r\n")  # some radios end the packet like a line
     lead = rest[:1]
     if lead in (">", "]", "`", "'"):
         rest = rest[1:]
@@ -439,6 +445,11 @@ def weather(text: str) -> dict:
 # -- the packet -----------------------------------------------------------
 
 
+def _comment(text: str) -> str:
+    """Free text for people: no control characters."""
+    return _CONTROL.sub(" ", text).strip()[:MAX_COMMENT]
+
+
 def _finish(out: dict, pos: dict) -> dict:
     """Merge a decoded position into the result: weather, altitude, comment, rounding."""
     _dao(pos)
@@ -450,9 +461,8 @@ def _finish(out: dict, pos: dict) -> dict:
     alt = _ALT.search(rest)
     if alt and "alt_m" not in pos:
         pos["alt_m"] = int(alt[1]) * FT_TO_M
-    rest = _ALT.sub("", rest, count=1).strip()
-    if rest:
-        pos["comment"] = rest[:MAX_COMMENT]
+    if comment := _comment(_ALT.sub("", rest, count=1)):
+        pos["comment"] = comment
     pos["lat"], pos["lon"] = round(pos["lat"], 6), round(pos["lon"], 6)
     for k in ("speed_kmh", "alt_m", "range_km"):
         if k in pos:
@@ -477,6 +487,8 @@ def parse(src: str, dst: str, path: list[str], info: str, _depth: int = 0) -> di
     """One APRS packet (source, destination, path, information field) to a dict."""
     path = [str(p) for p in path[:MAX_PATH]]
     out: dict[str, Any] = {"from": src, "to": dst, "path": path, **path_info(path)}
+    if "<0x" in info:
+        info = _PRINTED.sub(lambda m: chr(int(m[1], 16)), info[: 6 * MAX_INFO])
     info = info[:MAX_INFO]
     if not info:
         return out | {"kind": "empty"}
@@ -534,8 +546,8 @@ def parse(src: str, dst: str, path: list[str], info: str, _depth: int = 0) -> di
             return out | {"kind": "unknown"}
         res = out | {"kind": "position", "lat": round(ll[0], 6), "lon": round(ll[1], 6)}
         res["locator"] = loc[0]
-        if loc[1].strip():
-            res["comment"] = loc[1].strip()[:MAX_COMMENT]
+        if comment := _comment(loc[1]):
+            res["comment"] = comment
         return res
     if t == "_":  # positionless weather: MDHM timestamp, then c s g t ...
         if len(body) < 8 or not body[:8].isdigit():
@@ -553,8 +565,8 @@ def parse(src: str, dst: str, path: list[str], info: str, _depth: int = 0) -> di
                 out["symbol"] = loc[2]
                 text = loc[3] or ""
         out["kind"] = "status"
-        if text.strip():
-            out["comment"] = text.strip()[:MAX_COMMENT]
+        if comment := _comment(text):
+            out["comment"] = comment
         return out
     if t == ":":
         if (
@@ -602,7 +614,7 @@ def parse_line(line: str) -> dict | None:
     line = line.strip()
     if line.startswith("["):  # Dire Wolf's channel and time prefix: "[0.3] "
         line = line.split("]", 1)[-1].lstrip()
-    m = HEADER.match(line[: MAX_INFO + 120])
+    m = HEADER.match(line[: 6 * MAX_INFO + 120])  # as printed: see parse()
     if not m:
         return None
     return parse(m[1], m[2], [p for p in m[3].split(",") if p], m[4])

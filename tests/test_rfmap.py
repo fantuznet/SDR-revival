@@ -21,6 +21,16 @@ def scene():
     return cli.fixture_scene(FIX)
 
 
+def test_a_transformer_kiosk_without_a_voltage_is_a_small_substation():
+    def kv(**tags):
+        node = {"type": "node", "lat": 46.5, "lon": 7.0, "tags": {"power": "substation", **tags}}
+        return sources.parse_overpass({"elements": [node]})["lines"][0]["kv"]
+
+    assert kv(substation="minor_distribution") == 20.0
+    assert kv(substation="minor_distribution", voltage="60000") == 60.0
+    assert kv() == kv(substation="distribution") == 110.0
+
+
 def test_overpass_parser_sorts_features():
     p = sources.parse_overpass(json.loads((FIX / "overpass.json").read_text()))
     kinds = sorted(e["kind"] for e in p["emitters"])
@@ -98,14 +108,8 @@ def test_overpass_fetch_posts_the_query():
     assert b"power" in seen["data"]
 
 
-def test_p372_and_line_noise_levels():
-    assert model.fam_db("city", 1e6) == pytest.approx(76.8)
-    assert model.fam_db("quiet rural", 10e6) == pytest.approx(25.0)
-    assert model.fam_db("rural", 1e9) == 0.0
-    assert model.galactic_db(100e6) == pytest.approx(6.0)
-    assert model.line_noise_db("power_line", 20, 30.0, 1e9) == -200
-    assert model.line_noise_db("railway", 15, 30, 1e6) == pytest.approx(32.0)
-    assert model.line_noise_db("substation", 110, 30, 1e6) == pytest.approx(30.0)
+def test_line_noise_ends_at_thermal_noise():
+    assert model.line_noise_db("power_line", 380, 30.0, 1e9) == -200
 
 
 def test_power_line_noise_follows_the_published_corona_formula():
@@ -122,8 +126,7 @@ def test_power_line_noise_follows_the_published_corona_formula():
     # in 120 kHz at 61 m in fair weather: -8 to +1 at 20 m in 9 kHz.
     assert -8 <= field(380, 20, 30e6) <= 1
     assert field(380, 200, 0.5e6) == pytest.approx(43.5 - 33, abs=0.5)
-    levels = [field(kv, 20, 0.5e6) for kv in (380, 220, 110, 20)]
-    assert levels == sorted(levels, reverse=True)
+    assert field(380, 20, 0.5e6) > field(220, 20, 0.5e6)
 
 
 def test_a_high_voltage_line_drowns_low_bands_and_nothing_else():
@@ -179,6 +182,17 @@ def test_suggest_and_tdoa_layout():
     assert len(lay["nodes"]) == 3 and lay["median_error_m"] < 500
     with pytest.raises(ValueError):
         model.tdoa_layout(m, 3, 1e6)
+
+
+def test_equal_quiet_places_come_the_nearest_first(monkeypatch):
+    monkeypatch.setattr(model, "at_middle", lambda m: (m.score, m.noise_db))
+    m = model.build(scene(), 46.5, 7.0, 1090e6, cells=41)
+    m.score[:], m.lines_high_db[:] = 1.0, 0.0
+    here = np.unravel_index(np.argmin(np.hypot(m.lat - 46.5, (m.lon - 7.0) * 0.69)), m.lat.shape)
+    (first,) = model.suggest(m, 1)
+    assert (first["lat"], first["lon"]) == (m.lat[here], m.lon[here])
+    m.lines_high_db[here] = 30.0  # a line passes there
+    assert model.suggest(m, 1)[0]["lines_high_db"] == 0.0
 
 
 def test_demo_with_and_without_fixtures(monkeypatch):

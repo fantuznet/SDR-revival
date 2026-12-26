@@ -46,6 +46,18 @@ def _recording(folder: Path, name="rec"):
     (folder / f"{name}.sigmf-data").write_bytes(noise.tobytes())
 
 
+def test_catalogue_follows_the_country(tmp_path):
+    settings = SimpleNamespace(data_dir=tmp_path / "data", location=None, country=None)
+    ext = invent.make_extension(SimpleNamespace(), None, SimpleNamespace(settings=settings))
+
+    def live(name):
+        return next(i["live"] for i in ext.catalogue()["inventions"] if i["name"] == name)
+
+    assert live("aprs")["freq"] == 144.8e6 and not live("pmr446")["absent"]
+    settings.country = "US"  # `regions:` changed and was read again
+    assert live("aprs")["freq"] == 144.39e6 and "FRS and GMRS" in live("pmr446")["absent"]
+
+
 def test_catalogue_demo_and_cache(tmp_path):
     ext, c = _app(invent, tmp_path)
     cat = c.get("/api/invent").json()

@@ -19,10 +19,13 @@ from pathlib import Path
 from .processio import bounded_run
 
 TIMEOUT_S = 20.0
-MAX_BYTES = 1 << 20
+# iw writes up to 12 kB about a network with everything WiFi 7 can announce, and
+# the kernel keeps up to 1000 networks.
+MAX_BYTES = 16 << 20
 # NetworkManager's reasons not to look again that mean it has just done so.
 JUST_LOOKED = re.compile(r"(?i)previous scan|already scanning")
 _ADDRESS = "[0-9A-Fa-f]{2}(?::[0-9A-Fa-f]{2}){5}"
+BANDS = (("2.4", 2400, 2500), ("5", 4900, 5925), ("6", 5925, 7125))  # GHz, and MHz from and to
 
 
 class WifiError(Exception):
@@ -68,8 +71,30 @@ class Counter:
         failed = result.returncode or result.error or result.timed_out
         return not failed, result.stdout, getattr(result, "stderr", "") or ""
 
+    def _bands(self, cards: list[str]) -> list[str]:
+        """The bands these cards can hear, in GHz: a network on another one is not counted.
+
+        Empty when nothing tells. Channels that the country's rules close do not count."""
+        heard = set()
+        for card in cards:
+            if iw := self._which("iw"):
+                _, text, _ = self._ask(iw, "dev", card, "info")
+                if phy := re.search(r"(?m)^\s*wiphy (\d+)$", text):
+                    _, text, _ = self._ask(iw, f"phy#{phy[1]}", "info")
+                    for mhz in re.findall(r"(?m)^\s*\* (\d+)(?:\.\d+)? MHz(?!.*disabled)", text):
+                        heard |= {name for name, low, high in BANDS if low <= int(mhz) < high}
+                    continue
+            if nmcli := self._which("nmcli"):
+                show = ("-t", "-f", "WIFI-PROPERTIES", "device", "show", card)
+                _, text, _ = self._ask(nmcli, *show)
+                found = re.findall(r"(?m)^WIFI-PROPERTIES\.(\d)GHZ:yes$", text)
+                heard |= {"2.4" if band == "2" else band for band in found}
+        return [name for name, _, _ in BANDS if name in heard]
+
     def _lists(self):
-        """(tool, the addresses it lists, whether the card heard them just now), the best first."""
+        """(tool, the addresses it lists, whether the card heard them just now, the cards
+        asked), the best first."""
+        cards = self._cards()
         if nmcli := self._which("nmcli"):
             # `list --rescan yes` shows the old list, and calls it a success, when
             # this user may not have the card look again: so ask for that first.
@@ -79,9 +104,14 @@ class Counter:
             show = ("-t", "-f", "BSSID", "device", "wifi", "list", "--rescan", again)
             worked, text, _ = self._ask(nmcli, *show)
             if worked:  # terse output escapes the colons inside a field
-                yield "nmcli", re.findall(rf"(?m)^{_ADDRESS}", text.replace("\\:", ":")), fresh
+                yield (
+                    "nmcli",
+                    re.findall(rf"(?m)^{_ADDRESS}", text.replace("\\:", ":")),
+                    fresh,
+                    cards,
+                )
         if iw := self._which("iw"):
-            for card in self._cards():
+            for card in cards:
                 fresh, text, _ = self._ask(iw, "dev", card, "scan")  # as root only
                 worked = fresh
                 if not fresh:
@@ -90,20 +120,23 @@ class Counter:
                     # heard. Only the one the card is connected to stays.
                     fresh = re.search(rf"(?m)^BSS {_ADDRESS}(?!.*associated)", text) is not None
                 if worked:
-                    yield "iw", re.findall(rf"(?m)^BSS ({_ADDRESS})", text), fresh
+                    yield "iw", re.findall(rf"(?m)^BSS ({_ADDRESS})", text), fresh, [card]
 
     def count(self) -> dict:
-        """{"networks", "tool", "fresh": False when it is the card's last list}"""
+        """{"networks", "tool", "fresh": False when it is the card's last list,
+        "bands": what the card can hear, if known}"""
         if why := self.unavailable():
             raise WifiError(why)
         if not self._counting.acquire(blocking=False):
             raise WifiError("a count is under way: wait for it")
         old = False
         try:
-            for tool, addresses, fresh in self._lists():
+            for tool, addresses, fresh, cards in self._lists():
                 heard = {a.lower() for a in addresses}
                 if fresh or len(heard) > 1:
-                    return {"networks": len(heard), "tool": tool, "fresh": fresh}
+                    count = {"networks": len(heard), "tool": tool, "fresh": fresh}
+                    bands = self._bands(cards)
+                    return {**count, "bands": bands} if bands else count
                 old = True  # nothing, or only the network the card is connected to
         finally:
             self._counting.release()

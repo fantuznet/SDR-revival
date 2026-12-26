@@ -1,7 +1,8 @@
 """APRS: positions, weather stations and digipeater paths on 144.800 MHz.
 
 APRS is the amateur radio packet network: cars, hikers, balloons, weather
-stations and digipeaters send short AX.25 packets on 144.800 MHz (Europe)
+stations and digipeaters send short AX.25 packets on 144.800 MHz (Europe;
+144.390 MHz in North America, others elsewhere: `sdrdsp invent show aprs`)
 with position, course, altitude and weather. The box decodes them with
 Dire Wolf; this module reads Dire Wolf's TNC2 lines
 (`HB9XYZ-9>APRS,WIDE1-1:!4700.00N/00800.00E>comment`) with the shared

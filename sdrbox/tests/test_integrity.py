@@ -176,6 +176,76 @@ def test_old_database_is_upgraded_in_place(tmp_path):
     assert db_check(db) == "ok"
 
 
+# What sdrbox 0.23 does with the file: it knows nothing of other boxes (fleetlog.py).
+SDRBOX_0_23 = """
+CREATE TABLE IF NOT EXISTS messages (id INTEGER PRIMARY KEY, ts REAL NOT NULL,
+    station TEXT NOT NULL, kind TEXT NOT NULL, ident TEXT, label TEXT, text TEXT NOT NULL,
+    data TEXT NOT NULL);
+CREATE INDEX IF NOT EXISTS messages_ts ON messages(ts);
+CREATE INDEX IF NOT EXISTS messages_run ON messages(run_id, ts);
+CREATE VIRTUAL TABLE IF NOT EXISTS messages_fts USING fts5(text, tokenize='unicode61');
+BEGIN;
+INSERT INTO messages(ts, station, kind, ident, label, text, data, run_id)
+    VALUES (1.8e9, 'aprs', 'aprs', 'N0CALL', NULL, 'written by 0.23', '{}', NULL);
+INSERT INTO messages_fts(rowid, text) VALUES (last_insert_rowid(), 'written by 0.23');
+DELETE FROM messages_fts WHERE rowid IN (SELECT id FROM messages WHERE ts < 1e9);
+DELETE FROM messages WHERE ts < 1e9;
+COMMIT;
+"""
+
+
+def test_an_older_version_reads_a_database_with_other_boxes(tmp_path):
+    """Back to an older sdrbox and forward again: that one sees and counts only what
+    this box received, and what it left alone is still whole."""
+    db = tmp_path / "m.db"
+    s = store.Store(db)
+    s.add("aprs", {"text": "too old"}, 0.5e9)
+    s.add("aprs", {"text": "own"}, 1.7e9)
+    row = {"time": 1.8e9, "station": "far", "kind": "aprs", "ident": "X", "label": None}
+    s.add_from_box(
+        "attic", [{**row, "data": {"text": f"far {i}"}} for i in range(3)], "d", 9, 1.8e9
+    )
+    s.close()
+    con = sqlite3.connect(db)
+    if not s.fts:
+        pytest.skip("no FTS5")
+    columns = [r[1] for r in con.execute("PRAGMA table_info(messages)")]
+    assert columns == ["id", "ts", "station", "kind", "ident", "label", "text", "data", "run_id"]
+    con.executescript(SDRBOX_0_23)
+    assert con.execute("SELECT count(*), max(station) FROM messages").fetchone() == (2, "aprs")
+    con.close()
+    assert db_check(db) == "ok"
+    s = store.Store(db)
+    try:
+        assert s.count() == 2 and index_matches(s)
+        assert s.search(q="far", box="attic")["total"] == 3 == s.boxes()["attic"]["count"]
+        assert s.box_cursor("attic") == ("d", 9, 1.8e9)
+    finally:
+        s.close()
+
+
+def test_an_older_database_gains_the_tables_of_other_boxes(tmp_path):
+    db = tmp_path / "old.db"
+    con = sqlite3.connect(db)
+    con.executescript(
+        "CREATE TABLE messages (id INTEGER PRIMARY KEY, ts REAL NOT NULL, station TEXT NOT NULL,"
+        " kind TEXT NOT NULL, ident TEXT, label TEXT, text TEXT NOT NULL, data TEXT NOT NULL,"
+        " run_id INTEGER);"
+        "INSERT INTO messages(ts, station, kind, text, data) VALUES (1e9, 'a', 'aprs', 'x', '{}');"
+    )
+    con.close()
+    first, second = store.Store(db), store.Store(db)  # the service and a command at once
+    try:
+        page = first.follow("", 0, None, 0.0, 10)
+        assert page["source"] and page["source"] == second.follow("", 0, None, 0.0, 10)["source"]
+        assert len(page["rows"]) == 1 and first.boxes() == {}
+        assert first.search(box=store.ALL_BOXES)["total"] == 1
+    finally:
+        first.close()
+        second.close()
+    assert db_check(db) == "ok"
+
+
 def test_dangling_runs_are_closed_after_a_crash(tmp_path):
     s = store.Store(tmp_path / "m.db")
     run = s.start_run("live", "aprs", "rtlsdr:1", {})

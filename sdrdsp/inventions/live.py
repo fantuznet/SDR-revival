@@ -119,7 +119,8 @@ LIVE: dict[str, Live] = {
         98e6,
         2.4e6,
         3,
-        hint="a slice of the FM band, 87.5-108 MHz (--rate 10M or 20M sees more of it)",
+        hint="a slice of the FM band, 87.5-108 MHz, in Japan and Brazil from 76 MHz "
+        "(--rate 10M or 20M sees more of it)",
         centred=True,
     ),
     "doppler-pass": Live(
@@ -251,8 +252,11 @@ LIVE: dict[str, Live] = {
 }
 
 
-def plan(name: str) -> Live:
-    return LIVE.get(name, Live(None, why="no live input defined"))
+def plan(name: str, country: str | None = None) -> Live:
+    """How it runs live; country: with the frequency used there (local.py)."""
+    from .local import adapt
+
+    return adapt(name, LIVE.get(name, Live(None, why="no live input defined")), country)
 
 
 # -- which radio can feed which invention -------------------------------------
@@ -288,14 +292,17 @@ def radio_check(
     settings: dict | None = None,
     freq: float | None = None,
     span: tuple[float, float] | None = None,
+    country: str | None = None,
 ) -> str | None:
     """Why this radio cannot run the invention live, or None when it can.
 
-    A hardware limit only (range, channels, a decoder that does not exist
-    here); a missing program is reported when the run starts."""
+    A hardware limit (range, channels, a decoder that does not exist here), or
+    a country where there is nothing to hear, unless freq or span is given. A
+    missing program is reported when the run starts."""
     from ..devices import DEVICES
+    from .local import absent
 
-    lv = plan(name)
+    lv = plan(name, country)
     if driver not in DEVICES:
         return f"sdrdsp has no source for {driver}"
     if lv.radio_why:
@@ -304,6 +311,8 @@ def radio_check(
         return lv.why
     if lv.kind == "lines" and not lv.feed:
         return f"reads {lv.hint}, not a radio"
+    if freq is None and span is None and (why := absent(name, country)):
+        return why
     dev = DEVICES[driver]
     rs = radio_ranges(driver, upconverter, settings)
     reach = ", ".join(f"{_mhz(lo)}-{_mhz(hi)}" for lo, hi in rs)
@@ -415,7 +424,13 @@ def file_blocks(
 
 
 def radio_blocks(
-    spec, freq: float, rate: float | None, seconds: float, hw: dict, lv: Live | None = None
+    spec,
+    freq: float,
+    rate: float | None,
+    seconds: float,
+    hw: dict,
+    lv: Live | None = None,
+    lost: dict | None = None,
 ) -> Iterator[tuple[np.ndarray, float, float]]:  # pragma: no cover - needs a radio
     """Continuous IQ from a radio (GNU Radio + SoapySDR), handed over in blocks."""
     from ..sources import open_source
@@ -440,7 +455,7 @@ def radio_blocks(
     if spec.kind != "airspy" and not lv.centred:
         off = hw["rate"] / 4 if wide else DC_OFFSET_HZ
     src = open_source(spec, freq=freq + off, **hw)
-    yield from iq_blocks(src, freq, rate, seconds, lv.max_samples, lv.align)
+    yield from iq_blocks(src, freq, rate, seconds, lv.max_samples, lv.align, lost=lost)
 
 
 def iq_blocks(
@@ -453,6 +468,7 @@ def iq_blocks(
     drop: bool = True,
     clock: Callable[[], float] = time.time,
     name: str = "invent live",
+    lost: dict | None = None,
 ) -> Iterator[tuple[np.ndarray, float, float]]:
     """Blocks of IQ from an open source (sources.SourceInfo): a radio, or in
     tests a SigMF file played through the very same channelizer and collector.
@@ -460,15 +476,22 @@ def iq_blocks(
     rate None: the source's own rate (wideband); else `freq` is cut out and
     brought to `rate`. max_samples: keep at most this many per block, spread
     evenly over it. align: start the first block on a multiple of `align`
-    seconds of wall-clock time. drop: lose a block when the analysis is
-    slower than the radio (live), else wait (a recording)."""
+    seconds of wall-clock time. drop: leave a block out when the analysis is
+    slower than the radio (live), else wait (a recording). lost: filled with
+    what the radio lost so far (streamloss.Loss.counts), and with the number of
+    `blocks_left_out`."""
     import queue
 
     from gnuradio import gr
 
     from ..chains import Channelizer
+    from ..sources import watch_losses
 
     tb = gr.top_block(f"sdrdsp {name}")
+    watch = watch_losses(tb, src)
+    lost = {} if lost is None else lost
+    if drop:
+        lost["blocks_left_out"] = 0
     last, out_rate = src.block, src.sample_rate
     if rate and (rate < src.sample_rate or abs(freq - src.center) > 1):
         ch = Channelizer(src.sample_rate, freq - src.center, rate, rate * 0.4)
@@ -487,10 +510,17 @@ def iq_blocks(
             self.seen = 0  # samples of this block that went by
             self.kept = 0
             self.skip = -1  # samples to drop before the first block (align)
+            self.look = self.tell = 0.0  # when to look for lost samples, and tell, again
 
         def work(self, input_items, output_items):
             x = input_items[0]
             took = len(x)
+            if watch and (now := time.monotonic()) >= self.look:
+                self.look = now + 0.1
+                watch.tick(tell=now >= self.tell)
+                if now >= self.tell:
+                    self.tell = now + 1.0
+                lost.update(watch.loss.counts())
             if self.skip < 0:
                 self.skip = int(((align - clock() % align) % align) * out_rate) if align else 0
             if self.skip:
@@ -512,8 +542,10 @@ def iq_blocks(
                         try:
                             q.put_nowait(whole)
                         except queue.Full:  # the analysis is slower than the radio
+                            lost["blocks_left_out"] += 1
                             print(
-                                f"{name}: analysis too slow, a block was dropped",
+                                f"{name}: analysis too slow, a block was left out "
+                                f"({lost['blocks_left_out']} so far)",
                                 file=sys.stderr,
                             )
                     else:
@@ -610,8 +642,13 @@ def run_iq(
     max_blocks: int = 0,
     tx_check: Callable[[float], str | None] = lambda f: None,
     emit: Callable[[dict], None] = _emit,
+    lost: dict | None = None,
 ) -> int:
+    """lost: what is missing since the start, told with every update (iq_blocks)."""
     from .. import sigmf_io
+
+    def tell(block: int, **more) -> None:
+        emit({"event": "invent", "name": name, "block": block, **(lost or {}), **more})
 
     count = 0
     memory: dict = {}  # what an experiment keeps from block to block
@@ -621,27 +658,16 @@ def run_iq(
             t = time.time()
             why = tx_check(centre)
             if why:
-                emit({"event": "invent", "name": name, "block": i, "state": "paused", "why": why})
+                tell(i, state="paused", why=why)
                 continue
             base = Path(tmp) / f"block{i % 2}"
             meta = sigmf_io.write_samples(base, x, rate, centre, description=f"{name} live")
             try:
                 res = module.run(str(meta), {"t0": t - len(x) / rate, **opts, "memory": memory})
             except Exception as exc:  # one bad block must not end a night's watch
-                emit({"event": "invent", "name": name, "block": i, "error": str(exc)})
+                tell(i, error=str(exc))
                 continue
-            emit(
-                {
-                    "event": "invent",
-                    "name": name,
-                    "block": i,
-                    "t": t,
-                    "freq": centre,
-                    "rate": rate,
-                    "seconds": len(x) / rate,
-                    "result": res,
-                }
-            )
+            tell(i, t=t, freq=centre, rate=rate, seconds=len(x) / rate, result=res)
             for line in decodes(res) if decodes else ():
                 emit(line)  # a message of its own: the store, the map and the feed read it
             count += 1
@@ -729,6 +755,8 @@ def verbose_emit(obj: dict, out=None) -> None:
         elif isinstance(v, list):
             bits.append(f"{k}: {len(v)}")
     took = f" ({obj['seconds']:.0f} s of IQ)" if obj.get("seconds") else ""
+    if obj.get("blocks_left_out"):
+        took += f" ({obj['blocks_left_out']} blocks left out so far, the analysis is too slow)"
     print(f"{obj['name']} {what} {n}{took}: {', '.join(bits[:10]) or 'no numbers'}", file=out)
 
 
@@ -783,6 +811,13 @@ def _lease_ok(spec, args, url: str) -> bool:
     return True
 
 
+def _country(args) -> str | None:
+    """--country, else the one the box's settings name (localbands.here)."""
+    from ..localbands import here
+
+    return here(getattr(args, "country", None))
+
+
 def _cannot(name: str, spec, why: str) -> int:
     from . import guide
 
@@ -791,6 +826,20 @@ def _cannot(name: str, spec, why: str) -> int:
     if how:
         print(f"  input it takes instead: {how}", file=sys.stderr)
     return 2
+
+
+def _say_where(name: str, lv: Live, country: str | None) -> None:
+    """One line when the country changed what is listened to, or nobody knows."""
+    from . import local
+
+    if (usual := plan(name).freq) != lv.freq and lv.freq:
+        print(
+            f"{name}: {_mhz(lv.freq)} in {local.place(country)} (Europe: {_mhz(usual or 0)}); "
+            "--freq for another",
+            file=sys.stderr,
+        )
+    if note := local.doubt(name, country):
+        print(f"{name}: {note}", file=sys.stderr)
 
 
 def _text_lines(name: str, lv: Live, source: str | None, url: str):
@@ -862,7 +911,12 @@ def cmd_live(args, reg: dict, opts: dict) -> int:
     if name not in reg:
         print(guide.unknown(name, reg), file=sys.stderr)
         return 2
-    lv = plan(name)
+    try:
+        country = _country(args)
+    except ValueError as exc:
+        print(f"--country: {exc}", file=sys.stderr)
+        return 2
+    lv = plan(name, country)
     if lv.kind is None:
         print(f"{name} has no live input: {lv.why}.", file=sys.stderr)
         how = guide.GET.get(name)
@@ -879,6 +933,7 @@ def cmd_live(args, reg: dict, opts: dict) -> int:
     spec = _spec_or_none(source)
     if spec is not None and spec.kind != "file":
         from ..units import parse_hz
+        from .local import absent
 
         hw = _hw(args)
         freq = parse_hz(args.freq) if args.freq else None
@@ -886,9 +941,14 @@ def cmd_live(args, reg: dict, opts: dict) -> int:
         if getattr(args, "span", None):
             a, _, b = args.span.partition(":")
             span = (parse_hz(a), parse_hz(b))
-        why = radio_check(name, spec.kind, hw["upconverter"], hw["settings"], freq, span)
+        why = radio_check(name, spec.kind, hw["upconverter"], hw["settings"], freq, span, country)
+        if why and why == absent(name, country):
+            print(f"{name}: {why}.", file=sys.stderr)
+            return 2
         if why:
             return _cannot(name, spec, why)
+        if freq is None and span is None:
+            _say_where(name, lv, country)
     text = lv.kind == "lines" or (lv.text and spec is None)
     if text:
         if lv.kind != "lines":  # an IQ one fed its decoder's text (wspr: ALL_WSPR.TXT)
@@ -943,6 +1003,7 @@ def cmd_live(args, reg: dict, opts: dict) -> int:
         print("  radios attached here: sdrdsp devices", file=sys.stderr)
         return 2
     seconds = args.seconds or lv.seconds
+    lost: dict = {}
     if spec.kind == "file":
         blocks = file_blocks(spec.args, seconds, realtime=args.realtime)
         tx_check = lambda f: None  # noqa: E731 - a recording cannot be hurt by TX
@@ -950,7 +1011,7 @@ def cmd_live(args, reg: dict, opts: dict) -> int:
         freq = parse_hz(args.freq) if args.freq else lv.freq
         if freq is None:
             print(f"{name} live needs --freq: {lv.hint}", file=sys.stderr)
-            for f, what in guide.FREQS.get(name, []):
+            for f, what in guide.freqs(name, country):
                 print(f"  --freq {guide._mhz(f)}   {what}", file=sys.stderr)
             return 2
         if not _lease_ok(spec, args, url):
@@ -959,14 +1020,14 @@ def cmd_live(args, reg: dict, opts: dict) -> int:
         hw = _hw(args)
         if rate and rate >= 1e6:
             hw["rate"], rate = rate, None  # wideband (hydrogen): the radio's own rate
-        blocks = radio_blocks(spec, freq, rate, seconds, hw, lv)
+        blocks = radio_blocks(spec, freq, rate, seconds, hw, lv, lost)
 
         def tx_check(f, kind=spec.kind):
             return tx_blocks(_get(url, "/api/tx"), kind, f)
 
     if spec.kind == "file":
         try:
-            info, warns = guide.check_input(name, spec.args)
+            info, warns = guide.check_input(name, spec.args, country)
         except guide.InputError as exc:
             print(f"cannot replay: {exc}", file=sys.stderr)
             return 2
@@ -981,7 +1042,7 @@ def cmd_live(args, reg: dict, opts: dict) -> int:
     elif verbose:
         print(f"{name}: {seconds:g} s blocks; one line per block below", file=sys.stderr)
     try:
-        n = run_iq(name, module, blocks, opts, args.blocks, tx_check, emit=emit)
+        n = run_iq(name, module, blocks, opts, args.blocks, tx_check, emit=emit, lost=lost)
     except ImportError as exc:  # pragma: no cover - depends on the machine
         print(
             f"cannot open the radio: {exc}. Live radio input needs GNU Radio and SoapySDR "
@@ -1008,6 +1069,12 @@ def cmd_live(args, reg: dict, opts: dict) -> int:
 def add_arguments(p) -> None:
     g = p.add_argument_group("live (sdrdsp invent live NAME SOURCE)")
     g.add_argument("--freq", help="radio frequency for IQ experiments (default per experiment)")
+    g.add_argument(
+        "--country",
+        metavar="CODE",
+        help="ISO code whose frequencies count, also for list, show and live-list (default: "
+        "regions:, the position or licence: in the stations file, else Europe)",
+    )
     g.add_argument("--rate", help="analysis sample rate (default per experiment)")
     g.add_argument("--seconds", type=float, help="IQ block length (default per experiment)")
     g.add_argument("--blocks", type=int, default=0, help="stop after N IQ blocks (0: run on)")

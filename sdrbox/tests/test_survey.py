@@ -195,6 +195,14 @@ def test_ships_only_over_water_are_not_a_blocked_antenna():
     assert "directional" not in text and "For AIS, height is range" in text
 
 
+def test_an_older_mic_e_packet_is_read_again():
+    """Stored before sdrbox knew how Dire Wolf prints control characters: 132 degrees, not 9."""
+    frame = {"src": "HB9XAA", "dst": "T5PPV0", "path": ["WIDE1-1"], "lat": 45.01, "lon": 132.55}
+    frame["info"] = "`<0x7f>\\+l;D>/<0x0a>"
+    pos = coverage.position("aprs", frame)
+    assert (pos["lat"], round(pos["lon"], 3), pos["direct"]) == (45.01, 9.069, True)
+
+
 def test_digipeated_aprs_left_out():
     items = [
         _item("aprs", "aprs", {"lat": 46.0, "lon": 7.0, "path": ["HB9W*"]}),

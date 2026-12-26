@@ -6,15 +6,12 @@ import json
 import sqlite3
 import sys
 import time
-from pathlib import Path
 from types import SimpleNamespace
 
 import numpy as np
 import pytest
 from hypothesis import given
 from hypothesis import strategies as st
-
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from sdrdsp import sigmf_io
 from sdrdsp.__main__ import main
@@ -808,7 +805,7 @@ def test_gadget_guard_precedes_device_and_covers_lo(monkeypatch, refuse):
     with pytest.raises(
         GadgetError if refuse else OSError, match="busy" if refuse else "cannot open"
     ):
-        txpath.transmit(args, np.zeros(1), p)
+        txpath.transmit(args, np.zeros(1), p, None)
     assert events == [("begin", p.freq, "hackrf", (144.045e6, 144.15e6))] + (
         [] if refuse else ["open", "end"]
     )

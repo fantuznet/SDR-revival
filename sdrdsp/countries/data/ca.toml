@@ -1,0 +1,411 @@
+# Canada: amateur bands and visitors. Written in own words from the sources below.
+# Bands and widths: schedule I of RBR-4. `status` is secondary where a remark there says that amateurs must not disturb
+# others and get no protection; the rest says nothing and stands here as primary. RBR-4 itself does not use the two words.
+# Power: RBR-4 limits what goes into the last stage (250 W or 1000 W of direct current) or what comes out of it: 560 W PEP
+# in single sideband and 190 W of carrier with the Basic qualification, 2250 W PEP and 750 W with the Advanced one. The
+# figure for a carrier, the lower one, stands in `power`.
+# The four 5 MHz channels at 5332, 5348, 5373 and 5405 kHz are outside the amateur bands of ITU Region 2, and Canada grants
+# them all the same. Not a mistake in this file.
+# Not here: 219 to 220 MHz (fixed digital messages only) and 220 to 222 MHz (only in exceptional circumstances).
+# A call does not show the qualification. "Honours" is the Basic qualification with 80 % or more, or with Morse code.
+# Visitors: the prefix is that of the province or territory. CA-LAB (Labrador) is a code of this project, the others are
+# those of ISO 3166-2; Newfoundland and Labrador have two prefixes and one ISO code.
+code = "CA"
+name = "Canada"
+itu_region = 2
+covers = ["CA"]
+regulator = "ISED (Innovation, Science and Economic Development Canada)"
+checked = 2026-12-26
+
+[[source]]
+about = "bands, widths, power, qualifications (schedules I to III), visitors (3.2), prefixes (schedule V)"
+title = "RBR-4, Standards for the Operation of Radio Stations in the Amateur Radio Service, issue 3, July 2022"
+url = "https://ised-isde.canada.ca/site/spectrum-management-telecommunications/en/licences-and-certificates/regulations-reference-rbr/rbr-4-standards-operation-radio-stations-amateur-radio-service"
+date = 2022-07-01
+reuse = "facts only, own words"
+
+[[source]]
+about = "prefixes of the provinces and territories, Newfoundland and Labrador apart"
+title = "RIC-9, Call Sign Policy and Special Event Prefixes, issue 2"
+url = "https://ised-isde.canada.ca/site/spectrum-management-telecommunications/en/node/314"
+date = 2005-10-01
+reuse = "facts only, own words"
+
+[[source]]
+about = "who may operate, visitors (section 42); in force on 21 June 2026"
+title = "Radiocommunication Regulations, SOR/96-484"
+url = "https://laws.justice.gc.ca/eng/regulations/SOR-96-484/FullText.html"
+date = 2026-06-21
+reuse = "public legal act"
+
+[[source]]
+about = "visitors with a full licence: Basic and Advanced; Canadians abroad need both"
+title = "CEPT Recommendation T/R 61-01"
+url = "https://docdb.cept.org/download/4541"
+date = 2024-10-18
+reuse = "public CEPT document, facts only"
+
+[[licence]]
+id = "ADVANCED"
+name = "Basic and Advanced qualifications"
+cept = "full"
+match = 'C[F-KYZ]|V[A-GOXY]|X[J-O]'
+
+[[licence]]
+id = "HONOURS"
+name = "Basic qualification with honours or Morse code, all bands"
+cept = "none"
+match = 'C[F-KYZ]|V[A-GOXY]|X[J-O]'
+
+[[licence]]
+id = "BASIC"
+name = "Basic qualification, above 30 MHz only"
+cept = "none"
+match = 'C[F-KYZ]|V[A-GOXY]|X[J-O]'
+
+[[visitor]]
+cept = "full"
+as = "ADVANCED"
+prefix = "VE"
+needs_digit = true     # VE alone does not say where: the province or territory is part of it
+note = "For citizens of the country that gave the licence, and never more than that licence allows. Say where in Canada the station is in every contact."
+
+[visitor.areas]
+CA-NS = "VE1"
+CA-QC = "VE2"
+CA-ON = "VE3"
+CA-MB = "VE4"
+CA-SK = "VE5"
+CA-AB = "VE6"
+CA-BC = "VE7"
+CA-NT = "VE8"
+CA-NB = "VE9"
+CA-NL = "VO1"
+CA-LAB = "VO2"
+CA-NU = "VY0"
+CA-YT = "VY1"
+CA-PE = "VY2"
+
+[unattended]
+notice = false
+rule = "RBR-4 has no rule for stations without an operator as such. Below 29.5 MHz a station may repeat signals by itself only when they come from an operator who is qualified for the bands below 30 MHz."
+url = "https://ised-isde.canada.ca/site/spectrum-management-telecommunications/en/licences-and-certificates/regulations-reference-rbr/rbr-4-standards-operation-radio-stations-amateur-radio-service"
+
+[[band]]
+name = "2200 m"
+low = "135.7k"
+high = "137.8k"
+status = "secondary"
+power = {ADVANCED = "1 W EIRP", HONOURS = "1 W EIRP"}
+width = "100"
+
+[[band]]
+name = "630 m"
+low = "472k"
+high = "479k"
+status = "secondary"
+power = {ADVANCED = "1 W EIRP", HONOURS = "1 W EIRP"}
+width = "1k"
+note = "5 W EIRP in the parts of Canada that are more than 800 km from the countries named in ITU footnote 5.80A."
+
+[[band]]
+name = "160 m"
+low = "1800k"
+high = "2000k"
+status = "primary"
+power = {ADVANCED = "750 W PEP", HONOURS = "190 W PEP"}
+width = "6k"
+note = "In single sideband 2250 W PEP with the Advanced qualification, 560 W PEP with the others."
+
+[[band]]
+name = "80 m"
+low = "3500k"
+high = "4000k"
+status = "primary"
+power = {ADVANCED = "750 W PEP", HONOURS = "190 W PEP"}
+width = "6k"
+note = "In single sideband 2250 W PEP with the Advanced qualification, 560 W PEP with the others."
+
+[[band]]
+name = "60 m"
+low = "5330.6k"
+high = "5333.4k"
+status = "secondary"
+power = {ADVANCED = "100 W ERP", HONOURS = "100 W ERP"}
+width = "2.8k"
+
+[[band]]
+name = "60 m"
+low = "5346.6k"
+high = "5349.4k"
+status = "secondary"
+power = {ADVANCED = "100 W ERP", HONOURS = "100 W ERP"}
+width = "2.8k"
+
+[[band]]
+name = "60 m"
+low = "5351.5k"
+high = "5366.5k"
+status = "secondary"
+power = {ADVANCED = "100 W ERP", HONOURS = "100 W ERP"}
+width = "2.8k"
+
+[[band]]
+name = "60 m"
+low = "5371.6k"
+high = "5374.4k"
+status = "secondary"
+power = {ADVANCED = "100 W ERP", HONOURS = "100 W ERP"}
+width = "2.8k"
+
+[[band]]
+name = "60 m"
+low = "5403.6k"
+high = "5406.4k"
+status = "secondary"
+power = {ADVANCED = "100 W ERP", HONOURS = "100 W ERP"}
+width = "2.8k"
+
+[[band]]
+name = "40 m"
+low = "7000k"
+high = "7300k"
+status = "primary"
+power = {ADVANCED = "750 W PEP", HONOURS = "190 W PEP"}
+width = "6k"
+note = "In single sideband 2250 W PEP with the Advanced qualification, 560 W PEP with the others."
+
+[[band]]
+name = "30 m"
+low = "10100k"
+high = "10150k"
+status = "secondary"
+power = {ADVANCED = "750 W PEP", HONOURS = "190 W PEP"}
+width = "1k"
+note = "Must not disturb fixed stations of other countries. In single sideband 2250 W PEP with the Advanced qualification, 560 W PEP with the others."
+
+[[band]]
+name = "20 m"
+low = "14000k"
+high = "14350k"
+status = "primary"
+power = {ADVANCED = "750 W PEP", HONOURS = "190 W PEP"}
+width = "6k"
+note = "In single sideband 2250 W PEP with the Advanced qualification, 560 W PEP with the others."
+
+[[band]]
+name = "17 m"
+low = "18068k"
+high = "18168k"
+status = "primary"
+power = {ADVANCED = "750 W PEP", HONOURS = "190 W PEP"}
+width = "6k"
+note = "In single sideband 2250 W PEP with the Advanced qualification, 560 W PEP with the others."
+
+[[band]]
+name = "15 m"
+low = "21000k"
+high = "21450k"
+status = "primary"
+power = {ADVANCED = "750 W PEP", HONOURS = "190 W PEP"}
+width = "6k"
+note = "In single sideband 2250 W PEP with the Advanced qualification, 560 W PEP with the others."
+
+[[band]]
+name = "12 m"
+low = "24890k"
+high = "24990k"
+status = "primary"
+power = {ADVANCED = "750 W PEP", HONOURS = "190 W PEP"}
+width = "6k"
+note = "In single sideband 2250 W PEP with the Advanced qualification, 560 W PEP with the others."
+
+[[band]]
+name = "10 m"
+low = "28M"
+high = "29.7M"
+status = "primary"
+power = {ADVANCED = "750 W PEP", HONOURS = "190 W PEP"}
+width = "20k"
+note = "In single sideband 2250 W PEP with the Advanced qualification, 560 W PEP with the others."
+
+[[band]]
+name = "6 m"
+low = "50M"
+high = "54M"
+status = "primary"
+power = {ADVANCED = "750 W PEP", HONOURS = "190 W PEP", BASIC = "190 W PEP"}
+width = "30k"
+note = "In single sideband 2250 W PEP with the Advanced qualification, 560 W PEP with the others."
+
+[[band]]
+name = "2 m"
+low = "144M"
+high = "148M"
+status = "primary"
+power = {ADVANCED = "750 W PEP", HONOURS = "190 W PEP", BASIC = "190 W PEP"}
+width = "30k"
+note = "In single sideband 2250 W PEP with the Advanced qualification, 560 W PEP with the others."
+
+[[band]]
+name = "1.25 m"
+low = "222M"
+high = "225M"
+status = "primary"
+power = {ADVANCED = "750 W PEP", HONOURS = "190 W PEP", BASIC = "190 W PEP"}
+width = "100k"
+note = "In single sideband 2250 W PEP with the Advanced qualification, 560 W PEP with the others."
+
+[[band]]
+name = "70 cm"
+low = "430M"
+high = "450M"
+status = "secondary"
+power = {ADVANCED = "750 W PEP", HONOURS = "190 W PEP", BASIC = "190 W PEP"}
+width = "12M"
+note = "Must not disturb other services and gets no protection from them. In single sideband 2250 W PEP with the Advanced qualification, 560 W PEP with the others."
+
+[[band]]
+name = "33 cm"
+low = "902M"
+high = "928M"
+status = "secondary"
+power = {ADVANCED = "750 W PEP", HONOURS = "190 W PEP", BASIC = "190 W PEP"}
+width = "12M"
+note = "Must not disturb other services and gets no protection from them. In single sideband 2250 W PEP with the Advanced qualification, 560 W PEP with the others."
+
+[[band]]
+name = "23 cm"
+low = "1240M"
+high = "1300M"
+status = "secondary"
+power = {ADVANCED = "750 W PEP", HONOURS = "190 W PEP", BASIC = "190 W PEP"}
+note = "Must not disturb other services and gets no protection from them. In single sideband 2250 W PEP with the Advanced qualification, 560 W PEP with the others."
+
+[[band]]
+name = "13 cm"
+low = "2300M"
+high = "2450M"
+status = "secondary"
+power = {ADVANCED = "750 W PEP", HONOURS = "190 W PEP", BASIC = "190 W PEP"}
+note = "Must not disturb other services and gets no protection from them. In single sideband 2250 W PEP with the Advanced qualification, 560 W PEP with the others."
+
+[[band]]
+name = "9 cm"
+low = "3300M"
+high = "3500M"
+status = "secondary"
+power = {ADVANCED = "750 W PEP", HONOURS = "190 W PEP", BASIC = "190 W PEP"}
+note = "Must not disturb other services and gets no protection from them. In single sideband 2250 W PEP with the Advanced qualification, 560 W PEP with the others."
+
+[[band]]
+name = "5 cm"
+low = "5650M"
+high = "5925M"
+status = "secondary"
+power = {ADVANCED = "750 W PEP", HONOURS = "190 W PEP", BASIC = "190 W PEP"}
+note = "Must not disturb other services and gets no protection from them. In single sideband 2250 W PEP with the Advanced qualification, 560 W PEP with the others."
+
+[[band]]
+name = "3 cm"
+low = "10G"
+high = "10.5G"
+status = "secondary"
+power = {ADVANCED = "750 W PEP", HONOURS = "190 W PEP", BASIC = "190 W PEP"}
+note = "Must not disturb other services and gets no protection from them. In single sideband 2250 W PEP with the Advanced qualification, 560 W PEP with the others."
+
+[[band]]
+name = "1.2 cm"
+low = "24G"
+high = "24.05G"
+status = "primary"
+power = {ADVANCED = "750 W PEP", HONOURS = "190 W PEP", BASIC = "190 W PEP"}
+note = "In single sideband 2250 W PEP with the Advanced qualification, 560 W PEP with the others."
+
+[[band]]
+name = "1.2 cm"
+low = "24.05G"
+high = "24.25G"
+status = "secondary"
+power = {ADVANCED = "750 W PEP", HONOURS = "190 W PEP", BASIC = "190 W PEP"}
+note = "Must not disturb other services and gets no protection from them. In single sideband 2250 W PEP with the Advanced qualification, 560 W PEP with the others."
+
+[[band]]
+name = "6 mm"
+low = "47G"
+high = "47.2G"
+status = "primary"
+power = {ADVANCED = "750 W PEP", HONOURS = "190 W PEP", BASIC = "190 W PEP"}
+note = "In single sideband 2250 W PEP with the Advanced qualification, 560 W PEP with the others."
+
+[[band]]
+name = "4 mm"
+low = "76G"
+high = "77.5G"
+status = "secondary"
+power = {ADVANCED = "750 W PEP", HONOURS = "190 W PEP", BASIC = "190 W PEP"}
+note = "Must not disturb other services and gets no protection from them. In single sideband 2250 W PEP with the Advanced qualification, 560 W PEP with the others."
+
+[[band]]
+name = "4 mm"
+low = "77.5G"
+high = "78G"
+status = "primary"
+power = {ADVANCED = "750 W PEP", HONOURS = "190 W PEP", BASIC = "190 W PEP"}
+note = "In single sideband 2250 W PEP with the Advanced qualification, 560 W PEP with the others."
+
+[[band]]
+name = "4 mm"
+low = "78G"
+high = "81G"
+status = "secondary"
+power = {ADVANCED = "750 W PEP", HONOURS = "190 W PEP", BASIC = "190 W PEP"}
+note = "Must not disturb other services and gets no protection from them. In single sideband 2250 W PEP with the Advanced qualification, 560 W PEP with the others."
+
+[[band]]
+name = "4 mm"
+low = "81G"
+high = "81.5G"
+status = "secondary"
+power = {ADVANCED = "750 W PEP", HONOURS = "190 W PEP", BASIC = "190 W PEP"}
+note = "Must not disturb other services and gets no protection from them. In single sideband 2250 W PEP with the Advanced qualification, 560 W PEP with the others."
+
+[[band]]
+name = "2.5 mm"
+low = "122.25G"
+high = "123G"
+status = "secondary"
+power = {ADVANCED = "750 W PEP", HONOURS = "190 W PEP", BASIC = "190 W PEP"}
+note = "Must not disturb other services and gets no protection from them. In single sideband 2250 W PEP with the Advanced qualification, 560 W PEP with the others."
+
+[[band]]
+name = "2 mm"
+low = "134G"
+high = "136G"
+status = "primary"
+power = {ADVANCED = "750 W PEP", HONOURS = "190 W PEP", BASIC = "190 W PEP"}
+note = "In single sideband 2250 W PEP with the Advanced qualification, 560 W PEP with the others."
+
+[[band]]
+name = "2 mm"
+low = "136G"
+high = "141G"
+status = "secondary"
+power = {ADVANCED = "750 W PEP", HONOURS = "190 W PEP", BASIC = "190 W PEP"}
+note = "Must not disturb other services and gets no protection from them. In single sideband 2250 W PEP with the Advanced qualification, 560 W PEP with the others."
+
+[[band]]
+name = "1 mm"
+low = "241G"
+high = "248G"
+status = "secondary"
+power = {ADVANCED = "750 W PEP", HONOURS = "190 W PEP", BASIC = "190 W PEP"}
+note = "Must not disturb other services and gets no protection from them. In single sideband 2250 W PEP with the Advanced qualification, 560 W PEP with the others."
+
+[[band]]
+name = "1 mm"
+low = "248G"
+high = "250G"
+status = "primary"
+power = {ADVANCED = "750 W PEP", HONOURS = "190 W PEP", BASIC = "190 W PEP"}
+note = "In single sideband 2250 W PEP with the Advanced qualification, 560 W PEP with the others."

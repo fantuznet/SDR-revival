@@ -78,6 +78,15 @@
       <div class="muted small" style="margin-top:8px">An administrator turns it on with <code>sudo sdrbox tx on</code>; <code>sudo sdrbox tx status</code> shows what is missing (docs/transmit.md). Receiving is not affected.</div>
     </div>
 
+    <div class="card notice" id="gps-card" hidden>
+      <b>No transmitting: the GPS puts this box somewhere else.</b>
+      <p id="gps-why" role="status" style="margin:6px 0;overflow-wrap:anywhere"></p>
+      <div class="actions" style="flex-wrap:wrap;justify-content:flex-start">
+        <button id="gps-save" type="button"></button><button id="gps-dismiss" type="button"></button></div>
+      <p class="muted small" style="margin:10px 0 0">Which bands you may use, how strong, and your call on the air follow the saved position. If the GPS is right, save its position: the rules of that place count from then on. If it is wrong, dismiss it: that is your word that the box is where its saved position says. It is written to the audit log, and it ends when the GPS moves on. Neither is right? Set the position on the dashboard, Overview, Location.</p>
+      <div class="err" id="gps-err" role="alert"></div>
+    </div>
+
     <div class="card" id="onair-card">
       <div id="onair-text" class="muted">Not transmitting.</div>
       <div class="bar"><div id="onair-bar"></div></div>
@@ -163,6 +172,7 @@
           <option value="">All events</option><option>armed</option><option>refused</option>
           <option>disarmed</option><option>fire</option><option>failed</option><option>stop</option><option>ended</option>
           <option>beacon</option><option>beacon-skipped</option><option>beacon-ended</option>
+          <option>gps-dismissed</option>
         </select>
         <select id="audit-mode" aria-label="Filter by mode">
           <option value="">All modes</option><option>cw</option><option>nbfm</option><option>aprs</option><option>playback</option>
@@ -399,7 +409,8 @@ function fill(s) {
 function onAirCall(s) {
   const r = s.rules || {};
   if (!s.callsign || !r.visiting || !r.prefix) return s.callsign || "";
-  return `${r.needs_district ? s.licence?.abroad_as || r.prefix + "?" : r.prefix}/${s.callsign}`;
+  const as = (s.licence?.abroad_as || "").toUpperCase();
+  return `${r.prefixes?.includes(as) ? as : r.needs_district ? as || r.prefix + "?" : r.prefix}/${s.callsign}`;
 }
 function placeText(r, licence) {
   if (!r.text) return "unknown";
@@ -408,6 +419,43 @@ function placeText(r, licence) {
 }
 // The tables' own limits. The radios have no calibrated output, so nothing measures them.
 const powerText = (rows) => rows.map((p) => `${esc(p.power)} <span class="muted">(${esc(p.country)}${p.status === "secondary" ? ", secondary" : ""}${p.note ? ": " + esc(p.note) : ""})</span>`).join("<br>") + `<br><span class="muted">sdrbox cannot measure the power</span>`;
+const dateText = (t) => Number.isFinite(t) ? new Date(t * 1000).toLocaleString() : "?";
+// The last GPS fix against the saved position (sdrdsp/gpsfix.py decides).
+function gpsText(g) {
+  if (!g) return "no position from it";
+  if (g.refused) return `says ${g.name}: no transmitting`;
+  if (g.dismissed) return `says ${g.name}, dismissed on ${dateText(g.dismissed.time)} (${g.dismissed.who || "nobody named"})`;
+  if (g.elsewhere) return `said ${g.name} on ${dateText(g.time)}, too long ago to count`;
+  return "agrees with the saved position";
+}
+let gpsShown = null, gpsAsked = false;  // the buttons are about the fix the person sees
+function renderGps(g) {
+  const on = !!g?.refused;
+  $("gps-card").hidden = !on;
+  if (!on) { gpsShown = null; $("gps-err").textContent = ""; return; }
+  if (gpsShown?.time === g.time && gpsShown.refused === g.refused) return;
+  gpsShown = g;
+  const why = g.refused.split(": save the right position")[0];  // the ways out are the buttons
+  $("gps-why").textContent = why[0].toUpperCase() + why.slice(1) + ".";
+  $("gps-save").textContent = `Save the GPS position (${g.name})`;
+  $("gps-dismiss").textContent = `The GPS is wrong: dismiss it${g.saved ? ` (the box is in ${g.saved})` : ""}`;
+}
+async function gpsAnswer(ask) {
+  if (gpsAsked || !gpsShown) return;
+  gpsAsked = $("gps-save").disabled = $("gps-dismiss").disabled = true;
+  $("gps-err").textContent = "";
+  try {
+    const r = await ask(gpsShown);
+    if (!r.ok) $("gps-err").textContent = await detail(r);
+  } catch (e) {
+    $("gps-err").textContent = "Not done: " + e.message;
+  } finally {
+    gpsAsked = $("gps-save").disabled = $("gps-dismiss").disabled = false;
+    await load();
+  }
+}
+$("gps-save").onclick = () => gpsAnswer((g) => api("/api/location", {method: "PUT", json: {lat: g.lat, lon: g.lon, alt: g.alt}}));
+$("gps-dismiss").onclick = () => gpsAnswer((g) => api("/api/tx/gps/dismiss", {method: "POST", json: {time: g.time}}));
 const confirmed = (a) => [a.request.callsign, a.plan.on_air].includes($("t-confirm").value.trim().toUpperCase());
 
 function render(s) {
@@ -416,8 +464,10 @@ function render(s) {
   $("sim").hidden = !s.simulated;
   const rules = s.rules || {}, air = onAirCall(s);
   $("who").textContent = s.callsign ? `ID ${air}${s.licence?.country ? " · licence " + s.licence.country : ""}${rules.visiting ? " · visiting " + rules.country : ""}` : "";
-  $("off").hidden = s.enabled;
-  $("off-why").innerHTML = [...s.reasons, ...(s.bands_error ? [s.bands_error] : [])].map((r) => `<li>${esc(r)}</li>`).join("");
+  renderGps(s.gps);
+  const off = s.reasons.filter((r) => r !== s.gps?.refused);  // that one has its own card
+  $("off").hidden = !off.length;
+  $("off-why").innerHTML = [...off, ...(s.bands_error ? [s.bands_error] : [])].map((r) => `<li>${esc(r)}</li>`).join("");
   if (s.bands_error && s.enabled) $("off").hidden = false;
   $("arm").disabled = disarming || !s.enabled || !!s.on_air;
   fill(s);
@@ -428,6 +478,7 @@ function render(s) {
     <dt>TX guard</dt><dd>pauses receivers within ${mhz(s.guard.guard)}${s.guard.pause.length ? " and " + esc(s.guard.pause.join(", ")) : ""}</dd>
     <dt>Callsign ID</dt><dd>${esc(air || "not set")}</dd>
     <dt>Rules of</dt><dd>${esc(placeText(rules, s.licence))}</dd>
+    <dt>GPS</dt><dd>${esc(gpsText(s.gps))}</dd>
     <dt>Band list</dt><dd>${esc(s.bands_file || "built in (2 m, 70 cm, 23 cm)")}</dd>
     <dt>Licence limits</dt><dd>${esc(s.bands_licence ? s.bands_licence + (rules.visiting ? " and the visitors' rules of " + rules.country + ", only what both allow" : " amateur allocations") + " (the band list can only narrow them)" : "unknown")}</dd>
     <dt>Beacon</dt><dd>${!s.beacon_rules?.on ? "off (tx_console: beacon: in the stations file)" : `up to ${s.beacon_rules.hours} h for each confirmation${s.beacon_rules.unattended ? `, ${rules.visiting ? "not unattended abroad" : `unattended up to ${s.beacon_rules.days} days`}` : ""}`}</dd>
@@ -473,6 +524,7 @@ function render(s) {
         ${armed.warning ? `<dt>Warning</dt><dd id="plan-warning" style="color:var(--warn)"><b>${esc(armed.warning)}.</b></dd>` : ""}
         <dt>Radio</dt><dd>${esc(r.device)} · gain ${r.gain} dB${r.amp ? " + amp" : ""}</dd>
         <dt>Signal</dt><dd>${mhz(p.freq)} · ${esc(p.what)}</dd>
+        ${p.visiting ? `<dt>On the air as</dt><dd>${esc(p.on_air)}${p.on_air_also?.length ? ` <span class="muted">(${esc(p.on_air_also.join(" or "))} fits too: a border inside the country is less than 5 km away)</span>` : ""}</dd>` : ""}
         <dt>Band</dt><dd>${esc(p.band)} (${mhz(p.band_low)}–${mhz(p.band_high)}), LO ${mhz(p.lo)}</dd>
         ${p.power?.length ? `<dt>Power limit</dt><dd>${powerText(p.power)}</dd>` : ""}
         <dt>Length</dt><dd>${p.seconds} s</dd>

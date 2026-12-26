@@ -30,6 +30,10 @@ take about an hour of runner time spread over a dozen parallel jobs.
 | `tests/release/` | `python3 -m unittest discover -s tests/release` | release notes and asset tooling; the CI hardening (`test_ci_harden.py`) |
 | `scripts/ci/` | CI jobs | install, upgrade, edge, Vulkan, ADS-B, firewall tests in clean containers; `cli_docs.py` and `mutation.py` |
 
+Both suites use the code of their own checkout, also on a computer where SDR box
+is installed: `tests/conftest.py` and `sdrbox/conftest.py` put it first, for the
+programs that tests start too. A test needs no `sys.path` line of its own.
+
 Test files are named after the module they test (`test_store.py` for
 `store.py`). Cross-cutting suites are named after the quality they check:
 
@@ -178,11 +182,13 @@ and on pull requests that touch the fetchers. Run
 `python3 tools/check_live_sources.py` to check the same public feeds at the
 example location. The summary marks a failed connection, a timeout or HTTP
 429 or 5xx as **WARN** and continues with the other sources. An HTTP 403
-also warns for the ionosonde, observatory and Hp30 feeds, where providers
-may restrict access. A warning means the check could not verify that feed.
+also warns for the ionosonde, observatory and Hp30 feeds and for the Australian
+transmitter register, where providers may restrict access. A warning means the check could not verify that feed.
 A malformed reply or missing required data still fails the run, even during
 another provider's outage. Earthquake and ionosonde feeds can legitimately
-have no nearby records. An error object in place of a list still fails.
+have no nearby records. An error object in place of a list still fails. If the
+Australian register has other columns than the reader knows, the summary names
+them: that file could not be read when its reader was written.
 
 ## Flaky tests
 

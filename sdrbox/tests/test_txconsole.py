@@ -94,7 +94,6 @@ def test_parse_section():
 
 
 def test_gain_ranges_match_sdrdsp():
-    sys.path.insert(0, str(txconsole.Path(__file__).resolve().parents[2]))
     from sdrdsp.devices import DEVICES
 
     for k, (lo, hi) in txconsole.TX_GAIN.items():
@@ -183,6 +182,8 @@ def test_real_arm_refuses_unverified_limits_even_after_good_poll(tmp_path, monke
 
 ANNEMASSE = (46.194, 6.235)  # France, a kilometre from Geneva
 SAN_FRANCISCO = (37.77, -122.42)
+NEW_YORK = (40.71, -74.0)
+TAHOE = (38.955, -119.945)
 
 
 def abroad(tmp_path, where, raw=RAW, **kw):
@@ -223,13 +224,22 @@ def test_either_form_of_the_call_confirms(tmp_path, sdrdsp_env, typed):
     wait_for(lambda: c.current is None and guard.session is None)
 
 
-def test_the_district_comes_from_the_stations_file(tmp_path, sdrdsp_env):
+def test_the_district_comes_from_the_position(tmp_path, sdrdsp_env):
     _, _, c = abroad(tmp_path, SAN_FRANCISCO, simulate=False, popen=FakeProc)
-    with pytest.raises(txconsole.ConsoleError, match="abroad_as: W6"):
-        c.arm(GOOD, "x")
+    assert c.arm(GOOD, "x")["confirm"] == "W6/HB9GUS"
+    assert c.state()["rules"]["prefixes"] == ["W6"]
     raw = {**RAW, "licence": {**RAW["licence"], "abroad_as": "w6"}}
     _, _, c = abroad(tmp_path, SAN_FRANCISCO, raw, simulate=False, popen=FakeProc)
     assert c.arm(GOOD, "x")["confirm"] == "W6/HB9GUS"
+    # The same line in New York is left over from an earlier stay.
+    _, _, c = abroad(tmp_path, NEW_YORK, raw, simulate=False, popen=FakeProc)
+    with pytest.raises(txconsole.ConsoleError, match="the call is W2/HB9GUS"):
+        c.arm(GOOD, "x")
+    # Beside Lake Tahoe both districts are too near to tell apart: the line picks one.
+    raw = {**RAW, "licence": {**RAW["licence"], "abroad_as": "W7"}}
+    _, _, c = abroad(tmp_path, TAHOE, raw, simulate=False, popen=FakeProc)
+    armed = c.arm(GOOD, "x")
+    assert armed["confirm"] == "W7/HB9GUS" and armed["plan"]["on_air_also"] == ["W6/HB9GUS"]
 
 
 def test_a_country_without_rules_stops_the_page(tmp_path, sdrdsp_env):
@@ -259,7 +269,8 @@ def test_a_move_after_arming_asks_to_arm_again(tmp_path, sdrdsp_env):
 
 
 @pytest.mark.parametrize(
-    "file", ["lat: 45.8\nlon: [9.0", "latitude: 45.8\nlongitude: 9.0\n", "lat: 45.8N\nlon: 9E\n"]
+    "file",
+    ["lat: 45.8\nlon: [9.0", "latitude: 45.8\nlongitude: 9.0\n", "lat: 45.8N\nlon: 9E\n", "", "\n"],
 )
 def test_a_position_that_cannot_be_read_stops_the_page(tmp_path, sdrdsp_env, monkeypatch, file):
     saved = tmp_path / "location.yaml"
@@ -529,7 +540,6 @@ def test_guard_api_cannot_join_or_end_the_pages_transmission(tmp_path, sdrdsp_en
 
 
 def test_playback_pauses_receivers_near_its_edges(tmp_path, sdrdsp_env):
-    sys.path.insert(0, str(txconsole.Path(__file__).resolve().parents[2]))
     from sdrdsp import sigmf_io
 
     rec = tmp_path / "data" / "recordings"
@@ -859,7 +869,6 @@ def test_amp_only_when_allowed(tmp_path, sdrdsp_env):
 
 
 def test_playback_of_own_recording(tmp_path, sdrdsp_env):
-    sys.path.insert(0, str(txconsole.Path(__file__).resolve().parents[2]))
     from sdrdsp import sigmf_io
 
     rec = tmp_path / "data" / "recordings"
@@ -1017,6 +1026,18 @@ def _control_child(script, processes):
         return proc
 
     return popen
+
+
+def test_the_bands_are_asked_again_after_an_hour(tmp_path):
+    """Some limits change on a date, and the page may stay open for weeks."""
+    processes = []
+    popen = _control_child('print(\'{"bands": [{"name": "2 m"}]}\')', processes)
+    _, _, c = make(tmp_path, control_popen=popen)
+    assert c.bands() == c.bands() == [{"name": "2 m"}]
+    assert len(processes) == 1
+    c._bands_at -= txconsole.BANDS_KEEP + 1
+    assert c.bands() == c.bands() == [{"name": "2 m"}]
+    assert len(processes) == 2
 
 
 @pytest.mark.parametrize("operation", ["bands", "check"])

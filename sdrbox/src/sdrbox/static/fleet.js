@@ -68,6 +68,34 @@
     return `<span class="tag ${cls}" title="${esc(title)}">${esc(r.name)}${r.present ? "" : " missing"}</span>`;
   }
 
+  // Its message log, copied into this box's own (sdrbox/fleetlog.py).
+  function logLine(b) {
+    const m = b.messages, parts = [];
+    if (!m || (!m.keep && !m.count)) return "";
+    if (m.count) parts.push(`${plural(m.count, "message")} kept here${m.keep ? "" : ", no new ones"}`);
+    if (m.keep && b.state === "up") {
+      if (m.state === "behind") parts.push(`catching up, ${m.behind} to come`);
+      else if (m.state === "on") parts.push("up to date");
+      else if (!m.message) parts.push("asking for its messages…");
+    }
+    if (m.left_out) parts.push(`${m.left_out} left out (wrong time or not readable)`);
+    const bad = m.keep && m.message && b.state === "up";
+    if (!parts.length && !bad) return "";
+    return `<div class="small fl-log">${esc(parts.join(" · "))}${bad ? `${parts.length ? "<br>" : ""}<span class="warn-text">Messages: ${esc(m.message)}</span>` : ""}</div>`;
+  }
+
+  function logButton(b) {
+    const m = b.messages, may = b.report?.messages;
+    if (!m || (!b.report && !m.keep)) return "";
+    if (!m.keep && may !== true) {
+      return may === false ? '<span class="tag" title="Allow it there: sudo sdrbox fleet share --messages">message log not shared</span>'
+        : '<span class="tag" title="Its sdrbox is too old for this: update it there">cannot hand out its message log</span>';
+    }
+    const key = JSON.stringify([b.name, m.keep ? "stop" : "keep"]);
+    const why = data.fixed ? `${data.fixed}. In the stations file: messages: true in its line of remotes:` : m.keep ? "What is kept here stays until it is too old" : "Copy its message log into this box's own, from now on and up to a week back";
+    return `<button class="small" data-keep="${esc(key)}" title="${esc(why)}" ${data.fixed || acting ? "disabled" : ""}>${m.keep ? "Stop keeping its messages" : "Keep its messages"}${acting === key ? "…" : ""}</button>`;
+  }
+
   function card(b) {
     const [dot, word] = STATES[b.state] || ["", b.state];
     const r = b.report, old = r && !b.here && b.state !== "up";
@@ -93,6 +121,7 @@
     if (b.offset_s != null && Math.abs(b.offset_s) > data.clock_limit) {
       lines.push(`<div class="small warn-text">Its clock is ${Math.abs(b.offset_s).toFixed(1)} s ${b.offset_s > 0 ? "ahead of" : "behind"} this box's.</div>`);
     }
+    if (!b.here) lines.push(logLine(b));
     if (b.encrypted === false) lines.push('<div class="small warn-text">Not encrypted: only inside a VPN tunnel.</div>');
     const foot = [];
     if (b.here) foot.push('<a href="/">Overview</a>');
@@ -102,6 +131,7 @@
         : '<span class="tag" title="Allow more there: sudo sdrbox fleet share --control">look only</span>');
       if (r && r.record) foot.push('<span class="tag" title="This box may have it record for a direction-finding run">records for TDOA</span>');
       if (b.lends) foot.push('<span class="tag" title="This box may use its radios over the network (SoapyRemote)">lends its radios</span>');
+      foot.push(logButton(b));
       if (b.state === "up" && b.rtt_ms != null) foot.push(`<span class="muted" title="Time for one question and its answer">${esc(b.rtt_ms)} ms</span>`);
     }
     return `<div class="card fl-box" data-box="${esc(b.name)}"${old ? " data-old" : ""}>
@@ -111,17 +141,36 @@
   }
 
   panel(false, "p-fleet-boxes", "Boxes", "this one and every box paired with it",
-    '<div class="small muted" id="fl-sum" role="status">Loading…</div><div class="devices" id="fl-boxes"></div><div class="err" id="fl-err" role="alert"></div>',
-    () => {
-      if (!data) return;
-      const boxes = data.boxes, others = boxes.length - 1;
-      const live = boxes.filter((b) => b.state === "up");
-      const sum = (fn) => live.reduce((n, b) => n + fn(b), 0);
-      $("fl-sum").textContent = others === 0
-        ? 'Only this box so far. "Add a box" below shows how to pair another one.'
-        : `${live.length} of ${boxes.length} boxes up · ${sum(busyOf)} stations running · ${plural(sum((b) => b.report.hour), "decode")} in the last hour`;
-      sdrbox.patch($("fl-boxes"), boxes.map(card).join(""));
-    });
+    '<div class="small muted" id="fl-sum" role="status">Loading…</div><div class="devices" id="fl-boxes"></div><div class="err" id="fl-err" role="alert"></div><div class="err" id="fl-keep-err" role="alert"></div>',
+    drawBoxes);
+
+  function drawBoxes() {
+    if (!data) return;
+    const boxes = data.boxes, others = boxes.length - 1;
+    const live = boxes.filter((b) => b.state === "up");
+    const sum = (fn) => live.reduce((n, b) => n + fn(b), 0);
+    $("fl-sum").textContent = others === 0
+      ? 'Only this box so far. "Add a box" below shows how to pair another one.'
+      : `${live.length} of ${boxes.length} boxes up · ${sum(busyOf)} stations running · ${plural(sum((b) => b.report.hour), "decode")} in the last hour`;
+    sdrbox.patch($("fl-boxes"), boxes.map(card).join(""));
+  }
+
+  $("fl-boxes").addEventListener("click", async (e) => {
+    const button = e.target.closest("button[data-keep]");
+    if (!button || acting) return;
+    acting = button.dataset.keep;
+    const [box, choice] = JSON.parse(acting);
+    $("fl-keep-err").textContent = "";
+    drawBoxes();
+    try {
+      const r = await api(`/api/fleet/boxes/${encodeURIComponent(box)}/messages/${choice}`, {method: "POST"});
+      if (!r.ok) {
+        const why = await r.json().then((j) => j.detail, () => "");
+        $("fl-keep-err").textContent = `${box}: ${why || "HTTP " + r.status}`;
+      }
+      await refresh(null, true);
+    } catch (err) { $("fl-keep-err").textContent = String(err.message || err); } finally { acting = ""; drawBoxes(); }
+  });
 
   // -- Stations --------------------------------------------------------------------
   panel(false, "p-fleet-stations", "Stations on all boxes", "what runs where",
@@ -190,11 +239,12 @@
   panel(false, "p-fleet-add", "Add a box", "two commands, one on each side",
     `<div class="card"><ol class="fl-steps">
        <li>On the other box (over SSH): <code>sudo sdrbox fleet share</code><br><span class="small muted">It prints a pairing code.
-         Add <code>--control</code> to let this box start and stop its stations, <code>--record</code> to use it for direction finding (TDOA).</span></li>
+         Add <code>--control</code> to let this box start and stop its stations, <code>--record</code> to use it for direction finding (TDOA),
+         <code>--messages</code> to keep a copy of its message log here.</span></li>
        <li>On this box: <code>sudo sdrbox fleet join</code> and paste the code.<br><span class="small muted">It shows up here in a few seconds.</span></li>
      </ol>
      <div class="small muted">The code carries the other box's address, its fingerprint and a key that opens its report and the places it heard
-       (and Start and Stop, if allowed), never its settings, files or transmitter. This box sends the key only to the machine with that fingerprint.
+       (and Start and Stop or its message log, if allowed), never its settings, files or transmitter. This box sends the key only to the machine with that fingerprint.
        To end it: <code>sudo sdrbox fleet leave NAME</code> here, <code>sudo sdrbox fleet share --off</code> there.
        Boxes at other sites need a VPN between them: docs/fleet.md.</div></div>`,
     () => {});

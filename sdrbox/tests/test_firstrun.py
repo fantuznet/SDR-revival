@@ -10,7 +10,7 @@ from sdrbox.inventory import SimulatedBackend
 from sdrbox.manager import Manager
 
 from sdrbox import config as cfg
-from sdrbox import firstrun, wizard
+from sdrbox import firstrun, rfmap, wizard
 
 STICK = {"driver": "rtlsdr", "serial": "77", "label": "Some stick"}
 
@@ -160,6 +160,27 @@ def test_serve_on_a_new_box_shows_the_first_run_page(box, monkeypatch, tmp_path)
     assert status["panel_pages"]["/static/firstrun.js"] == "home"
     # The file belongs to the setup until it ran: an edit would stop it.
     assert status["editable"] is False
+
+
+@pytest.mark.parametrize("allow_edit", [True, False])
+def test_a_position_set_before_the_radios_leaves_the_file_to_the_setup(
+    box, monkeypatch, allow_edit
+):
+    """The map asks where the box stands. Written into the packaged example, that made
+    the example count as somebody's own file, and its radios stayed for good. Without
+    --allow-edit the radios of the example appeared until the next start."""
+    monkeypatch.setenv("SDRBOX_LOCATION_FILE", str(box.dir / "location.yaml"))
+    manager = Manager(firstrun.blank(cfg.load(box.stations)), SimulatedBackend([]))
+    options = SimpleNamespace(
+        first_run=True, allow_edit=allow_edit, config=str(box.stations), backup_dir=str(box.dir)
+    )
+    fast = FastAPI()
+    rfmap.make_extension(options, manager.config, manager).routes(fast)
+    c = TestClient(fast)
+    r = c.put("/api/location", json={"lat": 46.2, "lon": 6.14})
+    assert r.status_code == 200 and r.json()["location"] == {"lat": 46.2, "lon": 6.14}
+    assert firstrun.pending(box.stations)
+    assert not manager.config.devices and not manager.config.stations
 
 
 def test_serve_on_a_configured_box_is_as_before(box, monkeypatch, tmp_path):

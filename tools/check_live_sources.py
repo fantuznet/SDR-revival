@@ -53,6 +53,9 @@ MILAN = (
     "b8a26f32-bb57-407d-8e5f-eb68f53ec586/download/impianti_agcom_160924.csv"
 )
 
+# Sites that turn some networks away. The register can then still come by hand.
+MAY_REFUSE = {"register au-broadcast"}
+
 
 def _temporary(code: int) -> bool:
     return code in (408, 429) or 500 <= code < 600
@@ -62,7 +65,7 @@ def _outage(name: str, exc: Exception) -> str | None:
     """Use only transport evidence. Local file errors and bad data must still fail."""
     if isinstance(exc, urllib.error.HTTPError):  # also a URLError and OSError
         exc.close()
-        if exc.code == 403 and name in spacewx.SOFT:
+        if exc.code == 403 and (name in spacewx.SOFT or name in MAY_REFUSE):
             return "HTTP 403, access restricted"
         return f"HTTP {exc.code}" if _temporary(exc.code) else None
     if isinstance(exc, TimeoutError):
@@ -91,6 +94,9 @@ def _problem(rows, name, start, exc) -> int:
     # Neither exception messages nor remote response bodies belong in the job log.
     reason = _outage(name, exc)
     detail = f"WARN: unavailable ({reason})" if reason else f"FAILED: {type(exc).__name__}"
+    if isinstance(exc, registers.OtherFormat):
+        # The one exception: the names of a public table's columns, letters and digits only.
+        detail += ". It holds " + re.sub("[^A-Za-z0-9,]+", " ", exc.holds)
     rows.append((name, 0, f"{time.monotonic() - start:.1f} s", detail))
     return int(reason is None)
 

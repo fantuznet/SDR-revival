@@ -26,6 +26,9 @@ def test_rfmap_demo_layers_and_strip():
     for name in panel.LAYERS:
         assert len(m["layers"][name]) == 31 and len(m["layers"][name][0]) == 31
     assert len(m["sites"]) == 3 and len(m["strip"]) == len(panel.STRIP)
+    # Every line and plant on the map comes with its range and its origin.
+    assert sum(r["count"] for r in m["line_sources"]) == len(m["lines"])
+    assert all(r["low_db"] < r["db"] < r["high_db"] and r["basis"] for r in m["line_sources"])
     b = m["bounds"]
     assert b["north"] > m["centre"][0] > b["south"] and b["west"] < m["centre"][1] < b["east"]
     json.dumps(m, allow_nan=False)

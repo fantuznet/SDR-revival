@@ -13,7 +13,7 @@ from sdrbox.manager import Manager
 from sdrbox.supervisor import Supervisor
 from sdrbox.web import create_app
 
-from sdrbox import cli, components, oscompat
+from sdrbox import cli, components, oscompat, regions
 from sdrbox import config as cfg
 
 # Property tests: fixed examples in pull requests (a red build is never luck),
@@ -55,6 +55,16 @@ def _not_this_computers_box():
         mp.setattr(cfg, "DEFAULT_PATH", Path("/nonexistent/sdrbox-tests/stations.yaml"))
         mp.setattr(cli, "DEFAULT_TOKEN_FILE", Path("/nonexistent/sdrbox-tests/token"))
         yield
+
+
+@pytest.fixture(autouse=True)
+def places(monkeypatch):
+    """Which country a position is in (regions.country_at): {(lat, lon): code}, for a test
+    to fill. No test starts sdrdsp for it, and none sees what another one asked."""
+    known: dict[tuple[float, float], str] = {}
+    monkeypatch.setattr(regions, "_countries", {})
+    monkeypatch.setattr(regions, "_ask", known.get)
+    return known
 
 
 @pytest.fixture

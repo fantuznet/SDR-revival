@@ -699,7 +699,9 @@ def create_app(
     def feed(limit: int = 100, station: str | None = None):
         return feed_items(limit, station)
 
-    @app.get("/api/stations/{name}/log")
+    # {name:path}: a name written by hand in the file may have a slash, and the
+    # server decodes %2F before it looks for a route.
+    @app.get("/api/stations/{name:path}/log")
     def station_log(name: str, lines: int = 200):
         if name not in manager.config.stations:
             raise HTTPException(404, f"unknown station {name!r}")
@@ -743,7 +745,7 @@ def create_app(
             "stations": raw,
         }
 
-    @app.put("/api/stations/{name}")
+    @app.put("/api/stations/{name:path}")
     async def put_station(name: str, request: Request):
         ed = editor()
         try:
@@ -763,7 +765,7 @@ def create_app(
             raise HTTPException(422, str(exc)) from None
         return apply(saved)
 
-    @app.delete("/api/stations/{name}")
+    @app.delete("/api/stations/{name:path}")
     def delete_station(name: str):
         ed = editor()
         try:
@@ -774,17 +776,17 @@ def create_app(
             ) from None
         return apply(saved)
 
-    @app.post("/api/stations/{name}/start")
+    @app.post("/api/stations/{name:path}/start")
     def start(name: str):
         job = guard(lambda: manager.start_station(name, manual=True))
         return job.summary()
 
-    @app.post("/api/stations/{name}/stop")
+    @app.post("/api/stations/{name:path}/stop")
     def stop_station(name: str):
         job = guard(manager.stop_station, name)
         return job.summary() if job else {"name": name, "state": "stopped"}
 
-    @app.post("/api/devices/{name}/free")
+    @app.post("/api/devices/{name:path}/free")
     def free(name: str):
         return {"stopped": guard(manager.free_device, name)}
 

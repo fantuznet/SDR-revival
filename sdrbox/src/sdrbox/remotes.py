@@ -29,7 +29,7 @@ dashboard's RF map shows the node there (and can set it).
 `sudo sdrbox fleet join` puts a node on the Fleet page (fleet.py) and writes
 `dashboard_pin:` (which machine it is: tlspin.py) and `key_file:` (its fleet
 key). A node that is only watched there, and does not lend its radios, has
-`radios: false`.
+`radios: false`. `messages: true` keeps a copy of its message log here (fleetlog.py).
 """
 
 from __future__ import annotations
@@ -60,6 +60,7 @@ class Remote:
     dashboard_pin: str | None = None  # the key of its certificate (tlspin.py)
     key_file: str | None = None  # the node's fleet key (fleet.py)
     radios: bool = True  # does it lend its radios with SoapyRemote?
+    messages: bool = False  # keep its messages in this box's store (fleetlog.py)?
 
     @property
     def url(self) -> str:
@@ -126,6 +127,7 @@ def parse(raw: Any) -> list[Remote]:
             "dashboard_pin",
             "key_file",
             "radios",
+            "messages",
         }
         if unknown:
             raise ValueError(f"remote {name!r}: unknown key(s) {', '.join(sorted(unknown))}")
@@ -144,6 +146,9 @@ def parse(raw: Any) -> list[Remote]:
         radios = entry.get("radios", True)
         if not isinstance(radios, bool):
             raise ValueError(f"remote {name!r}: radios must be true or false")
+        messages = entry.get("messages", False)
+        if not isinstance(messages, bool):
+            raise ValueError(f"remote {name!r}: messages must be true or false")
         out.append(
             Remote(
                 str(name),
@@ -156,6 +161,7 @@ def parse(raw: Any) -> list[Remote]:
                 pin,
                 key_file,
                 radios,
+                messages,
             )
         )
     return out

@@ -63,6 +63,10 @@ presets:
   - {name: Weather satellites (Meteor-M LRPT), freq: 137.9M, how: "recorder on a satellite schedule"}
   - {name: Sensors on 433 and 915 MHz, freq: 433.92M, how: "decoder rtl_433 (also 315M and 915M)"}
   - {name: APRS, freq: 144.39M, how: "decoder direwolf"}
+  - {name: VOLMET New York (weather for aircraft), freq: 10.051M,
+     how: "profile hf-aero (USB, needs an HF receiver)",
+     note: "from minute 00 to 20 and 30 to 50 of every hour, also on 6.604M; 3.485M by night and
+       13.270M by day; FAA AIP GEN 3.4, checked 2026-12-26"}
   - {name: FM broadcast, freq: 87.9M-107.9M, how: "profile fm"}
   - {name: WWV clock reference, freq: 10M, how: "profile wwv (SpyVerter or direct sampling)",
      note: "also on 2.5, 5, 15, 20 and 25 MHz; steered by an atomic clock"}

@@ -7,9 +7,11 @@ measures, where it shows up and how to act on it.
 
 | Signal | Source | Health check | Metric |
 | --- | --- | --- | --- |
-| Dropped samples | job output lines such as `O`, `overflow`, `lost N samples`, `async read failed` | WARN for each station with new drops | `sdrbox_stream_overflows_total{station}` |
+| [Dropped samples](#lost-samples) | job output such as `O`, `overflow`, `lost N samples`, `async read failed`, and the rows of the live spectrum (as `spectrum view`) | WARN for each station with new drops | `sdrbox_stream_overflows_total{station}` |
 | USB errors | the kernel log (`journalctl -k -f`): resets, disconnects, xHCI errors, over-current. libbladeRF resets a bladeRF each time a program opens it, so those resets do not count | WARN with the last kernel line | `sdrbox_usb_errors_total` |
 | Free disk | the data folder (`SDR_DATA`, `/srv/sdr` by default) | WARN below what `sdrbox clean` keeps free (`MIN_FREE_GB`, 20 GB, at most 15 % of a small disk) or below `--min-free-gb` when given, FAIL below a quarter of it | `sdrbox_disk_free_bytes` |
+| Names | the stations file | WARN `name` for a [name that something cannot use](../sdrbox/README.md#names) | |
+| Message log size | the message database, once a minute | WARN `message log size` from 60 % of [its limit](../sdrbox/README.md#how-large-it-may-get), when it will be reached | |
 | Job CPU and memory | `/proc`, the job's whole process group | | `sdrbox_job_cpu_seconds_total`, `sdrbox_job_memory_bytes` |
 | Temperature | hottest sensor in `/sys/class/thermal` and `hwmon` | | `sdrbox_temperature_celsius` |
 | NVIDIA GPU | `nvidia-smi` every 15 s, when NVIDIA's driver is installed ([nvidia.md](nvidia.md)) | WARN from 83 °C, FAIL from 92 °C; WARN when 95% of its memory is used | `sdrbox_gpu_info{model,driver}`, `sdrbox_gpu_temperature_celsius`, `sdrbox_gpu_utilization_ratio`, `sdrbox_gpu_memory_used_bytes`, `sdrbox_gpu_memory_total_bytes`, `sdrbox_gpu_clock_hertz`, `sdrbox_gpu_pstate`, power and fan where the card reports them |
@@ -25,6 +27,132 @@ about problems instead of looking, and for the disk cleanup that runs by
 itself, see [maintenance.md](maintenance.md).
 `sdrbox gpu status` prints the GPU numbers by hand, and `sdrbox tune` checks
 the system limits the box relies on ([system-tuning.md](system-tuning.md)).
+
+## Lost samples
+
+A radio sends at its sample rate and waits for nobody. When the computer or
+the USB link cannot keep up, samples are thrown away and the next ones follow
+without a seam. The picture and the decoder look normal, but a short signal can
+be missing. Two signs tell, and they have the same names in every place:
+
+- `overflows`: how often the radio's driver reported lost samples.
+- `lost_s`: the seconds of signal that never came, measured with the clock.
+  Results carry it only once something was lost.
+
+Any number above 0 means that signal is missing. What helps, in this order: a
+lower sample rate, another USB port (on the computer itself, not on a hub, and
+not beside another busy radio), less work for the computer. More under
+[streams drop when several radios run together](troubleshooting.md#streams-drop-when-several-radios-run-together).
+
+### Where it is reported
+
+| Tool | Where |
+| --- | --- |
+| Live spectrum, dashboard and kiosk | a line above the picture with how often, since when and how much, and an orange mark in the waterfall ([dashboard](dashboard.md#live-spectrum)) |
+| `sdrdsp spectrum` | each row of a radio: `overflows`, and after a loss `lost_s`, `lost_first_t`, `lost_last_t` (on the clock of `t`) |
+| `/api/status` and `/api/spectrum` | each running view: `overflows`, and after a loss `lost_s`, `lost_since`, `lost_last` (seconds since 1970). `metrics.overflows` in the status counts for each station and for `spectrum view` |
+| `sdrdsp netwatch` | `overflows` in each JSON line. It counts only losses inside the decoded blocks, and has no `lost_s`, because the radio is retuned all the time |
+| `sdrdsp invent live` | `overflows` and `lost_s` in each update from a radio's IQ, and `blocks_left_out`, the blocks that a slow analysis did not get to. The Invent, TETRA, DMR and FM stations panels show all three. ADS-B lines keep the format other programs read, so there it is on stderr only |
+| `sdrdsp record` | the `done` event, and `sdrbox:overflows` and `sdrbox:lost_s` in the recording's metadata if something was lost |
+| `sdr-record`, and stations with `run: recorder` | `sdrbox:lost_s` in the metadata, and `sdrbox:overflows` where the program tells it. A warning from 0.1 s on ([below](#recordings-by-sdr-record)) |
+| `sdrdsp invent run` | on a recording whose metadata names a loss: a warning, and `overflows` and `lost_s` in the result of `fm-stations` |
+| `sdrdsp autotune` | `overflows` in the result, and a warning |
+| `sdrdsp bench` | `overflows`, and `lost_s` if signal is missing; `sdrbox bench` fails on both |
+| `sdrdsp tdoa` | no result: behind a gap every time is wrong, so it is an error |
+| `sdrdsp listen` | no answer: somebody can have sent in the gap, so it is an error and never "free" |
+
+Every sdrdsp tool that reads a radio also says it on stderr, at most every 10
+seconds, for example `sdrdsp: lost samples: 3 overflows, about 0.8 s of signal
+missing since the start. A lower sample rate or another USB port helps.`
+sdrbox counts that line. The programs of others, such as rtl_433, only leave the
+driver's `O` marks. sdrbox counts those too, and takes them off the front of a
+line so that a decode behind them is not lost.
+
+A recording and a simulated radio lose nothing, so their rows have no
+`overflows`. That is not the same as `"overflows": 0`, which is a radio whose
+driver reported nothing.
+
+### What one overflow means
+
+It is an event, never a number of samples. One report covers all that was lost
+since the last read, and each driver does it in its own way. This is from their
+source code, not from tests on radios:
+
+| Driver | What one overflow stands for | What it does not report |
+| --- | --- | --- |
+| SoapyRTLSDR (RTL-SDR) | its queue of 15 buffers was full. All 15 are thrown away at once: about 2 million samples, 0.8 s at 2.4 MS/s, and more if the program stayed away longer | losses inside the stick or on the USB bus |
+| SoapyAirspy | the same with 8 buffers of 65,536 samples: about 0.05 s at 10 MS/s | samples that libairspy itself dropped. It counts them, and SoapyAirspy does not read that count |
+| SoapyHackRF | the oldest buffers were overwritten: one or more of 131,072 samples, 6.5 ms each at 20 MS/s | the shortfalls that the HackRF's firmware counts |
+| SoapyBladeRF | the hardware's time stamps jumped. An FPGA image with a wrong counter reports it without a loss ([firmware](firmware.md)) | |
+| SoapyRemote (a radio on another computer) | what the driver on the other side reported | datagrams lost in the network: it prints an `S` and goes on |
+
+So 3 overflows of an RTL-SDR can be 2.5 s of signal, and 3 of a HackRF 20 ms.
+Compare `lost_s`, not `overflows`, between radios. rtl_433 prints its own `O`
+next to the driver's, so its station can count one loss twice.
+
+### What the clock adds, and what it cannot see
+
+sdrdsp compares the samples that came with the time that went by. The delay
+goes up and down with every buffer, and a program that was late catches up, so
+it looks at the shortest delay of every 5 seconds: only a loss raises that for
+good. This measures the length of a reported loss, and it finds a loss that the
+driver kept quiet about. The page then says "the radio's driver did not report
+it".
+
+- A quiet loss shows up after 5 to 10 seconds. It is seen only if more than
+  50 ms, or two buffers of 131,072 samples where that is longer, went missing
+  within 5 seconds: 0.11 s at 2.4 MS/s. Less than that goes unseen, also when it
+  happens again and again.
+- `lost_s` can be some hundredths of a second off.
+- It cannot say what was lost, only when: on a page the minute, in a row the
+  second.
+- A radio that always sends more slowly than its set rate looks like steady
+  quiet losses.
+- `sdrdsp netwatch`, `autotune`, `dabcal` and `noisemap` go by the driver's
+  word alone.
+
+`sdrdsp tdoa`, `listen` and `bench` need a finer answer for a short time, so
+they look at every read. A gap counts from 5 ms on, plus 0.2 ms for every second
+of the capture because clocks differ. That is less than the shortest buffer
+SoapyAirspy can drop (6.5 ms at 10 MS/s). A capture that ends late is not
+refused at once: they read on for up to a second, and if the samples were only
+waiting, nothing is missing. The time that a radio takes to start does not count.
+
+Drivers that give time stamps (SoapyRTLSDR and SoapyBladeRF, also through
+SoapyRemote) show more: a jump of more than two samples is a gap, so a single datagram
+lost in the network is found. For an Airspy or HackRF on another computer there
+are no time stamps, and a lost datagram there (0.1 ms or so) goes unseen. A
+stamp of an RTL-SDR counts what the driver dropped, not what USB lost, and
+that only the clock can show.
+
+### Recordings by `sdr-record`
+
+`sdr-record` starts the radio's own program. All four write as many samples as
+they were asked for, so a gap does not show in the size of the file: the
+recording only takes longer. What they say about a loss, from their source code:
+
+| Program | What it says |
+| --- | --- |
+| `rtl_sdr` | nothing |
+| `airspy_rx` | nothing, although libairspy counts the buffers it dropped |
+| `hackrf_transfer` | with `-B`, how often the HackRF's own buffer ran over. It cannot see a loss in the computer |
+| `bladeRF-cli` | `RX overrun` for each one, but only with `-v debug` |
+
+`sdr-record` asks for both, keeps the count as `sdrbox:overflows` and leaves
+these lines out of its output. The seconds come from the clock: it compares the
+growing file with the time, in the same way as above. It sees a single gap from
+0.05 s on, or from two buffers where that is longer (0.11 s at 2.4 MS/s). Smaller
+gaps show once they add up to more than that and 0.2 ms for each second of the
+recording, because the radio's clock can be off by as much. A gap in the last
+second can go unseen.
+
+It warns from 0.1 s on. That is about the shortest message people record for (a
+frame of a Meteor weather satellite takes 0.11 s), so such a gap can have
+swallowed a whole one. A recording that ends early is a warning of its own, with
+the seconds that were not recorded.
+
+All of this was tested with made-up drivers that lose a known number of samples,
+with and without a report. No radio took part.
 
 ## Prometheus and Grafana
 

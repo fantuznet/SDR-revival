@@ -68,11 +68,10 @@ check "...with its ids and memory, and the PCI/driver report" bash -c \
 check "sdrdsp accel --sweep runs" bash -c "sdrdsp accel --sweep | grep -q '^Sweep:'"
 check "without software Vulkan, auto mode keeps the CPU path" bash -c \
   "SDRDSP_VULKAN_SOFTWARE=0 sdrdsp accel --no-check | grep -q 'GNU Radio per-channel filters'"
-# The accel tests against the installed package: a copy of them outside the
-# checkout, without conftest.py's path to the source tree.
+# The accel tests against the installed package: conftest.py finds no source tree
+# beside a copy outside the checkout.
 mkdir -p /tmp/vktests
-cp "$REPO/tests/test_accel.py" /tmp/vktests/
-grep -v 'sys.path.insert' "$REPO/tests/conftest.py" > /tmp/vktests/conftest.py
+cp "$REPO/tests/test_accel.py" "$REPO/tests/conftest.py" /tmp/vktests/
 check "tests on the installed package (GPU tests may not skip)" env SDRDSP_REQUIRE_VULKAN=1 \
   SDRDSP_VK_LIB=/usr/lib/sdrdsp/libsdrdsp-vk.so QT_QPA_PLATFORM=offscreen \
   python3 -m pytest -q -p no:cacheprovider /tmp/vktests

@@ -137,7 +137,8 @@ cannot update the DSP helper.
 | [AGCOM frequency register](https://catastofrequenze.agcom.it/) (`rfmap import agcom`) | Italy: FM, DAB+ and TV transmitters with frequency or channel, power and station names ([details](#italy)) | Public register without a stated licence, which Italian law counts as open (Codice dell'amministrazione digitale, art. 52). Milan's extract is CC BY 4.0 |
 | [FCC FM Query](https://www.fcc.gov/media/radio/fm-query) and [TV Query](https://www.fcc.gov/media/television/tv-query) (`rfmap register us-broadcast`) | United States: licensed FM and TV stations with frequency or channel, power and call sign ([details](#united-states-and-canada)) | Work of the US government, public domain |
 | [ISED spectrum licences, broadcast](https://open.canada.ca/data/en/dataset/508040d7-6fa9-46e4-afbc-aa61f3ca317e) (`rfmap register ca-broadcast`) | Canada: FM and TV stations with frequency or channel, power and call sign ([details](#united-states-and-canada)) | Open Government Licence - Canada |
-| Transmitter list CSV (`rfmap import transmitters`) | `name,lat,lon,freq_mhz,erp_kw,kind`: your own list, or a regulator's rewritten to these columns | As published |
+| [ACMA list of transmitters that broadcast](https://www.acma.gov.au/list-transmitters-licence-broadcast) (`rfmap register au-broadcast`) | Australia: FM, DAB+ and TV transmitters with frequency or channel, power and call sign ([details](#australia)) | CC BY, credit "© Commonwealth of Australia (ACMA)" |
+| Transmitter list CSV (`rfmap import transmitters`) | `name,lat,lon,freq_mhz,erp_kw,kind`, and for FM also `station,pi`: [your own list](#your-own-list), or a regulator's rewritten to these columns | As published |
 | [OpenCelliD](https://opencellid.org/) CSV (`rfmap import opencellid`) | Mobile cell sites | CC BY-SA 4.0, download with your token |
 | [WiGLE](https://wigle.net/) (`rfmap import wigle` or `rfmap wigle-api`) | Counted WiFi networks ([details](#wifi-networks)) | Your account, non-commercial |
 | This box's own WiFi card (panel: **WiFi → Count with this box's WiFi card**) | How many networks it hears where it stands | Yours |
@@ -158,14 +159,16 @@ one of:
 | `ch-mobile` | Outdoor mobile base stations in Switzerland: power class, 2G to 5G | 18,505 sites, 1.9 MB |
 | `at-broadcast` | FM, DAB+ and TV transmitters in Austria: frequency or channel and power of each programme | 1,877 transmitters, 0.4 MB |
 | `fr-transmitters` | FM, DAB+, TV and mobile sites in France, with the bands of each base station | 71,508 sites, 23 MB (a 62 MB download) |
-| `us-broadcast` | Licensed FM and TV stations in the United States: frequency or channel, power, call sign | [not downloaded yet](#united-states-and-canada) |
-| `ca-broadcast` | FM and TV stations in Canada: the same | [not downloaded yet](#united-states-and-canada) |
+| `us-broadcast` | Licensed FM and TV stations in the United States: frequency or channel, power, call sign | not measured |
+| `ca-broadcast` | FM and TV stations in Canada: the same | not measured |
+| `au-broadcast` | FM, DAB+ and TV transmitters in Australia: the same | [not tried on the real file yet](#not-tried-on-real-files-yet) |
 
 Two more, `gb-radio` and `it-broadcast`, are [files that you download](#registers-that-come-by-hand).
 
 Each covers the whole country, so the server (`data.geo.admin.ch`,
-`data.rtr.at`, `data.gouv.fr`, `transition.fcc.gov` or `www.ic.gc.ca`) learns
-the box's network address and not its place. The box keeps it until you **Refresh** or **Forget** it (`rfmap forget
+`data.rtr.at`, `data.gouv.fr`, `transition.fcc.gov`, `www.ic.gc.ca`,
+`www.acma.gov.au` or `data.gov.au`) learns the box's network address and not its
+place. The box keeps it until you **Refresh** or **Forget** it (`rfmap forget
 ch-mobile`), and the panel marks it as old after 180 days. The panel offers
 a register only where it applies, and the map credits the regulator when it uses one.
 
@@ -193,9 +196,8 @@ a register only where it applies, and the map credits the regulator when it uses
 #### What there is per country
 
 As found in open sources in December 2026. **Exact** means frequency or
-channel, power and place of every transmitter. British TV, Italy, the United
-States and Canada are [not tried on real files
-yet](#not-tried-on-real-files-yet).
+channel, power and place of every transmitter. British TV, AGCOM's own export
+and Australia are [not tried on real files yet](#not-tried-on-real-files-yet).
 
 | Country | FM | DAB+ | TV | Source |
 | --- | --- | --- | --- | --- |
@@ -203,11 +205,12 @@ yet](#not-tried-on-real-files-yet).
 | Austria | exact | exact | exact | `at-broadcast` |
 | United Kingdom | exact | exact | exact, state of 2024 | [your download](#united-kingdom) |
 | Italy | exact | exact | exact | [your export](#italy), a part of the country at a time |
-| France | site, no frequency or power | the same | the same | `fr-transmitters`. No open list of FM or DAB+ frequencies was found on data.gouv.fr. An old plan of TV channels there has not been looked into |
+| France | site, no frequency or power | the same | the same | `fr-transmitters`. No open list of FM or DAB+ frequencies was found on data.gouv.fr. [TV channels](#french-tv-channels) are not read |
 | Germany | mapped masts | mapped masts | mapped masts | None. The regulator gives its [transmitter data](https://www.bundesnetzagentur.de/DE/Fachthemen/Telekommunikation/Frequenzen/OeffentlicheNetze/Rundfunk/start.html) to a closed group of users who apply for it |
 | Spain | mapped masts | mapped masts | mapped masts | None. The [ministry](https://digital.gob.es/) lists stations with frequency and power, but without coordinates |
 | United States | exact | does not exist | exact | `us-broadcast` |
 | Canada | exact | does not exist | exact | `ca-broadcast` |
+| Australia | exact | exact | exact | `au-broadcast` |
 | Others | mapped masts | mapped masts | mapped masts | None read yet |
 
 Mapped masts come from OpenStreetMap: **Get open data for this area**. A mast
@@ -215,13 +218,62 @@ tagged for radio or TV counts as a typical one, on the whole band. Where
 mappers wrote its frequencies
 ([`frequency`](https://wiki.openstreetmap.org/wiki/Key:frequency), with a
 unit: `88.5 MHz;101.2 MHz`), it counts on those channels only. Adding them for
-the masts around you helps everybody. For the rest, import your own
-[transmitter list CSV](#data). Private collections such as FMLIST are not open
-data and are not used.
+the masts around you helps everybody. For the rest, import [your own
+list](#your-own-list). Private collections such as FMLIST are not open data and
+are not used.
 
-In the United States and Canada, mapped TV and mobile masts use the bands of
-these countries. The bands of other countries outside Europe are not known to
-the map yet: it takes the European ones.
+#### Which bands a mapped mast is on
+
+A mast without frequencies counts on the bands of the country it stands in.
+The tables are in `sdrdsp/broadcastbands.py`, with the page behind each line.
+
+| Where | FM | TV | Base stations |
+| --- | --- | --- | --- |
+| Europe (the CEPT countries) with their parts overseas | 87.5 to 108 MHz | 470 to 694 MHz | the European bands |
+| United States, Canada | 87.5 to 108 MHz | their channels 2 to 36 | their bands |
+| Brazil | from 76 MHz | its channels 7 to 51 | its bands of 2022: the newer rule could not be read |
+| Japan | 76 to 99 MHz | its channels 13 to 52 | its bands |
+| Australia, New Zealand | from 87 MHz | their channels | their bands |
+| China, India, Indonesia, Malaysia, Philippines, Singapore, South Korea, Thailand, Vietnam | from 87 MHz | what the region gives to TV | their bands, from a list of the Asia-Pacific Telecommunity that leaves out some newer 5G bands |
+| Other countries | as their ITU region | what their region gives to TV | the two or three bands that nearly every country of the region has |
+| Far out at sea, Antarctica | 87.5 to 108 MHz | none | none |
+
+So in most of Africa, Asia and Latin America a base station counts on fewer
+bands than it may have, and the map can show too little there. That is better
+than a mast on a band that nobody uses. A mast without bands is drawn with
+"bands not known here" and adds nothing to the levels. Masts that an older
+version imported from OpenCelliD get today's bands when the map is made. Do you
+know your country's bands? Please [open an
+issue](https://github.com/fantuznet/sdr-revival/issues) with the regulator's page.
+
+#### Your own list
+
+Where no register names the transmitters, such as in Germany and Spain, write a
+CSV file with this first line and import it (**Transmitter list CSV**):
+
+```csv
+name,lat,lon,freq_mhz,erp_kw,kind,station,pi
+Made-up hill,50.10,8.40,98.7,50,fm,Radio One,D123
+Made-up hill,50.10,8.40,101.3,20,fm,Radio Two,
+```
+
+`kind` is `fm`, `dab`, `tv`, `mobile` or `comms`. The last two columns are for
+the [FM station finder](inventions.md#fm-stations), which then names the
+transmitter and gives its distance: `station` is the name that the station
+shows, `pi` its RDS code. Both may be empty or left out. Without a station name
+the finder takes `name`. Several programmes of one mast are several lines. A
+line with the same place, name and frequency replaces the old one.
+
+#### French TV channels
+
+The French register says that a mast sends TV and not on which channel. Its
+regulator once published the plan of TV channels as open data: [Plans de
+fréquences de télévision numérique
+terrestre](https://www.data.gouv.fr/datasets/plans-de-frequences-de-television-numerique-terrestre-30383045)
+(Licence Ouverte). It is one file in the old Excel format, last changed in
+January 2025, without a description of its columns or its state. It could not be opened when this was
+written, so whether it has the places of the transmitters is not known. The map
+does not read it.
 
 #### Registers that come by hand
 
@@ -252,7 +304,7 @@ October 2024.
 `it-broadcast` is filled from AGCOM's [Catasto nazionale delle
 frequenze](https://catastofrequenze.agcom.it/), which anyone can search
 without an account. It has no file of the whole country: search for your area,
-export the result, save it as CSV in your spreadsheet program and import it.
+export the result, save it as CSV or .xlsx in your spreadsheet program and import it.
 More files add up; **replace what is there** (`--replace`) starts afresh.
 
 ```sh
@@ -261,7 +313,10 @@ sdrdsp rfmap import agcom export.csv
 
 The first line must name the columns, as in the [extract of the city of
 Milan](https://dati.comune.milano.it/dataset/7fae4996-02e1-4a80-8794-9ec22454041b)
-(CC BY 4.0). That file should import as it is.
+(CC BY 4.0), which is read as it is. AGCOM's own
+[guide](https://www.agcom.it/sites/default/files/media/allegato/2024/guida_0.pdf)
+shows its list with one column for both coordinates (`45N2735`) and one for the
+power. That is read as well.
 
 #### United States and Canada
 
@@ -273,8 +328,26 @@ month. Standby transmitters, plans and applications are left out in both.
 
 In North America RDS codes and programme types have other meanings than in
 Europe, so the [FM station finder](inventions.md#fm-stations) follows the
-station's position. An American station's code comes from its call sign,
-except for calls of three letters. Canadian codes are not worked out.
+station's position. The code of an American or a Canadian station comes from its
+call sign. Some send another one, relays send that of their main station, and
+the stations of the CBC send the code of their network, which tells the country only.
+
+#### Australia
+
+`au-broadcast` is the regulator's file of all transmitters that broadcast. Its
+address changes with every edition, so the box looks it up on [ACMA's
+page](https://www.acma.gov.au/list-transmitters-licence-broadcast), or on
+`data.gov.au` if that page does not answer. FM, DAB+ and TV are read, AM is not.
+Neither page answered our check on GitHub within a minute on 26 December 2026. If
+yours does not get an answer, get **Broadcast Transmitter Excel** with a browser and
+import it as it is:
+
+```sh
+sdrdsp rfmap import acma BroadcastTransmitterExcel.zip
+```
+
+The data is © Commonwealth of Australia (Australian Communications and Media
+Authority) under CC BY. The map and the FM stations panel name it when they use it.
 
 #### Not tried on real files yet
 
@@ -284,13 +357,14 @@ issue](https://github.com/fantuznet/sdr-revival/issues) with its first lines.
 
 | Reader | What it rests on |
 | --- | --- |
-| `us-broadcast`, `fcc` | The FCC's [key to the text list](https://www.fcc.gov/media/radio/am-fm-tv-textlist-key). How the search takes its questions was not confirmed; a part of the band without any station is refused |
-| `ca-broadcast` | ISED's description of the columns. That the file has no line with names, and which status codes mean "not on the air", are assumptions |
-| `ofcom` spreadsheet | The columns that Ofcom's page names. Their exact layout was not seen |
-| `agcom` | The columns of Milan's extract. That AGCOM's own export has the same columns is an assumption |
+| `au-broadcast`, `acma` | The columns of ACMA's stations book (a PDF). The names in the spreadsheet were not seen, nor whether the zip holds .xlsx files. The reader takes several names for each column, and a file that it cannot read makes it say which columns it found |
+| `ofcom` spreadsheet | The columns that [Ofcom's page](https://www.ofcom.org.uk/spectrum/information/transmitter-frequency) names. Their exact layout was not seen |
+| `agcom` | The columns of Milan's extract, and those in AGCOM's guide. The export itself was not seen |
 
-The weekly [live check](testing.md) downloads the American and Canadian
-registers and Milan's extract.
+The weekly [live check](testing.md) downloads every register that a program
+may get, and Milan's extract. The American, Canadian and Austrian registers and
+Milan's extract were read that way from the real services on 26 December 2026.
+Which status codes in the Canadian file mean "not on the air" is still an assumption.
 
 ### WiFi networks
 
@@ -310,7 +384,8 @@ file…**:
    network, though the card itself may look for networks to answer
    ([allow it to](#let-the-card-look-again)).
 2. **A WiGLE export** from the phone app, packed (`.csv.gz`) or plain. Each
-   network counts once, where it was heard strongest.
+   network counts once, where it was heard strongest. Phone cells and
+   Bluetooth devices in the file are left out.
 3. **Your WiGLE account.** The box asks wigle.net for the total in each of
    25 squares of the map. WiGLE receives your account
    and the edges of each square. It limits questions per day: squares
@@ -349,13 +424,19 @@ EOF
 The rule allows this one action. Without NetworkManager (`iw` only) the kernel
 lists what the card heard in the last half minute, and only root can start a scan.
 
-The card count works on a real box with NetworkManager. The count without
-NetworkManager and the WiGLE account are only tested with saved answers
-([#276](https://github.com/fantuznet/SDR-revival/issues/276)).
+The card count works on a real box with NetworkManager. Not tried yet for real
+([#276](https://github.com/fantuznet/SDR-revival/issues/276)):
 
-A card counts only the bands its driver supports. The BCM4331 of a 2012 iMac hears
-2.4 GHz only with Debian's `b43` driver, so networks on 5 GHz are missing from its
-count. `/usr/sbin/iw phy` lists the frequencies of a card.
+- The count without NetworkManager. The box reads what `iw` 6.7 and 6.17 print
+  about made-up networks, hidden and 6 GHz ones among them, but no card was asked.
+- The import of a phone's export. The box reads a file of made-up networks
+  written the way the app's source code of December 2026 writes it (format 1.6).
+- The WiGLE account, tested with saved answers only.
+
+A card counts only the bands that it and its driver support. The BCM4331 of a 2012
+iMac hears 2.4 GHz only with Debian's `b43` driver, so networks that only use 5 GHz
+are missing from its count. The panel says so next to the number when `iw` or
+NetworkManager names the card's bands. `/usr/sbin/iw phy` lists its frequencies.
 
 The [`wifi-census` invention](inventions.md#wifi-census) counts devices
 (clients) around the box. It is not a source for this map.
@@ -532,43 +613,150 @@ All layers are for one receive frequency (`--freq`):
 | Layer | How |
 | --- | --- |
 | `manmade_db` | ITU-R P.372 man-made noise for the environment category (city, residential, rural, quiet rural) derived from land use around each cell, in dB above thermal noise |
-| `lines_db` | Corona noise near power lines (by voltage), arcing near electrified railways, trams and substations, converters of wind turbines and solar plants ([what the levels rest on](#power-lines-railways-and-plants)) |
-| `noise_db` | Power sum of man-made, line and galactic noise |
+| `lines_db` | Power lines, electrified railways, trams, substations, wind turbines and solar plants, [averaged over the cell](#what-a-cell-stands-for) ([what the levels rest on](#power-lines-railways-and-plants)) |
+| `lines_high_db` | The loudest spot of the cell, at the upper end of what is known. Not part of `noise_db` |
+| `noise_db` | Power sum of thermal, man-made, `lines_db` and galactic noise ([the floor](#the-noise-floor)) |
+| `spot_db` | The same at the very middle of the cell. In `sdrdsp rfmap map` only |
 | `inband_dbm` | Strongest transmitter whose band covers the frequency, at an isotropic antenna; with `--terrain` the DEM shadows it |
 | `overload_dbm` | Total power of strong transmitters in any band a wideband SDR sees (FM, DAB, TV, mobile): above about -30 dBm an RTL-SDR or HackRF starts making intermodulation products |
 | `wifi_per_km2` | WiFi networks per km², counted or typical of the land use ([WiFi networks](#wifi-networks)) |
 | `wifi_counted` | The same, only where somebody counted |
 | `score` | 0 (bad) to 1 (quiet), from the noise above the quietest possible at this frequency, overload and in-band occupancy |
 
+### What a cell stands for
+
+At 15 km radius a cell is 500 m wide, at 40 km up to 2 km. A line is loud within some 100 m.
+So the map does not take its level at the middle of the cell, where it would show up in some
+cells and be missed in the next:
+
+- **The layers and the score** use the average power over the cell. It is the same wherever
+  the line runs in the cell, and a coarse map is the average of a fine one. Right beside the
+  line it is louder.
+- **The upper end** (`lines_high_db`) is the loudest spot of the cell.
+- **The map centre and the strip of bands** use the distance from that very spot, because
+  the page says how noisy it is there.
+- **Quiet places** are named by the middle of their cell. They count the louder of that spot
+  and the average. The table says so where a line or plant in the cell can be much louder:
+  look at the street map and keep away from it.
+
+Lines of one kind count by the nearest one, not as a sum. OpenStreetMap cuts a line into
+many pieces and has every track of a station, and one train makes the noise. Turbines, plants
+and substations add up.
+
+The averages were compared with 160,000 spots per cell for made-up lines, turbines and plants:
+within 0.6 dB for cells up to 500 m and 1 dB for cells up to 1.3 km. A station 60 m wide in
+such a large cell came out 1.4 dB too low.
+
+### The noise floor
+
+All levels are above thermal noise at 290 K (`kT0b`). `noise_db` starts with thermal noise
+once, because a receiver with a noise figure of 3 dB adds that much
+([ITU-R P.372-18](https://www.itu.int/dms_pubrec/itu-r/rec/p/R-REC-P.372-18-202609-I!!PDF-E.pdf),
+equation 1, without loss in antenna and cable). What is not there adds nothing. So a quiet
+place has 0 dB on 23 cm and at 1090 MHz.
+
+- **Man-made noise** is `c - d log f` of its table 1. The curves are valid up to 250 MHz,
+  the one for quiet places not that far. Above that the map draws them on. They fall below
+  thermal noise at 75 MHz (quiet rural), 270 (rural), 410 (residential) and 590 MHz (city).
+- **Galactic noise** is `52 - 23 log f`. P.372 says that it does not reach the ground below
+  the critical frequency of the ionosphere (foF2), and stays below the formula up to three
+  times foF2. The map assumes 7 MHz for foF2: nothing below that, the whole formula from
+  21 MHz on, and part of it between them. In truth foF2 changes from some 3 to 12 MHz with
+  the hour, the season and the sun. At night the 40 m band can have more galactic noise than the map says.
+
 ### Power lines, railways and plants
 
-For lines from 200 kV up the map uses the CIGRÉ formula quoted in
-[CISPR TR 18-3](https://cdn.standards.iteh.ai/samples/16820/66748a6724584166a916836e12560971/CISPR-TR-18-3-2010.pdf)
-(2010, section 5.3): `E = 3.5 g + 12 r - 30` dBµV/m, quasi-peak, at 0.5 MHz and
-20 m from the nearest conductor in fair weather, with the highest gradient `g`
-in kV/cm and the conductor radius `r` in cm. It assumes usual lines: 15.5 kV/cm and
-1.6 cm at 380 kV, 14.5 kV/cm and 1.4 cm at 220 kV. The step from quasi-peak to rms
-(10 dB) and the fall with frequency and distance follow
-[LWA memo 168](https://leo.phys.unm.edu/~lwa/memos/memo/lwa0168.pdf).
+The panel lists each kind on the map with its estimate at 30 m, the range around it,
+an upper bound where one is known, and what it rests on. A cell shows its estimate and
+the upper end (`lines_high_db`). Noise and score use the estimate alone. In dB above
+thermal noise, at 30 m:
 
-| Beside a 380 kV line, dB above thermal | 1.8 MHz | 3.6 MHz | 7 MHz | 14 MHz |
-| --- | --- | --- | --- | --- |
-| at 30 m | 68 | 53 | 38 | 23 |
-| at 100 m | 50 | 36 | 20 | 5 |
-| rural surroundings (P.372) | 60 | 52 | 44 | 35 |
+| | 1.8 MHz | 3.6 MHz | 7.1 MHz | 14.2 MHz | 28.5 MHz | 145 MHz | Rests on |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| Line of 380 kV | 68 (63 to 88) | 53 (48 to 73) | 37 (32 to 57) | 23 (18 to 43) | 10 (5 to 30) | none | formula |
+| Line below 200 kV | 72 (62 to 82) | 64 (54 to 74) | 56 (46 to 66) | 47 (37 to 57) | 39 (29 to 49) | 19 (9 to 29) | measured |
+| Railway, tram, trolleybus | 63 (53 to 83) | 52 (42 to 72) | 41 (31 to 61) | 29 (19 to 49) | 18 (8 to 38) | none | measured |
+| Substation of 110 kV | 62 (47 to 77) | 53 (38 to 68) | 44 (29 to 59) | 33 (18 to 48) | 19 (4 to 34) | none | limit |
+| Wind turbine, solar plant | 91 (76 to 106) | 85 (70 to 100) | 64 (49 to 79) | 58 (43 to 73) | 42 (27 to 57) | 16 (1 to 31) | limit |
+| Rural surroundings (P.372) | 60 | 52 | 44 | 35 | 27 | 7 | |
 
-So such a line drowns medium wave, 160 m and 80 m close by, and disappears in the
-rural noise a few hundred metres away and on higher bands. Not in the map:
+At 7 MHz a line below 200 kV fades into rural noise after some 240 m, a wind turbine
+after 260 m (at most 610 m), a railway after 20 m (up to 160 m). A
+[measured walk](#measured-points) settles it for your place.
 
-- Heavy rain adds 17 to 25 dB (CISPR TR 18-3, section 5.2).
-- A cracked insulator or a loose fitting can be much louder than the line, also
-  on VHF. No open data knows where they are.
-- Below 200 kV conductors are quiet and fittings make the noise. Those levels, and
-  the ones of railways, trams, substations, wind turbines and solar plants, are a
-  rough guess: no published measurement with a level and a distance was found.
-  Trams, trains and inverters also come and go.
+**Measured** and **formula** come from a published level. **Limit** means that only an
+emission limit is published: the source makes at most that much. The map then takes
+15 dB less, because the German regulator found wind turbines [10 to 20 dB below the
+limit](https://arxiv.org/abs/1812.04731). For substations and solar plants the 15 dB is an
+assumption. **Guess** means that nothing usable was found.
 
-A [measured walk](#measured-points) settles it for your place.
+| Kind | Published level | Fall with distance |
+| --- | --- | --- |
+| Lines from 200 kV | [CISPR TR 18-3](https://cdn.standards.iteh.ai/samples/16820/66748a6724584166a916836e12560971/CISPR-TR-18-3-2010.pdf), 5.3: `3.5 g + 12 r - 30` dBµV/m, quasi-peak in 9 kHz, at 0.5 MHz, 20 m from the conductor, in fair weather. Usual lines are assumed: gradient `g` 15.5 kV/cm and radius `r` 1.6 cm at 380 kV, 14.5 and 1.4 at 220 kV | 33 dB per decade and the fall with frequency from [LWA memo 168](https://leo.phys.unm.edu/~lwa/memos/memo/lwa0168.pdf) |
+| Lines from 1 to 200 kV | [OT Report 74-38](https://its.ntia.gov/publications/download/ot-74-38.pdf), 4.1.2: mean of five 115 kV lines in Colorado, rms, 16 m away, 0.25 to 250 MHz, falling 27.7 dB per decade of frequency. [NTIA Report 96-330](https://its.ntia.gov/publications/download/TR-96-330_Revised.pdf) extends it to about 0 dB at 1 GHz, so 83 dB at 1 MHz | At 102 MHz such a line equals business, residential and rural noise at 130, 180 and 240 m: 13.5 dB per decade up to 240 m, then 36 |
+| Railways, trams, trolleybuses | [NBSIR 82-1669](https://www.govinfo.gov/content/pkg/GOVPUB-C13-aa16907301110bf3aa3f93b502ece457/pdf/GOVPUB-C13-aa16907301110bf3aa3f93b502ece457.pdf): metro cars at full power, 16 m, 10 kHz: 10 dB above the ambient from 1 to 3 MHz, 5 dB from 4 to 7 MHz, only short impulses above 8 MHz | [EN 50121-2](https://cdn.standards.iteh.ai/samples/61981/9a26d7f065ec44e19db3d2c2d880ad29/SIST-EN-50121-2-2017.pdf): 36, 33, 24 and 20 dB per decade, changing at 0.4, 1.6 and 110 MHz |
+| Substations from 76 kV | Limit: [ICES-004](https://ised-isde.canada.ca/site/spectrum-management-telecommunications/sites/default/files/attachments/2022/ICES-004i5-EN.pdf), table 2, by voltage, quasi-peak in 9 kHz, 15 m from the fence, 0.15 to 30 MHz, fair weather | Its table 3: 30 dB per decade |
+| Smaller substations, and transformer kiosks mapped without a voltage (`substation=minor_distribution`) | Guess: 30 dB at 30 m and 1 MHz | Guess: 16 dB per decade |
+| Wind turbines, solar plants | Limit: CISPR 11, table 20, class A on site, over 20 kVA, quasi-peak, 30 m away: 13.5, 3.5, -11.5 and -21.5 dBµA/m in 9 kHz, changing at 0.49, 3.95 and 20 MHz, then 30 dBµV/m in 120 kHz up to 230 MHz and 37 up to 1 GHz ([Chinese draft with the text of the 2024 edition](https://www.ylzbzz.org.cn/uploadfile/2024/0719/20240719051135158.pdf)) | 20 dB per decade, as the standard says, and 40 from five wavelengths or 100 m on. That agrees within 2 dB with [table 1 of a TNO paper](https://publications.tno.nl/publication/34643455/ZJvB5KWY/hoefsloot-2023-radio.pdf) for 160 MHz |
+| Wind turbines from 600 MHz | [ECC Report 321](https://docdb.cept.org/download/0ccdddf8-5803/ECC%20Report%20321.pdf): the strongest of 14 turbines, rms from about 150 m: -147 dBW/Hz at 610 MHz, -150 at 1413 MHz. That is below thermal noise at 30 m | As above |
+
+The conversions, all in `sdrdsp/rfmap/linenoise.py`:
+
+- Magnetic to electric field: +51.5 dB (377 Ω). Close to a source, below some
+  MHz, this is a convention of the standards and no physics.
+- Field strength to dB above thermal: P.372, `Fa = E - 20 log f - 10 log b + 95.5`, with
+  `E` in dBµV/m, `f` in MHz and the bandwidth `b` in Hz.
+- Quasi-peak to mean (rms): 10 dB less for corona and sparks (LWA memo 168), nothing for
+  converters, which send steady carriers.
+
+Read the levels with this in mind:
+
+- **Lines below 200 kV** are loud because of sparks at loose or dirty parts. The report
+  says that the state of a line matters more than its voltage, and that lines of lower
+  voltage are often noisier. A line in good order can be silent. The five lines
+  were measured before 1974. Lines below 1 kV count as silent.
+- **Lines from 200 kV** have only their corona noise in the map. Heavy rain adds 17 to 25 dB
+  (CISPR TR 18-3, 5.2), which is the upper end. A cracked insulator or a loose fitting can
+  be much louder, also on VHF.
+- **Railways** are quiet between trains. The report has no number for its ambient noise, so
+  the map takes the rural noise of P.372: the true level may be higher.
+  Sparks at the pantograph are short and strong. A
+  [3 kV train at 50 km/h](https://www.mdpi.com/2079-9292/11/16/2554) reached peaks of
+  41.3 dBµA/m at 1.76 MHz and 10 m, some 70 dB above this estimate. The limit of
+  EN 50121-2 is a peak too and higher still. The panel shows it as "at most … in short peaks".
+  Its values (75 dBµA/m at 150 kHz to 25 at 30 MHz, for the loudest class) were read from
+  the text of a [preview](https://webstore.ansi.org/preview-pages/DS/preview_M313309CURES.pdf)
+  and not checked in the drawing.
+- **Solar plants:** at a [plant of 20 MW](https://iris.uniroma1.it/retrieve/c0d26d4b-83c8-49ee-bd83-9a905d58327b/Stracqualursi_EMC%20Issues%20in%20High-Power_2024.pdf)
+  everything below 30 MHz was "always well below the limits" at 30 m.
+- **Substations and solar plants** over 20 m across count from their outline, because the
+  limits count from the fence. Inside, the level is the one at the fence. The outline is
+  simplified to at most 64 points, and a plant of very many parts gets one ring around all
+  of them. Wind turbines and small substations are points.
+- **Old downloads** have no outline for large sites that are mapped as a relation
+  (several parts, or with a hole). Such a site stays a point in the middle: beside the
+  fence of a solar plant 300 m wide that is 14 to 18 dB too low. The panel says how many
+  there are on the map. **Refresh this area** gets their outlines. The new query follows
+  Overpass's documentation and was not run against a public server yet.
+
+Nobody has compared these levels with a radio beside a known source yet.
+
+#### Looked through without a usable level
+
+So that nobody has to search again (December 2026). Many reports have their levels only in
+drawings, which were not readable here. Someone with the drawings could still use the first three.
+
+| Report | Why it does not help |
+| --- | --- |
+| [FOI-R--5308--SE](https://foi.se/rest-api/report/FOI-R--5308--SE) (Sweden, three roofs with optimisers, 20 to 266 m) | Levels in drawings. The text says 10 to 15 dB above the surroundings on short wave at 20 to 37 m |
+| [Kroner and others, 2024](https://www.mdpi.com/1996-1073/17/8/1893) (roofs at 10 m, 0.15 to 30 MHz) | Counts of peaks above the background and the limit |
+| [Railways from 9 to 150 kHz](https://www.mdpi.com/1996-1073/17/19/4951) (Sweden, 2024) | Below the bands of this map, levels in drawings |
+| [Review of rail standards](https://www.mdpi.com/1996-1073/14/3/759) (Mariscotti, 2021), environmental reports of DART+, MetroLink and California's high-speed rail | Methods and limits, no levels |
+| [115 kV lines at Pueblo](https://rosap.ntl.bts.gov/view/dot/10442) (1972, 166 to 407 MHz) | A scan without text. The summary has one level, -40 dBm in 1 MHz beside a noisy line, without a distance |
+| Pakala and Chartier, 1971 (2.4 to 800 kV) | Behind a paywall. Two values quoted by NTIA, for sparks on 4 and 69 kV, fit within the range |
+| Hannover's papers on wind turbines, e.g. [2019](https://ars.copernicus.org/articles/17/19/2019/) | Uncertainty and simulation, no levels |
+| [LOFAR and wind turbines](https://www.ursi.org/proceedings/procAT18/papers/brentjenswindturbines.pdf) | Special quiet turbines, 35 dB and more below the usual limit |
+| [BAKOM on solar plants](https://www.bakom.admin.ch/dam/de/sd-web/7M6BjUN2TyCI/St%C3%B6rungen%20von%20Funkdiensten%20durch%20Photovoltaikanlagen.pdf), the Dutch regulator's report on inverters (2023) | No levels in the first; the second could not be opened |
 
 ### Towns
 
@@ -578,12 +766,7 @@ says. The [ITU-R P.372](https://www.itu.int/rec/R-REC-P.372) curves know
 nothing of today's switching supplies, and
 [measurements at 54 homes in the Netherlands](https://research.utwente.nl/en/publications/measurement-methodology-and-results-of-measurements-of-the-man-ma/)
 found up to 14 dB more on average in densely built areas, and more than the
-curves in residential ones too. Rooftop solar is part of that, above all
-[systems with an optimiser on each module](https://www.mdpi.com/1996-1073/17/8/1893).
-The map does not draw the roofs that OpenStreetMap knows: they are
-[few and unevenly mapped](https://arxiv.org/abs/2607.25153), so a village with
-a keen mapper would look noisy and its neighbour quiet. A
-[measured walk](#measured-points) settles it for your place. At VHF and up, galactic and
+curves in residential ones too. At VHF and up, galactic and
 receiver noise take over and strong nearby transmitters (overload) matter
 more. `rfmap map --layer overload_dbm` shows where a broadcast filter is
 needed ([rf-frontend.md](rf-frontend.md)). To export the strongest
@@ -593,6 +776,32 @@ both outputs. A value of -200 dBm marks cells without a modelled source.
 ```sh
 sdrdsp rfmap map --freq 145M --layer inband_dbm --svg inband.svg --tif inband.tif
 ```
+
+### Rooftop solar
+
+The map has no layer for solar roofs, for two reasons:
+
+- The roofs that OpenStreetMap knows are
+  [few and unevenly mapped](https://arxiv.org/abs/2607.25153). A village with a keen mapper
+  would look noisy and its neighbour quiet.
+- One roof is not like the next, nor like itself a year later. A Swiss amateur measured one
+  with optimisers from 75 m away
+  ([HBradio 5/2017](https://www.uska.ch/wp-content/uploads/hbradio/HBradio_17-05.pdf), page 11,
+  peak readings in 1.8 kHz, field strength from a beam with a known antenna factor):
+
+| At 21 MHz, 75 m from the roof | Field in 1.8 kHz | Above thermal noise |
+| --- | --- | --- |
+| Before the repair, strongest carrier | 35.5 dBµV/m | 72 dB |
+| Before the repair, between the carriers | 5.5 to 15.5 dBµV/m | 42 to 52 dB |
+| After the repair | -4.5 to 3.5 dBµV/m | 32 to 40 dB |
+| At night | -4.5 to -1.5 dBµV/m | 32 to 35 dB |
+| Residential area in P.372 | | 36 dB |
+
+So such a roof can bury the 15 m band for a station 75 m away, or add next to nothing.
+[Systems with optimisers](https://www.mdpi.com/1996-1073/17/8/1893) are the ones to look for. A
+[measured walk](#measured-points) on a sunny day and one after dark tell them apart. Residential
+areas get no general allowance either: the Dutch measurements above are of all household noise
+together, and nobody has published the part of the roofs in it.
 
 ## Sites and TDOA nodes
 

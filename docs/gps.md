@@ -89,7 +89,9 @@ the timestamp, satellite count, position or clock estimate after the run.
 **Simulated** results exercise the interface without a radio or GNSS-SDR.
 Open **Sky plot and calibration** to inspect signal levels and explicitly
 save a position or eligible correction. Running a capture alone leaves
-the station configuration unchanged.
+the station configuration unchanged. A real fix in another country than the
+saved position does stop transmitting, until you save the right position or
+dismiss the fix ([countries.md](countries.md#when-the-gps-says-something-else)).
 
 ## In the dashboard
 
@@ -112,6 +114,9 @@ The **GPS** panel shows:
 - **Use as station location** saves the fix through the same permissions
   and storage as the [RF map](rf-map.md). The dashboard location file can
   be writable even when editing the stations file is disabled.
+
+The last real fix is also kept in `gps-fix.json` next to that file, for the
+[check before transmitting](countries.md#when-the-gps-says-something-else).
 
 For an external 10 MHz reference (`clock: external`), an ephemeris-based
 measurement within 0.2 ppm displays **within tolerance**. This checks

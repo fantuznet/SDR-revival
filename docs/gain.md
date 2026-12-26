@@ -101,7 +101,8 @@ The first rule that applies wins:
 7. Otherwise the program's default, as before.
 
 Settings are stored per radio *serial number* (so two RTL sticks keep their
-own) and per *band*: 2 m, 70 cm, ISM 433, ADS-B, airband, FM broadcast,
+own) and per *band*: 2 m, 70 cm, ISM 433, ADS-B, airband, FM broadcast (the
+band of [your country](regions.md#the-band-plan-itu-regions-1-2-and-3)),
 weather satellites, and so on. The list in `sdrbox/src/sdrbox/gainmodel.py`
 includes an HF fallback below 30 MHz. Outside named bands the key is
 the nearest MHz. For example, 300.4 MHz uses `~300M` and 300.6 MHz

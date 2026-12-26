@@ -34,7 +34,7 @@ from pathlib import Path
 
 import numpy as np
 
-from .. import procio, winpipe
+from .. import procio, streamloss, winpipe
 
 # Dire Wolf will not start without a config file: a receive-only one.
 WINDOWS = sys.platform == "win32"
@@ -312,6 +312,8 @@ def soapy_sweep_lines(
     centres = tune_plan(lo, hi, rate)
     zero_if = spec.kind != "airspy"
     sdr.activateStream(stream)
+    loss = streamloss.Loss()
+    teller = streamloss.Teller(loss)
     done = 0
     try:
         while not passes or done < passes:
@@ -322,6 +324,10 @@ def soapy_sweep_lines(
                 while have < want and tries < 200:
                     tries += 1
                     sr = sdr.readStream(stream, [buf], mtu, timeoutUs=500_000)
+                    if streamloss.told(sr):
+                        loss.overflow(time.monotonic())
+                        got, have = [], 0  # one measurement holds no gap: start it again
+                        continue
                     if sr.ret <= 0:
                         continue
                     if thrown < settle:
@@ -329,6 +335,7 @@ def soapy_sweep_lines(
                         continue
                     got.append(buf[: sr.ret].copy())
                     have += sr.ret
+                teller.tell()
                 if not got:
                     raise FeedError(f"{dev.label} sent no samples at {c / 1e6:.3f} MHz")
                 x = np.concatenate(got)[:want]

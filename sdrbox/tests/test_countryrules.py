@@ -1,6 +1,7 @@
 """The rules panel: the station's country, the next borders, and one country to compare."""
 
 import sys
+import time
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -9,7 +10,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from sdrbox.invent import PanelError
 
-from sdrbox import countryrules
+from sdrbox import countryrules, gpsplace
 
 ROOT = Path(__file__).resolve().parents[2]
 pytestmark = pytest.mark.checkout  # runs sdrdsp from the repository
@@ -22,11 +23,11 @@ def sdrdsp_here(monkeypatch):
     monkeypatch.setenv("SDRBOX_SDRDSP_DIR", str(ROOT))
 
 
-def panel(location=GENEVA, fix=None, **licence):
+def panel(location=GENEVA, **licence):
     config = SimpleNamespace(
         sections={"licence": {"country": "CH", "callsign": "HB9XYZ", **licence}}
     )
-    manager = SimpleNamespace(config=config, gps=SimpleNamespace(last_fix=fix))
+    manager = SimpleNamespace(config=config)
     move(manager, location)
     ext = countryrules.make_extension(None, config, manager)
     app = FastAPI()
@@ -68,12 +69,23 @@ def test_calling_and_emergency_frequencies_here_and_there():
     assert all(us["sources"][r["source"]]["url"].startswith("https://") for r in us["rows"])
 
 
-def test_a_box_that_moved_says_so():
-    fix = {"lat": 45.8081, "lon": 9.0852, "alt": 200.0}
-    _, _, c = panel(fix=fix)
-    assert c.get("/api/rules").json()["rules"]["fix"]["elsewhere"]
-    _, _, c = panel(fix={**fix, "simulated": True})
-    assert "fix" not in c.get("/api/rules").json()["rules"]
+def test_a_box_that_moved_says_so(tmp_path, monkeypatch):
+    monkeypatch.setenv("SDRBOX_LOCATION_FILE", str(tmp_path / "location.yaml"))
+    como = {"lat": 45.8081, "lon": 9.0852, "alt": 200.0, "time": time.time()}
+    manager, _, c = panel()
+    assert c.get("/api/rules").json()["rules"]["gps"] is None
+    gpsplace.record(como)  # a new fix asks again at once
+    gps = c.get("/api/rules").json()["rules"]["gps"]
+    assert gps["elsewhere"] and "in Italy" in gps["refused"]
+    move(manager, None)  # sdrdsp then compares with home
+    assert "no position is saved" in c.get("/api/rules").json()["rules"]["gps"]["refused"]
+    move(manager, GENEVA)
+    gpsplace.dismiss(gpsplace.fix(), GENEVA, "a test")
+    gps = c.get("/api/rules").json()["rules"]["gps"]
+    assert gps["refused"] is None and gps["dismissed"]["who"] == "a test"
+    gpsplace.record({**como, "time": time.time() - 8 * 86400})
+    gps = c.get("/api/rules").json()["rules"]["gps"]
+    assert gps["elsewhere"] and not gps["counts"] and gps["refused"] is None
 
 
 def test_answers_are_kept_and_asked_again_after_a_move(monkeypatch):
@@ -84,7 +96,7 @@ def test_answers_are_kept_and_asked_again_after_a_move(monkeypatch):
     manager, ext, _ = panel()
     assert ext.snapshot()["rules"] == ext.snapshot()["rules"] == {"n": 1}
     move(manager, (45.8, 9.08))
-    assert ext.snapshot()["rules"] == {"n": 2} and "--lat=45.8" in runs[1]
+    assert ext.snapshot()["rules"] == {"n": 2} and "--lat=45.8" in runs[1] and "--gps" in runs[1]
     move(manager, None)
     ext.snapshot()
     assert runs[2] == ["country"]  # sdrdsp then takes the rules of home

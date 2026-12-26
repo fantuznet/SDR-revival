@@ -23,7 +23,7 @@ from . import (
     region_of,
     watts,
 )
-from .where import Where, locate
+from .where import Where, locate, part_name
 
 ACROSS = 3  # how many neighbouring countries with other rules are compared
 FAR_KM = 50.0  # the text leaves out borders farther than this, except the next one
@@ -40,6 +40,10 @@ def _row(row: Band, cls: str) -> dict:
         out["partly"] = True
     if row.note:
         out["note"] = row.note
+    if row.since:
+        out["from"] = row.since.isoformat()
+    if row.until:
+        out["until"] = row.until.isoformat()
     return out
 
 
@@ -61,7 +65,9 @@ def _where(where: Where | None) -> dict | None:
     return {
         "country": where.code,
         "name": where.name,
+        "listening": site.country_there(where),  # whose frequencies count there, at sea as well
         "area": where.area,
+        "area_name": part_name(where.area),
         "also": list(where.also),
         "borders": [
             {"country": b.code, "name": b.name, "km": b.km, "bearing": b.bearing}
@@ -116,6 +122,7 @@ def prefix(limits: tx.Limits) -> str | None:
 
 def limits_json(limits: tx.Limits) -> dict:
     v = limits.visitor
+    stands = limits.stands.country
     return {
         "limits": limits.text,
         "where": _where(limits.where),
@@ -125,7 +132,10 @@ def limits_json(limits: tx.Limits) -> dict:
         "needs_district": bool(v and v.needs_digit and prefix(limits) == v.prefix),
         "visitor_note": v.note if v else "",
         "unattended": limits.stands.country.unattended,
+        "gps": limits.gps,
         "licences": tx.licences(),
+        "coming": [_row(b, limits.stands.cls) for b in stands.coming(limits.stands.cls)],
+        "clock": " ".join(x.country.doubt for x in limits.layers if x.country.doubt),
         "layers": [_layer(x) for x in limits.layers],
         "stands": limits.layers.index(limits.stands),  # the layer of the country it is in
     }
@@ -152,7 +162,7 @@ def country_json(code: str) -> dict:
             for v in c.visitors
         ],
         "unattended": c.unattended,
-        "districts": c.districts,
+        "districts": {p: [part_name(x) or x for x in parts] for p, parts in c.districts.items()},
         "bands": [
             {
                 "name": b.name,
@@ -165,6 +175,8 @@ def country_json(code: str) -> dict:
                 "width": b.width,
                 "partly": b.partly,
                 "note": b.note,
+                "from": b.since.isoformat() if b.since else None,
+                "until": b.until.isoformat() if b.until else None,
             }
             for b in c.bands
         ],
@@ -272,12 +284,19 @@ def visit_json(licence: str, here: tx.Limits | None, iso: str, name: str) -> dic
     }
 
 
-def here_json(lat=None, lon=None, licence=None, to=None, fix=None) -> dict:
+def where_json(lat: float, lon: float) -> dict:
+    """Only which country a place is in and whose frequencies count there. Unlike here_json
+    it needs no licence and no band file, so a mistake in those does not matter."""
+    return {"where": _where(locate(lat, lon))}
+
+
+def here_json(lat=None, lon=None, licence=None, to=None, gps=False) -> dict:
     """The rules at a position (default: the saved one) for a licence (default:
     the band file's), and how they change across the next borders.
 
     to: compare with this country as well, near or far.
-    fix: a GPS position, to notice when it is in another country than the saved one.
+    gps: --lat and --lon are the saved position, so compare it with the last GPS fix.
+    Without them that is always done.
     """
     if (lat is None) != (lon is None):
         raise ValueError("give both --lat and --lon, or neither")
@@ -338,14 +357,9 @@ def here_json(lat=None, lon=None, licence=None, to=None, fix=None) -> dict:
     if to:
         c = load(to)
         out["to"] = visit_json(licence, limits, c.code, c.name)
-    if fix:
-        found = locate(*fix)
-        saved = set(where.codes) if where else set()
-        out["fix"] = {
-            "country": found.code,
-            "name": found.name,
-            "elsewhere": bool(where and found.codes and not saved & set(found.codes)),
-        }
+    if gps or lat is None:
+        position = site.saved() if lat is None else (lat, lon)
+        out["gps"] = tx.gps_verdict(licence, position, where)
     return out
 
 
@@ -404,18 +418,22 @@ def _power(side: dict | None) -> str:
 
 def _here_text(doc: dict, units: str) -> list[str]:
     where = doc["where"]
-    at = (
-        f"in {where['name']}, {doc['locator']}"
-        if where
-        else "no position saved, so the rules of home"
-    )
+    at = "no position saved, so the rules of home"
+    if where:
+        area = f"{where['area_name']}, " if where["area_name"] else ""
+        at = f"in {area}{where['name']}, {doc['locator']}"
     lines = [f"Licence {doc['licence']} ({doc['licence_name']}), {at}"]
+    if refused := (doc.get("gps") or {}).get("refused"):
+        lines.append(f"No transmitting now: {refused}")
     if not doc["allowed"]:
         lines.append(f"No transmitting here: {doc['why']}")
     else:
         if doc["visiting"]:
             digit = " and the digit of the district" if doc["needs_district"] else ""
             lines.append(f"As a visitor: {doc['prefix']}{digit}/<your call>. {doc['visitor_note']}")
+            if len(doc["prefixes"]) > 1:
+                also = " or ".join(doc["prefixes"][1:])
+                lines.append(f"Too near a border inside the country to tell: {also} fits as well.")
             lines.append("Only what the home licence and this country both allow:")
         layer = doc["layers"][doc["stands"]]
         for r in layer["rows"]:
@@ -423,7 +441,13 @@ def _here_text(doc: dict, units: str) -> list[str]:
                 a, b = max(low, r["low"]), min(high, r["high"])
                 if a < b:
                     only = f", {'/'.join(r['modes'])} only" if "modes" in r else ""
-                    lines.append(f"  {r['name']:8} {_range(a, b):32} {r['power']}{only}")
+                    end = f", until {r['until']}" if "until" in r else ""
+                    lines.append(f"  {r['name']:8} {_range(a, b):32} {r['power']}{only}{end}")
+        if doc["clock"]:
+            lines.append(doc["clock"])
+        for r in doc["coming"]:
+            what = f"{r['name']:8} {_range(r['low'], r['high']):32} {r['power']}"
+            lines.append(f"  from {r['from']}: {what}")
         if rule := doc["unattended"].get("rule"):
             lines.append(f"Unattended: {rule}")
     if "channels" in doc:
@@ -458,7 +482,10 @@ def _country_text(doc: dict) -> list[str]:
         lines.append("  visitors: nothing known")
     for b in doc["bands"]:
         power = ", ".join(f"{k} {p}" for k, p in b["power"].items())
-        lines.append(f"  {b['name']:8} {_range(b['low'], b['high']):32} {b['status']}: {power}")
+        days = "".join(f", {k} {b[k]}" for k in ("from", "until") if b[k])
+        lines.append(
+            f"  {b['name']:8} {_range(b['low'], b['high']):32} {b['status']}: {power}{days}"
+        )
         if b["note"]:
             lines.append(f"           {b['note']}")
     if rule := doc["unattended"].get("rule"):

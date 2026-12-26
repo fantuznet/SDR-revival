@@ -208,12 +208,14 @@ def chirp_csv(sites: list[dict]) -> str:
 
     Only what opens a repeater is set. Its own tone stays a comment, so that a
     wrong listing cannot silence the channel. Without a known input the memory
-    must not transmit ("off"). Modes that CHIRP has no name for are left out.
+    must not transmit ("off"). CHIRP makes that a simplex memory for a radio that
+    has no such setting, so the comment says it too. Modes that CHIRP has no name
+    for are left out.
     """
     out = io.StringIO()
     table = csv.DictWriter(out, CHIRP_COLUMNS, lineterminator="\r\n")
     table.writeheader()
-    number = 0
+    number = 1  # CHIRP's import drops a memory 0 for the many radios that begin at 1
     for site in sites:
         # Without a mode FM is the likely one, and the comment says it is a guess.
         modes = [CHIRP_MODES.get(m.strip().upper()) for m in (site["mode"] or "FM").split("/")]
@@ -223,6 +225,7 @@ def chirp_csv(sites: list[dict]) -> str:
         shift, tone = site.get("shift"), site.get("tone", "")
         dcs = tone[1:4] if tone.startswith("D") and tone[1:4] in CHIRP_DCS.split() else ""
         said = [
+            "input not listed" if shift is None else "",
             site["mode"] or "mode not listed",
             f"CC{site['cc']}" if "cc" in site else "",
             f"access {tone}" if tone and not dcs and tone not in CHIRP_TONES.split() else "",

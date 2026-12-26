@@ -410,8 +410,8 @@ the smallest of the device's good sample rates that covers the band (at most
 `rate:` lowers that limit, for a slow computer or network. A band wider
 than that is covered around the start frequency, kept inside the band
 edges. On a radio that does 10 MS/s, `fm-low`, `fm` and `fm-high` together
-cover 87.5-108 MHz, and `airband` with `airband-high` and `acars` covers
-118-137 MHz; an RTL-SDR shows only a part of each. A profile can instead fix
+cover 87.5-108 MHz (in Brazil `fm-ext` adds the part from 76 MHz), and
+`airband` with `airband-high` and `acars` covers 118-137 MHz; an RTL-SDR shows only a part of each. A profile can instead fix
 `center` and `rate`. Any other key in a profile (`initial_squelch_level`,
 `waterfall_levels`, ...) is copied into OpenWebRX+ as it is.
 
@@ -432,6 +432,24 @@ it treat you as a robot: it bans your address for 12 hours. Restarting the
 container lifts the ban. On a receiver that only you can reach, you can turn
 this off in OpenWebRX+ under **Settings → General settings**, "Detect and ban
 bots trying to connect".
+
+### Treble of broadcast FM
+
+OpenWebRX+ takes the treble of broadcast FM down with 50 µs, as Europe needs it.
+Where the country in the stations file uses 75 µs, sdrbox writes
+`wfm_deemphasis_tau: 7.5e-05` into its device entries. That wins over the
+setting of the same name in the web UI. See
+[regions.md](regions.md#broadcast-fm-treble).
+
+### Programme types in North America
+
+FM stations send a number for what they play. North America numbers them in
+another way than Europe: 5 is rock there and education here. OpenWebRX+ reads
+the European list by default. Where the stations file names the United States,
+Canada, Mexico, Puerto Rico or the US Virgin Islands, sdrbox writes
+`wfm_rds_rbds: true` into its device entries, which wins over the setting
+"Decode USA-specific RBDS information" in the web UI. This was read in the
+source of OpenWebRX+ 1.2.134 and not tried with a station.
 
 ### An Airspy that stops for 6 seconds between bands
 

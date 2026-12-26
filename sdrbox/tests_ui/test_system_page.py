@@ -3,7 +3,7 @@
 
 import json
 
-from test_dashboard import expect, go, log_in, page, server  # noqa: F401
+from test_dashboard import expect, go, log_in, page, server, show  # noqa: F401
 
 
 def test_system_page_panels_backup_and_report(page, server):  # noqa: F811
@@ -117,3 +117,58 @@ def test_host_panel_names_an_old_decoder(page):  # noqa: F811
     note = page.locator("#sy-ho .note.warn")
     expect(note).to_contain_text("readsb 3.16.9 is older than the v3.16.22")
     expect(note.locator("code")).to_have_text("sudo sdrbox extras install adsb")
+
+
+def test_storage_shows_the_message_log_and_its_limit(page):  # noqa: F811
+    log_in(page)
+    go(page, "system")
+    row = page.locator("#sy-st tr", has_text="Message log")
+    expect(row).to_contain_text("default limit")
+    expect(row).to_contain_text("messages of this box")
+    expect(row.locator("[role=meter]")).to_have_attribute("aria-valuemax", "100")
+    expect(page.locator("#sy-st .note.warn", has_text="Message log")).to_have_count(0)
+
+    def intercept(route):
+        data = route.fetch().json()
+        data["messages"] = {
+            "bytes": 3_100_000_000, "count": 1200, "first": 1.7e9, "limit": 4_000_000_000,
+            "default": False, "days": 9, "retention_days": 30, "state": "filling",
+            "advice": "It is full in about 3 days <b>soon</b>.",
+        }  # fmt: skip
+        route.fulfill(json=data)
+
+    page.route("**/api/system/storage", intercept)
+    page.reload()
+    expect(row).to_contain_text("3.1 GB of 4.0 GB (78 %)")
+    expect(row).to_contain_text("limit from the stations file")
+    note = page.locator("#sy-st .note.warn", has_text="Message log")
+    expect(note).to_have_text("Message log: It is full in about 3 days <b>soon</b>.")
+
+
+def test_a_run_whose_decodes_were_deleted_says_so(page):  # noqa: F811
+    runs = [
+        {"id": i, "kind": "live", "station": "aprs", "source": "rtl", "started": 1.7e9 + i,
+         "ended": 1.7e9 + 50, "state": "stopped", "meta": {}, "stats": {}, "messages": n,
+         "deleted_to": gone}
+        for i, n, gone in ((1, 0, 1.7e9 + 90), (2, 4, None), (3, 0, None))
+    ]  # fmt: skip
+    page.route("**/api/runs?*", lambda route: route.fulfill(json={"items": runs}))
+
+    def one(route):
+        number = int(route.request.url.split("/api/runs/")[1].split("?")[0])
+        route.fulfill(json={**runs[number - 1], "items": []})
+
+    page.route("**/api/runs/*?*", one)
+    log_in(page)
+    go(page, "lab")
+    show(page, "#wb-runs")
+    rows = page.locator("#wb-runs tr:has(input[data-run])")
+    expect(rows.nth(0).locator("td").nth(7)).to_have_text("0 left")
+    expect(rows.nth(1).locator("td").nth(7)).to_have_text("4")
+    page.locator('#wb-runs a[data-show="1"]').click()
+    out = page.locator("#wb-out")
+    expect(out).to_contain_text("No decodes left.")
+    expect(out).to_contain_text("are no longer in the message log")
+    page.locator('#wb-runs a[data-show="3"]').click()
+    expect(out).to_contain_text("This run decoded nothing.")
+    expect(out).not_to_contain_text("no longer")

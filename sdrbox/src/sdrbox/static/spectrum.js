@@ -11,6 +11,7 @@
   // The maths behind the readouts, kept free of the DOM (the UI tests call it).
   // Bin i of an fft-shifted row of n bins sits at lo + i * rate / n, lo being
   // the centre minus half the rate; it is drawn centred on pixel column i.
+  const LOSS_OVER_S = 20;  // so long after the last loss it is over
   const math = {
     lo: (h) => h.frequency - h.sample_rate / 2,
     binFreq: (h, i, n) => h.frequency - h.sample_rate / 2 + i * h.sample_rate / n,
@@ -83,6 +84,14 @@
       for (let k = Math.ceil((low + edge) / step); k * step <= high - edge; k++) out.push(k * step);
       return out;
     },
+    // What a row says the radio lost: null for nothing, else whether it still
+    // goes on, how often, how much and between which two moments (ms).
+    lost(row, now) {
+      const times = row.overflows || 0, seconds = row.lost_s || 0;
+      if (!(times || seconds) || !Number.isFinite(row.lost_first_t)) return null;
+      const at = (t) => now - (row.t - t) * 1000, share = row.t > 0 ? 100 * seconds / row.t : 0;
+      return {times, seconds, share, from: at(row.lost_first_t), last: at(row.lost_last_t), goesOn: row.t - row.lost_last_t < LOSS_OVER_S};
+    },
     csv(h, cols) {
       const names = Object.keys(cols), n = cols[names[0]].length;
       const out = ["freq_hz," + names.join(",")];
@@ -110,6 +119,8 @@
         <label class="small" title="Gain in dB, or auto: the radio's AGC, whose levels move with the band">gain <input id="sp-gain" placeholder="auto" style="width:52px"></label>
       </div>
       <div class="small" id="sp-timing" role="status" hidden></div>
+      <div class="small" id="sp-loss" hidden style="margin-top:6px"><b class="warn-text" id="sp-loss-now" role="status"></b>
+        <span id="sp-loss-how"></span><div class="muted" id="sp-loss-help"></div></div>
       <div class="row small" style="margin-top:6px;align-items:center;gap:8px;flex-wrap:wrap">
         <label title="Average the trace over rows, in power (not dB), for steadier levels">trace <select id="sp-mode" style="width:auto">
           <option value="1">live</option><option value="4">average 4</option><option value="16">average 16</option><option value="64">average 64</option></select></label>
@@ -156,6 +167,7 @@
   const DEPTH = 260;       // rows kept and shown
   let fixed = null;        // [lowest, highest] dB shown, null: follow the band
   const fps = 10;
+  let overflows = null;    // the radio's count in the row before
   const marks = [null, null];  // marker frequencies (Hz): they stay put on a retune
   // A receiver chosen on Overview preselects the source, never starts it.
   let requested = null;
@@ -284,6 +296,7 @@
       if (g && g.toLowerCase() !== "auto") q.set("gain", g);
     }
     wanted = true; head = null; last = null; resetHolds();
+    $("sp-loss").hidden = true;
     measure();
     $("sp-stop").disabled = false; $("sp-go").textContent = "Retune";
     info("starting…");
@@ -328,8 +341,27 @@
     p.c.textAlign = "start"; p.c.textBaseline = "alphabetic";
   }
 
+  // Samples that never came from the radio: how much, since when and what helps.
+  function loss(row) {
+    const lost = math.lost(row, Date.now()), put = (id, text) => { if ($(id).textContent !== text) $(id).textContent = text; };
+    $("sp-loss").hidden = !lost;
+    if (!lost) return;
+    const time = (ms) => new Date(ms).toLocaleTimeString([], {hour: "2-digit", minute: "2-digit"});
+    const {times, seconds, share, from, last} = lost, since = time(from), until = time(last);
+    put("sp-loss-now", lost.goesOn ? "The radio is losing samples." : "The radio lost samples.");
+    const much = seconds >= 0.05 ? `about ${seconds < 10 ? seconds.toFixed(1) : Math.round(seconds)} s of signal is missing (${share < 0.1 ? "under 0.1" : share < 10 ? share.toFixed(1) : Math.round(share)} %)` : "";
+    put("sp-loss-how", (times ? `${times} time${times === 1 ? "" : "s"} since ${since}${until === since ? "" : `, last at ${until}`}${much ? `: ${much}` : ""}.`
+      : `Since ${since} ${much}. The radio's driver did not report it.`) + " A short signal can be missing here." +
+      (times ? " An orange mark at the left edge of the waterfall shows each loss." : ""));
+    // The view's own rate, not the one picked for the next start.
+    const slower = [...$("sp-rate").options].map((o) => Number(o.value)).filter((r) => r < head.sample_rate * 0.99).at(-1);
+    put("sp-loss-help", "What helps: " + (slower ? `a lower sample rate (${+(slower / 1e6).toFixed(3)} MS/s is the next one)` : "fewer FFTs per row") +
+      ", another USB port (on the computer itself, not on a hub), or less work for the computer.");
+  }
+
   let before = null;  // the span shown last: a retune keeps the closer look if it still fits
   function setup() {
+    overflows = null; $("sp-loss").hidden = true;
     $("sp-wf").hidden = $("sp-zoom").hidden = false; started = true;
     rows = [];
     if (before) {
@@ -393,6 +425,8 @@
       const [R, G, B] = ramp[Math.max(0, Math.min(255, Math.round(v[x] * gain + offset)))];
       img.data[k] = R; img.data[k + 1] = G; img.data[k + 2] = B; img.data[k + 3] = 255;
     }
+    // Samples were lost in this row: a mark at its left edge.
+    if (r.gap) for (let x = 0, k = 4 * W * y; x < Math.max(4, W / 100); x++, k += 4) img.data.set([255, 140, 0, 255], k);
   }
   function waterfall() {
     const wf = $("sp-wf"), W = Math.round(wf.clientWidth * Math.min(2, window.devicePixelRatio || 1));
@@ -437,7 +471,9 @@
   function draw(row) {
     const bytes = Uint8Array.from(atob(row.data), (c) => c.charCodeAt(0));
     const n = bytes.length, to = waterfall();
-    rows.unshift({bytes, lo: row.min_db, hi: row.max_db});
+    rows.unshift({bytes, lo: row.min_db, hi: row.max_db, gap: overflows !== null && row.overflows > overflows});
+    overflows = row.overflows ?? null;
+    loss(row);
     if (rows.length > DEPTH) rows.pop();
     if (to && to.wf.width !== to.W) paintWaterfall();
     else if (to) {

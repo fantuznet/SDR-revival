@@ -357,7 +357,7 @@ idle receiver. Within two minutes choose **Internal** or the external
 option (**External reference** for bladeRF, **External 10 MHz** for the
 others), then select **Save expectation**. This changes `clock:` in the stations
 file, backs up the previous file and updates the running controller.
-Dashboard edits preserve comments only in the backup. An external reference
+The comments in the file stay. An external reference
 requires zero `ppm:`. The editor refuses to erase a correction, change a
 busy receiver or save against a different serial or changed device settings.
 A probe creates no persistent configuration change on its own.

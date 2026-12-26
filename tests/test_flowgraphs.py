@@ -99,9 +99,9 @@ def test_record_narrow_slice_then_play(tmp):
         "--out",
         tmp / "rec",
         "--label",
-        "slice",
+        "roof/slice",
     )
-    metas = list((tmp / "rec").glob("*.sigmf-meta"))
+    metas = list((tmp / "rec").glob("*_roof-slice.sigmf-meta"))
     assert len(metas) == 1
     data = metas[0].with_suffix(".sigmf-data")
     assert data.stat().st_size == pytest.approx(0.5 * 48000 * 4, rel=0.05)  # ci16: 4 B/sample

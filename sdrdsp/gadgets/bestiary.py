@@ -30,7 +30,6 @@ CLASSES = [  # (class, words in the model name, fields that give it away)
             "toyota",
             "citroen",
             "renault",
-            "ford",
             "pmv",
             "jansite",
             "elantra",
@@ -77,6 +76,8 @@ ICONS = {"weather": "☂", "tyre": "◎", "doorbell": "♪", "meter": "▤", "se
 
 def species_class(model: str, msg: dict | None = None) -> str:
     low = model.lower()
+    if msg and str(msg.get("type")).upper() == "TPMS":  # rtl_433 says it of every tyre sensor
+        return "tyre"
     for name, words, _ in CLASSES:
         if any(w in low for w in words):
             return name

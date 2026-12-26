@@ -25,12 +25,14 @@ out the radio, USB and log probes; the host checks still read this computer.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import heapq
 import math
 import os
 import platform
 import re
 import shutil
+import sqlite3
 import stat
 import threading
 import time
@@ -510,7 +512,12 @@ class SystemExtension(Extension):
         return self.data_dir or storage.data_dir()
 
     def _storage(self) -> dict:
-        return storage_report(self._data(), self.simulate)
+        out = {**storage_report(self._data(), self.simulate), "messages": None}
+        room = getattr(self.manager, "message_room", None)  # None with --no-store
+        if room is not None:
+            with contextlib.suppress(sqlite3.Error):  # the disks are worth a look all the same
+                out["messages"] = room.view()
+        return out
 
     def _host(self) -> dict:
         return host_report(self.manager.config, dict(self.manager.resolved), self.simulate)
