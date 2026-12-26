@@ -9,6 +9,10 @@ A `schedules:` section in stations.yaml lists entries such as
         min_elevation: 20            # skip passes lower than this (degrees)
         decode: true                 # pictures afterwards, see satpictures.py
         priority: 10
+      amateur-satellites:
+        station: amsat               # run: sdrdsp, command: record
+        satellites: amateur          # the list of satcatalog.py, or names of it
+        per_day: 12                  # the most promising ones, see satplan.py
       evening-airband:
         station: airband
         at: weekdays 18:00           # see CronRule
@@ -20,7 +24,8 @@ station that ran before. Runs on the same device that overlap are settled
 by priority (then by who starts first); the loser is skipped and listed
 with the reason. Satellite passes need `location:` (top level or per entry)
 and orbital elements: see satpass.ElementSource and the `satellites:`
-section.
+section. `tune: true` (always so for `satellites: amateur`) tunes the station
+for each pass to what that satellite sends (satcatalog.tuning).
 
 For a box left alone for weeks: orbital elements are fetched again every
 ELEMENTS_REFRESH (passes computed from week-old elements drift by minutes),
@@ -33,16 +38,17 @@ from __future__ import annotations
 import contextlib
 import re
 import threading
-from collections import deque
+from collections import Counter, deque
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, timedelta, tzinfo
 from typing import Any
 
-from . import satpass, satpictures
+from . import satcatalog, satpass, satpictures, satsignals
 from .extensions import Extension
 from .paths import native
 from .txguard import automation_session
+from .units import parse_freq
 
 DAYS = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
 DAY_SETS = {
@@ -59,6 +65,12 @@ ELEMENTS_REFRESH = timedelta(hours=12)
 # A run whose start failed is tried again this often until its window ends,
 # as long as at least START_RETRY of the window is left.
 START_RETRY = timedelta(seconds=30)
+# Schedules that tune for each pass (`tune:`):
+PER_DAY = 12  # passes recorded in 24 hours, unless `per_day:` says otherwise
+TUNED_HORIZON = 5.0  # degrees: nothing but noise is lost below
+PICKED = 1000  # priority of a pass that somebody asked for
+AGAIN = 0.7  # what the next pass of the same satellite counts, compared with the last
+WORTHLESS = 0.1  # passes rated lower are never recorded by themselves
 
 
 class ScheduleError(ValueError):
@@ -174,6 +186,9 @@ class Schedule:
     location: satpass.Location | None = None
     enabled: bool = True
     decode: Any = None  # pictures from a recorded pass (satpictures.py)
+    tune: bool = False  # to what each satellite sends (satcatalog.py)
+    per_day: int = 0  # of a schedule that tunes: this many of its passes in 24 hours
+    span: tuple[float, float] | None = None  # frequencies the antenna is for
 
     @property
     def kind(self) -> str:
@@ -192,7 +207,12 @@ def parse_schedules(config: Any) -> list[Schedule]:
             raise ScheduleError(f"schedule {name!r}: expected a mapping")
         try:
             out.append(_schedule(str(name), entry, config, top_loc))
-        except (satpass.SatError, satpictures.PictureError, ScheduleError) as exc:
+        except (
+            satcatalog.CatalogError,
+            satpass.SatError,
+            satpictures.PictureError,
+            ScheduleError,
+        ) as exc:
             raise ScheduleError(f"schedule {name!r}: {exc}") from None
     return out
 
@@ -220,13 +240,25 @@ def _schedule(name: str, e: dict, config: Any, top_loc: Any) -> Schedule:
         loc_raw = e.get("location", top_loc)
         if loc_raw is None:
             raise ScheduleError("satellite passes need a 'location: {lat, lon, alt}'")
-        for sat in sats:
-            satpictures.parse(e.get("decode"), str(sat))
+        group = any(str(sat).lower() == satcatalog.GROUP for sat in sats)
+        tune = bool(e.get("tune", group))
+        if group and not tune:
+            raise ScheduleError("satellites: amateur needs tune: true")
+        tuned = _tuned(e, st, sats, config) if tune else {}
+        if not tune:
+            for sat in sats:
+                satpictures.parse(e.get("decode"), str(sat))
+            for key in ("per_day", "range"):
+                if key in e:
+                    raise ScheduleError(f"{key} needs tune: true")
         return Schedule(
             **common,
-            satellites=tuple(str(s) for s in sats),
-            min_elevation=float(e.get("min_elevation", 10)),
-            horizon=float(e.get("horizon", 0)),
+            **{
+                "satellites": tuple(str(s) for s in sats),
+                "min_elevation": float(e.get("min_elevation", 10)),
+                "horizon": float(e.get("horizon", TUNED_HORIZON if tune else 0)),
+                **tuned,
+            },
             location=satpass.Location.parse(loc_raw),
             duration=parse_duration(e["duration"]) if "duration" in e else None,
             decode=e.get("decode"),
@@ -238,13 +270,44 @@ def _schedule(name: str, e: dict, config: Any, top_loc: Any) -> Schedule:
     return Schedule(**common, rule=CronRule.parse(e["at"]), duration=parse_duration(e["duration"]))
 
 
+def _tuned(e: dict, st: Any, sats: list, config: Any) -> dict:
+    """The settings of a schedule that tunes its station for each pass."""
+    if st.run != "sdrdsp" or st.extra.get("command") != "record":
+        raise ScheduleError("tune needs a station with run: sdrdsp and command: record")
+    if st.extra.get("source") is not None:
+        raise ScheduleError("tune needs a station that uses a radio, not a recording")
+    catalog = satcatalog.load(config)
+    names = satcatalog.names(sats, catalog)
+    if unknown := [n for n in names if catalog.find(n) is None]:
+        raise ScheduleError(
+            f"tune: {', '.join(unknown)} is not in the list of amateur satellites "
+            "(add it under satellites: add)"
+        )
+    satsignals.parse(e.get("decode"))
+    per_day = int(e.get("per_day", PER_DAY))
+    if not 1 <= per_day <= 200:
+        raise ScheduleError("per_day must be 1 to 200")
+    span = None
+    if (raw := e.get("range")) is not None:
+        lo, dash, hi = str(raw).partition("-")
+        try:
+            span = (float(parse_freq(lo.strip())), float(parse_freq(hi.strip())))
+        except (TypeError, ValueError):
+            span = None
+        if not dash or span is None or span[0] >= span[1]:
+            raise ScheduleError(f"bad range {raw!r}: use e.g. 430M-440M")
+    return {"satellites": names, "tune": True, "per_day": per_day, "span": span}
+
+
 def element_source(config: Any, tle_file: str | None = None) -> satpass.ElementSource:
     raw = (getattr(config, "sections", None) or {}).get("satellites") or {}
     if not isinstance(raw, dict):
         raise ScheduleError("satellites: expected a mapping")
     max_age = raw.get("max_age", "12h")
     local = raw.get("tle_file")
+    catalog = satcatalog.load(config)
     return satpass.ElementSource(
+        numbers={n: s.norad for s in catalog.satellites for n in s.names},
         file=tle_file or (native(local) if local else None),
         cache_dir=native(raw.get("cache_dir") or "/var/lib/sdrbox/tle"),
         max_age=parse_duration(max_age).total_seconds(),
@@ -270,6 +333,10 @@ class Run:
     reason: str | None = None
     previous: str | None = None  # station restored when the run ends
     label: str | None = None
+    # Of a schedule that tunes for each pass:
+    worth: float | None = None  # how promising, from 0 to 1 (satplan.py)
+    picked: bool = False  # somebody asked for this pass
+    freq: float | None = None  # what the radio was tuned to
 
     @property
     def id(self) -> str:
@@ -300,6 +367,9 @@ class Run:
             "reason": self.reason,
             "previous": self.previous,
             "label": self.label,
+            "worth": self.worth,
+            "picked": self.picked,
+            "freq": self.freq,
         }
 
 
@@ -312,6 +382,13 @@ def _same_run(a: Run, b: Run) -> bool:
         and a.start < b.end
         and b.start < a.end
     )
+
+
+def _most_in_a_day(starts: list[datetime], at: datetime) -> int:
+    """The most of `starts` within any 24 hours that `at` belongs to."""
+    day = timedelta(hours=24)
+    near = [t for t in starts if abs(t - at) < day]
+    return max(sum(a <= t < a + day for t in near) for a in near if a <= at)
 
 
 def _local_now() -> datetime:
@@ -345,6 +422,9 @@ class Scheduler:
         # run id -> (run, next try) for runs whose start failed
         self.retrying: dict[str, tuple[Run, datetime]] = {}
         self._pass_cache: dict[str, tuple[datetime, datetime, list[satpass.Pass]]] = {}
+        # Set by satplan.py: how promising a pass is, and what people chose.
+        self.rate: Callable[[Schedule, satpass.Pass], float] = lambda s, p: p.max_elevation / 90
+        self.chosen: Callable[[Schedule, satpass.Pass], bool | None] = lambda s, p: None
         self._lock = threading.RLock()
         self._fetch_lock = threading.Lock()  # one orbital-element fetch at a time
         self._stop = threading.Event()
@@ -476,7 +556,8 @@ class Scheduler:
                     self.errors.append(str(exc))
             cached = (c0, c1, found)
             self._pass_cache[s.name] = cached
-        return [
+        found = [p for p in cached[2] if p.los > start and p.aos < end]
+        runs = [
             Run(
                 s.name,
                 s.station,
@@ -487,9 +568,17 @@ class Scheduler:
                 satellite=p.satellite,
                 max_elevation=p.max_elevation,
             )
-            for p in cached[2]
-            if p.los > start and p.aos < end
+            for p in found
         ]
+        if s.tune:
+            for run, p in zip(runs, found, strict=True):
+                run.worth = self.rate(s, p)
+                wanted = self.chosen(s, p)
+                if wanted:
+                    run.picked, run.priority = True, PICKED
+                elif wanted is False:
+                    run.worth = -1.0
+        return runs
 
     def candidates(self, start: datetime, end: datetime, wait: bool = True) -> list[Run]:
         out: list[Run] = []
@@ -504,12 +593,18 @@ class Scheduler:
 
     # -- planning --------------------------------------------------------
     def plan(
-        self, now: datetime | None = None, window: timedelta = WINDOW, wait: bool = True
+        self,
+        now: datetime | None = None,
+        window: timedelta = WINDOW,
+        wait: bool = True,
+        everything: bool = False,
     ) -> list[Run]:
         """Active and upcoming runs until now + window, conflicts resolved.
 
         wait=False never waits for orbital elements: satellite passes are left
-        out until they have loaded (the dashboard's status)."""
+        out until they have loaded (the dashboard's status). A schedule that
+        tunes for each pass sees some hundred passes a day: only the ones that
+        will be recorded are listed, the others too with `everything`, as "left"."""
         now = now or self.now()
         with self._lock:
             runs = [
@@ -522,28 +617,80 @@ class Scheduler:
             done = [*self.active.values(), *self.finished.values()]
             runs = [r for r in runs if not any(_same_run(r, d) for d in done)]
             accepted: list[Run] = list(self.active.values())
-            order = sorted(runs, key=lambda r: (-r.priority, r.start, r.schedule))
-            for r in order:
-                clash = next(
-                    (
+            free = [r for r in runs if r.worth is None or r.picked]
+            free.sort(key=lambda r: (-r.priority, r.start, r.schedule))
+            tuned = [r for r in runs if r.worth is not None and not r.picked]
+            for level in sorted({r.priority for r in runs}, reverse=True):
+                for r in free:
+                    if r.priority == level:
+                        self._settle(r, accepted)
+                self._choose([r for r in tuned if r.priority == level], accepted)
+            if not everything:
+                tuned = [r for r in tuned if r.status in ("planned", "retrying")]
+            shown = [*free, *tuned, *self.active.values()]
+            return sorted(shown, key=lambda r: (r.start, r.schedule))
+
+    def _settle(self, r: Run, accepted: list[Run]) -> None:
+        """Take a run into the plan, or say what is in its way."""
+        clash = next(
+            (
+                a
+                for a in accepted
+                if a.device == r.device and a.start < r.end and r.start < a.end
+            ),
+            None,
+        )  # fmt: skip
+        if clash is None:
+            accepted.append(r)
+            retry = self.retrying.get(r.id)
+            if retry is not None:
+                r.status, r.reason = "retrying", retry[0].reason
+            return
+        r.status = "skipped"
+        if clash.status == "running":
+            why = "is running"
+        elif clash.picked:
+            why = "chosen by hand"
+        else:
+            why = f"priority {clash.priority}"
+        r.reason = f"overlaps {clash.schedule} on {r.device} ({why})"
+
+    def _choose(self, runs: list[Run], accepted: list[Run]) -> None:
+        """The most promising passes of schedules that tune for each one.
+
+        The best first. Every further pass of the same satellite counts less, so
+        that a day is not all of one; and `per_day` ends it."""
+        past = [r for r in self.finished.values() if r.status == "done"]
+        left = list(runs)
+        seen = Counter(r.satellite for r in [*accepted, *past] if r.worth is not None)
+        while left:
+            best = max(left, key=lambda r: ((r.worth or 0) * AGAIN ** seen[r.satellite], r.id))
+            left.remove(best)
+            limit = self.by_name[best.schedule].per_day
+            same = [a.start for a in [*accepted, *past] if a.schedule == best.schedule]
+            if best.worth is not None and best.worth < WORTHLESS:
+                best.status = "left"
+                best.reason = "left out by hand" if best.worth < 0 else "hardly worth it"
+            elif _most_in_a_day([*same, best.start], best.start) > limit:
+                best.status, best.reason = "left", f"{limit} better passes in 24 hours"
+            else:
+                self._settle(best, accepted)
+                if best.status == "skipped":
+                    best.status = "left"
+                    other = next(
                         a
                         for a in accepted
-                        if a.device == r.device and a.start < r.end and r.start < a.end
-                    ),
-                    None,
-                )
-                if clash is None:
-                    accepted.append(r)
-                    retry = self.retrying.get(r.id)
-                    if retry is not None:
-                        r.status, r.reason = "retrying", retry[0].reason
-                else:
-                    r.status = "skipped"
-                    why = (
-                        "is running" if clash.status == "running" else f"priority {clash.priority}"
+                        if a.device == best.device and a.start < best.end and best.start < a.end
                     )
-                    r.reason = f"overlaps {clash.schedule} on {r.device} ({why})"
-            return sorted(order + list(self.active.values()), key=lambda r: (r.start, r.schedule))
+                    best.reason = f"{other.satellite or other.schedule} at the same time"
+                else:
+                    seen[best.satellite] += 1
+
+    def tuning(self, run: Run) -> satcatalog.Tuning | None:
+        """Where the radio goes for this pass, None if nothing is on."""
+        s = self.by_name.get(run.schedule)
+        sat = satcatalog.load(self.config).find(run.satellite or "")
+        return satcatalog.tuning(sat, run.start, s.span if s else None) if sat else None
 
     # -- running ---------------------------------------------------------
     def _current_station(self, device: str) -> str | None:
@@ -559,6 +706,13 @@ class Scheduler:
                 run.label = run.file_label()
                 seconds = max(1, int((run.end - now).total_seconds()))
                 kw = {"label": run.label, "extra": {"seconds": seconds}}
+                if run.worth is not None:
+                    tuned = self.tuning(run)
+                    if tuned is None:
+                        raise ScheduleError(f"{run.satellite} sends nothing now")
+                    run.freq = tuned.freq
+                    kw["freq"] = round(tuned.freq)
+                    kw["extra"]["channel"] = tuned.channel
             with automation_session(self.manager) as tx:
                 if tx is not None:
                     raise ScheduleError("TX guard active")
@@ -653,6 +807,13 @@ class Scheduler:
                 satellite=s.satellites[0] if s.satellites else None,
                 manual=True,
             )
+            if s.tune:
+                up = [r for r in self._sat_runs(s, now, now + timedelta(seconds=1)) if r.end > now]
+                if not up:
+                    raise ScheduleError("no satellite of this schedule is up now")
+                best = max(up, key=lambda r: r.worth or 0)
+                run.satellite, run.max_elevation = best.satellite, best.max_elevation
+                run.worth, run.end = max(best.worth or 0, 0), best.end
             self._begin(run, now)
             if run.status == "failed":
                 raise ScheduleError(run.reason or "failed")

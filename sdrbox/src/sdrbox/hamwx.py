@@ -505,7 +505,9 @@ def predict_passes(
         return [], "install sgp4 (pip install 'sdrbox[sat]') for satellite passes"
     names = [str(n) for n in (ham.get("satellites") or ["ISS"])]
     with contextlib.suppress(Exception):
-        names += [n for s in scheduler.parse_schedules(config) for n in s.satellites]
+        # A list of amateur satellites has its own panel, "Satellites worth recording".
+        plans = scheduler.parse_schedules(config)
+        names += [n for s in plans if not s.tune for n in s.satellites]
     names = list(dict.fromkeys(names))
     src = scheduler.element_source(config)
     orbits = src.orbits(names)

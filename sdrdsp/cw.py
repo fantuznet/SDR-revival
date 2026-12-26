@@ -74,7 +74,8 @@ def carrier(iq: np.ndarray, rate: float = RATE) -> list[tuple[float, float, floa
     power, freqs = _spectra(iq, rate)
     step = round(BLOCK_S * rate / HOP)
     out = []
-    for a in range(0, max(1, power.shape[0] - step // 2), step):
+    # Half over each other: a beacon as short as one block fills most of some block.
+    for a in range(0, max(1, power.shape[0] - step // 2), step // 2):
         part = power[a : a + step]
         if part.shape[0] < 50:
             break
@@ -162,7 +163,8 @@ def _marks(amp: np.ndarray, rate: float, t0: float, shortest: float) -> list[tup
     state[level > 0.55] = 1
     state[level < 0.45] = -1
     known = np.maximum.accumulate(np.where(state != 0, np.arange(state.size), 0))
-    down = (state[known] == 1) & (high > 1.8 * low)
+    # Of noise alone the high level is 2.6 times the low one, of a weak beacon 3.4 times.
+    down = (state[known] == 1) & (high > 3.0 * low)
     edge = np.flatnonzero(np.diff(np.concatenate(([0], down.astype(np.int8), [0]))))
     marks = [[t0 + a / rate, t0 + b / rate] for a, b in edge.reshape(-1, 2)]
     out: list[list[float]] = []
@@ -171,7 +173,13 @@ def _marks(amp: np.ndarray, rate: float, t0: float, shortest: float) -> list[tup
             out[-1][1] = m[1]
         else:
             out.append(m)
-    return [(a, b) for a, b in out if b - a >= shortest]
+    out = [m for m in out if m[1] - m[0] >= shortest]
+    if not out:
+        return []
+    # Noise around a short beacon makes marks too, much weaker ones.
+    strong = [float(amp[int((a - t0) * rate) : int((b - t0) * rate) + 1].mean()) for a, b in out]
+    least = 0.4 * float(np.percentile(strong, 90))
+    return [(a, b) for (a, b), s in zip(out, strong, strict=True) if s >= least]
 
 
 def _misfit(on: np.ndarray, off: np.ndarray, unit: float) -> float:

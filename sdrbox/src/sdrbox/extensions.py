@@ -80,7 +80,8 @@ FEATURES: list[str] = [
     "sdrbox.dmr",
     # after tetra and dmr: joins what both hear
     "sdrbox.netwatch",
-    # after scheduler: decodes the passes it recorded
+    # after scheduler: rates its passes, then decodes the ones it recorded
+    "sdrbox.satplan",
     "sdrbox.satpictures",
     "sdrbox.fmstations",
     "sdrbox.gpswatch",

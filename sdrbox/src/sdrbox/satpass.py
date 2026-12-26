@@ -40,6 +40,11 @@ CELESTRAK_GP = "https://celestrak.org/NORAD/elements/gp.php"
 DEFAULT_MAX_AGE = 12 * 3600
 MIN_MAX_AGE = 2 * 3600
 ELEMENT_MAX_BYTES = 1024 * 1024
+# One query for all amateur satellites, when several are wanted.
+AMATEUR_GROUP = "amateur"
+GROUP_FROM = 6
+MAX_FAILURES = 2  # downloads that fail in a row; then CelesTrak is left alone this time
+LIGHT_KM_S = 299_792.458
 
 
 class SatError(RuntimeError):
@@ -114,6 +119,17 @@ class Orbit:
     def elevation(self, loc: Location, when: datetime) -> float:
         return look_angles(self.teme(when), loc, when)[0]
 
+    def distance(self, loc: Location, when: datetime) -> float:
+        """Kilometres from the observer."""
+        ox, oy, oz = observer_ecef(loc)
+        x, y, z = _ecef(self.teme(when), when)
+        return math.hypot(x - ox, y - oy, z - oz)
+
+    def doppler(self, loc: Location, when: datetime) -> float:
+        """The shift as a part of the frequency: positive while it comes nearer."""
+        half = timedelta(seconds=0.5)
+        return (self.distance(loc, when - half) - self.distance(loc, when + half)) / LIGHT_KM_S
+
 
 def _sgp4_api():
     try:
@@ -157,14 +173,18 @@ def observer_ecef(loc: Location) -> tuple[float, float, float]:
     )
 
 
-def look_angles(teme: Iterable[float], loc: Location, when: datetime) -> tuple[float, float]:
-    """(elevation, azimuth) in degrees of a TEME position seen from loc."""
+def _ecef(teme: Iterable[float], when: datetime) -> tuple[float, float, float]:
+    """A TEME position in the frame that turns with the Earth."""
     xt, yt, zt = teme
     g = gmst(when)
-    x = math.cos(g) * xt + math.sin(g) * yt
-    y = -math.sin(g) * xt + math.cos(g) * yt
+    return math.cos(g) * xt + math.sin(g) * yt, -math.sin(g) * xt + math.cos(g) * yt, zt
+
+
+def look_angles(teme: Iterable[float], loc: Location, when: datetime) -> tuple[float, float]:
+    """(elevation, azimuth) in degrees of a TEME position seen from loc."""
+    x, y, z = _ecef(teme, when)
     ox, oy, oz = observer_ecef(loc)
-    dx, dy, dz = x - ox, y - oy, zt - oz
+    dx, dy, dz = x - ox, y - oy, z - oz
     lat, lon = math.radians(loc.lat), math.radians(loc.lon)
     e = -math.sin(lon) * dx + math.cos(lon) * dy
     n = (
@@ -209,6 +229,29 @@ def _peak(f: Callable[[datetime], float], a: datetime, b: datetime) -> tuple[dat
     return m, f(m)
 
 
+def _rest(orbit: Orbit, loc: Location, horizon: float) -> Callable[[datetime], float]:
+    """How many seconds a satellite surely stays below `horizon`, from any moment on.
+
+    It is up only within some angle of the observer, seen from the Earth's centre,
+    and it cannot come nearer than its speed at the lowest point allows. Most of the
+    time it is far away, so a search for passes needs a tenth of the positions."""
+    sat = orbit.satrec
+    low, high = _A * (1 + sat.altp), _A * (1 + sat.alta)
+    speed = math.degrees(math.sqrt(398600.44 * (1 + sat.ecco) / low**3)) + 360 / 86164
+    # The nearest the ground comes to the centre, and room for a mountain or two.
+    seen = math.degrees(math.acos(min(1.0, 6350.0 * math.cos(math.radians(horizon)) / high)))
+    seen += 1.0 - horizon
+    ox, oy, oz = observer_ecef(loc)
+    ro = math.hypot(ox, oy, oz)
+
+    def seconds(when: datetime) -> float:
+        x, y, z = _ecef(orbit.teme(when), when)
+        cosine = (x * ox + y * oy + z * oz) / (ro * math.hypot(x, y, z))
+        return (math.degrees(math.acos(max(-1.0, min(1.0, cosine)))) - seen) / speed
+
+    return seconds
+
+
 def passes(
     orbit: Orbit,
     loc: Location,
@@ -226,10 +269,12 @@ def passes(
 
     out: list[Pass] = []
     dt = timedelta(seconds=step)
+    rest = _rest(orbit, loc, horizon)
     t, prev = start, f(start)
     aos = start if prev > 0 else None
     while t < end:
-        nxt = min(t + dt, end)
+        far = 0.0 if prev > 0 else rest(t)
+        nxt = min(t + (timedelta(seconds=far) if far > step else dt), end)
         cur = f(nxt)
         if prev <= 0 < cur:
             aos = _bisect(f, t, nxt)
@@ -283,11 +328,15 @@ def parse_elements(text: str) -> list[Orbit]:
     return out
 
 
-def find(orbits: list[Orbit], wanted: str) -> Orbit | None:
+def catalogue_number(name: str) -> int | None:
+    """The NORAD number behind a name the box knows, or in the name itself."""
+    key = _norm(str(name))
+    return ALIASES.get(key) or (int(key) if key.isdigit() else None)
+
+
+def find(orbits: list[Orbit], wanted: str, catnr: int | None = None) -> Orbit | None:
     key = _norm(str(wanted))
-    catnr = ALIASES.get(key)
-    if catnr is None and key.isdigit():
-        catnr = int(key)
+    catnr = catnr or catalogue_number(wanted)
     for o in orbits:
         if catnr is not None and o.catnr == catnr:
             return o
@@ -302,9 +351,12 @@ class ElementSource:
 
     One GP query per satellite (by catalog number when the name is known,
     else by name), in OMM JSON: TLE cannot carry the six-digit catalog
-    numbers CelesTrak hands out since 2026. Each answer is cached for
-    max_age seconds (at least 2 h, CelesTrak's update interval); a failed
-    download falls back to the stale cache.
+    numbers CelesTrak hands out since 2026. From GROUP_FROM satellites on, the
+    list of all amateur satellites comes first and saves most of the others.
+    Each answer is cached for max_age seconds (at least 2 h, CelesTrak's update
+    interval); a failed download falls back to the stale cache.
+
+    numbers: names -> catalogue number, for names that are not in ALIASES.
     """
 
     def __init__(
@@ -314,6 +366,7 @@ class ElementSource:
         max_age: float = DEFAULT_MAX_AGE,
         fetch: Callable[[str], str] | None = None,
         now: Callable[[], float] = time.time,
+        numbers: dict[str, int] | None = None,
     ):
         self.file = Path(file) if file else None
         self.cache_dir = Path(cache_dir) if cache_dir else None
@@ -321,22 +374,30 @@ class ElementSource:
         self._fetch = fetch or _http_get
         self._now = now
         self.errors: list[str] = []
+        self.numbers = {_norm(k): v for k, v in (numbers or {}).items()}
+        self._failed = 0  # downloads in a row
+
+    def number(self, name: str) -> int | None:
+        return self.numbers.get(_norm(name)) or catalogue_number(name)
 
     def orbits(self, names: Iterable[str]) -> dict[str, Orbit]:
         names = list(names)
+        self._failed = 0
         if self.file:
             try:
                 pool = parse_elements(_read_text(self.file))
             except (FileBoundaryError, UnicodeDecodeError) as exc:
                 raise SatError(f"cannot safely read element file {self.file}: {exc}") from exc
-            return {n: o for n in names if (o := find(pool, n)) is not None}
-        out = {}
+            return {n: o for n in names if (o := find(pool, n, self.number(n))) is not None}
+        out = self._from_group(names)
         for n in names:
+            if n in out:
+                continue
             text = self._cached(n)
             if text is None:
                 continue
             try:
-                o = find(parse_elements(text), n)
+                o = find(parse_elements(text), n, self.number(n))
             except (ValueError, SatError, KeyError) as exc:
                 self.errors.append(f"{n}: bad element data: {exc}")
                 continue
@@ -344,13 +405,30 @@ class ElementSource:
                 out[n] = o
         return out
 
+    def _from_group(self, names: list[str]) -> dict[str, Orbit]:
+        """Those of `names` that are in CelesTrak's list of amateur satellites."""
+        numbers = {n: number for n in names if (number := self.number(n))}
+        if len(numbers) < GROUP_FROM:
+            return {}
+        query = urllib.parse.urlencode({"GROUP": AMATEUR_GROUP, "FORMAT": "JSON"})
+        text = self._cached(f"group-{AMATEUR_GROUP}", f"{CELESTRAK_GP}?{query}")
+        if text is None:
+            return {}
+        try:
+            rows = {int(r["NORAD_CAT_ID"]): r for r in json.loads(text)}
+            return {n: Orbit.from_omm(rows[k]) for n, k in numbers.items() if k in rows}
+        except SatError:
+            raise
+        except (ValueError, KeyError, TypeError) as exc:
+            self.errors.append(f"list of amateur satellites: bad element data: {exc}")
+            return {}
+
     def url(self, name: str) -> str:
-        key = _norm(name)
-        catnr = ALIASES.get(key) or (int(key) if key.isdigit() else None)
+        catnr = self.number(name)
         query = {"CATNR": str(catnr)} if catnr else {"NAME": name}
         return CELESTRAK_GP + "?" + urllib.parse.urlencode({**query, "FORMAT": "JSON"})
 
-    def _cached(self, name: str) -> str | None:
+    def _cached(self, name: str, url: str | None = None) -> str | None:
         path = self.cache_dir / f"{_norm(name) or 'sat'}.json" if self.cache_dir else None
         cached = None
         if path:
@@ -361,12 +439,19 @@ class ElementSource:
                 cached, fresh = None, False
             if cached is not None and fresh:
                 return cached
+        if self._failed >= MAX_FAILURES:
+            return cached  # said already; every further try could take 30 s
         try:
-            text = self._fetch(self.url(name))
+            text = self._fetch(url or self.url(name))
+            self._failed = 0
             if len(text.encode("utf-8")) > ELEMENT_MAX_BYTES:
                 raise SatError(f"element response exceeds {ELEMENT_MAX_BYTES} bytes")
             json.loads(text)  # CelesTrak answers "No GP data found" in plain text
         except Exception as exc:
+            # An answer that this satellite is unknown says nothing about the next one.
+            code = getattr(exc, "code", None)
+            if isinstance(exc, OSError) and code != 404:
+                self._failed = MAX_FAILURES if code in (403, 429) else self._failed + 1
             self.errors.append(f"{name}: download failed: {exc}")
             return cached
         if path:

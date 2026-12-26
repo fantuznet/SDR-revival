@@ -283,7 +283,7 @@ def test_the_scheduler_hands_over_a_finished_pass(box):
     """From the end of a run to the pictures, over the manager's own event."""
     heard = {}
     schedule = SimpleNamespace(
-        name="passes", decode=None, enabled=True, satellites=("METEOR-M2-4",)
+        name="passes", decode=None, enabled=True, satellites=("METEOR-M2-4",), tune=False
     )
     manager = SimpleNamespace(
         settings=SimpleNamespace(

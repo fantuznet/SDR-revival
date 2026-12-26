@@ -17,7 +17,7 @@ shift off and runs the decoders:
 
 | `--mode` | What it reads |
 | --- | --- |
-| `sstv` | Pictures: Robot 24, 36 and 72, PD 50 to 290, Martin 1 and 2, Scottie 1, 2 and DX. Robot 36, PD 120, Martin 1 and Scottie 1 also without the header, when the pass begins inside a picture |
+| `sstv` | Pictures: Robot 36 and 72, PD 50 to 290, Martin 1 and 2, Scottie 1, 2 and DX. Robot 36, PD 120, Martin 1 and Scottie 1 also without the header, when the pass begins inside a picture |
 | `afsk` | AX.25 packets at 1200 baud in tones, as APRS is |
 | `fsk` | AX.25 packets at 1200 to 9600 baud, scrambled (G3RUH). `--baud` says which |
 | `cw` | Morse beacons, 8 to 40 words a minute, anywhere within 3 kHz |

@@ -10,7 +10,7 @@ shift through the recording and one or more transmitters:
      "downlinks": [{"freq": 437625000, "modes": ["sstv"]},
                    {"freq": 437625000, "modes": ["fsk"], "baud": 9600}]}
 
-`share` is the shift as a part of the frequency (received = sent * (1 + share)),
+A transmitter with `"modes": []` is only listened for. `share` is the shift as a part of the frequency (received = sent * (1 + share)),
 every `step` seconds from the start of the recording. Without it the frequency
 is taken as steady, which is right for a signal on the ground only.
 
@@ -72,18 +72,26 @@ class Downlink:
     freq: float
     modes: tuple[str, ...] = MODES
     baud: float = 9600.0
+    deviation: float | None = None  # of fsk, Hz; a quarter of the baud rate if not known
     pictures: tuple[str, ...] = sstv.HEADERLESS  # looked for where no header was heard
 
     def __post_init__(self):
         if not self.freq > 0:
             raise ValueError("A transmitter needs its frequency")
-        if not self.modes or (unknown := set(self.modes) - set(MODES)):
-            what = ", ".join(sorted(unknown)) if self.modes else "none"
+        if unknown := set(self.modes) - set(MODES):
+            what = ", ".join(sorted(unknown))
             raise ValueError(f"Unknown mode: {what} (known: {', '.join(MODES)})")
         if not 1200 <= self.baud <= 9600:
             raise ValueError("FSK packets are read at 1200 to 9600 baud")
+        if self.deviation is not None and not 100 <= self.deviation <= 10_000:
+            raise ValueError("The deviation of FSK packets is 100 Hz to 10 kHz")
         for name in self.pictures:
             sstv.mode_named(name)
+
+    @property
+    def fsk_width(self) -> float:
+        """Of the filter before the FM demodulator (Carson, a little less)."""
+        return 2 * (self.deviation or self.baud / 4) + 0.85 * self.baud
 
 
 @dataclass(frozen=True)
@@ -344,7 +352,7 @@ def _pictures(channel: Channel, offset: float, wanted) -> list[sstv.Picture]:
 
 
 def _packets(channel: Channel, offset: float, link: Downlink, kind: str) -> list[dict]:
-    width = FM_HZ["afsk"] if kind == "afsk" else 1.25 * link.baud + 800
+    width = FM_HZ["afsk"] if kind == "afsk" else link.fsk_width
     out: list[dict] = []
     for start, audio in _pieces(channel, offset, width):
         if kind == "afsk":
@@ -516,8 +524,9 @@ def read_plan(path) -> tuple[list[Downlink], Doppler]:
         links = [
             Downlink(
                 float(d["freq"]),
-                tuple(d.get("modes") or MODES),
+                MODES if d.get("modes") is None else tuple(d["modes"]),
                 float(d.get("baud") or 9600),
+                float(d["deviation"]) if d.get("deviation") else None,
                 tuple(d.get("pictures") or sstv.HEADERLESS),
             )
             for d in doc["downlinks"]

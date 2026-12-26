@@ -1,0 +1,375 @@
+"""What amateur satellites sent: a recorded pass is decoded when it is over.
+
+The scheduler tunes a station for each pass (`satellites: amateur`, scheduler.py)
+and records it. Afterwards the worker of satpictures.py, on the computer's spare time,
+
+  1. works out the Doppler shift through the recording from the satellite's orbit;
+  2. runs `sdrdsp downlink` on it: pictures (SSTV), packets at 1200 and 9600 baud,
+     Morse beacons. All of that is part of sdrbox;
+  3. runs gr-satellites too, where it is installed and knows the satellite, for
+     telemetry that only it can read;
+  4. leaves everything in SDR_DATA/satellites/<time>_<satellite>/signals/ with a
+     pass.json beside it, shown on the Decoders page.
+
+A schedule decides with `decode:`
+
+    decode: false             # only record
+    decode: {keep: heard}     # the usual: a recording without any signal is deleted
+    decode: {keep: full}      # keep every recording
+    decode: {keep: none}      # delete every recording once it is decoded
+
+Recordings go by the rules of the clean-up panel (recordings.py): not in their first
+15 minutes, never one that somebody kept or annotated.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+import shutil
+from collections import Counter
+from collections.abc import Callable
+from dataclasses import dataclass
+from datetime import datetime, timedelta
+from pathlib import Path
+from typing import Any
+
+from . import satcatalog, satpass, satpictures
+from .satpictures import DECODING, DONE, EMPTY, SUFFIX, PictureError
+
+KIND = "signals"  # of a pass.json, and the folder of its files
+KEEP = ("heard", "full", "none")
+STEP_S = 5.0  # of the Doppler table: the shift changes by less than 1 kHz in it
+AFTER_S = 60.0  # of the table beyond the planned end
+LONGEST_S = 45 * 60.0  # what `sdrdsp downlink` reads
+DECODE_S = 30 * 60
+GR_S = 15 * 60
+MAX_RESULT = 2 << 20  # bytes of its answer
+MAX_LEVELS = 120  # points of the signal's strength in pass.json
+MAX_BEACONS = 40
+MAX_TEXTS = 20  # readable packets in pass.json; packets.jsonl has all of them
+MAX_PACKETS = 8 << 20  # bytes read of that
+MAX_TELEMETRY = 1 << 20  # bytes kept of gr-satellites' words
+BYTES = {"ci16_le": 4, "cf32_le": 8, "ci8": 2, "cu8": 2}
+
+
+def parse(raw: Any) -> str | None:
+    """The `decode:` of a schedule that tunes for each pass: what to keep. None: only record."""
+    if raw is False:
+        return None
+    if raw is None or raw is True:
+        return KEEP[0]
+    if not isinstance(raw, dict):
+        raise PictureError("decode: use true, false or a mapping")
+    if unknown := set(raw) - {"keep"}:
+        raise PictureError(
+            f"decode: unknown {', '.join(sorted(map(str, unknown)))} (amateur satellites have keep)"
+        )
+    keep = raw.get("keep", KEEP[0])
+    if keep is False:
+        keep = "none"
+    if keep not in KEEP:
+        raise PictureError(f"decode: keep must be {', '.join(KEEP[:-1])} or {KEEP[-1]}")
+    return keep
+
+
+@dataclass(frozen=True)
+class Job:
+    """All that is needed to decode one pass, taken when it ends."""
+
+    satellite: satcatalog.Satellite
+    downlinks: tuple[satcatalog.Downlink, ...]
+    orbit: satpass.Orbit
+    location: satpass.Location
+    keep: str = KEEP[0]
+
+
+def job(scheduler: Any, schedule: Any, run: Any) -> Job | None:
+    """For a run of a schedule that tunes for each pass."""
+    keep = parse(schedule.decode)
+    if keep is None:
+        return None
+    sat = satcatalog.load(scheduler.config).find(run.satellite)
+    tuned = scheduler.tuning(run)
+    orbit = (scheduler._orbits or {}).get(run.satellite)
+    if sat is None or tuned is None or orbit is None or schedule.location is None:
+        return None
+    return Job(sat, tuned.downlinks, orbit, schedule.location, keep)
+
+
+def by_hand(
+    config: Any, meta: Path, name: str | None = None, tle_file: str | None = None
+) -> Job | None:
+    """For a recording that somebody names. None if it is no amateur satellite's.
+
+    Without a name the file name tells it: it ends with the satellite's."""
+    from .scheduler import element_source
+
+    catalog = satcatalog.load(config)
+    if name:
+        sat = catalog.find(name)
+    else:
+        end = meta.name.removesuffix(SUFFIX).rpartition("_")[2]
+        names = [(n, s) for s in catalog.satellites for n in s.names]
+        sat = next((s for n, s in names if satpictures.slug(n) == end), None)
+    if sat is None:
+        return None
+    place = (getattr(config, "sections", None) or {}).get("location")
+    if place is None:
+        raise PictureError("the Doppler shift needs a `location:` in the stations file")
+    middle, rate, at = satpictures.describe(meta)
+    near = [
+        d for d in sat.downlinks
+        if abs(d.freq - middle) + d.freq * satcatalog.DOPPLER < rate / 2
+    ]  # fmt: skip
+    links = [d for d in near if d.on(at)] or near
+    if not links:
+        raise PictureError(f"{sat.name} sends nothing at {middle / 1e6:.3f} MHz")
+    try:
+        source = element_source(config, tle_file)
+        orbit = source.orbits([sat.name]).get(sat.name)
+    except satpass.SatError as exc:
+        raise PictureError(str(exc)) from None
+    if orbit is None:
+        why = "; ".join(source.errors[:1]) or "none found"
+        raise PictureError(f"no orbital elements for {sat.name}: {why}")
+    return Job(sat, tuple(links), orbit, satpass.Location.parse(place), "full")
+
+
+def length(meta: Path) -> float:
+    """Seconds of a recording."""
+    _, rate, _ = satpictures.describe(meta)
+    try:
+        kind = json.loads(meta.read_bytes()[: 1 << 20])["global"]["core:datatype"]
+        size = meta.with_suffix(".sigmf-data").stat().st_size
+    except (OSError, ValueError, KeyError, TypeError):
+        raise PictureError(f"{meta.name} is not a readable recording") from None
+    return size / BYTES.get(str(kind), 4) / rate
+
+
+def plan(work: Job, began: datetime, seconds: float) -> dict:
+    """What `sdrdsp downlink --plan` reads."""
+    steps = int(min(seconds, LONGEST_S) / STEP_S) + 2
+    share = [
+        round(work.orbit.doppler(work.location, began + timedelta(seconds=k * STEP_S)), 10)
+        for k in range(steps)
+    ]
+    # A transmitter that only gr-satellites reads has no modes here: it is measured only.
+    return {
+        "doppler": {"step": STEP_S, "share": share},
+        "downlinks": [d.to_plan() for d in work.downlinks],
+    }
+
+
+def add(decoder: satpictures.Decoder, meta: Path, work: Job, **more: Any) -> dict:
+    """Note a pass that waits for its decoding, with its plan beside it."""
+    _, _, began = satpictures.describe(meta)
+    doc = plan(work, began, length(meta) + AFTER_S)
+    grs = any("gr" in d.modes or "fsk" in d.modes or "afsk" in d.modes for d in work.downlinks)
+    how = {
+        "keep": work.keep,
+        "norad": work.satellite.norad,
+        "gr": grs,
+        "only_gr": all(d.modes == ("gr",) for d in work.downlinks),
+    }
+    return decoder.add(
+        meta, how, work.satellite.name, kind=KIND, extra={"plan.json": json.dumps(doc)}, **more
+    )
+
+
+# -- the work ------------------------------------------------------------------------
+
+
+def decode(
+    decoder: satpictures.Decoder, note: dict, folder: Path, step: Callable[..., None]
+) -> None:
+    how = note["how"]
+    meta = decoder.recording(note)
+    if not meta.is_file():
+        raise PictureError("the recording is gone")
+    steps = folder / "plan.json"
+    if not steps.is_file():
+        raise PictureError("plan.json of this pass is gone")
+    step(DECODING)
+    work = folder / ".signals"
+    shutil.rmtree(work, ignore_errors=True)
+    work.mkdir()
+    program = decoder.gr_satellites() if how.get("gr") else None
+    argv = [decoder.python, "-m", "sdrdsp", "downlink", str(meta), str(work)]
+    argv += ["--plan", str(steps), "--json", *(["--keep-channel"] if program else [])]
+    got, words = decoder._run(argv, DECODE_S, stdout_limit=MAX_RESULT)
+    try:
+        result = json.loads(got.stdout) if got.returncode == 0 else None
+    except ValueError:
+        result = None
+    if not isinstance(result, dict):
+        why = words.strip().splitlines()[-1:] or [f"exit code {got.returncode}"]
+        raise PictureError(f"could not decode the recording: {why[0]}"[:300])
+    heard = any(d["peak_db"] is not None for d in result["downlinks"])
+    telemetry = None
+    if program:
+        if heard:
+            telemetry = _telemetry(decoder, program, how["norad"], work, result)
+        for name in result.get("channels") or []:
+            for end in (SUFFIX, ".sigmf-data"):
+                (work / Path(str(name)).name).with_suffix(end).unlink(missing_ok=True)
+    shown = _shown(work, result)
+    beacons = [b for d in result["downlinks"] for b in d["beacons"]]
+    senders, texts = _packets(work / "packets.jsonl")
+    read = bool(shown or result["packets"] or beacons or telemetry)
+    # Only now does an older result of this pass go.
+    shutil.rmtree(folder / KIND, ignore_errors=True)
+    os.replace(work, folder / KIND)
+    keep = how.get("keep", KEEP[0])
+    step(
+        DONE if read else EMPTY,
+        seconds=result["seconds"],
+        heard=heard or read,
+        # The clean-up deletes the recording (satpictures.Decoder.tidy).
+        drop=keep == "none" or (keep == "heard" and not heard and not read),
+        pictures=shown,
+        packets=result["packets"],
+        senders=senders,
+        texts=texts,
+        beacons=[_beacon(b) for b in beacons[:MAX_BEACONS]],
+        telemetry=telemetry or 0,
+        # Not every reader is here: say so where only gr-satellites could have read it.
+        needs_gr=bool(how.get("only_gr")) and program is None,
+        downlinks=[_downlink(d) for d in result["downlinks"]],
+    )
+
+
+def _shown(work: Path, result: dict) -> list[dict]:
+    """The pictures, for the panel: whole ones first."""
+    out = []
+    for link in result["downlinks"]:
+        for p in link["pictures"]:
+            path = work / Path(str(p["file"])).name
+            if not (size := satpictures.png_size(path)):
+                continue
+            at = str(p.get("at") or "")[11:19]
+            part = "" if p["rows"] >= p["height"] else f", {p['rows']} of {p['height']} lines"
+            out.append(
+                {
+                    "file": path.name,
+                    "title": f"{p['mode']}{f' at {at} UTC' if at else ''}{part}",
+                    "width": size[0],
+                    "height": size[1],
+                    "bytes": path.stat().st_size,
+                    "share": round(p["rows"] / p["height"], 2),
+                }
+            )
+    out.sort(key=lambda p: -p["share"])
+    return out[: satpictures.MAX_PICTURES]
+
+
+def _packets(path: Path) -> tuple[list[list], list[dict]]:
+    """Who sent how many packets, and the first readable ones."""
+    try:
+        with open(path, "rb") as f:
+            lines = f.read(MAX_PACKETS).decode("utf-8", "replace").splitlines()
+    except OSError:
+        return [], []
+    count: Counter[str] = Counter()
+    texts: list[dict] = []
+    for line in lines:
+        try:
+            row = json.loads(line)
+            count[str(row["src"])[:12]] += 1
+            text = str(row["text"])[:160]
+        except (ValueError, KeyError, TypeError):
+            continue  # the last line, cut short
+        if text and len(texts) < MAX_TEXTS and all(t["text"] != text for t in texts):
+            texts.append({"at": row.get("at"), "src": str(row["src"])[:12], "text": text})
+    return [list(c) for c in count.most_common(10)], texts
+
+
+def _beacon(b: dict) -> dict:
+    return {"at": b.get("at"), "wpm": b["wpm"], "db": b["db"], "text": str(b["text"])[:300]}
+
+
+def _downlink(d: dict) -> dict:
+    levels = d["levels"]
+    every = -(-len(levels) // MAX_LEVELS) or 1
+    return {
+        "freq": d["freq"],
+        "modes": d["modes"],
+        "signal_s": d["signal_s"],
+        "peak_db": d["peak_db"],
+        "offset_hz": d["offset_hz"],
+        "levels": [max(levels[k : k + every]) for k in range(0, len(levels), every)],
+        "levels_step": d["levels_step"] * every,
+    }
+
+
+# -- gr-satellites ---------------------------------------------------------------------
+
+
+def _telemetry(
+    decoder: satpictures.Decoder, program: str, norad: int, work: Path, result: dict
+) -> int:
+    """Let gr-satellites read the channels too. Returns the number of its frames.
+
+    What it says goes to telemetry.txt, what it read to telemetry.kss. It knows a
+    satellite or it does not: neither is an error of this pass."""
+    frames, said = 0, []
+    for k, name in enumerate(result.get("channels") or []):
+        meta = work / Path(str(name)).name
+        data = meta.with_suffix(".sigmf-data")
+        _, rate, _ = satpictures.describe(meta)
+        kss = work / f".gr{k}.kss"
+        argv = [program, str(norad), "--rawint16", str(data), "--samp_rate", f"{rate:.0f}"]
+        argv += ["--iq", "--kiss_out", str(kss)]
+        try:
+            got, words = decoder._run(argv, GR_S, stdout_limit=MAX_TELEMETRY)
+        except PictureError as exc:
+            if str(exc) == "stopped":
+                raise
+            said.append(str(exc))
+            continue
+        blob = kss.read_bytes()[:MAX_PACKETS] if kss.is_file() else b""
+        kss.unlink(missing_ok=True)
+        if found := kiss_frames(blob):
+            frames += found
+            with open(work / "telemetry.kss", "ab") as f:
+                f.write(blob)
+        said.append((got.stdout or words) if found else words)
+    text = re.sub(r"\x1b\[[0-9;]*m", "", "\n".join(s for s in said if s.strip()))
+    if text.strip():
+        (work / "telemetry.txt").write_text(text[:MAX_TELEMETRY], encoding="utf-8", newline="\n")
+    return frames
+
+
+def kiss_frames(blob: bytes) -> int:
+    """Data frames in a KISS file. gr-satellites puts the time in frames of type 9."""
+    return sum(1 for part in blob.split(b"\xc0") if len(part) > 1 and part[0] & 0x0F == 0)
+
+
+# -- words -----------------------------------------------------------------------------
+
+
+def summary(note: dict) -> str:
+    """One line about a pass, for the command line and the panel."""
+    if note["state"] not in (DONE, EMPTY):
+        return note.get("error") or note["state"]
+
+    def some(n: int, one: str) -> str:
+        return f"{n} {one}{'' if n == 1 else 's'}"
+
+    parts = []
+    if n := len(note.get("pictures") or []):
+        parts.append(some(n, "picture"))
+    if n := note.get("packets") or 0:
+        parts.append(some(n, "packet"))
+    if n := len(note.get("beacons") or []):
+        parts.append(some(n, "Morse text"))
+    if n := note.get("telemetry") or 0:
+        parts.append(f"{some(n, 'frame')} from gr-satellites")
+    if parts:
+        return ", ".join(parts)
+    if note.get("heard"):
+        most = max(note.get("downlinks") or [{}], key=lambda d: d.get("signal_s") or 0)
+        text = f"signal for {most.get('signal_s') or 0:.0f} s, nothing decoded"
+        return text + (": only gr-satellites reads it" if note.get("needs_gr") else "")
+    return "no signal"

@@ -1,0 +1,426 @@
+"""Which passes are worth recording, and the schedule that tunes for each of them."""
+
+import json
+from datetime import UTC, datetime, timedelta
+from itertools import pairwise
+from types import SimpleNamespace
+
+import pytest
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+from helpers import amateur_sky, wait_for
+from sdrbox.cli import main
+from sdrbox.commands import Settings
+from sdrbox.inventory import DEMO_DEVICES, SimulatedBackend
+from sdrbox.leases import LeaseManager
+from sdrbox.manager import Manager
+from sdrbox.satplan import Choices, PlanError, Planner, Reports, own_results, parse_reports, rate
+from sdrbox.scheduler import ScheduleError, Scheduler, element_source, parse_schedules
+from sdrbox.supervisor import Supervisor
+
+from sdrbox import config as cfg
+from sdrbox import satcatalog, satplan
+
+pytest.importorskip("sgp4")
+
+T0 = datetime(2026, 12, 27, 16, 0, tzinfo=UTC)
+DAY = timedelta(hours=24)
+STATIONS = {
+    "listen": {"device": "airspy", "run": "openwebrx", "profiles": ["40m"]},
+    "amsat": {
+        "device": "airspy", "run": "sdrdsp", "command": "record", "freq": "437.5M",
+        "rate": "2.5M", "channel": "125k", "autostart": False,
+    },
+}  # fmt: skip
+
+
+@pytest.fixture
+def sky(tmp_path):
+    return amateur_sky(tmp_path / "sky.json", T0)
+
+
+def config(sky, schedules=None, stations=None, **satellites):
+    return cfg.parse(
+        {
+            "devices": {"airspy": {"match": {"driver": "airspy"}}},
+            "stations": {**STATIONS, **(stations or {})},
+            "location": {"lat": 46.5, "lon": 7.0},
+            "satellites": {"tle_file": str(sky), "cache_dir": str(sky.parent), **satellites},
+            "schedules": schedules or {},
+        }
+    )
+
+
+def amateur(**more):
+    return {"amateur": {"station": "amsat", "satellites": "amateur", "min_elevation": 15, **more}}
+
+
+def scheduler(conf, clock=lambda: T0, manager=None):
+    return Scheduler(conf, manager, clock=clock, tz=UTC, elements=element_source(conf))
+
+
+# -- the schedule ---------------------------------------------------------------------
+
+
+def test_satellites_amateur_is_the_whole_list(sky):
+    (s,) = parse_schedules(config(sky, amateur(range="435M-438M")))
+    assert s.tune and s.per_day == 12 and s.horizon == 5 and s.span == (435e6, 438e6)
+    assert len(s.satellites) == len(satcatalog.builtin().satellites)
+    (s,) = parse_schedules(config(sky, amateur(per_day=3), skip=["ISS"]))
+    assert "ISS" not in s.satellites and s.per_day == 3
+    names = {"some": {"station": "amsat", "satellites": ["RS40S", "UmKA-1"], "tune": True}}
+    (s,) = parse_schedules(config(sky, names))
+    assert s.satellites == ("RS40S", "UmKA-1") and s.min_elevation == 10
+
+
+@pytest.mark.parametrize(
+    "more, why",
+    [
+        ({"station": "listen"}, "command: record"),
+        ({"tune": False}, "needs tune: true"),
+        ({"per_day": 0}, "1 to 200"),
+        ({"range": "435M"}, "bad range"),
+        ({"range": "438M-435M"}, "bad range"),
+        ({"decode": {"pipeline": "x"}}, "unknown pipeline"),
+        ({"decode": {"keep": "some"}}, "keep must be heard, full or none"),
+        ({"satellites": ["NOSUCH"], "tune": True}, "NOSUCH is not in the list"),
+        ({"satellites": ["RS40S"], "per_day": 3}, "per_day needs tune"),
+    ],
+)
+def test_mistakes_in_the_schedule_are_named(sky, more, why):
+    with pytest.raises(ScheduleError, match=why):
+        parse_schedules(config(sky, amateur(**more)))
+
+
+def most_in_a_day(runs):
+    starts = [r.start for r in runs]
+    return max(sum(a <= t < a + DAY for t in starts) for a in starts)
+
+
+def test_the_best_passes_of_a_day_are_taken(sky):
+    sch = scheduler(config(sky, amateur()))
+    sch.rate = lambda s, p: p.max_elevation / 90
+    runs = sch.plan(T0, DAY)
+    assert len(runs) == 12 and {r.status for r in runs} == {"planned"}
+    everything = sch.plan(T0, DAY, everything=True)
+    left = [r for r in everything if r.status == "left"]
+    assert len(everything) > 60 and len(left) == len(everything) - 12
+    assert any(r.reason == "12 better passes in 24 hours" for r in left)
+    # No two at once, and a day is not all of one satellite.
+    for a, b in pairwise(runs):
+        assert a.end <= b.start
+    assert len({r.satellite for r in runs}) >= 9
+    # Two days still have 12 in any 24 hours.
+    assert most_in_a_day(sch.plan(T0, 2 * DAY)) <= 12
+
+
+def test_passes_already_recorded_count(sky):
+    sch = scheduler(config(sky, amateur(per_day=4)))
+    first = sch.plan(T0, DAY)
+    assert len(first) == 4
+    done = first[0]
+    done.status = "done"
+    sch.finished[done.id] = done
+    later = sch.plan(done.end + timedelta(minutes=5), DAY)
+    assert most_in_a_day([done, *later]) <= 4 and done.id not in {r.id for r in later}
+
+
+def test_a_pass_nobody_needs_is_never_recorded(sky):
+    sch = scheduler(config(sky, amateur(per_day=200)))
+    sch.rate = lambda s, p: 0.05
+    assert sch.plan(T0, DAY) == []
+    assert {r.reason for r in sch.plan(T0, DAY, everything=True)} == {"hardly worth it"}
+
+
+def test_what_people_choose_wins(sky):
+    conf = config(sky, amateur())
+    sch = scheduler(conf)
+    everything = sch.plan(T0, DAY, everything=True)
+    planned = [r for r in everything if r.status == "planned"]
+    want, beside = next(
+        (r, p) for r in everything for p in planned
+        if r.status == "left" and p.start < r.end and r.start < p.end
+    )  # fmt: skip
+    drop = next(r for r in planned if r is not beside)
+    chosen = {(want.satellite, want.start): True, (drop.satellite, drop.start): False}
+    sch.chosen = lambda s, p: chosen.get((p.satellite, p.aos))
+    after = {r.id: r for r in sch.plan(T0, DAY, everything=True)}
+    assert after[want.id].status == "planned" and after[want.id].picked
+    assert after[drop.id].status == "left" and after[drop.id].reason == "left out by hand"
+    assert after[beside.id].reason == f"{want.satellite} at the same time"
+    assert len([r for r in after.values() if r.status == "planned"]) == 12
+
+
+def test_a_higher_priority_comes_first(sky):
+    conf = config(
+        sky, {**amateur(), "news": {"station": "listen", "at": "every 3h", "duration": "1h",
+                                    "priority": 50}}
+    )  # fmt: skip
+    sch = scheduler(conf)
+    runs = sch.plan(T0, DAY, everything=True)
+    news = [r for r in runs if r.schedule == "news"]
+    assert news and all(r.status == "planned" for r in news)
+    for r in runs:
+        if r.status == "planned" and r.satellite:
+            assert not any(n.start < r.end and r.start < n.end for n in news)
+    assert any(r.reason == "news at the same time" for r in runs)
+
+
+def test_the_station_is_tuned_for_each_pass(sky, monkeypatch):
+    conf = config(sky, amateur())
+    m = Manager(
+        conf, SimulatedBackend(DEMO_DEVICES),
+        Settings(demo=True), supervisor=Supervisor(LeaseManager(), backoff=(0.05,)),
+    )  # fmt: skip
+    calls = []
+    real = m.start_station
+    monkeypatch.setattr(m, "start_station", lambda n, **kw: calls.append((n, kw)) or real(n, **kw))
+    try:
+        sch = scheduler(conf, manager=m)
+        ended = []
+        m.subscribe("run_finished", lambda run: ended.append(run))
+        run = sch.plan(T0, DAY)[0]
+        sch.tick(run.start + timedelta(seconds=1))
+        (name, kw) = calls[-1]
+        sat = satcatalog.builtin().find(run.satellite)
+        tuned = satcatalog.tuning(sat, run.start)
+        assert name == "amsat" and kw["freq"] == round(tuned.freq)
+        assert kw["extra"]["channel"] == tuned.channel and kw["label"] == run.file_label()
+        assert f"{round(tuned.freq)}" in " ".join(m.supervisor.get("amsat").argv)
+        sch.tick(run.end)
+        assert [(r.satellite, r.status, r.freq) for r in ended] == [
+            (run.satellite, "done", tuned.freq)
+        ]
+        # Run now: the best of those that are up, else a clear word.
+        none_up = run.end + timedelta(seconds=1)
+        while any(r.start <= none_up < r.end for r in sch.plan(none_up, DAY, everything=True)):
+            none_up += timedelta(minutes=1)
+        with pytest.raises(ScheduleError, match="no satellite"):
+            sch.run_now("amateur", none_up)
+    finally:
+        m.shutdown()
+
+
+# -- the rating -------------------------------------------------------------------------
+
+
+def test_reports_of_radio_amateurs():
+    rows = [
+        {"name": "RS40S_[SSTV]", "report": "Heard", "report_count": 7},
+        {"name": "RS40S_[TLM]", "report": "Telemetry Only", "report_count": 2},
+        {"name": "RS40S_[SSTV]", "report": "Not Heard", "report_count": 1},
+        {"name": "ISS_[SSTV]", "report": "Not Heard", "report_count": 11},
+        {"name": "Odd", "report": "Heard", "report_count": "many"},
+        {"name": "Odd", "report": "Heard", "report_count": -4},
+        "odd",
+    ]
+    got = parse_reports(json.dumps({"data": rows}))
+    assert got == {"RS40S": (9, 10), "ISS": (0, 11)}
+    assert parse_reports('{"data": null}') == {}
+
+
+def test_reports_are_asked_for_seldom():
+    now, asked, answer = [1000.0], [], ['{"data": [{"name": "ISS_[FM]", "report": "Heard", "report_count": 5}]}']  # fmt: skip
+
+    def fetch():
+        asked.append(now[0])
+        if isinstance(answer[0], Exception):
+            raise answer[0]
+        return answer[0]
+
+    reports = Reports(True, fetch, lambda: now[0])
+    iss = satcatalog.builtin().find("ISS")
+    assert reports.of(iss) is None
+    reports.refresh()
+    reports.refresh()
+    assert len(asked) == 1 and reports.of(iss) == (5, 5) and reports.error is None
+    answer[0] = OSError("no network")
+    now[0] += satplan.AMSAT_EVERY
+    reports.refresh()
+    assert reports.of(iss) == (5, 5) and "no network" in reports.error  # the old ones, for a day
+    now[0] += satplan.AMSAT_EVERY
+    reports.refresh()
+    assert len(asked) == 2  # after an error it waits longer
+    now[0] += satplan.AMSAT_OLD
+    assert reports.of(iss) is None
+    off = Reports(False, fetch, lambda: now[0])
+    off.refresh()
+    assert len(asked) == 2
+
+
+def test_what_makes_a_pass_worth_recording():
+    iss = satcatalog.builtin().find("ISS")
+    pictures, aprs = iss.downlinks
+    event = rate(iss, (pictures, aprs), 60, (0, 11))
+    packets = rate(iss, (aprs,), 60, (0, 11))
+    assert event.stars == 3 and event.worth > 4 * packets.worth
+    assert event.reasons[0].startswith("event until 07 January: ARISS")
+    assert "heard in 0 of 11 reports to AMSAT in 3 days" in packets.reasons
+    # Higher is better, and so is a satellite that others hear.
+    sat = satcatalog.builtin().find("RS40S")
+    assert rate(sat, sat.downlinks, 80).worth > rate(sat, sat.downlinks, 20).worth
+    assert (
+        rate(sat, sat.downlinks, 60, (1, 20)).worth < rate(sat, sat.downlinks, 60, (20, 20)).worth
+    )
+    # Two reports say little: then the SatNOGS stations count.
+    assert "SatNOGS" in rate(sat, sat.downlinks, 60, (0, 2)).reasons[0]
+    # What this box got out of its own recordings counts more and more.
+    chances = [rate(sat, sat.downlinks, 60, (9, 10), (0, n)).chance for n in (0, 1, 4)]
+    assert chances[0] > chances[1] > chances[2] and chances[2] < 0.35
+
+
+def test_own_results_count_for_three_weeks():
+    def note(state, days, **more):
+        at = (T0 - timedelta(days=days)).isoformat()
+        return {"kind": "signals", "satellite": "RS40S", "state": state, "time": at, **more}
+
+    notes = [
+        note("done", 1), note("empty", 2), note("failed", 2), note("done", 40),
+        note("done", 1, kind=None), {"kind": "signals", "state": "done"},
+    ]  # fmt: skip
+    assert own_results(notes, T0) == {"RS40S": (1, 2)}
+
+
+# -- the list for people --------------------------------------------------------------------
+
+
+def planner(conf, state=None, real=True, **more):
+    schedules = parse_schedules(conf)
+    sch = scheduler(conf) if real and schedules else None
+    return Planner(
+        conf, sch, Reports(False), state, elements=element_source(conf), clock=lambda: T0, **more
+    )
+
+
+def test_the_list_without_a_schedule(sky):
+    plan = planner(config(sky))
+    assert plan.rows()["loading"]  # orbits are read in the background
+    assert wait_for(lambda: not plan.rows()["loading"])
+    got = plan.rows()
+    best = [p for p in got["passes"] if p["status"] == "best"]
+    assert got["schedules"] == [] and len(best) == 12 and len(got["passes"]) > 60
+    for p in best:
+        assert p["reasons"] and p["downlinks"][0]["what"] and p["stars"] in (1, 2, 3)
+        assert p["max_elevation"] == pytest.approx(max(up for _, _, up in p["track"]), abs=6)
+        assert p["track"][0][2] == pytest.approx(5, abs=0.3)
+    with pytest.raises(PlanError, match="no schedule"):
+        plan.choose(best[0]["satellite"], best[0]["start"], True)
+    assert set(plan.orbits()) == {s.name for s in satcatalog.builtin().satellites}
+
+
+def test_the_list_of_a_schedule_and_choices_that_stay(sky, tmp_path):
+    state = tmp_path / "state" / "satplan.json"
+    conf = config(sky, amateur())
+    plan = planner(conf, state)
+    got = plan.rows(wait=True)
+    assert got["schedules"] == ["amateur"]
+    left = next(p for p in got["passes"] if p["status"] == "left")
+    kept = next(p for p in got["passes"] if p["status"] == "planned")
+    plan.choose(left["satellite"], left["start"], True)
+    plan.choose(kept["satellite"], kept["start"], False)
+
+    def now(planner_):
+        return {(p["satellite"], p["start"]): p for p in planner_.rows(wait=True)["passes"]}
+
+    for p in (plan, planner(conf, state)):  # also after a restart
+        rows = now(p)
+        assert rows[left["satellite"], left["start"]]["picked"]
+        assert rows[left["satellite"], left["start"]]["status"] == "planned"
+        assert rows[kept["satellite"], kept["start"]]["why"] == "left out by hand"
+    plan.choose(kept["satellite"], kept["start"], None)
+    assert now(plan)[kept["satellite"], kept["start"]]["status"] in ("planned", "left")
+    assert now(plan)[kept["satellite"], kept["start"]]["why"] != "left out by hand"
+
+
+def test_choices_are_checked(sky, tmp_path):
+    plan = planner(config(sky, amateur()), tmp_path / "s.json")
+    at = (T0 + timedelta(hours=1)).isoformat()
+    for bad in (("NOSUCH", at), ("ISS", "soon"), ("ISS", "2026-12-27T17:00:00"),
+                ("ISS", (T0 + timedelta(days=9)).isoformat())):  # fmt: skip
+        with pytest.raises(PlanError):
+            plan.choose(*bad, True)
+    (tmp_path / "bad.json").write_text('{"choices": [{"satellite": "ISS"}, 3]}')
+    assert Choices(tmp_path / "bad.json", lambda: T0).items == []
+    (tmp_path / "bad.json").write_text("[")
+    assert Choices(tmp_path / "bad.json", lambda: T0).items == []
+    # Old ones go, and there is an end to their number.
+    choices = Choices(None, lambda: T0)
+    choices.set("ISS", T0 - timedelta(days=2), True)
+    choices.set("ISS", T0, True)
+    assert len(choices.items) == 1 and choices.get("ISS", T0 + timedelta(seconds=40)) is True
+    choices.items = choices.items * satplan.MAX_CHOICES
+    with pytest.raises(PlanError, match="too many"):
+        choices.set("ISS", T0 + timedelta(hours=5), True)
+
+
+def test_the_web_side(sky, tmp_path):
+    conf = config(sky, amateur())
+    sch = scheduler(conf, clock=lambda: datetime.now(UTC))
+    sch.orbits()
+    heard = {}
+    manager = SimpleNamespace(
+        scheduler=sch, settings=SimpleNamespace(data_dir=tmp_path, demo=False),
+        subscribe=lambda event, fn: heard.setdefault(event, fn),
+    )  # fmt: skip
+    ext = satplan.make_extension(SimpleNamespace(satplan_file=str(tmp_path / "p")), conf, manager)
+    ext.planner.reports.enabled = False
+    ext.attach(manager)
+    app = FastAPI()
+    ext.routes(app)
+    with TestClient(app) as web:
+        got = web.get("/api/satplan").json()
+        assert got["passes"] and got["pointing"] is False and got["reports"]["on"] is False
+        one = next(p for p in got["passes"] if p["status"] == "left")
+        body = {"satellite": one["satellite"], "start": one["start"], "record": True}
+        assert web.post("/api/satplan/choose", json=body).json() == {"ok": True}
+        assert web.post("/api/satplan/choose", json={**body, "satellite": "X"}).status_code == 409
+        assert web.post("/api/satplan/choose", json={**body, "record": "x"}).status_code == 422
+        rows = web.get("/api/satplan?hours=9999").json()
+        assert rows["hours"] == 48 and any(p["picked"] for p in rows["passes"])
+    assert set(manager.satellite_orbits()) == set(sch.orbits())
+    # A changed stations file counts at once.
+    conf2 = config(sky, amateur(), skip=["ISS"])
+    heard["reloaded"](conf2)
+    assert ext.planner.catalog.find("ISS") is None
+    ext.start()
+    ext.stop()
+
+
+def test_no_position_is_said(sky):
+    conf = cfg.parse({"satellites": {"tle_file": str(sky)}})
+    ext = satplan.make_extension(None, conf, SimpleNamespace(subscribe=lambda *a: None))
+    app = FastAPI()
+    ext.routes(app)
+    with TestClient(app) as web:
+        got = web.get("/api/satplan").json()
+    assert got["passes"] == [] and "position" in got["error"]
+
+
+def test_command_line(sky, tmp_path, capsys, monkeypatch):
+    import yaml
+
+    now = datetime.now(UTC)
+    amateur_sky(sky, now)
+    monkeypatch.setenv("SDR_DATA", str(tmp_path))
+    monkeypatch.setattr(satplan, "STATE", str(tmp_path / "satplan.json"))
+    path = tmp_path / "stations.yaml"
+
+    def write(**more):
+        doc = {
+            "devices": {"airspy": {"match": {"driver": "airspy"}}}, "stations": STATIONS,
+            "satellites": {"tle_file": str(sky), "amsat_reports": False}, **more,
+        }  # fmt: skip
+        path.write_text(yaml.safe_dump(doc))
+
+    write(location={"lat": 46.5, "lon": 7.0})
+    assert main(["--config", str(path), "satplan", "--utc"]) == 0
+    out = capsys.readouterr().out
+    assert "WORTH" in out and "MHZ" in out and "No schedule records them yet" in out
+    assert len(out.splitlines()) - 2 in (12, 13)  # one more where a pass is going on now
+    write(location={"lat": 46.5, "lon": 7.0}, schedules=amateur())
+    assert main(["--config", str(path), "satplan", "--all"]) == 0
+    out = capsys.readouterr().out
+    assert "planned" in out and "better passes" in out and "No schedule" not in out
+    write()
+    assert main(["--config", str(path), "satplan"]) == 2
+    assert "position" in capsys.readouterr().out
