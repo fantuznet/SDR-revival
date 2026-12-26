@@ -471,6 +471,7 @@ def iq_blocks(
     clock: Callable[[], float] = time.time,
     name: str = "invent live",
     lost: dict | None = None,
+    waiting: int = 4,
 ) -> Iterator[tuple[np.ndarray, float, float]]:
     """Blocks of IQ from an open source (sources.SourceInfo): a radio, or in
     tests a SigMF file played through the very same channelizer and collector.
@@ -481,7 +482,7 @@ def iq_blocks(
     seconds of wall-clock time. drop: leave a block out when the analysis is
     slower than the radio (live), else wait (a recording). lost: filled with
     what the radio lost so far (streamloss.Loss.counts), and with the number of
-    `blocks_left_out`."""
+    `blocks_left_out`. waiting: so many blocks are kept for a slow moment."""
     import queue
 
     from gnuradio import gr
@@ -502,7 +503,7 @@ def iq_blocks(
     centre = freq if last is not src.block else src.center
     n = max(1, int(seconds * out_rate))
     keep = min(n, max_samples) if max_samples else n
-    q: queue.Queue = queue.Queue(maxsize=4)
+    q: queue.Queue = queue.Queue(maxsize=waiting)
     end = object()
 
     class Collect(gr.sync_block):

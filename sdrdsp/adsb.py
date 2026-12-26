@@ -64,6 +64,7 @@ import numpy as np
 
 from . import modes
 from .fastfft import backend
+from .helpers import HelperGone, Helpers, for_this_computer
 
 PULSE = 0.5e-6  # seconds
 # In pulses from the start of the preamble:
@@ -93,6 +94,7 @@ MASKED = (0, 4, 5, 16, 20, 21)  # address and parity in one
 KNOWN_S = 60.0
 BLOCK_S = 0.1
 PACE_S, BUSY, REST_S = 5.0, 0.9, 60.0  # look so often if the decoder takes more of the time
+WAITING = 50e6  # bytes of samples kept while something else keeps the computer busy
 TELL_S = 10
 # The rate and gain a radio starts at here; its other defaults are in devices.py.
 RADIO_RATE = {"rtlsdr": 2_400_000, "hackrf": 4_000_000, "bladerf": 4_000_000}
@@ -727,16 +729,21 @@ class Receiver:
         self._rest = np.empty(0, np.complex64)
         self._taken = 0  # samples before self._rest
 
-    def feed(self, iq: np.ndarray, known: Iterable[int] = ()) -> list[tuple[float, Frame]]:
+    def cut(self, iq: np.ndarray, known: Iterable[int] = ()) -> tuple[int, tuple]:
+        """The next piece to read: the number of its first sample, and what `frames` needs."""
         iq = np.concatenate([self._rest, self._steady.remove(iq)])
-        done = len(iq) - self._keep
-        if done <= 0:
-            self._rest = iq
-            return []
-        found = frames(iq, self.rate, known, end=done * self.step, phase=self.phase)
-        out = [((self._taken + f.tick / self.step) / self.rate, f) for f in found]
-        self._rest, self._taken = iq[done:].copy(), self._taken + done
-        return out
+        first, done = self._taken, max(0, len(iq) - self._keep)
+        self._rest, self._taken = iq[done:].copy(), first + done
+        if not done:
+            iq = iq[:0]
+        return first, (iq, self.rate, tuple(known), done * self.step, self.phase)
+
+    def timed(self, first: int, found: list[Frame]) -> list[tuple[float, Frame]]:
+        return [((first + f.tick / self.step) / self.rate, f) for f in found]
+
+    def feed(self, iq: np.ndarray, known: Iterable[int] = ()) -> list[tuple[float, Frame]]:
+        first, job = self.cut(iq, known)
+        return self.timed(first, frames(*job))
 
 
 # -- frames to aircraft --------------------------------------------------------------
@@ -1003,6 +1010,7 @@ class Pace:
     def __init__(self, receiver: Receiver, tell: Callable[[str], None]):
         self.receiver, self.tell = receiver, tell
         self.spent = self.brought = self.rest = 0.0
+        self.pause = 0.0
 
     def add(self, spent: float, brought: float) -> None:
         self.spent += spent
@@ -1012,8 +1020,13 @@ class Pace:
         late, self.rest = self.spent > BUSY * self.brought, self.rest - self.brought
         self.spent = self.brought = 0.0
         if late and self.receiver.phase:
-            self.receiver.phase, self.rest = False, REST_S
-            self.tell("this computer is too busy to read the weakest aircraft; again in a minute")
+            self.receiver.phase = False
+            # Each try costs samples, so the next one comes later if this one failed at once.
+            again = self.pause and self.rest > -REST_S
+            self.pause = min(2 * self.pause, 16 * REST_S) if again else REST_S
+            self.rest = self.pause
+            when = "a minute" if self.pause == REST_S else f"{self.pause / 60:.0f} minutes"
+            self.tell(f"this computer is too busy to read the weakest aircraft; again in {when}")
         elif not self.receiver.phase and self.rest <= 0:
             self.receiver.phase = True
 
@@ -1025,21 +1038,60 @@ def run(
     on_second,
     clock: Callable[[], float],
     live: bool = False,
+    helpers: Helpers | None = None,
 ) -> None:
     """Decode blocks of samples until they end; a report each second of samples."""
+
+    def tell(text: str) -> None:
+        print(text, file=sys.stderr, flush=True)
+
     receiver = Receiver(rate)
-    pace = Pace(receiver, lambda text: print(text, file=sys.stderr, flush=True))
+    pace = Pace(receiver, tell)
+    waiting: deque[tuple[int, tuple, float]] = deque()  # what the helpers read now
     samples, told = 0, 0.0
+
+    def add(first: int, found: list[Frame], until: float) -> None:
+        nonlocal told
+        for when, frame in receiver.timed(first, found):
+            sky.add(when, frame)
+        if until - told >= 1:
+            told = until
+            on_second(sky.report(told, clock()))
+
+    def read(first: int, job: tuple, until: float) -> None:
+        nonlocal helpers
+        if helpers:
+            try:
+                if not helpers.free:
+                    add(waiting[0][0], helpers.take(), waiting[0][2])
+                    waiting.popleft()
+                helpers.give(job)
+                waiting.append((first, job, until))
+                return
+            except HelperGone as exc:
+                tell(f"adsb: goes on with one core ({exc})")
+                helpers = None
+        while waiting:
+            old, its, end = waiting.popleft()
+            add(old, frames(*its), end)
+        add(first, frames(*job), until)
+
     for iq in blocks:
         began = time.monotonic()
-        for when, frame in receiver.feed(iq, sky.known(samples / rate)):
-            sky.add(when, frame)
+        first, job = receiver.cut(iq, sky.known(samples / rate))
+        samples += len(iq)
+        read(first, job, samples / rate)
         if live:
             pace.add(time.monotonic() - began, len(iq) / rate)
-        samples += len(iq)
-        if samples / rate - told >= 1:
-            told = samples / rate
-            on_second(sky.report(told, clock()))
+    while waiting:
+        first, job, until = waiting[0]
+        try:
+            found = helpers.take() if helpers else frames(*job)
+        except HelperGone:
+            helpers = None
+            continue
+        waiting.popleft()
+        add(first, found, until)
     on_second(sky.report(samples / rate, clock()))
 
 
@@ -1065,11 +1117,19 @@ def radio_blocks(args) -> tuple[Iterator[np.ndarray], int]:
         ppm=args.ppm,
     )
     live = spec.kind != "file"
-    blocks = iq_blocks(source, source.center, None, BLOCK_S, drop=live, name="adsb")
+    held = max(4, int(WAITING / (8 * BLOCK_S * source.sample_rate)))
+    blocks = iq_blocks(source, source.center, None, BLOCK_S, drop=live, name="adsb", waiting=held)
     return (iq for iq, _rate, _centre in blocks), round(source.sample_rate)
 
 
 def cmd_adsb(args) -> None:
+    # Ready before the radio brings samples.
+    with for_this_computer() or contextlib.nullcontext() as helpers:
+        backend()
+        _adsb(args, helpers)
+
+
+def _adsb(args, helpers: Helpers | None) -> None:
     near = None if args.lat is None or args.lon is None else (args.lat, args.lon)
     path = None
     if args.json_dir:
@@ -1102,7 +1162,7 @@ def cmd_adsb(args) -> None:
 
     with contextlib.suppress(KeyboardInterrupt):
         live = args.source != "-" and not args.source.startswith("file:")
-        run(blocks, rate, Sky(near), on_second, time.time, live)
+        run(blocks, rate, Sky(near), on_second, time.time, live, helpers)
     if not path and reports:  # no file to keep: say at the end what was heard
         for plane in reports[-1]["aircraft"]:
             print(json.dumps(plane))

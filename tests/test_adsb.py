@@ -330,6 +330,16 @@ def test_a_busy_computer_leaves_the_weakest_out():
     for _ in range(200):
         pace.add(0.02, 0.1)
     assert receiver.phase and len(told) == 1
+    # Still too busy: the next try comes later. After a good minute it starts anew.
+    for _ in range(60):
+        pace.add(0.12, 0.1)
+    assert not receiver.phase and "again in 2 minutes" in told[1]
+    for _ in range(1900):
+        pace.add(0.02, 0.1)
+    assert receiver.phase
+    for _ in range(60):
+        pace.add(0.12, 0.1)
+    assert not receiver.phase and "again in a minute" in told[2]
 
 
 def test_two_masked_lengths():
