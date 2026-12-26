@@ -32,6 +32,10 @@ STREAM = """
       return stream;
     }
   };
+  // The phone's owner says yes. Without a yes for the magnetometer (`true`) a browser that
+  // asks, Chrome since 151, sends no `deviceorientationabsolute`.
+  if (window.DeviceOrientationEvent)
+    DeviceOrientationEvent.requestPermission = async (absolute) => absolute === true ? 'granted' : 'denied';
   // The phone's angles (degrees) as its browser reports them.
   window.held = (alpha, beta, gamma, more = {absolute: true}, type = 'deviceorientationabsolute') => {
     const e = new DeviceOrientationEvent(type, {alpha, beta, gamma, absolute: !!more.absolute});
@@ -190,7 +194,8 @@ def test_sweep_in_steps_and_with_the_compass(point, server):
     shown = page.evaluate("sdrpoint.state().shown.result")
     assert shown["ok"] and abs(shown["bearing"] - DEMO_BEARING) < 5
     # The antenna is where it was found: the needle says so.
-    expect(page.locator("#d-bearing")).to_have_text(f"{round(shown['bearing'])}°")
+    # As Math.round does it: 126.5 is 127 there, and 126 with round().
+    expect(page.locator("#d-bearing")).to_have_text(f"{int(shown['bearing'] + 0.5)}°")
 
     # The same with the phone on the boom, turned slowly once around.
     page.fill("#s-name", "By compass")

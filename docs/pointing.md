@@ -55,7 +55,8 @@ Three ways, all in degrees from true north:
 - **Type** the direction.
 - **Use this phone's compass.** Lay the phone flat on the boom with its top edge
   forward, or hold it upright so that the back camera looks where the antenna
-  points. Either way it also measures how high the antenna points.
+  points. Either way it also measures how high the antenna points. iPhones, and
+  Chrome in time, ask first whether the page may use the motion sensors.
 
 A phone's compass counts from magnetic north. The page adds the declination of
 your position (World Magnetic Model 2025).
