@@ -114,7 +114,10 @@ flowchart LR
    `ism`, `other`), ident and label in indexed columns, the full message as
    JSON, and an FTS5 index (LIKE when SQLite lacks FTS5). A poller reads
    readsb/dump1090 `aircraft.json` and stores new or changed aircraft. Old
-   rows go after `retention_days`. API: `/api/messages`, `/stats`,
+   rows go after `retention_days`. Messages of paired boxes (`fleetlog.py`) are in
+   a second table, `box_messages`, with the name of the box; `box_log` holds how far
+   each box's log was read. A query sees them only when it names a `box`, so no
+   feature counts them as this box's reception. API: `/api/messages`, `/stats`,
    `/export.csv`; CLI: `sdrbox messages`.
 10. **Scheduler** (`scheduler.py`, `satpass.py`). Reads `schedules:` and
     `location:` from stations.yaml. Each entry is either cron-like (`at:
