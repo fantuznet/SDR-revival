@@ -88,8 +88,9 @@ until you forget it. Correct again when you move the phone on the antenna.
 4. Save the bearing, walk or drive to another place, and do it again.
 
 The readings are the same as in the [Fox hunt panel](tracks.md#fox-hunt), and
-both show them. The page opens the newest hunt until you name one. The [traffic map](traffic-map.md) draws each bearing as a line,
-as wide as it is unsure, with the crossing and the area around it.
+both show them. The page opens the newest hunt until you name one. The [traffic
+map](traffic-map.md) draws each bearing as a line, as wide as it is unsure,
+with the crossing and the area around it.
 
 ## Pattern
 
