@@ -18,6 +18,7 @@ from __future__ import annotations
 import argparse
 import contextlib
 import os
+import signal
 import socket
 import struct
 import subprocess
@@ -37,6 +38,8 @@ RATE = 12_000
 WAIT_S = 60.0  # for a window or for one recording to be decoded
 PERIOD_S = {"FT8": 15.0, "FT4": 7.5}
 QUIET_S = 4.0  # it decodes a recording in three rounds
+CLOSE_S = 20.0  # to end by itself
+MAGIC = 0xADBCCBDA  # of WSJT-X's UDP messages
 MAIN_WINDOW = "WSJT-X +v[0-9]"  # the main window's title
 
 # (message, dB, the station and square it puts on the map)
@@ -135,7 +138,7 @@ def ft4_recordings(folder: Path) -> None:
 
 def told(data: bytes) -> str | bool | None:
     """What a UDP message of WSJT-X says: a decoded text, or whether its decoder is busy."""
-    if len(data) < 12 or struct.unpack_from(">I", data)[0] != 0xADBCCBDA:
+    if len(data) < 12 or struct.unpack_from(">I", data)[0] != MAGIC:
         return None
     kind, at = struct.unpack_from(">I", data, 8)[0], 12
 
@@ -164,6 +167,7 @@ class Wsjtx:
     def __init__(self, home: Path, mode: str, settings: dict[str, str]):
         self.udp = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         self.udp.bind(("127.0.0.1", 0))
+        self.sender: tuple[str, int] | None = None
         (home / ".config").mkdir(parents=True, exist_ok=True)
         (home / "run").mkdir(mode=0o700)
         common = "".join(f"{k}={v}\n" for k, v in settings.items())
@@ -173,12 +177,13 @@ class Wsjtx:
             # The European VHF contest: WSJT-X 3 hides its messages otherwise.
             "SpecialOpActivity=true\nSelectedActivity=2\n"
             f"UDPServer=127.0.0.1\nUDPServerPort={self.udp.getsockname()[1]}\n"
+            "AcceptUDPRequests=true\n"  # see close()
             "[WideGraph]\nBinsPerPixel=4\n"  # decode up to 4 kHz
         )
         seen, shown = os.pipe()
         self.screen = subprocess.Popen(
             ["Xvfb", "-displayfd", str(shown), "-screen", "0", "1400x900x24", "-nolisten", "tcp"],
-            pass_fds=[shown], stderr=subprocess.DEVNULL,
+            pass_fds=[shown], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
         )  # fmt: skip
         os.close(shown)
         with os.fdopen(seen) as line:
@@ -189,8 +194,14 @@ class Wsjtx:
             "LC_ALL": "C.UTF-8",
         }  # fmt: skip
         self.log = (home / "wsjtx.log").open("w")
-        self.program = subprocess.Popen(["wsjtx"], env=self.env, stdout=self.log, stderr=self.log)
-        self.window = self.find(MAIN_WINDOW)
+        self.program = subprocess.Popen(
+            ["wsjtx"], env=self.env, stdout=self.log, stderr=self.log, start_new_session=True
+        )
+        try:
+            self.window = self.find(MAIN_WINDOW)
+        except BaseException:
+            self.close()
+            raise
         # For 0.6 of a period after a change of band, and so after its start, it writes
         # the frequency of before, and version 3 sends no decodes.
         time.sleep(0.6 * PERIOD_S[mode] + 2)
@@ -199,12 +210,28 @@ class Wsjtx:
         return self
 
     def __exit__(self, *_exc):
-        for program in (self.program, self.screen):
-            program.terminate()
+        self.close()
+
+    def close(self) -> None:
+        """End it as its own menu would: killed, it leaves its decoder and shared memory behind.
+
+        The next start can meet that memory again and then refuses to run.
+        """
+        if not self.sender:  # its first message says where it listens
+            self.udp.settimeout(2)
+            with contextlib.suppress(TimeoutError):
+                self.sender = self.udp.recvfrom(65_535)[1]
+        if self.sender:
+            name = b"WSJT-X"
+            message = struct.pack(">IIII", MAGIC, 2, 6, len(name)) + name
+            self.udp.sendto(message, self.sender)
             with contextlib.suppress(subprocess.TimeoutExpired):
-                program.wait(20)
-            program.kill()
-            program.wait()
+                self.program.wait(CLOSE_S)
+        with contextlib.suppress(ProcessLookupError):
+            os.killpg(self.program.pid, signal.SIGKILL)  # and jt9, its decoder
+        self.program.wait()
+        self.screen.terminate()
+        self.screen.wait()
         self.log.close()
         self.udp.close()
 
@@ -238,7 +265,8 @@ class Wsjtx:
         while now < (until if busy else min(quiet, until)):
             self.udp.settimeout(0.5)
             with contextlib.suppress(TimeoutError):
-                news = told(self.udp.recv(65_535))
+                data, self.sender = self.udp.recvfrom(65_535)
+                news = told(data)
                 if isinstance(news, bool):
                     busy, worked = news, worked or news
                 elif news is not None:
