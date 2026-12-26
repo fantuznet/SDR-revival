@@ -5,6 +5,7 @@ of them for one small report instead of logging in to its dashboard:
 
     GET  /api/fleet/box                              radios, stations, health, decodes
     GET  /api/fleet/box/places                       where the last things heard are, for the map
+    GET  /api/fleet/box/messages                     only with a key that may read the message log
     POST /api/fleet/box/stations/{name}/start|stop   only with a key that may control
     ...  /api/tdoa-node...                           only with a key that may record
 
@@ -18,6 +19,9 @@ asked for (tdoa_node.py). `sudo sdrbox fleet share` makes it, in
     control:<random>           they may also start and stop this box's stations
     record:<random>            they may only have this box record for TDOA
     view+record:<random>       both, and control+record:<random>
+    view+messages:<random>     look, and read this box's message log a page at a time
+                               (fleetlog.py); also behind control, view+record and
+                               control+record
 
 The role is read from this file only, so it changes here without pairing
 again. Without the file the addresses answer to the dashboard's own login.
@@ -26,6 +30,8 @@ again. Without the file the addresses answer to the dashboard's own login.
 from __future__ import annotations
 
 import hmac
+import json
+import math
 import os
 import re
 import shutil
@@ -45,6 +51,7 @@ DEFAULT_KEY_FILE = native("/etc/sdrbox/fleet.key")
 FORMAT = 1
 REPORT_PATH = "/api/fleet/box"
 PLACES_PATH = REPORT_PATH + "/places"
+MESSAGES_PATH = REPORT_PATH + "/messages"
 ACTION_RE = re.compile(r"/api/fleet/box/stations/([^/]{1,80})/(start|stop)")
 # What the holder of a key may do, by the role in the key file.
 ROLES = {
@@ -54,8 +61,13 @@ ROLES = {
     "view+record": frozenset({"look", "record"}),
     "control+record": frozenset({"look", "control", "record"}),
 }
+ROLES |= {f"{r}+messages": may | {"messages"} for r, may in ROLES.items() if "look" in may}
 KEY_RE = re.compile(rf"({'|'.join(map(re.escape, ROLES))}):([A-Za-z0-9_-]{{32,128}})")
 RECORD_ONLY = "this box is shared for TDOA recordings only"
+NO_MESSAGES = (
+    "this box does not hand out its message log; "
+    "allow it there with `sudo sdrbox fleet share --messages`"
+)
 MAX_KEY_BYTES = 4096
 
 BOX_PREFIX = "box:"  # the health check's name for another box of the fleet
@@ -85,12 +97,49 @@ PLACE_TEXTS = {
 }  # fmt: skip
 PLACE_FLAGS = ("ground", "digipeated")
 
+# The message log for another box: one page of it per question.
+MAX_PAGE_ROWS = 500
+MAX_PAGE_BYTES = 512 << 10  # tdoa.http reads answers up to 1 MiB
+MAX_DATA_BYTES = 8 << 10  # a longer message goes without its details
+MAX_DEPTH = 20  # lists and mappings inside one another in a message
+MAX_LABEL = 200
+MAX_ID = 2**63 - 1  # SQLite's largest row number
+PAGE_WAIT = 2.0  # one page is built at a time; who waits longer than this asks again
+
 
 def clip(value: Any, limit: int = MAX_TEXT) -> str:
     """One line of plain text: no control characters, at most `limit` long."""
     text = "".join(c if c.isprintable() else " " for c in str(value if value is not None else ""))
     text = " ".join(text.split())
     return text if len(text) <= limit else text[: limit - 1] + "…"
+
+
+def plain(value: Any) -> bool:
+    """Can this be written as JSON in UTF-8, and be read back by anyone? Python's own
+    JSON also takes NaN, half a character and any depth."""
+
+    def flat(value: Any, left: int) -> bool:
+        inner = value.values() if isinstance(value, dict) else value
+        if not isinstance(value, dict | list):
+            return True
+        return left > 0 and all(flat(v, left - 1) for v in inner)
+
+    try:
+        json.dumps(value, allow_nan=False, ensure_ascii=False).encode()
+    except (TypeError, ValueError, RecursionError):
+        return False
+    return flat(value, MAX_DEPTH)
+
+
+def sendable(raw: str | None, size: int) -> dict:
+    """A stored message's details as they go to another box (Store.follow)."""
+    if raw is None:
+        return {"left_out": f"{size} bytes, too long to hand over"}
+    try:
+        data = json.loads(raw)
+    except (ValueError, RecursionError):
+        data = None
+    return data if isinstance(data, dict) and plain(data) else {"left_out": "not readable"}
 
 
 class Grant:
@@ -134,7 +183,7 @@ class Grant:
         return now[0] if same else None
 
     def may(self, bearer: str, what: str) -> bool:
-        """Does the key `bearer` allow this: "look", "control" or "record"?"""
+        """Does the key `bearer` allow this: "look", "control", "record" or "messages"?"""
         return what in ROLES.get(self.role(bearer) or "", ())
 
 
@@ -248,6 +297,7 @@ class Reporter:
         self._lock = threading.Lock()
         self._cached: tuple[float, dict] | None = None
         self._places: tuple[float, list[dict]] | None = None
+        self._paging = threading.Lock()
 
     def attach(self, manager: Any) -> None:
         manager.subscribe("message", self._message)
@@ -320,6 +370,47 @@ class Reporter:
                 break
         return out
 
+    def store(self) -> Any:
+        return getattr(self.manager, "message_store", None)
+
+    def messages(self, source: str, after: int, at: float | None, since: float, limit: int) -> dict:
+        """One page of this box's own message log, oldest first, after the message where
+        the asking box stopped (Store.follow). Raises TimeoutError when others ask too."""
+        if not self._paging.acquire(timeout=PAGE_WAIT):
+            raise TimeoutError("busy with another question for messages")
+        try:
+            page = self.store().follow(
+                source, after, at, since, min(limit, MAX_PAGE_ROWS), MAX_DATA_BYTES
+            )
+        finally:
+            self._paging.release()
+        out, size = [], 0
+        after, at = page["after"], page["at"]
+        for r in page["rows"]:
+            row = {
+                "id": r["id"],
+                "time": r["ts"],
+                "station": clip(r["station"], 80),
+                "kind": r["kind"],
+                "ident": clip(r["ident"], 80),
+                "label": clip(r["label"], MAX_LABEL),
+                "data": sendable(r["data"], r["size"]),
+            }
+            size += len(json.dumps(row))
+            if out and size > MAX_PAGE_BYTES:
+                after, at = out[-1]["id"], out[-1]["time"]  # the rest is for the next page
+                break
+            out.append(row)
+        return {
+            "format": FORMAT,
+            "source": page["source"],
+            "anew": page["anew"],
+            "messages": out,
+            "after": after,
+            "at": at,
+            "newest": page["newest"],
+        }
+
     def _build(self) -> dict:
         snap = self.manager.snapshot()
         hour = self.counts.counts()
@@ -384,7 +475,7 @@ class Reporter:
 
 
 def add_routes(app: Any, reporter: Reporter, grant: Grant) -> None:
-    from fastapi import HTTPException, Request
+    from fastapi import HTTPException, Query, Request
 
     from .leases import DeviceBusy
     from .manager import StationError
@@ -397,21 +488,43 @@ def add_routes(app: Any, reporter: Reporter, grant: Grant) -> None:
             return grant.may(bearer, what)
         return True
 
+    def rights(request: Request) -> dict:
+        # "messages" is missing in the report of a box that is too old to hand them out.
+        return {what: may(request, what) for what in ("control", "record", "messages")}
+
     def box(request: Request):
         """This box for the Fleet page of another one."""
         if not may(request, "look"):
             raise HTTPException(403, RECORD_ONLY)
-        return {
-            **reporter.report(),
-            "control": may(request, "control"),
-            "record": may(request, "record"),
-        }
+        return {**reporter.report(), **rights(request)}
 
     def places(request: Request):
         """What this box heard, for the map of another one."""
         if not may(request, "look"):
             raise HTTPException(403, RECORD_ONLY)
         return {"format": FORMAT, "places": reporter.places()}
+
+    def messages(
+        request: Request,
+        source: str = Query("", max_length=80),
+        after: int = Query(0, ge=0, le=MAX_ID),
+        at: float | None = None,
+        since: float = 0.0,
+        limit: int = Query(MAX_PAGE_ROWS, ge=1, le=MAX_PAGE_ROWS),
+    ):
+        """This box's message log, for a box that keeps a copy (fleetlog.py)."""
+        if not may(request, "look"):
+            raise HTTPException(403, RECORD_ONLY)
+        if not may(request, "messages"):
+            raise HTTPException(403, NO_MESSAGES)
+        if not math.isfinite(since) or (at is not None and not math.isfinite(at)):
+            raise HTTPException(422, "at and since must be times")
+        if reporter.store() is None:
+            raise HTTPException(409, "this box keeps no messages (--no-store)")
+        try:
+            return reporter.messages(source, after, at, since, limit)
+        except TimeoutError as exc:
+            raise HTTPException(503, str(exc)) from None
 
     def act(name: str, verb: str, request: Request):
         if verb not in ("start", "stop"):
@@ -434,28 +547,26 @@ def add_routes(app: Any, reporter: Reporter, grant: Grant) -> None:
             raise HTTPException(404 if "unknown" in str(exc) else 409, str(exc)) from None
         except DeviceBusy as exc:
             raise HTTPException(409, str(exc)) from None
-        return {
-            **reporter.report(fresh=True),
-            "control": True,
-            "record": may(request, "record"),
-        }
+        return {**reporter.report(fresh=True), **rights(request)}
 
     # `from __future__ import annotations` leaves "Request" a string that FastAPI
     # looks up in this module, where fastapi (an optional extra) is not imported.
-    for handler in (box, places, act):
+    for handler in (box, places, messages, act):
         handler.__annotations__["request"] = Request
     app.get(REPORT_PATH)(box)
     app.get(PLACES_PATH)(places)
+    app.get(MESSAGES_PATH)(messages)
     app.post(REPORT_PATH + "/stations/{name}/{verb}")(act)
 
 
 def granted(grant: Grant, method: str, path: str, bearer: str) -> bool:
     """May the holder of `bearer` make this request without the dashboard's login?
 
-    Exactly the report, the places and the two station actions; add_routes answers 403 to
-    a key whose role is not enough. tdoa_node.py adds its own addresses."""
+    Exactly the report, the places, the message log and the two station actions;
+    add_routes answers 403 to a key whose role is not enough. tdoa_node.py adds its own
+    addresses."""
     if method == "GET":
-        known = path in (REPORT_PATH, PLACES_PATH)
+        known = path in (REPORT_PATH, PLACES_PATH, MESSAGES_PATH)
     else:
         known = method == "POST" and ACTION_RE.fullmatch(path) is not None
     return known and grant.role(bearer) is not None

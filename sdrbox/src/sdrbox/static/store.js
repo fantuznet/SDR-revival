@@ -9,6 +9,7 @@
           style="flex:2 1 180px;min-width:0;">
         <select id="msg-kind" aria-label="Kind" style="flex:none;min-width:7em"><option value="">All kinds</option>
           ${["adsb", "ais", "aprs", "pager", "ism", "acars", "other"].map((k) => `<option>${k}</option>`).join("")}</select>
+        <select id="msg-box" aria-label="Box" style="flex:none;min-width:7em" hidden></select>
         <select id="msg-since" aria-label="Time window" style="flex:none;min-width:7em"><option value="">Any time</option>
           <option value="1h">Last hour</option><option value="24h">Last 24 hours</option><option value="7d">Last 7 days</option></select>
         <a id="msg-csv" class="small" href="/api/messages/export.csv" style="align-self:center;color:var(--accent)">CSV</a>
@@ -21,6 +22,20 @@
   document.getElementById("panels-main").appendChild(box);
   const $ = (id) => document.getElementById(id);
   let last = 0, timer = null, limit = 100, shown = null, stored = null;
+  // Messages of paired boxes that are kept here too (the Fleet page): name -> how many.
+  let boxes = {}, own = null;
+  const ALL = "*";  // this box and the others; no value: only what this box received
+  function boxChoice() {
+    const pick = $("msg-box"), names = Object.keys(boxes), before = pick.value;
+    pick.hidden = !names.length;
+    const now = pick.options.length && (before === "" || before === ALL || names.includes(before)) ? before : ALL;
+    sdrbox.patch(pick, names.length ? [[ALL, "All boxes"], ["", "This box"], ...names.map((n) => [n, n])]
+      .map(([v, t]) => `<option value="${esc(v)}">${esc(t)}</option>`).join("") : "");
+    if (names.length) pick.value = now;
+    stored = own === null ? null : !names.length || now === "" ? own
+      : now === ALL ? names.reduce((n, name) => n + boxes[name], own) : boxes[now];
+    return (names.length ? now : "") !== before;
+  }
   const filtered = () => !!($("msg-q").value.trim() || $("msg-kind").value || $("msg-since").value);
   // One count for heading and info line: the search answers every 10 s, the
   // live status counts every message as it is stored. Without a filter the
@@ -40,6 +55,7 @@
     if ($("msg-q").value.trim()) p.set("q", $("msg-q").value.trim());
     if ($("msg-kind").value) p.set("kind", $("msg-kind").value);
     if ($("msg-since").value) p.set("since", $("msg-since").value);
+    if ($("msg-box").value) p.set("box", $("msg-box").value);
     $("msg-csv").href = "/api/messages/export.csv?" + p.toString().replace(/limit=\d+&?/, "");
     const r = await fetch("/api/messages?" + p);
     if (!r.ok) { $("msg-total").textContent = (await r.json().catch(() => ({}))).detail || r.statusText; return; }
@@ -53,7 +69,7 @@
     sdrbox.patch($("msg-table"), "<tr><th>Time</th><th>Station</th><th>Ident</th><th>Label</th></tr>" +
       res.items.map((m) => `<tr title="${esc(JSON.stringify(m.data))}">
         <td class="small">${sdrbox.when(m.time, {seconds: true})}</td>
-        <td>${esc(m.station)}${String(m.kind).toLowerCase() !== String(m.station).toLowerCase() ? ` <span class="tag">${esc(m.kind)}</span>` : ""}</td>
+        <td>${m.box ? `<span class="tag" title="Received by the box ${esc(m.box)}">${esc(m.box)}</span> ` : ""}${esc(m.station)}${String(m.kind).toLowerCase() !== String(m.station).toLowerCase() ? ` <span class="tag">${esc(m.kind)}</span>` : ""}</td>
         <td>${m.ident ? `<button type="button" class="link msg-ident" style="white-space:nowrap" title="Only this sender's messages">${esc(m.ident)}</button>` : ""}</td><td style="word-break:break-word">${esc(m.label)}</td></tr>`).join(""));
   }
   const fresh = () => { limit = 100; return search(); };
@@ -61,6 +77,7 @@
   $("msg-q").addEventListener("input", soon);
   $("msg-kind").addEventListener("change", fresh);
   $("msg-since").addEventListener("change", fresh);
+  $("msg-box").addEventListener("change", () => { boxChoice(); shown = null; return fresh(); });
   $("msg-more").addEventListener("click", () => { limit = Math.min(limit * 2, 1000); search(); });
   $("msg-table").addEventListener("click", (e) => {
     const b = e.target.closest(".msg-ident");
@@ -69,8 +86,14 @@
   $("msg-clear").addEventListener("click", () => { $("msg-q").value = ""; fresh(); $("msg-q").focus(); });
   sdrbox.panels.push({
     render(status) {
-      if (status.store) { stored = status.store.count; counts(); }
-      if (Date.now() - last > 10000) return search();
+      let other = false;
+      if (status.store) {
+        own = status.store.count;
+        boxes = status.store.boxes || {};
+        other = boxChoice();
+        counts();
+      }
+      if (other || Date.now() - last > 10000) return search();
     },
   });
 })();

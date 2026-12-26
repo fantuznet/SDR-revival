@@ -270,6 +270,15 @@ class StationsFile:
         return self._save(data, text=_with_remote(self.path.read_text(), name, entry))
 
     @_serialized
+    def set_remote_messages(self, name: str, keep: bool) -> Saved:
+        """Keep the messages of a paired box here, or not (fleetlog.py)."""
+        entry = (self.raw().get("remotes") or {}).get(name)
+        if not isinstance(entry, dict) or not entry.get("key_file"):
+            raise EditError(f"{name!r} is not a paired box in {self.path}")
+        entry = {k: v for k, v in entry.items() if k != "messages"}
+        return self.set_remote(name, {**entry, "messages": True} if keep else entry)
+
+    @_serialized
     def set_device_ppm(
         self, device: str, ppm: float, *, expected_spec: cfg.DeviceSpec | None = None
     ) -> Saved:
