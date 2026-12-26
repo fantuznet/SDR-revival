@@ -130,3 +130,21 @@ def test_editor_keeps_the_dashboard_position(own, tmp_path):
     # The file keeps its own location:, the running config the dashboard's.
     assert yaml.safe_load(st.read_text())["location"] == {"lat": 47.0, "lon": 8.0}
     assert saved.config.sections["location"] == {"lat": 45.0, "lon": 6.0}
+
+
+def test_a_schedule_of_passes_does_not_stop_an_edit(tmp_path, monkeypatch):
+    """The position a satellite schedule needs may be the dashboard's as well."""
+    from sdrbox.editor import EditError, StationsFile
+
+    monkeypatch.setenv("SDRBOX_LOCATION_FILE", str(tmp_path / "location.yaml"))
+    path = tmp_path / "stations.yaml"
+    path.write_text(
+        "devices: {r: {match: {driver: airspy}}}\n"
+        "stations: {m: {device: r, run: recorder, freq: 137.9M}}\n"
+        "schedules: {passes: {station: m, satellites: [METEOR-M2-4]}}\n"
+    )
+    fields = {"device": "r", "run": "recorder", "freq": "137.1M"}
+    with pytest.raises(EditError, match="location"):
+        StationsFile(path).upsert("m", fields)
+    location.write(47.4, 8.5)
+    assert StationsFile(path).upsert("m", fields).config.stations["m"].freq == 137_100_000

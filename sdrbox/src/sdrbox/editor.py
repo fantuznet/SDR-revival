@@ -281,7 +281,7 @@ class StationsFile:
         from .scheduler import ScheduleError, parse_schedules
 
         try:
-            parse_schedules(conf)
+            parse_schedules(cfg.with_location(conf))
         except ScheduleError as exc:
             raise EditError(f"schedules: {exc}") from None
         return conf
