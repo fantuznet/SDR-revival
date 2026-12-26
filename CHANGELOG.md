@@ -73,6 +73,9 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 ### Fixed
 
+- **Pictures of a satellite on its way north are no longer upside down** on the Decoders
+  page. The files stay as SatDump wrote them
+  ([issue 406](https://github.com/fantuznet/SDR-revival/issues/406)).
 - **Meteor pictures no longer lose parts of a strong pass.** Meteor-M2-4 sends some
   3.5 kHz too low, and SatDump often did not find it again after a fade. The box now
   follows the satellite's signal, moves it to the middle and holds SatDump there. One real

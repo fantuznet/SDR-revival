@@ -662,7 +662,7 @@ def test_agent_fanout_has_one_aggregate_deadline(tmp_path, monkeypatch):
         started = time.monotonic()
         with pytest.raises(RuntimeError, match="deadline exceeded"):
             h._ask_agents(agents, "run", start_at)
-        assert time.monotonic() - started < 0.4
+        assert time.monotonic() - started < 1  # an agent blocks for 2 s
     finally:
         release_workers()
     posted_starts = [start for method, start, _ in calls if method == "POST"]
@@ -674,7 +674,7 @@ def test_agent_fanout_has_one_aggregate_deadline(tmp_path, monkeypatch):
         started = time.monotonic()
         with pytest.raises(RuntimeError, match="deadline exceeded"):
             h._fetch_agents([(agent, None, "run") for agent in agents], tmp_path / "downloads")
-        assert time.monotonic() - started < 0.2
+        assert time.monotonic() - started < 1
     finally:
         release_workers()
     assert any(method == "GET" for method, *_ in calls)

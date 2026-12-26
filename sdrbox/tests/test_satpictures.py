@@ -309,7 +309,7 @@ def test_the_scheduler_hands_over_a_finished_pass(box):
     recording(box.data)
     run = SimpleNamespace(
         schedule="passes", satellite="METEOR-M2-4", label="meteor-m2-4", station="meteor",
-        start=START, end=START + timedelta(minutes=13), max_elevation=29.0,
+        start=START, end=START + timedelta(minutes=13), max_elevation=29.0, northbound=True,
     )  # fmt: skip
     heard["run_finished"](run=run)
     schedule.decode = False
@@ -321,7 +321,7 @@ def test_the_scheduler_hands_over_a_finished_pass(box):
         got = web.get("/api/satpictures").json()
         assert got["satdump"] and got["active"] is None and got["schedules"] == []
         (one,) = got["passes"]
-        assert one["state"] == "done" and one["schedule"] == "passes"
+        assert one["state"] == "done" and one["schedule"] == "passes" and one["northbound"]
         res = web.get(f"/api/satpictures/{one['id']}/0")
         assert res.headers["content-type"] == "image/png" and res.content[:4] == b"\x89PNG"
         for bad in ("99", "-1"):

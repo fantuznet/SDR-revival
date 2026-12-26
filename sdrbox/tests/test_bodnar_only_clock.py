@@ -198,7 +198,7 @@ def test_dashboard_asks_the_receiver_of_an_only_clock(zero):
     response = client.post(TELEMETRY, json=query)
     assert response.status_code == 200 and response.json()["fix"] == "3D", response.text
     ext.bodnar_finder = lambda: [ZERO, replace(OTHER, path="/dev/hidraw4")]
-    ext._telemetry_after -= clockref.TELEMETRY_INTERVAL
+    ext._telemetry_after -= clockref.TELEMETRY_INTERVAL + 1
     hid.sent.clear()
     assert client.post(TELEMETRY, json=query).status_code == 503 and not hid.sent
 
