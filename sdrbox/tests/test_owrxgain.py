@@ -243,7 +243,7 @@ def test_sync_now_applies_a_waiting_gain(box):
     gainstore.set_pin(store, airspy_key(manager), "airspy", "2m", STEP_12)
     manager.emit("gains", device="airspy")
     assert wait_for(lambda: bridge.status()["gains_waiting"])
-    # The sync that noticed the gain may still be finishing: "busy" then.
+    # It answers "busy" while the check that saw the gain is still finishing.
     assert wait_for(lambda: not bridge.sync().get("busy"))
     assert gain_of(settings) == STEP_12_TEXT and not bridge.status()["gains_waiting"]
 

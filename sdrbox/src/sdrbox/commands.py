@@ -705,8 +705,13 @@ def _sdrdsp_fm_pipe(
 
 def direwolf_cmd(s: Settings, rate: int | str = "{rate}") -> str:
     # Dire Wolf refuses to start without a config file: ship a receive-only one.
-    conf = shlex.quote(str(s.scripts_dir / "direwolf-rx.conf"))
-    return f"direwolf -c {conf} -r {rate} -t 0 -"
+    run = f"direwolf -c {{conf}} -r {rate} -t 0 -"
+    if oscompat.WINDOWS:
+        # It takes 99 letters of the file's path there, so it starts in that folder.
+        folder = shlex.quote(str(s.scripts_dir))
+        at_once = oscompat.prompt_lines(s.sdrdsp_python, s.sdrdsp_dir)
+        return f"(cd {folder} && exec {at_once}{run.replace('{conf}', 'direwolf-rx.conf')})"
+    return run.replace("{conf}", shlex.quote(str(s.scripts_dir / "direwolf-rx.conf")))
 
 
 def _direwolf(st: Station, dev: Device, spec: DeviceSpec, s: Settings) -> list[str]:
@@ -755,6 +760,10 @@ def _ais_catcher(st: Station, dev: Device, spec: DeviceSpec, s: Settings) -> lis
     port = st.extra.get("map_port", AIS_MAP_PORT)
     if port:
         out += ["-N", str(int(port))]
+        if oscompat.WINDOWS:
+            # The dashboard is for this computer only there, too. Open to others,
+            # Windows Firewall asks the person about it.
+            out += ["IP_BIND", "127.0.0.1"]
     if s.location:
         out += ["-Z", f"{s.location[0]:.5f}", f"{s.location[1]:.5f}"]
     bias = ["BIASTEE", "on"] if biastee.wanted(st, spec) else []

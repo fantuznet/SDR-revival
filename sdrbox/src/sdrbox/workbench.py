@@ -868,9 +868,11 @@ class Replays:
         kinds: Counter = Counter()
         batch: list = []
         state, code = "failed", None
+        command, env = oscompat.direct(argv)
         try:
             proc = self.popen(
-                argv,
+                command,
+                env=env,
                 stdout=subprocess.PIPE,
                 stderr=subprocess.PIPE,
                 stdin=subprocess.DEVNULL,
