@@ -909,7 +909,7 @@ def build_parser() -> argparse.ArgumentParser:
         "--callsign", required=True, help="yours; in another country its prefix is put in front"
     )
     tx.add_argument(
-        "--abroad-as", metavar="PREFIX", help="the prefix with its district, e.g. W6 in California"
+        "--abroad-as", metavar="PREFIX", help="picks the prefix where two fit, e.g. W7 near Reno"
     )
     tx.add_argument(
         "--dummy-load", action="store_true", help="confirm a dummy load or filtered antenna"

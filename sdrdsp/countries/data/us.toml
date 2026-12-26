@@ -10,7 +10,7 @@
 # Below 29 MHz a frequency-modulated signal may not have a modulation index above 1 (97.307(f)(1)), which rules out the usual
 #   narrow-band FM. The voice rows there have a width of 6 kHz, that of an AM signal; the rule itself names no figure.
 # Hawaii and Alaska are states and in ITU Region 2. Guam, American Samoa and the Northern Mariana Islands are in Region 3, with other
-#   bands: not covered.
+#   bands and the prefixes KH2, KH8 and KH0: not covered, like the uninhabited islands (KH1, KH3 to KH5, KH9, KP1, KP5).
 code = "US"
 name = "United States"
 itu_region = 2
@@ -110,7 +110,7 @@ date = 2026-11-17
 reuse = "US federal law, public domain"
 
 [[source]]
-about = "visitors with a full licence: prefixes, class granted"
+about = "visitors with a full licence: class granted, prefix of every state and island (table 3)"
 title = "CEPT recommendation T/R 61-01, annex 4"
 url = "https://docdb.cept.org/download/4541"
 date = 2024-10-18
@@ -170,17 +170,17 @@ areas = {US-HI = "KH6", US-AK = "KL7", PR = "KP4", VI = "KP2"}
 needs_digit = true     # W alone does not say where: the digit of the call district is part of it
 note = "The bands and power of the home novice licence are the limit: use only what both the home licence and the General class allow. Always add the digit of the district, for example W6. Say the city and state once in every contact."
 
-[districts]             # W and the digit
-W0 = "Colorado, Iowa, Kansas, Minnesota, Missouri, Nebraska, North Dakota, South Dakota"
-W1 = "Connecticut, Maine, Massachusetts, New Hampshire, Rhode Island, Vermont"
-W2 = "New Jersey, New York"
-W3 = "Delaware, District of Columbia, Maryland, Pennsylvania"
-W4 = "Alabama, Florida, Georgia, Kentucky, North Carolina, South Carolina, Tennessee, Virginia"
-W5 = "Arkansas, Louisiana, Mississippi, New Mexico, Oklahoma, Texas"
-W6 = "California"
-W7 = "Arizona, Idaho, Montana, Nevada, Oregon, Utah, Washington, Wyoming"
-W8 = "Michigan, Ohio, West Virginia"
-W9 = "Illinois, Indiana, Wisconsin"
+[districts]             # W and the digit: the parts of the country by ISO 3166-2, as T/R 61-01 lists them
+W0 = ["US-CO", "US-IA", "US-KS", "US-MN", "US-MO", "US-NE", "US-ND", "US-SD"]
+W1 = ["US-CT", "US-ME", "US-MA", "US-NH", "US-RI", "US-VT"]
+W2 = ["US-NJ", "US-NY"]
+W3 = ["US-DE", "US-DC", "US-MD", "US-PA"]
+W4 = ["US-AL", "US-FL", "US-GA", "US-KY", "US-NC", "US-SC", "US-TN", "US-VA"]
+W5 = ["US-AR", "US-LA", "US-MS", "US-NM", "US-OK", "US-TX"]
+W6 = ["US-CA"]
+W7 = ["US-AZ", "US-ID", "US-MT", "US-NV", "US-OR", "US-UT", "US-WA", "US-WY"]
+W8 = ["US-MI", "US-OH", "US-WV"]
+W9 = ["US-IL", "US-IN", "US-WI"]
 
 [unattended]
 notice = false

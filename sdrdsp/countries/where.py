@@ -2,7 +2,8 @@
 
 Two layers of outlines in borders.json: "fine" (about 40 m, from OpenStreetMap,
 Western and Central Europe) and "coarse" (the whole world, some kilometres off
-in places). Near a border more than one country is returned, so that a caller
+in places). Two more hold parts of a country: "areas" with a callsign prefix of
+their own, and the "states" of the USA. Near a border more than one country is returned, so that a caller
 which allows something can ask for all of them to allow it.
 """
 
@@ -19,7 +20,8 @@ FINE_MARGIN_KM = 0.1
 COARSE_MARGIN_KM = 5.0
 SEARCH_KM = 300.0
 MAX_BORDERS = 8
-AREA_MARGIN_KM = 5.0  # the outlines of Scotland and Wales are coarse as well
+AREA_MARGIN_KM = 5.0  # the outlines of Scotland, Wales and the American states are coarse as well
+STATE_REACH_KM = 50.0  # a small island or a pier outside every outline goes with the nearest state
 KM_PER_DEG = 111.195
 SAME = {"CQ": "GG"}  # Sark has an outline of its own, and the rules of Guernsey
 
@@ -67,12 +69,13 @@ def _borders() -> dict:
     scale = float(doc["scale"])
     return {
         "names": doc["names"],
+        "parts": {p["code"]: p["name"] for p in (*doc["areas"], *doc["states"])},
         **{
             layer: [
                 (SAME.get(place["code"], place["code"]), [_ring(r, scale) for r in place["rings"]])
                 for place in doc[layer]
             ]
-            for layer in ("fine", "coarse", "areas")
+            for layer in ("fine", "coarse", "areas", "states")
         },
     }
 
@@ -130,14 +133,31 @@ def _nearest(lon: float, lat: float, rings: list[Ring], best: float) -> tuple[fl
     return found
 
 
+def _states(code: str | None) -> list[tuple[str, list[Ring]]]:
+    """The outlines that divide a whole country, so that no place is outside of all."""
+    return [(c, rings) for c, rings in _borders()["states"] if c.startswith(f"{code}-")]
+
+
 def _part(code: str | None, lon: float, lat: float) -> str | None:
-    """The part of a country with its own prefix. England is one here, as GB-ENG."""
+    """The part of a country with its own prefix (England is one here, as GB-ENG),
+    or its state."""
+    if states := _states(code):
+        if (state := _containing("states", lon, lat)) and state.startswith(f"{code}-"):
+            return state
+        near = [
+            (hit[0], c) for c, rings in states if (hit := _nearest(lon, lat, rings, STATE_REACH_KM))
+        ]
+        return min(near)[1] if near else None
     area = _containing("areas", lon, lat)
     return area if code and area and area.startswith(f"{code}-") else None
 
 
 def _parts_near(code: str, own: str | None, lat: float, lon: float) -> tuple[str | None, ...]:
-    """The other parts of the same country within AREA_MARGIN_KM over land."""
+    """The other parts of the same country within AREA_MARGIN_KM, over land where
+    only some parts have an outline."""
+    if states := _states(code):
+        near = (c for c, rings in states if _nearest(lon, lat, rings, AREA_MARGIN_KM))
+        return tuple(c for c in near if c != own)
     outlines = [r for c, rings in _borders()["areas"] if c.startswith(f"{code}-") for r in rings]
     if not _nearest(lon, lat, outlines, AREA_MARGIN_KM * 1.5):
         return ()
@@ -152,6 +172,11 @@ def _parts_near(code: str, own: str | None, lat: float, lon: float) -> tuple[str
     if own and any(found):  # the outlines leave slits between two parts, and the sea
         found.discard(None)
     return tuple(sorted(found - {own}, key=str))
+
+
+def part_name(area: str | None) -> str | None:
+    """California for US-CA; None for a part without an outline of its own."""
+    return _borders()["parts"].get(area)
 
 
 def locate(lat: float, lon: float) -> Where:

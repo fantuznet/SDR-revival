@@ -87,13 +87,14 @@
     const r = res.rules, here = $("here"), warn = $("warn");
     here.replaceChildren(); warn.replaceChildren();
     if (!r) return;
-    const place = r.where?.country ? r.where.name : r.where ? "At sea" : `${r.home_name} (home)`;
+    const place = r.where?.country ? (r.where.area_name && r.visiting ? `${r.where.area_name}, ` : "") + r.where.name : r.where ? "At sea" : `${r.home_name} (home)`;
     here.append(strong(place), ` · licence ${r.licence} (${r.licence_name})`);
     if (r.allowed) here.append(" · on the air as ", strong(call(r.prefix, r.needs_district, r.prefixes)));
     if (r.visitor_note) warn.append(`${r.visitor_note} Only what your licence at home and ${place} both allow can be sent.`);
     const notes = [];
     if (!r.allowed) notes.push(`No transmitting here: ${r.why}.`);
     if (!res.has_location) notes.push("No position is set, so the box takes itself to be at home. Set it under Ham info or on the Overview, Location.");
+    if (r.allowed && r.prefixes?.length > 1) notes.push(`A border inside ${r.where.name} is less than 5 km away: ${r.prefixes.map((p) => `${p}/`).join(" and ")} are both right here. abroad_as in the stations file picks one.`);
     if (r.where?.also?.length) notes.push(`The border is too near to tell the sides apart: only what ${[place, ...r.where.also].join(" and ")} allow can be sent.`);
     if (r.fix?.elsewhere) notes.push(`The GPS says the box is in ${r.fix.name}, but its saved position is in ${place}. Save the new position before you transmit.`);
     if (res.licence_country && res.licence_country !== r.home) notes.push(`The stations file says licence country ${res.licence_country}, the transmit band file ${r.licence}.`);

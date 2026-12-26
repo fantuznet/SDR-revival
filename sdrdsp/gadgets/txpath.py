@@ -191,7 +191,7 @@ def add_tx_args(p, default_out: str) -> None:
     )
     p.add_argument("--callsign", required=True, help="your callsign, sent as a Morse ID at the end")
     p.add_argument(
-        "--abroad-as", metavar="PREFIX", help="the prefix with its district, e.g. W6 in California"
+        "--abroad-as", metavar="PREFIX", help="picks the prefix where two fit, e.g. W7 near Reno"
     )
     p.add_argument("--out", default=default_out, help="SigMF file written without --tx")
     p.add_argument(

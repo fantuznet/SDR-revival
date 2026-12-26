@@ -20,6 +20,9 @@ GENEVA = (46.204, 6.143)
 ANNEMASSE = (46.194, 6.235)  # France, a kilometre from Geneva
 COMO = (45.808, 9.085)
 SAN_FRANCISCO = (37.77, -122.42)
+LOS_ANGELES = (34.05, -118.24)
+NEW_YORK = (40.71, -74.0)
+TAHOE = (38.955, -119.945)  # South Lake Tahoe, California, at the border of Nevada
 COLDSTREAM = (55.652, -2.25)  # Scotland, on the river that is the border
 CARHAM = (55.639, -2.323)  # England, on its other bank
 
@@ -98,9 +101,10 @@ def test_country_file(code):
             "GB-SCT",
             "GB-WLS",
             "GB-NIR",
+        } | (set(c.covers) - {code}) | {p for parts in c.districts.values() for p in parts} | {
             "US-HI",
             "US-AK",
-        } | (set(c.covers) - {code})
+        }
 
 
 def test_places_with_the_rules_of_another_country():
@@ -207,6 +211,12 @@ def test_own_file_too_large(own):
         ((49.43, -2.36), "GG", None),  # Sark, with an outline of its own
         ((54.3932, -4.899), "IM", None),  # off the Isle of Man, nearer than Great Britain
         ((21.31, -157.86), "US", "US-HI"),
+        ((61.2, -149.9), "US", "US-AK"),
+        ((37.77, -122.42), "US", "US-CA"),
+        ((38.9, -77.04), "US", "US-DC"),
+        ((41.17, -71.58), "US", "US-RI"),  # Block Island
+        ((57.12, -170.28), "US", "US-AK"),  # an island that no outline has: the nearest state
+        ((28.4, -178.3), "US", None),  # Kure: no state near
         ((18.46, -66.10), "PR", None),
         ((35.68, 139.69), "JP", None),
         ((-16.8, 179.99), "FJ", None),
@@ -430,6 +440,16 @@ def test_kinds_and_width_of_signals(tmp_path, monkeypatch):
         ((55.95, -3.19), "HB9XYZ", None, "MM/HB9XYZ"),
         ((49.19, -2.11), "HB9XYZ", None, "MJ/HB9XYZ"),  # Jersey
         ((21.31, -157.86), "HB9XYZ", None, "KH6/HB9XYZ"),
+        ((61.2, -149.9), "HB9XYZ", None, "KL7/HB9XYZ"),
+        ((18.46, -66.10), "HB9XYZ", None, "KP4/HB9XYZ"),
+        ((18.34, -64.93), "HB9XYZ", None, "KP2/HB9XYZ"),
+        (SAN_FRANCISCO, "HB9XYZ", None, "W6/HB9XYZ"),  # the digit of the state, by itself
+        (LOS_ANGELES, "HB9XYZ", None, "W6/HB9XYZ"),  # California is one district
+        (NEW_YORK, "HB9XYZ", None, "W2/HB9XYZ"),
+        (NEW_YORK, "HB9XYZ", "MM", "W2/HB9XYZ"),  # left over from another country
+        (TAHOE, "HB9XYZ", None, "W6/HB9XYZ"),
+        (TAHOE, "HB9XYZ", "W7", "W7/HB9XYZ"),  # 3 km from Nevada
+        (TAHOE, "W7/HB9XYZ", None, "W7/HB9XYZ"),
         (SAN_FRANCISCO, "HB9XYZ", "w6", "W6/HB9XYZ"),
         (SAN_FRANCISCO, "W6/HB9XYZ-7", None, "W6/HB9XYZ-7"),
     ],
@@ -445,7 +465,11 @@ def test_call_on_the_air(position, given, abroad_as, air):
         (None, "F/HB9XYZ", "no position is saved"),
         (GENEVA, "F/HB9XYZ", "at home in Switzerland"),
         (ANNEMASSE, "I/HB9XYZ", "in France the call is F/HB9XYZ"),
-        (SAN_FRANCISCO, "HB9XYZ", "W6/HB9XYZ"),
+        (SAN_FRANCISCO, "W7/HB9XYZ", "in California, .* the call is W6/HB9XYZ, not"),
+        (NEW_YORK, "W6/HB9XYZ", "in New York, .* the call is W2/HB9XYZ, not"),
+        (TAHOE, "W5/HB9XYZ", "W6/HB9XYZ or W7/HB9XYZ, not"),
+        ((28.4, -178.3), "W6/HB9XYZ", "in no district known"),
+        ((28.4, -178.3), "HB9XYZ", "in no district known"),
         (SAN_FRANCISCO, "W/HB9XYZ", "W6/HB9XYZ"),
         (SAN_FRANCISCO, "W\u00b2/HB9XYZ", "W6/HB9XYZ"),
         ((21.31, -157.86), "W6/HB9XYZ", "KH6/HB9XYZ"),
@@ -461,6 +485,107 @@ def test_call_that_does_not_fit_the_place(position, given, why):
     held = bands.limits("CH-HB9", locate(*position) if position else None)
     with pytest.raises(txplan.PlanError, match=why):
         txplan.on_air(given, held)
+
+
+@pytest.mark.parametrize("stale", ["W6", "w6", "W", "KH6", "KP4", "W1"])
+def test_a_district_left_over_from_an_earlier_stay_is_refused(stale):
+    """The settings and the position contradict each other, and nothing tells which is old."""
+    held = bands.limits("CH-HB9", locate(*NEW_YORK))
+    with pytest.raises(txplan.PlanError, match=f"W2/HB9XYZ, but `abroad_as` says {stale.upper()}"):
+        txplan.on_air("HB9XYZ", held, stale)
+
+
+def test_near_a_border_of_districts_both_are_said_to_fit(stand):
+    stand(TAHOE)
+    plan = txplan.summary("hackrf", 432.5e6, "cw", "HB9XYZ")
+    assert plan["on_air"] == "W6/HB9XYZ" and plan["on_air_also"] == ["W7/HB9XYZ"]
+    doc = report.here_json()
+    assert doc["prefixes"] == ["W6", "W7"] and doc["where"]["area_name"] == "California"
+    text = report.as_text(doc)
+    assert "in California, United States" in text and "W7 fits as well" in text
+    stand(SAN_FRANCISCO)
+    assert txplan.summary("hackrf", 432.5e6, "cw", "HB9XYZ")["on_air_also"] == []
+
+
+# CEPT T/R 61-01, annex 4, table 3 (10 June 2022): the prefix of every state.
+T_R_61_01 = {
+    "W0": "CO IA KS MN MO NE ND SD", "W1": "CT ME MA NH RI VT", "W2": "NJ NY", "W3": "DE DC MD PA",
+    "W4": "AL FL GA KY NC SC TN VA", "W5": "AR LA MS NM OK TX", "W6": "CA",
+    "W7": "AZ ID MT NV OR UT WA WY", "W8": "MI OH WV", "W9": "IL IN WI", "KL7": "AK", "KH6": "HI",
+}  # fmt: skip
+
+
+@pytest.mark.parametrize("cept", ["full", "novice"])
+def test_every_state_has_the_prefix_of_the_recommendation(cept):
+    from sdrdsp.countries import where
+
+    states = {c for c, _rings in where._borders()["states"]}
+    listed = {f"US-{s}": p for p, many in T_R_61_01.items() for s in many.split()}
+    assert set(listed) == states and len(states) == 51
+    areas = countries.load("US").visitor(cept).areas
+    assert areas == {**listed, "PR": "KP4", "VI": "KP2"}
+
+
+@pytest.mark.parametrize(
+    ("position", "state"),
+    [
+        ((38.5767, -121.4934), "CA"), ((30.2747, -97.7404), "TX"), ((39.7393, -104.9848), "CO"),
+        ((42.3581, -71.0636), "MA"), ((33.7490, -84.3880), "GA"), ((47.0358, -122.9049), "WA"),
+        ((39.9612, -82.9988), "OH"), ((41.5912, -93.6037), "IA"), ((43.0747, -89.3844), "WI"),
+        ((40.2643, -76.8836), "PA"), ((58.3019, -134.4197), "AK"), ((38.1867, -84.8753), "KY"),
+    ],
+)  # fmt: skip
+def test_capitals_lie_in_their_state(position, state):
+    assert locate(*position).area == f"US-{state}"
+
+
+def test_state_outlines_follow_the_straight_borders():
+    """Colorado is 37 to 41 degrees north and 102.05 to 109.05 degrees west by law."""
+    for lat, lon, area in (
+        (40.99, -105, "US-CO"), (41.01, -105, "US-WY"), (37.01, -105, "US-CO"),
+        (36.98, -105, "US-NM"), (39, -109.04, "US-CO"), (39, -109.07, "US-UT"),
+    ):  # fmt: skip
+        assert locate(lat, lon).area == area
+        assert len(bands.limits("CH-HB9", locate(lat, lon)).prefixes) == 2
+
+
+@pytest.mark.parametrize("island", [(13.45, 144.75), (-14.28, -170.7), (15.2, 145.75), (28.2, -177.37), (19.28, 166.65)])  # fmt: skip
+def test_the_pacific_islands_have_no_rules_here(island):
+    """Guam, American Samoa, the Northern Marianas, Midway, Wake: ITU Region 3, KH0 to KH9."""
+    with pytest.raises(bands.TxNotAllowed, match=r"in or next to (GU|AS|MP|UM)"):
+        bands.limits("CH-HB9", locate(*island))
+
+
+@pytest.mark.parametrize("bad", ['["California"]', '"US-CA"', "[1]"])
+def test_districts_are_lists_of_iso_codes(own, bad):
+    own(OWN + f"[districts]\nPA1 = {bad}\n")
+    assert "[districts] needs lists" in countries.problems()["nl.toml"]
+
+
+def test_own_file_with_and_without_districts(own):
+    """A country that asks for the digit: from the place where the file has the parts,
+    else whatever the person gives, as nothing here can check it."""
+    needs = OWN.replace('prefix = "PA"', 'prefix = "PA"\nneeds_digit = true')
+    amsterdam = locate(52.37, 4.9)
+    own(needs)
+    held = bands.limits("CH-HB9", amsterdam)
+    assert txplan.on_air("HB9XYZ", held, "PA5") == "PA5/HB9XYZ"
+    with pytest.raises(txplan.PlanError, match="abroad_as: PA6"):
+        txplan.on_air("HB9XYZ", held)
+    own(needs + '[districts]\nPA3 = ["NL-NH"]\n')
+    with pytest.raises(txplan.PlanError, match="in no district known"):
+        txplan.on_air("HB9XYZ", bands.limits("CH-HB9", amsterdam), "PA5")
+
+
+def test_text_of_a_place_without_a_border_near(capsys, stand):
+    """It ended in a KeyError: only a country's own report has a name and a regulator."""
+    from sdrdsp.__main__ import main
+
+    main(["country"])
+    assert "no position saved" in capsys.readouterr().out
+    stand(SAN_FRANCISCO)
+    main(["country"])
+    assert "As a visitor: W6/<your call>" in capsys.readouterr().out
 
 
 @pytest.mark.parametrize(

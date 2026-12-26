@@ -399,7 +399,8 @@ function fill(s) {
 function onAirCall(s) {
   const r = s.rules || {};
   if (!s.callsign || !r.visiting || !r.prefix) return s.callsign || "";
-  return `${r.needs_district ? s.licence?.abroad_as || r.prefix + "?" : r.prefix}/${s.callsign}`;
+  const as = (s.licence?.abroad_as || "").toUpperCase();
+  return `${r.prefixes?.includes(as) ? as : r.needs_district ? as || r.prefix + "?" : r.prefix}/${s.callsign}`;
 }
 function placeText(r, licence) {
   if (!r.text) return "unknown";
@@ -472,6 +473,7 @@ function render(s) {
       $("plan").innerHTML = `
         <dt>Radio</dt><dd>${esc(r.device)} · gain ${r.gain} dB${r.amp ? " + amp" : ""}</dd>
         <dt>Signal</dt><dd>${mhz(p.freq)} · ${esc(p.what)}</dd>
+        ${p.visiting ? `<dt>On the air as</dt><dd>${esc(p.on_air)}${p.on_air_also?.length ? ` <span class="muted">(${esc(p.on_air_also.join(" or "))} fits too: a border inside the country is less than 5 km away)</span>` : ""}</dd>` : ""}
         <dt>Band</dt><dd>${esc(p.band)} (${mhz(p.band_low)}–${mhz(p.band_high)}), LO ${mhz(p.lo)}</dd>
         ${p.power?.length ? `<dt>Power limit</dt><dd>${powerText(p.power)}</dd>` : ""}
         <dt>Length</dt><dd>${p.seconds} s</dd>

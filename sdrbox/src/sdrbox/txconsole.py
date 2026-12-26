@@ -350,6 +350,7 @@ def _rules(data: dict) -> dict:
         else [],
         "visiting": data.get("visiting") is True,
         "prefix": prefix if isinstance(prefix, str) and PREFIX.fullmatch(prefix) else None,
+        "prefixes": [x for x in data.get("prefixes") or [] if PREFIX.fullmatch(str(x))][:8],
         "needs_district": data.get("needs_district") is True,
         "note": str(data.get("visitor_note") or "")[:1000],
         "unattended": str(unattended.get("rule") or "")[:1000]
@@ -473,7 +474,7 @@ class TxConsole:
         return str(lic.get("callsign") or "").upper() or None
 
     def abroad_as(self) -> str | None:
-        """`licence: abroad_as: W6`, the prefix with its district where one is needed."""
+        """`licence: abroad_as: W7`, the prefix to use where more than one fits."""
         prefix = str((self.licence() or {}).get("abroad_as") or "").strip().upper()
         return prefix if PREFIX.fullmatch(prefix) else None
 

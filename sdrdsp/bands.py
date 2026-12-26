@@ -28,7 +28,7 @@ from pathlib import Path
 from . import site
 from .boxpaths import native
 from .countries import MODES, Country, CountryError, Segment, Visitor, common, covering, known, load
-from .countries.where import Where, locate
+from .countries.where import Where, locate, part_name
 from .units import fmt_hz, parse_hz
 
 
@@ -122,6 +122,15 @@ class Layer:
         return None
 
 
+def prefixes_at(v: Visitor | None, where: Where | None) -> tuple[str, ...]:
+    """What may stand in front of a visitor's call in a place of the visited country."""
+    if v is None or where is None:
+        return ()
+    parts = (where.area, *where.areas)
+    found = (v.areas.get(p) or v.areas.get(where.code) or v.prefix for p in parts)
+    return tuple(dict.fromkeys(found))
+
+
 @dataclass(frozen=True)
 class Limits:
     """What a licence allows where the station stands: every layer must agree."""
@@ -138,7 +147,15 @@ class Limits:
             return f"{self.licence} at home (no position saved)"
         near = f", at the border of {', '.join(self.where.also)}" if self.where.also else ""
         how = " as a visitor" if self.visitor else ""
-        return f"{self.licence}{how} in {self.where.name}{near}"
+        return f"{self.licence}{how} in {self.place}{near}"
+
+    @property
+    def place(self) -> str:
+        """The country, with the state in front where a visitor's call depends on it."""
+        if self.where is None:
+            return self.layers[0].country.name
+        part = part_name(self.where.area) if self.visitor and self.visitor.needs_digit else None
+        return f"{part}, {self.where.name}" if part else self.where.name
 
     @property
     def stands(self) -> Layer:
@@ -153,12 +170,7 @@ class Limits:
     def prefixes(self) -> tuple[str, ...]:
         """What may stand in front of a visitor's call here, the likely one first.
         More than one near the edge of a part with its own, such as Scotland."""
-        v, where = self.visitor, self.where
-        if v is None or where is None:
-            return ()
-        parts = (where.area, *where.areas)
-        found = (v.areas.get(p) or v.areas.get(where.code) or v.prefix for p in parts)
-        return tuple(dict.fromkeys(found))
+        return prefixes_at(self.visitor, self.where)
 
     def outside(self, low, high) -> str | None:
         """Why a span (signal and LO) may not go out: the first country that says no."""

@@ -116,7 +116,7 @@ class Country:
     licences: tuple[Licence, ...]
     visitors: tuple[Visitor, ...]
     unattended: dict
-    districts: dict[str, str]
+    districts: dict[str, tuple[str, ...]]  # W6 -> the parts of the country it stands for
     bands: tuple[Band, ...]
     builtin: bool = True
 
@@ -188,6 +188,10 @@ def _tables(doc: dict, key: str, limit: int) -> list[dict]:
     ):
         raise CountryError(f"[[{key}]]: at most {limit} tables")
     return rows
+
+
+def _part(value) -> bool:
+    return isinstance(value, str) and re.fullmatch(r"[A-Z]{2}-[A-Z0-9]{1,3}", value) is not None
 
 
 def _modes(value) -> tuple[str, ...]:
@@ -265,6 +269,12 @@ def parse(doc: dict, *, builtin: bool = True) -> Country:
     if not licences:
         raise CountryError("at least one [[licence]] is needed")
     classes = {x.id for x in licences}
+    districts = doc.get("districts", {})
+    if not isinstance(districts, dict) or any(
+        not _PREFIX.fullmatch(p) or not isinstance(parts, list) or not all(map(_part, parts))
+        for p, parts in districts.items()
+    ):
+        raise CountryError('[districts] needs lists of ISO codes, e.g. W6 = ["US-CA"]')
     visitors = []
     for raw in _tables(doc, "visitor", 4):
         cept, cls, prefix = raw.get("cept"), raw.get("as"), str(raw.get("prefix", ""))
@@ -280,6 +290,8 @@ def parse(doc: dict, *, builtin: bool = True) -> Country:
         note = _text(raw, "note", default="")
         needs = raw.get("needs_digit") is True
         may = needs or raw.get("may_digit") is True
+        if needs:  # the digit follows from the place, as far as the file says so
+            areas = {part: p for p, parts in districts.items() for part in parts} | areas
         visitors.append(Visitor(cept, str(cls), prefix, dict(areas), needs, may, note))
     rows = _tables(doc, "band", MAX_ROWS)
     if not rows:
@@ -289,9 +301,8 @@ def parse(doc: dict, *, builtin: bool = True) -> Country:
         if b.low < a.high:
             raise CountryError(f"bands must ascend without overlap: {b.name} at {fmt_hz(b.low)}")
     unattended = doc.get("unattended", {})
-    districts = doc.get("districts", {})
-    if not isinstance(unattended, dict) or not isinstance(districts, dict):
-        raise CountryError("[unattended] and [districts] must be tables")
+    if not isinstance(unattended, dict):
+        raise CountryError("[unattended] must be a table")
     return Country(
         code=code,
         name=_text(doc, "name", 80),
@@ -303,7 +314,7 @@ def parse(doc: dict, *, builtin: bool = True) -> Country:
         licences=tuple(licences),
         visitors=tuple(visitors),
         unattended=unattended,
-        districts={str(k): str(v) for k, v in districts.items()},
+        districts={p: tuple(parts) for p, parts in districts.items()},
         bands=bands,
         builtin=builtin,
     )

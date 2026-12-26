@@ -14,7 +14,7 @@ transmit only what is allowed there. The **Ham radio** page shows them under
 | Italy (IT) | `IT-A` | I/ |
 | Spain (ES) | `ES-HAREC` | EA/, EA6/, EA8/, EA9/ |
 | Switzerland (CH) | `CH-HB9`, `CH-HB3` | HB9/, novices HB3/ |
-| United States (US) | `US-EXTRA`, `US-ADVANCED`, `US-GENERAL`, `US-TECHNICIAN`, `US-NOVICE` | W and the digit of the district, KH6/, KL7/, KP4/, KP2/ |
+| United States (US) | `US-EXTRA`, `US-ADVANCED`, `US-GENERAL`, `US-TECHNICIAN`, `US-NOVICE` | W0/ to W9/ by state, KH6/, KL7/, KP4/, KP2/ |
 
 It is a summary to find the rules, not legal advice. The law and the
 regulator's pages are what count.
@@ -46,17 +46,30 @@ cannot be read stops transmitting; it is never taken for "not set".
 - **At the border itself** both countries count, because no outline is exact:
   within 100 m in Western and Central Europe, within 5 km elsewhere.
 
-In the continental United States the district belongs in the call. The box
-cannot tell it from the position: say which one in the stations file, or with
-`--abroad-as` on the command line, and change it when you move on:
+In the continental United States the digit of the call district belongs in the
+call. A district is a group of whole states, California alone is district 6, and
+the box knows the outlines of the states: in San Francisco the call becomes
+`W6/HB9XYZ` by itself, in New York `W2/HB9XYZ`. Alaska is `KL7/`, Hawaii `KH6/`,
+Puerto Rico `KP4/` and the US Virgin Islands `KP2/`. Guam, American Samoa and
+the other Pacific islands have prefixes of their own (`KH0/` to `KH9/`) and lie
+in another ITU region: there are no rules for them here, so nothing is sent.
+
+Within 5 km of a border between two districts the outlines are not exact enough,
+and both digits are right. The box takes the one of the state it finds itself in
+and says that the other fits too. To use the other one, name it in the stations
+file, or with `--abroad-as` on the command line:
 
 ```yaml
-licence: {country: CH, callsign: HB9XYZ, abroad_as: W6}
+licence: {country: CH, callsign: HB9XYZ, abroad_as: W7}
 ```
 
 The same line settles which side you are on within about 5 km of England's
 border with Scotland or Wales (`abroad_as: MM`), and adds the optional district
-in Spain (`EA5`). Any other prefix is refused or ignored.
+in Spain (`EA5`). A prefix of another country that is left in there is ignored.
+A district of the USA that is not the one of the saved position is refused, with
+the right one in the message: either the line or the position is left over from
+an earlier stay, and the box cannot tell which. A wrong prefix typed in front of
+the call is always refused.
 
 An APRS packet has no room for a prefix in its address, so the text ends with
 the full call instead.
@@ -121,7 +134,8 @@ cept = "full"                   # full, novice or none
 cept = "full"
 as = "F"                        # get the rights of this class
 prefix = "PA"
-# may_digit = true              # a district digit may follow; needs_digit: must
+# may_digit = true              # a district digit may follow; needs_digit: must,
+                                # and the box cannot tell whether it is the right one
 
 [[band]]                        # ascending, without overlap
 name = "2 m"
@@ -149,6 +163,7 @@ its sources, so that others get it too. The files that come along are in
 - **Borders:** [OpenStreetMap](https://www.openstreetmap.org/copyright)
   contributors (ODbL) for Western and Central Europe, and
   [country-coder](https://github.com/rapideditor/country-coder) (ISC) for the
-  rest of the world, see
+  rest of the world. States of the USA: US Census Bureau (public domain), as
+  packed in [us-atlas](https://github.com/topojson/us-atlas) (ISC). See
   [`sdrdsp/countries/README.md`](../sdrdsp/countries/README.md). The lookup
   runs in the box; the position is sent nowhere.

@@ -76,10 +76,12 @@ def callsign(text):
 def on_air(call, limits: Limits, abroad_as=None):
     """The call to identify with: HB9XYZ at home, F/HB9XYZ as a visitor in France.
 
-    The prefix comes from the country's own rules (CEPT T/R 61-01). A prefix
-    typed in front of the call, or `abroad_as` from the settings, picks the
-    district where the country asks for one (W6 in California); any other one
-    is refused, so that the box never names a country it is not in.
+    The prefix comes from the country's own rules (CEPT T/R 61-01) and the
+    position, in the USA with the digit of the call district (W6 in California).
+    A prefix typed in front of the call, or `abroad_as` from the settings, picks
+    one where more than one fits. One that does not fit is refused, so that the
+    box never names a place it is not in: a setting of another country is only
+    ignored, but one with a digit of this country contradicts the position.
     """
     given, slash, own = str(call or "").strip().upper().rpartition("/")
     own = callsign(own)
@@ -108,6 +110,7 @@ def on_air(call, limits: Limits, abroad_as=None):
         return f"{wanted}/{own}"
     if (
         visitor.may_digit
+        and not (visitor.needs_digit and visitor.areas)  # there the place says which
         and visitor.prefix in limits.prefixes
         and wanted[:-1] == visitor.prefix
         and wanted[-1] in "0123456789"
@@ -115,14 +118,33 @@ def on_air(call, limits: Limits, abroad_as=None):
     ):
         return f"{wanted}/{own}"
     if visitor.needs_digit and prefix == visitor.prefix:
+        if visitor.areas:
+            raise PlanError(
+                f"in {where.name} the district belongs in the call, and this place is in no "
+                "district known here: check the saved position"
+            )
         raise PlanError(
             f"in {where.name} the district belongs in the call, e.g. {prefix}6/{own}: give it "
             f"with the callsign, or as `abroad_as: {prefix}6` under `licence:` in the stations file"
         )
+    calls = " or ".join(f"{p}/{own}" for p in limits.prefixes)
     if slash:
-        calls = " or ".join(f"{p}/{own}" for p in limits.prefixes)
-        raise PlanError(f"in {where.name} the call is {calls}, not {given}/{own}")
+        raise PlanError(f"in {limits.place} the call is {calls}, not {given}/{own}")
+    if visitor.needs_digit and wanted in (visitor.prefix, *visitor.areas.values()):
+        raise PlanError(
+            f"in {limits.place} the call is {calls}, but `abroad_as` says {wanted}: "
+            f"write {limits.prefixes[0]} there or leave it out, or correct the saved position"
+        )
     return f"{prefix}/{own}"
+
+
+def also_fits(air, limits: Limits) -> list[str]:
+    """The other forms of the call that are right here too: near the border of a
+    district the outlines cannot tell the sides apart."""
+    prefix, _slash, own = air.rpartition("/")
+    return (
+        [f"{p}/{own}" for p in limits.prefixes if p != prefix] if prefix in limits.prefixes else []
+    )
 
 
 def aprs_info(text, call, air):
@@ -376,6 +398,7 @@ def summary(
         "seconds": round(seconds, 2),
         "callsign": call,
         "on_air": air,
+        "on_air_also": also_fits(air, bands.limits),
         "visiting": bands.limits.visitor is not None,
         "limits": bands.limits.text,
         # What the tables say about power here: shown, not measured.
