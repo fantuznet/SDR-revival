@@ -358,7 +358,9 @@ edges, 5 MHz either side of the centre), the ones listed under
 `tx_guard: pause`, and the station that holds the transmitting radio. sdrbox then holds that radio's lease, so the
 scheduler cannot start a station on it meanwhile. When the transmission
 ends, the lease is released and the paused stations start again, including
-one started from a menu or the panel on the transmitting radio.
+one started from a menu or the panel on the transmitting radio. If you start
+something else on a paused radio during the transmission, that stays, and the
+paused station stays stopped; the record of the transmission names both.
 If a second guard request selects a different radio in the same session,
 receivers already paused on that radio remain scheduled to resume.
 A quick start (from a radio menu, the survey or the Pagers panel's **Listen**)

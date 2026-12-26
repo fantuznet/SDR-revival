@@ -325,6 +325,20 @@ def test_guard_client_token_file_and_errors(monkeypatch, tmp_path):
     assert txguard.end("http://x", opener=lambda r, timeout: Resp(b"")) == {}
 
 
+def test_guard_says_who_came_back_and_who_did_not():
+    assert txguard.told({"resumed": [], "errors": {}}) == ["resumed none"]
+    back = {
+        "resumed": ["adsb", "vhf"],
+        "left": {"aprs": "mine"},
+        "errors": {"uhf": "device 'blade': not plugged in"},
+    }
+    assert txguard.told(back) == [
+        "resumed adsb, vhf",
+        "aprs stays stopped, mine uses its radio now",
+        "uhf did not start again: device 'blade': not plugged in",
+    ]
+
+
 def test_guard_https_uses_an_explicit_ca_file(monkeypatch, tmp_path):
     ca = tmp_path / "box.crt"
     ca.write_text("test certificate")

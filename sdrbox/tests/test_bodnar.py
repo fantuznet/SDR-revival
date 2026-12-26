@@ -328,7 +328,8 @@ def test_health_lines():
         ("WARN", "GPS and PLL not locked according to the clock. Verify the reference independently; "
          "radios on this reference: airspy")
     ]  # fmt: skip
-    assert "missing" in bodnar.health_lines(rows, bodnar.GpsdoConf(serial="other"), [])[0][1]
+    other = bodnar.health_lines(rows, bodnar.GpsdoConf(serial="other"), [])[0][1]
+    assert "not on this box's USB" in other and "another supply" in other
     assert bodnar.health_lines([], bodnar.GpsdoConf(), []) == []
     assert bodnar.health_lines([], conf, [])[0][0] == "WARN"
     assert "Multiple" in bodnar.health_lines(rows * 2, conf, [])[0][1]

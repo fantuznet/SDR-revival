@@ -540,3 +540,24 @@ def test_the_command_line_dismisses_nothing_it_cannot_compare(tmp_path, sdrdsp_e
     code, text = tx(tmp_path, "dismiss-gps")
     assert code == 1 and "not dismissed" in text and not gpsplace.dismissed_file().exists()
     assert "NO  position" in tx(tmp_path)[1]
+
+
+def test_the_command_line_says_what_sdrdsp_makes_of_the_gps(tmp_path, monkeypatch):
+    from sdrbox import invent
+
+    asked, said = [], {}
+
+    def sdrdsp(words, timeout):
+        asked.append(words)
+        return {"gps": said}
+
+    monkeypatch.setattr(invent, "sdrdsp_json", sdrdsp)
+    fix(COMO)
+    said.update(name="Como, Italy", elsewhere=True)
+    text = tx(tmp_path)[1]
+    assert "ok  position  the GPS said Como, Italy, too long ago to count" in text
+    assert asked == [["country", f"--lat={GENEVA[0]}", f"--lon={GENEVA[1]}", "--gps"]]
+    said.update(refused="the GPS puts the box in Italy")
+    assert "NO  position  the GPS puts the box in Italy" in tx(tmp_path)[1]
+    said.clear()
+    assert "ok  position  agrees with the GPS" in tx(tmp_path)[1]
