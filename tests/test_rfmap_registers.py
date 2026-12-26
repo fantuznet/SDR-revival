@@ -426,16 +426,21 @@ def test_american_stations_come_in_parts_of_the_band(tmp_path):
     fm = american() + american(
         call="K215ZZ", service="FX", mhz="90.9  MHz", power=("0.25   kW ", "- ")
     )
-    files = served(
-        {part: "".join(rows).encode() for part, rows in zip(registers.FCC_PARTS, (
-            [fm], [american(status="CP")], [american(service="FS")], [american(country="CA")],
-            [american_tv(channel="7")], [american_tv(), american_tv(channel="99"), "<html>\r\n"],
-        ), strict=True)}
-    )  # fmt: skip
+    others = [
+        american(call=call, mhz=mhz)
+        for call, mhz in (("WTSA", "92.1  MHz"), ("WTSB", "98.1  MHz"), ("WTSC", "103.1  MHz"))
+    ]
+    parts = dict(zip(registers.FCC_PARTS, (
+        [fm], [american(status="CP"), others[0], american()], [american(service="FS"), others[1]],
+        [american(country="CA"), others[2]], [american_tv(channel="7")],
+        [american_tv(), american_tv(channel="99"), "<html>\r\n"],
+    ), strict=True))  # fmt: skip
+    files = served({part: "".join(rows).encode() for part, rows in parts.items()})
     got = registers.fetch(tmp_path, "us-broadcast", files)
-    assert got["emitters"] == 4 and len(files.asked) == len(registers.FCC_PARTS)
+    assert got["emitters"] == 7 and len(files.asked) == len(registers.FCC_PARTS)
     assert all(u.startswith("https://transition.fcc.gov/") for u in files.asked)
-    main, relay, vhf, uhf = registers.emitters(tmp_path)
+    main, relay, *more, vhf, uhf = registers.emitters(tmp_path)
+    assert [e["info"][:4] for e in more] == ["WTSA", "WTSB", "WTSC"]  # each station once
     assert (main["lat"], main["lon"]) == (40.71278, -74.01306)
     assert main["name"] == "Testville, NY" and main["info"] == "WTST-FM, 101.5 MHz"
     assert main["bands"] == [[101.35e6, 101.65e6]]
@@ -444,6 +449,12 @@ def test_american_stations_come_in_parts_of_the_band(tmp_path):
     assert relay["stations"] == [[90_900_000, "K215ZZ", None]]
     assert vhf["bands"] == [[174e6, 180e6]] and vhf["info"] == "KTST-TV, channel 7"
     assert uhf["kind"] == "tv" and uhf["bands"] == [[542e6, 548e6]]
+    # A register with a hole in the band would call that part quiet.
+    files = served({part: b"" if "102.9" in part else "".join(rows).encode()
+                    for part, rows in parts.items()})  # fmt: skip
+    with pytest.raises(ValueError, match="part of the band"):
+        registers.fetch(tmp_path, "us-broadcast", files)
+    assert len(registers.emitters(tmp_path)) == 7
 
 
 @pytest.mark.parametrize(

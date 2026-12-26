@@ -554,10 +554,17 @@ def _loose(text: str) -> float | None:
 
 
 def america(get: Callable, url: str, folder: Path) -> Iterator[list[dict]]:
+    seen: set[int] = set()
     for part in FCC_PARTS:
+        count = 0
         with get(url + part) as stream:
             for line in _lines(_Limited(stream, MAX_BYTES)):
-                yield _american(line)
+                if hash(line) not in seen and (found := _american(line)):
+                    seen.add(hash(line))
+                    count += 1
+                    yield found
+        if not count:  # every part of the band is in use somewhere: do not keep the rest
+            raise ValueError("the FCC lists no station for a part of the band: has it changed?")
 
 
 def _fcc(data: bytes) -> list[dict]:
