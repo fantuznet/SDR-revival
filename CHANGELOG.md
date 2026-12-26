@@ -92,6 +92,10 @@ cut one: [docs/releasing.md](docs/releasing.md).
   `sdrbox doctor`. It now also takes the file of `sdrbox --config FILE clock`.
 - The log of a program that was started from a radio's menu, or by the network watch, could not
   be opened: "unknown station". It is there now, also after the program ended.
+- **Fleet and Benchmarks pages on Windows.** The Fleet page shows its commands without `sudo` for a
+  Windows PC, and no longer counts the start and end of a recording as decodes (on Linux too).
+  Benchmarks shows the PC's memory
+  ([#430](https://github.com/fantuznet/SDR-revival/issues/430)).
 - **Pictures of a satellite on its way north are no longer upside down** on the Decoders
   page. The files stay as SatDump wrote them
   ([issue 406](https://github.com/fantuznet/SDR-revival/issues/406)).

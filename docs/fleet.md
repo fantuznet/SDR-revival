@@ -28,7 +28,7 @@ sudo sdrbox fleet share --record     # may be looked at, and records for TDOA ru
 sudo sdrbox fleet share --messages   # may be looked at, and hands out its message log
 ```
 
-It prints a pairing code. On the main box:
+On a Windows PC leave `sudo` out, here and below. It prints a pairing code. On the main box:
 
 ```bash
 sudo sdrbox fleet join               # asks for the code
