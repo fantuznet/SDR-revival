@@ -256,7 +256,14 @@ stations-file entry of its own is possible too, for a radio you want to keep on
 fixed slices: `{device: nesdr, run: sdrdsp, command: netwatch, slices: ["tetra:420M"]}`.
 
 Default sample rates are 2.4 MS/s (RTL-SDR), 2.5 (Airspy R2), 4 (HackRF) and
-5 (bladeRF). A computer that cannot keep up skips samples between blocks instead of
+5 (bladeRF). The HackRF itself runs at 8 MS/s, and the program halves that. At 4 MS/s the
+HackRF's own filter is too wide: a station 2.4 MHz from the middle of a slice came only 8 dB
+weaker, 4 MHz away from its real place, and the watch followed channels that do not exist
+([#444](https://github.com/fantuznet/SDR-revival/issues/444)). For a computer or a USB port
+that cannot take 8 MS/s, `--rate 4M` reads the HackRF at 4 MS/s with a narrower filter. That
+keeps out 16 dB more than before and makes the edges of a slice 5 dB weaker.
+
+A computer that cannot keep up skips samples between blocks instead of
 falling behind. Each line carries `overflows`, the number of times the radio's driver
 reported lost samples inside the decoded blocks since the start: above 0, a call can
 be missing ([monitoring.md](monitoring.md#lost-samples)).
@@ -312,12 +319,16 @@ Bad input gets a 422, a start while the box transmits a 409.
   minutes, and then stayed for three hours. A satellite pass took the Airspy, the HackRF
   took over within 25 seconds, and the Airspy came back within 30 seconds of the end.
   No samples were lost, at 49 % processor load on average.
+* Following TETRA out of a chosen part of 1 MHz, 25 minutes in the evening of the same day:
+  three networks led to nine cells outside of it. The radios went to all nine and heard
+  three. The plan did not change once in the last 20 minutes. The box knew these networks
+  from the morning.
+* DMR channel numbers, 100 minutes in the same evening: the network with now six sites sends
+  no plan, but [call timing](#dmr-channel-numbers) gave 10 of its 12 numbers a frequency. No
+  number was contradicted. None could be compared with a source that is certain.
 
-Still open: hours with more traffic, more
-than two real radios, and everything about DMR channel numbers, following a network out
-of the bands and the history, which are newer than these runs. That DMR network
-sent no plan, and its traffic carriers were busy whenever a radio looked, so call timing
-may not work there. What to check is in
+Still open: hours with more traffic, more than two real radios, a DMR number compared with
+the network's own plan, and the history over days. What to check is in
 [#416](https://github.com/fantuznet/SDR-revival/issues/416).
 
 **On made-up networks**, in the automatic tests: the planner with radios of every

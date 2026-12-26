@@ -109,10 +109,11 @@ cut one: [docs/releasing.md](docs/releasing.md).
   and often never sends the frequency behind it. The box now takes it from the site, from
   your own list (`netwatch: {plans: ...}`), from a neighbour that is heard, from the site's
   own control channels, from calls that begin right after the number was handed out, or
-  from the grid the other numbers lie on, and says which one it was. Tested on made-up
-  signals only
+  from the grid the other numbers lie on, and says which one it was. On one
+  real network the timing of calls gave 10 of 12 numbers a frequency. They could not be
+  compared with a certain source yet
   ([docs/network-watch.md](docs/network-watch.md#dmr-channel-numbers),
-  [#354](https://github.com/fantuznet/SDR-revival/issues/354)).
+  [#416](https://github.com/fantuznet/SDR-revival/issues/416)).
 - **Radios follow a network to its neighbour cells and sites**, also outside the chosen bands.
   The panel lists the sites with who announces whom. `follow: false` keeps the radios
   in the bands ([docs/network-watch.md](docs/network-watch.md#following-a-network)).
@@ -160,6 +161,11 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 ### Fixed
 
+- **Networks across radios: a HackRF no longer hears channels that do not exist.** At 4 MS/s its
+  own filter let strong stations beside the slice through, 4 MHz away from their real place. On
+  the real box 8 of the 9 channels that the watch sent it to were such ghosts. It now runs at
+  8 MS/s and the program halves that, for 7 to 13 % of one core of an i5-3470
+  ([#444](https://github.com/fantuznet/SDR-revival/issues/444)).
 - **Windows: each Python program of the box takes less memory.** OpenBLAS set memory aside
   for every core, though the box's programs use one
   ([#429](https://github.com/fantuznet/SDR-revival/issues/429)).
