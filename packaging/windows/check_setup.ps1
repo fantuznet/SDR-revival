@@ -76,6 +76,9 @@ New-Item -ItemType Directory -Force "$Data\srv\sdr\iq" | Out-Null
 Set-Content "$Data\srv\sdr\iq\mine.cs8" 'a recording'
 $status = Start-Dashboard
 Expect (@($status.jobs).Count -gt 0) "the dashboard runs with $(@($status.jobs).Count) jobs"
+Expect $status.editable 'its stations can be edited'
+$stray = Get-PSDrive -PSProvider FileSystem | ForEach-Object { "$($_.Name):\var\lib\sdrbox" } | Where-Object { Test-Path $_ }
+Expect (-not $stray -and (Test-Path "$Data\var\lib\sdrbox\backups")) "its files are in $Data and nowhere else $stray"
 Uninstall
 Expect ((Test-Path "$App\sdrbox.cmd") -and (Ours)) 'the uninstaller refuses while SDR box runs'
 Install @()

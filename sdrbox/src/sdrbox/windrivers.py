@@ -44,6 +44,14 @@ RADIOS = {
     ("2CF0", "5250"): "bladeRF 2.0 micro",
     ("1D50", "6066"): "bladeRF",  # FX3 firmware older than 2.0.0
 }
+# The SoapySDR driver of each.
+SOAPY = {
+    "RTL-SDR": "rtlsdr",
+    "Airspy": "airspy",
+    "HackRF One": "hackrf",
+    "bladeRF": "bladerf",
+    "bladeRF 2.0 micro": "bladerf",
+}
 ID_RE = re.compile(r"^USB\\VID_([0-9A-F]{4})&PID_([0-9A-F]{4})(?:&REV_[0-9A-F]+)?(?:&MI_(\d\d))?$")
 
 # Drivers libusb works through, by service name. Zadig offers the last two.
@@ -98,6 +106,12 @@ def _serial(node: UsbNode) -> str:
         if head.upper().startswith("USB\\VID_") and last and "&" not in last:
             return last
     return ""
+
+
+def usb_serial(serial: str) -> str:
+    """The serial number as SoapySDR gives it, in lower case: Windows writes it
+    in capitals, and an Airspy puts "AIRSPY SN:" in front of its own."""
+    return serial.lower().rpartition("sn:")[2]
 
 
 def radios(nodes: Iterable[UsbNode]) -> list[Radio]:

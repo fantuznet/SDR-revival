@@ -24,8 +24,8 @@ cut one: [docs/releasing.md](docs/releasing.md).
 - **Radio drivers on Windows without Zadig.** `sdrbox drivers install`, or
   **Radio drivers** in the Start menu, gives an RTL-SDR or a bladeRF the WinUSB
   driver that Windows brings along. The dashboard names a radio that still
-  needs it. Checked with a made-up RTL-SDR in Windows' device list, not yet with
-  a real one ([docs/windows.md](docs/windows.md#radio-drivers),
+  needs it. Checked with a made-up RTL-SDR in Windows' device list and one real
+  one on Windows 11 ([docs/windows.md](docs/windows.md#radio-drivers),
   [#336](https://github.com/fantuznet/SDR-revival/issues/336)).
 - **Aircraft on Windows.** An ADS-B station works there on all four radios. readsb has
   no Windows version, so sdrdsp decodes the signals (`sdrdsp adsb`) and the map page,
@@ -244,6 +244,20 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 ### Fixed
 
+- **Windows: a station can be stopped again.** rtl_433 takes the Ctrl-Break that
+  stops a station as "next frequency". It kept the radio, so the station stayed
+  in "stopping" and no other could start, and it went on after Ctrl-C in the dashboard's
+  window. All programs of a station now sit in a Windows job object and end
+  with it. Found with a real RTL-SDR.
+- **Windows: all files are in one folder.** The message and reception databases
+  were in `C:\var\lib\sdrbox`. They move to the data folder at the next start. Space
+  weather, terrain and the position that sdrdsp looks up are there too.
+- **Windows: stations can be edited** on the dashboard from the first start. The folder
+  for the backups was missing.
+- **Windows: a radio in use is no longer "not plugged in".** Only one program can open
+  a radio there, so SoapySDR leaves it out. sdrbox now finds it in Windows' device
+  list and says that another program has it. The status page has the free disk space, and
+  no longer complains about a kernel log.
 - **Prometheus example** in [docs/monitoring.md](docs/monitoring.md#prometheus-and-grafana)
   asked the packaged dashboard over plain HTTP, which it does not speak. It now
   uses HTTPS with the box's certificate.

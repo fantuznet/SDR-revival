@@ -17,7 +17,7 @@ NORMAL_QUERIES = [{"driver": d} for d in SUPPORTED]
 
 
 @pytest.fixture
-def discovery(monkeypatch):
+def discovery(monkeypatch, as_linux):  # Windows has a device list of its own
     calls = []
 
     def find(query=None):

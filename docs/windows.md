@@ -95,8 +95,10 @@ dashboard's health check names a radio that still needs it, and so does
   `sdrbox drivers`.
 
 CI runs all of this against a made-up RTL-SDR in Windows' device list: Windows
-binds its driver to it and lets go again. A real radio has not been through it
-yet ([#336](https://github.com/fantuznet/SDR-revival/issues/336)).
+binds its driver to it and lets go again. One real RTL-SDR (R820T tuner) has
+been through it, on Windows 11 on 2026-12-26: it had no driver before, was ready
+eight seconds after the permission question and lost no samples in 20 s at
+2.4 MS/s. The other radios are still to do ([#336](https://github.com/fantuznet/SDR-revival/issues/336)).
 
 ## First stations
 
@@ -121,17 +123,25 @@ next to the launchers with the zip.
 | `/var/log/sdr-box/health.log` | `var\log\sdr-box\health.log` |
 | `/srv/sdr` (recordings) | `srv\sdr` |
 
+Up to 0.23.0 the message and reception databases were in `C:\var\lib\sdrbox`
+instead. The dashboard moves them here at its next start, unless this folder has
+its own already.
+
 Set `SDRBOX_ROOT` yourself to keep them elsewhere. Without the launchers
 (sdrbox installed with pip) the default is `%LOCALAPPDATA%\sdrbox`.
 
 ## What works
 
-CI checks all of this on a Windows runner without radios; nothing has been
-tried on real radios under Windows yet ([docs/bringup.md](bringup.md) applies).
+CI checks all of this on a Windows runner without radios. With a real one there
+is a single record so far, an RTL-SDR on Windows 11 with a small stick antenna:
+setup program, driver step, **Find radios**, sensors and FM reception worked. No
+aircraft came in during five minutes at night. An Airspy, a HackRF and a
+bladeRF have not been tried on Windows
+([#336](https://github.com/fantuznet/SDR-revival/issues/336), [docs/bringup.md](bringup.md) applies).
 
 | Part | Windows | Notes |
 | --- | --- | --- |
-| sdrbox jobs, leases, supervisor, health | yes | jobs stop with Ctrl-Break, then `taskkill /T` |
+| sdrbox jobs, leases, supervisor, health | yes | a stop is a Ctrl-Break, then whatever is left of the station is ended, also when only part of it obeyed (a Windows job object holds all its programs). They end with sdrbox too |
 | Dashboard, API, message store, schedules | yes | listens on 127.0.0.1 unless you pass `--host 0.0.0.0`; a network listener also needs a login token (`sdrbox token`) and `--ssl-certfile`/`--ssl-keyfile`, or it refuses to start |
 | sdrdsp (rx, record, multi, spectrum, invent, gadgets, weak, TDOA) | yes | GNU Radio 3.10 from conda-forge |
 | SoapySDR: RTL-SDR, Airspy, HackRF, bladeRF | yes | WinUSB with `sdrbox drivers` ([above](#radio-drivers)) |

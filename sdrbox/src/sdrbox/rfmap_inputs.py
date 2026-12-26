@@ -11,6 +11,7 @@ from types import SimpleNamespace
 
 from . import fileio
 from .hamlocal import rfmap_folder
+from .paths import native
 from .sdrdsp_jobs import default_repo_dir
 
 # Shared by all four directories, including entries that aren't map inputs.
@@ -24,7 +25,7 @@ def _worker_dir(name: str) -> Path:
     override = os.environ.get(f"SDRDSP_{name.upper()}")
     if override:
         return default_repo_dir() / override
-    box = Path("/var/lib/sdrbox")
+    box = native("/var/lib/sdrbox")
     if box.is_dir() and os.access(box, os.W_OK):
         return box / name
     return Path.home() / ".cache" / "sdrdsp" / name

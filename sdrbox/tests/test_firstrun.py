@@ -154,7 +154,7 @@ def serve(box, monkeypatch, tmp_path, *extra):
 
 def test_serve_on_a_new_box_shows_the_first_run_page(box, monkeypatch, tmp_path):
     c, out = serve(box, monkeypatch, tmp_path, "--allow-edit")
-    assert "No radios found yet" in out
+    assert "No radios" in out and "the dashboard has a button" in out
     status = c.get("/api/status").json()
     assert status["devices"] == [] and status["stations"] == []
     assert status["panel_pages"]["/static/firstrun.js"] == "home"
@@ -165,7 +165,7 @@ def test_serve_on_a_new_box_shows_the_first_run_page(box, monkeypatch, tmp_path)
 def test_serve_on_a_configured_box_is_as_before(box, monkeypatch, tmp_path):
     (box.dir / ".configured").write_text("")
     c, out = serve(box, monkeypatch, tmp_path)
-    assert "No radios found yet" not in out
+    assert "No radios" not in out
     assert "airspy" in c.get("/api/config").json()["devices"]
     assert c.get("/api/firstrun").json() == {"pending": False}
 

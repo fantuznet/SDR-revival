@@ -426,7 +426,9 @@ def make_extension(args, config, manager) -> MetricsExtension | None:
     else:
         data_dir = boxconf.data_dir()
     cmd = getattr(args, "kernel_log_cmd", None)
-    kernel = None if cmd == "" else (cmd.split() if cmd else KERNEL_CMD)
+    # Windows has no kernel log to follow, so nothing is counted there.
+    usual = None if oscompat.WINDOWS else KERNEL_CMD
+    kernel = None if cmd == "" else (cmd.split() if cmd else usual)
     return MetricsExtension(
         manager,
         data_dir=data_dir,

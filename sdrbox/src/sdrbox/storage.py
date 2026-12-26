@@ -50,6 +50,7 @@ from collections.abc import Callable
 from pathlib import Path
 
 from . import boxconf, wear
+from .paths import native
 from .processio import run_admin as _run
 
 LABEL = "SDRBOX-DATA"
@@ -65,8 +66,8 @@ LAYOUT = (
     "backups",
     "profiles",
 )
-BOX_CONF = Path("/etc/sdr-box.conf")
-DEFAULT_DATA = Path("/srv/sdr")
+BOX_CONF = native("/etc/sdr-box.conf")
+DEFAULT_DATA = native("/srv/sdr")
 POSIX_FS = ("ext4", "ext3", "ext2", "xfs", "btrfs", "f2fs")
 FOREIGN_FS = ("vfat", "exfat", "ntfs", "ntfs3")
 FORMATS = ("ext4", "exfat", "vfat")
@@ -436,7 +437,10 @@ def gib(n: int) -> str:
 
 def copy_validation(dest: Path, sources: list[Path] | None = None) -> int:
     """Copy bench reports and calibration logs into dest; returns files copied."""
-    sources = sources or [Path("/var/lib/sdrbox/bench"), Path("/var/lib/sdrbox/calibration")]
+    sources = sources or [
+        native("/var/lib/sdrbox/bench"),
+        native("/var/lib/sdrbox/calibration"),
+    ]
     n = 0
     for src in sources:
         if not src.is_dir():

@@ -13,12 +13,14 @@ import json
 import os
 from pathlib import Path
 
+from ..boxpaths import native
+
 
 def default_dir() -> Path:
     env = os.environ.get("SDRDSP_CONTEXT")
     if env:
         return Path(env)
-    box = Path("/var/lib/sdrbox")
+    box = native("/var/lib/sdrbox")
     if box.is_dir() and os.access(box, os.W_OK):
         return box / "context"
     return Path.home() / ".cache" / "sdrdsp" / "context"

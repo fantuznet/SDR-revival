@@ -13,10 +13,10 @@ from urllib.parse import urlsplit
 
 import yaml
 
-from . import __version__, extensions, oscompat
+from . import __version__, boxconf, extensions, oscompat
 from . import config as cfg
 from .inventory import DEMO_DEVICES, Backend, Device, SimulatedBackend, discover_radios
-from .paths import native
+from .paths import native, prepare
 from .units import format_hz
 
 
@@ -252,12 +252,14 @@ def cmd_serve(args, out) -> int:
     except cfg.ConfigError as exc:
         out.write(f"error: {exc}\n")
         return 2
+    prepare(args.backup_dir, args.data_dir or boxconf.data_dir())
     # The Windows bundle shows the demo with the example file it came with.
     demo = oscompat.WINDOWS and args.simulate == "demo"
     args.first_run = not demo and firstrun.pending(args.config)
     if args.first_run:
         conf = firstrun.blank(conf)
-        out.write("No radios found yet: the dashboard has a button that looks for them.\n")
+        what = "set up" if oscompat.WINDOWS else "found"  # there nothing has looked yet
+        out.write(f"No radios {what} yet: the dashboard has a button that looks for them.\n")
     import ssl
 
     import uvicorn
