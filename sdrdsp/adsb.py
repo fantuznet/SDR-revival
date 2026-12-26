@@ -82,7 +82,8 @@ FINE = 10e6  # ticks a second, at least
 MIN_RATE, MAX_RATE = 2_400_000, 12_000_000
 ABOVE = 1.2  # pulses less half the pauses, over the median level
 CONTRAST = 1.4  # pulses over pauses, at least
-LOUD = 1.08  # what follows a preamble, over the median level; noise is at 1.0 with +-0.05
+LOUD, LATE = 1.12, 1.08  # what follows a preamble, and its second half, over the noise's
+CALM = 16  # mean level, which is the median over so many half microseconds
 CLEAR = 2.0  # the same where the levels alone may be enough
 LINE = 22.0  # the carrier's line over the power of all half microseconds; noise hardly gets to 20
 WHOLE = {112: 24.0, 224: 45.0}  # the same for the data of whole frames
@@ -320,8 +321,14 @@ def _candidates(levels: _Levels, end: int) -> tuple[np.ndarray, np.ndarray]:
     clear = (pulses / np.maximum(pauses, 1e-9)).astype(np.float32)
     good = clear > CONTRAST  # not all of a strong frame
     at, clear = at[good], clear[good]
-    # A preamble in the noise is mostly noise itself: then there is nothing behind it.
-    loud = levels.over(at + DATA * half, SHORTEST - DATA) > LOUD * noise
+    # A preamble in the noise is mostly noise itself: then there is nothing behind it. An
+    # answer of the old kind (Mode A/C) has pulses like a preamble as well, and ends sooner.
+    # The noise's mean, because a stick with little gain has noise of one or two steps of its
+    # 8 bits, and the median of that says little.
+    calm = float(np.median(levels.over(np.arange(0, max(1, n - CALM * half), 397), CALM)))
+    size = (SHORTEST - DATA) // 2
+    early, late = (levels.over(at + k * half, size) for k in (DATA, DATA + size))
+    loud = (early + late > 2 * LOUD * calm) & (late > LATE * calm)
     return at[loud], clear[loud]
 
 
@@ -396,13 +403,12 @@ def _by_level(levels: _Levels, at: np.ndarray, known: np.ndarray) -> list[Frame]
     found: list[Frame] = []
     half, step = levels.half, levels.step
     at = at[at >= 0]
-    over = levels.differences(at, 112)
-    kind = (over[:, :5] > 0) @ _TYPE
+    kind = (levels.differences(at, 5) > 0) @ _TYPE
     for size, kinds in ((112, _LONG), (56, _SHORT)):
-        rows = np.flatnonzero(kinds[kind])  # spares three of four
-        if not len(rows):
+        base = at[kinds[kind]]  # spares three of four
+        if not len(base):
             continue
-        part, base = over[rows, :size], at[rows]
+        part = levels.differences(base, size)
         strength = PULSE_LEVEL * np.abs(part).mean(1) * step / half
         part = _unmixed(part, base, half, step, strength)
         now = (part[:, :5] > 0) @ _TYPE
@@ -799,28 +805,36 @@ class Steady:
         whole = len(iq) // self.chunk
         if not self.lines or not whole:
             return iq
-        iq = iq.copy()
-        body, quiet = iq[: whole * self.chunk], quiet[: whole * self.chunk]
-        used = np.maximum(np.count_nonzero(quiet.reshape(whole, -1), axis=1), 1)
-        ramp = np.arange(self.chunk, dtype=np.float32) / self.chunk
-        for k, line in enumerate(self.lines):
-            turn = np.exp(2j * np.pi * line * np.arange(self.chunk)).astype(np.complex64)
-            start = np.exp(2j * np.pi * (line * self.chunk % 1) * np.arange(whole + 1))
-            # How strong it is and in which phase, for each piece, from the line's own start:
-            part = quiet.reshape(whole, -1) @ turn.conj() * start[:-1].conj() / used
-            edge = np.concatenate([part[:1], (part[1:] + part[:-1]) / 2, part[-1:]])
-            first = (edge[:-1] * start[:-1]).astype(np.complex64)
-            more = ((edge[1:] - edge[:-1]) * start[:-1]).astype(np.complex64)
-            there = more[:, None] * ramp
-            there += first[:, None]
-            there *= turn
-            body -= there.reshape(-1)
-            rest = len(iq) - len(body)
-            iq[len(body) :] -= (part[-1] * start[-1]).astype(np.complex64) * turn[:rest]
-            # Where the line goes by the next block:
-            step = np.angle(np.vdot(part[:-1], part[1:])) if whole > 1 else 0.0
-            self.lines[k] = line + step / (2 * np.pi * self.chunk)
-        return iq
+        size = self.chunk
+        quiet = quiet[: whole * size].reshape(whole, size)
+        used = np.maximum(np.count_nonzero(quiet, axis=1), 1)
+        lines = np.array(self.lines)[:, None]
+        turns = np.exp(2j * np.pi * lines * np.arange(size)).astype(np.complex64)
+        starts = np.exp(2j * np.pi * (lines * size % 1) * np.arange(whole + 1))
+        # How strong each line is and in which phase, piece by piece, from its own start:
+        parts = (quiet @ turns.conj().T).T * starts[:, :-1].conj() / used
+        edges = np.concatenate(
+            [parts[:, :1], (parts[:, 1:] + parts[:, :-1]) / 2, parts[:, -1:]], axis=1
+        )
+        # Within a piece it goes in a straight line from one edge to the next.
+        along = np.concatenate([edges[:, :-1], np.diff(edges)]) * np.tile(starts[:, :-1], (2, 1))
+        along = along.T.astype(np.complex64)
+        ramp = np.arange(size, dtype=np.float32) / size
+        shapes = np.concatenate([turns, turns * ramp])
+        out = np.empty_like(iq)
+        few = 10  # pieces at a time stay in the processor's cache
+        for k in range(0, whole, few):
+            now = np.s_[k * size : min(k + few, whole) * size]
+            there = out[now].reshape(-1, size)
+            np.matmul(along[k : k + few], shapes, out=there)
+            np.subtract(iq[now], out[now], out=out[now])
+        rest = iq[whole * size :]
+        last = (parts[:, -1] * starts[:, -1]).astype(np.complex64)
+        out[whole * size :] = rest - last @ turns[:, : len(rest)]
+        if whole > 1:  # where each line goes by the next block
+            step = np.angle((parts[:, :-1].conj() * parts[:, 1:]).sum(1))
+            self.lines = (lines[:, 0] + step / (2 * np.pi * size)).tolist()
+        return out
 
 
 class Receiver:
