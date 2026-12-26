@@ -349,11 +349,13 @@ def test_a_watch_stopped_during_a_scheduled_run_stays_stopped(box):
 def test_a_job_that_failed_leaves_the_plan_and_comes_back(box):
     box.post("/api/netwatch/start", json={"radios": RADIOS})
     job = box.manager.supervisor.get("netwatch@nesdr")
-    was, job.state = job.state, "failed"
+    # Its own thread writes "running" once it has started, over what stands there.
+    assert wait_for(lambda: job.state == "running", timeout=20)
+    job.state = "failed"
     later(box, 1)
     watch = box.get("/api/netwatch").json()["watch"]
     assert "its job ended" in watch["left"][0]["why"] and len(watch["radios"]) == 2
-    job.state = was if was != "starting" else "running"
+    job.state = "running"
     later(box, 1)
     watch = box.get("/api/netwatch").json()["watch"]
     assert watch["left"] == [] and len(watch["radios"]) == 3
