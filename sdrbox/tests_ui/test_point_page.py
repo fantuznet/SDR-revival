@@ -436,6 +436,54 @@ def test_a_bearing_that_does_not_fit_and_where_the_next_one_helps(point, server,
 RADIO = "window.source = 'device:rtl-3'"  # a real radio: the levels are what the test says
 
 
+def test_the_next_answer_of_the_box_brings_what_the_first_one_did_not(point, server, page):
+    """Issue 438: once a minute the page asks again, for the sun and for a place it missed."""
+    page.clock.install()
+    point("?hunt=ui-first&freq=145.5")
+    page.evaluate(
+        """async () => {
+          for (const [lat, lon, bearing] of [[46.50, 7.00, 90], [46.52, 7.04, 180]])
+            await fetch('/api/fox/reading', {method: 'POST', headers: {'X-Sdrbox': '1', 'Content-Type': 'application/json'},
+              body: JSON.stringify({hunt: 'ui-first', freq: 145.5e6, lat, lon, bearing, accuracy: 5})});
+        }"""
+    )
+    sun = {"el": -3.0}
+
+    def answer(route):
+        got = route.fetch()
+        route.fulfill(response=got, json={**got.json(), "sun": {"az": 100.0, "el": sun["el"]}})
+
+    page.route(re.compile(r"/api/point(\?|$)"), answer)
+    # The first answer is lost, as fetch() tells it.
+    page.add_init_script(
+        """window.lost = true; const real = window.fetch;
+           window.fetch = (url, o) => window.lost && /\\/api\\/point(\\?|$)/.test(url)
+             ? Promise.reject(new TypeError('Failed to fetch')) : real(url, o);"""
+    )
+    page.reload()
+    found, aims = page.locator("#h-found"), page.locator("#a-what")
+    expect(found).to_contain_text("2 bearings cross at")
+    expect(found).not_to_contain_text("from you")
+    expect(page.locator("#w-info")).to_contain_text("Failed to fetch")
+    expect(aims.locator("option[value=fox]")).to_have_count(0)
+    aims.select_option("typed")
+    page.fill("#a-typed", "214")
+
+    page.wait_for_load_state("networkidle")  # the timers start after the first answers
+    page.evaluate("window.lost = false")
+    page.clock.run_for(61_000)
+    expect(found).to_contain_text("from you")
+    expect(page.locator("#w-info")).to_contain_text("At the box")
+    expect(aims.locator("option[value=fox]")).to_have_count(1)
+    expect(aims.locator("option[value=sun]")).to_have_count(0)
+
+    sun["el"] = 2.0  # it rose
+    page.clock.run_for(61_000)
+    expect(aims.locator("option[value=sun]")).to_have_count(1)
+    expect(aims).to_have_value("typed")  # and what was chosen stays
+    assert page.evaluate("sdrpoint.state().aim.bearing") == 214
+
+
 def test_every_level_belongs_to_the_direction_it_was_measured_in(point, page):
     """Wi-Fi brings the rows in bunches, a second late, while the antenna turns on."""
     page.add_init_script(RADIO)
