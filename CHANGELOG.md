@@ -90,13 +90,13 @@ cut one: [docs/releasing.md](docs/releasing.md).
   and it says where the next bearing would help most.
 - **Live spectrum streams can carry the exact levels around one signal** (`near=FREQ:SPAN`,
   `sdrdsp spectrum --near`), measured from all samples. The Fox hunt panel's meter uses them too.
-- **Windows: aircraft from weaker signals.** `sdrdsp adsb` repairs up to three wrong bits,
-  chosen among those it was least sure of, and reads each message at three moments. On
-  made-up signals it reads 314 of 400 messages at 11 dB over the noise, where it read 129
-  and dump1090-mutability reads 193. On three real recordings it read 546 messages with
-  aircraft data, SDR box 0.24.0 383 and the bundle's dump1090 421. It also reads weaker
-  answers to radars: 1399, where that dump1090 read 1180. A repaired message must fit what
-  is known of the aircraft ([docs/windows.md](docs/windows.md#aircraft)).
+- **Windows: aircraft from much weaker signals.** `sdrdsp adsb` reads a message along the phase
+  of its carrier, takes steady carriers near 1090 MHz out first, and repairs up to four of the
+  bits it was least sure of. On made-up signals it reads 397 of 400 messages at 9 dB over the
+  noise, where SDR box 0.24.0 reads 8. On nine real recordings of a minute it read
+  25298 messages, dump1090x 15102. A repaired message must fit what is known of the aircraft
+  ([docs/windows.md](docs/windows.md#aircraft),
+  [#413](https://github.com/fantuznet/SDR-revival/issues/413)).
 - **Closing a radio: one thread alone waits for it**, in the live tools and in every
   `sdrdsp` command that runs for some seconds. Two did before, which is a possible reason
   why one run of `sdrdsp adsb` on Windows did not end and kept the radio. The hang did not
@@ -110,6 +110,9 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 - **A pass that `sdrdsp record` recorded is found and decoded.** The box only looked where
   the `run: recorder` stations write, so such a schedule for Meteor gave no picture.
+- **Windows: each Python program of the box takes less memory.** OpenBLAS set memory aside
+  for every core, though the box's programs use one
+  ([#429](https://github.com/fantuznet/SDR-revival/issues/429)).
 - **Windows:** decoding a Meteor pass could break off, or the pass be missing in the list for a
   moment, when the page asked for it just while its note was written.
 - **Automatic gain no longer takes music for overload.** On FM broadcast an Airspy got far too
@@ -120,6 +123,10 @@ cut one: [docs/releasing.md](docs/releasing.md).
   `sdrbox doctor`. It now also takes the file of `sdrbox --config FILE clock`.
 - The log of a program that was started from a radio's menu, or by the network watch, could not
   be opened: "unknown station". It is there now, also after the program ended.
+- **Fleet and Benchmarks pages on Windows.** The Fleet page shows its commands without `sudo` for a
+  Windows PC, and no longer counts the start and end of a recording as decodes (on Linux too).
+  Benchmarks shows the PC's memory
+  ([#430](https://github.com/fantuznet/SDR-revival/issues/430)).
 - **Pictures of a satellite on its way north are no longer upside down** on the Decoders
   page. The files stay as SatDump wrote them
   ([issue 406](https://github.com/fantuznet/SDR-revival/issues/406)).

@@ -57,7 +57,7 @@ def test_os_release_and_memory(tmp_path):
     assert perf.os_release(tmp_path / "missing") == {}
     mem = tmp_path / "meminfo"
     mem.write_text("MemTotal:        8000000 kB\n")
-    assert perf.mem_total_gb(mem) == 7.6
+    assert perf.mem_total_gb(tmp_path) == 7.6
     assert perf.mem_total_gb(tmp_path / "missing") is None
 
 
