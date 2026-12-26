@@ -4,6 +4,7 @@ import dataclasses
 import io
 import json
 import time
+from datetime import datetime, timedelta
 
 import pytest
 from fastapi import FastAPI
@@ -13,6 +14,7 @@ from sdrbox.commands import Settings, build
 from sdrbox.inventory import DEMO_DEVICES, SimulatedBackend
 from sdrbox.leases import LeaseManager
 from sdrbox.manager import Manager
+from sdrbox.scheduler import Run, Scheduler, SchedulerExtension
 from sdrbox.store import Store
 from sdrbox.supervisor import Supervisor
 from sdrbox.txguard import GuardConfig, TxGuard, station_ranges
@@ -294,6 +296,29 @@ def test_a_radio_comes_back_from_a_scheduled_run(box, radios):
     assert watch["started"] == asked and watch["bands"] == ["tetra-420"]
     assert m.supervisor.get("netwatch@nesdr").state in netwatch.LIVE
     assert sorted(box.post("/api/netwatch/stop").json()["stopped"]) == sorted(radios)
+
+
+@pytest.mark.parametrize("radios", [["nesdr", "hackrf"], ["nesdr"]])
+def test_a_watch_waits_for_the_radio_of_a_run_in_progress(box, radios):
+    """A pass that is being recorded is not cut short: its radio joins afterwards."""
+    m = box.manager
+    now = datetime.now().astimezone()
+    sch = Scheduler(m.config, m, clock=lambda: now)
+    SchedulerExtension(sch).attach(m)
+    run = Run("pass", "watch-2m", "nesdr", now, now + timedelta(minutes=10))
+    sch._begin(run, now)
+    r = box.post("/api/netwatch/start", json={"radios": radios, "bands": ["tetra-420"]})
+    assert r.status_code == 200 and r.json()["started"] == [n for n in radios if n != "nesdr"]
+    until = f"{run.end:%H:%M}"
+    assert r.json()["problems"]["nesdr"].endswith(f"starts at {until}, when the schedule pass ends")
+    (device,) = [d for d in m.snapshot()["devices"] if d["name"] == "nesdr"]
+    assert device["active"] == "watch-2m"
+    later(box, 1)
+    sch._finish(run, now + timedelta(minutes=10))
+    later(box, 1)
+    watch = box.get("/api/netwatch").json()["watch"]
+    assert watch["left"] == [] and {r["device"] for r in watch["radios"]} == set(radios)
+    assert m.supervisor.get("netwatch@nesdr").state in netwatch.LIVE
 
 
 def test_stop_also_ends_a_job_that_just_came_back(box):

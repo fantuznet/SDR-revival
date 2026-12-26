@@ -241,6 +241,7 @@
 
 <script src="/static/login.js"></script>
 <script src="/static/dom.js"></script>
+<script src="/static/radioask.js"></script>
 <script src="/static/svgtiles.js"></script>
 <script>
 // OpenWebRX+ is given as http://<box host name>:8073; other computers often
@@ -288,9 +289,11 @@ function requestDeadline(ms) {
 }
 async function api(url, opts = {}) {
   const method = opts.method || "GET";
-  const headers = method === "GET" ? {} : {"X-Sdrbox": "1", "Content-Type": "application/json"};
+  const headers = method === "GET" ? {} : {"X-Sdrbox": "1", "Content-Type": "application/json", ...opts.headers};
   const r = await fetch(url, {method, headers, body: opts.body, signal: opts.signal, credentials: "same-origin"});
   if (r.status === 401) { showLogin(); throw new Error("login required"); }
+  const answer = await sdrboxAskFirst(r, opts);  // the radio may have work that must not be cut short
+  if (answer) return api(url, {...opts, headers: {"X-Sdrbox-Radio": answer}});
   return r;
 }
 async function getJSON(url, signal) { const r = await api(url, {signal}); if (!r.ok) throw new Error(url + ": " + r.status); return r.json(); }

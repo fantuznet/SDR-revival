@@ -21,7 +21,7 @@ the demo website is this page fed a recording of
 
 | Tab | Address | Panels |
 | --- | --- | --- |
-| **Overview** | `/` | Receivers (each radio's card and menu), Stations, Health, Decoded (newest decodes), [GNSS-SDR](gps.md#one-run-from-overview), Schedule, Automation ([recovery, rules, alerts](maintenance.md#recovery-stations-come-back-by-themselves)), OpenWebRX+ bridge |
+| **Overview** | `/` | Receivers (each radio's card and menu), Stations, Health, Decoded (newest decodes), [GNSS-SDR](gps.md#one-run-from-overview), Schedule, [Who gets which radio](radio-plan.md), Automation ([recovery, rules, alerts](maintenance.md#recovery-stations-come-back-by-themselves)), OpenWebRX+ bridge |
 | **Guide** | `/guide` | [Goals and the steps to each](guide.md): Goals, Steps; [Field tests](field-tests.md): what was tried on real radios and what was not |
 | **Decoders** | `/decode` | Message log, Pagers, [TETRA networks](tetra.md#dashboard), [DMR networks](dmr.md#dashboard), [Networks across radios](network-watch.md), [Clear calls](#clear-calls-panel), [Satellites worth recording](#satellites-worth-recording-panel), [Satellite pictures](#satellite-pictures-panel), Sensors |
 | **Tracking** | `/track` | ADS-B receivers, GPS, TDOA (direction finding and hunting), Gadgets (signal hunter, bestiary), Tracks (senders over time and their links), Fox hunt ([tracks.md](tracks.md)), [GPS interference](#gps-interference-panel) |
@@ -1378,7 +1378,8 @@ behind a proxy that decodes `%2F`. A call has at most 20 characters.
 | `GET /api/events` | server-sent events: `status` with `{status, feed}` when either changes; with `?delta=1`, `status` once and then `delta` with `{status: changed keys, gone, feed_new or feed}` |
 | `GET /api/feed?station=&limit=` | newest decodes first |
 | `GET /api/stations/{name}/log?lines=` | the job's last output lines |
-| `POST /api/stations/{name}/start` / `stop` | start or stop a station |
+| `POST /api/stations/{name}/start` / `stop` | start or stop a station; 409 with the header `X-Sdrbox-Kept` when that would cut a planned run, a booking or somebody else's station short ([the question before a start](radio-plan.md#a-question-before-a-start)) |
+| `GET /api/radioplan?hours=24`, `POST /api/radioplan/book`, `POST` / `DELETE /api/radioplan/book/{id}` | who has each radio, what is planned and left out; book a radio, move the end of a booking, end it ([for scripts](radio-plan.md#for-scripts)) |
 | `POST /api/devices/{name}/free` | stop everything on a device (for SDR++ or GNU Radio) |
 | `GET /api/features` | every radio's menu: hardware facts and each feature with `ok` or `why` ([menus](#every-radios-menu)) |
 | `POST /api/devices/{name}/features/{id}/start` | start a menu entry as the station `<id>@<name>`; 409 with the reason when the radio cannot |

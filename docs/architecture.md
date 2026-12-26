@@ -133,6 +133,13 @@ flowchart LR
     the device meanwhile. The clock is injected, so tests step through
     time without waiting. API: `/api/schedule`,
     `/api/schedule/{name}/run-now`; CLI: `sdrbox schedule list`.
+    **Who gets which radio** (`radioplan.py`) adds no second timetable: a
+    booking is a run above all others in the same plan, and the panel shows that
+    plan with who holds each radio now. `origin.py` carries who asked for a start
+    (a person, another box, a schedule, a rule) down to the manager. The manager
+    answers a start that would cut a run short with `RadioKept`: status 409 and
+    the header `X-Sdrbox-Kept`, which `static/radioask.js` turns into a question.
+    API: `/api/radioplan`; CLI: `sdrbox plan` ([radio-plan.md](radio-plan.md)).
     The manager's `run_finished` event tells the **satellite pictures**
     (`satpictures.py`) that a pass is recorded. One worker thread reduces the
     recording (`sdrdsp reduce`) and runs SatDump on it, both at the lowest

@@ -60,6 +60,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from . import origin
 from .extensions import Extension
 from .paths import native
 from .txguard import automation_session
@@ -450,7 +451,7 @@ class Autopilot:
         sch = getattr(self.manager, "scheduler", None)
         if sch is None:
             return set()
-        return set(getattr(sch, "active", {}))
+        return {r.device for r in sch.held()}
 
     def _candidates(self) -> dict[str, tuple[str, str]]:
         """station -> (device, why) for every station recovery should start."""
@@ -461,6 +462,7 @@ class Autopilot:
         out: dict[str, tuple[str, str]] = {}
         stopped = getattr(m, "stopped", set())
         freed = getattr(m, "freed", set())
+        scheduled = self._scheduled_devices()
         for name, job in jobs.items():
             st = m.station(name)
             if (
@@ -473,9 +475,10 @@ class Autopilot:
                 continue
             if name in stopped or st.device in freed or job.device in busy:
                 continue
+            if st.device in scheduled:
+                continue  # its run tries again, or gives the radio back
             tail = list(job.log)[-1:] or ["no output"]
             out[name] = (st.device, f"failed: {tail[0]}")
-        scheduled = self._scheduled_devices()
         claimed = {d for d, _ in out.values()} | set(self.runs) | scheduled
         for dev in m.config.devices:
             st = m.config.autostart_station(dev)
@@ -544,7 +547,9 @@ class Autopilot:
                     continue
                 rec.attempts += 1
             try:
-                if not self.manager.recover_station(rec.station, rec.device):
+                with origin.by("recovery"):
+                    started_it = self.manager.recover_station(rec.station, rec.device)
+                if not started_it:
                     with self._lock:
                         if self.recovering.get(rec.station) is rec:
                             del self.recovering[rec.station]
@@ -728,7 +733,8 @@ class Autopilot:
             f["result"] = f"{st.device} is the radio that heard it (set preempt: true)"
             return
         try:
-            m.start_station(st.name)
+            with origin.by("rule", rule.name):
+                m.start_station(st.name)
         except Exception as exc:
             f["result"] = f"could not start {st.name}: {exc}"
             self._note(f"rule {rule.name}: could not start {st.name}: {exc}", rule=rule.name)
@@ -747,6 +753,10 @@ class Autopilot:
             for r in ended:
                 del self.runs[r.device]
         for r in ended:
+            sch = getattr(self.manager, "scheduler", None)
+            if sch is not None and sch.hand_over(r.device, r.station, r.previous):
+                self._note(f"rule {r.rule}: its time ended while a planned run has {r.device}")
+                continue
             result = self.manager.finish_timed(r.station, r.device, r.previous)
             self._note(f"rule {r.rule}: {result}")
 
