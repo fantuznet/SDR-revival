@@ -49,11 +49,11 @@
     ["FM station names (RDS)", "own", "sra", "Three stations by name with a HackRF One and an Airspy R2. None matched to its transmitter yet.", "inventions.md#fm-stations", "dashboard/spectrum.html#p-fm-stations"],
     ["Weather balloons (RS41, DFM, M10, M20)", "own", "sr", "Every frame of two recorded RS41 flights, and recordings of the other types. Some makes are not read.", "inventions.md#radiosonde", "inventions.html"],
     ["GPS: position and clock", "own, GNSS-SDR", "sr", "Fix and clock error from a published recording. No fix on the box's own antennas yet.", "gps.md", "dashboard/track.html#p-gps"],
-    ["Sensors on 433 and 868 MHz", "rtl_433", "sa", "Six temperature sensors with an RTL-SDR.", "bladerf.md#why-decoders-tune-beside-the-signal", "dashboard/decode.html#p-sensors"],
+    ["Sensors on 433 and 868 MHz", "rtl_433", "sa", "17 sensors with an Airspy R2, six with a HackRF One and six with an RTL-SDR.", "bladerf.md#why-decoders-tune-beside-the-signal", "dashboard/decode.html#p-sensors"],
     ["APRS packets", "Dire Wolf, own", "sa", "176 packets from 31 senders with an Airspy R2.", "dashboard.md", "dashboard/ham.html#p-wspr-and-aprs"],
     ["Pagers (POCSAG, FLEX, 5-tone)", "multimon-ng, own", "s", "For amateur paging (DAPNET) and your own pagers.", "dashboard.md#pagers-panel", "dashboard/decode.html#p-pagers"],
     ["Ships (AIS)", "AIS-catcher", "s", "Made-up position reports through the real program. No real ship yet.", "ais-acars.md", "dashboard/map.html"],
-    ["Aircraft messages (ACARS)", "acarsdec", "a", "67 messages with an RTL-SDR. The automatic test runs it on noise only.", "ais-acars.md", "dashboard/track.html#p-tracks"],
+    ["Aircraft messages (ACARS)", "acarsdec", "ra", "67 messages with an RTL-SDR. The automatic test decodes the seven messages of a published recording.", "ais-acars.md", "dashboard/track.html#p-tracks"],
     ["WSPR spots", "wsprd (WSJT-X)", "s", "No real spot yet.", "inventions.md", "dashboard/ham.html#p-wspr-and-aprs"],
   ];
   const PROOF = {s: ["synthetic", "made-up signal"], r: ["recorded", "recording"], a: ["radio", "real radio"]};

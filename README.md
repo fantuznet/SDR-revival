@@ -384,8 +384,9 @@ The controller, packages, Windows version and images have broad automated
 coverage against simulated radios, recordings and containers. Initial Debian
 13 runs with an RTL-SDR, an Airspy R2, a HackRF One and a bladeRF x115 have
 produced useful evidence and fixes; that does not yet qualify every operation
-on those devices. Transmitting, all-radio endurance, physical Windows use, and
-boots on a real Pi or arm64 machine still need recorded results.
+on those devices. On Windows 11 there is a first record with one RTL-SDR.
+Transmitting, all-radio endurance, the other radios on Windows, and boots on a
+real Pi or arm64 machine still need recorded results.
 
 The current evidence and the exact meaning of each status are in
 [Support and qualification levels](docs/support-levels.md). The

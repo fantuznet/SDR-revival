@@ -125,6 +125,11 @@ On the Debian box described below, an Airspy R2 and a HackRF One on the same
 LBE-1418 read 0.000, +0.001 and -0.001, +0.002 ppm (± 0.002) against DAB+ 10B.
 A bladeRF x115 on its own crystal read -0.252 ppm.
 
+Give the clock time to settle, and repeat a poor result. On 2026-12-26 both
+radios first read 0.26 to 0.72 ppm too low on the same LBE-1418, less and less
+over a quarter of an hour. After the clock had been moved to the box's USB port
+they read 0.000 and -0.003 ppm within five minutes.
+
 ## The GPSDO and GNSS receiver
 
 | Source | What sdrbox reads | Limits |

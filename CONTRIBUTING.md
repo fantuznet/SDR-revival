@@ -55,7 +55,7 @@ Ubuntu 26.04; the single **CI gate** check passes only when all of these do:
 | Smoke test and release tooling | `scripts/05-smoke-test.sh` against stub radio tools (PASS and FAIL paths, never transmits), `scripts/ci/release.py` tests, CHANGELOG format |
 | Installer configs | rendered preseed through `debconf-set-selections -c`; autoinstall against Subiquity's JSON schema |
 | Workstation venv | `scripts/ci/venv-test.sh`: the `04-workstation.sh` pip step leaves the apt-installed Python packages intact |
-| readsb build, AIS and ACARS build, ADS-B map | `06-adsb.sh` builds readsb; AIS-catcher and acarsdec build and decode a synthetic recording; the readsb command line and the aircraft map |
+| readsb build, AIS and ACARS build, ADS-B map | `06-adsb.sh` builds readsb; AIS-catcher and acarsdec build, AIS-catcher decodes a synthetic recording and acarsdec a real one; the readsb command line and the aircraft map |
 | TETRA vs osmo-tetra, DMR vs DSDcc | independent decoders read the made-up signals of `sdrdsp tetra synth` and `sdrdsp dmr synth`; DSDcc and `sdrdsp dmr` agree on an off-air sample |
 | Published recordings (in the DMR vs DSDcc job) | `scripts/ci/recordings.sh`: the weather balloon and RDS decoders read recordings of real signals that other projects publish, pinned by checksum |
 | OpenWebRX+ user command | the pinned OpenWebRX+ container starts and accepts `openwebrx admin adduser` |
