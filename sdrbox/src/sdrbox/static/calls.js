@@ -1,4 +1,4 @@
-// Clear calls panel: record the DMR calls that are not encrypted and play them.
+// Clear calls panel: record the DMR and TETRA calls that are not encrypted and play them.
 // The box decides what may be opened (sdrdsp calls, docs/clear-traffic.md). This
 // page starts recordings, switches test mode on for some hours, and says at the
 // top when channels outside the amateur bands are open. The permanent switch is
@@ -6,18 +6,19 @@
 (() => {
   const {when} = sdrbox;
   const box = document.createElement("div");
-  box.innerHTML = `<h2>Clear calls <span class="sub">record and hear DMR calls that are not encrypted</span></h2>
+  box.innerHTML = `<h2>Clear calls <span class="sub">record and hear DMR and TETRA calls that are not encrypted</span></h2>
     <div class="card" id="calls-card" style="overflow-wrap:anywhere">
       <div id="calls-open"></div>
       <div class="muted small">Encrypted calls are never kept, and radio and talkgroup numbers are not read.
         Calls on the amateur bands can be recorded at any time, other channels only when the box was opened for them.</div>
       <div style="display:grid;gap:8px;grid-template-columns:repeat(auto-fit,minmax(min(100%,280px),1fr));margin:8px 0 10px">
         <div class="job" style="margin:0">
-          <b class="small">Record</b> <span class="muted small">up to 16 channels in one slice of the band</span>
+          <b class="small">Record</b> <span class="muted small">up to 16 channels in one slice of the band, a TETRA carrier counts as two</span>
           <div class="row" style="flex-wrap:wrap">
             <select id="calls-radio" style="flex:1 1 120px;max-width:100%" aria-label="Radio that records"></select>
+            <select id="calls-system" style="flex:none" aria-label="System of the channels"><option value="dmr">DMR</option><option value="tetra">TETRA</option></select>
             <input id="calls-channels" type="text" maxlength="600" style="flex:2 1 160px;min-width:0" aria-label="Channels to record"
-              placeholder="438.5125M, 438.7M" title="Channel frequencies with commas between them">
+              placeholder="438.5125M, 438.7M" title="Frequencies with commas between them. To record both systems at once, write dmr: or tetra: before a frequency">
           </div>
           <div class="row"><button class="primary" id="calls-start" disabled>Record</button><button id="calls-stop" disabled>Stop</button></div>
           <div class="muted small" style="margin-top:6px"><b>Record</b> takes the radio over from the job it runs now.</div>
@@ -77,6 +78,7 @@
     b.onclick = () => work(b);
     return b;
   }
+  const name = (system) => (system || "dmr").toUpperCase();
   const length = (s) => (s < 60 ? s.toFixed(1) + " s" : `${Math.floor(s / 60)} min ${Math.round(s % 60)} s`);
 
   // The share of wrong bits, against the 5 % at which makers state a radio's sensitivity.
@@ -111,7 +113,7 @@
     row.append(el("span", "", "dot " + (r.state === "running" ? "ok" : r.state === "failed" ? "fail" : "warn")),
       `${r.station} · ${r.channels.length} channel${r.channels.length === 1 ? "" : "s"} · ${r.state}`);
     for (const c of said ? said.channels || [] : []) {
-      row.append(el("div", `${mhz(c.frequency_hz)} MHz: ${length(c.speech_s)} of speech` +
+      row.append(el("div", `${name(c.system)} ${mhz(c.frequency_hz)} MHz: ${length(c.speech_s)} of speech` +
         (c.encrypted ? `, ${c.encrypted} encrypted call${c.encrypted === 1 ? "" : "s"} left out` : "") +
         (c.unconfirmed ? `, ${c.unconfirmed} not confirmed as clear` : ""), "muted"));
     }
@@ -127,7 +129,7 @@
       const player = $("player");
       player.hidden = false;
       player.src = "/api/calls" + path;
-      $("playing").textContent = `${mhz(c.frequency_hz)} MHz, ${when(c.start, {seconds: true})}, ${length(c.seconds)}`;
+      $("playing").textContent = `${name(c.system)} ${mhz(c.frequency_hz)} MHz, ${when(c.start, {seconds: true})}, ${length(c.seconds)}`;
       await player.play().catch(() => {});  // a browser may want a second click
     });
   }
@@ -142,26 +144,27 @@
     act(b, "Deleting", () => request("/delete", {method: "POST", json: {ids: [c.id]}}));
   }
 
-  function list(calls, decoder) {
-    const key = JSON.stringify([calls, decoder, state.login]);
+  function list(calls, decoders) {
+    const key = JSON.stringify([calls, decoders, state.login]);
     if (key === shown) return;  // leaves the buttons alone while somebody is using them
     shown = key;
-    sdrbox.table($("list"), ["When", "MHz", "Slot", "Colour", "Length", "Quality", "Allowed by", ""], calls.map((c) => {
+    sdrbox.table($("list"), ["When", "System", "MHz", "Slot", "Colour", "Length", "Quality", "Allowed by", ""], calls.map((c) => {
       const what = `${mhz(c.frequency_hz)} MHz, ${when(c.start)}`;
       const p = button("Play", `Play the call on ${what}`, (b) => play(c, b));
-      p.disabled = !c.sound && !decoder;
-      p.title = p.disabled ? "No voice decoder is installed" : "";
+      p.disabled = !c.sound && !decoders[c.system];
+      p.title = p.disabled ? `No voice decoder for ${name(c.system)} is installed` : "";
       if (c.allowed.kind !== "amateur" && !state.login) { p.disabled = true; p.title = "Needs a dashboard with a login"; }
       const by = el("span", {amateur: "amateur band", test: "test mode", permanent: "permanent switch"}[c.allowed.kind] || c.allowed.kind);
       if (c.allowed.who) by.title = `${c.allowed.who}: ${c.allowed.reason}`;
-      return [when(c.start, {seconds: true}), mhz(c.frequency_hz), c.slot || "", c.colour_code ?? "?", length(c.seconds), quality(c), by,
+      return [when(c.start, {seconds: true}), name(c.system), mhz(c.frequency_hz), c.slot || "", c.colour_code ?? "?", length(c.seconds), quality(c), by,
         [p, " ", button("Delete", `Delete the call on ${what}`, (b) => remove(c, b))]];
     }));
   }
 
   function show(res) {
     state = res;
-    const open = res.allowed, decoder = !!open?.voice_decoder;
+    const open = res.allowed, decoders = open?.voice_decoders || {};
+    const missing = ["dmr", "tetra"].filter((s) => !decoders[s]);
     opened(open);
     const radios = res.receivers;
     if (document.activeElement !== $("radio")) {
@@ -182,11 +185,11 @@
     $("test").disabled = $("who").disabled = $("reason").disabled = $("only").disabled = $("hours").disabled = !res.login;
     $("test").title = res.login ? "" : "Needs a dashboard with a login";
     $("count").textContent = res.total ? `${res.total}${res.total > res.calls.length ? `, the newest ${res.calls.length} shown` : ""} · ${(res.bytes / 1e6).toFixed(1)} MB` : "";
-    $("sound").textContent = res.trouble ? res.trouble : decoder ? "" :
-      "No voice decoder is installed, so calls are recorded and measured but not heard." +
-      (res.voice_script ? ` On the box: sudo ${res.voice_script} dmr` : "");
-    $("empty").textContent = res.calls.length ? "" : "No calls yet. Name the output of a repeater near you and press Record.";
-    list(res.calls, decoder);
+    $("sound").textContent = res.trouble ? res.trouble : !missing.length ? "" :
+      `No voice decoder for ${missing.map(name).join(" and ")} is installed, so these calls are recorded and measured but not heard.` +
+      (res.voice_script ? ` On the box: ${missing.map((s) => `sudo ${res.voice_script} ${s}`).join(" and ")}` : "");
+    $("empty").textContent = res.calls.length ? "" : "No calls yet. Name the output of a repeater near you, or a TETRA carrier, and press Record.";
+    list(res.calls, decoders);
   }
 
   async function load() {
@@ -194,8 +197,11 @@
     try { show(await request("")); } catch (error) { if (error.message !== "login required") console.error(error); }
   }
 
+  // A frequency without a system before it is of the one that is chosen.
+  const channels = () => $("channels").value.split(/[,;]/).map((c) => c.trim()).filter(Boolean)
+    .map((c) => (c.includes(":") ? c : `${$("system").value}:${c}`));
   $("start").onclick = () => act($("start"), "Starting", () =>
-    request("/start", {method: "POST", json: {device: $("radio").value, channels: $("channels").value}}));
+    request("/start", {method: "POST", json: {device: $("radio").value, channels: channels()}}));
   $("stop").onclick = () => act($("stop"), "Stopping", async () => {
     for (const r of state.running.filter((x) => LIVE.includes(x.state))) {
       const done = await sdrbox.api(`/api/stations/${encodeURIComponent(r.station)}/stop`, {method: "POST"});

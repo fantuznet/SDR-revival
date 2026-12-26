@@ -1,8 +1,9 @@
-"""Record the clear calls of some DMR channels with one radio, without a gap.
+"""Record the clear calls of some DMR and TETRA channels with one radio, without a gap.
 
 The network monitor looks at a band in blocks and leaves out what it has no time for.
 Speech cannot be read that way, so this job stays on one slice, cuts up to
-MAX_CHANNELS channels out of it, and follows each from burst to burst.
+MAX_CHANNELS channels out of it, and follows each from burst to burst. A TETRA
+carrier is four times as fast as a DMR channel and counts as two.
 
 Every channel must be one the station may listen to (permit.py), when the job starts
 and again for every call that it keeps: when test mode ends, so does the recording.
@@ -17,19 +18,20 @@ import threading
 import time
 from collections.abc import Callable, Iterable, Iterator
 from pathlib import Path
+from typing import NamedTuple
 
 import numpy as np
 
 from .. import fastfft
-from ..units import fmt_hz
-from . import permit, sound, store
-from .dmr import RATE, Channel
+from ..units import fmt_hz, parse_hz
+from . import dmr, permit, sound, store, tetra
+from .dmr import RATE
 
+READERS = {"dmr": dmr.Channel, "tetra": tetra.Channel}
+WEIGHT = {"dmr": 1, "tetra": 2}
 MAX_CHANNELS = 16
 FFT_S = 0.5  # bins of 2 Hz, so that a channel comes out at 48 kS/s from any whole rate
 HOP_S = 0.4
-KEEP_HZ, STOP_HZ = 9_000, 16_000
-CHANNEL_HALF_HZ = 6_250
 STATUS_S = 60.0
 TIDY_S = 600.0
 WAITING = 8  # pieces between the radio and the decoders: 3 s
@@ -39,10 +41,34 @@ class CallsError(ValueError):
     pass
 
 
+class Wanted(NamedTuple):
+    """A channel to follow."""
+
+    hz: float
+    system: str = "dmr"
+
+    @classmethod
+    def parse(cls, text: str) -> Wanted:
+        """438.5125M for DMR, tetra:420.1125M for TETRA."""
+        system, colon, hz = str(text).strip().rpartition(":")
+        system = system.strip().lower() if colon else "dmr"
+        if system not in READERS:
+            raise CallsError(f"{system[:20]}: only dmr and tetra can be recorded")
+        return cls(parse_hz(hz), system)
+
+
+def _mask(reader, m: int, scale: float) -> np.ndarray:
+    """What one channel keeps of the band around it, for bins of 2 Hz."""
+    f = np.abs(np.fft.fftfreq(m, 1 / RATE))
+    fall = np.clip((reader.STOP_HZ - f) / (reader.STOP_HZ - reader.KEEP_HZ), 0, 1)
+    return (np.sin(np.pi / 2 * fall) ** 2 * scale).astype(np.float32)
+
+
 class Channelizer:
     """Cut channels out of a wide stream by overlap-save, HOP_S at a time."""
 
-    def __init__(self, rate: float, offsets: Iterable[float]):
+    def __init__(self, rate: float, channels: Iterable[Wanted], centre_hz: float = 0.0):
+        channels = list(channels)
         self.rate = float(rate)
         self.n = round(rate * FFT_S)
         self.hop = round(rate * HOP_S)
@@ -52,12 +78,14 @@ class Channelizer:
         if rate < RATE:
             raise CallsError(f"the rate must be at least {RATE} S/s")
         self.edge = (self.n - self.hop) // 2
-        self.shifts = [round(o * FFT_S) for o in offsets]
-        if any(abs(o) + CHANNEL_HALF_HZ > rate / 2 for o in offsets):
-            raise CallsError("a channel lies outside what the radio hears at once")
-        f = np.abs(np.fft.fftfreq(self.m, 1 / RATE))
-        fall = np.clip((STOP_HZ - f) / (STOP_HZ - KEEP_HZ), 0, 1)
-        self.mask = (np.sin(np.pi / 2 * fall) ** 2 * (self.m / self.n)).astype(np.float32)
+        self.shifts = [round((c.hz - centre_hz) * FFT_S) for c in channels]
+        for c in channels:
+            if abs(c.hz - centre_hz) + READERS[c.system].HALF_HZ > rate / 2:
+                raise CallsError("a channel lies outside what the radio hears at once")
+        masks = {
+            s: _mask(READERS[s], self.m, self.m / self.n) for s in {c.system for c in channels}
+        }
+        self.masks = [masks[c.system] for c in channels]
         bins = np.fft.ifftshift(np.arange(self.m) - self.m // 2)
         self.picks = [(bins + k) % self.n for k in self.shifts]
         self.reset()
@@ -73,8 +101,8 @@ class Channelizer:
         whole = fastfft.fft(block[None])[0]
         first = self.m * self.edge // self.n
         out = []
-        for k, pick in zip(self.shifts, self.picks, strict=True):
-            y = fastfft.ifft((whole[pick] * self.mask)[None])[0][first : first + self.out_hop]
+        for k, pick, mask in zip(self.shifts, self.picks, self.masks, strict=True):
+            y = fastfft.ifft((whole[pick] * mask)[None])[0][first : first + self.out_hop]
             # Shifting by whole bins starts anew with every block: turn it on.
             turn = np.exp(-2j * np.pi * (k * self.at % self.n) / self.n)
             out.append(y * np.complex64(turn))
@@ -176,14 +204,25 @@ class SoundMaker:
         self.thread.join(timeout)
 
 
-def channels_of(asked: Iterable[float]) -> list[float]:
+def channels_of(asked: Iterable[Wanted]) -> list[Wanted]:
     """A list of channels that one job can follow."""
     channels = list(asked)
-    if not 1 <= len(channels) <= MAX_CHANNELS:
-        raise CallsError(f"name 1 to {MAX_CHANNELS} channels")
-    if len(set(map(round, channels))) != len(channels):
+    if not 1 <= sum(WEIGHT[c.system] for c in channels) <= MAX_CHANNELS:
+        raise CallsError(
+            f"name 1 to {MAX_CHANNELS} channels, of which a TETRA carrier counts as two"
+        )
+    if len({round(c.hz) for c in channels}) != len(channels):
         raise CallsError("a channel is named twice")
     return channels
+
+
+def readers_of(channels: list[Wanted]) -> list:
+    """What follows each. The TETRA carriers tell each other which slots the calls get."""
+    assigned = tetra.Assigned()
+    return [
+        tetra.Channel(c.hz, assigned) if c.system == "tetra" else READERS[c.system]()
+        for c in channels
+    ]
 
 
 class Recorder:
@@ -194,20 +233,21 @@ class Recorder:
         folder: Path,
         rate: float,
         centre_hz: float,
-        channels: list[float],
+        channels: Iterable[Wanted],
         emit: Callable[[dict], None],
         with_sound: bool = True,
         clock: Callable[[], float] = time.time,
     ):
         channels = channels_of(channels)
         self.folder, self.emit, self.clock = Path(folder), emit, clock
-        self.names = channels
-        for hz in channels:
+        self.names = [c.hz for c in channels]
+        self.systems = [c.system for c in channels]
+        for hz in self.names:
             permit.grant(hz, clock())  # raises where it is not allowed
-        self.cutter = Channelizer(rate, [hz - centre_hz for hz in channels])
-        self.channels = [Channel() for _ in channels]
+        self.cutter = Channelizer(rate, channels, centre_hz)
+        self.channels = readers_of(channels)
         self.sounds = None
-        if with_sound and sound.library() is not None:
+        if with_sound and any(sound.installed(system) for system in self.systems):
             self.sounds = SoundMaker(self.folder, emit)
         self.totals = {"kept": 0, "not_allowed": 0}
         self.told = self.tidied = -1e18
@@ -223,7 +263,7 @@ class Recorder:
         self.totals["kept"] += 1
         line = {k: about[k] for k in about.keys() - {"allowed", "until", "version"}}
         line = {"event": "call", **line, "allowed": grant.kind}
-        if self.sounds:
+        if self.sounds and sound.installed(call.system):
             self.sounds.add(line)
         else:
             self.emit(line)
@@ -236,13 +276,16 @@ class Recorder:
                 "t": round(now, 1),
                 "channels": [
                     {
+                        "system": system,
                         "frequency_hz": round(hz),
                         "colour_code": c.colour,
-                        "speech_s": round(c.bursts["speech"] * 0.06, 1),
+                        "speech_s": round(c.bursts["speech"] * store.PIECE_S, 1),
                         "encrypted": s["encrypted"],
                         "unconfirmed": s["unconfirmed"],
                     }
-                    for hz, c, s in zip(self.names, self.channels, stats, strict=True)
+                    for system, hz, c, s in zip(
+                        self.systems, self.names, self.channels, stats, strict=True
+                    )
                 ],
                 **self.totals,
                 "left_out": left_out,

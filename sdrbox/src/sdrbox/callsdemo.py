@@ -14,26 +14,27 @@ from .callchannels import parse_channels
 from .invent import PanelError
 
 HOUR_S = 3600
-# Hz, slot, colour code, seconds ago, length, share of wrong bits, seconds missed, allowed
+# system, Hz, slot, colour code, seconds ago, length, wrong bits, seconds missed, allowed
 CALLS = (
-    (438_512_500, "1", 1, 240, 7.2, 0.0, 0.0, "amateur"),
-    (438_512_500, "1", 1, 255, 11.88, 0.0012, 0.0, "amateur"),
-    (438_512_500, "2", 1, 610, 3.6, 0.0004, 0.0, "amateur"),
-    (451_212_500, "1", 7, 1_830, 21.6, 0.0008, 0.0, "test"),
-    (451_212_500, "1", 7, 1_860, 5.04, 0.0461, 0.54, "test"),
-    (438_712_500, None, 3, 5_400, 14.4, 0.0189, 0.12, "amateur"),
+    ("dmr", 438_512_500, "1", 1, 240, 7.2, 0.0, 0.0, "amateur"),
+    ("dmr", 438_512_500, "1", 1, 255, 11.88, 0.0012, 0.0, "amateur"),
+    ("dmr", 438_512_500, "2", 1, 610, 3.6, 0.0004, 0.0, "amateur"),
+    ("dmr", 451_212_500, "1", 7, 1_830, 21.6, 0.0008, 0.0, "test"),
+    ("dmr", 451_212_500, "1", 7, 1_860, 5.04, 0.0461, 0.54, "test"),
+    ("tetra", 438_900_000, "3", 12, 3_120, 9.36, 0.0031, 0.0, "amateur"),
+    ("dmr", 438_712_500, None, 3, 5_400, 14.4, 0.0189, 0.12, "amateur"),
 )
 WHO = {"amateur": ("", "amateur band"), "test": ("HB9XYZ", "setting up our own repeater")}
 
 
 def call(row: tuple, now: float) -> dict:
-    hz, slot, colour, ago, seconds, errors, missed, kind = row
+    system, hz, slot, colour, ago, seconds, errors, missed, kind = row
     start = now - ago
     day, clock = time.strftime("%Y-%m-%d %H%M%S", time.localtime(start)).split()
     who, reason = WHO[kind]
     return {
         "id": f"{day}/{clock}-{hz / 1e6:.5f}-{slot or 'x'}",
-        "system": "dmr", "frequency_hz": hz, "slot": slot, "colour_code": colour,
+        "system": system, "frequency_hz": hz, "slot": slot, "colour_code": colour,
         "start": start, "seconds": seconds, "missed_s": missed, "error_rate": errors,
         "allowed": {"kind": kind, "who": who, "reason": reason},
         "until": start + 30 * 24 * HOUR_S, "sound": False,
@@ -78,7 +79,7 @@ class Box:
             "allowed": {
                 "amateur_bands": [[144_000_000, 146_000_000], [430_000_000, 440_000_000]],
                 "permanent": None, "test": self.test, "trouble": None, "test_max_hours": 24,
-                "voice_decoder": False,
+                "voice_decoders": {"dmr": False, "tetra": False},
             },
             "calls": self.calls,
         }  # fmt: skip
@@ -88,11 +89,11 @@ def lines(channels: list, now: float, count: int) -> list[dict]:
     """What a recording job prints in its `count`-th minute."""
     channels = parse_channels(channels)
     status = [
-        {"frequency_hz": hz, "colour_code": i + 1, "speech_s": round(18.0 * (count + 1) / (i + 1), 1),
+        {"system": w.system, "frequency_hz": w.hz, "colour_code": i + 1, "speech_s": round(18.0 * (count + 1) / (i + 1), 1),
          "encrypted": i, "unconfirmed": 0}
-        for i, hz in enumerate(channels)
+        for i, w in enumerate(channels)
     ]  # fmt: skip
-    row = (channels[0], "1", 1, 5, 4.32, 0.0006, 0.0, "amateur")
+    row = (channels[0].system, channels[0].hz, "1", 1, 5, 4.32, 0.0006, 0.0, "amateur")
     one = {**call(row, now), "event": "call", "allowed": "amateur"}
     total = {"kept": count + 1, "not_allowed": 0, "left_out": 0}
     return [one, {"event": "calls", "t": now, "channels": status, **total}]

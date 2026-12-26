@@ -13,12 +13,14 @@ def test_record_and_look_at_the_calls(page, server, width):  # noqa: F811
     go(page, "decode")
     show(page, "#calls-card")
     calls = page.locator("#calls-list tr")
-    expect(calls).to_have_count(7)  # the heading and six made-up calls
+    expect(calls).to_have_count(8)  # the heading and seven made-up calls
+    expect(calls.filter(has_text="TETRA")).to_have_count(1)
     good, poor = calls.nth(1), calls.filter(has_text="missing").first
     expect(good.locator(".dot")).to_have_class("dot ok")
     expect(poor.locator(".dot")).to_have_class("dot warn")
     expect(page.locator("#calls-law")).to_contain_text("Telecommunications Act")
-    expect(page.locator("#calls-sound")).to_contain_text("scripts/13-voice-codecs.sh dmr")
+    for system in ("dmr", "tetra"):
+        expect(page.locator("#calls-sound")).to_contain_text(f"13-voice-codecs.sh {system}")
     expect(good.get_by_text("Play")).to_be_disabled()  # nothing makes sound of it here
     page.click("#calls-start")
     expect(page.locator("#calls-error")).to_contain_text("channel")  # none was named
@@ -27,6 +29,14 @@ def test_record_and_look_at_the_calls(page, server, width):  # noqa: F811
     live = page.locator("#calls-live")
     expect(live).to_contain_text(re.compile(r"calls@\S+ · 2 channels · running"), timeout=20000)
     expect(page.locator("#calls-error")).to_be_hidden()
+    expect(live).to_contain_text("DMR 438.51250 MHz", timeout=20000)
+    page.click("#calls-stop")
+    expect(live).to_contain_text("2 channels · stopped", timeout=20000)
+    page.select_option("#calls-system", "tetra")
+    page.fill("#calls-channels", "420.1125M, dmr:420.6M")
+    page.click("#calls-start")
+    expect(live).to_contain_text("TETRA 420.11250 MHz", timeout=20000)
+    expect(live).to_contain_text("DMR 420.60000 MHz")
     page.click("#calls-stop")
     expect(live).to_contain_text("2 channels · stopped", timeout=20000)
     expect(page.locator("#calls-stop")).to_be_disabled()

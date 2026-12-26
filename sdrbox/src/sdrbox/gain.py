@@ -122,7 +122,7 @@ def station_freq(st: Station, config: Any = None) -> float | None:
             slices = netplan.station_slices(st.extra)
             return slices[0].hz if slices else None
         if cmd == "calls":
-            channels = callchannels.parse_channels(st.extra.get("channels"))
+            channels = callchannels.frequencies(st.extra.get("channels"))
             return sum(channels) / len(channels)
         if cmd == "invent":
             name = str(st.extra.get("name"))

@@ -1,10 +1,10 @@
 """Recorded calls on the disk: one folder per day, two or three files per call.
 
     calls/2026-12-26/190233-438.51250-1.json   when, where, how long, how clean, why allowed
-    calls/2026-12-26/190233-438.51250-1.dmr    the speech as received, 28 bytes per 60 ms
+    calls/2026-12-26/190233-438.51250-1.dmr    the speech as received, piece by piece of 60 ms
     calls/2026-12-26/190233-438.51250-1.wav    the sound, once a voice decoder has made it
 
-Every call says until when it is kept. `tidy` deletes what is past that, and the
+A TETRA call has .tetra in place of .dmr. Every call says until when it is kept. `tidy` deletes what is past that, and the
 oldest calls when the folder grows over MAX_BYTES.
 """
 
@@ -19,18 +19,22 @@ import time
 from pathlib import Path
 
 from ..boxpaths import native
-from .dmr import BURST_S, Call
+from . import dmr, tetra
 from .permit import Grant
 
 FOLDER = "calls"
-MAGIC = b"SDRDMR1\n"
-BURST_BYTES = 27
+PIECE_S = 0.06  # of speech, in both systems
+FORMATS = {  # by system: how its files begin, and the bytes of a piece
+    "dmr": (b"SDRDMR1\n", 27),
+    "tetra": (b"SDRTET1\n", tetra.RECORD_BYTES),
+}
+PARTS = (".wav", *(f".{system}" for system in FORMATS), ".json")
 MAX_CALLS = 20_000
 MAX_BYTES = 2 * 1024**3
 MAX_JSON = 4096
 MAX_SPEECH = 1024 * 1024  # about 37 minutes, over the longest piece
 DAY = re.compile(r"\d{4}-\d\d-\d\d")
-NAME = re.compile(r"\d{6}-\d+\.\d{5}-[12x](-\d{1,3})?")
+NAME = re.compile(r"\d{6}-\d+\.\d{5}-[1-4x](-\d{1,3})?")
 
 
 class StoreError(ValueError):
@@ -56,20 +60,23 @@ def _write(path: Path, data: bytes) -> None:
         raise
 
 
-def pack(bursts: list[bytes | None]) -> bytes:
-    empty = bytes(1 + BURST_BYTES)
-    return MAGIC + b"".join(b"\x01" + b if b else empty for b in bursts)
+def pack(bursts: list[bytes | None], system: str = "dmr") -> bytes:
+    """A byte that says whether the piece was heard, and the piece."""
+    magic, size = FORMATS[system]
+    return magic + b"".join(b"\x01" + b if b else bytes(1 + size) for b in bursts)
 
 
-def unpack(data: bytes) -> list[bytes | None]:
-    body = data[len(MAGIC) :]
-    if not data.startswith(MAGIC) or not body or len(body) % (1 + BURST_BYTES):
-        raise StoreError("not a recorded DMR call")
-    step = 1 + BURST_BYTES
+def unpack(data: bytes, system: str = "dmr") -> list[bytes | None]:
+    magic, size = FORMATS[system]
+    body, step = data[len(magic) :], 1 + size
+    if not data.startswith(magic) or not body or len(body) % step:
+        raise StoreError(f"not a recorded {system.upper()} call")
     return [body[i + 1 : i + step] if body[i] else None for i in range(0, len(body), step)]
 
 
-def keep(folder: Path, call: Call, frequency_hz: float, began: float, grant: Grant) -> dict:
+def keep(
+    folder: Path, call: dmr.Call | tetra.Call, frequency_hz: float, began: float, grant: Grant
+) -> dict:
     """Write one call. `began` is the time of its first burst (Unix time)."""
     day, clock = time.strftime("%Y-%m-%d %H%M%S", time.localtime(began)).split()
     home = Path(folder) / day
@@ -83,21 +90,21 @@ def keep(folder: Path, call: Call, frequency_hz: float, began: float, grant: Gra
     about = {
         "version": 1,
         "id": f"{day}/{name}",
-        "system": "dmr",
+        "system": call.system,
         "frequency_hz": round(frequency_hz),
         "slot": call.slot,
         "colour_code": call.colour_code,
         "start": round(began, 2),
         "seconds": call.seconds,
-        "missed_s": round(call.missed * BURST_S, 2),
+        "missed_s": round(call.missed * PIECE_S, 2),
         "error_rate": round(call.error_rate, 4),
         "confirmed_clear": call.confirmed,
-        "thrown_away_s": round(call.unconfirmed * BURST_S, 2),
+        "thrown_away_s": round(call.unconfirmed * PIECE_S, 2),
         "goes_on": call.more,
         "allowed": {"kind": grant.kind, "who": grant.who, "reason": grant.reason},
         "until": round(began + grant.keep_s),
     }
-    _write(home / f"{name}.dmr", pack(call.bursts))
+    _write(home / f"{name}.{call.system}", pack(call.bursts, call.system))
     _write(home / f"{name}.json", json.dumps(about, ensure_ascii=False).encode())
     return about
 
@@ -119,18 +126,18 @@ def read(path: Path) -> dict | None:
         with path.open("rb") as fh:
             raw = fh.read(MAX_JSON + 1)
         about = json.loads(raw) if len(raw) <= MAX_JSON else None
-        float(about["until"]), float(about["start"]), about["id"]
+        float(about["until"]), float(about["start"]), about["id"], FORMATS[about["system"]]
     except (OSError, ValueError, TypeError, KeyError):
         return None
     return {**about, "sound": path.with_suffix(".wav").is_file()}
 
 
-def speech(path: Path) -> list[bytes | None]:
-    with path.with_suffix(".dmr").open("rb") as fh:
+def speech(path: Path, system: str = "dmr") -> list[bytes | None]:
+    with path.with_suffix(f".{system}").open("rb") as fh:
         data = fh.read(MAX_SPEECH + 1)
     if len(data) > MAX_SPEECH:
         raise StoreError("this call is too long")
-    return unpack(data)
+    return unpack(data, system)
 
 
 def paths(folder: Path) -> list[Path]:
@@ -165,13 +172,13 @@ def totals(folder: Path) -> dict:
 
 def delete(path: Path) -> None:
     """The .json goes last: while it is there, the call can be deleted again."""
-    for suffix in (".wav", ".dmr", ".json"):
+    for suffix in PARTS:
         path.with_suffix(suffix).unlink(missing_ok=True)
 
 
 def _size(path: Path) -> int:
     total = 0
-    for suffix in (".wav", ".dmr", ".json"):
+    for suffix in PARTS:
         with contextlib.suppress(OSError):
             total += path.with_suffix(suffix).stat().st_size
     return total

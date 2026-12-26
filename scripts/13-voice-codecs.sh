@@ -1,18 +1,22 @@
 #!/usr/bin/env bash
-# The voice decoder that turns recorded clear DMR calls into sound
-# (docs/clear-traffic.md). It is not part of the SDR box: this script gets its
-# source and builds it here, once you have read who may use it. Without it
-# calls are still recorded and measured, only not heard.
+# The voice decoders that turn recorded clear DMR and TETRA calls into sound
+# (docs/clear-traffic.md). They are not part of the SDR box: this script gets
+# their source and builds them here, once you have read who may use them.
+# Without them calls are still recorded and measured, only not heard.
 #
 # DMR speaks AMBE+2, a speech code of Digital Voice Systems, Inc. The decoder is
 # mbelib (ISC licence), which says of itself that it may need a patent licence.
+# TETRA speaks a code of its own. ETSI publishes a decoder with the standard
+# EN 300 395-2 and keeps the copyright, so nobody may pass it on.
 #
-# Usage: sudo ./13-voice-codecs.sh dmr [--yes] [--dry-run]
+# Usage: sudo ./13-voice-codecs.sh dmr|tetra [--yes] [--dry-run] [--zip FILE]
 #        sudo ./13-voice-codecs.sh remove
 #   dmr         build mbelib for DMR, for sdrdsp alone
-#   remove      delete it again
-#   --yes       you have read the note about patents and may use the decoder
+#   tetra       build ETSI's speech decoder for TETRA, for sdrdsp alone
+#   remove      delete both again
+#   --yes       you have read the note and may use the decoder
 #   --dry-run   print what would be done and change nothing
+#   --zip FILE  with tetra: ETSI's file en_30039502v010301p0.zip, already downloaded
 set -euo pipefail
 cd "$(dirname "$(readlink -f "$0")")" || exit 1
 # shellcheck source=lib.sh
@@ -20,34 +24,43 @@ source ./lib.sh
 
 MBELIB_URL="https://github.com/szechyjs/mbelib"
 MBELIB_COMMIT="9a04ed5c78176a9965f3d43f7aa1b1f5330e771f"  # 1.3.0, 2019-05-28
-# Not on the library path: nothing but sdrdsp/calls/sound.py finds it by itself.
+ETSI_URL="https://www.etsi.org/deliver/etsi_en/300300_300399/30039502/01.03.01_60/en_30039502v010301p0.zip"
+ETSI_MD5="a8115fe68ef8f8cc466f4192572a1e3e"  # as osmo-tetra names it
+# Not on the library path: nothing but sdrdsp/calls/sound.py finds them by itself.
 HOME_DIR="${SDRDSP_VOICE_CODECS:-/usr/local/lib/sdr-box-codecs}"
-BUILD_DEPS=(ca-certificates git build-essential cmake)
+HARDEN="-O2 -fstack-protector-strong -U_FORTIFY_SOURCE -D_FORTIFY_SOURCE=2"
 
 usage() { sed -n '2,/^set -euo/p' "$(basename "$0")" | sed '$d; s/^# \{0,1\}//'; }
 
-what=""; yes=0; dry=0
-for a in "$@"; do
-  case "$a" in
-    dmr|remove) [[ -z $what ]] || die "Name one of dmr and remove"; what=$a ;;
+what=""; yes=0; dry=0; zip=""
+while (($#)); do
+  case "$1" in
+    dmr|tetra|remove) [[ -z $what ]] || die "Name one of dmr, tetra and remove"; what=$1 ;;
     --yes) yes=1 ;;
     --dry-run) dry=1 ;;
+    --zip) [[ -r ${2:-} ]] || die "--zip: cannot read ${2:-the file}"; zip=$(readlink -f "$2"); shift ;;
     -h|--help) usage; exit 0 ;;
-    *) die "Unknown option $a (see --help)" ;;
+    *) die "Unknown option $1 (see --help)" ;;
   esac
+  shift
 done
 [[ -n $what ]] || { usage; exit 2; }
 
+FILES=(libmbe.so mbelib.version mbelib.COPYRIGHT tetra-sdecoder tetra-sdecoder.version)
 if [[ $what == remove ]]; then
-  [[ $dry == 1 ]] && { echo "rm $HOME_DIR/libmbe.so and its notes"; exit 0; }
+  [[ $dry == 1 ]] && { echo "rm the voice decoders in $HOME_DIR"; exit 0; }
   need_root
-  rm -f "$HOME_DIR/libmbe.so" "$HOME_DIR/mbelib.version" "$HOME_DIR/mbelib.COPYRIGHT"
+  for f in "${FILES[@]}"; do rm -f "$HOME_DIR/$f"; done
   if [[ -d $HOME_DIR ]]; then rmdir --ignore-fail-on-non-empty "$HOME_DIR"; fi
-  ok "The voice decoder is gone. Recorded calls and their WAV files stay."
+  ok "The voice decoders are gone. Recorded calls and their WAV files stay."
   exit 0
 fi
 
-cat <<'NOTE'
+if [[ $what == dmr ]]; then
+  name="mbelib 1.3.0"; result="libmbe.so"; note="mbelib"; version=$MBELIB_COMMIT
+  source="$name ($MBELIB_COMMIT) from $MBELIB_URL"
+  needs=(ca-certificates git build-essential cmake)
+  cat <<'NOTE'
 About patents
   AMBE+2 is a speech code of Digital Voice Systems, Inc. (DVSI). As far as
   Google Patents shows, the European patent on the rate that DMR uses
@@ -57,11 +70,26 @@ About patents
   This is no legal advice. What you may listen to is another question:
   docs/clear-traffic.md.
 NOTE
+else
+  name="ETSI's TETRA speech decoder"; result="tetra-sdecoder"; note="tetra-sdecoder"
+  version=$ETSI_MD5
+  source="$name (md5 $ETSI_MD5) from ${zip:-$ETSI_URL}"
+  needs=(ca-certificates curl unzip build-essential)
+  cat <<'NOTE'
+About the copyright
+  ETSI publishes this code, from 1995, as part of the standard EN 300 395-2 and
+  keeps the copyright. The file comes with no licence of its own: use what is
+  built here on this box, and do not pass on the code or the program. Patents
+  that their owners declared for TETRA are in ETSI's list SR 000 314.
+  This is no legal advice. What you may listen to is another question:
+  docs/clear-traffic.md.
+NOTE
+fi
 
 if [[ $dry == 1 ]]; then
   info "Dry run: nothing is changed"
-  echo "apt-get install ${BUILD_DEPS[*]}"
-  echo "mbelib 1.3.0 ($MBELIB_COMMIT) from $MBELIB_URL -> $HOME_DIR/libmbe.so"
+  echo "apt-get install ${needs[*]}"
+  echo "$source -> $HOME_DIR/$result"
   exit 0
 fi
 if [[ $yes == 0 ]]; then
@@ -71,13 +99,13 @@ if [[ $yes == 0 ]]; then
 fi
 need_root
 
-if [[ -f $HOME_DIR/libmbe.so && $(cat "$HOME_DIR/mbelib.version" 2>/dev/null) == "$MBELIB_COMMIT" ]]; then
-  ok "mbelib 1.3.0 is already there: $HOME_DIR/libmbe.so"
+if [[ -f $HOME_DIR/$result && $(cat "$HOME_DIR/$note.version" 2>/dev/null) == "$version" ]]; then
+  ok "$name is already there: $HOME_DIR/$result"
   exit 0
 fi
 
 missing=()
-for p in "${BUILD_DEPS[@]}"; do
+for p in "${needs[@]}"; do
   state=$(dpkg-query -W -f '${Status}' "$p" 2>/dev/null || true)
   [[ $state == "install ok installed" ]] || missing+=("$p")
 done
@@ -89,26 +117,47 @@ fi
 
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
-info "Building mbelib 1.3.0"
-git init -q "$tmp/src"
-git -C "$tmp/src" fetch -q --depth 1 "$MBELIB_URL" "$MBELIB_COMMIT"
-git -C "$tmp/src" checkout -q FETCH_HEAD
-got=$(git -C "$tmp/src" rev-parse HEAD)
-[[ $got == "$MBELIB_COMMIT" ]] || die "mbelib is $got, expected $MBELIB_COMMIT; not building"
-# Its CMake file is from before CMake 3.5, which newer versions refuse without the last line.
-if ! {
-  cmake -S "$tmp/src" -B "$tmp/build" -DCMAKE_BUILD_TYPE=Release \
-    -DCMAKE_C_FLAGS="-O2 -fstack-protector-strong -U_FORTIFY_SOURCE -D_FORTIFY_SOURCE=2" \
-    -DDISABLE_TEST=ON -DCMAKE_POLICY_VERSION_MINIMUM=3.5 &&
-    cmake --build "$tmp/build" -j"$(nproc)" --target mbe-shared
-} >"$tmp/build.log" 2>&1; then
-  tail -n 40 "$tmp/build.log"
-  die "mbelib could not be built"
-fi
 
-install -d -m 0755 "$HOME_DIR"
-install -m 0644 "$(readlink -f "$tmp/build/libmbe.so")" "$HOME_DIR/libmbe.so"
-install -m 0644 "$tmp/src/COPYRIGHT" "$HOME_DIR/mbelib.COPYRIGHT"
-echo "$MBELIB_COMMIT" >"$HOME_DIR/mbelib.version"
-chmod 0644 "$HOME_DIR/mbelib.version"
-ok "Clear DMR calls can be turned into sound now: $HOME_DIR/libmbe.so"
+failed() {
+  tail -n 40 "$tmp/build.log"
+  die "$name could not be built"
+}
+
+build_dmr() {
+  git init -q "$tmp/src"
+  git -C "$tmp/src" fetch -q --depth 1 "$MBELIB_URL" "$MBELIB_COMMIT"
+  git -C "$tmp/src" checkout -q FETCH_HEAD
+  got=$(git -C "$tmp/src" rev-parse HEAD)
+  [[ $got == "$MBELIB_COMMIT" ]] || die "mbelib is $got, expected $MBELIB_COMMIT; not building"
+  # Its CMake file is from before CMake 3.5, which newer versions refuse without the last line.
+  {
+    cmake -S "$tmp/src" -B "$tmp/build" -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_FLAGS="$HARDEN" \
+      -DDISABLE_TEST=ON -DCMAKE_POLICY_VERSION_MINIMUM=3.5 &&
+      cmake --build "$tmp/build" -j"$(nproc)" --target mbe-shared
+  } >"$tmp/build.log" 2>&1 || failed
+  install -d -m 0755 "$HOME_DIR"
+  install -m 0644 "$(readlink -f "$tmp/build/libmbe.so")" "$HOME_DIR/libmbe.so"
+  install -m 0644 "$tmp/src/COPYRIGHT" "$HOME_DIR/mbelib.COPYRIGHT"
+}
+
+build_tetra() {
+  if [[ -z $zip ]]; then
+    zip="$tmp/etsi.zip"
+    curl --fail --location --silent --show-error --retry 3 --max-time 300 -o "$zip" "$ETSI_URL" ||
+      die "Could not get $ETSI_URL. Download it on another computer and name it with --zip"
+  fi
+  echo "$ETSI_MD5  $zip" | md5sum --check --status || die "$zip is not the file it should be; not building"
+  unzip -q -LL "$zip" -d "$tmp/src"  # its names are in capitals, those in its code are not
+  # Written when a long had 32 bits and C had no round() of its own.
+  sed -i -E 's/^(typedef[[:space:]]+)long([[:space:]]+Word32;)/\1int\2/' "$tmp"/src/c-code/*.h
+  make -C "$tmp/src/c-code" CC="gcc -std=gnu89 -w -fno-builtin -Dround=etsi_round" \
+    CFLAGS="-I. $HARDEN" sdecoder >"$tmp/build.log" 2>&1 || failed
+  install -d -m 0755 "$HOME_DIR"
+  install -m 0755 "$tmp/src/c-code/sdecoder" "$HOME_DIR/tetra-sdecoder"
+}
+
+info "Building $name"
+"build_$what"
+echo "$version" >"$HOME_DIR/$note.version"
+chmod 0644 "$HOME_DIR/$note.version"
+ok "Clear ${what^^} calls can be turned into sound now: $HOME_DIR/$result"

@@ -104,6 +104,7 @@ class Call:
     confirmed: int  # link controls that said "clear"
     unconfirmed: int = 0  # bursts at its end that were thrown away, for want of such a word
     more: bool = False  # it was too long for one piece and goes on in another one
+    system: str = "dmr"
 
     @property
     def seconds(self) -> float:
@@ -236,6 +237,8 @@ class _Slot:
 
 class Channel:
     """One DMR channel. Give it IQ at 48 kS/s with push(), and take finished calls."""
+
+    KEEP_HZ, STOP_HZ, HALF_HZ = 9_000, 16_000, 6_250  # what it needs of the band around it
 
     def __init__(self):
         self.iq = np.zeros(0, np.complex64)

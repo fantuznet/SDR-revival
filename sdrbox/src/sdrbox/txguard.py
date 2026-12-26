@@ -118,7 +118,7 @@ def station_ranges(st: Station, config: Config) -> list[tuple[int, int]] | None:
         from . import callchannels, netplan
 
         half = int(st.rate or max(netplan.RATES.values()))  # it tunes anywhere among them
-        channels = callchannels.parse_channels(st.extra.get("channels"))
+        channels = callchannels.frequencies(st.extra.get("channels"))
         return [(min(channels) - half, max(channels) + half)]
     center = st.freq
     rate = st.rate

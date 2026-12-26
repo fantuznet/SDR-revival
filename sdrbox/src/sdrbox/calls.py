@@ -1,7 +1,7 @@
-"""Clear calls: record the DMR calls that are not encrypted, and hear them.
+"""Clear calls: record the DMR and TETRA calls that are not encrypted, and hear them.
 
 A radio runs `sdrdsp calls live` as a quick station "calls@<radio>" and follows up
-to 16 channels of one band slice. What it keeps lies in calls/ of the data folder,
+to 16 channels of one band slice (a TETRA carrier counts as two). What it keeps lies in calls/ of the data folder,
 and `sdrdsp calls` alone decides what that is: encrypted calls never, and outside
 the amateur bands only while test mode or the permanent switch opens them
 (docs/clear-traffic.md). This module starts and shows, it opens nothing itself:
@@ -18,7 +18,7 @@ the amateur bands only while test mode or the permanent switch opens them
     GET  /api/calls/sound/<day>/<name> the WAV file; POST makes it first
     POST /api/calls/delete             {"ids": ["<day>/<name>", ...]}
 
-    calls: {device: rtl, run: sdrdsp, command: calls, channels: [438.5125M, 438.7M]}
+    calls: {device: rtl, run: sdrdsp, command: calls, channels: [438.5125M, tetra:438.7M]}
 """
 
 from __future__ import annotations
@@ -32,7 +32,7 @@ from pathlib import Path
 from typing import Any
 
 from . import boxconf, callsdemo, capabilities, fileio, location, oscompat
-from .callchannels import NAME, CallsError, folder, parse_channels
+from .callchannels import NAME, CallsError, folder, frequencies, parse_channels
 from .config import Station
 from .extensions import Extension
 from .invent import PanelError, Slot, sdrdsp_json
@@ -43,10 +43,10 @@ from .tetra import region_notes
 FRESH_S = 10.0  # the list is read again after this, or when a new call was kept
 SHOWN = 200
 MAX_ABOUT = 4096
-CALL_ID = re.compile(r"\d{4}-\d\d-\d\d/\d{6}-\d+\.\d{5}-[12x](-\d{1,3})?")
+CALL_ID = re.compile(r"\d{4}-\d\d-\d\d/\d{6}-\d+\.\d{5}-[1-4x](-\d{1,3})?")
 AMATEUR = "amateur"
 FEATURE = capabilities.Feature(
-    NAME, "Record clear calls (DMR)", "Record", "sdrdsp", fields={"command": NAME}, sdrdsp=True
+    NAME, "Record clear calls (DMR, TETRA)", "Record", "sdrdsp", fields={"command": NAME}, sdrdsp=True
 )
 NO_LOGIN = (
     "This needs a dashboard with a login: anybody who reaches this one could use it. "
@@ -171,7 +171,7 @@ class Calls(Extension):
         out = []
         for name, st in {**m.config.stations, **getattr(m, "quick", {})}.items():
             if st.run == "sdrdsp" and (st.extra or {}).get("command") == NAME:
-                channels = parse_channels(st.extra.get("channels"))
+                channels = [str(c) for c in parse_channels(st.extra.get("channels"))]
                 state = jobs[name].state if name in jobs else "stopped"
                 out.append(
                     {"station": name, "device": st.device, "channels": channels, "state": state}
@@ -205,12 +205,12 @@ class Calls(Extension):
     # -- doing ---------------------------------------------------------------------------
 
     def start_job(self, device: str, asked: Any) -> dict:
-        channels = parse_channels(asked)
+        channels = [str(c) for c in parse_channels(asked)]
         if why := capabilities.why_not(self.manager, device, FEATURE):
             raise CallsError(f"{device}: {why}")
         if not self.demo:  # permission, radio and width, in words, before a radio is taken
             driver = self.manager.resolved[device].device.driver
-            self.ask(["live", driver, "--check", *(f"--freq={hz}" for hz in channels)])
+            self.ask(["live", driver, "--check", *(f"--freq={c}" for c in channels)])
         st = Station(
             station_name(device),
             device,
@@ -227,7 +227,7 @@ class Calls(Extension):
             raise CallsError("say who answers for it and why")
         if isinstance(hours, bool) or not isinstance(hours, int | float):
             raise CallsError("hours is a number")
-        channels = parse_channels(body.get("channels"), at_least=0)
+        channels = frequencies(body.get("channels"), at_least=0)
         argv = ["test", "start", f"--who={who}", f"--reason={reason}", f"--hours={hours:g}"]
         out = self.ask([*argv, *(f"--freq={hz}" for hz in channels)])
         self.forget()

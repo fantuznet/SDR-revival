@@ -19,7 +19,7 @@
 A yes here is not a permission by law. In many countries listening to company and
 public-service radio is an offence even where it is not encrypted, so the box asks
 for a name and a reason and says so where the switch is. Encrypted calls are
-thrown away in every case (dmr.py).
+thrown away in every case (dmr.py, tetra.py).
 """
 
 from __future__ import annotations

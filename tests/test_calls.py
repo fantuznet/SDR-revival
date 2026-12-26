@@ -367,7 +367,8 @@ def test_other_files_in_the_folder_are_left_alone(tmp_path):
 
 
 def test_a_file_that_is_no_call(tmp_path):
-    for data in (b"", store.MAGIC, store.MAGIC + b"\x01" * 27, b"RIFF" + b"\x00" * 60):
+    magic = store.FORMATS["dmr"][0]
+    for data in (b"", magic, magic + b"\x01" * 27, b"RIFF" + b"\x00" * 60):
         with pytest.raises(store.StoreError):
             store.unpack(data)
 
@@ -378,7 +379,7 @@ def test_a_file_that_is_no_call(tmp_path):
 @pytest.mark.parametrize("rate", [48_000, 1.024e6, 2.5e6, 2.4e6])
 def test_channels_come_out_without_a_seam(rate):
     offsets = [0.0] if rate == 48_000 else [-203_125.0, 0.0, 318_750.0]
-    cutter = live.Channelizer(rate, offsets)
+    cutter = live.Channelizer(rate, map(live.Wanted, offsets))
     n = 4 * cutter.hop
     t = np.arange(n) / rate
     x = sum(np.exp(2j * np.pi * (o + 1_200) * t) for o in offsets).astype(np.complex64)
@@ -392,9 +393,9 @@ def test_channels_come_out_without_a_seam(rate):
 
 def test_channels_that_cannot_be_cut():
     with pytest.raises(live.CallsError, match="outside"):
-        live.Channelizer(1e6, [499_000])
+        live.Channelizer(1e6, [live.Wanted(499_000)])
     with pytest.raises(live.CallsError, match="multiple of 20"):
-        live.Channelizer(1_000_001, [0])
+        live.Channelizer(1_000_001, [live.Wanted(0)])
     with pytest.raises(live.CallsError, match="more than the radio"):
         live.middle([438e6, 439e6], 1e6)
     at = live.middle([438.5e6, 438.6e6, 438.55e6], 1e6)
@@ -419,7 +420,8 @@ def wide():
 
 
 def _recorder(folder, lines, channels=(HZ, 438.7e6), centre=CENTRE, **more):
-    return live.Recorder(folder, RATE, centre, list(channels), lines.append, **more)
+    wanted = [live.Wanted(hz) for hz in channels]
+    return live.Recorder(folder, RATE, centre, wanted, lines.append, **more)
 
 
 def test_two_channels_of_a_wide_signal(tmp_path, wide):
@@ -627,7 +629,7 @@ def test_from_the_antenna_to_a_wav_file(tmp_path, monkeypatch):
     ch = synth.Channel(HZ, 1, ("voice", "encrypted"), fid=0x10, speech=ambe_frames.vowel(50))
     x = synth.scene([ch], HZ + 1e5, 250e3, 5, 20, 5)
     lines = []
-    job = live.Recorder(tmp_path, 250e3, HZ + 1e5, [HZ], lines.append)
+    job = live.Recorder(tmp_path, 250e3, HZ + 1e5, [live.Wanted(HZ)], lines.append)
     job.run(live.pieces_of(x, job.cutter.hop, 1_800_000_000.0))
     calls = [c for c in lines if c["event"] == "call"]
     assert len(calls) >= 2 and all(c["bad_frames"] == 0 for c in calls)
@@ -742,7 +744,11 @@ def _run(capsys, *argv):
 def test_command_line(tmp_path, capsys, wide):
     assert _run(capsys, "demo")[1]["ok"]
     code, got = _run(capsys, "allowed")
-    assert code == 0 and got["voice_decoder"] is False and got["test"] is None
+    assert (
+        code == 0
+        and got["voice_decoders"] == {"dmr": False, "tetra": False}
+        and got["test"] is None
+    )
     meta = sigmf_io.write_samples(tmp_path / "rec", wide, RATE, CENTRE)
     out = tmp_path / "kept"
     code, got = _run(capsys, "read", meta, "--freq", "438.5125M", "--folder", out)

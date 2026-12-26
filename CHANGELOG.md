@@ -13,6 +13,17 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 ### Added
 
+- **Clear TETRA calls can be recorded too** (`sdrdsp calls live RADIO --freq tetra:438.9M`,
+  [docs/clear-traffic.md](docs/clear-traffic.md)), in the same job as DMR channels, with the
+  same permissions and in the same panel:
+  - a call is kept only when the network's own messages say that it is clear, on the air and
+    from radio to radio. One sign of encryption throws it away, and so does silence about it
+  - `scripts/13-voice-codecs.sh tetra` builds ETSI's speech decoder on the box, for those who
+    may use it. It is not part of the box
+
+  Tested on made-up signals, against osmo-tetra and against ETSI's own speech and channel
+  coder. No call from the air has been recorded yet:
+  [#443](https://github.com/fantuznet/SDR-revival/issues/443).
 - **Clear DMR calls can be recorded and turned into sound** (`sdrdsp calls`,
   [docs/clear-traffic.md](docs/clear-traffic.md)). Up to 16 channels in one slice of the
   band, without a gap, with the share of wrong bits of every call:
@@ -22,7 +33,6 @@ cut one: [docs/releasing.md](docs/releasing.md).
   - an encrypted call is never kept, in any mode, and there is no decryption
   - the voice decoder is not part of the box. `scripts/13-voice-codecs.sh dmr` builds it for
     those who may use one. Without it calls are recorded and measured all the same
-
   - a **Clear calls** panel on the Decoders page records, plays and deletes calls, and switches
     test mode on. Test mode, and playing calls from outside the amateur bands, need a dashboard
     with a login. `command: calls` in the stations file does the same after every start

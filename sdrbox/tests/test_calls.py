@@ -95,14 +95,16 @@ def test_the_panel_of_the_demo(demo):
 
 
 def test_a_radio_records(demo):
-    r = demo.post("/api/calls/start", json={"device": "rtl-3", "channels": "438.5125M, 438.7M"})
+    r = demo.post(
+        "/api/calls/start", json={"device": "rtl-3", "channels": "438.5125M, tetra:438.7M"}
+    )
     assert r.status_code == 200, r.text
     st = demo.manager.quick["calls@rtl-3"]
-    assert st.extra == {"command": "calls", "channels": [HOME, 438_700_000]}
+    assert st.extra == {"command": "calls", "channels": [str(HOME), "tetra:438700000"]}
     assert demo.ext.status() == {"recording": ["calls@rtl-3"]}
     wait_for(lambda: demo.ext.latest.get("calls@rtl-3"))
     got = demo.get("/api/calls").json()
-    assert got["running"][0]["channels"] == [HOME, 438_700_000]
+    assert got["running"][0]["channels"] == [str(HOME), "tetra:438700000"]
     said = got["latest"]["calls@rtl-3"]["channels"]
     assert [c["frequency_hz"] for c in said] == [HOME, 438_700_000] and said[1]["encrypted"] == 1
     assert demo.post("/api/stations/calls@rtl-3/stop").status_code == 200
@@ -117,6 +119,8 @@ def test_a_radio_records(demo):
         ({"device": "rtl-3", "channels": "438.5M, somewhere"}, 422),
         ({"device": "rtl-3", "channels": "5G"}, 422),
         ({"device": "rtl-3", "channels": ["438.5M"] * 17}, 422),
+        ({"device": "rtl-3", "channels": "p25:438.5M"}, 422),
+        ({"device": "rtl-3", "channels": [f"tetra:{430 + i / 10}M" for i in range(9)]}, 422),
         ({"device": "rtl-3", "channels": {"a": 1}}, 422),
         ({"device": "rtl-3"}, 422),
     ],
@@ -236,12 +240,12 @@ def _station(**extra):
 def test_the_command_line(example_config_path, tmp_path):
     conf = cfg.load(example_config_path)
     dev = Device.from_kwargs(next(d for d in DEMO_DEVICES if d["driver"] == "rtlsdr"))
-    st = _station(channels=["438.5125M", "438.7M"])
+    st = _station(channels=["438.5125M", "Tetra: 438.7M"])
     argv = build(st, dev, conf.devices["rtl-3"], Settings(data_dir=tmp_path))
     at = argv.index("calls")
     assert argv[at + 1] == "live" and "--leased" in argv
     assert argv[argv.index("--folder") + 1] == str(callchannels.folder(tmp_path))
-    assert argv[-4:] == ["--freq", str(HOME), "--freq", "438700000"]
+    assert argv[-4:] == ["--freq", str(HOME), "--freq", "tetra:438700000"]
     ((low, high),) = station_ranges(st, conf)
     assert low <= HOME - 2.4e6 and high >= 438_700_000 + 2.4e6
     assert gain.station_freq(st) == (HOME + 438_700_000) / 2

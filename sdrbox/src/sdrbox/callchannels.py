@@ -4,40 +4,62 @@ from __future__ import annotations
 
 import re
 from pathlib import Path
-from typing import Any
+from typing import Any, NamedTuple
 
 from .units import parse_freq
 
 NAME = "calls"
-MAX_CHANNELS = 16  # sdrdsp/calls/live.py
-DMR_RANGE = (30e6, 1e9)
+WEIGHT = {"dmr": 1, "tetra": 2}  # as in sdrdsp/calls/live.py, with MAX_CHANNELS
+MAX_CHANNELS = 16
+RANGE = (30e6, 1e9)
 
 
 class CallsError(ValueError):
     pass
 
 
-def parse_channels(value: Any, at_least: int = 1) -> list[int]:
-    """'438.5125M, 438.7M' or a list of frequencies, for `command: calls` and the panel."""
+class Wanted(NamedTuple):
+    """A channel, as `sdrdsp calls live --freq` names it."""
+
+    hz: int
+    system: str = "dmr"
+
+    def __str__(self) -> str:
+        return str(self.hz) if self.system == "dmr" else f"{self.system}:{self.hz}"
+
+
+def _wanted(item: Any) -> Wanted:
+    system, colon, hz = str(item).strip().rpartition(":")
+    system = system.strip().lower() if colon else "dmr"
+    if system not in WEIGHT:
+        raise CallsError("channels: use 438.5125M for DMR and tetra:420.1125M for TETRA")
+    try:
+        if not isinstance(item, str | int | float) or len(str(item)) > 32:
+            raise ValueError
+        found = parse_freq(hz if colon else item)
+    except (ValueError, OverflowError):
+        raise CallsError("channels: use frequencies such as 438.5125M") from None
+    if not RANGE[0] <= found <= RANGE[1]:
+        raise CallsError("DMR and TETRA live between 30 MHz and 1 GHz")
+    return Wanted(found, system)
+
+
+def parse_channels(value: Any, at_least: int = 1) -> list[Wanted]:
+    """'438.5125M, tetra:420.1125M' or a list of them, for `command: calls` and the panel."""
     if isinstance(value, str) and len(value) <= 1024:
         value = [part for part in re.split(r"[,;\n]+", value) if part.strip()]
     if value is None:
         value = []
     if not isinstance(value, list) or not at_least <= len(value) <= MAX_CHANNELS:
         raise CallsError(f"channels: name {at_least} to {MAX_CHANNELS} frequencies")
-    out = []
-    for item in value:
-        try:
-            if not isinstance(item, str | int | float) or len(str(item)) > 32:
-                raise ValueError
-            hz = parse_freq(item)
-        except (ValueError, OverflowError):
-            raise CallsError("channels: use frequencies such as 438.5125M") from None
-        if not DMR_RANGE[0] <= hz <= DMR_RANGE[1]:
-            raise CallsError("DMR lives between 30 MHz and 1 GHz")
-        if hz not in out:
-            out.append(hz)
-    return out
+    out = {w.hz: w for w in map(_wanted, value)}
+    if sum(WEIGHT[w.system] for w in out.values()) > MAX_CHANNELS:
+        raise CallsError(f"channels: a TETRA carrier counts as two, and {MAX_CHANNELS} is the most")
+    return list(out.values())
+
+
+def frequencies(value: Any, at_least: int = 1) -> list[int]:
+    return [w.hz for w in parse_channels(value, at_least)]
 
 
 def folder(data_dir: Path) -> Path:

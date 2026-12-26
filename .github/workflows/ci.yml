@@ -449,7 +449,9 @@ jobs:
   tetra-reference:
     # The TETRA monitor's encoder against an independent decoder: osmo-tetra's
     # tetra-rx (pinned commit, built here) reads sdrdsp's synthetic TETRA bit
-    # stream and must agree on the network, SYSINFO and encryption modes.
+    # stream and must agree on the network, SYSINFO and encryption modes, and
+    # find the same speech as the call recorder. scripts/13-voice-codecs.sh
+    # builds ETSI's speech decoder, which must agree with the recorder too.
     name: TETRA vs osmo-tetra (${{ matrix.image }})
     strategy:
       fail-fast: false
@@ -465,7 +467,7 @@ jobs:
           persist-credentials: false
       - name: Harden against mirror and registry outages
         uses: ./.github/actions/harden
-      - name: Build tetra-rx and compare
+      - name: Build tetra-rx and ETSI's speech code, and compare
         run: scripts/ci/tetra-reference.sh
 
   dmr-reference:

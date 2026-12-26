@@ -1,7 +1,8 @@
-"""`sdrdsp calls`: record clear DMR calls and turn them into sound.
+"""`sdrdsp calls`: record clear DMR and TETRA calls and turn them into sound.
 
     python3 -m sdrdsp calls allowed                          # what may be opened here, and why
     python3 -m sdrdsp calls live rtlsdr --freq 438.5125M     # record with a radio
+    python3 -m sdrdsp calls live airspy --freq tetra:420.1125M --freq tetra:420.6M
     python3 -m sdrdsp calls read rec.sigmf-meta --freq 438.5125M   # from a recording
     python3 -m sdrdsp calls list                             # the calls that are kept
     python3 -m sdrdsp calls sound 2026-12-26/190233-438.51250-1    # make a WAV file
@@ -32,7 +33,7 @@ MAX_RECORDING_S = 600.0
 def add_parser(sub) -> None:
     p = sub.add_parser(
         "calls",
-        help="record clear DMR calls and turn them into sound",
+        help="record clear DMR and TETRA calls and turn them into sound",
         description=__doc__,
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
@@ -54,7 +55,12 @@ def add_parser(sub) -> None:
     rd = actions.add_parser("read", help="find the calls in a recording")
     rd.add_argument("recording", help="SigMF .sigmf-meta")
     for q in (lv, rd):
-        q.add_argument("--freq", action="append", required=True, help="a channel, up to 16 of them")
+        q.add_argument(
+            "--freq",
+            action="append",
+            required=True,
+            help="a DMR channel, or tetra:420.1125M for a TETRA carrier; up to 16, TETRA counts double",
+        )
         q.add_argument("--no-sound", action="store_true", help="keep the speech code, make no WAV")
     ls = actions.add_parser("list", help="the calls that are kept, the newest first")
     ls.add_argument("--limit", type=int, default=200)
@@ -90,18 +96,20 @@ def _prepare(args) -> tuple:
     from ..inventions import live as radios
     from . import live, permit
 
-    channels = live.channels_of(parse_hz(f) for f in args.freq)
-    for hz in channels:
-        permit.grant(hz)
+    channels = live.channels_of(live.Wanted.parse(f) for f in args.freq)
+    for wanted in channels:
+        permit.grant(wanted.hz)
     spec = parse_spec(args.radio)
     if spec.kind == "file":
         raise ValueError("use `sdrdsp calls read` for a recording")
     hw = radios._hw(args)
     hw["rate"] = parse_hz(args.rate) if args.rate else radios.pick_rate(spec.kind, 1e6)
-    centre = live.middle(channels, hw["rate"])
-    if why := radios.radio_check("dmr", spec.kind, hw["upconverter"], hw["settings"], centre):
+    centre = live.middle([c.hz for c in channels], hw["rate"])
+    if why := radios.radio_check(
+        channels[0].system, spec.kind, hw["upconverter"], hw["settings"], centre
+    ):
         raise ValueError(why)
-    live.Channelizer(hw["rate"], [hz - centre for hz in channels])
+    live.Channelizer(hw["rate"], channels, centre)
     return spec, hw, channels, centre
 
 
@@ -131,7 +139,7 @@ def _read(args, folder: Path) -> dict:
     rate, centre = float(meta["sample_rate"]), float(meta["frequency"] or 0)
     x = sigmf_io.read_samples(args.recording, 0, int(MAX_RECORDING_S * rate))
     lines: list[dict] = []
-    channels = [parse_hz(f) for f in args.freq]
+    channels = [live.Wanted.parse(f) for f in args.freq]
     job = live.Recorder(folder, rate, centre, channels, lines.append, not args.no_sound)
     job.run(live.pieces_of(x, job.cutter.hop, time.time() - len(x) / rate))
     return {"calls": [c for c in lines if c["event"] == "call"], **lines[-1]}
@@ -169,12 +177,13 @@ def _open(args) -> dict:
 def _run(args) -> dict:
     from . import permit, sound, store
 
-    allowed = {**permit.state(), "voice_decoder": sound.library() is not None}
+    allowed = {**permit.state(), "voice_decoders": sound.decoders()}
     if args.calls_cmd == "allowed":
         return allowed
     if args.calls_cmd == "live":  # with --check
         _, hw, channels, centre = _prepare(args)
-        return {"channels": channels, "centre_hz": centre, "rate": hw["rate"]}
+        named = [f"{c.system}:{c.hz:.0f}" for c in channels]
+        return {"channels": named, "centre_hz": centre, "rate": hw["rate"]}
     if args.calls_cmd == "demo":
         from .demo import demo
 

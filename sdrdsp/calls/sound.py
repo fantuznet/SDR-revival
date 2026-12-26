@@ -1,12 +1,13 @@
 """Turn a recorded call into sound, with a voice decoder that the box's owner installed.
 
 DMR sends speech in AMBE+2, a code that its maker holds patents on. In Europe the
-one for this rate has run out, in the USA it has not. The box therefore ships no
-decoder: `scripts/13-voice-codecs.sh` builds mbelib, a free one, on the box itself
-for those who may use it. Without it calls are still recorded and measured, and can
-be turned into sound later.
+one for this rate has run out, in the USA it has not. TETRA has a code of its own;
+ETSI publishes a decoder for it, and does not let others pass it on. The box therefore
+ships neither: `scripts/13-voice-codecs.sh` builds mbelib for DMR and ETSI's decoder
+for TETRA on the box itself, for those who may use them. Without them calls are still
+recorded and measured, and can be turned into sound later.
 
-The library reads what came over the air, so it runs in a process of its own with a
+Both read what came over the air, so they run in a process of their own with a
 limit on time and memory (`make`), and never inside a job that holds a radio.
 """
 
@@ -17,16 +18,20 @@ import json
 import os
 import subprocess
 import sys
+import tempfile
 import wave
 from pathlib import Path
 
 import numpy as np
 
 from ..boxpaths import WINDOWS, native
-from . import store
+from . import store, tchs
 
 FOLDER = native("/usr/local/lib/sdr-box-codecs")
-LIBRARY = "mbe.dll" if WINDOWS else "libmbe.so"
+PROGRAMS = {  # by system: what the script puts there
+    "dmr": "mbe.dll" if WINDOWS else "libmbe.so",
+    "tetra": "tetra-sdecoder.exe" if WINDOWS else "tetra-sdecoder",
+}
 SAMPLE_RATE = 8000
 FRAME = 160  # samples in 20 ms
 TIMEOUT_S = 120
@@ -50,10 +55,24 @@ class _Parameters(ctypes.Structure):
     )  # fmt: skip
 
 
-def library() -> Path | None:
+def installed(system: str) -> Path | None:
     """The voice decoder's file, if the owner installed one."""
-    path = Path(os.environ.get("SDRDSP_VOICE_CODECS") or FOLDER) / LIBRARY
+    path = Path(os.environ.get("SDRDSP_VOICE_CODECS") or FOLDER) / PROGRAMS[system]
     return path if path.is_file() else None
+
+
+def decoders() -> dict[str, bool]:
+    return {system: installed(system) is not None for system in PROGRAMS}
+
+
+def _needed(system: str) -> Path:
+    path = installed(system)
+    if path is None:
+        raise NoDecoder(
+            f"no voice decoder for {system.upper()} is installed: see scripts/13-voice-codecs.sh "
+            "and docs/clear-traffic.md"
+        )
+    return path
 
 
 # Where the 72 bits of a speech frame go in the four codewords that mbelib takes. The first
@@ -72,15 +91,10 @@ LAYOUT = _layout()
 
 
 class Decoder:
-    """One call's speech, frame by frame."""
+    """The speech of one DMR call, frame by frame."""
 
     def __init__(self, path: Path | None = None):
-        path = path or library()
-        if path is None:
-            raise NoDecoder(
-                "no voice decoder is installed: see scripts/13-voice-codecs.sh and "
-                "docs/clear-traffic.md"
-            )
+        path = path or _needed("dmr")
         try:
             self.lib = ctypes.CDLL(str(path))
             self.frame = self.lib.mbe_processAmbe3600x2450Frame
@@ -116,25 +130,81 @@ class Decoder:
         bits = np.unpackbits(np.frombuffer(speech, np.uint8)).reshape(3, 72)
         return np.concatenate([self._one(frame) for frame in bits])
 
+    def sound(self, bursts: list[bytes | None]) -> np.ndarray:
+        return np.concatenate([self.burst(b) for b in bursts])
+
+
+class TetraDecoder:
+    """The speech of one TETRA call, through ETSI's `sdecoder`: a file in, a file out.
+
+    It takes 138 words of 16 bits for each 30 ms: one that says "this frame is bad", and
+    the 137 bits. For a bad frame it goes on with the last good one and fades out."""
+
+    WORDS = 138
+    FRAME = 240  # samples in 30 ms
+
+    def __init__(self, path: Path | None = None):
+        self.path = path or _needed("tetra")
+        self.frames = self.bad = 0
+
+    def words(self, bursts: list[bytes | None]) -> np.ndarray:
+        out = np.zeros((2 * len(bursts), self.WORDS), np.int16)
+        out[:, 0] = 1
+        for i, b in enumerate(bursts):
+            if b:
+                bits = np.unpackbits(np.frombuffer(b, np.uint8)[1:])[: tchs.SPEECH_BITS]
+                out[2 * i : 2 * i + 2, 0] = not b[0]
+                out[2 * i : 2 * i + 2, 1:] = bits.reshape(2, tchs.FRAME_BITS)
+        return out
+
+    def sound(self, bursts: list[bytes | None]) -> np.ndarray:
+        words = self.words(bursts)
+        heard = np.repeat([b is not None for b in bursts], 2)
+        self.frames, self.bad = int(heard.sum()), int((words[heard, 0] == 1).sum())
+        with tempfile.TemporaryDirectory(prefix="sdr-tetra-") as home:
+            speech, made = Path(home) / "speech", Path(home) / "sound"
+            speech.write_bytes(words.tobytes())
+            try:
+                subprocess.run([str(self.path), str(speech), str(made)], check=True, cwd=home,
+                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                               timeout=TIMEOUT_S)  # fmt: skip
+                sound = np.fromfile(made, np.int16)
+            except (OSError, subprocess.SubprocessError) as exc:
+                raise NoDecoder(f"{self.path} is not a usable voice decoder: {exc}") from None
+        if len(sound) != len(words) * self.FRAME:
+            raise NoDecoder(f"{self.path} made {len(sound)} samples of {len(words)} frames")
+        sound[~np.repeat(heard, self.FRAME)] = 0
+        return sound
+
+
+DECODERS = {"dmr": Decoder, "tetra": TetraDecoder}
+
 
 def write_wav(path: Path, call: Path) -> dict:
     """Decode the call behind this .json into a WAV file. Runs in the helper process."""
-    decoder = Decoder()
-    bursts = store.speech(call)
+    system = _system(call)
+    decoder = DECODERS[system]()
+    sound = decoder.sound(store.speech(call, system))
     new = path.with_name(f".new-{path.name}")
     try:
         with wave.open(str(new), "wb") as out:
             out.setnchannels(1)
             out.setsampwidth(2)
             out.setframerate(SAMPLE_RATE)
-            for speech in bursts:
-                out.writeframes(decoder.burst(speech).astype("<i2").tobytes())
+            out.writeframes(sound.astype("<i2").tobytes())
         if not WINDOWS:
             new.chmod(0o640)
         new.replace(path)
     finally:
         new.unlink(missing_ok=True)
     return {"frames": decoder.frames, "bad_frames": decoder.bad}
+
+
+def _system(call: Path) -> str:
+    about = store.read(call)
+    if about is None:
+        raise store.StoreError("no such call")
+    return about["system"]
 
 
 def _limits() -> None:  # pragma: no cover - in the child
@@ -147,8 +217,7 @@ def _limits() -> None:  # pragma: no cover - in the child
 def make(folder: Path, call_id: str) -> dict:
     """The sound of a recorded call, made in a process of its own."""
     call = store.find(folder, call_id)
-    if library() is None:
-        Decoder()  # says what is missing
+    _needed(_system(call))
     argv = [sys.executable, "-m", "sdrdsp", "calls", "sound", call_id, "--here"]
     argv += ["--folder", str(folder)]
     more = {} if WINDOWS else {"preexec_fn": _limits}

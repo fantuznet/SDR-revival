@@ -31,7 +31,7 @@
     python3 -m sdrdsp dmr     networks rec.sigmf-meta    # DMR channels, slot use, encryption flags
     python3 -m sdrdsp tetra   scan rec.sigmf-meta        # TETRA networks, cells, load, encryption flags
     python3 -m sdrdsp netwatch hackrf --slice tetra+dmr:460M  # both, on several slices in turn
-    python3 -m sdrdsp calls   live rtlsdr --freq 438.5125M    # record clear DMR calls, amateur bands
+    python3 -m sdrdsp calls   live rtlsdr --freq 438.5125M    # record clear DMR, TETRA calls
     python3 -m sdrdsp hub     fetch swpc-xray            # public data in, your data out (opt-in)
 
 Run with no device attached: every command accepts file:<path>.sigmf-meta.

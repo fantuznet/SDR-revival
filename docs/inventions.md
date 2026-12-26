@@ -2004,7 +2004,7 @@ communications code). So here:
 - professional and trunked radio (DMR, TETRA, TETRAPOL, P25, NXDN, PMR446)
   is only identified from its waveform and counted from control-channel
   metadata: no experiment decodes or records voice, encrypted traffic stays
-  encrypted, radio IDs are hashed. Recording clear DMR calls is a job of its
+  encrypted, radio IDs are hashed. Recording clear DMR and TETRA calls is a job of its
   own, outside the inventions, with its own permission
   ([clear-traffic.md](clear-traffic.md));
 - nothing is decrypted, jammed, spoofed or retransmitted, and nothing here

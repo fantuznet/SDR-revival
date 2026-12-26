@@ -20,7 +20,7 @@
             (`sdrdsp netwatch`: DMR and TETRA networks on several band slices;
             the dashboard's "Networks across radios" panel plans them)
     calls: {device: rtl, run: sdrdsp, command: calls, channels: [438.5125M, 438.7M]}
-            (`sdrdsp calls live`: keeps the clear calls of up to 16 DMR channels in
+            (`sdrdsp calls live`: keeps the clear DMR and TETRA calls of up to 16 channels in
             <data dir>/calls, where the box may; docs/clear-traffic.md)
 
 `source: file:<path>.sigmf-meta` replaces the radio with a recording (replay
@@ -335,8 +335,8 @@ def build(st: Station, dev: Device, spec: DeviceSpec, s: Settings) -> list[str]:
     if command == "calls":
         argv = [*prefix, "calls", "live", target, "--leased", "--folder"]
         argv += [str(callchannels.folder(s.data_dir)), *hardware_flags(st, spec, dev.driver)]
-        for hz in callchannels.parse_channels(x.get("channels")):
-            argv += ["--freq", str(hz)]
+        for wanted in callchannels.parse_channels(x.get("channels")):
+            argv += ["--freq", str(wanted)]
         return assert_receive_only(argv)
     argv = [*prefix, command, target, str(st.freq)]
     if command == "rx":

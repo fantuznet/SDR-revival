@@ -10,7 +10,7 @@ frequencies behind DMR channel numbers and shows one view per network. It also k
 
 It is built on the box's own [TETRA](tetra.md) and [DMR](dmr.md) decoders and keeps
 their limits: only what a network says about itself. No voice, no messages, no
-radio or talkgroup numbers, no decryption. Recording clear DMR calls is a separate job:
+radio or talkgroup numbers, no decryption. Recording clear calls is a separate job:
 [clear-traffic.md](clear-traffic.md).
 
 ![The panel: three radios divided over two bands, two TETRA networks and one DMR network (made-up signals)](img/network-watch.png)
