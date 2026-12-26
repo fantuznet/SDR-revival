@@ -136,30 +136,48 @@ def _bounded(path: Path) -> bytes | None:
     return raw
 
 
+def _replace(path: Path, text: str) -> None:
+    """Write a small file whole or not at all. Everybody on the box may read it."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, name = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}-")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as fh:
+            fh.write(text)
+        with contextlib.suppress(OSError):  # not on every file system
+            os.chmod(name, 0o644)
+        os.replace(name, path)
+    except BaseException:
+        with contextlib.suppress(OSError):
+            os.unlink(name)
+        raise
+
+
 def permanent() -> Grant | None:
     """The administrator's switch. A file with a mistake in it opens nothing."""
     path = switch_file()
     raw = _bounded(path)
-    if raw is None:
-        return None
     try:
-        doc = tomllib.loads(raw.decode("utf-8"))
-        if extra := doc.keys() - {"enabled", "who", "reason", "channels", "keep_days"}:
-            raise NotAllowed(f"unknown key {sorted(extra)[0]!r}")
-        if doc.get("enabled") is not True:
-            return None
-        days = doc.get("keep_days", KEEP_DAYS)
-        if type(days) is not int or not 1 <= days <= 365:
-            raise NotAllowed("keep_days is 1 to 365")
-        return Grant(
-            "permanent",
-            _text(doc.get("who"), "who (the person who answers for it)"),
-            _text(doc.get("reason"), "reason (why listening is allowed)"),
-            _channels(doc.get("channels")),
-            keep_s=days * DAY_S,
-        )
+        return None if raw is None else _switch(raw)
     except (ValueError, OverflowError, RecursionError) as exc:
         raise NotAllowed(f"{path} opens nothing: {str(exc)[:300]}") from None
+
+
+def _switch(raw: bytes) -> Grant | None:
+    doc = tomllib.loads(raw.decode("utf-8"))
+    if extra := doc.keys() - {"enabled", "who", "reason", "channels", "keep_days"}:
+        raise NotAllowed(f"unknown key {sorted(extra)[0]!r}")
+    if doc.get("enabled") is not True:
+        return None
+    days = doc.get("keep_days", KEEP_DAYS)
+    if type(days) is not int or not 1 <= days <= 365:
+        raise NotAllowed("keep_days is 1 to 365")
+    return Grant(
+        "permanent",
+        _text(doc.get("who"), "who (the person who answers for it)"),
+        _text(doc.get("reason"), "reason (why listening is allowed)"),
+        _channels(doc.get("channels")),
+        keep_s=days * DAY_S,
+    )
 
 
 def test_mode(now: float | None = None) -> Grant | None:
@@ -201,22 +219,32 @@ def start_test(who: str, reason: str, hours: float, channels=(), now: float | No
     )
     doc = {"since": now, "until": grant.until, "who": grant.who, "reason": grant.reason,
            "channels": list(grant.channels)}  # fmt: skip
-    path = test_file()
-    path.parent.mkdir(parents=True, exist_ok=True)
-    fd, name = tempfile.mkstemp(dir=path.parent, prefix=".clear-traffic-")
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8") as fh:
-            json.dump(doc, fh)
-        os.replace(name, path)
-    except BaseException:
-        with contextlib.suppress(OSError):
-            os.unlink(name)
-        raise
+    _replace(test_file(), json.dumps(doc))
     return grant
 
 
 def stop_test() -> None:
     test_file().unlink(missing_ok=True)
+
+
+def switch_on(who: str, reason: str, channels=(), keep_days: int = KEEP_DAYS) -> Grant:
+    """Write the permanent switch. Only who may write below /etc can."""
+    doc = {
+        "who": _text(who, "who (the person who answers for it)"),
+        "reason": _text(reason, "reason (why listening is allowed)"),
+        "channels": list(_channels(list(channels))),
+        "keep_days": keep_days,
+    }
+    lines = ["# Written by `sdrdsp calls switch on`. See docs/clear-traffic.md.", "enabled = true"]
+    lines += [f"{key} = {json.dumps(value, ensure_ascii=False)}" for key, value in doc.items()]
+    text = "\n".join(lines) + "\n"
+    found = _switch(text.encode())  # raises where it would open nothing
+    _replace(switch_file(), text)
+    return found
+
+
+def switch_off() -> None:
+    switch_file().unlink(missing_ok=True)
 
 
 def grant(hz: float, now: float | None = None) -> Grant:
@@ -239,12 +267,12 @@ def grant(hz: float, now: float | None = None) -> Grant:
 
 def state(now: float | None = None) -> dict:
     """The switches as they are now, for the dashboard and `sdrdsp calls allowed`."""
-    trouble, fixed = None, None
+    trouble, fixed, test = None, None, None
     try:
+        test = test_mode(now)
         fixed = permanent()
     except NotAllowed as exc:
         trouble = str(exc)
-    test = test_mode(now)
     return {
         "amateur_bands": [list(b) for b in amateur_bands()],
         "permanent": fixed and fixed.describe(),

@@ -5,6 +5,8 @@
     python3 -m sdrdsp calls read rec.sigmf-meta --freq 438.5125M   # from a recording
     python3 -m sdrdsp calls list                             # the calls that are kept
     python3 -m sdrdsp calls sound 2026-12-26/190233-438.51250-1    # make a WAV file
+    python3 -m sdrdsp calls test start --hours 2 --who HB9XYZ --reason "own repeater"
+    python3 -m sdrdsp calls switch on --who HB9XYZ --reason "our own network"    # as root
     python3 -m sdrdsp calls demo                             # self-test, no radio needed
 
 A call that is encrypted is never kept. On the amateur bands nothing else is needed.
@@ -58,8 +60,21 @@ def add_parser(sub) -> None:
     sd = actions.add_parser("sound", help="make the WAV file of a call")
     sd.add_argument("id", help="a call as `calls list` names it")
     sd.add_argument("--here", action="store_true", help=argparse.SUPPRESS)  # the helper process
-    rm = actions.add_parser("delete", help="delete a call")
-    rm.add_argument("id")
+    rm = actions.add_parser("delete", help="delete calls")
+    rm.add_argument("id", nargs="+")
+    ts = actions.add_parser("test", help="test mode: open other channels for some hours")
+    ts.add_argument("to", choices=["start", "stop"])
+    ts.add_argument("--hours", type=float, default=2.0, help="at most 24")
+    sw = actions.add_parser("switch", help="the permanent switch, for the administrator (root)")
+    sw.add_argument("to", choices=["on", "off"])
+    sw.add_argument("--keep-days", type=int, default=30, help="how long calls are kept, 1 to 365")
+    sw.add_argument("--yes", action="store_true", help="you have read what the law says")
+    for q in (ts, sw):
+        q.add_argument("--who", default="", help="name or call sign of who answers for it")
+        q.add_argument("--reason", default="", help="why listening is allowed")
+        q.add_argument(
+            "--freq", action="append", help="only this channel, repeat it (default: all)"
+        )
     for q in (lv, rd, ls, sd, rm):
         q.add_argument("--folder", help="where calls are kept (default: calls/ in the data folder)")
     actions.add_parser("demo", help="self-test on a made-up channel, no radio needed")
@@ -109,6 +124,35 @@ def _read(args, folder: Path) -> dict:
     return {"calls": [c for c in lines if c["event"] == "call"], **lines[-1]}
 
 
+LAW = """That a call is not encrypted does not make it lawful to listen to. In many countries,
+Switzerland among them, listening to company, police or rescue radio is an offence without
+the consent of its operator or an order by an authority. The box writes your name and your
+reason into every recording. What your country says: docs/regions.md, sdrbox regions."""
+
+
+def _open(args) -> dict:
+    """Test mode and the permanent switch."""
+    from . import permit
+
+    if args.calls_cmd == "test":
+        if args.to == "start":
+            permit.start_test(args.who, args.reason, args.hours, args.freq or ())
+        else:
+            permit.stop_test()
+    elif args.to == "off":
+        permit.switch_off()
+    else:
+        print(LAW, file=sys.stderr)
+        if not args.yes:
+            if not sys.stdin.isatty():
+                raise ValueError("read the note above, then run this again with --yes")
+            print("Type yes to go on: ", end="", file=sys.stderr, flush=True)
+            if sys.stdin.readline().strip() != "yes":
+                raise ValueError("nothing was changed")
+        permit.switch_on(args.who, args.reason, args.freq or (), args.keep_days)
+    return permit.state()
+
+
 def _run(args) -> dict:
     from . import permit, sound, store
 
@@ -118,18 +162,28 @@ def _run(args) -> dict:
         from .demo import demo
 
         return demo()
+    if args.calls_cmd in ("test", "switch"):
+        return _open(args)
     folder = Path(args.folder) if args.folder else store.default_folder()
     if args.calls_cmd == "read":
         return _read(args, folder)
     if args.calls_cmd == "list":
-        return {"calls": store.listing(folder, max(1, min(args.limit, 1000)))}
+        return {**store.totals(folder), "calls": store.listing(folder, min(args.limit, 1000))}
     if args.calls_cmd == "sound":
         if not args.here:
             return sound.make(folder, args.id)
         call = store.find(folder, args.id)
         return sound.write_wav(call.with_suffix(".wav"), call)
-    store.delete(store.find(folder, args.id))
+    for path in [store.find(folder, name) for name in args.id]:
+        store.delete(path)
     return {"deleted": args.id}
+
+
+def answer(argv: list[str]) -> dict:
+    """What a command says, for the dashboard (sdrdsp.panel)."""
+    parser = argparse.ArgumentParser()
+    add_parser(parser.add_subparsers(dest="cmd"))
+    return _run(parser.parse_args(["calls", *argv]))
 
 
 def run_cli(args) -> None:

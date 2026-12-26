@@ -750,12 +750,43 @@ def test_command_line(tmp_path, capsys, wide):
     code, got = _run(capsys, "list", "--folder", out)
     call_id = got["calls"][0]["id"]
     assert _run(capsys, "sound", call_id, "--folder", out)[0] == 2
-    assert _run(capsys, "delete", call_id, "--folder", out)[1] == {"deleted": call_id}
+    assert _run(capsys, "delete", call_id, "--folder", out)[1] == {"deleted": [call_id]}
     assert _run(capsys, "delete", call_id, "--folder", out)[0] == 2
     code, got = _run(capsys, "read", meta, "--freq", "451.2125M", "--folder", out)
     assert code == 2 and "not in an amateur band" in got["error"]
     code, got = _run(capsys, "live", "rtlsdr", "--freq", "451.2125M")
     assert code == 2 and "not in an amateur band" in got["error"]
+
+
+def test_switches_on_the_command_line(box, capsys):
+    who = ["--who", "HB9XYZ", "--reason", 'our "own" network, Zürich']
+    code, got = _run(capsys, "test", "start", "--hours", 3, "--freq", "451.2125M", *who)
+    assert code == 0 and got["test"]["channels"] == [OTHER_HZ]
+    assert permit.grant(OTHER_HZ).kind == "test"
+    assert _run(capsys, "test", "stop")[1]["test"] is None
+    assert _run(capsys, "test", "start", "--hours", 48, *who)[0] == 2
+
+    code, got = _run(capsys, "switch", "on", *who)  # nobody said yes
+    assert code == 2 and not (box / "clear-traffic.toml").exists()
+    code, got = _run(capsys, "switch", "on", "--yes", "--keep-days", 90, *who)
+    assert code == 0 and got["permanent"]["reason"] == 'our "own" network, Zürich'
+    assert permit.grant(OTHER_HZ).keep_s == 90 * 86400
+    for bad in (["--keep-days", 0, *who], ["--who", "HB9XYZ"], ["--freq", "x", *who]):
+        assert _run(capsys, "switch", "on", "--yes", *bad)[0] == 2
+    assert permit.grant(OTHER_HZ).keep_s == 90 * 86400  # a refusal leaves it as it was
+    assert _run(capsys, "switch", "off")[1]["permanent"] is None
+
+
+def test_the_dashboard_asks_through_the_panel(tmp_path, capsys):
+    from sdrdsp import panel
+
+    about = store.keep(tmp_path, _call(), HZ, 1_800_000_000.0, AMATEUR)
+    assert panel.main(["calls", "list", "--folder", str(tmp_path)]) == 0
+    got = json.loads(capsys.readouterr().out)
+    assert got["total"] == 1 and got["bytes"] > 600 and got["calls"][0]["id"] == about["id"]
+    for bad in (["delete", "../x"], ["sound", about["id"], "--folder", str(tmp_path)]):
+        assert panel.main(["calls", *bad]) != 0
+        assert json.loads(capsys.readouterr().out)["error"]
 
 
 def test_help_names_the_rules():

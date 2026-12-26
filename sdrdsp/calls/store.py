@@ -157,6 +157,12 @@ def listing(folder: Path, limit: int = 200) -> list[dict]:
     return found
 
 
+def totals(folder: Path) -> dict:
+    """How many calls there are, and how much room they take."""
+    found = paths(folder)
+    return {"total": len(found), "bytes": sum(map(_size, found)), "most_bytes": MAX_BYTES}
+
+
 def delete(path: Path) -> None:
     """The .json goes last: while it is there, the call can be deleted again."""
     for suffix in (".wav", ".dmr", ".json"):
