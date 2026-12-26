@@ -338,8 +338,9 @@ the stations of the CBC send the code of their network, which tells the country 
 address changes with every edition, so the box looks it up on [ACMA's
 page](https://www.acma.gov.au/list-transmitters-licence-broadcast), or on
 `data.gov.au` if that page does not answer. FM, DAB+ and TV are read, AM is not.
-If ACMA turns the box away, get **Broadcast Transmitter Excel** with a browser
-and import it as it is:
+Neither page answered our check on GitHub within a minute on 26 December 2026. If
+yours does not get an answer, get **Broadcast Transmitter Excel** with a browser and
+import it as it is:
 
 ```sh
 sdrdsp rfmap import acma BroadcastTransmitterExcel.zip

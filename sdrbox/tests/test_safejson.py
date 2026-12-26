@@ -37,3 +37,14 @@ def test_what_is_too_deep_ends_at_a_level_the_dashboard_can_write(core):
     jsonable_encoder(value)
     assert value["id"] == 7 and json.dumps(value["a"]) == "[" * 49 + "null" + "]" * 49
     assert safejson.loads(f'{{"a": {lists(40)}, "b": 1}}')["b"] == 1
+    # Deeper than Python reads on any system, and what follows is still there.
+    far = safejson.loads(f'{{"a": [{lists(60_000)}, "x"], "b": {lists(3000)}, "c": 2}}')
+    assert far["a"][1] == "x" and far["c"] == 2
+
+
+def test_brackets_in_a_string_are_no_depth():
+    text = json.dumps({"a": "[{" * 100 + '\\"[', "b": [[1]] * 60})
+    assert safejson.loads(text) == json.loads(text)
+    for wrong in ("[" * 100, "[" * 60 + "]" * 61, "[" * 60 + '"' + '\\"' * 50_000):
+        with pytest.raises((ValueError, RecursionError)):
+            safejson.loads(wrong)

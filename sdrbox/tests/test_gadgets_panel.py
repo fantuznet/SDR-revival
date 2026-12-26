@@ -2,6 +2,7 @@
 
 import json
 import sqlite3
+import sys
 import time
 from pathlib import Path
 from types import SimpleNamespace
@@ -30,6 +31,7 @@ def _store(path: Path, rows) -> None:
 
 
 def _client(tmp_path, with_db=True):
+    sys.path.insert(0, str(ROOT))  # sdrdsp lives at the repository root
     now = time.time()
     db = tmp_path / "messages.db"
     if with_db:

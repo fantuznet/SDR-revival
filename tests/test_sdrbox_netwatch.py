@@ -1,10 +1,14 @@
 """The network watch from end to end: sdrbox plans, sdrdsp decodes made-up radio signals,
 and the plan grows with what the control channels say. No radio, no transmission."""
 
+import sys
 import time
+from pathlib import Path
 
 import pytest
 
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "sdrbox" / "src"))
 pytest.importorskip("yaml")
 
 from sdrbox.store import Store

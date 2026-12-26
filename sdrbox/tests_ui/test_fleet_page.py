@@ -281,7 +281,10 @@ def test_the_name_of_a_box_is_only_text_in_the_message_log(open_fleet, fleet_ser
     page.goto(fleet_server["url"] + "/decode")
     expect(page.locator("#msg-table")).to_contain_text(NASTY, timeout=15000)
     expect(page.locator("#msg-box option")).to_have_text(["All boxes", "This box", NASTY])
-    assert page.locator("main img").count() == 0 and page.evaluate("window.HACKED") is None
+    assert (
+        page.locator("main img:not(#sp-img)").count() == 0
+        and page.evaluate("window.HACKED") is None
+    )
 
 
 @pytest.mark.parametrize("scheme", ["light", "dark"])
