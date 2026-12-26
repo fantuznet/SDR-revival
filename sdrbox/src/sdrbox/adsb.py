@@ -292,8 +292,8 @@ def cmd_online(args, conf: cfg.Config, out) -> int:
     place = location_of(conf.sections)
     if place is None:
         out.write(
-            "error: no `location:` in the stations file; set it there or on the RF map. The Map "
-            "page can also work with a place worked out from the aircraft heard\n"
+            "error: the antenna's position is not known: set `location:` in the stations file, or "
+            "the position on the RF map\n"
         )
         return 1
     seconds = 60.0 if args.seconds is None else float(args.seconds)
