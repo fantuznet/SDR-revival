@@ -254,6 +254,7 @@ class Decoder:
         self._proc: subprocess.Popen | None = None
         self._stopped = threading.Event()
         self._lock = threading.Lock()
+        self._told: set[str] = set()  # passes whose full recording could not go
 
     # -- what is there -----------------------------------------------------
     def folder(self, rid: str) -> Path:
@@ -485,7 +486,9 @@ class Decoder:
                 elif plan["skipped"]["protected"]:
                     note["full"] = None  # kept or annotated by somebody
             except (OSError, RecordingsError) as exc:
-                log.warning("%s: the full recording stays: %s", note["id"], exc)
+                if note["id"] not in self._told:  # once, not every minute
+                    self._told.add(note["id"])
+                    log.warning("%s: the full recording stays: %s", note["id"], exc)
                 continue
             _write(self.folder(note["id"]), note)
 
