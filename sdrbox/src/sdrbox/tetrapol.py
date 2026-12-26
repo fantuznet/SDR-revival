@@ -4,8 +4,8 @@
 store. `new_reader` folds them into one row per carrier, as tetra.py does for TETRA. The panel
 of networks across radios shows them (networks.py); there is no panel of one radio alone.
 
-A TETRAPOL cell names channels by number: the cells next door, and the channels it sends
-radios to. Which frequency a number is does not stand in the published interface, but in one
+A TETRAPOL cell names channels by number: the cells next door, the channels it sends radios
+to, and those it keeps for data and signalling. Which frequency a number is does not stand in the published interface, but in one
 network the numbers go up with the frequency in even steps. `numbering` finds the first
 channel and the step from numbers that were announced and carriers that were heard: a
 channel that is handed out comes with a scrambling code for the call, and the carrier there
@@ -63,6 +63,7 @@ def _sightings(result: dict, when: float, station: str) -> Iterator[dict]:
             "neighbours": dict.fromkeys(c["neighbours"], 1),
             "granted": granted,
             "marked": marked,
+            "own": {(o["channel"], o["scrambling_code"], o["use"]): 1 for o in c["own"]},
             "codes": {c["scrambling_code"]: 1},
             "shares": _shares(c),
             "radios": {station: {"last": when, "level_db": c["level_db"], "heard": 1}},
@@ -88,7 +89,7 @@ def _add(rows: dict[int, dict], row: dict) -> bool:
         "first": min(old["first"], new["first"]),
         **{
             k: monitors.merge_counts(old[k], new[k], 1000)
-            for k in ("neighbours", "granted", "marked", "codes")
+            for k in ("neighbours", "granted", "marked", "own", "codes")
         },
         "traffic_share": round(total / looks, 3) if looks else None,
         "shares": (total, looks),

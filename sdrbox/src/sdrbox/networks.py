@@ -356,7 +356,7 @@ def _dmr(
 
 def _tetrapol(rows: list[dict], looks: Looks, device_of) -> tuple[list[_Network], list[dict]]:
     """TETRAPOL: cells say who they are, traffic channels do not. One of those belongs to the
-    cell that hands out its number."""
+    cell that hands out its number, or that says it keeps the channel for data."""
     nets: dict[str, _Network] = {}
     cells = [r for r in rows if r["network"] and r["site"]]
     cells.sort(key=lambda r: -r["last"])
@@ -373,6 +373,7 @@ def _tetrapol(rows: list[dict], looks: Looks, device_of) -> tuple[list[_Network]
     for name, net in nets.items():
         mine = [r for r in cells if r["network"] == name]
         handed = {key for r in mine for key in r["granted"]}
+        handed |= {(number, code) for r in mine for number, code, _ in r["own"]}
         near = {n for r in mine for n in r["neighbours"]}
         rule = tetrapol.numbering(handed, near, controls, traffic)
         named = {n for n, _ in handed} | near
@@ -387,7 +388,9 @@ def _tetrapol(rows: list[dict], looks: Looks, device_of) -> tuple[list[_Network]
     others = []
     for r in rest:
         if r["frequency_hz"] not in taken:
-            others.append(_heard("tetrapol", r, r["kind"], None, looks, device_of))
+            role = "control" if r["kind"] == "control" else "traffic"
+            ch = _heard("tetrapol", r, role, None, looks, device_of)
+            others.append({**ch, "use": "data"} if r["kind"] == "data" else ch)
     return list(nets.values()), others
 
 
@@ -418,6 +421,14 @@ def _tetrapol_names(
         net.channels.append(ch)
         return ch
 
+    for r in cells:
+        for number, _, use in r["own"]:
+            hz, ch = find(number)
+            if ch is None:
+                ch = add(hz, "traffic", r["site"], r["last"])
+            if ch["role"] == "traffic":
+                ch["use"] = "data" if use == "data" else "more control"
+            _number(ch, number, by_rule)
     marked = [(key, n) for r in cells for key, n in r["marked"].items()]
     for r in cells:
         for (number, _), times in r["granted"].items():

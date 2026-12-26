@@ -10,14 +10,16 @@ whole is right (PAS 0001-3-3).
 
 What is opened of the traffic of signalling:
 
-* messages to all radios: the cell itself and the cells next door;
+* messages to all radios: the cell itself, the cells next door, and the channels that the cell
+  keeps for data or for more signalling;
 * of a message that sends radios to another channel: the number of that channel, its
   scrambling code, and whether the call is marked as encrypted. Whom it was for, the group and
   everything after it are not looked at.
 
 Any other message is dropped once its first octet has said what it is. The order of the
 fields follows PAS 0001-3-2; the octets were compared with TETRAPOL-kit's reader, which
-reads made-up messages of this module in the tests.
+reads made-up messages of this module in the tests. It does not know the messages about the
+cell's own channels: their octets were compared with sdrtrunk's.
 """
 
 from __future__ import annotations
@@ -39,7 +41,10 @@ NOBODY = b"\x70\x00"
 
 DATAGRAM = 0x03  # the command octet of a message outside any connection
 SYSTEM_INFO, NEIGHBOURS = 0x90, 0x94
+MORE_CONTROL, DATA_CHANNELS = 0x95, 0x97  # a second control channel, and channels for data
 GROUP_CALL, CALL, DATA_CHANNEL = 0x55, 0x34, 0x60
+# Other calls, for a group or for one radio, whose messages have the channel in the same place.
+GROUP_CALLS, CALLS = (GROUP_CALL, 0x56, 0x85, 0x86), (CALL, 0x35)
 
 # How a message of n blocks marks them, by its two flag bits (first + 2 * second).
 _MARKS = {1: (0,), 2: (1, 3)}
@@ -211,7 +216,7 @@ class Grant:
 
 
 def grant(m: Message) -> Grant | None:
-    """The channel a message hands out, if it is one of three that do."""
+    """The channel a message hands out, if it is one of those that do."""
     if not m.whole or m.idle:
         return None
     if m.data[2] & 1 == 0:
@@ -223,7 +228,8 @@ def grant(m: Message) -> Grant | None:
     if not content:
         return None
     # Where the channel number starts, how long the message is at least, where the key is named.
-    places = {GROUP_CALL: (4, 9, 8), CALL: (2, 15, 6), DATA_CHANNEL: (2, 6, None)}
+    places = dict.fromkeys(GROUP_CALLS, (4, 9, 8)) | dict.fromkeys(CALLS, (2, 15, 6))
+    places[DATA_CHANNEL] = (2, 6, None)
     if content[0] not in places:
         return None
     at, length, key = places[content[0]]
@@ -331,6 +337,51 @@ def neighbours(content: bytes) -> list[Neighbour] | None:
         for r in rows
         if len(r) == 3
     ]
+
+
+@dataclass(frozen=True)
+class OwnChannel:
+    """A channel that a cell keeps for data, or for more signalling."""
+
+    channel: int
+    scrambling: int
+    use: str  # "data" or "control"
+
+
+def own_channels(content: bytes) -> list[OwnChannel]:
+    """The channels of its own that a cell tells everybody, if this message is about them."""
+    if len(content) >= 6 and content[0] == MORE_CONTROL:
+        rows = [((content[2] & 0x0F) << 8 | content[3], content[5], "control")]
+    elif len(content) >= 5 and content[0] == DATA_CHANNELS:
+        # A number of four bits, that many channel numbers of twelve, then two octets for each.
+        count = content[1] >> 4
+        codes = 1 + (4 + 12 * count + 7) // 8
+        if len(content) < codes + 2 * count:
+            return []
+        packed = int.from_bytes(content[1:codes], "big")
+        spare = 8 * (codes - 1) - 4
+        rows = [
+            (packed >> spare - 12 * (i + 1) & 0xFFF, content[codes + 2 * i + 1], "data")
+            for i in range(count)
+        ]
+    else:
+        return []
+    return [OwnChannel(n, code, use) for n, code, use in rows if code <= 127]
+
+
+def own_channels_content(channels: list[OwnChannel]) -> bytes:
+    """The message for the generator: one for a control channel, one for all data channels."""
+    first = channels[0]
+    if first.use == "control":
+        number = [first.channel >> 8, first.channel & 0xFF]
+        return bytes([MORE_CONTROL, 0, *number, first.scrambling, first.scrambling])
+    packed = len(channels)
+    for c in channels:
+        packed = packed << 12 | c.channel
+    bits = 4 + 12 * len(channels)
+    size = (bits + 7) // 8
+    out = (packed << 8 * size - bits).to_bytes(size, "big")
+    return bytes([DATA_CHANNELS]) + out + bytes(b for c in channels for b in [c.scrambling] * 2)
 
 
 def neighbours_content(cells: list[Neighbour]) -> bytes:

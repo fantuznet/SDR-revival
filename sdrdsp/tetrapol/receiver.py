@@ -30,7 +30,8 @@ MIN_MARGIN = 0.02  # by how much the best code must beat the next: noise gives 0
 MIN_FRAMES = 8
 MIN_READ = 0.3  # share of frames whose check fits: noise gives 0.08
 SURE_READ, SURE_MARGIN = 0.8, 0.1  # no need to try another place
-CONTROL, TRAFFIC = "control", "traffic"
+CONTROL, TRAFFIC, OTHER = "control", "traffic", "data"
+NO_CELL_FRAMES = 110  # a cell names itself in every 100 frames: with these read, it is none
 
 
 @dataclass
@@ -44,6 +45,7 @@ class _Heard:
     ways: Counter = field(default_factory=Counter)
     infos: list[link.SystemInfo] = field(default_factory=list)
     near: dict[int, link.Neighbour] = field(default_factory=dict)
+    own: dict[int, link.OwnChannel] = field(default_factory=dict)
     grants: Counter = field(default_factory=Counter)
     rest: int = 0  # frames that only repeat the ones before
     used: int = 0  # blocks of the signalling channel with a message
@@ -100,6 +102,8 @@ def _control(kind: np.ndarray, bits: np.ndarray, heard: _Heard) -> None:
         if content := broadcasts.push(m):
             for cell in link.neighbours(content) or ():
                 heard.near[cell.channel] = cell
+            for own in link.own_channels(content):
+                heard.own[own.channel] = own
         if sent := link.grant(m):
             heard.grants[sent] += 1
 
@@ -218,10 +222,13 @@ def describe(heard: _Heard, seconds: float) -> dict:
         report["note"] = "no TETRAPOL carrier found here"
         return report
     network, cell = _cell(heard.infos)
-    control = bool(cell) or (data > voice and not heard.rest)
+    signals = data > voice and not heard.rest
+    kind = CONTROL if cell or signals else TRAFFIC
+    if signals and not cell and voice + data >= max(NO_CELL_FRAMES, 0.95 * frames):
+        kind = OTHER
     on_air = min(1.0, frames * phy.FRAME_S / seconds)
     report |= {
-        "kind": CONTROL if control else TRAFFIC,
+        "kind": kind,
         "direction": heard.ways.most_common(1)[0][0],
         "scrambling_code": heard.codes.most_common(1)[0][0],
         "on_air_share": round(on_air, 3),
@@ -231,15 +238,21 @@ def describe(heard: _Heard, seconds: float) -> dict:
     }
     if cell:
         report["neighbours"] = [vars(n) for _, n in sorted(heard.near.items())]
+        report["own_channels"] = [
+            {"channel": o.channel, "scrambling_code": o.scrambling, "use": o.use}
+            for _, o in sorted(heard.own.items())
+        ]
         report["granted"] = _granted(heard.grants)
         blocks = heard.used + heard.idle
         report["signalling_share"] = round(heard.used / blocks, 3) if blocks else None
         report["encryption"] = _encryption(report["granted"])
-    elif not control:
+    elif kind == TRAFFIC:
         # Frames that do not repeat: somebody has the channel.
         report["used_share"] = round(on_air * (1 - heard.rest / max(1, voice + data)), 3)
+    elif kind == OTHER:
+        report["note"] = "signalling or data without a cell's name: a channel some cell keeps"
     else:
-        report["note"] = "data frames, but no cell named itself: too weak, or a data channel"
+        report["note"] = "data frames, but too few or too weak to read a cell's name"
     return report
 
 

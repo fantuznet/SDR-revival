@@ -325,6 +325,7 @@ def facts(system: str, result: dict) -> set[tuple]:
             at = round(c["frequency_hz"] / 5000)
             out.add((at, c["kind"], c["network"], c["site"], c["scrambling_code"]))
             out |= {(at, "near", n) for n in c["neighbours"]}
+            out |= {(at, "own", o["channel"]) for o in c["own"]}
             out |= {
                 (at, "granted", g["channel"], g["encrypted"] > 0, g["clear"] > 0)
                 for g in c["granted"]

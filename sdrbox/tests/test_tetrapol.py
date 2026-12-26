@@ -111,18 +111,21 @@ def test_a_cell_places_its_channels_and_neighbours():
     (net,) = view["networks"]
     assert net["id"] == "99-1" and view["others"] == []
     assert net["numbers"] == {
-        "named": 6, "placed": 6, "rule": {"step_hz": 10_000, "fits": 5}, "disputed": [],
+        "named": 7, "placed": 7, "rule": {"step_hz": 10_000, "fits": 6}, "disputed": [],
     }  # fmt: skip
     ch = {c["frequency_hz"]: c for c in net["channels"]}
     assert {hz: c["state"] for hz, c in ch.items()} == {
         391_055_000: "heard", 393_455_000: "heard", 391_355_000: "heard", 390_705_000: "heard",
-        393_855_000: "heard", 394_655_000: "covered",
+        393_855_000: "heard", 391_655_000: "heard", 394_655_000: "covered",
     }  # fmt: skip
     lost = ch[394_655_000]
     assert lost["neighbour"] and lost["number"] == 3465 and lost["number_by"] == ["rule"]
     told = ch[391_355_000]
     assert told["site"] == "3-2-5" and told["handed_out"] == 2 and told["number"] == 3135
     assert told["encryption"].startswith("encrypted") and ch[393_455_000]["encryption"] is None
+    kept = ch[391_655_000]
+    assert kept["use"] == "data" and kept["number"] == 3165 and kept["site"] == "3-2-5"
+    assert not kept["handed_out"] and kept["role"] == "traffic" and "use" not in told
     sites = {s["id"]: s for s in net["sites"]}
     assert set(sites) == {"3-2-5", "3-2-6", "channel 3465"}
     assert sites["3-2-5"]["location_area"] == 7 and not sites["channel 3465"]["heard"]
@@ -135,7 +138,9 @@ def test_without_a_rule_a_number_stays_a_number():
     (net,) = view["networks"]
     assert net["numbers"]["placed"] == 0 and net["numbers"]["rule"] is None
     states = {c.get("number"): c["state"] for c in net["channels"]}
-    assert states == {None: "heard"} | dict.fromkeys((3070, 3135, 3385, 3345, 3465), "no frequency")
+    assert states == {None: "heard"} | dict.fromkeys(
+        (3070, 3135, 3385, 3345, 3465, 3165), "no frequency"
+    )
     # Then a planner has nowhere to send a radio, and says nothing of it.
     targets = networks.targets(view, networks.build(None, None, str)[1])
     assert [round(t.hz) for t in targets if t.system == "tetrapol"] == [391_055_000]
@@ -156,6 +161,18 @@ def test_a_neighbour_that_is_too_weak_to_name_itself_keeps_its_number():
     assert near["site"] == "channel 3345"
     (other,) = view["others"]  # nobody hands it out: whose it is stays open
     assert other["frequency_hz"] == 393_005_000 and other["system"] == "tetrapol"
+
+
+def test_a_second_control_channel_and_one_that_nobody_claims():
+    cell = {**netdemo.POL_CARRIERS[0], "level_db": 12.0}
+    own = [{"channel": 3165, "scrambling_code": 44, "use": "control"}]
+    others = [{**c, "level_db": 9.0} for c in netdemo.POL_CARRIERS[1:]]
+    lost = {**others[-1], "frequency_hz": 392_005_000, "scrambling_code": 50}
+    view = _view(_raw(("a@x", _line(392.2e6, [{**cell, "own": own}, *others, lost], 5e6))))
+    (net,), (other,) = view["networks"], view["others"]
+    kept = next(c for c in net["channels"] if c.get("number") == 3165)
+    assert kept["use"] == "more control" and kept["frequency_hz"] == 391_655_000
+    assert other["frequency_hz"] == 392_005_000 and other["use"] == "data"
 
 
 def test_what_calls_say_of_encryption():

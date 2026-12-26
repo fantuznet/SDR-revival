@@ -301,8 +301,8 @@
   }
 
   function role(c) {
-    const text = (c.role === "control" ? "control" : "traffic") + (c.neighbour ? ", neighbour" : "");
-    return text + (c.handed_out ? `, handed out ${c.handed_out} times` : "");
+    const text = (c.use || (c.role === "control" ? "control" : "traffic")) + (c.neighbour ? ", neighbour" : "");
+    return text + (c.handed_out ? `, handed out ${c.handed_out === 1 ? "once" : `${c.handed_out} times`}` : "");
   }
 
   function channelTable(heads, rows, label) {

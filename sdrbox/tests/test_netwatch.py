@@ -535,7 +535,7 @@ def test_radios_follow_a_tetrapol_network_by_its_channel_numbers(box):
         later(box)
     view = box.get("/api/netwatch").json()
     (net,) = view["networks"]
-    assert (net["system"], net["id"]) == ("tetrapol", "99-1") and net["numbers"]["placed"] == 6
+    assert (net["system"], net["id"]) == ("tetrapol", "99-1") and net["numbers"]["placed"] == 7
     assert {c["state"] for c in net["channels"]} == {"heard", "covered"}
     stays = [x for r in view["watch"]["radios"] for x in r["looks"] if x["role"] == "stay"]
     assert len(stays) == 1 and stays[0]["systems"] == ["tetrapol"]

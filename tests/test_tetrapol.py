@@ -22,6 +22,7 @@ NEXT, FAR = link.Neighbour(3245), link.Neighbour(3290, False, False, -84)
 SENT, CLEAR, DATA = (
     link.Grant(3216, 55, True), link.Grant(3245, 12, False), link.Grant(3250, 13, None)
 )  # fmt: skip
+OWN = link.OwnChannel(3265, 61, "data")
 
 
 def _info(**kw):
@@ -122,6 +123,32 @@ def test_cell_and_neighbours_round_trip():
         assert link.SystemInfo.parse(info.content()[:short]) is None
 
 
+def test_channels_a_cell_keeps_for_itself():
+    """The octets of a message with one and with three data channels, and one with a second
+    control channel, as the layout says."""
+    one = bytes([0x97, 0x1A, 0xBC, 63, 16])
+    assert link.own_channels(one) == [link.OwnChannel(0xABC, 16, "data")]
+    three = bytes([0x97, 0x31, 0x23, 0x45, 0x67, 0x89, 1, 2, 3, 4, 5, 6])
+    got = [(o.channel, o.scrambling) for o in link.own_channels(three)]
+    assert got == [(0x123, 2), (0x456, 4), (0x789, 6)]
+    more = bytes([0x95, 0, 0x0A, 0xBC, 7, 9])
+    assert link.own_channels(more) == [link.OwnChannel(0xABC, 9, "control")]
+    for n in range(1, 8):
+        rows = [link.OwnChannel(100 * k + 7, k, "data") for k in range(1, n + 1)]
+        assert link.own_channels(link.own_channels_content(rows)) == rows
+    for bad in (b"", three[:-1], more[:-1], bytes([0x94, 0, 1, 2, 3, 4])):
+        assert link.own_channels(bad) == []
+
+
+def test_a_cell_that_names_its_own_channels():
+    own = (link.OwnChannel(3300, 5, "control"), link.OwnChannel(3310, 6, "data"),
+           link.OwnChannel(3320, 7, "data"))  # fmt: skip
+    x = synth.scene([_cell(own=own)], HERE, 64e3, 10.0, 20, seed=3)
+    assert _read(x)["own_channels"] == [
+        {"channel": o.channel, "scrambling_code": o.scrambling, "use": o.use} for o in own
+    ]
+
+
 def _sent(g):
     """The message that sends radios to a channel."""
     r = np.random.default_rng(3)
@@ -154,7 +181,7 @@ def test_other_messages_are_not_opened():
         content = bytes([kind, 0, 0x0A, 0x8C, 0, 12, 0x13, 1, 2, 3, 4, 5, 6, 7, 8, 9])
         r = np.random.default_rng(kind)
         (m,) = link.messages(_air(synth._to_a_radio(r, content)))
-        opened = kind in (link.GROUP_CALL, link.CALL, link.DATA_CHANNEL)
+        opened = kind in (*link.GROUP_CALLS, *link.CALLS, link.DATA_CHANNEL)
         assert (link.grant(m) is not None) == opened, hex(kind)
         assert link.Broadcasts().push(m) is None
 
@@ -226,6 +253,15 @@ def test_a_traffic_channel_in_a_call_and_at_rest(snr):
             assert res["network"] is None and res["cell"] is None
 
 
+@pytest.mark.parametrize(("seconds", "snr", "kind"), [(2.5, 25, "data"), (2.5, 8, "data"),
+                                                       (1.0, 25, "control")])  # fmt: skip
+def test_signalling_without_a_cell(seconds, snr, kind):
+    """A cell names itself every two seconds. Who did not listen as long cannot tell."""
+    res = _read(synth.scene([synth.Carrier(HERE, 30, data=True)], HERE, 64e3, seconds, snr, seed=5))
+    assert res["kind"] == kind and res["scrambling_code"] == 30 and res["note"]
+    assert res["network"] is None and res["cell"] is None
+
+
 def test_a_radio_that_answers_is_told_from_a_base_station():
     x = synth.scene([synth.Carrier(HERE, 9, direction=phy.UP)], HERE, 64e3, 2.5, 20, seed=4)
     assert _read(x)["direction"] == "up"
@@ -245,8 +281,12 @@ def test_a_carrier_that_comes_and_goes():
 
 
 def _scene():
-    cells = [_cell(21, (SENT,)), synth.Carrier(HERE + 400e3, 21, _info(version=2, station=34))]
-    return [*cells, synth.Carrier(HERE - 250e3, 33, level_db=-10, used=0.0)]
+    cells = [
+        _cell(21, (SENT,), own=(OWN,)),
+        synth.Carrier(HERE + 400e3, 21, _info(version=2, station=34)),
+    ]
+    lent = [synth.Carrier(HERE + 600e3, 61, data=True)]
+    return [*cells, *lent, synth.Carrier(HERE - 250e3, 33, level_db=-10, used=0.0)]
 
 
 def test_scan_finds_carriers_and_counts_a_network_once():
@@ -254,8 +294,8 @@ def test_scan_finds_carriers_and_counts_a_network_once():
     x = synth.scene(_scene(), 392e6, 1.6e6, 3.0, 25, seed=3)
     res = scan.scan_iq(x, 1.6e6, 392e6)
     found = {round(c["frequency_hz"] / 5000) * 5000: c for c in res["carriers"] if c["tetrapol"]}
-    assert set(found) == {392_055_000, 392_455_000, 391_805_000}
-    assert res["tetrapol_carriers"] == 3 and not res["capped"]
+    assert set(found) == {392_055_000, 392_455_000, 391_805_000, 392_655_000}
+    assert res["tetrapol_carriers"] == 4 and not res["capped"]
     (net,) = res["networks"]
     assert (net["country_code"], net["network"]) == (99, 5) and net["cells"] == 2
     levels = [found[hz]["level_db"] for hz in (392_055_000, 391_805_000)]
@@ -273,6 +313,8 @@ def test_the_row_for_the_network_watch(tmp_path):
     cell, rest = rows[21], rows[33]
     assert cell["network"] == "99-5" and cell["site"] == "7-2-33" and cell["kind"] == "control"
     assert cell["neighbours"] == [3245, 3290] and cell["granted"][0]["channel"] == 3216
+    assert cell["own"] == [{"channel": OWN.channel, "scrambling_code": 61, "use": "data"}]
+    assert rows[61]["kind"] == "data" and rows[61]["traffic_share"] is None
     assert rest["kind"] == "traffic" and rest["traffic_share"] == 0.0 and rest["network"] is None
 
 

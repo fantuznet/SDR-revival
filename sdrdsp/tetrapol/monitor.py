@@ -2,7 +2,7 @@
 
 On a control channel `traffic_share` is the share of its signalling blocks that carry a message,
 on a traffic channel the share of the time somebody had it: at rest it only repeats a frame.
-Neighbours and channels handed out are numbers: the frequency behind a number is not in the
+Neighbours, channels handed out and channels that a cell keeps are numbers: the frequency behind a number is not in the
 published interface, and the dashboard works it out from where the channels are heard
 (sdrbox/tetrapol.py).
 """
@@ -34,9 +34,10 @@ def row(c: dict) -> dict:
         "connected": cell["connected"] if cell else None,
         "simulcast": cell["simulcast"] if cell else None,
         "neighbours": [n["channel"] for n in c.get("neighbours", [])],
+        "own": c.get("own_channels", []),
         "granted": c.get("granted", []),
         "encryption": c.get("encryption"),
-        "traffic_share": c.get("signalling_share") if control else c["used_share"],
+        "traffic_share": c.get("signalling_share") if control else c.get("used_share"),
     }
 
 

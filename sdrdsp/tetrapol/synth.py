@@ -43,8 +43,10 @@ class Carrier:
     info: link.SystemInfo | None = None  # a control channel says this. None: a traffic channel
     neighbours: tuple[link.Neighbour, ...] = ()
     grants: tuple[link.Grant, ...] = ()  # the channels it sends radios to, in turn
+    own: tuple[link.OwnChannel, ...] = ()  # the channels it keeps for data and signalling
     busy: float = 0.3  # share of messages among the signalling, the rest are fillers
     used: float = 1.0  # share of the time that a traffic channel is in use, at the beginning
+    data: bool = False  # signalling all the time, and no cell that names itself
     direction: str = phy.DOWN
     level_db: float = 0.0
 
@@ -85,11 +87,17 @@ def _sent_to(r: np.random.Generator, g: link.Grant) -> list[bytes]:
 def _signalling(c: Carrier, r: np.random.Generator):
     """The blocks of the signalling channel, one after the other, without an end."""
     sent = 0
-    since = NEAR_EVERY
+    news = [link.neighbours_content(list(c.neighbours))] if c.neighbours else []
+    for use in ("control", "data"):
+        if mine := [o for o in c.own if o.use == use]:
+            news.append(link.own_channels_content(mine))
+    every = NEAR_EVERY // max(1, len(news))
+    told, since = 0, every
     while True:
-        if c.neighbours and since >= NEAR_EVERY:
+        if news and since >= every:
             since = 0
-            parts = _datagram(link.neighbours_content(list(c.neighbours)))
+            parts = _datagram(news[told % len(news)])
+            told += 1
         elif r.random() >= c.busy:
             parts = _filler(r)
         elif c.grants and r.random() < 0.5:
@@ -108,6 +116,9 @@ def frame_bits(c: Carrier, seconds: float, seed: int = 1, start: int | None = No
     r = np.random.default_rng(seed)
     count = max(1, math.ceil(seconds / phy.FRAME_S))
     first = int(r.integers(link.SUPERFRAME)) if start is None else start
+    if c.data:
+        sent = _signalling(c, r)
+        return np.concatenate([coding.encode_data(next(sent), c.scrambling) for _ in range(count)])
     if c.info is None:
         talk = round(c.used * count)
         said = [coding.encode_voice(r.integers(0, 2, 122), c.scrambling) for _ in range(talk)]

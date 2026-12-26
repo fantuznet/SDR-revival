@@ -60,13 +60,13 @@ CARRIERS = (
 )  # fmt: skip
 
 
-def _pol(hz: int, code: int, site: str | None, share: float, **more) -> dict:
+def _pol(hz: int, code: int, site: str | None, share: float | None, **more) -> dict:
     return {
         "frequency_hz": hz, "kind": "control" if site else "traffic", "direction": "down",
         "scrambling_code": code, "network": POL_NET if site else None, "site": site,
         "location_area": None, "connected": True if site else None,
         "simulcast": False if site else None, "neighbours": [], "granted": [],
-        "encryption": None, "traffic_share": share, **more,
+        "own": [], "encryption": None, "traffic_share": share, **more,
     }  # fmt: skip
 
 
@@ -82,16 +82,19 @@ def _pol_grant(hz: int, code: int, times: int) -> dict:
 
 
 POL_CELL, POL_NEXT, POL_SILENT = 391_055_000, 393_455_000, 394_655_000
+POL_DATA = 391_655_000
 POL_CARRIERS = (
     _pol(POL_CELL, POL_CODE, "3-2-5", 0.55, location_area=7, encryption="encrypted",
          neighbours=[_pol_number(POL_NEXT), _pol_number(POL_SILENT)],
          granted=[_pol_grant(391_355_000, 41, 2), _pol_grant(390_705_000, 42, 1),
-                  _pol_grant(393_855_000, 43, 1)]),
+                  _pol_grant(393_855_000, 43, 1)],
+         own=[{"channel": _pol_number(POL_DATA), "scrambling_code": 44, "use": "data"}]),
     _pol(POL_NEXT, POL_CODE, "3-2-6", 0.2, location_area=8,
          neighbours=[_pol_number(POL_CELL)]),
     _pol(391_355_000, 41, None, 0.5),
     _pol(390_705_000, 42, None, 0.25),
     _pol(393_855_000, 43, None, 0.1),
+    _pol(POL_DATA, 44, None, None, kind="data"),
 )  # fmt: skip
 
 

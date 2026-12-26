@@ -42,6 +42,7 @@ KEEP_HZ = 7_500.0  # what is kept of a channel, each side
 CHUNK_S = 0.4  # frequency and timing are taken anew this often
 SEARCH_HZ = 2_500.0  # how far a carrier may lie from where it is looked for
 MIN_QUALITY = 0.05  # strength of the two lines: noise alone gives less than half of it
+OTHER_HZ = 100.0  # a chunk that is off by more than this from the others is tried twice
 SMOOTH = 81  # bits the phase is averaged over
 MARGIN = 64  # bits read before and after a chunk
 MIN_MATCH = 0.4  # of the synchronisation bits, averaged over the frames of a run
@@ -131,6 +132,18 @@ def _lines(x: np.ndarray) -> float:
     return float(at[int(np.argmax(both))]) * hz / 2
 
 
+def _tuned(x: np.ndarray, n: np.ndarray, error: float) -> tuple[np.ndarray, float, float]:
+    """(samples at the right frequency and filtered, where the middle of a bit is, quality).
+
+    `n`: the numbers of the samples of x. Quality is the strength of the two lines."""
+    y = fastfft.filter_same(x * np.exp(-2j * math.pi * error / WORK_RATE * n), _PULSE)
+    square = y * y
+    beat = np.exp(-1j * math.pi * BIT_RATE / WORK_RATE * n)
+    above, below = np.sum(square * beat), np.sum(square * np.conj(beat))
+    quality = 2 * math.sqrt(abs(above) * abs(below)) / max(np.sum(np.abs(square)), 1e-30)
+    return y, float(np.angle(below * np.conj(above))) / (2 * math.pi) * SPS, quality
+
+
 def demodulate(x: np.ndarray) -> Bits:
     """Soft bits of a channel at 64 kS/s whose carrier lies within SEARCH_HZ of its middle."""
     x = np.asarray(x, complex)
@@ -139,25 +152,25 @@ def demodulate(x: np.ndarray) -> Bits:
     out = Bits(np.zeros(len(x) // SPS + 1))
     margin = MARGIN * SPS
     turn = np.exp(-0.5j * math.pi * np.arange(4))
+    ends = [len(x) if c == chunks - 1 else (c + 1) * core for c in range(chunks)]
+    spans = [(max(0, c * core - margin), min(len(x), end + margin)) for c, end in enumerate(ends)]
+    if spans[-1][1] - spans[-1][0] < 4 * margin:
+        return out
+    errors = [_lines(x[lo:hi]) for lo, hi in spans]
+    usual = float(np.median(errors))
     middle = None  # of bit 0, in samples; follows the clock from chunk to chunk
     done = 0
-    for c in range(chunks):
-        end = len(x) if c == chunks - 1 else (c + 1) * core
-        lo, hi = max(0, c * core - margin), min(len(x), end + margin)
-        piece = x[lo:hi]
-        if len(piece) < 4 * margin:
-            break
+    for c, ((lo, hi), end, error) in enumerate(zip(spans, ends, errors, strict=True)):
         n = np.arange(lo, hi)
-        error = _lines(piece)
-        y = fastfft.filter_same(piece * np.exp(-2j * math.pi * error / WORK_RATE * n), _PULSE)
-        square = y * y
-        beat = np.exp(-1j * math.pi * BIT_RATE / WORK_RATE * n)
-        above, below = np.sum(square * beat), np.sum(square * np.conj(beat))
-        quality = 2 * math.sqrt(abs(above) * abs(below)) / max(np.sum(np.abs(square)), 1e-30)
+        y, here, quality = _tuned(x[lo:hi], n, error)
+        if abs(error - usual) > OTHER_HZ:
+            # The lines of a frame that repeats may lie as the right ones do, somewhere else.
+            other = _tuned(x[lo:hi], n, usual)
+            if other[2] > quality:
+                error, (y, here, quality) = usual, other
         out.quality.append(quality)
         good = quality >= MIN_QUALITY
         if good:
-            here = np.angle(below * np.conj(above)) / (2 * math.pi) * SPS
             near = SPS / 2 if middle is None else middle
             middle = here + SPS * round((near - here) / SPS)
         elif middle is None:
