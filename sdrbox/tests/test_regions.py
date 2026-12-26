@@ -157,7 +157,8 @@ def test_us_extras_and_what_the_dashboard_calls_them():
     bands = survey.local_bands(c)
     assert bands["2m"] == ("Amateur", "2 m 144-148 MHz", 144e6, 148e6)
     assert bands["ism915"][0] == "Utility and ISM" and "pmr446" not in bands
-    assert not any(len(set(re.findall(r"[0-9.]+-[0-9.]+", b[1]))) > 1 for b in bands.values())
+    assert all(len(re.findall(r"[0-9]-[0-9.]+ ", b[1] + " ")) == 1 for b in bands.values())
+    assert bands["wxradio"][1] == "NOAA Weather Radio 162.39-162.56 MHz"
     assert survey.parse_bands("2m", bands) == [(144e6, 148e6)]
     assert survey.job_band("aprs", c) == (144.29e6, 144.49e6)
 

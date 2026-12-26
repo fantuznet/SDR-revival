@@ -138,7 +138,9 @@ def local_bands(config: Any, table: dict = NOISE_BANDS) -> dict[str, tuple[str, 
     def row(name: str, group: str, low: float, high: float) -> tuple[str, str, float, float]:
         name = re.sub(r" [0-9.]+-[0-9.]+( MHz)?$", "", name)  # the edges follow
         group = {"ham": "Amateur", "broadcast": "Broadcast"}.get(group, "Utility and ISM")
-        return group, f"{name} {low / 1e6:g}-{high / 1e6:g} MHz", float(low), float(high)
+        if not re.search(r"[0-9]-[0-9.]+ MHz", name):  # "Radiosondes 400-406 MHz (AEMET)"
+            name += f" {low / 1e6:g}-{high / 1e6:g} MHz"
+        return group, name, float(low), float(high)
 
     out = {k: row(*changed[k]) if changed.get(k) else b for k, b in table.items()}
     out = {k: b for k, b in out.items() if changed.get(k, b) is not None}

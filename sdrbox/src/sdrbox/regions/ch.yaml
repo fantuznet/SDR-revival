@@ -3,7 +3,8 @@
 # regulator's pages and the law are what count.
 # Sources: OFCOM's radio questions and answers
 # (https://www.bakom.admin.ch/bakom/en/homepage/frequencies-and-antennas/faq/funk.html):
-# only public radio traffic such as CB and amateur radio may be listened to freely.
+# only public radio traffic, such as CB, amateur radio and as an exception aeronautical
+# radio, may be listened to without restrictions; other traffic is punishable by law.
 # Telecommunications Act (FMG/TCA) article 50: using or passing on information that
 # was not meant for you is an offence. Visitors: sdrdsp/countries/data/ch.toml.
 code: CH
@@ -14,13 +15,14 @@ links:
   - [OFCOM (BAKOM), regulator for radio and amateur licences, "https://www.bakom.admin.ch"]
   - [USKA, Swiss amateur radio association and band plans, "https://www.uska.ch"]
 notes:
-  - Receiving needs no licence and no registration.
   - >-
-    Radio traffic that is not public (pagers, company and public-service
-    radio, cordless and mobile phones) may not be listened to, and article 50
-    of the Telecommunications Act punishes using it or passing it on. OFCOM
-    calls broadcasts, CB and amateur radio free to receive. Do not decode,
-    record, use or pass on the content of other traffic.
+    OFCOM lets you listen freely to public radio traffic only: it names CB,
+    amateur radio and, as an exception, aeronautical radio.
+  - >-
+    Listening to other traffic (pagers, company and public-service radio,
+    phones) is illegal, and article 50 of the Telecommunications Act punishes
+    using it or passing it on. Do not decode, record, use or pass on its
+    content.
   - >-
     2G (GSM) is switched off in Switzerland, so kalibrate-style clock
     calibration does not work here: use DCF77 or a GPS-locked reference

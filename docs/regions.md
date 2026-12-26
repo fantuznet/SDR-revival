@@ -114,7 +114,7 @@ regulator's pages and the law are what count.
 | Code | In short | Source |
 | --- | --- | --- |
 | AT | Listening to, recording or passing on messages of others needs everyone's consent. Heard by accident: do not record or tell | TKG 2021, section 161 |
-| CH | Only public traffic (broadcast, CB, amateur radio) may be listened to freely. Using or passing on other traffic is an offence | OFCOM; Telecommunications Act, article 50 |
+| CH | Only public traffic may be listened to freely: CB, amateur radio and, as an exception, aeronautical radio. Using or passing on other traffic is an offence | OFCOM; Telecommunications Act, article 50 |
 | DE | Only messages for you, for radio amateurs, for the general public or for no particular group. Of all others neither content nor reception may be told | TDDDG, section 5 |
 | ES | The secrecy of communications is protected | Constitution, article 18.3; Ley 11/2022, article 58 |
 | FR | Intercepting, using or disclosing private correspondence is an offence | Code penal, article 226-15 |
