@@ -199,7 +199,8 @@ cut one: [docs/releasing.md](docs/releasing.md).
   ([#430](https://github.com/fantuznet/SDR-revival/issues/430)).
 - **Fleet page, after the first test with two real boxes.** A block of the network watch is a
   short line such as "DMR at 461.675 MHz: 2 channels" instead of raw data, and an answer that
-  takes long no longer looks like a clock that is off
+  takes long no longer looks like a clock that is off. A start names the jobs it ended on the
+  other box, and a station that waits for a user is "ready", not "held"
   ([#349](https://github.com/fantuznet/SDR-revival/issues/349)).
 - **Pictures of a satellite on its way north are no longer upside down** on the Decoders
   page. The files stay as SatDump wrote them

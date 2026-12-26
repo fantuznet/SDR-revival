@@ -71,6 +71,12 @@ The options say everything the key may do: `share --record` after
 `share --control` takes starting and stopping away again. Without one of them
 `share` prints the code again and changes nothing.
 
+One radio does one job at a time. A **Start** on another box therefore ends
+the job that holds the radio there, for example a network watch, and **Stop**
+does not bring it back. The page names what ended, so that you can start it
+again. A station that shows **ready** has started and opens its radio when
+somebody uses it, as `hackrf-web` does.
+
 ## Who trusts whom
 
 A dashboard login opens everything on a box, so handing the main box the
