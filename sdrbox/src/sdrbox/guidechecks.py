@@ -8,6 +8,7 @@ or ask the internet: the Guide page and its strip ask every few seconds.
 
 from __future__ import annotations
 
+from collections.abc import Iterator
 from dataclasses import dataclass
 from functools import cached_property
 from typing import Any
@@ -19,6 +20,7 @@ DAY_S = 86400.0
 # aircraft gives several thousand.
 MAP_RECEPTIONS = 1000
 HISTORY_DAYS = 2  # of networks, before "over days" shows a change
+CALLS_READ = 100  # so many of the newest clear calls are looked through
 FOLLOW_DAYS = 3  # clock error results this far apart show a drift
 AIRCRAFT_HZ = (1089e6, 1091e6)
 DAB_HZ = (174e6, 240e6)
@@ -442,6 +444,28 @@ def networks(b: Box) -> Found:
     if n := b.networks["scans"]:
         return Found(False, f"Nothing heard in {_some(n, 'scan')} of the last day.")
     return Found(False, "No radio listened for networks in the last day.")
+
+
+def _kept_calls(calls: Any) -> Iterator[dict]:
+    """The newest clear calls, from their files: the panel's own list starts a program."""
+    if calls.demo:
+        yield from calls.kept()["calls"]
+        return
+    for path in sorted(calls.folder.glob("????-??-??/*.json"), reverse=True)[:CALLS_READ]:
+        try:
+            about = calls.about(f"{path.parent.name}/{path.stem}")[1]
+        except ValueError:  # not a call, or deleted meanwhile
+            continue
+        yield about
+
+
+def amateur_call(b: Box) -> Found:
+    for c in _kept_calls(b.ext("calls")):
+        if c["allowed"]["kind"] == "amateur":
+            system, wrong = str(c.get("system", "dmr")).upper(), 100 * c["error_rate"]
+            said = f"{system} call of {c['seconds']:.0f} s with {wrong:.1f} % wrong bits"
+            return Found(True, said, c["start"])
+    return Found(False, "No call from an amateur band kept yet.")
 
 
 def shared(b: Box) -> Found:
