@@ -1,6 +1,7 @@
 """The Fleet page (static/fleet.js) in a real browser, against the made-up
 fleet of `sdrbox serve --simulate demo` (sdrbox/fleetdemo.py)."""
 
+import contextlib
 import json
 import os
 import re
@@ -69,7 +70,12 @@ def open_fleet(fleet_server, request):
             return pg
 
         yield open_page
-        pages[-1].screenshot(path=f"/tmp/sdrbox-ui-{request.node.name}.png", full_page=True)
+        # Kept for the CI artifact when a test fails. A busy computer may not manage it in time:
+        # what the test found counts.
+        with contextlib.suppress(playwright.Error):
+            pages[-1].screenshot(
+                path=f"/tmp/sdrbox-ui-{request.node.name}.png", full_page=True, timeout=10_000
+            )
         browser.close()
         assert errors == []
 

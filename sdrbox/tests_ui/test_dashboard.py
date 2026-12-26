@@ -165,8 +165,12 @@ def page(server, request):
         pg.on("pageerror", lambda e: errors.append(str(e)))
         pg.goto(server["url"])
         yield pg
-        # Kept for the CI artifact when a test fails.
-        pg.screenshot(path=f"/tmp/sdrbox-ui-{request.node.name}.png", full_page=True)
+        # Kept for the CI artifact when a test fails. A busy computer may not manage it in time:
+        # what the test found counts.
+        with contextlib.suppress(playwright.Error):
+            pg.screenshot(
+                path=f"/tmp/sdrbox-ui-{request.node.name}.png", full_page=True, timeout=10_000
+            )
         browser.close()
         # 401 before login and 422 for a refused edit are expected; anything else is a bug.
         expected = ("status of 401", "status of 422")
