@@ -217,7 +217,13 @@ def test_direwolf_on_windows_starts_beside_its_config_file(monkeypatch):
     monkeypatch.setattr(commands.oscompat, "WINDOWS", True)
     deep = commands.Settings(scripts_dir=Path("/" + "/".join(["long folder"] * 12)))
     line = commands.direwolf_cmd(deep, 48000)
-    assert line == f"(cd '{deep.scripts_dir}' && exec direwolf -c direwolf-rx.conf -r 48000 -t 0 -)"
+    before, run = line.split(" && exec ")
+    assert before == f"(cd '{deep.scripts_dir}'"
+    # and winpipe has it write each packet at once, not 4 KB at a time
+    helper = ["env", f"PYTHONPATH={deep.sdrdsp_dir}", deep.sdrdsp_python, "-m", "sdrdsp.winpipe"]
+    assert (
+        run == f"{shlex.join([*helper, '--lines'])} direwolf -c direwolf-rx.conf -r 48000 -t 0 -)"
+    )
     st, spec = station(run="decoder", decoder="direwolf", freq="144.8M")
     assert commands.build(st, RTL, spec, deep)[-1].endswith("-r 22050 -t 0 -)")
 

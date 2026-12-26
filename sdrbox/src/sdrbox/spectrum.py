@@ -34,7 +34,7 @@ import time
 from collections.abc import Callable
 from typing import Any
 
-from . import biastee
+from . import biastee, oscompat
 from .extensions import Extension
 from .inventory import SimulatedBackend
 from .leases import DeviceBusy, Lease
@@ -162,8 +162,10 @@ class Feed:
         self._lock = threading.Lock()
         self._err: collections.deque = collections.deque(maxlen=STDERR_LINES)
         self._pipe_error: str | None = None
+        command, env = oscompat.direct(argv)
         self.proc = popen(
-            argv,
+            command,
+            env=env,
             stdin=subprocess.DEVNULL,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,

@@ -62,7 +62,8 @@ foreach ($d in $pins.decoders) {
 }
 Check 'direwolf starts on audio from a pipe (first lines shown)' {
   # As commands.direwolf_cmd starts it. Without a sound card it stops after its settings.
-  $out = InEnv "sh -c `"head -c 96000 /dev/zero | (cd '$($Home_ -replace '\\','/')/app/scripts' && exec direwolf -c direwolf-rx.conf -r 48000 -t 0 -) 2>&1 | head -n 25`"" | Out-String
+  $app = "$($Home_ -replace '\\','/')/app"
+  $out = InEnv "sh -c `"head -c 96000 /dev/zero | (cd '$app/scripts' && exec env PYTHONPATH='$app' python -m sdrdsp.winpipe --lines direwolf -c direwolf-rx.conf -r 48000 -t 0 -) 2>&1 | head -n 25`"" | Out-String
   Write-Output $out
   if ($out -notmatch 'Reading config file' -or $out -match 'Could not open configuration|Ready to accept') { throw 'it did not take its settings' }
 }
@@ -90,6 +91,17 @@ Check 'dashboard answers in demo mode' {
     Write-Output ("devices: " + (@($r.devices).Count) + ", jobs: " + (@($r.jobs).Count))
     $html = Invoke-WebRequest -UseBasicParsing http://127.0.0.1:8099/
     if ($html.StatusCode -ne 200) { throw "dashboard page: $($html.StatusCode)" }
+    # The live spectrum closes with its page: sdrdsp once kept running, and kept the radio.
+    $radio = (Invoke-RestMethod http://127.0.0.1:8099/api/spectrum/sources).devices | Where-Object ok | Select-Object -First 1
+    $view = curl.exe -s --max-time 60 "http://127.0.0.1:8099/api/spectrum/stream?source=device:$($radio.name)&once=true" | Out-String
+    if ($view -notmatch 'event: row') { throw "no live spectrum of '$($radio.name)': $view" }
+    foreach ($i in 1..20) {
+      $left = @(Get-CimInstance Win32_Process -Filter "Name = 'python.exe'" | Where-Object CommandLine -match '-m sdrdsp spectrum')
+      if (-not $left) { break }
+      Start-Sleep -Seconds 1
+    }
+    if ($left) { throw "the live spectrum still runs 20 s after its page closed: $($left.CommandLine)" }
+    Write-Output "live spectrum of $($radio.name): rows came, and it ended $i s after its page"
   } finally {
     taskkill /T /F /PID $p.Id 2>&1 | Out-Null
     # taskkill exits non-zero (e.g. 255) when part of the tree is already

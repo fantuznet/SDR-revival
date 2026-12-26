@@ -97,3 +97,33 @@ def test_a_missing_decoder_is_named():
     argv = [sys.executable, "-m", "sdrdsp.winpipe", "no-such-decoder.exe", "@samples@"]
     p = subprocess.run(argv, input=b"", capture_output=True, cwd=ROOT, timeout=60)
     assert p.returncode == 127 and b"no-such-decoder.exe" in p.stderr
+
+
+def test_the_runtime_is_told_that_output_goes_to_a_screen():
+    files = winpipe.open_files([4, 8, 12])
+    assert files[:4] == b"\x03\0\0\0" and len(files) == 4 + 3 + 3 * 8
+    assert [bool(f & winpipe.FDEV) for f in files[4:7]] == [False, True, True]
+    assert all(f & winpipe.FOPEN for f in files[4:7])
+    assert files[7:] == b"".join(h.to_bytes(8, "little") for h in (4, 8, 12))
+
+
+@WINDOWS_ONLY
+def test_a_line_arrives_while_the_decoder_still_runs():
+    """Dire Wolf kept a packet back until 4 KB had come together."""
+    code = "import sys; print('packet'); d = sys.stdin.buffer.read(); print(len(d)); sys.exit(3)"
+    argv = [sys.executable, "-m", "sdrdsp.winpipe", "--lines", sys.executable, "-c", code]
+    p = subprocess.Popen(argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE, cwd=ROOT)
+    try:
+        # Its input is still open here, so without the screen this would wait.
+        assert p.stdout.readline().split() == [b"packet"]
+        rest, _ = p.communicate(b"\x1a\r\n" * 1000, timeout=60)
+        assert rest.split() == [b"3000"] and p.returncode == 3
+    finally:
+        p.kill()
+
+
+@WINDOWS_ONLY
+def test_a_missing_decoder_is_named_with_lines_too():
+    argv = [sys.executable, "-m", "sdrdsp.winpipe", "--lines", "no-such-decoder.exe"]
+    p = subprocess.run(argv, stdin=subprocess.DEVNULL, capture_output=True, cwd=ROOT, timeout=60)
+    assert p.returncode == 127 and b"no-such-decoder.exe" in p.stderr

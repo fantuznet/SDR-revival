@@ -709,7 +709,8 @@ def direwolf_cmd(s: Settings, rate: int | str = "{rate}") -> str:
     if oscompat.WINDOWS:
         # It takes 99 letters of the file's path there, so it starts in that folder.
         folder = shlex.quote(str(s.scripts_dir))
-        return f"(cd {folder} && exec {run.replace('{conf}', 'direwolf-rx.conf')})"
+        at_once = oscompat.prompt_lines(s.sdrdsp_python, s.sdrdsp_dir)
+        return f"(cd {folder} && exec {at_once}{run.replace('{conf}', 'direwolf-rx.conf')})"
     return run.replace("{conf}", shlex.quote(str(s.scripts_dir / "direwolf-rx.conf")))
 
 
