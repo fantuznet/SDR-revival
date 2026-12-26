@@ -26,6 +26,7 @@ from __future__ import annotations
 
 import math
 import re
+from collections import OrderedDict
 from typing import Any
 
 from . import aprsparse
@@ -245,6 +246,95 @@ def heard_direct(kind: str, data: dict) -> bool:
         pos = aprs(data)
         return pos is None or not (pos["digipeated"] or pos.get("object") or pos.get("ident"))
     return True
+
+
+_ALIAS = re.compile(r"(WIDE|TRACE|RELAY|GATE|ECHO|TEMP|RFONLY|NOGATE|TCPIP|TCPXX|q[A-Z]{2})\d*(-\d+)?$")
+
+
+def heard_station(data: dict) -> str | None:
+    """The callsign whose transmission of an APRS frame reached this antenna: the
+    last digipeater that repeated it, or its sender. None when that one kept its
+    callsign out of the path."""
+    path = data.get("path") or []
+    path = [str(p).strip() for p in path] if isinstance(path, list) else []
+    last = max((i for i, p in enumerate(path) if p.endswith("*")), default=None)
+    if last is None:
+        return str(data.get("src") or data.get("from") or "").strip().upper() or None
+    # A digipeater writes its call in front of the alias it used up: HB9AB-1,WIDE1*.
+    for p in path[last::-1][:2]:
+        call = p.rstrip("*").upper()
+        if not _ALIAS.match(call):
+            return call or None
+    return None
+
+
+class Senders:
+    """Where the senders are whose message does not say it. A digipeater stands where
+    its own beacon puts it. An aircraft that sends a text by ACARS is where its
+    transponder says at that moment."""
+
+    MOST = 5000
+    FIXED_S = 86400.0  # a digipeater: it was there within a day
+    MOBILE_S = 1800.0  # another station: it may have driven on
+    AIRCRAFT_S = 120.0  # stored once a minute
+
+    def __init__(self) -> None:
+        self._last: OrderedDict[tuple[str, str], tuple[float, dict, dict]] = OrderedDict()
+
+    def _keep(self, kind: str, name: str, ts: float, pos: dict, data: dict) -> None:
+        key = (kind, name)
+        if key in self._last and self._last[key][0] > ts:
+            return
+        self._last[key] = (ts, pos, data)
+        self._last.move_to_end(key)
+        while len(self._last) > self.MOST:
+            self._last.popitem(last=False)
+
+    @staticmethod
+    def _tail(text: Any) -> str:
+        return re.sub(r"[^A-Z0-9]", "", str(text or "").upper())
+
+    def learn(self, ts: float, kind: str, data: dict) -> None:
+        if kind not in ("adsb", "aprs"):
+            return
+        pos = position_of(kind, data)
+        if pos is None:
+            return
+        if kind == "aprs":
+            call = pos.get("ident") or data.get("src") or data.get("from")
+            if call and not pos.get("object"):
+                self._keep(kind, str(call).strip().upper(), ts, pos, {})
+        elif "alt_m" in pos:
+            fact = {k: data.get(k) for k in ("alt_baro", "alt_geom", "gs", "track")}
+            for name in (str(data.get("hex") or "").upper(), self._tail(data.get("r"))):
+                if name:
+                    self._keep(kind, name, ts, pos, fact)
+
+    def find(self, ts: float, kind: str, data: dict) -> tuple[str, dict] | None:
+        """(who was heard, a decode that says where it was), or None."""
+        if kind == "aprs":
+            call = heard_station(data)
+            if call is None:
+                return None
+            own = not any(str(p).endswith("*") for p in data.get("path") or [])
+            got = self._last.get((kind, call))
+            if got is None or abs(ts - got[0]) > (self.MOBILE_S if own else self.FIXED_S):
+                return None
+            return call, {k: got[1][k] for k in ("lat", "lon", "alt_m") if k in got[1]}
+        if kind != "acars":
+            return None
+        for name in (str(data.get("icao") or "").upper(), self._tail(data.get("tail"))):
+            got = self._last.get(("adsb", name)) if name else None
+            if got is None or abs(ts - got[0]) > self.AIRCRAFT_S:
+                continue
+            pos, fact = got[1], got[2]
+            gs, track = _num(fact["gs"]), _num(fact["track"])
+            km = (gs or 0.0) * KN_TO_KMH * (ts - got[0]) / 3600
+            way = math.radians(track or 0.0)
+            lat = pos["lat"] + km * math.cos(way) / 111.2
+            lon = pos["lon"] + km * math.sin(way) / (111.2 * math.cos(math.radians(pos["lat"])))
+            return name, {"lat": lat, "lon": lon, "alt_m": pos["alt_m"], **fact}
+        return None
 
 
 def position_ident(pos: dict, ident: str | None) -> str | None:
