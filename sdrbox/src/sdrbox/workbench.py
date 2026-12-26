@@ -697,11 +697,13 @@ def replay_plan(st, capture: dict, settings: Any, realtime: bool = False) -> tup
     # FM audio decoders: sdrdsp demodulates, the decoder reads the audio as from rtl_fm.
     if st.decoder == "direwolf":
         out, consumer = oscompat.sample_out(), commands.direwolf_cmd(settings, 48000)
+        volume = commands.DIREWOLF_VOLUME
     else:
         modes = st.extra.get("modes", ["POCSAG512", "POCSAG1200", "POCSAG2400"])
         flags = " ".join(f"-a {shlex.quote(m)}" for m in modes)
         out, consumer = oscompat.sample_out(22050), f"multimon-ng -t raw {flags} -"
-    rx = [*prefix, "rx", f"file:{path}", str(st.freq), "nbfm", "--out", out]
+        volume = ()
+    rx = [*prefix, "rx", f"file:{path}", str(st.freq), "nbfm", *volume, "--out", out]
     if realtime:
         rx.append("--realtime")
     sdrdsp_jobs.assert_receive_only(rx)

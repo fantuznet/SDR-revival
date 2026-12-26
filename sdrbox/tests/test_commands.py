@@ -1,3 +1,4 @@
+import math
 import os
 import shlex
 import subprocess
@@ -212,6 +213,15 @@ def test_direwolf_pipe():
     )
 
 
+@pytest.mark.parametrize("deviation", [2000, 2500, 3000, 3500, 5000])
+def test_normal_aprs_packets_are_not_too_loud_for_direwolf(deviation):
+    # sdrdsp's audio is 1.0 at 2.5 kHz deviation, less the 75 us de-emphasis at
+    # 1200 Hz, and Dire Wolf calls full scale 200 and complains above 110.
+    tone = 1 / math.hypot(1, 2 * math.pi * 1200 * 75e-6)
+    level = 200 * min(1, deviation / 2500 * tone * float(commands.DIREWOLF_VOLUME[1]))
+    assert 25 <= level < 110
+
+
 HACKRF = Device("hackrf", "0000000000000000457863c82b3b4c1f")
 BLADE = Device("bladerf", "f12ce1037830a1b27f3ceeba1f521413")
 
@@ -223,7 +233,10 @@ def test_direwolf_on_an_airspy_goes_through_sdrdsp():
     script = argv[2]
     assert "rtl_fm" not in script
     assert "import gnuradio" in script and "needs sdrdsp with GNU Radio" in script
-    assert " -m sdrdsp rx airspy:serial=a7 144800000 nbfm --out fd:3:48000 --gain 15 " in script
+    assert (
+        " -m sdrdsp rx airspy:serial=a7 144800000 nbfm --volume 0.25 --out fd:3:48000 --gain 15 "
+        in script
+    )
     # Airspy samples a real IF: no DC spike, so no centre offset.
     assert "--center" not in script
     assert script.endswith(
