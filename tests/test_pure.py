@@ -357,6 +357,41 @@ def test_tx_check_command_needs_no_radio():
     assert out["licence"] == "CH-HB9" and [144e6, 146e6] in out["ceiling"]
 
 
+def test_the_hackrf_amplifier_stays_off_below_100_mhz(tmp_path, monkeypatch, capsys):
+    """Its chip is made for 100 MHz to 6 GHz and breaks easily below (issue 431)."""
+    from sdrdsp.__main__ import main
+
+    f = tmp_path / "tx-bands.toml"
+    f.write_text(
+        "".join(
+            f'[[band]]\nname = "{name}"\nlow = "{low}"\nhigh = "{high}"\n'
+            for name, low, high in (
+                ("160 m", "1.81M", "2M"),
+                ("6 m", "50M", "52M"),
+                ("2 m", "144M", "146M"),
+            )
+        )
+    )
+    monkeypatch.setenv("SDRDSP_TX_BANDS", str(f))
+
+    def check(device, freq, *more):
+        try:
+            main(["tx-test", device, freq, "cw", "--callsign", "HB9XYZ", "--check", *more])
+        except SystemExit as exc:
+            assert exc.code == 3
+        return json.loads(capsys.readouterr().out)
+
+    for freq in ("1.84M", "50.1M"):
+        got = check("hackrf", freq, "--allow-amp")
+        assert not got["ok"] and "amplifier stays off below 100.000 MHz" in got["refused"]
+        assert check("hackrf", freq)["ok"], "without the amplifier the band is open"
+        # The option means nothing on a bladeRF, so it does not stop one either.
+        assert check("bladerf", freq, "--allow-amp")["ok"]
+    assert check("hackrf", "145M", "--allow-amp")["ok"]
+    main(["tx-bands"])
+    assert json.loads(capsys.readouterr().out)["shape"]["amp_from"] == {"hackrf": 100e6}
+
+
 def test_tx_bands_file_order(tmp_path, monkeypatch):
     sysfile = tmp_path / "etc.toml"
     sysfile.write_text('[[band]]\nname="6 m"\nlow="50M"\nhigh="52M"\n')

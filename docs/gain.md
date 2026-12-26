@@ -41,6 +41,21 @@ the amplifier is on. The actual gain varies with frequency. The station
 configuration and SoapySDR still use `AMP: 14` for on and `AMP: 0` for
 off. Existing settings and transmit power limits are unchanged.
 
+### Is the HackRF's amplifier broken?
+
+It breaks easily, and the radio works on without it, so it can go unnoticed.
+Listen to a steady signal, an FM station for example, once with `AMP: 0` and
+once with `AMP: 14`. The signal should get about 11 dB stronger. If it gets much
+weaker instead, the amplifier is broken: leave it off. On the box this was seen
+with, 20 signals between 50 and 462 MHz were 24 to 32 dB weaker with it on, and
+reception with it off was normal
+([#428](https://github.com/fantuznet/SDR-revival/issues/428), with a chip that
+can replace it).
+
+`sdrdsp autotune hackrf` still tries the amplifier. With a broken one, take the
+dashboard's tuner, which leaves it off. How to keep it alive:
+[transmit.md](transmit.md#do-not-break-the-hackrf).
+
 A *setting* is one of:
 
 ```yaml

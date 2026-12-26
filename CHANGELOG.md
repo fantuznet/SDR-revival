@@ -52,6 +52,12 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 ### Changed
 
+- **The HackRF's transmit amplifier stays off below 100 MHz**, whatever the settings say: its
+  chip is made for 100 MHz and up and breaks easily below. `sdrdsp tx-test` refuses it, and the
+  Transmit page greys it out. New in the docs:
+  [how not to break a HackRF](docs/transmit.md#do-not-break-the-hackrf), after the Mayhem wiki, and
+  [how to notice a broken amplifier](docs/gain.md#is-the-hackrfs-amplifier-broken)
+  ([#431](https://github.com/fantuznet/SDR-revival/issues/431)).
 - **The fox hunt finds a better crossing.** A bearing is off by an angle, so the box now gives one
   taken nearby more weight than one from far away, and heeds how sure each one is (`accuracy`,
   new in readings and exports). It also gives the area that holds the fox 95 % of the time.

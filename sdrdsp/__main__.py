@@ -512,6 +512,7 @@ def _tx_summary(args, freq):
             max_seconds=args.max_seconds,
             abroad_as=args.abroad_as,
             clock_ppm=args.clock_ppm,
+            amp=args.allow_amp,
         )
     except (PlanError, TxNotAllowed) as exc:
         if args.check:
@@ -663,7 +664,7 @@ def _transmit(args, spec, tb, bb, plan, gain, soapy, began):
 def cmd_tx_bands(args):
     from .bands import GpsElsewhere, bands_file, load_tx_bands
     from .countries.report import channels_near, limits_json
-    from .txplan import DEFAULT_LO_OFFSET, OFFSET_FRACTION, occupied_bw
+    from .txplan import AMP_FROM, DEFAULT_LO_OFFSET, OFFSET_FRACTION, occupied_bw
 
     try:
         loaded = load_tx_bands()
@@ -680,6 +681,7 @@ def cmd_tx_bands(args):
         "offset_fraction": OFFSET_FRACTION,
         "occupied_bw": {m: occupied_bw(m) for m in ("cw", "nbfm", "aprs")},
         "ppm": {k: d.tx_ppm for k, d in DEVICES.items() if d.tx},  # not for playback
+        "amp_from": AMP_FROM,  # Hz: no amplifier below
     }
     out = {
         "bands": bands,
@@ -1003,7 +1005,9 @@ def build_parser() -> argparse.ArgumentParser:
         type=float,
         help="TX gain (HackRF VGA 0-47; bladeRF -35..25); default lowest useful",
     )
-    tx.add_argument("--allow-amp", action="store_true", help="HackRF: TX amp on (about 11 dB)")
+    tx.add_argument(
+        "--allow-amp", action="store_true", help="HackRF: TX amp on (about 11 dB), from 100 MHz up"
+    )
     tx.add_argument("--rate", default="2M")
     tx.add_argument(
         "--lo-offset",
