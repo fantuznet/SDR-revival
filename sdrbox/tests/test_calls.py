@@ -1,6 +1,7 @@
 """Recording clear calls from the dashboard: who may open what, the job, the kept calls."""
 
 import json
+import os
 import sys
 import time
 
@@ -182,6 +183,14 @@ def test_kept_calls(box):
     for bad, code in (([], 422), ("x", 422), (["../../etc/passwd"], 404), ([first], 422)):
         assert box.post("/api/calls/delete", json={"ids": bad}).status_code == code
     assert "no voice decoder" in box.post(f"/api/calls/sound/{second}").json()["detail"]
+
+
+def test_the_script_for_the_voice_decoder(box, monkeypatch):
+    script = box.get("/api/calls").json()["voice_script"]
+    if os.name != "nt":
+        assert script.endswith("scripts/13-voice-codecs.sh") and os.access(script, os.X_OK)
+    monkeypatch.setattr(calls.oscompat, "WINDOWS", True)
+    assert box.ext.voice_script() is None
 
 
 def test_a_new_call_shows_at_once(box):

@@ -43,7 +43,16 @@ TETRA speech and data such as text messages are not recorded yet.
 The permission is checked when recording starts and again for every call. When test mode
 ends, or the switch is taken away, nothing more is kept.
 
-`/etc/sdrdsp/clear-traffic.toml`:
+```bash
+# on the box; test mode is also in the dashboard panel
+sudo -u sdr sdrdsp calls test start --hours 2 --who HB9XYZ --reason "our new repeater" --freq 451.2125M
+sudo -u sdr sdrdsp calls test stop
+sudo sdrdsp calls switch on --who "HB9XYZ, radio officer" --reason "network of our own club" --freq 451.2125M
+sudo sdrdsp calls switch off
+```
+
+`switch on` shows what the law says and asks before it writes
+`/etc/sdrdsp/clear-traffic.toml`. The file can also be written by hand:
 
 ```toml
 enabled = true
@@ -72,6 +81,36 @@ sdrdsp calls demo                                # self-test on a made-up channe
 One radio stays on one slice of the band and follows up to 16 channels in it without a
 gap. Encrypted calls are counted, nothing more.
 
+### From the dashboard
+
+![The Clear calls panel: test mode is on, one radio records two channels, six kept calls with their quality (made-up calls)](img/clear-traffic.png)
+
+The **Clear calls** panel is on the Decoders page. Choose a radio, name the channels and
+press **Record**. While test mode or the permanent switch is on, a coloured line at the top
+says so, with who answers for it, why and until when. The list shows how clean each call was,
+and **Play** makes the sound when it is first asked for.
+
+Test mode, and playing calls from outside the amateur bands, need a dashboard with a
+[login](dashboard.md#login-token). The permanent switch is shown and cannot be changed there.
+
+A station in the stations file does the same as **Record**, also after a restart of the box:
+
+```yaml
+calls-repeater: {device: nesdr, run: sdrdsp, command: calls, channels: [438.5125M, 438.7M]}
+```
+
+| API | |
+| --- | --- |
+| `GET /api/calls` | what is open, the radios, what records now, and the newest calls |
+| `POST /api/calls/start` with `{"device": "nesdr", "channels": "438.5125M, 438.7M"}` | record |
+| `POST /api/calls/test` with `{"who": "...", "reason": "...", "hours": 2, "channels": "451.2125M"}` | start test mode |
+| `POST /api/calls/test/stop` | end it |
+| `POST /api/calls/sound/DAY/NAME`, then `GET` of the same | make the sound of one call, and get it |
+| `POST /api/calls/delete` with `{"ids": ["DAY/NAME"]}` | delete calls |
+
+The health panel says which switch is on. A recorded call is also a line in the message log:
+its frequency and length, nothing of what was said.
+
 A call becomes two files in `calls/` of the data folder, and a third one with a voice
 decoder:
 
@@ -82,7 +121,8 @@ decoder:
 | `.wav` | the sound, 8 kHz |
 
 Calls are deleted when their time is over, and the oldest ones when the folder holds more
-than 2 GB or 20,000 calls.
+than 2 GB or 20,000 calls. This is a clean-up of its own: `sdrbox recordings` does not list
+or delete them.
 
 ### How clean a call was
 
@@ -108,6 +148,9 @@ sudo scripts/13-voice-codecs.sh dmr      # shows a note about patents and asks
 sudo scripts/13-voice-codecs.sh remove
 ```
 
+On a box installed from packages or from an image the script is
+`/usr/lib/sdr-box/scripts/13-voice-codecs.sh`. There is none for Windows.
+
 It builds [mbelib](https://github.com/szechyjs/mbelib) from one fixed commit and puts it where
 only `sdrdsp` finds it. The library reads what came over the air, so it runs in a process of
 its own, with limits on time and memory. Without it calls are recorded and measured all the
@@ -120,7 +163,7 @@ same, and `sdrdsp calls sound` makes the sound later.
 | Made-up signals | Every speech bit of the clear calls comes out as it was sent, with several channels in one slice and with mobile radios that send without a repeater. Nothing of an encrypted call is kept, also when its beginning was not heard. The sound has the pitch that was sent |
 | A real repeater | The off-air sample in DSDcc's source package (20 seconds of FM audio, turned back into IQ): 19.6 s of speech without a missed burst, 0.1 % wrong bits, 2 of 978 frames without sound |
 | A second program | [dsd-fme](https://github.com/lwvmobile/dsd-fme) finds the same 978 frames in that sample, and reads 934 of them bit for bit the same |
-| With the box's own radios | Not done yet |
+| With the box's own radios | Not done yet: [#441](https://github.com/fantuznet/SDR-revival/issues/441) |
 
 CI repeats the first three on Debian and Ubuntu (`scripts/ci/voice-codecs.sh`).
 
@@ -131,4 +174,4 @@ CI repeats the first three on Debian and Ubuntu (`scripts/ci/voice-codecs.sh`).
 | [dsd-fme](https://github.com/lwvmobile/dsd-fme) | Many digital modes from FM audio or one radio, WAV file per call, sound through mbelib | One channel at a time, shows radio and talkgroup numbers, can take keys |
 | [SDRTrunk](https://github.com/DSheirer/sdrtrunk) | Many channels on several radios, plays and records calls | A desktop program. Its AMBE decoder (JMBE) is also built by the user, for the same reason as here |
 | [DSDcc](https://github.com/f4exb/dsdcc) | One channel from FM audio, used by SDRangel | Sound through mbelib or an AMBE chip |
-| [OpenWebRX+](openwebrx-bands.md) | One channel, live in the browser | Needs an AMBE chip or a codec server for DMR speech |
+| [OpenWebRX+](openwebrx-devices.md) | One channel, live in the browser | Needs an AMBE chip or a codec server for DMR speech |

@@ -51,8 +51,11 @@ XPT are checked on made-up signals only.
 Never read: speech, messages, radio and talkgroup numbers, talker names,
 positions, key numbers. The blocks that carry them are checked for errors,
 the fields above are taken out, and the rest is dropped. No result, log,
-stored message or API answer contains them. There is **no decryption and no voice decoder**
-in the box, and a test fails if such names appear in `sdrdsp/dmr/`.
+stored message or API answer contains them. There is **no decryption**
+in the box, and a test fails if speech or decryption functions appear in `sdrdsp/dmr/`.
+
+Recording the speech of clear calls is a separate job with its own permission,
+`sdrdsp calls`: see [clear-traffic.md](clear-traffic.md). This monitor does not use it.
 
 Telecommunications secrecy: company radio is not meant for the public and
 its content is protected in Switzerland and France. The dashboard panel
@@ -232,7 +235,7 @@ Links are refused.
 | Project | What it does | Why the box does not use it directly |
 | --- | --- | --- |
 | [DSDcc](https://github.com/f4exb/dsdcc) (C++, GPL-3.0) | One channel from FM audio: slot types, radio and talkgroup numbers, voice | Built around content, one channel at a time. Packaged in Debian and Ubuntu, so CI uses it as the reference |
-| [dsd-fme](https://github.com/lwvmobile/dsd-fme) (C, ISC-style) | Speech, trunking and position maps for many digital modes | Built around content; installs from source. Its reading of announcements and vendor opcodes was compared with ours. CI builds one pinned commit, without its voice codec, as the reference for control channels |
+| [dsd-fme](https://github.com/lwvmobile/dsd-fme) (C, ISC-style) | Speech, trunking and position maps for many digital modes | Built around content; installs from source. Its reading of announcements and vendor opcodes was compared with ours. CI builds one pinned commit as the reference for control channels, and with a voice codec to compare [recorded calls](clear-traffic.md#how-far-it-is-proven) |
 | [SDRTrunk](https://github.com/DSheirer/sdrtrunk) (Java, GPL-3.0) | Decodes trunked radio systems, DMR included | A desktop application built around calls. Second opinion for the same fields |
 | [digiham](https://github.com/jketterl/digiham/) (GPL-3.0) | DMR and YSF decoding behind OpenWebRX | In the OpenWebRX+ image too, but its digital voice modes stay hidden without an AMBE voice chip on USB, which the box does not have |
 | [ok-dmrlib](https://pypi.org/project/ok-dmrlib/) (AGPL-3.0), [dmr-utils3](https://pypi.org/project/dmr-utils3/) (Python) | Channel coding and block parsing | Libraries without radio input. Used while writing the decoder to cross-check every code |

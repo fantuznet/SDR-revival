@@ -212,7 +212,7 @@ stations file does the same:
 | Project | What it does | Why the box does not use it directly |
 | --- | --- | --- |
 | [osmo-tetra](https://osmocom.org/projects/tetra/wiki) (Osmocom, AGPL) | Reference lower and upper MAC, GNU Radio demodulators, MM/CMCE parsing; recent versions include TEA ciphers and a key file | Packaged only in Debian testing; prints subscriber addresses, can dump voice, ships cipher code. Used in CI as the reference decoder |
-| telive / osmo-tetra-sq5bpf | Live voice and SDS listening on top of osmo-tetra, neighbour cell lists | Voice and messages are out of scope |
+| telive / osmo-tetra-sq5bpf | Live voice and SDS listening on top of osmo-tetra, neighbour cell lists | Built around content. The box does not record TETRA speech or messages ([clear-traffic.md](clear-traffic.md) covers DMR speech only) |
 | [tetra-bluestation](https://github.com/MidnightBlueLabs/tetra-bluestation) (Apache-2.0) | A TETRA base station in Rust, for your own lab network | It transmits. Its PDU definitions served as a second source for the security class |
 | [TETRA-Kit](https://www.rtl-sdr.com/tetra-kit-a-new-open-source-tetra-decoder) | C++ decoder with a recorder for calls and SDS | Same: built around content |
 | [sdrtrunk](https://github.com/DSheirer/sdrtrunk) (Java, GPL-3.0) | Trunked radio on a pool of radios; its README now lists TETRA (and TETRAPOL) decoders with audio | A desktop application built around calls |

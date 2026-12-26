@@ -23,7 +23,13 @@ cut one: [docs/releasing.md](docs/releasing.md).
   - the voice decoder is not part of the box. `scripts/13-voice-codecs.sh dmr` builds it for
     those who may use one. Without it calls are recorded and measured all the same
 
-  Tested on made-up signals only.
+  - a **Clear calls** panel on the Decoders page records, plays and deletes calls, and switches
+    test mode on. Test mode, and playing calls from outside the amateur bands, need a dashboard
+    with a login. `command: calls` in the stations file does the same after every start
+
+  Tested on made-up signals and on one public recording of a real repeater, where dsd-fme finds
+  the same frames. The check with the box's own radios is
+  [#441](https://github.com/fantuznet/SDR-revival/issues/441).
 - **Point page (`/point`) for a directional antenna held by hand**, a Yagi for example, made
   for a phone outdoors ([docs/pointing.md](docs/pointing.md)):
   - a large signal meter over the noise, with a tone that follows the signal or the aim

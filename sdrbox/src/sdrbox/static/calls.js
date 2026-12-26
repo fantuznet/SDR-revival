@@ -183,7 +183,8 @@
     $("test").title = res.login ? "" : "Needs a dashboard with a login";
     $("count").textContent = res.total ? `${res.total}${res.total > res.calls.length ? `, the newest ${res.calls.length} shown` : ""} · ${(res.bytes / 1e6).toFixed(1)} MB` : "";
     $("sound").textContent = res.trouble ? res.trouble : decoder ? "" :
-      "No voice decoder is installed, so calls are recorded and measured but not heard. On the box: sudo scripts/13-voice-codecs.sh dmr";
+      "No voice decoder is installed, so calls are recorded and measured but not heard." +
+      (res.voice_script ? ` On the box: sudo ${res.voice_script} dmr` : "");
     $("empty").textContent = res.calls.length ? "" : "No calls yet. Name the output of a repeater near you and press Record.";
     list(res.calls, decoder);
   }

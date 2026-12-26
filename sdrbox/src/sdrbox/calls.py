@@ -31,7 +31,7 @@ import time
 from pathlib import Path
 from typing import Any
 
-from . import boxconf, callsdemo, capabilities, fileio, location
+from . import boxconf, callsdemo, capabilities, fileio, location, oscompat
 from .callchannels import NAME, CallsError, folder, parse_channels
 from .config import Station
 from .extensions import Extension
@@ -56,6 +56,9 @@ NO_LOGIN = (
 
 def station_name(device: str) -> str:
     return f"{NAME}@{device}"
+
+
+VOICE_SCRIPT = "13-voice-codecs.sh"
 
 
 def switches() -> list[Path]:
@@ -145,7 +148,15 @@ class Calls(Extension):
             "running": self.running(),
             "latest": self.latest,
             "notes": region_notes(self.config),
+            "voice_script": self.voice_script(),
         }
+
+    def voice_script(self) -> str | None:
+        """The script that builds the voice decoder, where this box has it."""
+        if self.demo:
+            return f"scripts/{VOICE_SCRIPT}"
+        path = self.manager.settings.scripts_dir / VOICE_SCRIPT
+        return str(path) if not oscompat.WINDOWS and path.is_file() else None
 
     def receivers(self) -> list[dict]:
         out = []

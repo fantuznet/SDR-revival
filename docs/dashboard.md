@@ -22,7 +22,7 @@ the demo website is this page fed a recording of
 | Tab | Address | Panels |
 | --- | --- | --- |
 | **Overview** | `/` | Receivers (each radio's card and menu), Stations, Health, Decoded (newest decodes), [GNSS-SDR](gps.md#one-run-from-overview), Schedule, Automation ([recovery, rules, alerts](maintenance.md#recovery-stations-come-back-by-themselves)), OpenWebRX+ bridge |
-| **Decoders** | `/decode` | Message log, Pagers, [TETRA networks](tetra.md#dashboard), [DMR networks](dmr.md#dashboard), [Networks across radios](network-watch.md), [Satellite pictures](#satellite-pictures-panel), Sensors |
+| **Decoders** | `/decode` | Message log, Pagers, [TETRA networks](tetra.md#dashboard), [DMR networks](dmr.md#dashboard), [Networks across radios](network-watch.md), [Clear calls](#clear-calls-panel), [Satellite pictures](#satellite-pictures-panel), Sensors |
 | **Tracking** | `/track` | ADS-B receivers, GPS, TDOA (direction finding and hunting), Gadgets (signal hunter, bestiary), Tracks (senders over time and their links), Fox hunt ([tracks.md](tracks.md)), [GPS interference](#gps-interference-panel) |
 | **Spectrum & RF** | `/spectrum` | Live spectrum, RF map, Antenna survey, [3D reception map](reception-3d.md), [FM stations](#fm-stations-panel), Gain & sensitivity, Calibration, [Clock reference](clock-reference.md) |
 | **Ham radio** | `/ham` | Ham info (space weather, bands), WSPR and APRS, Callsign log |
@@ -673,6 +673,15 @@ radio covers yet. DMR channels carry their number and how its frequency was foun
 **Over days** draws how full each cell or site was, and marks new and silent ones. How the
 radios are divided, the bands, the commands and the limits:
 [network-watch.md](network-watch.md).
+
+## Clear calls panel
+
+The **Clear calls** panel (Decoders page) records DMR calls that are not encrypted, on up to
+16 channels of one radio, and lists them with their share of wrong bits. **Play** needs a
+voice decoder that you build on the box yourself. Channels outside the amateur bands need
+**test mode**, for at most 24 hours, or the permanent switch, which only the administrator
+can turn on the box. Both name who answers for it and why. Encrypted calls are never kept.
+What the law says, the settings, the files and the API: [clear-traffic.md](clear-traffic.md).
 
 ## Satellite pictures panel
 
