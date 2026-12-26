@@ -94,7 +94,6 @@ def test_parse_section():
 
 
 def test_gain_ranges_match_sdrdsp():
-    sys.path.insert(0, str(txconsole.Path(__file__).resolve().parents[2]))
     from sdrdsp.devices import DEVICES
 
     for k, (lo, hi) in txconsole.TX_GAIN.items():
@@ -541,7 +540,6 @@ def test_guard_api_cannot_join_or_end_the_pages_transmission(tmp_path, sdrdsp_en
 
 
 def test_playback_pauses_receivers_near_its_edges(tmp_path, sdrdsp_env):
-    sys.path.insert(0, str(txconsole.Path(__file__).resolve().parents[2]))
     from sdrdsp import sigmf_io
 
     rec = tmp_path / "data" / "recordings"
@@ -871,7 +869,6 @@ def test_amp_only_when_allowed(tmp_path, sdrdsp_env):
 
 
 def test_playback_of_own_recording(tmp_path, sdrdsp_env):
-    sys.path.insert(0, str(txconsole.Path(__file__).resolve().parents[2]))
     from sdrdsp import sigmf_io
 
     rec = tmp_path / "data" / "recordings"

@@ -18,7 +18,7 @@ raises that for good. An ordinary crystal error (100 ppm, half a millisecond in
 five seconds) stays far below the limit.
 
 Nothing here is called per block of samples, except for the blocks that say
-something was lost.
+something was lost, and for a short capture that must be whole (Whole).
 """
 
 from __future__ import annotations
@@ -31,6 +31,7 @@ import time
 # the reader must also work where the Python module is a stand-in.
 TIMEOUT = -1
 OVERFLOW = -4
+HAS_TIME = 1 << 2
 END_ABRUPT = 1 << 3
 
 MAX_ERRORS = 100  # stream errors in a row, without a sample between them: the radio is gone
@@ -39,6 +40,18 @@ WINDOW_LOOKS = 20  # and of at least so many looks
 LEAST_S = 0.05  # a longer delay counts as a loss of its own from here
 BLOCK = 131072  # samples in one buffer of SoapyRTLSDR and SoapyHackRF, the largest of the four
 SAY_S = 10.0  # one line on stderr at most this often
+
+# For a short capture (Whole):
+STEP_S = 0.005  # a delay this much longer to the end is a loss. SoapyAirspy's buffer is 6.5 ms
+CRYSTAL = 200e-6  # no radio's clock is further off
+STAMP_SAMPLES = 2  # the time stamps are exact, but for their rounding
+STAMP_RATE = 1e-6  # and for that of the rate they are made with
+CATCH_UP_S = 1.0  # so long is read on, to see whether the reader was only late
+
+
+def ms(seconds: float) -> str:
+    """A length for a message: "0.15 ms", "6.6 ms", "820 ms"."""
+    return f"{seconds * 1e3:.{'2g' if seconds < 0.01 else '0f'}} ms"
 
 
 def told(sr) -> bool:
@@ -127,6 +140,80 @@ class Loss:
         return (
             f"sdrdsp: lost samples: {', '.join(what) or 'some'} since the start.{silent} "
             "A lower sample rate or another USB port helps."
+        )
+
+
+class Whole:
+    """Did a short capture come whole? For one that is worth nothing with a gap in it.
+
+    Loss needs some seconds to tell, and leaves out what is short. This looks at
+    every read of a capture of a second or so, in two ways:
+
+        the clock    The delay between the radio and the reader goes up when
+                     something holds the reader up, and comes back when it has
+                     caught up. It stays up only when samples are missing.
+        time stamps  Some drivers say when the first sample of a block was taken
+                     (SoapyRTLSDR and SoapyBladeRF, also through SoapyRemote). A
+                     stamp counts the samples that never came too, so it shows even
+                     one lost datagram.
+
+    How long the radio took to start does not matter: the shortest delay of the
+    capture itself is what counts, not that since the start."""
+
+    def __init__(self, rate: float):
+        self.rate = rate
+        self.samples = 0
+        self._low = math.inf  # the shortest delay so far
+        self._up = 0.0  # how much longer the last one was
+        self._least = STEP_S
+        self._stamp: tuple[int, int] | None = None  # the first time stamp, and its sample
+        self._early = 0.0  # the stamp that was furthest behind the samples
+        self._ahead = 0.0  # how far the last one is ahead of that one
+        self._exact = 0.0
+
+    def came(self, sr, t: float) -> None:
+        """After every read that brought samples. t: a clock in seconds, now."""
+        if getattr(sr, "flags", 0) & HAS_TIME:
+            if self._stamp is None:
+                self._stamp = (sr.timeNs, self.samples)
+            seconds = (self.samples - self._stamp[1]) / self.rate
+            off = (sr.timeNs - self._stamp[0]) / 1e9 - seconds
+            self._early = min(self._early, off)
+            self._ahead = off - self._early
+            self._exact = STAMP_SAMPLES / self.rate + STAMP_RATE * seconds
+        self.samples += sr.ret
+        delay = t - self.samples / self.rate
+        self._low = min(self._low, delay)
+        self._up = delay - self._low
+        self._least = STEP_S + CRYSTAL * self.samples / self.rate
+
+    @property
+    def late(self) -> bool:
+        """The last read came later than it should: a loss, or the reader was held up."""
+        return self._up > self._least
+
+    def catch_up(self, read, clock=time.monotonic) -> None:
+        """Read on for a moment if the capture ended late, to know which of the two."""
+        until = clock() + CATCH_UP_S
+        while self.late and clock() < until:
+            sr = read()
+            if sr.ret > 0:
+                self.came(sr, clock())
+            if told(sr) or sr.ret < 0:
+                return  # the delay says no more from here on
+
+    @property
+    def lost_s(self) -> float:
+        """Seconds missing in what was read, 0 when it is whole. Ask after catch_up()."""
+        if self._ahead > self._exact:
+            return self._ahead
+        return self._up if self.late else 0.0
+
+    def text(self) -> str:
+        by = "its time stamps jump" if self._ahead > self._exact else "it came too late"
+        return (
+            f"about {ms(self.lost_s)} of signal missing, which the radio's driver "
+            f"did not report ({by})"
         )
 
 

@@ -64,11 +64,8 @@ def test_what_sdrdsp_says():
 
 def test_the_line_sdrdsp_prints_is_the_line_read_here():
     pytest.importorskip("numpy")
-    sys.path.insert(0, str(ROOT))
-    try:
-        from sdrdsp.streamloss import Loss
-    finally:
-        sys.path.remove(str(ROOT))
+    from sdrdsp.streamloss import Loss
+
     loss = Loss(1e6)
     loss.overflow(1.0, 7)
     assert streamloss.said(loss.text()) == 7

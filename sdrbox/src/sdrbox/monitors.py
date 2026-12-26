@@ -40,6 +40,17 @@ def merge_radios(old: dict[str, dict], new: dict[str, dict]) -> dict[str, dict]:
     return out
 
 
+def missing(event: dict, result: dict) -> dict:
+    """What a result does not show: samples the radio lost, blocks left out by a slow
+    analysis. The counts of a live radio, else those of the recording. Only above zero."""
+    out = {}
+    for key in ("overflows", "lost_s", "blocks_left_out"):
+        n = event.get(key, result.get(key))
+        if isinstance(n, int | float) and not isinstance(n, bool) and 0 < n < 1e9:
+            out[key] = n
+    return out
+
+
 def merge_counts(old: dict, new: dict, limit: int = 200) -> dict:
     out = dict(old)
     for key, times in new.items():
@@ -89,7 +100,7 @@ class Heard:
             try:
                 half = d["rate"] / 2
                 heard = {"time": when, "low_hz": d["freq"] - half, "high_hz": d["freq"] + half}
-                latest.setdefault(station, heard)
+                latest.setdefault(station, {**heard, **missing(d, result)})
                 self._see(out["seen"], {(station, round(d["freq"])): {**heard, "scans": 1}})
                 for row in self._sightings(result, when, station):
                     out["capped"] |= not self._add(rows, row)

@@ -74,6 +74,22 @@ def test_heard_stations_become_one_row_each(box):
     assert res["latest"][NAME]["low_hz"] == pytest.approx(96.8e6)
 
 
+def test_the_newest_scan_says_what_is_missing(box):
+    def latest():
+        got = box.get("/api/fm").json()["latest"][NAME]
+        return {k: v for k, v in got.items() if k not in ("time", "low_hz", "high_hz")}
+
+    _store(box, _station(), at=30, overflows=0, blocks_left_out=0)
+    assert latest() == {}
+    _store(box, _station(), at=20, overflows=3, lost_s=0.8, blocks_left_out=2)
+    assert latest() == {"overflows": 3, "lost_s": 0.8, "blocks_left_out": 2}
+    _store(box, _station(), at=15, overflows="<b>", lost_s=-1, blocks_left_out=True)
+    assert latest() == {}
+    # The scan of a recording has them in its result (sdrdsp/fmscan.py).
+    _store(box, at=10, result={"stations": [_station()], "lost_s": 0.4})
+    assert latest() == {"lost_s": 0.4}
+
+
 def test_two_stations_can_share_a_frequency_at_different_times(box):
     far = {"countries": ["ES"], "km": 1100, "at_least": True, "distant": True}
     _store(box, _station(pi=None, name=None), at=50)  # same place, no name yet

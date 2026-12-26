@@ -4,9 +4,11 @@ No radio and no wait: the transmitter is a fake process and the test moves the c
 """
 
 import json
+import os
 import signal
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -417,6 +419,34 @@ def test_no_ears_no_transmission(box, monkeypatch):
     st = b.c.state()["beacon"]
     assert not b.procs and not st["on"] and st["failed"] == 3
     assert "usb" in b.events("beacon-skipped")[-1]["reason"]
+
+
+def test_a_receiver_that_loses_samples_cannot_tell(box, monkeypatch):
+    """The real `sdrdsp listen` with a made-up radio: a gap never counts as a free channel."""
+    fixtures = Path(__file__).resolve().parents[2] / "tests/fixtures/lossy_radio"
+    b = box()
+    repeated = b.c._control
+
+    def control(argv, *rest):
+        if "listen" not in argv:
+            return repeated(argv, *rest)
+        argv = [f"{x}{os.pathsep}{fixtures}" if x.startswith("PYTHONPATH=") else x for x in argv]
+        return txconsole.TxConsole._control(b.c, argv, *rest)
+
+    monkeypatch.setattr(b.c, "_control", control)
+    monkeypatch.setenv("LOSSY_RADIO", "20:2:silent")  # 14 ms after every 0.14 s, unreported
+    with pytest.raises(txconsole.ConsoleError, match="nesdr: error: the radio lost samples"):
+        b.ask(listen="nesdr")
+    assert not b.c.armed
+    monkeypatch.setenv("LOSSY_RADIO", "0:0")
+    b.ask(listen="nesdr")
+    b.step(at("12:10"))
+    assert len(b.procs) == 1
+    b.finish()
+    monkeypatch.setenv("LOSSY_RADIO", "20:2")
+    b.step(at("12:20"))
+    st = b.c.state()["beacon"]
+    assert len(b.procs) == 1 and st["failed"] == 1 and "lost samples" in st["last_skip"]
 
 
 def test_a_radio_whose_station_pauses_anyway_can_listen(box, monkeypatch):

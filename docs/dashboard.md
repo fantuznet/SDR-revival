@@ -658,6 +658,11 @@ are named below the list. The band is that of the country in `regions:` or
 `licence:` (from 76 MHz in Japan and Brazil). How it works and its limits:
 [inventions.md](inventions.md#fm-stations).
 
+If the radio [lost samples](monitoring.md#lost-samples), or the computer was too
+slow to scan every block, a line under the running station says how often and
+how much. A station can then be missing from the list, or have no name yet. The
+TETRA and DMR panels show the same line.
+
 `GET /api/fm?hours=24` gives the list, `POST /api/fm/listen`
 (`{"device": "rtl", "freq": "98M"}`) starts the finder.
 
@@ -734,7 +739,9 @@ and how it works, then:
   TX guard apply as for any station. A radio the TX guard holds is greyed
   out; a radio that runs another station asks for a second click before that
   station is stopped. Results arrive with the live updates, as a table and a
-  plot of each number per block. **Stop** ends the run.
+  plot of each number per block. A line above them says when blocks were left
+  out because the analysis is too slow, or when the radio lost samples
+  ([monitoring.md](monitoring.md#lost-samples)). **Stop** ends the run.
 
 Results are plotted: every list of numbers or records in a result can be
 picked as a chart, and the whole result is there as JSON. The analysis runs

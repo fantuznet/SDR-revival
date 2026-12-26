@@ -19,7 +19,6 @@ import pytest
 gr = pytest.importorskip("gnuradio.gr")
 
 ROOT = Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(ROOT / "sdrbox" / "src"))
 
 from sdrbox.commands import Settings
 from sdrbox.inventory import SimulatedBackend

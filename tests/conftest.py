@@ -7,7 +7,22 @@ import numpy as np
 import pytest
 from hypothesis import HealthCheck, settings
 
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+# These tests use the code of their own checkout, sdrdsp and sdrbox, also where an
+# older SDR box is installed, and in the programs they start. sdrbox/conftest.py
+# does the same for sdrbox's tests. A copy of a test outside a checkout uses what
+# is installed (scripts/ci/vulkan-test.sh).
+ROOT = Path(__file__).resolve().parent.parent
+OWN = [
+    str(folder)
+    for folder, package in ((ROOT, "sdrdsp"), (ROOT / "sdrbox" / "src", "sdrbox"))
+    if (folder / package / "__init__.py").is_file()
+]
+if OWN:
+    sys.path[:0] = OWN
+    inherited = [os.environ["PYTHONPATH"]] if os.environ.get("PYTHONPATH") else []
+    os.environ["PYTHONPATH"] = os.pathsep.join([*OWN, *inherited])
+    # The Windows bundle names its own copy here. Without it sdrbox takes the folder it is in.
+    os.environ.pop("SDRBOX_SDRDSP_DIR", None)
 
 # Property tests: fixed examples in pull requests, many random ones nightly
 # (HYPOTHESIS_PROFILE=nightly). Same profiles as sdrbox/tests/conftest.py.

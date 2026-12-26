@@ -6,7 +6,6 @@ import io
 import json
 import os
 import stat
-import sys
 import threading
 import time
 from pathlib import Path
@@ -227,7 +226,6 @@ WSPR = """\
 
 
 def _calls_client(tmp_path, now):
-    sys.path.insert(0, str(ROOT))  # sdrdsp lives at the repository root
     st = _store(
         tmp_path,
         [
@@ -344,7 +342,6 @@ def test_callsign_log_with_wspr(tmp_path, monkeypatch):
 
 
 def test_wspr_log_reads_the_file(tmp_path):
-    sys.path.insert(0, str(ROOT))
     (tmp_path / "w.txt").write_text(WSPR)
     log = callsigns.WsprLog(tmp_path / "w.txt")
     spots = log.spots()

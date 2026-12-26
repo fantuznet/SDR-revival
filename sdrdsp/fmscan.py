@@ -242,6 +242,7 @@ def survey(
     """Scan a bounded prefix of one regular SigMF I/Q recording of the FM band.
 
     `country` (ISO code) is where the receiver stands, if `home` does not tell it.
+    `overflows` and `lost_s` come from the metadata: a gap can cost a station its name.
     """
     if not 1 <= max_stations <= MAX_STATIONS:
         raise ValueError(f"Choose 1 to {MAX_STATIONS} stations")
@@ -261,10 +262,11 @@ def survey(
             if count < MIN_SECONDS * rate:
                 raise ValueError("Need at least 1 s: a station sends its name about once a second")
             bps = size // max(1, total)
-            return _survey(
+            res = _survey(
                 data, count, bps, datatype, rate, centre, max_stations, home, here, emitters or [],
                 far_km,
             )  # fmt: skip
+            return {**res, **iqscan.read_lost(mf)}
     except OSError:
         raise ValueError("Cannot open or read this SigMF pair safely") from None
 

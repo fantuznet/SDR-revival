@@ -513,7 +513,7 @@ def check_input(name: str, path: str, country: str | None = None) -> tuple[dict,
         rate = float(g.get("core:sample_rate") or 0)
         freq = float(caps[0].get("core:frequency") or 0)
         dtype = str(g.get("core:datatype", "cf32_le"))
-        from ..sigmf_io import DATATYPES
+        from ..sigmf_io import DATATYPES, lost
 
         if dtype not in DATATYPES:
             raise InputError(
@@ -540,6 +540,14 @@ def check_input(name: str, path: str, country: str | None = None) -> tuple[dict,
         if seconds and lv.seconds and seconds < min(lv.seconds, 10):
             warn.append(
                 f"only {seconds:.1f} s recorded; {name} works best with {lv.seconds:g} s or more"
+            )
+        if gaps := lost(g):
+            times, much = gaps.get("overflows"), gaps.get("lost_s")
+            said = [f"{times:g} overflow{'s' * (times != 1)}"] if times else []
+            said += [f"about {much:g} s"] if much else []
+            warn.append(
+                f"samples are missing in this recording ({', '.join(said)}): "
+                "what falls into a gap is not found"
             )
         return info, warn
     # Text logs.

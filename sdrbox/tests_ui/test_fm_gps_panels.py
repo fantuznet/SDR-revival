@@ -55,6 +55,18 @@ def test_fm_stations_on_a_simulated_radio(page, server):  # noqa: F811
     expect(page.locator("#fm-credits")).to_have_text("Transmitters: somebody, CC BY")
     expect(page.locator("#fm-count")).to_contain_text("2, 1 distant")
     expect(live).to_contain_text("hears 96.80-99.20 MHz")
+    expect(live).not_to_contain_text("lost")
+    store = Store(server["data"].parent / "messages.db")
+    gaps = {"overflows": 3, "lost_s": 0.82, "blocks_left_out": 1}
+    store.add(
+        "invent-fm-stations@hackrf", {**event, **gaps, "result": {"stations": [near]}}, time.time()
+    )
+    store.close()
+    page.select_option("#fm-hours", "24")
+    expect(live).to_contain_text(
+        "1 block left out: the analysis is slower than the radio. "
+        "The radio lost samples 3 times, about 0.8 s of signal is missing."
+    )
     _fits(page, "#fm-card")
     page.click("#fm-stop")
     expect(live).not_to_contain_text(re.compile("running|starting"), timeout=15000)
