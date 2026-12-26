@@ -319,7 +319,6 @@ Bad input gets a 422, a start while the box transmits a 409.
   minutes, and then stayed for three hours. A satellite pass took the Airspy, the HackRF
   took over within 25 seconds, and the Airspy came back within 30 seconds of the end.
   No samples were lost, at 49 % processor load on average.
-
 * Following TETRA out of a chosen part of 1 MHz, 25 minutes in the evening of the same day:
   three networks led to nine cells outside of it. The radios went to all nine and heard
   three. The plan did not change once in the last 20 minutes. The box knew these networks
