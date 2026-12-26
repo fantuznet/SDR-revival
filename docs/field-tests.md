@@ -38,7 +38,7 @@ public: keep places, names and other people's traffic out of the note.
 
 Nothing is sent anywhere by itself, and the dashboard never asks GitHub. A simulated box
 (`--simulate`) shows the list and takes no results: simulated radios prove nothing. The
-results are part of the box's [backup](backup.md).
+results are part of the box's [backup](security.md#backups).
 
 On the command line, reading only:
 
