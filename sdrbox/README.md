@@ -174,6 +174,7 @@ sudo systemctl edit sdrbox   # [Service] ExecStart= then ExecStart=/opt/sdr-box/
 | `sdrbox rtl-serial [set <index> <serial>]` | List RTL stick serials, flag duplicates, write a new serial (one stick plugged in) |
 | `sdrbox adsb [env --write FILE]` | Check the ADS-B station; write the map's settings ([docs/adsb.md](../docs/adsb.md)) |
 | `sdrbox power-cycle <device> [--dry-run]` | Switch the radio's USB port off and on (uhubctl; `power:` in the stations file) |
+| `sdrbox usb-reset <device>` | Reset the USB of a radio that is plugged in and does not answer (Linux, [when the 10 MHz goes away](../docs/clock-reference.md#when-the-10-mhz-goes-away)) |
 | `sdrbox regions [CODE...]` | Regions known and active; notes, profiles and presets ([docs/regions.md](../docs/regions.md)) |
 | `sdrbox backup [-o FILE \| --dir D --keep N]`, `sdrbox restore FILE [--dry-run]` | Save and restore stations, settings and the message database |
 | `sdrbox --version` | Installed version |
@@ -391,6 +392,7 @@ listeners are connected. See
 `GET /api/events` (live updates), `GET /api/stations/{name}/log`,
 `GET /api/config`, `PUT|DELETE /api/stations/{name}` (with `--allow-edit`),
 `GET /metrics` (Prometheus), `POST /api/devices/{name}/power-cycle`,
+`POST /api/devices/{name}/usb-reset`,
 `GET /api/tx`, `POST /api/tx/begin|end` (TX guard), `GET /api/regions`,
 `GET /api/spectrum/sources`, `GET /api/spectrum/stream` (live spectrum),
 `GET /api/pagers`, `POST /api/pagers/start|decode|demo` (Pagers panel).

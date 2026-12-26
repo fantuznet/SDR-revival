@@ -577,7 +577,8 @@ function render(s) {
     const opts = own && more ? `<optgroup label="Stations">${own}</optgroup>${more}` : own + more;
     return `<div class="card">
       <div class="dev-head"><span class="dot ${dot}"></span><b>${esc(d.name)}</b><span class="tag">${esc(d.driver)}</span></div>
-      <div class="muted small">${d.present ? esc(d.label || d.key) : esc(d.problem)}</div>
+      <div class="small ${d.silent ? "warn-text" : "muted"}">${d.present ? esc(d.label || d.key) : esc(d.problem)}</div>
+      ${d.present && d.trouble ? `<div class="small warn-text">${esc(d.trouble)}</div>` : ""}
       <div class="job">${st ? `<span class="state muted">${esc(st.state)}</span><b>${esc(st.name)}</b>${st.bias_tee ? ` <span class="tag" title="${BIAS_TITLE}">bias tee on</span>` : ""}<br><span class="small">${esc(describe(st))}</span>` : `<span class="muted">Idle</span>`}</div>
       <div class="row">
         <select class="device-choice" data-device="${esc(d.name)}" aria-label="What ${esc(d.name)} runs" ${d.present && opts ? "" : "disabled"}>${opts}</select>

@@ -53,6 +53,8 @@ FEATURES: list[str] = [
     "sdrbox.calibration",
     "sdrbox.clockref",
     "sdrbox.bodnar",
+    # after autopilot and clockref: asks both about a radio that does not answer
+    "sdrbox.refwatch",
     "sdrbox.gps",
     "sdrbox.gain",
     # after gain: its launch hook wraps whatever gain made of the command

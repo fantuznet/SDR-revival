@@ -120,6 +120,21 @@ cut one: [docs/releasing.md](docs/releasing.md).
 - **`sdrdsp dmr` reads frequencies sent with a grant** and the numbers of a site's own control
   channels. dsd-fme reads the same from the same made-up signal in CI
   ([docs/dmr.md](docs/dmr.md#read-a-result)).
+- **The box says when a radio stands still, and why** ([docs/clock-reference.md](docs/clock-reference.md#when-the-10-mhz-goes-away)).
+  An Airspy R2 that started on a 10 MHz reference stops when the reference goes away:
+  - its card, the health check and the alerts say since when, what to do, and which satellite pass
+    is planned on it. The box asks each idle radio every 10 seconds whether it still answers
+  - its stations go on by themselves after the radio was plugged in again. That holds for every
+    HackRF, Airspy, bladeRF and RTL-SDR, whatever the reason was
+  - **USB resets** in the Automation panel, `sdrbox usb-reset` and a button in Clock reference reset
+    the USB of a radio that does not answer. By itself the box does it only when switched on,
+    3 times at most
+  - a radio that a station could not open shows which program has it, on the dashboard and the Fleet
+    page
+
+  Tested with a made-up USB bus. The trial on a real Airspy is
+  [#449](https://github.com/fantuznet/SDR-revival/issues/449). Closes
+  [#437](https://github.com/fantuznet/SDR-revival/issues/437).
 
 ### Changed
 
@@ -151,6 +166,10 @@ cut one: [docs/releasing.md](docs/releasing.md).
 - **"In use" in the networks panel is the share of time slots over the time a radio
   listened.** Before it was the mean of the looks at a TETRA channel that found it on the air,
   and DMR channels had none.
+- **A station that keeps failing is started again 10 times, then the box gives up** and says so
+  with one alert (`autopilot: {tries: 10}`). Before, it tried every hour for ever. Try now, Start or
+  half an hour on the air gives all tries back
+  ([docs/maintenance.md](docs/maintenance.md#recovery-stations-come-back-by-themselves)).
 
 ### Fixed
 
@@ -256,6 +275,7 @@ cut one: [docs/releasing.md](docs/releasing.md).
   refuses the second look while it is still busy with the first. It asks once at a time now.
   When another browser is first, it asks again after a second, where the list stayed empty
   for ten.
+- The panel Clock reference stayed empty when it was opened through a link to it.
 
 ## [0.24.0] - 2026-12-26
 
