@@ -1,7 +1,7 @@
 """Reduce a wide recording to one channel: a tenth of the space, and what a decoder wants.
 
 A radio records 2.5 MS/s where the signal is 100 kHz wide. SatDump found no
-frame of a Meteor pass in such a file, and 750 in the same recording cut down
+frame of a Meteor pass in such a file, and 1680 in the same recording cut down
 to the satellite's channel (GitHub issue 367). The reduction runs over the
 file once in blocks, on the processor's spare time if the caller asks for it.
 

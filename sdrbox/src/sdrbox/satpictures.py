@@ -4,8 +4,8 @@ The scheduler records a pass of Meteor-M2-3 or M2-4 (scheduler.py). Afterwards
 one background worker, on the computer's spare time,
 
   1. cuts the recording down to the satellite's channel (`sdrdsp reduce`):
-     SatDump found nothing in a real 2.5 MS/s recording and 753 frames in the
-     same one at 250 kS/s (GitHub issue 367);
+     SatDump found nothing in a real 2.5 MS/s recording and 1680 frames in the
+     same one after this (GitHub issue 367);
   2. runs SatDump on that, if it is installed;
   3. leaves the pictures in SDR_DATA/satellites/<time>_<satellite>/ with a
      pass.json, and shows them on the Decoders page.

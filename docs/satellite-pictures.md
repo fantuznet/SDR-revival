@@ -9,8 +9,7 @@ NOAA 15, 18 and 19, which sent APT, were switched off in 2025.
 
 ## What you need
 
-1. An antenna for 137 MHz with a view of the sky, outdoors. In the measured pass
-   below the signal was close to the weakest that still decodes.
+1. An antenna for 137 MHz with a view of the sky, outdoors.
 2. The schedule and the station from
    [examples/stations.yaml](../sdrbox/examples/stations.yaml): `meteor-passes` and
    `meteor`, with your `location:`.
@@ -28,8 +27,10 @@ otherwise.
    and the pictures. The most finished picture opens first.
 
 One pass is decoded at a time, at the lowest priority for processor and disk, so
-that running receivers do not suffer. Each of the two programs has 30 minutes. A
-pass that a restart interrupted is decoded again.
+that running receivers do not suffer. On an Intel i5 from 2012 a pass of 13 minutes
+took 2 minutes, up to 730 MB of memory (SatDump) and, for that time, 0.8 GB of disk.
+Each of the two programs has 30 minutes. A pass that a restart interrupted is decoded
+again.
 
 SatDump also ends with "Done!" when it found nothing. The panel therefore counts
 the frames in its files: "no picture, 0 frames" means that the signal was too weak
@@ -100,16 +101,22 @@ SatDump 1.2.2
 | Given to SatDump | Frames | Picture |
 | --- | --- | --- |
 | the recording as it is, 2.5 MS/s | 0 | no |
-| ±90 kHz at 250 kS/s | 703 | yes |
-| ±60 kHz at 250 kS/s | 753 | yes |
+| ±90 kHz at 250 kS/s, a short filter (201 taps) | 703 | yes |
+| ±60 kHz at 250 kS/s, the same filter | 753 | yes |
+| `sdrdsp reduce`, ±60 kHz at 250 kS/s | 1680 | yes |
 
-Loudness made no difference in one test, and cutting narrow interference lines out
-of the channel gave no frame at all.
+With `sdrdsp reduce` the pictures are three times as high, with gaps where the signal
+was weak: 742 of the 753 frames are among the 1680, the others come from parts of the
+pass that gave nothing before. `sdrdsp reduce` has a steeper filter, removes the
+receiver's constant at the centre and sets the level; which of them helps was not
+looked into. Loudness alone made no difference in one test, and cutting narrow
+interference lines out of the channel gave no frame at all.
 
 ## Limits
 
-- One real pass was decoded so far, by hand with the same two steps. A strong pass
-  and the 137.1 MHz channel are still to be compared.
+- One real pass was decoded so far, started with the command. The start by itself after
+  a scheduled pass ran in tests only. A strong pass and the 137.1 MHz channel are still
+  to be compared.
 - The pictures show the region around the box. Think of that before you publish them.
 - SatDump can also decode during the pass, with its own
   [autotrack](https://docs.satdump.org/autotrack.html). sdrbox records first, so a
