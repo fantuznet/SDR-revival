@@ -30,6 +30,7 @@ the demo website is this page fed a recording of
 | **Fleet** | `/fleet` | [Several boxes on one page](fleet.md): Boxes, Stations on all boxes, Heard on all boxes, Add a box |
 | **System** | `/system` | Storage, Backups, Diagnostics report, Bias tee, Alerts, Host ([below](#system-page)) |
 | **Map** | `/map` | The [traffic map](traffic-map.md) |
+| **Point** | `/point` | [Point a directional antenna by hand](pointing.md): meter with a tone, compass rose, bearings, antenna pattern, satellite passes; made for a phone |
 | **Transmit** | `/tx` | The [TX page](transmit.md); the tab shows only when it is turned on, and reads **ON AIR** while sending, **beacon on** while a [beacon](transmit.md#repeat-it-a-beacon) waits for its next turn |
 
 The pages share one header, one live connection per open tab and the same
@@ -592,7 +593,8 @@ sensor) over time and across radios and decoders, and links what belongs
 together: an aircraft and its ACARS, one sender heard by several radios,
 hunter bursts a decoder understood, senders always heard together.
 **Fox hunt** is a live level meter with a beep for a hidden transmitter,
-with readings, bearings and where they cross. A
+with readings, bearings and where they cross. The
+[Point page](pointing.md) is the same for a phone in the field, with a compass. A
 [KrakenSDR or Doppler unit](tracks.md#bearings-from-a-direction-finder) can
 take the bearings by itself. **Mark** needs something to
 save: a meter level, a bearing, a position or a note. The live **Decoded** feed

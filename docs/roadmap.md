@@ -223,6 +223,8 @@ and attach a dated [qualification record](support-levels.md) to each issue.
 
 ### Remaining field work
 
+- Try the [Point page](pointing.md) with a real Yagi, a phone's compass and a
+  satellite pass ([#414](https://github.com/fantuznet/SDR-revival/issues/414)).
 - The fox hunt takes [bearings from a direction finder](tracks.md#bearings-from-a-direction-finder)
   ([#288](https://github.com/fantuznet/SDR-revival/issues/288)). No real unit
   has been tried yet.
