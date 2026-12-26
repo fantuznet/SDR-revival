@@ -107,6 +107,48 @@ def test_fetch_once_read_with_dem_clear_only_selected_download(tmp_path, monkeyp
     assert dem.DEM(tmp_path).height(85.5, 8.5)[0] == 410
 
 
+def test_the_country_around_comes_in_coarse_tiles_of_its_own(tmp_path, monkeypatch, free_space):
+    coarse = dem.write_geotiff(
+        tmp_path / "source.tif",
+        np.full((1200, 600), 512, "f4"),
+        61,
+        8,
+        1 / 1200,
+        step_lon=1 / 600,
+    ).read_bytes()
+    want = dem.copernicus_name(60, 8, 90)
+    calls = []
+
+    def download(url):
+        calls.append(url)
+        if want in url:
+            return Reply(coarse)
+        raise urllib.error.HTTPError(url, 404, "missing", {}, None)
+
+    monkeypatch.setattr(tiles, "_open", download)
+    area = (60.5, 8.5, tiles.WIDE_M)
+    before = tiles.prepare(tmp_path, *area)
+    assert not calls and before["cell_m"] == 90 and before["tile_mb"] < 10
+    assert before["total"] == before["missing"] > tiles.MAX_TILES[30]
+    assert not tiles.wide_ready(tmp_path, 60.5, 8.5)
+    got = tiles.prepare(tmp_path, *area, fetch=True)
+    assert got["downloaded"] == got["available"] == got["removable"] == 1
+    assert len(calls) == before["total"]
+    assert all(u.startswith("https://copernicus-dem-90m.s3.amazonaws.com/") for u in calls)
+    assert (tmp_path / dem.MANAGED_WIDE / f"{want}.tif").exists()
+    assert not (tmp_path / dem.MANAGED).exists()
+    assert tiles.wide_ready(tmp_path, 60.5, 8.5)
+    assert dem.WideDEM(tmp_path, 60.5, 8.5).height(60.5, 8.5)[0] == 512
+    # The RF map reads the fine tiles only, and clearing those leaves these.
+    assert dem.DEM(tmp_path).path_for(60, 8) is None
+    assert tiles.clear(tmp_path, 60.5, 8.5, 2_000)["removed"] == 0
+    assert tiles.clear(tmp_path, *area)["removed"] == 1
+    # A tile of the other size in its place is not one.
+    monkeypatch.setattr(tiles, "_open", lambda _: Reply(coarse))
+    fine = tiles.prepare(tmp_path, 60.5, 8.5, 2_000, fetch=True)
+    assert fine["downloaded"] == 0 and "invalid" in fine["errors"][0]
+
+
 def test_partial_results_and_explicit_retry_keep_successful_tiles(
     tmp_path, monkeypatch, polar_tile
 ):

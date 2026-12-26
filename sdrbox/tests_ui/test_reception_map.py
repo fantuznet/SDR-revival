@@ -193,7 +193,7 @@ def test_ground_in_sight_level_colours_and_the_picture_as_a_file(page):
     opened(page)
     page.uncheck("#r3-cone")
     before = drawn(page)
-    page.check("#r3-seen")
+    page.select_option("#r3-land", "seen")
     expect(page.locator("#r3-legend")).to_contain_text("ground in sight")
     page.select_option("#r3-colour", "level")
     expect(page.locator("#r3-legend")).to_contain_text("weaker than usual")
@@ -203,6 +203,152 @@ def test_ground_in_sight_level_colours_and_the_picture_as_a_file(page):
     assert re.fullmatch(r"reception-3d-\d{4}-\d\d-\d\d\.png", got.value.suggested_filename)
     data = got.value.path().read_bytes()
     assert data.startswith(b"\x89PNG") and len(data) > 20_000
+
+
+def with_land(page):
+    opened(page)
+    expect(page.locator("#r3-ground")).to_contain_text("Terrain 200 km", timeout=60000)
+
+
+# The same table as in tests/test_reception_land.py, where sdrdsp works it out.
+SAME_IN_SDRDSP = [
+    ((20, -40, None, None, 0, 400), 145, "bent", 30.34),
+    ((20, -60, None, None, 0, 700), 1296, "direct", 0.0),
+    ((60, 55, 12, None, 98, 520), 145, "bent", 35.67),
+    ((60, 55, 12, None, 98, 700), 1296, "bent", 34.49),
+    ((180, 160, 70, 44, 310, 460), 435, "scattered", 64.46),
+]
+
+
+def test_the_land_says_how_signals_get_here_and_on_which_bands(page):
+    with_land(page)
+    for (km, v1, v2, v3, theta, low), mhz, way, want in SAME_IN_SDRDSP:
+        got = page.evaluate(
+            """([km, mhz, ...c]) => {
+              const [v1, v2, v3, theta, low] = c.map((v) => [v ?? sdrboxLand.NONE]);
+              return sdrboxLand.loss({v1, v2, v3, theta, low, echo: [255]}, 0, km, mhz);
+            }""",
+            [km, mhz, v1, v2, v3, theta, low],
+        )
+        assert got[0] == way and abs(got[1] - want) < 0.02, (got, way, want)
+
+    page.select_option("#r3-land", "ways")
+    legend, words = page.locator("#r3-legend"), page.locator("#r3-open-words")
+    expect(legend).to_contain_text("reflected off a slope")
+    # What the receptions mean in the same colours steps aside, and comes back.
+    expect(page.locator("#r3-points")).not_to_be_checked()
+    expect(page.locator("#r3-cone")).not_to_be_checked()
+    share = lambda: int(re.search(r"from (\d+) % of the land", words.inner_text())[1])  # noqa: E731
+    expect(words).to_contain_text("2 m, FM or digital voice, from a home station")
+    voice = share()
+    page.select_option("#r3-mode", "ft8")
+    expect(words).to_contain_text("FT8")
+    assert share() > voice  # hears 26 dB deeper
+    page.select_option("#r3-band", "1296")
+    expect(words).to_contain_text("23 cm")
+    assert drawn(page) > 4
+    page.locator("#r3-open-table summary").click()
+    expect(page.locator("#r3-open-table tr")).to_have_count(6)
+    expect(page.locator("#r3-open-table")).to_contain_text("100 to 200 km")
+
+    # Another station at the other end: its height is asked for once.
+    with page.expect_response(re.compile(r"/api/reception/land\?height=\d+&other=2$")) as got:
+        page.select_option("#r3-station", "hand")
+    assert got.value.json()["ways"]["other_m"] == 2
+    expect(words).to_contain_text("hand-held")
+
+    page.select_option("#r3-land", "bands")
+    expect(words).to_contain_text("70 cm")
+    expect(page.locator("#r3-band-box")).to_be_hidden()
+    page.select_option("#r3-land", "echo")
+    expect(legend).to_contain_text("slopes that reflect most")
+    expect(page.locator("#r3-link")).to_be_hidden()
+    page.select_option("#r3-land", "height")
+    expect(page.locator("#r3-points")).to_be_checked()
+    expect(page.locator("#r3-cone")).to_be_checked()
+    expect(page.locator("#r3-err")).to_be_hidden()
+
+
+def test_a_click_on_the_land_lists_its_bands(page):
+    with_land(page)
+    page.select_option("#r3-land", "ways")
+    page.click('[data-look="top"]')
+    stage = page.locator("#r3-stage")
+    stage.scroll_into_view_if_needed()
+    at = stage.bounding_box()
+    page.wait_for_timeout(300)
+    page.mouse.move(at["x"] + at["width"] * 0.42, at["y"] + at["height"] * 0.55)
+    expect(page.locator("#r3-tip")).to_contain_text("dB over free space")
+    page.mouse.click(at["x"] + at["width"] * 0.42, at["y"] + at["height"] * 0.55)
+    rows = page.locator("#r3-land-bands tr:has(td)")
+    expect(rows).to_have_count(4, timeout=30000)
+    expect(rows.nth(1)).to_contain_text("2 m 145 MHz")
+    expect(page.locator("#r3-land-words")).to_contain_text(re.compile("direct sight"))
+    expect(page.locator("#r3-land-bands")).to_contain_text("FT8")
+    expect(page.locator("#r3-profile")).to_be_visible()
+    # Less power on the same way: the same table with other margins.
+    before = rows.nth(1).inner_text()
+    page.select_option("#r3-station", "hand")
+    expect(page.locator("#r3-land-words")).to_contain_text("hand-held", timeout=30000)
+    expect(rows).to_have_count(4, timeout=30000)
+    assert rows.nth(1).inner_text() != before
+    page.click("#r3-centre")
+    page.click("#r3-try-it")
+    expect(page.locator("#r3-verdict2")).to_be_visible(timeout=30000)
+    page.click("#r3-land-close")
+    expect(page.locator("#r3-land-bands")).to_have_count(0)
+
+
+def test_the_view_from_the_antenna_and_moving_over_the_land(page):
+    with_land(page)
+    over = "document.querySelector('#r3-over').toDataURL()"
+    page.click("#r3-inside")
+    expect(page.locator("#r3-stretch-n")).to_have_text("1")  # true to scale
+    page.locator("#r3-gl").focus()
+    seen = page.evaluate(over)
+    page.keyboard.press("ArrowRight")
+    page.wait_for_function(f"(old) => {over} !== old", arg=seen)
+    page.click('[data-look="near"]')
+    page.locator("#r3-gl").focus()
+    seen = page.evaluate(over)
+    page.keyboard.press("Shift+ArrowUp")
+    page.wait_for_function(f"(old) => {over} !== old", arg=seen)
+    assert drawn(page) > 6
+
+
+def test_the_terrain_to_200_km_is_downloaded_on_a_click_only(page):
+    """The demo has its own land; here its answers say they are real ones."""
+    calls, wide = [], {"km": 50}
+
+    def real(route):
+        got = route.fetch()
+        body = got.json()
+        body["demo"] = False
+        if "sight_km" in body:
+            body["sight_km"] = wide["km"]
+        route.fulfill(response=got, json=body)
+
+    def store(route):
+        calls.append(route.request.method)
+        got = {"total": 30, "tile_mb": 5, "cell_m": 90, "errors": [], "tiles": [{}]}
+        if route.request.method == "POST":
+            wide["km"] = 200
+            route.fulfill(json={**got, "available": 30, "missing": 0, "downloaded": 28})
+        else:
+            route.fulfill(json={**got, "available": 2, "missing": 28, "downloaded": 0})
+
+    page.route(re.compile(r"/api/reception(/site)?(\?|$)"), real)
+    page.route("**/api/rfmap/terrain?*", store)
+    opened(page)
+    ground, get = page.locator("#r3-ground"), page.locator("#r3-get")
+    expect(get).to_have_text("Get the terrain to 200 km", timeout=60000)
+    expect(ground).to_contain_text("28 tiles, up to 140 MB")
+    assert set(calls) == {"GET"}
+    with page.expect_response("**/api/reception/site?fresh=true"):
+        get.click()
+    assert calls.count("POST") == 1
+    expect(ground).to_contain_text("Terrain 200 km", timeout=60000)
+    expect(get).to_have_count(0)
 
 
 def test_level_and_area_over_the_days(page):

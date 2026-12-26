@@ -265,6 +265,14 @@ class Terrain:
             return {"heights": [600.0 for _ in opt["--points"].split(";")]}
         if args[0] == "reception-path":
             return {"km": 1.0, "asked": opt}
+        if args[0] == "reception-land":
+            return {
+                "radius_km": 200.0,
+                "heights": None if "--no-heights" in args else "AAAA",
+                "ways": {"agl_m": float(opt["--agl"]), "other_m": float(opt["--other"])},
+                "far_missing": 0,
+                "dem_dir": "/var/lib/secret",
+            }
         if args[0] == "reception-spots":
             lat, lon = float(opt["--lat"]), float(opt["--lon"])
             return {
@@ -458,6 +466,46 @@ def test_terrain_that_arrives_later_judges_again(tmp_path):
     eng._checked = -math.inf
     eng.tick()
     assert terrain.count("reception-site") == asked + 1
+
+
+def test_tiles_of_the_country_around_are_new_terrain_too(tmp_path):
+    terrain = Terrain(tmp_path)
+    eng = reception.Reception(box(Store(":memory:")), panel=terrain)
+    eng.tick()
+    first = eng.land(9, 10)
+    assert eng.site()["sight_km"] == 50  # an older sdrdsp does not say
+    (tmp_path / "dashboard-glo90").mkdir()
+    (tmp_path / "dashboard-glo90" / "new.tif").write_bytes(b"x")
+    asked = terrain.count("reception-site")
+    eng.site()
+    assert terrain.count("reception-site") == asked  # not at every look
+    eng.site(fresh=True)  # the page just downloaded them
+    assert terrain.count("reception-site") == asked + 1
+    assert eng.land(9, 10)["place"] != first["place"]
+    assert terrain.count("reception-land") == 2
+
+
+def test_the_country_around_is_read_once_for_every_station():
+    terrain = Terrain()
+    eng = reception.Reception(box(Store(":memory:")), panel=terrain)
+    got = eng.land(9, 10)
+    assert got["heights"] == "AAAA" and got["home"] == {"lat": HOME[0], "lon": HOME[1]}
+    assert "dem_dir" not in got
+    assert eng.land(9, 10) == got and terrain.count("reception-land") == 1
+    # Another station at the other end: only the ways are new.
+    car = eng.land(9, 2)
+    assert car["heights"] == "AAAA" and car["ways"]["other_m"] == 2
+    assert "--no-heights" in terrain.calls[-1] and "--no-heights" not in terrain.calls[-2]
+    assert eng.land(9, 2, relief=False)["heights"] is None
+    for other in (1, 3, 4, 5):
+        eng.land(9, other)
+    assert len(eng._lands) == 4 and terrain.count("reception-land") == 6
+    with pytest.raises(reception.ReceptionError, match=r"0\.5 to 200"):
+        eng.land(9, 900)
+    terrain.on = False
+    blind = reception.Reception(box(Store(":memory:")), panel=terrain)
+    with pytest.raises(reception.ReceptionError, match="No terrain tiles"):
+        blind.land(9, 10)
 
 
 def test_an_answered_antenna_height_reads_the_sight_lines_again(tmp_path):
@@ -1004,6 +1052,26 @@ def test_api(client):
     )
     assert p.json()["asked"]["--freq"] == "144800000" and p.json()["asked"]["--to-alt"] == "3000.0"
     assert client.get("/api/reception/path", params={"lat": 99, "lon": 7}).status_code == 409
+
+
+def test_api_for_the_land_around_and_a_station_on_it(client):
+    land = client.get("/api/reception/land", params={"height": 9, "other": 2}).json()
+    assert land["radius_km"] == 200 and land["ways"] == {"agl_m": 9, "other_m": 2}
+    lean = client.get("/api/reception/land", params={"height": 9, "relief": False}).json()
+    assert lean["heights"] is None and lean["ways"]["other_m"] == 10
+    for bad in ({}, {"height": 0}, {"height": 9, "other": 201}, {"height": 9, "other": "x"}):
+        assert client.get("/api/reception/land", params=bad).status_code == 422
+    at = {"lat": 46.6, "lon": 7.1}
+    asked = client.get(
+        "/api/reception/path", params={**at, "agl": 10, "freq": 145e6, "bands": "50.3e6,435000000"}
+    ).json()["asked"]
+    assert asked["--to-agl"] == "10" and asked["--freq"] == "145000000"
+    assert asked["--bands"] == "50300000,435000000" and "--to-alt" not in asked
+    for bad in ("x", "7e6", ",".join(["145e6"] * 13)):
+        assert client.get("/api/reception/path", params={**at, "bands": bad}).status_code == 400
+    assert client.get("/api/reception/path", params={**at, "agl": 900}).status_code == 422
+    assert client.get("/api/reception/path", params={**at, "freq": 7e6}).status_code == 422
+    assert client.get("/api/reception/site?fresh=true").json()["sight_km"] == 50
 
 
 def test_api_for_plans_trend_and_live(client):
