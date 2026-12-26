@@ -548,6 +548,23 @@ class DemoSky:
         h = sum((i + 1) * ord(c) for i, c in enumerate(name))
         return 160 + h % 140, float(h * 47 % 360), (h % 9) - 4.0
 
+    def _row(self, p: dict) -> dict:
+        import math
+
+        turn, (lat, lon) = math.radians(p["brg"]), self.centre
+        east = 111.2 * math.cos(math.radians(lat))
+        return {
+            "hex": p["hex"],
+            "flight": p["flight"],
+            "alt_baro": p["alt"],
+            "lat": round(lat + p["dist"] * math.cos(turn) / 111.2, 5),
+            "lon": round(lon + p["dist"] * math.sin(turn) / east, 5),
+        }
+
+    def all(self) -> list[dict]:
+        """Every aircraft, heard or not."""
+        return [self._row(p) for p in self.planes]
+
     def docs(self, names: list[str], now: float) -> dict[str, dict]:
         import math
 
@@ -559,7 +576,6 @@ class DemoSky:
             if not 5 <= p["dist"] <= 400:
                 p["drift"] = -p["drift"]
                 p["dist"] = min(400, max(5, p["dist"]))
-        lat0, lon0 = self.centre
         out = {}
         for name in names:
             reach, best, offset = self._profile(name)
@@ -569,20 +585,10 @@ class DemoSky:
                 limit = reach * (0.45 + 0.55 * (1 + math.cos(off)) / 2)
                 if p["dist"] > limit or self.rng.random() < 0.08:
                     continue
-                dlat = p["dist"] * math.cos(math.radians(p["brg"])) / 111.2
-                dlon = (
-                    p["dist"]
-                    * math.sin(math.radians(p["brg"]))
-                    / (111.2 * math.cos(math.radians(lat0)))
-                )
                 rssi = -4 - 20 * math.log10(max(p["dist"], 1) / 5) * 0.75 + offset
                 aircraft.append(
                     {
-                        "hex": p["hex"],
-                        "flight": p["flight"],
-                        "alt_baro": p["alt"],
-                        "lat": round(lat0 + dlat, 5),
-                        "lon": round(lon0 + dlon, 5),
+                        **self._row(p),
                         "seen": round(self.rng.uniform(0, 1.5), 1),
                         "seen_pos": round(self.rng.uniform(0, 4), 1),
                         "rssi": round(max(-49.0, rssi + self.rng.gauss(0, 1.2)), 1),

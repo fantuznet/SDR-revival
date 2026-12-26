@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import json
 import math
+import os
 import time
 import urllib.error
 import urllib.request
@@ -36,9 +37,9 @@ ASK_S = 15.0  # between two questions
 TIMEOUT_S = 20.0
 MOST_BYTES = 20_000_000
 NM_KM = 1.852
-REACH_NM = 100
+REACH_NM, FAR_NM = 100, 215  # the second once it hears almost that far
 FRESH_S = 30.0  # an online position older than this says nothing
-THERE_S = 30.0  # an aircraft must have been there so long to count as missed
+THERE_S = 30.0  # an aircraft must have been there so long to count
 HEARD_S = 30.0  # heard: so lately by the box itself
 MINUTE_S = 60.0
 ROUND_KM = 8495.0  # the Earth for radio waves, which the air bends: 4/3 of its radius
@@ -216,14 +217,19 @@ class Comparison:
             if now - last > 2 * THERE_S:
                 first = now
             self.since[plane.address] = first, now
-            heard = now - self.heard.get(plane.address, 0.0) <= HEARD_S
-            if not heard and now - first < THERE_S:
+            if now - first < THERE_S:  # heard or not, or the first ones would all be heard
                 continue
+            heard = now - self.heard.get(plane.address, 0.0) <= HEARD_S
             key = plane.address, int(now // MINUTE_S)
             case = self.cases.setdefault(key, Case(plane.address, bearing, km, plane.alt_m, up))
             case.heard |= heard
             case.placed |= now - self.placed.get(plane.address, 0.0) <= HEARD_S
             self.now.append((plane, case))
+
+    def reach_nm(self) -> int:
+        """How far around to ask: no further than makes sense for this antenna."""
+        furthest = max((c.km for c in self.cases.values() if c.heard), default=0.0)
+        return FAR_NM if furthest > 0.75 * REACH_NM * NM_KM else REACH_NM
 
     def report(self) -> dict:
         """All that was compared so far. Shares are None where too little flew."""
@@ -370,7 +376,7 @@ def watch(
     docs: Callable[[], Iterable[dict | None]],
     seconds: float,
     tell: Callable[[str], None],
-    question: Callable[[tuple[float, float]], dict] | None = None,
+    question: Callable[[tuple[float, float], int], dict] | None = None,
     clock: Callable[[], float] = time.time,
     sleep: Callable[[float], None] = time.sleep,
 ) -> None:
@@ -381,7 +387,7 @@ def watch(
         began = clock()
         comparison.own(docs(), began)
         try:
-            planes = read_answer(question(comparison.place), clock())
+            planes = read_answer(question(comparison.place, comparison.reach_nm()), clock())
         except ValueError as exc:
             if not comparison.answers:
                 raise
@@ -396,3 +402,170 @@ def watch(
         while (left := min(began + ASK_S, end) - clock()) > 0:
             sleep(min(left, 5.0))
             comparison.own(docs(), clock())
+
+
+# -- the dashboard ---------------------------------------------------------------------
+
+LONGEST_MIN = 24 * 60
+KEEP_RUNS = 20
+
+
+class _Stopped(Exception):
+    pass
+
+
+def demo_answer(sky, now: float) -> dict:
+    """The made-up sky of a simulated box, as the service would tell it."""
+    rows = [{**row, "type": "adsb_icao", "seen_pos": 0.5} for row in sky.all()]
+    return {"now": now * 1000, "ac": rows}
+
+
+def summary(report: dict) -> dict:
+    """What is kept of a comparison, to set another one beside it."""
+    kept = ("aircraft", "total", "furthest_km", "sectors", "distances")
+    return {key: report[key] for key in kept}
+
+
+def make_extension(args, config, manager):
+    import threading
+
+    from .adsb import DEMO_CENTRE, DemoSky, read_json
+    from .commands import location_of
+    from .extensions import Extension
+    from .trafficmap import adsb_paths
+
+    class AdsbOnline(Extension):
+        """Compares while somebody asked for it, and never starts by itself."""
+
+        name = "adsbonline"
+
+        def __init__(self):
+            self._lock = threading.Lock()
+            self._stop = threading.Event()
+            self._thread: threading.Thread | None = None
+            self.comparison: Comparison | None = None
+            self.started = self.until = 0.0
+            self.problem: str | None = None
+            self.runs: list[dict] = self._load()
+
+        @property
+        def simulated(self) -> bool:
+            from .inventory import SimulatedBackend
+
+            return bool(manager.settings.demo) or isinstance(manager.backend, SimulatedBackend)
+
+        def _file(self):
+            return manager.settings.data_dir / "adsb-online.json"
+
+        def _load(self) -> list[dict]:
+            try:
+                runs = json.loads(self._file().read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                return []
+            return [r for r in runs if isinstance(r, dict)] if isinstance(runs, list) else []
+
+        def place(self) -> tuple[float, float] | None:
+            here = location_of(manager.config.sections)
+            return here or (DEMO_CENTRE if self.simulated else None)
+
+        @property
+        def running(self) -> bool:
+            return self._thread is not None and self._thread.is_alive()
+
+        def begin(self, minutes: float) -> None:
+            place = self.place()
+            if place is None:
+                raise ValueError("Set the antenna's position first, on the RF map.")
+            if not 1 <= minutes <= LONGEST_MIN:
+                raise ValueError(f"Between 1 and {LONGEST_MIN} minutes.")
+            with self._lock:
+                if self.running:
+                    raise ValueError("A comparison runs already.")
+                self._stop = threading.Event()
+                self.comparison, self.problem = Comparison(place), None
+                self.started = time.time()
+                self.until = self.started + 60 * minutes
+                self._thread = threading.Thread(
+                    target=self._run, args=(self.comparison, self._stop), daemon=True
+                )
+                self._thread.start()
+
+        def _run(self, comparison: Comparison, stop: threading.Event) -> None:
+            if self.simulated:
+                sky = DemoSky(comparison.place)
+                docs = lambda: sky.docs(["roof"], time.time()).values()  # noqa: E731
+                question = lambda place, nm: demo_answer(sky, time.time())  # noqa: E731
+            else:
+                docs = lambda: [read_json(p) for p in adsb_paths(manager).values()]  # noqa: E731
+                question = None
+
+            def sleep(seconds: float) -> None:
+                if stop.wait(seconds):
+                    raise _Stopped
+
+            def tell(text: str) -> None:
+                self.problem = text
+
+            try:
+                watch(comparison, docs, self.until - time.time(), tell, question, sleep=sleep)
+            except _Stopped:
+                pass
+            except ValueError as exc:
+                self.problem = str(exc)
+                return
+            self._keep(comparison)
+
+        def _keep(self, comparison: Comparison) -> None:
+            report = comparison.report()
+            if not report["total"]["all"]:
+                return
+            run = {"from": round(self.started), "to": round(time.time()), **summary(report)}
+            self.runs = [*self.runs, run][-KEEP_RUNS:]
+            try:
+                part = self._file().with_suffix(".tmp")
+                part.parent.mkdir(parents=True, exist_ok=True)
+                part.write_text(json.dumps(self.runs), encoding="utf-8")
+                os.replace(part, self._file())
+            except OSError as exc:
+                self.problem = f"could not keep the result: {exc}"
+
+        def stop(self) -> None:
+            self._stop.set()
+            if self._thread is not None:
+                self._thread.join(timeout=5)
+
+        def payload(self) -> dict:
+            comparison = self.comparison
+            running = self.running
+            return {
+                "running": running,
+                "from": self.started or None,
+                "until": self.until if running else None,
+                "problem": self.problem,
+                "place": self.place() is not None,
+                "service": {"name": SERVICE, "url": SERVICE_URL},
+                "report": comparison.report() if comparison is not None else None,
+                "earlier": self.runs[-KEEP_RUNS:],
+            }
+
+        def routes(self, app) -> None:
+            from fastapi import Body, HTTPException
+
+            @app.get("/api/adsb/online")
+            def online():
+                return self.payload()
+
+            @app.post("/api/adsb/online")
+            def begin(minutes: float = Body(10, embed=True)):
+                try:
+                    self.begin(minutes)
+                except ValueError as exc:
+                    raise HTTPException(409, str(exc)) from exc
+                return self.payload()
+
+            @app.post("/api/adsb/online/stop")
+            def end():
+                self.stop()
+                return self.payload()
+
+    return AdsbOnline()

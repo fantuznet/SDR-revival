@@ -4,6 +4,7 @@ import io
 import itertools
 import json
 import math
+import time
 import urllib.error
 
 import pytest
@@ -79,20 +80,19 @@ def test_only_aircraft_that_could_be_heard_count():
     assert report["aircraft"] == {"heard": 0, "all": 1}
 
 
-def test_an_aircraft_is_missed_only_after_it_was_there_for_a_while():
+@pytest.mark.parametrize("heard", [False, True])
+def test_an_aircraft_counts_only_after_it_was_there_for_a_while(heard):
+    # The same for heard ones, or a short comparison would find that all are heard.
     comparison = Comparison(HOME)
     for t, count in ((0, 0), (15, 0), (30, 1)):
         now = 1_000_000_000.0 + t
+        comparison.own([own(["400001"] if heard else [], now)], now)
         comparison.online([plane(1, 0, 30, 5000, now)], now)
-        assert len(comparison.report()["now"]) == count
+        assert [p["heard"] for p in comparison.report()["now"]] == [heard] * count
     # It leaves, comes back later, and gets the same time again.
     now += 600
     comparison.online([plane(1, 0, 30, 5000, now)], now)
     assert not comparison.report()["now"]
-    # One that is heard counts at once.
-    comparison.own([own(["400001"], now)], now)
-    comparison.online([plane(1, 0, 30, 5000, now)], now)
-    assert comparison.report()["now"][0]["heard"]
 
 
 def test_the_advice_fits_the_shares():
@@ -185,7 +185,7 @@ class Clock:
 def test_watching_asks_politely_and_lives_through_one_failure():
     clock, asked, told = Clock(), [], []
 
-    def question(place):
+    def question(place, nm):
         asked.append(clock())
         if len(asked) == 3:
             raise ValueError("no answer")
@@ -201,7 +201,7 @@ def test_watching_asks_politely_and_lives_through_one_failure():
 
 
 def test_watching_stops_when_the_first_question_fails():
-    def question(place):
+    def question(place, nm):
         raise ValueError("no answer")
 
     with pytest.raises(ValueError, match="no answer"):
@@ -212,7 +212,7 @@ def test_on_the_command_line(tmp_path, monkeypatch, capsys):
     stations = tmp_path / "stations.yaml"
     stations.write_text("location: {lat: 46.5, lon: 7.0}\ndevices: {}\nstations: {}\n")
     (tmp_path / "aircraft.json").write_text(json.dumps(own(["4b1801"], 0)))
-    monkeypatch.setattr(adsbonline, "ask", lambda place: ANSWER)
+    monkeypatch.setattr(adsbonline, "ask", lambda place, nm: ANSWER)
     args = [
         "--config",
         str(stations),
@@ -232,3 +232,87 @@ def test_on_the_command_line(tmp_path, monkeypatch, capsys):
     stations.write_text("devices: {}\nstations: {}\n")
     assert cli.main(args) == 1
     assert "location" in capsys.readouterr().out
+
+
+@pytest.fixture
+def extension(tmp_path):
+    from sdrbox.commands import Settings
+    from sdrbox.inventory import SimulatedBackend
+    from sdrbox.manager import Manager
+
+    from sdrbox import config as cfg
+
+    path = tmp_path / "s.yaml"
+    path.write_text("devices: {}\nstations: {}\n")
+    conf = cfg.load(path)
+    manager = Manager(conf, SimulatedBackend([]), Settings(data_dir=tmp_path / "data", demo=True))
+    ext = adsbonline.make_extension(None, conf, manager)
+    yield ext
+    ext.stop()
+
+
+def app_of(ext):
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    app = FastAPI()
+    ext.routes(app)
+    return TestClient(app)
+
+
+def wait_for(what):
+    end = time.monotonic() + 10
+    while not what():
+        assert time.monotonic() < end
+        time.sleep(0.02)
+
+
+def test_the_dashboard_compares_only_when_asked_and_keeps_the_result(extension, monkeypatch):
+    monkeypatch.setattr(adsbonline, "ASK_S", 0.05)
+    monkeypatch.setattr(adsbonline, "THERE_S", 0.0)
+    client = app_of(extension)
+    before = client.get("/api/adsb/online").json()
+    assert before["report"] is None and not before["running"] and not before["earlier"]
+    assert client.post("/api/adsb/online", json={"minutes": 10}).json()["running"]
+    assert client.post("/api/adsb/online", json={"minutes": 10}).status_code == 409
+    wait_for(lambda: extension.comparison.answers >= 2)
+    after = client.post("/api/adsb/online/stop").json()
+    assert not after["running"] and after["report"]["aircraft"]["all"] > 5
+    assert 0 < after["report"]["aircraft"]["heard"] < after["report"]["aircraft"]["all"]
+    [run] = after["earlier"]
+    assert run["aircraft"] == after["report"]["aircraft"] and "now" not in run
+    assert extension._load() == [run]
+
+
+def test_the_dashboard_says_why_it_cannot_compare(extension, monkeypatch):
+    client = app_of(extension)
+    assert client.post("/api/adsb/online", json={"minutes": 0}).status_code == 409
+    monkeypatch.setattr(type(extension), "simulated", False)
+    refused = client.post("/api/adsb/online", json={"minutes": 10})
+    assert refused.status_code == 409 and "position" in refused.json()["detail"]
+
+    def fails(place, nm):
+        raise ValueError("no answer from adsb.fi: no network")
+
+    monkeypatch.setattr(adsbonline, "ask", fails)
+    monkeypatch.setattr(type(extension), "place", lambda self: HOME)
+    client.post("/api/adsb/online", json={"minutes": 10})
+    wait_for(lambda: not extension.running)
+    said = client.get("/api/adsb/online").json()
+    assert "no network" in said["problem"] and not said["earlier"]
+
+
+def test_a_broken_file_of_earlier_results_is_no_trouble(extension):
+    extension._file().parent.mkdir(parents=True, exist_ok=True)
+    for text in ("", "{}", "[1, 2]", "nonsense"):
+        extension._file().write_text(text)
+        assert extension._load() == []
+
+
+def test_it_asks_further_around_once_the_antenna_hears_that_far():
+    comparison = Comparison(HOME)
+    assert comparison.reach_nm() == 100
+    for now in (1e9, 1e9 + 30):
+        comparison.own([own(["400001"], now)], now)
+        comparison.online([plane(1, 0, 150, 11000, now), plane(2, 0, 180, 11000, now)], now)
+    assert comparison.reach_nm() == 215

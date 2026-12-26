@@ -13,6 +13,12 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 ### Added
 
+- **Which aircraft the antenna misses.** A layer of the Map page, and `sdrbox adsb online`,
+  compare what the box hears with adsb.fi for as long as asked: missed aircraft, the share
+  heard by direction and distance, what that says about the antenna, and the result before.
+  It asks only when started, for a place given to 0.1°, and the decoder never gets the
+  answers ([docs/adsb.md](docs/adsb.md#what-the-antenna-misses),
+  [#426](https://github.com/fantuznet/SDR-revival/issues/426)).
 - **Point page (`/point`) for a directional antenna held by hand**, a Yagi for example, made
   for a phone outdoors ([docs/pointing.md](docs/pointing.md)):
   - a large signal meter over the noise, with a tone that follows the signal or the aim
