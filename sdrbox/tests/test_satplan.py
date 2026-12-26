@@ -1,6 +1,7 @@
 """Which passes are worth recording, and the schedule that tunes for each of them."""
 
 import json
+import threading
 from datetime import UTC, datetime, timedelta
 from itertools import pairwise
 from types import SimpleNamespace
@@ -305,7 +306,10 @@ def planner(conf, state=None, real=True, **more):
 
 def test_the_list_without_a_schedule(sky):
     plan = planner(config(sky))
+    asked, read = threading.Event(), plan.elements.orbits
+    plan.elements.orbits = lambda names: asked.wait(10) and read(names)
     assert plan.rows()["loading"]  # orbits are read in the background
+    asked.set()
     assert wait_for(lambda: not plan.rows()["loading"])
     got = plan.rows()
     best = [p for p in got["passes"] if p["status"] == "best"]
