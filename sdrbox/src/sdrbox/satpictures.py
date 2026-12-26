@@ -565,7 +565,12 @@ class Worker:
                 log.warning("%s: no recording of %s found", run.schedule, run.satellite)
                 return
             note = self.decoder.add(
-                meta, how, run.satellite, schedule=run.schedule, max_elevation=run.max_elevation
+                meta,
+                how,
+                run.satellite,
+                schedule=run.schedule,
+                max_elevation=run.max_elevation,
+                northbound=run.northbound,
             )
         else:
             note = self.decoder.note(what)

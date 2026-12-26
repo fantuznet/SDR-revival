@@ -247,7 +247,7 @@ def test_query_revalidates_config_and_refuses_old_firmware(clock):
     ext.stations_file.path.write_text("gpsdo: {}")
     assert client.post(TELEMETRY, json=POLL).status_code == 409
     ext.stations_file.path.write_text(CONFIG)
-    ext._telemetry_after -= clockref.TELEMETRY_INTERVAL
+    ext._telemetry_after -= clockref.TELEMETRY_INTERVAL + 1
     ext.bodnar_finder = lambda: [replace(device(serial="classic"), firmware="1.05")]
     assert client.post(TELEMETRY, json=POLL).status_code == 422
     assert not hid.sent and not hid.closed
@@ -259,7 +259,7 @@ def test_poll_excludes_status_reads_and_refuses_duplicate_targets(clock):
     with ext._gnss_lock:
         assert client.post(TELEMETRY, json=POLL).status_code == 409
         assert ext._gnss_lock.locked()
-    ext._telemetry_after -= clockref.TELEMETRY_INTERVAL
+    ext._telemetry_after -= clockref.TELEMETRY_INTERVAL + 1
     ext.bodnar_finder = lambda: [device(serial="classic"), device(serial="CLASSIC")]
     assert client.post(TELEMETRY, json=POLL).status_code == 404
     assert not hid.sent and not hid.closed
@@ -379,7 +379,7 @@ def test_telemetry_disconnect_and_cooldown_bound_all_clocks(clock, monkeypatch):
     with monkeypatch.context() as pause:
         pause.setattr(ext, "bodnar_finder", lambda: pytest.fail("cooldown must precede scan"))
         assert client.post(TELEMETRY, json={"serial": "other"}).status_code == 429
-    ext._telemetry_after -= clockref.TELEMETRY_INTERVAL
+    ext._telemetry_after -= clockref.TELEMETRY_INTERVAL + 1
     monkeypatch.setattr(hid, "read_input", read)
     response = client.post(TELEMETRY, json=SAMPLE)
     assert response.status_code == 200 and not response.json()["available"]

@@ -72,6 +72,16 @@ def test_passes_match_reference(orbits):
     assert [round(x.max_elevation) for x in high] == [84, 43, 54]
 
 
+def test_the_direction_of_a_pass(orbits):
+    p = satpass.passes(orbits[0], LOC, DAY, DAY + timedelta(days=1))
+    assert {x.northbound for x in p} == {True, False}
+    for x in p:
+        # Rising in the south and setting in the north is a flight to the north.
+        azimuths = [satpass.look_angles(orbits[0].teme(t), LOC, t)[1] for t in (x.aos, x.los)]
+        rise, set_ = (abs(a - 180) for a in azimuths)  # degrees from the south
+        assert x.northbound == (rise < set_), x
+
+
 def test_pass_in_progress_at_window_edges(orbits):
     meteor3 = orbits[0]
     p = satpass.passes(meteor3, LOC, at("10:40:00"), at("10:45:00"))
