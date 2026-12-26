@@ -9,6 +9,7 @@ stands in (docs/transmit.md), never this list.
 
     regions: [CH, FR]          # in the stations file; default: none
     licence: {country: CH, callsign: HB9XYZ}   # optional, any ISO country code
+                               # class: HB3 for the band advice (docs/propagation.md)
 
 The built-in band plan is that of ITU Region 1 (Europe, Africa, the Middle
 East, northern Asia). The first region named, or else the licence country,
@@ -343,6 +344,9 @@ def licence_notes(config: Config) -> list[str]:
     abroad = str(lic.get("abroad_as", "")).strip().upper()
     if abroad and not (abroad.isascii() and abroad.isalnum() and len(abroad) <= 4):
         return [f"licence: abroad_as is a prefix such as W6, without the slash (got {abroad!r})"]
+    cls = str(lic.get("class", "")).strip().removeprefix(f"{code}-")
+    if cls and not (cls.isascii() and cls.isalnum() and len(cls) <= 16):
+        return [f"licence: class is a short name such as HB3 or HAREC (got {cls!r})"]
     if code not in callprefixes.KNOWN:
         return [
             f"licence: {code!r} is not an ISO country code (CH, FR, US...), so the bands "

@@ -839,6 +839,8 @@ def main(argv: list[str] | None = None) -> int:
     h.add_argument("--from-dir", help="saved responses instead of the network")
     h.add_argument("--observatory", help="magnetic observatory code (default: nearest)")
     h.add_argument("--country", help="ISO code whose amateur bands the outlook covers")
+    h.add_argument("--class", dest="licence_class", help="licence class of the station, e.g. HB3")
+    h.add_argument("--callsign", help="the call, which shows the class in some countries")
     h.add_argument(
         "--stands-here",
         action="store_true",
@@ -972,6 +974,7 @@ def _answer(a) -> dict:
         from . import spacewx
         from .propagation import countrybands, windows
 
+        a.country = countrybands.licence(a.country, a.licence_class, a.callsign)
         if a.stands_here:
             a.country = countrybands.planning(a.country, a.lat, a.lon)
         try:

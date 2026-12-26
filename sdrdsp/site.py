@@ -69,6 +69,20 @@ def country(path=STATIONS) -> str | None:
     return "NO" if code is False else str(code or "").strip().upper() or None  # NO is YAML's false
 
 
+def licence(path=STATIONS) -> str | None:
+    """The licence of the stations file, such as CH-HB3: the country, with the class
+    under `licence: class:` or the one that the call sign shows. "CH" without either."""
+    from .propagation import countrybands
+
+    try:
+        import yaml
+
+        lic = (yaml.safe_load(Path(path).read_text(encoding="utf-8")) or {}).get("licence")
+        return countrybands.licence(country(path), lic.get("class"), lic.get("callsign"))
+    except Exception:  # missing file, no PyYAML, broken YAML, no licence: not set
+        return None
+
+
 def listening(path=STATIONS) -> str | None:
     """Whose frequencies count for receiving, as a code such as US or ITU2.
 
@@ -185,6 +199,7 @@ def add_arguments(p) -> None:
 
 
 COUNTRY_HELP = (
-    "ISO code whose amateur bands count, or CH,FR for what both allow "
-    "(default: licence: country in the stations file, else IARU Region 1)"
+    "ISO code whose amateur bands count, with a licence class (CH-HB3) or without, "
+    "or CH,FR for what both allow (default: licence: in the stations file, "
+    "else IARU Region 1)"
 )

@@ -114,6 +114,35 @@ def test_ham_info_short_weather_error(server):  # noqa: F811
         no_sideways_scroll(pg)
 
 
+def test_band_outlook_names_the_licence_class(server):  # noqa: F811
+    """The line under the grid says whose rights the bands are, as text."""
+
+    def hamwx(route):
+        res = route.fetch()
+        data = res.json()
+        if sw := data.get("spacewx"):
+            sw["bands"] |= {
+                "rules": "Switzerland",
+                "classes": "licence class HB3 <b id=bad>",
+                "notes": ["One note."],
+            }
+        route.fulfill(
+            response=res,
+            body=json.dumps(data),
+            headers={**res.headers, "content-type": "application/json"},
+        )
+
+    with browser_page(server, PHONE) as pg:
+        pg.route("**/api/hamwx", hamwx)
+        log_in(pg)
+        go(pg, "ham")
+        show(pg, "#hw-card")
+        expect(pg.locator("#hw-body")).to_contain_text(
+            "Amateur bands of Switzerland, licence class HB3 <b id=bad>. One note.", timeout=30000
+        )
+        assert pg.locator("#bad").count() == 0
+
+
 def test_message_log_senders_and_counts(page):  # noqa: F811
     log_in(page)
     go(page, "decode")

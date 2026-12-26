@@ -272,6 +272,10 @@ def test_licence():
     )
     with pytest.raises(cfg.ConfigError, match="licence"):
         regions.licence(conf(licence={"callsign": "X"}))
+    assert regions.licence_notes(conf(licence={"country": "AT", "class": 4})) == []
+    assert regions.licence_notes(conf(licence={"country": "CH", "class": "CH-HB3"})) == []
+    (note,) = regions.licence_notes(conf(licence={"country": "CH", "class": "--force"}))
+    assert "class is a short name" in note
     # Any ISO code; YAML reads a bare NO as false.
     norway = conf(**yaml.safe_load("licence: {country: NO, callsign: LA1ABC}"))
     assert regions.licence(norway)["country"] == "NO"

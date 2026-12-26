@@ -80,6 +80,13 @@ high = "52.000M"
 kind = "vhf"
 
 [[band]]
+name = "4 m"
+low = "70.000M"
+high = "70.500M"
+kind = "vhf"
+elsewhere = true
+
+[[band]]
 name = "2 m"
 low = "144.000M"
 high = "146.000M"

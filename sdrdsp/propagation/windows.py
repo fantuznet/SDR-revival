@@ -7,13 +7,15 @@ For each hour and band it combines:
 
     HF      MUF and LUF from hf.py for a few typical distances
     6 m     F2 (when the MUF is very high), sporadic E season, aurora, meteors
+    4 m     the same without F2, where the country opens the band
     2 m up  tropospheric bending and ducts from the weather (tropo.py),
             meteor showers, aurora when Kp is high
 
 into a score from 0 (closed) to 1 (wide open) and the reasons behind it.
 
-Which bands it looks at depends on the country: country_bands("FR") takes the
-edges from the country file, "CH,FR" what both countries allow.
+Which bands it looks at depends on the country and the licence class:
+country_bands("FR") takes the edges from the country file, "CH-HB3" those of one
+class, and "CH,FR" what both countries allow.
 """
 
 from __future__ import annotations
@@ -81,14 +83,20 @@ class CountryBands:
     """The bands to advise on. `country` is None when nobody said where."""
 
     bands: list[Band]
-    country: str | None = None  # as given: "FR", or "CH,FR" for what both allow
+    country: str | None = None  # as given: "FR", or "CH-HB3,FR" for what both allow
     names: list[str] = field(default_factory=list)
     notes: list[str] = field(default_factory=list)
+    classes: str = ""  # whose rights these are, in words
 
     def as_dict(self) -> dict:
         if self.country is None:
             return {}
-        return {"country": self.country, "rules": " and ".join(self.names), "notes": self.notes}
+        return {
+            "country": self.country,
+            "rules": " and ".join(self.names),
+            "classes": self.classes,
+            "notes": self.notes,
+        }
 
 
 NEAR = 0.08  # a segment belongs to the band whose middle is within 8 %
@@ -97,23 +105,30 @@ NEAR = 0.08  # a segment belongs to the band whose middle is within 8 %
 def country_bands(country: str | None) -> CountryBands:
     """The planner's bands with the edges of one country, or of what several allow.
 
-    ValueError when `country` is no ISO code. All licence classes of a country
-    count, so a novice licence may allow less.
+    `country` may name the licence class: "CH-HB3". Without it all classes of the
+    country count, and `classes` says so. In "CH-HB3,FR" the second country is
+    visited, and gives the class it gives to visitors with that licence, if any.
+    ValueError when `country` is no ISO code.
     """
     codes = [c.strip().upper() for c in (country or "").split(",") if c.strip()]
     if not codes:
         return CountryBands(load_bands())
     out = CountryBands([], ",".join(codes))
     allowed = None
+    found = []
     for code in codes:
-        r = countrybands.rules(code)
+        r = countrybands.rules(code, codes[0] if found else None)
+        found.append(r)
         allowed = r.segments if allowed is None else countrybands.common(allowed, r.segments)
         out.names.append(r.name)
         if not r.known:
             out.notes.append(
-                f"No band data for {code}: these are the bands of {r.name}. "
+                f"No band data for {code.partition('-')[0]}: these are the bands of {r.name}. "
                 "The country may allow less, ask its regulator."
             )
+        if r.note:
+            out.notes.append(r.note)
+    out.classes = _classes(found)
     bands = load_bands(elsewhere=True)
     parts: dict[str, list[tuple[float, float]]] = {}
     for low, high in allowed or ():
@@ -125,6 +140,19 @@ def country_bands(country: str | None) -> CountryBands:
         if segs := parts.get(b.name):
             out.bands.append(Band(b.name, segs[0][0], segs[-1][1], b.kind, tuple(segs)))
     return out
+
+
+def _classes(found: list[countrybands.Rules]) -> str:
+    """Whose rights the bands are: "licence class HB3, in Germany as class E"."""
+    home, *visited = found
+    if home.cls:
+        return ", ".join(
+            [f"licence class {home.cls}"]
+            + [f"in {r.name} as class {r.cls}" for r in visited if r.cls]
+        )
+    if not home.classes:
+        return "licence classes not known"
+    return "all licence classes" + ("" if visited else f" ({', '.join(home.classes)})")
 
 
 def _series_at(series: list[tuple[datetime, float]], when: datetime, default: float) -> float:
@@ -257,13 +285,20 @@ def _vhf(band: Band, when: datetime, lat, lon, cond: Conditions) -> Window:
             modes.append("sporadic E")
             score = max(score, 0.7 * es)
             reasons.append("sporadic-E season and time of day")
+    elif f < 100:
+        # Sporadic E reaches 70 MHz less often than 50 MHz: a rule of thumb.
+        es = es_prior(when, lat, lon)
+        if es >= 0.5:
+            modes.append("sporadic E")
+            score = max(score, 0.4 * es)
+            reasons.append("sporadic-E season and time of day (4 m opens less often than 6 m)")
     elif f < 160:
         es = es_prior(when, lat, lon)
         if es >= 0.9:
             modes.append("sporadic E")
             score = max(score, 0.15)
             reasons.append("peak Es season: rare 2 m openings beyond 1400 km")
-    aurora_kp = 6 if f < 60 else 7
+    aurora_kp = 6 if f < 100 else 7
     if kp >= aurora_kp and f < 450:
         modes.append("aurora")
         score = max(score, 0.5 if f < 160 else 0.25)
