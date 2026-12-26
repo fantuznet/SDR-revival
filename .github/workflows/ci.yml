@@ -469,6 +469,9 @@ jobs:
         uses: ./.github/actions/harden
       - name: Build tetra-rx and ETSI's speech code, and compare
         run: scripts/ci/tetra-reference.sh
+      # In this job because it is as short: gcc and two tests.
+      - name: The TETRAPOL monitor's made-up control channel, read by TETRAPOL-kit
+        run: scripts/ci/tetrapol-reference.sh
 
   dmr-reference:
     # The DMR monitor against two independent decoders: DSDcc (the
