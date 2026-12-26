@@ -1903,11 +1903,17 @@
     showWifi();
     return j;
   }
+  // Which networks the card cannot have heard, when the box could read its bands.
+  function bandText(bands) {
+    const deaf = ["2.4", "5", "6"].filter((b) => bands?.length && !bands.includes(b));
+    if (!deaf.length) return "";
+    return ` The card hears ${bands.join(" and ")} GHz${bands.length === 1 ? " only" : ""}: networks that only use ${deaf.join(" or ")} GHz are missing from the number.`;
+  }
   async function countWifi(at) {
     const j = await wifiCall($("rm-wifi-go"), "Counting", "/api/rfmap/wifi", at);
     if (!j) return;
     say("rm-wifi-status", `${j.heard} network${j.heard === 1 ? "" : "s"} heard at ${j.position.lat.toFixed(5)}, ${j.position.lon.toFixed(5)}.`
-      + (j.fresh === false ? " This is the card's last list, some minutes old: sdrbox may not ask it to look again (see the docs)." : ""));
+      + (j.fresh === false ? " This is the card's last list, some minutes old: sdrbox may not ask it to look again (see the docs)." : "") + bandText(j.bands));
     load();
   }
   $("rm-wifi-go").addEventListener("click", async () => {

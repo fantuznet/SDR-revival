@@ -902,7 +902,8 @@ so. The **WiFi** section replaces that with real numbers:
 - **Count with this box's WiFi card** asks the box's own card (not this
   device's) how many networks it hears, and keeps the number at the box, at
   this device or where you click. The box needs a WiFi card and `nmcli` or
-  `iw`.
+  `iw`. The page names the bands that the card cannot hear, because their
+  networks are missing from the number.
 - **Ask WiGLE for this map** asks wigle.net, with your own free account, how
   many networks others have seen in each of 25 squares. **remember on the
   box** keeps the token in a file that only sdrbox's user can read. **Forget

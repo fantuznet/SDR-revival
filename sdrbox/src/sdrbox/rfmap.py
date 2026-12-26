@@ -764,7 +764,8 @@ def make_extension(args, config, manager):
                     ["rfmap-wifi-count", "--lat", f"{where['lat']:.6f}",
                      "--lon", f"{where['lon']:.6f}", "--count", str(heard["networks"])]
                 )  # fmt: skip
-                more = {"heard": heard["networks"], "fresh": heard["fresh"], "position": where}
+                more = {"heard": heard["networks"], "fresh": heard["fresh"], "position": where,
+                        "bands": heard.get("bands")}  # fmt: skip
                 return {**kept, **more}
 
             count_wifi.__annotations__["request"] = Request
