@@ -165,6 +165,21 @@ cut one: [docs/releasing.md](docs/releasing.md).
   the antenna. It compares with the check before and says in plain words what to do. Tried on
   made-up signals only: the list for real radios is
   [#453](https://github.com/fantuznet/SDR-revival/issues/453).
+- **The Doppler shift of a satellite pass, and what it tells.** Every recorded pass of an
+  amateur satellite is shown as a picture with the measured curve and the one from the
+  orbit. The box compares the curves with those of all satellites that were up, and says:
+  - which satellites were heard, also when nobody expected them and when the signal is too
+    weak to decode
+  - how far off each frequency is, whether the satellite came early or late, how near it
+    was, and how often it sends. After three satellites, how far off the radio is
+  - **Details** in "Satellites worth recording" shows a pass before and while it runs: its way
+    across the sky, where to tune now, distance, sun or shadow
+
+  It works by itself for the passes that the schedule records. `sdrbox satpictures doppler`
+  does the same for a recording from elsewhere, and `sdrdsp doppler` only measures. On the
+  first three real passes it found four satellites, two of them in recordings in which the
+  decoder found no signal ([docs/amateur-satellites.md](docs/amateur-satellites.md#the-doppler-shift),
+  [#454](https://github.com/fantuznet/SDR-revival/issues/454)).
 - **The box's own aircraft decoder on every system**, not only on Windows: `own_decoder: true` on
   an aircraft station reads weaker messages along the phase of their carrier. It serves no Beast
   data for tar1090 and feeders. Not yet measured on a Raspberry Pi
@@ -189,7 +204,9 @@ cut one: [docs/releasing.md](docs/releasing.md).
   of its carrier, takes steady carriers near 1090 MHz out first, and repairs up to four of the
   bits it was least sure of. On made-up signals it reads 397 of 400 messages at 9 dB over the
   noise, where SDR box 0.24.0 reads 8. On nine real recordings of a minute it read
-  26426 messages, dump1090x 15102. A repaired message must fit what is known of the aircraft
+  26426 messages, dump1090x 15102. That costs computing: with made-up traffic near an airport
+  27 % of a core of a 2.1 GHz server processor and 80 MB, where 0.24.0 took 19 % and 52 MB. Two
+  more processes start above half a core. A repaired message must fit what is known of the aircraft
   ([docs/windows.md](docs/windows.md#aircraft),
   [#413](https://github.com/fantuznet/SDR-revival/issues/413)).
 - **Closing a radio: one thread alone waits for it**, in the live tools and in every
@@ -204,9 +221,6 @@ cut one: [docs/releasing.md](docs/releasing.md).
   with one alert (`autopilot: {tries: 10}`). Before, it tried every hour for ever. Try now, Start or
   half an hour on the air gives all tries back
   ([docs/maintenance.md](docs/maintenance.md#recovery-stations-come-back-by-themselves)).
-- **The box's own aircraft decoder needs two to two and a half times less computing** for the same
-  messages, and one process of 60 MB instead of three. Two more start only when it needs more than
-  half a core.
 
 ### Fixed
 

@@ -148,6 +148,10 @@ is a record of one RTL-SDR on Windows 11, on 2026-12-26. These worked:
   83 % of one core of a Ryzen 5 3500U, and its memory did not grow (213 MB at the end);
 - the dashboard beside it: 105 MB, 2 % of one core;
 - watching a Debian box on the [Fleet page](fleet.md), with a copy of its message log;
+- the [network watch](network-watch.md) in 40 slices of 10 s from 146 to 470 MHz, without a lost
+  sample: seven TETRA cells and more than ten DMR channels read, with the aircraft antenna. The
+  stick was 67 ppm off, and the watch lost its correction at every change of slice until 0.25.0
+  ([#460](https://github.com/fantuznet/SDR-revival/issues/460));
 - the live spectrum at 2.4 MS/s for a minute without a gap, and the radio free again
   after it is closed;
 - Ctrl-C in the dashboard's window, also after an APRS station.

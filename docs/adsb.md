@@ -199,8 +199,8 @@ stations:
   is the only one.
 - The box's own Map page, message store, tracks and coverage pages work as before. It serves no
   Beast data, so tar1090, feeders, MLAT and the merged receivers do not get this station.
-- It takes more computing than readsb: 10 to 20 % of a core of a 2.1 GHz server processor, and
-  60 MB of memory. Above half a core two more processes help, and a computer that still cannot
+- It takes more computing than readsb: with made-up traffic near an airport 20 to 30 % of a core
+  of a 2.1 GHz server processor, and 80 MB of memory. Above half a core two more processes help, and a computer that still cannot
   keep up leaves the weakest messages out and says so in the station's log. It has not been
   measured on a Raspberry Pi yet ([#448](https://github.com/fantuznet/SDR-revival/issues/448)).
 - With an RTL-SDR it takes 2.4 MS/s, as readsb does. It needs GNU Radio, which the images and
