@@ -295,6 +295,17 @@ def _setups(b: Box) -> list[dict]:
     return b.manager.reception.history().setups()
 
 
+def missed(b: Box) -> Found:
+    runs = b.ext("adsbonline").runs
+    if not runs:
+        return Found(False, "Not compared with online data yet.")
+    seen, share = runs[-1]["aircraft"], runs[-1]["total"]["share"]
+    said = f"{seen['heard']} of {seen['all']} aircraft in sight heard"
+    if share is not None:
+        said += f", {100 * share:.0f} % of the time"
+    return Found(True, said, runs[-1]["to"])
+
+
 def reception(b: Box) -> Found:
     n = sum(s["receptions"] for s in _setups(b))
     return Found(n >= MAP_RECEPTIONS, f"{_some(n, 'reception')} on the map")

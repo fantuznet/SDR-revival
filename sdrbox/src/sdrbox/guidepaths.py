@@ -288,6 +288,21 @@ GOALS: tuple[Goal, ...] = (
                 doc="antenna-survey.md#running-a-survey",
             ),
             Step(
+                "missed",
+                "See which aircraft it misses",
+                "On the map tick “Missed aircraft (online data)” and press “Compare 10 min”. The box "
+                "asks adsb.fi which aircraft are around, and tells it no more than your place to 0.1° "
+                "and a distance.",
+                "Circles with a cross are aircraft that fly but are not heard. The colours show the "
+                "share heard in each direction, and a sentence says what that means for the antenna.",
+                "map",
+                ext="adsbonline",
+                needs="The aircraft station running, and internet",
+                check=see.missed,
+                lack=see.no_aircraft,
+                doc="adsb.md#what-the-antenna-misses",
+            ),
+            Step(
                 "shape",
                 "See the shape in 3D",
                 "Leave the station running for some days, then open the 3D reception map.",
