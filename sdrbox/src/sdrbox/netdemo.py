@@ -147,7 +147,7 @@ def lines(device: str, given: dict, clock: Callable[[], float] = time.time) -> I
                     yield {
                         "event": "invent", "name": system, "block": count, "t": now,
                         "freq": s.hz, "rate": rate, "seconds": BLOCK_S,
-                        "watch": {"slice": str(s), "search": searching, "blocks": 1},
+                        "watch": {"slice": str(s), "search": searching, "blocks": 1, "silent": []},
                         "result": result(system, s.hz, rate, device, count, now - BLOCK_S),
                     }  # fmt: skip
                 count += 1

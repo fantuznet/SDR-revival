@@ -158,10 +158,31 @@ def _site(seed, seconds, carriers, gap_s, short=False):
     return sorted(grants), use
 
 
+class _Job:
+    """Prints like `sdrdsp netwatch`: a block with calls or grants, or one every 30 seconds."""
+
+    def __init__(self, timing, station, freq, rate):
+        self.timing, self.station, self.freq, self.rate = timing, station, freq, rate
+        self.silent, self.last = [], -99.0
+
+    def block(self, end, channels, t):
+        busy = any(c.get("grant_times") or any(s["in_use"] for s in c["slots"]) for c in channels)
+        if not busy and t - self.last < 30:
+            self.silent.append(end)
+            return
+        silent = [[e - 2.5 - end, e - end] for e in self.silent]
+        event = {"t": end, "seconds": 2.5, "rate": self.rate, "freq": self.freq,
+                 "watch": {"blocks": len(silent) + 1, "silent": silent}}  # fmt: skip
+        self.timing.note(event, {"channels": channels}, self.station, end)
+        self.silent, self.last = [], t
+
+
 def _matches(grants, use, seconds, visible, roams=False, lost=0.1, seed=1):
     """What an hour of blocks says about each carrier, as the store's reader works it out."""
     rng, timing = random.Random(seed), dmr_numbers.Timing()
     times = [g[0] for g in grants]
+    one = _Job(timing, "one", 438.5e6, 4e6)
+    stays, visits = _Job(timing, "stays", CONTROL, 200e3), _Job(timing, "visits", 438.2e6, 1.2e6)
     for k in range(int(seconds / 2.5)):
         a, b = 2.5 * k, 2.5 * k + 2.5
         told = grants[bisect.bisect_left(times, a) : bisect.bisect_left(times, b)]
@@ -177,14 +198,11 @@ def _matches(grants, use, seconds, visible, roams=False, lost=0.1, seed=1):
             for c in visible
         ]  # fmt: skip
         if not roams:
-            event = {"t": b, "seconds": 2.5, "rate": 4e6, "freq": 438.5e6}
-            timing.note(event, {"channels": [control, *traffic]}, "one", b)
+            one.block(b, [control, *traffic], b)
             continue
-        event = {"t": b, "seconds": 2.5, "rate": 200e3, "freq": CONTROL}
-        timing.note(event, {"channels": [control]}, "stays", b)
+        stays.block(b, [control], b)
         if a % 60 < 10:  # another radio comes by for ten seconds a minute, its clock a bit late
-            event = {"t": b + 0.08, "seconds": 2.5, "rate": 1.2e6, "freq": 438.2e6}
-            timing.note(event, {"channels": traffic}, "visits", b)
+            visits.block(b + 0.08, traffic, b)
     rows = [row(carrier(c)) for c in visible]
     timing.finish(rows)
     return [r["matches"] for r in rows]

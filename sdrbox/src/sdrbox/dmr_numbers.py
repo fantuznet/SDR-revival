@@ -45,6 +45,7 @@ AGAIN_S = 2.0  # the same number handed out again within this time: the same cal
 JOIN_S = 0.1  # blocks that follow each other this closely have no gap
 EXPECTED = 0.7  # share of calls that a control channel, heard well, announces to us
 MAX_SITE_NUMBERS = 200
+MAX_SILENT = 64  # stretches one line may tell
 
 MIN_CALLS = 5  # that began while the control channel was heard
 MIN_EXPLAINED = 0.3  # of them, by this number: a call has several turns
@@ -144,13 +145,18 @@ class Timing:
         end = event.get("t")
         end = float(end) if isinstance(end, int | float) and abs(end - when) < 600 else when
         start = end - float(event.get("seconds", 2.5))
+        # `sdrdsp netwatch` tells later when it listened and nothing happened.
+        silent = [
+            (end + float(a), end + float(b))
+            for a, b in (event.get("watch") or {}).get("silent", ())[:MAX_SILENT]
+        ]
         used: dict[int, dict] = {}
         for ch in result["channels"]:
             if not ch["system"]:
                 continue
             site = site_of(ch["system"])
             if ch["control_channel"]:
-                self.heard.setdefault(site, []).append((start, end))
+                self.heard.setdefault(site, []).extend((*silent, (start, end)))
                 numbers = self.grants.setdefault(site, {})
                 for t, number, slot in ch.get("grant_times") or ():
                     key = int(number), int(slot)
@@ -161,11 +167,10 @@ class Timing:
                 for s in ch["slots"]
                 if s["slot"] in ("1", "2")
             }
-        if used or self.heard:
-            half = event["rate"] / 2 * 0.95
-            self.blocks.append(
-                (station, start, end, event["freq"] - half, event["freq"] + half, used)
-            )
+        half = event["rate"] / 2 * 0.95
+        low, high = event["freq"] - half, event["freq"] + half
+        self.blocks += [(station, a, b, low, high, {}) for a, b in silent]
+        self.blocks.append((station, start, end, low, high, used))
 
     def _carrier(self, hz: float) -> dict[str, tuple[Spans, dict[int, Spans]]]:
         """Per station: when it listened to a carrier, and when its slots were in use."""

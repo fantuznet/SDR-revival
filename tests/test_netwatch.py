@@ -212,6 +212,28 @@ def test_a_line_stands_for_the_blocks_before_it(monkeypatch):
     ]
 
 
+def test_a_line_tells_when_nothing_happened():
+    """A number handed out without a call after it counts against a match, also when the
+    silent blocks were not printed."""
+    news, dmr, other = netwatch.News(lambda: 0.0), Slice(("dmr",), 438e6), Slice(("dmr",), 440e6)
+    empty = {"channels": []}
+    for end in (100.0, 102.6, 105.1):  # one visit
+        news.heard(dmr, "dmr", empty, end)
+    news.heard(other, "dmr", empty, 108.0)
+    for end in (118.0, 120.5):  # the next one
+        news.heard(dmr, "dmr", empty, end)
+    assert news.told(dmr, "dmr", empty) == {
+        "blocks": 5, "silent": [[-23.0, -15.4], [-5.0, -2.5]],
+    }  # fmt: skip
+    assert news.told(other, "dmr", empty) == {"blocks": 1, "silent": []}
+    news.heard(dmr, "dmr", empty, 123.0)
+    assert news.told(dmr, "dmr", empty) == {"blocks": 1, "silent": []}
+    for k in range(500):
+        news.heard(dmr, "dmr", empty, 200.0 + 10 * k)
+    told = news.told(dmr, "dmr", empty)
+    assert told["blocks"] == 500 and len(told["silent"]) == netwatch.MAX_SILENT - 1
+
+
 def test_every_grant_is_printed():
     now = [100.0]
     news, s = News(lambda: now[0]), Slice(("dmr",), 456e6)
@@ -267,7 +289,8 @@ def test_watch_pauses_near_a_transmission_and_survives_a_bad_block(monkeypatch):
     assert [(m["name"], m.get("why") or m.get("error")) for m in lines] == [
         ("tetra", "we transmit"), ("dmr", "we transmit"), ("tetra", None), ("dmr", "broken block"),
     ]  # fmt: skip
-    assert lines[2]["watch"] == {"slice": "tetra+dmr:420M", "search": True, "blocks": 1}
+    here = {"slice": "tetra+dmr:420M", "search": True, "blocks": 1, "silent": []}
+    assert lines[2]["watch"] == here
     assert lines[2]["freq"] == 420e6 and lines[2]["rate"] == 1e6
 
 
@@ -392,7 +415,8 @@ def test_command_follows_a_grant_to_another_slice(capsys):
     plan = {p["channel"]: p["frequency_hz"] for p in control["channel_plan"]}
     (told,) = second["result"]["channels"]
     assert abs(told["frequency_hz"] - plan[206]) < 100 and told["encryption"] == "encrypted"
-    assert second["watch"] == {"slice": "dmr:460.4M", "search": True, "blocks": 1}
+    here = {"slice": "dmr:460.4M", "search": True, "blocks": 1, "silent": []}
+    assert second["watch"] == here
     assert "source" not in json.dumps(first) and "target" not in json.dumps(first)
 
 

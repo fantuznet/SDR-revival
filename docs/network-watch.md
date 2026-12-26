@@ -248,7 +248,9 @@ python3 -m sdrdsp netwatch airspy --slice tetra+dmr:460M --search tetra+dmr:452M
 
 A round visits every `--slice` and then one `--search` slice. Each 2.5 s block is
 decoded for the systems named in the slice and printed as one JSON line per system
-when it has news, during calls, and otherwise every 30 seconds. A
+when it has news, when a channel is handed out, during calls, and otherwise every 30
+seconds. Under `watch` a line says how many blocks it stands for and, for DMR, when the
+silent ones before it were. A
 stations-file entry of its own is possible too, for a radio you want to keep on
 fixed slices: `{device: nesdr, run: sdrdsp, command: netwatch, slices: ["tetra:420M"]}`.
 

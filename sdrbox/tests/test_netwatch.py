@@ -160,7 +160,8 @@ def test_one_view_joins_what_the_radios_heard(box):
     assert sites[5]["names"] == [6, 7] and sites[6]["named_by"] == [5]
     assert [sites[n]["frequency_hz"] for n in (5, 6, 7)] == [439_100_000, 438_900_000, None]
     assert (sites[7]["number"], sites[7]["state"]) == (45, "no frequency")
-    assert dmr["numbers"]["named"] == 6 and dmr["numbers"]["disputed"] == []
+    assert {12, 44, 45, 91, 206} <= numbers.keys()  # and 207, if a call began just then
+    assert dmr["numbers"]["named"] in (5, 6) and dmr["numbers"]["disputed"] == []
     assert [c["frequency_hz"] for c in got["others"]] == [438_700_000]
     assert "ssi" not in json.dumps(got["networks"])
     assert {b["id"] for b in got["bands"] if b["on"]} == {"tetra-420", "dmr-70cm"}
