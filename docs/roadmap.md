@@ -25,7 +25,7 @@ checks from observations on a named radio and clock.
 | P2 · Networks across radios | Repeat the [network watch](network-watch.md#how-far-it-is-proven) with [three or more of the box's radios](https://github.com/fantuznet/SDR-revival/issues/354) in busy hours, and compare the DMR channels handed out with a published plan. |
 | P2 · Several boxes | Pair a [real Raspberry Pi](https://github.com/fantuznet/SDR-revival/issues/349) with the PC on the [Fleet page](fleet.md). |
 | P2 · New decoders | Receive a [weather balloon, distant FM stations and the GPS interference watch](https://github.com/fantuznet/SDR-revival/issues/294) on the box's own antennas. Compare [TETRA neighbour cells and DMR neighbour sites](https://github.com/fantuznet/SDR-revival/issues/296) with real networks. |
-| P2 · Satellite pictures and Airspy bands | Let a [scheduled pass become pictures by itself](https://github.com/fantuznet/SDR-revival/issues/389), and change between narrow and wide OpenWebRX+ bands with `one_rate: true` on a real Airspy. |
+| P2 · Satellite pictures and Airspy bands | Decode a [pass on 137.1 MHz](https://github.com/fantuznet/SDR-revival/issues/389) (one on 137.9 MHz became pictures by itself on 2026-12-26), and change between narrow and wide OpenWebRX+ bands with `one_rate: true` on a real Airspy. |
 | P2 · 3D reception map | Compare the picture with [what the real antenna hears](https://github.com/fantuznet/SDR-revival/issues/274), and its land colours with [stations on the air](https://github.com/fantuznet/SDR-revival/issues/382). |
 
 ## v0.19.0 hardware reliability and precision timing
