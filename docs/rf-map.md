@@ -347,9 +347,13 @@ EOF
 The rule allows this one action. Without NetworkManager (`iw` only) the kernel
 lists what the card heard in the last half minute, and only root can start a scan.
 
-The card count and the WiGLE account are tested with saved answers, and not yet
-on a real card or account
+The card count works on a real box with NetworkManager. The count without
+NetworkManager and the WiGLE account are only tested with saved answers
 ([#276](https://github.com/fantuznet/SDR-revival/issues/276)).
+
+A card counts only the bands its driver supports. The BCM4331 of a 2012 iMac hears
+2.4 GHz only with Debian's `b43` driver, so networks on 5 GHz are missing from its
+count. `/usr/sbin/iw phy` lists the frequencies of a card.
 
 The [`wifi-census` invention](inventions.md#wifi-census) counts devices
 (clients) around the box. It is not a source for this map.

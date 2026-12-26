@@ -622,14 +622,18 @@ def helper(sectors: list[dict], dome: list[list[float | None]], ant: dict, terra
         got = _median([s["reach_km"] or 0 for s in r["sectors"]]) or 0
         want = _median([s["ideal_km"] or 0 for s in r["sectors"]]) or 0
         lost = [s["level_db"] for s in r["sectors"] if s["level_db"] is not None]
-        weak = f", {abs(min(lost)):.0f} dB weaker than usual" if lost and min(lost) <= -3 else ""
+        weak = f"{abs(min(lost)):.0f} dB weaker than usual" if lost and min(lost) <= -3 else ""
+        if weak and got >= want:
+            found = f"reaches {got:.0f} km, as far as it should, but signals are {weak}"
+        else:
+            found = f"reaches {got:.0f} km where {want:.0f} km is possible{weak and ', ' + weak}"
         tail = (
             f"the skyline there is only {r['skyline_deg']:.1f}°, so the terrain is not the reason"
             if terrain
             else "without terrain tiles a hill cannot be ruled out"
         )
         tips.append(
-            f"{name}: reaches {got:.0f} km where {want:.0f} km is possible{weak}; {tail}. "
+            f"{name}: {found}; {tail}. "
             + (
                 "Look for a wall, mast, chimney or metal roof on that side of the antenna."
                 if terrain

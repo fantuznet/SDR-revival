@@ -153,13 +153,16 @@ def test_autotune_walks_the_airspy_steps_not_the_lna_alone():
 
 
 @pytest.mark.parametrize(
-    ("agc", "stages", "text"),
+    ("agc", "tuned", "stages", "text"),
     [
-        (False, {"LNA": 9, "MIX": 6, "VGA": 11}, "gain step 15 (LNA 9, MIX 6, VGA 11)"),
-        (True, {"VGA": 11}, "gain AGC"),
+        (False, "", {"LNA": 9, "MIX": 6, "VGA": 11}, "gain step 15 (LNA 9, MIX 6, VGA 11)"),
+        # Stages from sdrbox's tuner: the log does not name a step that is not in use.
+        (False, "LNA=14,MIX=11,VGA=11", {"LNA": 14, "MIX": 11, "VGA": 11},
+         "MS/s, gain LNA 14, MIX 11, VGA 11"),
+        (True, "", {"VGA": 11}, "gain AGC"),
     ],
-)
-def test_receivers_start_an_airspy_with_its_vga_up(monkeypatch, agc, stages, text):
+)  # fmt: skip
+def test_receivers_start_an_airspy_with_its_vga_up(monkeypatch, agc, tuned, stages, text):
     pytest.importorskip("gnuradio.gr")
     from gnuradio import soapy
     from sdrdsp import sources
@@ -177,6 +180,7 @@ def test_receivers_start_an_airspy_with_its_vga_up(monkeypatch, agc, stages, tex
         def set_gain(self, channel, name, value=None):
             got[name] = value
 
+    monkeypatch.setenv(gainenv.ENV, tuned)
     monkeypatch.setattr(soapy, "source", lambda *a: Source())
     monkeypatch.setattr(sources, "widen", lambda *a: None)
     info = sources.open_source(parse_spec("airspy"), freq=144.8e6, agc=agc)

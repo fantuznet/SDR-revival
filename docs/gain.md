@@ -207,13 +207,13 @@ of gain is a dB of sensitivity. Once antenna and front-end noise set the
 floor, more gain only eats headroom. The tuner asks for two things: the
 floor has risen `knee_db` (4 dB) over the lowest step's floor, and the noise
 that does not grow with the gain is less than a tenth of the floor. The
-second needs gains in dB, so it applies to RTL-SDR, HackRF and bladeRF but
-not to an Airspy's register steps. It picks the first usable step that has
-both, or a
-higher usable one if the steady signals reach their best SNR there; if the
-floor never reaches the knee (a deaf antenna, or a band set by the ADC),
-the highest usable step. When even the lowest step overloads, it picks
-that and says so: a band filter or an attenuator is the cure, not gain.
+second needs gains in dB, which an Airspy's register steps are not. There the
+tuner [measures the radio's own noise](#an-airspys-own-noise) instead. It picks
+the first usable step that has both, or a higher usable one if the steady
+signals reach their best SNR there; if the floor never reaches the knee (a deaf
+antenna, or a band set by the ADC), the highest usable step. When even the
+lowest step overloads, it picks that and says so: a band filter or an attenuator
+is the cure, not gain.
 
 Quick mode measures about seven spread-out steps, then the steps next to
 the best one; when re-checking, the steps around the old best plus the
@@ -221,6 +221,24 @@ lowest one. Full mode measures every step at three points across the band.
 `sdrdsp autotune simulate` runs the same search on a model receiver (ADC
 noise, a front end with a third-order intercept, clipping) with a quiet
 band or two strong nearby carriers.
+
+### An Airspy's own noise
+
+An Airspy's noise floor climbs twice. Up to linearity step 6 the VGA goes up,
+and with it the noise behind the LNA and the mixer: about 5 dB. From step 6 to
+12 only the LNA goes up, and the floor stays where it is, because the antenna
+is not heard yet. It climbs again from about step 13. An R2 left at step 6
+decoded no APRS in eight minutes. At step 17 it decoded as much as a HackRF
+beside it ([#358](https://github.com/fantuznet/SDR-revival/issues/358)).
+
+So the tuner measures each VGA value once more with the LNA and the mixer at 0,
+which leaves the radio's own noise. It goes on until the floor is 10 dB over
+that. If no usable step gets there, it takes the highest usable one.
+
+Airspy results stored before this do not count any more, unless their setting
+won by its decodes: a station tunes again at its next start, and OpenWebRX+'s
+bands use the radio's own start gain until then. The panel and `sdrbox gain show`
+mark them *older tuner*. Pinned settings stay.
 
 ## Learning from decoded traffic
 

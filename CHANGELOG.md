@@ -251,6 +251,22 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 ### Fixed
 
+- **Recordings from an Airspy never started** when sdrbox gave the radio's serial number:
+  `airspy_rx` wants `0x` in front of it. Satellite passes on an Airspy recorded nothing.
+  The schedule called such a run "done"; it now says "failed", with the exit code
+  ([#365](https://github.com/fantuznet/SDR-revival/issues/365)).
+- **3D reception map, from the first look at a real box.** `sdrbox reception --height`,
+  `--at` and `--spots` without `sudo` said that the terrain tiles were missing, although
+  the box had them; they ask for `sudo` now. A direction with weak signals from far enough
+  no longer reads "reaches 85 km where 72 km is possible"
+  ([#274](https://github.com/fantuznet/SDR-revival/issues/274)).
+- **The Airspy's automatic gain stopped far too low.** It took the noise of the
+  Airspy's own VGA for the antenna's and stopped at linearity step 6, where an R2
+  heard no APRS in eight minutes. At step 17 it heard as much as a HackRF beside it. The
+  tuner now measures the radio's own noise and goes on until that is a tenth of the
+  floor. Airspy results of the older tuner are measured again, and no longer reach
+  OpenWebRX+'s bands ([docs/gain.md](docs/gain.md#an-airspys-own-noise),
+  [#358](https://github.com/fantuznet/SDR-revival/issues/358)).
 - **Windows: Ctrl-C ends the dashboard also after an APRS station has run.** The
   station's shell had the dashboard's window as its input, switched Ctrl-C off there
   and was ended before it could switch it on again. Stations no longer get that

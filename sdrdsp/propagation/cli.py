@@ -40,10 +40,24 @@ def dem_dir() -> Path:
     env = os.environ.get("SDRDSP_DEM")
     if env:
         return Path(env)
-    box = native("/var/lib/sdrbox")
-    if box.is_dir() and os.access(box, os.W_OK):
-        return box / "dem"
+    box = native("/var/lib/sdrbox") / "dem"
+    if box.parent.is_dir() and os.access(box.parent, os.W_OK):
+        return box
+    return own_cache()
+
+
+def own_cache() -> Path:
     return Path.home() / ".cache" / "sdrdsp" / "dem"
+
+
+def box_tiles_out_of_reach(folder: Path) -> bool:
+    """The box has terrain, but this user cannot use it, so dem_dir chose their own cache."""
+    box = native("/var/lib/sdrbox") / "dem"
+    try:
+        there = (box / demmod.MANAGED).is_dir() or any(box.glob("*.tif"))
+    except OSError:
+        return False
+    return there and folder == own_cache() and not os.access(box.parent, os.W_OK)
 
 
 def _dem(args):
