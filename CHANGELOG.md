@@ -170,6 +170,8 @@ cut one: [docs/releasing.md](docs/releasing.md).
   the real box 8 of the 9 channels that the watch sent it to were such ghosts. It now runs at
   8 MS/s and the program halves that, for 7 to 13 % of one core of an i5-3470
   ([#444](https://github.com/fantuznet/SDR-revival/issues/444)).
+- **Windows: `sdrbox doctor` writes its report** with the drivers, what each radio's own tool
+  sees, the stations file and the health log. It ended in an `AttributeError`.
 - **Windows: each Python program of the box takes less memory.** OpenBLAS set memory aside
   for every core, though the box's programs use one
   ([#429](https://github.com/fantuznet/SDR-revival/issues/429)).

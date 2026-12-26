@@ -2,6 +2,7 @@ import io
 import os
 import re
 import stat
+import sys
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -24,6 +25,22 @@ def fake_runner(calls):
         return 0, f"ok {argv[0]}"
 
     return run
+
+
+def test_on_windows_it_asks_what_windows_has(monkeypatch, tmp_path):
+    """`sdrbox doctor` ended in an AttributeError there: os.geteuid does not exist."""
+    monkeypatch.delattr(os, "geteuid")
+    monkeypatch.setattr(doctor.oscompat, "WINDOWS", True)
+    monkeypatch.setattr(doctor, "native", lambda path: tmp_path / Path(path).name)
+    (tmp_path / "stations.yaml").write_text("location: {name: Zürich}\n", encoding="utf-8")
+    calls = []
+    text = doctor.report(runner=fake_runner(calls))
+    assert "running as a normal user\n" in text and "Zürich" in text
+    asked = [" ".join(c[1:]) if c[0] == sys.executable else c[0] for c in calls]
+    assert asked[:3] == ["cmd", "-m sdrbox drivers", "-m sdrdsp cpu"]
+    assert {"rtl_test", "airspy_info", "hackrf_info", "bladeRF-cli", "SoapySDRUtil"} <= set(asked)
+    assert not {"lsusb", "dmesg", "systemctl", "journalctl", "cat"} & set(asked)
+    assert "Local installer overrides" not in text
 
 
 def test_report_sections_summary_grep_and_redaction(tmp_path):

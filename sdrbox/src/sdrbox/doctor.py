@@ -4,7 +4,8 @@ Collects versions, USB layout, what SoapySDR and each radio's own tool see,
 recent kernel and service logs, the health log and the stations file into a
 single text file that can be pasted into an issue or a chat. It only reads:
 nothing is started, stopped, flashed or transmitted. Missing tools are noted,
-never fatal. Run it with sudo for the kernel log and full USB details.
+never fatal. Run it with sudo for the kernel log and full USB details. On Windows
+it asks fewer things: there is no kernel log, package or service to look at.
 """
 
 from __future__ import annotations
@@ -14,12 +15,14 @@ import platform
 import re
 import shutil
 import subprocess
+import sys
 import time
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
-from . import __version__
+from . import __version__, oscompat
+from .paths import native
 from .processio import run_control
 
 TIMEOUT = 20.0
@@ -34,6 +37,8 @@ class Probe:
     # Only the lines matching this (case-insensitive) are kept, when set.
     grep: str | None = None
 
+
+RADIO_TOOLS = ("SoapySDRUtil", "rtl_test", "airspy_info", "hackrf_info", "bladeRF-cli")
 
 # Read-only commands. Device tools are the ones that only query: no
 # transfers, flashing or TX (hackrf_info, airspy_info, bladeRF-cli -p/-e
@@ -93,6 +98,24 @@ FILES: tuple[tuple[str, str], ...] = (
     ("Health log (last lines)", "/var/log/sdr-box/health.log"),
     ("Stations file", "/etc/sdrbox/stations.yaml"),
     ("Box settings", "/etc/sdr-box.conf"),
+)
+
+# The box's own commands go through Python: the launchers there are .cmd files, which only a
+# shell starts.
+WINDOWS_PROBES: tuple[Probe, ...] = (
+    Probe("Windows", ["cmd", "/c", "ver"]),
+    Probe("Radios and their drivers (sdrbox drivers)", [sys.executable, "-m", "sdrbox", "drivers"]),
+    Probe(
+        "CPU SIMD, numpy, VOLK, CUDA and OpenCL (sdrdsp cpu)",
+        [sys.executable, "-m", "sdrdsp", "cpu"],
+        timeout=60,
+    ),
+    *(p for p in PROBES if p.argv[0] in RADIO_TOOLS),
+    Probe(
+        "Clock reference and GPSDO (sdrbox clock)",
+        [sys.executable, "-m", "sdrbox", "clock"],
+        timeout=120,
+    ),
 )
 
 # Never copied into a report, whatever file or command they appear in.
@@ -258,13 +281,18 @@ def report(
     stations_check: Callable[[], str] | None = None,
     computed: Sequence[tuple[str, Callable[[], str]]] | None = None,
 ) -> str:
-    probes = PROBES if probes is None else probes
-    files = FILES if files is None else files
+    windows = oscompat.WINDOWS
+    if probes is None:
+        probes = WINDOWS_PROBES if windows else PROBES
+    if files is None:
+        files = [(title, str(native(path))) for title, path in FILES[: 2 if windows else None]]
+    who = "a normal user" if windows else "a normal user (run with sudo for more)"
+    if hasattr(os, "geteuid") and os.geteuid() == 0:
+        who = "root"
     started = time.strftime("%Y-%m-%d %H:%M:%S %z")
     out = [
         f"# sdrbox doctor report, {platform.node()}, {started}\n",
-        f"sdrbox {__version__}, Python {platform.python_version()}, "
-        f"running as {'root' if os.geteuid() == 0 else 'a normal user (run with sudo for more)'}\n",
+        f"sdrbox {__version__}, Python {platform.python_version()}, running as {who}\n",
         "Read-only: nothing was started, stopped, flashed or transmitted. Secrets are redacted.\n",
     ]
     summary: list[str] = []
@@ -276,7 +304,7 @@ def report(
         out.append(_section(p.title, redact(_tail(text, p.grep)), note))
     for title, path in files:
         try:
-            text = Path(path).read_text(errors="replace")
+            text = Path(path).read_text(encoding="utf-8", errors="replace")
             note = ""
         except FileNotFoundError:
             text, note = f"({path} does not exist)", "missing"
@@ -291,7 +319,9 @@ def report(
         ("Storage and flash wear", _wear),
         ("Disk space and housekeeping", _clean),
     )
-    for title, fn in default if computed is None else computed:
+    if computed is None:  # those four read Linux' own files
+        computed = () if windows else default
+    for title, fn in computed:
         body = fn()
         if "WARN" in body:
             summary.append(f"- {title}: warning")
@@ -324,7 +354,7 @@ def cmd_doctor(args, out) -> int:
     path = Path(
         args.output or f"sdrbox-doctor-{platform.node()}-{time.strftime('%Y%m%d-%H%M%S')}.md"
     )
-    path.write_text(text)
+    path.write_text(text, encoding="utf-8")
     out.write(
         f"Wrote {path} ({len(text.splitlines())} lines). Attach it to an issue or paste it.\n"
     )

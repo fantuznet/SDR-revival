@@ -76,6 +76,10 @@ if ($admin) {
 }
 Check 'sdrbox extras check (the win column of components.txt)' { cmd /d /c "`"$Home_\sdrbox.cmd`" extras" ; cmd /d /c "`"$Home_\sdrbox.cmd`" extras check" }
 Check 'sdrbox status with simulated radios' { cmd /d /c "`"$Home_\sdrbox.cmd`" --simulate demo status" }
+Check 'sdrbox doctor writes its report' {
+  $report = cmd /d /c "`"$Home_\sdrbox.cmd`" doctor --stdout" | Out-String
+  if ($report -notmatch 'Radios and their drivers' -or $report -notmatch 'Stations file check') { throw $report }
+}
 Check 'sdrbox stores its files under data\' {
   if (-not (Test-Path "$Home_\data\etc\sdrbox\stations.yaml")) { throw 'no data\etc\sdrbox\stations.yaml' }
 }
