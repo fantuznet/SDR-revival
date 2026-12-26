@@ -443,6 +443,7 @@ def test_dsd_fme_reads_the_same_texts(tmp_path):
     sent = {_digits(_content(*b)[16:]) for bursts in full_rate for b in bursts[1:]}
     assert seen <= sent and len(seen) > len(sent) / 3
     assert f"Text: --{PLAIN}" in log and f"UDT ISO7 Text: {PLAIN}" in log
+    assert f"(UTF-16BE Text Message); {PLAIN}" in log  # of short data it shows only the end
     print(f"{len(whole) + 2} kinds of text messages read the same in dsd-fme")
 
 
