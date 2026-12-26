@@ -735,14 +735,10 @@ class Checks:
 def sun(lat: float, lon: float, when: datetime) -> dict:
     """Azimuth and elevation of the sun (Astronomical Almanac, low precision:
     about 0.01 degree), without refraction."""
-    from .satpass import gmst
+    from .satpass import gmst, sun_direction
 
-    n = (when - datetime(2000, 1, 1, 12, tzinfo=UTC)).total_seconds() / 86400
-    g = math.radians(357.528 + 0.9856003 * n)
-    along = math.radians(280.460 + 0.9856474 * n + 1.915 * math.sin(g) + 0.020 * math.sin(2 * g))
-    tilt = math.radians(23.439 - 4e-7 * n)
-    ra = math.atan2(math.cos(tilt) * math.sin(along), math.cos(along))
-    dec = math.asin(math.sin(tilt) * math.sin(along))
+    x, y, z = sun_direction(when)
+    ra, dec = math.atan2(y, x), math.asin(z)
     ha = gmst(when) + math.radians(lon) - ra
     la = math.radians(lat)
     el = math.asin(math.sin(la) * math.sin(dec) + math.cos(la) * math.cos(dec) * math.cos(ha))

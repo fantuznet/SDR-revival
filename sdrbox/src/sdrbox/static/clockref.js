@@ -9,7 +9,9 @@
         HackRF or Airspy is also read by itself after it was plugged in.
         Saving an expectation changes the comparison and calibration policy only.
         It cannot switch a physical clock, change bias power or establish GPS lock.
-        <span id="clk-edit-note"></span></div>
+        <span id="clk-edit-note"></span>
+        A radio that does not answer on USB can be reset here. The box does that by itself only
+        when it is switched on in the Automation panel (Overview).</div>
       <div class="row" style="align-items:center;gap:8px;margin:8px 0">
         <button id="clk-probe" type="button">Probe idle radios</button>
         <span id="clk-status" class="small" role="status"></span>
@@ -36,6 +38,10 @@
   let nextSample = 0;
   let expireSample = null;
   let last = 0, loading = false, sim = false, pending = false, revision = 0;
+
+  // Somebody types or chooses here: do not draw it anew. A link to this panel puts
+  // the focus on its heading, which must not keep the panel empty.
+  const inUse = () => box.contains(document.activeElement) && !document.activeElement.closest("h2");
 
   function el(tag, text, cls) {
     const e = document.createElement(tag);
@@ -91,7 +97,9 @@
       }
       tr.appendChild(expected);
       const state = el("td");
-      state.appendChild(el("span", r.state_text || "unknown", `tag ${r.live && STATE_CLASS[r.state] || ""}`.trim()));
+      const w = d.watch || {};
+      if (w.silent) state.appendChild(el("span", "does not answer", "tag fail"));
+      else state.appendChild(el("span", r.state_text || "unknown", `tag ${r.live && STATE_CLASS[r.state] || ""}`.trim()));
       tr.appendChild(state);
       const read = el("td", "", "small");
       if (r.checked) read.textContent = r.live ? r.checked_text : `last known ${r.checked_text}`;
@@ -103,8 +111,19 @@
       const verdict = el("td");
       verdict.appendChild(el("span", then ? `${word} at ${r.checked_text}` : word, `tag ${cls}`.trim()));
       tr.appendChild(verdict);
-      const detail = el("td", r.detail || "", "small");
-      if (d.connected === false) {
+      const detail = el("td", w.silent ? "" : r.detail || "", "small");
+      if (w.silent) {
+        detail.appendChild(el("div", w.silent, "warn-text"));
+        const reset = el("button", "Reset USB", "small");
+        reset.type = "button";
+        reset.setAttribute("aria-label", "Reset USB of " + d.name);
+        reset.onclick = () => resetUsb(d.name);
+        const how = !w.reset_limit ? "The box does not do this by itself."
+          : w.reset_gave_up ? "The box gave up, a reset by hand starts its count again."
+            : `The box does it by itself, ${w.reset_limit} tries at most.`;
+        const row = detail.appendChild(el("div"));
+        row.append(reset, " ", el("span", how, "muted"));
+      } else if (d.connected === false) {
         if (d.driver === "hackrf") detail.appendChild(el("div", "For a PortaPack, enter HackRF mode (USB 1d50:6089) before probing.", "muted"));
         if (d.driver === "airspy") detail.appendChild(el("div", "On Linux, check lsusb -d 1d50:60a1. USB error -71 during startup precedes any clock probe.", "muted"));
       }
@@ -557,7 +576,7 @@
     const r = await api("/api/clock");
     if (r.ok) {
       const res = await r.json();
-      if (start === revision && !pending && !box.contains(document.activeElement)) show(res);
+      if (start === revision && !pending && !inUse()) show(res);
     }
   }
 
@@ -592,6 +611,29 @@
   }
   $("clk-probe").onclick = () => run();
 
+  async function resetUsb(name) {
+    if (pending || sim) return;
+    pending = true;
+    revision++;
+    const status = $("clk-status");
+    const enabled = box.querySelectorAll("button:enabled, select:enabled");
+    for (const item of enabled) item.disabled = true;
+    status.textContent = `Resetting the USB of ${name}…`;
+    try {
+      const r = await api(`/api/devices/${encodeURIComponent(name)}/usb-reset`, {method: "POST"});
+      const res = await r.json();
+      status.textContent = `${name}: ${String(res.text || res.detail || r.statusText)}`;
+      const fresh = await api("/api/clock");
+      if (fresh.ok) show(await fresh.json());
+      last = Date.now();
+    } catch (e) {
+      status.textContent = String(e.message || e);
+    } finally {
+      pending = false;
+      for (const item of enabled) if (item.isConnected) item.disabled = false;
+    }
+  }
+
   // Opening the panel reads idle radios whose last reading is old: a clock
   // cable can be moved without a replug. The server decides which, if any.
   let opened = false, asked = false;
@@ -599,7 +641,7 @@
     if (asked || !opened || !last || pending || sim) return;
     asked = true;
     const r = await api("/api/clock/probe?stale=true", {method: "POST"});
-    if (!r.ok || pending || box.contains(document.activeElement)) return;
+    if (!r.ok || pending || inUse()) return;
     const res = await r.json();
     if (!res.observed) return;  // nothing was old: leave what is on screen
     show(res);
@@ -613,7 +655,7 @@
   }).observe(box);
 
   sdrbox.panels.push({ async render() {
-    if (pending || loading || box.contains(document.activeElement) || Date.now() - last < 15000) return;
+    if (pending || loading || inUse() || Date.now() - last < 15000) return;
     loading = true;
     try { await load(); await freshen(); } finally { loading = false; }
   } });

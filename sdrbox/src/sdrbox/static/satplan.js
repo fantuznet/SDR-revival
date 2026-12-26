@@ -1,6 +1,7 @@
 // Satellites worth recording: the passes of the next 24 hours of amateur satellites
 // and the ISS (satplan.py), how promising each is and why, what the schedule will
-// record, and buttons to record another one or to leave one out.
+// record, and buttons to record another one or to leave one out. One pass by itself:
+// its way across the sky, where its signal will be, and the same live while it runs.
 (() => {
   const {api, when} = sdrbox;
   const box = document.createElement("div");
@@ -13,6 +14,18 @@
         <div id="pl-sky" style="position:relative"></div>
         <label class="small" style="display:inline-flex;gap:6px;align-items:center;margin:4px 0"><input type="checkbox" id="pl-all"> <span id="pl-count"></span></label>
         <div style="max-height:340px;overflow:auto;overflow-wrap:break-word"><table id="pl-list" aria-label="Satellite passes"></table></div>
+        <div id="pl-one" hidden style="margin-top:12px">
+          <div class="row small" style="flex-wrap:wrap;align-items:center"><h3 id="pl-name" tabindex="-1" style="margin:0"></h3>
+            <label id="pl-freqs">Frequency <select id="pl-freq"></select></label><button class="small" id="pl-close">Close</button></div>
+          <div id="pl-live" class="small" style="margin:6px 0"></div>
+          <div style="display:flex;flex-wrap:wrap;gap:16px;align-items:flex-start">
+            <div id="pl-way" style="flex:0 0 210px"></div>
+            <div id="pl-shift" style="flex:1 1 320px;min-width:0"></div>
+          </div>
+          <div id="pl-facts" class="muted small" style="margin-top:6px"></div>
+          <details class="small" style="margin-top:6px"><summary>Every half minute as a table</summary>
+            <div style="max-height:260px;overflow:auto"><table id="pl-steps" aria-label="Where the satellite is and where to tune"></table></div></details>
+        </div>
       </div>
       <div class="muted small" id="pl-credit" style="margin-top:8px"></div>
     </div>`;
@@ -108,6 +121,134 @@
     $("error").textContent = e ? e.message || String(e) : "";
   }
 
+  // -- one pass by itself ------------------------------------------------------------
+  const S = 0, AZ = 1, UP = 2, KM = 3, HIGH = 4, SHARE = 5, SUN = 6;  // the columns of its rows
+  const WINDS = ["N", "NE", "E", "SE", "S", "SW", "W", "NW"];
+  const wind = (az) => WINDS[Math.round(az / 45) % 8];
+  let one = null, ticking = null;
+  const clock = (s, more = {second: "2-digit"}) => new Date(new Date(one.start).getTime() + s * 1000).toLocaleTimeString([], {hour: "2-digit", minute: "2-digit", ...more});
+  // Where it is at a second of the pass, between two rows.
+  function at(s) {
+    const rows = one.rows, step = rows[1][S] - rows[0][S], i = Math.max(0, Math.min(rows.length - 2, Math.floor(s / step)));
+    const [a, b] = [rows[i], rows[i + 1]], u = (s - a[S]) / step;
+    return a.map((v, k) => (k === AZ ? (v + (((b[k] - v + 540) % 360) - 180) * u + 360) % 360 : k === SUN ? v : v + (b[k] - v) * u));
+  }
+  const length = () => (new Date(one.end) - new Date(one.start)) / 1000;
+
+  async function details(p) {
+    try {
+      const r = await api(`/api/satplan/pass?satellite=${encodeURIComponent(p.satellite)}&start=${encodeURIComponent(p.start)}`);
+      if (!r.ok) throw new Error((await r.json()).detail || r.statusText);
+      one = await r.json();
+      fail(null);
+    } catch (e) { return fail(e); }
+    $("one").hidden = false;
+    $("name").textContent = `${one.satellite}, ${hour(one.start)} to ${hour(one.end)}`;
+    $("freq").replaceChildren(...one.downlinks.map((d) => new Option(`${mhz(d.freq)}, ${d.what}`, d.freq)));
+    $("freqs").hidden = !one.downlinks.length;
+    const high = one.rows.map((x) => x[HIGH]), lit = one.rows.map((x) => x[SUN]);
+    const change = lit.findIndex((v, i) => i && v !== lit[i - 1]);
+    const facts = [`${[...new Set([Math.min(...high), Math.max(...high)])].join(" to ")} km above the ground at ${one.speed_kms} km/s, once around the Earth in ${one.period_min} minutes, orbit inclined by ${one.inclination}°.`,
+      change < 0 ? (lit[0] ? "In the sun all the time." : "In the Earth's shadow all the time: a satellite without a good battery may be silent.")
+        : `${lit[0] ? "In the sun until" : "In the Earth's shadow until"} ${clock(one.rows[change][S])}, then in ${lit[0] ? "the Earth's shadow" : "the sun"}.`];
+    if (one.visible) facts.push(`From ${clock(one.visible[0])} to ${clock(one.visible[1])} the sky is dark and the satellite is not${one.satellite === "ISS" ? ": you can see it with your eyes, brighter than the stars" : ""}.`);
+    facts.push(`Orbit measured ${one.age_days < 1.5 ? "about a day" : `${Math.round(one.age_days)} days`} before the pass.`);
+    $("facts").textContent = facts.join(" ");
+    charts();
+    clearInterval(ticking);
+    ticking = setInterval(live, 1000);
+    $("name").focus({preventScroll: true});
+    $("one").scrollIntoView({block: "nearest"});
+  }
+  function close() {
+    clearInterval(ticking);
+    one = null;
+    $("one").hidden = true;
+  }
+
+  const shifted = (row, f) => f * (1 + row[SHARE]);
+  function charts() {
+    if (!one) return;
+    const f = +$("freq").value || 0;
+    // The way across the sky: the middle is overhead, the edge the horizon.
+    const R = 88, mid = 105, xy = (row) => { const r = R * (1 - Math.max(0, row[UP]) / 90), a = row[AZ] * Math.PI / 180; return [mid + r * Math.sin(a), mid - r * Math.cos(a)]; };
+    const top = one.rows.reduce((a, b) => (b[UP] > a[UP] ? b : a)), last = one.rows[one.rows.length - 1];
+    const sky = svg("svg", {width: 210, height: 210, viewBox: "0 0 210 210", role: "img",
+      "aria-label": `Way across the sky: rises in the ${wind(one.rows[0][AZ])}, ${Math.round(top[UP])}° high in the ${wind(top[AZ])}, sets in the ${wind(last[AZ])}`});
+    for (const up of [0, 30, 60]) sky.append(svg("circle", {cx: mid, cy: mid, r: R * (1 - up / 90), fill: "none", style: "stroke:var(--line)"}));
+    for (const [text, x, y] of [["N", mid, 12], ["E", 203, mid + 4], ["S", mid, 208], ["W", 7, mid + 4]]) sky.append(svg("text", {x, y, "font-size": 11, "text-anchor": "middle", style: "fill:var(--muted)"}, text));
+    const line = (rows) => rows.map((row) => xy(row).map((v) => v.toFixed(1)).join(",")).join(" ");
+    sky.append(svg("polyline", {points: line(one.rows), fill: "none", "stroke-width": 2, "stroke-linecap": "round", style: "stroke:var(--accent)"}));
+    const [sx, sy] = xy(one.rows[0]);
+    sky.append(svg("circle", {cx: sx, cy: sy, r: 4, "stroke-width": 2, style: "fill:var(--card);stroke:var(--accent)"}));
+    const [hx, hy] = xy(top);
+    sky.append(svg("text", {x: hx + (hx > mid ? -8 : 8), y: hy - 6, "font-size": 11, "text-anchor": hx > mid ? "end" : "start", "paint-order": "stroke", "stroke-width": 4, style: "fill:var(--text);stroke:var(--card)"}, `${Math.round(top[UP])}°, ${clock(top[S], {})}`));
+    sky.append(svg("circle", {id: "pl-dot", r: 6, "stroke-width": 2, visibility: "hidden", style: "fill:var(--accent);stroke:var(--card)"}));
+    $("way").replaceChildren(sky);
+    $("shift").replaceChildren();
+    if (f) $("shift").append(curve(f));
+    sdrbox.table($("steps"), ["Time", "Direction", "Height", "Distance", ...(f ? ["Tune to", "Shift"] : []), "Light"], half().map((row) => [clock(row[S]), `${Math.round(row[AZ])}° ${wind(row[AZ])}`, `${Math.round(row[UP])}°`,
+      `${Math.round(row[KM])} km`, ...(f ? [`${(shifted(row, f) / 1e6).toFixed(4)} MHz`, `${row[SHARE] > 0 ? "+" : ""}${(f * row[SHARE] / 1000).toFixed(1)} kHz`] : []), row[SUN] ? "sun" : "shadow"]));
+    live();
+  }
+  function half() {
+    const out = [];
+    for (let s = 0; s <= length(); s += 30) out.push(at(s));
+    return out;
+  }
+  // Where the signal will be: high while it comes, low when it goes.
+  function curve(f) {
+    const wide = Math.max(260, Math.floor($("shift").clientWidth || 0)), high = 210, left = 58, foot = 20, end = length();
+    const most = Math.max(...one.rows.map((r) => Math.abs(f * r[SHARE]))) * 1.08, step = [500, 1000, 2000, 5000, 10000].find((k) => most / k <= 3) || 20000;
+    const x = (s) => left + (s / end) * (wide - left - 6), y = (hz) => 6 + (1 - (hz + most) / (2 * most)) * (high - foot - 6);
+    const root = svg("svg", {width: wide, height: high, viewBox: `0 0 ${wide} ${high}`, role: "img", style: "display:block",
+      "aria-label": `Doppler shift: received at ${(shifted(one.rows[0], f) / 1e6).toFixed(4)} MHz when it rises and ${(shifted(one.rows[one.rows.length - 1], f) / 1e6).toFixed(4)} MHz when it sets`});
+    for (let hz = -Math.floor(most / step) * step; hz <= most; hz += step) {
+      root.append(svg("line", {x1: left, x2: wide - 6, y1: y(hz), y2: y(hz), style: "stroke:var(--line)"}),
+        svg("text", {x: left - 5, y: y(hz) + 3, "font-size": 10, "text-anchor": "end", style: "fill:var(--muted)"}, ((f + hz) / 1e6).toFixed(4)));
+    }
+    const every = [60, 120, 180, 300].find((k) => (end / k) * 56 < wide - left) || 600, first = new Date(one.start);
+    for (let s = (60 - first.getSeconds()) % 60; s < end; s += every) if (x(s) > left + 14 && x(s) < wide - 20) root.append(svg("text", {x: x(s), y: high - 4, "font-size": 10, "text-anchor": "middle", style: "fill:var(--muted)"}, clock(s, {})));
+    root.append(svg("polyline", {points: one.rows.map((r) => `${x(r[S]).toFixed(1)},${y(f * r[SHARE]).toFixed(1)}`).join(" "), fill: "none", "stroke-width": 2, "stroke-linejoin": "round", style: "stroke:var(--accent)"}));
+    const cross = svg("line", {y1: 6, y2: high - foot, "stroke-width": 1, style: "stroke:var(--text)", visibility: "hidden"});
+    const said = svg("text", {y: 16, "font-size": 11, "paint-order": "stroke", "stroke-width": 4, style: "fill:var(--text);stroke:var(--card)"});
+    root.append(svg("line", {id: "pl-line", y1: 6, y2: high - foot, "stroke-width": 1, "stroke-dasharray": "2 3", style: "stroke:var(--muted)", visibility: "hidden"}),
+      svg("circle", {id: "pl-mark", r: 5, "stroke-width": 2, visibility: "hidden", style: "fill:var(--accent);stroke:var(--card)"}), cross, said);
+    root.addEventListener("pointermove", (ev) => {
+      const px = ev.clientX - root.getBoundingClientRect().left, s = ((px - left) / (wide - left - 6)) * end;
+      if (s < 0 || s > end) return root.dispatchEvent(new Event("pointerleave"));
+      const row = at(s), right = px > (left + wide) / 2;
+      cross.setAttribute("visibility", "visible"); cross.setAttribute("x1", px); cross.setAttribute("x2", px);
+      said.setAttribute("x", right ? px - 6 : px + 6); said.setAttribute("text-anchor", right ? "end" : "start"); said.setAttribute("y", right ? 16 : high - foot - 8);
+      said.textContent = `${clock(s)}  ${(shifted(row, f) / 1e6).toFixed(4)} MHz, ${Math.round(row[UP])}° high, ${Math.round(row[KM])} km`;
+    });
+    root.addEventListener("pointerleave", () => { cross.setAttribute("visibility", "hidden"); said.textContent = ""; });
+    root.plot = {x, y};
+    return root;
+  }
+  // Now: once a second while the pass runs.
+  function live() {
+    if (!one) return;
+    const s = (Date.now() - new Date(one.start)) / 1000, end = length(), f = +$("freq").value || 0, on = s >= 0 && s <= end;
+    const marks = [document.getElementById("pl-dot"), document.getElementById("pl-line"), document.getElementById("pl-mark")];
+    for (const m of marks) if (m) m.setAttribute("visibility", on ? "visible" : "hidden");
+    if (!on) {
+      $("live").textContent = s > end ? "This pass is over." : s > -3600 ? `Rises in ${s > -90 ? `${Math.ceil(-s)} s` : `${Math.round(-s / 60)} minutes`} in the ${wind(one.rows[0][AZ])}.` : `Rises at ${clock(0)} in the ${wind(one.rows[0][AZ])}.`;
+      return;
+    }
+    const row = at(s), near = row[SHARE] > 0;
+    const R = 88, r = R * (1 - Math.max(0, row[UP]) / 90), a = row[AZ] * Math.PI / 180;
+    marks[0].setAttribute("cx", 105 + r * Math.sin(a)); marks[0].setAttribute("cy", 105 - r * Math.cos(a));
+    const chart = $("shift").querySelector("svg");
+    if (chart && marks[1]) {
+      const px = chart.plot.x(s);
+      marks[1].setAttribute("x1", px); marks[1].setAttribute("x2", px);
+      marks[2].setAttribute("cx", px); marks[2].setAttribute("cy", chart.plot.y(f * row[SHARE]));
+    }
+    $("live").replaceChildren(el("b", `Now ${Math.round(row[UP])}° high in the ${wind(row[AZ])} (${Math.round(row[AZ])}°)`), `, ${Math.round(row[KM])} km away and ${near ? "coming nearer" : "going away"}.`,
+      ...(f ? [" Tune to ", el("b", `${(shifted(row, f) / 1e6).toFixed(4)} MHz`), "."] : []));
+  }
+
   function row(p) {
     const label = `${p.satellite}, ${when(p.start)}`, coming = new Date(p.start) > new Date(state.now);
     const name = [el("b", p.satellite), el("div", `${Math.round(p.max_elevation)}° high`, "small")];
@@ -131,6 +272,7 @@
       a.href = `/point?sat=${encodeURIComponent(p.satellite)}${p.downlinks[0] ? `&freq=${p.downlinks[0].freq}` : ""}`;
       does.push(" ", a);
     }
+    does.push(" ", button("Details", `Details of ${label}`, () => details(p)));
     return [[when(p.start), el("div", `${mins(p)} min`, "muted small")], name, does, sends,
       [stars, el("div", p.reasons.join("; "), "muted small")]];
   }
@@ -180,10 +322,12 @@
     } catch (e) { fail(e); }
   }
   $("all").addEventListener("change", table);
+  $("freq").addEventListener("change", charts);
+  $("close").addEventListener("click", close);
   let width = 0;
   new ResizeObserver(() => {
     const now = $("sky").clientWidth;
-    if (state && state.passes.length && now && now !== width) { width = now; draw(); }
+    if (state && state.passes.length && now && now !== width) { width = now; draw(); charts(); }
   }).observe($("sky"));
   sdrbox.panels.push({
     render(status) {

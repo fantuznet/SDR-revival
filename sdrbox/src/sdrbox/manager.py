@@ -54,6 +54,11 @@ class Manager:
         # Recovery may retry an unavailable station we tried to start at
         # boot. With serve --no-autostart this remains empty.
         self.boot_stations: set[str] = set()
+        # Radios that are on USB and answer nothing: name -> why and what to do.
+        # And who has a radio that stations gave up on: name -> program (refwatch.py).
+        self.silent: dict[str, str] = {}
+        self.holders: dict[str, str] = {}
+        self.health_due = threading.Event()  # set: check now, not at the next round
         self._lock = threading.RLock()
         self.resolved: dict[str, Resolved] = {}
         self._listeners: dict[str, list[Callable[..., None]]] = {}
@@ -115,7 +120,7 @@ class Manager:
         if r is None:
             raise StationError(f"unknown device {device_name!r}")
         if r.device is None:
-            raise StationError(f"device {device_name!r}: {r.problem}")
+            raise StationError(f"device {device_name!r}: {self.silent.get(device_name, r.problem)}")
         return r.device.key
 
     # -- stations --------------------------------------------------------
@@ -541,6 +546,20 @@ class Manager:
     def _on_lost(self, job: Job, count: int) -> None:
         self.emit("lost", station=job.name, count=count)
 
+    def gave_up(self, device: str) -> str | None:
+        """Which station has given up on a radio that nothing uses now, and why."""
+        jobs = self.supervisor.jobs()
+        for st in [*self.config.stations_for(device), *self.quick.values()]:
+            job = jobs.get(st.name)
+            if job is None or st.device != device or job.state != "failed":
+                continue
+            # The program's own last words, not the supervisor's count of tries.
+            own = [x for x in job.log if not x.startswith(("gave up after", "exited with"))]
+            why = f"{st.name} failed: {(own or list(job.log) or ['no output'])[-1]}"
+            holder = self.holders.get(device)
+            return f"{why}. {holder} has the radio open" if holder else why
+        return None
+
     def snapshot(self) -> dict:
         jobs = self.supervisor.jobs()
         devices = []
@@ -553,11 +572,14 @@ class Manager:
                     "key": key,
                     "label": r.device.label if r.device else "",
                     "driver": r.spec.match.get("driver") or (r.device.driver if r.device else ""),
-                    "present": r.device is not None,
+                    "present": r.device is not None and name not in self.silent,
+                    # On USB, but it answers nothing (then `problem` says why).
+                    "silent": name in self.silent,
+                    "trouble": None if active else self.gave_up(name),
                     # Open in some program, so SoapySDR could not list it;
                     # found on the USB bus instead (inventory.add_busy).
                     "in_use": bool(r.device and r.device.get("in_use")),
-                    "problem": r.problem,
+                    "problem": self.silent.get(name, r.problem),
                     "active": active[0].name if active else None,
                     "stations": [s.name for s in self.config.stations_for(name)],
                 }
