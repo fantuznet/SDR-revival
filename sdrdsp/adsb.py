@@ -75,8 +75,8 @@ SHORTEST = DATA + 2 * 56
 STEP = 2  # ticks between two looks for a preamble
 FINE = 10e6  # ticks a second, at least
 MIN_RATE, MAX_RATE = 2_400_000, 12_000_000
-CONTRAST = 2.0  # pulses over pauses, as a level; lower finds little more and costs time
-FAINT = 1.7  # the same where the carrier decides as well
+ABOVE = 1.2  # pulses less half the pauses, over the median level
+CONTRAST = 1.4  # pulses over pauses
 LINE = 22.0  # the carrier's line over the power of all half microseconds; noise hardly gets to 20
 PREAMBLE = 0.3  # pulses over pauses in the preamble, of what a pulse in the data has
 PULSE_LEVEL = 1.5  # of a pulse, over the mean difference of pulse and pause
@@ -128,6 +128,7 @@ _CHOICES = np.array(
 _PAIRS = np.array(  # up to two of WIDER bits; WIDER itself stands for none
     [(WIDER, WIDER), *((k, WIDER) for k in range(WIDER)), *itertools.combinations(range(WIDER), 2)]
 )
+_TYPE = np.array([16, 8, 4, 2, 1])
 _ADDRESS = 1 << np.arange(23, -1, -1, dtype=np.int64)
 _WRONG = {int(s): k for k, s in enumerate(_BITS[112]) if k >= 5}  # not in the format itself
 
@@ -182,26 +183,36 @@ class Frame:
     repaired: int = 0  # bits
 
 
-def _candidates(h: np.ndarray, half: int, end: int) -> tuple[np.ndarray, np.ndarray]:
-    """Ticks before `end` where a preamble stands out, and where one does clearly."""
+def _candidates(h: np.ndarray, half: int, end: int) -> np.ndarray:
+    """Ticks before `end` where a preamble may start."""
     n = min(end, len(h) - FRAME * half - 2)
     if n <= STEP:
-        return np.empty(0, np.int64), np.empty(0, np.int64)
-
-    def total(places: tuple[int, ...]) -> np.ndarray:
-        out = h[places[0] * half : n + places[0] * half : STEP].copy()
-        for k in places[1:]:
-            out += h[k * half : n + k * half : STEP]
-        return out
-
-    pulses, pauses = total(PULSES), total(PAUSES)
-    pauses *= np.float32(len(PULSES) / len(PAUSES))
-    over = pulses - np.float32(FAINT) * pauses
-    peak = over > 0
+        return np.empty(0, np.int64)
+    # The noise is much the same everywhere, so it is taken from all samples. The pauses
+    # of one preamble tell it badly: noise passed for ten times as many preambles, and a
+    # quarter of the weakest frames did not.
+    above = np.float32(ABOVE * np.median(h[::16]))
+    over = np.empty((n + STEP - 1) // STEP, np.float32)
+    clear = np.empty(len(over), bool)
+    size = 1 << 14  # so many at a time stay in the processor's cache
+    for i in range(0, len(over), size):
+        ticks = h[i * STEP : (i + size) * STEP + max(PAUSES) * half]
+        count = min(size, len(over) - i)
+        near = [ticks[k * half :: STEP][:count] for k in range(max(PAUSES) + 1)]
+        pulses, pauses = near[PULSES[0]] + near[PULSES[1]], near[PAUSES[0]] + near[PAUSES[1]]
+        for total, places in ((pulses, PULSES[2:]), (pauses, PAUSES[2:])):
+            for k in places:
+                total += near[k]
+        pulses *= np.float32(1 / len(PULSES))
+        pauses *= np.float32(1 / len(PAUSES))
+        clear[i : i + count] = pulses > np.float32(CONTRAST) * pauses  # not all of a strong frame
+        pauses *= np.float32(0.5)
+        np.subtract(pulses, pauses, out=over[i : i + count])
+    peak = over > above
+    peak &= clear
     peak[1:] &= over[1:] >= over[:-1]
     peak[:-1] &= over[:-1] > over[1:]
-    at = np.flatnonzero(peak)
-    return at * STEP, at[pulses[at] > CONTRAST * pauses[at]] * STEP
+    return np.flatnonzero(peak) * STEP
 
 
 def frames(
@@ -220,12 +231,12 @@ def frames(
     half = round(rate * step * PULSE)
     iq = iq - np.complex64(iq.mean())  # the constant part a radio adds
     h = pulse_grid(np.abs(iq), rate)
-    faint, clear = _candidates(h, half, len(h) if end is None else end)
+    at = _candidates(h, half, len(h) if end is None else end)
     known = np.fromiter(known, np.int64)
-    found = _by_level(h, half, step, clear, known)
+    found = _by_level(h, half, step, at, known)
     if phase:
-        faint = faint[_outside(faint, found, half)]
-        found += _by_phase(iq, h, half, step, faint, known)
+        at = at[_outside(at, found, half)]
+        found += _by_phase(iq, h, half, step, at, known)
     return _once(found, FRAME * half // 2)
 
 
@@ -269,11 +280,13 @@ def _by_level(h, half: int, step: int, at: np.ndarray, known: np.ndarray) -> lis
         # The preamble tells the time to a pulse's tenth only: read beside it as well.
         base = (base[:, None] + np.array([0, -1, 1])).reshape(-1)
         base = base[base >= 0]
+        first = h[base[:, None] + places[:5]] > h[base[:, None] + places[:5] + half]
+        base = base[np.isin(first @ _TYPE, LONG + SHORT)]  # spares three of four
         over = h[base[:, None] + places] - h[base[:, None] + places + half]
         strength = PULSE_LEVEL * np.abs(over[:, :56]).mean(1) * step / half
         over = _unmixed(over, base, half, step, strength)
         bits = (over > 0).astype(np.uint8)
-        kind = bits[:, :5] @ np.array([16, 8, 4, 2, 1], np.uint8)
+        kind = bits[:, :5] @ _TYPE
         for size, rows in (
             (112, np.flatnonzero(np.isin(kind, LONG))),
             (56, np.flatnonzero(np.isin(kind, SHORT))),
@@ -367,7 +380,7 @@ def _by_phase(iq, h, half: int, step: int, at: np.ndarray, known: np.ndarray) ->
             strength = strength / ((len(PULSES) + size) * half / step)
             over = _unmixed(over, base, half, step, strength)
             found += _of_known(h, half, base, over, known)
-            kind = (over[:, :5] > 0) @ np.array([16, 8, 4, 2, 1])
+            kind = (over[:, :5] > 0) @ _TYPE
             if len(rows := np.flatnonzero(np.isin(kind, kinds))):
                 found += _checked(h, half, base[rows], over[rows], kind[rows], known, True)
     return found

@@ -81,7 +81,7 @@ def test_frames_across_two_blocks_are_not_lost():
         assert set(got) == whole and len(got) == len(whole)
 
 
-@pytest.mark.parametrize(("snr_db", "share"), [(13, 0.98), (11, 0.95), (9, 0.7)])
+@pytest.mark.parametrize(("snr_db", "share"), [(13, 0.98), (11, 0.97), (9, 0.85)])
 def test_weak_frames(snr_db, share):
     # A peak so far over the noise of 2.4 MHz. FlightAware's dump1090 11.1 reads 0.94,
     # 0.58 and 0.07 of these. Without the phase it was 0.99, 0.86 and 0.17 here.
@@ -120,6 +120,27 @@ def test_frames_that_overlap():
         x = x + level * moved
     got = [f for _, f in receive(x, known=known)]
     assert {f.msg for f in got} <= set(frames) and len(got) > 290
+
+
+def test_a_steady_carrier_near_by_hides_nothing():
+    # Electronics near the antenna sent one in every real recording, 74 kHz below the
+    # middle. One as strong as all the noise: dump1090x reads 0.27 of these then.
+    frames = [
+        modes.encode_position(0x400000 + i % 20, 47 + i / 500, 8, 30000, i % 2) for i in range(200)
+    ]
+    x = signal(frames, seconds=2, snr_db=10)
+    noise = np.median(np.abs(x)) / 0.8326
+    t = np.arange(len(x)) / 2.4e6
+    carriers = np.exp(-2j * np.pi * (74e3 * t + 25 * t * t)) + 0.3 * np.exp(2e6j * t)
+    y = (x + noise * carriers).astype(np.complex64)
+    quiet = adsb.Steady(2_400_000).remove(y)
+    assert np.abs(y).std() > 1.1 * np.abs(x).std()
+    assert np.abs(quiet - x).mean() < 0.1 * noise
+    alone, beside = ({f.msg for _, f in receive(s)} for s in (x, y))
+    assert beside <= set(frames) and len(beside) > 0.97 * len(alone) > 0.8 * len(frames)
+    # Nothing is taken where there is none, not even from a strong frame.
+    x = signal(frames[:20], seconds=0.2, snr_db=40)
+    assert np.array_equal(adsb.Steady(2_400_000).remove(x), x)
 
 
 def test_noise_is_no_aircraft():
