@@ -103,7 +103,7 @@ Each browser pass starts its own simulator and data directories. This keeps
 backups, surveys and saved settings from an earlier pass out of the next one.
 One controller pass repeats seed 6849, which previously exposed file descriptor
 pressure during backup. The other four seeds vary per run. Each test process
-has 20 minutes to complete, leaving time for logs before the job deadline.
+has 30 minutes to complete, leaving time for logs before the job deadline.
 A test failure or timeout fails its job even if writing the log succeeded.
 Logs and failure screenshots expire after seven days.
 
