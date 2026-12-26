@@ -58,6 +58,7 @@ HERE = f"lat={site_day.HOME[0]}&lon={site_day.HOME[1]}"
 ONCE = [
     "/api/auth",
     "/api/guide",
+    "/api/fieldtests",
     "/api/config",
     "/api/kiosk",
     "/api/autopilot",

@@ -33,6 +33,7 @@ with a summary of every probe that failed or is missing.
 | `FPGA v0.15.3 needs FX3 firmware 2.4.0 or later` | the bladeRF's USB firmware is older than the FPGA image | Check the board, FX3 and PC image with `sdrbox firmware status` before changing anything. Review the [compatibility and recovery instructions](firmware.md#bladerf-fx3-firmware-and-fpga-images). A bladeRF 1 should not use v0.15.3 at all (next line). |
 | A bladeRF 1 (x40, x115) receives for a moment, then nothing; OpenWebRX+ or SoapySDR log thousands of overflows and then timeouts | hosted FPGA image v0.14.0 to v0.15.3 counts its samples wrong on this board | `sdrbox firmware status` names the image the PC loads. `sudo sdrbox firmware install bladerf-hosted` puts one that works in its place, then replug ([firmware.md](firmware.md#which-fpga-image-the-pc-loads)) |
 | `sdrbox firmware status` still shows FPGA 0.14.0 on a bladeRF x40 or x115 after `load bladerf-hosted` | a bladeRF 1 reports v0.15.0 and v0.15.3 as 0.14.0 too | Nothing is wrong. Look at the "PC's hosted image" line of `status`, which names the file and its version ([firmware.md](firmware.md#which-fpga-image-the-pc-loads)). sdrbox 0.21.0 and earlier asked for a `load` anyway |
+| Airspy in `lsusb`, not in `sdrbox devices`, and it ran on an external 10 MHz | it lost its 10 MHz | [Bring the clock back, then unplug and plug in the radio](#an-airspy-went-silent-and-stays-so) |
 | "Permission denied" opening any radio as your user | not in group `plugdev` yet | Log out and in again (or reboot) after the install; `id` must list plugdev |
 | "Permission denied" writing `/var/log/sdr-box/health.log`, or a check says it logs to `~/.local/state/sdr-box` | not in group `plugdev` yet, or a log created before this fix | Log out and in after the install; `sudo systemd-tmpfiles --create sdr-box.conf` sets the logs to 0664 group plugdev. Reading them never needs sudo |
 
@@ -124,6 +125,119 @@ journalctl -k --list-boots      # older boots: journalctl -k -b -1 ...
 | `over-current` | the radio or a bias-tee load draws more than the port gives | Powered hub; check what the bias tee feeds |
 
 `sdrbox doctor` copies these lines into its report.
+
+## Reception is weak, silent or wrong
+
+Faults that a radio does not report: its programs run, and the signals are missing or
+false. All of them were met on real radios on 26 December 2026.
+
+| What you see | Look at |
+| --- | --- |
+| Signals get much weaker when the amplifier of a HackRF is on | [the amplifier is broken](#a-hackrf-hears-less-with-its-amplifier-on) |
+| An Airspy with an external 10 MHz went silent, and its stations have "failed" | [the 10 MHz went away](#an-airspy-went-silent-and-stays-so) |
+| A steady line near 1090 MHz, few aircraft | [a reference clock beside the antenna](#a-steady-signal-near-1090-mhz) |
+| The same channel or station twice, 4 MHz apart, on a HackRF | [a strong station folds in](#the-same-station-twice-on-a-hackrf) |
+| A satellite pass was recorded, and there is "no picture" | [the signal was too weak](#a-satellite-gives-no-picture) |
+| An Airspy with automatic gain hears little on FM radio | [the tuner took music for overload](#an-airspy-picks-a-low-gain-on-fm-radio) |
+
+### A HackRF hears less with its amplifier on
+
+Its receive amplifier should make every signal about 11 dB stronger. When a steady station
+gets much *weaker* with it, the amplifier is broken. The radio works on without it, so this
+is easy to miss.
+
+1. Listen to a steady signal, such as an FM station, once with `AMP: 0` and once with
+   `AMP: 14` ([gain.md](gain.md#is-the-hackrfs-amplifier-broken)).
+2. If it is weaker with 14, leave the amplifier off. sdrbox keeps it off unless you ask for
+   it. `sdrdsp autotune hackrf` still tries it: use the dashboard's **Gain & sensitivity**
+   instead.
+3. The chip can be replaced. Measurements, and one that may fit, are in
+   [#428](https://github.com/fantuznet/sdr-revival/issues/428).
+
+On the HackRF where this was found, 20 signals between 50 and 462 MHz were 24 to 32 dB
+weaker with the amplifier on, also with the maker's own `hackrf_sweep`. Its noise did not
+rise and nothing clipped, so it was no overload. Strong transmitters near by and static
+electricity break this amplifier: [transmit.md](transmit.md#do-not-break-the-hackrf).
+
+### An Airspy went silent and stays so
+
+An Airspy R2 that started on an external 10 MHz stops when the 10 MHz goes away, for example
+because the GPS clock lost its power. It stays silent when the clock is back. `lsusb` still
+lists it, the dashboard's device list does not, and its station restarts five times in some
+90 seconds and is then "failed".
+
+1. Bring the clock back first. If you have none, take its cable off the Airspy.
+2. Pull the Airspy's USB cable, wait five seconds, plug it in again.
+3. Press **Start** at its station.
+
+The HackRF kept receiving in the same test. More in
+[clock-reference.md](clock-reference.md#how-each-radio-is-read-and-what-that-cannot-tell) and
+[#437](https://github.com/fantuznet/sdr-revival/issues/437).
+
+The same "failed" with "Unable to open AirSpy device" in the log has a harmless reason when
+another program holds the radio, for example a recording that was started by hand. End that
+one, then press **Start**.
+
+### A steady signal near 1090 MHz
+
+A line that never moves, close to the aircraft's frequency, often comes from a reference
+clock: 1090 MHz is the 109th multiple of 10 MHz. There are more of them, every 10 MHz (1080,
+1100 ...). An RTL-SDR may show them some 10 kHz off, because its own clock is not exact.
+
+1. Pull the cables of the GPS clock or 10 MHz reference for a moment, first the 10 MHz cable,
+   then its USB cable. If the line is gone within a second, you found it.
+2. Use short and well shielded cables, and keep them away from the antenna.
+3. Give the clock a power source of its own.
+4. Only then think of a filter at the receiver.
+
+Where this was found, a long unshielded USB cable of the clock brought most of it, and its
+10 MHz cable the rest. On Windows the box's own aircraft decoder takes such a line out before
+it decodes ([windows.md](windows.md#aircraft)), but the noise that comes with it stays. Measurements:
+[#413](https://github.com/fantuznet/sdr-revival/issues/413).
+
+### The same station twice on a HackRF
+
+A HackRF that runs at 4 MS/s with the filter that belongs to that rate lets strong stations
+from beside its band fold into it. A station 2.4 MHz off the middle comes in only 8 dB weaker,
+at a place where nothing is: exactly one sample rate, 4 MHz, away from the real one.
+
+- To tell them apart, change the sample rate. A real station stays at its frequency.
+- Use 8 MS/s or more where the program has a setting for it. The HackRF's makers advise
+  the same.
+- The [network watch](network-watch.md#the-job-on-one-radio) reads a HackRF at 8 MS/s since
+  0.25.0. Before, 8 of 9 channels that it followed on one box were such ghosts. They go away
+  after a day without being heard.
+- Other tools that run a HackRF at 2 or 4 MS/s still have this
+  ([#444](https://github.com/fantuznet/sdr-revival/issues/444)).
+
+### A satellite gives no picture
+
+"No picture, 0 frames" means that the signal was too weak or not there. The recording may
+still show the satellite. For Meteor pictures some 8 dB over the noise were enough, 5 dB were
+not:
+
+| Pass of 26 December 2026, same antenna | Highest | Strongest | Result |
+| --- | --- | --- | --- |
+| Meteor-M2-4 | 29° | 8.3 dB | pictures |
+| Meteor-M2-3 | 45° | 4.4 dB | none |
+| Meteor-M2-3 | 89.5° | 5.0 dB | none |
+
+- Meteor-M2-3 is much weaker than M2-4, because its antenna did not open completely. A
+  higher pass does not make up for that. Take a better antenna or an amplifier at the antenna,
+  or leave it out of `satellites:` ([limits](satellite-pictures.md#limits)).
+- If M2-4 gives nothing on a high pass either, look at the antenna: outdoors, with the open
+  sky around it. The one in the table is a vertical for 2 m and 70 cm, and enough for M2-4.
+- **Decode again** in the panel repeats a pass as long as its recording is there, for example
+  after SatDump was installed.
+
+The passes are in [#389](https://github.com/fantuznet/sdr-revival/issues/389).
+
+### An Airspy picks a low gain on FM radio
+
+Up to 0.24.0 the automatic gain could take the changing level of music for overload. On the same
+station it chose step 16, then 4, then 16, and at step 4 the stations are 30 dB weaker over
+the noise. Since 0.25.0 it chose 18 three times in a row. Update, then press **Tune now** again
+([gain.md](gain.md)). A quick tune takes up to 10 seconds where strong signals are near.
 
 ## The dashboard
 

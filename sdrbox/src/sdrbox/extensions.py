@@ -101,6 +101,7 @@ FEATURES: list[str] = [
     "sdrbox.checkup",
     # reads what the others have kept, so that it can say what was done already
     "sdrbox.guide",
+    "sdrbox.fieldtests",
 ]
 
 

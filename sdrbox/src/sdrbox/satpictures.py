@@ -797,7 +797,7 @@ def add_commands(sub) -> None:
 def _data(args) -> Path:
     from .boxconf import data_dir
 
-    return Path(args.data) if args.data else data_dir()
+    return Path(args.data).absolute() if args.data else data_dir()
 
 
 def summary(note: dict) -> str:

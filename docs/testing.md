@@ -15,6 +15,7 @@ synthetic recordings. Hardware checks are a separate, manual step
 | Mondays | [firmware-pins.yml](../.github/workflows/firmware-pins.yml), [base-images.yml](../.github/workflows/base-images.yml) | pinned firmware still matches the vendors' files; a newer Raspberry Pi OS, Ubuntu or Debian base image opens an issue labelled `base-image` |
 | Mondays and pushes to main | [perf.yml](../.github/workflows/perf.yml) | full benchmarks ([benchmarks.md](benchmarks.md)) |
 | Weekly | [links.yml](../.github/workflows/links.yml) | external links in the docs |
+| Weekly | [field-tests.yml](../.github/workflows/field-tests.yml) | the list of [field tests](field-tests.md#how-the-list-stays-true) still says what the GitHub issues say |
 
 Heavy work runs on GitHub's runners, not on the box: the nightly suites
 take about an hour of runner time spread over a dozen parallel jobs.
