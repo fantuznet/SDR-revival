@@ -13,16 +13,101 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 ### Added
 
+- **Lost samples are shown.** The live spectrum says when the radio's samples do not
+  all arrive: how often, since when, about how many seconds are missing and what helps
+  (the next lower rate, another USB port). The waterfall marks each gap, and the kiosk
+  says it in one line. `/api/status` carries `overflows` and `lost_s` for each view.
+  Tested with made-up losses
+  ([docs/monitoring.md](docs/monitoring.md#lost-samples)).
+- **Every `sdrdsp` tool that reads a radio reports lost samples** under the same names,
+  `overflows` and `lost_s`: `spectrum`, `netwatch`, `invent live`, `record` (also in the
+  recording's metadata) and `autotune`; the others say it on stderr. The docs tell what
+  one overflow means for each SoapySDR driver, and what it cannot tell
+  ([docs/monitoring.md](docs/monitoring.md#lost-samples)).
+- **Fleet: one message log.** The main box can keep a copy of what its paired boxes decode.
+  Off until both sides want it: `sudo sdrbox fleet share --messages` on the other box, and
+  **Keep its messages** on its card of the Fleet page here (or `messages: true` in its line of
+  `remotes:`). The Message log on the Decoders page, its CSV and `sdrbox messages search`
+  then show and filter by box (`--box attic`, `--all-boxes`). Other boxes' messages keep their
+  time, take at most 500 MB (`store: {boxes_max_mb: ...}`), and count nowhere as this
+  box's own reception: not in the 3D map, the antenna survey, tracks, statistics or rules.
+  Tested with simulated boxes and made-up decodes
+  ([docs/fleet.md](docs/fleet.md#one-message-log),
+  [#351](https://github.com/fantuznet/SDR-revival/issues/351)).
+- **`sdrbox setup` suggests regions from the saved position**, with the neighbours when a
+  border is within 50 km. It shows them and asks; with `--yes` it says what it chose and why.
+  An existing `regions:` list is only added to after a yes in the terminal
+  ([docs/regions.md](docs/regions.md#suggested-by-setup),
+  [#375](https://github.com/fantuznet/SDR-revival/issues/375)).
+- **`sdrbox setup --new-stations`** proposes the stations anew, as every run of setup did before.
+- **Sensors below 1 GHz in Asia and the Pacific.** Quick starts and an OpenWebRX+ profile
+  on the band of Australia, China, Hong Kong, India, Japan, New Zealand, Singapore, South
+  Korea and Vietnam, from the rules of each country. The others get none: no official text
+  could be read ([docs/regions.md](docs/regions.md#sensors-in-asia-and-the-pacific),
+  [#374](https://github.com/fantuznet/SDR-revival/issues/374)).
+- **Weather for aircraft on HF outside Europe**: New York in the Americas, Hong Kong in Asia
+  and the Pacific, with their minutes and the day the list was checked
+  ([docs/regions.md](docs/regions.md#weather-for-aircraft-on-hf)).
+- **`licence: {class: HB3}`** names your licence class for the band advice, where the call
+  sign does not show it ([docs/propagation.md](docs/propagation.md#which-bands-it-looks-at)).
+- **`sdrdsp rx --deemphasis 50|75`**, `deemphasis` in the `multi` file and on a station.
+- **Australia's radio and TV transmitters on the RF map** (`rfmap register au-broadcast`, or
+  `rfmap import acma` for the file from a browser): FM, DAB+ and TV with channel, power and
+  call sign, from ACMA (CC BY). Read as a made-up file only: the names of the real columns
+  could not be seen ([docs/rf-map.md](docs/rf-map.md#australia),
+  [#378](https://github.com/fantuznet/SDR-revival/issues/378)).
+- **FM station finder: your own transmitter list names stations.** Lines imported with
+  `rfmap import transmitters` can say the station and its RDS code, for countries without a
+  register such as Germany and Spain ([docs/rf-map.md](docs/rf-map.md#your-own-list),
+  [#378](https://github.com/fantuznet/SDR-revival/issues/378)).
+- **FM station finder: codes of Canadian and of three-letter American calls**, so the
+  registers of Canada and the USA name those stations by their code. Compared with eleven
+  Canadian codes that listeners noted
+  ([docs/inventions.md](docs/inventions.md#fm-stations)).
+- **RF map: what the noise of power lines, railways and plants rests on.** A table on the
+  panel lists each kind on the map with its level at 30 m, the range around it, an upper
+  bound where one is known, and whether it comes from a formula, a measurement, a limit or
+  a guess. A new layer and the tooltip show the upper end, also in `sdrdsp rfmap map`
+  ([docs/rf-map.md](docs/rf-map.md#power-lines-railways-and-plants)).
+- **CI compares the Map with the real WSJT-X.** WSJT-X 2.7 and 3.0 decode recordings of their
+  own simulators in a virtual screen, and the box must show the same FT8, FT4 and WSPR
+  stations. It is not part of the gate
+  ([docs/traffic-map.md](docs/traffic-map.md#ft8-and-ft4-spots),
+  [#337](https://github.com/fantuznet/SDR-revival/issues/337)).
+- **The WiFi count names the bands the card cannot hear**, when `iw` or NetworkManager tells
+  them: a 2.4 GHz card misses the networks that only use 5 or 6 GHz
+  ([docs/rf-map.md](docs/rf-map.md#wifi-networks),
+  [#276](https://github.com/fantuznet/SDR-revival/issues/276)).
+- **Limits that change on a date.** A country file can say from when and until when a
+  limit holds, and the box follows by itself: in France the lower 23 cm limits of ECC
+  Decision (25)01 start on 27 June 2028. A clock that no time source has set gets the
+  narrower of the limits before and after
+  ([docs/countries.md](docs/countries.md#limits-that-change-on-a-date)).
+- **No transmitting while the GPS says another country.** When the last GPS fix puts the box
+  in another country than its saved position, or a visitor in a part of the country with
+  another prefix, nothing is sent: not from the Transmit page, not by a beacon,
+  `sdrdsp tx-test`, a gadget or a flowgraph. A fix that says so while something is on the air stops it, and so
+  does another saved position. Save the right position, or dismiss the fix on the Transmit page or with
+  `sudo sdrbox tx dismiss-gps`. Tested with made-up fixes and simulated radios
+  ([docs/countries.md](docs/countries.md#when-the-gps-says-something-else),
+  [#372](https://github.com/fantuznet/SDR-revival/issues/372)).
+- **The call district in the USA comes from the position.** In California the call becomes
+  `W6/HB9XYZ` by itself, in New York `W2/HB9XYZ`. A digit left over from an earlier stay is
+  refused, with the right call in the message. Within 5 km of a border between two districts
+  both fit, and the box says so. Outlines of the US states from the US Census Bureau
+  ([docs/countries.md](docs/countries.md#at-home-and-abroad),
+  [#372](https://github.com/fantuznet/SDR-revival/issues/372)).
 - **Transmitting abroad.** Limits now depend on the licence and on the country the
-  box stands in, for Austria, France, Germany, Great Britain, Italy, Spain,
-  Switzerland and the USA. Abroad only what the home licence and the visited country
-  both allow goes out, with the visitor's call (`F/HB9XYZ`, `I/HB9XYZ`); nothing goes
+  box stands in, for Australia, Austria, Belgium, Canada, France, Germany, Great
+  Britain, Italy, Liechtenstein, Luxembourg, the Netherlands, Spain, Switzerland and
+  the USA. Where a regulator's text left a question open, the narrower limit stands. Abroad only what the home licence and the visited country
+  both allow goes out, with the visitor's call (`F/HB9XYZ`, `VE3/HB9XYZ` in Toronto); nothing goes
   out where the licence is not accepted, at sea or in a country without rules. Other
   countries can be added as a file. Tested on simulated radios
   ([docs/countries.md](docs/countries.md)).
 - **Rules where you stand**, a panel on the Ham radio page, and `sdrdsp country`: the
-  bands and power of your licence here, what changes across the next border, and a
-  warning when the GPS puts the box in another country than its saved position. Borders
+  bands and power of your licence here, what changes across the next border, and
+  whether the GPS agrees with the saved position. Borders
   from OpenStreetMap, looked up in the box ([docs/countries.md](docs/countries.md)).
 - **Regions for Italy, Germany, Austria, Spain, the United Kingdom and the USA.** Each
   one brings OpenWebRX+ profiles, suggested stations, notes on what may be received and
@@ -56,8 +141,10 @@ cut one: [docs/releasing.md](docs/releasing.md).
 - **Beacons on the Ham radio page**, and `sdrdsp beacons`: which of the 18 NCDXF/IARU HF
   beacons sends now on each band, with distance and bearing, and listed VHF to microwave
   beacons within 500 km ([docs/ham-info.md](docs/ham-info.md#beacons)).
-- **Scan list**: the nearby repeaters as a CSV for CHIRP. Not yet loaded into a radio
-  ([docs/ham-info.md](docs/ham-info.md#scan-list-for-chirp)).
+- **Scan list**: the nearby repeaters as a CSV for CHIRP. Opened with the real CHIRP and run
+  through its import for 515 radio models, not yet written into a radio. A repeater without a
+  known input says so in its comment, because CHIRP can let a radio without an `off` setting
+  transmit there ([docs/ham-info.md](docs/ham-info.md#scan-list-for-chirp)).
 - **TDOA nodes from the Fleet pairing.** `sudo sdrbox fleet share --record` on a node lets
   the main box take short IQ recordings for a TDOA fix; in the nodes file `box = "attic"`
   replaces the address, the token file and the certificate. The key opens nothing else on
@@ -232,7 +319,7 @@ cut one: [docs/releasing.md](docs/releasing.md).
   read silence.
 
 - **Map: FT8 and FT4 stations heard by WSJT-X.** The map reads WSJT-X's
-  `ALL.TXT` and draws the stations that sent their locator, one square per
+  `ALL.TXT`, also one file per month, from `/var/lib/sdrbox/wsjtx` (`--ft8-log`) and draws the stations that sent their locator, one square per
   locator, next to the WSPR spots
   ([docs/traffic-map.md](docs/traffic-map.md#ft8-and-ft4-spots)). Pointing
   anywhere in a square now names the stations in it.
@@ -264,6 +351,54 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 ### Changed
 
+- `sdrbox_stream_overflows_total` counts overflows, no longer output lines. The live
+  spectrum counts there too, as `station="spectrum view"`.
+- `/api/messages` and its CSV export take `box=`. Without it they answer as before, with this
+  box's own messages.
+- **`sudo sdrbox setup` over an existing stations file keeps it.** It adds new radios and
+  stations and leaves the rest as it is: `licence:`, `regions:` and every other section, radio
+  settings (gain, ppm, bias tee, clock, converter), your own and edited stations, comments. The
+  diff comes with a list of what is new, changed or goes. A radio that is not plugged in stays
+  with its stations and a warning, and goes only after an answer in the terminal, never with
+  `--yes`. A file with a mistake is not written over
+  ([sdrbox/README.md](sdrbox/README.md#running-setup-again),
+  [#375](https://github.com/fantuznet/SDR-revival/issues/375)).
+- **Edits from the dashboard keep the comments of the stations file.** Only a file with shared
+  parts (`&name`, `<<:`) is still written anew when an edit touches them
+  ([docs/dashboard.md](docs/dashboard.md)).
+- **Experiments listen on the frequencies of your country**: APRS, handhelds, the ISM
+  census, DMR, TETRA, VLF and FM. One that makes no sense there, such as PMR446 in the USA,
+  says why and does not start. `--country JP` sets it, `--freq` still wins. Checked without a
+  radio ([docs/inventions.md](docs/inventions.md#in-another-country)).
+- **TX windows show the bands of your licence class** and name it; without one every class
+  counts, and that is said. 4 m is planned where the country opens it. The transmit check is
+  unchanged ([docs/propagation.md](docs/propagation.md#which-bands-it-looks-at)).
+- In ITU Region 3 the quick starts for 868 MHz and the 915-928 MHz profile are gone where no
+  source says that sensors are there.
+- **FM station finder: the band follows the country.** From 76 MHz in Japan (to 99 MHz) and
+  Brazil, from 87 MHz in the rest of Asia and the Pacific, taken from the box's position,
+  its region or `--set country=JP`. Codes are read for the part of the world the box is in.
+  Tested on made-up bands ([docs/inventions.md](docs/inventions.md#fm-stations),
+  [#374](https://github.com/fantuznet/SDR-revival/issues/374)).
+- **RF map: mapped masts outside Europe and North America** count on the TV and mobile bands
+  of their country, or on those that their ITU region shares. Where nobody knows the bands a
+  mast has none. Earlier imports are put right when the map is made
+  ([docs/rf-map.md](docs/rf-map.md#which-bands-a-mapped-mast-is-on),
+  [#374](https://github.com/fantuznet/SDR-revival/issues/374)).
+- **AGCOM's export** is read with the columns that AGCOM's guide shows as well, and as .xlsx.
+- The FM stations panel names the registers that its transmitters come from.
+- **RF map: noise of railways, substations, wind turbines, solar plants and lines below
+  200 kV** follows published levels in place of a guess: measurements for lines and
+  railways, emission limits less 15 dB for substations from 76 kV, wind turbines and solar
+  plants. All of these now count for much more on short wave: at 7 MHz and 30 m some 20 to
+  50 dB. Smaller substations are still a guess. Checked against the published points, not
+  beside a known source ([docs/rf-map.md](docs/rf-map.md#power-lines-railways-and-plants),
+  [#347](https://github.com/fantuznet/SDR-revival/issues/347)).
+- **RF map docs** say what one solar roof measured before and after its repair, and why
+  roofs have no layer ([docs/rf-map.md](docs/rf-map.md#rooftop-solar),
+  [#279](https://github.com/fantuznet/SDR-revival/issues/279)).
+- The Transmit page asks again for the open bands once an hour, so that a page left open
+  shows a limit that has changed.
 - **Transmit checks are stricter.** The callsign must fit the licence whose limits are
   used (HB3XYZ needs `licence = "CH-HB3"` in the TX band file), the Transmit page asks to
   arm again after the position changed, and a position that is saved but cannot be read
@@ -329,6 +464,49 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 ### Fixed
 
+- The live spectrum read past every overflow without a word and put the samples on both
+  sides of a gap into one FFT ([#363](https://github.com/fantuznet/SDR-revival/issues/363)).
+- A radio's overflow marks (`O`) hid what a station printed next: a decode was lost, a
+  working receiver was stopped as stalled because its heartbeat was not seen, and a long
+  run of marks stopped the station.
+- A power sweep for `sdrdsp invent live` measured across a gap. It now starts that step again.
+- `sdrdsp tdoa` waited for ever for a radio that sends nothing. It now ends after 5 seconds.
+- `sudo sdrbox setup` dropped `licence:`, `regions:` and other sections, and without `licence:`
+  the box refuses to transmit ([#375](https://github.com/fantuznet/SDR-revival/issues/375)).
+- Calls with a slash (`F/HB9XYZ`, `HB9XYZ/P`) open in the callsign log, also behind a proxy that
+  decodes `%2F`. The same for stations, radios, schedules and boxes with a slash in their name
+  ([#375](https://github.com/fantuznet/SDR-revival/issues/375)).
+- The dashboard refused every edit of a station when the file has a satellite schedule and only
+  the dashboard knows the position.
+- **Broadcast FM sounded dull in Europe**: `sdrdsp rx` took the treble down with the American
+  75 µs everywhere. It is 50 µs now, and 75 µs in the USA, Canada, Mexico, South Korea and
+  others. On a made-up station the level at 10 kHz went from -4.5 dB to -1.2 dB
+  ([docs/regions.md](docs/regions.md#broadcast-fm-treble)).
+- **OpenWebRX+ in 75 µs countries** gets `wfm_deemphasis_tau` for sdrbox's own radios.
+- **RF map: a transmitter list with several programmes on one mast** kept only the last one.
+- **FM station finder: islands far out** (the Canary Islands, the Azores, Madeira, Hawaii, the
+  French overseas parts) no longer count as hundreds of kilometres from their own country.
+- **APRS stations at 9 degrees east stood at 132 degrees east.** Dire Wolf prints control
+  characters as text (`<0x1c>`), and Mic-E positions are full of them. Position, speed, course
+  and symbol of such stations were wrong: at 9 degrees east, at a speed of 0 or a multiple of
+  10 knots, and in some other cases. The map also corrects packets it already has. Found with
+  made-up stations through the real Dire Wolf 1.7.
+- **Tyre sensors of other people's cars were shown on the Sensors panel.** rtl_433 names them
+  after the car (`Toyota`, `Schrader`) and says TPMS only in the type, which the panel did not
+  read: 19 of 21 kinds got through the filter. The panel also reads more of rtl_433's names
+  for gusts, energy, light, UV, fine dust and battery level
+  ([docs/dashboard.md](docs/dashboard.md#sensors-panel)).
+- **WSPR: calls in angle brackets** in WSJT-X's log were left out. They are on the map now and
+  reach WSPRnet. A log that another program was writing to could read as empty for one refresh.
+- **WiGLE exports lost networks** whose name holds a character that Python takes for a line
+  end, and a damaged file ended in a traceback. Checked against the app's own CSV code
+  ([#276](https://github.com/fantuznet/SDR-revival/issues/276)).
+- **The WiFi count with `iw` gave up among many WiFi 6 and 7 networks**: their description is
+  longer than the 1 MiB that was read. It is 16 MiB now.
+- The note on listening in Spain names the right article: 106 (15) of Ley 11/2022.
+- **One decode with a value that is no number made the message log fail** (HTTP 500), until it was
+  deleted by age. Such a value is empty now, also in messages that are stored already.
+- **The aurora advice** of the TX windows says "to the south" in the southern hemisphere.
 - **The GNU Radio transmit flowgraphs and gadgets** identify as a visitor abroad too.
 - **APRS on an Airspy, HackRF, bladeRF or edge node was far too loud for Dire Wolf.** A
   normal packet read 150 to 200 on its scale (about 50 is ideal), louder ones were clipped,
