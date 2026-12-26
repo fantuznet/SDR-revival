@@ -1,7 +1,8 @@
 // Rules where you stand: the country the station is in, the call it uses on the
 // air there, what its licence may do on each amateur band, and what changes
-// across the next border (or in any country with a rule file). Shows only; the
-// transmit check in sdrdsp reads the same tables and has the last word.
+// across the next border (or in any country with a rule file), and the calling
+// and emergency frequencies of both. Shows only; the transmit check in sdrdsp
+// reads the same tables and has the last word.
 (() => {
   const {api} = sdrbox;
   const box = document.createElement("div");
@@ -18,6 +19,11 @@
       <p class="small" id="cr-there" style="margin:8px 0"></p>
       <div style="max-height:420px;overflow:auto;overflow-wrap:break-word"><table id="cr-table" aria-label="Amateur bands here and there"></table></div>
       <div class="muted small" id="cr-empty"></div>
+      <div id="cr-channels" hidden>
+        <h3 style="margin:16px 0 4px">Calling and emergency frequencies <span class="muted small" id="cr-ch-where"></span></h3>
+        <div style="max-height:420px;overflow:auto;overflow-wrap:break-word" tabindex="0" role="region" aria-label="Calling and emergency frequencies"><table id="cr-ch-table"></table></div>
+        <p class="muted small" id="cr-ch-listen" style="margin:6px 0 0"></p>
+      </div>
       <details class="small" style="margin-top:8px"><summary>Unattended stations, sources</summary>
         <p id="cr-unattended"></p><ul id="cr-sources"></ul>
         <p class="muted">A summary to find the rules, not legal advice: the law and the regulator's pages are what count.</p></details>
@@ -82,6 +88,66 @@
     }));
   }
 
+  // Calling and emergency frequencies: those of the country the box is in, then
+  // what the country chosen above has besides. One line for each use, and every
+  // frequency opens the RF map there, as in Ham info.
+  const KINDS = {emergency: "Emergency traffic, amateur radio", calling: "Calling and centres of activity",
+    distress: "Other services: listen only, never transmit"};
+  const WAYS = {cw: "Morse", ssb: "SSB", fm: "FM", am: "AM", data: "digital", dv: "digital voice", any: "any mode"};
+  const spectrum = window.SDRBOX_REPLAY ? "spectrum.html" : "/spectrum";
+  function mapLink(hz) {
+    const a = document.createElement("a");
+    a.href = `${spectrum}?rx_hz=${hz}#p-rf-map`;
+    a.title = "View frequency in RF Map";
+    a.textContent = (hz / 1e6).toFixed(6).replace(/0{1,3}$/, "");  // 145.500, 145.4625
+    return a;
+  }
+  function uses(rows) {  // one entry for each use, in the order of its lowest frequency
+    const out = new Map();
+    for (const r of rows) {
+      const key = r.name + r.mode;
+      if (!out.has(key)) out.set(key, {...r, list: []});
+      out.get(key).list.push(r.freq);
+    }
+    return [...out.values()];
+  }
+  function channels(rules) {
+    const here = rules.channels, there = pick(rules)?.channels, table = $("ch-table");
+    $("channels").hidden = !here;
+    if (!here) return;
+    $("ch-where").textContent = `MHz, in ${here.name}` + (there ? ` and what ${there.name} has besides` : "");
+    const known = new Set(here.rows.map((r) => r.kind + r.freq));
+    const extra = (there?.rows || []).filter((r) => !known.has(r.kind + r.freq));
+    const lines = [];
+    const add = (title, rows) => {
+      const tr = document.createElement("tr"), th = document.createElement("th");
+      th.textContent = title;
+      th.style.cssText = "position:sticky;top:0;background:var(--card)";
+      tr.append(th);
+      if (rows.length) lines.push(tr);
+      for (const use of uses(rows)) {
+        const line = document.createElement("tr"), cell = document.createElement("td");
+        const what = document.createElement("span"), at = document.createElement("span");
+        what.append(use.name + " ");
+        what.append(Object.assign(document.createElement("span"), {className: "muted", textContent: WAYS[use.mode] || use.mode}));
+        at.append(...use.list.flatMap((hz, i) => i ? [" · ", mapLink(hz)] : [mapLink(hz)]));
+        // Side by side; on a phone the frequencies go below the name.
+        cell.style.cssText = "display:flex;flex-wrap:wrap;gap:0 16px";
+        what.style.flex = "0 1 340px"; at.style.flex = "1 1 300px";
+        cell.append(what, at);
+        line.append(cell);
+        lines.push(line);
+      }
+    };
+    for (const [kind, title] of Object.entries(KINDS)) {
+      add(title, here.rows.filter((r) => r.kind === kind));
+      add(`${title}, in ${there?.name} only`, extra.filter((r) => r.kind === kind));
+    }
+    table.replaceChildren(...lines);
+    $("ch-listen").textContent = `Listening in ${here.name}: ` + (here.listening ||
+      "the receive notes of the box do not say whether other services may be listened to, so ask the regulator.");
+  }
+
   function render(res) {
     state = res;
     const r = res.rules, here = $("here"), warn = $("warn");
@@ -104,8 +170,10 @@
       warn.append(p);
     }
     compare(r);
+    channels(r);
     $("unattended").textContent = r.rules?.unattended?.rule || "Nothing known for this country.";
-    $("sources").replaceChildren(...(r.rules?.sources || []).map((s) => {
+    const sources = new Map([...(r.rules?.sources || []), ...(r.channels?.sources || [])].map((s) => [s.url, s]));
+    $("sources").replaceChildren(...[...sources.values()].map((s) => {
       const li = document.createElement("li"), a = document.createElement("a");
       a.textContent = s.title || s.url; a.target = "_blank"; a.rel = "noopener";
       if (/^https?:\/\//.test(s.url)) a.href = s.url;
@@ -132,7 +200,7 @@
   }
   $("to").addEventListener("change", () => {
     const near = state?.rules?.across.some((x) => x.country === $("to").value);
-    if (near) compare(state.rules); else load($("to").value);
+    if (near) { compare(state.rules); channels(state.rules); } else load($("to").value);
   });
   $("diff").addEventListener("change", () => state?.rules && compare(state.rules));
   const again = () => load(state?.rules?.across.some((x) => x.country === $("to").value) ? "" : $("to").value);

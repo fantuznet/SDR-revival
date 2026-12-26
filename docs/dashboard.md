@@ -741,6 +741,12 @@ borders or in any country with a rule file
 country than the saved position. `GET /api/rules`, and `GET /api/rules?to=IT`
 for one more country; nothing is asked on the internet.
 
+**Calling and emergency frequencies** below the bands are those of the country
+the box is in, and what the country under **Compare with** has besides. A click
+opens the RF map at that frequency. Those of other services are marked "listen
+only, never transmit". A beacon
+[keeps off](transmit.md#calling-and-emergency-frequencies) the amateur ones.
+
 ## GPS panel
 
 For a single run, open **Overview → GNSS-SDR** at `/#p-gnss-sdr`.
@@ -1277,7 +1283,7 @@ pages open in a LAN browser cannot drive the dashboard.
 | `POST /api/hamwx/downlinks/{norad}` | [SatNOGS downlinks](ham-info.md#satellite-downlinks) for a satellite on the current pass list |
 | `GET /api/hamwx` | space weather, band outlook, sun, passes and box statistics ([Ham info panel](#ham-info-panel)) |
 | `POST /api/hamwx/refresh` | fetch every space-weather source now (at most once a minute) |
-| `GET /api/rules` (`?to=IT`) | bands, power and visitor's call here and across the next borders ([Rules where you stand](#rules-where-you-stand)) |
+| `GET /api/rules` (`?to=IT`) | bands, power, visitor's call, calling and emergency frequencies here and across the next borders ([Rules where you stand](#rules-where-you-stand)) |
 | `GET /api/gps` | GPS radios, sky, clocks, latest fix, history ([GPS panel](#gps-panel)) |
 | `POST /api/gps/capture` | request a snapshot or fix. Overview sends e.g. `{"device":"bladerf","fix":true,"immediate":true,"fix_seconds":45}`. Omit `fix_seconds` for the configured duration. Omit `immediate` to allow queuing |
 | `POST /api/gps/cancel` | send `{"id":"…"}` from `running.id` to stop that run only. A stale ID returns 409 |
