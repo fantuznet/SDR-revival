@@ -606,7 +606,7 @@ def test_logs_that_the_real_wsjtx_wrote():
     # Its own simulators, made-up calls: scripts/ci/wsjtx_log.py made them the same way.
     def stations(name):
         lines = (DATA / "wsjtx" / name).read_text().splitlines()
-        assert all(map(trafficmap.ft8_time, lines))
+        assert len(list(trafficmap.ft8_heard(lines))) == len(lines)
         spots = trafficmap.ft8_spots(lines, 0, 4e9)
         return {(s["mode"], s["call"], s["locator"]) for s in spots}
 
@@ -685,9 +685,9 @@ def test_a_new_month_keeps_the_stations_of_the_hour_before(tmp_path):
 @pytest.mark.parametrize(
     "text",
     [
-        # WSJT-X 1, and JTDX, whose lines name neither the band nor the mode.
+        # WSJT-X 1, whose lines name neither the day nor the band.
         "2016-Dec-25 12:00  14.078 MHz  JT9\n1200 -12  0.3 1234 @ CQ K1ABC FN42\n",
-        "20261225_120000  14.074 MHz  FT8\n20261225_120000 -12  0.3 1234 ~ CQ K1ABC FN42\n",
+        "2016-Dec-25 12:00  14.074 MHz  FT8\n120000 -12  0.3 1234 ~ CQ K1ABC FN42\n",
     ],
 )
 def test_a_log_in_another_format_is_said(tmp_path, text):
@@ -734,6 +734,172 @@ def test_a_huge_ft8_log_is_read_from_its_end_only(tmp_path):
     noon = datetime(2026, 12, 25, 12, tzinfo=UTC).timestamp()
     spots = trafficmap.ft8_spots(got, noon, noon + 3600)
     assert len(spots) == 9 * 4  # nine stations, one spot a quarter of an hour
+
+
+# -- JTDX -------------------------------------------------------------------
+#
+# The lines below are made up, by the formats in the source of JTDX 2.2.159
+# (github.com/jtdx-project/jtdx): lib/decoder.f90 prints a message as
+# i6.6,i4,f5.1,i5,1x,'~' or ':',1x,a26,a1 and mainwindow.cpp puts "yyyyMMdd_" before it,
+# with the blanks at both ends cut off. No JTDX was run.
+
+
+def jtdx_line(when: float, message: str, snr=-12, mark="~", sure=" ", written=None) -> str:
+    """One message; `written` is the time at which JTDX writes it, whose day it takes."""
+    day = datetime.fromtimestamp(when if written is None else written, UTC).strftime("%Y%m%d_")
+    clock = datetime.fromtimestamp(when, UTC).strftime("%H%M%S")
+    return day + f"{clock}{snr:4d}{0.3:5.1f}{1234:5d} {mark} {message[:26]:<26}{sure}".strip()
+
+
+def jtdx_dial(when: float, mhz: float, mode="FT8", version=" JTDX v2.2.159") -> str:
+    """The frequency: with the version when it changes, without it after midnight."""
+    stamp = datetime.fromtimestamp(when, UTC).strftime("%Y%m%d_%H%M%S")
+    return f"{stamp}  {mhz:.12g} MHz  {mode}{version}"
+
+
+NOON = datetime(2026, 12, 25, 12, tzinfo=UTC).timestamp()
+
+
+def seen(spots: list[dict]) -> list[tuple]:
+    return [(s["call"], s["locator"], s["mode"], s["band"], s["snr"], s["time"]) for s in spots]
+
+
+def test_the_lines_of_jtdx_look_as_in_its_source():
+    assert jtdx_line(NOON, "CQ K1ABC FN42") == "20261225_120000 -12  0.3 1234 ~ CQ K1ABC FN42"
+    assert jtdx_dial(NOON, 14.074) == "20261225_120000  14.074 MHz  FT8 JTDX v2.2.159"
+    assert jtdx_dial(NOON, 14, version="") == "20261225_120000  14 MHz  FT8"
+
+
+def test_ft8_spots_from_the_log_of_jtdx():
+    log = [
+        jtdx_dial(NOON - 5, 14.074),
+        jtdx_line(NOON, "CQ K1ABC FN42"),
+        "20261225_120015.123(0.1)  Transmitting 14.074 MHz + 1500Hz  FT8:  K1ABC HB9XYZ JN47",
+        jtdx_line(NOON + 30, "HB9XYZ K1ABC FN42", snr=3, sure="*"),
+        jtdx_line(NOON + 30, "<HB9XYZ> PJ4/K1ABC FK52", sure="^"),
+        jtdx_line(NOON + 45, "HB9XYZ K1ABC RR73"),
+        "20261225_120045  nfqso is out of bandwidth                d",
+        jtdx_dial(NOON + 60, 7.0475, "FT4"),
+        jtdx_line(NOON + 60, "CQ DL1ZZ JO62", snr=-7, mark=":"),
+        jtdx_dial(NOON + 90, 7.076, "JT9+JT65"),
+        "20261225_1202 -12  0.3 1234 @ CQ W9XYZ EN37",
+        jtdx_dial(NOON + 180, 1296.174),
+        jtdx_line(NOON + 180, "K1ABC W9XYZ/R R EN37"),
+        "20261399" + jtdx_line(NOON, "CQ K1ABC FN42")[8:],
+    ]
+    want = [
+        ("K1ABC", "FN42", "FT8", "20m", 3, NOON + 30),
+        ("PJ4/K1ABC", "FK52", "FT8", "20m", -12, NOON + 30),
+        ("DL1ZZ", "JO62", "FT4", "40m", -7, NOON + 60),
+        ("W9XYZ/R", "EN37", "FT8", "other", -12, NOON + 180),
+    ]
+    spots = trafficmap.ft8_spots(log, NOON, NOON + 3600)
+    assert seen(spots) == want and spots[2]["mhz"] == 7.0475
+    # On Windows the lines end in CR LF.
+    crlf = trafficmap.ft8_spots([line + "\r" for line in log], NOON, NOON + 3600)
+    assert seen(crlf) == want
+    # Without the line with the frequency the band is not known, and not guessed.
+    (spot,) = trafficmap.ft8_spots(log[1:2], NOON, NOON + 3600)
+    assert spot["band"] is None and spot["mhz"] is None
+
+
+def test_a_decoders_mark_is_no_part_of_a_long_jtdx_message():
+    line = jtdx_line(NOON, "CQ TEST PJ4/K1ABCDEF1 FN42", sure="*")
+    assert line.endswith(" FN42*")
+    (heard,) = trafficmap.ft8_heard([line])
+    assert heard.message == "CQ TEST PJ4/K1ABCDEF1 FN42"
+
+
+def test_jtdx_messages_written_after_midnight_get_their_own_day():
+    midnight = NOON + 12 * 3600
+    late = {"when": midnight - 15, "written": midnight + 1}
+    log = [
+        jtdx_dial(midnight - 600, 14.074),
+        jtdx_line(midnight - 15, "CQ K1ABC FN42"),  # written in time
+        jtdx_line(message="CQ DL1ZZ JO62", **late),  # these a day late
+        jtdx_line(message="CQ W9XYZ EN37", **late),
+        jtdx_dial(midnight + 14, 14.074, version=""),
+        jtdx_line(midnight, "CQ JA1XYZ PM95"),
+    ]
+    assert log[2].startswith("20261226_235945")
+    spots = trafficmap.ft8_spots(log, midnight - 60, midnight + 60)
+    assert {(s["call"], s["time"] - midnight) for s in spots} == {
+        ("K1ABC", -15),
+        ("DL1ZZ", -15),
+        ("W9XYZ", -15),
+        ("JA1XYZ", 0),
+    }
+
+
+def ft8_map(tmp_path, log):
+    args = SimpleNamespace(wspr_log=str(tmp_path / "wspr.txt"), ft8_log=str(log))
+    ext = trafficmap.make_extension(args, None, SimpleNamespace())
+
+    def ask(window=3600):
+        res = ext.traffic(window, None, {"ft8"})
+        return res["layers"]["ft8"], [n for n in res["notes"] if "FT8" in n]
+
+    return ask
+
+
+def test_the_frequency_of_a_long_jtdx_log_is_before_the_part_that_is_read(tmp_path, monkeypatch):
+    now = time.time()
+    log = tmp_path / "202612_ALL.TXT"
+    calls = [jtdx_line(now - 300, f"CQ K{i % 10}ABC FN42") for i in range(60_000)]
+    head = [jtdx_dial(now - 9000, 14.074), jtdx_dial(now - 8000, 7.074)]
+    log.write_text("\n".join([*head, *calls]) + "\n")
+    ask = ft8_map(tmp_path, log)
+    spots, notes = ask()
+    assert len(spots) == 10 and {s["band"] for s in spots} == {"40m"}
+    assert len(notes) == 1 and "only its newest 20,000 messages" in notes[0]
+    # Out of reach: the band is not guessed, and the page says so.
+    monkeypatch.setattr(trafficmap, "DIAL_BYTES", 1_000_000)
+    spots, notes = ask()
+    assert len(spots) == 10 and {s["band"] for s in spots} == {None}
+    assert "The band of 10 FT8 spots is unknown: 202612_ALL.TXT" in notes[-1]
+    assert "in the 1 MB before" in notes[-1]
+
+
+def test_a_new_month_of_jtdx_goes_on_with_the_frequency_of_the_last(tmp_path, monkeypatch):
+    now = time.time()
+    folder = tmp_path / "logs"
+    folder.mkdir()
+    old, new = folder / "202611_ALL.TXT", folder / "202612_ALL.TXT"
+    old.write_text(f"{jtdx_dial(now - 9000, 18.1)}\n{jtdx_line(now - 5000, 'CQ K1ABC FN42')}\n")
+    os.utime(old, (now - 5000, now - 5000))
+    lines = [jtdx_line(now - ago, "CQ DL1ZZ JO62") + "\n" for ago in (3000, 300)]
+    new.write_text("\n" * 200 + "".join(lines))
+    ask = ft8_map(tmp_path, folder)
+    spots, notes = ask()
+    assert [(s["call"], s["band"]) for s in spots] == [("DL1ZZ", "17m")] * 2 and not notes
+    spots, notes = ask(600)  # nothing else of the old file is needed
+    assert [(s["call"], s["band"]) for s in spots] == [("DL1ZZ", "17m")] and not notes
+    assert ask(7200)[0][0]["call"] == "K1ABC"
+    # Not when a part of the new file was not looked at: the frequency may be in there.
+    assert trafficmap.dial_before([new, old], new.stat().st_size) == 18.1
+    monkeypatch.setattr(trafficmap, "DIAL_BYTES", 200)
+    assert trafficmap.dial_before([new, old], new.stat().st_size) is None
+    old.unlink()
+    spots, notes = ask(600)
+    assert [s["band"] for s in spots] == [None] and "band of 1 FT8 spots is unknown" in notes[0]
+    assert ask(200) == ([], [])  # nothing in this window: nothing to say either
+
+
+def test_the_logs_of_wsjtx_and_jtdx_may_share_a_folder(tmp_path):
+    now = time.time()
+    folder = tmp_path / "logs"
+    folder.mkdir()
+    (folder / "ALL.TXT").write_text(ft8_line(9000, "CQ W9XYZ EN37") + ft8_line(60, "CQ K1ABC FN42"))
+    jtdx = folder / "202612_ALL.TXT"
+    jtdx.write_text(f"{jtdx_dial(now - 900, 7.074)}\n{jtdx_line(now - 600, 'CQ DL1ZZ JO62')}\n")
+    os.utime(jtdx, (now - 600, now - 600))
+    for name in ("202611_ALL.TXT", "202610_ALL.TXT"):
+        (folder / name).write_text("x")
+        os.utime(folder / name, (1e9 + int(name[:6]), 1e9 + int(name[:6])))
+    names = [p.name for p in trafficmap.ft8_files(folder)]
+    assert names == ["ALL.TXT", "202612_ALL.TXT", "202611_ALL.TXT"]
+    spots, _ = ft8_map(tmp_path, folder)()
+    assert {(s["call"], s["band"]) for s in spots} == {("K1ABC", "20m"), ("DL1ZZ", "40m")}
 
 
 def test_wspr_without_sdrdsp_reads_the_same_spots():

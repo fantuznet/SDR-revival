@@ -12,7 +12,7 @@ traffic:
 | Sensors with GPS | rtl_433 decodes that carry `lat`/`lon` (most sensors have none and stay off the map) | square |
 | Sondes and other | [weather balloons](inventions.md#radiosonde) (`sdrdsp invent live radiosonde`, or a radio's menu), ACARS position reports, any other decode with `lat`/`lon` | star |
 | WSPR spots | the WSPR log (`--wspr-log`, the same file as the WSPR and APRS panel) | the sender's locator square, green (strong) to red (weak); the path from the box when zoomed out |
-| FT8 and FT4 spots | WSJT-X's log ([`--ft8-log`](#ft8-and-ft4-spots)) | the same: one square per locator, coloured by its strongest station |
+| FT8 and FT4 spots | the log of WSJT-X or JTDX ([`--ft8-log`](#ft8-and-ft4-spots)) | the same: one square per locator, coloured by its strongest station |
 | Satellites | the satellites in `schedules:` plus `map: satellites:` (default ISS) | where it is, its footprint (where it is above the horizon) and its ground track 30 min back, 90 min ahead |
 | Receivers | the box, edge nodes and TDOA nodes (`/api/location`, set on the RF map) | triangle |
 | Measured antenna coverage | the antenna survey, when the box has it (`/api/survey/layer`) | coloured wedges per direction, one outline per receiver |
@@ -93,12 +93,13 @@ climb or fall to begin, and is not shown in a replay.
 
 ### FT8 and FT4 spots
 
-[WSJT-X](https://wsjt.sourceforge.io/wsjtx.html) writes every message it
-decodes to `ALL.TXT`. sdrbox reads that file and puts the stations that sent
+[WSJT-X](https://wsjt.sourceforge.io/wsjtx.html) and
+[JTDX](https://github.com/jtdx-project/jtdx) write every message they
+decode to `ALL.TXT`. sdrbox reads that file and puts the stations that sent
 their locator on the map: those calling CQ, the first answer to one, and
 contest exchanges with a locator. Reports and goodbyes carry no locator and are
-left out. So is a station whose call WSJT-X shows as `<...>`: it was sent as a
-short code, and WSJT-X has not heard the call in full.
+left out. So is a station whose call the program shows as `<...>`: it was sent as
+a short code, and the program has not heard the call in full.
 
 The service runs as its own user and cannot read your home folder, so keep the
 log where both can reach it, once, with WSJT-X closed:
@@ -123,22 +124,42 @@ for month in $(seq -w 12); do
 done
 ```
 
-sdrbox reads the newest `...ALL.TXT` of the folder, and the one before it as long
-as its last hours are in the time on the map. `sdrbox serve --ft8-log PATH` reads
+JTDX always begins a new file every month, such as `202701_ALL.TXT`. Make the folder
+as above. Then, with JTDX closed, move the files it has once, and give it the links for
+a year:
+
+```bash
+mv ~/.local/share/JTDX/*_ALL.TXT /var/lib/sdrbox/wsjtx/ 2>/dev/null
+for month in $(seq -w 12); do
+  ln -s "/var/lib/sdrbox/wsjtx/2027${month}_ALL.TXT" ~/.local/share/JTDX/
+done
+```
+
+In the settings of JTDX, **Recording to ALL.TXT** has to be on **decoded messages**, as it
+is at first. WSJT-X and JTDX may share the folder.
+
+sdrbox reads each program's newest `...ALL.TXT` in the folder, and the one before it as
+long as its last hours are in the time on the map. `sdrbox serve --ft8-log PATH` reads
 another file or folder.
 
 On a busy band the map shows the newest 20,000 messages, about three hours, and
 says so. The size of the log does not matter: only its last 2 MB are read.
 
 WSJT-X 2.1 to 3.0 write the format this reads, also while listening for a
-SuperFox. The map says so if the log has another one: WSJT-X 1 and JTDX write the
-band on a line of its own, and sdrbox does not read them.
+SuperFox. The map says so if the log has another one, such as that of WSJT-X 1.
+
+JTDX writes the frequency on a line of its own: when it starts, when the frequency
+changes and after midnight. sdrbox looks for the last such line in the 20 MB before
+the part it reads, more than a day of a busy band, and in a new month's file also at
+the end of the file before it. If there is none, the stations are on the map
+with **band unknown**, and the map says how many.
 
 Tested with WSJT-X 2.7 and 3.0 themselves, on recordings of made-up stations from
 WSJT-X's own simulators
 ([wsjtx-reference.sh](../scripts/ci/wsjtx-reference.sh)): the map shows the
-stations and locators that WSJT-X decodes. A real band has not been tried
-([#337](https://github.com/fantuznet/SDR-revival/issues/337)).
+stations and locators that WSJT-X decodes. JTDX itself was not run: its format is taken
+from the source of version 2.2.159, and tested on made-up lines. A real band has not been
+tried ([#337](https://github.com/fantuznet/SDR-revival/issues/337)).
 
 ## Data
 

@@ -343,10 +343,11 @@
     }
     return out;
   }
+  const bandOf = (s) => s.band || "band unknown";
   function spots(layer) {
     if (!traffic?.layers?.[layer]) return [];
     const t = now(), q = $("filter").value.trim().toLowerCase();
-    return traffic.layers[layer].filter((s) => s.time <= t && (!q || `${s.call} ${s.locator} ${s.band} ${s.mode || ""}`.toLowerCase().includes(q)));
+    return traffic.layers[layer].filter((s) => s.time <= t && (!q || `${s.call} ${s.locator} ${bandOf(s)} ${s.mode || ""}`.toLowerCase().includes(q)));
   }
   // One entry per locator square: its spots newest first, and the best SNR.
   function squares(layer) {
@@ -930,7 +931,7 @@
       const {layer, s, spots: all} = h.sq;
       const others = [...new Set(all.map((o) => o.call))].filter((call) => call !== s.call);
       const more = others.length ? `<br>also here: ${others.slice(0, 6).map(esc).join(", ")}${others.length > 6 ? ` and ${others.length - 6} more` : ""}` : "";
-      return `<b>${esc(s.call)}</b> <span class="muted">${esc(layer === "wspr" ? "WSPR" : s.mode)} ${esc(s.band)}</span><br>${esc(s.locator)} · ${s.snr} dB SNR${s.dbm != null ? ` · ${s.dbm} dBm` : ""}${more}<br><span class="muted">${ago(now() - s.time)}${s.km != null ? ` · ${s.km} km ${s.bearing}°` : ""}</span>`;
+      return `<b>${esc(s.call)}</b> <span class="muted">${esc(layer === "wspr" ? "WSPR" : s.mode)} ${esc(bandOf(s))}</span><br>${esc(s.locator)} · ${s.snr} dB SNR${s.dbm != null ? ` · ${s.dbm} dBm` : ""}${more}<br><span class="muted">${ago(now() - s.time)}${s.km != null ? ` · ${s.km} km ${s.bearing}°` : ""}</span>`;
     }
     if (h.kind === "sat") {
       const s = h.s;

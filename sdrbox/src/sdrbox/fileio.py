@@ -14,6 +14,7 @@ import functools
 import hashlib
 import json
 import os
+import re
 import stat
 from dataclasses import dataclass
 from pathlib import Path
@@ -21,6 +22,7 @@ from typing import Any
 
 READ_CHUNK = 64 * 1024
 TAIL_TRIES = 5  # a log can grow between two looks at it
+LINE_HEAD = 512  # of a line, when only its start tells what it is
 _IS_WINDOWS = os.name == "nt"
 # Windows metadata version fields are not consistent across all filesystems
 # and virtualization layers. Small files receive an exact bounded digest;
@@ -694,7 +696,14 @@ def _read_tail(path: Path, maximum: int) -> tuple[int, bytes]:
 
 
 def read_tail_lines(path: Path, maximum: int, limit: int) -> list[bytes]:
-    """Return at most the newest ``limit`` complete lines from a bounded tail.
+    """The lines of :func:`read_tail`, for a caller that needs no more of the file."""
+
+    return read_tail(path, maximum, limit)[1]
+
+
+def read_tail(path: Path, maximum: int, limit: int) -> tuple[int, list[bytes]]:
+    """At most the newest ``limit`` complete lines from a bounded tail, and
+    where in the file the first of them begins.
 
     When the byte window begins inside a line, that partial first line is
     discarded. A final unterminated line is retained. Invalid UTF-8 remains as
@@ -705,7 +714,7 @@ def read_tail_lines(path: Path, maximum: int, limit: int) -> list[bytes]:
     if maximum < 0 or limit < 0:
         raise ValueError("tail limits must be non-negative")
     if maximum == 0 or limit == 0:
-        return []
+        return 0, []
     path = Path(path)
     for tries_left in reversed(range(TAIL_TRIES)):
         try:
@@ -715,7 +724,50 @@ def read_tail_lines(path: Path, maximum: int, limit: int) -> list[bytes]:
             if not tries_left:
                 raise
     if start:
-        _partial, separator, raw = raw.partition(b"\n")
+        partial, separator, raw = raw.partition(b"\n")
         if not separator:
-            return []
-    return raw.splitlines()[-limit:]
+            return start, []
+        start += len(partial) + 1
+    lines = raw.splitlines(keepends=True)
+    start += sum(map(len, lines[:-limit]))
+    return start, [line.rstrip(b"\r\n") for line in lines[-limit:]]
+
+
+def find_line_back(
+    path: Path, marker: bytes, form: re.Pattern[bytes], maximum: int, before: int | None = None
+) -> re.Match[bytes] | None:
+    """The last line that holds ``marker`` and has ``form``, or None.
+
+    Looks at the ``maximum`` bytes before the offset ``before`` (the end of the
+    file when None), from the end on. ``form`` is matched at the start of the
+    line and sees at most ``LINE_HEAD`` bytes of it."""
+
+    fd, opened = _open_regular(Path(path))
+    try:
+        end = opened.st_size if before is None else before
+        if end > opened.st_size:
+            return None  # another file by now
+        floor = max(0, end - maximum)
+        rest = b""  # of the line that goes on in the chunk read before
+        while end > floor:
+            begin = max(floor, end - READ_CHUNK)
+            os.lseek(fd, begin, os.SEEK_SET)
+            data = bytearray()
+            while len(data) < end - begin:
+                chunk = os.read(fd, end - begin - len(data))
+                if not chunk:
+                    return None  # cut off meanwhile
+                data.extend(chunk)
+            data += rest
+            at = len(data)
+            while (at := data.rfind(marker, 0, at)) >= 0:
+                at = data.rfind(b"\n", 0, at) + 1
+                if not at and begin:
+                    break  # the line begins further up
+                if match := form.match(bytes(data[at : at + LINE_HEAD])):
+                    return match
+            rest = bytes(data[: data.find(b"\n") + 1 or len(data)][:LINE_HEAD])
+            end = begin
+    finally:
+        os.close(fd)
+    return None

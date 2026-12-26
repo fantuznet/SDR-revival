@@ -1,6 +1,7 @@
 import ctypes
 import json
 import os
+import re
 import stat
 from types import SimpleNamespace
 
@@ -410,6 +411,35 @@ def test_tail_reader_bounds_sparse_file_and_keeps_newest_complete_lines(tmp_path
 
     assert fileio.read_tail_lines(path, 64, 3) == [b"new-1", b"\xffbad", b"new-2"]
     assert fileio.read_tail_lines(path, 64, 2) == [b"\xffbad", b"new-2"]
+
+
+def test_tail_says_where_its_first_line_begins(tmp_path):
+    path = tmp_path / "ALL.TXT"
+    path.write_bytes(b"first\r\nsecond\r\nthird\nfourth")
+    whole = path.read_bytes()
+    for maximum, limit in ((100, 9), (100, 2), (15, 9), (4, 9), (0, 9)):
+        start, lines = fileio.read_tail(path, maximum, limit)
+        assert whole[start:].splitlines() == lines or not lines
+    assert fileio.read_tail(path, 100, 2) == (15, [b"third", b"fourth"])
+
+
+def test_a_line_is_found_from_the_end_back(tmp_path, monkeypatch):
+    path = tmp_path / "ALL.TXT"
+    path.write_bytes(b"1 MHz a\nx MHz b\n2 MHz c\nlong " + b"z" * 90 + b"\n3 MHz d\nend\n")
+    size = path.stat().st_size
+    form = re.compile(rb"(\d) MHz (\w)")
+
+    def find(maximum, before=None):
+        found = fileio.find_line_back(path, b" MHz ", form, maximum, before)
+        return found and found[2].decode()
+
+    for chunk in (1, 3, 7, 8, 64, 65536):  # wherever a chunk ends, inside a line or between two
+        monkeypatch.setattr(fileio, "READ_CHUNK", chunk)
+        assert find(size) == "d" and find(size, size - 12) == "c"
+        assert find(size, 17) == "a"  # the line in between has the marker, not the form
+        assert find(20) == "d" and find(11) is None  # its first byte is out of reach
+        assert find(100, size - 12) is None and find(size, 0) is None
+        assert find(size, size + 1) is None  # a new file took the place of the old
 
 
 def test_tail_reader_reads_a_log_that_grows_meanwhile(tmp_path, monkeypatch):
