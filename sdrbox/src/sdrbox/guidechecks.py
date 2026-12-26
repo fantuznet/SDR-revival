@@ -23,6 +23,7 @@ FOLLOW_DAYS = 3  # clock error results this far apart show a drift
 AIRCRAFT_HZ = (1089e6, 1091e6)
 DAB_HZ = (174e6, 240e6)
 METEOR_HZ = (137e6, 138e6)
+AMSAT_HZ = (435e6, 438e6)
 NETWORK_HZ = (380e6, 470e6)
 KIND_WORDS = {
     "adsb": "aircraft",
@@ -313,6 +314,22 @@ def pattern(b: Box) -> Found:
     return Found(False, "The last sweep showed no direction." if sweeps else "No sweep saved yet.")
 
 
+def pointing_checked(b: Box) -> Found:
+    """Three checks read in the same way, as many as the page needs for its verdict."""
+    from . import pointing
+
+    rows = b.ext("pointing").checks.all()  # oldest first
+    if not rows:
+        return Found(False, "No check yet.")
+    ways = {way: got for way, got in pointing.judge(rows).items() if "spread" in got}
+    if not ways:
+        return Found(False, f"{_some(len(rows), 'check')} so far, three of one kind are needed.")
+    last = next(r for r in reversed(rows) if r["by"] in ways)
+    got = ways[last["by"]]
+    off = f"{abs(got['mean']):g}° off on average, varying by {got['spread']:g}°"
+    return Found(True, f"{_some(got['checks'], 'check')}: {off}", last.get("time"))
+
+
 def bearing(b: Box) -> Found:
     hunts = b.ext("foxhunt").hunts
     for h in hunts.names()[:10]:
@@ -337,11 +354,16 @@ def no_vhf(b: Box) -> str:
     return "" if b.reaching(METEOR_HZ) else "No connected radio reaches 137 MHz."
 
 
-def passes_planned(b: Box) -> Found:
-    names = [s.name for s in b.manager.scheduler.schedules if s.enabled and s.satellites]
-    if names:
-        return Found(True, f"Schedule {_names(names)} is on")
-    return Found(False, "No satellite schedule yet.")
+def _satellite_schedules(b: Box, tuned: bool) -> list[str]:
+    """Those for weather pictures, or those that tune for each amateur satellite."""
+    rows = b.manager.scheduler.schedules
+    return [s.name for s in rows if s.enabled and s.satellites and s.tune is tuned]
+
+
+def _passes(b: Box, amateur: bool) -> list[dict]:
+    """Passes recorded for a decoder, the newest first."""
+    notes = b.ext("satpictures").decoder.passes()
+    return [n for n in notes if (n.get("kind") == "signals") is amateur]
 
 
 def _when(note: dict) -> float | None:
@@ -350,8 +372,14 @@ def _when(note: dict) -> float | None:
     return parse_time(note.get("time"))
 
 
+def passes_planned(b: Box) -> Found:
+    if names := _satellite_schedules(b, tuned=False):
+        return Found(True, f"Schedule {_names(names)} is on")
+    return Found(False, "No schedule for weather satellites yet.")
+
+
 def recorded(b: Box) -> Found:
-    for note in b.ext("satpictures").decoder.passes(1):
+    for note in _passes(b, amateur=False):
         frames = note.get("frames")
         said = f"{note.get('satellite') or 'A satellite'} recorded"
         return Found(True, said + (f", {frames} frames" if frames else ""), _when(note))
@@ -359,11 +387,33 @@ def recorded(b: Box) -> Found:
 
 
 def picture(b: Box) -> Found:
-    for note in b.ext("satpictures").decoder.passes():
+    for note in _passes(b, amateur=False):
         if note.get("pictures"):
             n = len(note["pictures"])
             return Found(True, f"{_some(n, 'picture')} from {note.get('satellite')}", _when(note))
     return Found(False, "No picture yet.")
+
+
+def no_amsat(b: Box) -> str:
+    return "" if b.reaching(AMSAT_HZ) else "No connected radio reaches 435 to 438 MHz."
+
+
+def amateur_planned(b: Box) -> Found:
+    if names := _satellite_schedules(b, tuned=True):
+        return Found(True, f"Schedule {_names(names)} is on")
+    return Found(False, "No schedule for amateur satellites is on.")
+
+
+def amateur_read(b: Box) -> Found:
+    from . import satsignals
+
+    notes = _passes(b, amateur=True)
+    for note in notes:
+        if note.get("state") == satsignals.DONE:
+            return Found(True, f"{note.get('satellite')}: {satsignals.summary(note)}", _when(note))
+    if notes:
+        return Found(False, f"{_some(len(notes), 'pass', 'passes')} recorded, nothing read yet.")
+    return Found(False, "No pass recorded yet.")
 
 
 def no_satdump(b: Box) -> str:

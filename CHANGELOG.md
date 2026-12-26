@@ -13,7 +13,7 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 ### Added
 
-- **A Guide page leads through the box's tools.** Eight goals, such as "Calibrate the radios
+- **A Guide page leads through the box's tools.** Nine goals, such as "Calibrate the radios
   with a GPS clock" or "Find a transmitter with a Yagi", each with its steps in order. A step
   opens the right panel, and a strip at the bottom of the screen goes along with what to do.
   The box sees by itself which steps are done, also from work before the update, and says what

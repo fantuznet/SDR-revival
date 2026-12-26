@@ -131,6 +131,10 @@ th { font-weight: 600; font-size: 12px; color: var(--muted); }
    Sticky, not fixed: it takes its own room at the end of a long page, and
    shares the height with a page that fills the screen, such as the map. */
 #guidebar { position: sticky; bottom: 0; z-index: 6; flex: none; max-height: 55vh; overflow: auto; padding: 8px 24px 10px; background: var(--card); border-top: 2px solid var(--accent); box-shadow: 0 -2px 10px rgb(0 0 0 / .14); }
+/* A page shorter than the screen (its panels still load) has the strip at the bottom too. */
+body:has(> #guidebar:not([hidden])) { display: flex; flex-direction: column; min-height: 100vh; min-height: 100dvh; }
+body:has(> #guidebar:not([hidden])) > main { flex: none; width: 100%; }
+#guidebar { margin-top: auto; }
 #guidebar .gb-head, #guidebar .gb-go { display: flex; align-items: center; gap: 8px; }
 #guidebar .gb-go { flex-wrap: wrap; margin-top: 8px; }
 #guidebar .sp { flex: 1; }

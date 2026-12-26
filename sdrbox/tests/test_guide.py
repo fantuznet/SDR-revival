@@ -158,6 +158,23 @@ def test_bearings_messages_and_surveys_are_read(built, tmp_path):
     assert steps["pattern"]["time"] == NOW - 30 and "roof, beam" in steps["pattern"]["said"]
 
 
+def test_three_checks_of_one_kind_say_how_well_you_point(tmp_path):
+    checks = pointing.Checks(tmp_path)
+    b = box(pointing=NS(checks=checks))
+    assert guidechecks.pointing_checked(b) == guidechecks.Found(False, "No check yet.")
+    # Two with the compass and one by hand say nothing yet, for either.
+    for n, (off, by) in enumerate(((4, "compass-top"), (6, "hand"), (8, "compass-top"))):
+        checks.add(pointing.clean_check({"true": 90, "measured": 90 + off, "by": by}, NOW + n))
+    got = guidechecks.pointing_checked(b)
+    assert not got.done and got.said == "3 checks so far, three of one kind are needed."
+    body = {"true": 350, "measured": 356, "by": "compass-top"}
+    checks.add(pointing.clean_check(body, NOW + 60))
+    checks.add(pointing.clean_check({"true": 90, "measured": 91, "by": "hand"}, NOW + 90))
+    assert guidechecks.pointing_checked(b) == guidechecks.Found(
+        True, "3 checks: 6° off on average, varying by 2°", NOW + 60
+    )
+
+
 def test_the_newest_message_counts(tmp_path):
     b = box()
     assert guidechecks.aircraft(b).said == "No aircraft heard yet."
@@ -169,6 +186,30 @@ def test_the_newest_message_counts(tmp_path):
         True, "Aircraft heard by radio1", NOW - 3600
     )
     b.manager.message_store.close()
+
+
+def test_weather_and_amateur_passes_are_told_apart():
+    plans = [
+        NS(name="weather", enabled=True, satellites=["METEOR-M2-3"], tune=False),
+        NS(name="amateur", enabled=False, satellites=["ISS"], tune=True),
+        NS(name="evening", enabled=True, satellites=None, tune=False),
+    ]
+    empty = {"kind": "signals", "state": "empty", "satellite": "SO-50", "time": "2026-12-26T10:00Z"}
+    iss = {**empty, "state": "done", "satellite": "ISS", "packets": 3, "pictures": [{}]}
+    meteor = {"satellite": "METEOR-M2-3", "frames": 1880, "time": "2026-12-25T10:00:00+00:00"}
+    kept = [empty]
+    b = box(satpictures=NS(decoder=NS(passes=lambda: kept)))
+    b.manager.scheduler = NS(schedules=plans)
+    assert guidechecks.passes_planned(b).said == "Schedule weather is on"
+    assert not guidechecks.amateur_planned(b).done
+    plans[1].enabled = True
+    assert guidechecks.amateur_planned(b).said == "Schedule amateur is on"
+    assert guidechecks.amateur_read(b).said == "1 pass recorded, nothing read yet."
+    assert not guidechecks.recorded(b).done
+    kept[:] = [empty, iss, meteor]
+    assert guidechecks.amateur_read(b).said == "ISS: 1 picture, 3 packets"
+    assert guidechecks.recorded(b).said == "METEOR-M2-3 recorded, 1880 frames"
+    assert not guidechecks.picture(b).done, "a picture from the ISS is not one of the weather"
 
 
 def test_the_history_needs_days():

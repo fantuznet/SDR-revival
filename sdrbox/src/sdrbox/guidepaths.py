@@ -68,6 +68,18 @@ SELF_TEST = Step(
     doc="dmr.md#dashboard",
 )
 
+SKY = Step(
+    "sky",
+    "See where it will fly",
+    "On the Point page open “Satellite” and choose one. Before it rises, the page counts down.",
+    "It says when and where the satellite rises and how high it climbs. With a "
+    "directional antenna in your hand it also says which way to turn during the pass.",
+    "point",
+    ask="mode=sat",
+    ext="pointing",
+    doc="pointing.md#satellite",
+)
+
 GOALS: tuple[Goal, ...] = (
     Goal(
         "first",
@@ -335,6 +347,21 @@ GOALS: tuple[Goal, ...] = (
                 doc="pointing.md#pattern",
             ),
             Step(
+                "check",
+                "Test how well you point",
+                "On the Point page open “Check”. Under “Aim at” choose something whose "
+                "direction is known: a repeater or a beacon that you receive, or a place that you "
+                "see. Find it with the antenna and press “Compare”. Do this in three directions.",
+                "The page says how many degrees you are off on average, and offers to correct the "
+                "compass by that much.",
+                "point",
+                ask="mode=check",
+                ext="pointing",
+                needs="A directional antenna. The phone's compass helps",
+                check=see.pointing_checked,
+                doc="pointing.md#check",
+            ),
+            Step(
                 "bearing",
                 "Take the first bearing",
                 "On the Point page open “Hunt”, set the frequency and press “Start”. Turn the "
@@ -377,7 +404,7 @@ GOALS: tuple[Goal, ...] = (
     ),
     Goal(
         "satellite",
-        "Catch a satellite pass",
+        "Catch a weather satellite",
         "The box records a weather satellite by itself and shows its picture.",
         "An outdoor antenna for 137 MHz, a radio that receives it, and SatDump for the pictures",
         (
@@ -409,18 +436,7 @@ GOALS: tuple[Goal, ...] = (
                 makes=True,
                 doc="satellite-pictures.md#what-you-need",
             ),
-            Step(
-                "sky",
-                "See where it will fly",
-                "On the Point page open “Satellite” and choose one. Before it rises, the page counts "
-                "down.",
-                "It says when and where the satellite rises and how high it climbs. With a "
-                "directional antenna in your hand it also says which way to turn during the pass.",
-                "point",
-                ask="mode=sat",
-                ext="pointing",
-                doc="pointing.md#satellite",
-            ),
+            SKY,
             Step(
                 "record",
                 "Record a pass",
@@ -449,6 +465,67 @@ GOALS: tuple[Goal, ...] = (
             ),
         ),
         doc="satellite-pictures.md",
+    ),
+    Goal(
+        "amateur",
+        "Hear amateur satellites and the ISS",
+        "The box picks the best passes of a day and reads their pictures, packets and Morse.",
+        "An outdoor antenna for 435 to 438 MHz, and a radio that is free during the passes",
+        (
+            PLACE,
+            Step(
+                "uhf-antenna",
+                "Put up an antenna for 70 cm",
+                "Outdoors, with a view of the sky. Then look at 436.5 MHz in Live spectrum.",
+                "The band is quiet. A satellite is a weak line that slides down in frequency while "
+                "it passes.",
+                "spectrum",
+                "p-live-spectrum",
+                "spectrum",
+                needs="A fixed antenna such as a turnstile, or a Yagi in your hand",
+                lack=see.no_amsat,
+                doc="amateur-satellites.md#what-you-need",
+            ),
+            Step(
+                "best-passes",
+                "See which passes are worth it",
+                "Look at the next 24 hours in Satellites worth recording: how high each satellite "
+                "climbs, its stars and the reasons.",
+                "The best passes are blue in the drawing and stand in the list below it.",
+                "decode",
+                "p-satellites-worth-recording",
+                "satplan",
+                doc="amateur-satellites.md#which-passes-are-worth-it",
+            ),
+            SKY,
+            Step(
+                "amateur-schedule",
+                "Let the box record them",
+                "Copy the schedule “amateur-satellites” and the station “amsat” from the example "
+                "stations file into yours, and set “enabled:” to true.",
+                "The list says “will be recorded” at the best passes. “Record” adds another one, "
+                "“Leave out” drops one.",
+                "decode",
+                "p-satellites-worth-recording",
+                "satplan",
+                check=see.amateur_planned,
+                doc="amateur-satellites.md#switch-it-on",
+            ),
+            Step(
+                "amateur-read",
+                "Read what they sent",
+                "Nothing to do: the box records the pass, follows its frequency and decodes it. Then "
+                "open the pass.",
+                "It shows a picture, packets or Morse text. Some passes give nothing: the next one "
+                "may.",
+                "decode",
+                "p-satellite-pictures",
+                "satpictures",
+                check=see.amateur_read,
+                doc="amateur-satellites.md#what-happens-after-a-pass",
+            ),
+        ),
+        doc="amateur-satellites.md",
     ),
     Goal(
         "networks",

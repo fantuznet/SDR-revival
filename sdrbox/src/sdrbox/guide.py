@@ -1,7 +1,7 @@
 """Guided paths: the box's own tools in the order a goal needs them (docs/guide.md).
 
 The Guide page shows one path per goal ("calibrate the radios with a GPS clock",
-"catch a satellite pass"). Every step opens a panel that is there already, says
+"catch a weather satellite"). Every step opens a panel that is there already, says
 what to do in it and how to see that it worked, and which hardware it takes. A
 strip at the bottom of the screen (static/guidebar.js) goes along to that panel.
 

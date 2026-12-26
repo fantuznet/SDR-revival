@@ -24,7 +24,7 @@ def guide(page, server):  # noqa: F811
 
 def test_goals_steps_and_a_tick_by_hand(guide, server):  # noqa: F811
     guide.goto(server["url"] + "/guide")
-    expect(guide.locator("#gu-goals .gu-goal")).to_have_count(8, timeout=15000)
+    expect(guide.locator("#gu-goals .gu-goal")).to_have_count(9, timeout=15000)
     expect(guide.locator("#gu-sim")).to_be_visible()
     # The box knows its radios without anybody ticking that.
     first = guide.locator('details[data-step="radios"]')
@@ -66,7 +66,7 @@ def test_the_strip_goes_along_and_sees_the_step_done(guide, server):  # noqa: F8
     guide.locator('details[data-step="bearing"] a.button').click()
     expect(guide).to_have_url(re.compile(r"/point\?guide=hunt\.bearing&mode=hunt$"))
     bar = guide.locator("#guidebar")
-    expect(bar).to_contain_text("Find a transmitter with a Yagi · step 3 of 5", timeout=15000)
+    expect(bar).to_contain_text("Find a transmitter with a Yagi · step 4 of 6", timeout=15000)
     expect(bar).to_contain_text("No bearing yet.")
     expect(guide.locator("#gb-done")).to_be_hidden()
     # Do the step as its text says: no tick by hand.
@@ -79,14 +79,14 @@ def test_the_strip_goes_along_and_sees_the_step_done(guide, server):  # noqa: F8
     guide.evaluate("window.stillHere = true")
     guide.click("#gb-next")
     expect(guide).to_have_url(re.compile(r"/point\?guide=hunt\.crossing&mode=hunt$"))
-    expect(bar).to_contain_text("step 4 of 5")
+    expect(bar).to_contain_text("step 5 of 6")
     assert guide.evaluate("window.stillHere") is True
     guide.go_back()
-    expect(bar).to_contain_text("step 3 of 5")
+    expect(bar).to_contain_text("step 4 of 6")
     # The step before is on another tab of the page.
     guide.click("#gb-back")
-    expect(guide).to_have_url(re.compile(r"/point\?guide=hunt\.pattern&mode=sweep$"))
-    expect(guide.locator('.tabs [data-mode="sweep"]')).to_have_attribute(
+    expect(guide).to_have_url(re.compile(r"/point\?guide=hunt\.check&mode=check$"))
+    expect(guide.locator('.tabs [data-mode="check"]')).to_have_attribute(
         "aria-pressed", "true", timeout=15000
     )
     # The strip's title leads back, and the page remembers where this browser was.
@@ -130,6 +130,20 @@ def test_the_strip_folds_and_closes(guide, server):  # noqa: F811
     expect(guide.locator("#guidebar")).to_be_hidden()
 
 
+def test_the_strip_is_at_the_bottom_of_a_short_page(guide, server):  # noqa: F811
+    """While the panels still load the page is shorter than the screen."""
+    empty = {"content_type": "text/javascript", "body": ""}
+    guide.route("**/static/spectrum.js*", lambda route: route.fulfill(**empty))
+    for size in (PHONE, {"width": 1280, "height": 2400}):
+        guide.set_viewport_size(size)
+        guide.goto(server["url"] + "/spectrum?guide=clock.cable")
+        bar = guide.locator("#guidebar")
+        expect(bar).to_be_visible(timeout=15000)
+        assert guide.evaluate("() => document.querySelector('main').offsetHeight") < size["height"]
+        box = bar.bounding_box()
+        assert abs(box["y"] + box["height"] - size["height"]) <= 1, "the strip is at the bottom"
+
+
 def test_on_a_phone(guide, server):  # noqa: F811
     guide.add_init_script(
         f"addEventListener('DOMContentLoaded', () => document.head.appendChild("
@@ -137,7 +151,7 @@ def test_on_a_phone(guide, server):  # noqa: F811
     )
     guide.set_viewport_size(PHONE)
     guide.goto(server["url"] + "/guide?path=clock")
-    expect(guide.locator(".gu-goal")).to_have_count(8, timeout=15000)
+    expect(guide.locator(".gu-goal")).to_have_count(9, timeout=15000)
     no_sideways_scroll(guide)
     # What a goal is about stands only at the chosen one.
     expect(guide.locator(".gu-about:visible")).to_have_count(1)
