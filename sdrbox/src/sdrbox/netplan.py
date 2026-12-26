@@ -41,6 +41,7 @@ USABLE = 0.8
 STEP_HZ = 12_500
 CENTRE_CLEAR_HZ = 15_000  # keep a channel off the middle, where radios have a spike
 NUDGE_HZ = 37_500
+ROUNDING_HZ = 1.0  # a part of a band narrower than this is rounding, not a gap
 LEVEL_STEP_DB = 6.0
 SHORTER = 0.75  # a round must get this much shorter to be worth a restart
 
@@ -342,7 +343,7 @@ def _without(spans: list[tuple[float, float]], low: float, high: float) -> list:
     out = []
     for lo, hi in spans:
         out += [(lo, min(hi, low)), (max(lo, high), hi)] if low < hi and high > lo else [(lo, hi)]
-    return [(lo, hi) for lo, hi in out if hi - lo >= STEP_HZ]
+    return [(lo, hi) for lo, hi in out if hi - lo >= ROUNDING_HZ]
 
 
 def _union(spans: Iterable[tuple[float, float]]) -> list[tuple[float, float]]:
@@ -370,7 +371,7 @@ def _search(
     tiles: dict[str, list[Look]] = {r.name: [] for r in roamers}
     for lo, hi in _union(s for spans in wanted.values() for s in spans):
         at = lo
-        while hi - at >= STEP_HZ:
+        while hi - at >= ROUNDING_HZ:
             able = [r for r in roamers if r.reaches(at) and len(tiles[r.name]) < MAX_SLICES]
             if not able:
                 at += min(hi - at, STEP_HZ * 40)
@@ -378,7 +379,8 @@ def _search(
             radio = min(able, key=lambda r: (len(tiles[r.name]), -r.width))
             end = min(hi, at + radio.width)
             here = [s for s in SYSTEMS if any(a < end and b > at for a, b in wanted[s])]
-            hz = _centre(at, end, radio, ())
+            # Off the raster: a slice moved onto it would leave a gap to the next one.
+            hz = float(round((at + end) / 2))
             tiles[radio.name].append(Look("search", tuple(here), hz, radio.width))
             at = end
     for name, found in tiles.items():
