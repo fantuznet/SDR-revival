@@ -117,7 +117,8 @@ cut one: [docs/releasing.md](docs/releasing.md).
   the channels those hand out and the neighbour cells and sites, and search the
   rest of the bands. The plan follows what the radios find, and there is one view
   per network that says who hears each channel. A `netwatch:` section starts it with
-  the box. Tested on made-up networks
+  the box. Tested on made-up networks,
+  and with two real radios on TETRA
   ([docs/network-watch.md](docs/network-watch.md)).
 - **The TETRA and DMR monitors count the channels a control channel hands out.** Only
   the channel is read, never who is called. CI jobs compare them with osmo-tetra and

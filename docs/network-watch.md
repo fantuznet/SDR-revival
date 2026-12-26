@@ -184,15 +184,29 @@ Bad input gets a 422, a start while the box transmits a 409.
 
 ## How far it is proven
 
-Tested with made-up networks only: the planner with radios of every kind, and the
-whole chain with the real decoders on three simulated radios with clock errors of
-their own. Starting from the control channels alone, they found the other channels
-of the networks. For TETRA, osmo-tetra reads the same carriers handed out, equally
-often, from the same made-up signal (a CI job). For DMR, dsd-fme does the same
-(also in CI). No second program has read a recording of a real trunked network
-yet ([#355](https://github.com/fantuznet/SDR-revival/issues/355)). Not yet run on
-several real radios, nor were the channels handed out compared with a real network
-([#354](https://github.com/fantuznet/SDR-revival/issues/354)).
+**On real networks**, on one Debian 13 box on 26 December 2026, a holiday morning
+([#354](https://github.com/fantuznet/SDR-revival/issues/354)):
+
+* TETRA with an Airspy R2 and a HackRF One, 65 minutes: five networks within the
+  first minute, 22 cells, 11 channels heard directly. The HackRF stayed on the
+  control channels, the Airspy visited and searched. The plan settled after 27
+  minutes, and a channel that both heard was one row. Main carriers were busy in
+  46 % of the looks within 30 seconds of handing out a slot of their own, and in 0.8 % at other
+  times. An i5-3470 was 38 % busy on average.
+* DMR with the Airspy searching, 40 minutes: one Tier III network with five sites,
+  and 19 other channels. Its channels handed out could not be checked, because no
+  site sent its channel plan.
+* When the HackRF got another job, the watch went on without it.
+
+Still open: hours with more traffic, more than two real radios, and the DMR
+channel numbers.
+
+**On made-up networks**, in the automatic tests: the planner with radios of every
+kind, and the whole chain with the real decoders on three simulated radios with
+clock errors of their own. For TETRA, osmo-tetra reads the same carriers handed
+out, equally often, from the same made-up signal (a CI job). For DMR, dsd-fme does
+the same (also in CI). No second program has read a recording of a real trunked
+network yet ([#355](https://github.com/fantuznet/SDR-revival/issues/355)).
 
 ## Compared with other open-source projects
 

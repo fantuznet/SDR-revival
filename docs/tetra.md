@@ -224,8 +224,11 @@ neighbour-cell messages, whole and in fragments, out of our signal.
 
 ## Not yet
 
-* Neighbour cells and the security class were read from made-up signals
-  only, not yet from a network on the air.
+* The security class was read from made-up signals only, not yet from a
+  network whose class is known. Neighbour cells were read on real networks on
+  26 December 2026 ([network-watch.md](network-watch.md#how-far-it-is-proven)),
+  but not compared with a known list
+  ([#296](https://github.com/fantuznet/SDR-revival/issues/296)).
 * Secondary control channels and carriers without sync bursts are reported
   only as "pi/4-DQPSK, no sync burst".
 * DMR has its own decoder and live monitor: [DMR networks](dmr.md). Several
