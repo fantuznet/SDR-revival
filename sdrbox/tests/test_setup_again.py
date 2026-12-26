@@ -137,6 +137,47 @@ def test_who_may_write_the_file_stays(full):
         assert (full.stat().st_uid, full.stat().st_gid) == (12, 34)
 
 
+def test_a_change_made_while_setup_asks_is_not_lost(full):
+    text = full.read_text().replace("  explore: {device: hackrf, run: free}\n", "")
+    write(full, text)
+
+    def ask(prompt):
+        if prompt.startswith("Write"):  # the dashboard, or an editor, meanwhile
+            write(full, text + "# mine\n")
+        return ""
+
+    out = io.StringIO()
+    backend = SimulatedBackend(copy.deepcopy(ALL))
+    assert wizard.run_setup(args(full.parent, config=str(full)), out, ask=ask, backend=backend) == 2
+    assert "was changed meanwhile" in out.getvalue() and "Nothing written" in out.getvalue()
+    assert full.read_text() == text + "# mine\n" and not list(full.parent.glob("*.bak"))
+
+
+@pytest.mark.skipif(wizard.WINDOWS, reason="a link needs rights there")
+def test_a_link_to_the_file_stays_a_link(full, tmp_path):
+    """/etc/sdrbox/stations.yaml may point into somebody's repository."""
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    real = full.rename(repo / "stations.yaml")
+    full.symlink_to(real)
+    before = real.read_text()
+    setup(full, [*ALL, THIRD])
+    assert full.is_symlink() and "aprs:" in real.read_text()
+    assert [p.read_text() for p in full.parent.glob("*.bak")] == [before]
+
+
+def test_a_file_from_windows_stays_one(full):
+    """Line ends and the byte order mark that Notepad writes."""
+    text = full.read_text().replace("xb200: auto1db", "xb200: auto")
+    full.write_bytes(b"\xef\xbb\xbf" + text.replace("\n", "\r\n").encode())
+    setup(full, [*ALL, THIRD], xb200_serial=BLADE["serial"])
+    after = full.read_bytes()
+    note = f"# XB-200 confirmed for Classic serial {BLADE['serial']}\r\n"
+    assert after.startswith(b"\xef\xbb\xbf# The box on the attic.") and note.encode() in after
+    assert after.count(b"\r\n") == after.count(b"\n") == text.count("\n") + 3
+    assert "nothing to write" in setup(full, [*ALL, THIRD])
+
+
 def test_the_dashboard_and_setup_leave_each_other_alone(full):
     """A station edited on the dashboard is as good as one written by hand, and the
     note about the XB-200 survives the edit, so --yes goes on working."""

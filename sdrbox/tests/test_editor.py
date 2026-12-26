@@ -1,3 +1,4 @@
+import io
 import shutil
 
 import pytest
@@ -12,7 +13,7 @@ from sdrbox.supervisor import Supervisor
 from sdrbox.web import create_app
 
 from sdrbox import config as cfg
-from sdrbox import oscompat
+from sdrbox import editor, oscompat
 
 
 @pytest.fixture
@@ -57,6 +58,49 @@ def test_a_change_keeps_the_comments_and_the_layout(sf):
     old = "location: {lat: 47.37, lon: 8.54, alt: 410}"
     text = text.replace(old, "location: {lat: 46.2, lon: 6.14, alt: 410}")
     assert sf.path.read_text() == text
+
+
+@pytest.mark.parametrize("end", [b"\r\n", b"\n"])
+def test_line_ends_stay_as_they_are(sf, end):
+    before = sf.path.read_bytes().replace(b"\r\n", b"\n").replace(b"\n", end)
+    sf.path.write_bytes(before)
+    sf.set_location(46.2, 6.14)
+    after = sf.path.read_bytes()
+    assert b"lat: 46.2, lon: 6.14" in after
+    assert after.count(end) == before.count(b"\n") == after.count(b"\n")
+
+
+def test_a_change_made_meanwhile_is_not_lost(sf, monkeypatch):
+    """An editor or `sdrbox setup` writes the file between reading and writing it here."""
+    text = sf.path.read_text()
+
+    def validate(data):
+        sf.path.write_text(text + "# mine\n")
+        return cfg.parse(data)
+
+    monkeypatch.setattr(sf, "_validate", validate)
+    with pytest.raises(EditError, match="changed by someone else"):
+        sf.set_location(46.2, 6.14)
+    assert sf.path.read_text() == text + "# mine\n"
+    assert not list(sf.backup_dir.iterdir())
+
+
+def test_a_full_disk_leaves_the_old_file(sf, monkeypatch):
+    before = sf.path.read_bytes()
+
+    class Full(io.TextIOWrapper):
+        def __init__(self, path, mode, **kw):
+            super().__init__(io.FileIO(path, mode))
+
+        def write(self, text):
+            super().write(text[:100])
+            self.flush()
+            raise OSError(28, "No space left on device")
+
+    monkeypatch.setattr(editor, "open", Full, raising=False)
+    with pytest.raises(EditError, match="No space left"):
+        sf.set_location(46.2, 6.14)
+    assert sf.path.read_bytes() == before
 
 
 def test_a_shared_anchor_is_written_anew(sf):

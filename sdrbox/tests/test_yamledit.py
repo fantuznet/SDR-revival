@@ -122,6 +122,82 @@ def test_the_first_entry_of_an_empty_section(empty):
     assert ("# none yet" in out) == ("# none yet" in empty)
 
 
+REMARKS = """\
+hf:
+  profiles:  # my choice
+    - 40m    # at night
+    # and by day
+    - 20m    # from noon
+    - 10m    # rarely
+  watch: {device: hf, # the big one
+    # the club net
+    freq: 7.1M, # on Sundays
+    gain: 20 # low
+    }
+  bands: [40m, # night
+    20m # day
+    ]
+"""
+
+
+@pytest.mark.parametrize(
+    ("edit", "gone", "came"),
+    [
+        # One more, one less, another order: each item keeps its own remark.
+        (lambda d: d["profiles"].append("80m"), [], ["    - 80m"]),
+        (lambda d: d["profiles"].remove("20m"), ["    - 20m    # from noon"], []),
+        (lambda d: d["profiles"].insert(0, "80m"), [], ["    - 80m"]),
+        (
+            lambda d: d.update(profiles=["20m", "6m"]),
+            ["    - 40m    # at night", "    - 10m    # rarely"],
+            ["    - 6m"],
+        ),
+        # Another list altogether: what is said about the list stays, too.
+        (
+            lambda d: d.update(profiles=["all"]),
+            ["  profiles:  # my choice", "    - 40m    # at night", "    - 20m    # from noon",
+             "    - 10m    # rarely"],
+            ["  profiles: [all]  # my choice"],
+        ),
+        # Between braces over several lines.
+        (
+            lambda d: d["watch"].pop("gain"),
+            ["    gain: 20 # low"],
+            ["     # low"],
+        ),
+        (
+            lambda d: d["watch"].pop("device"),
+            ["  watch: {device: hf, # the big one"],
+            ["  watch: { # the big one"],
+        ),
+        (lambda d: d["bands"].append("80m"), ["    20m # day"], ["    20m, 80m # day"]),
+        (lambda d: d["bands"].remove("20m"), ["    20m # day"], ["     # day"]),
+        (
+            lambda d: (d["watch"].pop("gain"), d["watch"].update(bw="2M")),
+            ["    freq: 7.1M, # on Sundays", "    gain: 20 # low"],
+            ["    freq: 7.1M, bw: 2M, # on Sundays", "     # low"],
+        ),
+    ],
+)  # fmt: skip
+def test_remarks_inside_a_list_or_between_braces_stay(edit, gone, came):
+    out = change(REMARKS, lambda d: edit(d["hf"]))
+    assert differ(REMARKS, out) == (gone, came)
+
+
+def test_an_entry_of_a_list_with_another_value():
+    text = "channels:\n  - freq: 446.00625M  # one\n    name: a\n  - {freq: 446.01875M}  # two\n"
+    out = change(text, lambda d: d["channels"][1].update(name="b"))
+    assert out == text.replace("446.01875M}", "446.01875M, name: b}")
+    out = change(text, lambda d: d["channels"][0].update(name="c"))
+    assert out == text.replace("name: a", "name: c")
+
+
+def test_a_byte_order_mark_stays_in_front():
+    text = "\ufeffa: 1  # one\nb: 2\n"
+    assert change(text, lambda d: d.pop("a")) == "\ufeffb: 2\n"
+    assert change(text, lambda d: d.update(c=3)) == text + "\nc: 3\n"
+
+
 def test_new_sections_at_the_end():
     out = change(
         "devices: {}  # none", lambda d: d.update(regions=["CH"], licence={"country": "CH"})
