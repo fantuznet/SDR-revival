@@ -76,7 +76,7 @@ receiver, TETRA and DMR).
 
 <!-- field tests: begin -->
 
-Compared with the issues on 2026-12-26: 37 of 266 points proven.
+Compared with the issues on 2026-12-26: 37 of 274 points proven.
 
 ### The computer and its radios
 
@@ -271,7 +271,7 @@ It takes a GeForce GTX 745 or 750, or a Raspberry Pi 4.
 - [ ] When the card stops, reception goes on with the processor.
 - [ ] The same sweep on a Raspberry Pi 4.
 
-### DMR and TETRA networks
+### DMR, TETRA and TETRAPOL networks
 
 #### TETRA networks on the air
 
@@ -316,6 +316,21 @@ It takes a DMR Tier III network, and some days of listening.
 - [ ] After two days “Over days” shows the busy hours, and marks no site as new or silent by mistake.
 - [x] TETRA: the radios follow neighbour cells out of the chosen part of the band, and the plan settles. *2026-12-26, Airspy R2 and HackRF One: 9 cells looked for, 3 heard; no change of plan in 20 minutes*
 - [ ] Size of networks.db after a week, and the processor load while the panel reads it.
+
+#### TETRAPOL networks (Polycom, INPT)
+
+[Issue 461](https://github.com/fantuznet/sdr-revival/issues/461) · 0 of 8 proven · RTL-SDR, Airspy R2 / Mini, HackRF One or bladeRF x115 · [how it works](tetrapol.md)
+
+It takes an antenna for 390 to 395 MHz, and the right to listen there.
+
+- [ ] A radio watches the band “tetrapol-390” for an hour, the plan settles, and no samples are lost.
+- [ ] One radio stays on a control channel, the other finds the channels it hands out.
+- [ ] The frequencies found for channel numbers agree with a certain source, and none is wrong.
+- [ ] A cell that another one announces is found under its number.
+- [ ] A channel shows a call while somebody talks, and none while it is free.
+- [ ] After two days “Over days” shows the busy hours, and marks no cell as new or silent by mistake.
+- [ ] What the strong carriers are that the scan finds and the reader does not.
+- [ ] What the reader says about radios that talk directly to each other.
 
 #### What networks say about their neighbours
 

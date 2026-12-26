@@ -62,6 +62,7 @@ qualification records: antenna, gain and firmware were not noted.
 | Sensors on 433 MHz | rtl_433 | Airspy R2, HackRF One | 155 messages from 17 sensors in 6 minutes, and 87 from six in 12 minutes ([#329](https://github.com/fantuznet/SDR-revival/issues/329)) |
 | FM station names (RDS) | `fm-stations` | HackRF One, Airspy R2 | three stations by name on six frequencies; none matched to a transmitter |
 | Digital radio networks | `tetra`, `dmr` | bladeRF x115 | see [TETRA](tetra.md) and [DMR](dmr.md) |
+| TETRAPOL networks | `sdrdsp tetrapol` | Airspy R2 | four of five carriers read in recordings of a few seconds; not yet live ([tetrapol.md](tetrapol.md#how-far-it-is-proven)) |
 | Weather satellite pictures (Meteor-M2-4) | SatDump | Airspy R2 | 1,680 frames from a pass up to 29°, decoded by hand, and 2,483 from one up to 88°, decoded by itself; 19 pictures each ([satellite-pictures.md](satellite-pictures.md)) |
 | Doppler curves of amateur satellites at 437 MHz | `sdrdsp doppler`, sdrbox | Airspy R2 | four satellites in three recordings, 0.1 to 0.3 ppm from their listed frequencies ([amateur-satellites.md](amateur-satellites.md#the-doppler-shift)) |
 

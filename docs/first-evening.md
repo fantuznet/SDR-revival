@@ -94,7 +94,8 @@ Then press **Start** and leave it alone for an hour.
 
 The panel fills with networks, their cells and channels. It shows what networks say about
 themselves and no voice. What a network is and what you may listen to is in
-[network-watch.md](network-watch.md), [tetra.md](tetra.md) and [dmr.md](dmr.md).
+[network-watch.md](network-watch.md), [tetra.md](tetra.md) and [dmr.md](dmr.md). The band
+`tetrapol-390` (Polycom, INPT) is for those who may: read [tetrapol.md](tetrapol.md) first.
 
 **That day:** five TETRA networks within the first minute with two radios, and one DMR
 network whose sites came one after the other, six in the end. Whether a found channel

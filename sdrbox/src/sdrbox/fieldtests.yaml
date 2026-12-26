@@ -21,7 +21,7 @@ checked: 2026-12-26
 
 areas:
   radios: The computer and its radios
-  networks: DMR and TETRA networks
+  networks: DMR, TETRA and TETRAPOL networks
   satellites: Satellites
   decoders: Other decoders
   antennas: Antennas, maps and direction finding
@@ -404,6 +404,24 @@ tests:
         text: "TETRA: the radios follow neighbour cells out of the chosen part of the band, and the plan settles."
         proven: {date: 2026-12-26, with: Airspy R2 and HackRF One, said: "9 cells looked for, 3 heard; no change of plan in 20 minutes"}
       - {id: size, line: "Size and work", text: "Size of networks.db after a week, and the processor load while the panel reads it."}
+  - id: tetrapol
+    issue: 461
+    area: networks
+    title: TETRAPOL networks (Polycom, INPT)
+    needs: an antenna for 390 to 395 MHz, and the right to listen there
+    with: [rtlsdr, airspy, hackrf, bladerf]
+    page: decode
+    panel: p-networks-across-radios
+    doc: tetrapol.md
+    checks:
+      - {id: live, line: "Live watch", text: "A radio watches the band “tetrapol-390” for an hour, the plan settles, and no samples are lost."}
+      - {id: share, line: "Two radios share the band", text: "One radio stays on a control channel, the other finds the channels it hands out."}
+      - {id: numbers, line: "Channel numbers", text: "The frequencies found for channel numbers agree with a certain source, and none is wrong."}
+      - {id: near, line: "Cells next door", text: "A cell that another one announces is found under its number."}
+      - {id: load, line: "Load", text: "A channel shows a call while somebody talks, and none while it is free."}
+      - {id: history, line: "History", text: "After two days “Over days” shows the busy hours, and marks no cell as new or silent by mistake."}
+      - {id: unread, line: "Carriers that are not read", text: "What the strong carriers are that the scan finds and the reader does not."}
+      - {id: direct, line: "Radios that talk directly", text: "What the reader says about radios that talk directly to each other."}
   - id: neighbours
     issue: 296
     area: networks

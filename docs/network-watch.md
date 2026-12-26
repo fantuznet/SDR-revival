@@ -1,15 +1,15 @@
-# DMR and TETRA networks across several radios
+# DMR, TETRA and TETRAPOL networks across several radios
 
 One radio hears a slice of a band: about 2 MHz with an RTL-SDR, 4 MHz with a
 bladeRF at the rates used here. A network is wider. Its cells or sites, their
 control channels and the traffic channels are spread over many MHz, and DMR and
-TETRA share some bands. The **network watch** divides that between the radios you
+TETRA share some bands. TETRAPOL (Polycom, INPT) has a band of its own. The **network watch** divides that between the radios you
 give it, follows each network to its neighbour cells and sites, finds the
 frequencies behind DMR channel numbers and shows one view per network. It also keeps
 [how full each site was](#history-over-days), for a year.
 
-It is built on the box's own [TETRA](tetra.md) and [DMR](dmr.md) decoders and keeps
-their limits: only what a network says about itself. No voice, no messages, no
+It is built on the box's own [TETRA](tetra.md), [DMR](dmr.md) and
+[TETRAPOL](tetrapol.md) decoders and keeps their limits: only what a network says about itself. No voice, no messages, no
 radio or talkgroup numbers, no decryption. Recording clear calls and texts is a separate job:
 [clear-traffic.md](clear-traffic.md).
 
@@ -127,12 +127,11 @@ within ten minutes of the start still joins.
 | `dmr-70cm` (default) | Amateur DMR repeaters, 438.2-439.425 MHz |
 | `dmr-446` | Licence-free DMR446, 446.0-446.2 MHz |
 | `dmr-uhf`, `dmr-uhf-low`, `dmr-vhf` | Business DMR, 440-470, 406.1-430 and 146-174 MHz |
+| `tetrapol-390` | TETRAPOL base stations (Polycom, INPT), 390-395 MHz. Read [the note on the law](tetrapol.md) first |
 
 Write your own as `tetra:423M-428M`, `dmr:438M-440M` or `tetra+dmr:460M-470M`.
 In a wide band one radio takes long: `dmr-uhf` with an RTL-SDR has 16 slices of 10
-seconds. The panel says how long a round and a whole search take. In Switzerland
-and France the public-safety networks at 380-400 MHz are TETRAPOL, which this does
-not read.
+seconds. The panel says how long a round and a whole search take.
 
 ## What the view shows
 
@@ -141,12 +140,13 @@ For each network:
 * its cells or sites, those heard and those only announced, and which of them
   announce each other;
 * its channels: **control**, **traffic** with how often a control channel handed
-  it out, or **neighbour**, with the channel number for DMR;
+  it out, **data** and **more control** for the ones a TETRAPOL cell keeps for itself, or
+  **neighbour**, with the channel number for DMR and TETRAPOL;
 * for each channel, which radios hear it and how well, or that a radio listened
   there in vain, or that **no radio covers it yet**;
 * security class and encryption flags, as in the TETRA and DMR panels;
 * the share of time slots **in use** while a radio listened there: of four slots on a
-  TETRA carrier, of two on a DMR channel.
+  TETRA carrier, of two on a DMR channel. A TETRAPOL channel carries one call at a time.
 
 Channels that name no network are listed on their own.
 
@@ -188,6 +188,13 @@ received, no number got a wrong carrier.
 numbers fit steps of 6.25 to 25 kHz. A guess that nobody hears in 40 looks is no
 longer visited.
 
+### TETRAPOL channel numbers
+
+A TETRAPOL cell also names channels by number and never sends the frequency. The box
+finds the even grid on which the numbers and the carriers it hears agree, and marks the
+result as "guessed from the grid": [how](tetrapol.md#channel-numbers). It needs three numbers with
+a carrier, so the first frequencies come after some channels were handed out.
+
 ### Channels handed out
 
 A control channel sends its radios to a traffic channel with a message that also
@@ -197,7 +204,8 @@ stored message, and tests check that. The traffic channel is then only looked at
 like any other: how full its slots are and whether they are flagged encrypted.
 
 TETRA messages that are encrypted themselves say nothing here, so a network with
-air interface encryption shows its cells but few or no channels handed out.
+air interface encryption shows its cells but few or no channels handed out. A
+TETRAPOL message that hands out a channel also says whether the call is encrypted.
 
 ## History over days
 
@@ -215,7 +223,8 @@ site. A blank means that no radio listened, which says nothing about the site.
 * **busiest from** names the hour of the day with the highest load, averaged over the
   chosen days.
 
-The box writes this by itself, whenever a TETRA, DMR or network watch job runs. One row
+The box writes this by itself, whenever a TETRA, DMR or network watch job runs, for
+TETRAPOL too. One row
 per channel and hour goes into `networks.db` beside the
 [message store](../sdrbox/README.md#how-large-it-may-get), some minutes after the hour
 ended. At the first start it reads back the last seven days from the messages. It
@@ -233,9 +242,9 @@ control channel is heard looks emptier than it is.
 
 A TETRA main carrier states its own frequency. That gives each radio's clock error,
 and the same radio's DMR channels are corrected with it. Results of two radios
-that lie less than 6.25 kHz (TETRA) or 4.5 kHz (DMR) apart are one channel. A radio
-that never hears TETRA needs its `ppm` set (`sdrbox calibrate`), else its DMR
-channels may show up a few kHz off, as rows of their own.
+that lie less than 6.25 kHz (TETRA) or 4.5 kHz (DMR and TETRAPOL) apart are one channel. A
+radio that never hears TETRA needs its `ppm` set (`sdrbox calibrate`), else its DMR and
+TETRAPOL channels may show up a few kHz off, as rows of their own.
 
 ## The job on one radio
 
@@ -245,6 +254,7 @@ The box runs this for you. It also works by hand, without the dashboard:
 python3 -m sdrdsp netwatch demo                                   # self-test, no radio
 python3 -m sdrdsp netwatch rtlsdr --slice tetra:424M --slice dmr:438.8M
 python3 -m sdrdsp netwatch airspy --slice tetra+dmr:460M --search tetra+dmr:452M --dwell 10
+python3 -m sdrdsp netwatch airspy --slice tetrapol:391.2M --slice tetrapol:393.2M
 ```
 
 A round visits every `--slice` and then one `--search` slice. Each 2.5 s block is
@@ -327,6 +337,9 @@ Bad input gets a 422, a start while the box transmits a 409.
   no plan, but [call timing](#dmr-channel-numbers) gave 10 of its 12 numbers a frequency. No
   number was contradicted. None could be compared with a source that is certain.
 
+TETRAPOL has not run in the watch on a live radio for hours yet, only its reader on real
+recordings: [tetrapol.md](tetrapol.md#how-far-it-is-proven).
+
 Still open: hours with more traffic, more than two real radios, a DMR number compared with
 the network's own plan, and the history over days. What to check is in
 [#416](https://github.com/fantuznet/SDR-revival/issues/416).
@@ -346,7 +359,7 @@ network yet ([#355](https://github.com/fantuznet/SDR-revival/issues/355)).
 | Project | Several radios | Difference |
 | --- | --- | --- |
 | [trunk-recorder](https://github.com/TrunkRecorder/trunk-recorder/blob/master/docs/CONFIGURE.md) | A list of `sources`, each with its own centre and rate; systems and control channels are configured | Records calls of P25, SmartNet and DMR systems |
-| [sdrtrunk](https://github.com/DSheirer/sdrtrunk/wiki/Tuners) | Tuners are a pool: a channel gets one that covers it, off the edges and the centre | Follows and plays calls, DMR and TETRA included, from control channels the user enters. A desktop application |
+| [sdrtrunk](https://github.com/DSheirer/sdrtrunk/wiki/Tuners) | Tuners are a pool: a channel gets one that covers it, off the edges and the centre | Follows and plays calls, DMR, TETRA and TETRAPOL included, from control channels the user enters. A desktop application |
 | [OP25](https://github.com/boatbod/op25) `multi_rx.py` | Several radios, or one wide one shared by several channels, set up in a JSON file | P25 first, some DMR. Plays voice |
 
 Ideas taken: keeping channels off the edges and the centre (sdrtrunk), and using
