@@ -285,7 +285,8 @@ window.sdrboxTable = (el, heads, rows) => {
 // (base.css, table.stack), so that nothing is cut off at the right edge. Every
 // table of a page gets this by itself, whichever way its panel draws it. Left as
 // they are: tables that fit, the ones with class="wide" (a chart in the form of a
-// table) and those without a row of headings on top.
+// table), those without a row of headings on top, and those that a page lays out
+// for a phone itself (the stations).
 (() => {
   const phone = matchMedia("(max-width: 600px)"), MOST = 12;  // columns base.css has a name for
   const sizes = new ResizeObserver((entries) => { for (const e of entries) check(e.target); });
@@ -298,6 +299,7 @@ window.sdrboxTable = (el, heads, rows) => {
       const tall = cells.length > 3 && [...table.rows].slice(1, 6).some((r) => r.offsetHeight > 96);
       const fits = !table.offsetWidth || (table.offsetWidth <= table.parentElement.clientWidth + 1 && !tall);
       if (fits || cells.length < 3 || cells.length > MOST || table.classList.contains("wide")) return;
+      if (table.rows.length < 2 || getComputedStyle(table.rows[1]).display !== "table-row") return;
       if (!cells.every((c) => c.tagName === "TH" && c.colSpan === 1) || table.querySelector("tr:not(:first-child) > th:not([colspan])")) return;
       table.classList.add("stack");
     }

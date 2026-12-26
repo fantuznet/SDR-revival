@@ -17,6 +17,8 @@
     #mode { grid-column: 2; grid-row: 1 / span 3; }
     main > #m-ctl { margin-top: -16px; }
   }
+  /* A tall screen has room for the whole page down to that button. */
+  @media (min-height: 830px) and (max-width: 680px) { main #dial { max-width: min(400px, 100svh - 548px); } }
   /* A phone held sideways: the meter on the left, the rose beside it. */
   @media (orientation: landscape) and (max-height: 500px) and (min-width: 600px) {
     main { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); grid-template-rows: auto auto 1fr; max-width: 900px; padding: 8px 12px; align-items: start; }

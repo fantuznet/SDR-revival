@@ -147,6 +147,8 @@ def test_every_page_fits_a_finger_and_a_phone(server):
             no_sideways_scroll(pg)
             look = pg.evaluate(PHONE_LOOK)
             assert look == {"low": [], "zoom": [], "wide": []}, path
+            # The stations have a layout of their own for a phone.
+            assert pg.locator("table.stations.stack").count() == 0, path
         browser.close()
 
 
@@ -185,7 +187,7 @@ def test_a_wide_table_becomes_blocks_on_a_phone(page):
     expect(made.locator("th").first).to_be_visible()
 
 
-@pytest.mark.parametrize("size", [(375, 553), (390, 664), (844, 390)])
+@pytest.mark.parametrize("size", [(375, 553), (390, 664), (390, 844), (844, 390)])
 def test_meter_rose_and_button_on_one_screen(page, server, size):
     """The Point page in one hand: a phone with its browser's bars leaves this much."""
     page.set_viewport_size({"width": size[0], "height": size[1]})
@@ -199,6 +201,10 @@ def test_meter_rose_and_button_on_one_screen(page, server, size):
     for part in ("#m-level", "#m-scale", "#d-bearing", "#dial", "#act"):
         box = page.locator(part).bounding_box()
         assert box["y"] >= 0 and box["y"] + box["height"] <= size[1], (part, box)
+    if size[1] > 800:  # a tall phone shows them without scrolling
+        assert page.evaluate(
+            "() => scrollTo(0, 0) || document.querySelector('#act').getBoundingClientRect().bottom <= innerHeight"
+        )
     # Nothing covers the rose or the reading over it.
     assert (
         page.evaluate(

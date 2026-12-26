@@ -21,7 +21,7 @@
     <div class="small" id="ab-notes"></div>
     <div style="display:grid;gap:12px;grid-template-columns:repeat(auto-fit,minmax(min(100%,560px),1fr));align-items:start;margin-top:8px">
       <div style="overflow:auto"><table id="ab-table" style="white-space:nowrap"></table>
-        <div class="row small" style="margin-top:6px"><button id="ab-reset" title="Start counting again, e.g. after changing an antenna">Reset comparison</button><span class="muted" id="ab-since"></span></div>
+        <div class="row small" style="margin-top:6px"><button id="ab-reset" style="flex:none" title="Start counting again, e.g. after changing an antenna">Reset comparison</button><span class="muted" id="ab-since"></span></div>
       </div>
       <figure style="margin:0">
         <svg id="ab-polar" viewBox="-190 -190 380 380" role="img" aria-label="Furthest aircraft position per direction, per receiver" style="width:100%;max-width:380px;display:block;margin:auto"></svg>

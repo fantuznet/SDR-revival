@@ -12,7 +12,9 @@
   main { padding: 20px 24px; display: grid; gap: 20px; grid-template-columns: minmax(0, 2fr) minmax(280px, 1fr); }
   @media (max-width: 900px) { main { grid-template-columns: minmax(0, 1fr); padding: 12px; } }
   #overview > .card, #hw-card .cols > div { overflow-x: auto; }
-  #health td:last-child { overflow-wrap: anywhere; }
+  /* Serial numbers and errors are long words: they break, beside the dot and not under it. */
+  #health td:last-child { overflow-wrap: anywhere; position: relative; padding-left: 14px; }
+  #health td:last-child > .dot:first-child { position: absolute; left: 0; top: 12px; }
   #gn-card input[type=range] { min-width: 0; }
   #devices .card { overflow-wrap: anywhere; }
   /* A page with nothing in the side column uses the whole width. */

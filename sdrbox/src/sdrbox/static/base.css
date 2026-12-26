@@ -26,7 +26,8 @@
 /* Night: red light only, for eyes that are used to the dark. The two layers
    over the page do that to everything on it, maps, pictures and waterfalls
    too: the first takes the colours away, the second lets only red through. So
-   the colours here are greys, and what is bright here is bright red. State is
+   the colours here are greys, and what is bright here is bright red. They reach
+   past the screen, for phones that draw the page under their own bars. State is
    told by shape as well (the dots below), because green and red look the same. */
 :root[data-theme="night"] {
   color-scheme: dark; background: #000; scrollbar-color: #600 #000;
@@ -34,7 +35,7 @@
   --ok: #b4b4b4; --warn: #fff; --fail: #fff; --idle: #5c5c5c; --accent: #e4e4e4;
   --fill: #4a4a4a; --fill-danger: #6a6a6a; --on-fill: #fff;
 }
-:root[data-theme="night"]::before, :root[data-theme="night"]::after { content: ""; position: fixed; inset: 0; pointer-events: none; z-index: 2147483646; }
+:root[data-theme="night"]::before, :root[data-theme="night"]::after { content: ""; position: fixed; inset: -200px 0; pointer-events: none; z-index: 2147483646; }
 :root[data-theme="night"]::before { -webkit-backdrop-filter: grayscale(1); backdrop-filter: grayscale(1); }
 :root[data-theme="night"]::after { z-index: 2147483647; background: #f00; mix-blend-mode: multiply; }
 /* A dialog lies above those layers: theme.js brings a filter that does the same for it. */
