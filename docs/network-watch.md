@@ -199,17 +199,22 @@ Bad input gets a 422, a start while the box transmits a 409.
 
 * TETRA with an Airspy R2 and a HackRF One, 65 minutes: five networks within the
   first minute, 22 cells, 11 channels heard directly. The HackRF stayed on the
-  control channels, the Airspy visited and searched. The plan settled after 27
-  minutes, and a channel that both heard was one row. Main carriers were busy in
+  control channels, the Airspy visited and searched, and a channel that both
+  heard was one row. Both kept the part they had at the start, because a
+  running program did not take a new plan ([#396](https://github.com/fantuznet/SDR-revival/issues/396), fixed since). Main carriers were busy in
   46 % of the looks within 30 seconds of handing out a slot of their own, and in 0.8 % at other
   times. An i5-3470 was 38 % busy on average.
 * DMR with the Airspy searching, 40 minutes: one Tier III network with five sites,
   and 19 other channels. Its channels handed out could not be checked, because no
   site sent its channel plan.
 * When the HackRF got another job, the watch went on without it.
+* With that fixed, 52 minutes on the same two radios: three new plans in the
+  first 13 minutes, and both programs had their new part within 10 seconds. A
+  scheduled run took the Airspy for two minutes, the HackRF took over its work, and
+  the Airspy was back in the watch within 10 seconds of the end.
 
-Still open: hours with more traffic, more than two real radios, and the DMR
-channel numbers.
+Still open: hours with more traffic, whether the plan settles over hours, more
+than two real radios, and the DMR channel numbers.
 
 **On made-up networks**, in the automatic tests: the planner with radios of every
 kind, and the whole chain with the real decoders on three simulated radios with
