@@ -38,6 +38,8 @@ def _sighting(ch: dict, when: float, station: str) -> dict:
         "trunking": ch.get("trunking"),
         "neighbours": {(n["model"], n["net"], n["site"]): n for n in ch.get("neighbours") or []},
         "plan": {c["channel"]: c["frequency_hz"] for c in ch.get("channel_plan") or []},
+        "granted": {g["channel"]: g["times"] for g in ch.get("granted") or []},
+        "radios": {station: {"last": when, "level_db": ch["level_db"], "heard": 1}},
         "makers": list(ch["makers"]),
         "encryption": ch["encryption"],
         "calls": {slot: use for slot, use in calls.items() if use},
@@ -69,6 +71,8 @@ def _merge(a: dict, b: dict) -> dict:
         **out,
         "neighbours": {**old["neighbours"], **new["neighbours"]},
         "plan": dict(list(plan.items())[-MAX_PLAN:]),
+        "granted": monitors.merge_counts(old["granted"], new["granted"]),
+        "radios": monitors.merge_radios(old["radios"], new["radios"]),
         "type": max(old["type"], new["type"], key=TYPES.index),
         "control_channel": old["control_channel"] or new["control_channel"],
         "makers": sorted({*old["makers"], *new["makers"]}),
@@ -143,7 +147,7 @@ class Heard(monitors.Heard):
         found = super().read(store, hours, now)
         rows = found.pop("rows")
         rows.sort(key=lambda r: r["frequency_hz"])
-        inner = ("anchor", "neighbours", "plan")
+        inner = ("anchor", "neighbours", "plan", "granted", "radios")
         channels = [{k: v for k, v in r.items() if k not in inner} for r in rows]
         for ch in channels:
             ch["calls"] = {
@@ -151,3 +155,7 @@ class Heard(monitors.Heard):
                 for slot, use in sorted(ch["calls"].items())
             }
         return {**found, "channels": channels, "networks": networks(rows)}
+
+
+def reader(manager: Any) -> Heard:
+    return monitors.shared(manager, "dmr", Heard)

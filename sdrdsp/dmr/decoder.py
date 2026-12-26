@@ -9,7 +9,8 @@ The sync check in `receiver` proves that a channel is DMR. This follows the
 * control blocks, voice headers and embedded link control say who made the
   equipment and whether a call is flagged as encrypted;
 * announcements of a Tier III control channel name the neighbour sites and
-  the frequencies behind the network's channel numbers.
+  the frequencies behind the network's channel numbers, and its grants say
+  which of these channels it uses.
 
 Speech frames, user data and addresses are never extracted (see `link`).
 """
@@ -117,6 +118,7 @@ class _Reading:
         self.trunking: Counter = Counter()
         self.neighbours: dict = {}  # (announcing system, system) -> Neighbour, newest
         self.plan: dict = {}  # (announcing system, channel) -> (downlink, uplink), newest
+        self.granted: Counter = Counter()  # channel number -> grants
         self.use = [Counter(), Counter()]
         self.privacy = [Counter(), Counter()]  # voice link control: False clear, True flagged
         self.numbered = 0
@@ -160,6 +162,8 @@ def _note_control(block: np.ndarray, r: _Reading) -> dict:
     r.makers[c["fid"]] += 1
     if c["trunking"]:
         r.trunking[c["trunking"]] += 1
+    if c.get("granted"):
+        r.granted[c["granted"]] += 1
     if "system" in c:
         r.systems[c["system"]] += 2  # a 16-bit check, against 8 in the Short LC
     if "neighbour" in c and len(r.neighbours) < MAX_NEIGHBOURS:
@@ -300,6 +304,10 @@ def _layout(own: link.SystemCode, r: _Reading) -> dict:
             {"channel": channel, "frequency_hz": down, "uplink_hz": up}
             for channel, (down, up) in sorted(plan.items())
         ],
+        "granted": [
+            {"channel": channel, "times": n, "frequency_hz": plan.get(channel, (None,))[0]}
+            for channel, n in sorted(r.granted.items())[:MAX_PLAN]
+        ],
     }
 
 
@@ -323,6 +331,7 @@ def _describe(mode: str, hits: list, r: _Reading) -> dict:
         "control_channel": False,
         "neighbours": [],
         "channel_plan": [],
+        "granted": [],
         "trunking": None,
         "makers": sorted({m for fid in r.makers if (m := link.manufacturer(fid))}),
         "control": dict(r.control),

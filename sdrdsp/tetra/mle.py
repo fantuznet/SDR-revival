@@ -6,14 +6,18 @@ that is addressed to everybody. Each neighbour comes with its cell number,
 main carrier, location area and load, so one receiver sees the layout of
 the network. This module builds that message (for test signals) and reads it.
 
-Nothing else is opened. A PDU to any other address, or with an encryption
-mode other than clear, is stepped over by its length. ETSI EN 300 392-2
+Nothing else is opened. Of a clear PDU to any other address only one field is
+read: the carrier it sends the radios to, if it has a channel allocation. The
+address in front of it is stepped over, so the count says which carriers the
+cell hands out and never to whom. With an encryption mode other than clear
+the allocation is encrypted too, and the whole PDU is skipped. ETSI EN 300 392-2
 clauses 18.4.1.4.1, 18.5.17, 21.2.2 and 21.4.3; the layout was compared
 with osmo-tetra, osmo-tetra-sq5bpf and tetra-bluestation.
 """
 
 from __future__ import annotations
 
+from collections import Counter
 from collections.abc import Iterable
 from dataclasses import dataclass, field
 
@@ -217,13 +221,22 @@ def fragments(body: list[int], n: int) -> list[list[int]]:
     return [*out, _padded(_whole_octets(end), n)]
 
 
-def _skip_allocation(r: Reader) -> None:
-    """Step over a channel allocation (21.5.2)."""
+def allocation(carrier: int, band: int | None = None, offset: int = 0) -> list[int]:
+    """A channel allocation (21.5.2) that sends radios to all four slots of a carrier."""
+    b = put(0, 2) + put(0xF, 4) + put(3, 2) + [0, 0] + put(carrier, 12)
+    b += [0] if band is None else [1, *put(band, 4), *put(offset, 2), *put(0, 4)]
+    return [*b, *put(1, 2)]  # no monitoring pattern
+
+
+def read_allocation(r: Reader) -> tuple[int, int | None, int]:
+    """(carrier, band, offset) of a channel allocation; band None: as in the cell itself."""
     r.take(6)
     updown = r.take(2)
-    r.take(14)
+    r.take(2)
+    carrier, band, offset = r.take(12), None, 0
     if r.take(1):
-        r.take(10)
+        band, offset = r.take(4), r.take(2)
+        r.take(4)
     if r.take(2) == 0:
         r.take(2)
     if updown == 0:  # augmented
@@ -235,6 +248,7 @@ def _skip_allocation(r: Reader) -> None:
             if r.take(1):
                 r.take(16)
         r.take(1)
+    return carrier, band, offset
 
 
 def _without_fill(bits: list[int], filled: int) -> list[int]:
@@ -257,6 +271,7 @@ class Assembler:
 
     def __init__(self):
         self.pending: dict[int, _Pending] = {}  # by timeslot
+        self.granted: Counter = Counter()  # carriers the cell sent radios to
 
     def push(self, tn: int, slot: int, block: Iterable[int] | None) -> list[Broadcast]:
         """One decoded block (None: unreadable) of timeslot tn, `slot` slots after the start."""
@@ -298,8 +313,7 @@ class Assembler:
             pos += length * 8
         return out
 
-    @staticmethod
-    def _resource(r: Reader) -> tuple[int, list[int] | None, int]:
+    def _resource(self, r: Reader) -> tuple[int, list[int] | None, int]:
         """(length, the rest of the block if the PDU is clear and for everybody, fill bits)."""
         filled = r.take(1)
         r.take(1)
@@ -308,15 +322,20 @@ class Assembler:
         length, to = r.take(6), r.take(3)
         if to == 0:
             return 0, None, 0  # null PDU: nothing follows
-        if encryption or to not in _SSI_TYPES or r.take(24) != EVERYBODY:
+        if encryption:
             return length, None, 0
-        r.take(_ADDRESS_BITS[to] - 24)
-        for width in (4, 8):  # power control, slot grant
+        after = r.pos + _ADDRESS_BITS[to]
+        everybody = to in _SSI_TYPES and r.take(24) == EVERYBODY
+        r.pos = after
+        try:
+            for width in (4, 8):  # power control, slot grant
+                if r.take(1):
+                    r.take(width)
             if r.take(1):
-                r.take(width)
-        if r.take(1):
-            _skip_allocation(r)
-        return length, [int(b) for b in r.bits[r.pos :]], filled
+                self.granted[read_allocation(r)] += 1
+        except ValueError:  # shorter than its fields: the next PDU may be whole
+            return length, None, 0
+        return length, [int(b) for b in r.bits[r.pos :]] if everybody else None, filled
 
     def _fragment(self, r: Reader, tn: int, bits: list[int], out: list[list[int]]) -> int:
         """Take a fragment in; its length in octets, or 0 when it fills the block."""
@@ -330,7 +349,7 @@ class Assembler:
                 if r.take(1):
                     r.take(8)
                 if r.take(1):
-                    _skip_allocation(r)
+                    self.granted[read_allocation(r)] += 1
         if had:
             had.bits += _without_fill(bits[r.pos : length * 8 or None], filled)
             if last or len(had.bits) > MAX_SDU_BITS:

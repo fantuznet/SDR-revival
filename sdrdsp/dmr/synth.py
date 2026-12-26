@@ -44,6 +44,7 @@ class Channel:
     level_db: float = 0.0
     neighbours: tuple[tuple[link.SystemCode, int], ...] = ()  # other sites and their channel
     plan: tuple[tuple[int, int], ...] = ()  # channel number and downlink frequency
+    grants: tuple[int, ...] = ()  # channels a control channel sends its radios to
     trunking: str | None = None  # a vendor system instead of Tier III
 
     def __post_init__(self):
@@ -97,6 +98,10 @@ def _control_blocks(ch: Channel, r: np.random.Generator) -> list[np.ndarray]:
 
     for system, channel in ch.neighbours:
         block = announcement(link.ADJACENT_SITE, system.bits(), 0b11 << 22 | channel)
+        out.append(_data_burst(link.CSBK, _checked(block, "csbk"), ch))
+    for channel in ch.grants:
+        block = r.integers(0, 2, 80).astype(np.uint8)
+        block[:28] = coding.int_bits(((1 << 7 | 49) << 8) << 12 | channel, 28)
         out.append(_data_burst(link.CSBK, _checked(block, "csbk"), ch))
     for channel, down in ch.plan:
         block = announcement(link.CHANNEL_FREQUENCY, 0, link.FOLLOWS)

@@ -11,7 +11,8 @@ fly as DMO..., hex addresses start with f0 (not given to any country), call
 signs start with Q (never allocated), the TETRA networks have the test
 country code 901, places are around the box's made-up position. The TETRA,
 DMR, FM and balloon results are what the experiments decode from their own
-synthetic signals (`sdrdsp invent demo NAME`).
+synthetic signals (`sdrdsp invent demo NAME`); the networks heard by two radios
+together are the made-up ones of the demo mode (sdrbox/netdemo.py).
 """
 
 from __future__ import annotations
@@ -246,6 +247,20 @@ def monitors(now: float) -> list[tuple]:
     return rows
 
 
+def networks(now: float) -> list[tuple]:
+    """Two radios that watched the demo's DMR and TETRA networks together in the last hours."""
+    from sdrbox import netdemo
+
+    slices = ["tetra:420M", "tetra:422.5M", "tetra:425M", "tetra:428M", "dmr:438.8M"]
+    rows = []
+    for device in ("nesdr", "hackrf"):
+        heard = (line for line in netdemo.lines(device, {"slices": slices, "dwell": 2.5}) if line)
+        for k in range(8 * len(slices)):
+            t = now - 900 - k * 600
+            rows.append((f"netwatch@{device}", {**next(heard), "t": t}, t, None))
+    return rows
+
+
 def _wspr_log(now: float, r: random.Random) -> str:
     lines = []
     for k in range(40):
@@ -379,6 +394,7 @@ def seed(folder: Path, data_dir: Path, now: float | None = None) -> dict:
     now = time.time() if now is None else now
     r = random.Random(20)
     rows = aircraft(now, r) + ships(now, r) + sensors(now, r) + pages(now) + monitors(now)
+    rows += networks(now)
     rows.sort(key=lambda x: x[2])
     store = Store(folder / "messages.db")
     try:

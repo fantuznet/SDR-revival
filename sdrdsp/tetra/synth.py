@@ -4,7 +4,8 @@ The generator builds real downlink timing (slots, frames, multiframes),
 synchronisation bursts with the network identity and SYSINFO, and normal
 bursts carrying either signalling (MAC-RESOURCE PDUs, a chosen share of
 them flagged encrypted, plus null PDUs) or random bits marked as traffic.
-A cell with neighbours announces them once per multiframe.
+A cell with neighbours announces them once per multiframe, and one with
+`assigns` sends its (made-up) radios to those carriers.
 Its bit stream can also be written one byte per bit, the input format of
 osmo-tetra's `tetra-rx`, which CI uses to check this encoder against an
 independent decoder.
@@ -51,9 +52,11 @@ class Cell:
     busy_share: float = 0.5  # control slots with a PDU rather than a null PDU
     security: mac.Security | None = None  # of a cell that offers encryption
     neighbours: list[mle.Neighbour] = field(default_factory=list)
+    main_hz: float | None = None  # the cell's main carrier, if this is another of its carriers
+    assigns: tuple[float, ...] = ()  # carriers it sends radios to, in turn
 
     def sysinfo(self, hyperframe: int = 0, extended: bool = False) -> mac.SysInfo:
-        band, carrier, offset = mac.carrier_fields(self.dl_hz)
+        band, carrier, offset = mac.carrier_fields(self.main_hz or self.dl_hz)
         services = list(self.services)
         if (self.encrypted_share > 0 or self.security) and mac.AIR_ENCRYPTION not in services:
             services.append(mac.AIR_ENCRYPTION)
@@ -75,12 +78,17 @@ class Cell:
         )
 
 
-def _resource_pdu(r: np.random.Generator, enc: int) -> list[int]:
+def _resource_pdu(r: np.random.Generator, enc: int, to_hz: float | None = None) -> list[int]:
     n = coding.SCH_F.n_type1
     body = mac.resource_header(enc, length_ind=33, address_type=1)
     body[2] = 1  # fill bits follow the 33 octets
     body += [int(b) for b in r.integers(0, 2, 24)]  # made-up address
-    body += [0, 0, 0]  # no power control, no slot grant, no channel allocation
+    body += [0, 0]  # no power control, no slot grant
+    if to_hz and not enc:
+        band, carrier, offset = mac.carrier_fields(to_hz)
+        body += [1, *mle.allocation(carrier, band, offset)]
+    else:
+        body += [0]  # no channel allocation
     body += [int(b) for b in r.integers(0, 2, 33 * 8 - len(body))]
     body += [1]
     return body + [0] * (n - len(body))
@@ -93,6 +101,7 @@ def slot_bits(cell: Cell, seconds: float, seed: int | None = 1, start_mn: int = 
     net = coding.scramble_seed(cell.mcc, cell.mnc, cell.colour)
     out = np.empty(n_slots * phy.SLOT_BITS, np.uint8)
     tn, fn, mn = 1, 1, start_mn
+    pdus = 0
     near = []  # the neighbour cells, on timeslot 1 from frame 1 on
     if cell.neighbours:
         near = mle.fragments(mle.sdu(mle.Broadcast(neighbours=cell.neighbours)), 268)
@@ -123,7 +132,9 @@ def slot_bits(cell: Cell, seconds: float, seed: int | None = 1, start_mn: int = 
         else:
             if r.random() < cell.busy_share:
                 enc = int(r.integers(1, 4)) if r.random() < cell.encrypted_share else 0
-                pdu = _resource_pdu(r, enc)
+                to_hz = cell.assigns[pdus % len(cell.assigns)] if cell.assigns else None
+                pdu = _resource_pdu(r, enc, to_hz)
+                pdus += 1
             else:
                 pdu = mac.null_pdu_bits(coding.SCH_F.n_type1)
             blk = coding.SCH_F.encode(np.array(pdu, np.uint8), net)
@@ -188,8 +199,7 @@ def scene(
     """Several carriers in one wideband recording: [(cell, level dB)], noise once.
 
     snr_db is that of a 0 dB carrier; a cell at -10 dB is 10 dB weaker.
-    A cell with traffic_share 1.0 and no sync bursts is not possible here:
-    every generated carrier is a main carrier.
+    Every carrier sends sync bursts, a traffic carrier (`main_hz` set) too.
     """
     if not cells:
         raise ValueError("a scene needs at least one cell")

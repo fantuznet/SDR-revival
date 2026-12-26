@@ -10,6 +10,7 @@ Budgets: MAX_SECONDS and MAX_SAMPLES of the recording, MAX_CHANNELS signals
 
 from __future__ import annotations
 
+from collections import Counter
 from pathlib import Path
 
 from .. import iqscan
@@ -37,7 +38,7 @@ def _group(channels: list[dict]) -> list[dict]:
         net = nets.setdefault(
             (code["model"], code["net"]),
             {"model": code["model"], "net": code["net"], "sites": set(), "channels": [],
-             "control_channels": [], "neighbours": {}, "plan": {}},
+             "control_channels": [], "neighbours": {}, "plan": {}, "granted": Counter()},
         )  # fmt: skip
         net["sites"].add(code["site"])
         net["channels"].append(ch["frequency_hz"])
@@ -45,6 +46,7 @@ def _group(channels: list[dict]) -> list[dict]:
             net["control_channels"].append(ch["frequency_hz"])
         net["neighbours"] |= {(n["model"], n["net"], n["site"]): n for n in ch["neighbours"]}
         net["plan"] |= {c["channel"]: c["frequency_hz"] for c in ch["channel_plan"]}
+        net["granted"].update({g["channel"]: g["times"] for g in ch["granted"]})
     out = []
     for _, net in sorted(nets.items()):
         plan = net.pop("plan")
@@ -52,7 +54,11 @@ def _group(channels: list[dict]) -> list[dict]:
             {**n, "frequency_hz": plan.get(n["channel"]), "heard": where in heard}
             for where, n in sorted(net["neighbours"].items())
         ]
-        out.append({**net, "sites": sorted(net["sites"]), "neighbours": near})
+        granted = [
+            {"channel": channel, "times": n, "frequency_hz": plan.get(channel)}
+            for channel, n in sorted(net["granted"].items())
+        ]
+        out.append({**net, "sites": sorted(net["sites"]), "neighbours": near, "granted": granted})
     return out
 
 

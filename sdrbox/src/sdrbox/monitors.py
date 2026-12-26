@@ -9,23 +9,51 @@ from __future__ import annotations
 
 import logging
 import threading
-from collections.abc import Callable, Iterable
+from collections import OrderedDict
+from collections.abc import Callable, Iterable, Iterator
 from dataclasses import replace
 from typing import Any
 
+from . import netplan
+
 log = logging.getLogger(__name__)
 
-MAX_EVENTS = 10_000  # stored results read per hour, newest first
+MAX_EVENTS = 10_000  # stored results read per period, newest first
 MAX_HOURS = 24 * 7
-SETTLE_S = 60  # results may reach the store a moment after the hour ends
+HOUR_S = 3600
+PART_S = 300  # an hour that is not over (or partly too old) is read in parts
+PARTS_KEPT = 96
+SETTLE_S = 60  # results may reach the store a moment after the period ends
+MAX_SLICES = 500  # slices remembered per period, over all stations
+MAX_STATIONS = 50  # stations named per channel
+
+
+def merge_radios(old: dict[str, dict], new: dict[str, dict]) -> dict[str, dict]:
+    """Which stations heard a channel: the newest level of each, all times added up."""
+    out = dict(old)
+    for station, r in new.items():
+        if had := out.get(station):
+            newest = r if r["last"] >= had["last"] else had
+            out[station] = {**newest, "heard": had["heard"] + r["heard"]}
+        elif len(out) < MAX_STATIONS:
+            out[station] = r
+    return out
+
+
+def merge_counts(old: dict, new: dict, limit: int = 200) -> dict:
+    out = dict(old)
+    for key, times in new.items():
+        if key in out or len(out) < limit:
+            out[key] = out.get(key, 0) + times
+    return out
 
 
 class Heard:
     """Channels a monitor heard in the last hours, from the message store.
 
-    A radio stores a result every few seconds, so a day holds tens of
-    thousands. They are read one clock hour at a time, and a finished hour
-    is read only once.
+    A radio stores a result every few seconds, so a day with several radios
+    holds a hundred thousand. They are read one clock hour at a time, the
+    running hour five minutes at a time, and what is finished only once.
 
     `sightings(result, time, station)` gives the rows of one result, and
     `add(table, row)` merges a row into a table (False when it is full).
@@ -40,11 +68,12 @@ class Heard:
         self.name, self._sightings, self._add = name, sightings, add
         self._lock = threading.Lock()
         self._done: dict[int, dict] = {}  # finished clock hours
+        self._parts: OrderedDict[int, dict] = OrderedDict()  # finished parts of others
 
     def _fold(self, found: dict) -> dict:
-        """Stored results of one period: channels, scans, the newest word of each station."""
+        """Stored results of one period: channels, slices, the newest word of each station."""
         rows: dict[int, dict] = {}
-        out = {"scans": 0, "capped": found["total"] > len(found["items"]), "latest": {}}
+        out = {"scans": 0, "capped": found["total"] > len(found["items"]), "latest": {}, "seen": {}}
         latest = out["latest"]
         for m in found["items"]:
             d = m["data"]
@@ -61,6 +90,7 @@ class Heard:
                 half = d["rate"] / 2
                 heard = {"time": when, "low_hz": d["freq"] - half, "high_hz": d["freq"] + half}
                 latest.setdefault(station, heard)
+                self._see(out["seen"], {(station, round(d["freq"])): {**heard, "scans": 1}})
                 for row in self._sightings(result, when, station):
                     out["capped"] |= not self._add(rows, row)
             except (KeyError, TypeError, ValueError, AttributeError):
@@ -68,34 +98,87 @@ class Heard:
         out["rows"] = list(rows.values())
         return out
 
-    def _hour(self, store: Any, hour: int, since: float, now: float) -> dict:
-        whole = since <= hour * 3600 and now >= (hour + 1) * 3600 + SETTLE_S
-        if whole and hour in self._done:
-            return self._done[hour]
-        start = max(since, hour * 3600)
-        part = self._fold(
-            store.search(kind="other", since=start, until=(hour + 1) * 3600, limit=MAX_EVENTS)
-        )
-        if whole:
-            self._done[hour] = part
+    @staticmethod
+    def _see(seen: dict, more: dict) -> None:
+        """Slices that stations listened to: when last, and how often."""
+        for key, s in more.items():
+            if had := seen.get(key):
+                newest = s if s["time"] >= had["time"] else had
+                seen[key] = {**newest, "scans": had["scans"] + s["scans"]}
+            elif len(seen) < MAX_SLICES:
+                seen[key] = s
+
+    def _join(self, parts: Iterable[dict]) -> dict:
+        """Several periods as one, the newest given first."""
+        rows: dict[int, dict] = {}
+        out = {"scans": 0, "capped": False, "latest": {}, "seen": {}}
+        for part in parts:
+            out["scans"] += part["scans"]
+            out["capped"] |= part["capped"]
+            for station, word in part["latest"].items():
+                out["latest"].setdefault(station, word)
+            self._see(out["seen"], part["seen"])
+            for row in part["rows"]:
+                out["capped"] |= not self._add(rows, row)
+        return {**out, "rows": list(rows.values())}
+
+    def _period(self, store: Any, start: float, end: float) -> dict:
+        found = store.search(kind="other", since=start, until=end, limit=MAX_EVENTS)
+        return self._fold(found)
+
+    def _hour(self, store: Any, start: int) -> dict:
+        """A finished clock hour. One too busy for a single read is read in parts."""
+        whole = self._period(store, start, start + HOUR_S)
+        if not whole["capped"]:
+            return whole
+        ends = range(start + HOUR_S, start, -PART_S)
+        return self._join(self._period(store, end - PART_S, end) for end in ends)
+
+    def _part(self, store: Any, start: int, since: float, now: float) -> dict:
+        """A part of an hour that is not over, or that began before `since`."""
+        if start in self._parts:
+            self._parts.move_to_end(start)
+            return self._parts[start]
+        part = self._period(store, max(since, start), start + PART_S)
+        if since <= start and now >= start + PART_S + SETTLE_S:
+            self._parts[start] = part
+            if len(self._parts) > PARTS_KEPT:
+                self._parts.popitem(last=False)
         return part
 
-    def read(self, store: Any, hours: float, now: float) -> dict:
-        since = now - min(hours, MAX_HOURS) * 3600
-        rows: dict[int, dict] = {}
-        scans, capped, latest = 0, False, {}
+    def _periods(self, store: Any, since: float, now: float) -> Iterator[dict]:
+        newest = int(now // HOUR_S)
+        self._done = {h: p for h, p in self._done.items() if h >= newest - MAX_HOURS - 1}
+        for hour in range(newest, int(since // HOUR_S) - 1, -1):
+            start = hour * HOUR_S
+            if since <= start and now >= start + HOUR_S + SETTLE_S:
+                if hour not in self._done:
+                    self._done[hour] = self._hour(store, start)
+                yield self._done[hour]
+                continue
+            for at in range(start + HOUR_S - PART_S, start - PART_S, -PART_S):
+                if at <= now and at + PART_S > since:
+                    yield self._part(store, at, since, now)
+
+    def raw(self, store: Any, hours: float, now: float) -> dict:
+        """Channels as merged rows, and the slices every station listened to."""
         with self._lock:
-            newest = int(now // 3600)
-            self._done = {h: p for h, p in self._done.items() if h >= newest - MAX_HOURS - 1}
-            for hour in range(newest, int(since // 3600) - 1, -1):
-                part = self._hour(store, hour, since, now)
-                scans += part["scans"]
-                capped |= part["capped"]
-                for station, word in part["latest"].items():
-                    latest.setdefault(station, word)
-                for row in part["rows"]:
-                    capped |= not self._add(rows, row)
-        return {"scans": scans, "capped": capped, "latest": latest, "rows": list(rows.values())}
+            out = self._join(self._periods(store, now - min(hours, MAX_HOURS) * HOUR_S, now))
+        seen = [{"station": st, "freq": hz, **s} for (st, hz), s in out["seen"].items()]
+        return {**out, "seen": seen}
+
+    def read(self, store: Any, hours: float, now: float) -> dict:
+        found = self.raw(store, hours, now)
+        del found["seen"]
+        return found
+
+
+def shared(manager: Any, name: str, make: Callable[[], Heard]) -> Heard:
+    """One reader per system and box: the panels and the network watch read the same results."""
+    readers = manager.__dict__.setdefault("heard_by_system", {})
+    if name not in readers:
+        readers[name] = make()
+    return readers[name]
 
 
 def receivers(manager: Any, name: str) -> list[dict]:
@@ -127,17 +210,26 @@ def running(manager: Any, name: str, default_hz: float) -> list[dict]:
     out = []
     for station, st in stations.items():
         x = st.extra or {}
-        if st.run != "sdrdsp" or x.get("command") != "invent" or x.get("name") != name:
+        watch = st.run == "sdrdsp" and x.get("command") == "netwatch"  # both systems, many slices
+        if watch:
+            here = [s.hz for s in netplan.station_slices(x) if name in s.systems]
+            if not here:
+                continue
+            freq = here[0]
+        elif st.run != "sdrdsp" or x.get("command") != "invent" or x.get("name") != name:
             continue
+        else:
+            freq = st.freq or default_hz
         job = jobs.get(station)
         out.append(
             {
                 "station": station,
                 "device": st.device,
-                "freq": st.freq or default_hz,
+                "freq": freq,
                 "state": job.state if job else "stopped",
                 "since": job.started_at if job else None,
                 "quick": station not in manager.config.stations,
+                **({"watch": True} if watch else {}),
             }
         )
     return out
