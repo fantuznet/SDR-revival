@@ -141,11 +141,6 @@ def split(data: bytes) -> list[bytes]:
     return [data[i : i + BLOCK_OCTETS] for i in range(0, room, BLOCK_OCTETS)]
 
 
-def blocks(data: bytes) -> list[np.ndarray]:
-    """The 68 bits of every frame that together carry a message, for the generator."""
-    return frame_up(split(data))
-
-
 def frame_up(parts: list[bytes]) -> list[np.ndarray]:
     """Flag bits, content and the sum for blocks whose check octets are in place."""
     content = [np.unpackbits(np.frombuffer(p, np.uint8), bitorder="little") for p in parts]

@@ -1,9 +1,10 @@
 """What `sdrdsp netwatch` says about TETRAPOL in one block of samples: a short row per carrier.
 
 On a control channel `traffic_share` is the share of its signalling blocks that carry a message,
-on a traffic channel the share of the time somebody had it: at rest it only repeats a frame. Neighbours and channels handed
-out are numbers: the frequency behind a number is not in the published interface, and the
-dashboard works it out from where the channels are heard (sdrbox/tetrapol.py).
+on a traffic channel the share of the time somebody had it: at rest it only repeats a frame.
+Neighbours and channels handed out are numbers: the frequency behind a number is not in the
+published interface, and the dashboard works it out from where the channels are heard
+(sdrbox/tetrapol.py).
 """
 
 from __future__ import annotations

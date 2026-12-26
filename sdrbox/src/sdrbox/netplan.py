@@ -1,4 +1,4 @@
-"""Which radio watches what: DMR and TETRA networks divided between several radios.
+"""Which radio watches what: DMR, TETRA and TETRAPOL networks divided between several radios.
 
 A radio hears a slice of a band, a network is spread over many. So with two
 radios or more
@@ -17,7 +17,7 @@ another radio hears it. Nothing in here touches a radio: `plan` takes facts and
 gives slices, and sdrbox.netwatch starts the jobs.
 
 A slice is written like `sdrdsp netwatch` reads it: tetra:420M, dmr:438.8M,
-tetra+dmr:460M (sdrdsp/netwatch.py; a test keeps both the same).
+tetrapol:392M, tetra+dmr:460M (sdrdsp/netwatch.py; a test keeps both the same).
 """
 
 from __future__ import annotations
@@ -29,7 +29,7 @@ from typing import Any
 from . import dmr_numbers
 from .units import parse_hz
 
-SYSTEMS = ("tetra", "dmr")
+SYSTEMS = ("tetra", "dmr", "tetrapol")
 LIMITS_HZ = (30e6, 1e9)
 MAX_SLICES = 64  # per radio and sort, as in sdrdsp
 MAX_TARGETS = 400
@@ -76,7 +76,7 @@ def parse_slice(text: Any) -> Slice:
     except ValueError:
         raise PlanError(f"bad frequency in slice {str(text)[:60]!r}") from None
     if not LIMITS_HZ[0] <= hz <= LIMITS_HZ[1]:
-        raise PlanError(f"slice {text!s}: DMR and TETRA live between 30 MHz and 1 GHz")
+        raise PlanError(f"slice {text!s}: these networks live between 30 MHz and 1 GHz")
     return Slice(systems, hz)
 
 
@@ -124,12 +124,15 @@ class Band:
 
 
 # Base stations only: what the radios of a network send back is weak, short and
-# on other frequencies. 380-400 MHz is left out: here it is public safety.
+# on other frequencies. 380-400 MHz is public safety: TETRAPOL in Switzerland and France,
+# read like every other network for what it says about itself, and only when it is chosen.
 BANDS = (
     Band("tetra-420", "TETRA 420-431 MHz (base stations)", 420e6, 431e6, ("tetra",)),
     Band("tetra-460", "TETRA 460-470 MHz (base stations)", 460e6, 470e6, ("tetra",)),
     Band("tetra-915", "TETRA 915-921 MHz (base stations)", 915e6, 921e6, ("tetra",)),
     Band("tetra-410", "TETRA 410-420 MHz (few base stations)", 410e6, 420e6, ("tetra",)),
+    Band("tetrapol-390", "TETRAPOL 390-395 MHz (Polycom, INPT base stations)", 390e6, 395e6,
+         ("tetrapol",)),
     Band("dmr-70cm", "DMR amateur repeaters 438.2-439.4 MHz", 438.2e6, 439.425e6, ("dmr",)),
     Band("dmr-446", "DMR446, licence-free 446.0-446.2 MHz", 446e6, 446.2e6, ("dmr",)),
     Band("dmr-uhf", "DMR business 440-470 MHz", 440e6, 470e6, ("dmr",)),

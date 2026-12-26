@@ -1,4 +1,4 @@
-"""DMR and TETRA networks over days: which cells and sites were there, and how full they were.
+"""DMR, TETRA and TETRAPOL networks over days: which cells were there, and how full.
 
 The message store holds every result of the radios, hundreds of thousands a week,
 and drops the oldest when it is full. This keeps one row per channel and clock
@@ -11,7 +11,9 @@ silent has no row. The slices the radios listened to are kept too, so that
 "silent" and "nobody listened" stay two different things.
 
 Load is the share of time slots with a call or data in them: of four slots on a
-TETRA carrier, of two on a DMR channel. It is measured in looks of 2.5 seconds,
+TETRA carrier, of two on a DMR channel. A TETRAPOL channel has one: its load is the
+share of the time it was on the air, on a control channel the share of its signalling
+blocks with a message in them. It is measured in looks of 2.5 seconds,
 so it says more the longer a radio listened. Nothing here says who called.
 
     GET /api/netwatch/history?days=7
@@ -32,11 +34,12 @@ from pathlib import Path
 from typing import Any
 
 from . import monitors, networks
+from .netplan import SYSTEMS
 
 log = logging.getLogger(__name__)
 
 HOUR_S = monitors.HOUR_S
-SLOTS = {"tetra": 4, "dmr": 2}
+SLOTS = {"tetra": 4, "dmr": 2, "tetrapol": 1}
 MAX_DAYS = 400
 MAX_ROWS = 1_000_000  # of channels; the oldest days go first
 MAX_SLICES = 200  # per hour
@@ -306,13 +309,13 @@ class _Site:
         spans = [lives(c) for c in self.channels]
         first, last = min(a for a, _ in spans), max(b for _, b in spans)
         levels = [c.level for c in self.channels if c.level is not None]
-        site = self.channels[0].site
+        system, site = self.channels[0].system, self.channels[0].site
         loads = [x for x in self.load if x is not None]
         return {
-            "id": int(site) if site else None,
+            "id": (site if system == "tetrapol" else int(site)) if site else None,
             "frequency_hz": self.hz,
             "channels": len(self.channels),
-            "slots": len(self.channels) * SLOTS[self.channels[0].system],
+            "slots": len(self.channels) * SLOTS[system],
             "first": first * HOUR_S,
             "last": (last + 1) * HOUR_S,
             "level_db": round(max(levels), 1) if levels else None,
@@ -380,7 +383,7 @@ def answer(history: History, days: float, now: float) -> dict:
     for (system, network, _), channels in sorted(sites.items()):
         nets[system, network].append(_Site(channels, listened, where, clock, len(starts)))
     for (system, network), group in sorted(
-        nets.items(), key=lambda kv: (not kv[0][1], kv[0][0] != "tetra", kv[0][1])
+        nets.items(), key=lambda kv: (not kv[0][1], SYSTEMS.index(kv[0][0]), kv[0][1])
     ):
         views = [s.view(lives, state) for s in group]
         views.sort(key=lambda v: (v["id"] is None, v["id"]))
