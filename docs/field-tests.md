@@ -209,7 +209,7 @@ It takes a Leo Bodnar LBE-1418 on USB, with no radio on its outputs for the poin
 
 #### An Airspy loses its 10 MHz and gets it back
 
-[Issue 449](https://github.com/fantuznet/sdr-revival/issues/449) · 0 of 13 proven · Airspy R2 / Mini · [how it works](clock-reference.md)
+[Issue 449](https://github.com/fantuznet/sdr-revival/issues/449) · 0 of 13 proven · Airspy R2 / Mini · [how it works](clock-reference.md#when-the-10-mhz-goes-away)
 
 It takes an Airspy R2 on a 10 MHz clock, and a station that runs on it.
 
@@ -229,7 +229,7 @@ It takes an Airspy R2 on a 10 MHz clock, and a station that runs on it.
 
 #### Station check-up: noise, steady carriers and a leaking 10 MHz clock
 
-[Issue 453](https://github.com/fantuznet/sdr-revival/issues/453) · 0 of 8 proven · RTL-SDR, Airspy R2 / Mini or HackRF One · [how it works](station-health.md)
+[Issue 453](https://github.com/fantuznet/sdr-revival/issues/453) · 0 of 8 proven · RTL-SDR, Airspy R2 / Mini or HackRF One · [how it works](checkup.md)
 
 It takes an antenna, and for some points the 10 MHz clock with its cables.
 

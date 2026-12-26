@@ -253,7 +253,7 @@ tests:
     with: [airspy]
     page: spectrum
     panel: p-clock-reference
-    doc: clock-reference.md
+    doc: clock-reference.md#when-the-10-mhz-goes-away
     checks:
       - {id: noticed, line: "Take the 10 MHz away", text: "Without its 10 MHz the radio's card says within a minute that it does not answer and why, and so does the station's log."}
       - {id: alert, line: "The alert arrives", text: "The alert arrives, once."}
@@ -279,7 +279,8 @@ tests:
     note: It only receives, and one check takes about half a minute.
     with: [rtlsdr, airspy, hackrf]
     page: system
-    doc: station-health.md
+    panel: p-checkup
+    doc: checkup.md
     checks:
       - {id: stick, line: "sdrbox checkup <stick>", with: [rtlsdr], text: "A check at 1090 MHz runs through on an RTL-SDR, and two checks one after the other give the same noise within about 1 dB."}
       - {id: clock, line: "The same with the USB cable of the GPS clock", with: [rtlsdr], text: "The panel says that carriers sit on the multiples of 10 MHz when the GPS clock leaks. They are weaker with a short shielded USB cable, and gone when the clock has no power."}
