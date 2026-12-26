@@ -310,6 +310,16 @@ What counts: aircraft in the air, above the horizon of flat ground, there for at
 30 seconds, with a position no older than that. Each one counts once a minute. A share needs
 20 of those from 5 aircraft.
 
+**Without a position.** The comparison needs to know where the antenna is. If you have set no
+position (on the RF map, or `location:` in the stations file), the box works out roughly
+where it is, from the aircraft alone: each one says where it is, and its signal gets 6 dB
+weaker each time the distance doubles, so only some places fit all flights. That takes 25
+aircraft or more that fly some way while they are heard. The map then draws a dashed circle,
+and the antenna is somewhere in it. In 72 made-up trials, two thirds of them with a wall on one side, the circle always held the
+true place or the box said that it does not know yet. Its radius is 5 to 15 km, enough for a
+comparison, not for the terrain of the 3D map. Nothing of it is kept on the disk, and a
+position that you set always counts instead.
+
 What to keep in mind:
 
 - **It asks only when you start it**, and stops by itself. The question contains the

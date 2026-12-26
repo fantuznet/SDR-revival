@@ -17,7 +17,8 @@ cut one: [docs/releasing.md](docs/releasing.md).
   compare what the box hears with adsb.fi for as long as asked: missed aircraft, the share
   heard by direction and distance, what that says about the antenna, and the result before.
   It asks only when started, for a place given to 0.1°, and the decoder never gets the
-  answers ([docs/adsb.md](docs/adsb.md#what-the-antenna-misses),
+  answers. If no position is set, the box works out roughly where the antenna is, from the
+  aircraft it hears ([docs/adsb.md](docs/adsb.md#what-the-antenna-misses),
   [#426](https://github.com/fantuznet/SDR-revival/issues/426)).
 - **Point page (`/point`) for a directional antenna held by hand**, a Yagi for example, made
   for a phone outdoors ([docs/pointing.md](docs/pointing.md)):

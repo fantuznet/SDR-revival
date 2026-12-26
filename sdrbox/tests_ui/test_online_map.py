@@ -31,3 +31,31 @@ def test_missed_aircraft_on_the_map(page, server):
         page.screenshot(path=f"{folder}/online.png")
     key.get_by_text("Stop").click()
     expect(key.get_by_text("Compare 10 min")).to_be_visible()
+
+
+def test_without_a_position_it_says_what_it_works_with(page, server):
+    log_in(page)
+    about = {"aircraft": 11, "needs": 25}
+
+    def online(route):
+        said = route.fetch().json()
+        route.fulfill(json={**said, "place": "km" in about, "about": about})
+
+    def traffic(route):
+        route.fulfill(json={**route.fetch().json(), "home": None})
+
+    page.route("**/api/adsb/online", online)
+    page.route("**/api/map/traffic*", traffic)
+    page.route("**/api/location", lambda r: r.fulfill(json={"location": None, "stations": []}))
+    page.goto(server["url"] + "/map")
+    page.locator('[data-layer="online"]').check()
+    key = page.locator("#online-key")
+    expect(key).to_contain_text("from about 25 aircraft")
+    expect(key).to_contain_text("11 so far")
+    about = {"lat": 46.9, "lon": 7.4, "km": 8.0, "aircraft": 40}
+    page.reload()
+    expect(key).to_contain_text("From 40 aircraft the antenna is within about 8 km", timeout=15000)
+    expect(key.get_by_text("Compare 10 min")).to_be_visible()
+    if folder := os.environ.get("SHOTS"):
+        page.wait_for_timeout(1500)
+        page.screenshot(path=f"{folder}/about.png")
