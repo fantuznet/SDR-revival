@@ -319,7 +319,7 @@ def test_dashboard_replay_is_the_real_page(open_page):
     "page, shows",
     [
         ("index", {"#devices .card": 6, "#stations tr": 5}),
-        ("decode", {"#sn-grid > *": 8, "#tt-carriers tr": 4}),
+        ("decode", {"#sn-grid > *": 8, "#tt-carriers tr": 4, "#nw-nets tr": 8}),
         (
             "track",
             {"#fx-related *": 1, "#gd-catches tr": 5, "#tk-catches tr": 2, "#tk-table tr": 20},

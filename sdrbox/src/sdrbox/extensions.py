@@ -75,6 +75,8 @@ FEATURES: list[str] = [
     "sdrbox.pagers",
     "sdrbox.tetra",
     "sdrbox.dmr",
+    # after tetra and dmr: joins what both hear
+    "sdrbox.netwatch",
     "sdrbox.fmstations",
     "sdrbox.gpswatch",
     "sdrbox.kiosk",

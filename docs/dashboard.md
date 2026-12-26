@@ -22,7 +22,7 @@ the demo website is this page fed a recording of
 | Tab | Address | Panels |
 | --- | --- | --- |
 | **Overview** | `/` | Receivers (each radio's card and menu), Stations, Health, Decoded (newest decodes), [GNSS-SDR](gps.md#one-run-from-overview), Schedule, Automation ([recovery, rules, alerts](maintenance.md#recovery-stations-come-back-by-themselves)), OpenWebRX+ bridge |
-| **Decoders** | `/decode` | Message log, Pagers, [TETRA networks](tetra.md#dashboard), [DMR networks](dmr.md#dashboard), Sensors |
+| **Decoders** | `/decode` | Message log, Pagers, [TETRA networks](tetra.md#dashboard), [DMR networks](dmr.md#dashboard), [Networks across radios](network-watch.md), Sensors |
 | **Tracking** | `/track` | ADS-B receivers, GPS, TDOA (direction finding and hunting), Gadgets (signal hunter, bestiary), Tracks (senders over time and their links), Fox hunt ([tracks.md](tracks.md)), [GPS interference](#gps-interference-panel) |
 | **Spectrum & RF** | `/spectrum` | Live spectrum, RF map, Antenna survey, [3D reception map](reception-3d.md), [FM stations](#fm-stations-panel), Gain & sensitivity, Calibration, [Clock reference](clock-reference.md) |
 | **Ham radio** | `/ham` | Ham info (space weather, bands), WSPR and APRS, Callsign log |
@@ -589,6 +589,17 @@ what it hears over hours or days. **Find channels** reads a SigMF file,
 **Check one channel** looks at a single frequency in it, and **Run
 self-test** decodes a made-up band. No voice, messages or radio and
 talkgroup numbers. Details, limits and the API: [dmr.md](dmr.md).
+
+## Networks across radios panel
+
+The **Networks across radios** panel lets several radios watch DMR and TETRA
+networks together. Tick the radios and the bands: **Show the plan** says who
+would do what, **Start** begins and **Stop** ends it on all of them. A strip per
+band shows which radio listens where and which channels are known. Below stands one
+card per network with its cells or sites, control and traffic channels, who hears
+each one, and which announced channels no radio covers yet. How the radios are
+divided, the bands, the commands and the limits:
+[network-watch.md](network-watch.md).
 
 ## FM stations panel
 

@@ -13,6 +13,21 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 ### Added
 
+- **DMR and TETRA networks across several radios.** A new **Networks across
+  radios** panel on the Decoders page, and `sdrbox netwatch`, divide a network
+  between the radios you pick. Some stay on the control channels, the others visit
+  the channels those hand out and the neighbour cells and sites, and search the
+  rest of the bands. The plan follows what the radios find, and there is one view
+  per network that says who hears each channel. A `netwatch:` section starts it with
+  the box. Tested on made-up networks
+  ([docs/network-watch.md](docs/network-watch.md)).
+- **The TETRA and DMR monitors count the channels a control channel hands out.** Only
+  the channel is read, never who is called. A CI job compares the TETRA carriers with
+  osmo-tetra ([docs/tetra.md](docs/tetra.md), [docs/dmr.md](docs/dmr.md)).
+- **`sdrdsp netwatch`** reads both systems with one radio and moves between band
+  slices ([docs/network-watch.md](docs/network-watch.md#the-job-on-one-radio)).
+- **The Airspy's ADS-B decoder installs also while GitHub's file server is down**: the
+  installer then takes the same file, with the same checksum, from the repository.
 - **Updates of the decoders built from source.** An update of SDR box builds readsb,
   AIS-catcher and acarsdec again when their version changed; before, a box
   kept the one from its first install. `sdrbox extras` and the **Host** panel

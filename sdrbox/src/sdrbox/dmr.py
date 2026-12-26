@@ -109,7 +109,7 @@ def make_extension(args, config, manager):
             self.slot = Slot()
             self.listing = threading.Lock()
             self.working = threading.Lock()
-            self.heard = dmr_heard.Heard()
+            self.heard = dmr_heard.reader(manager)
 
         def stop(self):
             self.slot.cancel()

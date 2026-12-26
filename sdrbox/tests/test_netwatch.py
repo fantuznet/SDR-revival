@@ -1,0 +1,367 @@
+"""Several radios on one network: the watch, its plan while it learns, the combined view."""
+
+import dataclasses
+import io
+import json
+import time
+
+import pytest
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+from helpers import wait_for
+from sdrbox.commands import Settings, build
+from sdrbox.inventory import DEMO_DEVICES, SimulatedBackend
+from sdrbox.leases import LeaseManager
+from sdrbox.manager import Manager
+from sdrbox.store import Store
+from sdrbox.supervisor import Supervisor
+from sdrbox.txguard import GuardConfig, TxGuard, station_ranges
+
+from sdrbox import cli, gain, monitors, netdemo, netplan, netwatch, tetra
+from sdrbox import config as cfg
+
+MAIN, FAR, NEXT, LOST = 420_112_500, 426_737_500, 424_012_500, 429_987_500
+RADIOS = ["nesdr", "rtl-3", "hackrf"]
+
+
+@pytest.fixture
+def box(example_config_path, tmp_path):
+    conf = cfg.load(example_config_path)
+    m = Manager(
+        conf,
+        SimulatedBackend(DEMO_DEVICES),
+        Settings(demo=True, data_dir=tmp_path / "data"),
+        supervisor=Supervisor(LeaseManager(), backoff=(0.05,)),
+    )
+    m.message_store = Store(tmp_path / "messages.db")
+    ext = netwatch.make_extension(None, conf, m)
+    app = FastAPI()
+    ext.routes(app)
+    tetra.make_extension(None, conf, m).routes(app)
+    now = [time.time()]
+    ext.watch.clock = lambda: now[0]
+    with TestClient(app) as c:
+        c.manager, c.ext, c.now = m, ext, now
+        yield c
+        m.shutdown()
+
+
+def listen(box, rounds=1):
+    """Store what the running radios would report in the next rounds."""
+    for name, st in box.manager.quick.items():
+        slices = netplan.station_slices(st.extra)
+        lines = netdemo.lines(st.device, {**st.extra, "rate": st.rate}, clock=lambda: box.now[0])
+        blocks = rounds * 4 * len(slices)
+        while blocks:
+            line = next(lines)
+            if line:
+                box.manager.message_store.add(name, line, box.now[0])
+            else:
+                blocks -= 1
+    box.now[0] += 1
+
+
+def later(box, seconds=netwatch.REPLAN_S + 1):
+    box.now[0] += seconds
+    box.ext.watch.tick()
+
+
+def slices(box, device):
+    return box.manager.quick[f"netwatch@{device}"].extra.get("slices", [])
+
+
+def test_radios_divide_the_networks_as_they_learn(box):
+    r = box.post("/api/netwatch/start", json={"radios": RADIOS})
+    assert r.status_code == 200, r.text
+    assert r.json() == {"started": RADIOS, "problems": {}}
+    # Nothing is known yet, so all of them search, each its own part.
+    assert not any(slices(box, d) for d in RADIOS)
+    search = [s for d in RADIOS for s in box.manager.quick[f"netwatch@{d}"].extra["search"]]
+    assert len(search) == len(set(search)) >= 5
+    listen(box, rounds=1)
+    later(box)
+    watch = box.get("/api/netwatch").json()["watch"]
+    roles = {r["device"]: [x["role"] for x in r["looks"]] for r in watch["radios"]}
+    assert sorted(roles["nesdr"] + roles["rtl-3"]) == ["stay", "stay"]
+    assert "stay" not in roles["hackrf"]  # the wide radio is the one that roams
+    stays = [x for r in watch["radios"] for x in r["looks"] if x["role"] == "stay"]
+    for hz in (MAIN, 439_100_000):  # the two that hand out channels, one of each system
+        assert any(x["low_hz"] <= hz <= x["high_hz"] for x in stays), hz
+    follows = [x for r in watch["radios"] for x in r["looks"] if x["role"] == "follow"]
+    for hz in (FAR, LOST):  # handed out by the control channel, and a cell it names
+        assert any(x["low_hz"] <= hz <= x["high_hz"] for x in follows), hz
+    # The next look finds nothing new: the jobs keep running.
+    listen(box)
+    before = {n: s for n, s in box.manager.quick.items()}
+    later(box)
+    assert all(box.manager.quick[n] is s for n, s in before.items())
+    assert box.ext.status() == {"watching": RADIOS}
+    assert sorted(box.post("/api/netwatch/stop").json()["stopped"]) == sorted(RADIOS)
+    assert box.get("/api/netwatch").json()["watch"] is None and box.ext.status() is None
+
+
+def test_one_view_joins_what_the_radios_heard(box):
+    box.post("/api/netwatch/start", json={"radios": RADIOS})
+    listen(box, rounds=3)
+    later(box)
+    listen(box)
+    got = box.get("/api/netwatch").json()
+    nets = {n["id"]: n for n in got["networks"]}
+    assert set(nets) == {"901-9999", "901-8888", "31 (small)"}
+    one = nets["901-9999"]
+    assert [s["id"] for s in one["sites"]] == [MAIN, NEXT, LOST]
+    assert [s["heard"] for s in one["sites"]] == [True, True, False]
+    ch = {c["frequency_hz"]: c for c in one["channels"]}
+    assert ch[MAIN]["role"] == "control" and ch[FAR]["role"] == "traffic"
+    assert ch[FAR]["site"] == MAIN and ch[FAR]["handed_out"] > 0
+    assert ch[MAIN]["state"] == "heard" and ch[MAIN]["radios"][0]["level_db"] > 10
+    # Announced, a radio has been there, and it is not on the air here.
+    assert ch[LOST]["state"] == "covered" and ch[LOST]["looked"]["device"] in RADIOS
+    assert nets["901-8888"]["security"] == ["class 3 (changing keys)"]
+    dmr = nets["31 (small)"]
+    numbers = {c.get("number"): c for c in dmr["channels"]}
+    assert numbers[206]["state"] == "heard" and numbers[206]["frequency_hz"] == 438_212_500
+    assert numbers[91]["state"] == numbers[44]["state"] == "no frequency"
+    assert [c["frequency_hz"] for c in got["others"]] == [438_700_000]
+    assert "ssi" not in json.dumps(got["networks"])
+    assert {b["id"] for b in got["bands"] if b["on"]} == {"tetra-420", "dmr-70cm"}
+    assert {x["device"] for x in got["looks"]} == set(RADIOS)
+
+
+def _line(system, hz, **result):
+    head = {"event": "invent", "name": system, "freq": hz, "rate": 2.4e6}
+    return {**head, "result": {"carriers": [], "channels": [], **result}}
+
+
+def test_a_channel_nobody_listens_to_is_a_gap_and_two_radios_on_one_are_compared(box):
+    store, now = box.manager.message_store, box.now[0]
+    main = {**netdemo.CARRIERS[0], "level_db": 12.0}
+    store.add("invent-tetra@nesdr", _line("tetra", 420.4e6, carriers=[main]), now - 50)
+    louder = {**main, "level_db": 25.5, "frequency_hz": MAIN + 300}
+    store.add("netwatch@hackrf", _line("tetra", 420.4e6, carriers=[louder]), now - 60)
+    (net,) = box.get("/api/netwatch").json()["networks"]
+    ch = {c["frequency_hz"]: c for c in net["channels"]}
+    assert [(r["device"], r["level_db"]) for r in ch[MAIN]["radios"]] == [
+        ("hackrf", 25.5),
+        ("nesdr", 12.0),
+    ]
+    assert ch[FAR]["state"] == "not covered" and net["gaps"] == 3
+    assert ch[420_512_500]["state"] == "covered" and ch[420_512_500]["looks"] == 2
+
+
+def test_a_neighbour_out_of_reach_is_given_up_but_stays_in_the_view(box):
+    store, now = box.manager.message_store, box.now[0]
+    main = {**netdemo.CARRIERS[0], "level_db": 12.0, "granted": []}
+    store.add("a", _line("tetra", 420.4e6, carriers=[main]), now - 500)
+    view, looks, _ = box.ext.watch.heard()
+    assert {t.hz for t in netwatch.networks.targets(view, looks)} == {MAIN, NEXT, LOST}
+    for k in range(netwatch.networks.VAIN_LOOKS):
+        store.add("a", _line("tetra", 429.9e6), now + k)
+    box.now[0] = now + 60
+    view, looks, _ = box.ext.watch.heard()
+    assert {t.hz for t in netwatch.networks.targets(view, looks)} == {MAIN, NEXT}
+    assert LOST in {c["frequency_hz"] for c in view["networks"][0]["channels"]}
+
+
+def test_a_radio_that_cannot_hear_a_control_channel_hands_it_over(box):
+    """Another antenna, another view: nesdr is told to stay and hears nothing."""
+    store = box.manager.message_store
+    main = {**netdemo.CARRIERS[0], "level_db": 20.0, "granted": [], "neighbours": []}
+    ask = {"radios": ["nesdr", "hackrf"], "bands": ["tetra-420"]}
+    store.add("netwatch@hackrf", _line("tetra", 420.4e6, carriers=[main]), box.now[0] - 5)
+    box.post("/api/netwatch/start", json=ask)
+    (hz,) = [s.hz for s in netplan.parse_slices("", slices(box, "nesdr"))]
+    assert abs(hz - MAIN) < 100e3 and not slices(box, "hackrf")
+    for k in range(netwatch.networks.DEAF_LOOKS):
+        store.add("netwatch@nesdr", _line("tetra", hz), box.now[0] + k)
+    later(box)
+    assert box.ext.watch.watch.plan.looks["hackrf"][0].role == "stay"
+    assert not slices(box, "nesdr")
+
+
+def test_a_radio_taken_away_is_not_taken_back(box):
+    m = box.manager
+    box.post("/api/netwatch/start", json={"radios": RADIOS})
+    m.start_station("watch-2m")  # somebody wants the nesdr
+    later(box, 1)
+    watch = box.get("/api/netwatch").json()["watch"]
+    assert watch["left"] == [{"device": "nesdr", "why": "runs watch-2m now"}]
+    assert [r["device"] for r in watch["radios"]] == ["rtl-3", "hackrf"]
+    # The two that are left search all of it.
+    spans = [x for r in watch["radios"] for x in r["looks"]]
+    for hz in (420.1e6, 425e6, 430.9e6, 438.3e6):
+        assert any(x["low_hz"] <= hz <= x["high_hz"] for x in spans), hz
+    m.stop_station("netwatch@rtl-3")
+    later(box, 1)
+    m.free_device("hackrf")
+    later(box, 1)
+    later(box)
+    assert box.ext.watch.watch is None
+    assert m.supervisor.get("watch-2m").state in ("starting", "running")
+    assert m.supervisor.get("netwatch@rtl-3").state == "stopped" and "hackrf" in m.freed
+
+
+def test_a_job_that_failed_leaves_the_plan_and_comes_back(box):
+    box.post("/api/netwatch/start", json={"radios": RADIOS})
+    job = box.manager.supervisor.get("netwatch@nesdr")
+    was, job.state = job.state, "failed"
+    later(box, 1)
+    watch = box.get("/api/netwatch").json()["watch"]
+    assert "its job ended" in watch["left"][0]["why"] and len(watch["radios"]) == 2
+    job.state = was if was != "starting" else "running"
+    later(box, 1)
+    watch = box.get("/api/netwatch").json()["watch"]
+    assert watch["left"] == [] and len(watch["radios"]) == 3
+
+
+def test_nothing_changes_during_a_transmission(box):
+    m = box.manager
+    guard = TxGuard(m, GuardConfig(guard=20_000_000))
+    m.tx_guard = guard
+    box.post("/api/netwatch/start", json={"radios": RADIOS})
+    listen(box)
+    guard.begin(430_000_000)  # 20 MHz around it: all of them pause
+    assert {m.supervisor.get(f"netwatch@{d}").state for d in RADIOS} == {"stopped"}
+    later(box)
+    r = box.post("/api/netwatch/start", json={"radios": RADIOS})
+    assert r.status_code == 409 and "transmission" in r.json()["detail"]
+    guard.end()
+    assert box.ext.watch.watch.left == {}
+    later(box)
+    assert box.ext.watch.watch.left == {} and set(box.ext.watch.watch.plan.looks) == set(RADIOS)
+    assert all(m.supervisor.get(f"netwatch@{d}").state in netwatch.LIVE for d in RADIOS)
+
+
+@pytest.mark.parametrize(
+    ("body", "why"),
+    [
+        ({}, "pick at least one radio"),
+        ({"radios": "nesdr"}, "list of device names"),
+        ({"radios": ["nope"]}, "unknown device"),
+        ({"radios": ["nesdr"], "bands": ["fm"]}, "unknown band"),
+        ({"radios": ["nesdr"], "dwell": 1}, "2.5 to 3600"),
+    ],
+)
+def test_what_cannot_run_is_refused(box, body, why):
+    for path in ("plan", "start"):
+        r = box.post(f"/api/netwatch/{path}", json=body)
+        assert r.status_code == 422 and why in r.json()["detail"], r.text
+    assert box.ext.watch.watch is None
+
+
+def test_a_plan_starts_nothing(box):
+    got = box.post("/api/netwatch/plan", json={"radios": ["nesdr"], "bands": ["dmr-446"]}).json()
+    (radio,) = got["radios"]
+    assert radio["fields"]["search"] == ["dmr:446.1M"] and radio["round_s"] == 10
+    assert not box.manager.quick
+
+
+def test_changing_the_radios_stops_the_ones_left_out(box):
+    m = box.manager
+    box.post("/api/netwatch/start", json={"radios": RADIOS})
+    box.post("/api/netwatch/start", json={"radios": ["hackrf"], "bands": ["tetra-460"]})
+    assert m.supervisor.get("netwatch@nesdr").state == "stopped"
+    assert m.quick["netwatch@hackrf"].extra["search"]
+    assert box.get("/api/netwatch").json()["watch"]["bands"] == ["tetra-460"]
+
+
+def test_the_panels_of_one_system_show_the_shared_job(box):
+    box.post("/api/netwatch/start", json={"radios": ["hackrf"]})
+    (row,) = box.get("/api/tetra").json()["running"]
+    assert row["station"] == "netwatch@hackrf" and row["watch"]
+    assert monitors.running(box.manager, "dmr", 0)[0]["watch"]
+
+
+def test_start_with_the_box_waits_for_a_radio(box):
+    m, watch = box.manager, box.ext.watch
+    conf = {"radios": ["nesdr", "rtl-3", "hackrf"], "bands": ["tetra-420"], "autostart": True}
+    m.config = dataclasses.replace(m.config, sections={**m.config.sections, "netwatch": conf})
+    watch.waiting = set(conf["radios"])
+    m.start_station("aprs")  # rtl-3 has a job of its own
+    nesdr = m.resolved["nesdr"]
+    m.resolved["nesdr"] = dataclasses.replace(nesdr, device=None)
+    watch.tick()
+    assert set(watch.watch.plan.looks) == {"hackrf"} and watch.waiting == {"nesdr", "rtl-3"}
+    m.resolved["nesdr"] = nesdr
+    watch.tick()
+    assert set(watch.watch.plan.looks) == {"hackrf", "nesdr"} and watch.waiting == {"rtl-3"}
+    assert m.supervisor.get("aprs").state in ("starting", "running")
+
+
+def test_the_job_on_a_real_radio(box):
+    m = box.manager
+    raw = {
+        "device": "hackrf", "run": "sdrdsp", "command": "netwatch", "gain": 30,
+        "slices": ["tetra:420M", "dmr:438.8M"], "search": ["tetra+dmr:460M"], "dwell": 5,
+    }  # fmt: skip
+    base = {"devices": {"hackrf": {"match": {"driver": "hackrf"}}}}
+    conf = cfg.parse({**base, "stations": {"nets": raw}})
+    st = conf.stations["nets"]
+    real = dataclasses.replace(m.settings, demo=False)
+    argv = " ".join(build(st, m.resolved["hackrf"].device, conf.devices["hackrf"], real))
+    assert "sdrdsp netwatch hackrf" in argv and "--leased" in argv
+    assert "--slice tetra:420M --slice dmr:438.8M --search tetra+dmr:460M --dwell 5" in argv
+    assert "--gain 30" in argv and "--rate" not in argv
+    box.post("/api/netwatch/start", json={"radios": ["hackrf", "airspy"]})
+    assert m.quick["netwatch@hackrf"].rate == 4_000_000
+    assert m.quick["netwatch@airspy"].rate is None  # an R2 and a Mini differ
+    assert station_ranges(st, conf)[1] == (436_300_000, 441_300_000)
+    assert gain.station_freq(st) == 420e6
+    for bad in ({"freq": "420M"}, {"source": "file:a.sigmf-meta"}, {"slices": ["fm:98M"]}):
+        with pytest.raises(cfg.ConfigError):
+            cfg.parse({**base, "stations": {"nets": {**raw, **bad}}})
+    with pytest.raises(cfg.ConfigError, match="netwatch"):
+        cfg.parse({**base, "netwatch": {"radios": ["x"]}})
+
+
+def test_the_demo_job_reports_like_the_real_one(box):
+    seen = []
+    box.manager.subscribe("message", lambda station, received, data: seen.append((station, data)))
+    box.post("/api/netwatch/start", json={"radios": ["hackrf"]})
+    assert wait_for(lambda: seen, timeout=20)
+    station, line = seen[0]
+    assert station == "netwatch@hackrf" and line["event"] == "invent" and line["watch"]["search"]
+
+
+def test_a_busy_hour_is_read_whole(box, monkeypatch):
+    """Several radios store more results in an hour than one read may return."""
+    store, now = box.manager.message_store, 1_800_000_000.0
+    box.now[0] = now
+    monkeypatch.setattr(monitors, "MAX_EVENTS", 20)
+    for k in range(60):
+        carrier = {**netdemo.CARRIERS[0], "frequency_hz": 420e6 + 25e3 * k, "level_db": 9.0}
+        store.add(
+            "netwatch@hackrf", _line("tetra", 420.4e6, carriers=[carrier]), now - 7100 + 59 * k
+        )
+    got = box.get("/api/netwatch").json()
+    assert got["scans"] == 60 and not got["capped"]
+    calls = []
+    search = store.search
+    monkeypatch.setattr(store, "search", lambda **k: calls.append(k) or search(**k))
+    assert box.get("/api/netwatch").json()["scans"] == 60
+    assert len(calls) == 4  # for each system: the hour that runs, and one that just ended
+
+
+def test_commands(box, example_config_path, tmp_path, monkeypatch):
+    def run(*argv):
+        out = io.StringIO()
+        code = cli.main(["--config", str(example_config_path), *argv], out=out)
+        return code, out.getvalue()
+
+    db = ["--db", str(tmp_path / "messages.db")]
+    code, text = run("netwatch", "show", *db)
+    assert code == 1 and "No DMR or TETRA network" in text
+    box.post("/api/netwatch/start", json={"radios": RADIOS})
+    listen(box, rounds=3)
+    code, text = run("netwatch", "show", *db)
+    assert code == 0 and "TETRA 901-9999: 3 sites" in text and "channel 91" in text
+    code, text = run("netwatch", "show", "--json", *db)
+    assert len(json.loads(text)["networks"]) == 3
+    code, text = run("netwatch", "plan", "--radio", "nesdr", "--radio", "hackrf", *db)
+    assert code == 0 and "stay" in text and "nets-nesdr: {" in text
+    code, text = run("netwatch", "plan", *db)
+    assert code == 2 and "--radio" in text
+    code, text = run("netwatch", "plan", "--radio", "nope", *db)
+    assert code == 2 and "unknown device" in text
+    code, text = run("netwatch", "bands")
+    assert code == 0 and "tetra-420" in text

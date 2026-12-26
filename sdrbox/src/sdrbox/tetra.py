@@ -49,6 +49,7 @@ FACTS = (
     "encryption",
     "traffic_share",
     "level_db",
+    "cell_hz",
 )
 
 
@@ -81,6 +82,10 @@ def _sightings(result: dict, when: float, station: str) -> Iterator[dict]:
                 **{k: c.get(k) for k in FACTS},
                 "security": c.get("security"),
                 "neighbours": {n["main_carrier_hz"]: n for n in c.get("neighbours") or []},
+                "granted": {g["carrier_hz"]: g["times"] for g in c.get("granted") or []},
+                "radios": {
+                    station: {"last": when, "level_db": c.get("level_db"), "heard": 1},
+                },
             }
 
 
@@ -94,12 +99,13 @@ def _add(rows: dict[int, dict], row: dict) -> bool:
         return True
     old, new = (had, row) if had["last"] <= row["last"] else (row, had)
     rows[key] = {
-        **new,
+        # What a carrier says every few seconds only is missing in most scans.
+        **{k: old[k] if v is None else v for k, v in new.items()},
         "heard": old["heard"] + new["heard"],
         "first": min(old["first"], new["first"]),
-        # Said every few seconds only: most scans come without.
-        "security": new["security"] or old["security"],
         "neighbours": {**old["neighbours"], **new["neighbours"]},
+        "granted": monitors.merge_counts(old["granted"], new["granted"]),
+        "radios": monitors.merge_radios(old["radios"], new["radios"]),
     }
     return True
 
@@ -156,6 +162,14 @@ def region_notes(config: Any) -> list[str]:
     return [f"{r.code}: {n}" for r in active for n in r.notes if any(w in n for w in words)]
 
 
+def new_reader() -> monitors.Heard:
+    return monitors.Heard(NAME, _sightings, _add)
+
+
+def reader(manager: Any) -> monitors.Heard:
+    return monitors.shared(manager, NAME, new_reader)
+
+
 def make_extension(args, config, manager):
     from .extensions import Extension
 
@@ -171,7 +185,7 @@ def make_extension(args, config, manager):
             self.slot = Slot()
             self._demo: dict | None = None
             self.last_scan: dict | None = None
-            self.results = monitors.Heard(NAME, _sightings, _add)
+            self.results = reader(manager)
 
         def heard(self, hours: float) -> dict:
             store = getattr(manager, "message_store", None)
@@ -180,7 +194,8 @@ def make_extension(args, config, manager):
             found = self.results.read(store, hours, time.time())
             rows = sorted(found.pop("rows"), key=lambda r: (r["network"] or "~", r["frequency_hz"]))
             nets = networks(rows)
-            carriers = [{k: v for k, v in r.items() if k != "neighbours"} for r in rows]
+            inner = ("neighbours", "granted", "radios")
+            carriers = [{k: v for k, v in r.items() if k not in inner} for r in rows]
             return {"store": True, **found, "carriers": carriers, "networks": nets}
 
         def scan(self, rel: str) -> dict:

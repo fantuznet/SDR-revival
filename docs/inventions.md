@@ -993,6 +993,9 @@ python3 -m sdrdsp invent run tetra /srv/sdr/tetra.sigmf-meta
 python3 -m sdrdsp invent live tetra hackrf --freq 420M     # one scan per 2.5 s block
 ```
 
+With two radios or more, the box can divide a network between them, DMR and
+TETRA together: [network-watch.md](network-watch.md).
+
 **References.** [ETSI EN 300 392-2 (TETRA air interface)](https://www.etsi.org/technologies/tetra) · [osmo-tetra (reference decoder used in CI)](https://osmocom.org/projects/tetra/wiki)
 
 <a id="dmr"></a>
