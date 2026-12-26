@@ -68,7 +68,7 @@ FOLLOWED = {"meteor_m2-x_lrpt": 72_000, "meteor_m2-x_lrpt_80k": 80_000}
 HOLD = ["--costas_max_offset", "1"]
 IN_NAME = re.compile(r"meteor-?m-?2-([34])(?!\d)", re.IGNORECASE)
 KEEP = ("full", "reduced")
-ID = re.compile(r"^\d{8}T\d{6}Z_[a-z0-9][a-z0-9-]{0,60}$")
+ID = re.compile(r"^\d{8}T\d{6}Z_[a-z0-9][a-z0-9-]{0,60}\Z")
 STAMP = re.compile(r"^(\d{8}T\d{6}Z)_")
 SUFFIX = ".sigmf-meta"
 CADU = 1024  # bytes of one frame in SatDump's .cadu file
@@ -307,15 +307,17 @@ class Decoder:
     def note(self, rid: str) -> dict | None:
         return _read(self.folder(rid) / "pass.json")
 
-    def passes(self, limit: int = MAX_PASSES) -> list[dict]:
-        """Newest first. The names begin with the time."""
+    def _names(self) -> list[str]:
         try:
             with os.scandir(self.root) as it:
-                names = [e.name for e in it if ID.match(e.name) and e.is_dir(follow_symlinks=False)]
+                return [e.name for e in it if ID.match(e.name) and e.is_dir(follow_symlinks=False)]
         except OSError:
             return []
+
+    def passes(self, limit: int = MAX_PASSES) -> list[dict]:
+        """Newest first. The names begin with the time."""
         out = []
-        for name in sorted(names, reverse=True)[:MAX_SCAN]:
+        for name in sorted(self._names(), reverse=True)[:MAX_SCAN]:
             if note := _read(self.root / name / "pass.json"):
                 out.append(note)
                 if len(out) >= limit:
@@ -324,11 +326,15 @@ class Decoder:
 
     def picture(self, rid: str, number: int) -> Path:
         """The path of a picture, from the pass's own list only."""
-        note = self.note(rid)
+        # Of the names that are there, not the one that was asked for.
+        name = next((n for n in self._names() if n == rid), None)
+        if name is None:
+            raise PictureError("no such pass")
+        note = _read(self.root / name / "pass.json")
         listed = (note or {}).get("pictures") or []
         if not 0 <= number < len(listed):
             raise PictureError("no such picture")
-        base = (self.folder(rid) / _files(note)).resolve()
+        base = (self.root / name / _files(note)).resolve()
         path = (base / str(listed[number]["file"])).resolve()
         if not path.is_relative_to(base) or path.suffix != ".png" or not path.is_file():
             raise PictureError("no such picture")
