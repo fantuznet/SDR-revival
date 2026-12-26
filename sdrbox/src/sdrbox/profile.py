@@ -198,6 +198,7 @@ def automatic_items() -> list[backup.Item]:
         backup.Item("tdoa-fixes", Path("/var/lib/sdrbox/tdoa"), "dir"),
         backup.Item("tx-audit", Path("/var/lib/sdrbox/tx-audit.jsonl"), "file"),
         backup.Item("gain", Path("/var/lib/sdrbox/gain/tuning.json"), "file"),
+        backup.Item("field-tests", Path("/var/lib/sdrbox/fieldtests.json"), "file"),
         backup.Item("openwebrx", Path("/var/lib/openwebrx"), "dir"),
     ]
     if user := login_user():

@@ -104,6 +104,9 @@
   panel("p-goals", "Goals", "what do you want to do?", `<div class="card">
       <div class="small muted">Each goal is a short path through the tools of this box. The ticks come from the box itself:
         they show what was done here, also before you opened this page.</div>
+      <p class="small" id="gu-help">New here? Read <a href="${DOCS}first-evening.md" target="_blank" rel="noopener">your first evening with the box</a>.
+        Something does not work? <a href="${DOCS}troubleshooting.md" target="_blank" rel="noopener">Troubleshooting</a>.
+        What nobody has tried on a real radio yet stands in the <a href="#p-field-tests">field tests</a> below.</p>
       <div class="note" id="gu-sim" hidden>These radios are simulated, so the ticks show made-up work.</div>
       <div class="err small" id="gu-err" role="alert" style="margin:0;min-height:0"></div>
       <ul id="gu-goals"><li class="empty">Loading…</li></ul></div>`, goals);
