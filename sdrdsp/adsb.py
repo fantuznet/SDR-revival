@@ -346,6 +346,39 @@ def _carriers(chips: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
     return rows, 2 * np.pi / size * (best + between)
 
 
+_PART = (np.arange(8) - 3.5).astype(np.float32)
+_BENDS = np.linspace(-0.5, 0.5, 41).astype(np.float32)  # every 4th is tried first
+_BENT = np.exp(-1j * _BENDS[::4, None] * _PART**2).astype(np.complex64)
+_UNBEND = {
+    2 * size + DATA: np.exp(
+        -1j * _BENDS[:, None] * ((np.arange(2 * size + DATA) + 0.5) / (size // 4 + 2) - 4) ** 2
+    ).astype(np.complex64)
+    for size in (56, 112)
+}
+
+
+def _straight(chips: np.ndarray) -> np.ndarray:
+    """Whole frames without what is left of their carrier's turn, nor its change: a
+    transmitter may drift while it sends."""
+    size = chips.shape[1] // 8
+    parts = chips.reshape(len(chips), 8, size).sum(2)
+    bent = parts[:, None] * _BENT
+    step = np.angle(np.einsum("fbp,fbp->fb", bent[:, :, 1:], bent[:, :, :-1].conj()))
+    sums = np.abs(np.einsum("fbp,fbp->fb", bent, np.exp(-1j * step[:, :, None] * _PART)))
+    each, last = np.arange(len(chips)), len(_BENT) - 1
+    best = sums.argmax(1)
+    low, top = sums[each, np.maximum(best - 1, 0)], sums[each, best]
+    high = sums[each, np.minimum(best + 1, last)]
+    between = 0.5 * (low - high) / np.minimum(low - 2 * top + high, -1e-12)
+    fine = np.where((best > 0) & (best < last), np.rint(4 * between), 0).astype(int)
+    chips = chips * _UNBEND[chips.shape[1]][4 * best + fine]
+    turn = step[each, best] / size
+    chips = _turned(chips, turn)
+    middle = 4 * size  # the two halves tell the rest best
+    rest = chips[:, middle:].sum(1) * chips[:, :middle].sum(1).conj()
+    return _turned(chips, np.angle(rest) / middle)
+
+
 def _preamble(chips: np.ndarray) -> np.ndarray:
     """Which rows begin with a preamble, and not in the middle of a frame."""
     line = chips.sum(1)
@@ -389,9 +422,7 @@ def _by_phase(iq, h, half: int, step: int, at: np.ndarray, known: np.ndarray) ->
 def _along(h, half, step, base, frame, kinds, known) -> list[Frame]:
     """Read whole frames of one length along their carrier."""
     size = (frame.shape[1] - DATA) // 2
-    middle = frame.shape[1] // 2  # the frame's two halves tell how much turn is left
-    rest = frame[:, middle:].sum(1) * frame[:, :middle].sum(1).conj()
-    frame = _turned(frame, np.angle(rest) / middle)
+    frame = _straight(frame)
     line = frame.sum(1)
     strength = np.abs(line)
     along = (frame * (line.conj() / np.maximum(strength, 1e-12))[:, None]).real

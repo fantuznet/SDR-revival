@@ -20,7 +20,7 @@ from sdrdsp import adsb, modes
 ROOT = Path(__file__).resolve().parents[1]
 
 
-def signal(frames, rate=2_400_000, seconds=1.0, snr_db=25.0, seed=1, full_scale=0.05):
+def signal(frames, rate=2_400_000, seconds=1.0, snr_db=25.0, seed=1, full_scale=0.05, drift=0):
     """Noise with one frame every so often, each at its own fraction of a sample."""
     rng = np.random.default_rng(seed)
     n, fine = int(rate * seconds), 20  # slices of a sample
@@ -39,6 +39,7 @@ def signal(frames, rate=2_400_000, seconds=1.0, snr_db=25.0, seed=1, full_scale=
             shape[shift + round(p * pulse) : shift + round((p + 1) * pulse)] = 1
         level = shape.reshape(-1, fine).mean(1)
         turn = 2 * np.pi * rng.uniform(-3e4, 3e4) / rate * np.arange(len(level))
+        turn += np.pi * drift / len(level) / rate * (np.arange(len(level)) - len(level) / 2) ** 2
         x[at : at + len(level)] += peak * level * np.exp(1j * (turn + rng.uniform(0, 6)))
     return (x * full_scale / peak).astype(np.complex64)
 
@@ -60,6 +61,16 @@ def masked(kind, code, address, size=7):
 POSITIONS = [
     modes.encode_position(0x4B1800 + i, 47.4, 8.5 + i / 50, 12000, i % 2) for i in range(40)
 ]
+
+
+@pytest.mark.parametrize("drift", [-60_000, 60_000])
+def test_weak_frames_whose_carrier_drifts_while_they_last(drift):
+    heard = 0
+    for seed in (1, 2, 3):
+        got = {f.msg for _, f in receive(signal(POSITIONS, snr_db=9, seed=seed, drift=drift))}
+        assert not got - set(POSITIONS)
+        heard += len(got)
+    assert heard > 70  # of 120; 44 and 48 without a look at the drift, 108 without drift
 
 
 @pytest.mark.parametrize("rate", [2_400_000, 2_500_000, 3_000_000, 4_000_000, 10_000_000])
