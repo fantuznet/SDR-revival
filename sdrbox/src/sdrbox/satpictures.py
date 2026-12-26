@@ -258,7 +258,7 @@ class Decoder:
 
     # -- what is there -----------------------------------------------------
     def folder(self, rid: str) -> Path:
-        if not ID.match(rid):
+        if not ID.fullmatch(rid):
             raise PictureError("no such pass")
         return self.root / rid
 
@@ -269,7 +269,9 @@ class Decoder:
         """Newest first. The names begin with the time."""
         try:
             with os.scandir(self.root) as it:
-                names = [e.name for e in it if ID.match(e.name) and e.is_dir(follow_symlinks=False)]
+                names = [
+                    e.name for e in it if ID.fullmatch(e.name) and e.is_dir(follow_symlinks=False)
+                ]
         except OSError:
             return []
         out = []
