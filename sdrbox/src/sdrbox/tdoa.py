@@ -571,6 +571,7 @@ class _RequestWatchdog:
     def __init__(self, conn: http_client.HTTPConnection, timeout: float):
         self.conn = conn
         self.response: http_client.HTTPResponse | None = None
+        self.sent = self.answered = 0.0  # time.perf_counter()
         self.deadline = time.monotonic() + max(0.01, timeout)
         self.expired = threading.Event()
         self._lock = threading.Lock()
@@ -652,8 +653,10 @@ def _open_response(
         conn.auto_open = 0
         if watchdog.expired.is_set() or time.monotonic() >= watchdog.deadline:
             raise TimeoutError("absolute request deadline exceeded before send")
+        watchdog.sent = time.perf_counter()
         conn.request(method, path, body=data, headers=headers)
         response = conn.getresponse()
+        watchdog.answered = time.perf_counter()
         watchdog.set_response(response)
         return response, watchdog
     except BaseException:
@@ -694,13 +697,17 @@ def http(
     timeout: float,
     ca_cert: str | None = None,
     context: ssl.SSLContext | None = None,
+    timing: dict | None = None,
 ):
     """A request to a node's sdrbox (stdlib only). Status 0 means no answer.
-    `context` is a ready TLS context, for a caller that asks often."""
+    `context` is a ready TLS context, for a caller that asks often. `timing` gets
+    when the request left and the answer began, without connecting and TLS."""
     data = None if body is None else json.dumps(body).encode()
     watchdog: _RequestWatchdog | None = None
     try:
         response, watchdog = _open_response(method, url, token, data, timeout, ca_cert, context)
+        if timing is not None:
+            timing.update(sent=watchdog.sent, answered=watchdog.answered)
         return response.status, _bounded_read(response, watchdog)
     except (OSError, TimeoutError, ValueError, http_client.HTTPException) as exc:
         return 0, str(exc).encode()
@@ -902,12 +909,13 @@ class Hunter:
         token: str | None,
         body: dict | None,
         timeout: float,
+        timing: dict | None = None,
     ) -> tuple[int, bytes]:
         if self._native_http:
             pin = node.get("cert_pin")
             context = PinnedContext(pin) if pin else None
             ca = node.get("ca_cert") or None
-            return self.http(method, url, token, body, timeout, ca, context)
+            return self.http(method, url, token, body, timeout, ca, context, timing)
         return self.http(method, url, token, body, timeout)
 
     def _node_download(
@@ -1316,10 +1324,16 @@ class Hunter:
             token = _token(node)
         except RuntimeError as exc:
             return {"ok": False, "error": str(exc)}
+        timing: dict = {}
         t0 = self.clock()
-        m0 = time.monotonic()
-        status, raw = self._node_http("GET", f"{node['agent']}/api/tdoa-node", node, token, None, 5)
-        rtt = time.monotonic() - m0
+        m0 = time.perf_counter()
+        status, raw = self._node_http(
+            "GET", f"{node['agent']}/api/tdoa-node", node, token, None, 5, timing
+        )
+        # Connecting and TLS take several round trips (and on Windows the
+        # certificate store is read first): they would look like a wrong clock.
+        sent, answered = timing.get("sent", m0), timing.get("answered", time.perf_counter())
+        rtt = answered - sent
         if status != 200:
             return {"ok": False, "error": _refusal(status, raw), "agent": node["agent"]}
         try:
@@ -1340,8 +1354,12 @@ class Hunter:
             clock = {}
         elif not isinstance(clock, dict):
             return {"ok": False, "error": "invalid node clock status", "agent": node["agent"]}
-        # NTP-style: the node read its clock about halfway through the round trip.
-        offset = float(node_time) - (t0 + rtt / 2)
+        # NTP-style: the node read its clock halfway through the time on the way,
+        # and `took` after the question reached it (0 from an older node).
+        took = st.get("took")
+        if isinstance(took, bool) or not isinstance(took, int | float) or not 0 <= took <= rtt:
+            took = 0.0
+        offset = float(node_time) - (t0 + (sent - m0) + (rtt + took) / 2)
         problems = []
         if st.get("problem"):
             problems.append(st["problem"])

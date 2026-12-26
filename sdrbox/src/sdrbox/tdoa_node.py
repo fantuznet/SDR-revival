@@ -329,22 +329,25 @@ class Agent:
         return d.key, d.soapy_args(), None
 
     def status(self, runner=None) -> dict:
+        began = time.perf_counter()
         self.cleanup()
         key, spec, problem = self.radio()
         holder = self.manager.leases.holder(key) if key else None
+        clock = chrony_tracking(runner or self.runner)  # a program: before the time is read
         with self._lock:
             retained = self._retained_bytes_locked()
             count = len(self.recordings)
         return {
             "node": self.nc.name,
             "time": self.clock(),
+            "took": round(time.perf_counter() - began, 4),  # s, from the question to `time`
             "device": self.nc.device,
             "radio": spec,
             "problem": problem,
             "busy": holder,
             "format": self.nc.format,
             "max_seconds": self.nc.max_seconds,
-            "clock": chrony_tracking(runner or self.runner),
+            "clock": clock,
             "recordings": count,
             "retained_bytes": retained,
             "max_record_bytes": self.nc.max_record_bytes,

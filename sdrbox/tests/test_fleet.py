@@ -5,6 +5,7 @@ import json
 import os
 import shutil
 import socket
+import ssl
 import subprocess
 import threading
 import time
@@ -1015,7 +1016,7 @@ def hunter(tmp_path, stations, how, **more):
     )  # fmt: skip
 
 
-def test_a_paired_box_records_for_tdoa(node, stations, tmp_path):
+def test_a_paired_box_records_for_tdoa(node, stations, tmp_path, monkeypatch):
     store = tmp_path / "etc"
     join = ("--config", stations.path, "fleet", "join")
     kept = ("--store", store, "--backup-dir", tmp_path)
@@ -1054,7 +1055,16 @@ def test_a_paired_box_records_for_tdoa(node, stations, tmp_path):
             f'agent = "https://127.0.0.1:{named.port}"\n'
             f'token_file = "{(tmp_path / "token").as_posix()}"\nca_cert = "{cert.as_posix()}"'
         )
-        assert hunter(tmp_path, stations, old).nodes_health()[0]["ok"]
+        row = hunter(tmp_path, stations, old).nodes_health()[0]
+        assert row["ok"], row
+
+        # Slow certificates or TLS (Windows reads its whole store) are no wrong clock.
+        make = ssl.create_default_context
+        monkeypatch.setattr(
+            tdoa.ssl, "create_default_context", lambda *a, **k: time.sleep(0.3) or make(*a, **k)
+        )
+        row = hunter(tmp_path, stations, old).nodes_health()[0]
+        assert row["ok"] and row["rtt_ms"] < 250, row
     finally:
         named.stop()
 

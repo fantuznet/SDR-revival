@@ -131,8 +131,10 @@ and 1.25 m and 33 cm show only where a country has them. Without `--country`,
 `sdrdsp spacewx` do the same. The output names the country (`rules`) and the
 edges (`bands_mhz`).
 
-- A Swiss guest in France should ask for `--country CH,FR`: abroad, both sets
-  of rules count.
+- Abroad, both sets of rules count. With a saved position the Ham info panel,
+  `sdrdsp spacewx` and `sdrdsp prop windows` see by themselves that the box is in another country; on the
+  command line `--country CH,FR` asks for a Swiss guest in France
+  ([docs/countries.md](countries.md)).
 - For a country without a file the planner takes the amateur bands of its ITU
   region and says so in `notes`. The country may allow less.
 - With no country at all it uses `sdrdsp/propagation/bands.toml`, the plan of

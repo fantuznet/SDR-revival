@@ -5,6 +5,7 @@ import hashlib
 import importlib.util
 import io
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -200,6 +201,7 @@ class ReleaseStep(unittest.TestCase):
         self.assertNotIn("release upload", self.job)
         self.assertIn("!contains(github.ref_name, '-')", self.job)  # no pre-releases
 
+    @unittest.skipIf(os.name == "nt", "a step of a Linux job")
     @unittest.skipUnless(shutil.which("jq") and shutil.which("bash"), "needs bash and jq")
     def test_it_prepares_the_published_file(self):
         script = textwrap.dedent(self.job.split("        run: |\n", 1)[1].split("\n      - ", 1)[0])

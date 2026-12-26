@@ -337,6 +337,10 @@ cut one: [docs/releasing.md](docs/releasing.md).
   longer warning of Dire Wolf 1.8. Measured with made-up signals
   ([docs/tracks.md](docs/tracks.md#aprs-and-pager-levels),
   [#313](https://github.com/fantuznet/SDR-revival/issues/313)).
+- **TDOA node check: a slow secure connection looked like a wrong clock.** It timed the
+  connection and TLS too, so a PC with Windows could report a node as "clock +40 ms from
+  this PC" and not ready. It times only the question itself now, and the node says how long
+  it took to read its clock.
 - A call with `M/` or `MM/` in front stands in England or Scotland; D2 calls are Angolan.
 - The notes for Switzerland no longer say that OFCOM calls broadcasts free to receive. It
   names CB, amateur radio and, as an exception, aeronautical radio.
