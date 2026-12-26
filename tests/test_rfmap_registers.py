@@ -685,6 +685,37 @@ def test_towers_that_carry_no_antennas_are_not_transmitters():
     assert kinds({"man_made": "monitoring_station", "monitoring:water_level": "yes"}) == []
 
 
+def test_mapped_frequencies_of_a_broadcast_mast_are_its_channels():
+    def one(tags, lat=LAT, lon=LON):
+        element = node(1, {"man_made": "mast", **tags}) | {"lat": lat, "lon": lon}
+        (e,) = sources.parse_overpass({"elements": [element]})["emitters"]
+        return e
+
+    radio = {"communication:radio": "fm"}
+    fm = one(radio | {"frequency": "101.2 MHz;88500000;144.8 MHz"})
+    assert fm["bands"] == [[88.35e6, 88.65e6], [101.05e6, 101.35e6]]
+    assert fm["info"] == "88.5, 101.2 MHz"
+    # Without a unit it would be 101 Hz: nothing is made of it.
+    assert one(radio | {"frequency": "101.2"})["bands"] == sources.BANDS["fm"]
+    assert "info" not in one(radio)
+    tv = {"communication:television": "yes", "frequency": "545 MHz"}
+    assert one(tv)["bands"] == [[541e6, 549e6]]
+    assert one(tv, 40.7, -74.0)["bands"] == [[542e6, 548e6]]
+    # What a mast is for other uses says nothing about broadcasting.
+    other = one({"communication:mobile_phone": "yes", "frequency": "806 MHz"})
+    assert other["bands"] == sources.BANDS["mobile"]
+
+
+def test_base_stations_and_tv_use_other_bands_in_north_america():
+    cells = "LTE,310,1,1,1,0,-74.0,40.7\nLTE,228,1,1,1,0,7.44,46.95\n"
+    new_york, bern = sources.parse_opencellid(cells)
+    assert bern["bands"] == sources.BANDS["mobile"]
+    assert new_york["bands"] == sources.AMERICAN_BANDS["mobile"]
+    # The phones' own halves of the bands stay free.
+    assert not any(lo < 835e6 < hi or lo < 1880e6 < hi for lo, hi in new_york["bands"])
+    assert sources.bands_at("fm", 40.7, -74.0) == sources.BANDS["fm"]
+
+
 def test_a_query_that_ran_out_of_time_is_not_an_empty_area(tmp_path):
     late = {"elements": [], "remark": 'runtime error: Query timed out in "query" at line 3'}
     with pytest.raises(ValueError, match="smaller"):
