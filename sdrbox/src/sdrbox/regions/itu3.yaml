@@ -24,6 +24,8 @@ tx: >-
 without: [lw, 4m]
 aprs: {default: 144.8M, TH: 144.39M, MY: 144.39M, SG: 144.39M, ID: 144.39M, CN: 144.64M,
        TW: 144.64M, HK: 144.64M, AU: 145.175M, NZ: 144.575M, JP: 144.66M}
+# Treble of broadcast FM in microseconds, as in sdrdsp/localbands.py.
+deemphasis: {default: 50, KR: 75, PH: 75, AS: 75, GU: 75, MP: 75}
 profiles:
   160m:   {low: 1.8M}
   80m:    {high: 3.9M}

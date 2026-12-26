@@ -183,6 +183,36 @@ def test_aprs_frequency_by_country(country, hz):
         assert regions.aprs_hz(conf(regions=[itu], licence={"country": country})) == hz
 
 
+@pytest.mark.parametrize(
+    "sections, want",
+    [
+        ({}, (None, 50)),
+        ({"licence": {"country": "CH"}}, ("CH", 50)),
+        ({"licence": {"country": "US"}}, ("US", 75)),
+        ({"licence": {"country": "BR"}}, ("BR", 50)),
+        ({"licence": {"country": "KR"}}, ("KR", 75)),
+        ({"licence": {"country": "JP"}}, ("JP", 50)),
+        ({"regions": ["ITU2"], "licence": {"country": "CH"}}, ("ITU2", 75)),
+        ({"regions": ["ITU3"]}, ("ITU3", 50)),
+        ({"regions": ["nowhere"]}, (None, 50)),
+    ],
+)
+def test_what_the_receivers_are_told(sections, want):
+    got = regions.receiving(conf(**sections))
+    assert (got["country"], got["deemphasis_us"]) == want
+
+
+def test_openwebrx_gets_the_deemphasis_only_where_it_is_not_its_own():
+    fm = {"device": "d", "run": "openwebrx", "profiles": ["fm"]}
+    raw = {"devices": {"d": {"match": {"driver": "rtlsdr"}}}, "stations": {"s": fm}}
+    for sections, want in (({}, None), ({"regions": ["US"]}, 75e-6), ({"regions": ["CH"]}, None)):
+        c = cfg.parse({**raw, **sections})
+        entry, _ = openwebrx.render_device(
+            c.stations["s"], c.devices["d"], None, openwebrx.section_for(c)
+        )
+        assert entry.get("wfm_deemphasis_tau") == want
+
+
 def test_region_3_and_visitors():
     p = openwebrx.section_for(conf(licence={"country": "AU"})).profiles
     assert p["2m"].high == 148_000_000 and p["80m"].high == 3_900_000 and "4m" not in p
@@ -225,6 +255,7 @@ def test_a_wrong_region_does_not_stop_the_status_page():
         ("code: X\nname: Y\nitu_region: one", "malformed"),
         ("code: X\nname: Y\naprs: {default: often}", "malformed"),
         ("code: X\nname: Y\nfeatures: {ism: {colour: red}}", "malformed.*colour"),
+        ("code: X\nname: Y\ndeemphasis: {default: 60}", "malformed.*50 or 75"),
         ("code: [", "while parsing|expected"),
     ],
 )

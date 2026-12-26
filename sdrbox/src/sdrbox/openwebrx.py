@@ -72,6 +72,7 @@ from .processio import bounded_run
 from .units import format_hz, parse_hz
 
 ID_PREFIX = "sdrbox-"
+OWRX_DEEMPHASIS_US = 50  # OpenWebRX+'s own wfm_deemphasis_tau (owrx/config/defaults.py)
 DEFAULT_SETTINGS = Path("/var/lib/openwebrx/settings.json")
 DOCKER_RESTART = ("docker", "restart", "openwebrx")
 # `restart: request`: sdrbox (user sdr, no Docker rights) writes REQUEST_FILE
@@ -542,6 +543,7 @@ class BridgeConfig:
     hold: float = DEFAULT_HOLD
     login_user: str | None = None
     login_password_file: Path | None = None
+    deemphasis_us: int = OWRX_DEEMPHASIS_US  # of broadcast FM, by country
 
     @property
     def restart_text(self) -> str | None:
@@ -766,6 +768,9 @@ def render_device(
         entry["type"] = "soapy_remote"
         entry["remote"] = remote
         entry["remote_driver"] = driver
+    if bridge.deemphasis_us != OWRX_DEEMPHASIS_US:
+        # A device passes its own value on to the demodulator (owrx/dsp.py).
+        entry["wfm_deemphasis_tau"] = bridge.deemphasis_us / 1e6
     if dtype.soapy or remote:
         parts = [f"serial={serial}"] if serial else []
         parts += [f"{k}={v}" for k, v in opts.items() if k not in OWRX_FIELDS]
@@ -1763,7 +1768,8 @@ def section_for(config) -> BridgeConfig:
     """The openwebrx section with the active regions' profiles (regions: [CH, FR])."""
     from . import regions
 
-    return parse_section(config.sections.get("openwebrx"), regions.profiles(config))
+    bridge = parse_section(config.sections.get("openwebrx"), regions.profiles(config))
+    return replace(bridge, deemphasis_us=regions.receiving(config)["deemphasis_us"])
 
 
 def _bridge_config(args, config) -> BridgeConfig:

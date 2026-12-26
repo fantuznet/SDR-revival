@@ -47,6 +47,10 @@ class Settings:
     # Antenna position (lat, lon) from the stations file's `location:`; readsb
     # uses it to place aircraft from a single position message.
     location: tuple[float, float] | None = None
+    # Whose frequencies the receivers follow (regions.receiving): a code such as
+    # US or ITU2, None when nobody said; and the treble of broadcast FM there.
+    country: str | None = None
+    deemphasis_us: int = 50
     # ADS-B merging (adsb.py): every ADS-B station feeds one merged readsb (the
     # "hub") instead of serving port 30005 itself, so several radios can run
     # ADS-B at once. adsb_slots gives each device a fixed number: its station

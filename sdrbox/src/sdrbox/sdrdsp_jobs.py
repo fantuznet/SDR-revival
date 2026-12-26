@@ -2,6 +2,7 @@
 
     rx:     {device: nesdr, run: sdrdsp, command: rx, freq: 145.5M, mode: nbfm,
              squelch: -45, events: signal}
+            (mode: wbfm takes deemphasis: 50 or 75; default: the country's)
     record: {device: airspy, run: sdrdsp, command: record, freq: 137.9M,
              rate: 2.5M, channel: 200k, seconds: 900}
     multi:  {device: airspy, run: sdrdsp, command: multi, receivers: /etc/sdrbox/2m.toml}
@@ -103,6 +104,7 @@ HUNT_BANDS = ("315", "433", "868", "915")  # sdrdsp.gadgets.hunt.BANDS
 # commands of a `run: sdrdsp` station.
 PIPE_COMMANDS = ("rx", "iq", "adsb")
 MODES = ("wbfm", "nbfm", "am")
+DEEMPHASIS = (50, 75)  # microseconds, of broadcast FM
 EVENT_KINDS = ("signal", "morse")
 FORMATS = ("ci16_le", "cf32_le")
 # sdrdsp drivers (sdrdsp/devices.py); anything else has no sdrdsp source.
@@ -153,6 +155,8 @@ def validate(raw: dict[str, Any]) -> None:
     if command == "rx":
         if raw.get("mode") not in MODES:
             raise ValueError(f"sdrdsp rx needs mode: one of {', '.join(MODES)}")
+        if raw.get("deemphasis", 50) not in DEEMPHASIS:
+            raise ValueError("deemphasis is 50 or 75 (microseconds, broadcast FM only)")
         events = raw.get("events", "signal")
         if events not in (*EVENT_KINDS, None, False, "none"):
             raise ValueError(f"events must be one of {', '.join(EVENT_KINDS)} or none")
@@ -328,6 +332,8 @@ def build(st: Station, dev: Device, spec: DeviceSpec, s: Settings) -> list[str]:
         argv += hardware_flags(st, spec, dev.driver if dev else "")
         if x.get("squelch") is not None:
             argv += ["--squelch", f"{float(x['squelch']):g}"]
+        if x["mode"] == "wbfm":  # the country's, unless the station says
+            argv += ["--deemphasis", str(x.get("deemphasis", s.deemphasis_us))]
         argv += ["--out", _rx_out(st, s)]
         events = x.get("events", "signal")
         if events in EVENT_KINDS:

@@ -43,6 +43,7 @@ from .units import parse_hz
 BUILTIN_DIR = Path(__file__).parent / "regions"
 LOCAL_DIR = native("/etc/sdrbox/regions")
 APRS_HZ = 144_800_000  # Region 1, and wherever no file says otherwise
+DEEMPHASIS = (50, 75)  # microseconds; the first wherever no file says otherwise
 
 
 @dataclass(frozen=True)
@@ -60,6 +61,8 @@ class Region:
     without: tuple[str, ...] = ()
     # APRS frequency by ISO country code, "default" for the others.
     aprs: dict[str, int] = field(default_factory=dict)
+    # De-emphasis of broadcast FM in microseconds, by country code in the same way.
+    deemphasis: dict[str, int] = field(default_factory=dict)
     # Quick starts of the dashboard (capabilities.FEATURES) by id, and what changes.
     features: dict[str, dict[str, Any]] = field(default_factory=dict)
     source: str = ""
@@ -90,6 +93,12 @@ def _feature(raw: dict[str, Any]) -> dict[str, Any]:
     return out
 
 
+def _deemphasis(value: Any) -> int:
+    if type(value) is not int or value not in DEEMPHASIS:
+        raise ValueError(f"deemphasis: {value!r} is not 50 or 75 (microseconds)")
+    return value
+
+
 def _country(value: Any) -> str:
     """A country code as written; YAML reads a bare NO (Norway) as false."""
     return "NO" if value is False else str(value or "").strip().upper()
@@ -115,6 +124,7 @@ def _region(raw: Any, source: str) -> Region:
             presets=presets,
             without=tuple(str(p) for p in raw.get("without") or ()),
             aprs={str(k): parse_hz(v) for k, v in (raw.get("aprs") or {}).items()},
+            deemphasis={str(k): _deemphasis(v) for k, v in (raw.get("deemphasis") or {}).items()},
             features={str(k): _feature(v) for k, v in (raw.get("features") or {}).items()},
             source=source,
         )
@@ -238,6 +248,22 @@ def aprs_hz(config: Config) -> int:
         return APRS_HZ
 
 
+def receiving(config: Config) -> dict[str, Any]:
+    """What sdrdsp's receivers need to know of the plan (commands.Settings): whose
+    frequencies count, None when nobody said, and the treble of broadcast FM."""
+    try:
+        p = plan(config)
+    except ConfigError:
+        return {"country": None, "deemphasis_us": DEEMPHASIS[0]}
+    us = DEEMPHASIS[0]
+    for r in p.layers:
+        us = r.deemphasis.get(p.country or "", r.deemphasis.get("default", us))
+    country = p.country if p.country in callprefixes.KNOWN else None
+    if p.itu_region != (callprefixes.itu_region(country) if country else 1):
+        country = f"ITU{p.itu_region}"  # `regions: [ITU2]` with a licence from Europe
+    return {"country": country, "deemphasis_us": us}
+
+
 def features(config: Config) -> dict[str, dict[str, Any]]:
     """The dashboard's quick starts that are different here: id -> what changes."""
     out: dict[str, dict[str, Any]] = {}
@@ -340,6 +366,10 @@ def describe(r: Region) -> str:
     if r.aprs:
         places = (f"{hz / 1e6:.3f} MHz in {c}" for c, hz in r.aprs.items() if c != "default")
         lines.append(f"  APRS: {', '.join([_mhz(r.aprs.get('default')), *places])}")
+    if r.deemphasis:
+        others = (f"{us} in {c}" for c, us in r.deemphasis.items() if c != "default")
+        usual = r.deemphasis.get("default", DEEMPHASIS[0])
+        lines.append(f"  Broadcast FM de-emphasis: {', '.join([f'{usual} us', *others])}")
     if r.profiles:
         lines.append(f"  OpenWebRX+ profiles: {', '.join(sorted(r.profiles))}")
     if r.without:

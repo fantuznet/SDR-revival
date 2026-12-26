@@ -69,6 +69,44 @@ def country(path=STATIONS) -> str | None:
     return "NO" if code is False else str(code or "").strip().upper() or None  # NO is YAML's false
 
 
+def listening(path=STATIONS) -> str | None:
+    """Whose frequencies count for receiving, as a code such as US or ITU2.
+
+    The first of `regions:` in the stations file, where the owner says what is
+    listened to; else the country the box stands in; else that of the licence.
+    None when nothing is known.
+    """
+    from .countries import region_of
+
+    path = Path(path)
+    try:
+        import yaml
+
+        first = (yaml.safe_load(path.read_text(encoding="utf-8")) or {}).get("regions")
+        first = first[0] if isinstance(first, list) and first else first
+    except Exception:  # missing file, no PyYAML, broken YAML: not set
+        first = None
+    code = "NO" if first is False else str(first or "").strip().upper()
+    if len(code) == 2 and code.isascii() and code.isalpha():
+        return code
+    known = [c for c in (_standing(path), country(path)) if c]
+    if code in ("ITU1", "ITU2", "ITU3"):  # a whole region: a country in it says more
+        return next((c for c in known if region_of(c) == int(code[3])), code)
+    return known[0] if known else None
+
+
+def _standing(stations: Path) -> str | None:
+    """The country of the saved position, where the outlines know it."""
+    from .countries.where import locate
+
+    env = _latlon({"lat": os.environ.get("SDRBOX_LAT"), "lon": os.environ.get("SDRBOX_LON")})
+    place = env or from_dashboard() or from_stations(stations)
+    try:
+        return locate(*place).code if place else None
+    except ValueError:
+        return None
+
+
 _NAMES = ("location", "position", "lat", "latitude", "lon", "lng", "longitude")
 
 

@@ -201,14 +201,53 @@ blocks:
     - 300
     rotation: 0
     state: enabled
-- name: demod
-  id: analog_wfm_rcv
+- name: deemph
+  id: variable
   parameters:
-    quad_rate: chan_rate
-    audio_decimation: '5'
+    value: 50e-6
+    comment: 75e-6 in most of the Americas and South Korea
+  states:
+    coordinate:
+    - 1460
+    - 8
+    rotation: 0
+    state: enabled
+- name: demod
+  id: analog_quadrature_demod_cf
+  parameters:
+    gain: chan_rate/(2*math.pi*75e3)
   states:
     coordinate:
     - 944
+    - 300
+    rotation: 0
+    state: enabled
+- name: audio_filter
+  id: low_pass_filter
+  parameters:
+    type: fir_filter_fff
+    decim: '5'
+    interp: '1'
+    gain: '1'
+    samp_rate: chan_rate
+    cutoff_freq: 22.5e3
+    width: 1.5e3
+    win: window.WIN_HAMMING
+    beta: '6.76'
+  states:
+    coordinate:
+    - 1176
+    - 300
+    rotation: 0
+    state: enabled
+- name: deemphasis
+  id: analog_fm_deemph
+  parameters:
+    samp_rate: '48000'
+    tau: deemph
+  states:
+    coordinate:
+    - 1408
     - 300
     rotation: 0
     state: enabled
@@ -220,7 +259,7 @@ blocks:
     vlen: '1'
   states:
     coordinate:
-    - 1176
+    - 1640
     - 300
     rotation: 0
     state: enabled
@@ -233,7 +272,7 @@ blocks:
     num_inputs: '1'
   states:
     coordinate:
-    - 1408
+    - 1872
     - 300
     rotation: 0
     state: enabled
@@ -280,6 +319,14 @@ connections:
   - demod
   - '0'
 - - demod
+  - '0'
+  - audio_filter
+  - '0'
+- - audio_filter
+  - '0'
+  - deemphasis
+  - '0'
+- - deemphasis
   - '0'
   - volume_ctl
   - '0'

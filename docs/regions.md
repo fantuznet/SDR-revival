@@ -28,6 +28,7 @@ sdrbox setup --callsign HB9XYZ    # writes both lines for you
 | `profiles` | Added to the OpenWebRX+ catalogue, so stations can use them (`profiles: [radiosonde]`). A profile with the name of a built-in one changes only the fields it gives. Your own `openwebrx: profiles:` still win |
 | `without` | Built-in profiles that make no sense there, for example PMR446 in America |
 | `aprs` | The APRS frequency by country code, `default` for the others |
+| `deemphasis` | The treble of broadcast FM, 50 or 75 µs, by country code in the same way |
 | `features` | Quick starts of the dashboard with another frequency or name |
 | `presets` | Suggested receive stations, shown by `sdrbox regions` |
 | `notes`, `links` | What receiving is allowed, and where the rules are |
@@ -66,6 +67,34 @@ may transmit on comes from the country data in
 
 A country without a file of its own works too. `licence: {country: CA}` is
 enough at home. A visitor there names the region: `regions: [ITU2]`.
+
+### Broadcast FM treble
+
+Broadcast stations lift the treble before they send it, and the receiver takes
+it down again. The time constant is 50 µs in some countries and 75 µs in
+others. With the wrong one everything sounds dull or shrill.
+
+| µs | Where | Source |
+| --- | --- | --- |
+| 50 | Europe | [ITU-R BS.450-4](https://www.itu.int/rec/R-REC-BS.450), 1.2, note 2 |
+| 75 | United States | the same note; 47 CFR 73.317 |
+| 75 | Canada, Mexico, Uruguay, the Philippines | BETS-6 issue 3; DT-IFT-002; URSEC, Reglamento Técnico FM 7.2; KBP technical standards 5.2.3 |
+| 50 | Japan, Brazil | ordinance on FM broadcasting; Anatel, Ato 4174/2021, 1.1.3 |
+| 75 | South Korea, the rest of the Americas | no official source read, only [Wikipedia](https://en.wikipedia.org/wiki/FM_broadcasting) |
+| 50 | the rest of the world, Greenland and the French territories in the Americas | the same, and an assumption for the last two |
+
+Read on 2026-12-26. If your country is wrong here, say `deemphasis: 50` or `75`
+on the station, and tell us with a source.
+
+The value follows the country in `sdrdsp rx` and `multi`, in stations with
+`run: sdrdsp` and `mode: wbfm`, and in OpenWebRX+: there sdrbox writes
+`wfm_deemphasis_tau` into its own device entries where the country uses 75 µs,
+and leaves OpenWebRX+'s own 50 µs alone elsewhere. Without a country it is
+50 µs. Until this was added, `sdrdsp rx` used 75 µs everywhere.
+
+Measured on a made-up station that sends with 50 µs, 10 kHz against 400 Hz:
+4.5 dB too little treble with 75 µs, 1.2 dB with 50 µs. The 1.2 dB are GNU
+Radio's filter, which falls a little early at 48 kHz.
 
 ## Transmitting: licence and place
 
