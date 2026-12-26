@@ -143,7 +143,7 @@ configured [`remotes`](../docs/raspberry-pi.md) are queried for edge radios.
 | `readsb` | readsb (ADS-B; Beast on 30005 for the map, `bias_tee`, `beast_port`) | RTL-SDR, Airspy (airspy_adsb), HackRF, bladeRF (bladeRF_adsb, or bladeRF-cli with FX3 2.5.0 and later) |
 | `dump1090` | dump1090-fa (ADS-B) | RTL-SDR |
 | `rtl_433` | rtl_433 (ISM sensors) | any (RTL directly, others as a 250 kHz slice from sdrdsp, or all of the band with `rate:`) |
-| `direwolf` | rtl_fm (RTL) or sdrdsp (others) into Direwolf (APRS) | any |
+| `direwolf` | rtl_fm (RTL) or sdrdsp (others) into Direwolf (APRS; `kiss_port`, `agw_port` [for other programs](#aprs-packets-for-other-programs)) | any |
 | `multimon` | rtl_fm (RTL) or sdrdsp (others) into multimon-ng (POCSAG 512/1200/2400 by default; `modes:` for others such as FLEX) | any |
 | `ais-catcher` | AIS-catcher (ships, map on :8100) | any ([docs/ais-acars.md](../docs/ais-acars.md)) |
 | `acarsdec` | acarsdec (aircraft messages) | any |
@@ -158,6 +158,30 @@ load. Edge IQ stations require antenna power off. See
 jobs using progress checks. Decoders that print JSON lines (rtl_433,
 AIS-catcher) feed the dashboard's Decoded panel (Overview page); Direwolf and multimon-ng
 text lines are parsed into the same kind of message.
+
+### APRS packets for other programs
+
+Programs such as YAAC, APRSIS32 or Xastir can read the packets of an APRS station
+from Dire Wolf over the network. Both ports are off unless the station asks for them,
+in the stations file or with the same line in the dashboard's **Edit station** window:
+
+```yaml
+aprs: {device: rtl-3, run: decoder, decoder: direwolf, freq: 144.8M,
+       kiss_port: 8001, agw_port: 8000}
+```
+
+`kiss_port` speaks KISS over TCP, `agw_port` the AGW protocol; the other program's
+manual says which it wants. Any port from 1024 to 65535 will do. Two stations need
+different ones: the second does not start on a port that is taken.
+
+- Dire Wolf has no login and answers on every network address of the computer. The
+  box's firewall leaves these ports alone until you add them to `SDR_FIREWALL_PORTS`
+  ([docs/security.md](../docs/security.md#web-ports-local-network-only)). Windows
+  Firewall asks once.
+- The other program can also send packets, and Dire Wolf takes them. sdrbox never
+  gives it a transmitter. On Linux what it sends goes nowhere. **On Windows it is
+  played on the first sound card**: switch off beacons and sending in the other program, and
+  connect no radio with voice-activated transmit there.
 
 ## Unattended stations
 

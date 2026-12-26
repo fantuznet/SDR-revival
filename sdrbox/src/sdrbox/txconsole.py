@@ -1143,6 +1143,7 @@ class TxConsole:
             proc = self.popen(
                 command,
                 env=env,
+                stdin=subprocess.DEVNULL,
                 stdout=subprocess.PIPE,
                 stderr=subprocess.STDOUT,
                 # A text iterator's readline grows without limit when a broken

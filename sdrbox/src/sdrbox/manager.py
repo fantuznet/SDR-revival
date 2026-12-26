@@ -217,6 +217,7 @@ class Manager:
         r = self.resolved[st.device]
         try:
             argv = commands.build(run_as, r.device, r.spec, self.settings)
+            commands.check_direwolf_ports(run_as, self._running_stations())
             watch = flowhealth.for_station(run_as, self.settings)
         except ValueError as exc:
             raise StationError(str(exc)) from None
@@ -273,6 +274,12 @@ class Manager:
         if st is None or r is None or r.device is None or st.device not in conf.devices:
             return
         commands.build(st, r.device, conf.devices[st.device], self.settings)
+        commands.check_direwolf_ports(st, conf.stations.values())
+
+    def _running_stations(self) -> list[Station]:
+        ended = ("stopped", "finished", "failed")
+        names = [n for n, job in self.supervisor.jobs().items() if job.state not in ended]
+        return [st for st in map(self.station, names) if st is not None]
 
     def _stop_job(self, name: str) -> Job | None:
         # A stop timeout must refuse a handover, Free or TX guard request.
