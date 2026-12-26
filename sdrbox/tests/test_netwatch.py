@@ -128,6 +128,29 @@ def test_one_view_joins_what_the_radios_heard(box):
     assert {x["device"] for x in got["looks"]} == set(RADIOS)
 
 
+def test_the_chosen_bands_decide_where_the_radios_go(box):
+    """After a TETRA watch, a DMR one is about DMR: what was heard before is in another band."""
+    box.post("/api/netwatch/start", json={"radios": RADIOS})
+    listen(box, rounds=3)
+    box.post("/api/netwatch/stop")
+
+    def planned(*bands):
+        r = box.post("/api/netwatch/plan", json={"radios": RADIOS, "bands": bands})
+        assert r.status_code == 200, r.text
+        return [x for radio in r.json()["radios"] for x in radio["looks"]]
+
+    def visited(looks, hz):
+        return any(x["low_hz"] <= hz <= x["high_hz"] for x in looks if x["role"] != "search")
+
+    dmr = planned("dmr-70cm")
+    assert {s for x in dmr for s in x["systems"]} == {"dmr"}
+    assert visited(dmr, 439_100_000)
+    # A traffic channel is worth a visit wherever a control channel in the band sends radios.
+    small = planned("tetra:419.5M-420.5M")
+    assert visited(small, MAIN) and visited(small, FAR)
+    assert not visited(small, NEXT) and not visited(small, LOST)
+
+
 def _line(system, hz, **result):
     head = {"event": "invent", "name": system, "freq": hz, "rate": 2.4e6}
     return {**head, "result": {"carriers": [], "channels": [], **result}}

@@ -329,6 +329,15 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 ### Fixed
 
+- **Networks across radios keeps to the bands you choose.** A DMR watch after a TETRA one
+  left a radio on the TETRA channels heard before, for up to a day. The bands limited only
+  the search. Now they decide every visit; a traffic channel outside them is still
+  visited when a control channel inside them hands it out
+  ([docs/network-watch.md](docs/network-watch.md#what-each-radio-does),
+  [#379](https://github.com/fantuznet/SDR-revival/issues/379)).
+- **TETRA traffic is the share of all looks in the period**, no longer of the last 2.5
+  seconds: a channel that was busy in three looks out of four read 0 % between two calls
+  ([#380](https://github.com/fantuznet/SDR-revival/issues/380)).
 - **The GNU Radio transmit flowgraphs and gadgets** identify as a visitor abroad too.
 - **APRS on an Airspy, HackRF, bladeRF or edge node was far too loud for Dire Wolf.** A
   normal packet read 150 to 200 on its scale (about 50 is ideal), louder ones were clipped,

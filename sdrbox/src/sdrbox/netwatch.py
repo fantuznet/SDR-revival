@@ -191,7 +191,7 @@ class Coordinator:
 
     def _plan(self, radios: list[netplan.Radio], bands: Iterable[netplan.Band]):
         view, looks, _ = self.heard()
-        targets = networks.targets(view, looks)
+        targets = networks.targets(view, looks, bands)
         return netplan.plan(radios, targets, bands, looks.last()), targets
 
     def preview(self, names: Any, bands: Any, dwell: Any) -> dict:
@@ -603,7 +603,7 @@ def cmd_plan(args, out) -> int:
         radios = [radio_of(n, conf.devices[n]) for n in dict.fromkeys(names)]
         bands = netplan.parse_bands(args.band) if args.band else section.bands
         dwell = netplan.parse_dwell(args.dwell) if args.dwell else section.dwell
-        plan = netplan.plan(radios, networks.targets(view, looks), bands, looks.last())
+        plan = netplan.plan(radios, networks.targets(view, looks, bands), bands, looks.last())
     except (cfg.ConfigError, netplan.PlanError) as exc:
         out.write(f"error: {exc}\n")
         return 2
