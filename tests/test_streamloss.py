@@ -573,7 +573,10 @@ def test_a_recording_with_gaps_says_so_and_still_ends(lossy_source, tmp_path, ca
     out, err = capsys.readouterr()
     done = json.loads(out.splitlines()[-1])
     assert done["overflows"] in (2, 3) and done["seconds"] == pytest.approx(1.4, abs=0.02)
-    assert done["lost_s"] == pytest.approx(0.3 * done["overflows"], abs=0.2)
+    # Two looks at most follow the last loss. A busy computer makes them late, and the
+    # recording longer by as much: more than that extra time is never missing.
+    extra = done["wall_s"] - done["seconds"]
+    assert 0.3 * done["overflows"] - 0.2 <= done["lost_s"] <= extra + 0.05
     fields = json.loads(next(tmp_path.glob("*.sigmf-meta")).read_text())["global"]
     assert fields["sdrbox:overflows"] == done["overflows"]
     assert fields["sdrbox:lost_s"] == done["lost_s"] and "core:extensions" in fields

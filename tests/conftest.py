@@ -51,6 +51,15 @@ os.environ["SDRBOX_LOCATION_FILE"] = "/nonexistent/sdrbox-tests/location.yaml"
 os.environ["SDRBOX_STATIONS"] = "/nonexistent/sdrbox-tests/stations.yaml"
 
 
+@pytest.fixture(autouse=True)
+def _keep_the_stations_file():
+    """`sdrbox --config FILE` names FILE to its jobs in the environment. A test that runs
+    sdrbox's main() in its own process must not hand it to the tests that follow."""
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setenv("SDRBOX_STATIONS", os.environ["SDRBOX_STATIONS"])
+        yield
+
+
 def read_wav(path):
     with wave.open(str(path)) as w:
         return np.frombuffer(w.readframes(w.getnframes()), "<i2").astype(float) / 32768
