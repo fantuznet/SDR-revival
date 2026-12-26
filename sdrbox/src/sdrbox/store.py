@@ -1041,9 +1041,10 @@ class Store:
         return dropped
 
     def boxes(self) -> dict[str, dict]:
-        """How much is kept of each other box."""
-        with self._reading() as db:
-            return self._boxes(db)
+        """How much is kept of each other box. Like count(), for the live status: it
+        does not wait until a long search gives up its connection."""
+        with self._lock:
+            return self._boxes(self._db)
 
     @staticmethod
     def _boxes(db) -> dict[str, dict]:

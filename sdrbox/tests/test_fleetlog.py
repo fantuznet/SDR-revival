@@ -1,6 +1,7 @@
 """The message log of paired boxes in this box's own store (sdrbox/fleetlog.py):
 several boxes in one process, each with its own app and database, and broken ones."""
 
+import contextlib
 import csv
 import io
 import json
@@ -543,6 +544,21 @@ def test_the_limit_holds_on_the_disk_too(tmp_path):
     assert store.boxes()["attic"]["count"] > 50 and index_matches(store)
     store._db.execute("PRAGMA wal_checkpoint(TRUNCATE)")
     assert (tmp_path / "m.db").stat().st_size < 2.5 * limit  # it was five times as much
+    store.close()
+
+
+def test_long_searches_do_not_hold_up_the_live_status(tmp_path):
+    store = Store(tmp_path / "m.db")
+    store.add_from_box("attic", [stored(1, {"n": 1})], "db", 1, NOW)
+    ext, said = StoreExtension(store), []
+    asks = threading.Thread(target=lambda: said.append(ext.status()), daemon=True)
+    with contextlib.ExitStack() as searches:
+        for _ in range(store_mod.READERS):
+            searches.enter_context(store._reading())
+        asks.start()
+        asks.join(5)
+        assert said and said[0]["boxes"] == {"attic": 1}
+    asks.join()
     store.close()
 
 
