@@ -173,7 +173,12 @@ jobs:
           apt-get update -qq
           DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends \
             gnuradio python3-pytest python3-pytest-cov python3-pytest-xdist python3-hypothesis python3-numpy python3-scipy python3-pyqt5 python3-yaml make \
-            multimon-ng direwolf rtl-433 gcc libc6-dev libvulkan-dev glslang-tools mesa-vulkan-drivers
+            multimon-ng direwolf rtl-433 gcc libc6-dev libvulkan-dev glslang-tools mesa-vulkan-drivers \
+            python3-serial python3-six
+      - name: Unpack CHIRP for the test of the scan list, without its windows (the test skips without it)
+        run: |
+          cd "$(mktemp -d)"
+          apt-get download -qq chirp && dpkg -x chirp_*.deb /opt/chirp || echo "::warning::no CHIRP"
       - name: Build AIS-catcher and acarsdec for the station pipe tests (sdrdsp iq into them)
         run: |
           DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends ca-certificates git >/dev/null

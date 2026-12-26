@@ -103,16 +103,27 @@ Import it there to program a handheld, or read it with any other program.
 
 - Shift and access tone are set. The repeater's own tone goes into the
   comment only, so a wrong listing cannot silence the channel.
-- A repeater without a known input gets `off` as duplex: that memory cannot
-  transmit until you set the shift. A tone or code that CHIRP does not have
-  goes into the comment.
+- A repeater without a known input gets `off` as duplex and `input not listed`
+  in the comment. That memory cannot transmit until you set the shift, if the
+  radio has such a setting. About a third of the radios in CHIRP have none:
+  there CHIRP makes it a simplex memory, which **sends on the repeater's
+  output**. Look for the comment and set the shift or delete the memory.
+- A tone or code that CHIRP does not have goes into the comment. About a
+  quarter of the radios cannot send a digital code without also waiting for one:
+  CHIRP then refuses that memory and says so.
 - With several modes FM comes first. Without a listed mode the memory is FM
   and the comment says so. Modes that CHIRP has no name for, such as TETRA,
   are left out.
-- A DMR memory still needs its contact and slot from the radio's own program.
+- CHIRP programs almost no DMR radio, and refuses the DMR memories for the
+  others. Copy those lines into the radio's own program, which also wants a
+  contact and a slot.
+- The memories begin at 1, because CHIRP leaves a memory 0 out for a radio that
+  begins at 1. The file sets no power: CHIRP takes the step nearest to 50 W, on a
+  handheld the highest.
 
-The file was checked against the documented format, not yet loaded into a
-radio. Whether you may transmit there is your licence and the local rules.
+The file was opened with the real CHIRP of February 2024 and November 2025, and its
+import was run against CHIRP's 515 radio models, without a radio. It was not yet
+written into one. Whether you may transmit there is your licence and the local rules.
 
 ### Where the lists come from, by country
 

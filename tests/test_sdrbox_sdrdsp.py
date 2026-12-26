@@ -8,6 +8,7 @@ in manager.feed. Needs GNU Radio; skipped cleanly without it.
 """
 
 import json
+import os
 import subprocess
 import sys
 import time
@@ -353,6 +354,74 @@ def test_a_tyre_sensor_of_the_real_rtl_433_is_one_for_every_panel():
     key = {"model": "Ford-CarRemote", "id": 1}  # a car's key, also a name of rtl_433
     assert not sensors.is_tpms(key) and ism_census.category(key) == "doorbell-remote"
     assert bestiary.species_class(key["model"], key) == "doorbell"
+
+
+CHIRP_READS = """
+import builtins, importlib, json, sys
+builtins._ = str  # its translations
+from chirp import chirp_common, directory, import_logic
+from chirp.drivers import generic_csv
+importlib.import_module("chirp.drivers.uv5r")
+file = generic_csv.CSVRadio(sys.argv[1])
+radio = directory.DRV_TO_RADIO["Baofeng_UV-5R"](None)
+radio.get_memory = lambda number: chirp_common.Memory(number, True)
+out = {"errors": file.errors, "file": [], "radio": []}
+for m in file.memories:
+    if m.empty:
+        continue
+    assert not file.validate_memory(m), m
+    out["file"].append([m.number, m.name, m.freq, m.duplex, m.offset, m.tmode, m.rtone, m.dtcs,
+                        m.dtcs_polarity, m.cross_mode, m.mode, m.comment])
+    if m.mode == "FM":
+        n = import_logic.import_mem(radio, file.get_features(), m)
+        out["radio"].append([n.number, n.freq, n.duplex, n.offset, n.tmode, n.rtone, n.dtcs])
+print(json.dumps(out))
+"""
+
+
+def test_the_scan_list_opens_in_chirp(tmp_path):
+    """The real CHIRP's own reader, and its import into a UV-5R, as far as that goes without one.
+
+    CI unpacks the distribution's package to /opt/chirp; it is not part of the box."""
+    from sdrbox import hamlocal
+
+    chirp = Path("/opt/chirp/usr/lib/python3/dist-packages")
+    if not chirp.is_dir():
+        pytest.skip("needs CHIRP unpacked in /opt/chirp")
+    site = dict(name="HB9ABC", freq=145_625_000, mode="FM/DMR", km=12.3, bearing=90.0)
+    rows = [
+        dict(site, shift=-600_000, tone="88.5", cc=1),
+        dict(site, name='=Zürich, "Üetli"', freq=438_662_500, shift=-7_600_000, tone="D023I"),
+        dict(site, tone="1750"),  # no input: it must not transmit
+        *(dict(site, shift=600_000, mode=mode) for mode in ("D-STAR", "C4FM", "P25", "DMR", "NFM")),
+        dict(site, shift=600_000, mode="TETRA"),
+        *(dict(site, shift=600_000, tone=tone) for tone in hamlocal.CHIRP_TONES.split()),
+        *(dict(site, shift=600_000, tone=f"D{code}N") for code in hamlocal.CHIRP_DCS.split()),
+    ]
+    listed = tmp_path / "repeaters-chirp.csv"
+    listed.write_text(hamlocal.chirp_csv(rows), encoding="utf-8", newline="")
+    p = subprocess.run(
+        [sys.executable, "-c", CHIRP_READS, listed], cwd=tmp_path,
+        env={**os.environ, "PYTHONPATH": str(chirp)}, capture_output=True, text=True, timeout=60,
+    )  # fmt: skip
+    assert p.returncode == 0, p.stderr[-2000:]
+    got = json.loads(p.stdout)
+    assert not got["errors"] and len(got["file"]) == len(rows) - 1  # all but TETRA
+    a, b, c, *digital = got["file"][:8]
+    assert a[:7] == [1, "HB9ABC", 145_625_000, "-", 600_000, "Tone", 88.5]
+    assert b[1:10] == [
+        "'=Zürich, \"Üetli\"", 438_662_500, "-", 7_600_000, "Cross", 88.5, 23, "RN", "DTCS->",
+    ]  # fmt: skip
+    assert c[3:6] == ["off", 0, ""] and "input not listed" in c[11] and "access 1750" in c[11]
+    assert [m[10] for m in digital] == ["DV", "DN", "P25", "DMR", "NFM"]
+    assert got["radio"][:3] == [
+        [1, 145_625_000, "-", 600_000, "Tone", 88.5, 23],
+        [2, 438_662_500, "-", 7_600_000, "Cross", 88.5, 23],
+        [3, 145_625_000, "off", 0, "", 88.5, 23],
+    ]
+    tones = [str(m[5]) for m in got["radio"][3:] if m[4] == "Tone"]
+    codes = [f"{m[6]:03}" for m in got["radio"][3:] if m[4] == "Cross"]
+    assert (tones, codes) == (hamlocal.CHIRP_TONES.split(), hamlocal.CHIRP_DCS.split())
 
 
 def test_acars_station_through_sdrdsp_iq_runs(tmp_path):
