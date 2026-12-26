@@ -10,25 +10,30 @@ HOME = (52.0, -3.0)
 EAST = KM_DEG * math.cos(math.radians(HOME[0]))
 
 
-def flights(count, seed=1, blocked=lambda bearing: 0.0, home=HOME, minutes=12):
+NOISE = -39.6  # dBFS, as on the real antenna whose hour these flights are made after
+
+
+def flights(count, seed=1, blocked=lambda bearing: 0.0, home=HOME, minutes=12, power=-8.0):
     """aircraft.json rows of straight flights past the antenna. Each sends with a power of
-    its own, and gets weaker with the distance, behind walls, and by chance."""
+    its own, and gets weaker with the distance, behind walls, and by chance. What comes near
+    the noise is mostly not read, so the levels fall far less with the distance than 6 dB."""
     rng = random.Random(seed)
     for number in range(count):
         low = rng.random() < 0.35
         height = rng.uniform(0.4, 3) if low else rng.uniform(5, 12)
         reach, speed = (40, 0.08) if low else (110, 0.23)
         way, beside = rng.uniform(0, 2 * math.pi), rng.uniform(-reach, reach)
-        start, power = rng.uniform(-reach, reach), rng.gauss(-2, 4)
+        start, sent = rng.uniform(-reach, reach), rng.gauss(power, 3)
         for t in range(0, 60 * minutes, 5):
             along = start + speed * t
             x = along * math.cos(way) - beside * math.sin(way)
             y = along * math.sin(way) + beside * math.cos(way)
             bearing = math.degrees(math.atan2(x, y)) % 360
-            level = power - 20 * math.log10(math.hypot(x, y, height)) - blocked(bearing)
-            level += rng.gauss(0, 1.5) + 3 * math.sin(bearing / 7 + number)
-            if level < -40:
+            level = sent - 20 * math.log10(math.hypot(x, y, height)) - blocked(bearing)
+            level += rng.gauss(0, 2) + 3 * math.sin(bearing / 7 + number)
+            if rng.random() * (1 + math.exp((NOISE + 1.5 - level) / 0.8)) > 1:
                 continue
+            level = 10 * math.log10(10 ** (level / 10) + 10 ** (NOISE / 10))
             yield {
                 "hex": f"{number:06x}",
                 "lat": home[0] + y / KM_DEG,
@@ -55,7 +60,7 @@ def off(place, home=HOME):
 @pytest.mark.parametrize("seed", [1, 2, 3])
 def test_the_place_comes_out_within_the_area_it_names(seed):
     place = listened(flights(60, seed)).place
-    assert off(place) <= place.km <= 15 and place.aircraft >= FEW_FLIGHTS
+    assert off(place) <= place.km <= 20 and place.aircraft >= FEW_FLIGHTS
 
 
 def test_with_a_wall_on_one_side_it_is_right_or_says_nothing():
@@ -65,6 +70,12 @@ def test_with_a_wall_on_one_side_it_is_right_or_says_nothing():
     ]
     found = [place for place in walled if place]
     assert len(found) >= 2 and all(off(place) <= place.km for place in found)
+
+
+def test_the_distance_may_take_less_than_in_theory():
+    """As on a real antenna, where a fixed 6 dB for twice as far led 189 km away."""
+    found = [listened(flights(150, seed, power=-14)).place for seed in (1, 2, 3)]
+    assert all(place and off(place) <= place.km for place in found)
 
 
 def test_across_the_date_line():

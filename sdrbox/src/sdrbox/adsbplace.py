@@ -1,15 +1,18 @@
 """Roughly where the antenna is, worked out from the aircraft it hears.
 
 For somebody who has set no position, or does not want to. An aircraft says where it is, and
-its signal gets weaker with the distance: twice as far, 6 dB less. How strong each one sends
-is not known, but it stays the same, so every flight that passes tells which places fit and
-which do not. The place that fits all of them best is the antenna's.
+its signal gets weaker with the distance. How strong each one sends is not known, but it
+stays the same, so every flight that passes tells which places fit and which do not. The
+place that explains the ups and downs of all flights best is the antenna's.
 
-    level of a message + 20 log10(distance)  =  the same for all messages of one aircraft
+In theory twice the distance takes 6 dB. In an hour from a real antenna it took 1 dB: most
+messages were just above the noise, and the weaker ones that would have shown the loss were
+never read. With 6 dB taken for granted, the best place was 189 km away. So how much the
+distance takes is worked out along with the place, the same for all flights.
 
-Walls and trees take 10 dB and more on one side, so single differences count up to a limit
-only, and it takes some 25 aircraft. How sure the result is shows when parts of the aircraft
-are left out: the answers move apart if a few of them decide.
+It takes some 25 aircraft. How sure the result is shows when parts of them are left out: the
+answers move apart if a few decide. A wall is not seen that way, because it shifts them all,
+so the area also grows with the directions from which nothing is heard.
 
 Nothing is asked online, and nothing is kept on the disk.
 """
@@ -27,12 +30,14 @@ STEP_KM = 1.5  # between two points of one flight
 POINTS = 8  # of one flight, spread over all of it
 FLIGHTS = 60  # the ones with the longest ways
 KEPT = 400
-MOST_DB = 8.0  # a difference counts no more than this
 FEW_FLIGHTS = 25
 FEW_POINTS = 4
 PARTS = 6  # left out one after the other
-SURE_KM = 15.0  # an area larger than that is no answer
+SURE_KM = 20.0  # an area larger than that is no answer
 LEAST_KM = 5.0
+DEAF_KM = 20.0  # more, if nearly all directions were silent
+WAYS = 12  # directions
+FEW_SHARE = 0.02  # of all points: a direction with less is silent
 FRESH_S = 5.0
 
 
@@ -64,24 +69,33 @@ def _number(value) -> float | None:
     return float(value) if ok else None
 
 
-def _misfit(flights: list[list[tuple[float, float, float, float]]], x: float, y: float) -> float:
-    total = 0.0
+def _explained(flights: list[list[tuple[float, float, float, float]]], x: float, y: float) -> float:
+    """How much of the changes within the flights the distance from this place explains."""
+    far = both = 0.0
     for points in flights:
-        sent = sorted(
-            level + 10 * math.log10((a - x) ** 2 + (b - y) ** 2 + z * z + 1e-4)
-            for a, b, z, level in points
-        )
-        middle = sent[len(sent) // 2]
-        total += sum(min(abs(v - middle), MOST_DB) for v in sent)
-    return total
+        away = [math.log10((a - x) ** 2 + (b - y) ** 2 + z * z + 1e-4) for a, b, z, _ in points]
+        middle = sum(away) / len(away)
+        for d, point in zip(away, points, strict=True):
+            far += (d - middle) ** 2
+            both += (d - middle) * point[3]
+    return min(both, 0.0) ** 2 / far if far else 0.0  # further away must be weaker
+
+
+def _deaf(flights: list[list[tuple[float, float, float, float]]], x: float, y: float) -> float:
+    """The share of the directions from which hardly anything was heard."""
+    ways = [0] * WAYS
+    for points in flights:
+        for a, b, _, _ in points:
+            ways[int((math.atan2(a - x, b - y) / (2 * math.pi) % 1) * WAYS) % WAYS] += 1
+    return sum(n < FEW_SHARE * sum(ways) for n in ways) / WAYS
 
 
 def _best(flights: list, x: float, y: float, half: float, cells: int) -> tuple[float, float]:
     """The best place within `half` km of x, y: a grid, then a finer one round its best."""
     while half > 0.4:
         grid = [half * k / cells for k in range(-cells, cells + 1)]
-        _, x, y = min(
-            (_misfit(flights, x + dx, y + dy), x + dx, y + dy) for dx in grid for dy in grid
+        _, x, y = max(
+            (_explained(flights, x + dx, y + dy), x + dx, y + dy) for dx in grid for dy in grid
         )
         half /= 2.5
     return x, y
@@ -93,13 +107,14 @@ def _place(zero: tuple[float, float], flights: list, aircraft: int) -> Place | N
     points = [p for f in flights for p in f]
     x, y = (sum(p[k] for p in points) / len(points) for k in (0, 1))
     half = max(max(abs(p[0] - x), abs(p[1] - y)) for p in points) + 20
-    x, y = _best(flights, x, y, half, 6)
+    x, y = _best(flights, x, y, half, 8)
     others = [
         _best([f for i, f in enumerate(flights) if i % PARTS != k], x, y, 25.0, 4)
         for k in range(PARTS)
     ]
     apart = sum((a - x) ** 2 + (b - y) ** 2 for a, b in others)
     km = max(LEAST_KM, 2 * math.sqrt((PARTS - 1) / PARTS * apart))
+    km += DEAF_KM * _deaf(flights, x, y)
     if km > SURE_KM:
         return None
     lat = zero[0] + y / KM_DEG
