@@ -58,8 +58,8 @@ p a, td a, .small a, li a { text-decoration: underline; text-decoration-color: c
 code, pre { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12px; }
 
 /* Page header: the same on every page. */
-header { display: flex; align-items: center; gap: 16px; padding: 14px 24px; border-bottom: 1px solid var(--line); background: var(--card); flex-wrap: wrap; }
-header h1 { font-size: 17px; margin: 0; letter-spacing: .2px; }
+header { display: flex; align-items: center; gap: 16px; padding: 14px 24px; line-height: 18px; border-bottom: 1px solid var(--line); background: var(--card); flex-wrap: wrap; }
+header h1 { font-size: 17px; line-height: 24px; margin: 0; letter-spacing: .2px; }
 header .sp { flex: 1; }
 header a { color: var(--accent); text-decoration: none; }
 header a:hover { text-decoration: underline; }

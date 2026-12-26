@@ -21,6 +21,8 @@ def test_mobile_navigation_and_panel_history(page):
     page.keyboard.press("Escape")
     page.locator('#jump a[href="#top-stations"]').click()
     expect(page.locator("#top-stations")).to_be_focused()
+    # Whole pixels: Chromium 160 rounds where the row of tabs sticks, and cut a sliver off it.
+    assert page.locator("header").bounding_box()["height"] % 1 == 0
     tabs = page.locator("#pages a:not([hidden])")
     tabs.first.press("End")
     expect(tabs.last).to_be_focused()
