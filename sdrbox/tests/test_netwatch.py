@@ -17,7 +17,7 @@ from sdrbox.store import Store
 from sdrbox.supervisor import Supervisor
 from sdrbox.txguard import GuardConfig, TxGuard, station_ranges
 
-from sdrbox import cli, gain, monitors, netdemo, netplan, netwatch, tetra
+from sdrbox import cli, gain, monitors, netdemo, nethistory, netplan, netwatch, tetra
 from sdrbox import config as cfg
 
 MAIN, FAR, NEXT, LOST = 420_112_500, 426_737_500, 424_012_500, 429_987_500
@@ -59,6 +59,19 @@ def listen(box, rounds=1):
             else:
                 blocks -= 1
     box.now[0] += 1
+
+
+def listen_together(box, seconds):
+    """The same block by block, all radios at the same time."""
+    jobs = []
+    for name, st in box.manager.quick.items():
+        given = {**st.extra, "rate": st.rate}
+        jobs.append((name, netdemo.lines(st.device, given, clock=lambda: box.now[0])))
+    for _ in range(int(seconds / netdemo.BLOCK_S)):
+        box.now[0] += netdemo.BLOCK_S
+        for name, lines in jobs:
+            while line := next(lines):
+                box.manager.message_store.add(name, line, line["t"])
 
 
 def later(box, seconds=netwatch.REPLAN_S + 1):
@@ -139,7 +152,15 @@ def test_one_view_joins_what_the_radios_heard(box):
     dmr = nets["31 (small)"]
     numbers = {c.get("number"): c for c in dmr["channels"]}
     assert numbers[206]["state"] == "heard" and numbers[206]["frequency_hz"] == 438_212_500
-    assert numbers[91]["state"] == numbers[44]["state"] == "no frequency"
+    assert numbers[91]["state"] == numbers[45]["state"] == "no frequency"
+    # Site 6 was found by its own broadcast, so its number has a frequency now.
+    assert numbers[44]["state"] == "heard" and numbers[44]["frequency_hz"] == 438_900_000
+    assert numbers[44]["number_by"] == ["neighbour"] and numbers[206]["number_by"] == ["plan"]
+    sites = {s["id"]: s for s in dmr["sites"]}
+    assert sites[5]["names"] == [6, 7] and sites[6]["named_by"] == [5]
+    assert [sites[n]["frequency_hz"] for n in (5, 6, 7)] == [439_100_000, 438_900_000, None]
+    assert (sites[7]["number"], sites[7]["state"]) == (45, "no frequency")
+    assert dmr["numbers"]["named"] == 6 and dmr["numbers"]["disputed"] == []
     assert [c["frequency_hz"] for c in got["others"]] == [438_700_000]
     assert "ssi" not in json.dumps(got["networks"])
     assert {b["id"] for b in got["bands"] if b["on"]} == {"tetra-420", "dmr-70cm"}
@@ -152,8 +173,8 @@ def test_the_chosen_bands_decide_where_the_radios_go(box):
     listen(box, rounds=3)
     box.post("/api/netwatch/stop")
 
-    def planned(*bands):
-        r = box.post("/api/netwatch/plan", json={"radios": RADIOS, "bands": bands})
+    def planned(*bands, **more):
+        r = box.post("/api/netwatch/plan", json={"radios": RADIOS, "bands": bands, **more})
         assert r.status_code == 200, r.text
         return [x for radio in r.json()["radios"] for x in radio["looks"]]
 
@@ -164,9 +185,13 @@ def test_the_chosen_bands_decide_where_the_radios_go(box):
     assert {s for x in dmr for s in x["systems"]} == {"dmr"}
     assert visited(dmr, 439_100_000)
     # A traffic channel is worth a visit wherever a control channel in the band sends radios.
-    small = planned("tetra:419.5M-420.5M")
+    small = planned("tetra:419.5M-420.5M", follow=False)
     assert visited(small, MAIN) and visited(small, FAR)
     assert not visited(small, NEXT) and not visited(small, LOST)
+    # Followed, the network leads the radios to its neighbour cells outside the band.
+    led = planned("tetra:419.5M-420.5M")
+    assert all(visited(led, hz) for hz in (MAIN, FAR, NEXT, LOST))
+    assert {s for x in led for s in x["systems"]} == {"tetra"}
 
 
 def _line(system, hz, **result):
@@ -453,3 +478,110 @@ def test_commands(box, example_config_path, tmp_path, monkeypatch):
     assert code == 2 and "unknown device" in text
     code, text = run("netwatch", "bands")
     assert code == 0 and "tetra-420" in text
+
+
+def test_the_view_says_how_a_number_got_its_frequency(box, example_config_path, tmp_path):
+    def run(*argv):
+        out = io.StringIO()
+        argv = ["--config", str(example_config_path), "netwatch", *argv]
+        return cli.main([*argv, "--db", str(tmp_path / "messages.db")], out=out), out.getvalue()
+
+    assert run("summary")[0] == 1
+    box.now[0] -= 1000
+    box.post("/api/netwatch/start", json={"radios": RADIOS})
+    listen(box, rounds=3)
+    later(box)
+    listen_together(box, 600)
+    view = box.get("/api/netwatch").json()
+    (dmr,) = [n for n in view["networks"] if n["system"] == "dmr"]
+    by = {c["number"]: c.get("number_by") for c in dmr["channels"] if c.get("number")}
+    assert by == {
+        12: ["own"], 44: ["neighbour"], 45: None, 91: None, 206: ["plan"], 207: ["timing"],
+    }  # fmt: skip
+    assert [c["listened_s"] > 0 for c in dmr["channels"] if c["state"] == "heard"] == [True] * 4
+    busy = {c.get("number"): c["load"] for c in dmr["channels"] if c["state"] == "heard"}
+    assert 0.05 < busy[207] < 0.3  # a call of 1.5 s every 5 s on one of two slots
+    code, text = run("show")
+    assert code == 0 and "438.50000 (207, calls begin when it is handed out)" in text
+    # Counts, fit for an issue: no name, no number and no frequency of a network.
+    code, text = run("summary")
+    assert code == 0 and "channel numbers: 6 named, 4 with a frequency" in text
+    assert "1 calls begin when it is handed out" in text and "3 known, 2 heard" in text
+    for name in ("901", "9999", "31 (small)", "206", "438", "420."):
+        assert name not in text
+    code, text = run("summary", "--json")
+    (counts,) = [n for n in json.loads(text)["networks"] if n["system"] == "dmr"]
+    assert counts["numbers"]["by"] == {"own": 1, "neighbour": 1, "timing": 1, "plan": 1}
+    assert counts["announced"] == {
+        "all": 2, "heard": 1, "in_vain": 0, "not_looked": 0, "no_frequency": 1,
+    }  # fmt: skip
+
+
+def test_your_own_channel_list_places_a_number(box, monkeypatch):
+    store, now = box.manager.message_store, box.now[0]
+    five = {**netdemo.CHANNELS[1], "level_db": 12.0, "neighbours": []}
+    store.add("a", _line("dmr", 438.8e6, channels=[five]), now - 50)
+
+    def number_91():
+        (net,) = box.get("/api/netwatch").json()["networks"]
+        return next(c for c in net["channels"] if c.get("number") == 91)
+
+    assert number_91()["state"] == "no frequency"
+    monkeypatch.setitem(
+        box.manager.config.sections, "netwatch", {"plans": {"31 (small)": {91: "439.9375M"}}}
+    )
+    assert number_91()["frequency_hz"] == 439_937_500 and number_91()["number_by"] == ["given"]
+    # Now a radio can be sent there.
+    r = box.post("/api/netwatch/plan", json={"radios": RADIOS, "bands": ["dmr-70cm"]}).json()
+    looks = [x for radio in r["radios"] for x in radio["looks"] if x["role"] != "search"]
+    assert any(x["low_hz"] <= 439_937_500 <= x["high_hz"] for x in looks)
+
+
+def test_history_over_the_api_and_the_command(box, example_config_path, tmp_path):
+    got = box.get("/api/netwatch/history?days=30").json()  # the demo has a past
+    assert got["store"] and got["step_h"] == 24 and got["note"] is None
+    assert {n["id"] for n in got["networks"]} == {"901-9999", "901-8888", "31 (small)", ""}
+    assert box.get("/api/netwatch/history?days=0").json()["days"] == 1
+    assert box.get("/api/netwatch/history?days=9999").json()["days"] == nethistory.MAX_DAYS
+    assert box.get("/api/netwatch/history?days=x").status_code == 422
+
+    def run(*argv):
+        out = io.StringIO()
+        argv = ["--config", str(example_config_path), "netwatch", "history", *argv]
+        return cli.main([*argv, "--db", str(tmp_path / "messages.db")], out=out), out.getvalue()
+
+    code, text = run()
+    assert code == 1 and "No history yet" in text
+    kept = nethistory.History(tmp_path / "networks.db")
+    code, text = run()
+    assert code == 1 and "No DMR or TETRA network" in text
+    netdemo.fill_history(kept, time.time())
+    kept.close()
+    code, text = run("--days", "30")
+    assert code == 0 and "TETRA 901-9999: 3 cells, busiest from 1" in text
+    assert "silent" in text and "new" in text and "438.70000" in text
+    code, text = run("--json")
+    assert code == 0 and json.loads(text)["step_h"] == 3
+
+
+def test_the_box_writes_its_history(example_config_path, tmp_path):
+    """Not in the demo: the hours of the message store go into a file beside it."""
+    conf = cfg.load(example_config_path)
+    m = Manager(conf, SimulatedBackend(DEMO_DEVICES), Settings(data_dir=tmp_path / "data"))
+    m.message_store = store = Store(tmp_path / "messages.db")
+    ext = netwatch.make_extension(None, conf, m)
+    now = 1_800_001_800.0
+    ext.history.clock = ext.watch.clock = lambda: now
+    main = {**netdemo.CARRIERS[0], "level_db": 12.0}
+    store.add("a", _line("tetra", 420.4e6, carriers=[main]), now - 3600)
+    assert ext.past(7)["networks"] == []
+    ext.history.catch_up()
+    (net,) = ext.past(7)["networks"]
+    assert net["id"] == "901-9999" and net["sites"][0]["load"][-1] == pytest.approx(0.3, abs=0.3)
+    assert (tmp_path / "networks.db").exists()
+    ext.stop()
+    m.message_store = None
+    fresh = netwatch.make_extension(None, conf, m)
+    assert fresh.past(7) == {"store": False, "networks": [], "note": None}
+    m.shutdown()
+    store.close()
