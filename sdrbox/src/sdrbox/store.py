@@ -365,12 +365,15 @@ class DirewolfLines:
                 level["fixed"] = m["fix"].strip()
             self._pending = (self.clock(), level)
             return None
-        if line.startswith("Audio input level is too "):
-            return None  # printed between the level and its frame, above 110 and below 5
-        pending, self._pending = self._pending, None
         frame = parse_direwolf(line)
         if frame is None:
+            # Above 110 and below 5 Dire Wolf prints advice between the level and
+            # its frame: one line up to 1.7, three since 1.8. Only a frame uses
+            # the level up; the time and the callsign keep it off a wrong one.
+            if " audio level = " in line:
+                self._pending = None  # a newer level, but one we cannot read
             return None
+        pending, self._pending = self._pending, None
         if pending and 0 <= self.clock() - pending[0] <= self.ttl:
             heard = pending[1]["heard"]
             if heard == frame["src"] or any(p.rstrip("*").upper() == heard for p in frame["path"]):

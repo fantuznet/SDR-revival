@@ -11,8 +11,8 @@
 # touch screen, and is much slower than a Pi: it says nothing about those, nor
 # about speed.
 #
-# Needs qemu-system-arm, mtools, fdisk, xz-utils, device-tree-compiler, python3,
-# sshpass and ssh.
+# Needs qemu-system-arm, mtools, fdisk, xz-utils, e2fsprogs, device-tree-compiler,
+# python3, sshpass and ssh.
 # PI_BOOT_MINUTES (default 35): how long to wait for the login.
 set -euo pipefail
 REPO="$(cd "$(dirname "$(readlink -f "$0")")/../.." && pwd)"
@@ -30,12 +30,20 @@ cleanup() {
 trap cleanup EXIT
 # The console without colours, progress lines and half-written escape codes.
 console() { tr '\r' '\n' < "$W/console" | sed 's/\x1b\[[0-9;?]*[a-zA-Z]//g' | grep -aE '.{4}' | grep -av ' Job ' | tail -n "$1"; }
+# more_time_for_udev < unit: a drop-in with the unit's own ExecStartPost lines,
+# where `udevadm control --reload` waits 10 minutes instead of 60 s. Nothing for
+# a unit without that line.
+more_time_for_udev() {
+  awk '/^ExecStartPost=/ { if (sub(/udevadm control --reload$/, "& --timeout=600")) found = 1; lines = lines $0 "\n" }
+       END { if (found) printf "[Service]\nExecStartPost=\n%s", lines }'
+}
 
 info "A copy of the card, 8 GB"
 RAW="$W/card.img"
 if [[ "$IMG" == *.xz ]]; then xz -dc -T0 "$IMG" > "$RAW"; else cp --sparse=always "$IMG" "$RAW"; fi
 truncate -s 8G "$RAW"   # QEMU wants a power of two
 before=$(sfdisk -J "$RAW" | python3 -c 'import json,sys; print(json.load(sys.stdin)["partitiontable"]["partitions"][1]["size"])')
+root=$(sfdisk -J "$RAW" | python3 -c 'import json,sys; print(json.load(sys.stdin)["partitiontable"]["partitions"][1]["start"] * 512)')
 boot=$(sfdisk -J "$RAW" | python3 -c 'import json,sys; print(json.load(sys.stdin)["partitiontable"]["partitions"][0]["start"] * 512)')
 card() { mcopy -n -i "$RAW@@$boot" "$@"; }
 card ::/sdrbox-credentials.txt "$W/credentials.txt"
@@ -65,6 +73,15 @@ if gzip -t "$W/kernel" 2>/dev/null; then gzip -dc "$W/kernel" > "$W/Image"; else
 args="$(tr ' ' '\n' < "$W/cmdline" | grep -vE '^(console=|quiet$|splash$|$)' | tr '\n' ' ')"
 args+="console=ttyAMA1,115200 console=ttyAMA0,115200 systemd.log_color=0 systemd.watchdog_sec=0 watchdog_disarm=0"
 args+=" systemd.default_timeout_start_sec=900 systemd.mask=sdrdsp-volk.service net.ifnames=0"
+# One more time limit, which systemd's option does not reach: Ubuntu's
+# netplan-configure.service has udevd reload its rules, and udevadm gives up
+# after 60 s. udevd answers only when it is through with the devices of the
+# start, and that takes minutes here (Ubuntu's own image fails the same way).
+udev=$(debugfs -R "cat /usr/lib/systemd/system/netplan-configure.service" "$RAW?offset=$root" 2>/dev/null | more_time_for_udev) \
+  || warn "debugfs could not read the card: netplan-configure.service keeps its limit of 60 s"
+if [[ -n "$udev" ]]; then
+  args+=" systemd.set_credential_binary=systemd.unit-dropin.netplan-configure.service:$(base64 -w0 <<<"$udev")"
+fi
 
 info "Boot (kernel options: $args)"
 PORT=$((20000 + RANDOM % 20000))

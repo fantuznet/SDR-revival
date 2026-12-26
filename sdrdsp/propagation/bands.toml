@@ -1,10 +1,14 @@
-# Amateur bands the TX-window planner advises on (IARU Region 1 edges).
+# Amateur bands the TX-window planner advises on.
+#
+# The edges are those of IARU Region 1. They count only while no country is
+# known: with `--country`, or a `licence: country` in the stations file, the
+# edges come from sdrdsp/countries/data/ (countrybands.py) and a band the
+# country does not open is left out. `elsewhere = true` marks bands that show
+# only when the country opens them.
 #
 # This list only drives advice: what is likely open, when, by which mode.
 # It never enables transmitting; sdrdsp's TX check uses config/tx-bands.toml
 # or /etc/sdrdsp/tx-bands.toml, and the operator's licence is what counts.
-# Swiss (HB9) allocations follow the CEPT licence; check the current OFCOM
-# (BAKOM) table before relying on any edge here, especially 60 m.
 #
 # kind: hf (ionospheric, F2 and sporadic E), vhf (6 m and up: Es, tropo,
 # meteor scatter, aurora, line of sight).
@@ -82,10 +86,24 @@ high = "146.000M"
 kind = "vhf"
 
 [[band]]
+name = "1.25 m"
+low = "220.000M"
+high = "225.000M"
+kind = "vhf"
+elsewhere = true
+
+[[band]]
 name = "70 cm"
 low = "430.000M"
 high = "440.000M"
 kind = "vhf"
+
+[[band]]
+name = "33 cm"
+low = "902.000M"
+high = "928.000M"
+kind = "vhf"
+elsewhere = true
 
 [[band]]
 name = "23 cm"

@@ -9,6 +9,8 @@ What a radio amateur checks before (and while) operating, on one card:
     upcoming satellite passes                            orbital elements (sgp4)
     decodes per band and hour, ADS-B aircraft,           the message store and the
     WSPR spots per band, APRS stations                   WSPR / APRS logs
+    repeaters and beacons around the box                 HearHam, ÖVSV and CSV lists
+    HF beacons sending now                               sdrdsp.beacons, from the clock
     references (band plans, rules, services)             static/hamwx.js
 
 The regular snapshot never waits on external services. A background thread
@@ -18,6 +20,7 @@ out the latest snapshot at once with the time each part was made. With no
 network the panel shows the cached copy and says how old it is.
 
     GET  /api/hamwx            the latest snapshot
+    GET  /api/hamwx/repeaters.csv       the nearby repeaters for CHIRP
     POST /api/hamwx/refresh    refresh weather (at most once a minute)
     POST /api/hamwx/downlinks/{norad}   optional SatNOGS DB lookup for a listed pass
 
@@ -42,7 +45,7 @@ import time
 from pathlib import Path
 from typing import Any
 
-from . import hamdownlinks, hamlocal
+from . import callprefixes, hamdownlinks, hamlocal, regions
 from .invent import PanelError, sdrdsp_json
 from .paths import native
 
@@ -90,16 +93,56 @@ BANDS: tuple[tuple[float, float, str], ...] = (
 )
 
 
-def band_of(freq: float | None) -> str:
+def bands_for(config: Any) -> tuple[tuple[float, float, str], ...]:
+    """BANDS as they are in the station's country (regions.py)."""
+    changed = regions.bands(config) if config is not None else {}
+    if not changed:
+        return BANDS
+    out = []
+    for low, high, name in BANDS:
+        pid = {"SRD 868": "ism868"}.get(name, name.replace(" ", "").lower())
+        if pid in changed:
+            if changed[pid] is None:
+                continue
+            low, high = changed[pid][2:]
+        out.append((low, high, name))
+    # ISM before 33 cm: they share 902-928 MHz, and sensors are what a box decodes.
+    new = {"ism915": "ISM 915", "33cm": "33 cm", "1.25m": "1.25 m", "wxradio": "Weather radio"}
+    return (*out, *((*changed[pid][2:], name) for pid, name in new.items() if changed.get(pid)))
+
+
+def planner_country(config: Any) -> str | None:
+    """Whose amateur bands the outlook covers: the licence's country, else the
+    first region's. None (the plan of Region 1) with a code that is no country's."""
+    if config is None:
+        return None
+    try:
+        lic = regions.licence(config)
+        plan = regions.plan(config)
+    except ValueError:  # `sdrbox check` says what is wrong
+        return None
+    code = lic["country"] if lic else plan.country
+    if code in callprefixes.KNOWN:
+        return code
+    return f"ITU{plan.itu_region}" if plan.itu_region != 1 else None
+
+
+def band_of(freq: float | None, table: tuple[tuple[float, float, str], ...] = BANDS) -> str:
     if not freq:
         return "other"
-    hits = [b for b in BANDS if b[0] - 1e3 <= freq <= b[1] + 1e3]
+    hits = [b for b in table if b[0] - 1e3 <= freq <= b[1] + 1e3]
     if not hits:
         return "other"
     return min(hits, key=lambda b: b[1] - b[0])[2]  # the narrowest name wins (ISM in 70 cm)
 
 
-def box_stats(store: Any, stations: dict, now: float, hours: int = 24) -> dict | None:
+def box_stats(
+    store: Any,
+    stations: dict,
+    now: float,
+    hours: int = 24,
+    table: tuple[tuple[float, float, str], ...] = BANDS,
+) -> dict | None:
     """Decodes per hour for the last `hours`, by kind and by band, from the message store."""
     if store is None or not hasattr(store, "hourly"):
         return None
@@ -116,7 +159,7 @@ def box_stats(store: Any, stations: dict, now: float, hours: int = 24) -> dict |
             continue
         kinds.setdefault(r["kind"], [0] * hours)[i] += r["n"]
         st = stations.get(r["station"])
-        name = band_of(getattr(st, "freq", None))
+        name = band_of(getattr(st, "freq", None), table)
         b = bands.setdefault(name, {"band": name, "count": 0, "stations": set(), "kinds": set()})
         b["count"] += r["n"]
         b["stations"].add(r["station"])
@@ -254,6 +297,10 @@ def make_extension(args, config, manager):
             argv = ["hamwx", "--lat", str(lat), "--lon", str(lon), "--cache", str(cache_dir)]
             if observatory:
                 argv += ["--observatory", observatory]
+            if country := planner_country(getattr(manager, "config", None)):
+                argv += ["--country", country]
+                if self.location():  # abroad: what both countries allow
+                    argv.append("--stands-here")
             if offline or offline_now:
                 argv.append("--offline")
             if force:
@@ -278,7 +325,8 @@ def make_extension(args, config, manager):
             store = getattr(manager, "message_store", None)
             stations = getattr(getattr(manager, "config", None), "stations", {}) or {}
             try:
-                stats = box_stats(store, stations, now)
+                table = bands_for(getattr(manager, "config", None))
+                stats = box_stats(store, stations, now, table=table)
             except Exception as exc:  # a locked or broken database must not stop the panel
                 stats = {"error": str(exc)}
             calls: set[str] = set()
@@ -358,9 +406,10 @@ def make_extension(args, config, manager):
 
         # -- API ------------------------------------------------------------
         def snapshot(self) -> dict:
+            now = time.time()
             with self.lock:
                 return {
-                    "now": time.time(),
+                    "now": now,
                     "has_location": self.location() is not None,
                     "point": list(self.point()),
                     "spacewx": self.spacewx,
@@ -370,6 +419,7 @@ def make_extension(args, config, manager):
                     "stats": self.stats,
                     "radio": self.radio,
                     "nearby": self.nearby,
+                    "beacons": hamlocal.hf_beacons(self.location(), now),
                     "can_lookup_downlinks": allow_lookup,
                     "stats_at": self.stats_at or None,
                     "passes": self.passes,
@@ -380,10 +430,21 @@ def make_extension(args, config, manager):
 
         def routes(self, app):
             from fastapi import HTTPException
+            from fastapi.responses import Response
 
             @app.get("/api/hamwx")
             def hamwx():
                 return self.snapshot()
+
+            @app.get("/api/hamwx/repeaters.csv")
+            def repeaters_csv():
+                with self.lock:
+                    sites = (self.nearby or {}).get("sites") or []
+                return Response(
+                    hamlocal.chirp_csv(sites),
+                    media_type="text/csv",
+                    headers={"Content-Disposition": 'attachment; filename="repeaters-chirp.csv"'},
+                )
 
             @app.post("/api/hamwx/downlinks/{norad}")
             def downlinks(norad: int):

@@ -150,6 +150,7 @@ python3 -m sdrdsp tx-test hackrf 433.0M playback --file rec.sigmf-meta --callsig
 # Only the plan, as JSON (no GNU Radio, no radio); exit code 3 when refused
 python3 -m sdrdsp tx-test bladerf 432.5M cw --callsign HB9GUS --check
 python3 -m sdrdsp tx-bands   # the band allowlist every TX path uses, as JSON
+python3 -m sdrdsp country    # bands, power and call where the box stands, and across the border
 # Level, width, spectrum and waterfall of the first seconds, as JSON (no radio)
 python3 -m sdrdsp tx-test hackrf 433.450M nbfm --callsign HB9GUS --preview
 ```
@@ -168,9 +169,11 @@ The safety rails, all tested in `tests/`:
   the built-in 2 m, 70 cm and 23 cm (copy `config/tx-bands.example.toml` to change it, after
   checking the [BAKOM amateur radio pages](https://www.bakom.admin.ch/en/amateur-radio)).
   A band file can only narrow the built-in allocations of the licence it
-  names (`licence = "CH-HB9"` by default, or `CH-HB3`): a band outside them
-  rejects the whole file, and each transmission is checked against them again.
-  The TX flowgraphs run the same check through their `tx_plan` variable.
+  names (`licence = "CH-HB9"` by default, [others](../docs/countries.md)): a band
+  outside them rejects the whole file, and each transmission is checked against
+  them again, abroad also against the visited country's rules.
+  The TX flowgraphs run the same check through their `tx_plan` variable, and
+  their `on_air` variable puts the country's prefix in front of the call.
 - **LO offset.** The radio tunes 100 kHz below the signal (`--lo-offset`) so
   LO leakage is not on top of it, or as far above it when below would leave
   the band (CW on 144.050 MHz: LO 144.150 MHz); the guard checks the leak is

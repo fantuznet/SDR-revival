@@ -59,7 +59,7 @@ a stations file:
 
 | Radio found | Proposal |
 | --- | --- |
-| Two or three RTL sticks | ADS-B (`readsb`) on the one you pick (default the V3), ISM (`rtl_433`) plus airband on the second (NESDR), APRS (Direwolf, 144.800 MHz) on a third |
+| Two or three RTL sticks | ADS-B (`readsb`) on the one you pick (default the V3), ISM (`rtl_433`) plus airband on the second (NESDR), APRS (Direwolf, 144.800 MHz in Europe, else the country's own frequency) on a third |
 | One RTL stick | ADS-B, with ISM as a second station |
 | Airspy R2 | asks for a SpyVerter (default **no**, also with `--yes`; `--spyverter` to say yes): yes writes `upconverter: spyverter` on the device and gives HF profiles with a 120 MHz offset and bias tee on, no gives 2 m / 70 cm and a Meteor recorder |
 | bladeRF Classic x40 / x115 | Native 300 MHz and up by default. Confirm a fitted [XB-200](../docs/bladerf.md) with J62 disconnected for 6 m and 2 m. Use `--xb200-serial SERIAL` to select one Classic. |
@@ -70,7 +70,9 @@ current file, and writes it with a timestamped backup
 (`stations.yaml.<date>.bak`). Options: `--yes` (take every default),
 `--dry-run`, `--spyverter/--no-spyverter`, `--xb200/--no-xb200`,
 `--profile auto|edge|full` (edge is automatic on a Raspberry Pi),
-`--firstboot` (what `sdrbox-firstboot.service` runs), `--config FILE`. With no
+`--callsign CALL` and `--country CODE` (write `licence:` and `regions:`, pick the
+APRS and ACARS frequencies), `--firstboot` (what `sdrbox-firstboot.service` runs),
+`--config FILE`. With no
 radios it writes nothing ([what the dashboard shows then](../docs/dashboard.md#no-radios-found-yet)).
 Try it without hardware:
 `sdrbox --config /tmp/s.yaml setup --simulate demo`.
@@ -295,7 +297,7 @@ listeners are connected. See
 `GET /api/pagers`, `POST /api/pagers/start|decode|demo` (Pagers panel).
 [RF Map repeater listings](../docs/rf-map.md#find-nearby-repeaters-without-a-csv)
 use `GET /api/rfmap/hearham` for local status and
-`POST /api/rfmap/hearham?action=refresh|enable|disable|forget` for a
+`POST /api/rfmap/hearham?action=refresh|enable|disable|forget` (the same with `oevsv` for Austria's list) for a
 one-time download, daily updates, pausing updates or deleting the snapshot.
 The shared cache holds at most 50,000 listings and 8 MiB. The single
 download worker accepts up to 24 MiB, 16 KiB per record and 45 seconds

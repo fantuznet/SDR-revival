@@ -1,0 +1,396 @@
+# Germany: amateur bands and visitors. Written in own words from the sources below.
+# Not here:
+# - 4 m (70 MHz): the last yearly permission (order 105/2024: class A, 70.150 to 70.210 MHz,
+#   25 W ERP) ended on 2025-12-31. The amended frequency ordinance (2026-11) only prepares
+#   a release of 70.0 to 70.5 MHz; up to 2026-12-25 the Bundesnetzagentur had not opened it.
+# - 6 m for class E: the same order, also ended on 2025-12-31.
+# - Everything above 250 GHz.
+# Weekend rule on 160 m: the lower weekday figures stand in `power`, the higher ones in `note`.
+code = "DE"
+name = "Germany"
+itu_region = 1
+covers = ["DE"]
+regulator = "Bundesnetzagentur"
+checked = 2026-12-26
+
+[[source]]
+about = "bands, status, power, conditions"
+title = "Amateurfunkverordnung (AFuV), Anlage 1"
+url = "https://www.gesetze-im-internet.de/afuv_2005/anlage_1.html"
+date = 2024-06-24
+reuse = "public legal act"
+
+[[source]]
+about = "second copy of the same table, all 45 rows compared"
+title = "AFuV Anlage 1 at gesetze.legal"
+url = "https://gesetze.legal/bund/afuv/anlage_1"
+date = 2024-06-24
+reuse = "public legal act"
+
+[[source]]
+about = "unattended and remote stations, classes"
+title = "Amateurfunkverordnung (AFuV), full text"
+url = "https://www.gesetze-im-internet.de/afuv_2005/BJNR024200005.html"
+date = 2024-06-24
+reuse = "public legal act"
+
+[[source]]
+about = "visitors, class N, stay; the page has no edition date, this is the day of the copy read"
+title = "Bundesnetzagentur: Amateurfunk"
+url = "https://bundesnetzagentur.de/Amateurfunk"
+date = 2026-12-24
+reuse = "public page of a federal agency"
+
+[[source]]
+about = "end of the temporary permissions for 70 MHz and for class E on 50 MHz"
+title = "12db.de: notices of the Bundesnetzagentur for radio amateurs"
+url = "https://www.12db.de/amateurfunk/bundesnetzagentur/"
+date = 2026-12-25
+reuse = "facts only"
+
+[[source]]
+about = "visitors with a full licence"
+title = "CEPT Recommendation T/R 61-01"
+url = "https://docdb.cept.org/download/4541"
+date = 2024-10-18
+reuse = "public CEPT document, facts only"
+
+[[source]]
+about = "visitors with a novice licence"
+title = "ECC Recommendation (05)06"
+url = "https://docdb.cept.org/download/4413"
+date = 2024-02-16
+reuse = "public CEPT document, facts only"
+
+[[licence]]
+id = "A"
+name = "Class A, and the old classes 1 and 2"
+cept = "full"
+calls = "DB to DM, but not DN9"
+match = 'D[A-M][0-9]'
+
+[[licence]]
+id = "E"
+name = "Class E"
+cept = "novice"
+calls = "DO"
+match = 'DO'
+
+[[licence]]
+id = "N"
+name = "Class N, valid in Germany only"
+cept = "none"
+calls = "DN9"
+match = 'DN9'
+
+[[visitor]]
+cept = "full"
+as = "A"
+prefix = "DL"
+note = "Up to three months for each stay."
+
+[[visitor]]
+cept = "novice"
+as = "E"
+prefix = "DO"
+note = "Up to three months for each stay."
+
+[unattended]
+notice = true
+rule = "A station that runs with nobody present needs its own callsign for that site from the Bundesnetzagentur, after a check of the frequency; above 30 MHz it may use 50 W ERP. Only class A may operate a station remotely, after notifying it, and must be reachable by phone and able to switch it off."
+url = "https://www.gesetze-im-internet.de/afuv_2005/BJNR024200005.html"
+
+[[band]]
+name = "2200 m"
+low = "135.7k"
+high = "137.8k"
+status = "secondary"
+power = {A = "1 W ERP"}
+width = "800"
+note = "Report the site to the Bundesnetzagentur first. No contests, no unattended stations."
+
+[[band]]
+name = "630 m"
+low = "472k"
+high = "479k"
+status = "secondary"
+power = {A = "1 W ERP"}
+width = "800"
+
+[[band]]
+name = "160 m"
+low = "1810k"
+high = "1850k"
+status = "primary"
+power = {A = "750 W PEP", E = "100 W PEP"}
+width = "2.7k"
+
+[[band]]
+name = "160 m"
+low = "1850k"
+high = "1890k"
+status = "secondary"
+power = {A = "75 W PEP", E = "75 W PEP"}
+width = "2.7k"
+note = "At weekends class A may use 750 W and class E 100 W, and contests are allowed. No unattended stations."
+
+[[band]]
+name = "160 m"
+low = "1890k"
+high = "2000k"
+status = "secondary"
+power = {A = "10 W PEP", E = "10 W PEP"}
+width = "2.7k"
+note = "At weekends class A may use 750 W and class E 100 W, and contests are allowed. No unattended stations."
+
+[[band]]
+name = "80 m"
+low = "3500k"
+high = "3800k"
+status = "primary"
+power = {A = "750 W PEP", E = "100 W PEP"}
+width = "2.7k"
+
+[[band]]
+name = "60 m"
+low = "5351.5k"
+high = "5366.5k"
+status = "secondary"
+power = {A = "9.14 W ERP"}
+width = "2.7k"
+
+[[band]]
+name = "40 m"
+low = "7000k"
+high = "7200k"
+status = "primary"
+power = {A = "750 W PEP"}
+width = "2.7k"
+
+[[band]]
+name = "30 m"
+low = "10100k"
+high = "10150k"
+status = "secondary"
+power = {A = "150 W PEP"}
+width = "800"
+note = "No contests, no unattended stations."
+
+[[band]]
+name = "20 m"
+low = "14000k"
+high = "14350k"
+status = "primary"
+power = {A = "750 W PEP"}
+width = "2.7k"
+
+[[band]]
+name = "17 m"
+low = "18068k"
+high = "18168k"
+status = "primary"
+power = {A = "750 W PEP"}
+width = "2.7k"
+
+[[band]]
+name = "15 m"
+low = "21000k"
+high = "21450k"
+status = "primary"
+power = {A = "750 W PEP", E = "100 W PEP"}
+width = "2.7k"
+
+[[band]]
+name = "12 m"
+low = "24890k"
+high = "24990k"
+status = "primary"
+power = {A = "750 W PEP"}
+width = "2.7k"
+
+[[band]]
+name = "10 m"
+low = "28M"
+high = "29M"
+status = "primary"
+power = {A = "750 W PEP", E = "100 W PEP", N = "10 W ERP"}
+width = "7k"
+
+[[band]]
+name = "10 m"
+low = "29M"
+high = "29.7M"
+status = "primary"
+power = {A = "750 W PEP", E = "100 W PEP", N = "10 W ERP"}
+width = "40k"
+
+[[band]]
+name = "6 m"
+low = "50M"
+high = "50.4M"
+status = "secondary"
+power = {A = "750 W PEP"}
+width = "12k"
+note = "Fixed stations with horizontal polarisation only. Must not disturb broadcast reception or wind profiler radars."
+
+[[band]]
+name = "6 m"
+low = "50.4M"
+high = "52M"
+status = "secondary"
+power = {A = "25 W PEP"}
+width = "12k"
+note = "Fixed stations with horizontal polarisation only. Must not disturb broadcast reception or wind profiler radars."
+
+[[band]]
+name = "2 m"
+low = "144M"
+high = "146M"
+status = "primary"
+power = {A = "750 W PEP", E = "75 W PEP", N = "6.1 W ERP"}
+width = "40k"
+
+[[band]]
+name = "70 cm"
+low = "430M"
+high = "440M"
+status = "primary"
+power = {A = "750 W PEP", E = "75 W PEP", N = "6.1 W ERP"}
+width = "2M"
+note = "Up to 2 MHz wide, analogue AM television 7 MHz."
+
+[[band]]
+name = "23 cm"
+low = "1240M"
+high = "1247M"
+status = "secondary"
+power = {A = "750 W PEP", E = "75 W PEP"}
+width = "2M"
+note = "Up to 2 MHz wide, television more."
+
+[[band]]
+name = "23 cm"
+low = "1247M"
+high = "1263M"
+status = "secondary"
+power = {A = "3.05 W ERP", E = "3.05 W ERP"}
+width = "2M"
+note = "No remotely controlled or unattended stations. Up to 2 MHz wide, television more."
+
+[[band]]
+name = "23 cm"
+low = "1263M"
+high = "1300M"
+status = "secondary"
+power = {A = "750 W PEP", E = "75 W PEP"}
+width = "2M"
+note = "Up to 2 MHz wide, television more."
+
+[[band]]
+name = "13 cm"
+low = "2320M"
+high = "2450M"
+status = "secondary"
+power = {A = "75 W PEP", E = "5 W PEP"}
+width = "10M"
+note = "Up to 10 MHz wide, television 20 MHz."
+
+[[band]]
+name = "9 cm"
+low = "3400M"
+high = "3475M"
+status = "secondary"
+power = {A = "75 W PEP", E = "5 W PEP"}
+width = "10M"
+note = "Up to 10 MHz wide, television 20 MHz."
+
+[[band]]
+name = "6 cm"
+low = "5650M"
+high = "5850M"
+status = "secondary"
+power = {A = "75 W PEP", E = "5 W PEP"}
+width = "10M"
+note = "Up to 10 MHz wide, television 20 MHz."
+
+[[band]]
+name = "3 cm"
+low = "10G"
+high = "10.5G"
+status = "secondary"
+power = {A = "75 W PEP", E = "5 W PEP"}
+width = "10M"
+note = "Up to 10 MHz wide, television 20 MHz."
+
+[[band]]
+name = "1.2 cm"
+low = "24G"
+high = "24.05G"
+status = "primary"
+power = {A = "75 W PEP", E = "5 W PEP"}
+
+[[band]]
+name = "1.2 cm"
+low = "24.05G"
+high = "24.25G"
+status = "secondary"
+power = {A = "75 W PEP", E = "5 W PEP"}
+width = "10M"
+note = "Up to 10 MHz wide, television 20 MHz."
+
+[[band]]
+name = "6 mm"
+low = "47G"
+high = "47.2G"
+status = "primary"
+power = {A = "75 W PEP", E = "5 W PEP"}
+
+[[band]]
+name = "4 mm"
+low = "76G"
+high = "81G"
+status = "secondary"
+power = {A = "75 W PEP", E = "5 W PEP"}
+width = "10M"
+note = "Up to 10 MHz wide, television 20 MHz."
+
+[[band]]
+name = "2.5 mm"
+low = "122.25G"
+high = "123G"
+status = "secondary"
+power = {A = "75 W PEP", E = "5 W PEP"}
+width = "10M"
+note = "Up to 10 MHz wide, television 20 MHz."
+
+[[band]]
+name = "2 mm"
+low = "134G"
+high = "136G"
+status = "primary"
+power = {A = "75 W PEP", E = "5 W PEP"}
+width = "10M"
+note = "Up to 10 MHz wide, television 20 MHz."
+
+[[band]]
+name = "2 mm"
+low = "136G"
+high = "141G"
+status = "secondary"
+power = {A = "75 W PEP", E = "5 W PEP"}
+width = "10M"
+note = "Up to 10 MHz wide, television 20 MHz."
+
+[[band]]
+name = "1 mm"
+low = "241G"
+high = "248G"
+status = "secondary"
+power = {A = "75 W PEP", E = "5 W PEP"}
+
+[[band]]
+name = "1 mm"
+low = "248G"
+high = "250G"
+status = "primary"
+power = {A = "75 W PEP", E = "5 W PEP"}

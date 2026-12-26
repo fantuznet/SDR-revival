@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import csv
 import heapq
+import io
 import json
 import math
 import os
@@ -15,7 +17,14 @@ from .fileio import FileBoundaryError, read_regular_bytes_rooted
 from .positions import bearing_deg, distance_km
 
 RADIUS_KM = 100
+# A VHF beacon is worth listening for far beyond a repeater's range.
+BEACON_KM = 500
 MAX_SITES = 64
+# A listing and a national list's own row for it can be this far apart.
+COPY_KM = 20
+MAX_HZ = 6_000_000_000
+MAX_BEACON_HZ = 250_000_000_000
+TONE = re.compile(r"[0-9]{2,3}\.[0-9]|1750|D[0-7]{3}[NI]")
 MAX_APRS = 512
 DAY = 86400
 # RF Map stores JSON after merging multiple CSV files. Keep the same row caps
@@ -69,9 +78,11 @@ def _valid(lat, lon):
 
 
 def _listings(folder, notes):
+    # In order of precedence.
     loaded = False
     for source, filename, limit in (
         ("CSV", "repeaters.json", MAX_DIRECTORY),
+        ("ÖVSV", "oevsv.json", MAX_HEARHAM),
         ("HearHam", "hearham.json", MAX_HEARHAM),
     ):
         try:
@@ -88,17 +99,37 @@ def _listings(folder, notes):
         notes.append("Enable HearHam or choose Import repeater CSV in RF Map.")
 
 
+def _details(row):
+    """Input, tones and colour code (see sdrdsp.rfmap.repeaters), checked again."""
+    out = {}
+    listens = row.get("input")
+    if type(listens) is int and 9000 <= listens <= MAX_HZ and listens != row["freq"]:
+        out["input"] = listens
+        out["shift"] = listens - row["freq"]
+    for key in ("tone", "tone_out"):
+        value = row.get(key)
+        if isinstance(value, str) and TONE.fullmatch(value):
+            out[key] = value
+    if type(row.get("cc")) is int and 0 <= row["cc"] <= 15:
+        out["cc"] = row["cc"]
+    return out
+
+
 def _directory(folder, home, notes):
-    matches = {}
+    """The nearest repeaters and the nearest beacons, each with how many there are."""
+    found = {False: {}, True: {}}
+    national: dict[tuple, list] = {}
     for source, row in _listings(folder, notes):
         point = row.get("lat"), row.get("lon")
         name, freq, mode = row.get("name"), row.get("freq"), row.get("mode", "")
+        beacon = row.get("kind") == "beacon"
+        reach = BEACON_KM if beacon else RADIUS_KM
         if (
             not _valid(*point)
             # One degree of latitude spans at least 110 km, including near the poles.
-            or abs(point[0] - home[0]) * 110 > RADIUS_KM
+            or abs(point[0] - home[0]) * 110 > reach
             or type(freq) is not int
-            or not 9000 <= freq <= 6_000_000_000
+            or not 9000 <= freq <= (MAX_BEACON_HZ if beacon else MAX_HZ)
             or not isinstance(name, str)
             or not 1 <= len(name) <= 64
             or not name.strip()
@@ -108,25 +139,118 @@ def _directory(folder, home, notes):
         ):
             continue
         km = distance_km(home, point)
-        if km <= RADIUS_KM:
-            # Match RF Map's directory key. The manual entry comes first.
-            name = name.strip()
-            key = name.casefold(), freq, round(point[0], 5), round(point[1], 5)
-            matches.setdefault(key, (km, name, freq, mode, point, source))
-    sites = []
-    for km, name, freq, mode, point, source in heapq.nsmallest(MAX_SITES, matches.values()):
-        site = dict(
-            name=name,
-            freq=freq,
-            mode=mode,
-            km=round(km, 2),
-            bearing=round(bearing_deg(home, point), 1) % 360,
-            heard=[],
+        if km > reach:
+            continue
+        name = name.strip()
+        channel = name.casefold(), freq
+        if source == "ÖVSV":
+            national.setdefault(channel, []).append(point)
+        elif source == "HearHam" and any(
+            distance_km(point, p) < COPY_KM for p in national.get(channel, ())
+        ):
+            continue  # the same transmitter, from the world list
+        # Match RF Map's directory key. The manual entry comes first.
+        key = *channel, round(point[0], 5), round(point[1], 5)
+        found[beacon].setdefault(key, (km, name, freq, mode, point, source, _details(row)))
+    out = []
+    for matches in (found[False], found[True]):
+        sites = []
+        nearest = heapq.nsmallest(MAX_SITES, matches.values(), key=lambda m: m[:6])
+        for km, name, freq, mode, point, source, details in nearest:
+            site = dict(
+                name=name,
+                freq=freq,
+                mode=mode,
+                km=round(km, 2),
+                bearing=round(bearing_deg(home, point), 1) % 360,
+                **({"heard": []} if matches is found[False] else {}),
+                **details,
+            )
+            if source != "CSV":
+                site["source"] = {"HearHam": "hearham", "ÖVSV": "oevsv"}[source]
+            sites.append(site)
+        out += [sites, len(matches)]
+    return out
+
+
+# CHIRP's generic CSV (chirpmyradio.com/projects/chirp/wiki/CSV_HowTo). It refuses
+# a tone or code outside its own lists, so those go into the comment instead.
+CHIRP_COLUMNS = (
+    "Location", "Name", "Frequency", "Duplex", "Offset", "Tone", "rToneFreq", "cToneFreq",
+    "DtcsCode", "DtcsPolarity", "CrossMode", "Mode", "TStep", "Skip", "Comment",
+)  # fmt: skip
+CHIRP_TONES = (
+    "67.0 69.3 71.9 74.4 77.0 79.7 82.5 85.4 88.5 91.5 94.8 97.4 100.0 103.5 107.2 110.9 114.8"
+    " 118.8 123.0 127.3 131.8 136.5 141.3 146.2 151.4 156.7 159.8 162.2 165.5 167.9 171.3 173.8"
+    " 177.3 179.9 183.5 186.2 189.9 192.8 196.6 199.5 203.5 206.5 210.7 218.1 225.7 229.1 233.6"
+    " 241.8 250.3 254.1"
+)
+CHIRP_DCS = (
+    "023 025 026 031 032 036 043 047 051 053 054 065 071 072 073 074 114 115 116 122 125 131 132"
+    " 134 143 145 152 155 156 162 165 172 174 205 212 223 225 226 243 244 245 246 251 252 255 261"
+    " 263 265 266 271 274 306 311 315 325 331 332 343 346 351 356 364 365 371 411 412 413 423 431"
+    " 432 445 446 452 454 455 462 464 465 466 503 506 516 523 526 532 546 565 606 612 624 627 631"
+    " 632 654 662 664 703 712 723 731 732 734 743 754"
+)
+CHIRP_MODES = {
+    "FM": "FM", "NFM": "NFM", "DMR": "DMR", "D-STAR": "DV", "DSTAR": "DV",
+    "C4FM": "DN", "YSF": "DN", "FUSION": "DN", "P25": "P25",
+}  # fmt: skip
+
+
+def _cell(text: str) -> str:
+    """Listed text comes from outside: keep spreadsheets from running it as a formula."""
+    return "'" + text if text[:1] in ("=", "+", "-", "@") else text
+
+
+def chirp_csv(sites: list[dict]) -> str:
+    """The repeaters as memories for CHIRP, or to read into another program.
+
+    Only what opens a repeater is set. Its own tone stays a comment, so that a
+    wrong listing cannot silence the channel. Without a known input the memory
+    must not transmit ("off"). Modes that CHIRP has no name for are left out.
+    """
+    out = io.StringIO()
+    table = csv.DictWriter(out, CHIRP_COLUMNS, lineterminator="\r\n")
+    table.writeheader()
+    number = 0
+    for site in sites:
+        # Without a mode FM is the likely one, and the comment says it is a guess.
+        modes = [CHIRP_MODES.get(m.strip().upper()) for m in (site["mode"] or "FM").split("/")]
+        mode = "FM" if "FM" in modes else next(filter(None, modes), None)
+        if not mode:
+            continue
+        shift, tone = site.get("shift"), site.get("tone", "")
+        dcs = tone[1:4] if tone.startswith("D") and tone[1:4] in CHIRP_DCS.split() else ""
+        said = [
+            site["mode"] or "mode not listed",
+            f"CC{site['cc']}" if "cc" in site else "",
+            f"access {tone}" if tone and not dcs and tone not in CHIRP_TONES.split() else "",
+            f"sends {site['tone_out']}" if "tone_out" in site else "",
+            f"{site['km']:g} km {site['bearing']:g} deg",
+            {"hearham": "HearHam", "oevsv": "OeVSV CC BY 4.0"}.get(site.get("source"), "own list"),
+        ]
+        table.writerow(
+            {
+                "Location": number,
+                "Name": _cell(site["name"]),
+                "Frequency": f"{site['freq'] / 1e6:.6f}",
+                "Duplex": "off" if shift is None else "+" if shift > 0 else "-",
+                "Offset": f"{abs(shift or 0) / 1e6:.6f}",
+                "Tone": "Cross" if dcs else "Tone" if tone in CHIRP_TONES.split() else "",
+                "rToneFreq": tone if tone in CHIRP_TONES.split() else "88.5",
+                "cToneFreq": "88.5",
+                "DtcsCode": dcs or "023",
+                "DtcsPolarity": "RN" if dcs and tone.endswith("I") else "NN",
+                "CrossMode": "DTCS->" if dcs else "Tone->Tone",
+                "Mode": mode,
+                "TStep": "5.00",
+                "Skip": "",
+                "Comment": _cell(", ".join(filter(None, said))),
+            }
         )
-        if source == "HearHam":
-            site["source"] = "hearham"
-        sites.append(site)
-    return sites, len(matches)
+        number += 1
+    return out.getvalue()
 
 
 def _aprs(store, now, notes):
@@ -197,7 +321,7 @@ def nearby(args, manager, now: float, *, wspr_calls=frozenset()) -> dict:
             "note": "Install sdrdsp or give --rfmap-dir an absolute path.",
         }
     notes = []
-    sites, total = _directory(folder, home, notes)
+    sites, total, beacons, beacon_total = _directory(folder, home, notes)
     if not sites:
         if not notes:
             notes.append("No valid directory entries within 100 km.")
@@ -226,4 +350,19 @@ def nearby(args, manager, now: float, *, wspr_calls=frozenset()) -> dict:
                 ]
             if s["freq"] in survey:
                 s["survey"] = survey[s["freq"]]
-    return {"sites": sites, "total": total, "note": " ".join(notes)}
+    return {
+        "sites": sites,
+        "total": total,
+        "beacons": beacons,
+        "beacon_total": beacon_total,
+        "note": " ".join(notes),
+    }
+
+
+def hf_beacons(home, now: float) -> dict | None:
+    """The NCDXF/IARU beacons seen from here. None when sdrdsp is not installed."""
+    try:
+        from sdrdsp import beacons
+    except ImportError:
+        return None
+    return beacons.view(tuple(home[:2]) if home else None, now)

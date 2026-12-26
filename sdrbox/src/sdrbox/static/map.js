@@ -38,6 +38,7 @@
     grid: "Maidenhead grid",
     night: "Day and night (grey line)",
     labels: "Names next to markers",
+    boxes: "Heard by the other boxes (Fleet)",
   };
   const KEY = "sdrbox.map";
   const prefs = (() => { try { return JSON.parse(localStorage.getItem(KEY) || "{}") || {}; } catch { return {}; } })();
@@ -255,8 +256,9 @@
   async function loadTraffic() {
     const w = $("window").value;
     try {
-      const res = await getJSON(`/api/map/traffic?window=${w}`);
-      if (w !== $("window").value) return;
+      const boxes = over.boxes;
+      const res = await getJSON(`/api/map/traffic?window=${w}${boxes ? "&boxes=1" : ""}`);
+      if (w !== $("window").value || boxes !== over.boxes) return;
       if (!res) throw new Error("no answer");
       // Match trafficmap.MAX_POINTS_PER_TRACK. Never centre or draw a
       // path through a decoder's no-fix sentinel or an invalid coordinate.
@@ -712,7 +714,7 @@
     const c = counts();
     sdrboxPatch($("layers"), Object.entries(LAYERS).filter(([k, l]) => !l.optional || avail[k]).map(([k, l]) =>
       `<label class="lyr"><input type="checkbox" data-layer="${k}" ${layerOn(k) ? "checked" : ""}><span class="sw" style="background:${l.colour}"></span>${esc(l.label)}<span class="n">${c[k] ?? ""}</span></label>${k === "reception" && on[k] ? heardKey() : ""}`).join(""));
-    sdrboxPatch($("overlays"), Object.entries(OVERLAYS).map(([k, l]) =>
+    sdrboxPatch($("overlays"), Object.entries(OVERLAYS).filter(([k]) => k !== "boxes" || traffic?.extras?.fleet).map(([k, l]) =>
       `<label class="lyr"><input type="checkbox" data-overlay="${k}" ${over[k] ? "checked" : ""}>${esc(l)}</label>`).join(""));
     const total = Object.entries(c).filter(([k]) => !["nodes", "sats", "reception"].includes(k)).reduce((a, [, v]) => a + v, 0);
     $("summary").textContent = traffic ? `${total} positioned in the ${$("window").selectedOptions[0].text}` : "loading…";
@@ -728,7 +730,7 @@
     $("list-n").textContent = list.length ? `(${list.length})` : "";
     $("list-body").innerHTML = list.slice(0, 300).map((it) => {
       const tr = it.tr, name = tr.layer === "adsb" && tr.label ? `${esc(tr.label)} <span class="muted">${esc(tr.ident)}</span>` : esc(tr.ident);
-      const far = Number.isFinite(tr.km) ? ` · ${tr.km} km` : "";
+      const far = (Number.isFinite(tr.km) ? ` · ${tr.km} km` : "") + (tr.boxes ? ` · ${esc(tr.boxes.join(", "))}` : "");
       return `<tr data-id="${esc(tr.id)}" tabindex="0" role="button" class="${tr.id === selected ? "sel" : ""}"><td><span class="dot" style="background:${LAYERS[it.layer].colour}"></span>${name}<div class="muted small">${ago(it.age)}${far}</div></td></tr>`;
     }).join("") || `<tr><td class="empty">${traffic ? "Nothing with a position in this window." : "Loading…"}</td></tr>`;
   }
@@ -793,7 +795,7 @@
     if ((k === "sats" && on.sats && !sats) || (k === "reception" && on.reception && !heard)) loadExtras();
     renderSide(); queue();
   });
-  $("overlays").addEventListener("change", (e) => { const k = e.target.dataset.overlay; if (k) { over[k] = e.target.checked; save(); queue(); } });
+  $("overlays").addEventListener("change", (e) => { const k = e.target.dataset.overlay; if (k) { over[k] = e.target.checked; save(); if (k === "boxes") loadTraffic(); queue(); } });
   $("list-body").addEventListener("click", (e) => {
     const tr = e.target.closest("tr[data-id]");
     if (!tr) return;

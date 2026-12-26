@@ -51,7 +51,7 @@ class Box:
         real, seen = self.c._control, {}  # sdrdsp gives the same answer each time
 
         def control(argv, *rest):
-            key = tuple(argv)
+            key = (*argv, self.c._place())
             if key not in seen:
                 seen[key] = real(argv, *rest)
             return seen[key]
@@ -592,6 +592,50 @@ def test_unattended_needs_the_notification_and_may_run_for_days(box):
     b.step(at("19:30"))  # slept through until now: 19:30 itself is on time
     b.step(at("20:00"))
     assert b.c.state()["beacon"]["next"] == at("08:00", 21)
+
+
+ANNEMASSE = {"lat": 46.194, "lon": 6.235}  # France, a kilometre from Geneva
+
+
+def test_a_visitor_stays_with_the_beacon(box):
+    b = box({"unattended": NOTICE}, raw={**RAW, "location": ANNEMASSE})
+    plan = {"unattended": True, "present": False}
+    asked = b.c.bands
+
+    def bands(**kw):  # what the page knows does not count, the checked plan does
+        found = asked(**kw)
+        b.c._bands_rules = None
+        return found
+
+    b.c.bands = bands
+    with pytest.raises(txconsole.ConsoleError, match="unattended") as exc:
+        b.ask(**plan)
+    assert exc.value.status == 403 and not b.procs
+    assert b.ask()["on"]  # with somebody present it may run
+
+
+def test_a_plan_that_does_not_say_where_it_is_checked_runs_nothing_unattended():
+    for plan in ({}, {"visiting": None}, {"visiting": True}):
+        with pytest.raises(txbeacon.Refused):
+            txconsole.TxConsole._unattended_at_home(plan)
+    txconsole.TxConsole._unattended_at_home({"visiting": False})
+
+
+@pytest.mark.parametrize(
+    "settings,plan,why",
+    [
+        ({"unattended": NOTICE}, {"unattended": True, "present": False}, "visitor's licence"),
+        ({}, {}, "now F/HB9GUS, which nobody confirmed"),
+    ],
+)
+def test_a_beacon_that_crosses_the_border_ends(box, settings, plan, why):
+    b = box(settings)
+    b.ask(**plan)
+    b.step(at("12:10"))
+    b.finish()
+    b.m.reload(cfg.parse({**RAW, "location": ANNEMASSE}))
+    b.step(at("12:20"))
+    assert not b.c.beacon.on and len(b.procs) == 1 and why in b.c.state()["beacon"]["ended_why"]
 
 
 def test_api(box):

@@ -35,7 +35,7 @@ blocks:
 - name: callsign
   id: parameter
   parameters:
-    label: Callsign (sent in Morse)
+    label: Callsign (sent in Morse; W6/... in the USA)
     type: str
     value: HB9GUS
     short_id: c
@@ -110,14 +110,25 @@ blocks:
     - 8
     rotation: 0
     state: enabled
-- name: tx_plan
+- name: tx_bands
   id: variable
   parameters:
-    value: sdrdsp_tx.plan(freq, 'cw', lo_offset, None, samp_rate)
-    comment: raises TxNotAllowed outside the allowed bands
+    value: sdrdsp_tx.load_tx_bands()
+    comment: what the licence allows where the box stands
   states:
     coordinate:
     - 1180
+    - 8
+    rotation: 0
+    state: enabled
+- name: tx_plan
+  id: variable
+  parameters:
+    value: sdrdsp_tx.plan(freq, 'cw', lo_offset, None, samp_rate, tx_bands)
+    comment: raises TxNotAllowed outside the allowed bands
+  states:
+    coordinate:
+    - 1330
     - 8
     rotation: 0
     state: enabled
@@ -128,18 +139,29 @@ blocks:
     comment: ''
   states:
     coordinate:
-    - 1330
+    - 1480
+    - 8
+    rotation: 0
+    state: enabled
+- name: on_air
+  id: variable
+  parameters:
+    value: sdrdsp_tx.on_air(callsign, tx_bands.limits)
+    comment: abroad F/HB9XYZ
+  states:
+    coordinate:
+    - 1630
     - 8
     rotation: 0
     state: enabled
 - name: message
   id: variable
   parameters:
-    value: sdrdsp_tx.baseband_message('cw', callsign, carrier_s)
+    value: sdrdsp_tx.baseband_message('cw', on_air, carrier_s)
     comment: ''
   states:
     coordinate:
-    - 1480
+    - 1780
     - 8
     rotation: 0
     state: enabled
@@ -268,7 +290,7 @@ blocks:
     hide: none
   states:
     coordinate:
-    - 1630
+    - 1930
     - 8
     rotation: 0
     state: enabled

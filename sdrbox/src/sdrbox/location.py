@@ -59,15 +59,72 @@ def read(where: Path | None = None) -> dict | None:
         lat, lon = float(raw["lat"]), float(raw["lon"])
     except (KeyError, TypeError, ValueError):
         return None
-    if not (-90 <= lat <= 90 and -180 <= lon <= 180):
+    if not (-90 <= lat <= 90 and -180 <= lon <= 360):
         return None
-    out: dict[str, Any] = {"lat": lat, "lon": lon}
+    out: dict[str, Any] = {"lat": lat, "lon": lon - 360 if lon > 180 else lon}
     if raw.get("alt") is not None:
         with contextlib.suppress(TypeError, ValueError):
             out["alt"] = float(raw["alt"])
     if raw.get("set"):
         out["set"] = str(raw["set"])
     return out
+
+
+_NAMES = ("location", "position", "lat", "latitude", "lon", "lng", "longitude")
+_seen: dict[Path, tuple[tuple, Any]] = {}  # file -> (its state, what it holds)
+
+
+def _strict(raw: Any, where: Any) -> tuple[float, float] | None:
+    from .commands import location_of
+
+    if raw is None or raw == {} or (isinstance(raw, dict) and not set(raw) - {"alt", "set"}):
+        return None
+    if isinstance(raw, dict) and {"lat", "lon"} <= set(raw):
+        if raw["lat"] is None and raw["lon"] is None:
+            return None
+        if found := location_of({"location": raw}):
+            return found
+    raise LocationError(f"the position in {where} is not `lat` and `lon` in degrees")
+
+
+def _holds(p: Path) -> Any:
+    """What a YAML file holds now; parsed again only when it changed."""
+    try:
+        st = p.stat()
+        state = (st.st_mtime_ns, st.st_size, st.st_ino)
+        kept = _seen.get(p)
+        if kept and kept[0] == state:
+            return kept[1]
+        doc = yaml.safe_load(p.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return None
+    except (OSError, UnicodeError, RecursionError, yaml.YAMLError) as exc:
+        why = str(exc).splitlines()[0][:120]
+        raise LocationError(f"cannot read the position in {p}: {why}") from None
+    _seen[p] = (state, doc)
+    return doc
+
+
+def standing(config: Any) -> tuple[float, float] | None:
+    """Where the station stands, for the rules that go with the country.
+
+    Read from the files as they are now, not as they were when sdrbox started.
+    None when no position is set. A position that is there and cannot be read
+    is no "not set": LocationError. sdrdsp.site.saved() reads the same way.
+    """
+    p = path()
+    if found := _strict(_holds(p), p):
+        return found
+    source = getattr(config, "source", None)
+    if source is None:
+        sections, name = getattr(config, "sections", None) or {}, "the stations file"
+    else:
+        sections, name = _holds(Path(source)) or {}, source
+    if not isinstance(sections, dict):
+        raise LocationError(f"cannot read the position in {name}: no mapping")
+    if odd := [k for k in sections if k != "location" and str(k).lower() in _NAMES]:
+        raise LocationError(f"{name}: {odd[0]!r} must be written `location: {{lat: .., lon: ..}}`")
+    return _strict(sections.get("location"), name)
 
 
 def writable(where: Path | None = None) -> str | None:

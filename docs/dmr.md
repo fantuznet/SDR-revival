@@ -12,7 +12,10 @@ one public off-air sample. [DSDcc](https://github.com/f4exb/dsdcc), an
 independent decoder, reads the made-up signal in CI, and both agree on
 the DMR repeater sample in DSDcc's source package: colour code 4, slot 1
 idle, slot 2 in use. The box also reads its calls as clear. That sample is
-audio after the FM detector, turned back into IQ for the test. On
+audio after the FM detector, turned back into IQ for the test. A second
+independent decoder, [dsd-fme](https://github.com/lwvmobile/dsd-fme), reads
+the made-up Tier III control channel in CI and agrees on the channels handed
+out and how often, the channel plan, the site and its neighbours. On
 2026-12-24 a bladeRF x115 (2.5 MS/s, gain 45 dB) recorded an **amateur
 repeater**: listed at its frequency with the published colour code,
 10.5 dB over the noise, 131 syncs in 4 s, readable share 1.0. Both slots
@@ -22,8 +25,8 @@ time slot are still unchecked**
 ([#235](https://github.com/fantuznet/sdr-revival/issues/235)).
 Neighbour sites and vendor names are checked against one Tier III and two
 Capacity Plus blocks received off the air, published with the tests of
-ok-dmrlib and SDRTrunk. Channel plans, Connect Plus and XPT are checked on
-made-up signals only.
+ok-dmrlib and SDRTrunk. Channel plans, channels handed out, Connect Plus and
+XPT are checked on made-up signals only.
 
 ## What it reads, and what it never reads
 
@@ -221,7 +224,7 @@ Links are refused.
 | Project | What it does | Why the box does not use it directly |
 | --- | --- | --- |
 | [DSDcc](https://github.com/f4exb/dsdcc) (C++, GPL-3.0) | One channel from FM audio: slot types, radio and talkgroup numbers, voice | Built around content, one channel at a time. Packaged in Debian and Ubuntu, so CI uses it as the reference |
-| [dsd-fme](https://github.com/lwvmobile/dsd-fme) (C, ISC-style) | Speech, trunking and position maps for many digital modes | Built around content; installs from source. Its reading of announcements and vendor opcodes was compared with ours |
+| [dsd-fme](https://github.com/lwvmobile/dsd-fme) (C, ISC-style) | Speech, trunking and position maps for many digital modes | Built around content; installs from source. Its reading of announcements and vendor opcodes was compared with ours. CI builds one pinned commit, without its voice codec, as the reference for control channels |
 | [SDRTrunk](https://github.com/DSheirer/sdrtrunk) (Java, GPL-3.0) | Decodes trunked radio systems, DMR included | A desktop application built around calls. Second opinion for the same fields |
 | [digiham](https://github.com/jketterl/digiham/) (GPL-3.0) | DMR and YSF decoding behind OpenWebRX | In the OpenWebRX+ image too, but its digital voice modes stay hidden without an AMBE voice chip on USB, which the box does not have |
 | [ok-dmrlib](https://pypi.org/project/ok-dmrlib/) (AGPL-3.0), [dmr-utils3](https://pypi.org/project/dmr-utils3/) (Python) | Channel coding and block parsing | Libraries without radio input. Used while writing the decoder to cross-check every code |

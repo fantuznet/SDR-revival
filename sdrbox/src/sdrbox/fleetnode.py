@@ -4,15 +4,20 @@ A main box shows several sdrbox machines on one page (fleet.py). It asks each
 of them for one small report instead of logging in to its dashboard:
 
     GET  /api/fleet/box                              radios, stations, health, decodes
+    GET  /api/fleet/box/places                       where the last things heard are, for the map
     POST /api/fleet/box/stations/{name}/start|stop   only with a key that may control
+    ...  /api/tdoa-node...                           only with a key that may record
 
 The caller sends this box's *fleet key* (`Authorization: Bearer ...`). The key
-opens these two addresses and nothing else: no settings, no files, no
-recordings, no transmitting. `sudo sdrbox fleet share` makes it, in
+opens these addresses and nothing else: no settings, no files, no
+transmitting, and of the recordings only those that a direction-finding run
+asked for (tdoa_node.py). `sudo sdrbox fleet share` makes it, in
 /etc/sdrbox/fleet.key::
 
-    view:<random>       the others may look
-    control:<random>    they may also start and stop this box's stations
+    view:<random>              the others may look
+    control:<random>           they may also start and stop this box's stations
+    record:<random>            they may only have this box record for TDOA
+    view+record:<random>       both, and control+record:<random>
 
 The role is read from this file only, so it changes here without pairing
 again. Without the file the addresses answer to the dashboard's own login.
@@ -39,9 +44,18 @@ from .units import format_hz
 DEFAULT_KEY_FILE = native("/etc/sdrbox/fleet.key")
 FORMAT = 1
 REPORT_PATH = "/api/fleet/box"
+PLACES_PATH = REPORT_PATH + "/places"
 ACTION_RE = re.compile(r"/api/fleet/box/stations/([^/]{1,80})/(start|stop)")
-ROLES = ("view", "control")
-KEY_RE = re.compile(r"(view|control):([A-Za-z0-9_-]{32,128})")
+# What the holder of a key may do, by the role in the key file.
+ROLES = {
+    "view": frozenset({"look"}),
+    "control": frozenset({"look", "control"}),
+    "record": frozenset({"record"}),
+    "view+record": frozenset({"look", "record"}),
+    "control+record": frozenset({"look", "control", "record"}),
+}
+KEY_RE = re.compile(rf"({'|'.join(map(re.escape, ROLES))}):([A-Za-z0-9_-]{{32,128}})")
+RECORD_ONLY = "this box is shared for TDOA recordings only"
 MAX_KEY_BYTES = 4096
 
 BOX_PREFIX = "box:"  # the health check's name for another box of the fleet
@@ -53,6 +67,23 @@ MAX_DECODES = 20
 MAX_TEXT = 200
 # Several main boxes, or one that asks fast: the report is built this often at most.
 REPORT_TTL = 2.0
+
+# Places for another box's map: the newest one of each sender, about 150 bytes each.
+MAX_PLACES_PER_KIND = 100
+MAX_PLACES = 300
+PLACE_AGE = 3600.0  # what was not heard for this long is not handed over
+PLACE_ROWS = 2000  # newest decodes looked through for them
+PLACES_TTL = 5.0
+PLACE_NUMBERS = {
+    "alt_m": (-500.0, 100_000.0),
+    "course": (0.0, 360.0),
+    "speed_kmh": (0.0, 100_000.0),
+}
+PLACE_TEXTS = {
+    "symbol": 2, "comment": 120, "object": 20, "owner": 20, "locator": 8, "squawk": 4,
+    "category": 4, "shiptype_text": 40, "destination": 40, "callsign": 20, "status_text": 60,
+}  # fmt: skip
+PLACE_FLAGS = ("ground", "digipeated")
 
 
 def clip(value: Any, limit: int = MAX_TEXT) -> str:
@@ -95,12 +126,16 @@ class Grant:
         return (match[1], match[2]) if match else None
 
     def role(self, bearer: str) -> str | None:
-        """What the holder of `bearer` may do: "view", "control", or None."""
+        """The role of the holder of `bearer` (a key of ROLES), or None."""
         now = self.current()
         if not now or not bearer:
             return None
         same = hmac.compare_digest(bearer.encode("utf-8", "surrogatepass"), now[1].encode())
         return now[0] if same else None
+
+    def may(self, bearer: str, what: str) -> bool:
+        """Does the key `bearer` allow this: "look", "control" or "record"?"""
+        return what in ROLES.get(self.role(bearer) or "", ())
 
 
 def bearer_of(request: Any) -> str:
@@ -212,6 +247,7 @@ class Reporter:
             self.board = {"key": "pc", "model": ""}
         self._lock = threading.Lock()
         self._cached: tuple[float, dict] | None = None
+        self._places: tuple[float, list[dict]] | None = None
 
     def attach(self, manager: Any) -> None:
         manager.subscribe("message", self._message)
@@ -231,6 +267,58 @@ class Reporter:
             if fresh or self._cached is None or now - self._cached[0] >= REPORT_TTL:
                 self._cached = (now, self._build())
             return {**self._cached[1], "time": time.time()}
+
+    def places(self, now: float | None = None) -> list[dict]:
+        """Where the senders heard in the last hour are: the newest place of each."""
+        with self._lock:
+            tick = time.monotonic()
+            if self._places is None or tick - self._places[0] >= PLACES_TTL:
+                self._places = (tick, self._find_places(time.time() if now is None else now))
+            return self._places[1]
+
+    def _find_places(self, now: float) -> list[dict]:
+        from . import trafficmap
+        from .positions import position_of
+
+        # Aircraft from the decoder's own list: the store has a row a minute of each.
+        rows = trafficmap.live_aircraft(trafficmap.adsb_paths(self.manager), now)
+        store = getattr(self.manager, "message_store", None)
+        if store is not None:
+            kinds = ",".join(k for k in trafficmap.STORE_KINDS if k != "adsb")
+            rows += store.search(kind=kinds, since=now - PLACE_AGE, limit=PLACE_ROWS)["items"]
+        rows.sort(key=lambda r: -r["time"])
+        out: list[dict] = []
+        seen: set[tuple] = set()
+        count: dict[str, int] = {}
+        for row in rows:
+            kind = row["kind"]
+            pos = position_of(kind, row["data"])
+            if pos is None or count.get(kind, 0) >= MAX_PLACES_PER_KIND:
+                continue
+            pos["owner"] = pos.pop("ident", None)
+            who = (kind, pos.get("object") or pos["owner"] or row["ident"] or row["station"])
+            if who in seen or pos.get("killed"):
+                seen.add(who)
+                continue
+            seen.add(who)
+            count[kind] = count.get(kind, 0) + 1
+            out.append(
+                {
+                    "kind": kind,
+                    "ident": clip(row["ident"] or who[1], 80),
+                    "label": clip(row["label"], 120),
+                    "station": clip(row["station"], 80),
+                    "time": round(row["time"], 1),
+                    "lat": round(pos["lat"], 5),
+                    "lon": round(pos["lon"], 5),
+                    **{k: pos[k] for k in PLACE_NUMBERS if pos.get(k) is not None},
+                    **{k: clip(pos[k], n) for k, n in PLACE_TEXTS.items() if pos.get(k)},
+                    **{k: True for k in PLACE_FLAGS if pos.get(k)},
+                }
+            )
+            if len(out) >= MAX_PLACES:
+                break
+        return out
 
     def _build(self) -> dict:
         snap = self.manager.snapshot()
@@ -301,19 +389,36 @@ def add_routes(app: Any, reporter: Reporter, grant: Grant) -> None:
     from .leases import DeviceBusy
     from .manager import StationError
 
-    def may_control(request: Request) -> bool:
-        # Whoever got this far holds the fleet key or the dashboard's login.
-        role = grant.role(bearer_of(request))
-        return role is None or role == "control"
+    def may(request: Request, what: str) -> bool:
+        # Whoever got this far holds the dashboard's login or a key (web.py says
+        # which). A key that ended since then is not a login.
+        bearer = bearer_of(request)
+        if grant.role(bearer) or getattr(request.state, "by_key", False):
+            return grant.may(bearer, what)
+        return True
 
     def box(request: Request):
         """This box for the Fleet page of another one."""
-        return {**reporter.report(), "control": may_control(request)}
+        if not may(request, "look"):
+            raise HTTPException(403, RECORD_ONLY)
+        return {
+            **reporter.report(),
+            "control": may(request, "control"),
+            "record": may(request, "record"),
+        }
+
+    def places(request: Request):
+        """What this box heard, for the map of another one."""
+        if not may(request, "look"):
+            raise HTTPException(403, RECORD_ONLY)
+        return {"format": FORMAT, "places": reporter.places()}
 
     def act(name: str, verb: str, request: Request):
         if verb not in ("start", "stop"):
             raise HTTPException(404, "start or stop")
-        if not may_control(request):
+        if not may(request, "look"):
+            raise HTTPException(403, RECORD_ONLY)
+        if not may(request, "control"):
             raise HTTPException(
                 403,
                 "this box is shared for looking only; "
@@ -329,23 +434,28 @@ def add_routes(app: Any, reporter: Reporter, grant: Grant) -> None:
             raise HTTPException(404 if "unknown" in str(exc) else 409, str(exc)) from None
         except DeviceBusy as exc:
             raise HTTPException(409, str(exc)) from None
-        return {**reporter.report(fresh=True), "control": True}
+        return {
+            **reporter.report(fresh=True),
+            "control": True,
+            "record": may(request, "record"),
+        }
 
     # `from __future__ import annotations` leaves "Request" a string that FastAPI
     # looks up in this module, where fastapi (an optional extra) is not imported.
-    for handler in (box, act):
+    for handler in (box, places, act):
         handler.__annotations__["request"] = Request
     app.get(REPORT_PATH)(box)
+    app.get(PLACES_PATH)(places)
     app.post(REPORT_PATH + "/stations/{name}/{verb}")(act)
 
 
 def granted(grant: Grant, method: str, path: str, bearer: str) -> bool:
     """May the holder of `bearer` make this request without the dashboard's login?
 
-    Exactly the report and the two station actions; add_routes answers 403 to
-    a key that may only look."""
+    Exactly the report, the places and the two station actions; add_routes answers 403 to
+    a key whose role is not enough. tdoa_node.py adds its own addresses."""
     if method == "GET":
-        known = path == REPORT_PATH
+        known = path in (REPORT_PATH, PLACES_PATH)
     else:
         known = method == "POST" and ACTION_RE.fullmatch(path) is not None
     return known and grant.role(bearer) is not None

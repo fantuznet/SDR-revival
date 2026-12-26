@@ -791,6 +791,12 @@ def test_nodes_health(nodes, tmp_path):
     east = rows["east"]
     assert east["mode"] == "agent" and east["ok"], east
     assert abs(east["clock_offset_ms"]) < 50 and east["chrony"]["ok"]
+    # A node that asks chronyc for long: its clock is right all the same.
+    quick = ext.agent.runner
+    ext.agent.runner = lambda *a, **k: time.sleep(0.2) or quick(*a, **k)
+    east = {r["name"]: r for r in h.nodes_health()}["east"]
+    assert east["ok"] and east["rtt_ms"] >= 200, east
+    ext.agent.runner = quick
     # A node whose clock is 80 ms off, a busy radio, an unreachable node.
     ext.agent.clock = lambda: time.time() + 0.08
     key = ext.agent.manager.resolved["rtl"].device.key

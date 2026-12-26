@@ -577,6 +577,22 @@ def test_direwolf_level_survives_its_own_complaint(level, word):
     assert lines("[0.3] HB9XYZ-9>APRS:>hi")["audio_level"] == level
 
 
+def test_direwolf_1_8_complains_in_three_lines():
+    # Dire Wolf 1.8 has two more lines of advice after the first; the level is
+    # used up by the frame, not by whatever is printed before it (#313).
+    lines = DirewolfLines()
+    assert lines("HB9XYZ-9 audio level = 152(80/60)   [NONE]   |||||||||") is None
+    for text in (
+        "Audio input level is too high. This may cause distortion and reduced decode performance.",
+        "Solution is to decrease the audio input level.",
+        "Setting audio input level so most stations are around 50 will provide good dynamic range.",
+        "",
+    ):
+        assert lines(text) is None
+    assert lines("[0.3] HB9XYZ-9>APRS:>hi")["audio_level"] == 152
+    assert "audio_level" not in lines("[0.3] HB9XYZ-9>APRS:>the level is used once")
+
+
 def test_extension_polls_running_adsb_jobs_and_purges(mgr, store, tmp_path):
     ext = StoreExtension(store, retention_days=7)
     ext.attach(mgr)

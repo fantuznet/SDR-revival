@@ -7,7 +7,8 @@
 Sources and their terms:
 
     OpenStreetMap via Overpass   masts and towers (with their communication tags),
-                                 airports, navaids and radars, power lines,
+                                 the frequencies mapped on them, airports,
+                                 navaids and radars, power lines,
                                  electrified railways, trams and trolleybus wires,
                                  wind turbines, solar plants, land use. ODbL: credit
                                  "(c) OpenStreetMap contributors"; keep queries small.
@@ -34,7 +35,7 @@ import urllib.request
 from collections.abc import Callable
 from decimal import Decimal
 
-from . import wifi
+from . import repeaters, wifi
 
 USER_AGENT = "sdrdsp-rfmap/1 (+https://github.com/fantuznet/sdr-revival)"
 # Public servers with the whole planet, asked in turn when one is busy or down.
@@ -50,7 +51,9 @@ WIGLE_BUDGET_S = 240.0
 
 MHZ = 1e6
 OSM_REPEATER = "communication:amateur_radio:repeater"
+OSM_BEACON = "communication:amateur_radio:beacon"
 MAX_OSM_OUTPUTS = 8
+MAX_OSM_CHANNELS = 32
 MAX_OSM_LISTINGS = 10_000
 _OUTPUT_UNITS = {"hz": 1, "khz": 1000, "mhz": 1_000_000, "ghz": 1_000_000_000}
 BANDS = {
@@ -75,6 +78,22 @@ BANDS = {
     "wifi": [[2400 * MHZ, 2500 * MHZ], [5150 * MHZ, 5850 * MHZ]],
     "comms": [[30 * MHZ, 1000 * MHZ]],  # unknown communication mast: assume wide
 }
+# The United States and Canada, where TV and base stations use other bands and
+# DAB does not exist. Rectangles: south, west, north, east.
+NORTH_AMERICA = (
+    (24.4, -180.0, 83.2, -52.5),
+    (17.6, -67.4, 18.6, -64.5),
+    (18.8, -160.4, 22.4, -154.7),
+)
+AMERICAN_BANDS = {
+    "tv": [[54 * MHZ, 72 * MHZ], [76 * MHZ, 88 * MHZ], [174 * MHZ, 216 * MHZ], [470 * MHZ, 608 * MHZ]],
+    # What base stations send, without the phones' halves of the bands.
+    "mobile": [
+        [617 * MHZ, 652 * MHZ], [728 * MHZ, 768 * MHZ], [869 * MHZ, 894 * MHZ],
+        [1930 * MHZ, 1995 * MHZ], [2110 * MHZ, 2200 * MHZ], [2350 * MHZ, 2360 * MHZ],
+        [2496 * MHZ, 2690 * MHZ], [3450 * MHZ, 3980 * MHZ],
+    ],
+}  # fmt: skip
 # Typical EIRP (dBm) when the data does not say: big broadcast sites are
 # tens of kW ERP; a mobile sector a few hundred W; an unknown mast ~100 W.
 EIRP_DBM = {
@@ -83,10 +102,20 @@ EIRP_DBM = {
 }  # fmt: skip
 
 
+# Half of what a channel takes, for a broadcaster whose frequency is mapped.
+CHANNEL_HALF_HZ = {"fm": 0.15 * MHZ, "dab": 0.768 * MHZ, "tv": 4 * MHZ}
+
 MASTS = {"mast", "tower", "antenna", "communications_tower"}
 RAILWAYS = {"rail", "narrow_gauge", "light_rail", "tram", "subway"}
 ELECTRIFIED = {"contact_line", "rail", "yes"}
 SWITCHERS = {("generator", "wind"): "wind_turbine", ("plant", "solar"): "solar_plant"}
+
+
+def bands_at(kind: str, lat: float, lon: float) -> list[list[float]]:
+    """The usual bands of a kind of transmitter, where it stands."""
+    if any(s <= lat <= n and w <= lon <= e for s, w, n, e in NORTH_AMERICA):
+        return AMERICAN_BANDS.get(kind, BANDS[kind])
+    return BANDS[kind]
 
 
 def overpass_query(south: float, west: float, north: float, east: float) -> str:
@@ -99,6 +128,7 @@ def overpass_query(south: float, west: float, north: float, east: float) -> str:
   nwr["amateur_radio"="repeater"]{b};
   nwr["{OSM_REPEATER}"]{b};
   nwr["{OSM_REPEATER}:frequency_out"]{b};
+  nwr["{OSM_BEACON}"]{b};
   nwr["aeroway"~"^(aerodrome|heliport)$"]{b};
   nwr["navigationaid"]{b};
   nwr["airmark"="beacon"]{b};
@@ -163,9 +193,28 @@ def _mast_kind(tags: dict) -> str | None:
     return "comms" if use is None and tags.get("man_made") != "tower" else None
 
 
-def _osm_outputs(raw: str) -> list[int]:
-    """OSM frequency_out defaults to Hz. Never guess units for bare decimals."""
-    if not isinstance(raw, str) or len(raw) > 255 or raw.count(";") >= MAX_OSM_OUTPUTS:
+def _osm_channels(kind: str, tags: dict, lat: float, lon: float) -> dict:
+    """The exact channels of a broadcast mast, where mappers wrote them (frequency=88.5 MHz).
+
+    Its other channels, if they left some out, are then not on the map.
+    """
+    usual = bands_at(kind, lat, lon)
+    if kind not in CHANNEL_HALF_HZ:
+        return {"bands": usual}
+    found = _osm_outputs(tags.get("frequency", ""), MAX_OSM_CHANNELS)
+    found = sorted(hz for hz in found if any(lo <= hz <= hi for lo, hi in usual))
+    if not found:
+        return {"bands": usual}
+    half = 3 * MHZ if usual is AMERICAN_BANDS["tv"] else CHANNEL_HALF_HZ[kind]
+    return {
+        "bands": [[hz - half, hz + half] for hz in found],
+        "info": ", ".join(f"{hz / MHZ:g}" for hz in found) + " MHz",
+    }
+
+
+def _osm_outputs(raw: str, most: int = MAX_OSM_OUTPUTS) -> list[int]:
+    """OSM frequencies default to Hz. Never guess units for bare decimals."""
+    if not isinstance(raw, str) or len(raw) > 255 or raw.count(";") >= most:
         return []
     outputs = []
     for item in raw.split(";"):
@@ -186,9 +235,35 @@ def _osm_outputs(raw: str) -> list[int]:
     return outputs
 
 
+def _osm_shift(raw) -> int | None:
+    """Hz to the repeater's input, e.g. -600000 or "-7.6 MHz"."""
+    if not isinstance(raw, str):
+        return None
+    size = raw.strip().removeprefix("+")
+    down = size.startswith("-")
+    size = size.removeprefix("-").strip()
+    # Below 1 MHz the value has six digits, one less than an output frequency.
+    hz = [int(size)] if re.fullmatch(r"[0-9]{5,6}", size) else _osm_outputs(size)
+    return (-hz[0] if down else hz[0]) if len(hz) == 1 else None
+
+
+def _osm_details(tags: dict, output: int) -> dict:
+    def tag(name):
+        return tags.get(f"{OSM_REPEATER}:{name}")
+
+    dcs = tag("dcs")
+    return repeaters.details(
+        output,
+        shift=_osm_shift(tag("shift")),
+        # The wiki writes DCS as three bare digits, which elsewhere are Hz.
+        tone=tag("ctcss") or (f"D{dcs}" if dcs else tag("toneburst")),
+    )
+
+
 def _osm_amateur_sites(tags: dict, lat: float, lon: float) -> list[dict]:
     amateur = tags.get("communication:amateur_radio")
     repeater = tags.get(OSM_REPEATER)
+    beacon = tags.get(OSM_BEACON, "no") != "no"
     if amateur == "no" or not (-90 <= lat <= 90 and -180 <= lon <= 180):
         return []
     # Generic mast frequencies and repeater input frequencies are unrelated
@@ -199,6 +274,7 @@ def _osm_amateur_sites(tags: dict, lat: float, lon: float) -> list[dict]:
         amateur in ("yes", "repeater")
         or tags.get("amateur_radio") == "repeater"
         or (isinstance(repeater, str) and repeater and repeater != "no")
+        or beacon
         or outputs
     ):
         return []
@@ -219,11 +295,14 @@ def _osm_amateur_sites(tags: dict, lat: float, lon: float) -> list[dict]:
             break
     site = {"name": label, "lat": lat, "lon": lon, "source": "osm"}
     if not outputs:
-        return [site]
+        # OpenStreetMap documents no frequency for a beacon: only its place is sure.
+        return [{**site, "kind": "beacon"} if beacon and not repeater else site]
     mode = tags.get(f"{OSM_REPEATER}:modulation")
     if isinstance(mode, str) and 0 < len(mode) <= 24 and mode.isprintable() and len(outputs) == 1:
         site["mode"] = mode
-    return [{**site, "freq": hz} for hz in outputs]
+    if len(outputs) > 1:  # one set of tags cannot say which output it is about
+        return [{**site, "freq": hz} for hz in outputs]
+    return [{**site, "freq": outputs[0], **_osm_details(tags, outputs[0])}]
 
 
 def parse_overpass(data: dict) -> dict[str, list[dict]]:
@@ -292,7 +371,7 @@ def parse_overpass(data: dict) -> dict[str, list[dict]]:
             continue  # nothing that radiates
         out["emitters"].append(
             {"kind": kind, "lat": c[0], "lon": c[1], "name": name, "eirp_dbm": EIRP_DBM[kind],
-             "bands": BANDS[kind], "source": "osm"}
+             **_osm_channels(kind, tags, *c), "source": "osm"}
         )  # fmt: skip
     if sites:
         out["repeaters"] = sites
@@ -309,7 +388,7 @@ def parse_transmitters(text: str) -> list[dict]:
             continue
         kind = (row.get("kind") or "comms").strip().lower()
         kind = kind if kind in BANDS else "comms"
-        bands = BANDS[kind]
+        bands = bands_at(kind, lat, lon)
         try:
             f = float(row.get("freq_mhz") or "nan") * MHZ
             if math.isfinite(f):
@@ -338,7 +417,7 @@ def parse_opencellid(text: str) -> list[dict]:
             continue
         key = (round(lat, 4), round(lon, 4))  # cells of one site share a mast
         site = sites.setdefault(key, {"kind": "mobile", "lat": lat, "lon": lon, "name": "", "cells": 0,
-                                      "eirp_dbm": EIRP_DBM["mobile"], "bands": BANDS["mobile"],
+                                      "eirp_dbm": EIRP_DBM["mobile"], "bands": bands_at("mobile", lat, lon),
                                       "source": "opencellid"})  # fmt: skip
         site["cells"] += 1
     return list(sites.values())

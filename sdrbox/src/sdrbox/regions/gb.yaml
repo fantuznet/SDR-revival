@@ -1,0 +1,49 @@
+# United Kingdom. Receive presets, extra OpenWebRX+ profiles and notes for sdrbox.
+# Notes are a summary to point you to the rules, not legal advice; the
+# regulator's pages and the law are what count.
+# Sources: Wireless Telegraphy Act 2006 section 48
+# (https://www.legislation.gov.uk/ukpga/2006/36/section/48); Ofcom on receivers and
+# scanners (https://www.ofcom.org.uk/spectrum/?a=104553). MSF: National Physical
+# Laboratory. Visitors: sdrdsp/countries/data/gb.toml.
+code: GB
+name: United Kingdom
+itu_region: 1
+iaru_region: 1
+links:
+  - [Ofcom, regulator for radio and amateur licences, "https://www.ofcom.org.uk"]
+  - [RSGB, amateur radio society and band plans, "https://rsgb.org"]
+  - [NPL, the MSF time signal and when it is off the air, "https://www.npl.co.uk/msf-signal"]
+notes:
+  - >-
+    A receiver that cannot transmit needs no licence from Ofcom. It is meant
+    for general reception: licensed broadcasters, amateur and CB radio, and
+    other transmissions for anyone to hear.
+  - >-
+    Section 48 of the Wireless Telegraphy Act 2006 makes it an offence to use
+    a radio to learn the content, sender or addressee of a message that is not
+    meant for you, and to tell others about it. So leave pagers, company and
+    public-service radio and phones alone, and do not pass on what you hear by
+    accident.
+tx: >-
+  Visitors with a CEPT licence (T/R 61-01) put M/ in front of their call in
+  England, MM/ in Scotland, MW/ in Wales, MI/ in Northern Ireland, MD/ on the
+  Isle of Man, MJ/ on Jersey and MU/ on Guernsey, for stays under three months.
+  Foreign novice licences are not accepted. The software allows only what your
+  home licence and the UK both allow (docs/transmit.md).
+profiles:
+  radiosonde: {name: "Radiosondes 400-406 MHz (Met Office)", low: 400M, high: 406M,
+               start_freq: 403M, start_mod: nfm, tuning_step: 10000, group: utility}
+  msf:        {name: "MSF time signal 60 kHz (Anthorn)", low: 52k, high: 68k, start_freq: 60k,
+               start_mod: am, tuning_step: 100, group: utility}
+  60m:        {name: "60 m (UK segments)", low: 5.2585M, high: 5.4065M}
+  cb-uk:      {name: "CB 27 MHz, UK channels", low: 27.60125M, high: 27.99125M,
+               start_freq: 27.78125M, start_mod: nfm, tuning_step: 10000, group: pmr}
+presets:
+  - {name: ADS-B aircraft, freq: 1090M, how: "decoder readsb"}
+  - {name: Radiosondes, freq: 400M-406M, how: "experiment radiosonde, profile radiosonde"}
+  - {name: Weather satellites (Meteor-M LRPT), freq: 137.9M, how: "recorder on a satellite schedule"}
+  - {name: Sensors on 433 and 868 MHz, freq: 433.92M, how: "decoder rtl_433"}
+  - {name: APRS, freq: 144.8M, how: "decoder direwolf"}
+  - {name: FM and DAB+ broadcast, freq: 87.5M-108M, how: "profile fm"}
+  - {name: MSF clock reference, freq: 60k, how: "profile msf (SpyVerter)",
+     note: "carrier steered by an atomic clock; NPL lists the days it is off for maintenance"}

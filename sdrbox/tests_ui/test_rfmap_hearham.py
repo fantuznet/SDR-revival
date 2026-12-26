@@ -88,6 +88,45 @@ def test_directory_updates_plot_and_preserve_imports(page, server):
     ]
 
 
+def test_austrian_directory_near_austria_or_with_a_copy(page, server):
+    folder = server["stations"].parent / "rfmap"
+    folder.mkdir(exist_ok=True)
+    row = dict(name="TEST/B", lat=47.37, lon=8.54, mode="CW", freq=10368900000, kind="beacon")
+    status = dict(enabled=False, available=True, updated=None, busy=False, retry_after=0)
+    actions = []
+
+    def directory(route):
+        if route.request.method == "POST":
+            actions.append(urlsplit(route.request.url).query)
+            (folder / "oevsv.json").write_text(json.dumps([row]))
+            status.update(updated=1800000000)
+        route.fulfill(json=status)
+
+    page.route("**/api/rfmap/oevsv*", directory)
+    log_in(page)
+    go(page, "spectrum")
+    show(page, "#rm-card")
+    page.click("#rm-ham summary")
+    offer = page.locator("#rm-oevsv")
+    expect(offer).to_contain_text("CC BY 4.0", timeout=20000)
+    page.click("#rm-oevsv-fetch")
+    found = page.locator("#rm-ham-table tr", has_text="TEST/B")
+    expect(found).to_contain_text("Beacon CW", timeout=20000)
+    expect(found).to_contain_text("ÖVSV")
+    expect(found).to_contain_text("10368.9 MHz")
+    assert not found.locator("button").count() and actions == ["action=refresh"]
+    (folder / "oevsv.json").unlink()
+    status.update(updated=None)
+    # Far from Austria, and without a copy, only the world list is offered.
+    page.click("#rm-locate")
+    page.fill("#rm-goto", "52.52, -1.40")
+    page.press("#rm-goto", "Enter")
+    page.click("#rm-spot-go")
+    expect(page.locator("#rm-spot")).to_contain_text("52.52")
+    expect(offer).to_be_hidden(timeout=20000)
+    expect(page.locator("#rm-hearham")).to_be_visible()
+
+
 def test_missing_position_and_demo_cannot_download(page):
     requests = []
 

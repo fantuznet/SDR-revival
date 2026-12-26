@@ -96,6 +96,7 @@ ONCE = [
     f"/api/rfmap/data?radius=15k&{HERE}",
     "/api/rfmap/radios?freq=145M",
     "/api/rfmap/hearham",
+    "/api/rfmap/oevsv",
     "/api/survey",
     # 3D reception map: its first questions (made-up receptions), and the one
     # comparison and search the planner's form starts with.
@@ -111,6 +112,8 @@ ONCE = [
     "/api/hamwx",
     "/api/radiolog",
     "/api/callsigns?window=7d",
+    "/api/rules",  # and compared with every country that has a file
+    *(f"/api/rules?to={c}" for c in ("AT", "DE", "ES", "FR", "GB", "IT", "US")),
     # Lab: the experiments and the recordings they can read.
     "/api/invent",
     "/api/invent/files",
@@ -194,6 +197,7 @@ def _files(tmp: Path) -> Path:
     conf["satellites"] = {"tle_file": str(ELEMENTS)}  # saved: nothing is downloaded
     # Made up, like every place on the site.
     conf["location"] = {"lat": site_day.HOME[0], "lon": site_day.HOME[1], "alt": 450}
+    conf["licence"] = {"country": "CH", "callsign": "HB9XYZ"}
     stations = tmp / "stations.yaml"
     stations.write_text(yaml.safe_dump(conf, sort_keys=False))
     caps = tmp / "data" / "recordings"

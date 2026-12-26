@@ -11,7 +11,7 @@ put what a radio amateur checks before operating in one place:
 | Alerts | SWPC alerts, warnings, watches and summaries of the last 72 h, full text on click | `alerts.json` |
 | Flares | C1 and bigger of the last 7 days, the biggest of 24 h and 7 days, an X-ray sparkline of 6 h | GOES primary |
 | 3-day forecast | Kp per 3 hours and the daily maximum (with G level), S1 and R1-R2 / R3 odds, the rationale | `3-day-forecast.txt` |
-| Band outlook | A 24-hour grid, one row per amateur band from 160 m to 23 cm, green where the band is likely open; MUF and LUF for 500, 1500 and 3000 km; foF2 (from the nearest ionosonde when one is within 1000 km and fresh, else the model); the best openings | the TX-window planner ([propagation.md](propagation.md)) fed with the live SFI, Kp and X-ray |
+| Band outlook | A 24-hour grid, one row per amateur band from 160 m to 23 cm as your licence country has them ([edges](propagation.md#which-bands-it-looks-at) on hover), green where the band is likely open; MUF and LUF for 500, 1500 and 3000 km; foF2 (from the nearest ionosonde when one is within 1000 km and fresh, else the model); the best openings | the TX-window planner ([propagation.md](propagation.md)) fed with the live SFI, Kp and X-ray |
 | Sun | Elevation now, dawn, sunrise, sunset, dusk, solar noon, day length | computed for `location:` |
 | Grey line | Windows when the Sun is between 6° below and 6° above the horizon, the low-band DX time along the terminator | computed |
 | Aurora | Your geomagnetic latitude, the Kp at which radio aurora (6 m / 2 m auroral scatter) and visible aurora reach you, and the odds now and over the next 3 days | rule of thumb (below) |
@@ -21,7 +21,8 @@ put what a radio amateur checks before operating in one place:
 | Weather | Now: condition, temperature and feels-like, dew point, humidity, pressure and its 3-hour tendency, wind and gusts, cloud, visibility. Next 24 h: temperature, rain chance, pressure. Next 3 days: min/max, rain, gusts | Open-Meteo forecast for the station |
 | Weather for radio | Hints: thunderstorms (QRN; unplug antennas), gusts (masts, beams), icing (SWR, ice load), heavy rain (10 GHz rain scatter), fog (inversions), and a 24-hour tropo strip with super-refraction and ducts from the forecast's pressure levels | `sdrdsp/localwx.py` and the tropo model ([propagation.md](propagation.md)) |
 | Satellite passes | The next passes of the ISS, the satellites in the stations file's `ham:` section, and every scheduled satellite | orbital elements, as for [schedules](architecture.md) (needs `sgp4`) |
-| Nearby repeaters | Up to 64 nearest listed outputs within 100 km, true bearing, mode and separate matches from the box | Local HearHam and CSV directories, WSPR log, APRS message store and RF surveys |
+| Nearby repeaters | Up to 64 nearest listed outputs within 100 km: mode, shift, tone, colour code, true bearing and separate matches from the box; a [scan list](#scan-list-for-chirp) to download | Local HearHam, ÖVSV and CSV directories, WSPR log, APRS message store and RF surveys |
+| Beacons | Which of the 18 NCDXF/IARU HF beacons sends now on each of its five bands, with distance and bearing; listed VHF, UHF and microwave beacons within 500 km | the clock and a built-in table (`sdrdsp/beacons.py`); the ÖVSV and CSV directories |
 | Satellite downlinks | Receive frequencies, modes and descriptions by NORAD catalogue number | SatNOGS DB, fetched on demand |
 | This box | Decodes per kind and per hour for 24 h, decodes per band (from the station frequencies), distinct ADS-B aircraft per hour, WSPR spots per band, APRS stations | the message store and the WSPR / APRS logs |
 | References | Band plans, Swiss and international rules, space-weather, magnetic-field, weather and propagation services | the list below |
@@ -56,14 +57,14 @@ local `satellites.tle_file` to predict passes without fetching elements.
 1. Set the station position. Open **Ham radio → Ham info → Nearby repeaters**.
    Choose **Manage directory in RF Map** and
    [enable daily updates](rf-map.md#find-nearby-repeaters-without-a-csv)
-   or download the HearHam directory once. The box matches the global
-   listings to your location locally. You can also import a permitted
-   CSV with output frequencies in MHz. Manual entries take priority for
-   duplicate listings. OpenStreetMap sites appear on RF Map only. DARC
-   and USKA are external references you can open separately.
+   or download a directory once: HearHam for the whole world, the ÖVSV's
+   for Austria. The box matches the listings to your location locally.
+   You can also import a permitted CSV with output frequencies in MHz.
+   Manual entries take priority for duplicate listings. OpenStreetMap
+   sites appear on RF Map only.
 2. Give the box a minute to refresh its local statistics. The list uses the
    station position, even when RF Map is exploring another spot. Filter the
-   nearest 64 listings within 100 km by name, mode or MHz. Bearing is
+   nearest 64 listings within 100 km by name, mode, tone or MHz. Bearing is
    clockwise from true north. Select a frequency to open the map at that
    frequency. Use **Pick a spot…** for distant sites outside the map.
 3. Read each column independently. **Call in logs** checks the last 24 hours
@@ -74,9 +75,105 @@ local `satellites.tle_file` to predict passes without fetching elements.
    with its age. A 1 MHz noise floor in dBFS depends on the receiver and
    antenna. Compare like setups in **Survey profile**.
 
+**Shift · tone** says how to open the repeater, where its directory knows:
+
+| Shown | Meaning |
+| --- | --- |
+| `−0.6 MHz` | The repeater listens 0.6 MHz below the listed output. Point at it for the input frequency. |
+| `88.5 Hz` | The CTCSS tone that opens it. |
+| `DCS 023` | The DCS code that opens it, with `inverted` where the list says so. |
+| `1750 Hz burst` | A short tone at the start opens it. |
+| `sends 123.0 Hz` | The tone on its own signal, for a receiver's tone squelch. |
+| `CC1` | The DMR colour code. |
+
+A HearHam copy from an earlier version has no shifts or tones: download it
+once more. An empty cell means that the directory does not say, not that
+the repeater needs no tone.
+
 These matches use local files. They cannot establish that a repeater is
 active. Demo mode suppresses reception matches. Opening a frequency link
 does not switch antenna power, tune a receiver or start a recording.
+
+### Scan list for CHIRP
+
+**Scan list** downloads the listed repeaters as `repeaters-chirp.csv`
+(`GET /api/hamwx/repeaters.csv`), in the
+[generic CSV format of CHIRP](https://chirpmyradio.com/projects/chirp/wiki/CSV_HowTo).
+Import it there to program a handheld, or read it with any other program.
+
+- Shift and access tone are set. The repeater's own tone goes into the
+  comment only, so a wrong listing cannot silence the channel.
+- A repeater without a known input gets `off` as duplex: that memory cannot
+  transmit until you set the shift. A tone or code that CHIRP does not have
+  goes into the comment.
+- With several modes FM comes first. Without a listed mode the memory is FM
+  and the comment says so. Modes that CHIRP has no name for, such as TETRA,
+  are left out.
+- A DMR memory still needs its contact and slot from the radio's own program.
+
+The file was checked against the documented format, not yet loaded into a
+radio. Whether you may transmit there is your licence and the local rules.
+
+### Where the lists come from, by country
+
+The box only downloads a list whose owner allows it. For the others it links
+to the owner's page under **References**. You may still import a file that
+you got yourself, if its terms allow you to.
+
+| Country | List | Terms | In the box |
+| --- | --- | --- | --- |
+| Worldwide, with the Americas | [HearHam](https://hearham.com/repeaters) | "Free to use and free to use in your application" | download |
+| Austria | [ÖVSV repeater database](https://repeater.oevsv.at/), with beacons | CC BY 4.0 (stated in the ÖVSV's printed list and by HearHam, not on the page itself) | download |
+| All | OpenStreetMap | ODbL | RF Map, with the area's open data |
+| France | [REF](https://www.r-e-f.org/index.php?option=com_content&view=article&id=1279&Itemid=492), with beacons | none stated | link |
+| Germany | [DARC, by DL3EL](https://relaislisten.darc.de/) | © DL3EL, no licence stated | link |
+| Great Britain | [RSGB ETCC](https://www.ukrepeater.net/) | none stated | link |
+| Italy | [ARI's map](https://www.ari.it/buono-a-sapersi/4427-mappa-interattiva-dei-ripetitori-radioamatoriali.html), by IK2ANE and IZ8WNH | free to download, but all rights reserved on the map's own site | link |
+| Spain | [URE](https://www.ure.es/repetidores/), with beacons | no terms on reuse | link |
+| Switzerland | [USKA](https://uska.ch/de/funkamateure/repeater-liste-und-bandplaene/) | © USKA, no licence stated | link |
+| Americas and worldwide | [RepeaterBook](https://www.repeaterbook.com/) | bulk copies need its written permission | link |
+| IARU Region 1, beacons | [IARU R1 C5](https://github.com/IARU-R1-C5/beacons) | no licence stated | link |
+
+In the linked countries the box knows what HearHam and OpenStreetMap know.
+BrandMeister's interface was not used: its pages turn programs away and no
+terms were found. The table is what the pages said in December 2026.
+
+The parsers are tested on small made-up files shaped like each documented
+format. The project's "Live data sources" check downloads the real HearHam
+and ÖVSV lists every week and counts the shifts, tones and colour codes.
+When this was written, in December 2026, the ÖVSV parser and the new HearHam,
+OpenStreetMap and CSV fields had only seen such files.
+
+## Beacons
+
+Open **Ham radio → Ham info → Beacons**.
+
+**HF.** Eighteen beacons of the
+[NCDXF and the IARU](https://www.ncdxf.org/beacon/) share 14.100, 18.110,
+21.150, 24.930 and 28.200 MHz. Each sends for ten seconds, then moves up one
+band, and the next one takes its place; after three minutes it starts again.
+The panel says who sends now on each band, from where, how far and in which
+direction, and counts the seconds. Tune a receiver to the frequency in CW:
+the call comes at 22 words per minute with 100 W, then four one-second dashes
+with 100, 10, 1 and 0.1 W. The last dash that you hear tells how good the
+path is.
+
+This needs no download, but a right clock: the schedule runs on UTC, and the
+panel uses the box's clock, not the browser's. Beacons reported off the air
+are marked. That is a note from NCDXF's page on the date shown, kept in the
+code, so a beacon may have come back or gone since.
+
+**VHF and up.** Beacons within 500 km come from the ÖVSV's directory or from a
+CSV with `beacon` in its [`kind` column](rf-map.md#openstreetmap-and-local-directories).
+No open list for the other countries was found; the REF, URE and
+IARU Region 1 lists are under **References**.
+
+```sh
+sdrdsp beacons                                # who sends now, seen from the station
+sdrdsp beacons --all                          # and the whole list with start times
+sdrdsp beacons --lat 46.5 --lon 7.0 --json    # as JSON
+sdrdsp beacons --at 2026-12-26T12:00:00Z      # at another time
+```
 
 ## Satellite downlinks
 
@@ -211,12 +308,23 @@ Every link was checked in December 2026.
 
 - [IARU Region 1 band plans (HF, VHF and up)](https://www.iaru-r1.org/on-the-air/band-plans/)
 - [USKA: band plans and repeater list (Switzerland)](https://uska.ch/de/funkamateure/repeater-liste-und-bandplaene/)
-- [DARC regional repeater directory](https://relaislisten.darc.de/)
 - [OFCOM (BAKOM): amateur radio licence, rules, frequency table](https://www.bakom.admin.ch/en/amateur-radio)
 - [Swiss National Frequency Allocation Plan 2026 (PDF)](https://www.bakom.admin.ch/dam/it/sd-web/Y3GtudExOtP2/Swiss_National_Frequency_Allocation_Plan_2026.pdf)
 - [OFCOM: notify contest, remote, satellite or special stations](https://www.egov.swiss/en/amateur-radio/special-frequency-usage)
 - [CEPT T/R 61-01: operating abroad with the CEPT licence](https://docdb.cept.org/document/925)
 - [ITU Radio Regulations (2024 edition)](https://www.itu.int/pub/R-REG-RR-2024)
+
+### Repeaters and beacons by country
+
+- [Austria: ÖVSV repeater database (CC BY 4.0)](https://repeater.oevsv.at/)
+- [France: REF list of repeaters and beacons](https://www.r-e-f.org/index.php?option=com_content&view=article&id=1279&Itemid=492)
+- [Germany: DARC regional lists, with CHIRP and CSV export](https://relaislisten.darc.de/)
+- [Great Britain: RSGB ETCC repeater list](https://www.ukrepeater.net/)
+- [Italy: ARI interactive repeater map](https://www.ari.it/buono-a-sapersi/4427-mappa-interattiva-dei-ripetitori-radioamatoriali.html)
+- [Spain: URE repeaters and beacons](https://www.ure.es/repetidores/)
+- [Switzerland: USKA repeater list](https://uska.ch/de/funkamateure/repeater-liste-und-bandplaene/)
+- [Americas and worldwide: RepeaterBook](https://www.repeaterbook.com/)
+- [IARU Region 1: coordinated VHF and microwave beacons](https://github.com/IARU-R1-C5/beacons)
 
 ### Space weather
 
@@ -246,5 +354,6 @@ Every link was checked in December 2026.
 - [AMSAT: amateur satellite status](https://status.amsat.org/)
 - [SatNOGS DB: satellites and transmitters](https://db.satnogs.org/)
 
-The edges in `sdrdsp/propagation/bands.toml` only drive the outlook; what you
-may transmit on is your licence and the current OFCOM table.
+The outlook advises, it does not allow: what you may transmit on is your licence
+and the rules of the country you are in, which **Rules where you stand** on the
+same page shows ([countries.md](countries.md)).

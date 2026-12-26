@@ -50,13 +50,19 @@
     sdrbox.patch($("cs-table"), res.calls.length
       ? "<tr><th></th><th>Call</th><th>Country</th><th>Last heard</th><th>Count</th><th>Heard by</th><th>km</th><th>Last message</th><th>Note</th></tr>" +
         res.calls.map((e) => `<tr data-call="${esc(e.call)}" style="cursor:pointer${open === e.call ? ";background:var(--bg)" : ""}">
-          <td>${e.star ? "★" : ""}</td><td><button type="button" class="link cs-call" style="white-space:nowrap" aria-expanded="${open === e.call}" title="Everything ${esc(e.call)} sent">${esc(e.call)}</button></td><td class="small">${esc(e.country || "")}</td>
+          <td>${e.star ? "★" : ""}</td><td><button type="button" class="link cs-call" style="white-space:nowrap" aria-expanded="${open === e.call}" title="Everything ${esc(e.call)} sent">${esc(e.call)}</button></td><td class="small">${esc(countryOf(e))}</td>
           <td class="small" title="first ${when(e.first)}">${when(e.last)}</td><td>${e.count}</td>
           <td class="small">${heardBy(e.sources, e.stations)}</td>
           <td>${e.km !== undefined ? e.km.toFixed(0) : ""}</td>
           <td class="small">${esc(e.last_text || (e.locator ? `${e.locator}${e.best_snr !== undefined ? `, best ${e.best_snr} dB` : ""}${e.bands ? " " + e.bands.join(" ") : ""}` : ""))}${e.via && e.via.length ? ` <span class="muted">via ${esc(e.via.join(","))}</span>` : ""}</td>
           <td class="small">${esc(e.note)}</td></tr>`).join("")
       : `<tr><td class="empty">No callsigns heard yet. APRS (decoder: direwolf) and WSPR stations fill this log.</td></tr>`);
+  }
+
+  // F/HB9XYZ: "France (licence CH)". A station at sea or in the air has no iso.
+  function countryOf(e) {
+    const visitor = e.iso && e.licensed_in && e.iso !== e.licensed_in;
+    return (e.country || "") + (visitor ? ` (licence ${e.licensed_in})` : "");
   }
 
   async function detail(call) {
@@ -70,7 +76,7 @@
     const track = key ? ` <a class="small" href="/track?focus=${encodeURIComponent(key)}#p-tracks">Track on the Tracking page</a>` : "";
     const href = key && sdrboxMapLink.url(key, $("cs-window").value === "24h" ? 86400 : 604800);
     const map = href ? ` · <a class="small" href="${esc(href)}">Show on map</a>` : "";
-    $("cs-detail").innerHTML = `<h3>${esc(d.call)} <span class="muted small">${esc(d.country || "")}</span>${track}${map}</h3>
+    $("cs-detail").innerHTML = `<h3>${esc(d.call)} <span class="muted small">${esc(countryOf(d))}</span>${track}${map}</h3>
       <div class="row" style="align-items:center">
         <label class="small"><input type="checkbox" id="cs-star" ${d.star ? "checked" : ""}> Star</label>
         <input id="cs-note" value="${esc(d.note)}" placeholder="Note (shared by all SSIDs of ${esc(d.base)})" style="flex:1;min-width:0">

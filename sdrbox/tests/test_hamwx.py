@@ -65,6 +65,41 @@ def test_snapshot_before_and_after_the_background_work(tmp_path):
     assert (tmp_path / "swx" / "kp.json").is_file()
 
 
+def test_outlook_covers_the_bands_of_the_licence_country(tmp_path):
+    sections = {"licence": {"country": "us"}, "regions": ["CH"]}
+    ext, c = _ext(tmp_path, sections=sections, location=(40.71, -74.0))
+    ext.update_spacewx()
+    bands = c.get("/api/hamwx").json()["spacewx"]["bands"]
+    assert bands["rules"] == "United States"
+    assert next(r for r in bands["rows"] if r["band"] == "40 m")["edges"] == "7-7.3 MHz"
+    # In another country only what both allow; without a position the licence alone.
+    ext, c = _ext(tmp_path, sections=sections)
+    ext.update_spacewx()
+    bands = c.get("/api/hamwx").json()["spacewx"]["bands"]
+    assert bands["rules"] == "United States and Switzerland"
+    assert next(r for r in bands["rows"] if r["band"] == "40 m")["edges"] == "7-7.2 MHz"
+    ext, c = _ext(tmp_path, sections=sections, location=None)
+    ext.update_spacewx()
+    assert c.get("/api/hamwx").json()["spacewx"]["bands"]["rules"] == "United States"
+
+
+@pytest.mark.parametrize(
+    "sections,want",
+    [
+        ({}, None),
+        ({"regions": ["FR"]}, "FR"),
+        ({"regions": ["FR"], "licence": {"country": "CH"}}, "CH"),
+        ({"regions": ["ITU2"]}, "ITU2"),
+        ({"regions": ["ITU2"], "licence": {"country": "BR"}}, "BR"),
+        ({"licence": {"country": "Swiss"}}, None),  # `sdrbox check` says so
+        ({"regions": ["nowhere"]}, None),
+        ({"licence": "CH"}, None),
+    ],
+)
+def test_planner_country(sections, want):
+    assert hamwx.planner_country(SimpleNamespace(sections=sections)) == want
+
+
 def test_no_location_uses_the_labelled_example_point(tmp_path):
     ext, c = _ext(tmp_path, location=None)
     ext.update_spacewx(offline_now=True)
@@ -268,3 +303,19 @@ def test_directory_snapshot_uses_the_same_recent_wspr_window(tmp_path, monkeypat
     assert client.get("/api/hamwx").json()["nearby"] == snapshot
     ext.moved(None)
     assert client.get("/api/hamwx").json()["nearby"] is None
+
+
+def test_scan_list_download_and_hf_beacons(tmp_path):
+    pytest.importorskip("sdrdsp.beacons")
+    ext, client = _ext(tmp_path, rfmap_dir=str(tmp_path))
+    empty = client.get("/api/hamwx/repeaters.csv")
+    assert empty.status_code == 200 and empty.text.count("\n") == 1
+    site = '{"name":"TEST-1","lat":46.51,"lon":7.01,"freq":145625000,"mode":"FM","input":145025000}'
+    (tmp_path / "repeaters.json").write_text(f"[{site}]")
+    ext.update_stats()
+    got = client.get("/api/hamwx/repeaters.csv")
+    assert got.headers["content-type"].startswith("text/csv")
+    assert got.headers["content-disposition"] == 'attachment; filename="repeaters-chirp.csv"'
+    assert "0,TEST-1,145.625000,-,0.600000," in got.text
+    beacons = client.get("/api/hamwx").json()["beacons"]
+    assert len(beacons["now"]) == 5 and beacons["beacons"][0]["call"] == "4U1UN"

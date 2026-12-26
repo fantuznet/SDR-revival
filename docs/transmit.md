@@ -219,7 +219,12 @@ before it goes on air: this costs CHF 70, needs a CEPT (HB9) callsign, and a
 technical manager must be reachable all the time it runs. OFCOM's
 [leaflet](https://www.bakom.admin.ch/dam/de/sd-web/o7l5gAQXyfUB/Merkblatt%20Amateurfunk_DE.pdf)
 (30 September 2026, section 1.3, in German) speaks of clubs that set up such a
-station, so ask OFCOM first whether you can notify one of your own.
+station, and article 44 of the ordinance (VNF) lets only clubs put one into
+operation, so ask OFCOM first whether you can notify one of your own. Other
+countries have their own rules, from a notice to a permit that only clubs get:
+**Rules where you stand** on the Ham radio page and `sdrdsp country FR` show
+them. A visitor's licence does not cover an unattended station, so the page
+refuses one abroad.
 
 Then write the reference or the date of the notification into the stations file:
 
@@ -311,20 +316,33 @@ or installed.
 
 On top of the list sits a built-in licence ceiling: the amateur
 allocations of the licence that the file names in a top-level
-`licence = "CH-HB9"` (the default when the key is missing; `CH-HB3` is the
-novice licence). The tables come from OFCOM's "Art. 6 VVNF Frequency bands
-allocated to the radio amateur service" (27.10.2025, on the
+`licence = "CH-HB9"` (the default when the key is missing). Austria, France,
+Germany, Great Britain, Italy, Spain, Switzerland and the USA are built in with
+their licence classes ([countries.md](countries.md)); the Swiss table is OFCOM's
+"Art. 6 VVNF Frequency bands allocated to the radio amateur service"
+(27.10.2025, on the
 [OFCOM amateur radio pages](https://www.bakom.admin.ch/en/amateur-radio)).
 A band file can narrow the ceiling but never widen it: a band that does not
 sit inside one allocation (88 to 108 MHz, 143 to 146 MHz, 70.0 to 70.5 MHz
 across the 4 m gap) rejects the whole file, and every transmission is
-checked against the ceiling again. A licence with no built-in table (any
-country other than CH) is refused rather than left unchecked. The page
+checked against the ceiling again. A licence without a table is refused
+rather than left unchecked. A file with nothing but the `licence` line stands
+for 2 m, 70 cm and 23 cm as far as that licence has them. The page
 also refuses to arm when the band file's licence country differs from
 `licence: country` in the stations file, and shows the ceiling under
-Licence limits. Before arming hardware the page requests the current limits.
+Licence limits.
+
+In another country the station sends only what the licence and that country
+both allow, and identifies as `F/HB9XYZ`; where the country does not accept the
+licence it sends nothing. The country comes from the box's position, and after
+a move the page asks you to arm again. All of it
+is in [countries.md](countries.md#at-home-and-abroad). The armed card shows the
+call that goes on the air and what the tables say about power, which sdrbox
+cannot measure.
+
+Before arming hardware the page requests the current limits.
 If the helper fails or reports incomplete data, update both packages together
-and check `sdrdsp tx-bands` before trying again. Power limits and conditions in the table (23 cm from 1240
+and check `sdrdsp tx-bands` before trying again. Power limits and conditions in the tables (in Switzerland 23 cm from 1240
 to 1260 MHz only after reporting to OFCOM, 13 cm above 20 W only after
 notifying OFCOM) stay yours to keep.
 

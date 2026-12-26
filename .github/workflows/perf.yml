@@ -9,8 +9,9 @@ name: Benchmarks
 #   (RX and TX speed, CPU per channel, peak memory, GPU plan memory, TX
 #   keying/AFSK timing, samples, latency, carrier error, peak level,
 #   underruns) to perf/baselines.json for that distro and processor. Speeds
-#   are divided by the run's machine speed index first; a failing check
-#   runs the benchmarks once more and the better run counts.
+#   are divided by the run's machine speed index first, software Vulkan is
+#   compared with earlier runs on the same processor model instead; a failing
+#   check runs the benchmarks once more and the better run counts.
 # - Pushes to main, a weekly run and manual runs do the full amount of work;
 #   their comparison is what docs/benchmarks.md quotes.
 # - Runners have no GPU: the Vulkan channelizer runs on lavapipe (Mesa's
