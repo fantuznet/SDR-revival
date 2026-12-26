@@ -44,7 +44,7 @@ import time
 from pathlib import Path
 from typing import Any
 
-from . import coverage, fileio
+from . import coverage, fileio, origin
 from .gainmodel import stored_stages
 from .paths import native
 
@@ -638,6 +638,9 @@ class Survey:
                         f"{', '.join(j['station'] for j in running)}. Tick 'take it over' to use it."
                     )
                     continue
+                if kept := self.manager.kept(dev):
+                    run["notes"].append(f"{dev}: no GPS sky view, it {kept}.")
+                    continue
                 for j in running:
                     with contextlib.suppress(Exception):
                         self.manager.stop_station(j["station"])
@@ -666,9 +669,15 @@ class Survey:
                     "Tick 'take it over' to use it (that station is started again afterwards)."
                 )
                 continue
+            if kept := self.manager.kept(dev):
+                run["notes"].append(f"{dev}: left alone, it {kept}.")
+                continue
+            who = origin.current()
             try:
                 st = station_for(dev, job, self.manager)
-                self.manager.start_quick(st)
+                # "Take it over" is the answer to who else started what runs there.
+                with origin.by(who.kind, who.name, where=who.where, radio="take"):
+                    self.manager.start_quick(st)
             except Exception as exc:
                 run["notes"].append(
                     f"{dev}: could not start {job_labels(self.manager.config)[job]}: {exc}"
@@ -785,7 +794,7 @@ class Survey:
     def _restore(self, run: dict) -> None:
         for name in run.get("replaced", []):
             try:
-                self.manager.start_station(name)
+                self.manager.put_back(name, "an antenna survey")
             except Exception as exc:
                 run["notes"].append(f"could not start {name} again: {exc}")
         run["replaced"] = []

@@ -116,6 +116,21 @@ def test_tick_cycles_a_failed_station_and_restarts_it():
     m.shutdown()
 
 
+def test_auto_power_leaves_the_restart_to_a_planned_run(monkeypatch):
+    """The run starts its station again itself, with the name and length of its recording."""
+    m, _ = make()
+    try:
+        m.supervisor.start("ism", m.device_key("rtl"), None)
+        m.supervisor.stop("ism")
+        m.supervisor.get("ism").state = "failed"
+        monkeypatch.setattr(m, "planned", lambda device: "a run")
+        ext = power.PowerExtension(m, runner=FakeRunner(), settle=0)
+        assert ext.tick() == ["rtl"]  # the port is cycled all the same
+        assert m.supervisor.get("ism").state == "failed"
+    finally:
+        m.shutdown()
+
+
 @pytest.mark.parametrize("reason", ["limit_error", "stall_error"])
 def test_auto_power_leaves_local_policy_failures_alone(reason):
     m, _ = make()

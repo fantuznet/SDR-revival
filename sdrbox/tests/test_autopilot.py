@@ -1,5 +1,6 @@
 import json
 import threading
+from types import SimpleNamespace
 
 import pytest
 from fastapi.testclient import TestClient
@@ -299,7 +300,10 @@ def test_schedule_runs_are_left_alone():
 
     class Sch:
         def __init__(self):
-            self.active = {"airspy": object()}
+            self.runs = [SimpleNamespace(device="airspy", station="meteor")]
+
+        def held(self):
+            return self.runs
 
     m.scheduler = Sch()
     p = Autopilot(m, clock=Clock())

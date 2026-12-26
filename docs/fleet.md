@@ -88,7 +88,9 @@ pairing gives it much less:
   senders are that it heard in the last hour) and, with
   `--control`, start and stop of the stations already set up there. A station
   with a slash or more than 80 characters in its name is started on the node's own dashboard
-  only (`sdrbox check` there [says so](../sdrbox/README.md#names)). With
+  only (`sdrbox check` there [says so](../sdrbox/README.md#names)). A start
+  that would cut something short on the node [asks first](radio-plan.md#a-question-before-a-start)
+  on the main box. With
   `--record` or `--record-only` it also has the radio of the node's
   `tdoa_node:` section record a few seconds and fetches that file. With
   `--messages` it reads everything the node received and still stores, so also

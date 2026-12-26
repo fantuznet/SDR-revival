@@ -407,8 +407,20 @@ class Checkup(Extension):
         self.problem = ""
         self._lock = threading.Lock()
         self._cancel = threading.Event()
+        self._taken = ""  # why the check had to let its radio go
+        self._ending = False  # it gives the radio back itself
         self._child: subprocess.Popen | None = None
         self._thread: threading.Thread | None = None
+
+    def attach(self, manager: Any) -> None:
+        manager.preempt.append(self.give_way)
+
+    def give_way(self, key: str, why: str) -> None:
+        """Somebody else gets the radio, or a planned run begins on it: the check ends."""
+        run = self.running
+        if run is not None and not self._ending and self.manager.device_key(run["device"]) == key:
+            self._taken = why
+            self.cancel()
 
     @property
     def demo(self) -> bool:
@@ -451,7 +463,6 @@ class Checkup(Extension):
     def radios(self, freq: float | None = None) -> list[dict]:
         keep = ("device", "driver", "gain", "bias", "busy", "ok", "take_over", "why", "receiver_id")
         silent = getattr(self.manager, "silent", {})
-        plans = getattr(getattr(self.manager, "scheduler", None), "active", {})
         known = getattr(self.manager.config, "stations", {})
         out = []
         for r in self.radios_of.radios(freq):
@@ -461,11 +472,8 @@ class Checkup(Extension):
                 row.update(ok=False, take_over=False, why="does not answer on USB")
             elif row["take_over"]:
                 # Only what can go on afterwards as it was may pause.
-                run = plans.get(name)
                 once = [j.name for j in self._jobs(name) if j.name not in known]
-                if run is not None:
-                    row.update(take_over=False, why=f"a planned run is on: {run.schedule}")
-                elif once:
+                if once:
                     row.update(take_over=False, why=f"busy with {once[0]}: stop it first")
             out.append({**row, "frequencies": self.frequencies(name)})
         return out
@@ -501,7 +509,8 @@ class Checkup(Extension):
             if self.running:
                 raise CheckupError("a check is running already")
             self.running = {"device": name, "freq": freq, "from": self.clock(), "paused": pause}
-            self.problem = ""
+            self.problem = self._taken = ""
+            self._ending = False
             self._cancel.clear()
         self._thread = threading.Thread(
             target=self._work, args=(name, freq, rx, pause), name="checkup", daemon=True
@@ -564,18 +573,25 @@ class Checkup(Extension):
             )  # fmt: skip
             finish(row, self.results, r.spec.clock)
         except Exception as exc:
-            trouble.append(str(exc) or type(exc).__name__)
+            trouble.append(self._taken or str(exc) or type(exc).__name__)
         finally:
+            self._ending = True
             if lease is not None:
                 self.manager.leases.release(key, OWNER, lease)
             for station in stopped:
                 try:
-                    self.manager.start_station(station)
+                    self._go_on(name, station)
                 except Exception as exc:  # its card shows it too
                     trouble.append(f"{station} did not start again: {exc}")
             with self._lock:
                 self.problem = "; ".join(trouble)
                 self.running = None
+
+    def _go_on(self, name: str, station: str) -> None:
+        """Start the paused station again, now or at the end of a run that came meanwhile."""
+        if self.manager.planned(name) is None and (self._taken or self._jobs(name)):
+            return  # somebody chose what happens with this radio now
+        self.manager.put_back(station, "the station check-up")
 
     def cancel(self) -> None:
         with self._lock:

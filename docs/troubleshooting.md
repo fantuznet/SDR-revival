@@ -134,7 +134,7 @@ false. All of them were met on real radios on 26 December 2026.
 | What you see | Look at |
 | --- | --- |
 | Signals get much weaker when the amplifier of a HackRF is on | [the amplifier is broken](#a-hackrf-hears-less-with-its-amplifier-on) |
-| An Airspy with an external 10 MHz went silent, and its stations have "failed" | [the 10 MHz went away](#an-airspy-went-silent-and-stays-so) |
+| An Airspy with an external 10 MHz went silent, and its stations wait or have "failed" | [the 10 MHz went away](#an-airspy-went-silent-and-stays-so) |
 | A steady line near 1090 MHz, few aircraft | [a reference clock beside the antenna](#a-steady-signal-near-1090-mhz) |
 | The same channel or station twice, 4 MHz apart, on a HackRF | [a strong station folds in](#the-same-station-twice-on-a-hackrf) |
 | A satellite pass was recorded, and there is "no picture" | [the signal was too weak](#a-satellite-gives-no-picture) |
@@ -163,16 +163,18 @@ electricity break this amplifier: [transmit.md](transmit.md#do-not-break-the-hac
 
 An Airspy R2 that started on an external 10 MHz stops when the 10 MHz goes away, for example
 because the GPS clock lost its power. It stays silent when the clock is back. `lsusb` still
-lists it, the dashboard's device list does not, and its station restarts five times in some
-90 seconds and is then "failed".
+lists it. Since 0.25.0 the radio's card on the Overview, the health check and the panel
+**Clock reference** say so, and its stations wait. Before, the station restarted five times in
+some 90 seconds and was then "failed".
 
 1. Bring the clock back first. If you have none, take its cable off the Airspy.
 2. Pull the Airspy's USB cable, wait five seconds, plug it in again.
-3. Press **Start** at its station.
+3. Wait half a minute: its stations start by themselves. Before 0.25.0, press **Start**.
 
-The HackRF kept receiving in the same test. More in
-[clock-reference.md](clock-reference.md#how-each-radio-is-read-and-what-that-cannot-tell) and
-[#437](https://github.com/fantuznet/sdr-revival/issues/437).
+The HackRF kept receiving in the same test. What the box does, and what it can do without
+your hands: [clock-reference.md](clock-reference.md#when-the-10-mhz-goes-away). It was built after
+that evening and still has to be tried on a real Airspy:
+[#449](https://github.com/fantuznet/sdr-revival/issues/449).
 
 The same "failed" with "Unable to open AirSpy device" in the log has a harmless reason when
 another program holds the radio, for example a recording that was started by hand. End that
@@ -189,6 +191,10 @@ clock: 1090 MHz is the 109th multiple of 10 MHz. There are more of them, every 1
 2. Use short and well shielded cables, and keep them away from the antenna.
 3. Give the clock a power source of its own.
 4. Only then think of a filter at the receiver.
+
+The [station check-up](checkup.md#does-a-reference-clock-leak) looks for such lines and says
+whether they sit on the multiples of 10 MHz. Run it before and after you move a cable: it
+compares the two. So far it ran on made-up signals only.
 
 Where this was found, a long unshielded USB cable of the clock brought most of it, and its
 10 MHz cable the rest. On Windows the box's own aircraft decoder takes such a line out before
@@ -229,8 +235,11 @@ not:
   sky around it. The one in the table is a vertical for 2 m and 70 cm, and enough for M2-4.
 - **Decode again** in the panel repeats a pass as long as its recording is there, for example
   after SatDump was installed.
+- For amateur satellites the panel also shows the
+  [Doppler shift](amateur-satellites.md#the-doppler-shift) of the pass. It tells a satellite that
+  was heard and is too weak to read from one that was not there.
 
-The passes are in [#389](https://github.com/fantuznet/sdr-revival/issues/389).
+The passes of the table are in [#389](https://github.com/fantuznet/sdr-revival/issues/389).
 
 ### An Airspy picks a low gain on FM radio
 
@@ -248,6 +257,7 @@ the noise. Since 0.25.0 it chose 18 three times in a row. Update, then press **T
 | "sdrbox not reachable" in the header | the service stopped: `journalctl -u sdrbox -n 50` |
 | Header says "polling" instead of "live" | a proxy in between buffers the event stream. The page still updates every 2 s; to get live updates through nginx, set `proxy_buffering off` for `/api/events` |
 | Asks for a token | a token is set (`/etc/sdrbox/token`): `sudo cat /etc/sdrbox/token`. `sdrbox.service` creates the token when it is missing and listens on the network, so the login stays on; see [dashboard.md](dashboard.md#login-token) |
+| Names, notes or measurements are gone, and a file `….broken` is beside theirs | the file was damaged, for example by a power cut. Repair the JSON in the `.broken` file, stop sdrbox, and give it its old name again |
 | No Edit buttons | editing is off by default: see [dashboard.md](dashboard.md#editing-stations) |
 | A station keeps restarting | press **Log** on its row: the job's own output says why (wrong device, missing program). After 5 restarts sdrbox gives up and shows "failed" |
 
@@ -267,6 +277,8 @@ the noise. Since 0.25.0 it chose 18 three times in a row. Update, then press **T
 | Symptom | Fix |
 | --- | --- |
 | No passes listed | `sdrbox schedule list`. Needs `location:` in the stations file and orbital elements: from CelesTrak (needs network) or `satellites: {tle_file: ...}` |
+| A pass or run was left out, or cut short | the panel **Who gets which radio** on the Overview, or `sudo sdrbox plan show`, names the winner and the rule ([radio-plan.md](radio-plan.md)) |
+| A recording by hand keeps a planned run from starting | start it with `sudo sdrbox plan with RADIO --for 15m -- COMMAND`: the box makes way and takes the radio back afterwards |
 | Pass times off by an hour | the box's time zone: `timedatectl`; `at:` times are local time |
 | Decoders off frequency, FT8 does not decode | clock not synced: `chronyc tracking` (installed by `04-workstation.sh`) |
 
