@@ -775,6 +775,20 @@ def test_at_the_border_the_power_shown_is_that_of_the_country(stand):
     assert two["here"]["power"] == "120 W PEP"
 
 
+def test_an_emergency_frequency_is_named_before_a_transmission(stand):
+    stand(GENEVA)
+    said = {
+        khz: txplan.summary("hackrf", khz * 1e3, "nbfm", "HB9XYZ")["emergency"]
+        for khz in (433_500, 433_510, 433_525, 433_600)
+    }
+    assert said[433_500].startswith("433.500 MHz is an emergency frequency in Switzerland (")
+    assert "Listen first" in said[433_500]
+    assert said[433_510] == said[433_500]  # its edge reaches in
+    assert said[433_525] is None
+    # The radio's own carrier, 100 kHz below, leaks.
+    assert said[433_600].startswith("the radio's own carrier (LO) goes out at 433.500 MHz, and 4")
+
+
 def test_visitor_identifies_with_the_prefix(stand):
     stand(ANNEMASSE)
     cw = txplan.summary("hackrf", 145.5e6, "cw", "HB9XYZ")

@@ -177,6 +177,16 @@ def test_tx_nbfm_loopback(tmp):
     assert peak_hz(first) == pytest.approx(800, abs=10)
 
 
+def test_tx_warns_of_an_emergency_frequency(tmp):
+    said = [
+        sdrdsp("tx-test", "hackrf", freq, "nbfm", "--callsign", "HB9GUS", "--carrier-seconds", "1",
+               "--dry-run", tmp / "sos").stderr
+        for freq in ("433.5M", "433.45M")
+    ]  # fmt: skip
+    assert "warning: 433.500 MHz is an emergency frequency in Switzerland" in said[0]
+    assert "warning" not in said[1]
+
+
 def test_tx_cw_envelope_keys_the_callsign(tmp):
     from sdrdsp import morse, sigmf_io
 

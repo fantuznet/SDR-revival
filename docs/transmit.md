@@ -287,8 +287,8 @@ border also in the country on the other side. The message names the frequency.
 [countries.md](countries.md#calling-and-emergency-frequencies) says where the
 list comes from. `sdrdsp country` shows it.
 
-`sdrdsp tx-test` on the command line sends once and gives no such warning. Do
-not start it from a timer or a script.
+`sdrdsp tx-test` on the command line sends once and warns only of an emergency
+frequency, before it starts. Do not start it from a timer or a script.
 
 ### While nobody is at the station
 

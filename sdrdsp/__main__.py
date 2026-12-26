@@ -565,6 +565,8 @@ def cmd_tx_test(args):
         f"{plan['what']} on {fmt_hz(freq)} ({plan['band']}), LO {fmt_hz(lo)}, {secs:.1f} s",
         file=sys.stderr,
     )
+    if plan["emergency"]:
+        print(f"warning: {plan['emergency']}.", file=sys.stderr)
 
     if args.preview:
         from . import txpreview

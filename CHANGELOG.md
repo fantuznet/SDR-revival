@@ -40,6 +40,7 @@ cut one: [docs/releasing.md](docs/releasing.md).
   - `sudo sdrbox tx off` stops what is on the air, and ends a beacon.
   - A recording that is replaced after its check is not sent.
   - Limits that change on a date are looked at again at each full hour of a transmission.
+  - `sdrdsp tx-test` warns of an emergency frequency, as the Transmit page does.
   - Signals wider than 150 kHz on 23 cm show the lower power that Belgium, Spain and (from
     2028) France allow them. Data signals in the USA have the widths of their bands.
 - **The stations file survives a power cut while the dashboard writes it.** The change is

@@ -36,6 +36,7 @@ from .bands import (
 from .countries import MODES as KINDS
 from .countries import licences_of
 from .devices import DEVICES
+from .units import fmt_hz
 
 AUDIO_RATE = 48000
 MCW_TONE = 800.0
@@ -335,6 +336,21 @@ def recording_info(base):
     }
 
 
+def emergency(freq, lo, bw, limits) -> str | None:
+    """A warning when the signal or the leak of the LO falls on an emergency frequency."""
+    from .countries.report import channels_near
+
+    for r in channels_near(limits):
+        on_it = freq - bw / 2 < r["high"] and r["low"] < freq + bw / 2
+        if r["kind"] == "emergency" and (on_it or r["low"] <= lo <= r["high"]):
+            what = "" if on_it else f"the radio's own carrier (LO) goes out at {fmt_hz(lo)}, and "
+            return (
+                f"{what}{fmt_hz(r['freq'])} is an emergency frequency in {r['country']} "
+                f"({r['name']}). Listen first, and send nothing while emergency traffic is on it"
+            )
+    return None
+
+
 def summary(
     device,
     freq,
@@ -426,6 +442,7 @@ def summary(
         # What the tables say about power here: shown, not measured.
         "power": bands.limits.power(low, high, bw),
         "what": what,
+        "emergency": emergency(freq, lo, bw, bands.limits),
     }
     if info is not None:
         out["aprs_info"] = info
