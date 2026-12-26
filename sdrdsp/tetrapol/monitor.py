@@ -45,6 +45,14 @@ def run(path: str, opts: dict) -> dict:
     return {
         "frequency_hz": found["centre_hz"],
         "carriers": [row(c) for c in found["carriers"] if c["tetrapol"]],
+        "networks": [
+            {
+                "network": f"{n['country_code']}-{n['network']}",
+                "cells": n["cells"],
+                "carriers": len(n["carriers"]),
+            }
+            for n in found["networks"]
+        ],
         "candidates": found["candidates"],
         "capped": found["capped"],
     }

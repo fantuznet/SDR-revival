@@ -162,7 +162,7 @@ def result(
     for place, row in enumerate(SCENE[system]):
         if abs(row["frequency_hz"] - hz) < rate / 2 - 20_000:
             level = antenna + 3 * (place % 3) + rng.uniform(-1, 1)
-            if system == "tetra":
+            if system != "dmr":
                 row = {**row, "looks": {"blocks": 1, "traffic_share": row["traffic_share"]}}
             rows.append({**_in_time(row, start), "level_db": round(level, 1)})
     kind = "channels" if system == "dmr" else "carriers"

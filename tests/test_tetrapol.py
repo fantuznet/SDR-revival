@@ -267,9 +267,9 @@ def test_scan_finds_carriers_and_counts_a_network_once():
 def test_the_row_for_the_network_watch(tmp_path):
     x = synth.scene(_scene(), 392e6, 1.6e6, 2.5, 25, seed=3)
     meta = str(sigmf_io.write_samples(tmp_path / "r", x, 1.6e6, 392e6))
-    rows = {
-        r["scrambling_code"]: r for r in monitor.run(meta, {})["carriers"] if r["site"] != "7-2-34"
-    }
+    found = monitor.run(meta, {})
+    assert found["networks"] == [{"network": "99-5", "cells": 2, "carriers": 2}]
+    rows = {r["scrambling_code"]: r for r in found["carriers"] if r["site"] != "7-2-34"}
     cell, rest = rows[21], rows[33]
     assert cell["network"] == "99-5" and cell["site"] == "7-2-33" and cell["kind"] == "control"
     assert cell["neighbours"] == [3245, 3290] and cell["granted"][0]["channel"] == 3216
