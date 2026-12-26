@@ -722,7 +722,7 @@ def create_app(
 
     def apply(saved) -> dict:
         results = manager.reload(saved.config)
-        return {"backup": str(saved.backup) if saved.backup else None, "results": results}
+        return {**saved.answer(), "results": results}
 
     @app.get("/api/config")
     def get_config():

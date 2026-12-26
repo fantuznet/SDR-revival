@@ -7,7 +7,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from sdrdsp import bands, countries, site
+from sdrdsp import bands, countries
 from sdrdsp.countries import dates, report
 from sdrdsp.propagation import countrybands
 

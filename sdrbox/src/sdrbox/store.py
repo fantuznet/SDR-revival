@@ -1206,6 +1206,19 @@ class Store:
                 (time.time(), *keep),
             ).rowcount
 
+    def drop_old_runs(self, before: float, most: int = 500) -> int:
+        """Delete at most `most` runs that ended before the given time and have no
+        messages (any more). The newest run stays: SQLite would give its number to the
+        next one, and annotations in recordings name their run by it."""
+        with self._lock:
+            return self._db.execute(
+                "DELETE FROM runs WHERE id IN (SELECT id FROM runs r"
+                " WHERE state != 'running' AND coalesce(ended, started) < ?"
+                " AND id < (SELECT max(id) FROM runs)"
+                " AND NOT EXISTS (SELECT 1 FROM messages m WHERE m.run_id = r.id) LIMIT ?)",
+                (before, most),
+            ).rowcount
+
     def _run_row(
         self, r: sqlite3.Row, counts: dict | None = None, deleted_to: float = -math.inf
     ) -> dict:
@@ -1590,6 +1603,7 @@ def _usable(path: Path) -> bool:
     return os.access(path if path.exists() else d, os.W_OK)
 
 
+RUN_DAYS = 365  # a run without messages (any more) is kept this long, or as long as messages
 MAX_LIVE_PARSERS = 256  # also bound station churn across configuration reloads
 
 
@@ -1707,7 +1721,12 @@ class StoreExtension(Extension):
         # seconds only, the next tick goes on.
         n, all_of_them = self.room.clear(before)
         self._too_old_left = not all_of_them
-        return n + (self.store.purge(before) if all_of_them else 0)
+        if not all_of_them:
+            return n
+        n += self.store.purge(before)
+        # One step an hour is plenty: a station that starts every ten minutes makes six.
+        self.store.drop_old_runs(min(before, now - RUN_DAYS * 86400))
+        return n
 
     def tick(self, now: float | None = None) -> None:
         now = time.time() if now is None else now

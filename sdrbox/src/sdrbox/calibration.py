@@ -1769,7 +1769,8 @@ def make_extension(args, config, manager):
                     saved = stations.set_device_ppm(name, reading["ppm"], expected_spec=r.spec)
                     del pending[name]
                     manager.reload(saved.config)
-                    return {"device": name, "ppm": saved.config.devices[name].ppm}
+                    ppm = saved.config.devices[name].ppm
+                    return {"device": name, "ppm": ppm, "note": saved.note}
                 except (EditError, yaml.YAMLError, OSError) as exc:
                     raise HTTPException(
                         422,

@@ -400,7 +400,11 @@ def load(path: str | Path = DEFAULT_PATH) -> Config:
         text = Path(path).read_text()
     except FileNotFoundError:
         raise ConfigError(f"stations file not found: {path}") from None
-    return with_location(replace(parse(yaml.safe_load(text) or {}), source=Path(path)))
+    try:
+        data = yaml.safe_load(text)
+    except (yaml.YAMLError, RecursionError) as exc:
+        raise ConfigError(f"{path} is not valid YAML: {exc}") from None
+    return with_location(replace(parse(data or {}), source=Path(path)))
 
 
 def with_location(conf: Config) -> Config:

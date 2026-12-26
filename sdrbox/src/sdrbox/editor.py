@@ -5,6 +5,8 @@ name stations) before anything is written. The old file is copied to a
 timestamped backup first. Only the changed values are written anew, so the
 comments and the layout of the file stay (yamledit.py); a file with YAML
 anchors or the like is written out whole, and then only the backup has them.
+A power cut in the middle of writing loses nothing: the new text is on the disk
+before the file is touched, and `finish` writes it again at the next start.
 
 Only `stations:` entries change (plus `location:` from the RF map and GPS
 panels, a measured `ppm:`, a device clock expectation or a box of the fleet in
@@ -17,6 +19,7 @@ fixed edge IQ streaming policy.
 from __future__ import annotations
 
 import contextlib
+import glob
 import itertools
 import os
 import re
@@ -50,6 +53,11 @@ class EditError(ValueError):
 class Saved:
     config: cfg.Config
     backup: Path | None
+    note: str | None = None  # for the person who made the change
+
+    def answer(self) -> dict[str, Any]:
+        """For the page that asked for the change."""
+        return {"backup": str(self.backup) if self.backup else None, "note": self.note}
 
 
 def render(data: dict[str, Any], by: str = "from the dashboard") -> str:
@@ -78,6 +86,7 @@ def render(data: dict[str, Any], by: str = "from the dashboard") -> str:
 # instances. Serialize the entire read, validate, back up and write sequence.
 _EDIT = threading.RLock()
 _SAVES = itertools.count(1)
+MAX_LOOKED_AT = 50  # backups, for one that loads
 
 
 def _serialized(change):
@@ -87,6 +96,33 @@ def _serialized(change):
             return change(*args, **kwargs)
 
     return synchronized
+
+
+def _write(path: Path, text: str, newline: str | None) -> None:
+    """In place, and on the disk when it returns."""
+    with open(path, "w", newline=newline) as fh:
+        fh.write(text)
+        fh.flush()
+        os.fsync(fh.fileno())
+
+
+def newest_backup(path: Path, *folders: Path) -> Path | None:
+    """The newest copy of a stations file that loads and has radios or stations in it."""
+    names = f"{glob.escape(path.name)}.*.bak"
+    found = {b for folder in (path.parent, *folders) for b in folder.glob(names)}
+
+    def when(backup: Path) -> str:
+        # Its name says it: the copy has the time of the file it was made from.
+        return re.sub(r"\D", "", backup.name[len(path.name) :]).ljust(20, "0")
+
+    for backup in sorted(found, key=when, reverse=True)[:MAX_LOOKED_AT]:
+        try:
+            conf = cfg.parse(yaml.safe_load(backup.read_text()) or {})
+        except (OSError, ValueError, RecursionError, yaml.YAMLError):
+            continue
+        if conf.devices or conf.stations:
+            return backup
+    return None
 
 
 class StationsFile:
@@ -119,6 +155,38 @@ class StationsFile:
         if not self.backup_dir.is_dir() or not os.access(self.backup_dir, os.W_OK):
             return f"backup folder {self.backup_dir} is missing or read-only"
         return None
+
+    @property
+    def pending(self) -> Path:
+        """The complete new text, there only while the file is being written."""
+        return self.backup_dir / f"{self.path.name}.new"
+
+    @_serialized
+    def finish(self) -> str | None:
+        """Write a change again that a power cut interrupted. Says what it did, or None
+        when there was nothing to do. A file that somebody changed since stays."""
+        try:
+            wanted = self.pending.read_bytes()
+        except FileNotFoundError:
+            return None
+        except OSError as exc:
+            return f"cannot read {self.pending}: {exc}"
+        try:
+            now = self.path.read_bytes()
+            # Cut off, empty, or with zeros where the rest should be.
+            if now != wanted and wanted.startswith(now.rstrip(b"\0")):
+                self._validate(yaml.safe_load(wanted.decode()) or {})
+                with open(self.path, "wb") as fh:
+                    fh.write(wanted)
+                    fh.flush()
+                    os.fsync(fh.fileno())
+                said = f"{self.path} was cut off while it was written. The change is complete now."
+            else:
+                said = None
+            self.pending.unlink()
+        except (OSError, ValueError, RecursionError, yaml.YAMLError) as exc:
+            return f"{self.path} may be cut off, and {self.pending} could not replace it: {exc}"
+        return said
 
     # -- changing --------------------------------------------------------
     def _check_policy(self, old: dict[str, Any], removing: bool) -> None:
@@ -315,7 +383,8 @@ class StationsFile:
         reason = self.writable()
         if reason:
             raise EditError(reason)
-        text = revise(self._text, data) or render(data)
+        changed = revise(self._text, data)
+        text = changed or render(data)
         # Written text must load back to the same config.
         if cfg.parse(yaml.safe_load(text)) != conf:
             raise EditError("internal error: the rewritten file does not match the change")
@@ -331,11 +400,39 @@ class StationsFile:
         # write the file but not /etc/sdrbox itself. The text is complete
         # before the file is opened; a disk that is full gets the old one back.
         try:
-            with open(self.path, "w", newline=newline) as fh:
-                fh.write(text)
+            self._announce(text, newline)
+        except OSError as exc:
+            raise EditError(f"cannot write to {self.backup_dir}: {exc}") from None
+        try:
+            _write(self.path, text, newline)
         except OSError as exc:
             with contextlib.suppress(OSError):
                 self.path.write_bytes(backup.read_bytes())
             raise EditError(f"cannot write {self.path}: {exc}; it is also in {backup}") from None
+        finally:
+            with contextlib.suppress(OSError):
+                self.pending.unlink(missing_ok=True)
         # The dashboard's position (sdrbox.location) still wins over `location:`.
-        return Saved(replace(cfg.with_location(conf), edit_order=next(_SAVES)), backup)
+        conf = replace(cfg.with_location(conf), edit_order=next(_SAVES))
+        lost = changed is None and re.search(r"(^|\s)#", self._text)
+        note = (
+            f"This layout of {self.path} cannot be changed in place, so the file was written "
+            f"anew. Its comments are only in the backup now: {backup}"
+        )
+        return Saved(conf, backup, note if lost else None)
+
+    def _announce(self, text: str, newline: str | None) -> None:
+        """Put the new text beside the backups, for `finish`. Under its name only when all
+        of it is there: a power cut before that leaves the old file and nothing to do."""
+        part = self.pending.with_name(self.pending.name + ".part")
+        with contextlib.suppress(FileNotFoundError):
+            part.unlink()
+        # The stations file can be private; the default mode of a new file may not be.
+        os.close(os.open(part, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600))
+        try:
+            _write(part, text, newline)
+            os.replace(part, self.pending)
+        except BaseException:
+            with contextlib.suppress(OSError):
+                part.unlink()
+            raise

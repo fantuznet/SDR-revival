@@ -244,18 +244,27 @@ def open_dashboard(args, out, opener=None) -> bool:
 
 
 def cmd_serve(args, out) -> int:
-    from . import firstrun
+    from . import editor, firstrun
 
     if getattr(args, "open", False):
         args.open = False  # once, also when the first setup starts the server over
         if not open_dashboard(args, out):
             return 0
 
+    path, backups = Path(args.config), Path(args.backup_dir)
+    if said := editor.StationsFile(path, backups).finish():
+        out.write(f"note: {said}\n")
     try:
-        conf = cfg.load(args.config)
+        conf = cfg.load(path)
     except cfg.ConfigError as exc:
         out.write(f"error: {exc}\n")
+        if path.exists() and (backup := editor.newest_backup(path, backups)):
+            out.write(f"The newest backup that loads: {backup}\n")
         return 2
+    if not conf.devices and not conf.stations:
+        out.write(f"warning: {path} has no radios and no stations\n")
+        if backup := editor.newest_backup(path, backups):
+            out.write(f"The newest backup that has some: {backup}\n")
     prepare(args.backup_dir, args.data_dir or boxconf.data_dir())
     # The Windows bundle shows the demo with the example file it came with.
     demo = oscompat.WINDOWS and args.simulate == "demo"
@@ -310,9 +319,7 @@ def cmd_serve(args, out) -> int:
         )
     stations_file = None
     if args.allow_edit and not args.first_run:
-        from .editor import StationsFile
-
-        stations_file = StationsFile(Path(args.config), Path(args.backup_dir))
+        stations_file = editor.StationsFile(path, backups)
         if reason := stations_file.writable():
             out.write(f"warning: station editing is on but not possible: {reason}\n")
         if token is None and not loopback_bind(args.host):

@@ -177,7 +177,9 @@
   async function act(url, json, okText) {
     const r = await api(url, {method: "POST", json}).catch((e) => ({ok: false, statusText: e.message}));
     let msg = okText;
-    if (!r.ok) { try { msg = (await r.json()).detail || r.statusText; } catch { msg = r.statusText; } }
+    const said = r.json ? await r.json().catch(() => ({})) : {};
+    if (!r.ok) msg = said.detail || r.statusText;
+    else if (said.note) msg += " " + said.note;
     $("gps-msg").textContent = msg;
     await load();
   }
@@ -193,7 +195,7 @@
       const f = view.fix;
       const r = await api("/api/location", {method: "PUT", json: {lat: f.lat, lon: f.lon, alt: f.alt}}).catch((er) => ({ok: false, statusText: er.message}));
       const said = r.json ? await r.json().catch(() => ({})) : {};
-      $("gps-msg").textContent = r.ok ? `Station location set from the GPS fix. ${(said.receiving || {}).after_restart || ""}`.trim() : said.detail || r.statusText;
+      $("gps-msg").textContent = r.ok ? ["Station location set from the GPS fix.", (said.receiving || {}).after_restart, said.note].filter(Boolean).join(" ") : said.detail || r.statusText;
       if (!r.ok) locationPolicy = null;
       await load();
     }
