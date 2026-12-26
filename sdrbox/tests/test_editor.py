@@ -80,6 +80,8 @@ def test_invalid_change_writes_nothing(sf):
         sf.upsert("new", {"device": "nope", "run": "free"})
     with pytest.raises(EditError, match="only one station may autostart"):
         sf.upsert("ism2", {"device": "nesdr", "run": "free"})
+    with pytest.raises(EditError, match="station name"):  # a trailing line break is no name
+        sf.upsert("ism2\n", {"device": "nesdr", "run": "free", "autostart": False})
     assert sf.path.read_text() == text
     assert not list(sf.backup_dir.iterdir())
 
