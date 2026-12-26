@@ -563,7 +563,7 @@ def iq_blocks(
 
     def finish():  # a recording ends; a radio runs until stopped
         try:
-            tb.wait()  # here alone: on Windows two threads waiting for it can hang
+            tb.wait()  # here alone: two threads waiting for it may hang on Windows (#421)
         finally:
             ended.set()
         if sink.buf and sink.seen >= n // 2:  # the filters' delay ate the last few samples

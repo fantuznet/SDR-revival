@@ -1,9 +1,8 @@
 """Closing a radio: one thread alone waits for the flowgraph.
 
-Found with a real RTL-SDR on Windows: 1 of 6 runs of `sdrdsp adsb` never ended and kept
-the radio. Two threads waited for the same flowgraph there. The C++ library under GNU
-Radio allows that on Linux; on Windows the second one can end up waiting for the end of
-the process, which is itself.
+1 of 6 runs of `sdrdsp adsb` with a real RTL-SDR on Windows never ended and kept the
+radio. Two threads waited for the same flowgraph there, which is a possible reason and not
+a proven one (issue 421).
 """
 
 import signal

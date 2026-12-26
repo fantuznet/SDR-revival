@@ -18,8 +18,13 @@ cut one: [docs/releasing.md](docs/releasing.md).
   made-up signals it reads 314 of 400 messages at 11 dB over the noise, where it read 129
   and dump1090-mutability reads 193. On three real recordings it read 546 messages with
   aircraft data, SDR box 0.24.0 383 and the bundle's dump1090 421. It also reads weaker
-  answers to radars. A repaired message must fit what is known of the aircraft
-  ([docs/windows.md](docs/windows.md#aircraft)).
+  answers to radars: 1399, where that dump1090 read 1180. A repaired message must fit what
+  is known of the aircraft ([docs/windows.md](docs/windows.md#aircraft)).
+- **Closing a radio: one thread alone waits for it**, in the live tools and in every
+  `sdrdsp` command that runs for some seconds. Two did before, which is a possible reason
+  why one run of `sdrdsp adsb` on Windows did not end and kept the radio. The hang did not
+  come back in 80 runs, with or without this change, so it is not proven
+  ([#421](https://github.com/fantuznet/SDR-revival/issues/421)).
 
 ### Fixed
 
@@ -35,10 +40,6 @@ cut one: [docs/releasing.md](docs/releasing.md).
   ([docs/windows.md](docs/windows.md#aircraft)).
 - **Windows: the kiosk page and the Fleet page.** The kiosk's data ended in an error, and
   the Fleet page did not show the PC itself. Both show its memory and how long it is on.
-- **Closing a radio on Windows could hang.** One of six runs of `sdrdsp adsb` with a real
-  RTL-SDR did not end and kept the radio. The likely cause: two threads waited for the end
-  of the same flowgraph. One thread alone waits now, in the live tools and in every
-  `sdrdsp` command that runs for some seconds.
 - **`sdrdsp listen` on a busy computer.** When the computer stood still for a moment, the
   samples that waited in the driver were thrown away and the answer was "the radio gave
   622592 of 960000 samples". They count now, and both messages about missing samples say

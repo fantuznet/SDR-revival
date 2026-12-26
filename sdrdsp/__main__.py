@@ -79,7 +79,7 @@ def _run(tb, seconds=None, meter=None, watches=()):
 
     import threading
 
-    def wait():  # here alone: on Windows two threads waiting for it can hang
+    def wait():  # here alone: two threads waiting may hang on Windows (#421)
         tb.wait()
         done["flag"] = True
 
