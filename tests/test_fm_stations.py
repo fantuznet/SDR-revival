@@ -97,6 +97,26 @@ def test_a_register_code_decides_over_the_name():
     assert fmscan.origin({**heard, "countries": ["FR"]}, HOME, only)["transmitter"] is None
 
 
+def test_codes_have_american_meanings_in_america(tmp_path):
+    code = rds.call_code("KTST")
+    sent = [
+        fmscan.Sent(97_700_000, _station(int(code, 16), "THE WAVE")),
+        fmscan.Sent(98_300_000, _station(0xC123, "CANADA A"), -6.0),
+    ]
+    x = fmscan.scene(sent, CENTRE, RATE, 3.0, snr_db=45, seed=2)
+    path = sigmf_io.write_samples(tmp_path / "band", x, RATE, CENTRE)
+    tower = TOWER | {"lat": 47.7, "lon": -122.3, "source": "us-broadcast"}
+    tower["stations"] = [[97_700_000, "KTST-FM", code]]
+    near, north = fmscan.survey(path, home=(47.6, -122.3), emitters=[tower])["stations"]
+    assert near["countries"] == ["US"] and north["countries"] == ["CA"]
+    assert near["type"] == "Country"  # the number that says pop music in Europe
+    assert near["transmitter"] == "Tower A" and near["km"] == 11 and not near["distant"]
+    # Such large countries have no "at least so far": nothing is claimed.
+    assert north["km"] is None and north["distant"] is None
+    # The same recording heard in Europe.
+    assert "US" not in fmscan.survey(path, home=HOME)["stations"][0]["countries"]
+
+
 def test_countries_without_an_extended_code_take_the_nearest():
     # First digit E without more: Romania, Spain, Sweden. All far from the Alps.
     far = fmscan.origin(

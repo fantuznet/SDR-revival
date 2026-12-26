@@ -24,6 +24,7 @@ import sys
 import tempfile
 import time
 import urllib.error
+import urllib.request
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
@@ -45,6 +46,12 @@ from sdrdsp.rfmap import sources as rf
 
 LAT, LON = 46.5, 7.0  # the project's made-up example point
 MUST_HAVE = {"kp", "f107", "xray", "weather"}  # quakes and ionosondes may be quiet
+# AGCOM's register of Italian transmitters answers people only, so its reader is
+# checked on the city of Milan's extract of it (CC BY 4.0, dati.comune.milano.it).
+MILAN = (
+    "https://dati.comune.milano.it/dataset/7fae4996-02e1-4a80-8794-9ec22454041b/resource/"
+    "b8a26f32-bb57-407d-8e5f-eb68f53ec586/download/impianti_agcom_160924.csv"
+)
 
 
 def _temporary(code: int) -> bool:
@@ -138,6 +145,12 @@ def _hearham_count() -> int:
     ):
         raise ValueError
     return len(sites)
+
+
+def _italian_count() -> int:
+    request = urllib.request.Request(MILAN, headers={"User-Agent": rf.USER_AGENT})
+    with urllib.request.urlopen(request, timeout=30) as reply, tempfile.TemporaryDirectory() as d:
+        return registers.import_file(Path(d), "agcom", reply.read(4 << 20))["added"]
 
 
 def _spacewx(rows) -> int:
@@ -305,6 +318,13 @@ def main() -> int:
         failed += not near
     except Exception as exc:
         failed += _problem(rows, "place search", t, _cause(exc))
+
+    t = time.monotonic()
+    try:
+        count = _italian_count()
+        rows.append(("AGCOM extract of Milan", count, f"{time.monotonic() - t:.1f} s", "ok"))
+    except Exception as exc:
+        failed += _problem(rows, "AGCOM extract of Milan", t, exc)
 
     # Each register whole, as the dashboard gets it: does the format still hold,
     # and what does it weigh?

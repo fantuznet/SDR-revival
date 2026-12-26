@@ -38,7 +38,8 @@ MIN_RADIUS_M = 1_000.0
 # Open data changes slowly: suggest a refresh after this, never force it.
 STALE_DAYS = 90
 IMPORT_KINDS = (
-    "repeaters", "transmitters", "opencellid", "wigle", "overpass", "measurements", "ofcom",
+    "repeaters", "transmitters", "opencellid", "wigle", "overpass", "measurements",
+    *registers.BY_HAND,
 )  # fmt: skip
 _ID = re.compile(r"^[A-Za-z0-9_.-]{1,80}$")
 
@@ -226,8 +227,8 @@ def _emitter_key(r: dict) -> tuple:
 
 def import_file(folder: Path, kind: str, path: Path, replace: bool = False) -> dict:
     """import_text for a file, packed or plain."""
-    if kind == "ofcom":  # not all of it is UTF-8
-        return registers.import_ofcom(folder, wifi.read_unpacked(path))
+    if kind in registers.BY_HAND:  # not all of them are UTF-8, or text
+        return registers.import_file(folder, kind, wifi.read_unpacked(path), replace)
     text = repeaters.read_csv(path) if kind == "repeaters" else wifi.read_export(path)
     return import_text(folder, kind, text, replace)
 
@@ -235,7 +236,7 @@ def import_file(folder: Path, kind: str, path: Path, replace: bool = False) -> d
 def import_text(folder: Path, kind: str, text: str, replace: bool = False) -> dict:
     """Add a file's records to the store (or replace that kind's records).
     Returns {"kind", "added", "total", "file"}."""
-    if kind not in IMPORT_KINDS or kind == "ofcom":
+    if kind not in IMPORT_KINDS or kind in registers.BY_HAND:
         raise ValueError(f"import type is one of {', '.join(IMPORT_KINDS)}, not {kind!r}")
     if kind == "overpass":
         try:

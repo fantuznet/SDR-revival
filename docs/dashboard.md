@@ -848,19 +848,22 @@ many areas, how much of this map they cover and how old the data is.
   by itself (each request is deliberate: Overpass is a shared, free
   service with [fair-use limits](https://wiki.openstreetmap.org/wiki/Overpass_API#Public_Overpass_API_instances),
   and the request tells it where the box is).
-- **Swiss radio and TV transmitters**, **Swiss mobile base stations** and
-  **Austrian radio and TV transmitters**, offered for maps in these
-  countries, download the regulators' public
-  [registers](rf-map.md#official-registers) once: real channels and powers
-  instead of guesses. The whole file is fetched, so the server does not
-  learn which part interests you.
-- **Import a file…** adds a transmitter or repeater list CSV, an OpenCelliD or WiGLE
-  export (WiFi counts only are kept), or an Overpass JSON answer. Imports
-  add to what is there (the same transmitter twice counts once); **replace
-  what is there** starts that kind afresh. For a box that is never online,
-  **Overpass query for this area** downloads the query: run it on any
-  computer at [overpass-turbo.eu](https://overpass-turbo.eu/) (Export, raw
-  data as JSON) and import the file here.
+- **Get** next to an official [register](rf-map.md#official-registers)
+  downloads it once: real channels and powers instead of guesses. The panel
+  offers the registers of the country on the map: Switzerland, Austria,
+  France, the United States and Canada. The whole file is fetched, so the
+  server does not learn which part interests you. The registers of the
+  United Kingdom and Italy are [files you download
+  yourself](rf-map.md#registers-that-come-by-hand): **Import a file…** next
+  to them picks the right type.
+- **Import a file…** adds a transmitter or repeater list CSV, an OpenCelliD
+  or WiGLE export (WiFi counts only are kept), a file from Ofcom, AGCOM or
+  the FCC, or an Overpass JSON answer. Imports add to what is there (the
+  same transmitter twice counts once); **replace what is there** starts that
+  kind afresh. For a box that is never online, **Overpass query for this
+  area** downloads the query: run it on any computer at
+  [overpass-turbo.eu](https://overpass-turbo.eu/) (Export, raw data as JSON)
+  and import the file here.
 - **Kept areas** lists every area with its age and what it held, with
   **Forget** for each (and for each imported list).
 
@@ -871,7 +874,7 @@ as another user lands in that user's folder unless `--dir` points at the
 box's store. `GET /api/rfmap/data?lat=&lon=&radius=`,
 `POST /api/rfmap/fetch` `{"lat", "lon", "radius"}`,
 `POST /api/rfmap/register` `{"id": "ch-broadcast"}`,
-`POST /api/rfmap/import?kind=repeaters|transmitters|opencellid|wigle|overpass|measurements&replace=0`
+`POST /api/rfmap/import?kind=repeaters|transmitters|opencellid|wigle|overpass|measurements|ofcom|agcom|fcc&replace=0`
 (streamed file body, 2 MiB for repeaters or up to 64 MiB otherwise),
 `DELETE /api/rfmap/data/<area or kind>`,
 `GET /api/rfmap/query?lat=&lon=&radius=`.
@@ -1270,7 +1273,7 @@ pages open in a LAN browser cannot drive the dashboard.
 | `POST /api/rfmap/terrain/cancel`, `POST /api/rfmap/cancel` | stop a terrain download or map calculation, respectively |
 | `GET /api/rfmap/radios`, `POST /api/rfmap/measure`, `GET /api/rfmap/measurements.csv` | measured points: radios for a reading, one reading here, every reading as CSV ([Measured points](#measured-points-a-real-survey)) |
 | `GET /api/rfmap/data`, `POST /api/rfmap/fetch`, `POST /api/rfmap/import?kind=`, `DELETE /api/rfmap/data/{name}`, `GET /api/rfmap/query` | the RF map's open data: what is kept, get an area once, import a file, forget, the Overpass query for an offline box ([Open data for the area](#open-data-for-the-area)) |
-| `POST /api/rfmap/register` `{"id"}` | download an official transmitter register (`ch-broadcast`, `ch-mobile`, `at-broadcast`, `fr-transmitters`) once ([registers](rf-map.md#official-registers)) |
+| `POST /api/rfmap/register` `{"id"}` | download an official transmitter register (`ch-broadcast`, `ch-mobile`, `at-broadcast`, `fr-transmitters`, `us-broadcast`, `ca-broadcast`) once ([registers](rf-map.md#official-registers)) |
 | `POST /api/rfmap/place` `{"name"}` | find a place by name with OpenStreetMap's Nominatim, at most one question a second. Only the name is sent |
 | `GET /api/rfmap/wifi`, `POST /api/rfmap/wifi` | can the box's WiFi card count networks; count now and keep the number ([WiFi](#wifi-counted-not-guessed)) |
 | `GET`, `POST`, `DELETE /api/rfmap/wigle` | is a WiGLE account remembered; ask WiGLE for this map's counts; forget the account |
