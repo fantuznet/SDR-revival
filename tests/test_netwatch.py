@@ -2,6 +2,9 @@
 channel says about the channels it hands out, without who is sent there."""
 
 import json
+import os
+import subprocess
+import sys
 from types import SimpleNamespace
 
 import numpy as np
@@ -295,6 +298,17 @@ def test_radio_rate_tuning_and_reading(kind, offered, rate):
     assert soapy.log[-1][0] == "closeStream"
 
 
+def test_a_stopped_job_does_not_wait_for_the_rest_of_a_block(monkeypatch):
+    monkeypatch.setattr(netwatch, "NO_SAMPLES_S", 60.0)
+    radio = netwatch.SoapyRadio(_spec("hackrf"), 438.8e6, dict(HF), soapy=FakeSoapy())
+    captures = Captures(radio, visits([Slice(("dmr",), 438.8e6)], [], 2.5))
+    it = iter(captures)
+    next(it)
+    radio.dev.readStream = lambda *a, **kw: SimpleNamespace(ret=0)  # no more samples come
+    it.close()
+    assert not captures.thread.is_alive()
+
+
 def test_radio_refuses_what_it_cannot_do(monkeypatch):
     with pytest.raises(ValueError, match=r"2\.5 or 10"):
         netwatch.SoapyRadio(
@@ -343,6 +357,21 @@ def test_command_follows_a_grant_to_another_slice(capsys):
     assert abs(told["frequency_hz"] - plan[206]) < 100 and told["encryption"] == "encrypted"
     assert second["watch"] == {"slice": "dmr:460.4M", "search": True}
     assert "source" not in json.dumps(first) and "target" not in json.dumps(first)
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows stops a job with Ctrl-Break")
+def test_a_stopped_job_leaves_no_samples_behind(tmp_path):
+    """Its last block, 50 to 80 MB, stayed in the temporary folder: memory on Debian 13."""
+    cmd = [sys.executable, "-m", "sdrdsp", "netwatch", "sim:rate=1.024M,realtime=1"]
+    cmd += ["--slice", "dmr:456.4M", "--dwell", "2.5", "--all"]
+    env = {**os.environ, "TMPDIR": str(tmp_path)}
+    with subprocess.Popen(cmd, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE) as job:
+        assert b"invent" in job.stdout.readline()
+        assert list(tmp_path.glob("netwatch-*/block*"))
+        job.terminate()
+        assert job.wait(20) == 143
+        assert b"Traceback" not in job.stderr.read()
+    assert not list(tmp_path.glob("netwatch-*"))
 
 
 def test_self_test():
