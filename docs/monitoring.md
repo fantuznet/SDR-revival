@@ -50,9 +50,10 @@ not beside another busy radio), less work for the computer. More under
 | `sdrdsp spectrum` | each row of a radio: `overflows`, and after a loss `lost_s`, `lost_first_t`, `lost_last_t` (on the clock of `t`) |
 | `/api/status` and `/api/spectrum` | each running view: `overflows`, and after a loss `lost_s`, `lost_since`, `lost_last` (seconds since 1970). `metrics.overflows` in the status counts for each station and for `spectrum view` |
 | `sdrdsp netwatch` | `overflows` in each JSON line. It counts only losses inside the decoded blocks, and has no `lost_s`, because the radio is retuned all the time |
-| `sdrdsp invent live` | `overflows` and `lost_s` in each update from a radio's IQ. ADS-B lines keep the format other programs read, so there it is on stderr only |
+| `sdrdsp invent live` | `overflows` and `lost_s` in each update from a radio's IQ, and `blocks_left_out`, the blocks that a slow analysis did not get to. The Invent, TETRA, DMR and FM stations panels show all three. ADS-B lines keep the format other programs read, so there it is on stderr only |
 | `sdrdsp record` | the `done` event, and `sdrbox:overflows` and `sdrbox:lost_s` in the recording's metadata if something was lost |
 | `sdr-record`, and stations with `run: recorder` | `sdrbox:lost_s` in the metadata, and `sdrbox:overflows` where the program tells it. A warning from 0.1 s on ([below](#recordings-by-sdr-record)) |
+| `sdrdsp invent run` | on a recording whose metadata names a loss: a warning, and `overflows` and `lost_s` in the result of `fm-stations` |
 | `sdrdsp autotune` | `overflows` in the result, and a warning |
 | `sdrdsp bench` | `overflows`, and `lost_s` if signal is missing; `sdrbox bench` fails on both |
 | `sdrdsp tdoa` | no result: behind a gap every time is wrong, so it is an error |
@@ -116,7 +117,7 @@ refused at once: they read on for up to a second, and if the samples were only
 waiting, nothing is missing. The time that a radio takes to start does not count.
 
 Drivers that give time stamps (SoapyRTLSDR and SoapyBladeRF, also through
-SoapyRemote) show more: a jump of two samples is a gap, so a single datagram
+SoapyRemote) show more: a jump of more than two samples is a gap, so a single datagram
 lost in the network is found. For an Airspy or HackRF on another computer there
 are no time stamps, and a lost datagram there (0.1 ms or so) goes unseen. A
 stamp of an RTL-SDR counts what the driver dropped, not what USB lost, and

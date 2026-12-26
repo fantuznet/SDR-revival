@@ -476,9 +476,10 @@ def iq_blocks(
     rate None: the source's own rate (wideband); else `freq` is cut out and
     brought to `rate`. max_samples: keep at most this many per block, spread
     evenly over it. align: start the first block on a multiple of `align`
-    seconds of wall-clock time. drop: lose a block when the analysis is
+    seconds of wall-clock time. drop: leave a block out when the analysis is
     slower than the radio (live), else wait (a recording). lost: filled with
-    what the radio lost so far (streamloss.Loss.counts)."""
+    what the radio lost so far (streamloss.Loss.counts), and with the number of
+    `blocks_left_out`."""
     import queue
 
     from gnuradio import gr
@@ -489,6 +490,8 @@ def iq_blocks(
     tb = gr.top_block(f"sdrdsp {name}")
     watch = watch_losses(tb, src)
     lost = {} if lost is None else lost
+    if drop:
+        lost["blocks_left_out"] = 0
     last, out_rate = src.block, src.sample_rate
     if rate and (rate < src.sample_rate or abs(freq - src.center) > 1):
         ch = Channelizer(src.sample_rate, freq - src.center, rate, rate * 0.4)
@@ -539,8 +542,10 @@ def iq_blocks(
                         try:
                             q.put_nowait(whole)
                         except queue.Full:  # the analysis is slower than the radio
+                            lost["blocks_left_out"] += 1
                             print(
-                                f"{name}: analysis too slow, a block was dropped",
+                                f"{name}: analysis too slow, a block was left out "
+                                f"({lost['blocks_left_out']} so far)",
                                 file=sys.stderr,
                             )
                     else:
@@ -639,8 +644,11 @@ def run_iq(
     emit: Callable[[dict], None] = _emit,
     lost: dict | None = None,
 ) -> int:
-    """lost: what the radio lost since the start, told with every result."""
+    """lost: what is missing since the start, told with every update (iq_blocks)."""
     from .. import sigmf_io
+
+    def tell(block: int, **more) -> None:
+        emit({"event": "invent", "name": name, "block": block, **(lost or {}), **more})
 
     count = 0
     memory: dict = {}  # what an experiment keeps from block to block
@@ -650,28 +658,16 @@ def run_iq(
             t = time.time()
             why = tx_check(centre)
             if why:
-                emit({"event": "invent", "name": name, "block": i, "state": "paused", "why": why})
+                tell(i, state="paused", why=why)
                 continue
             base = Path(tmp) / f"block{i % 2}"
             meta = sigmf_io.write_samples(base, x, rate, centre, description=f"{name} live")
             try:
                 res = module.run(str(meta), {"t0": t - len(x) / rate, **opts, "memory": memory})
             except Exception as exc:  # one bad block must not end a night's watch
-                emit({"event": "invent", "name": name, "block": i, "error": str(exc)})
+                tell(i, error=str(exc))
                 continue
-            emit(
-                {
-                    "event": "invent",
-                    "name": name,
-                    "block": i,
-                    "t": t,
-                    "freq": centre,
-                    "rate": rate,
-                    "seconds": len(x) / rate,
-                    **(lost or {}),
-                    "result": res,
-                }
-            )
+            tell(i, t=t, freq=centre, rate=rate, seconds=len(x) / rate, result=res)
             for line in decodes(res) if decodes else ():
                 emit(line)  # a message of its own: the store, the map and the feed read it
             count += 1
@@ -759,6 +755,8 @@ def verbose_emit(obj: dict, out=None) -> None:
         elif isinstance(v, list):
             bits.append(f"{k}: {len(v)}")
     took = f" ({obj['seconds']:.0f} s of IQ)" if obj.get("seconds") else ""
+    if obj.get("blocks_left_out"):
+        took += f" ({obj['blocks_left_out']} blocks left out so far, the analysis is too slow)"
     print(f"{obj['name']} {what} {n}{took}: {', '.join(bits[:10]) or 'no numbers'}", file=out)
 
 

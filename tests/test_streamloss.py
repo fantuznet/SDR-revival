@@ -541,6 +541,41 @@ def test_live_monitors_tell_it_with_every_result(lossy_source):
     live.run_iq("dmr", module, blocks, {}, max_blocks=2, emit=lines.append, lost=lost)
     blocks.close()
     assert lines[-1]["overflows"] >= 2 and lines[-1]["result"] == {"heard": 0}
+    assert lines[-1]["blocks_left_out"] == 0
+
+
+def test_live_monitors_tell_how_many_blocks_a_slow_analysis_left_out(lossy_source, capsys):
+    from sdrdsp import sources
+
+    waits, lines, lost = iter([1.2, None, 0]), [], {}
+
+    def run(path, opts):  # slow, then broken, then fine
+        time.sleep(next(waits))
+        return {"heard": 0}
+
+    blocks = live.iq_blocks(sources.open_source(None), 145e6, None, 0.1, lost=lost)
+    paused = iter([None, None, "somebody transmits", None])
+    module, last = SimpleNamespace(run=run), {"max_blocks": 2, "tx_check": lambda f: next(paused)}
+    live.run_iq("dmr", module, blocks, {}, emit=lines.append, lost=lost, **last)
+    blocks.close()
+    assert [next(k for k in ("result", "error", "why") if k in x) for x in lines] == [
+        "result", "error", "why", "result",
+    ]  # fmt: skip
+    # At least 8 blocks came while the first was analysed, and 4 of them can wait.
+    counts = [x["blocks_left_out"] for x in lines]
+    assert counts[0] >= 3 and counts == sorted(counts)
+    err = capsys.readouterr().err
+    assert f"a block was left out ({counts[0]} so far)" in err
+    live.verbose_emit(lines[0])
+    assert f"dmr block 0 (0 s of IQ) ({counts[0]} blocks left out" in capsys.readouterr().err
+
+
+def test_a_replayed_recording_leaves_no_block_out(tmp_path):
+    lines = []
+    sigmf_io.write_samples(tmp_path / "x", np.zeros(48000, np.complex64), 48e3, 1e8)
+    module = SimpleNamespace(run=lambda path, opts: {"heard": 0})
+    live.run_iq("dmr", module, live.file_blocks(str(tmp_path / "x"), 0.5), {}, emit=lines.append)
+    assert len(lines) == 2 and "blocks_left_out" not in lines[0]
 
 
 def test_a_recording_played_back_is_not_watched(tmp_path):

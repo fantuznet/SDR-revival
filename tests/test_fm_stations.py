@@ -6,7 +6,7 @@ import numpy as np
 import pytest
 
 from sdrdsp import fmscan, rds, sigmf_io
-from sdrdsp.inventions import fm_stations
+from sdrdsp.inventions import fm_stations, guide
 
 HOME = (46.5, 7.0)
 RATE, CENTRE = 1_024_000, 98_000_000
@@ -53,6 +53,31 @@ def test_every_station_with_its_name(band):
     assert a["level_db"] > b["level_db"] > c["level_db"]
     assert all(s["km"] is None and s["distant"] is None for s in res["stations"])  # no position set
     json.dumps(res, allow_nan=False)
+
+
+@pytest.mark.parametrize(
+    ("said", "want", "warns"),
+    [
+        ({}, {}, []),
+        ({"overflows": 0, "lost_s": 0.0}, {}, []),
+        ({"overflows": 3, "lost_s": 0.82}, {"overflows": 3, "lost_s": 0.82}, ["3 overflows, about 0.82 s"]),
+        ({"lost_s": 0.2}, {"lost_s": 0.2}, ["(about 0.2 s)"]),
+        ({"overflows": 1}, {"overflows": 1}, ["(1 overflow)"]),
+        ({"overflows": "3", "lost_s": float("nan")}, {}, []),
+        ({"overflows": True, "lost_s": -1}, {}, []),
+    ],
+)  # fmt: skip
+def test_what_a_recording_says_is_missing_is_passed_on(tmp_path, said, want, warns):
+    x = fmscan.scene([fmscan.Sent(97_700_000, None)], CENTRE, RATE, 1.2)
+    path = sigmf_io.write_samples(tmp_path / "gaps", x, RATE, CENTRE)
+    if said:
+        sigmf_io.add_fields(path, said)
+    res = fm_stations.run(str(path), {"registers": str(tmp_path)})
+    assert res["count"] == 1
+    assert {k: res[k] for k in ("overflows", "lost_s") if k in res} == want
+    _, told = guide.check_input("fm-stations", str(path))
+    told = [w for w in told if "missing" in w]
+    assert len(told) == len(warns) and all(w in t for w, t in zip(warns, told, strict=True))
 
 
 def test_a_station_from_far_away_is_pointed_out(band):

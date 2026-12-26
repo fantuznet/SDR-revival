@@ -117,7 +117,13 @@ made-up signals only.
 Each update of an experiment that listens to a radio's IQ carries `overflows`,
 the number of times the radio's driver reported lost samples since the start,
 and `lost_s` once signal is missing. The others say it on stderr
-([monitoring.md](monitoring.md#lost-samples)).
+([monitoring.md](monitoring.md#lost-samples)). It also carries
+`blocks_left_out`: how many blocks since the start were not analysed, because
+the analysis was slower than the radio. Four finished blocks can wait, and after
+that a new one is left out whole. `block` does not count those, so its numbers
+go on without a gap. The Invent panel shows all three under the name of the
+station. If `blocks_left_out` keeps rising, this computer is too slow for the
+experiment: try a lower `--rate`, or stop other stations.
 
 ### Which radio runs which experiment
 
@@ -1242,7 +1248,9 @@ python3 -m sdrdsp invent run fm-stations /srv/sdr/fm.sigmf-meta --set far=400
 ```
 
 The dashboard's [FM stations panel](dashboard.md#fm-stations-panel) collects
-the stations of hours or days, distant ones first.
+the stations of hours or days, distant ones first. A recording that lost samples
+says so in its metadata, and the result then carries the same `overflows` and
+`lost_s`. They are those of the whole file, of which at most 10 seconds are read.
 
 **References.** [RDS, IEC 62106 (Radio Data System)](https://en.wikipedia.org/wiki/Radio_Data_System) · [redsea (RDS decoder)](https://github.com/windytan/redsea) · [FMLIST (stations and distant reception)](https://www.fmlist.org/)
 

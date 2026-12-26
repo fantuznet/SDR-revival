@@ -86,6 +86,17 @@ def add_fields(base, pairs: dict) -> None:
     meta_path.write_text(json.dumps(meta, indent=2) + "\n")
 
 
+def lost(fields: dict) -> dict:
+    """What the "global" fields say is missing in a recording: `overflows` and
+    `lost_s` as in streamloss.py. Empty when they say nothing, or no usable number."""
+    out = {}
+    for key in ("overflows", "lost_s"):
+        n = fields.get(f"{NAMESPACE}:{key}")
+        if isinstance(n, int | float) and not isinstance(n, bool) and 0 < n < 1e9:
+            out[key] = n
+    return out
+
+
 def _os_name() -> str:
     try:
         for line in Path("/etc/os-release").read_text().splitlines():

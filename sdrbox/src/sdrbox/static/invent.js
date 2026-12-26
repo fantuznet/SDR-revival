@@ -343,10 +343,12 @@
     const msgs = (await r.json()).slice().reverse();  // oldest first
     if (fresh || !$("iv-live").querySelector("#iv-livechart")) {
       $("iv-live").innerHTML = `<div class="small"><span class="dot ok" style="display:inline-block"></span> <b>${esc(station)}</b> live
-        <span class="muted" id="iv-livecount"></span></div><div id="iv-livechart"></div>
+        <span class="muted" id="iv-livecount"></span><div id="iv-livegaps" style="color:var(--warn)"></div></div><div id="iv-livechart"></div>
         <div style="max-height:200px;overflow:auto"><table id="iv-livetable"></table></div>`;
     }
     $("iv-livecount").textContent = msgs.length ? `${msgs.length} results, last ${new Date(msgs[msgs.length - 1].received * 1000).toLocaleTimeString()}` : "waiting for the first block…";
+    const newest = msgs.findLast((m) => m.data.event === "invent");
+    $("iv-livegaps").textContent = newest ? sdrboxMissing(newest.data) : "";
     // One series per numeric field of the results, against time.
     // (lists in a result count as "<name> found"; paused and failed blocks are left out).
     const recs = msgs.filter((m) => m.data.result && typeof m.data.result === "object").map((m) => {
