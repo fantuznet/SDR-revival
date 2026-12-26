@@ -398,9 +398,19 @@ def test_a_bearing_that_does_not_fit_and_where_the_next_one_helps(point, server,
               body: JSON.stringify({hunt: 'ui-odd', freq: 145.5e6, lat, lon, bearing, accuracy: 5})});
         }"""
     )
+    # The hunt can be there before the box has said where it is: then it is drawn again.
+    held, let = [], []
+    page.route(
+        re.compile(r"/api/point(\?|$)"),
+        lambda route: route.continue_() if let else held.append(route),
+    )
     page.reload()
     found = page.locator("#h-found")
-    expect(found).to_contain_text("4 bearings cross")
+    expect(found).to_contain_text("4 bearings cross at")
+    let.append(True)
+    for route in held:
+        route.continue_()
+    expect(found).to_contain_text("from you")
     expect(found).to_contain_text("1 of the bearings does not fit")
     expect(found).to_contain_text("The next bearing helps most from")
     expect(page.locator("#h-list li", has_text="does not fit")).to_contain_text("260°")
