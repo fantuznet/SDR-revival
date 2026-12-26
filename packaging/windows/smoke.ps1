@@ -61,7 +61,10 @@ foreach ($d in $pins.decoders) {
   Check "decoder $($d.name) is on PATH" { InEnv "where $($d.exe)" }
 }
 Check 'direwolf starts on audio from a pipe (first lines shown)' {
-  InEnv "sh -c `"head -c 96000 /dev/zero | direwolf -c '$($Home_ -replace '\\','/')/app/scripts/direwolf-rx.conf' -r 48000 -t 0 - 2>&1 | head -n 25`""
+  # As commands.direwolf_cmd starts it. Without a sound card it stops after its settings.
+  $out = InEnv "sh -c `"head -c 96000 /dev/zero | (cd '$($Home_ -replace '\\','/')/app/scripts' && exec direwolf -c direwolf-rx.conf -r 48000 -t 0 -) 2>&1 | head -n 25`"" | Out-String
+  Write-Output $out
+  if ($out -notmatch 'Reading config file' -or $out -match 'Could not open configuration|Ready to accept') { throw 'it did not take its settings' }
 }
 $admin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole('Administrators')
 if ($admin) {

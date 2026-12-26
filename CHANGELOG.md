@@ -247,6 +247,13 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 ### Fixed
 
+- **APRS stations no longer open network ports.** Dire Wolf offers its frames on
+  ports 8000 and 8001 to everyone who reaches the computer unless told not to.
+  sdrbox does not use them, so they are off now, on Linux too.
+- **Windows Firewall no longer asks about AIS-catcher and Dire Wolf.** The ship map
+  is only for the PC itself there, like the dashboard.
+- **Windows: APRS works in a long folder.** Dire Wolf cut the path of its settings
+  file after 99 letters and did not start.
 - **Windows: a station can be stopped again.** rtl_433 takes the Ctrl-Break that
   stops a station as "next frequency". It kept the radio, so the station stayed
   in "stopping" and no other could start, and it went on after Ctrl-C in the dashboard's
