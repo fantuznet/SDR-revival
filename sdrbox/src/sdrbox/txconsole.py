@@ -9,6 +9,9 @@ time, and only when every one of these holds:
   the login, the dashboard is otherwise open to the whole LAN
 - `licence: {country: CH, callsign: HB9GUS}` in the stations file: every
   transmission identifies with that callsign, which nobody can type over
+- the last GPS fix does not put the box in another country than its saved
+  position (gpsplace.py), or a person has dismissed that fix here:
+  POST /api/tx/gps/dismiss {"time": <time of the fix>}
 
 A transmission is two steps. Arm sends the request (radio, frequency, mode,
 gain, length); sdrbox checks the power limits below and asks `sdrdsp tx-test
@@ -55,7 +58,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from . import callprefixes, fileio, location, oscompat, txbeacon, units
+from . import callprefixes, fileio, gpsplace, location, oscompat, txbeacon, units
 from .config import ConfigError
 from .leases import DeviceBusy, Lease
 from .paths import native
@@ -77,6 +80,8 @@ TX_SWITCH = native("/etc/sdrbox/tx-enabled")
 TX_OPTIONS = ("xb200",)
 TX_BANDS_MAX = 512  # sdrdsp.bands.MAX_BANDS cut at the rows of two countries
 BANDS_RETRY = 60.0  # seconds before asking sdrdsp for the bands again after a failure
+GPS_REFUSED = 3  # exit code of `sdrdsp tx-bands` when the GPS contradicts the position
+GPS_TRIES = 10  # when a fix comes in while other sdrdsp queries run, half a second apart
 MODES = {
     "cw": "CW beacon",
     "nbfm": "Test tone (NBFM)",
@@ -103,7 +108,7 @@ AUDIT_ROWS = 500
 AUDIT_READERS = 2
 AUDIT_EVENTS = (
     "armed", "refused", "disarmed", "fire", "failed", "stop", "ended",
-    "beacon", "beacon-skipped", "beacon-ended",
+    "beacon", "beacon-skipped", "beacon-ended", "gps-dismissed",
 )  # fmt: skip
 TX_OUTPUT_DRAIN_GRACE = 0.5
 TX_CONTROL_STDOUT_BYTES = 256 * 1024
@@ -291,6 +296,7 @@ class Armed:
     preview: dict | None = None  # asked for once, then kept with the request
     beacon: txbeacon.Plan | None = None  # repeat it instead of sending it once
     place: tuple[float, float] | None = None  # whose country's rules it was checked with
+    gps: tuple | None = None  # gpsplace.stamp() at that time
 
 
 @dataclass
@@ -358,6 +364,30 @@ def _rules(data: dict) -> dict:
         else "",
         "licences": [str(x)[:20] for x in data.get("licences") or []][:200],
     }
+
+
+def _gps(raw: Any) -> dict | None:
+    """What `sdrdsp tx-bands` says about the last GPS fix (sdrdsp/gpsfix.py)."""
+    if raw is None:
+        return None
+    if not isinstance(raw, dict):
+        raise ValueError("tx-bands: gps is no object")
+    out = {k: raw.get(k) for k in ("lat", "lon", "time", "km", "until")}
+    needed = [out["lat"], out["lon"], out["time"]]
+    if not all(type(v) in (int, float) for v in needed) or not all(
+        v is None or type(v) in (int, float) for v in out.values()
+    ):
+        raise ValueError("tx-bands: gps without a position and a time")
+    for key in ("name", "saved"):
+        out[key] = None if raw.get(key) is None else str(raw[key])[:80]
+    for key in ("elsewhere", "counts"):
+        out[key] = raw.get(key) is not False
+    gone = raw.get("dismissed")
+    out["dismissed"] = None
+    if isinstance(gone, dict):
+        out["dismissed"] = {"who": str(gone.get("who") or "")[:80], "time": gone.get("time")}
+    out["refused"] = str(raw["refused"])[:500] if raw.get("refused") else None
+    return out
 
 
 def _calls(armed: Any) -> tuple[str, str]:
@@ -444,7 +474,9 @@ class TxConsole:
         self._bands_shape: dict | None = None
         self._bands_licence: str | None = None
         self._bands_rules: dict | None = None
-        self._bands_place: Any = None
+        self._bands_asked: Any = None  # the position and the GPS files the answer is for
+        self._gps: dict | None = None  # what sdrdsp says about the last fix
+        self._bands_busy = False  # no answer because other queries were running
         self._bands_error: str | None = None
         self._bands_retry = 0.0
         self._control_slots = threading.BoundedSemaphore(TX_CONTROL_JOBS)
@@ -498,9 +530,18 @@ class TxConsole:
                 "no callsign: add licence: {country: <CH, FR, US...>, callsign: <yours>} to the "
                 "stations file"
             )
-        if mismatch := self.licence_mismatch():
+        if self.gps_refused:
+            out.append(self.gps_refused)
+        elif mismatch := self.licence_mismatch():
             out.append(mismatch)
+        if lost := getattr(getattr(self.manager, "gps", None), "place_error", None):
+            out.append(f"the last GPS position cannot be kept, so it cannot be compared: {lost}")
         return out
+
+    @property
+    def gps_refused(self) -> str | None:
+        """Why the last GPS fix stops transmitting, from the last tx-bands answer."""
+        return (self._gps or {}).get("refused")
 
     def licence_mismatch(self) -> str | None:
         """The band limits must be those of the country in the stations file.
@@ -588,22 +629,35 @@ class TxConsole:
         """Cache page polls, but verify current limits before a real arm.
 
         A new position asks again: the limits are those of the country the
-        station stands in.
+        station stands in. So does a new GPS fix, or a dismissed one.
         """
         try:
             place = self._place()
         except location.LocationError as exc:
             self._bands = self._bands_file = self._bands_shape = self._bands_licence = None
-            self._bands_rules, self._bands_place = None, exc
+            self._bands_rules = self._gps = None
+            self._bands_asked = exc
             self._bands_error = f"cannot tell which country the station is in: {exc}"
             return []
-        if place != self._bands_place:
-            self._bands_place, self._bands_retry, refresh = place, 0.0, True
+        asked = (place, gpsplace.stamp())
+        until = (self._gps or {}).get("until")
+        if asked != self._bands_asked or (until is not None and self.clock() > until):
+            self._bands_retry, refresh = 0.0, True
+        self._bands_asked = asked
         if (self._bands is not None and not refresh) or time.monotonic() < self._bands_retry:
             return self._bands or []
         base, cwd = self._sdrdsp()
         try:
             res = self._control([*base, "tx-bands"], cwd, TX_BANDS_TIMEOUT)
+            if res.returncode == GPS_REFUSED:
+                data = json.loads(res.stdout)
+                gps = _gps(data.get("gps")) if isinstance(data, dict) else None
+                if not (gps and gps["refused"]):
+                    raise ValueError("tx-bands refused without saying why")
+                if self._bands_asked == asked:  # else a newer question has its own answer
+                    self._forget_bands(gps)
+                    self._bands_retry = time.monotonic() + BANDS_RETRY
+                return self._bands or []
             if res.returncode:
                 raise RuntimeError(self._control_detail(res))
             data = json.loads(res.stdout)
@@ -611,6 +665,14 @@ class TxConsole:
                 raise ValueError("tx-bands did not return a bands object")
             if not self.simulated and not _valid_limits(data):
                 raise ValueError("missing or invalid licence and ceiling in tx-bands")
+            if not self.simulated and "gps" not in data and gpsplace.fix_file().exists():
+                raise ValueError(
+                    "this sdrdsp does not compare the position with the GPS: update it"
+                )
+            gps = _gps(data.get("gps"))
+            if self._bands_asked != asked:
+                return self._bands or []
+            self._gps = gps
             self._bands, self._bands_file = data["bands"], data.get("file")
             shape = data.get("shape")
             self._bands_shape = shape if isinstance(shape, dict) else None
@@ -618,17 +680,26 @@ class TxConsole:
             self._bands_licence = lic if isinstance(lic, str) else None
             self._bands_rules = _rules(data)
             self._bands_error = None
+            self._bands_busy = False
             self._bands_retry = 0.0
         except (OSError, RuntimeError, ValueError, RecursionError) as exc:
-            self._bands = self._bands_file = self._bands_shape = self._bands_licence = None
-            self._bands_rules = None
+            if self._bands_asked != asked:
+                return self._bands or []
+            self._forget_bands(None)
+            self._bands_busy = isinstance(exc, _ControlBusy)
             # Capacity is transient; an actual command/format failure is held
             # briefly because the dashboard polls this method.
-            if not isinstance(exc, _ControlBusy):
+            if not self._bands_busy:
                 self._bands_retry = time.monotonic() + BANDS_RETRY
             detail = _bounded_utf8(str(exc) or type(exc).__name__, TX_CONTROL_ERROR_BYTES)
             self._bands_error = f"cannot run sdrdsp ({' '.join(base)} tx-bands): {detail}"
         return self._bands or []
+
+    def _forget_bands(self, gps: dict | None) -> None:
+        self._bands = self._bands_file = self._bands_shape = self._bands_licence = None
+        self._bands_rules = self._bands_error = None
+        self._bands_busy = False
+        self._gps = gps
 
     def _place(self) -> tuple[float, float] | None:
         """The station's position as it is saved now, None when none is.
@@ -858,7 +929,7 @@ class TxConsole:
 
     def arm(self, body: Any, client: str) -> dict:
         try:
-            place = self._place()
+            place, gps = self._place(), gpsplace.stamp()
             request, argv, r = self._validate(body)
             plan = self._check(argv)
             repeat = first = None
@@ -893,6 +964,7 @@ class TxConsole:
             expires=self.clock() + self.conf.arm_seconds,
             beacon=repeat,
             place=place,
+            gps=gps,
         )
         asked = {"every": repeat.every} if repeat else {}
         self.audit("armed", client=client, arm_id=armed.id, **request, **asked, plan=plan)
@@ -1006,6 +1078,8 @@ class TxConsole:
                 raise ConsoleError("; ".join(reasons), 403)
             if self._moved(armed):
                 raise ConsoleError("the station's position has changed: arm again", 409)
+            if gpsplace.stamp() != armed.gps:
+                raise ConsoleError("a new GPS position has come in: arm again", 409)
             if self.current is not None:
                 raise ConsoleError("a transmission is already on air; stop it first", 409)
             if self.guard.session is not None:
@@ -1019,6 +1093,69 @@ class TxConsole:
             return self._place() != armed.place
         except location.LocationError:
             return True
+
+    # -- the GPS (gpsplace.py) ----------------------------------------------------
+    def fix_arrived(self) -> None:
+        """A new GPS fix, which what is on the air was checked without: check again,
+        and stop when it contradicts the saved position or cannot be compared."""
+        if self.current is None and not self.armed and not (self.beacon and self.beacon.on):
+            return  # the next poll of the page asks
+        try:
+            for _ in range(GPS_TRIES):
+                self.bands(refresh=True)
+                if not self._bands_busy:
+                    break
+                time.sleep(0.5)
+            why = self.gps_refused or self._bands_error
+        except Exception as exc:  # whatever it is, what cannot be checked stops
+            why = f"cannot compare the new GPS position: {exc}"[:300]
+        if why:
+            self.stop("gps", why, broken=True)
+
+    def _gps_view(self) -> dict | None:
+        """For the page, with the height that belongs to a position it can save."""
+        gps = self._gps
+        if gps and gps["refused"]:
+            fix = gpsplace.fix() or {}
+            if fix.get("time") == gps["time"]:
+                return {**gps, "alt": fix.get("alt")}
+        return gps
+
+    def dismiss_gps(self, body: Any, client: str) -> dict:
+        """A person says that the GPS fix is wrong and the saved position right."""
+        if not self.token_set:
+            raise ConsoleError(
+                "the dashboard has no login, so anybody could say this: "
+                "create a token with `sudo sdrbox token` first",
+                403,
+            )
+        if not isinstance(body, dict) or type(body.get("time")) not in (int, float):
+            raise ConsoleError('body must be {"time": <time of the GPS position>}', 400)
+        try:
+            place = self._place()
+        except location.LocationError as exc:
+            raise ConsoleError(f"cannot tell which country the station is in: {exc}", 409) from None
+        self.bands(refresh=True)
+        gps, fix = self._gps, gpsplace.fix()
+        if not (gps and gps["refused"] and fix):
+            raise ConsoleError("no GPS position stops the transmitting now", 409)
+        if not gps["time"] == fix.get("time") == body["time"]:
+            raise ConsoleError("a newer GPS position has come in: look at it first", 409)
+        # The audit line comes first, as for a transmission.
+        self.audit(
+            "gps-dismissed",
+            client=client,
+            gps={k: gps[k] for k in ("lat", "lon", "time", "name")},
+            saved=place,
+        )
+        try:
+            gpsplace.dismiss(fix, place, f"dashboard, {client}")
+        except (OSError, ValueError) as exc:
+            raise ConsoleError(
+                f"cannot keep that the GPS position was dismissed: {exc}", 503
+            ) from None
+        self.bands(refresh=True)
+        return {"gps": self._gps}
 
     # -- beacon (txbeacon.py) ------------------------------------------------------
     def _beacon(self, request: dict, plan: txbeacon.Plan) -> txbeacon.Beacon:
@@ -1445,12 +1582,12 @@ class TxConsole:
             },
         )
 
-    def stop(self, client: str, reason: str = "stopped by hand") -> dict:
-        """Ends what is on air and the beacon behind it."""
+    def stop(self, client: str, reason: str = "stopped by hand", *, broken: bool = False) -> dict:
+        """Ends what is on air and the beacon behind it. broken: nobody asked for it."""
         with self._transition_lock:  # beacon_fire() cannot start anything meanwhile
             view = self._stop_tx(client, reason)
             if self.beacon is not None and self.beacon.on:
-                self.beacon.end(reason)
+                self.beacon.end(reason, broken=broken)
                 view["beacon"] = False
         return view
 
@@ -1526,6 +1663,7 @@ class TxConsole:
             "bands_licence": self._bands_licence,
             "rules": self._bands_rules,
             "bands_error": self._bands_error,
+            "gps": self._gps_view(),
             "recordings": self.recordings() if "playback" in self.conf.modes else [],
             "armed": (
                 {
@@ -1613,6 +1751,9 @@ class TxConsole:
         def tx_disarm(request):
             return self.disarm(client(request))
 
+        def tx_gps_dismiss(request, body=Body(None)):  # noqa: B008
+            return call(self.dismiss_gps, body, client(request))
+
         def tx_stop(request):
             return self.stop(client(request))
 
@@ -1623,6 +1764,7 @@ class TxConsole:
             ("/api/tx/fire", tx_fire),
             ("/api/tx/preview", tx_preview),
             ("/api/tx/disarm", tx_disarm),
+            ("/api/tx/gps/dismiss", tx_gps_dismiss),
             ("/api/tx/stop", tx_stop),
         ):
             fn.__annotations__["request"] = Request

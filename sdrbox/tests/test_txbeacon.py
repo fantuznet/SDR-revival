@@ -15,7 +15,7 @@ from sdrbox.web import create_app
 from test_txconsole import GOOD, RAW, FakeProc, audit, make, sdrdsp_env  # noqa: F401
 
 from sdrbox import config as cfg
-from sdrbox import txbeacon, txconsole
+from sdrbox import gpsplace, txbeacon, txconsole
 
 pytestmark = pytest.mark.checkout  # runs sdrdsp from the repository
 pytest.importorskip("numpy")  # sdrdsp's --check needs it
@@ -51,7 +51,7 @@ class Box:
         real, seen = self.c._control, {}  # sdrdsp gives the same answer each time
 
         def control(argv, *rest):
-            key = (*argv, self.c._place())
+            key = (*argv, self.c._place(), gpsplace.stamp())
             if key not in seen:
                 seen[key] = real(argv, *rest)
             return seen[key]

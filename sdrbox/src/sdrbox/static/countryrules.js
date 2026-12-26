@@ -96,7 +96,10 @@
     if (!res.has_location) notes.push("No position is set, so the box takes itself to be at home. Set it under Ham info or on the Overview, Location.");
     if (r.allowed && r.prefixes?.length > 1) notes.push(`A border inside ${r.where.name} is less than 5 km away: ${r.prefixes.map((p) => `${p}/`).join(" and ")} are both right here. abroad_as in the stations file picks one.`);
     if (r.where?.also?.length) notes.push(`The border is too near to tell the sides apart: only what ${[place, ...r.where.also].join(" and ")} allow can be sent.`);
-    if (r.fix?.elsewhere) notes.push(`The GPS says the box is in ${r.fix.name}, but its saved position is in ${place}. Save the new position before you transmit.`);
+    const gps = r.gps, day = (t) => new Date(t * 1000).toLocaleString();
+    if (gps?.refused) notes.push(`No transmitting now: ${gps.refused}.`);
+    else if (gps?.dismissed) notes.push(`The GPS puts the box in ${gps.name}. That position was dismissed on ${day(gps.dismissed.time)} (${gps.dismissed.who || "nobody named"}), so the rules are those of ${place}.`);
+    else if (gps?.elsewhere) notes.push(`On ${day(gps.time)} the GPS put the box in ${gps.name}, but the rules here are those of ${place}. That is too long ago to stop transmitting: check the position before you do.`);
     if (res.licence_country && res.licence_country !== r.home) notes.push(`The stations file says licence country ${res.licence_country}, the transmit band file ${r.licence}.`);
     for (const n of notes) {
       const p = document.createElement("p");

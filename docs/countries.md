@@ -76,8 +76,55 @@ the full call instead.
 
 A visitor's licence covers short stays, in most countries up to three months,
 and not an unattended station: the Transmit page refuses an unattended beacon
-abroad, and a running one ends when the box moves across a border. A GPS position in another country than the saved one raises a warning
-on the panel; the limits follow the saved one.
+abroad, and a running one ends when the box moves across a border.
+
+## When the GPS says something else
+
+The limits follow the saved position, and a box that travels keeps the old one
+until somebody changes it. So the last GPS fix of the [GPS panel](gps.md) is
+compared with it. When the fix lies in another country, nothing is sent: not
+from the Transmit page, not by a beacon, not by `sdrdsp tx-test`, a gadget or a
+transmit flowgraph. The message names both places and the time of the fix, and
+there are two ways out:
+
+- **The GPS is right:** save its position. The rules of that country count from
+  then on, and the call gets its prefix.
+- **The GPS is wrong:** dismiss it, on the [Transmit page](transmit.md#when-the-gps-puts-the-box-elsewhere)
+  or with `sudo sdrbox tx dismiss-gps`. That is your word that the box is where
+  its saved position says.
+
+What counts:
+
+| The last fix | Then |
+| --- | --- |
+| None, or a simulated one | Nothing changes: the saved position alone counts |
+| In the country of the saved position | Nothing changes |
+| In another country, at sea, or in a country without rules here | Nothing is sent |
+| In the same country, where your call needs another prefix (`W6/` and `W2/`, `M/` and `MM/`) | Nothing is sent, for visitors: at home the call stays the same |
+| Near a border | It agrees when the saved country is within 300 m of it, or within the spread of the fix where that is more (up to 5 km). Off a coast 5 km |
+| No position is saved | It is compared with the country of the licence, because the box then takes itself to be at home |
+| Older than 7 days | The pages say so, and transmitting goes on. The GPS takes a fix twice a day by itself where a radio hears it, so an older one says little about today |
+| There, but it cannot be read | Nothing is sent |
+
+The box does not judge whether a fix is plausible. A jammed or spoofed receiver
+and a box that went by plane look the same to it, so it refuses and you decide.
+
+A dismissal keeps who said it (the address of the browser, or the user on the
+command line) and when. It holds for that one fix and that saved position:
+
+- a later fix within 2 km of the dismissed one and in the same country stays
+  dismissed for 24 hours, then the box asks again;
+- a fix anywhere else counts at once, and ends the dismissal for good;
+- another saved position ends it too.
+
+A new fix also stops what is on the air. `sdrdsp tx-test` and the gadgets look
+once a second, the Transmit page and its beacons when the fix comes in. A
+transmit flowgraph that you run from GNU Radio Companion looks only when it
+starts.
+
+The fix is kept in `gps-fix.json` and the dismissal in `gps-dismissed.json`,
+next to the saved position in `/var/lib/sdrbox`. All of this was tested with
+made-up positions and fixes and with simulated radios.
 
 ## What is checked and what is not
 

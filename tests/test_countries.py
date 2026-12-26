@@ -730,12 +730,10 @@ def test_report_where_transmitting_is_not_allowed():
         report.here_json(46.2)
 
 
-def test_report_compares_with_a_country_far_away_and_sees_a_gps_elsewhere():
-    doc = report.here_json(*GENEVA, to="US", fix=COMO)
+def test_report_compares_with_a_country_far_away():
+    doc = report.here_json(*GENEVA, to="US")
     assert doc["to"]["country"] == "US" and doc["to"]["needs_district"]
     assert {b["kind"] for b in doc["to"]["bands"]} >= {"only here", "more there"}
-    assert doc["fix"] == {"country": "IT", "name": "Italy", "elsewhere": True}
-    assert not report.here_json(*GENEVA, fix=GENEVA)["fix"]["elsewhere"]
     with pytest.raises(countries.CountryError):
         report.here_json(*GENEVA, to="JP")
 

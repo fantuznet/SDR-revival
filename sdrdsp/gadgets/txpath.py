@@ -1,7 +1,9 @@
 """The one way a gadget goes on air (paint, pocsag, chat).
 
 1. The band check (sdrdsp.bands.check_tx): the signal and the radio's LO
-   (which leaks) must both sit inside one allowed amateur band.
+   (which leaks) must both sit inside one allowed amateur band. It refuses as
+   well while the GPS puts the box elsewhere than its saved position, and a fix
+   that comes in meanwhile stops the radio (sdrdsp.gpsfix).
 2. A callsign is required, and a Morse ID (FM tone for FM signals, keyed
    carrier otherwise) follows every transmission, abroad with the country's
    prefix in front.
@@ -21,7 +23,7 @@ from dataclasses import dataclass
 
 import numpy as np
 
-from .. import morse, sigmf_io, txplan
+from .. import gpsfix, morse, sigmf_io, txplan
 from ..bands import TxNotAllowed, load_tx_bands, occupied_span
 from ..countries import MODES
 from ..units import fmt_hz
@@ -158,7 +160,10 @@ def transmit(args, iq: np.ndarray, p: Plan) -> None:  # pragma: no cover - needs
             sink.set_gain(0, float(gain))
         tb.connect(tx_baseband(iq, TX_RATE, p.freq - p.lo), sink)
         print(f"transmitting {p.seconds:.1f} s on {fmt_hz(p.freq)} ({p.band})", file=sys.stderr)
-        tb.run()
+        with gpsfix.watched(tb.stop, load_tx_bands) as moved:
+            tb.run()
+        if moved:
+            raise GadgetError(f"stopped: {moved[0]}")
     finally:
         if guarded:
             try:

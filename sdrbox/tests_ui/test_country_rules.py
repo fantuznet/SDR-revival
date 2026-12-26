@@ -1,11 +1,17 @@
 """The rules of the country the box stands in: the Ham radio page and the TX page."""
 
 import contextlib
+import time
 
+import pytest
 import yaml
 from test_dashboard import expect, go, log_in, page, server  # noqa: F401
 from test_dashboard_polish import PHONE, browser_page, no_sideways_scroll
 
+from sdrbox import gpsplace
+
+GENEVA = {"lat": 46.204, "lon": 6.143}
+COMO = {"lat": 45.8081, "lon": 9.0852, "alt": 200.0}
 ANNEMASSE = {"lat": 46.194, "lon": 6.235}  # France, a kilometre from Geneva
 
 
@@ -67,3 +73,48 @@ def test_abroad_on_a_phone_and_on_the_transmit_page(server):  # noqa: F811
         expect(pg.locator("#fire")).to_be_disabled()
         pg.fill("#t-confirm", "f/hb9gus")
         expect(pg.locator("#fire")).to_be_enabled()
+
+
+@pytest.fixture
+def gps_says_como(server, monkeypatch):  # noqa: F811
+    """A made-up GPS fix in Italy for a box whose position is in Geneva."""
+    monkeypatch.setenv("SDRBOX_LOCATION_FILE", str(server["stations"].with_name("location.yaml")))
+    with standing(server, GENEVA):
+        gpsplace.record({**COMO, "time": time.time()})
+        yield
+    gpsplace.fix_file().unlink()
+    gpsplace.dismissed_file().unlink(missing_ok=True)
+
+
+def test_a_dismissed_gps_position(server, gps_says_como):  # noqa: F811
+    with browser_page(server, PHONE) as pg:
+        log_in(pg)
+        go(pg, "ham")
+        expect(pg.locator("#cr-warn")).to_contain_text(
+            "No transmitting now: the GPS puts the box in Italy", timeout=20000
+        )
+        pg.goto(server["url"] + "/tx")
+        expect(pg.locator("#gps-why")).to_contain_text("in Italy", timeout=20000)
+        expect(pg.locator("#gps-why")).to_contain_text("saved position is in Switzerland")
+        expect(pg.locator("#gps-save")).to_have_text("Save the GPS position (Italy)")
+        expect(pg.locator("#off")).to_be_hidden()  # nothing else is missing
+        expect(pg.locator("#arm")).to_be_disabled()
+        no_sideways_scroll(pg)
+        pg.click("#gps-dismiss")
+        expect(pg.locator("#gps-card")).to_be_hidden(timeout=20000)
+        expect(pg.locator("#arm")).to_be_enabled()
+        expect(pg.locator("#limits")).to_contain_text("says Italy, dismissed on")
+        expect(pg.locator("#limits")).to_contain_text("(dashboard, 127.0.0.1)")
+        expect(pg.locator("#audit")).to_contain_text("gps-dismissed")
+
+
+def test_a_saved_gps_position(page, server, gps_says_como):  # noqa: F811
+    log_in(page)
+    page.goto(server["url"] + "/tx")
+    page.click("#gps-save", timeout=20000)
+    expect(page.locator("#gps-card")).to_be_hidden(timeout=20000)
+    expect(page.locator("#limits")).to_contain_text("Italy")
+    expect(page.locator("#limits")).to_contain_text("agrees with the saved position")
+    expect(page.locator("#arm")).to_be_enabled()
+    saved = yaml.safe_load(server["stations"].read_text())["location"]
+    assert (saved["lat"], saved["lon"]) == (COMO["lat"], COMO["lon"])

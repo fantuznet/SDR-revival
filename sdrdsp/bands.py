@@ -9,6 +9,8 @@ Three layers, each of which can only take away:
   that country does not accept the licence (CEPT T/R 61-01 and
   ECC/REC/(05)06). Within the error of the outlines at a border, both sides
   count. Without a saved position the rules of home apply.
+  While the last GPS fix puts the box somewhere else (sdrdsp.gpsfix), nothing
+  is sent until the position is corrected or a person dismisses the fix.
 - The allowlist: a deliberately short list of bands the HackRF and the
   bladeRF reach cleanly (2 m, 70 cm, 23 cm built in). A band file
   ($SDRDSP_TX_BANDS, /etc/sdrdsp/tx-bands.toml, config/tx-bands.toml)
@@ -25,7 +27,7 @@ import tomllib
 from dataclasses import dataclass
 from pathlib import Path
 
-from . import site
+from . import gpsfix, site
 from .boxpaths import native
 from .countries import MODES, Country, CountryError, Segment, Visitor, common, covering, known, load
 from .countries.where import Where, locate, part_name
@@ -88,6 +90,14 @@ def within_ceiling(low, high, licence=DEFAULT_LICENCE):
     return any(a <= low and high <= b for a, b in ceiling(licence))
 
 
+class GpsElsewhere(TxNotAllowed):
+    """The GPS contradicts the position whose rules count."""
+
+    def __init__(self, gps: dict):
+        super().__init__(gps["refused"])
+        self.gps = gps
+
+
 @dataclass(frozen=True)
 class Layer:
     """One country's table with the class whose rights the station has there."""
@@ -140,6 +150,7 @@ class Limits:
     segments: tuple[Segment, ...]  # what all layers share
     where: Where | None  # None: no position saved
     visitor: Visitor | None  # how the country the station stands in takes it, if not home
+    gps: dict | None = None  # what the last fix says about that place (gpsfix.verdict)
 
     @property
     def text(self) -> str:
@@ -198,20 +209,42 @@ class Limits:
 HERE = object()  # "where the box's settings say"
 
 
-def here() -> Where | None:
-    """Where the station stands, from the box's saved position; None when not set."""
+def _saved() -> tuple[tuple[float, float] | None, Where | None]:
     try:
         position = site.saved()
-        return None if position is None else locate(*position)
+        return position, None if position is None else locate(*position)
+    except ValueError as exc:
+        raise TxNotAllowed(f"cannot tell which country the station is in: {exc}") from None
+
+
+def here() -> Where | None:
+    """Where the station stands, from the box's saved position; None when not set."""
+    return _saved()[1]
+
+
+def gps_verdict(licence=DEFAULT_LICENCE, position=None, where=None) -> dict | None:
+    """Whether the last GPS fix agrees with a saved position (gpsfix.verdict)."""
+    home, cls = licence_parts(licence)
+    country = covering(where.code) if where and where.code else home
+    guest = None
+    if country and country.code != home.code:
+        guest = country.visitor(home.licence(cls).cept)
+    try:
+        return gpsfix.verdict(position, where, home, lambda place: prefixes_at(guest, place))
     except ValueError as exc:
         raise TxNotAllowed(f"cannot tell which country the station is in: {exc}") from None
 
 
 def limits(licence=DEFAULT_LICENCE, where=HERE) -> Limits:
-    """The limits of a licence in a place, TxNotAllowed where it may not transmit."""
-    if where is HERE:
-        where = here()
+    """The limits of a licence in a place, TxNotAllowed where it may not transmit.
+    Without a place it is the saved position, as long as the GPS does not contradict it."""
     home, cls = licence_parts(licence)
+    gps = None
+    if where is HERE:
+        position, where = _saved()
+        gps = gps_verdict(licence, position, where)
+        if gps and gps["refused"]:
+            raise GpsElsewhere(gps)
     layers = [Layer(home, cls)]
     visitor = None
     if where is not None:
@@ -241,7 +274,7 @@ def limits(licence=DEFAULT_LICENCE, where=HERE) -> Limits:
     segments = home.ranges(cls)
     for layer in layers[1:]:
         segments = common(segments, layer.country.ranges(layer.cls))
-    return Limits(licence, tuple(layers), segments, where, visitor)
+    return Limits(licence, tuple(layers), segments, where, visitor, gps)
 
 
 class TxBands(tuple):
