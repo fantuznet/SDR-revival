@@ -186,7 +186,7 @@ def make(tmp_path, monkeypatch=None, runner=None, *, busy=(), demo=False, bias=F
         start_station=lambda name: log.append(("start", name)),
         settings=SimpleNamespace(demo=demo, data_dir=tmp_path),
         config=SimpleNamespace(
-            stations_for=lambda name: [SimpleNamespace(name="aircraft", freq=1090e6, extra={}, settings={})], devices={}
+            stations_for=lambda name: [SimpleNamespace(name="aircraft", freq=1090e6, extra={}, settings={})], devices={}, stations={"aircraft": 1}
         ),
         device_key=lambda name: name, leases=LeaseManager(),
         supervisor=SimpleNamespace(active_on=lambda key: jobs.get(key, [])), **more,
@@ -245,6 +245,18 @@ def test_a_busy_radio_is_only_taken_when_asked_and_goes_on(tmp_path):
     assert r.status_code == 409 and "busy with aircraft" in r.json()["detail"] and box.log == []
     assert run(box, take_over=True).status_code == 200
     assert box.log == [("stop", "aircraft"), ("run", "station check-up"), ("start", "aircraft")]
+
+
+def test_what_could_not_go_on_as_it_was_is_not_paused(tmp_path):
+    box = make(tmp_path, busy=["rtl"])
+    box.m.scheduler = SimpleNamespace(active={"rtl": SimpleNamespace(schedule="meteor")})
+    r = run(box, take_over=True)
+    assert r.status_code == 409 and "a planned run is on: meteor" in r.json()["detail"]
+    box.m.scheduler.active.clear()
+    box.m.config.stations = {}  # started by hand, not in the stations file
+    r = run(box, take_over=True)
+    assert r.status_code == 409 and "busy with aircraft: stop it first" in r.json()["detail"]
+    assert box.log == []
 
 
 def test_a_station_goes_on_when_the_measurement_failed(tmp_path):
@@ -354,16 +366,13 @@ def test_directions_come_from_the_survey_and_the_online_comparison(tmp_path):
     assert first["text"] == "Little or nothing heard from 090 to 150 degrees."
     assert first["gaps"] == 1 and first["advice"] == ["a", "b"] and first["time"] == 5.0
     assert second["text"] == "No direction without reception." and second["gaps"] == 0
-    sectors = [{"from": 0, "to": 180, "share": 0.8}, {"from": 180, "to": 270, "share": 0.1},
-               {"from": 270, "to": 360, "share": None}]  # fmt: skip
+    sectors = [{"from": k, "to": k + 30, "share": 0.1 if k == 180 else 0.8} for k in (0, 30, 180)]
     (tmp_path / "adsb-online.json").write_text(
-        json.dumps([{"to": 9.0, "total": {"share": 0.41}, "sectors": sectors}])
+        json.dumps([{"to": 9.0, "total": {"share": 0.41}, "sectors": sectors, "distances": []}])
     )
     (online,) = checkup.coverage(SimpleNamespace(), tmp_path)
-    assert online["text"] == (
-        "It heard 41 % of the aircraft that an online service knew. Little from 180 to 270 "
-        "degrees, where aircraft were."
-    )
+    assert online["text"] == "It heard 41 % of the aircraft that an online service knew."
+    assert online["gaps"] == 1 and "Little is heard from 180 to 210" in online["advice"][0]
     (tmp_path / "adsb-online.json").write_text("[]")
     assert checkup.coverage(SimpleNamespace(), tmp_path) == []
 

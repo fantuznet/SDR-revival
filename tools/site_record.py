@@ -141,6 +141,7 @@ ONCE = [
     "/api/system/biastee",
     "/api/system/alerts",
     "/api/system/host",
+    "/api/checkup",
     # Transmit: switched off, as on every box until its owner turns it on.
     "/api/tx",
     "/api/tx/console",
@@ -366,6 +367,12 @@ def first_evening(box: Box, tmp: Path) -> tuple[dict, list[str]]:
         time.sleep(0.5)
     for freq in ("145M", "1090M"):
         box.post("/api/gain/tune", {"device": "airspy", "freq": freq, "mode": "quick"})
+    for _ in range(2):  # the second one has something to compare with
+        box.post("/api/checkup/run", {"device": "airspy", "freq": 145e6})
+        for _ in range(120):
+            if not (box.get("/api/checkup") or {}).get("running"):
+                break
+            time.sleep(0.5)
     # Back to work: what these radios did before.
     for station in ("wide", "explore"):
         box.ask(f"/api/stations/{station}/start", {})

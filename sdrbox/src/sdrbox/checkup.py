@@ -288,19 +288,15 @@ def coverage(manager: Any, data_dir: Path | None = None) -> list[dict]:
         )  # fmt: skip
     with contextlib.suppress(OSError, ValueError, KeyError, TypeError, IndexError):
         if data_dir is not None:
+            from .adsbonline import advice
+
             last = json.loads((data_dir / "adsb-online.json").read_text(encoding="utf-8"))[-1]
-            share = last["total"]["share"]
-            if share is not None:
-                known = [s for s in last["sectors"] if s["share"] is not None]
-                best = max((s["share"] for s in known), default=0.0)
-                weak = [s for s in known if best >= 0.2 and s["share"] < best / 3]
-                text = f"It heard {share * 100:.0f} % of the aircraft that an online service knew."
-                if weak:
-                    ways = ", ".join(f"{s['from']:03.0f} to {s['to']:03.0f}" for s in weak)
-                    text += f" Little from {ways} degrees, where aircraft were."
+            if last["total"]["share"] is not None:
+                heard, more = 100 * last["total"]["share"], advice(last)[:2]
                 out.append(
-                    {"source": "online", "device": "", "gaps": len(weak), "time": last["to"],
-                     "text": text, "advice": []}
+                    {"source": "online", "device": "", "time": last["to"], "advice": more,
+                     "gaps": sum(a.startswith("Little is heard from") for a in more),
+                     "text": f"It heard {heard:.0f} % of the aircraft that an online service knew."}
                 )  # fmt: skip
     return out
 
@@ -450,15 +446,26 @@ class Checkup(Extension):
         except Exception:
             return []
 
-    def radios(self) -> list[dict]:
+    def radios(self, freq: float | None = None) -> list[dict]:
         keep = ("device", "driver", "gain", "bias", "busy", "ok", "take_over", "why", "receiver_id")
         silent = getattr(self.manager, "silent", {})
+        plans = getattr(getattr(self.manager, "scheduler", None), "active", {})
+        known = getattr(self.manager.config, "stations", {})
         out = []
-        for r in self.radios_of.radios(None):
+        for r in self.radios_of.radios(freq):
+            name = r["device"]
             row = {k: r[k] for k in keep}
-            if r["device"] in silent:
+            if name in silent:
                 row.update(ok=False, take_over=False, why="does not answer on USB")
-            out.append({**row, "frequencies": self.frequencies(r["device"])})
+            elif row["take_over"]:
+                # Only what can go on afterwards as it was may pause.
+                run = plans.get(name)
+                once = [j.name for j in self._jobs(name) if j.name not in known]
+                if run is not None:
+                    row.update(take_over=False, why=f"a planned run is on: {run.schedule}")
+                elif once:
+                    row.update(take_over=False, why=f"busy with {once[0]}: stop it first")
+            out.append({**row, "frequencies": self.frequencies(name)})
         return out
 
     # -- one check ------------------------------------------------------------------------
@@ -469,12 +476,10 @@ class Checkup(Extension):
         if freq is None:
             raise CheckupError("freq: a frequency in Hz, 1 MHz to 6 GHz", 422)
         name = body.get("device")
-        rows = {r["device"]: r for r in self.radios_of.radios(freq)}
+        rows = {r["device"]: r for r in self.radios(freq)}
         if not isinstance(name, str) or name not in rows:
             raise CheckupError("choose a radio of this box", 404)
         rx = rows[name]
-        if name in getattr(self.manager, "silent", {}):
-            raise CheckupError(f"{name} does not answer on USB")
         pause: list[str] = []
         if not rx["ok"]:
             if not (rx["take_over"] and body.get("take_over") is True):
