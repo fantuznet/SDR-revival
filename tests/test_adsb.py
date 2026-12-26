@@ -81,10 +81,10 @@ def test_frames_across_two_blocks_are_not_lost():
         assert set(got) == whole and len(got) == len(whole)
 
 
-@pytest.mark.parametrize(("snr_db", "share"), [(13, 0.93), (11, 0.7)])
+@pytest.mark.parametrize(("snr_db", "share"), [(13, 0.98), (11, 0.95), (9, 0.7)])
 def test_weak_frames(snr_db, share):
-    # A peak 13 dB over the noise of 2.4 MHz: dump1090 (mutability 1.15, --fix) hears
-    # 4 of 5 of these. Without the repair of unsure bits it was 0.78 and 0.32 here.
+    # A peak so far over the noise of 2.4 MHz. FlightAware's dump1090 11.1 reads 0.94,
+    # 0.58 and 0.07 of these. Without the phase it was 0.99, 0.86 and 0.17 here.
     frames = [modes.encode_position(0x400000 + i, 47, 8, 30000, i % 2) for i in range(200)]
     got = {f.msg for _, f in receive(signal(frames, seconds=2, snr_db=snr_db))}
     assert got <= set(frames) and len(got) > share * len(frames)
@@ -146,9 +146,14 @@ def test_answers_to_radars_need_a_known_address():
     assert frame.address == 0x4B1800 and modes.df(frame.msg) == 5
 
 
-def test_weak_answers_to_radars():
-    # Without a limit on the preamble of their own. With it 0.53 were read here, and on
-    # real recordings 837 where dump1090 read 1180.
+@pytest.mark.parametrize("phase", [True, False])
+def test_weak_answers_to_radars(phase, monkeypatch):
+    # No bit of theirs can be repaired. What helps them: no limit on the preamble of
+    # their own (with it 0.53 were read), and no part of a neighbour's pulse in a bit
+    # (0.65 before that). It must work without the phase too: newer transponders may
+    # send data in the phase of their pulses (DO-260C).
+    if not phase:
+        monkeypatch.setattr(adsb, "_by_phase", lambda *_: [])
     known = [0x4B1800, 0x3C6444, 0xA0B1C2]
     kinds = ((4, 7), (5, 7), (20, 14))
     answers = [
@@ -156,7 +161,16 @@ def test_weak_answers_to_radars():
         for i in range(60)
     ]
     got = [f.msg for _, f in receive(signal(answers * 4, seconds=2.4, snr_db=13), known=known)]
-    assert set(got) <= set(answers) and len(got) > 0.65 * 4 * len(answers)
+    assert set(got) <= set(answers) and len(got) > (0.95 if phase else 0.85) * 4 * len(answers)
+
+
+def test_the_carrier_may_be_far_off():
+    # The stick's clock and the transponder's: up to 1 MHz each way is allowed.
+    x = signal(POSITIONS, snr_db=11)
+    for offset in (-900e3, -300e3, 250e3, 700e3):
+        shifted = x * np.exp(2j * np.pi * offset / 2.4e6 * np.arange(len(x))).astype(np.complex64)
+        got = {f.msg for _, f in receive(shifted)}
+        assert got <= set(POSITIONS) and len(got) >= 36
 
 
 def test_noise_that_fits_an_address_changes_no_aircraft():

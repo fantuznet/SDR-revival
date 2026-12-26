@@ -15,6 +15,14 @@ frame is read at the time it really arrived, not at the nearest sample. Where
 the four preamble pulses stand out from the pauses between them, the bits are
 read and the 24 parity bits decide whether it was a frame.
 
+The bits are read twice. Once from the levels, pulse against pause. And once with
+the phase, which reads weaker frames: all pulses of a frame are pieces of one
+carrier, so its half microseconds, taken as a series, have a line in their
+spectrum (:class:`_Chips`, :func:`_by_phase`). The line tells the carrier's offset
+and phase, noise has none, and a bit is the sign of pulse minus pause along the
+carrier. At 2.4 MS/s a sample often covers the end of one bit and the start of the
+next; what the neighbours left in it is taken out (:func:`_unmixed`).
+
 Extended squitters (DF 17, 18) carry their address in clear, so wrong bits can be
 repaired: any single one, or up to three of the twelve least certain ones, where
 pulse and pause were almost equal. That reads twice as many weak frames. A repaired
@@ -46,6 +54,7 @@ from pathlib import Path
 import numpy as np
 
 from . import modes
+from .fastfft import backend
 
 PULSE = 0.5e-6  # seconds
 # In pulses from the start of the preamble:
@@ -53,10 +62,15 @@ PULSES = (0, 2, 7, 9)
 PAUSES = (1, 3, 4, 5, 6, 8, 10, 11, 12, 13)
 DATA = 16
 FRAME = DATA + 2 * 112
+SHORTEST = DATA + 2 * 56
 STEP = 2  # ticks between two looks for a preamble
 FINE = 10e6  # ticks a second, at least
 MIN_RATE, MAX_RATE = 2_400_000, 12_000_000
 CONTRAST = 2.0  # pulses over pauses, as a level; lower finds little more and costs time
+FAINT = 1.7  # the same where the carrier decides as well
+LINE = 22.0  # the carrier's line over the power of all half microseconds; noise hardly gets to 20
+PULSE_LEVEL = 1.5  # of a pulse, over the mean difference of pulse and pause
+MOMENTS = np.arange(-2, 3)  # ticks beside a preamble where a frame is read with the phase
 
 SQUITTER = (17, 18)
 LONG = (16, 17, 18, 20, 21)
@@ -155,11 +169,11 @@ class Frame:
     repaired: int = 0  # bits
 
 
-def _candidates(h: np.ndarray, half: int, end: int) -> np.ndarray:
-    """Ticks before `end` where a preamble stands out."""
+def _candidates(h: np.ndarray, half: int, end: int) -> tuple[np.ndarray, np.ndarray]:
+    """Ticks before `end` where a preamble stands out, and where one does clearly."""
     n = min(end, len(h) - FRAME * half - 2)
     if n <= STEP:
-        return np.empty(0, np.int64)
+        return np.empty(0, np.int64), np.empty(0, np.int64)
 
     def total(places: tuple[int, ...]) -> np.ndarray:
         out = h[places[0] * half : n + places[0] * half : STEP].copy()
@@ -168,21 +182,47 @@ def _candidates(h: np.ndarray, half: int, end: int) -> np.ndarray:
         return out
 
     pulses, pauses = total(PULSES), total(PAUSES)
-    over = pulses - np.float32(CONTRAST * len(PULSES) / len(PAUSES)) * pauses
+    pauses *= np.float32(len(PULSES) / len(PAUSES))
+    over = pulses - np.float32(FAINT) * pauses
     peak = over > 0
     peak[1:] &= over[1:] >= over[:-1]
     peak[:-1] &= over[:-1] > over[1:]
-    return np.flatnonzero(peak) * STEP
+    at = np.flatnonzero(peak)
+    return at * STEP, at[pulses[at] > CONTRAST * pauses[at]] * STEP
 
 
 def frames(
-    level: np.ndarray, rate: int, known: Iterable[int] = (), end: int | None = None
+    iq: np.ndarray, rate: int, known: Iterable[int] = (), end: int | None = None
 ) -> list[Frame]:
-    """The frames in a block of levels (the size of each sample), in order.
+    """The frames in a block of samples, in order.
     `known`: addresses that may stand behind a masked answer."""
-    h, half = pulse_grid(level, rate), round(rate * grid_step(rate) * PULSE)
-    at = _candidates(h, half, len(h) if end is None else end)
+    if not len(iq):
+        return []
+    step = grid_step(rate)
+    half = round(rate * step * PULSE)
+    iq = iq - np.complex64(iq.mean())  # the constant part a radio adds
+    h = pulse_grid(np.abs(iq), rate)
+    faint, clear = _candidates(h, half, len(h) if end is None else end)
     known = np.fromiter(known, np.int64)
+    found = _by_level(h, half, step, clear, known) + _by_phase(iq, h, half, step, faint, known)
+    return _once(found, FRAME * half // 2)
+
+
+def _unmixed(over, base, half: int, step: int, strength) -> np.ndarray:
+    """Pulse minus pause of each bit without its neighbours' part. A sample that covers
+    the end of one bit and the start of the next went to both by its shares of time,
+    wherever in it the pulse was. `strength`: of a pulse that fills a sample."""
+    size = over.shape[1]
+    share = (base[:, None] + half * (DATA + 2 * np.arange(1, size))) % step / step
+    mixed = (share * (1 - share)).astype(np.float32) * strength[:, None]
+    ones = over > 0
+    out = over.copy()
+    out[:, :-1] += mixed * ones[:, 1:]  # the next bit starts with its pulse
+    out[:, 1:] -= mixed * ~ones[:, :-1]  # the one before ended with it
+    return out
+
+
+def _by_level(h, half: int, step: int, at: np.ndarray, known: np.ndarray) -> list[Frame]:
     found: list[Frame] = []
     places = half * (DATA + 2 * np.arange(112))
     for i in range(0, len(at), 8192):
@@ -191,6 +231,8 @@ def frames(
         base = (base[:, None] + np.array([0, -1, 1])).reshape(-1)
         base = base[base >= 0]
         over = h[base[:, None] + places] - h[base[:, None] + places + half]
+        strength = PULSE_LEVEL * np.abs(over[:, :56]).mean(1) * step / half
+        over = _unmixed(over, base, half, step, strength)
         bits = (over > 0).astype(np.uint8)
         kind = bits[:, :5] @ np.array([16, 8, 4, 2, 1], np.uint8)
         for size, rows in (
@@ -199,7 +241,78 @@ def frames(
         ):
             if len(rows):
                 found += _checked(h, half, base[rows], over[rows, :size], kind[rows], known)
-    return _once(found, FRAME * half // 2)
+    return found
+
+
+class _Chips:
+    """Half microseconds of a signal with their phase, from the running sum of its samples."""
+
+    def __init__(self, iq: np.ndarray, half: int, step: int):
+        self.iq, self.step = iq.astype(np.complex64), step
+        before = np.concatenate([[0], np.cumsum(iq, dtype=np.complex128)[:-1]])
+        self.before = before.astype(np.complex64)
+        ticks = np.arange(step)[:, None] + half * np.arange(FRAME + 1)
+        self.sample = ticks // step
+        self.part = (ticks % step / step).astype(np.float32)
+
+    def __call__(self, base: np.ndarray, count: int) -> np.ndarray:
+        """The sum of the samples in each of the first `count` ones from tick `base` on."""
+        phase = base % self.step
+        at = (base // self.step)[:, None] + self.sample[phase, : count + 1]
+        edge = self.iq[at]
+        edge *= self.part[phase, : count + 1]
+        edge += self.before[at]
+        return edge[:, 1:] - edge[:, :-1]
+
+
+def _turned(chips: np.ndarray, turn: np.ndarray) -> np.ndarray:
+    """Without a carrier's turn, given in radians each half microsecond."""
+    angle = turn.astype(np.float32)[:, None] * np.arange(chips.shape[1], dtype=np.float32)
+    return chips * np.exp(-1j * angle).astype(np.complex64)
+
+
+def _carriers(chips: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """The rows with a carrier, and its turn."""
+    fft, keywords = backend()
+    size = 2 * chips.shape[1]
+    parts = chips.view(np.float32)
+    power = np.einsum("ij,ij->i", parts, parts)
+    line = np.abs(fft.fft(chips, size, axis=1, **keywords))
+    best, each = line.argmax(1), np.arange(len(line))
+    rows = np.flatnonzero(line[each, best] ** 2 > LINE * power)
+    best = best[rows]
+    low, top, high = line[rows, best - 1], line[rows, best], line[rows, (best + 1) % size]
+    between = 0.5 * (low - high) / np.minimum(low - 2 * top + high, -1e-12)
+    return rows, 2 * np.pi / size * (best + between)
+
+
+def _by_phase(iq, h, half: int, step: int, at: np.ndarray, known: np.ndarray) -> list[Frame]:
+    found: list[Frame] = []
+    chips = _Chips(iq, half, step)
+    for i in range(0, len(at), 2048):
+        base = at[i : i + 2048]
+        rows, turn = _carriers(chips(base, SHORTEST))
+        base = (base[rows, None] + MOMENTS).reshape(-1)
+        turn = turn.repeat(len(MOMENTS))[base >= 0]
+        base = base[base >= 0]
+        if not len(base):
+            continue
+        frame = _turned(chips(base, FRAME), turn)
+        for size, kinds in ((56, SHORT), (112, LONG)):
+            part = frame[:, : DATA + 2 * size]
+            middle = part.shape[1] // 2  # its two halves tell how much turn is left
+            rest = part[:, middle:].sum(1) * part[:, :middle].sum(1).conj()
+            part = _turned(part, np.angle(rest) / middle)
+            line = part.sum(1)
+            strength = np.abs(line)
+            along = (part * (line.conj() / np.maximum(strength, 1e-12))[:, None]).real
+            over = along[:, DATA::2] - along[:, DATA + 1 :: 2]
+            strength = strength / ((len(PULSES) + size) * half / step)
+            over = _unmixed(over, base, half, step, strength)
+            kind = (over[:, :5] > 0) @ np.array([16, 8, 4, 2, 1])
+            if len(rows := np.flatnonzero(np.isin(kind, kinds))):
+                found += _checked(h, half, base[rows], over[rows], kind[rows], known)
+    return found
 
 
 def _repairs(over: np.ndarray, rest: np.ndarray) -> list[tuple[int, ...]]:
@@ -257,36 +370,24 @@ def _once(found: list[Frame], near: int) -> list[Frame]:
     return out
 
 
-def levels(iq: np.ndarray) -> np.ndarray:
-    """The size of each sample, without the constant part a radio adds."""
-    if not len(iq):
-        return np.empty(0, np.float32)
-    mean = iq.mean()
-    re, im = iq.real - np.float32(mean.real), iq.imag - np.float32(mean.imag)
-    re *= re
-    im *= im
-    re += im
-    return np.sqrt(re, out=re)
-
-
 class Receiver:
     """Feed blocks of complex samples; get the frames, each once, with its time."""
 
     def __init__(self, rate: int):
         self.rate, self.step = int(rate), grid_step(int(rate))
         self._keep = math.ceil(FRAME * PULSE * rate) + 8  # a frame may start in the last samples
-        self._rest = np.empty(0, np.float32)
+        self._rest = np.empty(0, np.complex64)
         self._taken = 0  # samples before self._rest
 
     def feed(self, iq: np.ndarray, known: Iterable[int] = ()) -> list[tuple[float, Frame]]:
-        level = np.concatenate([self._rest, levels(iq)])
-        done = len(level) - self._keep
+        iq = np.concatenate([self._rest, iq])
+        done = len(iq) - self._keep
         if done <= 0:
-            self._rest = level
+            self._rest = iq
             return []
-        found = frames(level, self.rate, known, end=done * self.step)
+        found = frames(iq, self.rate, known, end=done * self.step)
         out = [((self._taken + f.tick / self.step) / self.rate, f) for f in found]
-        self._rest, self._taken = level[done:].copy(), self._taken + done
+        self._rest, self._taken = iq[done:].copy(), self._taken + done
         return out
 
 
