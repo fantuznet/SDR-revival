@@ -15,11 +15,12 @@ A schedule decides with `decode:`
 
     decode: false             # only record
     decode: {keep: heard}     # the usual: a recording without any signal is deleted
-    decode: {keep: full}      # keep every recording
+    decode: {keep: full}      # keep recordings without a signal too
     decode: {keep: none}      # delete every recording once it is decoded
 
-Recordings go by the rules of the clean-up panel (recordings.py): not in their first
-15 minutes, never one that somebody kept or annotated.
+After IQ_RETENTION_DAYS (/etc/sdr-box.conf, 14 days) the others go as well. All by the
+rules of the clean-up panel (recordings.py): not in their first 15 minutes, never one
+that somebody kept or annotated.
 """
 
 from __future__ import annotations

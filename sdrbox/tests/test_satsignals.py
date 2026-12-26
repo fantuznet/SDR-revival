@@ -383,3 +383,33 @@ def test_command_line(heard, orbit, tmp_path, monkeypatch, capsys):
     # Not of the list: it must be a weather satellite, or have a pipeline.
     assert main([*argv, "--satellite", "NOSUCH"]) == 2
     assert "pipeline" in capsys.readouterr().out
+
+
+def test_recordings_do_not_fill_the_disk(decoder, tmp_path, monkeypatch):
+    """After IQ_RETENTION_DAYS they go, as the ones that record-iq.sh made do."""
+    monkeypatch.setattr(satpictures, "_keep_days", lambda: 14)
+    now = datetime.now(UTC).replace(microsecond=0)
+
+    def add(days, name, **more):
+        start = now - timedelta(days=days)
+        silence = np.zeros(1000, np.complex64)
+        meta = record(tmp_path / "recordings" / name, silence, start, 437.6e6, name)
+        old = start.timestamp()
+        for path in (meta, meta.with_suffix(".sigmf-data")):
+            os.utime(path, (old, old))
+        note = decoder.add(meta, {"keep": "heard"}, name, kind="signals", **more)
+        satpictures._write(decoder.folder(note["id"]), {**note, "state": "done", "drop": False})
+        return meta
+
+    fresh = add(13, "rs40s", schedule="amateur")
+    old = add(15, "rs57s", schedule="amateur")
+    by_hand = add(16, "iss")  # somebody's own recording
+    marked = add(17, "xi-v", schedule="amateur")
+    doc = json.loads(marked.read_text())
+    doc["annotations"] = [{"core:sample_start": 0, "core:label": "mine"}]
+    marked.write_text(json.dumps(doc))
+    os.utime(marked, (time.time() - 9e5, time.time() - 9e5))
+    decoder.tidy()
+    assert [m.is_file() for m in (fresh, old, by_hand, marked)] == [True, False, True, True]
+    notes = {n["satellite"]: n for n in decoder.passes()}
+    assert notes["rs57s"]["saved"] and notes["xi-v"]["stays"]

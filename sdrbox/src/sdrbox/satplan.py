@@ -579,7 +579,7 @@ def make_extension(args, config, manager):
 def _notes(data: Path | None) -> list[dict]:
     from .satpictures import Decoder
 
-    return Decoder(data).passes(200) if data else []
+    return Decoder(data).passes(300) if data else []
 
 
 def add_serve_args(parser) -> None:

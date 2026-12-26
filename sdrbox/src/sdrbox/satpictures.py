@@ -78,13 +78,15 @@ RUNNING = (WAITING, REDUCING, DECODING)
 REDUCE_S = 30 * 60
 DECODE_S = 30 * 60
 MAX_WAITING = 20  # passes in the queue; more than a day of them
-MAX_PASSES = 50  # shown
+MAX_PASSES = 100  # shown
 MAX_PICTURES = 40  # of one pass
 MAX_PICTURE_BYTES = 64 << 20
 MAX_SCAN = 2000  # folders looked at
 MAX_NOTE = 64 << 10  # bytes read of a pass.json
 LOG_TAIL = 32 << 10
 TIDY_S = 60.0
+TIDY_ALL_S = 3600.0  # every pass, not only the newest ones
+KEEP_DAYS = 14  # recordings of amateur satellites, when /etc/sdr-box.conf says nothing
 START_SLACK = timedelta(minutes=2)
 INSTALL = "SatDump is not installed (component more-decoders)"
 
@@ -147,6 +149,23 @@ def satdump() -> str | None:
 
 def gr_satellites() -> str | None:
     return shutil.which("gr_satellites")
+
+
+def _keep_days() -> int:
+    from .wear import conf_value
+
+    try:
+        return max(1, int(conf_value("IQ_RETENTION_DAYS", str(KEEP_DAYS))))
+    except (OSError, ValueError):
+        return KEEP_DAYS
+
+
+def _brief(note: dict) -> dict:
+    """A note without what no list shows."""
+    links = note.get("downlinks")
+    if not links:
+        return note
+    return {**note, "downlinks": [{k: v for k, v in d.items() if k != "levels"} for d in links]}
 
 
 def _files(note: dict | None) -> str:
@@ -277,6 +296,7 @@ class Decoder:
         self._stopped = threading.Event()
         self._lock = threading.Lock()
         self._told: set[str] = set()  # passes whose full recording could not go
+        self._tidied = 0.0  # when every pass was looked at
 
     # -- what is there -----------------------------------------------------
     def folder(self, rid: str) -> Path:
@@ -501,14 +521,20 @@ class Decoder:
 
     def tidy(self, now: float | None = None) -> None:
         """Delete what the passes do not need any more: the full recording of one with
-        `keep: reduced`, and that of an amateur satellite where nothing was heard."""
+        `keep: reduced`, and that of an amateur satellite where nothing was heard or
+        that is older than IQ_RETENTION_DAYS (a dozen a day would fill the disk)."""
         now = time.time() if now is None else now
-        for note in self.passes():
+        everything = time.monotonic() - self._tidied >= TIDY_ALL_S or not self._tidied
+        if everything:
+            self._tidied = time.monotonic()
+        oldest = f"{datetime.fromtimestamp(now, UTC) - timedelta(days=_keep_days()):%Y%m%dT%H%M%SZ}"
+        for note in self.passes(MAX_SCAN if everything else MAX_PASSES):
             drop = note.get("kind") == "signals"
             full = note.get("recording" if drop else "full")
             if not full or note.get("state") not in ((DONE, EMPTY) if drop else (DONE,)):
                 continue
-            if drop and not note.get("drop"):
+            old = note.get("schedule") and note["id"] < oldest and "drop" in note
+            if drop and not (note.get("drop") or (old and not note.get("stays"))):
                 continue
             path = self.data / full
             parts = Path(full).parts
@@ -532,7 +558,8 @@ class Decoder:
                         note["drop"] = False
                 elif plan["skipped"]["protected"]:
                     note["full"] = None  # kept or annotated by somebody
-                    note["drop"] = False
+                    if drop:
+                        note.update(drop=False, stays=True)
             except (OSError, RecordingsError) as exc:
                 if note["id"] not in self._told:  # once, not every minute
                     self._told.add(note["id"])
@@ -688,7 +715,7 @@ def make_extension(args, config, manager):
                     "satdump": self.decoder.program() is not None,
                     "schedules": self._schedules(),
                     "active": self.worker.active,
-                    "passes": self.decoder.passes(),
+                    "passes": [_brief(n) for n in self.decoder.passes()],
                 }
 
             @app.get("/api/satpictures/{rid}/{number}")
@@ -785,7 +812,9 @@ def _signals(args, decoder: Decoder, meta: Path, satellite: str | None) -> dict 
     from . import satcatalog, satsignals
 
     try:
-        conf = cfg.load(getattr(args, "config", None))
+        path = Path(getattr(args, "config", None) or cfg.DEFAULT_PATH)
+        # A PC without stations still gets to know which satellite is meant.
+        conf = cfg.load(path) if path.exists() else cfg.parse({})
         work = satsignals.by_hand(conf, meta, satellite, args.tle_file)
     except (cfg.ConfigError, satcatalog.CatalogError) as exc:
         raise PictureError(str(exc)) from None
