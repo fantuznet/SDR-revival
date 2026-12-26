@@ -62,7 +62,8 @@ qualification records: antenna, gain and firmware were not noted.
 | Weather satellite pictures (Meteor-M2-4) | SatDump | Airspy R2 | 1,680 frames from a pass up to 29°, decoded by hand, and 2,483 from one up to 88°, decoded by itself; 19 pictures each ([satellite-pictures.md](satellite-pictures.md)) |
 
 These experiments ran on the radios and found nothing yet: `gps-tof`,
-`faraday` and `meteors`. Ships (AIS), WSPR and weather balloons have no real
+`faraday` and `meteors`. Ships (AIS), WSPR, weather balloons and
+[amateur satellites](amateur-satellites.md#how-well-the-decoders-work) have no real
 reception on record.
 
 ## Hardware snapshot

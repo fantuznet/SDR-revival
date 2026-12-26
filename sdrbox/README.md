@@ -163,7 +163,8 @@ sudo systemctl edit sdrbox   # [Service] ExecStart= then ExecStart=/opt/sdr-box/
 | `sdrbox messages search [words] [--kind --station --box --all-boxes --since --until]` | Search stored decodes (`--json`, `--csv`) |
 | `sdrbox messages stats` | Stored decodes per kind and station |
 | `sdrbox schedule list [--hours 24]` | Upcoming scheduled runs and satellite passes, conflicts resolved |
-| `sdrbox satpictures [list]`, `sdrbox satpictures decode RECORDING` | Decoded weather satellite passes; decode a recording with SatDump ([docs/satellite-pictures.md](../docs/satellite-pictures.md)) |
+| `sdrbox satpictures [list]`, `sdrbox satpictures decode RECORDING` | Decoded satellite passes; decode a recording of a weather satellite with SatDump ([docs/satellite-pictures.md](../docs/satellite-pictures.md)), of an amateur satellite with sdrdsp |
+| `sdrbox satplan [--hours 24] [--all]` | Passes of amateur satellites and the ISS that are worth recording, with the reasons ([docs/amateur-satellites.md](../docs/amateur-satellites.md)) |
 | `sdrbox setup` | Detect the radios and write a stations file, or [add new radios to the one you have](#running-setup-again) |
 | `sdrbox doctor [-o FILE \| --stdout]` | Read-only diagnostic report of the whole box, to attach to an issue |
 | `sdrbox token [--file]` | Create the dashboard login token (`/etc/sdrbox/token`) |
@@ -342,6 +343,9 @@ schedules:
   `20261210T103643Z_airspy_137.9000MHz_meteor-m2-3.sigmf-data`.
   Meteor passes are then decoded with SatDump, if it is installed; `decode:`
   changes or stops that ([satellite-pictures.md](../docs/satellite-pictures.md)).
+  `satellites: amateur` records the most promising passes of some thirty amateur
+  satellites and the ISS, tunes the station for each and decodes it afterwards
+  ([amateur-satellites.md](../docs/amateur-satellites.md)).
   Satellites are found by name (`METEOR-M2-3`, `METEOR-M2-4`, `ISS`) or
   NORAD number. NOAA 15, 18 and 19 were switched off in 2025.
 - Pass prediction needs `pip install 'sdrbox[sat]'` (the small `sgp4`
@@ -420,8 +424,9 @@ Deployment boundaries and remote-access guidance are in
 
 ## Not done yet
 
-- Of the satellites, only Meteor-M2-3 and M2-4 are decoded after a pass. Others need a
-  SatDump pipeline by name (`decode:` in the schedule).
+- Of the weather satellites, only Meteor-M2-3 and M2-4 are decoded by themselves. Others
+  need a SatDump pipeline by name (`decode:` in the schedule). Decoding
+  [amateur satellites](../docs/amateur-satellites.md) has not been tried on a real pass.
 - AIS NMEA sentences (`!AIVDM`) are not decoded; use a decoder that prints
   JSON, such as AIS-catcher.
 - Physical qualification is in progress. Initial Debian 13 runs cover parts of

@@ -23,7 +23,7 @@ the demo website is this page fed a recording of
 | --- | --- | --- |
 | **Overview** | `/` | Receivers (each radio's card and menu), Stations, Health, Decoded (newest decodes), [GNSS-SDR](gps.md#one-run-from-overview), Schedule, Automation ([recovery, rules, alerts](maintenance.md#recovery-stations-come-back-by-themselves)), OpenWebRX+ bridge |
 | **Guide** | `/guide` | [Goals and the steps to each](guide.md): Goals, Steps |
-| **Decoders** | `/decode` | Message log, Pagers, [TETRA networks](tetra.md#dashboard), [DMR networks](dmr.md#dashboard), [Networks across radios](network-watch.md), [Satellite pictures](#satellite-pictures-panel), Sensors |
+| **Decoders** | `/decode` | Message log, Pagers, [TETRA networks](tetra.md#dashboard), [DMR networks](dmr.md#dashboard), [Networks across radios](network-watch.md), [Satellites worth recording](#satellites-worth-recording-panel), [Satellite pictures](#satellite-pictures-panel), Sensors |
 | **Tracking** | `/track` | ADS-B receivers, GPS, TDOA (direction finding and hunting), Gadgets (signal hunter, bestiary), Tracks (senders over time and their links), Fox hunt ([tracks.md](tracks.md)), [GPS interference](#gps-interference-panel) |
 | **Spectrum & RF** | `/spectrum` | Live spectrum, RF map, Antenna survey, [3D reception map](reception-3d.md), [FM stations](#fm-stations-panel), Gain & sensitivity, Calibration, [Clock reference](clock-reference.md) |
 | **Ham radio** | `/ham` | Ham info (space weather, bands), WSPR and APRS, Callsign log |
@@ -401,6 +401,7 @@ for a radio), which also works on its own:
 python3 -m sdrdsp spectrum --simulate --freq 144.8M --rate 2.4M --frames 20
 python3 -m sdrdsp spectrum --source rtlsdr:serial=00000001 --freq 433.92M --gain 30
 python3 -m sdrdsp spectrum --source file:/srv/sdr/recordings/aprs.sigmf-meta --loop
+python3 -m sdrdsp spectrum --source rtlsdr:serial=00000001 --freq 145.25M --near 145.5M:100k
 ```
 
 The JSON stream opens with `start` (frequency, sample rate, bins, target
@@ -418,6 +419,10 @@ reported lost samples since the start, and after a loss `lost_s`,
 `lost_first_t` and `lost_last_t`: how many seconds of signal are missing, and
 when the first and the last loss came, on the clock of the row's `t`. No FFT
 goes across a gap.
+
+With `--near FREQ:SPAN` a row has no picture but the exact levels around one
+signal, from all samples (up to 3 million a second), for a level meter: the
+[Point page](pointing.md) and the Fox hunt panel use it.
 
 ### Comparing noise measurements
 
@@ -676,14 +681,26 @@ radio covers yet. DMR channels carry their number and how its frequency was foun
 radios are divided, the bands, the commands and the limits:
 [network-watch.md](network-watch.md).
 
+## Satellites worth recording panel
+
+The **Satellites worth recording** panel (Decoders page) lists the passes of amateur
+satellites and the ISS in the next 24 hours: when, how high, on which frequency, what is
+sent, one to three stars and the reasons for them. Passes that a schedule will record
+are marked. **Record** adds a pass and **Leave out** drops one, and **Undo** takes either
+back. These buttons need a schedule with `satellites: amateur`; without one the panel is
+a list to look at. How passes are rated and how to switch the recording on:
+[amateur-satellites.md](amateur-satellites.md).
+
 ## Satellite pictures panel
 
-The **Satellite pictures** panel (Decoders page) lists the weather satellite passes
-that were recorded and decoded afterwards, with the highest elevation, the frames
-SatDump recovered and the result. **Show** opens a pass; the menu above the picture
-holds all of its pictures, and a click on it opens the full size. **Decode again**
-repeats a pass that gave no picture. What is needed, the settings and the files:
-[satellite-pictures.md](satellite-pictures.md).
+The **Satellite pictures** panel (Decoders page) lists the satellite passes that were
+recorded and decoded afterwards, with the highest elevation and the result. **Show**
+opens a pass. For a weather satellite the menu above the picture holds all of its
+pictures, and a click on it opens the full size. For an amateur satellite there are its
+pictures, packets and Morse text, and how strong the signal was. **Decode again** repeats
+a pass that gave nothing. What is needed, the settings and the files:
+[satellite-pictures.md](satellite-pictures.md) for the weather satellites and
+[amateur-satellites.md](amateur-satellites.md#what-happens-after-a-pass) for the others.
 
 ## FM stations panel
 
@@ -1363,7 +1380,7 @@ behind a proxy that decodes `%2F`. A call has at most 20 characters.
 | `DELETE /api/stations/{name}` | delete a station |
 | `GET /api/auth`, `POST /api/login`, `POST /api/logout` | login state, log in with `{"token": ...}`, log out |
 | `GET /api/spectrum/sources` | radios (free or why not, default tuning, their stations and bands) and recordings for the live spectrum |
-| `GET /api/spectrum/stream?source=device:{name}&freq=&rate=&bins=&fps=&gain=&average=` | server-sent events `start`, `row`, `end`, `error` ([live spectrum](#live-spectrum)); `source=capture:{id}` plays a recording. `bins` is a power of two up to 16384; `gain` is `auto` or -20 to 130 dB; `average` is 1 to 32 FFTs per row (default 4). `start` carries `units` (`dBFS`), `enbw_bins`, `gain` and `average`. A radio's `row` carries `overflows` and what was [lost](#lost-samples) |
+| `GET /api/spectrum/stream?source=device:{name}&freq=&rate=&bins=&fps=&gain=&average=&near=` | server-sent events `start`, `row`, `end`, `error` ([live spectrum](#live-spectrum)); `source=capture:{id}` plays a recording. `bins` is a power of two up to 16384; `gain` is `auto` or -20 to 130 dB; `average` is 1 to 32 FFTs per row (default 4). `near=FREQ:SPAN` (Hz, a span of 10 kHz to 1 MHz) asks for the levels around one signal instead of a picture, from all samples up to 3 million a second: a `row` then has `near: {hz, step, mean, peak}` in 1/100 dB (`peak`: the strongest 8 ms), `noise`, `noise_peak`, `full_scale` (the share of overdriven samples) and `at`, the time in the middle of its samples. `start` carries `units` (`dBFS`), `enbw_bins`, `gain` and `average`. A radio's `row` carries `overflows` and what was [lost](#lost-samples) |
 | `GET /api/spectrum` | the views running now, their pages and rows, and for a radio `overflows`, `lost_s`, `lost_since` and `lost_last` ([lost samples](monitoring.md#lost-samples)) |
 | `GET /api/gain`; `POST /api/gain/tune`, `/pin`, `/unpin`, `/forget`, `/policy`, `/cancel` | gain stages, stored settings per radio and band, tuning, pins and the auto-tune policy ([gain](gain.md)) |
 | `GET /api/calibration` | clock history and drift per radio, antenna ranking ([calibration](calibration.md)) |
@@ -1380,6 +1397,7 @@ behind a proxy that decodes `%2F`. A call has at most 20 characters.
 | `POST /api/invent/{name}/demo` / `run` | an invention's demo `{"seed": 1}`, or a run on a data-folder file `{"path": ..., "set": {...}}` |
 | `GET /api/pagers`, `GET /api/pagers/files` | latest POCSAG pages, most-paged RICs, radios that can listen; recordings to decode ([Pagers panel](#pagers-panel)) |
 | `POST /api/pagers/start` / `decode` / `demo` | listen on a radio `{"device", "freq", "modes"}`, decode a data-folder recording `{"path", "freq", "baud", "decoders"}`, the self-test |
+| `GET /api/satplan?hours=24` (1 to 48), `POST /api/satplan/choose` | passes of amateur satellites, rated, with reasons; record one or leave it out: `{"satellite", "start", "record": true}`, `false`, or `null` for neither ([Satellites worth recording panel](#satellites-worth-recording-panel)) |
 | `GET /api/satpictures`, `GET /api/satpictures/{id}/{number}`, `POST /api/satpictures/{id}/decode` | decoded satellite passes and what is being decoded now; one picture (PNG); decode a pass again ([Satellite pictures panel](#satellite-pictures-panel)) |
 | `GET /api/adsb/compare`, `POST /api/adsb/compare/reset` | ADS-B receivers compared, state of the merged readsb and the map, ports; start the comparison again ([ADS-B receivers panel](#ads-b-receivers-panel)) |
 | `POST /api/hamwx/downlinks/{norad}` | [SatNOGS downlinks](ham-info.md#satellite-downlinks) for a satellite on the current pass list |

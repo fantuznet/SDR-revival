@@ -5,42 +5,94 @@ window.sdrboxMeter = (() => {
   const OFFSET = 250e3;  // tune beside the signal: no DC spike on it
   const MAX_AGE_MS = 1500;  // a level older than this says nothing: ten rows a second are asked for
   const BINS = 2048;
+  const FULL = 0.001;  // share of samples at the converter's limit: the level is too low by then
+
+  const mean = (cents, a, b) => { let p = 0; for (let i = a; i <= b; i++) p += 10 ** (cents[i] / 1000); return 10 * Math.log10(p / (b - a + 1)); };
 
   // One row's level: the mean power (dB) of the bins `width` Hz around `freq`,
-  // and the noise beside it, the median of all other bins.
+  // and the noise, the median of the bins beside it. `peak` and `noisePeak` are
+  // the same for the strongest 8 ms of the row, `hot` says that the radio is
+  // overdriven. Null when the channel is not in the row.
   function measure(head, row, freq, width) {
+    if (row.near) {
+      const {hz, step, mean: all, peak} = row.near;
+      const a = Math.round((freq - width / 2 - hz) / step), b = Math.max(a, Math.round((freq + width / 2 - hz) / step));
+      if (a < 0 || b >= all.length) return null;
+      return {level: mean(all, a, b), noise: row.noise, peak: mean(peak, a, b), noisePeak: row.noise_peak,
+        hot: row.full_scale > FULL};
+    }
+    // A row of the ordinary live spectrum (the recorded demo): a picture in 256 steps.
     const bytes = Uint8Array.from(atob(row.data), (c) => c.charCodeAt(0));
-    const n = bytes.length, lo = head.frequency - head.sample_rate / 2, hz = head.sample_rate / n;
-    let a = Math.floor((freq - width / 2 - lo) / hz), b = Math.ceil((freq + width / 2 - lo) / hz);
+    const n = bytes.length, lo = head.frequency - head.sample_rate / 2, step = head.sample_rate / n;
+    let a = Math.floor((freq - width / 2 - lo) / step), b = Math.ceil((freq + width / 2 - lo) / step);
     a = Math.max(0, a); b = Math.min(n - 1, Math.max(a, b));
     const db = (v) => row.min_db + v / 255 * (row.max_db - row.min_db);
     let p = 0;
     for (let i = a; i <= b; i++) p += 10 ** (db(bytes[i]) / 10);
     const rest = new Uint8Array(n - (b - a + 1));
     rest.set(bytes.subarray(0, a)); rest.set(bytes.subarray(b + 1), a);
+    if (!rest.length) return null;
     rest.sort();
-    return {level: 10 * Math.log10(p / (b - a + 1)), noise: rest.length ? db(rest[rest.length >> 1]) : null};
+    const level = 10 * Math.log10(p / (b - a + 1)), noise = db(rest[rest.length >> 1]);
+    return {level, noise, peak: level, noisePeak: noise, hot: row.peak_dbfs > -6};
   }
 
-  // Listen to `radio` beside `freq` (Hz). `on` has:
-  //   start(head)      a stream began (again): older levels no longer count
-  //   row(row, head)   ten times a second
-  //   lost()           the connection broke, the browser tries again
-  //   over()           the stream ended, for good
-  //   why(text, bad)   ... and the reason, which may take a moment to find out
-  function listen({radio, freq, gain}, on, api) {
-    const q = new URLSearchParams({source: "device:" + radio, freq: String(Math.round(freq + OFFSET)), bins: String(BINS), fps: "10"});
+  // The strongest signal in the rows' span: its middle (Hz) and how far it is
+  // over the noise. rows: the last second or so, so that a pause does not hide it.
+  function strongest(rows) {
+    const near = rows.map((r) => r.near).filter(Boolean);
+    if (!near.length) return null;
+    const {hz, step} = near[0], n = near[0].mean.length;
+    const top = Array.from({length: n}, (_, i) => Math.max(...near.map((r) => r.mean[i]))), noise = Math.max(...rows.map((r) => r.noise));
+    const best = top.indexOf(Math.max(...top)), over = top[best] / 100 - noise;
+    // Its middle: the centre of what is within 15 dB of the top, side by side.
+    let a = best, b = best, power = 0, moment = 0;
+    const floor = Math.max(top[best] - 1500, noise * 100 + 300);
+    for (let gap = 0; a > 0 && gap < 2; ) { gap = top[a - 1] < floor ? gap + 1 : 0; a--; }
+    for (let gap = 0; b < n - 1 && gap < 2; ) { gap = top[b + 1] < floor ? gap + 1 : 0; b++; }
+    for (let i = a; i <= b; i++) { if (top[i] < floor) continue; const p = 10 ** (top[i] / 1000); power += p; moment += p * i; }
+    return {freq: hz + step * (moment / power), over};
+  }
+
+  // Rows come over a radio link in bunches, late by a different time each. Their
+  // own clock (`at`, the middle of the samples) says when they were measured:
+  // the row that was least late sets the two clocks against each other.
+  function clock() {
+    let ahead = null, last = 0;
+    return (row, now) => {
+      const at = row.at ?? row.t;
+      if (at === undefined) return now;
+      const late = now - at * 1000;
+      // The box's clock and this one drift apart by less than half a millisecond a second.
+      ahead = ahead === null ? late : Math.min(late, ahead + (now - last) * 5e-4);
+      last = now;
+      return at * 1000 + ahead;
+    };
+  }
+
+  // Listen to `radio` beside `freq` (Hz), `width` wide. `on` has:
+  //   start(head)           a stream began (again): older levels no longer count
+  //   row(row, head, when)  ten times a second; when: performance.now() as it was measured
+  //   lost()                the connection broke, the browser tries again
+  //   over()                the stream ended, for good
+  //   why(text, bad)        ... and the reason, which may take a moment to find out
+  function listen({radio, freq, gain, width = 12500}, on, api) {
+    // Room for a signal that is off by some kHz, and for the shift of a satellite.
+    const span = Math.min(480e3, Math.max(100e3, 2 * width + 2 * 2.7e-5 * freq));
+    const q = new URLSearchParams({source: "device:" + radio, freq: String(Math.round(freq + OFFSET)), bins: String(BINS), fps: "10",
+      near: `${Math.round(freq)}:${Math.round(span)}`});
     if (gain !== undefined) q.set("gain", String(gain));
     const url = "/api/spectrum/stream?" + q;
     const es = new EventSource(url);
-    let head = null, open = true;
+    let head = null, open = true, when = clock();
     const close = () => { open = false; head = null; es.close(); };
     es.addEventListener("start", (e) => {
       if (!open) return;
       head = JSON.parse(e.data);
+      when = clock();
       on.start(head);
     });
-    es.addEventListener("row", (e) => { if (open && head) on.row(JSON.parse(e.data), head); });
+    es.addEventListener("row", (e) => { if (open && head) { const row = JSON.parse(e.data); on.row(row, head, when(row, performance.now())); } });
     es.addEventListener("end", (e) => {
       if (!open) return;
       close();
@@ -85,5 +137,5 @@ window.sdrboxMeter = (() => {
     };
   }
 
-  return {OFFSET, MAX_AGE_MS, measure, listen, tone};
+  return {OFFSET, MAX_AGE_MS, measure, strongest, clock, listen, tone};
 })();

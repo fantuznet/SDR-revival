@@ -6,6 +6,7 @@ its rows to every open page as server-sent events:
 
     GET /api/spectrum/sources                    radios and recordings to show
     GET /api/spectrum/stream?source=device:rtl&freq=144.8M&rate=2.4M
+    GET /api/spectrum/stream?source=device:rtl&freq=145.75M&near=145.5M:100k
     GET /api/spectrum/stream?source=capture:<id>
     GET /api/spectrum                            what runs now
 
@@ -14,6 +15,10 @@ few seconds after the last page closes. A radio's view takes the device's
 lease ("spectrum view"), so nothing else opens it meanwhile, and gives way
 at once when a station starts on that radio (or `Free` is pressed): the
 station always wins and the page says why the view stopped.
+
+With near=FREQ:SPAN the rows are those of a signal meter (`sdrdsp spectrum
+--near`): the levels around one frequency, from every sample the radio sends,
+and no picture. The Fox hunt panel and the Point page use it.
 
 A row of a radio carries what the radio lost so far (sdrdsp's streamloss.py):
 `overflows`, and after a loss `lost_s`, `lost_first_t` and `lost_last_t`. The
@@ -72,6 +77,7 @@ SHORTWAVE = {
 }
 AVERAGE = (1, 32)  # FFTs averaged per row. A radio needs average * bins / rate seconds.
 DEFAULT_AVERAGE = 4
+NEAR_SPAN = (10e3, 1e6)  # Hz a signal meter may look at around its frequency
 GAIN_DB = (-20.0, 130.0)  # covers every driver's overall gain; NaN and inf refused
 MAX_FEEDS = 4  # a Pi 3 copes with this many at 10 rows/s
 MAX_VIEWERS = 16  # bound per-page queues even when every page shares one feed
@@ -529,6 +535,17 @@ class SpectrumExtension(Extension):
         common = ["--bins", str(bins), "--fps", f"{fps:g}"]
         if average != DEFAULT_AVERAGE:
             common += ["--average", str(average)]
+        if q.get("near"):  # a signal meter's rows: one channel, from every sample
+            at, _, span = str(q["near"]).partition(":")
+            try:
+                around, wide = float(parse_freq(at)), float(parse_hz(span))
+            except (TypeError, ValueError) as exc:
+                raise SpectrumError(f"near: FREQ:SPAN, for example 145.5M:100k ({exc})") from None
+            if not NEAR_SPAN[0] <= wide <= NEAR_SPAN[1]:
+                raise SpectrumError(
+                    f"near: the span must be {NEAR_SPAN[0] / 1e3:g} to {NEAR_SPAN[1] / 1e3:g} kHz"
+                )
+            common += ["--near", f"{around:.0f}:{wide:.0f}"]
         kind, _, ref = source.partition(":")
         if kind == "capture":
             c = self.catalog.get(ref)
@@ -546,6 +563,10 @@ class SpectrumExtension(Extension):
             raise SpectrumError(f"device {ref!r}: {r.problem or 'not connected'}", 409)
         driver = dev.driver
         dfreq, drate = self._device_defaults(ref, driver)
+        if q.get("near") and driver != "airspy":
+            # A station may run wide or very narrow; a meter needs neither. An Airspy
+            # knows only its own rates, which the station has right.
+            drate = DEFAULT_RATE.get(driver, drate)
         try:
             freq = float(parse_freq(q["freq"])) if q.get("freq") else dfreq
             rate = float(parse_hz(q["rate"])) if q.get("rate") else drate

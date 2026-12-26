@@ -26,6 +26,8 @@ it goes after a pass that gave a picture, by the rules of the clean-up panel
     POST /api/satpictures/{id}/decode      once more
     sdrbox satpictures [list]
     sdrbox satpictures decode RECORDING --satellite METEOR-M2-4
+
+Passes of amateur satellites go the same way, with other decoders: satsignals.py.
 """
 
 from __future__ import annotations
@@ -66,7 +68,7 @@ FOLLOWED = {"meteor_m2-x_lrpt": 72_000, "meteor_m2-x_lrpt_80k": 80_000}
 HOLD = ["--costas_max_offset", "1"]
 IN_NAME = re.compile(r"meteor-?m-?2-([34])(?!\d)", re.IGNORECASE)
 KEEP = ("full", "reduced")
-ID = re.compile(r"^\d{8}T\d{6}Z_[a-z0-9][a-z0-9-]{0,60}$")
+ID = re.compile(r"^\d{8}T\d{6}Z_[a-z0-9][a-z0-9-]{0,60}\Z")
 STAMP = re.compile(r"^(\d{8}T\d{6}Z)_")
 SUFFIX = ".sigmf-meta"
 CADU = 1024  # bytes of one frame in SatDump's .cadu file
@@ -76,13 +78,15 @@ RUNNING = (WAITING, REDUCING, DECODING)
 REDUCE_S = 30 * 60
 DECODE_S = 30 * 60
 MAX_WAITING = 20  # passes in the queue; more than a day of them
-MAX_PASSES = 50  # shown
+MAX_PASSES = 100  # shown
 MAX_PICTURES = 40  # of one pass
 MAX_PICTURE_BYTES = 64 << 20
 MAX_SCAN = 2000  # folders looked at
 MAX_NOTE = 64 << 10  # bytes read of a pass.json
 LOG_TAIL = 32 << 10
 TIDY_S = 60.0
+TIDY_ALL_S = 3600.0  # every pass, not only the newest ones
+KEEP_DAYS = 14  # recordings of amateur satellites, when /etc/sdr-box.conf says nothing
 START_SLACK = timedelta(minutes=2)
 INSTALL = "SatDump is not installed (component more-decoders)"
 
@@ -141,6 +145,32 @@ def slug(text: str) -> str:
 
 def satdump() -> str | None:
     return shutil.which("satdump")
+
+
+def gr_satellites() -> str | None:
+    return shutil.which("gr_satellites")
+
+
+def _keep_days() -> int:
+    from .wear import conf_value
+
+    try:
+        return max(1, int(conf_value("IQ_RETENTION_DAYS", str(KEEP_DAYS))))
+    except (OSError, ValueError):
+        return KEEP_DAYS
+
+
+def _brief(note: dict) -> dict:
+    """A note without what no list shows."""
+    links = note.get("downlinks")
+    if not links:
+        return note
+    return {**note, "downlinks": [{k: v for k, v in d.items() if k != "levels"} for d in links]}
+
+
+def _files(note: dict | None) -> str:
+    """The folder of a pass with its pictures."""
+    return "signals" if (note or {}).get("kind") == "signals" else "satdump"
 
 
 def _read(path: Path) -> dict | None:
@@ -209,9 +239,9 @@ def find_recording(
     """The .sigmf-meta a pass left: the longest one that began during it."""
     start, end = start.astimezone(UTC), end.astimezone(UTC)
     days = {f"{t:%Y-%m-%d}" for t in (start, end)}
-    # record-iq.sh sorts by day, sdrdsp by the name the job runs under: the label.
+    # record-iq.sh sorts by day; `sdrdsp record` by the name the run was given.
     folders = [data / "iq" / d for d in sorted(days)]
-    folders += [data / "recordings" / name for name in (station, label)]
+    folders += [data / "recordings" / name for name in dict.fromkeys((label, station))]
     best: tuple[int, Path] | None = None
     for folder in folders:
         with contextlib.suppress(OSError):
@@ -254,16 +284,19 @@ class Decoder:
         python: str | None = None,
         sdrdsp_dir: str | os.PathLike | None = None,
         program: Callable[[], str | None] = satdump,
+        gr_satellites: Callable[[], str | None] = gr_satellites,
     ):
         self.data = Path(data)
         self.root = self.data / FOLDER
         self.python = python or default_python()
         self.sdrdsp_dir = str(sdrdsp_dir or default_repo_dir())
         self.program = program
+        self.gr_satellites = gr_satellites
         self._proc: subprocess.Popen | None = None
         self._stopped = threading.Event()
         self._lock = threading.Lock()
         self._told: set[str] = set()  # passes whose full recording could not go
+        self._tidied = 0.0  # when every pass was looked at
 
     # -- what is there -----------------------------------------------------
     def folder(self, rid: str) -> Path:
@@ -274,17 +307,17 @@ class Decoder:
     def note(self, rid: str) -> dict | None:
         return _read(self.folder(rid) / "pass.json")
 
-    def passes(self, limit: int = MAX_PASSES) -> list[dict]:
-        """Newest first. The names begin with the time."""
+    def _names(self) -> list[str]:
         try:
             with os.scandir(self.root) as it:
-                names = [
-                    e.name for e in it if ID.fullmatch(e.name) and e.is_dir(follow_symlinks=False)
-                ]
+                return [e.name for e in it if ID.match(e.name) and e.is_dir(follow_symlinks=False)]
         except OSError:
             return []
+
+    def passes(self, limit: int = MAX_PASSES) -> list[dict]:
+        """Newest first. The names begin with the time."""
         out = []
-        for name in sorted(names, reverse=True)[:MAX_SCAN]:
+        for name in sorted(self._names(), reverse=True)[:MAX_SCAN]:
             if note := _read(self.root / name / "pass.json"):
                 out.append(note)
                 if len(out) >= limit:
@@ -293,11 +326,15 @@ class Decoder:
 
     def picture(self, rid: str, number: int) -> Path:
         """The path of a picture, from the pass's own list only."""
-        note = self.note(rid)
+        # Of the names that are there, not the one that was asked for.
+        name = next((n for n in self._names() if n == rid), None)
+        if name is None:
+            raise PictureError("no such pass")
+        note = _read(self.root / name / "pass.json")
         listed = (note or {}).get("pictures") or []
         if not 0 <= number < len(listed):
             raise PictureError("no such picture")
-        base = (self.folder(rid) / "satdump").resolve()
+        base = (self.root / name / _files(note)).resolve()
         path = (base / str(listed[number]["file"])).resolve()
         if not path.is_relative_to(base) or path.suffix != ".png" or not path.is_file():
             raise PictureError("no such picture")
@@ -306,13 +343,24 @@ class Decoder:
         return path
 
     # -- a new pass ----------------------------------------------------------
-    def add(self, meta: Path, how: Decode, satellite: str | None = None, **more: Any) -> dict:
-        """Note a pass that waits for its decoding, and return the note."""
+    def add(
+        self,
+        meta: Path,
+        how: Decode | dict,
+        satellite: str | None = None,
+        extra: dict[str, str] | None = None,
+        **more: Any,
+    ) -> dict:
+        """Note a pass that waits for its decoding, and return the note. `extra` are
+        files the decoding needs."""
         meta = Path(os.path.abspath(meta))
         _, _, at = describe(meta)
-        rid = f"{at:%Y%m%dT%H%M%SZ}_{slug(satellite or how.pipeline)}"
+        how = how if isinstance(how, dict) else asdict(how)
+        rid = f"{at:%Y%m%dT%H%M%SZ}_{slug(satellite or how['pipeline'])}"
         folder = self.folder(rid)
         folder.mkdir(parents=True, exist_ok=True)
+        for name, text in (extra or {}).items():
+            (folder / name).write_text(text + "\n", encoding="utf-8")
         with contextlib.suppress(ValueError):
             meta = meta.relative_to(self.data.absolute())
         note = {
@@ -321,7 +369,7 @@ class Decoder:
             "time": at.isoformat(timespec="seconds"),
             **more,
             "recording": meta.as_posix(),
-            "how": asdict(how),
+            "how": how,
             "state": WAITING,
             "frames": None,
             "pictures": [],
@@ -357,11 +405,10 @@ class Decoder:
                 self._proc = subprocess.Popen(cmd, **options)
                 return self._proc
 
-        path = os.environ.get("PYTHONPATH")
-        env = {
-            **os.environ,
-            "PYTHONPATH": self.sdrdsp_dir + (os.pathsep + path if path else ""),
-        }
+        env = dict(os.environ)
+        if argv[0] == self.python:
+            path = env.get("PYTHONPATH")
+            env["PYTHONPATH"] = self.sdrdsp_dir + (os.pathsep + path if path else "")
         if not os.access(os.path.expanduser("~"), os.W_OK):
             env["HOME"] = str(self.root / ".home")  # SatDump keeps settings and orbits there
         try:
@@ -401,7 +448,12 @@ class Decoder:
             _write(folder, note)
 
         try:
-            self._decode(note, folder, step)
+            if note.get("kind") == "signals":
+                from . import satsignals
+
+                satsignals.decode(self, note, folder, step)
+            else:
+                self._decode(note, folder, step)
         except (PictureError, OSError, KeyError, TypeError) as exc:
             if self._stopped.is_set():  # starts again with the service
                 step(WAITING)
@@ -410,7 +462,8 @@ class Decoder:
         finally:
             for name in (".reduced.sigmf-data", ".reduced.sigmf-meta", ".reduced.sigmf-data.part"):
                 (folder / name).unlink(missing_ok=True)
-            shutil.rmtree(folder / ".satdump", ignore_errors=True)
+            for name in (".satdump", ".signals"):
+                shutil.rmtree(folder / name, ignore_errors=True)
         note["took_s"] = round(time.monotonic() - began)
         _write(folder, note)
         return note
@@ -473,11 +526,21 @@ class Decoder:
         return new.as_posix()
 
     def tidy(self, now: float | None = None) -> None:
-        """Delete full recordings whose pass asked for `keep: reduced`."""
+        """Delete what the passes do not need any more: the full recording of one with
+        `keep: reduced`, and that of an amateur satellite where nothing was heard or
+        that is older than IQ_RETENTION_DAYS (a dozen a day would fill the disk)."""
         now = time.time() if now is None else now
-        for note in self.passes():
-            full = note.get("full")
-            if not full or note.get("state") != DONE:
+        everything = time.monotonic() - self._tidied >= TIDY_ALL_S or not self._tidied
+        if everything:
+            self._tidied = time.monotonic()
+        oldest = f"{datetime.fromtimestamp(now, UTC) - timedelta(days=_keep_days()):%Y%m%dT%H%M%SZ}"
+        for note in self.passes(MAX_SCAN if everything else MAX_PASSES):
+            drop = note.get("kind") == "signals"
+            full = note.get("recording" if drop else "full")
+            if not full or note.get("state") not in ((DONE, EMPTY, FAILED) if drop else (DONE,)):
+                continue
+            old = note.get("schedule") and note["id"] < oldest
+            if drop and not (note.get("drop") or (old and not note.get("stays"))):
                 continue
             path = self.data / full
             parts = Path(full).parts
@@ -487,7 +550,7 @@ class Decoder:
             with contextlib.suppress(OSError):
                 if now - max(path.stat().st_mtime, data.stat().st_mtime) < MIN_AGE_S:
                     continue
-            if not self.recording(note).is_file():
+            if not drop and not self.recording(note).is_file():
                 continue  # the small one is gone: this is the only copy
             rel = "/".join(parts[1:]).removesuffix(SUFFIX)
             store = Recordings(self.data)
@@ -498,8 +561,11 @@ class Decoder:
                     got = store.delete(plan["token"], **choice)
                     if got["deleted"]:
                         note["saved"] = got["freed_bytes"]
+                        note["drop"] = False
                 elif plan["skipped"]["protected"]:
                     note["full"] = None  # kept or annotated by somebody
+                    if drop:
+                        note.update(drop=False, stays=True)
             except (OSError, RecordingsError) as exc:
                 if note["id"] not in self._told:  # once, not every minute
                     self._told.add(note["id"])
@@ -568,14 +634,14 @@ class Worker:
             if meta is None:
                 log.warning("%s: no recording of %s found", run.schedule, run.satellite)
                 return
-            note = self.decoder.add(
-                meta,
-                how,
-                run.satellite,
-                schedule=run.schedule,
-                max_elevation=run.max_elevation,
-                northbound=run.northbound,
-            )
+            more = {"schedule": run.schedule, "max_elevation": run.max_elevation}
+            if isinstance(how, Decode):
+                north = run.northbound
+                note = self.decoder.add(meta, how, run.satellite, northbound=north, **more)
+            else:
+                from . import satsignals
+
+                note = satsignals.add(self.decoder, meta, how, **more)
         else:
             note = self.decoder.note(what)
             if note is None:
@@ -617,7 +683,13 @@ def make_extension(args, config, manager):
             s = sch.by_name.get(run.schedule) if sch else None
             if s is None or not run.satellite or not run.label:
                 return
-            if how := parse(s.decode, run.satellite):
+            if s.tune:
+                from . import satsignals
+
+                how = satsignals.job(sch, s, run)
+            else:
+                how = parse(s.decode, run.satellite)
+            if how:
                 self.worker.put("pass", (run, how))
 
         def start(self):
@@ -635,7 +707,9 @@ def make_extension(args, config, manager):
             return [
                 s.name
                 for s in (sch.schedules if sch else [])
-                if s.enabled and any(parse(s.decode, sat) for sat in s.satellites)
+                if s.enabled
+                and s.decode is not False
+                and (s.tune or any(parse(s.decode, sat) for sat in s.satellites))
             ]
 
         def routes(self, app):
@@ -648,7 +722,7 @@ def make_extension(args, config, manager):
                     "satdump": self.decoder.program() is not None,
                     "schedules": self._schedules(),
                     "active": self.worker.active,
-                    "passes": self.decoder.passes(),
+                    "passes": [_brief(n) for n in self.decoder.passes()],
                 }
 
             @app.get("/api/satpictures/{rid}/{number}")
@@ -671,7 +745,7 @@ def make_extension(args, config, manager):
                     raise HTTPException(409, "this pass is being decoded")
                 if not self.decoder.recording(note).is_file():
                     raise HTTPException(409, "the recording is gone")
-                if self.decoder.program() is None:
+                if note.get("kind") != "signals" and self.decoder.program() is None:
                     raise HTTPException(409, INSTALL)
                 note["state"] = WAITING
                 _write(self.decoder.folder(rid), note)
@@ -684,15 +758,18 @@ def make_extension(args, config, manager):
 
 # -- command line --------------------------------------------------------------
 def add_commands(sub) -> None:
-    p = sub.add_parser("satpictures", help="pictures from recorded weather satellite passes")
+    p = sub.add_parser(
+        "satpictures", help="pictures, packets and beacons from recorded satellite passes"
+    )
     ssub = p.add_subparsers(dest="satpictures_command")
     ls = ssub.add_parser("list", help="decoded passes, newest first")
-    d = ssub.add_parser("decode", help="decode a recording with SatDump")
+    d = ssub.add_parser("decode", help="decode a recording of a satellite")
     d.add_argument("recording", help="the recording's .sigmf-meta file")
     d.add_argument("--satellite", help="name of the satellite (else from the file name)")
     d.add_argument("--pipeline", help="SatDump pipeline (known for Meteor-M2-3 and M2-4)")
     d.add_argument("--freq", help="the channel, if it is not the recording's centre")
     d.add_argument("--width", default="120k", help="width of the channel (default 120k)")
+    d.add_argument("--tle-file", help="amateur satellites: orbital elements instead of CelesTrak")
     for q in (p, ls, d):
         q.add_argument("--data", help="data folder (default: SDR_DATA)")
     p.set_defaults(func=cmd_list)
@@ -707,6 +784,10 @@ def _data(args) -> Path:
 
 
 def summary(note: dict) -> str:
+    if note.get("kind") == "signals":
+        from . import satsignals
+
+        return satsignals.summary(note)
     n = note.get("frames")
     seen = "" if n is None else f"{n} frame{'' if n == 1 else 's'}"
     if note["state"] == DONE:
@@ -732,6 +813,21 @@ def cmd_list(args, out) -> int:
     return 0
 
 
+def _signals(args, decoder: Decoder, meta: Path, satellite: str | None) -> dict | None:
+    """The note of a recording of an amateur satellite, None if it is none."""
+    from . import config as cfg
+    from . import satcatalog, satsignals
+
+    try:
+        path = Path(getattr(args, "config", None) or cfg.DEFAULT_PATH)
+        # A PC without stations still gets to know which satellite is meant.
+        conf = cfg.load(path) if path.exists() else cfg.parse({})
+        work = satsignals.by_hand(conf, meta, satellite, args.tle_file)
+    except (cfg.ConfigError, satcatalog.CatalogError) as exc:
+        raise PictureError(str(exc)) from None
+    return satsignals.add(decoder, meta, work) if work else None
+
+
 def cmd_decode(args, out) -> int:
     meta = Path(args.recording)
     if meta.name.endswith(".sigmf-data"):
@@ -742,10 +838,15 @@ def cmd_decode(args, out) -> int:
     options = {"pipeline": args.pipeline, "freq": args.freq, "width": args.width}
     decoder = Decoder(_data(args))
     try:
-        if not satellite and not args.pipeline:
-            raise PictureError("name the satellite (--satellite) or a SatDump pipeline")
-        how = parse({k: v for k, v in options.items() if v}, satellite or "")
-        note = decoder.decode(decoder.add(meta, how, satellite))
+        note = None
+        if not args.pipeline and not (satellite and pipeline_for(satellite)):
+            note = _signals(args, decoder, meta, satellite)
+        if note is None:
+            if not satellite and not args.pipeline:
+                raise PictureError("name the satellite (--satellite) or a SatDump pipeline")
+            how = parse({k: v for k, v in options.items() if v}, satellite or "")
+            note = decoder.add(meta, how, satellite)
+        note = decoder.decode(note)
     except KeyboardInterrupt:
         decoder.stop()
         return 130

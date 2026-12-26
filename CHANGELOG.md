@@ -27,10 +27,35 @@ cut one: [docs/releasing.md](docs/releasing.md).
   - **Pattern** draws the level all around while the antenna turns once, and gives the
     bearing, the beam width and the front to back ratio. Sweeps are kept and compared
   - **Satellite** shows direction, height, distance and Doppler shift through a pass
-  - `sdrbox pointing` lists the sweeps and prints a pass
+  - **Check** compares your readings with directions that are known, and turns them into a
+    compass correction and an honest ± for new bearings
+  - `sdrbox pointing` lists the sweeps and the checks, and prints a pass
+
+  It is built for precision outdoors:
+  - the level comes from every sample of the radio, up to 3 million a second, with the time it
+    was measured, and counts for the direction the antenna had at that time
+  - the needle follows the phone's gyroscope, and the compass only says where north is. A whole
+    turn takes out what the metal of the antenna does to the compass
+  - the bearing of a sweep is the direction around which the pattern mirrors best. In simulated
+    sweeps with fading and a compass 10° off that is 2° wrong, where the middle of the 3 dB
+    points is 8° wrong
+  - signals with pauses, signals beside the channel and an overdriven radio are recognised
+  - bearings, sweeps and checks wait in the phone when the box is out of reach
 
   Tested on simulated radios with a made-up antenna. The check with a real one is
   [#414](https://github.com/fantuznet/SDR-revival/issues/414).
+- **Amateur satellites and the ISS, by themselves.** A schedule with `satellites: amateur`
+  records the most promising passes of some thirty satellites, tunes the station for each
+  and decodes it afterwards: pictures (SSTV), packets at 1200 and 9600 baud, and Morse
+  beacons, with the Doppler shift taken off. Recordings without a signal are deleted. It is
+  off until you switch it on. Tested on made-up signals and published recordings, not on a
+  real pass yet ([docs/amateur-satellites.md](docs/amateur-satellites.md),
+  [issue 422](https://github.com/fantuznet/SDR-revival/issues/422)).
+- **Satellites worth recording**, a panel on the Decoders page, and `sdrbox satplan`: the
+  passes of the next 24 hours with stars and the reasons for them, from the reports of
+  radio amateurs to AMSAT, what is sent, how high the pass climbs and what this box read
+  before. Record a pass or leave it out with a click.
+- **`sdrdsp downlink`** decodes any SigMF recording of a satellite pass.
 - **Fox hunt bearings on the traffic map**: a line for each, as wide as it is unsure, where they
   cross, and the area around it. `/map?hunt=NAME` opens on one hunt.
 - **DMR channel numbers get their frequencies.** A Tier III site names channels by number
@@ -60,6 +85,10 @@ cut one: [docs/releasing.md](docs/releasing.md).
 - **The fox hunt finds a better crossing.** A bearing is off by an angle, so the box now gives one
   taken nearby more weight than one from far away, and heeds how sure each one is (`accuracy`,
   new in readings and exports). It also gives the area that holds the fox 95 % of the time.
+  From four bearings on it leaves out those that do not fit the others, a reflection for example,
+  and it says where the next bearing would help most.
+- **Live spectrum streams can carry the exact levels around one signal** (`near=FREQ:SPAN`,
+  `sdrdsp spectrum --near`), measured from all samples. The Fox hunt panel's meter uses them too.
 - **Windows: aircraft from weaker signals.** `sdrdsp adsb` repairs up to three wrong bits,
   chosen among those it was least sure of, and reads each message at three moments. On
   made-up signals it reads 314 of 400 messages at 11 dB over the noise, where it read 129
@@ -78,6 +107,8 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 ### Fixed
 
+- **A pass that `sdrdsp record` recorded is found and decoded.** The box only looked where
+  the `run: recorder` stations write, so such a schedule for Meteor gave no picture.
 - **Pictures of a satellite on its way north are no longer upside down** on the Decoders
   page. The files stay as SatDump wrote them
   ([issue 406](https://github.com/fantuznet/SDR-revival/issues/406)).
