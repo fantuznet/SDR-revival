@@ -247,6 +247,23 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 ### Fixed
 
+- **Windows: closing the live spectrum frees the radio.** Only a helper program was
+  ended, sdrdsp behind it kept receiving, and every station then said that the
+  radio was held. sdrdsp is now started without that helper, also for the transmit
+  page, replays and `sdrbox bench`. Found with a real RTL-SDR.
+- **Windows: APRS packets show up at once.** Dire Wolf kept its text until 4 KB had
+  come together, so on a quiet channel a packet came hours late, or never when the
+  station was stopped before
+  ([docs/windows.md](docs/windows.md#samples-for-the-decoders)).
+- **USB errors are not reported as 0 where nobody counts them.** Without a kernel log,
+  as on Windows, `/api/status` says `null` and `/metrics` leaves the counter out.
+- **APRS stations no longer open network ports.** Dire Wolf offers its frames on
+  ports 8000 and 8001 to everyone who reaches the computer unless told not to.
+  sdrbox does not use them, so they are off now, on Linux too.
+- **Windows Firewall no longer asks about AIS-catcher and Dire Wolf.** The ship map
+  is only for the PC itself there, like the dashboard.
+- **Windows: APRS works in a long folder.** Dire Wolf cut the path of its settings
+  file after 99 letters and did not start.
 - **Windows: a station can be stopped again.** rtl_433 takes the Ctrl-Break that
   stops a station as "next frequency". It kept the radio, so the station stayed
   in "stopping" and no other could start, and it went on after Ctrl-C in the dashboard's

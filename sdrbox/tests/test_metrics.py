@@ -135,7 +135,10 @@ def test_render_prometheus_text(client, tmp_path):
     assert 'sdrbox_stream_overflows_total{station="adsb"} 1' in text
     assert 'sdrbox_station_up{station="adsb",device="rtl-v3",run="decoder"} 1' in text
     assert "sdrbox_temperature_celsius 63" in text
-    assert "sdrbox_disk_free_bytes{" in text and "sdrbox_usb_errors_total 0" in text
+    assert "sdrbox_disk_free_bytes{" in text
+    assert "sdrbox_usb_errors_total" not in text  # no kernel log here: nobody counts them
+    e.kernel_cmd = ["journalctl"]
+    assert "sdrbox_usb_errors_total 0" in e.render() and e.status()["usb_errors"] == 0
     assert text.count("# TYPE sdrbox_station_up gauge") == 1
     if sys.platform.startswith("linux"):
         assert 'sdrbox_job_cpu_seconds_total{station="adsb"}' in text
@@ -216,7 +219,7 @@ def test_endpoint_status_and_auth(client, tmp_path):
         assert r.status_code == 200 and r.headers["content-type"].startswith("text/plain")
         assert "sdrbox_device_present" in r.text
         st = c.get("/api/status", headers={"Authorization": "Bearer s3cret"}).json()
-        assert st["metrics"]["usb_errors"] == 0
+        assert st["metrics"]["usb_errors"] is None  # no kernel log to read
 
 
 def test_make_extension_options(client, monkeypatch):

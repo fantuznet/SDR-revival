@@ -603,8 +603,9 @@ def test_real_radio_command_line_and_lease(tmp_path, sdrdsp_env):
     a = c.arm({**GOOD, "device": "blade", "gain": -12, "mode": "aprs", "packets": 2}, "x")
     c.fire({"arm_id": a["arm_id"], "confirm": "HB9GUS"}, "x")
     argv = procs[0].argv
-    assert argv[0] == "env" and argv[1].startswith("PYTHONPATH=")  # the checkout, like jobs
-    argv = argv[2:]
+    if not oscompat.WINDOWS:  # there Python itself is started, see oscompat.direct
+        assert argv[0] == "env" and argv[1].startswith("PYTHONPATH=")  # the checkout, like jobs
+        argv = argv[2:]
     assert argv[1:4] == ["-m", "sdrdsp", "tx-test"]
     assert argv[4].startswith("bladerf:serial=") and argv[5:7] == ["432500000", "aprs"]
     for flag in ("--dummy-load", "--no-guard"):
