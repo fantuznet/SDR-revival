@@ -1387,7 +1387,7 @@
     groundBox("Reading the terrain around the antenna…");
     let note = "";
     try {
-      const r = await api(`/api/reception/land?${new URLSearchParams({height: data.antenna_m, other: up, ...(old ? {relief: false} : {})})}`);
+      const r = await api(`/api/reception/land?${new URLSearchParams({height: Math.max(0.5, Math.min(200, data.antenna_m)), other: up, ...(old ? {relief: false} : {})})}`);
       if (landAsked !== key) return;
       if (r.ok) {
         const got = await r.json();
