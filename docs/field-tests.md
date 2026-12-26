@@ -76,7 +76,7 @@ receiver, TETRA and DMR).
 
 <!-- field tests: begin -->
 
-Compared with the issues on 2026-12-26: 36 of 244 points proven.
+Compared with the issues on 2026-12-26: 36 of 259 points proven.
 
 ### The computer and its radios
 
@@ -226,6 +226,37 @@ It takes an Airspy R2 on a 10 MHz clock, and a station that runs on it.
 - [ ] With “USB resets” switched on, the box brings the station back by itself after a minute without the 10 MHz.
 - [ ] The radio is on a hub whose power the box can switch.
 - [ ] Radios that stood idle for an hour still open and stream: the box's question every 10 seconds does not disturb them.
+
+#### Station check-up: noise, steady carriers and a leaking 10 MHz clock
+
+[Issue 453](https://github.com/fantuznet/sdr-revival/issues/453) · 0 of 8 proven · RTL-SDR, Airspy R2 / Mini or HackRF One · [how it works](station-health.md)
+
+It takes an antenna, and for some points the 10 MHz clock with its cables.
+
+It only receives, and one check takes about half a minute.
+
+- [ ] A check at 1090 MHz runs through on an RTL-SDR, and two checks one after the other give the same noise within about 1 dB.
+- [ ] The panel says that carriers sit on the multiples of 10 MHz when the GPS clock leaks. They are weaker with a short shielded USB cable, and gone when the clock has no power.
+- [ ] On an Airspy that runs from the 10 MHz the panel says that this alone proves nothing. Then again without the 10 MHz cable, after its USB cable was unplugged and plugged in.
+- [ ] A check at 145 MHz and one at 433.5 MHz on a HackRF One.
+- [ ] A switching supply near the antenna, on and off at 145 MHz: the noise or new lines show it.
+- [ ] With the antenna taken off, the lines marked “outside” go away and those marked “radio” stay.
+- [ ] A station pauses for a check from the panel, and goes on afterwards.
+- [ ] How long a check takes on a Raspberry Pi, and how much memory.
+
+#### Radio planner: a radio changes hands
+
+[Issue 451](https://github.com/fantuznet/sdr-revival/issues/451) · 0 of 7 proven · RTL-SDR, Airspy R2 / Mini, HackRF One or bladeRF x115 · [how it works](unattended-stations.md)
+
+It takes a station on the radio, a schedule for the same radio, and for one point a second box.
+
+- [ ] A program of your own gets the Airspy from its station for five minutes. The station and OpenWebRX+ come back after it.
+- [ ] A program that took a radio without booking it is named, with a warning when a run is planned.
+- [ ] A radio unplugged during a planned run and plugged in after a minute: the run says why it waits, and records the rest.
+- [ ] A station started from another box while this one records: the question comes up there, and “Leave it” leaves the recording whole.
+- [ ] A network watch starts on the free radios, and the one that records joins after its run.
+- [ ] A satellite pass from start to picture on the Airspy, with the planner at work.
+- [ ] How long the change takes on each radio, after OpenWebRX+ and after a decoder.
 
 #### Receiving with the graphics card
 
