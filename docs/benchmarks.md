@@ -319,18 +319,35 @@ timed during each run. The guard divides throughput by that index and
 multiplies CPU cost by it. A failing check runs the benchmarks once more.
 The better result for each metric counts.
 
-For the 8, 16 and 32 channel **software Vulkan** benchmarks on a matching
-machine profile, the guard uses the baseline index for both columns. The
-index cancels when comparing results, preserving the recorded units and
-the 60% throughput floor and 180% per-channel CPU ceiling. The reason is
-visible in [#250](https://github.com/fantuznet/SDR-revival/issues/250).
-On the same commit, two Ubuntu x86-64 runners processed 32 channels at
-10.4 and 9.34 MS/s. The single-core indices were 5.15 and 7.17, so using
-each run's index exaggerated the throughput difference.
+The 8, 16 and 32 channel **software Vulkan** benchmarks (lavapipe, in
+place of a GPU) follow neither that index nor any other number of the run.
+Per unit of the index, Ubuntu's lavapipe is 1.5 times as fast on a Xeon
+6975P-C as on an EPYC 7763. One baseline for every runner therefore failed
+unchanged code on the slower ones
+([#345](https://github.com/fantuznet/SDR-revival/issues/345)), and dividing
+by the index would as well. So `software_vulkan` in the baseline file has
+one row per processor model, not scaled by anything, with the median over
+the runs named in it. A run is compared with the row of its own processor;
+the 60% throughput floor and the 180% ceiling for CPU per channel are the
+same as before. A processor that has no row yet is held to the slowest one
+that has, per unit of the index, and the job summary says so.
+
+The rows come from the logs of 290 quick runs between 24 and 26 December
+2026, in which the Vulkan path did not change. Replayed through the guard,
+those runs give:
+
+| Software Vulkan rows | One baseline for all | Per processor | Processor not recorded |
+| --- | --- | --- | --- |
+| Unchanged code, runs that fail | 4 | 0 | 0 |
+| A fifth slower, within the limit | 74 | 3 | 4 |
+| Half the speed | 282 | 290 | 233 |
+
+With the rows taken only from the earlier half of the runs, none of the
+later 145 fails on unchanged code and all of them do at half the speed.
 
 CPU benchmarks and hardware GPU measurements keep their normal scaling.
 When a runner borrows a baseline from another CPU feature level or VOLK
-profile, all speeds and costs still use each run's own index. The job
+profile, those speeds and costs still use each run's own index. The job
 summary identifies the comparison and shows the baseline entry for reuse.
 
 When a change makes something faster, or a number moves on purpose (a new
@@ -342,7 +359,11 @@ download the `perf-*` artifacts and run
 sdrbox perf baseline perf-*.json --baseline perf/baselines.json
 ```
 
-which keeps each number at its worst over the reports given. Push runs on
+which keeps each number at its worst over the reports given, and the
+software Vulkan ones at their median per processor. Rows of processors that
+are not among the reports stay as they are. After a change that makes the
+Vulkan path faster, or a new Mesa in the distribution, give it reports from
+several runs, so that most processors get a new row. Push runs on
 `main` and the weekly run do the full amount of work: they are checked
 against `-full` entries when there are any and only report otherwise.
 

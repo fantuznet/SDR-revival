@@ -21,9 +21,18 @@ runner is not read as a slower change. sdrdsp results with `realtime_x` and
 no guard of their own get one: realtime_x may drop 40 % after that scaling,
 cpu_per_channel may rise 80 %.
 
-Software Vulkan uses the same index on both sides of a like-for-like
-comparison. This compares raw performance while keeping the units of
-existing baselines. Cross-profile comparisons still adjust for the CPU.
+Software Vulkan (lavapipe, what CI has instead of a GPU) follows neither that
+index nor any other number of the run: per unit of it, one processor of
+GitHub's runners is 1.5 times as fast as another. So its numbers are kept
+unscaled, one row per processor model, and a run is held to the row of its
+own processor:
+
+    "software_vulkan": {"amd-epyc-9v74-80-core-processor": {
+        "cpu": ..., "speed_index": ..., "runs": ..., "metrics": {...}}}
+
+A processor without a row is held to the slowest recorded one per unit of the
+speed index: a much slower change still fails there, an unknown processor
+does not. An entry from before these rows counts as one for its own `cpu`.
 
 A guarded number with no baseline yet is listed as new (not a failure); a
 baselined number that disappears, or whose benchmark is skipped or broken,
@@ -35,6 +44,7 @@ from __future__ import annotations
 
 import json
 import re
+import statistics
 import sys
 from collections.abc import Iterable, Sequence
 from datetime import UTC, datetime
@@ -111,22 +121,30 @@ def _software_vulkan(result: dict) -> bool:
     return isinstance(note, str) and note.startswith("GPU: ") and note.endswith(" (cpu)")
 
 
-def _reference_index(entry: dict | None) -> float | None:
-    index = (entry or {}).get("speed_index")
-    if isinstance(index, int | float) and not isinstance(index, bool) and 0 < index < float("inf"):
-        return index
+def _index(value: object) -> float | None:
+    """A usable machine speed index, or None."""
+    if isinstance(value, int | float) and not isinstance(value, bool) and 0 < value < float("inf"):
+        return float(value)
     return None
 
 
-def metrics(report: dict, *, vulkan_index: float | None = None) -> dict[str, dict]:
-    """Every guarded number of a report: id -> {value, unit, guard} (value
-    already scaled by the speed index where the guard says norm). Broken or
-    skipped benchmarks map to {"missing": reason}."""
-    index = (report.get("sdrdsp") or {}).get("speed_index") or 0
+def _run_index(report: dict) -> float | None:
+    return _index((report.get("sdrdsp") or {}).get("speed_index"))
+
+
+def _cpu(report: dict) -> str:
+    return str((report.get("host") or {}).get("cpu") or "unknown")
+
+
+def metrics(report: dict) -> dict[str, dict]:
+    """Every guarded number of a report: id -> {value, unit, guard}, already
+    scaled by the speed index where the guard says norm. Software Vulkan
+    numbers stay as measured and carry "software": True. Broken or skipped
+    benchmarks map to {"missing": reason}."""
+    index = _run_index(report)
     out: dict[str, dict] = {}
     for r in report.get("results", []):
-        # Lavapipe throughput does not track the single-core FFT speed index.
-        speed = vulkan_index if vulkan_index and _software_vulkan(r) else index
+        software = _software_vulkan(r)
         guards = guards_of(r)
         if r.get("skipped") or r.get("error"):
             # Its numbers are gone; any baseline of this benchmark then fails.
@@ -140,20 +158,78 @@ def metrics(report: dict, *, vulkan_index: float | None = None) -> dict[str, dic
                 continue
             value = float(value)
             unit = r.get("unit", "") if field == "value" else FIELD_UNITS.get(field, "")
-            if g.get("norm") and speed:
-                value = value / speed if g["kind"] == "min" else value * speed
+            if g.get("norm") and index and not software:
+                value = value / index if g["kind"] == "min" else value * index
                 unit += " ÷ speed" if g["kind"] == "min" else " × speed"
             out[metric_id(r, field)] = {"value": value, "unit": unit, "guard": g}
+            if software and g.get("norm"):
+                out[metric_id(r, field)]["software"] = True
     return out
 
 
-def best(
-    reports: Sequence[dict], base: dict[str, dict], *, vulkan_index: float | None = None
-) -> dict[str, dict]:
+def _software_rows(entry: dict | None, ids: set[str]) -> dict[str, dict]:
+    """The entry's software Vulkan rows by processor. `ids` are the software
+    Vulkan numbers of the run: an older entry has them, scaled by its speed
+    index, among its other metrics."""
+    entry = entry or {}
+    rows = dict(entry.get("software_vulkan") or {})
+    index = _index(entry.get("speed_index"))
+    old = {k: v for k, v in entry.get("metrics", {}).items() if k in ids}
+    if old and _slug(entry.get("cpu")) not in rows:
+        raw = {}
+        for k, v in old.items():
+            value, unit = v["value"], str(v.get("unit", ""))
+            if index and unit.endswith(" ÷ speed"):
+                value, unit = value * index, unit.removesuffix(" ÷ speed")
+            elif index and unit.endswith(" × speed"):
+                value, unit = value / index, unit.removesuffix(" × speed")
+            raw[k] = {"value": value, "unit": unit}
+        rows[_slug(entry.get("cpu"))] = {
+            "cpu": entry.get("cpu"),
+            "speed_index": index,
+            "metrics": raw,
+        }
+    return rows
+
+
+def _software_base(
+    rows: dict[str, dict], reports: Sequence[dict], now: dict[str, dict]
+) -> tuple[dict[str, dict], str]:
+    """What this run's software Vulkan numbers are compared with, and how."""
+    if not rows:
+        return {}, ""
+    cpu = _cpu(reports[0])
+    own = rows.get(_slug(cpu))
+    if own is not None:
+        runs = own.get("runs")
+        return dict(own["metrics"]), (
+            f"Software Vulkan rows are compared with {'the median of ' if runs else ''}"
+            f"{f'{runs} runs' if runs else 'a run'} on the same processor, {cpu}, unscaled."
+        )
+    # The yardstick wobbles too: its lowest reading of these runs counts.
+    index = min((i for r in reports if (i := _run_index(r))), default=None)
+    base: dict[str, dict] = {}
+    for row in rows.values():
+        theirs = _index(row.get("speed_index"))
+        scale = index / theirs if index and theirs else 1.0
+        for k, v in row["metrics"].items():
+            upper = now.get(k, {}).get("guard", {}).get("kind") == "max"
+            value = v["value"] / scale if upper else v["value"] * scale
+            have = base.get(k)
+            if have is None or (value > have["value"] if upper else value < have["value"]):
+                base[k] = {"value": value, "unit": v.get("unit", "")}
+    return base, (
+        f"No software Vulkan row for {cpu} yet: those numbers are held to the slowest of "
+        f"{len(rows)} recorded processor(s), scaled by the speed index. Record this one too "
+        "to compare like with like."
+    )
+
+
+def best(reports: Sequence[dict], base: dict[str, dict]) -> dict[str, dict]:
     """The best value of each number over several runs of the same commit."""
     merged: dict[str, dict] = {}
     for rep in reports:
-        for k, m in metrics(rep, vulkan_index=vulkan_index).items():
+        for k, m in metrics(rep).items():
             have = merged.get(k)
             if have is None or "missing" in have:
                 merged[k] = m
@@ -194,13 +270,24 @@ def _fmt(v: float) -> str:
     return f"{v:,.0f}" if a >= 1000 else f"{v:.1f}" if a >= 10 else f"{v:.3g}"
 
 
-def check(
-    reports: Sequence[dict], entry: dict | None, *, same_profile: bool = True
-) -> tuple[bool, list[dict]]:
+def _compared_with(
+    reports: Sequence[dict], entry: dict | None
+) -> tuple[dict[str, dict], dict[str, dict], str]:
+    """(baseline numbers for this machine, the run's best numbers, how the
+    software Vulkan ones were compared)."""
+    base = dict((entry or {}).get("metrics", {}))
+    now = best(reports, base)
+    ids = {k for k, m in now.items() if m.get("software")}
+    rows = _software_rows(entry, ids)
+    software, how = _software_base(rows, reports, now)
+    # The same benchmark on a real GPU is another number, not a missing one.
+    software = {k: v for k, v in software.items() if k in ids or k not in now}
+    return {k: v for k, v in base.items() if k not in ids} | software, now, how
+
+
+def check(reports: Sequence[dict], entry: dict | None) -> tuple[bool, list[dict]]:
     """Compare; rows of {id, status, baseline, now, low, high, unit, delta}."""
-    base = (entry or {}).get("metrics", {})
-    index = _reference_index(entry) if same_profile else None
-    now = best(reports, base, vulkan_index=index)
+    base, now, _ = _compared_with(reports, entry)
     gone = {k: m["missing"] for k, m in now.items() if "missing" in m}
     rows = []
     for k in sorted(set(base) | set(now)):
@@ -287,15 +374,52 @@ def markdown(rows: Iterable[dict], key: str, entry: dict | None, report: dict) -
     return "\n".join(lines) + "\n"
 
 
-def make_entry(reports: Sequence[dict], commit: str | None = None) -> dict:
-    """A baseline entry from one or more runs (each number at its worst over
-    the runs, so normal runner noise stays inside the tolerance)."""
-    speeds = [(r.get("sdrdsp") or {}).get("speed_index") for r in reports]
-    index = min((s for s in speeds if s), default=None)
+def _software_entry(reports: Sequence[dict]) -> dict[str, dict]:
+    """Software Vulkan numbers of these runs, one row per processor model.
+
+    The median, not the worst: on some processors two runs of the same code
+    are a third apart, and the worst of many runs would hide a real loss.
+    """
+    by_cpu: dict[str, list[dict]] = {}
+    for rep in reports:
+        if any(m.get("software") for m in metrics(rep).values()):
+            by_cpu.setdefault(_slug(_cpu(rep)), []).append(rep)
+    rows = {}
+    for slug, reps in sorted(by_cpu.items()):
+        values: dict[str, list[dict]] = {}
+        for rep in reps:
+            for k, m in metrics(rep).items():
+                if m.get("software"):
+                    values.setdefault(k, []).append(m)
+        speeds = [i for rep in reps if (i := _run_index(rep))]
+        rows[slug] = {
+            "cpu": _cpu(reps[0]),
+            "recorded": datetime.now(UTC).strftime("%Y-%m-%d"),
+            "runs": len(reps),
+            "speed_index": round(statistics.median(speeds), 3) if speeds else None,
+            "metrics": {
+                k: {
+                    "value": round(statistics.median(m["value"] for m in ms), 4),
+                    "unit": ms[0]["unit"],
+                }
+                for k, ms in sorted(values.items())
+            },
+        }
+    return rows
+
+
+def make_entry(
+    reports: Sequence[dict], commit: str | None = None, previous: dict | None = None
+) -> dict:
+    """A baseline entry from one or more runs: each number at its worst over
+    the runs, so normal runner noise stays inside the tolerance, and software
+    Vulkan at its median per processor. Processors only the `previous` entry
+    has keep their row: one run sees one processor."""
+    index = min((i for r in reports if (i := _run_index(r))), default=None)
     merged: dict[str, dict] = {}
     for rep in reports:
-        for k, m in metrics(rep, vulkan_index=index).items():
-            if "missing" in m:
+        for k, m in metrics(rep).items():
+            if "missing" in m or m.get("software"):
                 continue
             have = merged.get(k)
             if have is None:
@@ -307,6 +431,9 @@ def make_entry(reports: Sequence[dict], commit: str | None = None) -> dict:
             ):
                 merged[k] = m
     first = reports[0]
+    software = _software_entry(reports)
+    ids = {k for row in software.values() for k in row["metrics"]}
+    software = _software_rows(previous, ids) | software
     return {
         "label": first.get("label"),
         "recorded": datetime.now(UTC).strftime("%Y-%m-%d"),
@@ -316,6 +443,7 @@ def make_entry(reports: Sequence[dict], commit: str | None = None) -> dict:
         "metrics": {
             k: {"value": round(m["value"], 6), "unit": m["unit"]} for k, m in sorted(merged.items())
         },
+        **({"software_vulkan": dict(sorted(software.items()))} if software else {}),
     }
 
 
@@ -363,7 +491,7 @@ def cmd_check(args, out) -> int:
         return 2
     key = args.key or machine_key(reports[0])
     used, entry = find_entry(data, key, reports[0])
-    ok, rows = check(reports, entry, same_profile=used == key)
+    ok, rows = check(reports, entry)
     text = markdown(rows, key, entry, reports[0])
     if entry is not None and used != key:
         text += (
@@ -371,14 +499,14 @@ def cmd_check(args, out) -> int:
             f"recorded): compared with `{used}`, speeds scaled by the speed index. "
             "Record this machine too to compare like with like.\n"
         )
-    elif _reference_index(entry) and any(
-        _software_vulkan(r) for r in reports[0].get("results", [])
-    ):
-        text += "\nSoftware Vulkan rows use the baseline speed index in both columns.\n"
+    if entry is not None and (how := _compared_with(reports, entry)[2]):
+        text += f"\n{how}\n"
     if args.print_entry or entry is None:
         text += (
             "\n<details><summary>Baseline entry from this run</summary>\n\n```json\n"
-            + json.dumps({key: make_entry(reports)}, indent=1)
+            + json.dumps(
+                {key: make_entry(reports, previous=entry if used == key else None)}, indent=1
+            )
             + "\n```\n\n</details>\n"
         )
     out.write(text)
@@ -408,7 +536,7 @@ def cmd_baseline(args, out) -> int:
         out.write(f"error: {exc}\n")
         return 2
     key = args.key or machine_key(reports[0])
-    data["machines"][key] = make_entry(reports, args.commit)
+    data["machines"][key] = make_entry(reports, args.commit, data["machines"].get(key))
     data["machines"] = dict(sorted(data["machines"].items()))
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(data, indent=1) + "\n")
