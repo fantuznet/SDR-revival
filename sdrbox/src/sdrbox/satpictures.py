@@ -31,6 +31,7 @@ it goes after a pass that gave a picture, by the rules of the clean-up panel
 from __future__ import annotations
 
 import contextlib
+import functools
 import json
 import logging
 import os
@@ -81,8 +82,6 @@ MAX_PICTURES = 40  # of one pass
 MAX_PICTURE_BYTES = 64 << 20
 MAX_SCAN = 2000  # folders looked at
 MAX_NOTE = 64 << 10  # bytes read of a pass.json
-# One at a time reads or replaces a pass.json: Windows does not replace an open file.
-NOTES = threading.Lock()
 LOG_TAIL = 32 << 10
 TIDY_S = 60.0
 START_SLACK = timedelta(minutes=2)
@@ -145,21 +144,36 @@ def satdump() -> str | None:
     return shutil.which("satdump")
 
 
+def _in_turn(fn: Callable) -> Callable:
+    """One at a time reads or replaces a pass.json: Windows does not replace an open file."""
+
+    @functools.wraps(fn)
+    def turn(*args):
+        with NOTES:
+            return fn(*args)
+
+    return turn
+
+
+NOTES = threading.Lock()
+
+
+@_in_turn
 def _read(path: Path) -> dict | None:
     """A pass.json, or None if it is not one of ours."""
     try:
-        with NOTES, open(path, "rb") as f:
+        with open(path, "rb") as f:
             got = json.loads(f.read(MAX_NOTE + 1))
     except (OSError, ValueError):
         return None
     return got if isinstance(got, dict) and got.get("id") == path.parent.name else None
 
 
+@_in_turn
 def _write(folder: Path, note: dict) -> None:
     tmp = folder / "pass.json.tmp"
     tmp.write_text(json.dumps(note, indent=1) + "\n", encoding="utf-8")
-    with NOTES:
-        os.replace(tmp, folder / "pass.json")
+    os.replace(tmp, folder / "pass.json")
 
 
 def png_size(path: Path) -> tuple[int, int] | None:
