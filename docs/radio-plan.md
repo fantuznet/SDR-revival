@@ -65,9 +65,9 @@ The panel is drawn on the Overview only. The [kiosk](kiosk.md) and the
   radio stays with the run, so nothing else is started there. The box does not try during a
   transmission, and not when somebody took the radio.
 - **Measuring tools leave a run alone.** The noise reading of the
-  [RF map](rf-map.md), gain tuning, the bladeRF calibration and the
-  [antenna survey](antenna-survey.md) can pause or replace the station on a radio, but not
-  while a run or a booking has it. They say who has it and until when. If a run begins while a
+  [RF map](rf-map.md), gain tuning, the bladeRF calibration, the
+  [station check-up](checkup.md) and the [antenna survey](antenna-survey.md) can pause or replace
+  the station on a radio, but not while a run or a booking has it. They say who has it and until when. If a run begins while a
   tool has the radio, the tool has to go, and the station it paused comes back after the run.
 - The [recovery of failed stations](maintenance.md#recovery-stations-come-back-by-themselves)
   leaves a radio alone while a run or a booking has it.

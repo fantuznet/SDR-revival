@@ -141,6 +141,26 @@ def test_the_tries_of_a_dead_run_are_counted_and_the_radio_goes_back(manager, cl
     assert on(manager) == "watch" and not sch.retrying
 
 
+def test_a_last_try_that_fails_gives_the_radio_back(manager, clock, monkeypatch):
+    sch = planned(manager, PAGERS, clock)
+    sch.tick()
+    clock.advance(minutes=19, seconds=20)
+    die(manager, "pagers")
+    sch.tick()
+    real = manager.start_station
+
+    def broken(name, **kw):
+        if name == "pagers":
+            raise StationError("rtl is busy")
+        return real(name, **kw)
+
+    monkeypatch.setattr(manager, "start_station", broken)
+    sch.tick(clock.advance(seconds=30))  # ten seconds before the end
+    run = sch.finished["p@20261210T060000Z"]
+    assert run.status == "failed" and "rtl is busy" in run.reason
+    assert on(manager) == "watch"
+
+
 def test_a_program_that_is_not_installed_is_not_tried_again(manager, clock):
     sch = planned(manager, PAGERS, clock)
     sch.tick()

@@ -188,3 +188,15 @@ def test_a_survey_leaves_a_booked_radio_alone(night):
         run = night.survey.start({"duration_s": 600, "noise": False, "receivers": [rx]})
     assert on(night.m) == "lent-rtl" and not run["stations"]
     assert any("rtl: left alone, it is kept for" in note for note in run["notes"])
+
+
+def test_a_tool_that_ends_while_the_pass_is_starting(night):
+    """The run takes the radio from the tool, which gives it back at that very moment."""
+    run, m = night.run, night.m
+    night.go(run.start - timedelta(minutes=1))
+    m.stop_station("hf")
+    m.subscribe("started", lambda station, job: station == "meteor" and m.put_back("hf", "a tool"))
+    night.go(run.start + timedelta(seconds=10))
+    assert on(m, "airspy") == "meteor"
+    night.go(run.end + timedelta(minutes=1))
+    assert on(m, "airspy") == "hf"

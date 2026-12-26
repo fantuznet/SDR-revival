@@ -335,7 +335,7 @@ class Manager:
                 self.stopped.discard(name)
                 return None
             with origin.by("back", by):
-                return self.start_station(name)
+                return self.give_back(name)
 
     def restart_station(self, name: str) -> Job:
         """Stop a running station and start it again, e.g. with another gain.
