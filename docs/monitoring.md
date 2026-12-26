@@ -54,7 +54,7 @@ not beside another busy radio), less work for the computer. More under
 | `sdrdsp netwatch` | `overflows` in each JSON line. It counts only losses inside the decoded blocks, and has no `lost_s`, because the radio is retuned all the time |
 | `sdrdsp invent live` | `overflows` and `lost_s` in each update from a radio's IQ, and `blocks_left_out`, the blocks that a slow analysis did not get to. The Invent, TETRA, DMR and FM stations panels show all three. ADS-B lines keep the format other programs read, so there it is on stderr only |
 | `sdrdsp record` | the `done` event, and `sdrbox:overflows` and `sdrbox:lost_s` in the recording's metadata if something was lost |
-| `sdr-record`, and stations with `run: recorder` | `sdrbox:lost_s` in the metadata, and `sdrbox:overflows` where the program tells it. A warning from 0.1 s on ([below](#recordings-by-sdr-record)) |
+| `sdr-record`, and stations with `run: recorder` (on Windows those are `sdrdsp record`) | `sdrbox:lost_s` in the metadata, and `sdrbox:overflows` where the program tells it. A warning from 0.1 s on ([below](#recordings-by-sdr-record)) |
 | `sdrdsp invent run` | on a recording whose metadata names a loss: a warning, and `overflows` and `lost_s` in the result of `fm-stations` |
 | `sdrdsp autotune` | `overflows` in the result, and a warning |
 | `sdrdsp bench` | `overflows`, and `lost_s` if signal is missing; `sdrbox bench` fails on both |
@@ -101,15 +101,19 @@ it".
 
 - A quiet loss shows up after 5 to 10 seconds. It is seen only if more than
   50 ms, or two buffers of 131,072 samples where that is longer, went missing
-  within 5 seconds: 0.11 s at 2.4 MS/s. Less than that goes unseen, also when it
-  happens again and again.
+  within 5 seconds: 0.11 s at 2.4 MS/s.
+- Less than that adds up while more than 0.1 % of the signal goes: one buffer
+  of 6.5 ms every 3 seconds, for example, is reported after one to two minutes.
+  A single small loss, or rarer ones, go unseen, because a clock that the system
+  is setting right looks the same.
 - `lost_s` can be some hundredths of a second off.
 - It cannot say what was lost, only when: on a page the minute, in a row the
   second.
 - A radio that always sends more slowly than its set rate looks like steady
   quiet losses.
-- `sdrdsp netwatch`, `autotune`, `dabcal` and `noisemap` go by the driver's
-  word alone.
+- `sdrdsp netwatch`, `autotune` and `noisemap` go by the driver's word alone.
+- `sdrdsp calibrate dab` leaves out the DAB frames behind a gap. When too few are
+  left it measures once more, and its result has `lost_s` when signal was missing.
 
 `sdrdsp tdoa`, `listen` and `bench` need a finer answer for a short time, so
 they look at every read. A gap counts from 5 ms on, plus 0.2 ms for every second

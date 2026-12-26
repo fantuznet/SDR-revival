@@ -9,6 +9,7 @@ Run: pytest -q tests_ui/test_site.py   (needs the same packages as test_dashboar
 """
 
 import base64
+import contextlib
 import functools
 import http.server
 import json
@@ -82,7 +83,12 @@ def open_page(site, request):
             return pg
 
         yield go
-        pg.screenshot(path=f"/tmp/sdrbox-ui-{request.node.name}.png", full_page=True)
+        # Kept for the CI artifact when a test fails. A busy computer may not manage it in time:
+        # what the test found counts.
+        with contextlib.suppress(playwright.Error):
+            pg.screenshot(
+                path=f"/tmp/sdrbox-ui-{request.node.name}.png", full_page=True, timeout=10_000
+            )
         browser.close()
         assert errors == [], errors
 
@@ -333,6 +339,7 @@ def test_dashboard_replay_is_the_real_page(open_page):
         ("fleet", {"#fl-boxes .fl-box": 4, "#fl-stations tr": 5, "#fl-heard .msg": 3}),
         ("system", {"#sy-bt tr": 2}),
         ("map", {}),
+        ("point", {"#dial circle": 3, "#h-list li": 5, "#h-found b": 1, "#s-list li": 2}),
         ("tx", {"#off-why li": 2}),
         ("kiosk", {}),
     ],

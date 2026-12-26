@@ -328,7 +328,7 @@ def parse_setup(raw: Any, devices: list[str], bands: dict = NOISE_BANDS) -> dict
     parse_bands(raw.get("noise_bands", ""), bands)
     presets = band_names(raw.get("noise_presets"), bands)
     compare = str(raw.get("compare") or "auto")
-    if compare not in ("auto", "none") and not ID_RE.match(compare):
+    if compare not in ("auto", "none") and not ID_RE.fullmatch(compare):
         raise SurveyError("compare: auto, none or a survey id")
     return {
         "name": str(raw.get("name") or "").strip()[:80],
@@ -352,7 +352,7 @@ class Folder:
         self.path = Path(path)
 
     def _file(self, sid: str) -> Path:
-        if not ID_RE.match(sid or ""):
+        if not ID_RE.fullmatch(sid or ""):
             raise SurveyError(f"no survey {sid!r}")
         return self.path / f"{sid}.json"
 
@@ -388,7 +388,7 @@ class Folder:
     def all(self) -> list[dict]:
         out = []
         for p in sorted(self.path.glob("*.json"), reverse=True):
-            if not ID_RE.match(p.stem):
+            if not ID_RE.fullmatch(p.stem):
                 continue
             with contextlib.suppress(OSError, ValueError):
                 out.append(json.loads(p.read_text()))

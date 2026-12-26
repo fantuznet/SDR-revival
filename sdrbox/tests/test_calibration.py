@@ -787,7 +787,7 @@ def test_measure_log_apply_and_reload(dashboard, conf):
     assert client.post(APPLY, json={"device": "rtl", "ppm": 9}).status_code == 409
     body = {"device": "rtl", "receipt": data["receipt"], "ppm": 9}
     assert client.post(APPLY, json={**body, "device": "nesdr"}).status_code == 409
-    assert client.post(APPLY, json=body).json() == {"device": "rtl", "ppm": 2.345}
+    assert client.post(APPLY, json=body).json() == {"device": "rtl", "ppm": 2.345, "note": None}
     assert client.post(APPLY, json=body).status_code == 409
     assert ctx.manager.resolved["rtl"].spec.ppm == 2.345
     assert cfg.load(conf).devices["rtl"].ppm == 2.345

@@ -88,6 +88,14 @@ class CountryError(ValueError):
 
 
 @dataclass(frozen=True)
+class Wide:
+    """The power of signals wider than `over` Hz, in each MHz they take up."""
+
+    over: int
+    power: str
+
+
+@dataclass(frozen=True)
 class Band:
     name: str
     low: int
@@ -97,6 +105,8 @@ class Band:
     modes: tuple[str, ...] = MODES
     class_modes: dict[str, tuple[str, ...]] = field(default_factory=dict)
     width: int | None = None  # widest signal allowed, Hz
+    widths: dict[str, int] = field(default_factory=dict)  # of one kind, where that is less
+    wide: Wide | None = None  # what signals wider than some width may use at most
     partly: bool = False  # open in parts of the country only, which the note names
     note: str = ""
     since: datetime.date | None = None  # `from`, the first day it holds; None: always did
@@ -104,6 +114,21 @@ class Band:
 
     def modes_for(self, cls: str) -> tuple[str, ...]:
         return self.class_modes.get(cls, self.modes)
+
+    def width_for(self, kinds: Iterable[str]) -> tuple[int | None, str]:
+        """The widest signal allowed of a kind, and the kind if it has a limit of its own.
+        A signal that may be of any of several kinds is held to the most of them."""
+        kinds = tuple(kinds)
+        if not kinds or not all(k in self.widths for k in kinds):
+            return self.width, ""
+        most = max(kinds, key=lambda k: self.widths[k])
+        return self.widths[most], most
+
+    def power_for(self, cls: str, bw: float = 0.0) -> str:
+        """The power of a class for a signal of this width."""
+        if self.wide is None or bw <= self.wide.over:
+            return self.power[cls]
+        return f"{less(self.power[cls], self.wide.power)} in each MHz"
 
     def holds(self, first: datetime.date, last: datetime.date) -> bool:
         """Whether it holds on one of these days."""
@@ -273,6 +298,12 @@ def less(a: str, b: str) -> str:
     return b if wb < wa else a
 
 
+def _wide_both(a: Wide | None, b: Wide | None) -> Wide | None:
+    if a is None or b is None:
+        return a or b
+    return Wide(min(a.over, b.over), less(a.power, b.power))
+
+
 def _both(a: Band, b: Band) -> Band | None:
     """What two rows for the same frequencies, of two states of the law, share."""
     power = {cls: less(p, b.power[cls]) for cls, p in a.power.items() if cls in b.power}
@@ -290,6 +321,11 @@ def _both(a: Band, b: Band) -> Band | None:
         power=power,
         class_modes=modes,
         width=min((w for w in (a.width, b.width) if w), default=None),
+        widths={
+            k: min(w for x in (a, b) if (w := x.widths.get(k, x.width)))
+            for k in {**a.widths, **b.widths}
+        },
+        wide=_wide_both(a.wide, b.wide),
         partly=a.partly or b.partly,
         note=" ".join(dict.fromkeys(n for n in (a.note, b.note) if n)),
     )
@@ -344,6 +380,28 @@ def _day(raw: dict, key: str) -> datetime.date | None:
     return day
 
 
+def _widths(raw: dict, width: int | None) -> dict[str, int]:
+    """`widths = {data = "2.8k"}`: less than `width` for some kinds of signal."""
+    widths = raw.get("widths", {})
+    if not isinstance(widths, dict) or not set(widths) <= set(MODES):
+        raise CountryError(f"band {raw.get('name')!r}: widths needs kinds of {', '.join(MODES)}")
+    widths = {k: _hz(v) for k, v in widths.items()}
+    if width and any(w >= width for w in widths.values()):
+        raise CountryError(f"band {raw.get('name')!r}: widths must be below width")
+    return widths
+
+
+def _wide(raw: dict) -> Wide | None:
+    """`wide = {over = "150k", power = "0.02 W EIRP"}`: less power, and that in each MHz."""
+    wide = raw.get("wide")
+    if wide is None:
+        return None
+    if not isinstance(wide, dict) or set(wide) != {"over", "power"}:
+        raise CountryError(f"band {raw.get('name')!r}: wide needs over and power")
+    watts(str(wide["power"]))
+    return Wide(_hz(wide["over"]), str(wide["power"]))
+
+
 def _band(raw: dict, classes: set[str]) -> Band:
     low, high = _hz(raw.get("low", 0)), _hz(raw.get("high", 0))
     if low >= high:
@@ -358,6 +416,7 @@ def _band(raw: dict, classes: set[str]) -> Band:
         raise CountryError(f"band {raw.get('name')!r}: class_modes needs declared licence classes")
     status = _text(raw, "status", 40)
     since, until = _day(raw, "from"), _day(raw, "until")
+    width = _hz(raw["width"]) if "width" in raw else None
     if since and until and until < since:
         raise CountryError(f"band {raw.get('name')!r}: until must not be before from")
     return Band(
@@ -368,7 +427,9 @@ def _band(raw: dict, classes: set[str]) -> Band:
         power=dict(power),
         modes=_modes(raw["modes"]) if "modes" in raw else MODES,
         class_modes={k: _modes(v) for k, v in class_modes.items()},
-        width=_hz(raw["width"]) if "width" in raw else None,
+        width=width,
+        widths=_widths(raw, width),
+        wide=_wide(raw),
         partly=raw.get("partly") is True,
         note=_text(raw, "note", default=""),
         since=since,

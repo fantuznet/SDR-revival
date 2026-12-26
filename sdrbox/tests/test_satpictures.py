@@ -138,6 +138,9 @@ def test_a_pass_becomes_pictures(box):
     for rid, number in ((got["id"], 5), (got["id"], -1), ("../x", 0), ("20261226T000000Z_x", 0)):
         with pytest.raises(PictureError):
             box.decoder.picture(rid, number)
+    for rid in ("", "..", "/etc", "20261226T000000Z_a/..", "20261226T000000Z_a\n"):
+        with pytest.raises(PictureError):
+            box.decoder.folder(rid)
 
 
 @pytest.mark.parametrize("found", [True, False])
@@ -256,6 +259,12 @@ def test_the_recording_of_a_pass_is_found(box):
         box.data, "recordings/meteor/20261226T034112Z_airspy_137.9000MHz_meteor-m2-4", seconds=0.02
     )
     assert find() == longer
+    # A scheduled `sdrdsp record` job runs under the satellite's name, its folder too.
+    longest = recording(
+        box.data, "recordings/meteor-m2-4/20261226T034212Z_airspy_137.9000MHz_meteor-m2-4",
+        seconds=0.03,
+    )  # fmt: skip
+    assert find() == longest
 
 
 def test_the_worker_goes_on_after_a_restart_and_an_error(box):

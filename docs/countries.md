@@ -151,9 +151,9 @@ command line) and when. It holds for that one fix and that saved position:
 
 A new fix that says otherwise also stops what is on the air, and so does another
 saved position, whichever it is: the call and the limits were made for the place
-that was saved at the start. `sdrdsp tx-test` and the gadgets look once a second, the Transmit page and its beacons when the fix comes in. A
-transmit flowgraph that you run from GNU Radio Companion looks only when it
-starts.
+that was saved at the start. `sdrdsp tx-test`, the gadgets and the transmit
+flowgraphs look once a second, the Transmit page and its beacons when the fix
+comes in.
 
 The fix is kept in `gps-fix.json` and the dismissal in `gps-dismissed.json`,
 next to the saved position in `/var/lib/sdrbox`. All of this was tested with
@@ -163,12 +163,13 @@ made-up positions and fixes and with simulated radios.
 
 | Checked before each transmission | Shown only |
 | --- | --- |
-| The signal and the radio's own carrier are inside one open range | Power: the radios have no calibrated output |
+| The signal and the radio's own carrier are inside one open range, also when the [radio's clock is off](transmit.md#how-close-to-the-edge-of-a-band) | Power: the radios have no calibrated output. Where wide signals may use less (23 cm in Belgium, Spain and from 2028 France), the lower figure is shown for them |
 | The kind of signal, where a country opens a range to some kinds only (US, French class 3): Morse, digital, voice | Conditions in the notes, such as a report to the regulator first |
 | Its width, where the country sets one per range | Band plans of the IARU and of clubs |
 
 Shortwave voice in the USA is held to 6 kHz and data to 2.8 kHz: FM of the
-usual width, and packet radio in FM, are not allowed below 29 MHz there.
+usual width, and packet radio in FM, are not allowed below 29 MHz there. Data
+may be 20 kHz wide on 6 m and 2 m, and 100 kHz on 1.25 m and 70 cm.
 
 A range that is open in parts of a country only (431 to 432 MHz in Great
 Britain, 420 to 430 MHz in the USA) is left out of the limits, because the box
@@ -281,6 +282,8 @@ status = "primary"
 power = {A = "100 W PEP"}       # PEP, ERP or EIRP, one entry per class
 # modes = ["cw", "data"]        # when not everything is allowed: cw, data, voice
 # width = "2.7k"                # when signals may not be wider
+# widths = {data = "20k"}       # the same for one kind of signal only
+# wide = {over = "150k", power = "0.02 W EIRP"}  # wider signals: less power
 # until = 2027-06-30            # the last day this row holds, and in the row
 # from = 2027-07-01             # that follows it the first one
 ```

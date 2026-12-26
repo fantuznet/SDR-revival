@@ -2,8 +2,9 @@
 
 The real position lives only on the box: set from the sdrbox dashboard in
 /var/lib/sdrbox/location.yaml ($SDRBOX_LOCATION_FILE), which wins, or in the
-stations file (/etc/sdrbox/stations.yaml, `location: {lat, lon}`). Examples
-and tests use made-up coordinates.
+stations file (/etc/sdrbox/stations.yaml, `location: {lat, lon}`). A sdrbox that runs
+with another stations file (`--config`) names it to its jobs in $SDRBOX_STATIONS.
+Examples and tests use made-up coordinates.
 """
 
 from __future__ import annotations
@@ -18,6 +19,10 @@ from .boxpaths import native
 STATIONS = native("/etc/sdrbox/stations.yaml")
 UNITS = ("km", "miles")
 DASHBOARD = native("/var/lib/sdrbox/location.yaml")
+
+
+def stations_file() -> Path:
+    return Path(os.environ.get("SDRBOX_STATIONS") or STATIONS)
 
 
 def dashboard_file() -> Path:
@@ -43,8 +48,8 @@ def from_dashboard(path=None) -> tuple[float, float] | None:
         return None
 
 
-def from_stations(path=STATIONS) -> tuple[float, float] | None:
-    path = Path(path)
+def from_stations(path=None) -> tuple[float, float] | None:
+    path = Path(path or stations_file())
     if not path.is_file():
         return None
     try:
@@ -58,9 +63,9 @@ def from_stations(path=STATIONS) -> tuple[float, float] | None:
         return None
 
 
-def country(path=STATIONS) -> str | None:
+def country(path=None) -> str | None:
     """The `licence: country` of the stations file, which sdrbox checks."""
-    path = Path(path)
+    path = Path(path or stations_file())
     try:
         import yaml
 
@@ -71,7 +76,7 @@ def country(path=STATIONS) -> str | None:
     return "NO" if code is False else str(code or "").strip().upper() or None  # NO is YAML's false
 
 
-def licence(path=STATIONS) -> str | None:
+def licence(path=None) -> str | None:
     """The licence of the stations file, such as CH-HB3: the country, with the class
     under `licence: class:` or the one that the call sign shows. "CH" without either."""
     from .propagation import countrybands
@@ -79,13 +84,14 @@ def licence(path=STATIONS) -> str | None:
     try:
         import yaml
 
-        lic = (yaml.safe_load(Path(path).read_text(encoding="utf-8")) or {}).get("licence")
+        path = Path(path or stations_file())
+        lic = (yaml.safe_load(path.read_text(encoding="utf-8")) or {}).get("licence")
         return countrybands.licence(country(path), lic.get("class"), lic.get("callsign"))
     except Exception:  # missing file, no PyYAML, broken YAML, no licence: not set
         return None
 
 
-def listening(path=STATIONS) -> str | None:
+def listening(path=None) -> str | None:
     """Whose frequencies count for receiving, as a code such as US or ITU2.
 
     The first of `regions:` in the stations file, where the owner says what is
@@ -95,7 +101,7 @@ def listening(path=STATIONS) -> str | None:
     """
     from .countries import region_of
 
-    path = Path(path)
+    path = Path(path or stations_file())
     try:
         import yaml
 
@@ -137,14 +143,15 @@ def _standing(stations: Path) -> str | None:
         return None
 
 
-def units(path=STATIONS) -> str:
+def units(path=None) -> str:
     """What the people here read distances in, "km" or "miles": `units:` of the
     stations file, else the licence country. sdrbox decides the same way
     (sdrbox.regions.units)."""
+    path = Path(path or stations_file())
     try:
         import yaml
 
-        said = (yaml.safe_load(Path(path).read_text(encoding="utf-8")) or {}).get("units")
+        said = (yaml.safe_load(path.read_text(encoding="utf-8")) or {}).get("units")
     except Exception:  # missing file, no PyYAML, broken YAML: not set
         said = None
     if (said := str(said or "").lower()) in UNITS:
@@ -186,7 +193,7 @@ def saved(stations=None) -> tuple[float, float] | None:
         if found is None:
             raise ValueError("$SDRBOX_LAT and $SDRBOX_LON are not a position")
         return found
-    for path, key in ((dashboard_file(), None), (Path(stations or STATIONS), "location")):
+    for path, key in ((dashboard_file(), None), (Path(stations or stations_file()), "location")):
         try:
             text = path.read_text(encoding="utf-8")
         except FileNotFoundError:
@@ -214,7 +221,7 @@ def saved(stations=None) -> tuple[float, float] | None:
     return None
 
 
-def resolve(lat=None, lon=None, stations=STATIONS) -> tuple[float, float]:
+def resolve(lat=None, lon=None, stations=None) -> tuple[float, float]:
     if lat is not None and lon is not None:
         return float(lat), float(lon)
     env_lat, env_lon = os.environ.get("SDRBOX_LAT"), os.environ.get("SDRBOX_LON")
@@ -225,7 +232,7 @@ def resolve(lat=None, lon=None, stations=STATIONS) -> tuple[float, float]:
         return found
     raise SystemExit(
         "no position: pass --lat and --lon or --locator, set SDRBOX_LAT/SDRBOX_LON, set it in the "
-        f"sdrbox dashboard, or add `location: {{lat, lon}}` to {stations}"
+        f"sdrbox dashboard, or add `location: {{lat, lon}}` to {stations or stations_file()}"
     )
 
 

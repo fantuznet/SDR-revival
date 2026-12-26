@@ -10,6 +10,7 @@
 # Below 29 MHz a frequency-modulated signal may not have a modulation index above 1 (97.307(f)(1)), which rules out the usual
 #   narrow-band FM. The voice rows there have a width of 6 kHz, that of an AM signal; the rule itself names no figure.
 #   The rows for CW and data have the 2.8 kHz of 97.307(f)(3).
+# `widths` for data: 2.8 kHz on 160 m (97.307(f)(3)), 20 kHz on 6 m and 2 m (f)(5), 100 kHz on 1.25 m and 70 cm (f)(6). No figure above.
 # Hawaii and Alaska are states and in ITU Region 2. Guam, American Samoa and the Northern Mariana Islands are in Region 3, with other
 #   bands and the prefixes KH2, KH8 and KH0: not covered, like the uninhabited islands (KH1, KH3 to KH5, KH9, KP1, KP5).
 code = "US"
@@ -235,6 +236,7 @@ low = "1800k"
 high = "2000k"
 status = "primary"
 power = {GENERAL = "1500 W PEP", ADVANCED = "1500 W PEP", EXTRA = "1500 W PEP"}
+widths = {data = "2.8k"}
 width = "6k"
 
 [[band]]
@@ -553,6 +555,7 @@ low = "50.1M"
 high = "54M"
 status = "primary"
 power = {TECHNICIAN = "1500 W PEP", GENERAL = "1500 W PEP", ADVANCED = "1500 W PEP", EXTRA = "1500 W PEP"}
+widths = {data = "20k"}
 
 [[band]]
 name = "2 m"
@@ -568,6 +571,7 @@ low = "144.1M"
 high = "148M"
 status = "primary"
 power = {TECHNICIAN = "1500 W PEP", GENERAL = "1500 W PEP", ADVANCED = "1500 W PEP", EXTRA = "1500 W PEP"}
+widths = {data = "20k"}
 
 [[band]]
 name = "1.25 m"
@@ -575,6 +579,7 @@ low = "222M"
 high = "225M"
 status = "primary"
 power = {NOVICE = "25 W PEP", TECHNICIAN = "1500 W PEP", GENERAL = "1500 W PEP", ADVANCED = "1500 W PEP", EXTRA = "1500 W PEP"}
+widths = {data = "100k"}
 
 [[band]]
 name = "70 cm"
@@ -582,6 +587,7 @@ low = "420M"
 high = "430M"
 status = "secondary"
 power = {TECHNICIAN = "1500 W PEP", GENERAL = "1500 W PEP", ADVANCED = "1500 W PEP", EXTRA = "1500 W PEP"}
+widths = {data = "100k"}
 partly = true
 note = "Closed north of Line A, near the border with Canada. Must not disturb land mobile stations within 80.5 km of Buffalo, Cleveland and Detroit. 50 W PEP at most in Arizona, Florida and New Mexico, in California and Nevada south of 37 N, in Texas west of 104 W, and around these bases: 322 km from Eglin and Patrick (FL) and Point Mugu (CA), 240 km from Beale (CA), 200 km from Goodfellow (TX) and Warner Robins (GA), 160 km from Clear (AK), Concrete (ND) and Otis (MA)."
 
@@ -591,6 +597,7 @@ low = "430M"
 high = "450M"
 status = "secondary"
 power = {TECHNICIAN = "1500 W PEP", GENERAL = "1500 W PEP", ADVANCED = "1500 W PEP", EXTRA = "1500 W PEP"}
+widths = {data = "100k"}
 note = "50 W PEP at most in Arizona, Florida and New Mexico, in California and Nevada south of 37 N, in Texas west of 104 W, and around these bases: 322 km from Eglin and Patrick (FL) and Point Mugu (CA), 240 km from Beale (CA), 200 km from Goodfellow (TX) and Warner Robins (GA), 160 km from Clear (AK), Concrete (ND) and Otis (MA)."
 
 [[band]]

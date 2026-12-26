@@ -737,6 +737,42 @@ def test_dab_radio_settings_and_dropped_samples(monkeypatch, stats, reason):
         )
 
 
+@pytest.mark.parametrize("at", [0.3, 0.8, 1.2, 1.5, 1.9, 2.6])
+@pytest.mark.parametrize("missing", [0.002, 0.0065])
+def test_a_gap_in_a_dab_capture_never_passes_for_a_clock_error(at, missing):
+    x = dabcal.synthesize(3.0, 227.36e6, 3.0, seed=1)
+    cut = int(at * dabcal.RATE)
+    r = dabcal.measure(np.concatenate([x[:cut], x[cut + int(missing * dabcal.RATE) :]]), 227.36e6)
+    assert not r.usable or (r.ppm == pytest.approx(3.0, abs=0.02) and r.jumped)
+
+
+@pytest.mark.parametrize("bad", [0, 1, 2])
+def test_a_dab_capture_that_a_quiet_gap_spoiled_is_taken_again(monkeypatch, capsys, bad):
+    from sdrdsp import bench
+
+    iq = dabcal.synthesize(3.0, 227.36e6, 1.3)
+    taken = []
+
+    def stream(driver, freq, rate, gain, settings, secs, keep):
+        taken.append(freq)
+        x, gone = iq[:keep], 0.0
+        if len(taken) <= bad:
+            cut, gone = keep // 2, 0.0065
+            x = np.concatenate([x[:cut], x[cut + int(gone * rate) :]])
+        stats = bench.StreamStats(samples=len(x), elapsed=secs, rate_configured=rate, lost_s=gone)
+        return stats, x
+
+    monkeypatch.setattr(bench, "stream_soapy", stream)
+    monkeypatch.setattr(dabcal.DabResult, "usable", property(lambda r: r.jumped == 0))
+    main(["calibrate", "dab", "rtlsdr", "12C", "--seconds", "3"])
+    err, out = (got := capsys.readouterr()).err, json.loads(got.out.splitlines()[-1])
+    assert len(taken) == min(bad, 1) + 1
+    assert out.get("lost_s") == (0.0065 if bad == 2 else None)
+    assert err.count("6.5 ms of signal missing") == bad and ("measuring again" in err) == (bad > 0)
+    if bad < 2:
+        assert out["ppm"] == pytest.approx(1.3, abs=0.02)
+
+
 @pytest.mark.parametrize(("level", "best"), [(0.0012, 48), (0.4, 30)])
 @pytest.mark.parametrize("scan", [False, True])
 def test_hackrf_dab_finds_a_usable_gain(monkeypatch, capsys, level, best, scan):

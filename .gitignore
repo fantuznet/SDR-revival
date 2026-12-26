@@ -14,5 +14,5 @@ dist/
 adsb/.env
 adsb/data/
 _site/
-sdrbox/mutants/
+sdrbox-mutants/
 .hypothesis/

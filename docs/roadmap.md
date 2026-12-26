@@ -22,7 +22,7 @@ checks from observations on a named radio and clock.
 | P1 · bladeRF reception | Keep the [DC offset off the signal](https://github.com/fantuznet/SDR-revival/issues/268) in OpenWebRX+ bands and recordings, checked on the radio. |
 | P1 · Reliability | Keep the kiosk responsive during a catalogue scan. Cover both worker expiry and delayed responses within the TDOA deadline. |
 | P2 · DMR | Check [the channel scan and the live monitor](dmr.md) on a [known repeater](https://github.com/fantuznet/sdr-revival/issues/235) with the box's own radios. An idle repeater passed on 2026-12-24, recorded and live. A call is still open. |
-| P2 · Networks across radios | Repeat the [network watch](network-watch.md#how-far-it-is-proven) with [three or more of the box's radios](https://github.com/fantuznet/SDR-revival/issues/354) in busy hours, and compare the DMR channels handed out with a published plan. |
+| P2 · Networks across radios | Repeat the [network watch](network-watch.md#how-far-it-is-proven) with [three or more of the box's radios](https://github.com/fantuznet/SDR-revival/issues/354) in busy hours. Check the [channel numbers, neighbour sites and history](https://github.com/fantuznet/SDR-revival/issues/416) on a real DMR network. |
 | P2 · Several boxes | Pair a [real Raspberry Pi](https://github.com/fantuznet/SDR-revival/issues/349) with the PC on the [Fleet page](fleet.md). |
 | P2 · New decoders | Receive a [weather balloon, distant FM stations and the GPS interference watch](https://github.com/fantuznet/SDR-revival/issues/294) on the box's own antennas. Compare [TETRA neighbour cells and DMR neighbour sites](https://github.com/fantuznet/SDR-revival/issues/296) with real networks. |
 | P2 · Satellite pictures | Decode a [pass on 137.1 MHz](https://github.com/fantuznet/SDR-revival/issues/389) (one on 137.9 MHz became pictures by itself on 2026-12-26). |
@@ -223,6 +223,8 @@ and attach a dated [qualification record](support-levels.md) to each issue.
 
 ### Remaining field work
 
+- Try the [Point page](pointing.md) with a real Yagi, a phone's compass and a
+  satellite pass ([#414](https://github.com/fantuznet/SDR-revival/issues/414)).
 - The fox hunt takes [bearings from a direction finder](tracks.md#bearings-from-a-direction-finder)
   ([#288](https://github.com/fantuznet/SDR-revival/issues/288)). No real unit
   has been tried yet.

@@ -1120,7 +1120,7 @@ class GpsExtension(Extension):
         return {
             "device": name,
             "ppm": saved.config.devices[name].ppm,
-            "backup": str(saved.backup) if saved.backup else None,
+            **saved.answer(),
         }
 
     # -- views -----------------------------------------------------------------

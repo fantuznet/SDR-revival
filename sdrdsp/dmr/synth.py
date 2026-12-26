@@ -2,9 +2,10 @@
 
 A repeater sends both 30 ms slots without a pause, each burst behind a CACH
 with the slot number and a quarter of a Short LC. Slots carry idle bursts,
-control blocks (a Tier III site's can announce neighbours and channels), data, or voice calls (header, privacy header if the call is
-flagged as encrypted, speech frames, terminator). A mobile radio keys its
-transmitter for one slot only.
+control blocks (a Tier III site's can announce neighbours and channels), data,
+or voice calls (header, privacy header if the call is flagged as encrypted,
+speech frames, terminator). Calls and the grants that send radios to them can be
+given a time. A mobile radio keys its transmitter for one slot only.
 
 Speech frames, data and addresses are random bits. There is no vocoder and
 no cipher here, and nothing transmits: the output is an array or a file.
@@ -27,6 +28,8 @@ MAX_RATE = 20e6
 MAX_SAMPLES = 40_000_000
 USES = ("idle", "voice", "encrypted", "data", "control")
 SUPERFRAMES = 4  # of 360 ms in each made-up call
+BURST_S = 0.06  # from one burst of a slot to its next
+GROUP_VOICE = 49  # opcode of the grants made here
 SAMPLE_ALGORITHM = 0x21
 DUPLEX_HZ = 7_600_000  # made-up channel plans: uplink this much below the downlink
 
@@ -45,6 +48,10 @@ class Channel:
     neighbours: tuple[tuple[link.SystemCode, int], ...] = ()  # other sites and their channel
     plan: tuple[tuple[int, int], ...] = ()  # channel number and downlink frequency
     grants: tuple[int, ...] = ()  # channels a control channel sends its radios to
+    absolute: tuple[tuple[int, int], ...] = ()  # the same, with the frequency in the grant
+    own_control: tuple[link.ControlChannel, ...] = ()  # at most two, as the site announces them
+    grants_at: tuple[tuple[float, int, int], ...] = ()  # second, channel, slot: once, then
+    calls_at: tuple[tuple[int, float, float], ...] = ()  # slot, first and last second
     trunking: str | None = None  # a vendor system instead of Tier III
 
     def __post_init__(self):
@@ -86,6 +93,14 @@ def _control_blocks(ch: Channel, r: np.random.Generator) -> list[np.ndarray]:
     info[40:54] = ch.system.bits()
     out = [_data_burst(link.CSBK, _checked(info, "csbk"), ch)]
 
+    def second_block(opcode, channel, down):
+        """Number and frequencies of the channel that the block before was about."""
+        fields = [(1, 1), (0, 1), (opcode, 6), (0, 4), (0, 4), (0, 4), (0, 2), (channel, 12)]
+        for hz in (down - DUPLEX_HZ, down):
+            fields += [(hz // 1_000_000, 10), (hz % 1_000_000 // 125, 13)]
+        block = np.concatenate([coding.int_bits(value, n) for value, n in fields])
+        return _data_burst(link.MBC_NEXT, _checked(block, "mbc-last"), ch)
+
     def announcement(kind, first, second):
         block = np.zeros(80, np.uint8)
         block[0] = kind != link.CHANNEL_FREQUENCY  # else a second block follows
@@ -99,31 +114,37 @@ def _control_blocks(ch: Channel, r: np.random.Generator) -> list[np.ndarray]:
     for system, channel in ch.neighbours:
         block = announcement(link.ADJACENT_SITE, system.bits(), 0b11 << 22 | channel)
         out.append(_data_burst(link.CSBK, _checked(block, "csbk"), ch))
-    for channel in ch.grants:
-        block = r.integers(0, 2, 80).astype(np.uint8)
-        block[:28] = coding.int_bits(((1 << 7 | 49) << 8) << 12 | channel, 28)
+    if ch.own_control:
+        pair = [*ch.own_control, link.ControlChannel(0, 0, False)][:2]
+        colours = pair[0].colour_code << 4 | pair[1].colour_code
+        first = colours << 2 | (not pair[0].active) << 1 | (not pair[1].active)
+        numbers = pair[0].channel << 12 | pair[1].channel
+        block = announcement(link.CONTROL_CHANNELS, coding.int_bits(first, 14), numbers)
         out.append(_data_burst(link.CSBK, _checked(block, "csbk"), ch))
+    for channel in ch.grants:
+        out.append(_data_burst(link.CSBK, _checked(_grant(channel, 1, r), "csbk"), ch))
+    for channel, down in ch.absolute:
+        block = _grant(link.FOLLOWS, 1, r)
+        block[0] = 0
+        out.append(_data_burst(link.MBC, _checked(block, "mbc"), ch))
+        out.append(second_block(GROUP_VOICE, channel, down))
     for channel, down in ch.plan:
         block = announcement(link.CHANNEL_FREQUENCY, 0, link.FOLLOWS)
         out.append(_data_burst(link.MBC, _checked(block, "mbc"), ch))
-        fields = [
-            (1, 1),
-            (0, 1),
-            (link.BROADCAST, 6),
-            (0, 4),
-            (0, 4),
-            (0, 4),
-            (0, 2),
-            (channel, 12),
-        ]
-        for hz in (down - DUPLEX_HZ, down):
-            fields += [(hz // 1_000_000, 10), (hz % 1_000_000 // 125, 13)]
-        block = np.concatenate([coding.int_bits(value, n) for value, n in fields])
-        out.append(_data_burst(link.MBC_NEXT, _checked(block, "mbc-last"), ch))
+        out.append(second_block(link.BROADCAST, channel, down))
     return out
 
 
-def _voice_call(ch: Channel, encrypted: bool, r: np.random.Generator) -> list[np.ndarray]:
+def _grant(channel: int, slot: int, r: np.random.Generator) -> np.ndarray:
+    """A block that sends radios to a channel. Who is sent there is random bits."""
+    block = r.integers(0, 2, 80).astype(np.uint8)
+    block[:29] = coding.int_bits(((1 << 7 | GROUP_VOICE) << 8) << 13 | channel << 1 | slot - 1, 29)
+    return block
+
+
+def _voice_call(
+    ch: Channel, encrypted: bool, r: np.random.Generator, superframes: int = SUPERFRAMES
+) -> list[np.ndarray]:
     """The bursts of one call in one slot, 60 ms apart."""
     lc = r.integers(0, 2, 72).astype(np.uint8)
     lc[:8] = 0  # group call
@@ -141,7 +162,7 @@ def _voice_call(ch: Channel, encrypted: bool, r: np.random.Generator) -> list[np
         bursts.append(_data_burst(link.PI, _checked(info, "pi"), ch))
     fragments = coding.embedded_lc_encode(lc).reshape(4, 32)
     sync = coding.int_bits(link.SYNC_WORDS[ch.mode] ^ 0xAAAAAAAAAAAA, 48)
-    for _ in range(SUPERFRAMES):
+    for _ in range(superframes):
         middles = [sync]
         for lcss, part in zip((1, 3, 3, 2, 0), (*fragments, np.zeros(32, np.uint8)), strict=True):
             emb = coding.QR.encode(ch.colour << 3 | lcss)
@@ -153,8 +174,27 @@ def _voice_call(ch: Channel, encrypted: bool, r: np.random.Generator) -> list[np
     return bursts
 
 
-def _slot_bursts(ch: Channel, use: str, count: int, r: np.random.Generator) -> list:
+def _at_their_time(ch: Channel, slot: int, out: list, r: np.random.Generator) -> None:
+    """Put calls and grants with a time of their own over what the slot carries."""
+
+    def put(second: float, bursts: list) -> None:
+        at = round(second / BURST_S)
+        room = max(0, len(out) - at)
+        out[at : at + len(bursts)] = bursts[:room]
+
+    for where, first, last in ch.calls_at:
+        if where == slot:
+            superframes = max(1, round((last - first) / (6 * BURST_S)))
+            put(first, _voice_call(ch, False, r, superframes))
+    if "control" in ch.slots and ch.slots[slot - 1] == "control":
+        for second, channel, granted in ch.grants_at:
+            block = _data_burst(link.CSBK, _checked(_grant(channel, granted, r), "csbk"), ch)
+            put(second, [block, block])  # sent twice: nobody acknowledges it
+
+
+def _slot_bursts(ch: Channel, slot: int, count: int, r: np.random.Generator) -> list:
     """`count` bursts for one slot. None means the transmitter is off."""
+    use = ch.slots[slot - 1]
     out: list = []
     quiet = None
     if ch.mode == "repeater":
@@ -171,7 +211,9 @@ def _slot_bursts(ch: Channel, use: str, count: int, r: np.random.Generator) -> l
             out += _control_blocks(ch, r)
         else:
             out.append(quiet)
-    return out[:count]
+    out = out[:count]
+    _at_their_time(ch, slot, out, r)
+    return out
 
 
 def _cach(ch: Channel, count: int, r: np.random.Generator) -> np.ndarray:
@@ -198,8 +240,8 @@ def symbols(ch: Channel, seconds: float, seed: int = 1) -> tuple[np.ndarray, np.
     count = max(4, math.ceil(seconds / 0.03))
     bits = np.zeros((count, 288), np.uint8)
     on = np.zeros((count, 144), bool)
-    for slot, use in enumerate(ch.slots):
-        for i, burst in enumerate(_slot_bursts(ch, use, len(range(slot, count, 2)), r)):
+    for slot in (0, 1):
+        for i, burst in enumerate(_slot_bursts(ch, slot + 1, len(range(slot, count, 2)), r)):
             if burst is not None:
                 bits[2 * i + slot, 24:] = burst
                 on[2 * i + slot, 12:] = True

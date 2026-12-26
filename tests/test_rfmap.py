@@ -222,6 +222,7 @@ def test_cli_exports_all_rf_layers_including_inband(tmp_path):
         "category",
         "cell_m",
         "centre",
+        "around",  # a part of noise_db, for the readings
     }
     for layer in layers:
         assert parser.parse_args(["rfmap", "map", "--layer", layer]).layer == layer

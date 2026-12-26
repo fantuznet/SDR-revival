@@ -6,7 +6,7 @@ name, so that a slip in a file does not pass. Places are towns.
 
 import pytest
 
-from sdrdsp import bands, countries, site, txplan
+from sdrdsp import bands, countries, txplan
 from sdrdsp.countries.where import locate
 
 K, M, G = 10**3, 10**6, 10**9
@@ -105,7 +105,7 @@ def no_settings(monkeypatch, tmp_path):
         monkeypatch.delenv(name, raising=False)
     monkeypatch.setenv("SDRBOX_LOCATION_FILE", str(tmp_path / "location.yaml"))
     monkeypatch.setenv("SDRDSP_COUNTRIES_DIR", str(tmp_path / "countries"))
-    monkeypatch.setattr(site, "STATIONS", tmp_path / "stations.yaml")
+    monkeypatch.setenv("SDRBOX_STATIONS", str(tmp_path / "stations.yaml"))
     monkeypatch.setattr(bands, "SYSTEM_BANDS_FILE", tmp_path / "none.toml")
     monkeypatch.setattr(bands, "REPO_BANDS_FILE", tmp_path / "none.toml")
 

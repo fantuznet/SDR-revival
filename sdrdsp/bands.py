@@ -119,19 +119,23 @@ class Layer:
             return f"{fmt_hz(low)} to {fmt_hz(high)} {why}. {self.country.doubt}".rstrip()
         return f"{fmt_hz(low)} to {fmt_hz(high)} is outside the {who} amateur allocations"
 
-    def unsuited(self, center, bw, needs) -> str | None:
-        """Why this kind or width of signal is not allowed there, or None."""
+    def unsuited(self, center, bw, needs, off=0.0) -> str | None:
+        """Why this kind or width of signal is not allowed there, or None. off: how far
+        the radio may be from the frequency it shows, in Hz."""
         who = f"{self.country.code}-{self.cls}"
-        for row in self.rows(center - bw / 2, center + bw / 2):
+        half = bw / 2 + off
+        for row in self.rows(center - half, center + half):
             if missing := [m for m in needs if m not in row.modes_for(self.cls)]:
                 return (
                     f"{row.name} {fmt_hz(row.low)}-{fmt_hz(row.high)} is not open to "
                     f"{' or '.join(missing)} for {who} (only {', '.join(row.modes_for(self.cls))})"
                 )
-            if row.width and bw > row.width:
+            width, kind = row.width_for(needs)
+            if width and bw > width:
                 return (
-                    f"{row.name} {fmt_hz(row.low)}-{fmt_hz(row.high)}: {who} allows signals up to "
-                    f"{fmt_hz(row.width)} wide, this one is {fmt_hz(bw)}"
+                    f"{row.name} {fmt_hz(row.low)}-{fmt_hz(row.high)}: {who} allows "
+                    f"{f'{kind} ' if kind else ''}signals up to {fmt_hz(width)} wide, "
+                    f"this one is {fmt_hz(bw)}"
                 )
         return None
 
@@ -191,17 +195,18 @@ class Limits:
         """Why a span (signal and LO) may not go out: the first country that says no."""
         return next((p for x in self.layers if (p := x.outside(low, high))), None)
 
-    def unsuited(self, center, bw, needs=MODES) -> str | None:
+    def unsuited(self, center, bw, needs=MODES, off=0.0) -> str | None:
         """Why a signal of this kind and width may not, where the span fits."""
-        return next((p for x in self.layers if (p := x.unsuited(center, bw, needs))), None)
+        return next((p for x in self.layers if (p := x.unsuited(center, bw, needs, off))), None)
 
-    def power(self, low: float, high: float) -> list[dict]:
-        """The power each country's table allows in a range, with its remarks."""
+    def power(self, low: float, high: float, bw: float = 0.0) -> list[dict]:
+        """The power each country's table allows in a range, with its remarks.
+        bw: the width of the signal, for rows that give wide ones less."""
         return [
             {
                 "country": layer.country.name,
                 "licence": f"{layer.country.code}-{layer.cls}",
-                "power": row.power[layer.cls],
+                "power": row.power_for(layer.cls, bw),
                 "status": row.status,
                 "note": row.note,
             }
@@ -434,7 +439,17 @@ def occupied_span(center, lo, occupied_bw):
     return min(center - half, lo), max(center + half, lo)
 
 
-def check_tx(center: float, lo: float, occupied_bw: float, bands=None, needs=MODES) -> Band:
+def _margin(ppm: float, off: float) -> str:
+    return (
+        f", with {fmt_hz(off)} on both sides for the radio's {ppm:g} ppm (--clock-ppm),"
+        if off
+        else ""
+    )
+
+
+def check_tx(
+    center: float, lo: float, occupied_bw: float, bands=None, needs=MODES, ppm: float = 0.0
+) -> Band:
     """Refuse unless the signal and the LO (which leaks) both sit inside one band.
 
     The span must also sit inside one allocation of the bands' licence (CH-HB9
@@ -445,20 +460,24 @@ def check_tx(center: float, lo: float, occupied_bw: float, bands=None, needs=MOD
     lo           frequency the radio is tuned to (LO leakage shows up here)
     occupied_bw  width of the wanted signal
     needs        what the signal is: of cw, data, voice. All, when not known
+    ppm          how far the radio's clock may be off: the edges stay clear by as much
     """
     if bands is None:
         bands = load_tx_bands()
     low, high = occupied_span(center, lo, occupied_bw)
+    if not (math.isfinite(ppm) and ppm >= 0):
+        raise TxNotAllowed("the radio's frequency error must be 0 ppm or more")
+    off = high * ppm / 1e6
     held = bands.limits if isinstance(bands, TxBands) else limits(DEFAULT_LICENCE)
-    band = band_for(low, high, bands)
+    band = band_for(low - off, high + off, bands)
     if band is None:
         allowed = ", ".join(f"{b.name} {fmt_hz(b.low)}-{fmt_hz(b.high)}" for b in bands)
         raise TxNotAllowed(
-            f"{fmt_hz(low)} to {fmt_hz(high)} is not inside one allowed band for {held.text} "
-            f"({allowed})"
+            f"{fmt_hz(low)} to {fmt_hz(high)}{_margin(ppm, off)} is not inside one allowed band "
+            f"for {held.text} ({allowed})"
         )
-    if problem := held.outside(low, high):
-        raise TxNotAllowed(problem)
-    if problem := held.unsuited(center, occupied_bw, needs):
+    if problem := held.outside(low - off, high + off):
+        raise TxNotAllowed(problem + _margin(ppm, off))
+    if problem := held.unsuited(center, occupied_bw, needs, off):
         raise SignalNotAllowed(problem)
     return band

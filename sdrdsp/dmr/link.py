@@ -3,10 +3,10 @@
 ETSI TS 102 361-1 (bursts, sync, slot types), -2 (link control) and -4
 (Tier III trunking). The parsers take decoded, checked blocks and return the
 fields that describe a network: system identity, neighbour sites and channel
-numbers, the channel a grant sends radios to, the kind of signalling, the manufacturer, whether a call is flagged as
-encrypted. The blocks also hold
-radio and talkgroup addresses, talker aliases and positions. Those bits are
-dropped here and appear in no result.
+numbers, the channel and time slot a grant sends radios to, the kind of
+signalling, the manufacturer, whether a call is flagged as encrypted. The
+blocks also hold radio and talkgroup addresses, talker aliases and positions.
+Those bits are dropped here and appear in no result.
 """
 
 from __future__ import annotations
@@ -73,7 +73,7 @@ _CONTROL |= dict.fromkeys(GRANTS, "channel grant")
 SYS_PARMS, PAYLOAD_PARMS = 2, 3  # Short LC opcodes that carry the system identity
 
 # Announcement types (TS 102 361-4, 7.2.19) that describe other sites and channels.
-VOTE_NOW, CHANNEL_FREQUENCY, ADJACENT_SITE = 2, 5, 6
+CONTROL_CHANNELS, VOTE_NOW, CHANNEL_FREQUENCY, ADJACENT_SITE = 0, 2, 5, 6
 FOLLOWS = 0xFFF  # channel number: the frequency comes in a second block
 
 # Vendor trunking systems by feature set and opcode. dsd-fme and SDRTrunk, two
@@ -137,6 +137,15 @@ class Neighbour:
     online: bool | None  # connected to the rest of the network; None: not said
 
 
+@dataclass(frozen=True)
+class ControlChannel:
+    """One of a site's own control channels, as the site announces it."""
+
+    channel: int
+    colour_code: int
+    active: bool  # False: the site takes it out of use
+
+
 def parse_csbk(block: np.ndarray) -> dict:
     """What one control block says about the network. No addresses.
 
@@ -151,6 +160,9 @@ def parse_csbk(block: np.ndarray) -> dict:
     if fid == 0 and opcode in GRANTS:
         channel = bits_int(block[16:28])  # who is sent there follows, and stays unread
         out["granted"] = channel if 0 < channel < FOLLOWS else None
+        out["slot"] = 1 + int(block[28])
+        if channel == FOLLOWS:
+            out["channel_follows"] = True
     if fid == 0 and opcode in (ALOHA, BROADCAST):
         out["system"] = SystemCode.parse(block[40:54])
     if fid == 0 and opcode == BROADCAST:
@@ -162,13 +174,23 @@ def parse_csbk(block: np.ndarray) -> dict:
                 channel if 0 < channel < FOLLOWS else None,
                 bool(block[57]) if block[56] else None,
             )
+            if channel == FOLLOWS:
+                out["channel_follows"] = True
         elif kind == CHANNEL_FREQUENCY:
             out["channel_follows"] = True
+        elif kind == CONTROL_CHANNELS:
+            both = (block[56:68], block[25:29], block[33]), (block[68:80], block[29:33], block[34])
+            out["control_channels"] = [
+                ControlChannel(bits_int(number), bits_int(colour), not withdrawn)
+                for number, colour, withdrawn in both
+                if 0 < bits_int(number) < FOLLOWS
+            ]
     return out
 
 
 def parse_channel(block: np.ndarray) -> tuple[int, int, int] | None:
-    """(channel number, downlink Hz, uplink Hz) from the second block of an announcement.
+    """(channel number, downlink Hz, uplink Hz) from the second block of an announcement
+    or a grant: the same layout in both, without an address.
 
     None for a longer message or a layout the standard does not define.
     """

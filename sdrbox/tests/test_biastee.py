@@ -119,6 +119,7 @@ def test_decoder_flags_follow_the_radio_setting():
     assert " -b " not in commands.build(st, AIR, spec, S)[2]
 
 
+@pytest.mark.usefixtures("as_linux")
 def test_recorder_passes_it_to_the_script():
     st, spec = station("airspy", {"bias_tee": True}, run="recorder", freq="137.9M", rate="2.5M")
     assert commands.build(st, AIR, spec, S)[-1] == "bias"

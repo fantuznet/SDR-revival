@@ -11,17 +11,20 @@ This module keeps the *readings* of a hunt: each time the hunter presses
 place it was taken (typed, the phone's position, or the box's own) go into
 <data dir>/fox/<hunt>.jsonl. From the readings it works out:
 
-    estimate   where the bearing lines cross (least squares, two or more
-               bearings from different places), with the spread of the
-               lines around it and a warning when the crossing lies behind
-               the antennas
+    estimate   where the bearing lines cross (least squares over the angles,
+               two or more bearings from different places; one taken nearby or
+               known better counts for more), with the area it lies in 95 % of
+               the time, the spread of the lines around it and a warning when
+               the crossing lies behind the antennas
     strongest  the reading with the highest level over its floor
 
 and it puts next to them what the rest of the box saw near that frequency:
 signal-hunter catches, decoded senders (tracks.py) and TDOA fixes.
 
     GET  /api/fox?hunt=NAME                       readings, estimate, related
-    POST /api/fox/reading {hunt, freq, radio, bandwidth_hz, level, floor, peak, bearing, lat, lon, note}
+    GET  /api/fox/layer?hunt=NAME                 bearings and estimate for the map (204: none)
+    POST /api/fox/reading {hunt, freq, radio, bandwidth_hz, level, floor, peak, bearing, accuracy,
+                           lat, lon, note}
     POST /api/fox/forget  {hunt, index}           drop one reading (index) or the hunt
     POST /api/fox/bearing {hunt, freq}            a reading from the direction finder
     POST /api/fox/auto    {hunt, freq, on}        ... one every few seconds (dirfinder.py)
@@ -47,6 +50,11 @@ from . import boxconf, dirfinder, positions
 NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.\-]{0,39}$")
 MAX_READINGS = 2000
 NEAR_HZ = 100e3  # "near the fox's frequency" for catches, decodes, fixes
+# Degrees either side (one sigma) a bearing is taken to be off when it says nothing:
+# a Yagi turned by hand to the loudest direction.
+HAND_DEG = 8.0
+NEAR_M = 30.0  # closer than this a bearing's line counts as if taken from here
+CONFIDENCE_95 = 5.991  # chi-square, two dimensions
 EARTH_M = 6371008.8
 
 
@@ -86,7 +94,10 @@ def clean(r: dict, now: float | None = None) -> dict:
             out[k] = round(x, 1)
     b = _num(r.get("bearing"), -360, 720)
     if b is not None:
-        out["bearing"] = round(b % 360, 1)
+        out["bearing"] = round(b % 360, 1) % 360
+        accuracy = _num(r.get("accuracy"), 0.5, 90)
+        if accuracy is not None:
+            out["accuracy"] = round(accuracy, 1)
     lat, lon = _num(r.get("lat"), -90, 90), _num(r.get("lon"), -180, 180)
     if (lat is None) != (lon is None):
         raise FoxError("give both lat and lon, or neither")
@@ -120,13 +131,45 @@ def _ll(lat0: float, lon0: float, x: float, y: float) -> tuple[float, float]:
     return lat, lon
 
 
+def _crossing(pts: list[tuple], weights: list[float]) -> tuple[float, float, tuple] | None:
+    """The point with the least weighted squared distance to all lines, and the
+    normal matrix it comes from. None when the lines give no point."""
+    a11 = a12 = a22 = b1 = b2 = 0.0  # sum of w (I - d d^T)
+    for (x, y, dx, dy, _), w in zip(pts, weights, strict=True):
+        m11, m12, m22 = w * (1 - dx * dx), -w * dx * dy, w * (1 - dy * dy)
+        a11 += m11
+        a12 += m12
+        a22 += m22
+        b1 += m11 * x + m12 * y
+        b2 += m12 * x + m22 * y
+    det = a11 * a22 - a12 * a12
+    if det <= 1e-9 * (a11 + a22) ** 2:
+        return None
+    return (a22 * b1 - a12 * b2) / det, (a11 * b2 - a12 * b1) / det, (a11, a12, a22, det)
+
+
+def _ellipse(normal: tuple, scale: float) -> dict:
+    """The area the crossing lies in 95 % of the time: half axes and the
+    direction of the long one."""
+    a11, a12, a22, det = normal
+    xx, xy, yy = scale * a22 / det, -scale * a12 / det, scale * a11 / det
+    mean, half = (xx + yy) / 2, math.hypot((xx - yy) / 2, xy)
+    # East is x and north is y: a bearing counts from north, clockwise.
+    along = math.degrees(math.atan2(2 * xy, yy - xx)) / 2
+    return {
+        "a_m": round(math.sqrt(CONFIDENCE_95 * (mean + half))),
+        "b_m": round(math.sqrt(CONFIDENCE_95 * max(0.0, mean - half))),
+        "bearing": round(along % 180, 1),
+    }
+
+
 def estimate(readings: list[dict]) -> dict | None:
     """Where the bearing lines cross, or None with fewer than two usable lines.
 
-    Each reading with a place and a bearing is a line; the point with the
-    least squared distance to all lines is the estimate. Lines from the same
-    spot (within 20 m) count once with their mean bearing; nearly parallel
-    lines give no crossing.
+    Each reading with a place and a bearing is a line. A bearing is off by an
+    angle, so its line is off by more the further it goes: the estimate has the
+    least squared angles to all lines, each against the reading's `accuracy`.
+    Nearly parallel lines give no crossing.
     """
     lines = [r for r in readings if "bearing" in r and "lat" in r][-200:]
     if len(lines) < 2:
@@ -137,29 +180,32 @@ def estimate(readings: list[dict]) -> dict | None:
     for r in lines:
         x, y = _enu(lat0, lon0, r["lat"], r["lon"])
         b = math.radians(r["bearing"])
-        pts.append((x, y, math.sin(b), math.cos(b)))
-    # Sxx etc. of sum (I - d d^T)
-    a11 = a12 = a22 = b1 = b2 = 0.0
-    for x, y, dx, dy in pts:
-        m11, m12, m22 = 1 - dx * dx, -dx * dy, 1 - dy * dy
-        a11 += m11
-        a12 += m12
-        a22 += m22
-        b1 += m11 * x + m12 * y
-        b2 += m12 * x + m22 * y
-    det = a11 * a22 - a12 * a12
+        off = math.radians(r.get("accuracy", HAND_DEG))
+        pts.append((x, y, math.sin(b), math.cos(b), off))
     spread_dirs = max(
-        abs(dx1 * dy2 - dy1 * dx2) for _, _, dx1, dy1 in pts for _, _, dx2, dy2 in pts
+        abs(dx1 * dy2 - dy1 * dx2) for _, _, dx1, dy1, _ in pts for _, _, dx2, dy2, _ in pts
     )
-    if abs(det) < 1e-9 * len(pts) ** 2 or spread_dirs < math.sin(math.radians(5)):
+    found = _crossing(pts, [1.0] * len(pts))
+    if found is None or spread_dirs < math.sin(math.radians(5)):
         return {
             "ok": False,
             "why": "the bearings are (nearly) parallel: take one from another side",
         }
-    ex = (a22 * b1 - a12 * b2) / det
-    ey = (a11 * b2 - a12 * b1) / det
+    normal = None
+    for _ in range(20):  # the weights need the distances, which need the crossing
+        ex, ey, _m = found
+        weights = [
+            (off * max(NEAR_M, math.hypot(ex - x, ey - y))) ** -2 for x, y, _dx, _dy, off in pts
+        ]
+        better = _crossing(pts, weights)
+        if better is None:
+            break
+        found, normal = better, better[2]
+        if math.hypot(found[0] - ex, found[1] - ey) < 0.1:
+            break
+    ex, ey, _m = found
     resid, behind = [], 0
-    for x, y, dx, dy in pts:
+    for x, y, dx, dy, _off in pts:
         rx, ry = ex - x, ey - y
         along = rx * dx + ry * dy
         resid.append(abs(rx * dy - ry * dx))
@@ -175,6 +221,10 @@ def estimate(readings: list[dict]) -> dict | None:
         "spread_m": round(spread),
         "behind": behind,
     }
+    if normal is not None:
+        # Lines that disagree by more than they claim make the area larger.
+        misfit = sum(w * r * r for w, r in zip(weights, resid, strict=True))
+        out["ellipse"] = _ellipse(normal, max(1.0, misfit / max(1, len(pts) - 2)))
     if behind:
         out["why"] = (
             f"{behind} of the bearings point away from the crossing: check them"
@@ -306,7 +356,11 @@ def geojson(hunt: str, readings: list[dict], est: dict | None) -> dict:
             {
                 "type": "Feature",
                 "geometry": {"type": "Point", "coordinates": [est["lon"], est["lat"]]},
-                "properties": {"hunt": hunt, "estimate": True, "spread_m": est["spread_m"]},
+                "properties": {
+                    "hunt": hunt,
+                    "estimate": True,
+                    **{k: est[k] for k in ("spread_m", "ellipse") if k in est},
+                },
             }
         )
     return {"type": "FeatureCollection", "features": feats}
@@ -326,6 +380,7 @@ def to_csv(readings: list[dict]) -> str:
         "radio",
         "note",
         "bandwidth_hz",
+        "accuracy",
     ]
     buf = io.StringIO()
     w = csv.writer(buf)
@@ -510,6 +565,27 @@ def make_extension(args, config, manager):
                 )
             return out
 
+        def layer(self, hunt: str | None) -> dict | None:
+            """What the map draws: the readings with a bearing and a place."""
+            names = hunts.names()
+            hunt = hunt or (names[0]["name"] if names else None)
+            if not hunt:
+                return None
+            lines = [
+                {"index": i, **r}
+                for i, r in enumerate(hunts.read(hunt))
+                if "bearing" in r and "lat" in r
+            ][-200:]
+            if not lines:
+                return None
+            return {
+                "hunt": hunt,
+                "hunts": [n["name"] for n in names[:50]],
+                "bearings": lines,
+                "estimate": estimate(lines),
+                "hand_deg": HAND_DEG,
+            }
+
         def routes(self, app):
             from fastapi import Body, HTTPException
             from fastapi.responses import JSONResponse, Response
@@ -533,6 +609,11 @@ def make_extension(args, config, manager):
             @app.get("/api/fox")
             def fox(hunt: str | None = None):
                 return guard(self.view, hunt)
+
+            @app.get("/api/fox/layer")
+            def fox_layer(hunt: str | None = None):
+                found = guard(self.layer, hunt)
+                return found if found else Response(status_code=204)
 
             @app.post("/api/fox/reading")
             def fox_reading(body: dict = Body(...)):  # noqa: B008

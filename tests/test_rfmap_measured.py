@@ -70,7 +70,7 @@ def test_fuse_follows_readings_near_them_and_the_estimate_far_away():
     flat = m.noise_db.copy()
     quiet = [pt(46.5 + d, 7.0, -82.0) for d in (-0.03, -0.02, 0.02, 0.03)]
     loud = pt(46.5, 7.0, -64.0)
-    got = measured.fuse(m, [*quiet, loud])
+    got = measured.fuse(m, [*quiet, loud], model.Scene())
     c = 20  # the centre cell, at the loud reading
     assert m.noise_db[c, c] > flat[c, c] + 5
     assert m.score[c, c] < model.score_of(flat, m.overload_dbm, m.inband_dbm, m.freq)[c, c]
@@ -81,8 +81,41 @@ def test_fuse_follows_readings_near_them_and_the_estimate_far_away():
     assert {p["rel_db"] for p in got["points"]} == {0.0, 18.0}
     # A single reading is drawn but does not repaint the map.
     m2 = model.build(model.Scene(), 46.5, 7.0, 145e6, 10_000, 41)
-    one = measured.fuse(m2, [loud])
+    one = measured.fuse(m2, [loud], model.Scene())
     assert one["used"] == 0 and np.allclose(m2.noise_db, flat)
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        {"kind": "power_line", "kv": 20.0, "points": [[46.3, 7.001], [46.7, 7.001]]},
+        {"kind": "wind_turbine", "points": [[46.5005, 7.001]]},
+        {
+            "kind": "substation",
+            "kv": 110.0,
+            "points": [[46.5, 7.0]],
+            "outline": [[[46.499, 6.999], [46.499, 7.002], [46.501, 7.002], [46.499, 6.999]]],
+        },
+    ],
+)
+def test_a_reading_beside_a_line_does_not_paint_the_surroundings(source):
+    """It is as loud as the estimate says for its place, 20 m from the line. The average
+    of its cell of 500 m is far quieter: against that, 700 m around it turned loud."""
+    scene = model.Scene(lines=[source])
+    m = model.build(scene, 46.5, 7.0, 7e6, 10_000, 41)
+    before = m.noise_db.copy()
+    places = [(46.5005, 7.0012), (46.47, 7.05), (46.53, 7.05), (46.47, 6.95), (46.53, 6.95)]
+    level = model.noise_at(m, scene, *zip(*places, strict=True))
+    assert level[0] > before[20, 20] + 4  # beside the line, and the cell it is in
+    assert level[1:] == pytest.approx([before[27, 28], before[13, 28], before[27, 12],
+                                       before[13, 12]], abs=1.5)  # fmt: skip
+    readings = [pt(*at, -100.0 + db, freq=7e6) for at, db in zip(places, level, strict=True)]
+    measured.fuse(m, readings, scene)
+    assert np.abs(m.noise_db - before).max() < 0.01
+    # And one that is 10 dB louder than that still bends the map.
+    readings[0]["floor_db"] += 10
+    measured.fuse(m, readings, scene)
+    assert m.noise_db[20, 20] > before[20, 20] + 5
 
 
 def test_store_points_merge_cap_import_and_forget(tmp_path, monkeypatch):

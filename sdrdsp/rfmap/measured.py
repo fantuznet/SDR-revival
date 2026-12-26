@@ -13,7 +13,8 @@ where else I measured. That is exactly what the open-data estimate cannot
 know (a plasma TV next door, a quiet valley the land use calls built-up),
 so the map takes the estimate's shape and bends it towards the readings:
 
-    residual_i   = floor_i - estimate at point i
+    residual_i   = floor_i - estimate at point i (beside a line that of the exact place,
+                   which is far louder than the average of its cell)
     correction_i = residual_i - median(residuals of its group)
     correction   = sum(w_i c_i) / (sum(w_i) + PRIOR)    w_i = exp(-(d_i / L)^2)
 
@@ -194,18 +195,9 @@ def relative(points: list[dict]) -> list[float]:
     return rel
 
 
-def _sample(grid: np.ndarray, m, lat: float, lon: float) -> float:
-    n = grid.shape[0]
-    north, south = float(m.lat[0, 0]), float(m.lat[-1, 0])
-    west, east = float(m.lon[0, 0]), float(m.lon[0, -1])
-    i = round((north - lat) / (north - south) * (n - 1)) if north != south else 0
-    j = round((lon - west) / (east - west) * (n - 1)) if east != west else 0
-    return float(grid[min(max(i, 0), n - 1), min(max(j, 0), n - 1)])
-
-
-def fuse(m, points: list[dict]) -> dict:
+def fuse(m, points: list[dict], scene) -> dict:
     """Bend the estimate towards the readings (in place: noise_db, spot_db and score)
-    and return the measured layer and the points as drawn."""
+    and return the measured layer and the points as drawn. scene: what m was built from."""
     from . import model
 
     empty = {"layer": np.full(m.lat.shape, np.nan), "points": [], "groups": 0, "used": 0}
@@ -215,7 +207,8 @@ def fuse(m, points: list[dict]) -> dict:
     ky = 110_574.0
     length = max(MIN_LENGTH_M, 2.5 * m.cell_m)
     rel = relative(points)
-    residual = [p["floor_db"] - _sample(m.noise_db, m, p["lat"], p["lon"]) for p in points]
+    estimate = model.noise_at(m, scene, [p["lat"] for p in points], [p["lon"] for p in points])
+    residual = [p["floor_db"] - float(e) for p, e in zip(points, estimate, strict=True)]
     groups: dict[tuple, list[int]] = {}
     for i, p in enumerate(points):
         groups.setdefault(group_key(p), []).append(i)

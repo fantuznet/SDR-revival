@@ -1041,7 +1041,7 @@ def make_extension(args, config, manager):
                 remote = body.get("station")
                 if remote in ("", "this box"):
                     remote = None
-                backup = None
+                answer = {"backup": None, "note": None}
                 if remote is not None or (stations_file is not None and file_editable() is None):
                     if reason := file_editable():
                         raise HTTPException(403, reason)
@@ -1051,7 +1051,7 @@ def make_extension(args, config, manager):
                         )
                     except EditError as exc:
                         raise HTTPException(422, str(exc)) from None
-                    conf, backup = saved.config, saved.backup
+                    conf, answer = saved.config, saved.answer()
                     if remote is None and own.clear():
                         # The stations file is the one place again.
                         conf = config_now() or conf
@@ -1068,7 +1068,7 @@ def make_extension(args, config, manager):
                     # In a thread: a place seen for the first time is looked up by sdrdsp.
                     **(await asyncio.to_thread(described)),
                     "stations": stations(),
-                    "backup": str(backup) if backup else None,
+                    **answer,
                 }
 
             @app.delete("/api/location")

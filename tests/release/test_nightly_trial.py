@@ -45,7 +45,10 @@ class NightlyTrialTest(unittest.TestCase):
             return log
 
     def test_browser_failure_survives_tee(self):
-        self.assertIn("-p no:randomly tests_ui", self.trial("browser-10", 1))
+        log = self.trial("browser-10", 1)
+        self.assertIn("-p no:randomly tests_ui -n auto --dist loadgroup --deselect", log)
+        # The budget test runs first, on its own; its failure must not hide the others.
+        self.assertEqual(log.count("diagnostic"), 2)
 
     def test_seed_survives_timeout_status(self):
         self.assertIn("--randomly-seed=6849", self.trial("order-1", 124, stall=True))

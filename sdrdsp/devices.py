@@ -28,9 +28,16 @@ class Device:
     tx: bool = False
     tx_gain_range: tuple = (0, 0)
     tx_default_gain: float = 0
+    tx_ppm: float = 0  # how far off its clock may be, uncorrected
     notes: str = ""
     settings: dict = field(default_factory=dict)  # Soapy write_setting defaults
 
+
+# For --clock-ppm of tx-test and the gadgets (Device.tx_ppm is what counts without it).
+CLOCK_PPM_HELP = (
+    "how far the radio's clock may be off, when you know it to be better than a plain "
+    "HackRF's 20 or a bladeRF's 2: with a TCXO or a reference clock"
+)
 
 DEVICES = {
     "rtlsdr": Device(
@@ -66,6 +73,7 @@ DEVICES = {
         tx=True,
         tx_gain_range=(0, 47),  # VGA only; the amp (about 11 dB) needs --allow-amp
         tx_default_gain=0,
+        tx_ppm=20,  # a plain crystal; boards with a TCXO or a clock at CLKIN do better
         notes="SoapyHackRF can enable the RF amplifier at overall RX gain 52 or higher. "
         "Per-stage sweeps control AMP separately (0 off, 14 on). "
         "Antenna power is independent (3.0-3.3 V, 50 mA max): --setting bias_tx=true.",
@@ -81,6 +89,7 @@ DEVICES = {
         tx=True,
         tx_gain_range=(-35, 25),  # Soapy overall TX gain (VGA1 + VGA2)
         tx_default_gain=-20,
+        tx_ppm=2,  # VCTCXO, 1 ppm when it left the factory
         notes="Below 300 MHz needs the XB-200: --setting xb200=auto (6 m, 2 m, 1.25 m). "
         "No bias tee on the bladeRF 1: power an active antenna externally.",
     ),

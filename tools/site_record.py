@@ -74,6 +74,7 @@ ONCE = [
     "/api/dmr?hours=24",
     "/api/dmr/files",
     "/api/netwatch?hours=24",
+    "/api/netwatch/history?days=7",
     "/api/satpictures",
     "/api/fm?hours=24",
     # Tracking
@@ -88,6 +89,11 @@ ONCE = [
     "/api/basemap",
     "/api/location",
     "/api/map/satellites",
+    "/api/fox/layer",
+    # Point: passes from the saved elements, sweeps of a made-up Yagi
+    "/api/point",
+    "/api/point/aims",
+    "/api/point/passes",
     "/api/survey/layer",
     "/api/reception/layer?days=30",
     # Spectrum & RF. Keep both RF map states, the empty real-data view and the
@@ -307,6 +313,8 @@ def first_evening(box: Box, tmp: Path) -> tuple[dict, list[str]]:
     ]
     for reading in site_day.fox_readings(time.time()):
         box.post("/api/fox/reading", reading)
+    for sweep in site_day.sweeps():
+        box.post("/api/point/sweep", sweep)
     for device in ("airspy", "hackrf"):
         box.post(f"/api/devices/{device}/free")
         box.post("/api/gps/capture", {"device": device, "fix": True})
@@ -379,6 +387,8 @@ def _details(box: Box, once: dict, status: dict, surveys: list[str]) -> Iterator
     yield land_around(once.get("/api/reception?days=30"))
     for sid in surveys:
         yield f"/api/survey/{sid}"
+    for p in (once.get("/api/point/passes") or {}).get("passes", []):
+        yield "/api/point/pass?" + urllib.parse.urlencode({"sat": p["name"]})
     # Record details and one full waterfall per synthetic recording.
     for c in (once.get("/api/captures") or {}).get("items", [])[:3]:
         yield f"/api/captures/{c['id']}"

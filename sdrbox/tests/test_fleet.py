@@ -30,7 +30,7 @@ from sdrbox.supervisor import Supervisor
 from sdrbox.web import create_app
 
 from sdrbox import config as cfg
-from sdrbox import fleet, fleetdemo, fleetnode, health, remotes, tdoa, tdoa_node, tlspin
+from sdrbox import fleet, fleetdemo, fleetnode, health, kiosk, remotes, tdoa, tdoa_node, tlspin
 
 TOKEN = "fleet-test-token"
 KEY = "k" * 43
@@ -1105,7 +1105,8 @@ def test_a_paired_box_records_for_tdoa(node, stations, tmp_path, monkeypatch):
     assert "--record" in h.run()["error"]
 
     share(node, "--record")  # no pairing again
-    assert h.nodes_health()[0]["ok"], h.nodes_health()
+    row = h.nodes_health()[0]
+    assert row["ok"], row["error"]
     f = fleet.Fleet(fleet.read_remotes(stations.path), SimpleNamespace())
     w = f._watchers["attic"]
     w.look()
@@ -1122,7 +1123,8 @@ def test_a_paired_box_records_for_tdoa(node, stations, tmp_path, monkeypatch):
         f'agent = "https://127.0.0.1:{node.port}"\ntoken_file = "{(store / "attic.key").as_posix()}"\n'
         f'cert_pin = "{tlspin.pin_of_file(node.cert)}"'
     )
-    assert hunter(tmp_path, stations, by_hand).nodes_health()[0]["ok"]
+    row = hunter(tmp_path, stations, by_hand).nodes_health()[0]
+    assert row["ok"], row["error"]
     # A nodes file from before: the login of the node and its certificate.
     (tmp_path / "token").write_text(TOKEN)
     cert, key = new_certificate(tmp_path, "named", san="IP:127.0.0.1")
@@ -1133,7 +1135,7 @@ def test_a_paired_box_records_for_tdoa(node, stations, tmp_path, monkeypatch):
             f'token_file = "{(tmp_path / "token").as_posix()}"\nca_cert = "{cert.as_posix()}"'
         )
         row = hunter(tmp_path, stations, old).nodes_health()[0]
-        assert row["ok"], row
+        assert row["ok"], row["error"]
 
         # Slow certificates or TLS (Windows reads its whole store) are no wrong clock.
         make = ssl.create_default_context
@@ -1141,7 +1143,7 @@ def test_a_paired_box_records_for_tdoa(node, stations, tmp_path, monkeypatch):
             tdoa.ssl, "create_default_context", lambda *a, **k: time.sleep(0.3) or make(*a, **k)
         )
         row = hunter(tmp_path, stations, old).nodes_health()[0]
-        assert row["ok"] and row["rtt_ms"] < 250, row
+        assert row["ok"] and row["rtt_ms"] < 250, (row["error"], row)
     finally:
         named.stop()
 
@@ -1299,3 +1301,15 @@ def test_addresses_offered_in_a_code(monkeypatch):
         "pi", ("localhost", "pi", "pi.local"), ("127.0.0.1", "::1", "192.0.2.7", "fe80::1")))  # fmt: skip
     assert fleet.share_addresses() == ["pi.local", "pi", "192.0.2.7"]
     assert fleet.share_addresses("10.8.0.4")[0] == "10.8.0.4"
+
+
+def test_the_facts_about_this_computer(monkeypatch, tmp_path):
+    """The page draws them: an empty group, never None (Windows had no memory there)."""
+    facts = fleetnode.host_facts(tmp_path)
+    assert 0 < facts["memory"]["available"] <= facts["memory"]["total"]
+    assert facts["disk"]["total"] and facts["uptime_s"] > 0
+    monkeypatch.delattr(os, "getloadavg", raising=False)
+    monkeypatch.setattr(kiosk, "meminfo", lambda: None)
+    facts = fleetnode.host_facts(tmp_path)
+    assert facts["load"] is None and facts["memory"] == {}
+    assert kiosk.system(tmp_path)["load"] is None

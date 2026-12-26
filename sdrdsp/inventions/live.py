@@ -559,8 +559,13 @@ def iq_blocks(
     print(f"{src.description}\nlive {freq / 1e6:.6f} MHz at {out_rate:g} S/s", file=sys.stderr)
     tb.start()
 
+    ended = threading.Event()
+
     def finish():  # a recording ends; a radio runs until stopped
-        tb.wait()
+        try:
+            tb.wait()  # here alone: two threads waiting for it may hang on Windows (#421)
+        finally:
+            ended.set()
         if sink.buf and sink.seen >= n // 2:  # the filters' delay ate the last few samples
             q.put(np.concatenate(sink.buf))
         q.put(end)
@@ -574,7 +579,11 @@ def iq_blocks(
             yield x, out_rate, centre  # with max_samples: pieces of the block, true rate
     finally:
         tb.stop()
-        tb.wait()
+        running = True
+        while running:
+            running = not ended.wait(0.05)
+            while not q.empty():  # the flowgraph may wait for a place in the queue
+                q.get_nowait()
 
 
 # -- text sources --------------------------------------------------------------

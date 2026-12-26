@@ -50,7 +50,16 @@ source_paths = [
     "src/sdrbox/supervisor.py",
 ]
 also_copy = ["src/sdrbox", "examples"]
-# The consistency tests read the whole repository, which is not in mutants/.
+# Beside sdrbox/, where the tests of the changed copy find the repository around them.
+mutants_dir = "../sdrbox-mutants"
+# The first run finds out which test runs what, the second one that they pass: side by side.
+pytest_add_cli_args_stats_run = ["-n", "auto", "--dist", "loadgroup"]
+pytest_add_cli_args_clean_run = ["-n", "auto", "--dist", "loadgroup"]
+# A change that makes the code hang: (its tests' seconds + 4) * 4, not (seconds + 1) * 15.
+timeout_constant = 4.0
+timeout_multiplier = 4.0
+# test_consistency.py reads docs and code, test_own_checkout.py wants the unchanged copy.
 pytest_add_cli_args = [
-    "-p", "no:cacheprovider", "--ignore=tests/test_consistency.py", "-m", "not soak and not checkout",
+    "-p", "no:cacheprovider", "-m", "not soak",
+    "--ignore=tests/test_consistency.py", "--ignore=tests/test_own_checkout.py",
 ]

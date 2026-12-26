@@ -1,0 +1,243 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>sdrbox · Point</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="/static/base.css">
+<style>
+  /* Point page layout: one column on a phone held in one hand, two on a desk.
+     Colours, type and controls come from base.css. */
+  main { display: grid; gap: 12px; padding: 12px; max-width: 460px; margin: 0 auto; }
+  main > * { min-width: 0; }
+  @media (min-width: 900px) {
+    main { grid-template-columns: minmax(380px, 460px) minmax(0, 1fr); max-width: 1100px; padding: 20px 24px; gap: 16px; align-items: start; }
+    #mode { grid-column: 2; grid-row: 1 / span 3; }
+    main > #m-ctl { margin-top: -16px; }
+  }
+  .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+  .row > .grow { flex: 1; min-width: 0; }
+  button, select, input:not([type=checkbox]) { min-height: 40px; font-size: 15px; }
+  button.small, header button, header select { min-height: 0; font-size: 12px; }
+  h2 { margin: 16px 0 8px; }
+  .card > h2:first-child, .pane > h2:first-child { margin-top: 0; }
+
+  /* The meter stays on the screen while the rest scrolls under it. */
+  #meter { position: sticky; top: 0; z-index: 3; padding: 10px 14px; border-bottom: 0; border-radius: 10px 10px 0 0; }
+  #m-ctl { margin-top: -12px; border-top: 0; border-radius: 0 0 10px 10px; padding-top: 6px; }
+  #m-line { display: flex; align-items: baseline; gap: 8px; }
+  #m-level { font-size: 52px; line-height: 1; font-weight: 700; font-variant-numeric: tabular-nums; letter-spacing: -1px; }
+  #m-sub { color: var(--muted); }
+  #m-abs { margin-left: auto; text-align: right; color: var(--muted); font-variant-numeric: tabular-nums; }
+  #m-scale { position: relative; height: 26px; margin-top: 8px; border-radius: 6px; background: var(--line); overflow: hidden; }
+  #m-bar { position: absolute; inset: 0 auto 0 0; width: 0; background: var(--accent); border-radius: 0 4px 4px 0; }
+  #m-peak { position: absolute; top: 0; bottom: 0; width: 3px; background: var(--text); }
+  #m-go { min-width: 66px; }
+  #m-tone { flex: 1; min-width: 0; width: 80px; padding-left: 6px; padding-right: 0; }
+  .gain { display: inline-flex; align-items: center; gap: 4px; margin-left: auto; font-variant-numeric: tabular-nums; }
+  @media (max-width: 680px) { #summary { display: none; } }
+  .gain button { width: 40px; padding: 0; font-size: 20px; }
+  .gain output { min-width: 52px; text-align: center; }
+  #m-set { margin-top: 8px; }
+  #m-set .form { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 8px; }
+  #m-set label { font-size: 12px; color: var(--muted); min-width: 0; }
+  #m-set select, #m-set input:not([type=checkbox]) { display: block; width: 100%; margin-top: 2px; color: var(--text); }
+  .wide { grid-column: 1 / -1; }
+
+  .tabs { display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px; margin-bottom: 8px; }
+  .tabs button[aria-pressed=true] { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 600; }
+  #read { display: flex; align-items: baseline; gap: 8px; min-height: 44px; }
+  #d-bearing { font-size: 38px; font-weight: 700; line-height: 1.1; font-variant-numeric: tabular-nums; }
+  #d-side { font-size: 18px; color: var(--muted); }
+  #d-turn { margin-left: auto; text-align: right; font-size: 17px; font-weight: 600; }
+  #d-turn .small { font-weight: 400; color: var(--muted); }
+  #dial { display: block; width: 100%; max-width: 400px; margin: 0 auto; touch-action: none; cursor: grab; user-select: none; -webkit-user-select: none; }
+  #dial:focus-visible { border-radius: 50%; }
+  #dial text { fill: var(--muted); font-size: 9px; text-anchor: middle; dominant-baseline: central; }
+  /* A rim in the colour of the rose keeps numbers readable over what is drawn. */
+  #dial text { paint-order: stroke; stroke: var(--card); stroke-width: 2.5px; stroke-linejoin: round; }
+  #dial .side { fill: var(--text); font-size: 13px; font-weight: 700; }
+  #dial .grid { fill: none; stroke: var(--line); }
+  #dial .needle { stroke: var(--text); stroke-width: 3; stroke-linecap: round; }
+  #nudge { display: grid; grid-template-columns: 1fr 1fr minmax(76px, 1.4fr) 1fr 1fr; gap: 6px; margin-top: 4px; }
+  #nudge input { text-align: center; padding: 4px; width: 100%; }
+  #act { width: 100%; min-height: 54px; font-size: 18px; font-weight: 600; margin-top: 8px; }
+  #compass { margin-top: 8px; }
+
+  .stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(110px, 1fr)); gap: 8px; margin: 8px 0; }
+  .stats > div { border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; }
+  .stats small { font-size: 14px; font-weight: 600; color: var(--muted); }
+  .stats b { display: block; font-size: 22px; font-variant-numeric: tabular-nums; line-height: 1.25; }
+  .stats span { font-size: 12px; color: var(--muted); }
+  .list { list-style: none; margin: 0; padding: 0; }
+  .list li { display: flex; gap: 8px; align-items: center; padding: 8px 0; border-bottom: 1px solid var(--line); }
+  .list li > :first-child { flex: 1; min-width: 0; }
+  .list button.link { min-height: 0; font-size: 14px; display: block; }
+  .list li.sel button.link { color: var(--text); }
+  .key { display: inline-block; width: 18px; height: 0; border-top: 3px solid var(--accent); vertical-align: 3px; margin-right: 5px; }
+  .key.two { border-top: 2px dashed var(--warn); }
+  td, th { font-variant-numeric: tabular-nums; }
+</style>
+</head>
+<body>
+<header>
+  <h1>sdrbox</h1>
+  <span class="muted small" id="summary">Point a directional antenna by hand</span>
+  <span class="sp"></span>
+  <span id="demo-tag" class="tag" hidden title="--simulate demo: a made-up Yagi and transmitter">simulated</span>
+  <select id="units" aria-label="Distances" title="Distances in this browser: km and m, or miles and feet"><option value="km">km</option><option value="miles">miles</option></select>
+  <button id="logout" class="small" hidden>Log out</button>
+</header>
+<nav class="pages" id="pages"></nav>
+<script src="/static/nav.js"></script>
+<main id="point">
+  <section class="card" id="meter" aria-label="Signal meter">
+    <div id="m-line">
+      <span id="m-level">–</span><span id="m-sub">dB over the noise</span>
+      <span id="m-abs" class="small"></span>
+    </div>
+    <div id="m-scale" aria-hidden="true"><div id="m-bar"></div><div id="m-peak" hidden></div></div>
+  </section>
+
+  <section class="card" id="m-ctl" aria-label="Radio of the meter">
+    <div class="row">
+      <button id="m-go" class="primary">Start</button>
+      <select id="m-tone" aria-label="Tone" title="A tone, so that you can watch the antenna and not the screen">
+        <option value="off">No tone</option>
+        <option value="signal">Tone: signal</option>
+        <option value="aim">Tone: aim</option>
+      </select>
+      <span class="gain" role="group" aria-label="Gain of the radio">
+        <button id="g-down" aria-label="Less gain" title="Less gain: close to a strong signal">−</button>
+        <output id="g-now" title="Gain of the radio"></output>
+        <button id="g-up" aria-label="More gain" title="More gain">+</button>
+      </span>
+    </div>
+    <details id="m-set">
+      <summary id="m-what" class="small">Radio and frequency</summary>
+      <div class="form">
+        <label class="wide">Radio, one that no station uses <select id="m-radio"></select></label>
+        <label>Frequency, MHz <input id="m-freq" type="number" inputmode="decimal" step="0.0001" min="0.001" max="7000"></label>
+        <label>Width <select id="m-width">
+          <option value="6250">6.25 kHz</option><option value="12500">12.5 kHz</option><option value="25000">25 kHz</option>
+          <option value="50000">50 kHz</option><option value="100000">100 kHz</option><option value="200000">200 kHz</option></select></label>
+        <label>Scale of bar and tone <select id="m-span">
+          <option value="40">40 dB, wide</option><option value="20">20 dB</option><option value="10">10 dB, fine</option></select></label>
+        <label>Automatic gain <span style="display:block;padding:10px 0"><input type="checkbox" id="g-auto"> levels move with it</span></label>
+      </div>
+    </details>
+    <div id="m-info" class="small muted" role="status"></div>
+  </section>
+
+  <section class="card" id="aimcard" aria-label="Direction of the antenna">
+    <div class="tabs" role="group" aria-label="What to do">
+      <button data-mode="hunt">Hunt</button>
+      <button data-mode="sweep">Pattern</button>
+      <button data-mode="sat">Satellite</button>
+    </div>
+    <div id="read">
+      <span id="d-bearing">0°</span><span id="d-side"></span>
+      <span id="d-turn"></span>
+    </div>
+    <svg id="dial" viewBox="-116 -116 232 232" tabindex="0" role="slider" aria-label="Direction of the antenna" aria-valuemin="0" aria-valuemax="359"></svg>
+    <div id="nudge">
+      <button data-nudge="-5" aria-label="5 degrees left">−5</button><button data-nudge="-1" aria-label="1 degree left">−1</button>
+      <input id="d-typed" type="number" inputmode="decimal" min="0" max="360" step="1" aria-label="Direction in degrees" placeholder="degrees">
+      <button data-nudge="1" aria-label="1 degree right">+1</button><button data-nudge="5" aria-label="5 degrees right">+5</button>
+    </div>
+    <button id="act" class="primary"></button>
+    <div id="act-why" class="small muted" role="status"></div>
+    <div id="compass">
+      <div class="row">
+        <button id="c-go" class="grow" aria-pressed="false">Use this phone's compass</button>
+        <button id="d-up" title="Which direction is at the top of the rose"></button>
+      </div>
+      <div id="c-more" hidden>
+        <div class="row" style="margin-top:8px">
+          <select id="c-mount" class="grow" aria-label="How the phone sits on the antenna">
+            <option value="top">Phone flat on the boom, top edge forward</option>
+            <option value="camera">Phone upright, back camera looks forward</option>
+          </select>
+        </div>
+        <div class="row" style="margin-top:8px">
+          <button id="c-set" title="Turn the antenna to the aim, then tap: the compass is corrected by the difference"></button>
+          <button id="c-reset" class="small" hidden>Forget the correction</button>
+        </div>
+      </div>
+      <div id="c-info" class="small muted" role="status"></div>
+    </div>
+  </section>
+
+  <section class="card" id="mode">
+    <div class="pane" data-pane="hunt">
+      <h2>Fox hunt <span class="sub">bearings from two or more places cross at the transmitter</span></h2>
+      <div class="row">
+        <label class="grow small muted">Hunt <input id="h-name" list="h-names" value="fox" pattern="[A-Za-z0-9][A-Za-z0-9_.\-]{0,39}" autocapitalize="off" autocorrect="off" spellcheck="false" style="width:100%"></label><datalist id="h-names"></datalist>
+        <label class="grow small muted">How sure is it <select id="h-sure" style="width:100%">
+          <option value="5">± 5°, a sharp maximum</option><option value="8" selected>± 8°, the usual Yagi</option>
+          <option value="15">± 15°, a broad one</option><option value="30">± 30°, a guess</option></select></label>
+      </div>
+      <div id="h-loud" class="row" style="margin-top:8px" hidden></div>
+      <div id="h-info" class="small" role="status" style="margin-top:8px"></div>
+      <div id="h-found"></div>
+      <ul class="list" id="h-list"></ul>
+      <div id="h-links" class="small" style="margin-top:8px"></div>
+    </div>
+
+    <div class="pane" data-pane="sweep" hidden>
+      <h2>Antenna pattern <span class="sub">the level all around, for a steady signal</span></h2>
+      <div id="s-how" class="small muted"></div>
+      <div class="row" style="margin-top:8px">
+        <label class="small muted" id="s-step-l">Step <select id="s-step"><option value="10">10°</option><option value="15">15°</option><option value="30">30°</option><option value="45">45°</option></select></label>
+        <label class="grow small muted">Name <input id="s-name" maxlength="80" placeholder="the antenna, for example" style="width:100%"></label>
+      </div>
+      <div class="row" style="margin-top:8px"><button id="s-done" hidden>Finish</button><button id="s-cancel" hidden>Cancel</button></div>
+      <div id="s-result"></div>
+      <h2>Saved sweeps</h2>
+      <ul class="list" id="s-list"></ul>
+    </div>
+
+    <div class="pane" data-pane="sat" hidden>
+      <h2>Satellite pass <span class="sub">where to point, live</span></h2>
+      <div id="p-now"></div>
+      <div id="p-info" class="small muted" role="status"></div>
+      <ul class="list" id="p-list"></ul>
+      <p class="small muted">The orbits are those of the <a href="/map">map</a>: ISS, the satellites under <code>map: satellites:</code> and
+        <code>ham: satellites:</code>, and those of the schedules in the stations file.</p>
+    </div>
+
+    <h2>Aim at</h2>
+    <div class="row">
+      <select id="a-what" class="grow" aria-label="Aim at"></select>
+      <button id="a-tune" hidden></button>
+    </div>
+    <div class="row" id="a-typed-row" style="margin-top:8px" hidden>
+      <input id="a-typed" class="grow" placeholder="degrees, a locator or coordinates" aria-label="Direction or place to aim at" autocapitalize="off" autocorrect="off" spellcheck="false">
+    </div>
+    <div id="a-info" class="small muted" role="status"></div>
+
+    <h2>Where you are</h2>
+    <div class="row">
+      <button id="w-box">At the box</button>
+      <button id="w-phone">This phone's position</button>
+    </div>
+    <div class="row" style="margin-top:8px"><input id="w-typed" class="grow" placeholder="or a locator, or coordinates" aria-label="Your position" autocapitalize="off" autocorrect="off" spellcheck="false"></div>
+    <div id="w-info" class="small muted" role="status"></div>
+  </section>
+</main>
+<div id="login" hidden>
+  <form class="card">
+    <b>sdrbox</b>
+    <div class="muted small">On the box, read the dashboard token with <code>sudo cat /etc/sdrbox/token</code></div>
+    <input id="login-token" type="password" autocomplete="current-password" autocapitalize="off" spellcheck="false" aria-label="Token" required>
+    <div class="err small" id="login-err" role="alert"></div>
+    <button class="primary" type="submit">Log in</button>
+  </form>
+</div>
+<script src="/static/login.js"></script>
+<script src="/static/dom.js"></script>
+<script src="/static/meter.js"></script>
+<script src="/static/point.js"></script>
+</body>
+</html>
