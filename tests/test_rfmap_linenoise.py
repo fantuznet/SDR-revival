@@ -173,7 +173,9 @@ def test_the_map_carries_the_upper_end():
     m = model.build(model.Scene(lines=[line]), 46.5, 7.0, 7.1e6, 4000, 41)
     assert (m.lines_high_db >= m.lines_db).all()
     on = m.lines_db[20, 20]
-    assert m.lines_high_db[20, 20] == pytest.approx(on + linenoise.SPARKING.up, abs=0.01)
+    # At the loudest spot of the cell, which is the line itself.
+    under = level("power_line", 110, 0, 7.1e6)[1]
+    assert m.lines_high_db[20, 20] == pytest.approx(under + linenoise.SPARKING.up, abs=0.01)
     # The upper end is told, not mixed into the noise.
     assert m.noise_db[20, 20] == pytest.approx(
         10 * math.log10(10 ** (on / 10) + 10 ** (m.manmade_db[20, 20] / 10) + 1), abs=0.5

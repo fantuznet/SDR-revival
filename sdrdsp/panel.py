@@ -178,6 +178,16 @@ def _grid(a: np.ndarray, floor: float | None = None) -> list:
     return out
 
 
+def _without_outline(count: int) -> str:
+    what, them = "substations or solar plants", "them"
+    if count == 1:
+        what, them = "substation or solar plant", "it"
+    return (
+        f"{count} large {what} on this map: only the middle is known, so the noise beside the "
+        f"fence is too low. Refresh the open data to get the outline of {them}."
+    )
+
+
 def rfmap(
     freq: float,
     lat: float | None,
@@ -302,22 +312,29 @@ def rfmap(
         }
         for e in drawn[:MAX_EMITTERS]
     ]
-    on_map = [ln for ln in scene.lines if any(inside(p[0], p[1]) for p in ln["points"])]
+    on_map = [ln for ln in scene.lines if any(inside(*p) for p in linenoise.corners(ln))]
+    if missing := sum(1 for ln in on_map if ln.get("point_only")):
+        note = (note + " " + _without_outline(missing)).strip()
     lines = [
         {"kind": ln.get("kind", ""), "kv": ln.get("kv"), "points": ln["points"]}
         for ln in on_map[:MAX_LINES]
     ]
     centre = cells // 2
+    map_here = model.at_middle(m)
     strip = []
     mid = strip_cells // 2
-    for label, f in STRIP:
-        s = model.build(scene, lat, lon, f, radius, strip_cells, dem, visibility=visibility)
+    fields = model.lines_over(scene, lat, lon, [f for _, f in STRIP], radius, strip_cells)
+    for (label, f), noise in zip(STRIP, fields, strict=True):
+        s = model.build(
+            scene, lat, lon, f, radius, strip_cells, dem, visibility=visibility, lines=noise
+        )
+        here_score, here_noise = model.at_middle(s)
         strip.append(
             {
                 "band": label,
                 "freq": f,
-                "score": round(float(s.score[mid, mid]), 2),
-                "noise_db": round(float(s.noise_db[mid, mid]), 1),
+                "score": round(float(here_score[mid, mid]), 2),
+                "noise_db": round(float(here_noise[mid, mid]), 1),
                 "best": round(float(s.score.max()), 2),
             }
         )
@@ -389,8 +406,8 @@ def rfmap(
         "layers": layers,
         "categories": {str(v): k for k, v in model.CATEGORY_CODE.items()},
         "here": {
-            "score": round(float(m.score[centre, centre]), 2),
-            "noise_db": round(float(m.noise_db[centre, centre]), 1),
+            "score": round(float(map_here[0][centre, centre]), 2),
+            "noise_db": round(float(map_here[1][centre, centre]), 1),
         },
         "environment_cells": {
             k: int((m.category == v).sum()) for k, v in model.CATEGORY_CODE.items()

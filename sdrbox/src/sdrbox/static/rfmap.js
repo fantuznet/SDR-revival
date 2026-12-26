@@ -285,6 +285,7 @@
       </div>
       <div class="small" id="rm-summary" style="margin-top:6px"></div>
       <h3>Quietest places</h3>
+      <p class="small muted">The middle of each cell is named. Its noise is the louder of that spot and the average over the cell.</p>
       <div style="max-height:200px;overflow:auto"><table id="rm-sites"></table></div>
       <h3>This spot across the bands</h3>
       <div style="overflow:auto"><table id="rm-strip"></table></div>
@@ -727,6 +728,8 @@
       : `<div class="rm-ramp"><span>${esc(fmt(lo))}</span>
           <span style="background:linear-gradient(90deg,${steps})"></span>
           <span>${esc(fmt(hi))}</span></div><div class="muted">${esc(L.label)}${L.terrain ? " · gaps are transparent" : L.good ? "" : ": green is quieter"} · ${map.cell_m} m cells${L.log ? " · colours follow the order of magnitude" : ""}</div>`;
+    if (["score", "noise_db", "lines_db"].includes(key) && map.line_sources?.length) out += `<div class="muted">Each cell shows its average. Right beside a line or a plant it is louder: see the layer with the upper end.</div>`;
+    if (key === "lines_high_db") out += `<div class="muted">The loudest spot of each cell, at the upper end of what is known.</div>`;
     const wifi = map.wifi || {};
     if (key === "wifi_per_km2" && wifi.basis === "estimated") out += `<div class="muted">Nobody counted networks here: these are typical numbers for the land use.</div>`;
     if (key === "wifi_per_km2" && wifi.basis === "both") out += `<div class="muted">Counted where someone did, typical for the land use elsewhere.</div>`;
@@ -1624,7 +1627,7 @@
   function linesText(v) {
     const at = v("lines_db"), most = v("lines_high_db");
     if (!(at || most)) return "lines none";
-    return `lines ${at ? `${at} dB` : "none"}${most ? `, up to ${most} dB` : ""}`;
+    return `lines ${at ? `${at} dB on average` : "none"}${most ? `, up to ${most} dB in this cell` : ""}`;
   }
 
   function hoverText(x, y, at) {
@@ -1750,7 +1753,7 @@
       ? "<tr><th>#</th><th>Where</th><th>Score</th><th>Environment</th><th>Noise</th><th>Overload</th><th>In band</th></tr>" +
         m.sites.map((s, k) => `<tr data-site="${k}" style="cursor:pointer"><td><b>${k + 1}</b></td>
           <td class="small"><a href="https://www.openstreetmap.org/?mlat=${s.lat}&mlon=${s.lon}#map=15/${s.lat}/${s.lon}" target="_blank" rel="noopener noreferrer">${s.lat.toFixed(4)}, ${s.lon.toFixed(4)}</a></td>
-          <td>${s.score.toFixed(2)}</td><td class="small">${esc(s.environment)}</td><td>${s.noise_db.toFixed(1)} dB</td><td>${s.overload_dbm.toFixed(1)} dBm</td>
+          <td>${s.score.toFixed(2)}</td><td class="small">${esc(s.environment)}</td><td>${s.noise_db.toFixed(1)} dB${s.lines_high_db > s.noise_db + 3 ? ` <span class="small muted">up to ${Math.round(s.lines_high_db)} beside a line or plant</span>` : ""}</td><td>${s.overload_dbm.toFixed(1)} dBm</td>
           <td>${s.inband_dbm == null ? "—" : s.inband_dbm.toFixed(1) + " dBm"}</td></tr>`).join("")
       : `<tr><td class="empty">No suggestions.</td></tr>`;
     if (m.source === "measured") {

@@ -2,6 +2,8 @@
 
     emitter  {"kind", "lat", "lon", "name", "eirp_dbm"?, "bands": [[lo_hz, hi_hz], ...], "source"}
     line     {"kind": "power_line" | "railway", "points": [[lat, lon], ...], "kv"?, "source"}
+             or a plant or substation: its middle as the only point, and "outline" (rfmap.outlines)
+             or "point_only" where the data has no outline of a large one
     area     {"kind": "industrial" | "commercial" | "residential" | ..., "ring": [[lat, lon], ...]}
 
 Sources and their terms:
@@ -36,7 +38,7 @@ from collections.abc import Callable
 from decimal import Decimal
 
 from .. import broadcastbands
-from . import repeaters, wifi
+from . import outlines, repeaters, wifi
 
 USER_AGENT = "sdrdsp-rfmap/1 (+https://github.com/fantuznet/sdr-revival)"
 # Public servers with the whole planet, asked in turn when one is busy or down.
@@ -121,6 +123,8 @@ def with_todays_bands(e: dict) -> dict:
 
 
 def overpass_query(south: float, west: float, north: float, east: float) -> str:
+    # "out tags" leaves out the members of a relation, and with them the outline
+    # of a large plant or substation.
     b = f"({south:.5f},{west:.5f},{north:.5f},{east:.5f})"
     return f"""[out:json][timeout:90];
 (
@@ -142,8 +146,11 @@ def overpass_query(south: float, west: float, north: float, east: float) -> str:
   nwr["power"="generator"]["generator:source"="wind"]{b};
   nwr["power"="plant"]["plant:source"="solar"]{b};
   way["landuse"~"^(industrial|commercial|retail|residential)$"]{b};
-);
-out tags geom;"""
+)->.all;
+relation.all["power"]->.plants;
+(.all; - .plants;);
+out tags geom;
+.plants out body geom;"""
 
 
 def _kv(tags: dict) -> float | None:
@@ -161,11 +168,19 @@ def _centre(el: dict) -> tuple[float, float] | None:
         return float(el["center"]["lat"]), float(el["center"]["lon"])
     g = el.get("geometry")
     if g:
+        g = g[:-1] if len(g) > 1 and g[0] == g[-1] else g  # a ring names its start twice
         return sum(p["lat"] for p in g) / len(g), sum(p["lon"] for p in g) / len(g)
     b = el.get("bounds")
     if b:
         return (b["minlat"] + b["maxlat"]) / 2, (b["minlon"] + b["maxlon"]) / 2
     return None
+
+
+def _ground(el: dict) -> dict:
+    """What is known of the ground that a plant or a substation covers."""
+    if ring := outlines.outline(el):
+        return {"outline": ring}
+    return {"point_only": True} if outlines.only_a_point(el) else {}
 
 
 def _says_yes(tags: dict, *names: str) -> bool:
@@ -356,17 +371,19 @@ def parse_overpass(data: dict) -> dict[str, list[dict]]:
         elif switcher := SWITCHERS.get(
             (tags.get("power"), tags.get("generator:source") or tags.get("plant:source"))
         ):
-            out["lines"].append({"kind": switcher, "points": [list(c)], "source": "osm"})
+            site = {"kind": switcher, "points": [list(c)], "source": "osm"}
+            out["lines"].append(site | (_ground(el) if switcher == "solar_plant" else {}))
             continue
         elif tags.get("power") == "substation":
+            small = tags.get("substation") == "minor_distribution"
             out["lines"].append(
                 {
                     "kind": "substation",
                     # Without a voltage: the transformer kiosk of a street, or a big one.
-                    "kv": _kv(tags)
-                    or (20.0 if tags.get("substation") == "minor_distribution" else 110.0),
+                    "kv": _kv(tags) or (20.0 if small else 110.0),
                     "points": [list(c)],
                     "source": "osm",
+                    **({} if small else _ground(el)),
                 }
             )
             continue

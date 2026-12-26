@@ -30,7 +30,10 @@ def test_each_source_shows_its_range_and_origin(page):
     expect(station).to_contain_text("at most")
     expect(station).to_contain_text("limit only")
     # The map itself: the value of a cell comes with its upper end.
+    page.locator("#rm-layer").select_option("lines_db")
+    expect(page.locator("#rm-legend")).to_contain_text("Each cell shows its average")
     page.locator("#rm-layer").select_option("lines_high_db")
+    expect(page.locator("#rm-legend")).to_contain_text("The loudest spot of each cell")
     page.evaluate("() => document.getElementById('rm-overlay').click()")
     box = page.locator("#rm-canvas")
     box.scroll_into_view_if_needed()
@@ -39,7 +42,26 @@ def test_each_source_shows_its_range_and_origin(page):
     for part in range(1, 40):
         box.hover(position={"x": size * part / 40, "y": size / 2})
         texts.append(page.locator("#rm-tip").inner_text())
-    assert any(re.search(r"lines (none|[\d.]+ dB), up to [\d.]+ dB", t) for t in texts), texts
+    said = r"lines (none|[\d.]+ dB on average), up to [\d.]+ dB in this cell"
+    assert any(re.search(said, t) for t in texts), texts
+
+
+def test_a_quiet_place_beside_a_line_says_so(page):
+    """And the page says that large plants without an outline need a new download."""
+
+    def answer(route):
+        body = json.loads(route.fetch().text())
+        for place, high in zip(body["sites"], (65.6, 41.0), strict=False):
+            place |= {"noise_db": 40.0, "lines_high_db": high}
+        route.fulfill(json=body | {"note": "2 large substations <b>x</b>"})
+
+    page.route(re.compile(r"/api/rfmap\?"), answer)
+    demo(page)
+    rows = page.locator("#rm-sites tr[data-site]")
+    expect(rows.nth(0)).to_contain_text("40.0 dB up to 66 beside a line or plant")
+    expect(rows.nth(1)).not_to_contain_text("beside")
+    expect(page.locator("#rm-card")).to_contain_text("The middle of each cell is named")
+    expect(page.locator("#rm-note")).to_contain_text("2 large substations <b>x</b>")
 
 
 def test_source_text_is_text_and_an_empty_map_has_no_table(page):

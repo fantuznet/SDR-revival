@@ -270,10 +270,27 @@ def estimate(kind: str, kv: float, dist_m, freq: float) -> tuple[Source | None, 
     return (TURBINE if kind == "wind_turbine" else SOLAR), _on_site_limit(d, freq) - MARGIN_DB
 
 
+def same_level(kind: str, kv: float) -> tuple[str, float]:
+    """Kind and voltage that stand for every line or plant with the same estimate."""
+    if kind == "power_line":
+        return kind, next((v for v in (*(c[0] for c in CONDUCTORS), 1.0) if kv >= v), 0.0)
+    if kind == "substation":
+        if kv < STATION_FROM_KV:
+            return kind, 0.0
+        above = next(v for v, _ in STATION_CLASS if kv > v)
+        return kind, max(above + 1.0, STATION_FROM_KV)
+    return kind, 0.0
+
+
 def line_noise_db(kind: str, kv: float, dist_m, freq: float) -> np.ndarray:
     """Noise (dB above thermal) near a line, railway or plant; -200 where it is below thermal."""
     _, level = estimate(kind, kv, dist_m, freq)
     return np.where(level > 0, level, SILENT)
+
+
+def corners(line: dict) -> list:
+    """Every known point of a line, or of a plant and its outline."""
+    return [*line["points"], *(p for part in line.get("outline") or [] for p in part)]
 
 
 TABLE_M = 30.0
