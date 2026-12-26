@@ -66,7 +66,7 @@
     return s.state === "done" ? [s.said, sdrbox.when(s.time, {none: ""})].filter(Boolean).join(" · ") : s.said;
   }
   function href(p, s) {
-    return `${sdrboxNav.href(s.page)}?guide=${p.id}.${s.id}${s.panel ? "#" + s.panel : ""}`;
+    return `${sdrboxNav.href(s.page)}?guide=${p.id}.${s.id}${s.ask ? "&" + s.ask : ""}${s.panel ? "#" + s.panel : ""}`;
   }
   function buttons(p, s, now) {
     const out = [];

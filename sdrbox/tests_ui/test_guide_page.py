@@ -64,36 +64,51 @@ def test_the_strip_goes_along_and_sees_the_step_done(guide, server):  # noqa: F8
     guide.goto(server["url"] + "/guide?path=hunt")
     guide.locator('details[data-step="bearing"] summary').click(timeout=15000)
     guide.locator('details[data-step="bearing"] a.button').click()
-    expect(guide).to_have_url(re.compile(r"/track\?guide=hunt\.bearing#p-fox-hunt$"))
+    expect(guide).to_have_url(re.compile(r"/point\?guide=hunt\.bearing&mode=hunt$"))
     bar = guide.locator("#guidebar")
-    expect(bar).to_contain_text("Find a transmitter with a Yagi · step 2 of 4", timeout=15000)
+    expect(bar).to_contain_text("Find a transmitter with a Yagi · step 3 of 5", timeout=15000)
     expect(bar).to_contain_text("No bearing yet.")
     expect(guide.locator("#gb-done")).to_be_hidden()
-    # The panel it talks about is on the screen, above the strip, although the
-    # panels before it filled in later.
-    guide.wait_for_timeout(2500)
-    top = guide.locator("#p-fox-hunt h2").bounding_box()["y"]
-    assert 0 <= top < bar.bounding_box()["y"] - 100
     # Do the step as its text says: no tick by hand.
-    guide.fill("#fx-bearing", "90")
-    guide.click("#fx-home")
-    guide.click("#fx-mark")
+    guide.locator("#w-box").click()
+    expect(guide.locator("#act")).to_be_enabled(timeout=15000)
+    guide.locator("#act").click()
     expect(guide.locator("#gb-done")).to_have_text("done", timeout=15000)
     expect(bar).to_contain_text("1 bearing")
-    # The next step is on the same page: it is not loaded again.
+    # The next step is on the same page and tab: a running meter goes on.
     guide.evaluate("window.stillHere = true")
     guide.click("#gb-next")
-    expect(guide).to_have_url(re.compile(r"/track\?guide=hunt\.crossing#p-fox-hunt$"))
-    expect(bar).to_contain_text("step 3 of 4")
+    expect(guide).to_have_url(re.compile(r"/point\?guide=hunt\.crossing&mode=hunt$"))
+    expect(bar).to_contain_text("step 4 of 5")
     assert guide.evaluate("window.stillHere") is True
     guide.go_back()
-    expect(bar).to_contain_text("step 2 of 4")
+    expect(bar).to_contain_text("step 3 of 5")
+    # The step before is on another tab of the page.
+    guide.click("#gb-back")
+    expect(guide).to_have_url(re.compile(r"/point\?guide=hunt\.pattern&mode=sweep$"))
+    expect(guide.locator('.tabs [data-mode="sweep"]')).to_have_attribute(
+        "aria-pressed", "true", timeout=15000
+    )
     # The strip's title leads back, and the page remembers where this browser was.
-    guide.click("#gb-path")
+    guide.click("#gb-path", timeout=15000)
     expect(guide).to_have_url(re.compile(r"/guide\?path=hunt#p-steps$"))
     guide.goto(server["url"] + "/guide")
     expect(guide.locator('.gu-goal[href*="path=hunt"]')).to_contain_text("you were here")
     expect(guide.locator("#gu-title")).to_have_text("Find a transmitter with a Yagi")
+
+
+def test_a_link_lands_on_its_panel(guide, server):  # noqa: F811
+    """The panels above fill in later, and must not push it away."""
+    for path, panel in (
+        ("/spectrum?guide=clock.cable", "p-clock-reference"),
+        ("/decode?guide=networks.networks-read", "p-networks-across-radios"),
+        ("/track", "p-fox-hunt"),
+    ):
+        guide.goto(f"{server['url']}{path}#{panel}")
+        expect(guide.locator(f"#{panel} h2")).to_be_visible(timeout=15000)
+        guide.wait_for_timeout(3500)
+        top = guide.locator(f"#{panel} h2").bounding_box()["y"]
+        assert 0 <= top < 400, f"{path}: {top}"
 
 
 def test_the_strip_folds_and_closes(guide, server):  # noqa: F811
@@ -129,7 +144,11 @@ def test_on_a_phone(guide, server):  # noqa: F811
     guide.locator("#p-steps").scroll_into_view_if_needed()
     expect(guide.locator("#gu-steps li")).to_have_count(6)
     no_sideways_scroll(guide)
-    for path in ("/spectrum?guide=clock.cable#p-clock-reference", "/map?guide=first.map"):
+    for path in (
+        "/spectrum?guide=clock.cable#p-clock-reference",
+        "/map?guide=first.map",
+        "/point?guide=hunt.bearing&mode=hunt",
+    ):
         guide.goto(server["url"] + path)
         bar = guide.locator("#guidebar")
         expect(bar).to_be_visible(timeout=15000)

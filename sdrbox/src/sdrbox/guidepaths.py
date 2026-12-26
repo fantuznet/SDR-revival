@@ -31,6 +31,7 @@ class Step:
     lack: Lack | None = None  # why it cannot be done on this box now, or ""
     makes: bool = False  # the step sets its panel up: open while there is none
     doc: str = ""  # a page in docs/, with an anchor
+    ask: str = ""  # what else the page's address takes, such as "mode=hunt"
 
 
 @dataclass(frozen=True)
@@ -305,7 +306,7 @@ GOALS: tuple[Goal, ...] = (
         "hunt",
         "Find a transmitter with a Yagi",
         "Turn a directional antenna by hand, take bearings from two places, see where they cross.",
-        "A directional antenna, a radio that no station uses, and a laptop or Pi you can carry",
+        "A directional antenna, a phone, and a laptop or Pi that you can carry with a free radio",
         (
             Step(
                 "signal",
@@ -320,43 +321,59 @@ GOALS: tuple[Goal, ...] = (
                 doc="dashboard.md#live-spectrum",
             ),
             Step(
+                "pattern",
+                "Know your antenna",
+                "On the Point page open “Pattern” and set the frequency of a steady signal: a beacon "
+                "or a broadcast station. Press “Start”, then turn the antenna once around.",
+                "The drawing has one clear front. It says how wide the beam is: a bearing taken "
+                "with a wide beam is less sure.",
+                "point",
+                ask="mode=sweep",
+                ext="pointing",
+                needs="A directional antenna, and a phone or laptop where you stand",
+                check=see.pattern,
+                doc="pointing.md#pattern",
+            ),
+            Step(
                 "bearing",
                 "Take the first bearing",
-                "In Fox hunt enter the frequency and press “Start meter”. Turn the antenna to the "
-                "loudest direction, enter bearing and place, and press “Mark”.",
-                "The reading stands in the list, and the plot shows a line.",
-                "track",
-                "p-fox-hunt",
-                "foxhunt",
-                needs="A directional antenna and a compass",
+                "On the Point page open “Hunt”, set the frequency and press “Start”. Turn the "
+                "antenna to the strongest direction, say where you are, and save the bearing.",
+                "The bearing stands in the list under Fox hunt.",
+                "point",
+                ask="mode=hunt",
+                ext="pointing",
+                needs="A directional antenna. The phone's compass helps",
                 check=see.bearing,
-                doc="tracks.md#fox-hunt",
+                doc="pointing.md#hunt",
             ),
             Step(
                 "crossing",
                 "Take a second one from another place",
-                "Walk or drive until the direction has changed a lot, best by a right angle, and "
-                "mark again.",
-                "The panel says where the lines cross, and by how much they miss.",
-                "track",
-                "p-fox-hunt",
-                "foxhunt",
+                "Walk or drive until the direction has changed a lot, best by a right angle. Set the "
+                "new place under Where you are and save another bearing.",
+                "The page says how far away the lines cross, and how large the area is that holds "
+                "the transmitter. “On the map” draws it.",
+                "point",
+                ask="mode=hunt",
+                ext="pointing",
                 check=see.crossing,
-                doc="tracks.md#fox-hunt",
+                doc="pointing.md#hunt",
             ),
             Step(
                 "walk",
                 "Go there",
-                "Walk towards the crossing with “beep” on. Close to the transmitter the meter "
-                "stops rising: take gain away, or turn so that your body shields the antenna.",
+                "Under “Aim at” choose the crossing: the page says which way to turn. Close to the "
+                "transmitter the meter stops rising. Press “−” for less gain, or turn so that your "
+                "body shields the antenna.",
                 "You see the antenna you were looking for.",
-                "track",
-                "p-fox-hunt",
-                "foxhunt",
-                doc="tracks.md#fox-hunt",
+                "point",
+                ask="mode=hunt",
+                ext="pointing",
+                doc="pointing.md#aim-at-something",
             ),
         ),
-        doc="tracks.md#fox-hunt",
+        doc="pointing.md",
     ),
     Goal(
         "satellite",
@@ -391,6 +408,18 @@ GOALS: tuple[Goal, ...] = (
                 check=see.passes_planned,
                 makes=True,
                 doc="satellite-pictures.md#what-you-need",
+            ),
+            Step(
+                "sky",
+                "See where it will fly",
+                "On the Point page open “Satellite” and choose one. Before it rises, the page counts "
+                "down.",
+                "It says when and where the satellite rises and how high it climbs. With a "
+                "directional antenna in your hand it also says which way to turn during the pass.",
+                "point",
+                ask="mode=sat",
+                ext="pointing",
+                doc="pointing.md#satellite",
             ),
             Step(
                 "record",
@@ -467,6 +496,18 @@ GOALS: tuple[Goal, ...] = (
                 "p-networks-across-radios",
                 "netwatch",
                 doc="network-watch.md",
+            ),
+            Step(
+                "networks-days",
+                "See what changed over days",
+                "Let the radios listen for some days, then look at “Over days” in Networks across "
+                "radios.",
+                "It shows when each site is busy, which ones are new and which went silent.",
+                "decode",
+                "p-networks-across-radios",
+                "netwatch",
+                check=see.history,
+                doc="network-watch.md#history-over-days",
             ),
         ),
         doc="network-watch.md",

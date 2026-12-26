@@ -28,7 +28,7 @@
   const guide = (path) => `${sdrboxNav.href("guide")}?path=${path.id}#p-steps`;
   function href(path, id) {
     const s = data.steps[id];
-    return `${sdrboxNav.href(s.page)}?guide=${path.id}.${id}${s.panel ? "#" + s.panel : ""}`;
+    return `${sdrboxNav.href(s.page)}?guide=${path.id}.${id}${s.ask ? "&" + s.ask : ""}${s.panel ? "#" + s.panel : ""}`;
   }
   const isFolded = () => { try { return sessionStorage.getItem(FOLDED) === "1"; } catch { return false; } };
 
@@ -87,12 +87,14 @@
     if (r && r.ok) { data = await r.json(); draw(); }
   }
 
+  // What a page reads from its address at the start (?mode=hunt), without the step.
+  const rest = (url) => { const u = new URL(url); u.searchParams.delete("guide"); return u.pathname + u.search; };
   // Two steps on one page: change the address without loading the page again, so
   // that a running spectrum or measurement goes on.
   bar.addEventListener("click", (e) => {
     const link = e.target.closest("a[href]");
     if (!link || link.target || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
-    if (new URL(link.href).pathname !== location.pathname) return;
+    if (rest(link.href) !== rest(location.href)) return;
     e.preventDefault();
     history.pushState(null, "", link.href);
     draw();

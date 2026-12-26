@@ -18,6 +18,7 @@ DAY_S = 86400.0
 # Receptions the 3D map needs before its shape means something: an evening of
 # aircraft gives several thousand.
 MAP_RECEPTIONS = 1000
+HISTORY_DAYS = 2  # of networks, before "over days" shows a change
 FOLLOW_DAYS = 3  # clock error results this far apart show a drift
 AIRCRAFT_HZ = (1089e6, 1091e6)
 DAB_HZ = (174e6, 240e6)
@@ -303,6 +304,15 @@ def moved(b: Box) -> Found:
     return Found(True, f"“{rows[-1]['label']}” after “{rows[-2]['label']}”", rows[-1]["started"])
 
 
+def pattern(b: Box) -> Found:
+    sweeps = b.ext("pointing").sweeps.all()
+    for s in sweeps:  # newest first
+        if s["result"].get("ok"):
+            beam = f", beam {s['result']['beam']}°" if s["result"].get("beam") else ""
+            return Found(True, f"Sweep {s.get('name') or s['id']}{beam}", s["time"])
+    return Found(False, "The last sweep showed no direction." if sweeps else "No sweep saved yet.")
+
+
 def bearing(b: Box) -> Found:
     hunts = b.ext("foxhunt").hunts
     for h in hunts.names()[:10]:
@@ -389,6 +399,17 @@ def shared(b: Box) -> Found:
     if watch is not None:
         return Found(True, f"{_some(len(watch.asked), 'radio')} share the work now")
     return Found(False, "The network watch is not running.")
+
+
+def history(b: Box) -> Found:
+    kept = b.ext("netwatch").history.history()
+    first, last = (kept.first_hour(), kept.last_hour()) if kept else (None, None)
+    if first is None or last is None:
+        return Found(False, "Nothing is kept yet. Each hour is added after it ended.")
+    days = (last - first) / 24
+    if days >= HISTORY_DAYS:
+        return Found(True, f"The history goes back {days:.0f} days")
+    return Found(False, f"The history began {_some(last - first + 1, 'hour')} ago.")
 
 
 def scheduled(b: Box) -> Found:

@@ -181,6 +181,7 @@ class Guide:
             "needs": s.needs,
             "page": s.page,
             "panel": s.panel if here else "",
+            "ask": s.ask,
             "here": here,
             "doc": s.doc,
             "state": "done" if kept else "blocked" if why else "open",

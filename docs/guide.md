@@ -5,16 +5,16 @@
 a short path through panels that are there anyway, in an order that makes
 sense.
 
-![The Guide page: goals, and the steps to one of them](img/dashboard-guide.png)
+![The Guide page: goals, and the steps to one of them (simulated radios)](img/dashboard-guide.png)
 
 | Goal | Steps | What it takes |
 | --- | --- | --- |
 | **First steps** | Radios, position, country, live spectrum, a station that decodes, the map | Any supported radio with an antenna |
 | **Calibrate the radios with a GPS clock** | Lock, 10 MHz to a radio, tell the box to expect it, [measure it against DAB+](clock-reference.md#is-the-10-mhz-right-measure-it-against-dab), correct the radios without a clock input, follow it over days | A GPS clock with a 10 MHz output, a radio with a clock input |
 | **Find the best place for the antenna** | Aircraft, gain, [survey](antenna-survey.md), [3D shape](reception-3d.md), move and compare | A 1090 MHz antenna |
-| **Find a transmitter with a Yagi** | Pick the signal, first bearing, second bearing from another place, [go there](tracks.md#fox-hunt) | A directional antenna, a radio you can carry |
-| **Catch a satellite pass** | Position, antenna, timetable, recording, [picture](satellite-pictures.md) | An antenna for 137 MHz, SatDump |
-| **Watch DMR and TETRA networks** | Self-test, one radio, [several radios](network-watch.md), read the result | A radio for 400 to 470 MHz |
+| **Find a transmitter with a Yagi** | Pick the signal, draw the antenna's pattern, first bearing, second bearing from another place, go there, all on the [Point page](pointing.md) | A directional antenna, a phone, a radio you can carry |
+| **Catch a satellite pass** | Position, antenna, timetable, [where it will fly](pointing.md#satellite), recording, [picture](satellite-pictures.md) | An antenna for 137 MHz, SatDump |
+| **Watch DMR and TETRA networks** | Self-test, one radio, [several radios](network-watch.md), read the result, [changes over days](network-watch.md#history-over-days) | A radio for 400 to 470 MHz |
 | **Let the box run by itself** | [Timetable](maintenance.md#schedules-on-a-box-left-alone), recovery, alerts, backup | A box that stays on |
 | **Try the tools without a radio** | An [experiment](inventions.md), a made-up network, a made-up noise map | Nothing |
 
@@ -27,6 +27,8 @@ sense.
    repeats what to do.
 3. Do it. When the box sees the result, the strip says **done**, and
    **Next** leads to the step after it.
+
+![On a phone: the goals, the steps of one goal, and the strip on the Point page after a bearing was saved (simulated radios)](img/guide-phone.png)
 
 **Hide** folds the strip to one line, ✕ closes it. The step stands in the
 address (`?guide=clock.measure`), so Back, a reload and a bookmark work. The

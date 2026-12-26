@@ -16,7 +16,7 @@ from sdrbox.guidechecks import Box
 from sdrbox.guidepaths import GOALS, STEPS
 from sdrbox.web import create_app
 
-from sdrbox import extensions, guidechecks
+from sdrbox import extensions, guidechecks, pointing
 
 ROOT = Path(__file__).resolve().parents[2]
 STATIC = ROOT / "sdrbox/src/sdrbox/static"
@@ -69,6 +69,10 @@ def test_every_step_opens_a_panel_of_its_page(built):
             assert s.panel in panels_of(ext.script), f"{s.id}: {ext.script} has no {s.panel}"
         else:
             assert s.page in ("map", "point"), s.id
+        if s.ask:  # point.js reads it from the address
+            key, value = s.ask.split("=")
+            source = text(STATIC / f"{s.page}.js") + text(STATIC / f"{s.page}.html")
+            assert f'q.get("{key}")' in source and f'"{value}"' in source, s.id
 
 
 def test_the_names_on_the_buttons_are_right():
@@ -141,8 +145,27 @@ def test_bearings_messages_and_surveys_are_read(built, tmp_path):
     assert steps["bearing"]["said"] == "Hunt “fox”: 1 bearing"
     assert steps["crossing"]["state"] == "open"
     hunts.add("fox", {"freq": 145.5e6, "bearing": 0, "lat": 46.9, "lon": 8.1})
+    turn = [[a, -80 + 20 * max(0, 1 - abs((a - 120 + 180) % 360 - 180) / 60), -80, a / 6]
+            for a in range(0, 361, 10)]  # fmt: skip
+    m.extensions["pointing"].sweeps.save(
+        pointing.clean_sweep({"freq": 145.5e6, "name": "roof", "samples": turn}, NOW - 30)
+    )
     guide._seen = None
-    assert guide.view()["steps"]["crossing"]["state"] == "done"
+    steps = guide.view()["steps"]
+    assert steps["crossing"]["state"] == "done"
+    assert steps["pattern"]["time"] == NOW - 30 and "roof, beam" in steps["pattern"]["said"]
+
+
+def test_the_history_needs_days():
+    def kept(first, last):
+        history = NS(first_hour=lambda: first, last_hour=lambda: last)
+        return guidechecks.history(box(netwatch=NS(history=NS(history=lambda: history))))
+
+    assert not kept(None, 100).done
+    assert kept(90, 100).said == "The history began 11 hours ago."
+    assert kept(40, 100).done and "goes back 2 days" in kept(40, 100).said
+    off = NS(history=NS(history=lambda: None))  # --no-store
+    assert not guidechecks.history(box(netwatch=off)).done
 
 
 def radio(driver="rtlsdr", **kw):
