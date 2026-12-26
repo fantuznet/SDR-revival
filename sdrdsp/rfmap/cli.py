@@ -34,7 +34,7 @@ from .. import site
 from ..context.store import Store
 from ..inventions._common import rounded
 from ..units import parse_hz
-from . import hearham, model, registers, repeaters, sources, store
+from . import hearham, linenoise, model, registers, repeaters, sources, store
 
 
 def _print(obj) -> None:
@@ -320,6 +320,7 @@ def cmd_rfmap(args) -> int:
             "score": [float(m.score.min()), float(m.score.max())],
             "here": {"score": float(m.score[args.cells // 2, args.cells // 2]),
                      "noise_db": float(m.noise_db[args.cells // 2, args.cells // 2])},
+            "line_sources": linenoise.table(scene.lines, m.freq),
         }  # fmt: skip
         if args.svg:
             Path(args.svg).write_text(
@@ -418,6 +419,7 @@ def add_parser(sub) -> None:
             "score",
             "noise_db",
             "lines_db",
+            "lines_high_db",
             "inband_dbm",
             "overload_dbm",
             "manmade_db",

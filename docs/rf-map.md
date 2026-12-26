@@ -530,8 +530,9 @@ All layers are for one receive frequency (`--freq`):
 | Layer | How |
 | --- | --- |
 | `manmade_db` | ITU-R P.372 man-made noise for the environment category (city, residential, rural, quiet rural) derived from land use around each cell, in dB above thermal noise |
-| `lines_db` | Corona noise near power lines (by voltage), arcing near electrified railways, trams and substations, converters of wind turbines and solar plants ([what the levels rest on](#power-lines-railways-and-plants)) |
-| `noise_db` | Power sum of man-made, line and galactic noise |
+| `lines_db` | Power lines, electrified railways, trams, substations, wind turbines and solar plants ([what the levels rest on](#power-lines-railways-and-plants)) |
+| `lines_high_db` | The same at the upper end of what is known. Not part of `noise_db` |
+| `noise_db` | Power sum of man-made, `lines_db` and galactic noise |
 | `inband_dbm` | Strongest transmitter whose band covers the frequency, at an isotropic antenna; with `--terrain` the DEM shadows it |
 | `overload_dbm` | Total power of strong transmitters in any band a wideband SDR sees (FM, DAB, TV, mobile): above about -30 dBm an RTL-SDR or HackRF starts making intermodulation products |
 | `wifi_per_km2` | WiFi networks per km², counted or typical of the land use ([WiFi networks](#wifi-networks)) |
@@ -540,33 +541,90 @@ All layers are for one receive frequency (`--freq`):
 
 ### Power lines, railways and plants
 
-For lines from 200 kV up the map uses the CIGRÉ formula quoted in
-[CISPR TR 18-3](https://cdn.standards.iteh.ai/samples/16820/66748a6724584166a916836e12560971/CISPR-TR-18-3-2010.pdf)
-(2010, section 5.3): `E = 3.5 g + 12 r - 30` dBµV/m, quasi-peak, at 0.5 MHz and
-20 m from the nearest conductor in fair weather, with the highest gradient `g`
-in kV/cm and the conductor radius `r` in cm. It assumes usual lines: 15.5 kV/cm and
-1.6 cm at 380 kV, 14.5 kV/cm and 1.4 cm at 220 kV. The step from quasi-peak to rms
-(10 dB) and the fall with frequency and distance follow
-[LWA memo 168](https://leo.phys.unm.edu/~lwa/memos/memo/lwa0168.pdf).
+The panel lists each kind on the map with its estimate at 30 m, the range around it,
+an upper bound where one is known, and what it rests on. A cell shows its estimate and
+the upper end (`lines_high_db`). Noise and score use the estimate alone. In dB above
+thermal noise, at 30 m:
 
-| Beside a 380 kV line, dB above thermal | 1.8 MHz | 3.6 MHz | 7 MHz | 14 MHz |
-| --- | --- | --- | --- | --- |
-| at 30 m | 68 | 53 | 38 | 23 |
-| at 100 m | 50 | 36 | 20 | 5 |
-| rural surroundings (P.372) | 60 | 52 | 44 | 35 |
+| | 1.8 MHz | 3.6 MHz | 7.1 MHz | 14.2 MHz | 28.5 MHz | 145 MHz | Rests on |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| Line of 380 kV | 68 (63 to 88) | 53 (48 to 73) | 37 (32 to 57) | 23 (18 to 43) | 10 (5 to 30) | none | formula |
+| Line below 200 kV | 72 (62 to 82) | 64 (54 to 74) | 56 (46 to 66) | 47 (37 to 57) | 39 (29 to 49) | 19 (9 to 29) | measured |
+| Railway, tram, trolleybus | 63 (53 to 83) | 52 (42 to 72) | 41 (31 to 61) | 29 (19 to 49) | 18 (8 to 38) | none | measured |
+| Substation of 110 kV | 62 (47 to 77) | 53 (38 to 68) | 44 (29 to 59) | 33 (18 to 48) | 19 (4 to 34) | none | limit |
+| Wind turbine, solar plant | 91 (76 to 106) | 85 (70 to 100) | 64 (49 to 79) | 58 (43 to 73) | 42 (27 to 57) | 16 (1 to 31) | limit |
+| Rural surroundings (P.372) | 60 | 52 | 44 | 35 | 27 | 7 | |
 
-So such a line drowns medium wave, 160 m and 80 m close by, and disappears in the
-rural noise a few hundred metres away and on higher bands. Not in the map:
+At 7 MHz a line below 200 kV fades into rural noise after some 240 m, a wind turbine
+after 260 m (at most 610 m), a railway after 20 m (up to 160 m). A
+[measured walk](#measured-points) settles it for your place.
 
-- Heavy rain adds 17 to 25 dB (CISPR TR 18-3, section 5.2).
-- A cracked insulator or a loose fitting can be much louder than the line, also
-  on VHF. No open data knows where they are.
-- Below 200 kV conductors are quiet and fittings make the noise. Those levels, and
-  the ones of railways, trams, substations, wind turbines and solar plants, are a
-  rough guess: no published measurement with a level and a distance was found.
-  Trams, trains and inverters also come and go.
+**Measured** and **formula** come from a published level. **Limit** means that only an
+emission limit is published: the source makes at most that much. The map then takes
+15 dB less, because the German regulator found wind turbines [10 to 20 dB below the
+limit](https://arxiv.org/abs/1812.04731). For substations and solar plants the 15 dB is an
+assumption. **Guess** means that nothing usable was found.
 
-A [measured walk](#measured-points) settles it for your place.
+| Kind | Published level | Fall with distance |
+| --- | --- | --- |
+| Lines from 200 kV | [CISPR TR 18-3](https://cdn.standards.iteh.ai/samples/16820/66748a6724584166a916836e12560971/CISPR-TR-18-3-2010.pdf), 5.3: `3.5 g + 12 r - 30` dBµV/m, quasi-peak in 9 kHz, at 0.5 MHz, 20 m from the conductor, in fair weather. Usual lines are assumed: gradient `g` 15.5 kV/cm and radius `r` 1.6 cm at 380 kV, 14.5 and 1.4 at 220 kV | 33 dB per decade and the fall with frequency from [LWA memo 168](https://leo.phys.unm.edu/~lwa/memos/memo/lwa0168.pdf) |
+| Lines from 1 to 200 kV | [OT Report 74-38](https://its.ntia.gov/publications/download/ot-74-38.pdf), 4.1.2: mean of five 115 kV lines in Colorado, rms, 16 m away, 0.25 to 250 MHz, falling 27.7 dB per decade of frequency. [NTIA Report 96-330](https://its.ntia.gov/publications/download/TR-96-330_Revised.pdf) extends it to about 0 dB at 1 GHz, so 83 dB at 1 MHz | At 102 MHz such a line equals business, residential and rural noise at 130, 180 and 240 m: 13.5 dB per decade up to 240 m, then 36 |
+| Railways, trams, trolleybuses | [NBSIR 82-1669](https://www.govinfo.gov/content/pkg/GOVPUB-C13-aa16907301110bf3aa3f93b502ece457/pdf/GOVPUB-C13-aa16907301110bf3aa3f93b502ece457.pdf): metro cars at full power, 16 m, 10 kHz: 10 dB above the ambient from 1 to 3 MHz, 5 dB from 4 to 7 MHz, only short impulses above 8 MHz | [EN 50121-2](https://cdn.standards.iteh.ai/samples/61981/9a26d7f065ec44e19db3d2c2d880ad29/SIST-EN-50121-2-2017.pdf): 36, 33, 24 and 20 dB per decade, changing at 0.4, 1.6 and 110 MHz |
+| Substations from 76 kV | Limit: [ICES-004](https://ised-isde.canada.ca/site/spectrum-management-telecommunications/sites/default/files/attachments/2022/ICES-004i5-EN.pdf), table 2, by voltage, quasi-peak in 9 kHz, 15 m from the fence, 0.15 to 30 MHz, fair weather | Its table 3: 30 dB per decade |
+| Smaller substations | Guess: 30 dB at 30 m and 1 MHz | Guess: 16 dB per decade |
+| Wind turbines, solar plants | Limit: CISPR 11, table 20, class A on site, over 20 kVA, quasi-peak, 30 m away: 13.5, 3.5, -11.5 and -21.5 dBµA/m in 9 kHz, changing at 0.49, 3.95 and 20 MHz, then 30 dBµV/m in 120 kHz up to 230 MHz and 37 up to 1 GHz ([Chinese draft with the text of the 2024 edition](https://www.ylzbzz.org.cn/uploadfile/2024/0719/20240719051135158.pdf)) | 20 dB per decade, as the standard says, and 40 from five wavelengths or 100 m on. That agrees within 2 dB with [table 1 of a TNO paper](https://publications.tno.nl/publication/34643455/ZJvB5KWY/hoefsloot-2023-radio.pdf) for 160 MHz |
+| Wind turbines from 600 MHz | [ECC Report 321](https://docdb.cept.org/download/0ccdddf8-5803/ECC%20Report%20321.pdf): the strongest of 14 turbines, rms from about 150 m: -147 dBW/Hz at 610 MHz, -150 at 1413 MHz. That is below thermal noise at 30 m | As above |
+
+The conversions, all in `sdrdsp/rfmap/linenoise.py`:
+
+- Magnetic to electric field: +51.5 dB (377 Ω). Close to a source, below some
+  MHz, this is a convention of the standards and no physics.
+- Field strength to dB above thermal: P.372, `Fa = E - 20 log f - 10 log b + 95.5`, with
+  `E` in dBµV/m, `f` in MHz and the bandwidth `b` in Hz.
+- Quasi-peak to mean (rms): 10 dB less for corona and sparks (LWA memo 168), nothing for
+  converters, which send steady carriers.
+
+Read the levels with this in mind:
+
+- **Lines below 200 kV** are loud because of sparks at loose or dirty parts. The report
+  says that the state of a line matters more than its voltage, and that lines of lower
+  voltage are often noisier. A line in good order can be silent. The five lines
+  were measured before 1974. Lines below 1 kV count as silent.
+- **Lines from 200 kV** have only their corona noise in the map. Heavy rain adds 17 to 25 dB
+  (CISPR TR 18-3, 5.2), which is the upper end. A cracked insulator or a loose fitting can
+  be much louder, also on VHF.
+- **Railways** are quiet between trains. The report has no number for its ambient noise, so
+  the map takes the rural noise of P.372: the true level may be higher.
+  Sparks at the pantograph are short and strong. A
+  [3 kV train at 50 km/h](https://www.mdpi.com/2079-9292/11/16/2554) reached peaks of
+  41.3 dBµA/m at 1.76 MHz and 10 m, some 70 dB above this estimate. The limit of
+  EN 50121-2 is a peak too and higher still. The panel shows it as "at most … in short peaks".
+  Its values (75 dBµA/m at 150 kHz to 25 at 30 MHz, for the loudest class) were read from
+  the text of a [preview](https://webstore.ansi.org/preview-pages/DS/preview_M313309CURES.pdf)
+  and not checked in the drawing.
+- **Solar plants:** at a [plant of 20 MW](https://iris.uniroma1.it/retrieve/c0d26d4b-83c8-49ee-bd83-9a905d58327b/Stracqualursi_EMC%20Issues%20in%20High-Power_2024.pdf)
+  everything below 30 MHz was "always well below the limits" at 30 m.
+- **Substations, wind turbines and solar plants** count as a point in the middle of what is
+  mapped. Beside the fence of a large one the noise is higher than the map says.
+
+Nobody has compared these levels with a radio beside a known source yet.
+
+#### Looked through without a usable level
+
+So that nobody has to search again (December 2026). Many reports have their levels only in
+drawings, which were not readable here. Someone with the drawings could still use the first three.
+
+| Report | Why it does not help |
+| --- | --- |
+| [FOI-R--5308--SE](https://foi.se/rest-api/report/FOI-R--5308--SE) (Sweden, three roofs with optimisers, 20 to 266 m) | Levels in drawings. The text says 10 to 15 dB above the surroundings on short wave at 20 to 37 m |
+| [Kroner and others, 2024](https://www.mdpi.com/1996-1073/17/8/1893) (roofs at 10 m, 0.15 to 30 MHz) | Counts of peaks above the background and the limit |
+| [Railways from 9 to 150 kHz](https://www.mdpi.com/1996-1073/17/19/4951) (Sweden, 2024) | Below the bands of this map, levels in drawings |
+| [Review of rail standards](https://www.mdpi.com/1996-1073/14/3/759) (Mariscotti, 2021), environmental reports of DART+, MetroLink and California's high-speed rail | Methods and limits, no levels |
+| [115 kV lines at Pueblo](https://rosap.ntl.bts.gov/view/dot/10442) (1972, 166 to 407 MHz) | A scan without text. The summary has one level, -40 dBm in 1 MHz beside a noisy line, without a distance |
+| Pakala and Chartier, 1971 (2.4 to 800 kV) | Behind a paywall. Two values quoted by NTIA, for sparks on 4 and 69 kV, fit within the range |
+| Hannover's papers on wind turbines, e.g. [2019](https://ars.copernicus.org/articles/17/19/2019/) | Uncertainty and simulation, no levels |
+| [LOFAR and wind turbines](https://www.ursi.org/proceedings/procAT18/papers/brentjenswindturbines.pdf) | Special quiet turbines, 35 dB and more below the usual limit |
+| [BAKOM on solar plants](https://www.bakom.admin.ch/dam/de/sd-web/7M6BjUN2TyCI/St%C3%B6rungen%20von%20Funkdiensten%20durch%20Photovoltaikanlagen.pdf), the Dutch regulator's report on inverters (2023) | No levels in the first; the second could not be opened |
 
 ### Towns
 
@@ -576,12 +634,7 @@ says. The [ITU-R P.372](https://www.itu.int/rec/R-REC-P.372) curves know
 nothing of today's switching supplies, and
 [measurements at 54 homes in the Netherlands](https://research.utwente.nl/en/publications/measurement-methodology-and-results-of-measurements-of-the-man-ma/)
 found up to 14 dB more on average in densely built areas, and more than the
-curves in residential ones too. Rooftop solar is part of that, above all
-[systems with an optimiser on each module](https://www.mdpi.com/1996-1073/17/8/1893).
-The map does not draw the roofs that OpenStreetMap knows: they are
-[few and unevenly mapped](https://arxiv.org/abs/2607.25153), so a village with
-a keen mapper would look noisy and its neighbour quiet. A
-[measured walk](#measured-points) settles it for your place. At VHF and up, galactic and
+curves in residential ones too. At VHF and up, galactic and
 receiver noise take over and strong nearby transmitters (overload) matter
 more. `rfmap map --layer overload_dbm` shows where a broadcast filter is
 needed ([rf-frontend.md](rf-frontend.md)). To export the strongest

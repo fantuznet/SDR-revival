@@ -801,15 +801,17 @@ The **RF map** panel lives on **Spectrum & RF** at
 estimated noise around the box for one frequency, on a grid around the
 stations file's `location:`. Pick a band (80 m to 2.4 GHz) or type a
 frequency, a radius (2 to 40 km) and the detail, then a layer: the
-quietness score, total noise, man-made noise from land use, power lines and
-railways, the strongest transmitter in the band, front-end overload from all
+quietness score, total noise, man-made noise from land use, power lines, railways
+and plants (the estimate or its upper end), the strongest transmitter in the band, front-end overload from all
 strong signals, WiFi density (or only the places where somebody counted), or the
 ITU-R P.372 environment. Hover a cell
 for every layer at that spot. On top: the box (cross), the suggested quiet
 sites (numbered, also listed with a map link), transmitters (triangles,
 filled when they are in the band; mobile base stations are small dots) and
 lines. Hover a transmitter for its name, channels and power. A strip shows the box's spot
-across all the bands.
+across all the bands. A table below it says for each kind of line and plant how loud it is
+at 30 m, how sure that is and
+[what it rests on](rf-map.md#power-lines-railways-and-plants).
 
 Zoom with **+** and **−** on the map, Ctrl + wheel, a double-click, two
 fingers or the keyboard, and drag to move. **Map this view** calculates the

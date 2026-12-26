@@ -977,8 +977,7 @@ def test_every_electrified_line_counts_but_not_in_a_tunnel():
         "railway", "railway", "railway", "wind_turbine", "solar_plant",
     ]  # fmt: skip
     assert got["lines"][1]["kv"] == pytest.approx(0.6)
-    near = model.line_noise_db("solar_plant", 20, 30, 7e6)
-    assert 0 < near < model.line_noise_db("power_line", 380, 30, 7e6)
+    assert model.line_noise_db("solar_plant", 20, 30, 7e6) > 0
     for part in ("narrow_gauge", "trolley_wire", "tunnel", "wind", "solar"):
         assert part in sources.overpass_query(46.4, 6.9, 46.6, 7.1)
 
