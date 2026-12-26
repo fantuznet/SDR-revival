@@ -20,6 +20,7 @@ from pathlib import Path
 from typing import Any
 
 READ_CHUNK = 64 * 1024
+TAIL_TRIES = 5  # a log can grow between two looks at it
 _IS_WINDOWS = os.name == "nt"
 # Windows metadata version fields are not consistent across all filesystems
 # and virtualization layers. Small files receive an exact bounded digest;
@@ -502,6 +503,18 @@ def _open_parent(path: Path):
         yield directory_fd, name
 
 
+def _only_grew(before: os.stat_result, after: os.stat_result) -> bool:
+    """The same regular file, unchanged or with something appended to it."""
+
+    return _same_file(before, after) or (
+        stat.S_ISREG(after.st_mode)
+        and before.st_dev == after.st_dev
+        and before.st_ino == after.st_ino
+        and before.st_nlink == after.st_nlink
+        and before.st_size < after.st_size
+    )
+
+
 def _open_regular_dirfd(path: Path, flags: int) -> tuple[int, os.stat_result]:
     """Open a regular file relative to its held, no-follow POSIX parent."""
 
@@ -660,19 +673,9 @@ def read_json_object(path: Path, maximum: int) -> tuple[dict[str, Any], os.stat_
     return value, result.stat
 
 
-def read_tail_lines(path: Path, maximum: int, limit: int) -> list[bytes]:
-    """Return at most the newest ``limit`` complete lines from a bounded tail.
+def _read_tail(path: Path, maximum: int) -> tuple[int, bytes]:
+    """The last ``maximum`` bytes of a regular file and where they begin."""
 
-    When the byte window begins inside a line, that partial first line is
-    discarded. A final unterminated line is retained. Invalid UTF-8 remains as
-    bytes so the format parser can reject only that record, not the whole log.
-    """
-
-    if maximum < 0 or limit < 0:
-        raise ValueError("tail limits must be non-negative")
-    if maximum == 0 or limit == 0:
-        return []
-    path = Path(path)
     fd, opened = _open_regular(path)
     try:
         start = max(0, opened.st_size - maximum)
@@ -683,12 +686,34 @@ def read_tail_lines(path: Path, maximum: int, limit: int) -> list[bytes]:
             if not chunk:
                 break
             data.extend(chunk)
-        after = os.fstat(fd)
-        if not _same_file(opened, after):
+        if not _only_grew(opened, os.fstat(fd)):
             raise FileBoundaryError(f"{path} changed while its tail was read")
     finally:
         os.close(fd)
-    raw = bytes(data)
+    return start, bytes(data)
+
+
+def read_tail_lines(path: Path, maximum: int, limit: int) -> list[bytes]:
+    """Return at most the newest ``limit`` complete lines from a bounded tail.
+
+    When the byte window begins inside a line, that partial first line is
+    discarded. A final unterminated line is retained. Invalid UTF-8 remains as
+    bytes so the format parser can reject only that record, not the whole log.
+    A decoder may append to its log meanwhile: the window stays where it began.
+    """
+
+    if maximum < 0 or limit < 0:
+        raise ValueError("tail limits must be non-negative")
+    if maximum == 0 or limit == 0:
+        return []
+    path = Path(path)
+    for tries_left in reversed(range(TAIL_TRIES)):
+        try:
+            start, raw = _read_tail(path, maximum)
+            break
+        except FileBoundaryError:
+            if not tries_left:
+                raise
     if start:
         _partial, separator, raw = raw.partition(b"\n")
         if not separator:
