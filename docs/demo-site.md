@@ -9,6 +9,11 @@ A website shows what the box does without a radio or an install:
   What real radios on one box measured and received, without the address
   ([Real captures](#real-captures)).
 
+On the [dashboard replay](https://fantuznet.github.io/SDR-revival/dashboard/),
+select **All demos** to return to the overview or **GitHub** to open the
+[project repository](https://github.com/fantuznet/SDR-revival). The real
+coverage viewer also links to GitHub beside **Back to the measurements**.
+
 ![How the demo website is built](img/demo-site.svg)
 
 | Page | What it shows | Made by |

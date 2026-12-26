@@ -2,7 +2,7 @@
 // player (play, pause, speed, scrub) and a Leaflet map with a tile fallback.
 "use strict";
 
-const REPO = "https://github.com/fantuznet/sdr-revival";
+const REPO = "https://github.com/fantuznet/SDR-revival";
 const PAGES = [
   ["index.html", "Overview"],
   ["dashboard/", "Dashboard"],
