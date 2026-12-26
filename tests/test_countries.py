@@ -870,7 +870,6 @@ def test_country_command(capsys, stand):
 
 # -- calling and emergency frequencies --------------------------------------------------
 
-BUILT_IN = ["AT", "CH", "DE", "ES", "FR", "GB", "IT", "US"]
 SAFETY = [2182 * K, 2187_500, 121_500 * K, 156_525 * K, 156_800 * K, 243 * M, 406 * M]
 CHANNEL = """
 [[channel]]
@@ -970,7 +969,7 @@ def test_distress_frequencies_lie_outside_a_regions_amateur_bands(region):
 def test_own_file_with_channels(own):
     own(own_channel())
     assert countries.problems() == {}
-    rows = countries.channels_of(countries.load("NL"))
+    rows = countries.channels_of(countries.load("DK"))
     mine = [r for r in rows if r.source["title"] == "made up for a test"]
     assert [r.freq for r in mine] == [145_500 * K, 145_550 * K]
     assert (mine[0].low, mine[0].high) == (145_493_750, 145_506_250)
@@ -1000,8 +999,8 @@ def test_own_file_with_channels(own):
 )  # fmt: skip
 def test_own_channel_that_cannot_be_used(own, old, new, why):
     own(own_channel(old, new))
-    assert "NL" not in countries.known()
-    assert why in countries.problems()["nl.toml"]
+    assert "DK" not in countries.known()
+    assert why in countries.problems()["dk.toml"]
 
 
 def test_two_sources_need_two_ids(own):
@@ -1009,7 +1008,7 @@ def test_two_sources_need_two_ids(own):
         "[[licence]]", '[[source]]\nid = "plan"\nurl = "https://example.org/2"\n[[licence]]'
     )
     own(text)
-    assert "'plan' is there twice" in countries.problems()["nl.toml"]
+    assert "'plan' is there twice" in countries.problems()["dk.toml"]
 
 
 def test_tx_bands_carries_the_channels_of_the_place(capsys, stand):
@@ -1075,8 +1074,10 @@ def test_listening_is_said_only_where_the_receive_notes_say_it():
     for code in BUILT_IN:
         said = countries.load(code).listening
         assert bool(said) == (code in words)
+        if code not in words:  # some have no receive notes at all
+            continue
         notes = " ".join(
             yaml.safe_load((folder / f"{code.lower()}.yaml").read_text("utf-8"))["notes"]
         )
-        for word in words.get(code, ()):
+        for word in words[code]:
             assert word.lower() in said.lower() and word.lower() in notes.lower()

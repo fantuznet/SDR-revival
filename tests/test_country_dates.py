@@ -241,7 +241,7 @@ def test_the_report_names_the_day(portugal, clock):
         ("2027-07-01", 435 * M, "100 W PEP"),
     ]
     assert doc["clock"] == ""
-    assert "until 2027-06-30" in "\n".join(report._here_text(doc))
+    assert "until 2027-06-30" in "\n".join(report._here_text(doc, "km"))
     text = report.as_text(report.country_json("PT"))
     assert "from 2027-07-01" in text and "until 2027-06-30" in text
     clock("1970-01-01")

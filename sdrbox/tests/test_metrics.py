@@ -234,6 +234,7 @@ def test_make_extension_options(client, monkeypatch):
     e = mx.make_extension(p.parse_args(["--kernel-log-cmd", "cat /x"]), m.config, m)
     assert e.kernel_cmd == ["cat", "/x"]
     for windows, usual in ((False, list(mx.KERNEL_CMD)), (True, None)):  # Windows has none
-        monkeypatch.setattr(mx.oscompat, "WINDOWS", windows)
-        assert mx.make_extension(p.parse_args([]), m.config, m).kernel_cmd == usual
+        with monkeypatch.context() as here:  # the stations of the demo stop as on this system
+            here.setattr(mx.oscompat, "WINDOWS", windows)
+            assert mx.make_extension(p.parse_args([]), m.config, m).kernel_cmd == usual
     assert mx.make_extension(p.parse_args(["--no-metrics"]), m.config, m) is None

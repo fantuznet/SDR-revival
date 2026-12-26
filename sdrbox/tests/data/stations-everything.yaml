@@ -52,6 +52,7 @@ licence:
   callsign: HB9XYZ
   abroad_as: W6     # in summer
 location: {lat: 46.2, lon: 6.14, alt: 410}   # the mast, not the house
+units: km   # whatever the licence country does
 remotes:
   pi4: {host: sdrbox-pi.local}
 

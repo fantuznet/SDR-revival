@@ -34,6 +34,7 @@ from sdrbox import extensions, tracks, trafficmap
 
 ROOT = Path(__file__).resolve().parents[2]
 DATA = Path(__file__).resolve().parent / "data"
+NOBODY = SimpleNamespace(config=SimpleNamespace(sections={}))  # a manager without stations
 
 
 # -- positions ------------------------------------------------------------
@@ -671,7 +672,7 @@ def test_a_new_month_keeps_the_stations_of_the_hour_before(tmp_path):
     os.utime(old, (1e9, 1e9))
     new.write_text(ft8_line(300, "CQ DL1ZZ JO62"))
     args = SimpleNamespace(wspr_log=str(tmp_path / "wspr.txt"), ft8_log=str(folder))
-    ext = trafficmap.make_extension(args, None, SimpleNamespace())
+    ext = trafficmap.make_extension(args, None, NOBODY)
     res = ext.traffic(3600, None, {"ft8"})
     assert [s["call"] for s in res["layers"]["ft8"]] == ["K1ABC", "DL1ZZ"]
     assert not any("FT8" in note for note in res["notes"])
@@ -691,7 +692,7 @@ def test_a_log_in_another_format_is_said(tmp_path, text):
     log = tmp_path / "ALL.TXT"
     log.write_text(text)
     args = SimpleNamespace(wspr_log=str(tmp_path / "wspr.txt"), ft8_log=str(log))
-    ext = trafficmap.make_extension(args, None, SimpleNamespace())
+    ext = trafficmap.make_extension(args, None, NOBODY)
     res = ext.traffic(3600, None, {"ft8"})
     assert res["layers"]["ft8"] == [] and "ALL.TXT is not written as WSJT-X" in res["notes"][-1]
     log.write_text("261225_120000    14.074 Tx FT8      0  0.0 1500 CQ HB9XYZ JN47\n")
@@ -830,7 +831,7 @@ def test_jtdx_messages_written_after_midnight_get_their_own_day():
 
 def ft8_map(tmp_path, log):
     args = SimpleNamespace(wspr_log=str(tmp_path / "wspr.txt"), ft8_log=str(log))
-    ext = trafficmap.make_extension(args, None, SimpleNamespace())
+    ext = trafficmap.make_extension(args, None, NOBODY)
 
     def ask(window=3600):
         res = ext.traffic(window, None, {"ft8"})

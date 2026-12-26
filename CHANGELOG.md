@@ -24,6 +24,29 @@ cut one: [docs/releasing.md](docs/releasing.md).
   recording's metadata) and `autotune`; the others say it on stderr. The docs tell what
   one overflow means for each SoapySDR driver, and what it cannot tell
   ([docs/monitoring.md](docs/monitoring.md#lost-samples)).
+- **`sdr-record` says when samples are missing.** The recording's metadata carries
+  `sdrbox:lost_s`, measured with the clock, and `sdrbox:overflows` where the program tells
+  it. A warning comes from 0.1 s on. Tested with stand-ins for the four recorder programs
+  ([docs/monitoring.md](docs/monitoring.md#recordings-by-sdr-record)).
+- **Live experiments say what they did not analyse.** Each update of `sdrdsp invent live`
+  carries `blocks_left_out`, and the Invent, TETRA, DMR and FM stations panels show it
+  together with lost samples. `invent run` warns when a recording's metadata names a loss
+  ([docs/inventions.md](docs/inventions.md)).
+- **The box's own messages have a size limit**, `store: {max_mb: ...}`: by default a tenth of
+  the disk, at most 4 GB. At the limit the oldest go first, in small steps, so decoders go on
+  storing. The System page and the health check warn before it is reached and say how many
+  days are left. A database that is over the default limit when it is updated is left alone
+  for a week. Runs and recordings stay when their messages go, and say what is missing.
+  Tested with made-up messages, up to a file of 570 MB
+  ([sdrbox/README.md](sdrbox/README.md#how-large-it-may-get)).
+- **`sdrbox check` says which names in a hand-written stations file cost something**, and
+  what: a slash, more than 80 characters, a vertical bar, or a name that YAML does not read
+  as text. The health table warns too. Files that worked go on working
+  ([sdrbox/README.md](sdrbox/README.md#names)).
+- **Map: FT8 and FT4 spots from the log of JTDX.** Its files (`202612_ALL.TXT`) may be in the
+  same folder as those of WSJT-X. The format is taken from the source of JTDX 2.2.159 and
+  tested on made-up lines; JTDX itself was not run
+  ([docs/traffic-map.md](docs/traffic-map.md#ft8-and-ft4-spots)).
 - **Fleet: one message log.** The main box can keep a copy of what its paired boxes decode.
   Off until both sides want it: `sudo sdrbox fleet share --messages` on the other box, and
   **Keep its messages** on its card of the Fleet page here (or `messages: true` in its line of
@@ -48,6 +71,13 @@ cut one: [docs/releasing.md](docs/releasing.md).
 - **Weather for aircraft on HF outside Europe**: New York in the Americas, Hong Kong in Asia
   and the Pacific, with their minutes and the day the list was checked
   ([docs/regions.md](docs/regions.md#weather-for-aircraft-on-hf)).
+- **OpenWebRX+ reads RDS programme types by the American list** in the United States, Canada,
+  Mexico, Puerto Rico and the US Virgin Islands. It called a rock station "Education". Read in
+  the source of OpenWebRX+ 1.2.134, not tried with a station
+  ([docs/openwebrx-devices.md](docs/openwebrx-devices.md#programme-types-in-north-america)).
+- **A region file can change one country of its region**: `without:` and `profiles:` under
+  `countries:`, beside the quick starts
+  ([docs/regions.md](docs/regions.md#one-country-of-a-region)).
 - **`licence: {class: HB3}`** names your licence class for the band advice, where the call
   sign does not show it ([docs/propagation.md](docs/propagation.md#which-bands-it-looks-at)).
 - **`sdrdsp rx --deemphasis 50|75`**, `deemphasis` in the `multi` file and on a station.
@@ -390,6 +420,32 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 ### Changed
 
+- **The country whose frequencies count is found in one way everywhere**: the first of
+  `regions:`, else the country of the saved position (at sea the nearest one within 300 km),
+  else that of `licence:`. A Swiss box in Tokyo without `regions:` listened on European
+  frequencies there. A new position changes nothing on a running box: the new country counts
+  from the next start, and the dashboard says so. `sdrbox regions` and the Ham info panel say
+  which country it is and why ([docs/regions.md](docs/regions.md#whose-frequencies-count)).
+- **FM broadcast has the band of the country everywhere**: 76-99 MHz in Japan, 76-108 MHz in
+  Brazil, from 87 MHz in the rest of Asia and the Pacific, in the OpenWebRX+ profiles, the
+  antenna survey, the Ham info panel and the gain kept for the band. A gain measured in Japan
+  below 87.5 MHz is measured once more.
+- **No PMR446 in Japan, Australia, New Zealand and China**: the OpenWebRX+ profile and the noise
+  band are gone there. A station that names it (`profiles: [pmr446]`) keeps it, with a warning.
+- `sdrdsp bench` measures signal that is missing without a report (`lost_s`), and
+  `sdrbox bench` fails on it.
+- **Callsign log: the place of an APRS object is no longer that of the station that sent it**,
+  nor is that of a packet passed on for another station. The Map and Tracks did so already
+  ([docs/dashboard.md](docs/dashboard.md#callsign-log)).
+- **RF map: a cell stands for its whole area.** Lines, railways and plants count by their
+  average over the cell and no longer by the level at its middle, so a line does not fall
+  between the cells. The upper end is the loudest spot of the cell. The map centre and the
+  strip of bands keep the distance from that very spot, and quiet places count the louder of
+  the two ([docs/rf-map.md](docs/rf-map.md#what-a-cell-stands-for)).
+- **RF map: large substations and solar plants count from their outline**, not from a point in
+  the middle. Sites with several parts need a new download once: the panel says how many
+  there are on the map
+  ([docs/rf-map.md](docs/rf-map.md#power-lines-railways-and-plants)).
 - `sdrbox_stream_overflows_total` counts overflows, no longer output lines. The live
   spectrum counts there too, as `station="spectrum view"`.
 - `/api/messages` and its CSV export take `box=`. Without it they answer as before, with this
@@ -402,6 +458,8 @@ cut one: [docs/releasing.md](docs/releasing.md).
   `--yes`. A file with a mistake is not written over
   ([sdrbox/README.md](sdrbox/README.md#running-setup-again),
   [#375](https://github.com/fantuznet/SDR-revival/issues/375)).
+  When the dashboard or an editor changes the file while setup asks, setup writes nothing and
+  says so. A link stays a link, and a file from Windows keeps its line ends.
 - **Edits from the dashboard keep the comments of the stations file.** Only a file with shared
   parts (`&name`, `<<:`) is still written anew when an edit touches them
   ([docs/dashboard.md](docs/dashboard.md)).
@@ -416,7 +474,7 @@ cut one: [docs/releasing.md](docs/releasing.md).
   source says that sensors are there.
 - **FM station finder: the band follows the country.** From 76 MHz in Japan (to 99 MHz) and
   Brazil, from 87 MHz in the rest of Asia and the Pacific, taken from the box's position,
-  its region or `--set country=JP`. Codes are read for the part of the world the box is in.
+  `regions:` or `--set country=JP`. Codes are read for the part of the world the box is in.
   Tested on made-up bands ([docs/inventions.md](docs/inventions.md#fm-stations),
   [#374](https://github.com/fantuznet/SDR-revival/issues/374)).
 - **RF map: mapped masts outside Europe and North America** count on the TV and mobile bands
@@ -514,6 +572,17 @@ cut one: [docs/releasing.md](docs/releasing.md).
   run of marks stopped the station.
 - A power sweep for `sdrdsp invent live` measured across a gap. It now starts that step again.
 - `sdrdsp tdoa` waited for ever for a radio that sends nothing. It now ends after 5 seconds.
+- **A beacon could transmit after a check that missed part of the signal.** `sdrdsp listen`
+  accepted a capture with a fifth of its samples missing. Any loss now counts as "could not
+  listen", and the turn is left out ([docs/transmit.md](docs/transmit.md#repeat-it-a-beacon)).
+- `sdrdsp tdoa` took a recording with a gap that the driver kept quiet about: a wrong position
+  without a warning. It now checks each recording against the clock and the driver's time
+  stamps, and refuses it ([docs/tdoa.md](docs/tdoa.md#when-samples-are-missing)).
+- `sdr-record` with `rtl_sdr` and more than 2^31 samples recorded a wrong length: refused now.
+- Setting the position on a new box before its first radio was found made the packaged example
+  count as your own file (with `--allow-edit`, so always on Windows), and "Find radios" then
+  kept the example's radios. Without `--allow-edit` the example's radios showed up on the page.
+- `sdrbox setup` without `sudo` ended in a traceback after the last question.
 - `sudo sdrbox setup` dropped `licence:`, `regions:` and other sections, and without `licence:`
   the box refuses to transmit ([#375](https://github.com/fantuznet/SDR-revival/issues/375)).
 - Calls with a slash (`F/HB9XYZ`, `HB9XYZ/P`) open in the callsign log, also behind a proxy that
@@ -532,7 +601,8 @@ cut one: [docs/releasing.md](docs/releasing.md).
 - **APRS stations at 9 degrees east stood at 132 degrees east.** Dire Wolf prints control
   characters as text (`<0x1c>`), and Mic-E positions are full of them. Position, speed, course
   and symbol of such stations were wrong: at 9 degrees east, at a speed of 0 or a multiple of
-  10 knots, and in some other cases. The map also corrects packets it already has. Found with
+  10 knots, and in some other cases. The map and the callsign log also correct packets
+  they already have. Found with
   made-up stations through the real Dire Wolf 1.7.
 - **Tyre sensors of other people's cars were shown on the Sensors panel.** rtl_433 names them
   after the car (`Toyota`, `Schrader`) and says TPMS only in the type, which the panel did not
@@ -549,6 +619,25 @@ cut one: [docs/releasing.md](docs/releasing.md).
 - The note on listening in Spain names the right article: 106 (15) of Ley 11/2022.
 - **One decode with a value that is no number made the message log fail** (HTTP 500), until it was
   deleted by age. Such a value is empty now, also in messages that are stored already.
+  The same for a decode with lists thousands deep or a number with hundreds of digits.
+- A clean-up of `messages.db` that met another process writing could leave the store refusing
+  every message until sdrbox started again.
+- **Annotations and comparisons of a run whose messages were deleted** were made from the rest
+  as if it were whole. They say so now.
+- The editor took a name with a line break at its end.
+- An OpenWebRX+ station that names a band which its country does not have lost the whole radio
+  ("unknown profile").
+- **RF map: the noise floor on VHF and UHF was up to 4.8 dB too high**, because "no line" and
+  noise below thermal noise counted as strong as thermal noise. Thermal noise is now in the
+  sum once. Galactic noise follows ITU-R P.372 also between 7 and 30 MHz, which makes the
+  quietest places on 20 m some 3 dB noisier ([docs/rf-map.md](docs/rf-map.md#the-noise-floor)).
+- **RF map: a line mapped in pieces or with several tracks** counts once and not once per piece,
+  and maps with many lines are calculated faster: a dense made-up region took 1.7 s in place
+  of 7.9.
+- **Windows: long output of other programs was read far too slowly**: in a test 7 MB took more
+  than 20 seconds.
+- The tests could load an installed `sdrdsp` or `sdrbox` instead of the one of their checkout
+  ([#385](https://github.com/fantuznet/SDR-revival/issues/385)).
 - **The aurora advice** of the TX windows says "to the south" in the southern hemisphere.
 - **A recording that was stopped early lost its description file** (`.sigmf-meta`), and
   other programs could then not open it. A satellite pass that the scheduler ended a
