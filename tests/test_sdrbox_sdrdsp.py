@@ -327,6 +327,34 @@ def test_sensor_station_reads_a_weak_sensor(tmp_path, driver, rate, datatype):
     )
 
 
+def test_a_tyre_sensor_of_the_real_rtl_433_is_one_for_every_panel():
+    """rtl_433 names a tyre sensor after the maker or the car; only its type says TPMS.
+
+    The bits are made up in the layout of a Schrader sensor: 230 kPa, 21 degrees C."""
+    import shutil
+
+    from sdrbox import sensors, tracks
+    from sdrdsp.gadgets import bestiary
+    from sdrdsp.inventions import ism_census
+
+    if not shutil.which("rtl_433"):
+        pytest.skip("rtl_433 not installed")
+    p = subprocess.run(
+        ["rtl_433", "-y", "{68}7f7012345675c47dc", "-F", "json"],
+        capture_output=True, text=True, timeout=60,
+    )  # fmt: skip
+    heard = [json.loads(line) for line in p.stdout.splitlines() if line.startswith("{")]
+    tyre = next(m for m in heard if m["model"] == "Schrader")
+    assert sensors.readings(tyre) == {"pressure": 2300.0, "temp": 21.0}
+    for data in (tyre, tyre | {"model": "Kia"}, tyre | {"model": "TRW"}):  # other real names
+        assert sensors.is_tpms(data) and tracks.is_tpms("ism", data["model"], data)
+        assert bestiary.species_class(data["model"], data) == "tyre"
+        assert ism_census.category(data) == "tpms"
+    key = {"model": "Ford-CarRemote", "id": 1}  # a car's key, also a name of rtl_433
+    assert not sensors.is_tpms(key) and ism_census.category(key) == "doorbell-remote"
+    assert bestiary.species_class(key["model"], key) == "doorbell"
+
+
 def test_acars_station_through_sdrdsp_iq_runs(tmp_path):
     """acarsdec reads the sdrdsp slice on stdin and ends cleanly with it."""
     import shutil

@@ -59,6 +59,9 @@ def test_readings_convert_units():
     assert sensors.battery({"battery_ok": 0}) == "low"
     assert sensors.battery({"battery_ok": 0.4}) == "40 %"
     assert sensors.battery({}) is None
+    assert sensors.battery({"battery_ok": 1, "battery_pct": 66}) == "66 %"
+    assert sensors.battery({"battery_ok": 0, "battery_pct": 15}) == "low"
+    assert sensors.battery({"battery_pct": 255}) == "100 %"
     assert sensors.sensor_key({"model": "Nexus-TH", "id": 12, "channel": 2}) == "Nexus-TH/12/ch2"
     assert sensors.extras({"model": "X", "id": 1, "button": 0, "code": "ab12", "temperature_C": 3})
     assert sensors.extras({"model": "X", "id": 1, "code": "ab12"}) == {"code": "ab12"}
@@ -72,11 +75,12 @@ def _rows(now):
         d.update(humidity=80 - i, battery_ok=1)
         rows.append((t, "ism", d))
         rows.append((t + 0.4, "ism", d))  # the burst's repeat
-    rows.append((now - 300, "ism", {"model": "Toyota-TPMS", "id": "aa", "pressure_PSI": 32}))
-    for k in range(4):
-        rows.append(
-            (now - 600 + k, "ism", {"model": "Schrader-TPMS", "id": "bb", "pressure_kPa": 230})
-        )
+    rows.append(
+        (now - 300, "ism", {"model": "Toyota", "type": "TPMS", "id": "aa", "pressure_PSI": 32})
+    )
+    # rtl_433's own words: the model is the maker, only the type says what it is.
+    tyre = {"model": "Schrader", "type": "TPMS", "id": "bb", "pressure_kPa": 230}
+    rows += [(now - 600 + 3 * k, "ism", tyre) for k in range(4)]
     rows.append((now - 200, "ism", {"model": "Oneoff-Sensor", "id": 5, "temperature_C": 1}))
     return rows
 
@@ -86,6 +90,35 @@ def _store(tmp_path, rows):
     for ts, station, data in rows:
         st.add(station, data, ts, "rtl_433" if station == "ism" else "direwolf")
     return st
+
+
+def test_the_names_that_only_some_decoders_of_rtl_433_use():
+    assert sensors.readings(
+        {
+            "wind_spd_km_h": 12.0,
+            "wind_gust_km_h": 30.0,
+            "uv": 4000,
+            "uv_index": 5,
+            "light_klx": 2.5,
+            "total_kWh": 41.2,
+            "pm_2_5_ug_m3": 7,
+            "estimated_pm10_0_ug_m3": 9,
+            "pressure_psi": 32.0,
+            "temp1_C": 19.5,
+            "temp2_C": 48.0,
+        }
+    ) == {
+        "wind": 12.0,
+        "gust": 30.0,
+        "uv": 5.0,
+        "light": 2500.0,
+        "energy": 41.2,
+        "pm25": 7.0,
+        "pm10": 9.0,
+        "pressure": 2206.32,
+        "temp": 19.5,
+        "temp2": 48.0,
+    }
 
 
 def test_summarize_groups_and_filters(tmp_path):
@@ -101,10 +134,8 @@ def test_summarize_groups_and_filters(tmp_path):
     assert th["metrics"]["humidity"]["unit"] == "%"
     assert th["battery"] == "ok" and th["interval_s"] == 720
     assert th["primary"] == "temp" and 1 < len(th["chart"]) <= sensors.CHART_POINTS
-    assert (
-        by["Schrader-TPMS/bb"]["tpms"]
-        and by["Schrader-TPMS/bb"]["metrics"]["pressure"]["value"] == 2300
-    )
+    tyre = by["Schrader/bb"]
+    assert tyre["tpms"] and tyre["readings"] == 4 and tyre["metrics"]["pressure"]["value"] == 2300
     shown, left = sensors.pick(every)
     assert [s["key"] for s in shown] == ["Nexus-TH/12/ch1"] and left == 3
     shown, left = sensors.pick(every, min_count=1, tpms=True)
