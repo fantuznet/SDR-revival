@@ -20,7 +20,7 @@ when the user explicitly selects it (`demo=1`).
     POST /api/rfmap/fetch        {"lat", "lon", "radius"}: get the area's open
                                  data once from Overpass (default: the box)
     POST /api/rfmap/import?kind=repeaters|transmitters|opencellid|wigle|overpass|measurements
-                           &replace=0
+                           |ofcom|agcom|fcc&replace=0
                                  the file as the request body: added to the store
     DELETE /api/rfmap/data/{name}  forget an area or an imported kind
     GET /api/rfmap/radios?freq=145M  radios that can take a reading (free, reach it)
