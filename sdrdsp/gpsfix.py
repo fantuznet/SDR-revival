@@ -7,7 +7,9 @@ fix is wrong to gps-dismissed.json (sdrbox/gpsplace.py). The transmit check
 reads both, so that every way to transmit goes by the same rule:
 
 - A fix counts for COUNTS_S. A receiver that hears GPS makes one twice a day; no
-  fix, a simulated one or an older one changes nothing.
+  fix, a simulated one or an older one changes nothing. The time since the
+  computer started counts as well as the clock: a box without a battery that was
+  off for weeks takes its first fix weeks ago, until a time source sets the clock.
 - It contradicts the saved position when that country (the one of the licence
   where no position is saved) is not among those the fix can be in: the one it
   lies in, and any whose border is nearer than the outlines and the fix are
@@ -28,7 +30,7 @@ import sys
 import threading
 import time
 from collections.abc import Callable, Iterator
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 from . import site
@@ -43,6 +45,7 @@ MOST_MARGIN_KM = 5.0
 SHORE_KM = 5.0  # a fix off the coast still agrees with the country behind it
 MAX_BYTES = 4096
 WATCH_S = 1.0
+BOOT_ID = Path("/proc/sys/kernel/random/boot_id")
 
 
 @dataclass(frozen=True)
@@ -51,6 +54,8 @@ class Fix:
     lon: float
     time: float  # Unix time, by the box's clock
     spread_km: float = 0.0
+    boot: str = field(default="", compare=False)  # which run of the computer it is from
+    up: float = field(default=0.0, compare=False)  # and how long that had been on
 
 
 def fix_file() -> Path:
@@ -76,7 +81,30 @@ def _fix(raw) -> Fix:
     lat, lon, at, spread = (raw.get(k) for k in ("lat", "lon", "time", "spread_m"))
     if not (is_finite_position(lat, lon) and _number(at)):
         raise ValueError("no lat, lon and time in it")
-    return Fix(lat, lon, at, max(0.0, spread / 1000) if _number(spread) else 0.0)
+    boot, up = raw.get("boot"), raw.get("up")
+    run = (boot, up) if isinstance(boot, str) and _number(up) else ("", 0.0)
+    return Fix(lat, lon, at, max(0.0, spread / 1000) if _number(spread) else 0.0, *run)
+
+
+def uptime() -> tuple[str, float]:
+    """This run of the computer and the seconds since its start, sleep included, which no
+    correction of the clock changes. ("", 0.0) where it cannot be told (not Linux).
+    sdrbox/gpsplace.py has the same."""
+    try:
+        boot = BOOT_ID.read_text(encoding="ascii").strip()[:64]
+        return boot, time.clock_gettime(time.CLOCK_BOOTTIME)
+    except (OSError, UnicodeError, AttributeError):
+        return "", 0.0
+
+
+def _counts_until(fix: Fix, now: float) -> float:
+    """When a fix is too old to count: by the clock, or by the time since the start of
+    this computer where that is later."""
+    until = fix.time + COUNTS_S
+    boot, up = uptime()
+    if fix.boot and fix.boot == boot and up >= fix.up:
+        until = max(until, now + COUNTS_S - (up - fix.up))
+    return until
 
 
 def _read(path: Path) -> dict | None:
@@ -104,8 +132,11 @@ def last() -> Fix | None:
         raise ValueError(f"cannot read the GPS position in {path}: {exc}") from None
 
 
-def _dismissal(fix: Fix, code: str | None, saved, now: float) -> tuple[dict, float] | None:
-    """Who dismissed this fix and until when that holds. An unreadable one holds for nothing."""
+def _dismissal(
+    fix: Fix, until: float, code: str | None, saved, now: float
+) -> tuple[dict, float] | None:
+    """Who dismissed this fix and until when that holds, `until` at most, when the fix no
+    longer counts. An unreadable one holds for nothing."""
     try:
         raw = _read(dismissed_file())
         if raw is None:
@@ -117,11 +148,11 @@ def _dismissal(fix: Fix, code: str | None, saved, now: float) -> tuple[dict, flo
             return None  # the position has changed since: look again
         who = {"who": str(raw.get("who") or "")[:80], "time": at}
         if gone == fix:
-            return who, fix.time + COUNTS_S
+            return who, until
         same = km_between((gone.lat, gone.lon), (fix.lat, fix.lon)) <= SAME_KM
         same = same and locate(gone.lat, gone.lon).code == code
         if same and 0 <= now - at < DISMISSED_S:
-            return who, min(at + DISMISSED_S, fix.time + COUNTS_S)
+            return who, min(at + DISMISSED_S, until)
     except (KeyError, TypeError, ValueError, AttributeError, IndexError):
         pass
     return None
@@ -165,7 +196,8 @@ def verdict(
         if here and there and not set(here) & set(there):
             elsewhere = True
             ours, theirs = (part_name(w.area) or w.name for w in (where, found))
-    counts = now - fix.time <= COUNTS_S  # also one from the future: the clock was set back
+    until = _counts_until(fix, now)
+    counts = now <= until  # also one from the future: the clock was set back
     out = {
         "lat": fix.lat,
         "lon": fix.lon,
@@ -177,12 +209,12 @@ def verdict(
         "elsewhere": elsewhere,
         "counts": counts,
         "dismissed": None,
-        "until": fix.time + COUNTS_S if counts and elsewhere else None,
+        "until": until if counts and elsewhere else None,
         "refused": None,
     }
     if not (elsewhere and counts):
         return out
-    if held := _dismissal(fix, found.code, saved, now):
+    if held := _dismissal(fix, until, found.code, saved, now):
         out["dismissed"], out["until"] = held
         return out
     at = time.strftime("%Y-%m-%d %H:%M UTC", time.gmtime(fix.time))

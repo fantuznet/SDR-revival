@@ -111,7 +111,7 @@ What counts:
 | In the same country, where your call needs another prefix (`W6/` and `W2/`, `M/` and `MM/`) | Nothing is sent, for visitors: at home the call stays the same |
 | Near a border | It agrees when the saved country is within 300 m of it, or within the spread of the fix where that is more (up to 5 km). Off a coast 5 km |
 | No position is saved | It is compared with the country of the licence, because the box then takes itself to be at home |
-| Older than 7 days | The pages say so, and transmitting goes on. The GPS takes a fix twice a day by itself where a radio hears it, so an older one says little about today |
+| Older than 7 days | The pages say so, and transmitting goes on. On Linux the time since the computer started counts as well as its clock: a Raspberry Pi has no battery, so after weeks without power its first fix carries an old date until a time source sets the clock. That fix still counts for 7 days. The GPS takes a fix twice a day by itself where a radio hears it, so an older one says little about today |
 | There, but it cannot be read | Nothing is sent |
 
 The box does not judge whether a fix is plausible. A jammed or spoofed receiver

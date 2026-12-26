@@ -72,6 +72,9 @@ def test_both_packages_mean_the_same_files_and_place():
     assert (gpsfix.SAME_KM, gpsfix.MAX_BYTES) == (gpsplace.SAME_KM, gpsplace.MAX_BYTES)
     kept = fix(COMO, spread_m=6.0)
     assert gpsfix.last() == gpsfix.Fix(*COMO, kept["time"], 0.006)
+    boot, up = gpsfix.uptime()  # both read it the same way, where there is one
+    run = gpsplace.uptime()
+    assert run.get("boot", "") == boot and abs(run.get("up", 0.0) - up) < 60
     assert gpsfix.stamp() == gpsplace.stamp()
 
 
@@ -146,6 +149,30 @@ def test_a_fix_that_cannot_be_kept_is_tried_again(setup, files):  # noqa: F811
     files.mkdir()
     ext.tick()
     assert ext.place_error is None and gpsplace.fix()["lat"] == COMO[0]
+
+
+def test_a_clock_set_after_the_fix_does_not_make_it_old(setup, files, monkeypatch):  # noqa: F811
+    """A Raspberry Pi that was off for three weeks takes its first fix with the old date."""
+    if not gpsplace.uptime():
+        pytest.skip("only Linux says how long it has been on")
+    from sdrdsp import bands, gpsfix
+    from sdrdsp.countries.where import locate
+
+    _, ext, fake, _ = setup
+    real = time.time
+    monkeypatch.setattr(time, "time", lambda: real() - 21 * 86400)
+    files.rmdir()  # and it is kept at the second try only
+    capture(ext, fake, COMO)
+    monkeypatch.setattr(time, "time", real)  # a time source answers
+    files.mkdir()
+    ext.tick()
+    kept = gpsfix.last()
+    assert kept.time < real() - 20 * 86400
+    assert bands.gps_verdict("CH-HB9", GENEVA, locate(*GENEVA))["counts"]
+    ext.last_fix = {**ext.last_fix, "time": kept.time + 1}
+    ext._fix_run = {}  # from the results log, after another start of the computer
+    ext._keep_place()
+    assert not bands.gps_verdict("CH-HB9", GENEVA, locate(*GENEVA))["counts"]
 
 
 def test_the_fix_of_the_last_run_counts_after_a_restart(setup, monkeypatch):  # noqa: F811

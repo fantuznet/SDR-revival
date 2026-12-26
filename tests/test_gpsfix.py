@@ -211,6 +211,36 @@ def test_how_old_a_fix_may_be(age, counts):
     assert (gps["until"] == gps["time"] + 7 * DAY) if counts else gps["until"] is None
 
 
+def test_a_clock_that_jumps_does_not_make_a_fix_old(monkeypatch):
+    """A Raspberry Pi has no battery: switched off for three weeks and carried to Italy, it
+    starts with the old date and takes its first fix. Then a time source sets the clock."""
+    boot, up = gpsfix.uptime()
+    if not boot:
+        pytest.skip("only Linux says how long it has been on")
+    stand(GENEVA)
+    doc = fix(COMO, age=21 * DAY, boot=boot, up=up)
+    assert "in Italy" in refused()
+    gps = bands.gps_verdict("CH-HB9", GENEVA, locate(*GENEVA))
+    assert gps["counts"] and gps["until"] == pytest.approx(time.time() + 7 * DAY, abs=30)
+    dismiss(doc, GENEVA)
+    assert refused() is None
+    gpsfix.dismissed_file().unlink()
+    fix(COMO, age=21 * DAY, boot="another start", up=up)  # then only the clock can tell
+    assert refused() is None
+    fix(COMO, age=21 * DAY, boot=boot, up=up)
+    monkeypatch.setattr(gpsfix, "uptime", lambda: (boot, up + 7.1 * DAY))
+    assert refused() is None  # a week of running later it is old by both
+
+
+@pytest.mark.parametrize("run", [{"boot": 3, "up": 1}, {"boot": "x"}, {"up": "y"}, {"up": None}])
+def test_without_the_time_since_the_start_the_clock_decides(run):
+    stand(GENEVA)
+    fix(COMO, **run)
+    assert "in Italy" in refused()
+    fix(COMO, age=8 * DAY, **run)
+    assert refused() is None
+
+
 @pytest.mark.parametrize(
     "text",
     [
@@ -536,7 +566,6 @@ def test_a_move_between_the_check_and_the_start_sends_nothing(monkeypatch):
     not go out in Italy, where 439 MHz is closed and the call needs a prefix."""
     gnuradio = pytest.importorskip("gnuradio")
     from gnuradio import blocks, gr
-
     from sdrdsp import __main__ as cli
     from sdrdsp import txguard
 
