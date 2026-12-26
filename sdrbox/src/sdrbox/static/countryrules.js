@@ -18,6 +18,7 @@
       <p class="small" id="cr-there" style="margin:8px 0"></p>
       <div style="max-height:420px;overflow:auto;overflow-wrap:break-word"><table id="cr-table" aria-label="Amateur bands here and there"></table></div>
       <div class="muted small" id="cr-empty"></div>
+      <ul class="small" id="cr-coming" aria-label="Limits that change on a date" style="margin:8px 0 0"></ul>
       <details class="small" style="margin-top:8px"><summary>Unattended stations, sources</summary>
         <p id="cr-unattended"></p><ul id="cr-sources"></ul>
         <p class="muted">A summary to find the rules, not legal advice: the law and the regulator's pages are what count.</p></details>
@@ -97,12 +98,18 @@
     if (r.where?.also?.length) notes.push(`The border is too near to tell the sides apart: only what ${[place, ...r.where.also].join(" and ")} allow can be sent.`);
     if (r.fix?.elsewhere) notes.push(`The GPS says the box is in ${r.fix.name}, but its saved position is in ${place}. Save the new position before you transmit.`);
     if (res.licence_country && res.licence_country !== r.home) notes.push(`The stations file says licence country ${res.licence_country}, the transmit band file ${r.licence}.`);
+    if (r.clock) notes.push(r.clock);
     for (const n of notes) {
       const p = document.createElement("p");
       p.style.cssText = "margin:6px 0;color:var(--warn)";
       p.textContent = n;
       warn.append(p);
     }
+    $("coming").replaceChildren(...(r.coming || []).map((c) => {
+      const li = document.createElement("li");
+      li.textContent = `From ${c.from}: ${range(c.low, c.high)} (${c.name}), ${side({modes: [0, 1, 2], ...c})}`;
+      return li;
+    }));
     compare(r);
     $("unattended").textContent = r.rules?.unattended?.rule || "Nothing known for this country.";
     $("sources").replaceChildren(...(r.rules?.sources || []).map((s) => {

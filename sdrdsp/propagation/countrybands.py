@@ -27,7 +27,7 @@ def rules(code: str) -> Rules:
     """The bands of a country by ISO code, of PR, JE and the like by the country
     whose rules cover them, or of a whole region with ITU1, ITU2 or ITU3."""
     if c := countries.covering(code):
-        return Rules(c.name, joined((b.low, b.high) for b in c.bands))
+        return Rules(c.name, joined((b.low, b.high) for b in c.table()))
     if code in ("ITU1", "ITU2", "ITU3"):
         region = int(code[3])
     elif len(code) == 2 and code.isascii() and code.isalpha():

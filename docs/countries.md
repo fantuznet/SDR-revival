@@ -81,6 +81,28 @@ A range that is open in parts of a country only (431 to 432 MHz in Great
 Britain, 420 to 430 MHz in the USA) is left out of the limits, because the box
 cannot tell whether it stands in the right part.
 
+## Limits that change on a date
+
+Some limits begin or end on a known day. In France 1258 to 1300 MHz gets the
+low limits of ECC Decision (25)01 on 27 June 2028. The file then holds both
+states, and the box changes by itself: it looks at the clock at each check, not
+when it starts. `sdrdsp country` and the panel list what is coming.
+
+A wrong clock must not open anything, and a Raspberry Pi without a battery
+starts in 1970 or on the day it was last switched off. So the date counts only
+when it can be right:
+
+- not before the day the newest of the built-in files was read, and not more
+  than 15 years after it;
+- on Linux, only when a time source (NTP, chrony, a GPS receiver behind one of
+  them) has set the clock since the start. Other systems count as set.
+
+Otherwise the box takes the narrower of the states before and after the change
+and says so. The same holds around the day itself, as long as it is another
+date somewhere on Earth. This touches only ranges with a date in the file; for
+all others the clock does not matter. A clock that a time source has set wrong
+cannot be noticed.
+
 ## Which licence
 
 The transmit band file names it, see [transmit.md](transmit.md#limits). For a
@@ -123,7 +145,7 @@ as = "F"                        # get the rights of this class
 prefix = "PA"
 # may_digit = true              # a district digit may follow; needs_digit: must
 
-[[band]]                        # ascending, without overlap
+[[band]]                        # ascending; an overlap only on different days
 name = "2 m"
 low = "144M"
 high = "146M"
@@ -131,6 +153,8 @@ status = "primary"
 power = {F = "400 W PEP"}       # PEP, ERP or EIRP, one entry per class
 # modes = ["cw", "data"]        # when not everything is allowed: cw, data, voice
 # width = "2.7k"                # when signals may not be wider
+# until = 2027-06-30            # the last day this row holds, and in the row
+# from = 2027-07-01             # that follows it the first one
 ```
 
 Such a file speaks for one country, is held to the amateur bands of the ITU

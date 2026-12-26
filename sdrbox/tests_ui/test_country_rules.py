@@ -46,6 +46,26 @@ def test_the_rules_here_and_across_the_border(page, server):  # noqa: F811
         assert page.locator("#cr-sources a[href^=https]").count() > 2
 
 
+def test_a_change_on_a_date_is_listed(page, server):  # noqa: F811
+    """With made-up answers, so that the test does not depend on the day."""
+
+    def answer(route):
+        got = route.fetch()
+        data = got.json()
+        row = {"name": "23 cm", "low": 1258e6, "high": 1296e6, "power": "0.0199 W EIRP"}
+        data["rules"]["coming"] = [{**row, "from": "2028-06-27", "country": "FR"}]
+        data["rules"]["clock"] = "The clock <b>is not set</b>."
+        route.fulfill(response=got, json=data)
+
+    log_in(page)
+    page.route("**/api/rules*", answer)
+    page.goto(server["url"] + "/ham")
+    coming = page.locator("#cr-coming li")
+    expect(coming).to_have_count(1, timeout=20000)
+    expect(coming).to_have_text("From 2028-06-27: 1258–1296 MHz (23 cm), 0.0199 W EIRP")
+    expect(page.locator("#cr-warn")).to_contain_text("The clock <b>is not set</b>.")
+
+
 def test_abroad_on_a_phone_and_on_the_transmit_page(server):  # noqa: F811
     with standing(server, ANNEMASSE), browser_page(server, PHONE) as pg:
         log_in(pg)

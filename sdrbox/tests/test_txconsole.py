@@ -1019,6 +1019,18 @@ def _control_child(script, processes):
     return popen
 
 
+def test_the_bands_are_asked_again_after_an_hour(tmp_path):
+    """Some limits change on a date, and the page may stay open for weeks."""
+    processes = []
+    popen = _control_child('print(\'{"bands": [{"name": "2 m"}]}\')', processes)
+    _, _, c = make(tmp_path, control_popen=popen)
+    assert c.bands() == c.bands() == [{"name": "2 m"}]
+    assert len(processes) == 1
+    c._bands_at -= txconsole.BANDS_KEEP + 1
+    assert c.bands() == c.bands() == [{"name": "2 m"}]
+    assert len(processes) == 2
+
+
 @pytest.mark.parametrize("operation", ["bands", "check"])
 def test_control_command_output_flood_is_bounded_and_killed(tmp_path, operation):
     processes = []
