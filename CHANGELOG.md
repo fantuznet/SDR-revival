@@ -145,6 +145,13 @@ cut one: [docs/releasing.md](docs/releasing.md).
   Tested with a made-up USB bus. The trial on a real Airspy is
   [#449](https://github.com/fantuznet/SDR-revival/issues/449). Closes
   [#437](https://github.com/fantuznet/SDR-revival/issues/437).
+- **Station check-up**: how quiet the place of the antenna is, and what disturbs it
+  ([docs/checkup.md](docs/checkup.md)). A panel on the System page, `sdrbox checkup` and
+  `sdrdsp steady`. In about 20 seconds with one radio it measures the noise and every carrier that
+  never stops, tells those on the air from the radio's own, and finds a 10 MHz clock that leaks into
+  the antenna. It compares with the check before and says in plain words what to do. Tried on
+  made-up signals only: the list for real radios is
+  [#453](https://github.com/fantuznet/SDR-revival/issues/453).
 
 ### Changed
 

@@ -83,7 +83,7 @@ def test_the_comb():
     strong = measured(line(1089.927e6, noise_pct=120, multiple=109), comb=COMB_YES)
     text = said(strong)
     assert "warn: Carriers sit on the multiples of 10 MHz: 3 of 4 looked at" in text
-    assert "off by -67 ppm" in text and "shielded USB cable" in text
+    assert "off by -67 ppm" in text and "on a supply of its own" in text
     weak = said(measured(line(1089.927e6, multiple=109), comb=COMB_YES))
     assert "info: Carriers sit on" in weak and "It is weak here" in weak
     assert "It may be that carriers sit" in said(measured(comb={**COMB_YES, "verdict": "likely"}))

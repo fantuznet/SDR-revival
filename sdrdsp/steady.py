@@ -7,10 +7,10 @@ as wide as the radio's sample rate, and says:
 
     floor_dbfs_hz   the noise, dBFS per Hz. It means something only next to another
                     measurement with the same radio, gain and band
-    carriers        every line that was there in all looks for nearly two seconds:
+    carriers        every line that was there in all looks (1.7 s at 2.4 MS/s):
                     where it is, how far it stands over the noise of a 12.5 kHz channel,
                     and its power as a share of all the noise in the stretch
-    from            "outside" when it stays in place while the radio tunes 90 kHz away,
+    from            "outside" when it stays in place while the radio tunes a little away,
                     "radio" when it moves along: then no antenna brings it
     comb            whether lines sit on the multiples of a reference (10 MHz)
 

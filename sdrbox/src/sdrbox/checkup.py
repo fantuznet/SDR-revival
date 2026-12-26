@@ -209,9 +209,9 @@ def advise(row: dict, clock: str = "internal") -> list[dict]:
                 if own
                 else "So a reference clock leaks into the antenna. "
                 + ("It is weak here, and can be stronger on other bands. " if weak else "")
-                + "What helped before: a short, shielded USB cable to the clock or another supply "
-                "for it, the clock and its cables away from the antenna and its cable, ferrites "
-                "on them."
+                + "Try the clock on a supply of its own, such as a power bank, in place of a long "
+                "USB cable, a short and well shielded 10 MHz cable, more distance between the clock "
+                "with its cables and the antenna, and ferrites."
             ),
         )
     elif verdict == "no":

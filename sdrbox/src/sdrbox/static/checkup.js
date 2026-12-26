@@ -55,7 +55,8 @@
     $("cu-pause-label").hidden = !r?.take_over;
     $("cu-pause-text").textContent = r?.take_over ? `Pause ${r.busy} for it` : "";
     $("cu-dc-label").hidden = !r?.bias;
-    const why = !r ? "No radio." : r.ok || r.take_over ? "" : `${r.device}: ${r.why}`;
+    const why = !r ? "No radio." : r.ok ? "" : !r.take_over ? `${r.device}: ${r.why}`
+      : $("cu-pause").checked ? "" : `${r.busy} uses ${r.device}. Allow the pause, or choose another radio.`;
     $("cu-go").disabled = !!run || !!why;
     $("cu-cancel").hidden = !run;
     if (run) {
@@ -106,8 +107,12 @@
     busy = true; last = Date.now();
     try { await ask("/api/checkup"); } finally { busy = false; }
   }
-  $("cu-radio").addEventListener("change", () => { frequencies(); options(); });
+  $("cu-radio").addEventListener("change", () => {
+    $("cu-pause").checked = $("cu-dc").checked = false;  // a yes was for the other radio
+    frequencies(); options();
+  });
   $("cu-freq").addEventListener("change", options);
+  $("cu-pause").addEventListener("change", options);
   $("cu-form").addEventListener("submit", (e) => {
     e.preventDefault();
     const own = $("cu-freq").value === "own";
