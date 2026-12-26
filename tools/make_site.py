@@ -30,6 +30,7 @@ The dashboard recording needs sdrbox installed (pip install -e './sdrbox[web]');
 from __future__ import annotations
 
 import argparse
+import base64
 import json
 import math
 import os
@@ -410,6 +411,10 @@ def build_dashboard(out: Path, seconds: float, tick: float) -> None:
             name = site_record.OWN_FILES[url.split("?")[0]]
             (out / "data" / name).write_text(json.dumps(answer, separators=(",", ":")))
             rec["files"][url] = name
+    for url in [u for u in rec["once"] if u.endswith(".png")]:
+        name = url.removeprefix("/api/").replace("/", "-")
+        (out / "data" / name).write_bytes(base64.b64decode(rec["once"].pop(url)))
+        rec["files"][url] = name
     (out / "data" / "dashboard.json").write_text(json.dumps(rec, separators=(",", ":")))
 
 

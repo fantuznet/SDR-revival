@@ -423,6 +423,71 @@ def pointing_checks(now: float) -> list[dict]:
     ]  # fmt: skip
 
 
+def satellite_pass(satellites: Path, elements: Path, now: float) -> str:
+    """The best pass of LASARSAT in the last hours as the box keeps it, returns its id.
+
+    Its bursts and those of a second satellite that is up are drawn into noise with the
+    Doppler shift of the saved orbits, then measured and compared as after a real pass."""
+    from datetime import UTC, datetime, timedelta
+
+    import numpy as np
+
+    from sdrbox import satcatalog, satdoppler, satpass
+    from sdrdsp import doppler
+
+    place = satpass.Location(*HOME, 450)
+    source = satpass.ElementSource(file=elements)
+    catalog = satcatalog.builtin()
+    own = catalog.find("LASARSAT")
+    orbit = source.orbits([own.name])[own.name]
+    end = datetime.fromtimestamp(now, UTC) - timedelta(minutes=20)
+    before = satpass.passes(orbit, place, end - timedelta(days=2), end, 5)
+    best = max((p for p in before if p.los < end), key=lambda p: p.max_elevation)
+    start = best.aos.replace(microsecond=0)
+    seconds = (best.los - start).total_seconds()
+    orbits = satdoppler.gather(source, catalog, place, start, seconds, own)
+    curves = satdoppler.from_doc(orbits)
+    listed = own.downlinks[0].freq
+    # Sent a little beside the list; and a second one where nobody expected it.
+    signals = [(curves[0], listed + 640, 30, 1500.0)]
+    others = [c for c in curves[1:] if c.nearest() and 0.2 < c.nearest() / seconds < 0.8]
+    signals += [(others[0], listed - 21_000, 20, 900.0)] if others else []
+
+    dice = np.random.default_rng(26)
+    rows, bins, row_s, looks = round(seconds / 0.26), 4001, 0.26, 7.0
+    power = dice.gamma(looks, 1 / looks, (rows, bins)).astype(np.float32) - 1
+    hz = (np.arange(bins) - bins // 2) * doppler.BIN_HZ
+    for curve, sent, every, width in signals:
+        for t in np.arange(7.0, seconds, every):
+            for row in range(int(t / row_s), min(rows, int((t + 2.5) / row_s))):
+                at = sent * (1 + curve.at(row * row_s)) - listed
+                near = 1 - abs(row * row_s / seconds - 0.5)  # stronger while it is near
+                power[row] += 1.6 * near**3 * np.exp(-(((hz - at) / width) ** 2))
+    s = doppler.Spectrum(power, row_s, doppler.BIN_HZ, looks, listed, seconds, np.zeros(0, bool))
+
+    folder = satellites / f"{start:%Y%m%dT%H%M%SZ}_lasarsat"
+    (folder / "signals").mkdir(parents=True)
+    measured = doppler.tell(s, "made up", folder / "signals" / "doppler.png")
+    doc = satdoppler.report(measured, orbits)
+    (folder / "signals" / "doppler.json").write_text(satdoppler.dumps(doc))
+    (folder / "orbits.json").write_text(satdoppler.dumps(orbits))
+    note = {
+        "id": folder.name, "satellite": own.name, "time": start.isoformat(), "kind": "signals",
+        "schedule": "amateur-satellites", "max_elevation": round(best.max_elevation, 1),
+        "recording": "recordings/lasarsat/made-up.sigmf-meta", "state": "done", "heard": True,
+        "how": {"keep": "heard", "norad": own.norad}, "drop": False, "frames": None,
+        "pictures": [], "seconds": round(seconds, 1), "packets": 2, "senders": [["Q0SAT", 2]],
+        "texts": [
+            {"at": (start + timedelta(seconds=x)).isoformat(), "src": "Q0SAT", "text": f"UBAT 8.{k} V"}
+            for k, x in enumerate((187.2, 367.2), 1)
+        ],
+        "beacons": [], "doppler": satdoppler.brief(doc),
+        "downlinks": [{"freq": listed, "modes": ["fsk", "cw"], "signal_s": 25.0, "peak_db": 14.0, "offset_hz": 640}],
+    }  # fmt: skip
+    (folder / "pass.json").write_text(json.dumps(note, indent=1))
+    return folder.name
+
+
 def seed(folder: Path, data_dir: Path, now: float | None = None) -> dict:
     """Fill `folder`/messages.db and the decoders' logs; returns the serve options for them."""
     from sdrbox.sensors import sensor_key
