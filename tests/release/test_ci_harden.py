@@ -15,6 +15,7 @@ APT_RETRY = ROOT / "scripts/ci/apt-retry.sh"
 HARDEN = ROOT / "scripts/ci/harden.sh"
 RETRY = ROOT / "scripts/ci/retry.sh"
 GPS_FIX = ROOT / "scripts/ci/gps-fix-test.sh"
+PI_BOOT = ROOT / "scripts/ci/pi-boot-test.sh"
 # The CI scripts run on Linux runners only (the Windows bundle's tests skip them).
 BASH = shutil.which("bash") if sys.platform.startswith("linux") else None
 
@@ -428,6 +429,55 @@ class GpsFix(unittest.TestCase):
 
     def test_the_whole_recording_is_used(self):
         self.assertIn("\nSECONDS_USED=100\n", GPS_FIX.read_text(encoding="utf-8"))
+
+
+@unittest.skipUnless(BASH, "needs bash")
+class PiBootTimeLimit(unittest.TestCase):
+    """scripts/ci/pi-boot-test.sh: more time for udevd in the emulator, and nothing else changed."""
+
+    UNIT = """[Service]
+Type=oneshot
+ExecStart=/usr/libexec/netplan/configure
+# 'udevadm trigger' is needed to rename interfaces at boot time:
+ExecStartPost=udevadm control --reload
+ExecStartPost=udevadm trigger --action=add --subsystem-match=net
+
+[Install]
+WantedBy=sysinit.target
+"""
+
+    def drop_in(self, unit):
+        """What the script's own function writes for this unit."""
+        text = PI_BOOT.read_text(encoding="utf-8")
+        start = text.index("more_time_for_udev() {")
+        function = text[start : text.index("\n}\n", start) + 3]
+        done = subprocess.run(
+            [BASH, "-euo", "pipefail", "-c", function + "more_time_for_udev"],
+            input=unit,
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        return done.stdout
+
+    def test_only_the_limit_of_the_reload_changes(self):
+        self.assertEqual(
+            self.drop_in(self.UNIT),
+            "[Service]\nExecStartPost=\n"
+            "ExecStartPost=udevadm control --reload --timeout=600\n"
+            "ExecStartPost=udevadm trigger --action=add --subsystem-match=net\n",
+        )
+
+    def test_any_other_unit_stays_as_it_is(self):
+        self.assertEqual(self.drop_in(""), "")  # an image without netplan's unit
+        changed = self.UNIT.replace("control --reload", "control --reload --timeout=90")
+        self.assertEqual(self.drop_in(changed), "")
+
+    def test_failed_units_are_still_shown(self):
+        text = PI_BOOT.read_text(encoding="utf-8")
+        listed = text[text.index("others=$(") :]
+        self.assertNotIn("netplan", listed)
+        self.assertIn("journalctl -b", listed)
 
 
 class Workflows(unittest.TestCase):
