@@ -263,7 +263,7 @@
           const m = b.measure || {};
           const traffic = Object.entries(b.traffic).map(([lab, t]) => `${esc(lab)}: ${t.per_hour}/h (${t.msgs} in ${t.hours} h${t.snr !== null ? `, SNR ${t.snr}` : ""})`).join("<br>");
           const setting = b.pin ? `<b>${esc(b.pin_label)}</b> 📌` : `<b>${esc(b.label || "-")}</b>${b.trial ? ` · trying ${esc(b.trial.label)}` : ""}`;
-          return `<tr><td>${esc(b.band_key)}</td><td>${setting}</td><td>${esc(b.pin ? "pinned" : b.method || "-")}${b.failed ? ` <span class="err" title="${esc(b.failed)}">⚠</span>` : ""}</td>
+          return `<tr><td>${esc(b.band_key)}</td><td>${setting}</td><td>${esc(b.pin ? "pinned" : b.method || "-")}${b.outdated && !b.pin ? ` <span class="warn-text" title="An older tuner often chose far too little gain on an Airspy. The next start of a station tunes again; Tune now does it at once.">older tuner: tune again</span>` : ""}${b.failed ? ` <span class="err" title="${esc(b.failed)}">⚠</span>` : ""}</td>
             <td>${esc(m.floor_dbfs_hz ?? "-")}</td><td>${dB(m.rise_db)}</td><td>${dB(m.snr_db)}</td><td>${dB(m.headroom_db)}</td><td>${age(b.tuned_at)}</td>${radio.calibrates ? `<td>${b.dc ? `<span title="I ${esc(b.dc.i)}, Q ${esc(b.dc.q)} at ${esc(b.dc.label)}">${age(b.dc.at)}</span>` : "-"}${b.dc_failed ? ` <span class="err" title="${esc(b.dc_failed)}">⚠</span>` : ""}</td>` : ""}<td>${traffic || "-"}</td>
             <td><button class="small" data-use="${esc(b.band_key)}" title="Load into the sliders">Edit</button> <button class="small" data-forget="${esc(b.band_key)}">Forget</button></td></tr>`;
         }).join("") + "</table>" : `<div class="empty">Nothing stored yet: press Tune now, or start a station.</div>`);

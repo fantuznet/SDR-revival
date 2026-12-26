@@ -59,6 +59,17 @@ def test_each_band_gets_its_tuned_gain(store):
     assert "rf_gain" not in entry["profiles"]["70cm"]
 
 
+def test_an_airspy_gain_of_the_older_tuner_does_not_reach_a_band(store):
+    """Issue 358: it was often far too low."""
+    key = Device("airspy", "S1").key
+    tuned(store, key, "airspy", "2m", STEP_12)
+    with store.edit() as data:
+        data["radios"][key]["bands"]["2m"].pop("rule")
+    assert "rf_gain" not in render("airspy", bands(store))["profiles"]["2m"]
+    gainstore.set_pin(store, key, "airspy", "2m", STEP_12)
+    assert render("airspy", bands(store))["profiles"]["2m"]["rf_gain"] == STEP_12_TEXT
+
+
 def test_a_pinned_gain_comes_before_the_tuned_one(store):
     key = Device("rtlsdr", "S1").key
     tuned(store, key, "rtlsdr", "2m", {"stages": {"TUNER": 25.4}}, rate=2.4e6)
@@ -232,7 +243,8 @@ def test_sync_now_applies_a_waiting_gain(box):
     gainstore.set_pin(store, airspy_key(manager), "airspy", "2m", STEP_12)
     manager.emit("gains", device="airspy")
     assert wait_for(lambda: bridge.status()["gains_waiting"])
-    bridge.sync()
+    # The sync that noticed the gain may still be finishing: "busy" then.
+    assert wait_for(lambda: not bridge.sync().get("busy"))
     assert gain_of(settings) == STEP_12_TEXT and not bridge.status()["gains_waiting"]
 
 

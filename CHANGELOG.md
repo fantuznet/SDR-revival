@@ -210,6 +210,13 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 ### Fixed
 
+- **The Airspy's automatic gain stopped far too low.** It took the noise of the
+  Airspy's own VGA for the antenna's and stopped at linearity step 6, where an R2
+  heard no APRS in eight minutes. At step 17 it heard as much as a HackRF beside it. The
+  tuner now measures the radio's own noise and goes on until that is a tenth of the
+  floor. Airspy results of the older tuner are measured again, and no longer reach
+  OpenWebRX+'s bands ([docs/gain.md](docs/gain.md#an-airspys-own-noise),
+  [#358](https://github.com/fantuznet/SDR-revival/issues/358)).
 - **Boot test of the arm64 live images:** installing Ubuntu in emulation no longer
   stops after 15 minutes without a word. The test sets the limit and the image
   says on the console when it is over

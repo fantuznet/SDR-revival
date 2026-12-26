@@ -129,11 +129,85 @@ def test_more_gain_until_the_radios_own_noise_is_a_tenth_of_the_floor():
     # 35 dB lifts the floor by 6 dB, but a quarter of it is still the radio's own noise.
     known, _, _, rows = autotune.decide(list(steps(gain_db=float)))
     assert rows[known]["gain_db"] == 40
-    # Airspy steps are not in dB: there the rise over the lowest step decides.
+    # Steps without dB and without a reading of the radio's own noise: the rise decides.
     assert autotune.decide(list(steps()))[0] == 7
     # A radio that can only use lower steps takes the best of those.
     pos, *_ = autotune.decide(list(steps(gain_db=float, clip_pct=lambda g: float(g > 35))))
     assert rows[pos]["gain_db"] == 35
+
+
+class AirspyR2:
+    """The noise of an Airspy R2 on 144.8 and 433.92 MHz, from the sweeps in issue 358.
+
+    The floor climbs 5 dB up to step 6, stays there to step 12 and only then
+    follows the antenna: what climbs first is the noise behind the LNA and the
+    mixer, which grows with the VGA.
+    """
+
+    rate = 1e6
+
+    def __init__(self, antenna=-131.0):
+        self.antenna, self.rng, self.stages = antenna, np.random.default_rng(5), {}
+        self.asked = []
+
+    def set(self, cand):
+        self.stages = cand["elements"]
+        self.asked.append(dict(self.stages))
+
+    def grab(self, seconds):
+        lna, mix, vga = (self.stages[k] for k in ("LNA", "MIX", "VGA"))
+        behind = 3.4 * (vga - 10)
+        power = 10**-7.0 + 10 ** ((-65.7 + behind) / 10)
+        power += 10 ** ((self.antenna + 34 + 2.2 * lna + mix + behind) / 10)
+        n = int(self.rate * seconds)
+        z = self.rng.normal(0, 1, n) + 1j * self.rng.normal(0, 1, n)
+        return (z * np.sqrt(power / 2)).astype(np.complex64)
+
+
+def _airspy(mode="quick", **kw):
+    radio = AirspyR2(**{k: kw.pop(k) for k in ("antenna",) if k in kw})
+    ladder = autotune.default_ladder("airspy")
+    own = autotune.own_noise_step("airspy")
+    return radio, autotune.run(radio, ladder, [144.8e6], mode=mode, dwell=0.1, own=own, **kw)
+
+
+@pytest.mark.parametrize("mode", ["quick", "full"])
+def test_an_airspy_gets_past_the_noise_of_its_own_vga(mode):
+    """At step 6 an R2 heard no APRS in 8 minutes, at step 17 as much as a HackRF beside it."""
+    radio, res = _airspy(mode)
+    steps = {s["index"]: s for s in res["steps"]}
+    assert 4 <= steps[7]["floor_db"] - steps[0]["floor_db"] <= 7  # the first climb is there
+    assert 15 <= res["best_index"] <= 19, res["reason"]
+    assert "tenth" in res["reason"]
+    assert steps[res["best_index"]]["floor_db"] - res["own_db"] >= autotune.OWN_DB
+    # One extra capture for each VGA value, not for each step.
+    own = [s for s in radio.asked if s["LNA"] == s["MIX"] == 0]
+    assert len(own) <= len({s["VGA"] for s in radio.asked}) + 2
+
+
+def test_an_airspy_with_a_deaf_antenna_takes_the_highest_usable_step():
+    _, res = _airspy(antenna=-170.0)
+    assert res["best_index"] == 21 and "own noise" in res["reason"]
+
+
+def test_a_recheck_leaves_an_old_best_that_is_far_too_low():
+    _, res = _airspy(around=6)
+    assert 15 <= res["best_index"] <= 19, res["reason"]
+
+
+def test_the_stored_airspy_sweep_of_issue_358():
+    # floor_db of steps 0, 4, 5, 6, 7, 8, 9, 10, 14, 18, 21 at 433.92 MHz
+    floors = {0: -99.97, 4: -98.86, 5: -96.73, 6: -94.19, 7: -94.35, 8: -94.42, 9: -94.11,
+              10: -94.06, 14: -92.69, 18: -83.9, 21: -71.53}  # fmt: skip
+    rows = [
+        {"index": i, "floor_db": f, "top_dbfs": -30.0, "clip_pct": 0.0, "snr_db": None}
+        for i, f in floors.items()
+    ]
+    assert rows[autotune.decide(rows)[0]]["index"] == 6  # what the box did
+    # Steps 6 to 14 share one VGA value, so step 6 is their own noise. Above: an estimate.
+    own = {0: -99.97, 4: -98.9, 5: -96.8, 18: -91.0, 21: -84.5}
+    rows = [r | {"own_db": own.get(r["index"], -94.2)} for r in rows]
+    assert rows[autotune.decide(rows)[0]]["index"] == 21
 
 
 def test_measure_reads_floor_clipping_and_ignores_bursts():
