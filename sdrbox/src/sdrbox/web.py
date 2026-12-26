@@ -43,6 +43,7 @@ OPEN_PATHS = (
     "/kiosk",
     "/tx",
     "/map",
+    "/point",
     "/api/auth",
     "/api/login",
     "/api/logout",

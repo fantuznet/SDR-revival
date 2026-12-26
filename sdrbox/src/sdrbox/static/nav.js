@@ -3,7 +3,7 @@
 // The dashboard's own pages (Overview ... Lab) are one page, index.html,
 // showing other panels: a panel's extension names its page (`page = "track"`,
 // sdrbox/extensions.py PAGES, which must list the same pages in the same
-// order). Map and Transmit are pages of their own. A page puts
+// order). Map, Point and Transmit are pages of their own. A page puts
 // <nav class="pages" id="pages"></nav> under its header and loads this file.
 "use strict";
 (() => {
@@ -17,6 +17,7 @@
     ["fleet", "Fleet", "Several boxes on one page: health, radios, stations, decodes"],
     ["system", "System", "Storage, backups, diagnostics, bias tee, alerts, host limits"],
     ["map", "Map", "Everything decoded with a position, on a map"],
+    ["point", "Point", "Point a directional antenna by hand: meter, bearings, pattern, satellites"],
     ["tx", "Transmit", "Transmit (HackRF, bladeRF; licensed amateurs)"],
   ];
   // The demo website replays the dashboard from files: page.html.
@@ -97,8 +98,8 @@
       a.textContent = txc.on_air ? `ON AIR ${txc.freq}` : txc.beacon ? "Transmit · beacon on" : txc.enabled ? "Transmit" : "Transmit (off)";
     },
   };
-  // The map page has no status stream: ask once whether to show Transmit.
-  if (current === "map") {
+  // The map and Point pages have no status stream: ask once whether to show Transmit.
+  if (current === "map" || current === "point") {
     fetch("/api/tx").then((r) => r.ok ? r.json() : null).then((j) => j && window.sdrboxNav.transmit(j.console)).catch(() => {});
   }
 })();

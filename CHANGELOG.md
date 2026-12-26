@@ -11,6 +11,30 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 ## [Unreleased]
 
+### Added
+
+- **Point page (`/point`) for a directional antenna held by hand**, a Yagi for example, made
+  for a phone outdoors ([docs/pointing.md](docs/pointing.md)):
+  - a large signal meter over the noise, with a tone that follows the signal or the aim
+  - the antenna's direction tapped on a compass rose, typed, or from the phone's compass, with
+    the magnetic declination added and a correction against a known direction
+  - **Hunt** saves bearings, and says where they cross and how far to turn
+  - **Pattern** draws the level all around while the antenna turns once, and gives the
+    bearing, the beam width and the front to back ratio. Sweeps are kept and compared
+  - **Satellite** shows direction, height, distance and Doppler shift through a pass
+  - `sdrbox pointing` lists the sweeps and prints a pass
+
+  Tested on simulated radios with a made-up antenna. The check with a real one is
+  [#414](https://github.com/fantuznet/SDR-revival/issues/414).
+- **Fox hunt bearings on the traffic map**: a line for each, as wide as it is unsure, where they
+  cross, and the area around it. `/map?hunt=NAME` opens on one hunt.
+
+### Changed
+
+- **The fox hunt finds a better crossing.** A bearing is off by an angle, so the box now gives one
+  taken nearby more weight than one from far away, and heeds how sure each one is (`accuracy`,
+  new in readings and exports). It also gives the area that holds the fox 95 % of the time.
+
 ### Fixed
 
 - **A stopped DMR, TETRA or experiment job leaves no samples behind.** Its last block, 20 to
