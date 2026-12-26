@@ -617,7 +617,7 @@ def _transmit(args, spec, tb, bb, tx_rate, lo, gain, secs, soapy):
 
 def cmd_tx_bands(args):
     from .bands import bands_file, load_tx_bands
-    from .countries.report import limits_json
+    from .countries.report import channels_near, limits_json
     from .txplan import DEFAULT_LO_OFFSET, OFFSET_FRACTION, occupied_bw
 
     loaded = load_tx_bands()
@@ -639,6 +639,8 @@ def cmd_tx_bands(args):
         "licence": loaded.licence,
         "ceiling": [[a, b] for a, b in loaded.limits.segments],
         **limits_json(loaded.limits),
+        # Calling and emergency frequencies here: a beacon keeps off them.
+        "channels": channels_near(loaded.limits),
     }
     print(json.dumps(out))
 

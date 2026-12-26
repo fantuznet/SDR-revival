@@ -2,7 +2,8 @@
 
 `sdrdsp country` knows the amateur bands, power and visitors' rules of each
 country and the outlines of all of them; this panel shows the answer for the
-box's position and for the countries across the next borders, side by side.
+box's position and for the countries across the next borders, side by side, with
+the calling and emergency frequencies of each.
 Nothing is asked on the internet, so the position stays in the box.
 
     GET /api/rules                here, and across the next borders

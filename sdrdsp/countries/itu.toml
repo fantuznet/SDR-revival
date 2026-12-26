@@ -3,6 +3,11 @@
 # This is only the outer fence for country files that users write themselves. It gives nobody a right to transmit:
 # each country decides what it opens, and many open less.
 # Rows that touch are joined, with a comment where a part of the row rests on a footnote (valid in the countries it names only).
+# [[channel]] holds calling and emergency frequencies: those before [region.1] in every region, the others in theirs.
+# A country's own file adds more or replaces one. Modes and kinds: docs/countries.md.
+# From the band plans come the calling frequencies and the centres of activity for CW, SSB, FM, digital voice and data,
+# on short wave the QRP centres. Not taken: centres for pictures, television, moonbounce, meteor scatter, slow CW and
+# digital voice on short wave, and APRS, which is no calling frequency.
 # Left out on purpose:
 #   National grants outside the table (article 4.4), such as most UK 5 MHz segments, 1300-1325 MHz and 75.5-76 GHz in the UK,
 #     the four US channels at 5332, 5348, 5373 and 5405 kHz, and 40 MHz in some countries.
@@ -17,7 +22,8 @@ date = 2026-01-01       # only the year is known
 reuse = "facts only, own words"
 
 [[source]]
-about = "footnotes 5.67A to 5.332A, Radio Regulations as in force on 1 January 2025 (after WRC-23)"
+id = "rr"
+about = "footnotes 5.67A to 5.332A, Radio Regulations as in force on 1 January 2025 (after WRC-23); distress frequencies in 5.108, 5.109, 5.200, 5.226, 5.256, 5.266"
 title = "BAKOM, footnotes of article 5 of the Radio Regulations"
 url = "https://www.bakom.admin.ch/bakom/en/home/frequencies-and-antennas/national-frequency-allocation-plan/fussnoten-rr.html"
 date = 2025-01-01
@@ -51,6 +57,110 @@ url = "https://en.wikipedia.org/wiki/9-centimeter_band"
 date = 2026-09-04
 reuse = "facts only, own words (text is CC BY-SA)"
 
+[[source]]
+id = "iaru-r1-hf"
+about = "calling frequencies and centres of activity, Region 1, short wave"
+title = "IARU Region 1 HF band plan, effective 16 October 2020"
+url = "https://www.iaru-r1.org/wp-content/uploads/2021/06/hf_r1_bandplan.pdf"
+date = 2020-10-16
+reuse = "facts only, own words"
+
+[[source]]
+id = "iaru-r1-vhf"
+about = "calling frequencies and centres of activity, Region 1, 6 m to 23 cm"
+title = "IARU Region 1 VHF Handbook, version 10.03"
+url = "https://www.iaru-r1.org/wp-content/uploads/2026/02/VHF_Handbook_V10_03_final.pdf"
+date = 2026-02-01       # only the month is known
+reuse = "facts only, own words"
+
+[[source]]
+id = "iaru-r2"
+about = "calling frequencies and centres of activity, Region 2"
+title = "IARU Region 2 band plan, September 2020"
+url = "https://www.iaru.org/wp-content/uploads/2020/10/IARU-Region-2-Band-plan.pdf"
+date = 2020-09-01       # only the month is known
+reuse = "facts only, own words"
+
+[[source]]
+id = "iaru-r3"
+about = "calling frequencies and centres of activity, Region 3"
+title = "IARU Region 3 band plan R3-004, revision 2"
+url = "https://iaru-r3.org/wp-content/uploads/2025/01/R3-004-Band-Plans-IARU-Region-3.pdf"
+date = 2024-11-08
+reuse = "facts only, own words"
+
+[[source]]
+id = "iaru-emergency"
+about = "emergency centres of activity of all three regions"
+title = "IARU Region 1, Emergency communications frequencies"
+url = "https://www.iaru-r1.org/index.php/emergency-communications/emergency-communications-frequencies"
+date = 2026-06-05
+reuse = "facts only, own words"
+
+[[source]]
+id = "uscg"
+about = "channel numbers 16 and 70"
+title = "US Coast Guard, VHF channel information"
+url = "https://www.navcen.uscg.gov/us-vhf-channel-information"
+date = 2026-12-25
+reuse = "facts only, own words"
+
+[[channel]]
+freq = ["14300k", "18160k", "21360k"]
+name = "Worldwide emergency centre of activity"
+mode = "any"
+kind = "emergency"
+source = "iaru-emergency"
+
+[[channel]]
+freq = "2182k"
+name = "Ships: distress and calling"
+mode = "ssb"
+kind = "distress"
+source = "rr"
+
+[[channel]]
+freq = "2187.5k"
+name = "Ships: distress by digital selective calling"
+mode = "data"
+kind = "distress"
+source = "rr"
+
+[[channel]]
+freq = "121.5M"
+name = "Aeronautical emergency frequency"
+mode = "am"
+kind = "distress"
+source = "rr"
+
+[[channel]]
+freq = "156.525M"
+name = "Marine channel 70: distress by digital selective calling"
+mode = "data"
+kind = "distress"
+source = "uscg"
+
+[[channel]]
+freq = "156.8M"
+name = "Marine channel 16: distress, safety and calling"
+mode = "fm"
+kind = "distress"
+source = "uscg"
+
+[[channel]]
+freq = "243M"
+name = "Survival craft and rescue equipment"
+mode = "am"
+kind = "distress"
+source = "rr"
+
+[[channel]]
+freq = "406M"
+name = "Satellite distress beacons, 406 to 406.1 MHz"
+mode = "data"
+kind = "distress"
+source = "rr"
+
 [region.1]
 name = "ITU Region 1"
 area = "Europe, Africa, the Middle East without Iran, the former Soviet Union and Mongolia."
@@ -83,6 +193,104 @@ bands = [
   ["134G", "141G"],
   ["241G", "250G"],
 ]
+
+[[region.1.channel]]
+freq = ["3760k", "7110k"]
+name = "Region 1 emergency centre of activity"
+mode = "any"
+kind = "emergency"
+source = "iaru-emergency"
+
+[[region.1.channel]]
+freq = ["1836k", "3560k", "7030k", "10116k", "14060k", "18086k", "21060k", "24906k", "28060k"]
+name = "CW low power (QRP)"
+mode = "cw"
+kind = "calling"
+source = "iaru-r1-hf"
+
+[[region.1.channel]]
+freq = ["3690k", "7090k", "14285k", "18130k", "21285k", "24950k", "28360k"]
+name = "SSB low power (QRP)"
+mode = "ssb"
+kind = "calling"
+source = "iaru-r1-hf"
+
+[[region.1.channel]]
+freq = "29600k"
+name = "FM calling"
+mode = "fm"
+kind = "calling"
+source = "iaru-r1-hf"
+
+[[region.1.channel]]
+freq = ["50.05M", "144.05M", "432.05M"]
+name = "CW centre of activity"
+mode = "cw"
+kind = "calling"
+source = "iaru-r1-vhf"
+
+[[region.1.channel]]
+freq = "50.09M"
+name = "CW between continents"
+mode = "cw"
+kind = "calling"
+source = "iaru-r1-vhf"
+
+[[region.1.channel]]
+freq = "50.11M"
+name = "Calls between continents"
+mode = "ssb"
+kind = "calling"
+source = "iaru-r1-vhf"
+
+[[region.1.channel]]
+freq = ["50.15M", "144.3M", "432.2M"]
+name = "SSB centre of activity"
+mode = "ssb"
+kind = "calling"
+source = "iaru-r1-vhf"
+
+[[region.1.channel]]
+freq = "70.2M"
+name = "CW and SSB centre of activity"
+mode = "ssb"
+kind = "calling"
+source = "iaru-r1-vhf"
+
+[[region.1.channel]]
+freq = "1296.2M"
+name = "Narrow-band centre of activity"
+mode = "ssb"
+kind = "calling"
+source = "iaru-r1-vhf"
+
+[[region.1.channel]]
+freq = "70.26M"
+name = "AM and FM calling"
+mode = "fm"
+kind = "calling"
+source = "iaru-r1-vhf"
+
+[[region.1.channel]]
+freq = ["50.305M", "70.27M", "144.6M", "1296.6M"]
+name = "Digital centre of activity"
+mode = "data"
+kind = "calling"
+source = "iaru-r1-vhf"
+
+[[region.1.channel]]
+freq = ["50.63M", "145.375M", "433.45M", "1297.725M"]
+name = "Digital voice calling"
+mode = "dv"
+kind = "calling"
+source = "iaru-r1-vhf"
+
+[[region.1.channel]]
+freq = ["51.51M", "70.45M", "145.5M", "433.5M", "1297.5M"]
+name = "FM calling"
+mode = "fm"
+kind = "calling"
+source = "iaru-r1-vhf"
 
 [region.2]
 name = "ITU Region 2"
@@ -118,6 +326,55 @@ bands = [
   ["241G", "250G"],
 ]
 
+[[region.2.channel]]
+freq = ["3750k", "3985k", "7060k", "7240k", "7275k"]
+name = "Region 2 emergency centre of activity"
+mode = "any"
+kind = "emergency"
+source = "iaru-emergency"
+
+[[region.2.channel]]
+freq = ["1812k", "3560k", "7030k", "10116k", "14060k", "18086k", "21060k", "24906k", "28060k"]
+name = "CW low power (QRP)"
+mode = "cw"
+kind = "calling"
+source = "iaru-r2"
+
+[[region.2.channel]]
+freq = ["1910k", "3690k", "7090k", "7285k", "14285k", "18130k", "21285k", "24950k", "28360k"]
+name = "SSB low power (QRP)"
+mode = "ssb"
+kind = "calling"
+source = "iaru-r2"
+
+[[region.2.channel]]
+freq = ["3885k", "7290k"]
+name = "AM centre of activity"
+mode = "am"
+kind = "calling"
+source = "iaru-r2"
+
+[[region.2.channel]]
+freq = ["29600k", "146.52M", "1294.5M"]
+name = "FM calling"
+mode = "fm"
+kind = "calling"
+source = "iaru-r2"
+
+[[region.2.channel]]
+freq = ["222.1M", "432.1M", "1296.1M"]
+name = "CW and SSB calling"
+mode = "ssb"
+kind = "calling"
+source = "iaru-r2"
+
+[[region.2.channel]]
+freq = ["50.11M", "144.2M", "144.3M", "902.1M", "903.1M"]
+name = "Calling"
+mode = "any"            # the plan names no mode
+kind = "calling"
+source = "iaru-r2"
+
 [region.3]
 name = "ITU Region 3"
 area = "Asia from Iran eastward without the former Soviet Union and Mongolia, Australia, New Zealand and the rest of Oceania."
@@ -149,3 +406,45 @@ bands = [
   ["134G", "141G"],
   ["241G", "250G"],
 ]
+
+[[region.3.channel]]
+freq = ["3600k", "7110k"]
+name = "Region 3 emergency centre of activity"
+mode = "any"
+kind = "emergency"
+source = "iaru-emergency"
+
+[[region.3.channel]]
+freq = ["1836k", "3560k", "7030k", "10116k", "14060k", "18086k", "21060k", "24906k"]
+name = "CW low power (QRP)"
+mode = "cw"
+kind = "calling"
+source = "iaru-r3"
+
+[[region.3.channel]]
+freq = ["3690k", "7090k", "14285k", "18130k", "24950k", "28360k"]
+name = "SSB low power (QRP)"
+mode = "ssb"
+kind = "calling"
+source = "iaru-r3"
+
+[[region.3.channel]]
+freq = ["1840k", "3573k", "7074k", "10136k", "14074k", "18100k", "21074k", "24915k", "28074k", "50.313M"]
+name = "FT8"
+mode = "data"
+kind = "calling"
+source = "iaru-r3"
+
+[[region.3.channel]]
+freq = "29600k"
+name = "FM calling"
+mode = "fm"
+kind = "calling"
+source = "iaru-r3"
+
+[[region.3.channel]]
+freq = ["50.11M", "144.1M"]
+name = "Long distance calling"
+mode = "ssb"
+kind = "calling"
+source = "iaru-r3"

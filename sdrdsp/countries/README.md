@@ -2,8 +2,8 @@
 
 | File | What | Source and licence |
 | --- | --- | --- |
-| `data/<cc>.toml` | Amateur bands, power, visitors, unattended stations | Facts from the regulators' texts, in our own words. Each file lists its sources with their dates |
-| `itu.toml` | Amateur bands of the three ITU regions | Facts from the ITU's handbook and the Radio Regulations |
+| `data/<cc>.toml` | Amateur bands, power, visitors, unattended stations, calling and emergency frequencies | Facts from the regulators' and the national societies' texts, in our own words. Each file lists its sources with their dates |
+| `itu.toml` | Amateur bands of the three ITU regions, with their calling and emergency frequencies | Facts from the ITU's handbook, the Radio Regulations and the IARU's band plans |
 | `borders.json` | Country outlines | See below |
 
 `borders.json` is made by `tools/make_borders.py` and holds data under two licences:

@@ -470,6 +470,7 @@ function render(s) {
       $("look").hidden = true;
       $("fire").textContent = armed.beacon ? "Start beacon" : "Transmit";
       $("plan").innerHTML = `
+        ${armed.warning ? `<dt>Warning</dt><dd id="plan-warning" style="color:var(--warn)"><b>${esc(armed.warning)}.</b></dd>` : ""}
         <dt>Radio</dt><dd>${esc(r.device)} · gain ${r.gain} dB${r.amp ? " + amp" : ""}</dd>
         <dt>Signal</dt><dd>${mhz(p.freq)} · ${esc(p.what)}</dd>
         <dt>Band</dt><dd>${esc(p.band)} (${mhz(p.band_low)}–${mhz(p.band_high)}), LO ${mhz(p.lo)}</dd>
