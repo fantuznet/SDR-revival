@@ -325,6 +325,7 @@ Detailed reference:
 | [docs/wireguard.md](docs/wireguard.md) | **Remote TDOA nodes over WireGuard**: nodes record at an agreed time and send the file; WireGuard, chrony and pairing |
 | [docs/gain.md](docs/gain.md) | **Gain and sensitivity**: every radio's real gain stages, auto-tuning per radio and band before a station starts, learning from decoded traffic, pins from the dashboard |
 | [docs/calibration.md](docs/calibration.md) | **Calibration**: clock error from DAB+ (no generator), carrier or GPSDO lock, drift log, gain and noise-floor maps, antenna ranking, report |
+| [docs/checkup.md](docs/checkup.md) | **Station check-up** (`sdrbox checkup`, System page): noise and carriers that never stop at one radio, a leaking 10 MHz clock among them, compared with the check before, and what to do |
 | [docs/rf-chain.md](docs/rf-chain.md) | RF chain per radio and 10 MHz clock distribution (Mermaid) |
 | [docs/clock-reference.md](docs/clock-reference.md) | **Clock reference**: which radio runs from the 10 MHz GPSDO and which from its crystal (`sdrbox clock`), compared with `clock:`; the 10 MHz checked against DAB+ transmitters; GPSDO fix, satellites and PPS from gpsd; kernel PPS; Leo Bodnar GPS clock status, guarded settings, [passive and on-demand satellite readings](docs/bodnar-telemetry.md) and [read-only LBE-142x checks](docs/bodnar-142x.md) |
 | [Field checklist](docs/field-checklist.md) | Verify GPSDO identity and lock flags, OpenWebRX+ listener continuity, TETRA frequency measurements and the DMR channel scan. |
