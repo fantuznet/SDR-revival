@@ -20,6 +20,10 @@ Layers from three published packages:
 
 All are read as plain data; nothing from them runs. The licences are in
 sdrdsp/countries/README.md.
+
+The provinces of Canada, which have callsign prefixes of their own, come from Natural
+Earth 5.1.2 (public domain), as `--canada ne_10m_admin_1_states_provinces.geojson` from
+https://raw.githubusercontent.com/nvkelso/natural-earth-vector/v5.1.2/geojson/
 """
 
 from __future__ import annotations
@@ -62,6 +66,9 @@ _FIPS = """
 """
 STATES = {x[:2]: x[2:] for x in _FIPS.split()}
 CORSICA = [[8.45, 41.3], [9.7, 41.3], [9.7, 43.1], [8.45, 43.1]]
+# One ISO code and two prefixes: the island of Newfoundland, and Labrador on the mainland.
+LABRADOR = {"code": "CA-LAB", "name": "Labrador"}
+CANADA_M, CANADA_KM2 = 1000.0, 100.0  # as FINE_M; and the smallest island that is kept
 
 
 def thin(points: np.ndarray, metres: float) -> np.ndarray:
@@ -119,6 +126,37 @@ def zones(folder: Path) -> list[dict]:
     return [{"code": code, "rings": rings} for code, rings in rows.items()]
 
 
+def _km2(points: np.ndarray) -> float:
+    x, y = (points - points[0]).T * 111.32
+    x = x * math.cos(math.radians(float(points[:, 1].mean())))
+    return abs(float(x @ np.roll(y, -1) - y @ np.roll(x, -1))) / 2
+
+
+def canada(path: Path) -> list[dict]:
+    """The provinces and territories. Small islands go: the lookup takes the nearest part."""
+    rows = []
+    for f in json.loads(path.read_text())["features"]:
+        p, shape = f["properties"], f["geometry"]
+        if p["iso_a2"] != "CA":
+            continue
+        polygons = [shape["coordinates"]] if shape["type"] == "Polygon" else shape["coordinates"]
+        rings = sorted((np.asarray(q[0], float) for q in polygons), key=_km2, reverse=True)
+        row = {"code": p["iso_3166_2"], "name": p["name"]}
+        split = [(row, rings)]
+        if row["code"] == "CA-NL":
+            both: tuple[list, list] = ([], [])  # each piece goes with the nearer of the two largest
+            for ring in rings:
+                far = [np.hypot(*(big - ring[0]).T).min() for big in rings[:2]]
+                both[int(np.argmin(far))].append(ring)
+            split = [(LABRADOR, both[0]), (row | {"name": "Newfoundland"}, both[1])]
+        for place, part in split:
+            kept = [ring for ring in part if ring is part[0] or _km2(ring) >= CANADA_KM2]
+            rows.append({**place, "rings": [x for r in kept if (x := packed(r, CANADA_M))]})
+    if len(rows) != 14:
+        raise SystemExit("these are not the provinces of Natural Earth 5.1.2")
+    return sorted(rows, key=lambda row: row["code"])
+
+
 def world(path: Path) -> tuple[list[dict], dict[str, str]]:
     features = json.loads(path.read_text())["features"]
     names = {}
@@ -171,8 +209,10 @@ def main() -> None:
     p.add_argument("world", type=Path, help="country-coder's borders.json")
     p.add_argument("states", type=Path, help="us-atlas's states-10m.json")
     p.add_argument("--out", type=Path, default=OUT)
+    p.add_argument("--canada", type=Path, required=True, help="Natural Earth's provinces")
     args = p.parse_args()
     coarse, areas, names = world(args.world)
+    areas = canada(args.canada) + areas
     fine = zones(args.zones)
     layers = {"fine": fine, "coarse": coarse, "areas": areas, "states": states(args.states)}
     with args.out.open("w", encoding="utf-8", newline="\n") as f:

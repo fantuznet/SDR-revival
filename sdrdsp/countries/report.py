@@ -28,6 +28,10 @@ def _row(row: Band, cls: str) -> dict:
         out["partly"] = True
     if row.note:
         out["note"] = row.note
+    if row.since:
+        out["from"] = row.since.isoformat()
+    if row.until:
+        out["until"] = row.until.isoformat()
     return out
 
 
@@ -66,6 +70,7 @@ def prefix(limits: tx.Limits) -> str | None:
 
 def limits_json(limits: tx.Limits) -> dict:
     v = limits.visitor
+    stands = limits.stands.country
     return {
         "limits": limits.text,
         "where": _where(limits.where),
@@ -77,6 +82,8 @@ def limits_json(limits: tx.Limits) -> dict:
         "unattended": limits.stands.country.unattended,
         "gps": limits.gps,
         "licences": tx.licences(),
+        "coming": [_row(b, limits.stands.cls) for b in stands.coming(limits.stands.cls)],
+        "clock": " ".join(x.country.doubt for x in limits.layers if x.country.doubt),
         "layers": [_layer(x) for x in limits.layers],
         "stands": limits.layers.index(limits.stands),  # the layer of the country it is in
     }
@@ -116,6 +123,8 @@ def country_json(code: str) -> dict:
                 "width": b.width,
                 "partly": b.partly,
                 "note": b.note,
+                "from": b.since.isoformat() if b.since else None,
+                "until": b.until.isoformat() if b.until else None,
             }
             for b in c.bands
         ],
@@ -314,7 +323,13 @@ def _here_text(doc: dict) -> list[str]:
                 a, b = max(low, r["low"]), min(high, r["high"])
                 if a < b:
                     only = f", {'/'.join(r['modes'])} only" if "modes" in r else ""
-                    lines.append(f"  {r['name']:8} {_range(a, b):32} {r['power']}{only}")
+                    end = f", until {r['until']}" if "until" in r else ""
+                    lines.append(f"  {r['name']:8} {_range(a, b):32} {r['power']}{only}{end}")
+        if doc["clock"]:
+            lines.append(doc["clock"])
+        for r in doc["coming"]:
+            what = f"{r['name']:8} {_range(r['low'], r['high']):32} {r['power']}"
+            lines.append(f"  from {r['from']}: {what}")
         if rule := doc["unattended"].get("rule"):
             lines.append(f"Unattended: {rule}")
     for x in doc["across"]:
@@ -346,7 +361,10 @@ def _country_text(doc: dict) -> list[str]:
         lines.append("  visitors: nothing known")
     for b in doc["bands"]:
         power = ", ".join(f"{k} {p}" for k, p in b["power"].items())
-        lines.append(f"  {b['name']:8} {_range(b['low'], b['high']):32} {b['status']}: {power}")
+        days = "".join(f", {k} {b[k]}" for k in ("from", "until") if b[k])
+        lines.append(
+            f"  {b['name']:8} {_range(b['low'], b['high']):32} {b['status']}: {power}{days}"
+        )
         if b["note"]:
             lines.append(f"           {b['note']}")
     if rule := doc["unattended"].get("rule"):

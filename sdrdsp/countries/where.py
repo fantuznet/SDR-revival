@@ -23,6 +23,8 @@ MAX_BORDERS = 8
 AREA_MARGIN_KM = 5.0  # the outlines of Scotland, Wales and the American states are coarse as well
 STATE_REACH_KM = 50.0  # a small island or a pier outside every outline goes with the nearest state
 KM_PER_DEG = 111.195
+DIVIDED = frozenset({"CA"})  # every place there lies in a part with its own prefix
+DIVIDED_KM = 50.0  # and one outside all outlines belongs to the nearest, up to this far
 SAME = {"CQ": "GG"}  # Sark has an outline of its own, and the rules of Guernsey
 
 Ring = tuple[tuple[float, float, float, float], tuple[tuple[float, float], ...]]
@@ -109,6 +111,16 @@ def _containing(layer: str, lon: float, lat: float) -> str | None:
     return min(hits)[1] if hits else None
 
 
+def _whole(code: str | None, lon: float, lat: float) -> str | None:
+    """The nearest part, for a place just outside of all in a country that they divide
+    completely: on a small island, on a shore or in a slit between two outlines."""
+    if code not in DIVIDED:
+        return None
+    parts = [(c, rings) for c, rings in _borders()["areas"] if c.startswith(f"{code}-")]
+    near = [(hit[0], c) for c, rings in parts if (hit := _nearest(lon, lat, rings, DIVIDED_KM))]
+    return min(near)[1] if near else None
+
+
 def _nearest(lon: float, lat: float, rings: list[Ring], best: float) -> tuple[float, float] | None:
     """Distance in km and bearing of the closest point of some outlines, if below `best`."""
     kx = KM_PER_DEG * math.cos(math.radians(lat))
@@ -149,7 +161,7 @@ def _part(code: str | None, lon: float, lat: float) -> str | None:
         ]
         return min(near)[1] if near else None
     area = _containing("areas", lon, lat)
-    return area if code and area and area.startswith(f"{code}-") else None
+    return area if code and area and area.startswith(f"{code}-") else _whole(code, lon, lat)
 
 
 def _parts_near(code: str, own: str | None, lat: float, lon: float) -> tuple[str | None, ...]:

@@ -79,6 +79,7 @@ TX_SWITCH = native("/etc/sdrbox/tx-enabled")
 # Radio options that matter for TX; RX-only ones (biastee, amp, ...) stay out.
 TX_OPTIONS = ("xb200",)
 TX_BANDS_MAX = 512  # sdrdsp.bands.MAX_BANDS cut at the rows of two countries
+BANDS_KEEP = 3600.0  # seconds a good answer counts: some limits change on a date
 BANDS_RETRY = 60.0  # seconds before asking sdrdsp for the bands again after a failure
 GPS_REFUSED = 3  # exit code of `sdrdsp tx-bands` when the GPS contradicts the position
 GPS_TRIES = 10  # when a fix comes in while other sdrdsp queries run, half a second apart
@@ -479,6 +480,7 @@ class TxConsole:
         self._bands_busy = False  # no answer because other queries were running
         self._bands_error: str | None = None
         self._bands_retry = 0.0
+        self._bands_at = 0.0
         self._control_slots = threading.BoundedSemaphore(TX_CONTROL_JOBS)
         self._audit_readers = threading.BoundedSemaphore(AUDIT_READERS)
 
@@ -631,6 +633,7 @@ class TxConsole:
         A new position asks again: the limits are those of the country the
         station stands in. So does a new GPS fix, or a dismissed one.
         """
+        refresh = refresh or time.monotonic() - self._bands_at > BANDS_KEEP
         try:
             place = self._place()
         except location.LocationError as exc:
@@ -679,6 +682,7 @@ class TxConsole:
             lic = data.get("licence")
             self._bands_licence = lic if isinstance(lic, str) else None
             self._bands_rules = _rules(data)
+            self._bands_at = time.monotonic()
             self._bands_error = None
             self._bands_busy = False
             self._bands_retry = 0.0

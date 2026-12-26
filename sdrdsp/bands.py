@@ -17,7 +17,8 @@ Three layers, each of which can only take away:
   replaces it. A band in it that does not sit inside one allocation of the
   licence refuses the whole file.
 
-check_tx tests all of it again on every transmission. Power is not checked:
+check_tx tests all of it again on every transmission, with the limits that hold
+on that day: some change on a date (sdrdsp/countries/dates.py). Power is not checked:
 the radios have no calibrated output, so the limits are shown, not enforced.
 """
 
@@ -113,6 +114,9 @@ class Layer:
         if any(a <= low and high <= b for a, b in self.country.ranges(self.cls)):
             return None
         who = f"{self.country.code}-{self.cls}"
+        if any(a <= low and high <= b for a, b in self.country.ever(self.cls)):
+            why = f"is not open to {who} today, only on other days"
+            return f"{fmt_hz(low)} to {fmt_hz(high)} {why}. {self.country.doubt}".rstrip()
         return f"{fmt_hz(low)} to {fmt_hz(high)} is outside the {who} amateur allocations"
 
     def unsuited(self, center, bw, needs) -> str | None:
@@ -305,7 +309,7 @@ def default_bands(licence=DEFAULT_LICENCE) -> tuple[Band, ...]:
     return tuple(out)
 
 
-DEFAULT_TX_BANDS = default_bands()
+DEFAULT_TX_BANDS = default_bands()  # as they were when the program started
 
 
 def _present(path):
@@ -346,7 +350,7 @@ def load_tx_bands(path=None, where=HERE):
     if path is None:
         path = bands_file()
         if not os.environ.get("SDRDSP_TX_BANDS") and path == REPO_BANDS_FILE and not _present(path):
-            return _cut(DEFAULT_TX_BANDS, limits(DEFAULT_LICENCE, where), None)
+            return _cut(default_bands(), limits(DEFAULT_LICENCE, where), None)
     licence, bands = _read_bands(path)
     return _cut(bands, limits(licence, where), path)
 
@@ -378,6 +382,8 @@ def _read_bands(path) -> tuple[str, list[Band]]:
         licence = licence.upper()
         if "licence" in doc and "band" not in doc:  # just the licence: its share of the built-ins
             return licence, list(default_bands(licence))
+        country, cls = licence_parts(licence)
+        ever = country.ever(cls)
         entries = doc.get("band")
         if not isinstance(entries, list) or not 1 <= len(entries) <= MAX_BANDS:
             raise ValueError(f"expected 1 to {MAX_BANDS} [[band]] entries")
@@ -398,7 +404,8 @@ def _read_bands(path) -> tuple[str, list[Band]]:
             low, high = parse_hz(entry["low"]), parse_hz(entry["high"])
             if not 0 < low < high:
                 raise ValueError(f"band {index} requires 0 < low < high")
-            if not within_ceiling(low, high, licence):
+            # On any day: a file that outlasts a change of the rules is cut, not refused.
+            if not any(a <= low and high <= b for a, b in ever):
                 raise ValueError(
                     f"band {index} ({name.strip()} {fmt_hz(low)}-{fmt_hz(high)}) is outside "
                     f"the {licence} amateur allocations; a band file can narrow them, never widen"

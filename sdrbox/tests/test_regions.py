@@ -270,6 +270,13 @@ def test_licence_notes():
         ("KP4ABC", "", {"regions": ["US"], "licence": {"country": "US", "callsign": "KP4ABC"}}),
         ("VE3ABC", "", {"regions": ["ITU2"], "licence": {"country": "CA", "callsign": "VE3ABC"}}),
         ("SP1ABC", "", {"licence": {"country": "PL", "callsign": "SP1ABC"}}),
+        # A country with transmit rules in sdrdsp and no receive region here.
+        ("HB0ABC", "", {"licence": {"country": "LI", "callsign": "HB0ABC"}}),
+        ("ON4ABC", "", {"licence": {"country": "BE", "callsign": "ON4ABC"}}),
+        ("PA1ABC", "", {"licence": {"country": "NL", "callsign": "PA1ABC"}}),
+        ("", "lu", {"licence": {"country": "LU"}}),
+        ("VO1ABC", "", {"regions": ["ITU2"], "licence": {"country": "CA", "callsign": "VO1ABC"}}),
+        ("VK2ABC", "", {"regions": ["ITU3"], "licence": {"country": "AU", "callsign": "VK2ABC"}}),
         ("", "jp", {"regions": ["ITU3"], "licence": {"country": "JP"}}),
         ("DL1ABC", "CH", {"regions": ["CH"], "licence": {"country": "CH", "callsign": "DL1ABC"}}),
     ],

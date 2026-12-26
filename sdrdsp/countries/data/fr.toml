@@ -48,6 +48,13 @@ date = 2026-05-26
 reuse = "public legal act"
 
 [[source]]
+about = "the limits on 23 cm that note F53b refers to (annex 1)"
+title = "ECC Decision (25)01 of 27 June 2025"
+url = "https://docdb.cept.org/download/4810"
+date = 2025-06-27
+reuse = "facts only, own words"
+
+[[source]]
 about = "stays of foreign amateurs, novice licences not recognised"
 title = "ANFR form for foreign amateurs, edition of February 2023"
 url = "https://anfr.fr/fileadmin/Radioamateurs/FORM_INDIC_ETRANGER_Version_FR_Fev23.pdf"
@@ -230,13 +237,52 @@ status = "primary"
 power = {HAREC = "120 W PEP"}
 note = "Shared on equal rights with other primary services."
 
+# 1258 to 1300 MHz stand here twice: note F53b of the French table brings in annex 1 of ECC/DEC/(25)01 on 27 June 2028.
+# Its figures for signals up to 150 kHz: -17 dBW EIRP, 17 dBW and 22 dBW into the antenna. The last is more than the 120 W
+# of the ARCEP decision, which stays. Wider signals get -17 dBW EIRP in each MHz, moonbounce and satellites have own rows there.
 [[band]]
 name = "23 cm"
 low = "1240M"
-high = "1300M"
+high = "1258M"
 status = "secondary"
 power = {HAREC = "120 W PEP"}
-note = "Must not disturb satellite navigation receivers such as Galileo (ITU footnote 5.332A). From 27 June 2028 on, 1258 to 1300 MHz only within the lower limits of ECC Decision (25)01, for example 0.02 W EIRP between 1258 and 1296 MHz."
+note = "Must not disturb satellite navigation receivers such as Galileo (ITU footnote 5.332A)."
+
+[[band]]
+name = "23 cm"
+low = "1258M"
+high = "1300M"
+until = 2028-06-26
+status = "secondary"
+power = {HAREC = "120 W PEP"}
+note = "Must not disturb satellite navigation receivers such as Galileo (ITU footnote 5.332A)."
+
+[[band]]
+name = "23 cm"
+low = "1258M"
+high = "1296M"
+from = 2028-06-27
+status = "secondary"
+power = {HAREC = "0.0199 W EIRP"}
+note = "ECC Decision (25)01: 20 mW EIRP, and for signals wider than 150 kHz 20 mW EIRP in each MHz. Amateur satellites may be called with more between 1260 and 1262 MHz."
+
+[[band]]
+name = "23 cm"
+low = "1296M"
+high = "1298M"
+from = 2028-06-27
+status = "secondary"
+power = {HAREC = "50 W PEP"}
+note = "ECC Decision (25)01: for signals up to 150 kHz wide. Wider ones only 20 mW EIRP in each MHz."
+
+[[band]]
+name = "23 cm"
+low = "1298M"
+high = "1300M"
+from = 2028-06-27
+status = "secondary"
+power = {HAREC = "120 W PEP"}
+note = "ECC Decision (25)01: for signals up to 150 kHz wide. Wider ones only 20 mW EIRP in each MHz."
 
 [[band]]
 name = "13 cm"
