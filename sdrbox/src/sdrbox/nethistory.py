@@ -41,7 +41,7 @@ MAX_ROWS = 1_000_000  # of channels; the oldest days go first
 MAX_SLICES = 200  # per hour
 BACK_HOURS = monitors.MAX_HOURS  # read from the message store when the history begins
 TICK_S = 300.0
-STEPS_H = ((2, 1), (8, 3), (31, 24), (MAX_DAYS, 24 * 7))  # up to so many days: hours per box
+STEPS_H = ((2, 1), (8, 3), (100, 24), (MAX_DAYS, 24 * 7))  # up to so many days: hours per box
 NEW_H = 48  # a site is new for this long, if the box had listened there before
 GONE_H = 24  # hours a radio listened in vain before a site counts as silent
 
@@ -194,7 +194,7 @@ def step_hours(days: float) -> int:
 
 
 def boxes(since: int, until: int, step: int) -> tuple[list[float], dict[int, int]]:
-    """Boxes of `step` hours in the box's own time, a day beginning at midnight:
+    """Boxes of `step` hours in the box's own time, a day at midnight, a week on Monday:
     their start times, and which one each hour belongs to."""
     starts: list[float] = []
     where: dict[int, int] = {}
@@ -202,7 +202,7 @@ def boxes(since: int, until: int, step: int) -> tuple[list[float], dict[int, int
     for hour in range(since, until):
         at = datetime.fromtimestamp(hour * HOUR_S).astimezone()
         day = at.date().toordinal()
-        key = (day // 7,) if step >= 24 * 7 else (day, at.hour // step)
+        key = ((day - 1) // 7,) if step >= 24 * 7 else (day, at.hour // step)
         if key != last:
             starts.append(hour * HOUR_S)
             last = key
@@ -361,7 +361,7 @@ def answer(history: History, days: float, now: float) -> dict:
     for (system, network, _), channels in sorted(sites.items()):
         nets[system, network].append(_Site(channels, listened, where, len(starts)))
     for (system, network), found in sorted(
-        nets.items(), key=lambda kv: (kv[0][0] != "tetra", kv[0])
+        nets.items(), key=lambda kv: (not kv[0][1], kv[0][0] != "tetra", kv[0][1])
     ):
         views = [s.view(lives, state) for s in found]
         views.sort(key=lambda v: (v["id"] is None, v["id"]))

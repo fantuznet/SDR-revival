@@ -93,8 +93,8 @@ def test_a_channel_is_one_however_exactly_it_was_measured(history):
     # One without a network is a row of its own, under its frequency.
     history.add(HOUR - 1, [channel(MAIN, MAIN), channel(FAR, net="", role="traffic")], [WIDE])
     found, _ = one(history)
-    assert [(n["id"], len(n["sites"])) for n in found["networks"]] == [("", 1), (NET, 1)]
-    assert found["networks"][0]["sites"][0]["id"] is None
+    assert [(n["id"], len(n["sites"])) for n in found["networks"]] == [(NET, 1), ("", 1)]
+    assert found["networks"][1]["sites"][0]["id"] is None
 
 
 def test_boxes_are_hours_days_and_weeks_of_the_local_clock(monkeypatch):
@@ -110,14 +110,14 @@ def test_boxes_are_hours_days_and_weeks_of_the_local_clock(monkeypatch):
         assert [time.localtime(s)[2:4] for s in starts] == [(27, 0), (28, 0), (29, 0)]
         assert [list(where.values()).count(k) for k in range(3)] == [24, 23, 24]
         starts, _ = boxes(spring, spring + 24 * 15, 24 * 7)
-        assert {time.localtime(s).tm_wday for s in starts[1:]} == {6}  # weeks begin together
+        assert {time.localtime(s).tm_wday for s in starts[1:]} == {0}  # on a Monday
         starts, _ = boxes(spring + 1, spring + 9, 3)
         assert [time.localtime(s).tm_hour for s in starts] == [1, 3, 6]
     finally:
         monkeypatch.undo()
         time.tzset()
     assert [nethistory.step_hours(d) for d in (1, 2, 7, 8, 30, 31, 90, 400)] == [
-        1, 1, 3, 3, 24, 24, 168, 168,
+        1, 1, 3, 3, 24, 24, 24, 168,
     ]  # fmt: skip
 
 

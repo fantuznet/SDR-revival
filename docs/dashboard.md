@@ -665,9 +665,11 @@ The **Networks across radios** panel lets several radios watch DMR and TETRA
 networks together. Tick the radios and the bands: **Show the plan** says who
 would do what, **Start** begins and **Stop** ends it on all of them. A strip per
 band shows which radio listens where and which channels are known. Below stands one
-card per network with its cells or sites, control and traffic channels, who hears
-each one, and which announced channels no radio covers yet. How the radios are
-divided, the bands, the commands and the limits:
+card per network with its cells or sites and which of them announce each other,
+control and traffic channels, who hears each one, and which announced channels no
+radio covers yet. DMR channels carry their number and how its frequency was found.
+**Over days** draws how full each cell or site was, and marks new and silent ones. How the
+radios are divided, the bands, the commands and the limits:
 [network-watch.md](network-watch.md).
 
 ## Satellite pictures panel

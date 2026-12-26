@@ -2,6 +2,7 @@
 // (sdrbox/netwatch.py). Pick radios and bands, see which radio stays on a control
 // channel and which one follows or searches, and read one view per network: its
 // cells or sites, the channels, who hears each of them, and what nobody hears.
+// Below that the days before: how full each site was, which are new and which went silent.
 // Receive only, never voice, messages or who is talking.
 (() => {
   const {api} = sdrbox;
@@ -9,7 +10,8 @@
   box.innerHTML = `<h2>Networks across radios <span class="sub">DMR and TETRA, several radios share the work, receive only</span></h2>
     <div class="card" id="nw-card" style="overflow-wrap:anywhere">
       <div class="muted small">Some radios stay on the control channels. The others follow the channels those hand out,
-        visit neighbour cells and sites, and search the rest of the bands. The plan changes as the networks show more.</div>
+        visit neighbour cells and sites, and search the rest of the bands. The plan changes as the networks show more.
+        Channel numbers of DMR get their frequencies by themselves where the box can work them out.</div>
       <div class="muted small" id="nw-notes"></div>
       <div style="display:grid;gap:8px;grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr));margin:8px 0">
         <fieldset class="job" style="margin:0;border:1px solid var(--line)"><legend class="small"><b>Radios</b></legend><div id="nw-radios" class="small"></div></fieldset>
@@ -20,6 +22,7 @@
         <button id="nw-plan" disabled>Show the plan</button>
         <button id="nw-stop" disabled>Stop</button>
         <label class="small">Seconds per slice <input id="nw-dwell" type="number" min="2.5" max="3600" step="any" style="width:80px"></label>
+        <label class="small" title="Neighbour cells and sites are visited wherever they are, not only in the bands picked above"><input id="nw-follow" type="checkbox" checked>Follow a network out of these bands</label>
       </div>
       <div class="muted small" id="nw-hint" style="margin-top:6px"></div>
       <div class="err small" id="nw-err" role="alert" hidden></div>
@@ -35,6 +38,16 @@
       </div>
       <div class="empty" id="nw-empty"></div>
       <div id="nw-nets"></div>
+      <h3>Over days <span class="sub">how full each cell or site was, by the hour, for up to a year</span></h3>
+      <div class="row small" style="margin:0 0 6px">
+        <select id="nw-days" aria-label="How many days" style="flex:none"><option value="2">last 2 days</option><option value="7" selected>last 7 days</option><option value="30">last 30 days</option><option value="90">last 90 days</option><option value="365">last year</option></select>
+      </div>
+      <div class="empty" id="nw-past-empty"></div>
+      <div id="nw-past" style="position:relative"><div id="nw-past-rows"></div>
+        <div id="nw-tip" class="small" hidden style="position:absolute;z-index:2;pointer-events:none;background:var(--card);border:1px solid var(--line);border-radius:6px;padding:6px 8px;max-width:260px;box-shadow:0 2px 6px rgb(0 0 0 / .15)"></div>
+      </div>
+      <details class="small" id="nw-past-table" hidden><summary>The same as a table</summary>
+        <div style="max-height:320px;overflow:auto;white-space:nowrap"><table id="nw-past-sites" aria-label="Cells and sites over days"></table></div></details>
     </div>`;
   document.getElementById("panels-main").appendChild(box);
   const $ = (id) => document.getElementById("nw-" + id);
@@ -89,6 +102,7 @@
       note: r.now?.startsWith("netwatch@") ? "watching" : r.now ? `runs ${r.now}` : "idle"})));
     boxes("bands", res.bands.map((b) => ({value: b.id, text: b.label, on: b.on})));
     if (!$("dwell").value) $("dwell").value = res.watch ? res.watch.dwell : res.defaults.dwell;
+    if (!touched) $("follow").checked = (res.watch || res.defaults).follow !== false;
   }
 
   // -- who listens where ----------------------------------------------------------------
@@ -218,8 +232,9 @@
 
   function who(c) {
     if (c.state === "heard") return c.radios.map((r) => r.device + (r.level_db == null ? "" : ` ${Math.round(r.level_db)} dB`)).join(", ");
+    if (c.given_up) return `not heard in ${c.looks} looks, no longer visited`;
     if (c.state === "covered") return `not heard, ${c.looked.device} listened at ${sdrbox.when(c.looked.time)}`;
-    return c.state === "no frequency" ? "its frequency was not announced yet" : "no radio covers it yet";
+    return c.state === "no frequency" ? "its frequency is not known yet" : "no radio covers it yet";
   }
 
   function encryption(text) {
@@ -228,11 +243,48 @@
     return [dot, text.replace(/:.*/, "")];
   }
 
+  const percent = (x) => (x == null ? "" : x > 0 && x < 0.01 ? "under 1 %" : `${Math.round(x * 100)} %`);
+
   function use(c) {
-    if (c.traffic_share != null) return `${Math.round(c.traffic_share * 100)} % traffic`;
-    const total = {};
+    // The control channel of a DMR site sends all the time: only calls on it count.
+    const total = {}, share = c.system === "dmr" && c.role === "control" && !c.load ? null : c.load ?? c.traffic_share;
     for (const slot of Object.values(c.calls || {})) for (const [kind, s] of Object.entries(slot)) total[kind] = (total[kind] || 0) + s;
-    return Object.entries(total).map(([kind, s]) => `${kind} ${span(Math.max(1, s))}`).join(", ");
+    return [share == null ? "" : `${percent(share)} in use`,
+      ...Object.entries(total).map(([kind, s]) => `${kind} ${span(Math.max(1, s))}`)].filter(Boolean).join(", ");
+  }
+
+  // How the frequency of a DMR channel number is known (sdrbox/dmr_numbers.py).
+  const KNOWN = {
+    plan: ["sent by the site", "the site sends its frequency"], given: ["from your list", "your list in the stations file has it"],
+    neighbour: ["from a neighbour", "a neighbour site names it as the control channel here"], own: ["sent by the site", "the site names it as its own control channel"],
+    timing: ["from call timing", "calls begin here right after it is handed out"], rule: ["guessed from the grid", "the other numbers of this network lie on one grid"]};
+
+  function number(c) {
+    if (!c.number || !c.number_by) return "";
+    const cell = el("span", `${c.number}, ${KNOWN[c.number_by[0]][0]}`);
+    cell.title = c.number_by.map((by) => KNOWN[by][1]).join("; ") + (c.number_calls ? ` (${c.number_calls[0]} of ${c.number_calls[1]} calls)` : "");
+    return cell;
+  }
+
+  function numbersLine(n) {
+    const rule = n.rule ? `, ${n.rule.fits} of them on one grid of ${n.rule.step_hz / 1e3} kHz` : "";
+    return `${n.named} channel number${n.named === 1 ? "" : "s"} seen, ${n.placed} with a frequency${rule}.`;
+  }
+
+  // Each site, its control channel, and which sites announce each other.
+  function siteTable(net) {
+    const dmr = net.system === "dmr", id = (x) => (dmr ? String(x) : mhz(x));
+    const list = (ids) => (ids.length > 8 ? `${ids.slice(0, 8).map(id).join(", ")} and ${ids.length - 8} more` : ids.map(id).join(", "));
+    const heard = (s) => {
+      if (s.heard) return [el("span", null, "dot ok"), s.last ? `heard, ${sdrbox.when(s.last)}` : "its traffic is heard"];
+      const c = net.channels.find((x) => x.site === s.id && x.role === "control");
+      return [el("span", null, "dot"), c ? who(c) : "announced only"];
+    };
+    return channelTable([dmr ? "Site" : "Cell", ...(dmr ? ["Control channel"] : []), "Heard", "Announced by", "Announces"],
+      net.sites.map((s) => [siteName(net, s.id),
+        ...(dmr ? [s.frequency_hz ? `${mhz(s.frequency_hz, 5)}${s.number ? ` (${s.number})` : ""}` : s.number ? `channel ${s.number}` : ""] : []),
+        heard(s), list(s.named_by), list(s.names)]),
+      `${dmr ? "Sites" : "Cells"} of ${net.system.toUpperCase()} ${net.id}`);
   }
 
   function siteName(net, id) {
@@ -266,8 +318,14 @@
       net.radios.length ? `by ${net.radios.join(", ")}` : "", ...(net.security || [])].filter(Boolean).join(" · "), "muted small"));
     part.append(head);
     if (net.gaps) part.append(el("div", `${net.gaps} announced channel${net.gaps === 1 ? "" : "s"} that no radio covers yet.`, "warn-text small"));
-    part.append(channelTable(["MHz", "Role", net.system === "dmr" ? "Site" : "Cell", "Heard by", "Use", "Encryption", "Last"],
-      net.channels.map((c) => [place(c), role(c), siteName(net, c.site), who(c), use(c), encryption(c.encryption), c.state === "heard" ? sdrbox.when(c.last) : ""]),
+    for (const d of net.numbers?.disputed || []) {
+      part.append(el("div", `Channel ${d.channel} is said to be on ${d.hz.map((f) => mhz(f, 5)).join(" and on ")} MHz. The surest one is used.`, "warn-text small"));
+    }
+    if (net.numbers?.named) part.append(el("div", numbersLine(net.numbers), "muted small"));
+    if (net.sites.length > 1) part.append(siteTable(net));
+    const dmr = net.system === "dmr";
+    part.append(channelTable(["MHz", ...(dmr ? ["Number"] : []), "Role", dmr ? "Site" : "Cell", "Heard by", "Use", "Encryption", "Last"],
+      net.channels.map((c) => [place(c), ...(dmr ? [number(c)] : []), role(c), siteName(net, c.site), who(c), use(c), encryption(c.encryption), c.state === "heard" ? sdrbox.when(c.last) : ""]),
       `Channels of ${net.system.toUpperCase()} ${net.id}`));
     return part;
   }
@@ -286,6 +344,154 @@
       parts.push(part);
     }
     $("nets").replaceChildren(...parts);
+  }
+
+  // -- over days ---------------------------------------------------------------------------
+
+  const SITES = 40, ROW = 34, DAY = 86400;
+  let past = null, pastAt = 0, pastWidth = 0;
+  const svg = (tag, attrs) => {
+    const e = document.createElementNS("http://www.w3.org/2000/svg", tag);
+    for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, v);
+    return e;
+  };
+  const date = (t, options) => new Date(t * 1000).toLocaleDateString(undefined, options || {day: "numeric", month: "short"});
+  const mean = (list) => { const x = list.filter((v) => v != null); return x.length ? x.reduce((a, b) => a + b, 0) / x.length : null; };
+  const pastName = (net, s) => (s.id == null ? `${mhz(s.frequency_hz)} MHz` : net.system === "dmr" ? `site ${s.id}` : `cell ${mhz(s.id)}`);
+  const netName = (net) => `${net.system.toUpperCase()} ${net.id || "channels that name no network"}`;
+
+  // A time box in words. A day is named by its middle: the box may live in another time zone.
+  function boxName(k) {
+    const start = past.starts[k], end = past.starts[k + 1] ?? past.until;
+    const day = date(Math.min(start + DAY / 2, end - 1), {weekday: "short", day: "numeric", month: "short"});
+    if (past.step_h >= 168) return `${date(start)} to ${date(end - 1)}`;
+    const clock = (t) => new Date(t * 1000).toLocaleTimeString([], {hour: "2-digit", minute: "2-digit"});
+    return past.step_h >= 24 ? day : `${date(start, {weekday: "short", day: "numeric", month: "short"})}, ${clock(start)} to ${clock(end)}`;
+  }
+
+  function boxText(s, k) {
+    if (s.load[k] == null) return "no radio listened";
+    if (!s.heard[k]) return "not heard, though a radio listened";
+    return `${percent(s.load[k])} of its time slots in use` + (s.heard[k] < 1 ? `, heard in ${percent(s.heard[k])} of the hours listened` : "");
+  }
+
+  // One site: a column per time box, a dotted line where it was silent, nothing where nobody listened.
+  function pastRow(net, s, full, width) {
+    const n = past.starts.length, step = width / n, bar = Math.min(24, step - (step > 6 ? 2 : 1)), base = ROW - 2;
+    const pic = svg("svg", {width, height: ROW, viewBox: `0 0 ${width} ${ROW}`, tabindex: 0, role: "img", style: "display:block;touch-action:pan-y"});
+    pic.setAttribute("aria-label", `${netName(net)}, ${pastName(net, s)}: ${s.mean_load == null ? "nobody listened" : `on average ${percent(s.mean_load)} in use`}. Arrow keys read each time.`);
+    const mark = svg("rect", {y: 0, width: step, height: ROW, style: "fill:var(--line)", visibility: "hidden"});
+    let bars = "", line = "", silent = "";
+    s.load.forEach((load, k) => {
+      if (load == null) return;
+      const x = k * step;
+      if (!s.heard[k]) { silent += `M${x.toFixed(1)} ${base}h${step.toFixed(1)}`; return; }
+      line += `M${x.toFixed(1)} ${base}h${step.toFixed(1)}`;
+      const h = Math.min(1, load / full) * (base - 2), r = Math.min(3, bar / 2, h), left = x + (step - bar) / 2;
+      if (h >= 0.5) bars += `M${left.toFixed(1)} ${base}v${(r - h).toFixed(1)}q0 ${-r.toFixed(1)} ${r.toFixed(1)} ${-r.toFixed(1)}h${(bar - 2 * r).toFixed(1)}q${r.toFixed(1)} 0 ${r.toFixed(1)} ${r.toFixed(1)}v${(h - r).toFixed(1)}z`;
+    });
+    pic.append(mark, svg("path", {d: bars, style: "fill:var(--accent)"}), svg("path", {d: line, style: "stroke:var(--muted);stroke-width:1"}),
+      svg("path", {d: silent, style: "stroke:var(--warn);stroke-width:2;stroke-dasharray:2 3"}));
+    let at = -1;
+    const read = (k) => {
+      at = k;
+      mark.setAttribute("x", k * step);
+      mark.setAttribute("visibility", "visible");
+      const tip = $("tip"), frame = $("past").getBoundingClientRect(), own = pic.getBoundingClientRect();
+      tip.replaceChildren(el("b", pastName(net, s)), el("div", boxName(k), "muted"), el("div", boxText(s, k)));
+      tip.hidden = false;
+      const x = own.left - frame.left + (k + 0.5) * step;
+      tip.style.left = `${Math.max(0, Math.min(x + 12, frame.width - tip.offsetWidth - 2))}px`;
+      tip.style.top = `${own.bottom - frame.top + 4}px`;
+    };
+    const leave = () => { mark.setAttribute("visibility", "hidden"); $("tip").hidden = true; };
+    const under = (e) => read(Math.max(0, Math.min(n - 1, Math.floor((e.clientX - pic.getBoundingClientRect().left) / step))));
+    pic.addEventListener("pointermove", under);
+    pic.addEventListener("pointerdown", under);
+    pic.addEventListener("pointerleave", leave);
+    pic.addEventListener("focus", () => { if (pic.matches(":focus-visible")) read(at < 0 ? n - 1 : at); });
+    pic.addEventListener("blur", leave);
+    pic.addEventListener("keydown", (e) => {
+      const to = {ArrowLeft: at - 1, ArrowRight: at + 1, Home: 0, End: n - 1}[e.key];
+      if (to == null) return;
+      e.preventDefault();
+      read(Math.max(0, Math.min(n - 1, to)));
+    });
+    return pic;
+  }
+
+  // The days (or weeks, or months) under the columns, as many as fit.
+  function pastAxis(width) {
+    const n = past.starts.length, step = width / n;
+    const unit = past.step_h >= 168 ? (d) => d.getMonth() : past.step_h >= 24 ? (d) => (d.getDay() === 1 ? d.getTime() : -1) : (d) => d.getDate();
+    const marks = past.starts.map((t, k) => [k, unit(new Date((t + (past.step_h >= 24 ? DAY / 2 : 0)) * 1000))])
+      .filter(([k, u], i, all) => u !== -1 && k && u !== all[i - 1][1]);
+    const every = Math.ceil(marks.length / Math.max(1, Math.floor(width / 64)));
+    const row = el("div", null, "muted small", "position:relative;height:18px");
+    for (const [k] of marks.filter((_, i) => i % every === 0)) {
+      const x = k * step;
+      if (x > width - 44) continue;
+      row.append(el("span", date(past.starts[k] + (past.step_h >= 24 ? DAY / 2 : 0)), null, `position:absolute;left:${x}px;border-left:1px solid var(--line);padding-left:3px;white-space:nowrap`));
+    }
+    return row;
+  }
+
+  function pastNetwork(net, full, width) {
+    const part = el("div", null, "job", "margin:0 0 8px"), busiest = Math.max(...net.by_hour.map((x) => x || 0)), at = net.by_hour.indexOf(busiest);
+    const hour = (h) => `${String(h % 24).padStart(2, "0")}:00`;
+    part.append(el("b", netName(net)), " ", el("span", busiest ? `busiest from ${hour(at)} to ${hour(at + 1)}, on average` : "", "muted small"));
+    const grid = el("div", null, "nw-days", "display:grid;grid-template-columns:130px minmax(0,1fr);gap:6px 10px;align-items:end;margin-top:6px");
+    for (const s of net.sites.slice(0, SITES)) {
+      const label = el("div", null, "small", "line-height:1.3"), name = el("div", pastName(net, s) + " ");
+      if (s.state !== "heard") {
+        const tag = el("span", s.state, `tag ${s.state === "new" ? "ok" : "warn"}`);
+        tag.title = s.state === "new" ? `first heard ${sdrbox.when(s.first)}` : `not heard since ${sdrbox.when(s.last)}, though radios listened`;
+        name.append(tag);
+      }
+      label.append(name, el("div", s.mean_load == null ? "" : `${percent(s.mean_load)} in use`, "muted"));
+      grid.append(label, pastRow(net, s, full, width));
+    }
+    grid.append(el("span"), pastAxis(width));
+    part.append(grid);
+    if (net.sites.length > SITES) part.append(el("div", `${net.sites.length - SITES} more are in the table.`, "muted small"));
+    return part;
+  }
+
+  function pastLegend(full) {
+    const row = el("div", null, "muted small", "display:flex;flex-wrap:wrap;gap:4px 14px;margin:0 0 8px");
+    const key = (css, text) => { const item = el("span", null, null, "display:inline-flex;align-items:center;gap:5px"); item.append(el("span", null, null, css), text); return item; };
+    row.append(key("width:8px;height:12px;border-radius:3px 3px 0 0;background:var(--accent)", `time slots in use, full height is ${percent(full)}`),
+      key("width:18px;height:0;border-top:2px dotted var(--warn)", "not heard, though a radio listened"), "Blank: no radio listened.");
+    return row;
+  }
+
+  function drawPast() {
+    if (!past) return;
+    const nets = past.networks, width = Math.max(120, ($("past").clientWidth || 640) - 142 - 22);
+    pastWidth = $("past").clientWidth;
+    $("past-empty").textContent = past.note || (!past.store ? "The message store is off (--no-store): no history is kept."
+      : nets.length ? (past.since > past.starts[0] + 3600 * past.step_h ? `Kept since ${sdrbox.when(past.since)}.` : "")
+        : "Nothing kept yet. Each hour is added some minutes after it ended.");
+    $("past-empty").hidden = !$("past-empty").textContent;
+    $("past-table").hidden = !nets.length;
+    $("tip").hidden = true;
+    const top = Math.max(0, ...nets.flatMap((n) => n.sites.flatMap((s) => s.load.map((x) => x || 0))));
+    const full = [0.05, 0.1, 0.25, 0.5].find((x) => x >= top) || 1;
+    $("past-rows").replaceChildren(...(nets.length ? [pastLegend(full)] : []), ...nets.map((n) => pastNetwork(n, full, width)));
+    sdrbox.table($("past-sites"), ["Network", "Cell or site", "MHz", "Channels", "In use", "Busiest", "Heard", "First heard", "Last heard"],
+      nets.flatMap((n) => n.sites.map((s) => {
+        const most = Math.max(...s.load.map((x) => x ?? -1)), k = s.load.indexOf(most);
+        return [netName(n), pastName(n, s), s.frequency_hz ? mhz(s.frequency_hz, 5) : "", s.channels, percent(s.mean_load),
+          most > 0 ? `${percent(most)}, ${boxName(k)}` : "", percent(mean(s.heard)), sdrbox.when(s.first), sdrbox.when(s.last)];
+      })));
+  }
+
+  async function loadPast() {
+    pastAt = Date.now();
+    const r = await api("/api/netwatch/history?" + new URLSearchParams({days: $("days").value}));
+    if (!r.ok) return;
+    past = await r.json();
+    drawPast();
   }
 
   // -- load and act -------------------------------------------------------------------------
@@ -322,7 +528,7 @@
     }
   }
 
-  const ask = () => ({radios: picked("radios"), bands: picked("bands"), dwell: Number($("dwell").value) || undefined});
+  const ask = () => ({radios: picked("radios"), bands: picked("bands"), dwell: Number($("dwell").value) || undefined, follow: $("follow").checked});
   $("start").onclick = async () => {
     const res = await act("start", "Starting", "start", ask());
     if (res) { preview = null; touched = false; }
@@ -338,5 +544,13 @@
     await load();
   };
   $("hours").onchange = load;
-  sdrbox.panels.push({render() { if (Date.now() - last > 15000) return load(); }});
+  $("days").onchange = loadPast;
+  $("follow").onchange = () => { touched = true; };
+  new ResizeObserver(() => { if ($("past").clientWidth !== pastWidth) drawPast(); }).observe($("past"));
+  sdrbox.panels.push({render() {
+    const asks = [];
+    if (Date.now() - last > 15000) asks.push(load());
+    if (Date.now() - pastAt > 300000) asks.push(loadPast());  // an hour is added at a time
+    return asks.length ? Promise.all(asks) : undefined;
+  }});
 })();

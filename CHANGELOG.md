@@ -11,6 +11,36 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 ## [Unreleased]
 
+### Added
+
+- **DMR channel numbers get their frequencies.** A Tier III site names channels by number
+  and often never sends the frequency behind it. The box now takes it from the site, from
+  your own list (`netwatch: {plans: ...}`), from a neighbour that is heard, from the site's
+  own control channels, from calls that begin right after the number was handed out, or
+  from the grid the other numbers lie on, and says which one it was. Tested on made-up
+  signals only
+  ([docs/network-watch.md](docs/network-watch.md#dmr-channel-numbers),
+  [#354](https://github.com/fantuznet/SDR-revival/issues/354)).
+- **Radios follow a network to its neighbour cells and sites**, also outside the chosen bands.
+  The panel lists the sites with who announces whom. `follow: false` keeps the radios
+  in the bands ([docs/network-watch.md](docs/network-watch.md#following-a-network)).
+- **A history of networks over days**: how full each cell or site was, which are new and
+  which went silent, for up to 400 days in `networks.db` beside the message store. In the
+  panel, as `GET /api/netwatch/history` and as `sdrbox netwatch history`. Backups,
+  profiles and the data disk take the file along
+  ([docs/network-watch.md](docs/network-watch.md#history-over-days)).
+- **`sdrbox netwatch summary`** counts what a watch found, without names and frequencies, so
+  that a test on a real network can be reported in an issue.
+- **`sdrdsp dmr` reads frequencies sent with a grant** and the numbers of a site's own control
+  channels. dsd-fme reads the same from the same made-up signal in CI
+  ([docs/dmr.md](docs/dmr.md#read-a-result)).
+
+### Changed
+
+- **"In use" in the networks panel is the share of time slots over the time a radio
+  listened.** Before it was the mean of the looks at a TETRA channel that found it on the air,
+  and DMR channels had none.
+
 ### Fixed
 
 - **Meteor pictures no longer lose parts of a strong pass.** Meteor-M2-4 sends some
