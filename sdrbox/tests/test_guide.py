@@ -198,6 +198,11 @@ def test_a_call_counts_only_from_an_amateur_band(built, tmp_path):
     (day / "190002-438.51250-1.json").write_text("{half")
     (day / "notes.json").write_text("{}")
     assert guidechecks.amateur_call(b) == nothing
+    # A text message has no length and no error rate, and is not what the step asks for.
+    text = {"kind": "text", "system": "dmr", "text": "hello", "start": NOW}
+    text["allowed"] = {"kind": "amateur"}
+    (day / "190003-438.51250-1.json").write_text(json.dumps(text))
+    assert guidechecks.amateur_call(b) == nothing
     keep("190000-438.90000-3", "amateur")
     assert guidechecks.amateur_call(b) == guidechecks.Found(
         True, "TETRA call of 9 s with 3.1 % wrong bits", NOW

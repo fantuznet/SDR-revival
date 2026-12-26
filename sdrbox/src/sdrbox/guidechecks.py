@@ -461,7 +461,7 @@ def _kept_calls(calls: Any) -> Iterator[dict]:
 
 def amateur_call(b: Box) -> Found:
     for c in _kept_calls(b.ext("calls")):
-        if c["allowed"]["kind"] == "amateur":
+        if c["allowed"]["kind"] == "amateur" and c.get("kind") != "text":
             system, wrong = str(c.get("system", "dmr")).upper(), 100 * c["error_rate"]
             said = f"{system} call of {c['seconds']:.0f} s with {wrong:.1f} % wrong bits"
             return Found(True, said, c["start"])
