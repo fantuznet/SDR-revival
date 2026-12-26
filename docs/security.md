@@ -21,6 +21,10 @@ the private process in [`SECURITY.md`](../SECURITY.md), not public issues.
 | 30200-30399 | each ADS-B receiver's own Beast port, and the Airspy's link to its readsb |
 | 55132 | SoapyRemote (separate exact-peer policy; disabled by default) |
 
+Not in this list, and closed by default: the ports of Dire Wolf that an APRS station
+opens with [`kiss_port` or `agw_port`](../sdrbox/README.md#aprs-packets-for-other-programs).
+Add them to `SDR_FIREWALL_PORTS` when you use them.
+
 ufw alone does not protect OpenWebRX+: Docker publishes container ports
 with its own forwarding rules, which skip ufw's chains. The box therefore
 ships its own nftables table, `inet sdr_box`, loaded by

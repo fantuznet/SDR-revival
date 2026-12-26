@@ -1,5 +1,6 @@
 import os
 import shlex
+import shutil
 import subprocess
 from dataclasses import replace
 from pathlib import Path
@@ -13,6 +14,7 @@ from sdrbox import config as cfg
 RTL = Device("rtlsdr", "00000001")
 AIR = Device("airspy", "a7")
 linux_only = pytest.mark.skipif(os.name == "nt", reason="runs the station's bash script")
+ROOT = Path(__file__).resolve().parents[2]
 S = commands.Settings(scripts_dir=Path("/opt/box/scripts"), data_dir=Path("/srv/sdr"))
 
 
@@ -228,9 +230,54 @@ def test_direwolf_on_windows_starts_beside_its_config_file(monkeypatch):
     assert commands.build(st, RTL, spec, deep)[-1].endswith("-r 22050 -t 0 -)")
 
 
+def test_direwolf_opens_the_ports_a_station_asks_for(monkeypatch, tmp_path):
+    st, spec = station(
+        run="decoder", decoder="direwolf", freq="144.8M", kiss_port=8001, agw_port="8000"
+    )
+    here = replace(S, data_dir=tmp_path / "it's data", scripts_dir=ROOT / "scripts")
+    folder = commands.live_json_dir(here, st.name)
+    for windows in (False, True):
+        monkeypatch.setattr(commands.oscompat, "WINDOWS", windows)
+        line = commands.build(st, RTL, spec, here)[-1]
+        assert f"cd {shlex.quote(str(folder))} && " in line
+        assert line.endswith("direwolf -c direwolf.conf -r 22050 -t 0 -)")
+    monkeypatch.undo()
+    # The replay of a recording must not take the ports of the running station.
+    assert "PORT" not in commands.direwolf_cmd(here, 48000)
+    if shutil.which("sh") is None:
+        return
+    # And what Dire Wolf then reads: `cat` stands in for it.
+    line = commands.direwolf_cmd(here, 48000, folder, commands.direwolf_ports(st))
+    line = line.rsplit("exec ", 1)[0] + "cat direwolf.conf)"
+    out = subprocess.run(["sh", "-c", line], capture_output=True, text=True, check=True).stdout
+    shipped = (ROOT / "scripts" / "direwolf-rx.conf").read_text()
+    assert out == shipped + "KISSPORT 8001\nAGWPORT 8000\n"
+
+
+@pytest.mark.parametrize(
+    ("options", "problem"),
+    [
+        ({"kiss_port": 80}, "kiss_port is a port from 1024 to 65535"),
+        ({"agw_port": 70000}, "agw_port is a port from 1024 to 65535"),
+        ({"kiss_port": True}, "kiss_port is a port"),
+        ({"kiss_port": "8001; reboot"}, "kiss_port is a port"),
+        ({"kiss_port": 8001, "agw_port": 8001}, "need two ports"),
+    ],
+)
+def test_direwolf_refuses_other_ports(options, problem):
+    st, spec = station(run="decoder", decoder="direwolf", freq="144.8M", **options)
+    with pytest.raises(commands.CommandError, match=problem):
+        commands.build(st, RTL, spec, S)
+
+
+def test_direwolf_ports_can_be_zero():
+    st, _spec = station(run="decoder", decoder="direwolf", freq="144.8M", kiss_port=0, agw_port=0)
+    assert commands.direwolf_ports(st) == []
+
+
 def test_direwolf_opens_no_network_ports():
     """Its defaults are 8000 and 8001, for everyone who reaches the computer."""
-    conf = (Path(__file__).resolve().parents[2] / "scripts" / "direwolf-rx.conf").read_text()
+    conf = (ROOT / "scripts" / "direwolf-rx.conf").read_text()
     assert {"AGWPORT 0", "KISSPORT 0"} <= set(conf.splitlines())
 
 

@@ -34,6 +34,10 @@ cut one: [docs/releasing.md](docs/releasing.md).
 - **Find radios on Windows.** The dashboard no longer starts with the example's radios.
   Its button writes first stations for the radios that are plugged in, with the
   decoders that run on Windows.
+- **APRS packets for other programs.** `kiss_port: 8001` or `agw_port: 8000` on an APRS
+  station lets YAAC, APRSIS32 or Xastir read its packets from Dire Wolf over the
+  network. Off by default
+  ([sdrbox/README.md](sdrbox/README.md#aprs-packets-for-other-programs)).
 - **`sdrbox serve --open`** shows the dashboard in the browser once it answers, or the
   one that runs already.
 - **Fleet page: several boxes on one dashboard.** The main PC shows itself and
@@ -259,7 +263,8 @@ cut one: [docs/releasing.md](docs/releasing.md).
   as on Windows, `/api/status` says `null` and `/metrics` leaves the counter out.
 - **APRS stations no longer open network ports.** Dire Wolf offers its frames on
   ports 8000 and 8001 to everyone who reaches the computer unless told not to.
-  sdrbox does not use them, so they are off now, on Linux too.
+  sdrbox does not use them, so they are off now, on Linux too. A station opens them
+  again for other programs with `kiss_port` or `agw_port` (see Added).
 - **Windows Firewall no longer asks about AIS-catcher and Dire Wolf.** The ship map
   is only for the PC itself there, like the dashboard.
 - **Windows: APRS works in a long folder.** Dire Wolf cut the path of its settings
