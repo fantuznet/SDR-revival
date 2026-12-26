@@ -1,4 +1,4 @@
-// Clear calls panel: record the DMR and TETRA calls that are not encrypted and play them.
+// Clear calls panel: record the DMR and TETRA calls and texts that are not encrypted.
 // The box decides what may be opened (sdrdsp calls, docs/clear-traffic.md). This
 // page starts recordings, switches test mode on for some hours, and says at the
 // top when channels outside the amateur bands are open. The permanent switch is
@@ -6,10 +6,10 @@
 (() => {
   const {when} = sdrbox;
   const box = document.createElement("div");
-  box.innerHTML = `<h2>Clear calls <span class="sub">record and hear DMR and TETRA calls that are not encrypted</span></h2>
+  box.innerHTML = `<h2>Clear calls <span class="sub">record DMR and TETRA calls and text messages that are not encrypted</span></h2>
     <div class="card" id="calls-card" style="overflow-wrap:anywhere">
       <div id="calls-open"></div>
-      <div class="muted small">Encrypted calls are never kept, and radio and talkgroup numbers are not read.
+      <div class="muted small">Encrypted calls and texts are never kept, and radio and talkgroup numbers are not read.
         Calls on the amateur bands can be recorded at any time, other channels only when the box was opened for them.</div>
       <div style="display:grid;gap:8px;grid-template-columns:repeat(auto-fit,minmax(min(100%,280px),1fr));margin:8px 0 10px">
         <div class="job" style="margin:0">
@@ -48,6 +48,10 @@
       <div class="small" id="calls-playing" role="status"></div>
       <div class="empty" id="calls-empty"></div>
       <div style="max-height:320px;overflow:auto;white-space:nowrap"><table id="calls-list" aria-label="Recorded calls"></table></div>
+      <div id="calls-written" hidden>
+        <h3>Text messages</h3>
+        <ul id="calls-texts" aria-label="Text messages" style="max-height:320px;overflow:auto;margin:0;padding:0;list-style:none"></ul>
+      </div>
     </div>`;
   document.getElementById("panels-main").appendChild(box);
   const $ = (id) => document.getElementById("calls-" + id);
@@ -115,7 +119,8 @@
     for (const c of said ? said.channels || [] : []) {
       row.append(el("div", `${name(c.system)} ${mhz(c.frequency_hz)} MHz: ${length(c.speech_s)} of speech` +
         (c.encrypted ? `, ${c.encrypted} encrypted call${c.encrypted === 1 ? "" : "s"} left out` : "") +
-        (c.unconfirmed ? `, ${c.unconfirmed} not confirmed as clear` : ""), "muted"));
+        (c.unconfirmed ? `, ${c.unconfirmed} not confirmed as clear` : "") +
+        (c.closed_data ? `, ${c.closed_data} data message${c.closed_data === 1 ? "" : "s"} not opened` : ""), "muted"));
     }
     if (said && said.left_out) row.append(el("div", "This computer is too slow for so many channels: some signal was left out.", "warn-text"));
     if (said && said.why) row.append(el("div", said.why, "warn-text"));
@@ -144,19 +149,36 @@
     act(b, "Deleting", () => request("/delete", {method: "POST", json: {ids: [c.id]}}));
   }
 
-  function list(calls, decoders) {
-    const key = JSON.stringify([calls, decoders, state.login]);
+  function allowedBy(c) {
+    const by = el("span", {amateur: "amateur band", test: "test mode", permanent: "permanent switch"}[c.allowed.kind] || c.allowed.kind);
+    if (c.allowed.who) by.title = `${c.allowed.who}: ${c.allowed.reason}`;
+    return by;
+  }
+
+  function written(c) {
+    const row = el("li", "", "job"), about = el("div", `${when(c.start, {seconds: true})} · ${name(c.system)} ${mhz(c.frequency_hz)} MHz` +
+      (c.slot ? `, slot ${c.slot}` : "") + " · ", "muted small");
+    const text = el("div", c.text ?? "Needs a dashboard with a login to be read.", c.text ? "" : "muted");
+    text.style.whiteSpace = "pre-wrap";
+    about.append(allowedBy(c), " ", button("Delete", `Delete the text message on ${mhz(c.frequency_hz)} MHz, ${when(c.start)}`, (b) => remove(c, b)));
+    row.append(text, about);
+    return row;
+  }
+
+  function list(all, decoders) {
+    const key = JSON.stringify([all, decoders, state.login]);
     if (key === shown) return;  // leaves the buttons alone while somebody is using them
     shown = key;
+    const calls = all.filter((c) => c.kind !== "text"), texts = all.filter((c) => c.kind === "text");
+    $("written").hidden = !texts.length;
+    $("texts").replaceChildren(...texts.map(written));
     sdrbox.table($("list"), ["When", "System", "MHz", "Slot", "Colour", "Length", "Quality", "Allowed by", ""], calls.map((c) => {
       const what = `${mhz(c.frequency_hz)} MHz, ${when(c.start)}`;
       const p = button("Play", `Play the call on ${what}`, (b) => play(c, b));
       p.disabled = !c.sound && !decoders[c.system];
       p.title = p.disabled ? `No voice decoder for ${name(c.system)} is installed` : "";
       if (c.allowed.kind !== "amateur" && !state.login) { p.disabled = true; p.title = "Needs a dashboard with a login"; }
-      const by = el("span", {amateur: "amateur band", test: "test mode", permanent: "permanent switch"}[c.allowed.kind] || c.allowed.kind);
-      if (c.allowed.who) by.title = `${c.allowed.who}: ${c.allowed.reason}`;
-      return [when(c.start, {seconds: true}), name(c.system), mhz(c.frequency_hz), c.slot || "", c.colour_code ?? "?", length(c.seconds), quality(c), by,
+      return [when(c.start, {seconds: true}), name(c.system), mhz(c.frequency_hz), c.slot || "", c.colour_code ?? "?", length(c.seconds), quality(c), allowedBy(c),
         [p, " ", button("Delete", `Delete the call on ${what}`, (b) => remove(c, b))]];
     }));
   }
@@ -184,11 +206,12 @@
     $("law").replaceChildren(law, ...res.notes.map((n) => el("p", n, "muted")));
     $("test").disabled = $("who").disabled = $("reason").disabled = $("only").disabled = $("hours").disabled = !res.login;
     $("test").title = res.login ? "" : "Needs a dashboard with a login";
-    $("count").textContent = res.total ? `${res.total}${res.total > res.calls.length ? `, the newest ${res.calls.length} shown` : ""} · ${(res.bytes / 1e6).toFixed(1)} MB` : "";
+    $("count").textContent = res.total ? `${res.total} calls and texts${res.total > res.calls.length ? `, the newest ${res.calls.length} shown` : ""} · ${(res.bytes / 1e6).toFixed(1)} MB` : "";
+    const speech = res.calls.some((c) => c.kind !== "text");
     $("sound").textContent = res.trouble ? res.trouble : !missing.length ? "" :
       `No voice decoder for ${missing.map(name).join(" and ")} is installed, so these calls are recorded and measured but not heard.` +
       (res.voice_script ? ` On the box: ${missing.map((s) => `sudo ${res.voice_script} ${s}`).join(" and ")}` : "");
-    $("empty").textContent = res.calls.length ? "" : "No calls yet. Name the output of a repeater near you, or a TETRA carrier, and press Record.";
+    $("empty").textContent = speech ? "" : "No calls yet. Name the output of a repeater near you, or a TETRA carrier, and press Record.";
     list(res.calls, decoders);
   }
 

@@ -1,4 +1,4 @@
-"""`sdrdsp calls`: record clear DMR and TETRA calls and turn them into sound.
+"""`sdrdsp calls`: record clear DMR and TETRA calls and texts, turn calls into sound.
 
     python3 -m sdrdsp calls allowed                          # what may be opened here, and why
     python3 -m sdrdsp calls live rtlsdr --freq 438.5125M     # record with a radio
@@ -10,7 +10,7 @@
     python3 -m sdrdsp calls switch on --who HB9XYZ --reason "our own network"    # as root
     python3 -m sdrdsp calls demo                             # self-test, no radio needed
 
-A call that is encrypted is never kept. On the amateur bands nothing else is needed.
+A call or text that is encrypted is never kept. On the amateur bands nothing else is needed.
 Elsewhere the box must have been opened, by its administrator for good or in test
 mode for some hours (docs/clear-traffic.md). Sound needs a voice decoder, which
 scripts/13-voice-codecs.sh builds on the box.
@@ -33,7 +33,7 @@ MAX_RECORDING_S = 600.0
 def add_parser(sub) -> None:
     p = sub.add_parser(
         "calls",
-        help="record clear DMR and TETRA calls and turn them into sound",
+        help="record clear DMR and TETRA calls and texts, turn calls into sound",
         description=__doc__,
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
@@ -52,7 +52,7 @@ def add_parser(sub) -> None:
     lv.add_argument(
         "--leased", action="store_true", help="sdrbox started this and holds the radio's lease"
     )
-    rd = actions.add_parser("read", help="find the calls in a recording")
+    rd = actions.add_parser("read", help="find the calls and texts in a recording")
     rd.add_argument("recording", help="SigMF .sigmf-meta")
     for q in (lv, rd):
         q.add_argument(
@@ -62,13 +62,13 @@ def add_parser(sub) -> None:
             help="a DMR channel, or tetra:420.1125M for a TETRA carrier; up to 16, TETRA counts double",
         )
         q.add_argument("--no-sound", action="store_true", help="keep the speech code, make no WAV")
-    ls = actions.add_parser("list", help="the calls that are kept, the newest first")
+    ls = actions.add_parser("list", help="the calls and texts that are kept, the newest first")
     ls.add_argument("--limit", type=int, default=200)
     ls.add_argument("--allowed", action="store_true", help="and what `calls allowed` says")
     sd = actions.add_parser("sound", help="make the WAV file of a call")
     sd.add_argument("id", help="a call as `calls list` names it")
     sd.add_argument("--here", action="store_true", help=argparse.SUPPRESS)  # the helper process
-    rm = actions.add_parser("delete", help="delete calls")
+    rm = actions.add_parser("delete", help="delete calls and texts")
     rm.add_argument("id", nargs="+")
     ts = actions.add_parser("test", help="test mode: open other channels for some hours")
     ts.add_argument("to", choices=["start", "stop"])

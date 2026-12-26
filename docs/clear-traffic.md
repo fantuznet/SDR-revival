@@ -1,9 +1,9 @@
-# Recording clear calls
+# Recording clear calls and text messages
 
 Some digital radio networks are not encrypted: amateur repeaters, many company networks,
 and emergency networks that fall back to clear operation when something breaks. The box
 can record the calls of DMR channels and TETRA carriers, measure how cleanly they came in,
-and turn them into sound. This page says what it keeps, what it never keeps, and who may
+and turn them into sound. It also keeps the text messages that these radios send. This page says what it keeps, what it never keeps, and who may
 switch it on.
 
 Two uses are meant: checking the quality of a link, and listening on a network whose
@@ -22,31 +22,45 @@ operator agreed, or where an authority asked for it.
 | | |
 | --- | --- |
 | Kept | The speech of a clear DMR or TETRA call as it was received, its frequency, time slot, colour code, time and length, and the share of wrong bits |
+| Kept | The text of a clear message, with its frequency, time slot, colour code and time. Which kinds of message: [below](#which-text-messages) |
 | Never kept | Anything of an encrypted call. One sign of encryption anywhere in a call throws the whole call away, also what was already read |
 | Not kept | Speech that nothing confirmed as clear, for example when the end of a DMR call was lost, or when the message that set up a TETRA call was not heard |
-| Not read | Radio numbers, talkgroup numbers and talker names. The program steps over them |
+| Not opened | All other data: positions, registrations, telemetry, files, and texts in a form the box does not know. They are counted |
+| Not read | Radio numbers, talkgroup numbers and talker names. The program steps over them, so a text has no sender and no receiver |
 
 There is no decryption in the box and no way to give it a key. The
 [network monitors](network-watch.md) stay as they are: they never open what a network
 carries. Recording is a job of its own.
-
-Data such as text messages is not recorded yet.
 
 ### How a clear call is told from an encrypted one
 
 Encrypted speech looks like any other speech bits, so the box reads what the network says
 about it. Without an answer the call is not kept.
 
-| | Says "clear" | Throws the call away |
+| | Says "clear" | Throws the call or text away |
 | --- | --- | --- |
 | DMR | The link control at the start, in the middle and at the end of a call | An encryption flag or an encryption header anywhere in it |
 | TETRA, on the air | The message that sent the radios to this time slot came in the clear, or the cell offers no encryption at all | An encrypted message to this call |
 | TETRA, from radio to radio | The set-up of the call, or the message that lets somebody talk. It is asked again for everybody who talks | The same messages with the flag set, or the blocks with which encrypting radios keep in step, up to four in a second |
+| DMR text | The packet that holds it: the checksum of its address part only fits when it is clear. Short data has no such part, there the text itself must be writing in the alphabet that its header names | A second header, with which radios announce encryption, or the flag for a protected message |
+| TETRA text | It came in the clear on the air, and its number says that it is plain text | An encrypted message, or a number that stands for text encrypted from radio to radio |
 
 In TETRA the first of these messages comes on the control channel of the cell, which is often
 another carrier. Name that one too when you record a carrier that only carries calls. Its calls
 are otherwise counted as "not confirmed". Radios that talk without a base station (TETRA direct
 mode) are not recorded.
+
+### Which text messages
+
+| | Read | Left closed |
+| --- | --- | --- |
+| DMR | The text services of Motorola and of Vertex Standard radios, the one of the standard (ETSI TS 102 361-3), short data with the alphabet in its header, and the short messages of a trunked network's control channel. With all three block rates, confirmed or not | Texts of other makers in packets of their own, and any alphabet but 7-bit, ISO 8859, UTF-8 and UTF-16 |
+| TETRA | Plain text and text that is shown at once, with and without the header for confirmations (ETSI EN 300 392-2, 29.5.3), in the alphabets of ISO 8859, the DOS code pages and UTF-16. Whole or in pieces | The packed 7-bit alphabet, and long texts that are sent as several messages |
+
+A text must also look like one: at least one letter or digit, no control codes, letters of
+at most one script from outside Europe, and no more than 1,024 characters. One that arrives
+with an error in it is not kept, because its checksum fails. The same text within 30 seconds
+is kept once, for radios repeat a message that nobody confirms.
 
 ## Three ways to a yes
 
@@ -97,21 +111,22 @@ sdrdsp calls demo                                # self-test on made-up channels
 ```
 
 One radio stays on one slice of the band and follows up to 16 channels in it without a
-gap. A TETRA carrier has four time slots and counts as two channels. Encrypted calls are
-counted, nothing more.
+gap. A TETRA carrier has four time slots and counts as two channels. Encrypted calls and
+messages are counted, nothing more.
 
 ### From the dashboard
 
-![The Clear calls panel: test mode is on, one radio records two channels, seven kept calls with their quality (made-up calls)](img/clear-traffic.png)
+![The Clear calls panel: test mode is on, one radio records two channels, seven kept calls with their quality, and three text messages below them (all made up)](img/clear-traffic.png)
 
 The **Clear calls** panel is on the Decoders page. Choose a radio and the system, name the
 channels and press **Record**. For both systems at once write `dmr:` or `tetra:` before a
 frequency. While test mode or the permanent switch is on, a coloured line at the top
 says so, with who answers for it, why and until when. The list shows how clean each call was,
-and **Play** makes the sound when it is first asked for.
+and **Play** makes the sound when it is first asked for. **Text messages** are listed below
+the calls, and a line per channel says how many data messages were not opened.
 
-Test mode, and playing calls from outside the amateur bands, need a dashboard with a
-[login](dashboard.md#login-token). The permanent switch is shown and cannot be changed there.
+Test mode, playing calls from outside the amateur bands, and reading texts from there need a
+dashboard with a [login](dashboard.md#login-token). The permanent switch is shown and cannot be changed there.
 
 A station in the stations file does the same as **Record**, also after a restart of the box:
 
@@ -121,7 +136,7 @@ calls-repeater: {device: nesdr, run: sdrdsp, command: calls, channels: [438.5125
 
 | API | |
 | --- | --- |
-| `GET /api/calls` | what is open, the radios, what records now, and the newest calls |
+| `GET /api/calls` | what is open, the radios, what records now, and the newest calls and texts (`"kind": "text"`). A text from outside the amateur bands is `null` on a dashboard without a login |
 | `POST /api/calls/start` with `{"device": "nesdr", "channels": "438.5125M, tetra:438.9M"}` | record |
 | `POST /api/calls/test` with `{"who": "...", "reason": "...", "hours": 2, "channels": "451.2125M"}` | start test mode |
 | `POST /api/calls/test/stop` | end it |
@@ -129,20 +144,21 @@ calls-repeater: {device: nesdr, run: sdrdsp, command: calls, channels: [438.5125
 | `POST /api/calls/delete` with `{"ids": ["DAY/NAME"]}` | delete calls |
 
 The health panel says which switch is on. A recorded call is also a line in the message log:
-its frequency and length, nothing of what was said.
+its frequency and length, nothing of what was said. For a text message it is only the
+frequency and the time: the text stays in its file, and is gone when that is deleted.
 
 A call becomes two files in `calls/` of the data folder, and a third one with a voice
-decoder:
+decoder. A text message is the `.json` file alone:
 
 | File | Content |
 | --- | --- |
-| `.json` | when, where, how long, how clean, and why it was allowed |
+| `.json` | when, where, how long, how clean, and why it was allowed. For a text message: when, where, the text, how it was packed, and why it was allowed |
 | `.dmr` | the speech code as received, 28 bytes for each 60 ms |
 | `.tetra` | the same for TETRA, 37 bytes for each 60 ms |
 | `.wav` | the sound, 8 kHz |
 
-Calls are deleted when their time is over, and the oldest ones when the folder holds more
-than 2 GB or 20,000 calls. This is a clean-up of its own: `sdrbox recordings` does not list
+Calls and texts are deleted when their time is over, and the oldest ones when the folder
+holds more than 2 GB or 20,000 of them. This is a clean-up of its own: `sdrbox recordings` does not list
 or delete them.
 
 ### How clean a call was
@@ -156,8 +172,8 @@ bits of each 20 ms in DMR, 330 of each 60 ms in TETRA. It needs no voice decoder
 | 0.05 | the limit at which makers state the sensitivity of a DMR radio (5 % wrong bits) |
 | about 0.14 (DMR) or 0.12 (TETRA) | bits at random: there was only noise |
 
-In TETRA a checksum covers the bits that matter most. It fits in 96 % of the slots with 5 % wrong bits and in 59 % with 10 % (measured on made-up
-signals). A call where it fits in less than a quarter of them is not kept.
+In TETRA a checksum covers the bits that matter most. It fits in 96 % of the slots with 5 %
+wrong bits and in 59 % with 10 % (measured on made-up signals). A call where it fits in less than a quarter of them is not kept.
 
 `missed_s` is how much of the call was not heard at all. With a voice decoder, `bad_frames`
 counts the frames that it had to repeat or mute.
@@ -190,10 +206,13 @@ makes the sound later.
 | --- | --- | --- |
 | Made-up signals | Every speech bit of the clear calls comes out as it was sent, with several channels in one slice and with mobile radios that send without a repeater. Nothing of an encrypted call is kept, also when its beginning was not heard. The sound has the pitch that was sent | The same, with calls that another carrier sets up, radios whose clock is 5 kHz off, lost samples and somebody who joins late. Nothing is kept of a call that is encrypted on the air or from end to end, also when the network's messages call it clear, or of one that nobody calls clear |
 | A real signal | The off-air sample in DSDcc's source package (20 seconds of FM audio, turned back into IQ): 19.6 s of speech without a missed burst, 0.1 % wrong bits, 2 of 978 frames without sound | None yet |
-| Other programs | [dsd-fme](https://github.com/lwvmobile/dsd-fme) finds the same 978 frames in that sample, and reads 934 of them bit for bit the same | [osmo-tetra](https://osmocom.org/projects/tetra/wiki) finds the same speech slots in a made-up carrier. A made-up voice through ETSI's own speech and channel coder comes out of the recorder bit for bit, and sounds as if ETSI's decoder had been given the code directly |
+| Text messages, made up | Every kind of the table above comes back letter for letter, also with one wrong bit in 80 (one in 440 where the blocks carry more data and less protection). Nothing is kept of encrypted ones, announced or not, of positions, or of a message with a missing block | The same, in Latin, Cyrillic and Japanese, whole and in pieces. Nothing is kept of encrypted ones |
+| Text messages, other programs | dsd-fme accepts the checksum of the same packets and shows the same text, for four kinds. In the fifth, which corrects no errors, those of its blocks that it finds good are the same | osmo-tetra puts the pieces together and names them short data. What it hands out are the same bits. It does not read the text itself |
+| Other programs, speech | [dsd-fme](https://github.com/lwvmobile/dsd-fme) finds the same 978 frames in that sample, and reads 934 of them bit for bit the same | [osmo-tetra](https://osmocom.org/projects/tetra/wiki) finds the same speech slots in a made-up carrier. A made-up voice through ETSI's own speech and channel coder comes out of the recorder bit for bit, and sounds as if ETSI's decoder had been given the code directly |
 | With the box's own radios | Not done yet: [#441](https://github.com/fantuznet/SDR-revival/issues/441) | Not done yet: [#443](https://github.com/fantuznet/SDR-revival/issues/443) |
 
-CI repeats the first and the third line, and the DMR sample, on Debian and Ubuntu
+No text message from the air has been read yet: both issues ask for one. CI repeats
+everything on made-up signals, the comparisons and the DMR sample, on Debian and Ubuntu
 (`scripts/ci/voice-codecs.sh`, `scripts/ci/tetra-reference.sh`).
 
 ## Compared with other programs
@@ -204,4 +223,4 @@ CI repeats the first and the third line, and the DMR sample, on Debian and Ubunt
 | [SDRTrunk](https://github.com/DSheirer/sdrtrunk) | Many channels on several radios, DMR and TETRA among them, plays and records calls | A desktop program. Its AMBE decoder (JMBE) is also built by the user, for the same reason as here |
 | [DSDcc](https://github.com/f4exb/dsdcc) | One channel from FM audio, used by SDRangel | Sound through mbelib or an AMBE chip |
 | [OpenWebRX+](openwebrx-devices.md) | One channel, live in the browser | Needs an AMBE chip or a codec server for DMR speech |
-| [osmo-tetra](https://osmocom.org/projects/tetra/wiki), telive | One TETRA carrier per receiver. Speech through ETSI's decoder, built by the user as here | Shows subscriber numbers and messages, recent versions can take keys |
+| [osmo-tetra](https://osmocom.org/projects/tetra/wiki), telive | One TETRA carrier per receiver. Speech through ETSI's decoder, built by the user as here | Shows subscriber numbers and messages, recent versions can take keys. The fork osmo-tetra-sq5bpf also reads texts. We read its source for comparison and did not run it |

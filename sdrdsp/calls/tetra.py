@@ -27,7 +27,8 @@ import numpy as np
 
 from ..tetra import coding, mac, phy
 from ..tetra.receiver import find_slots
-from . import tchs, words
+from . import sds, tchs, words
+from .texts import Text
 
 RATE = 48_000
 WORK_RATE = 144_000
@@ -162,6 +163,7 @@ class _Slot:
     def __init__(self, channel: Channel, number: int):
         self.channel, self.number = channel, number
         self.listener = words.Listener()
+        self.messages = sds.Messages()
         self.stats = {"encrypted": 0, "unconfirmed": 0}
         self.marker: int | None = None
         self.since = 0.0  # when the marker was first seen
@@ -224,7 +226,7 @@ class _Slot:
         else:
             self.said = now
 
-    def push(self, s: _Read) -> Iterator[Call]:
+    def push(self, s: _Read) -> Iterator[Call | Text]:
         """The next occurrence of this timeslot."""
         spoken = None
         if s.number // 4 % FRAMES != SPOKEN:  # not the frame for signalling
@@ -232,6 +234,10 @@ class _Slot:
             if s.use is not None and s.use >= 4 and s.speech is not None:
                 spoken = SPOKEN * (s.number // 4 // FRAMES) + s.number // 4 % FRAMES
         for bits in s.signals:
+            for text in self.messages.texts(s.number, bits, s.time):
+                yield Text(
+                    s.time, str(self.number), self.channel.colour, "trunked", text, "SDS", "tetra"
+                )
             for word in self.listener.block(bits, s.kind == "p" and (s.use or 0) >= 4):
                 self.channel.assigned.hear(word, self.channel.hz, s.time)
                 yield from self._heard(word, s.time)
@@ -337,7 +343,7 @@ class Channel:
     def colour(self) -> int | None:
         return self.identity[2] if self.identity else None
 
-    def push(self, iq: np.ndarray) -> Iterator[Call]:
+    def push(self, iq: np.ndarray) -> Iterator[Call | Text]:
         self.iq = np.concatenate([self.iq, iq.astype(np.complex64, copy=False)])
         step, window = STEP_SLOTS * SLOT, (STEP_SLOTS + 2 * MARGIN_SLOTS) * SLOT
         while len(self.iq) >= window:
@@ -345,14 +351,15 @@ class Channel:
             self.iq = self.iq[step:]
             self.at += step
 
-    def gap(self) -> Iterator[Call]:
+    def gap(self) -> Iterator[Call | Text]:
         """Samples were lost: what is under way ends here."""
         yield from self.end()
         self.anchor, self.numbered = None, False
         for slot in self.slots:
             slot.listener, slot.marker, slot.broken = words.Listener(), None, self.now
+            slot.messages.pending.clear()
 
-    def end(self) -> Iterator[Call]:
+    def end(self) -> Iterator[Call | Text]:
         """The stream is over."""
         if len(self.iq) >= 3 * SLOT:
             yield from self._window(self.iq, len(self.iq) / RATE)
@@ -362,11 +369,12 @@ class Channel:
             yield from slot._over(self.now)
 
     def stats(self) -> dict:
-        return {key: sum(s.stats[key] for s in self.slots) for key in self.slots[0].stats}
+        each = [s.stats | {"closed_data": s.messages.left_closed} for s in self.slots]
+        return {key: sum(s[key] for s in each) for key in each[0]}
 
     # -- one window --------------------------------------------------------------------------
 
-    def _window(self, iq: np.ndarray, seconds: float) -> Iterator[Call]:
+    def _window(self, iq: np.ndarray, seconds: float) -> Iterator[Call | Text]:
         """Read the slots that begin in the `seconds` after the first margin."""
         begin = self.at / RATE
         found = self._demodulate(iq, begin, seconds)

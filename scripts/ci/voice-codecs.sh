@@ -5,7 +5,8 @@
 #   the tests that need a decoder run with it (tests/test_calls.py);
 #   dsd-fme, built from a pinned commit with the same decoder, must read the
 #   same speech frames as sdrdsp, from a made-up signal and from the off-air
-#   sample in DSDcc's source package.
+#   sample in DSDcc's source package, and the same made-up text messages
+#   (tests/test_calls_texts.py).
 # Of the sample only counts are printed. No sound of it is kept.
 # Run as root in a debian:trixie or ubuntu:26.04 container.
 set -euo pipefail
@@ -64,10 +65,11 @@ if ! {
 fi
 export DSD_FME_VOICE="$tmp/build/dsd-fme"
 
-out=$(python3 -m pytest -q -p no:cacheprovider tests/test_calls.py -rsP 2>&1) || {
+out=$(python3 -m pytest -q -p no:cacheprovider tests/test_calls.py \
+  tests/test_calls_texts.py -k "not osmo_tetra" -rsP 2>&1) || {
   echo "$out"
   exit 1
 }
-grep -E "frames|passed|skipped" <<<"$out"
+grep -E "frames|texts|text messages|passed|skipped" <<<"$out"
 # A skip would mean that a decoder or the sample was not found.
 if grep -q "skipped" <<<"$out"; then exit 1; fi

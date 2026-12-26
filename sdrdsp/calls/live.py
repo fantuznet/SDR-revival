@@ -1,7 +1,7 @@
-"""Record the clear calls of some DMR and TETRA channels with one radio, without a gap.
+"""Record the clear calls and texts of some DMR and TETRA channels with one radio.
 
 The network monitor looks at a band in blocks and leaves out what it has no time for.
-Speech cannot be read that way, so this job stays on one slice, cuts up to
+Speech cannot be read that way, so this job stays on one slice without a gap, cuts up to
 MAX_CHANNELS channels out of it, and follows each from burst to burst. A TETRA
 carrier is four times as fast as a DMR channel and counts as two.
 
@@ -261,9 +261,11 @@ class Recorder:
             return
         about = store.keep(self.folder, call, hz, began, grant)
         self.totals["kept"] += 1
-        line = {k: about[k] for k in about.keys() - {"allowed", "until", "version"}}
+        # A text stays in the folder: the box's message log keeps this line for longer, and
+        # shows it to everybody who sees the dashboard.
+        line = {k: about[k] for k in about.keys() - {"allowed", "until", "version", "text"}}
         line = {"event": "call", **line, "allowed": grant.kind}
-        if self.sounds and sound.installed(call.system):
+        if self.sounds and about["kind"] == "speech" and sound.installed(call.system):
             self.sounds.add(line)
         else:
             self.emit(line)
@@ -282,6 +284,7 @@ class Recorder:
                         "speech_s": round(c.bursts["speech"] * store.PIECE_S, 1),
                         "encrypted": s["encrypted"],
                         "unconfirmed": s["unconfirmed"],
+                        "closed_data": s["closed_data"],
                     }
                     for system, hz, c, s in zip(
                         self.systems, self.names, self.channels, stats, strict=True

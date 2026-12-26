@@ -57,8 +57,9 @@ the fields above are taken out, and the rest is dropped. No result, log,
 stored message or API answer contains them. There is **no decryption**
 in the box, and a test fails if speech or decryption functions appear in `sdrdsp/dmr/`.
 
-Recording the speech of clear calls is a separate job with its own permission,
-`sdrdsp calls`: see [clear-traffic.md](clear-traffic.md). This monitor does not use it.
+Recording the speech and text messages of clear traffic is a separate job with its own
+permission, `sdrdsp calls`: see [clear-traffic.md](clear-traffic.md). This monitor does not
+use it.
 
 Telecommunications secrecy: company radio is not meant for the public and
 its content is protected in Switzerland and France. The dashboard panel

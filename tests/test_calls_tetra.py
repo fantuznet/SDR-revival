@@ -84,7 +84,7 @@ def test_every_bit_whatever_the_pieces(piece):
     assert [(c.slot, c.bursts) for c in calls] == [(str(t.slot), _bursts(t)) for t in talks]
     assert all((c.colour_code, c.error_rate, c.missed, c.more) == (1, 0, 0, False) for c in calls)
     assert calls[0].seconds == 1.8 and abs(calls[0].start - 33 * 4 * tetra.SLOT_S) < 0.1
-    assert reader.stats() == {"encrypted": 0, "unconfirmed": 0}
+    assert reader.stats() == {"encrypted": 0, "unconfirmed": 0, "closed_data": 0}
     assert reader.identity == (901, 9999, 1) and not reader.no_encryption
 
 
@@ -114,7 +114,7 @@ ENCRYPTED = {
 def test_an_encrypted_call_is_thrown_away(how, encryption):
     """Also in a cell that says it offers no encryption."""
     calls, reader = _calls([_talk(40, **ENCRYPTED[how])], encryption=encryption)
-    assert calls == [] and reader.stats() == {"encrypted": 1, "unconfirmed": 0}
+    assert calls == [] and reader.stats() == {"encrypted": 1, "unconfirmed": 0, "closed_data": 0}
     assert not any(s.records for s in reader.slots)
 
 
@@ -127,7 +127,7 @@ UNKNOWN = {
 @pytest.mark.parametrize("why", UNKNOWN)
 def test_a_call_that_nobody_calls_clear_is_not_kept(why):
     calls, reader = _calls([_talk(40, **UNKNOWN[why])])
-    assert calls == [] and reader.stats() == {"encrypted": 0, "unconfirmed": 1}
+    assert calls == [] and reader.stats() == {"encrypted": 0, "unconfirmed": 1, "closed_data": 0}
 
 
 def test_a_cell_without_encryption():
@@ -157,7 +157,7 @@ def test_each_who_talks_is_asked_again():
     )
     calls, reader = _calls([first, second, third], 9.0)
     assert [c.bursts for c in calls] == [_bursts(first), _bursts(third)]
-    assert reader.stats() == {"encrypted": 1, "unconfirmed": 0}
+    assert reader.stats() == {"encrypted": 1, "unconfirmed": 0, "closed_data": 0}
 
 
 def test_nothing_is_carried_over_a_gap():
