@@ -93,6 +93,52 @@ def test_a_loss_nobody_reports_is_seen_by_the_clock():
     assert 12 < loss.first <= 24 and "did not report it" in loss.text()
 
 
+@pytest.mark.parametrize(("every", "minutes"), [(1, 1), (3, 3)])
+def test_small_losses_that_nobody_reports_add_up(every, minutes):
+    """One buffer of an Airspy each second: 0.65 % for ever, and never 50 ms at once."""
+    loss = Loss(RATE)
+    s = Stream(loss, ppm=100)
+    s.run(20, late=0.02)
+    assert not loss.any
+    for _ in range(minutes * 60 // every):
+        s.lose(0.0065, told=False)
+        s.run(every, late=0.02)
+    s.run(10, late=0.02)
+    lost = 0.0065 * minutes * 60 // every
+    assert loss.overflows == 0 and lost - 0.12 < loss.lost_s < s.gone + 0.05
+    assert "did not report it" in loss.text()
+
+
+@pytest.mark.parametrize("ppm", [-700, -200, 200, 700])
+def test_a_clock_that_is_off_never_adds_up_to_a_loss(ppm):
+    """200 ppm of a crystal, and 500 ppm while the system sets its own clock right."""
+    loss = Loss(RATE)
+    s = Stream(loss, ppm=ppm)
+    s.run(3 * 3600, late=0.03, step=0.2)
+    assert not loss.any and loss.lost_s == 0
+
+
+def test_a_computer_that_gets_busier_bit_by_bit_and_calm_again_lost_nothing():
+    loss = Loss(RATE)
+    s = Stream(loss)
+    s.run(20)
+    for behind in (0.03, 0.06, 0.09, 0.06, 0.03, 0.0):
+        s.gone = behind
+        s.run(5)
+    s.run(20)
+    assert loss.lost_s < 0.001 and not loss.any
+
+
+def test_a_large_loss_is_not_counted_twice():
+    loss = Loss(RATE)
+    s = Stream(loss)
+    for told in (True, False, True):
+        s.run(30, late=0.01)
+        s.lose(0.2, told=told)
+    s.run(60, late=0.01)
+    assert loss.overflows == 2 and loss.lost_s == pytest.approx(0.6, abs=0.03)
+
+
 def test_a_reader_that_was_late_and_catches_up_lost_nothing():
     loss = Loss(RATE)
     s = Stream(loss)

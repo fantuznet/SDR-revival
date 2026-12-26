@@ -15,7 +15,8 @@ The delay between the radio and the reader goes up and down with every buffer,
 and a program that was late catches up. So the clock looks at the shortest
 delay of each few seconds, and of the time behind each overflow: only a loss
 raises that for good. An ordinary crystal error (100 ppm, half a millisecond in
-five seconds) stays far below the limit.
+five seconds) stays far below the limit. Losses too short for one look add up:
+the delay since the start counts too, once it grows faster than any clock is off.
 
 Nothing here is called per block of samples, except for the blocks that say
 something was lost, and for a short capture that must be whole (Whole).
@@ -38,6 +39,8 @@ MAX_ERRORS = 100  # stream errors in a row, without a sample between them: the r
 WINDOW_S = 5.0  # the shortest delay of this long is compared with the one before
 WINDOW_LOOKS = 20  # and of at least so many looks
 LEAST_S = 0.05  # a longer delay counts as a loss of its own from here
+CREEP = 1e-3  # and one that adds up, beyond what clocks do: 200 ppm of the radio, and 500 ppm
+# while the system sets its clock right. One buffer of 6.5 ms in 6.5 s is as much
 BLOCK = 131072  # samples in one buffer of SoapyRTLSDR and SoapyHackRF, the largest of the four
 SAY_S = 10.0  # one line on stderr at most this often
 
@@ -63,7 +66,7 @@ class Loss:
     """What one stream lost since it started. Times are seconds since then."""
 
     __slots__ = (
-        "_base", "_least", "_looks", "_low", "_settled", "_told", "_until",
+        "_base", "_least", "_looks", "_low", "_settled", "_since", "_told", "_until",
         "first", "last", "overflows", "rate",
     )  # fmt: skip
 
@@ -78,6 +81,7 @@ class Loss:
         self._settled = 0.0
         self._base: float | None = None  # the shortest delay before
         self._told = False  # an overflow began this stretch
+        self._since: tuple[float, float] | None = None  # when it began to add up, and from where
         self._stretch(0.0)
 
     @property
@@ -110,8 +114,18 @@ class Loss:
         later = self._low - self._base if self._base is not None else 0.0
         if later > self._least and not self._told:
             self._at(t)
+        if self._since is None:
+            self._since = (t, self._low)
+        began, low = self._since
         if self._told or abs(later) > self._least:
             self._settled = max(0.0, self._settled + later)
+            self._since = (began, low + later)
+        creep = self._low - self._since[1]
+        if abs(creep) > self._least + CREEP * (t - began):
+            self._settled = max(0.0, self._settled + creep)
+            self._since = (t, self._low)
+            if creep > 0:
+                self._at(t)
         if self._settled < 0.001 and not self.overflows:
             self.first = self.last = None  # it was only late, and has caught up
         self._base, self._told = self._low, False
