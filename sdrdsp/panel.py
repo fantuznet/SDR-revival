@@ -583,9 +583,15 @@ def _reception_dem(a):
 
 
 def _reception_need_ground(dem, folder, lat: float, lon: float) -> None:
+    from .propagation.cli import box_tiles_out_of_reach
+
     if folder is None:
         return
     if dem.path_for(math.floor(lat), math.floor(lon) if lon != 180 else -180) is None:
+        if box_tiles_out_of_reach(folder):
+            raise PanelError(
+                "The terrain tiles of this box belong to its service. Run the same command with sudo."
+            )
         raise PanelError(
             "No terrain tiles for this place. Open Spectrum & RF → RF map → Terrain tiles, "
             "select the 50 km survey area and download the missing tiles."

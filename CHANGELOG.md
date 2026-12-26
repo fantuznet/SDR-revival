@@ -210,6 +210,11 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 ### Fixed
 
+- **3D reception map, from the first look at a real box.** `sdrbox reception --height`,
+  `--at` and `--spots` without `sudo` said that the terrain tiles were missing, although
+  the box had them; they ask for `sudo` now. A direction with weak signals from far enough
+  no longer reads "reaches 85 km where 72 km is possible"
+  ([#274](https://github.com/fantuznet/SDR-revival/issues/274)).
 - **Boot test of the arm64 live images:** installing Ubuntu in emulation no longer
   stops after 15 minutes without a word. The test sets the limit and the image
   says on the console when it is over

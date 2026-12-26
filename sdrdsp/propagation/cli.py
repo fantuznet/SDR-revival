@@ -34,14 +34,30 @@ def _print(obj) -> None:
     print(json.dumps(rounded(obj), indent=2, ensure_ascii=False))
 
 
+BOX = Path("/var/lib/sdrbox")
+
+
 def dem_dir() -> Path:
     env = os.environ.get("SDRDSP_DEM")
     if env:
         return Path(env)
-    box = Path("/var/lib/sdrbox")
-    if box.is_dir() and os.access(box, os.W_OK):
-        return box / "dem"
+    if BOX.is_dir() and os.access(BOX, os.W_OK):
+        return BOX / "dem"
+    return own_cache()
+
+
+def own_cache() -> Path:
     return Path.home() / ".cache" / "sdrdsp" / "dem"
+
+
+def box_tiles_out_of_reach(folder: Path) -> bool:
+    """The box has terrain, but this user cannot use it, so dem_dir chose their own cache."""
+    box = BOX / "dem"
+    try:
+        there = (box / demmod.MANAGED).is_dir() or any(box.glob("*.tif"))
+    except OSError:
+        return False
+    return there and folder == own_cache() and not os.access(BOX, os.W_OK)
 
 
 def _dem(args):
