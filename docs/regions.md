@@ -252,6 +252,13 @@ The value follows the country in `sdrdsp rx` and `multi`, in stations with
 and leaves OpenWebRX+'s own 50 µs alone elsewhere. Without a country it is
 50 µs. Until this was added, `sdrdsp rx` used 75 µs everywhere.
 
+A station takes the value when it starts. If you change `regions:` or `licence:`
+while a `mode: wbfm` station plays, it keeps the old treble until its next start:
+stop and start it, or restart sdrbox. `sdrbox setup` names the stations that this
+concerns, and so does the dashboard when it reads the changed file, which it does
+when you save a station there. A `multi` station reads the country itself when it
+starts, and nothing names it. A station with its own `deemphasis:` keeps that.
+
 Measured on a made-up station that sends with 50 µs, 10 kHz against 400 Hz:
 4.5 dB too little treble with 75 µs, 1.2 dB with 50 µs. The 1.2 dB are GNU
 Radio's filter, which falls a little early at 48 kHz.

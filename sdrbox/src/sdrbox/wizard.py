@@ -49,8 +49,8 @@ from typing import Any
 import yaml
 
 from . import board as boards
+from . import commands, regions
 from . import config as cfg
-from . import regions
 from .inventory import (
     LOCAL_DRIVERS,
     MAX_EXTRA_DRIVERS,
@@ -1037,7 +1037,24 @@ def _new_file(
         if stay := [n for n in stay if n in old.conf.stations]:
             p.notes.append(f"APRS is on {now / 1e6:.3f} MHz here; {_names('station', stay)} stays "
                            f"on {before / 1e6:.3f} MHz until you change it")  # fmt: skip
+    p.notes += _treble(old.conf, conf)
     return p, text, conf
+
+
+def _treble(old: cfg.Config, new: cfg.Config) -> list[str]:
+    """What another country changes for the FM stations that were in the file before."""
+    was, now = (regions.receiving(cfg.with_location(c))["deemphasis_us"] for c in (old, new))
+    if was == now:
+        return []
+    out = []
+    known = [st for name, st in new.stations.items() if name in old.stations]
+    if names := [st.name for st in known if commands.countrys_treble(st)]:
+        out.append(f"broadcast FM has the treble for {now} µs here, not {was}: "
+                   f"{_names('station', names)} from the next start on")  # fmt: skip
+    if names := [st.name for st in known if st.extra.get("deemphasis", now) != now]:
+        out.append(f"broadcast FM has the treble for {now} µs here: {_names('station', names)} "
+                   "with a `deemphasis:` of its own until you change it")  # fmt: skip
+    return out
 
 
 def run_setup(

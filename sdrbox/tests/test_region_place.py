@@ -176,6 +176,41 @@ def test_regions_in_the_file_count_at_once_for_the_bands(world):
     assert "pmr446" not in bridge.bridge.profiles and "pmr446" in bridge.bridge.elsewhere
 
 
+def fm_box():
+    def station(device, **more):
+        return {"device": device, "run": "sdrdsp", "command": "rx", "freq": "98M", **more}
+
+    raw = {
+        "devices": {n: {"match": {"driver": n}} for n in ("airspy", "hackrf", "bladerf", "rtlsdr")},
+        "stations": {
+            "fm": station("airspy", mode="wbfm"),
+            "own": station("hackrf", mode="wbfm", deemphasis=50),
+            "voice": station("bladerf", mode="nbfm"),
+            "idle": station("rtlsdr", mode="wbfm"),
+        },
+    }
+    m = running(raw)
+    for name in ("fm", "own", "voice"):
+        m.start_station(name)
+    return m, raw
+
+
+def test_a_running_fm_station_that_keeps_its_treble_is_told():
+    """It takes the 50 or 75 µs of the country when it starts, and nothing said so."""
+    m, raw = fm_box()
+    try:
+        job = m.supervisor.get("fm")
+        assert m.reload(cfg.parse({**raw, "regions": ["CH"]})) == {}
+        got = m.reload(cfg.parse({**raw, "regions": ["US"]}))
+        assert got == {"fm": "keeps the treble for 50 µs until its next start, then 75 µs"}
+        assert m.supervisor.get("fm") is job
+        # One that the same edit starts again has the new one at once.
+        raw["stations"]["fm"]["freq"] = "99M"
+        assert m.reload(cfg.parse({**raw, "regions": ["CH"]})) == {"fm": "restarted"}
+    finally:
+        m.shutdown()
+
+
 # -- what an owner has set ---------------------------------------------------------
 
 

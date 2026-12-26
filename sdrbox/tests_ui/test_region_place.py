@@ -44,3 +44,22 @@ def test_the_page_says_whose_frequencies_count(page):
     expect(page.locator("#rm-note b")).to_have_count(0)
     assert [p["lat"] for p in moved] == [35.68, 35.68]
     page.unroute_all(behavior="ignoreErrors")
+
+
+def test_a_saved_station_edit_says_what_a_running_station_keeps(page):
+    keeps = "keeps the treble for 50 µs until its next start, then <b>75</b> µs"
+
+    def save(route):
+        if route.request.method != "PUT":
+            return route.continue_()
+        route.fulfill(json={"backup": None, "results": {"radio": keeps, "ism": "restarted"}})
+
+    page.route("**/api/stations/*", save)
+    log_in(page)
+    row = page.locator("#stations tr", has_text="watch-2m")
+    row.get_by_role("button", name="Edit").click()
+    expect(page.locator("#edit-dlg")).to_be_visible()
+    page.get_by_role("button", name="Save").click()
+    expect(page.locator("#notice")).to_have_text(f"radio {keeps}")
+    expect(page.locator("#notice b")).to_have_count(0)
+    page.unroute_all(behavior="ignoreErrors")

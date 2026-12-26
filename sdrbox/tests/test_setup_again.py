@@ -397,6 +397,19 @@ def test_aprs_that_stays_on_the_old_frequency_is_told(tmp_path):
     assert cfg.load(path).stations["aprs"].freq == 144_390_000
 
 
+def test_the_treble_of_fm_stations_is_told(tmp_path):
+    fm = "{device: nesdr, run: sdrdsp, command: rx, mode: %s, freq: 98.1M, autostart: false%s}"
+    lines = [("fm", "wbfm", ""), ("own", "wbfm", ", deemphasis: 50"), ("voice", "nbfm", "")]
+    text = ONE_STICK + "".join(f"  {n}: {fm % (mode, more)}\n" for n, mode, more in lines)
+    path = write(tmp_path / "stations.yaml", text)
+    said = setup(path, [NESDR], callsign="W1ABC")
+    assert "treble for 75 µs here, not 50: station fm from the next start on" in said
+    assert "treble for 75 µs here: station own with a `deemphasis:` of its own" in said
+    assert not [x for x in said.splitlines() if "treble" in x and "voice" in x]
+    said = setup(path, [NESDR], callsign="K1ABC")  # the same country
+    assert "has the treble" not in said
+
+
 def test_decoders_are_tuned_where_the_position_is(tmp_path, monkeypatch, places):
     """The country is that of the saved position, not of the licence (regions.plan)."""
     own = tmp_path / "location.yaml"
