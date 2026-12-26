@@ -138,19 +138,19 @@ Set `SDRBOX_ROOT` yourself to keep them elsewhere. Without the launchers
 ## What works
 
 CI checks all of this on a Windows runner without radios. With a real one there
-is a single record so far, an RTL-SDR on Windows 11 with a small stick antenna on
-2026-12-26. These worked:
+is a record of one RTL-SDR on Windows 11, on 2026-12-26. These worked:
 
 - the setup program, its update of an older copy, the driver step and **Find radios**;
 - FM reception, and sensors: eight messages in five minutes, 22 to 31 dB over the noise;
 - starting, stopping and switching between the sensor, aircraft, ship and APRS stations;
+- aircraft, with an antenna for 1090 MHz: three times five minutes without a lost sample,
+  with 67 to 87 % of one core of a Ryzen 5 3500U;
 - the live spectrum at 2.4 MS/s for a minute without a gap, and the radio free again
   after it is closed;
 - Ctrl-C in the dashboard's window, also after an APRS station.
 
-Nothing came in on the aircraft station in five minutes at night, and the ship
-and APRS stations ran only briefly. An Airspy, a HackRF and a
-bladeRF have not been tried on Windows
+An aircraft station has not run for an hour yet, and the ship and APRS stations
+ran only briefly. An Airspy, a HackRF and a bladeRF have not been tried on Windows
 ([#336](https://github.com/fantuznet/SDR-revival/issues/336), [docs/bringup.md](bringup.md) applies).
 
 | Part | Windows | Notes |

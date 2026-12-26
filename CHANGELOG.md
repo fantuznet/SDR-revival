@@ -140,8 +140,6 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 ### Fixed
 
-- **A pass that `sdrdsp record` recorded is found and decoded.** The box only looked where
-  the `run: recorder` stations write, so such a schedule for Meteor gave no picture.
 - **Windows: each Python program of the box takes less memory.** OpenBLAS set memory aside
   for every core, though the box's programs use one
   ([#429](https://github.com/fantuznet/SDR-revival/issues/429)).
