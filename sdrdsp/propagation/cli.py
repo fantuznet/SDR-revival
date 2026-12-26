@@ -24,6 +24,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from .. import site
+from ..boxpaths import native
 from ..inventions._common import rounded
 from ..units import parse_hz
 from . import dem as demmod
@@ -38,7 +39,7 @@ def dem_dir() -> Path:
     env = os.environ.get("SDRDSP_DEM")
     if env:
         return Path(env)
-    box = Path("/var/lib/sdrbox")
+    box = native("/var/lib/sdrbox")
     if box.is_dir() and os.access(box, os.W_OK):
         return box / "dem"
     return Path.home() / ".cache" / "sdrdsp" / "dem"

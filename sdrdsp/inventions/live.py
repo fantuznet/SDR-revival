@@ -452,6 +452,7 @@ def iq_blocks(
     align: float = 0.0,
     drop: bool = True,
     clock: Callable[[], float] = time.time,
+    name: str = "invent live",
 ) -> Iterator[tuple[np.ndarray, float, float]]:
     """Blocks of IQ from an open source (sources.SourceInfo): a radio, or in
     tests a SigMF file played through the very same channelizer and collector.
@@ -467,7 +468,7 @@ def iq_blocks(
 
     from ..chains import Channelizer
 
-    tb = gr.top_block("sdrdsp invent live")
+    tb = gr.top_block(f"sdrdsp {name}")
     last, out_rate = src.block, src.sample_rate
     if rate and (rate < src.sample_rate or abs(freq - src.center) > 1):
         ch = Channelizer(src.sample_rate, freq - src.center, rate, rate * 0.4)
@@ -512,7 +513,7 @@ def iq_blocks(
                             q.put_nowait(whole)
                         except queue.Full:  # the analysis is slower than the radio
                             print(
-                                "invent live: analysis too slow, a block was dropped",
+                                f"{name}: analysis too slow, a block was dropped",
                                 file=sys.stderr,
                             )
                     else:

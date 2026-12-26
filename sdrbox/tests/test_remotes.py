@@ -113,6 +113,7 @@ def station(**kw):
 S = commands.Settings(scripts_dir=Path("/opt/box/scripts"), data_dir=Path("/srv/sdr"))
 
 
+@pytest.mark.usefixtures("as_linux")
 @pytest.mark.parametrize(
     "kw",
     [

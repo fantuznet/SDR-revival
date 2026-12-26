@@ -1,6 +1,7 @@
 import asyncio
 import json
 from io import StringIO
+from types import SimpleNamespace
 
 import pytest
 from fastapi.testclient import TestClient
@@ -624,3 +625,88 @@ def test_a_page_lists_its_panels_in_the_order_of_the_guide():
     ]  # fmt: skip
     assert extensions.in_page_order(["clockref.js", "gain.js"]) == ["gain.js", "clockref.js"]
     assert extensions.in_page_order([]) == []
+
+
+# -- serve --open ----------------------------------------------------------------
+
+
+def _open_args(port, **kw):
+    options = {"host": "127.0.0.1", "port": port, "ssl_certfile": None, **kw}
+    return SimpleNamespace(**options)
+
+
+@pytest.fixture
+def page():
+    """A tiny web server; `page.body` is what it says."""
+    import http.server
+    import threading
+
+    class Handler(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            self.send_response(server.status)
+            self.end_headers()
+            self.wfile.write(server.body)
+
+        def log_message(self, *_args):
+            pass
+
+    server = http.server.HTTPServer(("127.0.0.1", 0), Handler)
+    server.body, server.status = b"<title>sdrbox</title>", 200
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    yield server
+    server.shutdown()
+    server.server_close()
+
+
+def test_dashboard_url():
+    from sdrbox.cli import dashboard_url
+
+    assert dashboard_url(_open_args(8080)) == "http://127.0.0.1:8080/"
+    assert dashboard_url(_open_args(80, host="0.0.0.0")) == "http://127.0.0.1:80/"
+    assert dashboard_url(_open_args(1, host="::1")) == "http://[::1]:1/"
+    assert dashboard_url(_open_args(1, host="box", ssl_certfile="x")) == "https://box:1/"
+
+
+def test_open_shows_the_dashboard_that_runs_already(page):
+    from sdrbox import cli
+
+    out, seen = StringIO(), []
+    args = _open_args(page.server_port)
+    assert cli.open_dashboard(args, out, seen.append) is False
+    assert seen == [cli.dashboard_url(args)] and "already" in out.getvalue()
+    page.status = 401  # the login page of a dashboard with a token
+    assert cli.open_dashboard(args, out, seen.append) is False
+
+
+def test_open_waits_until_the_dashboard_answers(page, monkeypatch):
+    import threading
+
+    from sdrbox import cli
+
+    answers = iter([None, None, b"sdrbox"])
+    monkeypatch.setattr(cli, "_answers", lambda _url: next(answers))
+    monkeypatch.setattr(cli.time, "sleep", lambda _s: None)
+    opened = threading.Event()
+    assert cli.open_dashboard(_open_args(1), StringIO(), lambda _url: opened.set()) is True
+    assert opened.wait(10)
+    # Nothing ever answers: no page is opened on an error.
+    monkeypatch.setattr(cli, "_answers", lambda _url: None)
+    cli._open_when_up("http://nowhere/", lambda _url: pytest.fail("opened"), limit_s=0.01)
+
+
+def test_serve_open_starts_no_second_dashboard(page, example_config_path, monkeypatch):
+    import webbrowser
+
+    import uvicorn
+
+    from sdrbox import cli
+
+    monkeypatch.setattr(webbrowser, "open", lambda _url: True)
+    monkeypatch.setattr(uvicorn, "run", lambda *_a, **_k: pytest.fail("started"))
+    args = cli.build_parser().parse_args(
+        [
+            *("--config", str(example_config_path), "--simulate", "demo"),
+            *("serve", "--open", "--port", str(page.server_port)),
+        ]
+    )
+    assert cli.cmd_serve(args, StringIO()) == 0

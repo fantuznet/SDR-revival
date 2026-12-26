@@ -13,6 +13,29 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 ### Added
 
+- **Setup program for Windows.** `sdrbox-windows-x64-<version>-setup.exe` installs SDR
+  box without administrator rights, with Start menu entries, and can start the
+  dashboard when you sign in. A newer one updates it, also while the dashboard
+  runs, and leaves stations and recordings alone; the uninstaller asks before it
+  deletes them. The zip stays for running it without installing. Not signed
+  yet, so Windows warns at the first start
+  ([docs/windows.md](docs/windows.md#install),
+  [#352](https://github.com/fantuznet/SDR-revival/issues/352)).
+- **Radio drivers on Windows without Zadig.** `sdrbox drivers install`, or
+  **Radio drivers** in the Start menu, gives an RTL-SDR or a bladeRF the WinUSB
+  driver that Windows brings along. The dashboard names a radio that still
+  needs it. Checked with a made-up RTL-SDR in Windows' device list and one real
+  one on Windows 11 ([docs/windows.md](docs/windows.md#radio-drivers),
+  [#336](https://github.com/fantuznet/SDR-revival/issues/336)).
+- **Aircraft on Windows.** An ADS-B station works there on all four radios. readsb has
+  no Windows version, so sdrdsp decodes the signals (`sdrdsp adsb`) and the map page,
+  the feed and the receiver comparison show them. Tested on made-up signals against
+  dump1090, not yet on real aircraft ([docs/windows.md](docs/windows.md#aircraft)).
+- **Find radios on Windows.** The dashboard no longer starts with the example's radios.
+  Its button writes first stations for the radios that are plugged in, with the
+  decoders that run on Windows.
+- **`sdrbox serve --open`** shows the dashboard in the browser once it answers, or the
+  one that runs already.
 - **Fleet page: several boxes on one dashboard.** The main PC shows itself and
   every paired sdrbox (Raspberry Pi nodes, another PC): whether it answers,
   health, radios, temperature and load, what each station does and the newest
@@ -174,6 +197,8 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 ### Changed
 
+- **Windows zip: half the size**, 344 MB instead of 713 MB, and about 1 GB unpacked
+  instead of 2.3 GB. Parts of GNU Radio's packages that nothing here uses stay out.
 - **Raspberry Pi image** built on Raspberry Pi OS of 24 December 2026, and the
   USB installer on Debian 13.8.
 - **Live images** find other machines by their `.local` name (`libnss-mdns`).
@@ -222,6 +247,21 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 ### Fixed
 
+- **Windows: a station can be stopped again.** rtl_433 takes the Ctrl-Break that
+  stops a station as "next frequency". It kept the radio, so the station stayed
+  in "stopping" and no other could start, and it went on after Ctrl-C in the dashboard's
+  window. All programs of a station now sit in a Windows job object and end
+  with it. Found with a real RTL-SDR.
+- **Windows: all files are in one folder.** The message and reception databases
+  were in `C:\var\lib\sdrbox`. They move to the data folder at the next start. Space
+  weather, terrain, orbital elements and Linux paths written in the stations file
+  are there too.
+- **Windows: stations can be edited** on the dashboard from the first start. The folder
+  for the backups was missing.
+- **Windows: a radio in use is no longer "not plugged in".** Only one program can open
+  a radio there, so SoapySDR leaves it out. sdrbox now finds it in Windows' device
+  list and says that another program has it. The status page has the free disk space, and
+  no longer complains about a kernel log.
 - **Prometheus example** in [docs/monitoring.md](docs/monitoring.md#prometheus-and-grafana)
   asked the packaged dashboard over plain HTTP, which it does not speak. It now
   uses HTTPS with the box's certificate.
@@ -295,9 +335,13 @@ cut one: [docs/releasing.md](docs/releasing.md).
   whole band, and decodes signals about 12 dB weaker (measured on made-up
   sensors). `rate:` on the station brings the whole band back
   ([docs/architecture.md](docs/architecture.md#which-radio-runs-which-decoder)).
-- **rtl_433 on Windows** cannot read samples from another program. A sensor
-  station on a bladeRF and the live sensor census say so now instead of hearing
-  nothing.
+- **Sensors and ships on Windows, on every radio.** rtl_433 and AIS-catcher read samples
+  from another program as text there and stopped at once. They now get them
+  through a named pipe, so sensors work on a bladeRF, weak sensors on an Airspy
+  or a HackRF, ships on a bladeRF, and the live sensor census. Checked by decoding
+  made-up signals ([docs/windows.md](docs/windows.md#samples-for-the-decoders)).
+- **The Windows launcher** takes `--simulate demo`, as its guide said, and opens the
+  browser when the dashboard is ready instead of before.
 - **WiFi count of the RF map** no longer takes the card's old list for a new one.
   `nmcli` shows the old list without a word when a service asks for a scan. The
   panel now says so, and refuses a list with only the box's own network

@@ -42,7 +42,7 @@
       say((res.queued ? `Found ${res.found.join(", ")}. ` : "") + res.message);
       if (!res.queued) return;
       if (await restarted()) location.reload();
-      else say("The setup did not finish. On the box, journalctl -u sdrbox-firstboot says why.", true);
+      else say(`The setup did not finish. ${res.help}`, true);
     } catch (e) { /* login form shown */ } finally { done(); }
   });
   sdrbox.panels.push({render() {}});

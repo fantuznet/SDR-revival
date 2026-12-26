@@ -67,7 +67,8 @@ builds and checks them with disposable credentials and discards them. Use
 [the local installer instructions](../image/README.md#usb-installer) for a
 personal build.
 
-The portable Windows zip (`sdrbox-windows-x64-X.Y.Z.zip` and its `.sha256`,
+The Windows setup program and zip (`sdrbox-windows-x64-X.Y.Z-setup.exe`,
+`sdrbox-windows-x64-X.Y.Z.zip` and a `.sha256` for each,
 [windows.md](windows.md)) and both Vulkan packages are built and tested by the
 same full-CI run. The release workflow promotes those exact artifacts into the
 private draft instead of rebuilding them. This keeps the tested bytes and the

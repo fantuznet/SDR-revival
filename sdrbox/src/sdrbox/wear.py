@@ -32,10 +32,11 @@ from collections.abc import Callable
 from pathlib import Path
 
 from . import boxconf
+from .paths import native
 from .processio import run_admin as _run
 
-BOX_CONF = Path("/etc/sdr-box.conf")
-DEFAULT_DB = Path("/var/lib/sdrbox/messages.db")
+BOX_CONF = native("/etc/sdr-box.conf")
+DEFAULT_DB = native("/var/lib/sdrbox/messages.db")
 STATE = "state"
 JOURNAL_LINK = Path("/var/log/journal")
 JOURNAL_RUN = Path("/run/sdr-box-journal")

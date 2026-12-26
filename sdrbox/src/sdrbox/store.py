@@ -1102,7 +1102,7 @@ def default_path(config: Any = None, explicit: str | None = None) -> Path:
         return Path(explicit)
     conf = _store_conf(config) if config is not None else {}
     if conf.get("path"):
-        return Path(conf["path"])
+        return native(conf["path"])
     # On an SD card or a live session with a USB data disk plugged in, the
     # database lives on that disk (sdrbox storage, wear.py).
     from . import wear

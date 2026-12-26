@@ -2,8 +2,8 @@
 
 The SDR box runs on five kinds of system: a PC install (Debian 13 or
 Ubuntu 26.04), the live USB images, a system installed from a live USB, the
-Raspberry Pi SD-card images (Raspberry Pi OS or Ubuntu), and the portable
-Windows zip ([windows.md](windows.md)). They all follow **one list**,
+Raspberry Pi SD-card images (Raspberry Pi OS or Ubuntu), and
+Windows ([windows.md](windows.md)). They all follow **one list**,
 [`sdrbox/src/sdrbox/components.txt`](../sdrbox/src/sdrbox/components.txt),
 so a decoder or a toolkit added to the box shows up everywhere it fits, and
 CI fails an image that misses one of its defaults.
@@ -27,7 +27,7 @@ checkout). On a box installed only from the `.deb` files it prints how to
 get the scripts. The platform comes from `/etc/sdr-box-platform` (written by
 the live and Pi image builds), else from the board (`sdrbox board`); set
 `SDRBOX_PLATFORM=pc|live|pi|win` to override it. On Windows the platform is
-`win`, and `sdrbox extras install` explains that the zip is the whole install.
+`win`, and `sdrbox extras install` explains that nothing is added to it afterwards.
 
 ## What each platform installs
 
@@ -39,7 +39,7 @@ the live and Pi image builds), else from the board (`sdrbox board`); set
 | --- | --- | --- | --- | --- | --- |
 | `sdrdsp` | DSP toolkit: live spectrum, listen and watch, burst hunter, gadgets, live experiments, transmit (GNU Radio) | default | default | default | default |
 | `decoders` | ISM sensors (rtl_433), pagers (multimon-ng), APRS (Dire Wolf) | default | default | default | default |
-| `adsb` | Aircraft: ADS-B on every radio (readsb, airspy_adsb, bladeRF_adsb) | default | default | default | - |
+| `adsb` | Aircraft: ADS-B on every radio (readsb, airspy_adsb, bladeRF_adsb; on Windows sdrdsp) | default | default | default | default |
 | `ais-acars` | Ships (AIS-catcher) and aircraft messages (ACARS, acarsdec) | default | default | default | default |
 | `more-decoders` | Weather satellites (SatDump), FT8/WSPR (WSJT-X), digital modes (fldigi), DAB radio (welle.io), GNSS (gnss-sdr), cubesats (gr-satellites) | default | default | add | - |
 | `desktop` | Desktop SDR apps: SDR++, Gqrx, Inspectrum | default | default | - | - |
@@ -58,11 +58,12 @@ Why the dashes:
 - **OpenWebRX+ on the live USB and the Pi**: it is a Docker container, too
   big for the live image's 2 GiB limit and for a Pi 3. sdrbox's own
   dashboard, spectrum and decoders work without it.
-- **Windows**: the zip carries sdrdsp with GNU Radio, rtl_433,
+- **Windows**: the setup program and the zip carry sdrdsp with GNU Radio, rtl_433,
   multimon-ng, Dire Wolf and AIS-catcher (acarsdec has no Windows build, so
-  `ais-acars` shows as partly installed). readsb and the other ADS-B
-  feeders, the desktop apps from Debian/Ubuntu, the Vulkan package, the
-  kiosk and OpenWebRX+ are Linux only; install SDR++, SatDump or WSJT-X for
+  `ais-acars` shows as partly installed). sdrdsp also decodes aircraft there
+  ([windows.md](windows.md#aircraft)), because readsb and the other ADS-B programs
+  are Linux only, like the desktop apps from Debian/Ubuntu, the Vulkan package, the
+  kiosk and OpenWebRX+; install SDR++, SatDump or WSJT-X for
   Windows from their own sites if you want them next to sdrbox.
 - **More decoders on the Pi** are optional: SatDump, WSJT-X and fldigi are
   happier on the PC; add them with `sudo sdrbox extras install more-decoders`

@@ -22,7 +22,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field, replace
 from typing import Any
 
-from . import biastee, components
+from . import biastee, components, oscompat
 from .config import Station, xb200_filter
 from .extensions import Extension
 from .sdrdsp_jobs import DRIVERS, INVENT_FEED, INVENT_LIVE, INVENT_NO_RADIO
@@ -399,7 +399,8 @@ def _why(
     comp = f.component()
     if comp and not have(comp):
         return f"not installed on this box: {components.add_hint(comp)}"
-    for prog in PROGRAMS.get((f.id, driver), ()):
+    alone = oscompat.WINDOWS and f.id == "adsb"  # sdrdsp decodes there, readsb does not run
+    for prog in () if alone else PROGRAMS.get((f.id, driver), ()):
         if not have("prog:" + prog):
             hint = components.add_hint(comp) if comp else "install it"
             return f"{prog} is not installed on this box: {hint}"

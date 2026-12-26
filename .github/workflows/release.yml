@@ -263,7 +263,7 @@ jobs:
           persist-credentials: false
       - name: Harden against mirror and registry outages
         uses: ./.github/actions/harden
-      - name: Download the tested Windows bundle
+      - name: Download the tested Windows zip and setup program
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: sdrbox-windows-x64
@@ -290,9 +290,11 @@ jobs:
           release_path=$(release_path_for_tag --required)
           assert_remote_tag
           version="${RELEASE_TAG#v}"
-          zip="tested/sdrbox-windows-x64-$version.zip"
-          [[ -f "$zip" && -f "$zip.sha256" ]] || { echo "::error::missing Windows bundle"; exit 1; }
-          (cd tested && sha256sum --check --strict "$(basename "$zip.sha256")")
+          for name in "sdrbox-windows-x64-$version.zip" "sdrbox-windows-x64-$version-setup.exe"; do
+            [[ -f "tested/$name" && -f "tested/$name.sha256" ]] \
+              || { echo "::error::missing Windows download $name"; exit 1; }
+            (cd tested && sha256sum --check --strict "$name.sha256")
+          done
           compgen -G 'tested/sdrdsp-vulkan_*_amd64.deb' >/dev/null
           compgen -G 'tested/sdrdsp-vulkan_*_arm64.deb' >/dev/null
           read_release "$release_path" > "$RUNNER_TEMP/release.json"

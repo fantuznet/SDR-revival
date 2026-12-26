@@ -8,6 +8,7 @@ written for:
 
     direwolf  sdrdsp rx RADIO F nbfm (48 kHz audio on fd 3) | direwolf
     rtl_433   sdrdsp iq RADIO F --channel 250k (ci16 on fd 3) | rtl_433 -r cs16:-
+              (on Windows through a named pipe, sdrdsp.winpipe)
     sweep     a SoapySDR step sweep in this process (any radio), or
               hackrf_sweep on a HackRF when the span is wider than one tuning,
               written as hackrf_sweep CSV either way
@@ -33,7 +34,7 @@ from pathlib import Path
 
 import numpy as np
 
-from .. import procio
+from .. import procio, winpipe
 
 # Dire Wolf will not start without a config file: a receive-only one.
 WINDOWS = sys.platform == "win32"
@@ -109,18 +110,15 @@ def pipe_command(
         consumer = ["direwolf", "-c", str(conf), "-r", str(AUDIO_RATE), "-t", "0", "-"]
     elif feed == "rtl_433":
         need("rtl_433")
-        if WINDOWS:
-            # It reads piped samples as text there: they end at the first byte 0x1A.
-            raise FeedError(
-                "rtl_433 for Windows cannot read samples from another program; let it open the "
-                f"radio: rtl_433 -f {freq:.0f} -Y autolevel -M level -F json "
-                "| python -m sdrdsp invent live ism-census -"
-            )
         rx = [*prefix, "iq", source, f"{freq:.0f}", "--channel", str(RTL433_RATE)]
         rx += ["--out", f"fd:{SAMPLE_FD}", *centre, *hw_flags(hw, rate)]
-        consumer = ["rtl_433", "-r", "cs16:-", "-s", str(RTL433_RATE), "-f", f"{freq:.0f}"]
+        # On Windows it reads piped samples as text: hand them over by name there.
+        name = winpipe.PLACEHOLDER if WINDOWS else "-"
+        consumer = ["rtl_433", "-r", f"cs16:{name}", "-s", str(RTL433_RATE), "-f", f"{freq:.0f}"]
         # autolevel: its fixed limit (-12 dB) misses weak sensors, however clean
         consumer += ["-Y", "autolevel", "-M", "level", "-M", "time:unix", "-F", "json"]
+        if WINDOWS:
+            consumer = [python, "-m", "sdrdsp.winpipe", *consumer]
     else:
         raise FeedError(f"no pipe for feed {feed!r}")
     # The sample fd carries the samples; sdrdsp's own messages go to stderr.

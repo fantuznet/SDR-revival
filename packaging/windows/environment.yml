@@ -32,6 +32,8 @@ dependencies:
   # sdrbox and sdrdsp Python dependencies (sdrbox itself is pip-installed)
   - numpy
   - scipy
+  # OpenBLAS: the default, Intel's MKL, is 500 MB of DLLs for the same results
+  - libblas=*=*openblas
   - pyyaml >=6
   - fastapi >=0.110
   - uvicorn >=0.29

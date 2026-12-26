@@ -21,6 +21,7 @@ import tomllib
 from dataclasses import dataclass
 from pathlib import Path
 
+from .boxpaths import native
 from .units import fmt_hz, parse_hz
 
 
@@ -102,7 +103,7 @@ class TxBands(tuple):
 
 REPO_BANDS_FILE = Path(__file__).resolve().parent.parent / "config" / "tx-bands.toml"
 # The box's own list (the sdrdsp package's wrapper and sdrbox's TX page read it too).
-SYSTEM_BANDS_FILE = Path("/etc/sdrdsp/tx-bands.toml")
+SYSTEM_BANDS_FILE = native("/etc/sdrdsp/tx-bands.toml")
 
 
 MAX_BAND_BYTES = 64 * 1024

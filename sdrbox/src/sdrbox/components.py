@@ -163,12 +163,17 @@ def _have(prog: str, which: Callable[[str], str | None]) -> bool:
     return bool(which(prog)) or (prog == "sdrdsp" and _sdrdsp_checkout())
 
 
+# On Windows another program does this component's work (commands._sdrdsp_adsb).
+WINDOWS_PROVES = {"adsb": ("sdrdsp",)}
+
+
 def state(c: Component, which: Callable[[str], str | None] = shutil.which) -> tuple[str, list]:
     """("installed" | "partial" | "missing", the programs not found)."""
-    missing = [p for p in c.proves if not _have(p, which)]
+    proves = WINDOWS_PROVES.get(c.id, c.proves) if _windows() else c.proves
+    missing = [p for p in proves if not _have(p, which)]
     if not missing:
         return "installed", []
-    if c.proves[0] in missing:
+    if proves[0] in missing:
         return "missing", missing
     return "partial", missing
 
@@ -292,8 +297,8 @@ def cmd_check(args, out) -> int:
 def cmd_install(args, out) -> int:
     if _windows():
         out.write(
-            "On Windows the portable zip is the whole install: what it carries is listed by\n"
-            "`sdrbox extras`; the rest does not run on Windows (docs/windows.md).\n"
+            "On Windows nothing is added after the installation: `sdrbox extras` lists what\n"
+            "is there, the rest does not run on Windows (docs/windows.md).\n"
         )
         return 1
     table = load()

@@ -1,0 +1,20 @@
+# Parts of the conda packages that only serve to compile software, and the
+# documentation of libraries. build.ps1 leaves them out of the bundle
+# (conda-pack --exclude, one pattern a line, against the path in python\).
+*.lib
+*.pdb
+include/*
+Library/include/*
+Library/lib/cmake/*
+Library/lib/pkgconfig/*
+Library/mkspecs/*
+Library/doc/*
+Library/share/gir-1.0/*
+Library/share/info/*
+Library/share/man/*
+# Qt's documentation and translation tools, and the compiler library they use
+Library/bin/libclang-*.dll
+Library/bin/qdoc*
+Library/bin/lupdate*
+# conda's own test data
+etc/conda/test-files/*

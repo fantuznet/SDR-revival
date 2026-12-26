@@ -16,9 +16,11 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
+from .boxpaths import native
+
 DEFAULT_URL = "https://127.0.0.1:8080"
-TOKEN_FILE = Path("/etc/sdrbox/token")
-CA_FILE = Path("/etc/sdrbox/tls/server.crt")
+TOKEN_FILE = native("/etc/sdrbox/token")
+CA_FILE = native("/etc/sdrbox/tls/server.crt")
 
 
 class GuardUnavailable(RuntimeError):

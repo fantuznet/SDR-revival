@@ -13,6 +13,8 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Protocol
 
+from . import oscompat
+
 if TYPE_CHECKING:
     from .config import Config, DeviceSpec
 
@@ -51,7 +53,9 @@ def local_drivers(
 # program streams from (OpenWebRX+, a station's sdrdsp, SDR++) cannot be
 # claimed, so it is left out of the list as if unplugged. These are found
 # on the USB bus instead. (RTL-SDR, Airspy and bladeRF read the serial from
-# the USB descriptor without claiming, so a busy one is still listed.)
+# the USB descriptor without claiming, so a busy one is still listed. Windows
+# lets one program at a time open a radio at all: there each kind can be
+# missing, and Windows' device list has them, see _on_bus.)
 OPEN_TO_LIST = {
     ("1d50", "6089"): "hackrf",  # HackRF One
     ("1d50", "cc15"): "hackrf",  # rad1o
@@ -166,7 +170,30 @@ def usb_radios(root: Path = SYSFS_USB) -> list[UsbRadio]:
     return out
 
 
-def add_busy(found: list[Device], usb: list[UsbRadio], seen: dict[str, Device]) -> list[Device]:
+def _on_bus(root: Path) -> tuple[set[str], list[UsbRadio]]:
+    """The drivers whose list can miss a radio that is in use, and those radios
+    on the USB bus."""
+    if not oscompat.WINDOWS:
+        return set(OPEN_TO_LIST.values()), usb_radios(root)
+    from . import windrivers  # reads this module through the extensions
+
+    try:
+        radios = windrivers.plugged_in()
+    except OSError:
+        radios = []
+    return set(windrivers.SOAPY.values()), [
+        UsbRadio(windrivers.SOAPY[r.name], windrivers.usb_serial(r.serial), r.node.instance)
+        for r in radios
+        if r.ready  # without its driver it is not in use, `sdrbox drivers` names it
+    ]
+
+
+def add_busy(
+    found: list[Device],
+    usb: list[UsbRadio],
+    seen: dict[str, Device],
+    drivers: Iterable[str] = frozenset(OPEN_TO_LIST.values()),
+) -> list[Device]:
     """Add the radios that are on the bus but that SoapySDR did not list
     because another program has them open.
 
@@ -177,7 +204,7 @@ def add_busy(found: list[Device], usb: list[UsbRadio], seen: dict[str, Device]) 
     (old firmware), it is only added when exactly one such radio was seen.
     """
     for d in found:
-        if not d.remote and any(d.driver == drv for drv in OPEN_TO_LIST.values()):
+        if not d.remote and d.driver in drivers:
             seen[d.key] = d
     listed = {d.key for d in found}
     out = list(found)
@@ -186,7 +213,10 @@ def add_busy(found: list[Device], usb: list[UsbRadio], seen: dict[str, Device]) 
         if r.serial:
             if r.serial in listed_serials:
                 continue
-            prev = seen.get(f"{r.driver}:{r.serial}")
+            prev = seen.get(f"{r.driver}:{r.serial}") or next(
+                (d for d in seen.values() if d.driver == r.driver and d.serial.lower() == r.serial),
+                None,
+            )
             dev = prev or Device(
                 driver=r.driver,
                 serial=r.serial,
@@ -311,9 +341,10 @@ class SoapyBackend:
                 if dev.driver != driver or dev.remote or dev.get("node"):
                     continue
                 found.append(dev)
-        if any(driver in queries for driver in OPEN_TO_LIST.values()):
-            usb = [d for d in usb_radios(self.usb_root) if d.driver in queries]
-            found = add_busy(found, usb, self._seen)
+        hidden, usb = _on_bus(self.usb_root)
+        if hidden.intersection(queries):
+            usb = [d for d in usb if d.driver in queries]
+            found = add_busy(found, usb, self._seen, hidden)
         return found
 
 

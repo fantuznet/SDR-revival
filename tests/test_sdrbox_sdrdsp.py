@@ -253,10 +253,6 @@ def test_ais_station_through_sdrdsp_iq_decodes(tmp_path):
 
     if not shutil.which("AIS-catcher"):
         pytest.skip("AIS-catcher not installed (scripts/10-ais-acars.sh)")
-    if sys.platform == "win32":
-        # The FM pipes (multimon-ng, Dire Wolf) decode on Windows; AIS-catcher's
-        # Windows build decodes nothing from IQ on stdin. docs/windows.md.
-        pytest.skip("AIS-catcher reading IQ from a pipe does not decode on Windows yet")
     meta = aisgen.write_recording(tmp_path / "ais", 6, rate=1.2e6)
     extra = {"decoder": "ais-catcher", "freq": "162M", "map_port": 0, "source": f"file:{meta}"}
     argv = _station_command("bladerf", extra)
@@ -282,8 +278,6 @@ def test_sensor_station_reads_a_weak_sensor(tmp_path, driver, rate, datatype):
 
     if not shutil.which("rtl_433"):
         pytest.skip("rtl_433 not installed")
-    if sys.platform == "win32":
-        pytest.skip("rtl_433 for Windows cannot read samples from a pipe")
     noise = 0.02
     level = noise * np.sqrt(2 * 250e3 / rate) * 10 ** (14 / 20)
     iq = sensor_iq(rate, level, noise)

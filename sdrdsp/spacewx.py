@@ -42,6 +42,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 from . import geomag, localwx
+from .boxpaths import native
 from .context import sources as ctx
 
 USER_AGENT = "sdrdsp-spacewx/1 (+https://github.com/fantuznet/sdr-revival)"
@@ -92,7 +93,7 @@ LOCAL_SOURCES: dict[str, tuple[Callable, str, int, str]] = {
 }
 # May fail without the run counting as broken (late, embargoed or quiet feeds).
 SOFT = {"ionosonde", "magobs", "hp30"}
-DEFAULT_CACHE = Path("/var/lib/sdrbox/spacewx")
+DEFAULT_CACHE = native("/var/lib/sdrbox/spacewx")
 TIMEOUT_S = 20.0
 
 # Geomagnetic north pole of the centred dipole (IGRF, epoch 2025). Good to a

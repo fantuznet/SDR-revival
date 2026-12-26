@@ -300,6 +300,8 @@ class ReleaseAssets(unittest.TestCase):
             f"sdr-box-{version}.spdx.json",
             f"sdrdsp-vulkan_{version}_amd64.deb",
             f"sdrdsp-vulkan_{version}_arm64.deb",
+            f"sdrbox-windows-x64-{version}-setup.exe",
+            f"sdrbox-windows-x64-{version}-setup.exe.sha256",
             f"sdrbox-windows-x64-{version}.zip",
             f"sdrbox-windows-x64-{version}.zip.sha256",
             f"sdr-box-{version}-pi-raspios-2026-12-11-arm64.img.xz",

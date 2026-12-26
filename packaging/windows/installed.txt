@@ -1,0 +1,3 @@
+The setup program put SDR box here. This file tells the launchers that your
+stations, settings, logs and recordings are in %LOCALAPPDATA%\sdrbox. They stay
+there when you update SDR box, and the uninstaller asks before it deletes them.

@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import contextlib
 import os
+import shlex
 import shutil
 import signal
 import subprocess
@@ -46,6 +47,23 @@ SAMPLE_REDIRECT = "" if WINDOWS else " 3>&1 1>&2"
 def sample_out(rate: int | str | None = None) -> str:
     """The sdrdsp ``--out`` value for samples piped to a decoder."""
     return f"fd:{SAMPLE_FD}" + (f":{rate}" if rate is not None else "")
+
+
+# Where a decoder's command names the file its samples come from.
+SAMPLES = "@samples@"
+
+
+def sample_reader(argv: list[str], stdin: str, python: str, sdrdsp_dir: str | os.PathLike) -> str:
+    """The shell words of a decoder that reads samples from the pipe before it.
+
+    ``stdin`` is what this decoder calls its standard input. On Windows a
+    program reads that as text, where a byte 0x1A ends it, so
+    ``sdrdsp.winpipe`` hands it the samples through a named pipe instead.
+    """
+    if not WINDOWS:
+        return shlex.join([a.replace(SAMPLES, stdin) for a in argv])
+    helper = ["env", f"PYTHONPATH={sdrdsp_dir}", python, "-m", "sdrdsp.winpipe"]
+    return shlex.join([*helper, *argv])
 
 
 def station_process(argv: list[str]) -> tuple[list[str], dict]:

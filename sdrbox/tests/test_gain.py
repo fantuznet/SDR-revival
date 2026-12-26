@@ -577,6 +577,7 @@ def test_tune_now_runs_sdrdsp_on_the_simulator(api):
     assert rec["steps"][0]["floor_dbfs_hz"] == rec["measure"]["floor_ref_dbfs_hz"]
 
 
+@pytest.mark.usefixtures("as_linux")
 def test_launch_plan_keeps_adsb_merging_and_bias_tee(tmp_path):
     """Regression: the launcher dropped adsb_hub, adsb_slots and the radio's
     bias_tee, so a gain-managed ADS-B station served Beast on 30005 itself and

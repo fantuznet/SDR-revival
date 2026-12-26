@@ -1,10 +1,11 @@
 <#
 .SYNOPSIS
-  Unzips the Windows bundle somewhere else and checks it works from there:
+  Unzips the Windows bundle into a folder with spaces and an accented letter
+  and checks it works from there:
   launchers, GNU Radio, SoapySDR modules, driver tools, a shell pipeline,
   decoders, the dashboard in demo mode, and the sdrdsp test suite.
 #>
-param([Parameter(Mandatory)][string]$Zip, [string]$Dest = (Join-Path ($env:RUNNER_TEMP ?? $env:TEMP) 'sdrbox-smoke'))
+param([Parameter(Mandatory)][string]$Zip, [string]$Dest = (Join-Path $env:LOCALAPPDATA 'Temp\sdrbox smoke für Funk'))
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 $Repo = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
@@ -62,6 +63,13 @@ foreach ($d in $pins.decoders) {
 Check 'direwolf starts on audio from a pipe (first lines shown)' {
   InEnv "sh -c `"head -c 96000 /dev/zero | direwolf -c '$($Home_ -replace '\\','/')/app/scripts/direwolf-rx.conf' -r 48000 -t 0 - 2>&1 | head -n 25`""
 }
+$admin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole('Administrators')
+if ($admin) {
+  # Makes a device entry that looks like an RTL-SDR, and removes it again.
+  Check 'sdrbox drivers gives a made-up RTL-SDR the WinUSB driver' { InEnv "python `"$Repo\packaging\windows\check_drivers.py`"" }
+} else {
+  Write-Output 'skip the driver step: it needs an administrator'
+}
 Check 'sdrbox extras check (the win column of components.txt)' { cmd /d /c "`"$Home_\sdrbox.cmd`" extras" ; cmd /d /c "`"$Home_\sdrbox.cmd`" extras check" }
 Check 'sdrbox status with simulated radios' { cmd /d /c "`"$Home_\sdrbox.cmd`" --simulate demo status" }
 Check 'sdrbox stores its files under data\' {
@@ -95,7 +103,15 @@ Check 'sdrdsp simulated receive through GNU Radio' {
 Check 'install pytest into the unpacked copy (not shipped)' { InEnv 'python -m pip install --quiet pytest pytest-xdist hypothesis httpx' }
 Check 'sdrdsp test suite with the bundled Python' {
   Push-Location $Repo
-  try { InEnv "python -m pytest -q -n auto -p no:cacheprovider -rfs --tb=short --durations=15 tests" } finally { Pop-Location }
+  try { $out = InEnv "python -m pytest -q -n auto -p no:cacheprovider -rfs --tb=short --durations=5 tests" } finally { Pop-Location }
+  # Passed: only the last lines, what was skipped and why, and the count.
+  if ($LASTEXITCODE) { $out } else { $out | Select-Object -Last 30 }
+}
+Check 'an aircraft station decodes a recording' {
+  Push-Location $Repo
+  try { $out = InEnv "python -m pytest -q -p no:cacheprovider -rs tests/test_adsb.py -k windows_station" | Out-String } finally { Pop-Location }
+  Write-Output $out
+  if ($out -notmatch '\b1 passed') { throw "not run: $out" }
 }
 
 if ($failures.Count) {

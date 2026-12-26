@@ -40,6 +40,7 @@ from pathlib import Path
 from typing import Any
 
 from . import __version__
+from .paths import native
 
 LEVELS = {"PASS": 0, "WARN": 1, "FAIL": 2}
 TIMEOUT = 15
@@ -119,7 +120,7 @@ def _mail(conf: dict[str, Any], title: str, text: str) -> None:
     port_n = int(port or 587)
     password = None
     if conf.get("password_file"):
-        password = Path(conf["password_file"]).read_text().strip()
+        password = native(conf["password_file"]).read_text().strip()
     ctx = ssl.create_default_context()
     if port_n == 465:
         server: smtplib.SMTP = smtplib.SMTP_SSL(host, port_n, timeout=TIMEOUT, context=ctx)

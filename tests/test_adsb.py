@@ -1,0 +1,289 @@
+"""The Mode S / ADS-B receiver: frames from the literature, made-up signals of
+known strength, and aircraft.json as sdrbox reads it."""
+
+import argparse
+import io
+import json
+import shutil
+import signal as signals
+import subprocess
+import sys
+import time
+from pathlib import Path
+from types import SimpleNamespace
+
+import numpy as np
+import pytest
+
+from sdrdsp import adsb, modes
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def signal(frames, rate=2_400_000, seconds=1.0, snr_db=25.0, seed=1, full_scale=0.05):
+    """Noise with one frame every so often, each at its own fraction of a sample."""
+    rng = np.random.default_rng(seed)
+    n, fine = int(rate * seconds), 20  # slices of a sample
+    pulse = rate * adsb.PULSE * fine
+    x = rng.normal(0, 0.5**0.5, (n, 2)) @ np.array([1, 1j])
+    peak = 10 ** (snr_db / 20)
+    for i, msg in enumerate(frames):
+        bits = np.unpackbits(np.frombuffer(msg, np.uint8))
+        starts = [
+            *adsb.PULSES,
+            *(adsb.DATA + 2 * k + (0 if bit else 1) for k, bit in enumerate(bits)),
+        ]
+        at, shift = int((i + 0.5) / len(frames) * n), int(rng.integers(0, fine))
+        shape = np.zeros((int(adsb.FRAME * pulse / fine) + 4) * fine)
+        for p in starts:
+            shape[shift + round(p * pulse) : shift + round((p + 1) * pulse)] = 1
+        level = shape.reshape(-1, fine).mean(1)
+        turn = 2 * np.pi * rng.uniform(-3e4, 3e4) / rate * np.arange(len(level))
+        x[at : at + len(level)] += peak * level * np.exp(1j * (turn + rng.uniform(0, 6)))
+    return (x * full_scale / peak).astype(np.complex64)
+
+
+def receive(x, rate=2_400_000, known=(), block=0.1):
+    receiver, out = adsb.Receiver(rate), []
+    size = int(rate * block)
+    for i in range(0, len(x), size):
+        out += receiver.feed(x[i : i + size], known)
+    return out
+
+
+def masked(kind, code, address, size=7):
+    """An answer to a radar: DF 4, 5, 20 or 21 with the address in its parity."""
+    head = bytes([kind << 3]) + bytes([0]) + code.to_bytes(2, "big") + bytes(size - 7)
+    return head + (modes.crc24(head) ^ address).to_bytes(3, "big")
+
+
+POSITIONS = [
+    modes.encode_position(0x4B1800 + i, 47.4, 8.5 + i / 50, 12000, i % 2) for i in range(40)
+]
+
+
+@pytest.mark.parametrize("rate", [2_400_000, 2_500_000, 3_000_000, 4_000_000, 10_000_000])
+def test_strong_frames_are_all_heard_once_and_in_order(rate):
+    got = receive(signal(POSITIONS, rate), rate)
+    msgs = [f.msg for _, f in got]
+    assert len(msgs) == len(set(msgs))
+    assert set(msgs) == set(POSITIONS)
+    times = [t for t, _ in got]
+    assert times == sorted(times)
+    assert abs(times[0] - 0.5 / 40) < 1e-4
+
+
+def test_frames_across_two_blocks_are_not_lost():
+    x = signal(POSITIONS)
+    whole = {f.msg for _, f in receive(x)}
+    for block in (0.0031, 0.017):  # some frames start in one block and end in the next
+        got = [f.msg for _, f in receive(x, block=block)]
+        assert set(got) == whole and len(got) == len(whole)
+
+
+def test_weak_frames():
+    # A peak 13 dB over the noise of 2.4 MHz: dump1090 (mutability 1.15, --fix)
+    # hears 4 of 5 of these, this receiver as many.
+    frames = [modes.encode_position(0x400000 + i, 47, 8, 30000, i % 2) for i in range(200)]
+    got = {f.msg for _, f in receive(signal(frames, seconds=2, snr_db=13))}
+    assert got <= set(frames) and len(got) > 0.7 * len(frames)
+
+
+def test_noise_is_no_aircraft():
+    assert receive(signal([], seconds=2)) == []
+
+
+def test_one_wrong_bit_is_repaired_but_starts_no_aircraft():
+    good = POSITIONS[0]
+    wrong = bytearray(good)
+    wrong[6] ^= 0x10
+    [(t, frame)] = receive(signal([bytes(wrong)], seconds=0.3))
+    assert frame.msg == good and frame.repaired
+    sky = adsb.Sky()
+    sky.add(t, frame)
+    assert not sky.aircraft
+    sky.add(t, adsb.Frame(0, good, 0.1, modes.crc24(b"") or 0x4B1800))
+    sky.add(t, frame)
+    assert sky.aircraft[0x4B1800].messages == 2
+
+
+def test_answers_to_radars_need_a_known_address():
+    x = signal([masked(5, 0x0808, 0x4B1800)], seconds=0.3)
+    assert receive(x) == []
+    [(_, frame)] = receive(x, known=[0x111111, 0x4B1800])
+    assert frame.address == 0x4B1800 and modes.df(frame.msg) == 5
+
+
+def test_two_masked_lengths():
+    long = masked(20, 0x1838, 0x4B1800, size=14)
+    [(_, frame)] = receive(signal([long], seconds=0.3), known=[0x4B1800])
+    assert frame.msg == long
+
+
+def test_rates():
+    for rate, step in ((2.4e6, 5), (2.5e6, 4), (3e6, 4), (4e6, 3), (6e6, 2), (10e6, 1), (12e6, 1)):
+        assert adsb.grid_step(rate) == step
+    for rate in (2.0e6, 20e6):
+        with pytest.raises(ValueError, match=r"2\.4 to 12"):
+            adsb.Receiver(rate)
+    with pytest.raises(ValueError, match="no pulse grid"):
+        adsb.Receiver(2_413_331)
+
+
+# -- fields; the frames are those of "The 1090 MHz Riddle" and pyModeS' tests --
+
+
+def hexmsg(text):
+    return bytes.fromhex(text)
+
+
+def test_callsign():
+    assert adsb.callsign(hexmsg("8D4840D6202CC371C32CE0576098")) == "KLM1023"
+    assert adsb.category(hexmsg("8D4840D6202CC371C32CE0576098")) == "A0"
+
+
+def test_velocity_over_ground():
+    v = adsb.velocity(hexmsg("8D485020994409940838175B284F"))
+    assert v["gs"] == pytest.approx(159.2, abs=0.1) and v["track"] == pytest.approx(182.9, abs=0.1)
+    assert v["geom_rate"] == -832 or v.get("baro_rate") == -832
+
+
+def test_airspeed_and_heading():
+    v = adsb.velocity(hexmsg("8DA05F219B06B6AF189400CBC33F"))
+    assert v["tas"] == 375 and v["mag_heading"] == pytest.approx(244.0, abs=0.1)
+    assert v["baro_rate"] == -2304 or v.get("geom_rate") == -2304
+
+
+def test_altitudes():
+    assert adsb.altitude12(0xC38) == 38000  # 8D40621D58C382D690C8AC2863A7
+    assert adsb.altitude13(0x14B4) == 32300  # A02014B400000000000000F9D514
+    assert adsb.altitude13(0) is None
+    for feet in range(-1000, 50000, 25):
+        n = (feet + 1000) // 25
+        code = (n & 0x7E0) << 2 | (n & 0x10) << 1 | 0x10 | n & 0xF
+        assert adsb.altitude13(code) == feet
+
+
+def test_altitudes_in_steps_of_100_feet():
+    heights = [adsb.altitude13(code) for code in range(1, 1 << 13) if not code & 0x50]
+    heights = [h for h in heights if h is not None]
+    assert len(heights) == len(set(heights)) and min(heights) == -1200
+    assert {h for h in heights if h <= 126700} >= set(range(-1000, 60000, 100))
+
+
+def test_squawk():
+    assert adsb.squawk(0x092D) == "1346"  # A800292DFFBBA9383FFCEB903D01
+
+
+def test_positions_and_the_report():
+    sky = adsb.Sky(near=(52.0, 4.0))
+    for t, text in (
+        (0.0, "8D40621D58C382D690C8AC2863A7"),
+        (1.0, "8D40621D58C386435CC412692AD6"),
+        (2.0, "8D4840D6202CC371C32CE0576098"),
+    ):
+        msg = hexmsg(text)
+        sky.add(t, adsb.Frame(0, msg, 0.1, int.from_bytes(msg[1:4], "big")))
+    doc = sky.report(3.0, 1_000_003.0)
+    assert doc["messages"] == 3 and doc["now"] == 1_000_003.0
+    first, second = doc["aircraft"]
+    assert first["hex"] == "40621d" and first["alt_baro"] == 38000
+    assert (first["lat"], first["lon"]) == pytest.approx((52.266, 3.939), abs=0.02)
+    assert first["seen"] == first["seen_pos"] == 2.0 and first["rssi"] == -20.0
+    assert second["flight"] == "KLM1023" and "lat" not in second
+    # A position the antenna cannot hear is a decoding error.
+    far = adsb.Sky(near=(0.0, 0.0))
+    for t, text in ((0.0, "8D40621D58C382D690C8AC2863A7"), (1.0, "8D40621D58C386435CC412692AD6")):
+        far.add(t, adsb.Frame(0, hexmsg(text), 0.1, 0x40621D))
+    assert "lat" not in far.report(1.0, 1.0)["aircraft"][0]
+    assert sky.report(1000.0, 1.0)["aircraft"] == []
+
+
+def samples(x):
+    raw = np.empty((len(x), 2), "<i2")
+    raw[:, 0], raw[:, 1] = x.real * 32767, x.imag * 32767
+    return raw.tobytes()
+
+
+def command(*argv):
+    parser = argparse.ArgumentParser()
+    adsb.add_parser(parser.add_subparsers())
+    args = parser.parse_args(["adsb", *argv])
+    args.fn(args)
+
+
+@pytest.fixture
+def stdin(monkeypatch):
+    """The command reads samples from here; its stop signals are put back."""
+    x = signal(POSITIONS[:2] * 20, seconds=2.5)
+    monkeypatch.setattr(sys, "stdin", SimpleNamespace(buffer=io.BytesIO(samples(x) + b"\0\0")))
+    before = signals.getsignal(signals.SIGTERM)
+    yield
+    signals.signal(signals.SIGTERM, before)
+
+
+def test_a_stream_of_samples_becomes_aircraft_json(tmp_path, stdin, monkeypatch, capsys):
+    monkeypatch.setattr(adsb, "TELL_S", 2)
+    command("-", "--json-dir", str(tmp_path / "decoded" / "adsb"), "--lat", "47", "--lon", "8")
+    doc = json.loads((tmp_path / "decoded" / "adsb" / "aircraft.json").read_text())
+    assert doc["messages"] == 40 and abs(doc["now"] - time.time()) < 60
+    a, b = doc["aircraft"]
+    assert (a["hex"], b["hex"]) == ("4b1800", "4b1801") and a["messages"] == 20
+    assert a["alt_baro"] == 12000 and "2 aircraft, 0 with a position" in capsys.readouterr().err
+    assert [p.name for p in (tmp_path / "decoded" / "adsb").iterdir()] == ["aircraft.json"]
+
+
+def test_without_a_file_it_prints_what_it_heard(stdin, capsys):
+    command("-")
+    rows = [json.loads(line) for line in capsys.readouterr().out.splitlines()]
+    assert [r["hex"] for r in rows] == ["4b1800", "4b1801"]
+
+
+def test_a_reader_that_holds_the_file_stops_nothing(tmp_path, monkeypatch):
+    def held(*_args):
+        raise PermissionError("in use")  # Windows, while somebody reads it
+
+    monkeypatch.setattr(adsb.os, "replace", held)
+    adsb.write_json(tmp_path / "aircraft.json", {"now": 1})
+
+
+@pytest.fixture
+def recording(tmp_path):
+    pytest.importorskip("gnuradio.gr")
+    from sdrdsp import sigmf_io
+
+    x = signal(POSITIONS[:2] * 10, seconds=1.0, rate=3_000_000)
+    return sigmf_io.write_samples(tmp_path / "r", x, 3_000_000, 1090e6)
+
+
+def test_a_recording(recording, capsys):
+    before = signals.getsignal(signals.SIGTERM)
+    try:
+        command(f"file:{recording}")
+    finally:
+        signals.signal(signals.SIGTERM, before)
+    rows = [json.loads(line) for line in capsys.readouterr().out.splitlines()]
+    assert [r["hex"] for r in rows] == ["4b1800", "4b1801"]
+
+
+@pytest.mark.skipif(not shutil.which("env"), reason="needs env")
+def test_the_windows_station_of_sdrbox(tmp_path, recording, monkeypatch):
+    """The command sdrbox starts for an aircraft station there, on a recording."""
+    commands = pytest.importorskip("sdrbox.commands")
+    from sdrbox.config import parse
+    from sdrbox.inventory import Device
+
+    monkeypatch.setattr(commands.oscompat, "WINDOWS", True)
+    station = {"device": "d", "run": "decoder", "decoder": "readsb", "freq": "1090M"}
+    station["source"] = f"file:{recording}"
+    conf = parse({"devices": {"d": {"match": {"driver": "rtlsdr"}}}, "stations": {"air": station}})
+    settings = commands.Settings(
+        data_dir=tmp_path, sdrdsp_dir=ROOT, sdrdsp_python=sys.executable, location=(47.0, 8.0)
+    )
+    monkeypatch.delenv("RUNTIME_DIRECTORY", raising=False)
+    radio = Device("rtlsdr", "00000001")
+    argv = commands.build(conf.stations["air"], radio, conf.devices["d"], settings)
+    done = subprocess.run(argv, capture_output=True, text=True, timeout=60)
+    assert done.returncode == 0, done.stderr
+    doc = json.loads((commands.live_json_dir(settings, "air") / "aircraft.json").read_text())
+    assert [a["hex"] for a in doc["aircraft"]] == ["4b1800", "4b1801"], done.stderr

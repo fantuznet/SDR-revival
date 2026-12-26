@@ -200,8 +200,8 @@ def make_extension(args, config, manager):
         or getattr(settings, "demo", False)
         or getattr(args, "simulate", None) is not None
     )
-    wspr_log = Path(getattr(args, "wspr_log", None) or "/var/lib/sdrbox/wspr/ALL_WSPR.TXT")
-    aprs_log = Path(getattr(args, "aprs_log", None) or "/var/lib/sdrbox/aprs/packets.log")
+    wspr_log = Path(getattr(args, "wspr_log", None) or native("/var/lib/sdrbox/wspr/ALL_WSPR.TXT"))
+    aprs_log = Path(getattr(args, "aprs_log", None) or native("/var/lib/sdrbox/aprs/packets.log"))
     observatory = getattr(args, "magnetic_observatory", None) or (
         ham.get("observatory") if ham else None
     )
