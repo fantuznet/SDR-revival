@@ -47,6 +47,9 @@ How the box shares out the work:
   does not get that one.
 * Channels are kept off the outer 10 % of a slice on each side, where the radios'
   filters fall off, and off its centre, where many radios have a spike of their own.
+* The bands you choose decide where the radios go. What was heard in other bands before
+  is left alone, except a traffic channel that a control channel inside the bands
+  hands out.
 * The search takes the slice first that was not looked at for the longest time.
 * A radio with nothing else to do listens to a control channel as a second ear.
 
@@ -114,7 +117,8 @@ For each network:
   it out, or **neighbour**;
 * for each channel, which radios hear it and how well, or that a radio listened
   there in vain, or that **no radio covers it yet**;
-* security class, encryption flags and load, as in the TETRA and DMR panels.
+* security class, encryption flags and load, as in the TETRA and DMR panels. The traffic
+  share of a TETRA channel is that of all looks in the chosen period.
 
 Channels that name no network are listed on their own. A DMR channel is often
 announced by number only. It gets a frequency when the site also sends its channel

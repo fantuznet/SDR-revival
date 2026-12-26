@@ -83,6 +83,7 @@ def _sightings(result: dict, when: float, station: str) -> Iterator[dict]:
                 "security": c.get("security"),
                 "neighbours": {n["main_carrier_hz"]: n for n in c.get("neighbours") or []},
                 "granted": {g["carrier_hz"]: g["times"] for g in c.get("granted") or []},
+                "shares": (0.0, 0) if (x := c.get("traffic_share")) is None else (x, 1),
                 "radios": {
                     station: {"last": when, "level_db": c.get("level_db"), "heard": 1},
                 },
@@ -98,6 +99,7 @@ def _add(rows: dict[int, dict], row: dict) -> bool:
         rows[key] = row
         return True
     old, new = (had, row) if had["last"] <= row["last"] else (row, had)
+    total, looks = (a + b for a, b in zip(old["shares"], new["shares"], strict=True))
     rows[key] = {
         # What a carrier says every few seconds only is missing in most scans.
         **{k: old[k] if v is None else v for k, v in new.items()},
@@ -105,6 +107,9 @@ def _add(rows: dict[int, dict], row: dict) -> bool:
         "first": min(old["first"], new["first"]),
         "neighbours": {**old["neighbours"], **new["neighbours"]},
         "granted": monitors.merge_counts(old["granted"], new["granted"]),
+        # Of all looks: the last one may fall between two calls.
+        "traffic_share": round(total / looks, 3) if looks else None,
+        "shares": (total, looks),
         "radios": monitors.merge_radios(old["radios"], new["radios"]),
     }
     return True
@@ -194,7 +199,7 @@ def make_extension(args, config, manager):
             found = self.results.read(store, hours, time.time())
             rows = sorted(found.pop("rows"), key=lambda r: (r["network"] or "~", r["frequency_hz"]))
             nets = networks(rows)
-            inner = ("neighbours", "granted", "radios")
+            inner = ("neighbours", "granted", "radios", "shares")
             carriers = [{k: v for k, v in r.items() if k not in inner} for r in rows]
             return {"store": True, **found, "carriers": carriers, "networks": nets}
 
