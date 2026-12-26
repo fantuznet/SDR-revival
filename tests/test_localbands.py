@@ -1,5 +1,6 @@
 """What differs by country in receiving (sdrdsp/localbands.py), on made-up signals."""
 
+import json
 from pathlib import Path
 
 import numpy as np
@@ -8,6 +9,7 @@ import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
 from sdrdsp import localbands, site
+from sdrdsp.countries.where import locate
 
 REGIONS = ROOT / "sdrbox" / "src" / "sdrbox" / "regions"
 
@@ -35,28 +37,46 @@ def box(tmp_path, monkeypatch):
     return write
 
 
+RULE = yaml.safe_load((ROOT / "tests" / "listening.yaml").read_text(encoding="utf-8"))
+
+
+@pytest.mark.parametrize("case", RULE, ids=lambda c: c["file"] or "nothing")
+def test_whose_frequencies_count(box, case):
+    assert site.listening(box(case["file"])) == case["want"]
+    if place := site.from_stations(box(case["file"])):
+        assert site.country_there(locate(*place)) == case["there"]
+
+
 @pytest.mark.parametrize(
     "text, want",
     [
-        ("", None),
-        ("licence: {country: CH}", "CH"),
-        ("licence: {country: NO}", "NO"),  # YAML reads a bare NO as false
         ("regions: [NO]", "NO"),
-        ("regions: [US, FR]\nlicence: {country: CH}", "US"),
         ("regions: us", "US"),
-        ("regions: [ITU2]", "ITU2"),
-        ("regions: [ITU2]\nlicence: {country: CH}", "ITU2"),
-        ("regions: [ITU2]\nlicence: {country: AR}", "AR"),
         ("regions: [my-own]\nlicence: {country: FR}", "FR"),
-        # Tokyo and Bern: the place counts for listening, not the licence.
-        ("location: {lat: 35.68, lon: 139.69}\nlicence: {country: CH}", "JP"),
-        ("location: {lat: 46.95, lon: 7.45}\nlicence: {country: DE}", "CH"),
-        ("location: {lat: 35.68, lon: 139.69}\nregions: [CH]", "CH"),
-        ("regions: [", None),  # broken file: as if nothing was set
+        ("regions: [", None),
     ],
 )
-def test_whose_frequencies_count(box, text, want):
+def test_settings_that_sdrbox_refuses(box, text, want):
+    """Without a region file of that name, and a broken file."""
     assert site.listening(box(text)) == want
+
+
+@pytest.mark.parametrize(
+    "place, said, counts",
+    [((46.95, 7.45), "CH", "CH"), ((43.9, 8.9), None, "IT"), ((28.47, -16.25), "IC", "ES"),
+     ((30.0, -40.0), None, None), ((-77.85, 166.67), "AQ", None)],
+)  # fmt: skip
+def test_the_dashboard_is_told_the_same_country(place, said, counts, tmp_path, monkeypatch, capsys):
+    """sdrbox asks for it, and a mistake in the band file for transmitting is no hindrance."""
+    from sdrdsp.panel import main
+
+    band_file = tmp_path / "bands.toml"
+    band_file.write_text("licence = 'nobody'")
+    monkeypatch.setenv("SDRDSP_TX_BANDS", str(band_file))
+    lat, lon = place
+    assert main(["country", "--where", f"--lat={lat}", f"--lon={lon}"]) == 0
+    where = json.loads(capsys.readouterr().out)["where"]
+    assert (where["country"], where["listening"]) == (said, counts)
 
 
 def test_no_stations_file_and_a_code_by_hand(box, tmp_path, monkeypatch):
@@ -97,6 +117,28 @@ def test_sdrbox_has_the_same_deemphasis():
         table = plan(name)["deemphasis"]
         for code in (*codes, name.upper()):
             assert localbands.deemphasis_us(code) == by_country(table, code), code
+
+
+@pytest.mark.skipif(not REGIONS.is_dir(), reason="sdrbox is not beside sdrdsp")
+def test_openwebrx_and_the_fm_finder_read_american_rds_in_the_same_countries():
+    from sdrdsp.broadcastbands import AMERICAN_CODES
+
+    assert set(plan("itu2")["rbds"]) == AMERICAN_CODES and "rbds" not in plan("itu3")
+
+
+@pytest.mark.skipif(not REGIONS.is_dir(), reason="sdrbox is not beside sdrdsp")
+def test_sdrbox_takes_pmr446_away_in_the_same_countries():
+    from sdrdsp.countries import REGION_2, REGION_3
+
+    america, asia = plan("itu2"), plan("itu3")
+    assert "pmr446" in america["without"] and "pmr446" not in asia["without"]
+    gone = {c for c, row in asia["countries"].items() if "pmr446" in row.get("without", ())}
+    assert (
+        gone == {c for c in REGION_3 if localbands.pmr446(c) is False} == {"JP", "AU", "NZ", "CN"}
+    )
+    assert not any(localbands.pmr446(c) for c in REGION_2)
+    for code in gone:  # and the experiment says why
+        assert "PMR446" in asia["countries"][code]["invent-pmr446"]["never"]
 
 
 # ------------------------------------------------------------ the sound itself

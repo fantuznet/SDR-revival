@@ -22,17 +22,58 @@ sdrbox setup                      # suggests regions for the saved position
 
 `GET /api/regions` returns the same for the dashboard and scripts.
 
+## Whose frequencies count
+
+Most of what follows depends on one country. The dashboard, `sdrbox` and
+`sdrdsp` by hand find it in the same way, and the first that says something
+counts:
+
+1. **The first entry of `regions:`.** That is your word. `regions: [CH]` keeps
+   the Swiss plan on a box in Tokyo. A whole region such as `ITU2` leaves the
+   country open: then the position, or else the licence, says it, if that country
+   lies in the region.
+2. **The saved position:** the country it is in, and at sea the nearest one, up
+   to 300 km away. The outlines are in the box (`sdrdsp country`), so nothing is
+   sent anywhere.
+3. **The country of `licence:`.**
+
+Without any of them it is the plan of Region 1. A Swiss box in Tokyo with its
+position saved and no `regions:` listens on the Japanese frequencies, though
+its licence is Swiss. It is one country for the whole box, also for radios on
+edge nodes.
+
+`sdrbox regions` says which country it is and why. So does the Ham info panel,
+under the position. If sdrdsp cannot say which country the position is in, the
+licence decides, and both places say what went wrong.
+
+**When a change counts.** Moving a running box changes no frequency and
+restarts nothing. After you save another position, the quick starts, the bands
+of OpenWebRX+, the TX guard and the finder of FM stations stay with the country
+the box had when sdrbox started, and the dashboard says so. Restart the suite
+(**Restart SDR box suite** on the Ham info panel) and the new country counts.
+What may be transmitted follows the new position at once, as always
+([countries.md](countries.md)).
+
+`regions:` and `licence:` are read again when sdrbox starts, and when the
+dashboard saves something into the stations file. In the second case the bands of
+OpenWebRX+ change at once, which can restart it. Other stations go on as they are.
+
+A band that a station names stays, also where the country does not have it.
+With `profiles: [pmr446]` in Tokyo OpenWebRX+ still gets that profile, and
+sdrbox warns. Groups such as `pmr` and `all` have only what is there.
+
 ## What a region changes
 
 | Part | Effect |
 | --- | --- |
 | `profiles` | Added to the OpenWebRX+ catalogue, so stations can use them (`profiles: [radiosonde]`). A profile with the name of a built-in one changes only the fields it gives. Your own `openwebrx: profiles:` still win |
-| `without` | Built-in profiles that make no sense there, for example PMR446 in America |
+| `without` | A list of built-in profiles that make no sense there, for example PMR446 in America |
 | `aprs` | The APRS frequency by country code, `default` for the others |
 | `deemphasis` | The treble of broadcast FM, 50 or 75 µs, by country code in the same way |
+| `rbds` | A list of country codes whose FM stations use the American programme types of RDS. OpenWebRX+ [is told so](openwebrx-devices.md#programme-types-in-north-america) |
 | `sensors` | The licence-free band for sensors below 1 GHz by country code: `low`, `high` and `freq`, where to listen first. It sets the ISM profile and the two quick starts for sensors |
 | `features` | Quick starts of the dashboard with another frequency or name. `null` takes one away, `never:` with a reason keeps it in the menu and says why it cannot work |
-| `countries` | The same as `features` for one country of a region, by country code |
+| `countries` | For one country of a region, by country code: quick starts as in `features`, and `without:` and `profiles:` as above. [An example](#one-country-of-a-region) |
 | `presets` | Suggested receive stations, shown by `sdrbox regions` |
 | `notes`, `links` | What receiving is allowed, and where the rules are |
 | `tx` | A note only. Transmit limits are never changed by a region |
@@ -69,8 +110,8 @@ are for receiving. They never change what may be transmitted.
 ## The band plan: ITU Regions 1, 2 and 3
 
 The built-in profiles are the band plan of Region 1: Europe, Africa, the
-Middle East and northern Asia. The first entry of `regions:` decides which plan
-the receive side uses. Without `regions:`, the country of `licence:` decides.
+Middle East and northern Asia. The country [whose frequencies
+count](#whose-frequencies-count) decides which plan the receive side uses.
 In Region 1 nothing changes. Elsewhere `ITU2` or `ITU3` is put under the
 regions you named:
 
@@ -82,7 +123,9 @@ regions you named:
 | 6 m | 50-52 MHz | 50-54 | 50-54 |
 | 2 m | 144-146 MHz | 144-148 | 144-148 |
 | 70 cm | 430-440 MHz | 420-450 | 430-440 |
-| Only there | 4 m, PMR446, 868 MHz | 1.25 m, 33 cm, 902-928 MHz | a sensor band per country, [below](#sensors-in-asia-and-the-pacific) |
+| Only there | 4 m, 868 MHz | 1.25 m, 33 cm, 902-928 MHz | a sensor band per country, [below](#sensors-in-asia-and-the-pacific) |
+| PMR446 | yes, made for Europe | no | yes, but not in Australia, China, Japan and New Zealand |
+| FM broadcast | 87.5-108 MHz | 87.5-108, Brazil 76-108 | 87-108, Japan 76-99 |
 | APRS | 144.800 MHz | 144.390, other in AR, BR, UY | 144.800, other in AU, CN, HK, ID, JP, MY, NZ, SG, TH, TW |
 | Medium wave steps | 9 kHz | 10 kHz | 9 kHz |
 | Airband steps | 8.33 kHz | 25 kHz | 25 kHz |
@@ -90,16 +133,41 @@ regions you named:
 The plan also reaches the quick starts (APRS, sensors below 1 GHz, the calling
 channels on 2 m and 70 cm, ACARS, [the experiments](inventions.md#in-another-country)),
 the noise check of the antenna survey, the
-band picker of the live spectrum and the band names on the Ham info panel. The
-APRS frequency follows the country, so `licence: {country: JP}` alone gives
-144.660 MHz.
+band picker of the live spectrum, the band names on the Ham info panel, the
+finder of FM stations and the [gain](gain.md) kept for each band. The
+APRS frequency follows the country, so `licence: {country: JP}` or a position in
+Japan gives 144.660 MHz.
 
 These edges are for listening. National limits are often narrower: what you
 may transmit on comes from the country data in
 `sdrdsp/countries/data/`, not from here.
 
-A country without a region file works too. `licence: {country: CA}` is
-enough at home. A visitor there names the region: `regions: [ITU2]`.
+The FM bands and the countries without PMR446 are also in `sdrdsp`, with their
+sources (`sdrdsp/broadcastbands.py`, `sdrdsp/localbands.py`). Tests keep both
+sides equal. In Asia and the Pacific PMR446 is taken away only where a source
+names other handhelds. It exists in India and Vietnam, and for the other
+countries nobody here knows, so they keep it.
+
+A country without a region file works too. A position in Canada is enough, or
+`licence: {country: CA}` at home. A visitor without a saved position names the
+region: `regions: [ITU2]`.
+
+### One country of a region
+
+`countries:` in a region file changes the plan for one country and leaves its
+neighbours alone. This is what `itu3.yaml` says of Japan, shortened:
+
+```yaml
+countries:
+  JP:
+    without: [pmr446]                       # no such band there
+    profiles:
+      fm: {low: 76M, high: 99M, start_freq: 87.5M}
+    invent-band-music: {freq: 80M}          # a quick start
+```
+
+It counts when that country's frequencies do. With `regions: [ITU3]` and no
+country, only what the whole region shares does.
 
 ### Sensors in Asia and the Pacific
 
@@ -183,6 +251,13 @@ The value follows the country in `sdrdsp rx` and `multi`, in stations with
 `wfm_deemphasis_tau` into its own device entries where the country uses 75 µs,
 and leaves OpenWebRX+'s own 50 µs alone elsewhere. Without a country it is
 50 µs. Until this was added, `sdrdsp rx` used 75 µs everywhere.
+
+A station takes the value when it starts. If you change `regions:` or `licence:`
+while a `mode: wbfm` station plays, it keeps the old treble until its next start:
+stop and start it, or restart sdrbox. `sdrbox setup` names the stations that this
+concerns, and so does the dashboard when it reads the changed file, which it does
+when you save a station there. A `multi` station reads the country itself when it
+starts, and nothing names it. A station with its own `deemphasis:` keeps that.
 
 Measured on a made-up station that sends with 50 µs, 10 kHz against 400 Hz:
 4.5 dB too little treble with 75 µs, 1.2 dB with 50 µs. The 1.2 dB are GNU

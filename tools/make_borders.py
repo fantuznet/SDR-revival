@@ -3,7 +3,8 @@
 
 Layers from three published packages:
 
-- `fine`: central and western Europe to about 50 m, from OpenStreetMap's borders.
+- `fine`: central and western Europe, the Azores and Madeira to about 50 m, from
+  OpenStreetMap's borders.
   The time zone map of timezone-boundary-builder follows them, and timezonefinder
   6.2.0 carries it with one zone per country (later releases join countries).
 - `coarse`: the whole world, one to a few kilometres off, from country-coder 6.0.0.
@@ -50,13 +51,15 @@ ZONES = {
     "Europe/Brussels": "BE", "Europe/Amsterdam": "NL", "Europe/Luxembourg": "LU",
     "Europe/Copenhagen": "DK", "Europe/Warsaw": "PL", "Europe/Prague": "CZ",
     "Europe/Bratislava": "SK", "Europe/Budapest": "HU", "Europe/Ljubljana": "SI",
-    "Europe/Zagreb": "HR",
+    "Europe/Zagreb": "HR", "Atlantic/Azores": "PT", "Atlantic/Madeira": "PT",
 }  # fmt: skip
 # Parts of a country with a callsign prefix of their own (country-coder's names).
 AREAS = {
     "England": "GB-ENG", "Scotland": "GB-SCT", "Wales": "GB-WLS", "Northern Ireland": "GB-NIR",
-    "Balearic Islands": "ES-IB",
+    "Balearic Islands": "ES-IB", "Azores": "PT-20", "Madeira": "PT-30",
 }  # fmt: skip
+# ISO codes that country-coder gives as a group of islands, not as an outline.
+GROUPS = ("EA", "SH", "UM", "TF", "GG", "IO", "SJ", "BQ")
 # The states and the federal district by their FIPS number, the id in us-atlas. Puerto Rico
 # and the islands are places with an ISO code of their own, in `coarse`.
 _FIPS = """
@@ -169,7 +172,7 @@ def world(path: Path) -> tuple[list[dict], dict[str, str]]:
         if not shape:
             continue
         if not code or code == "FX":  # part of a country without a code of its own
-            code = next((g for g in p["groups"] if g in ("EA", "SH", "UM", "TF", "GG", "IO")), None)
+            code = next((g for g in p["groups"] if g in GROUPS), None)
             code = code or p.get("country")
         rings = [r for poly in shape["coordinates"] if (r := packed(poly[0], COARSE_M))]
         if code and rings:

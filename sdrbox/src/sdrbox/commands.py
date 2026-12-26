@@ -92,6 +92,12 @@ def location_of(sections: dict) -> tuple[float, float] | None:
     return (lat, lon) if -90 <= lat <= 90 and -180 <= lon <= 360 else None
 
 
+def countrys_treble(st: Station) -> bool:
+    """Whether a station takes the treble of broadcast FM from the country, when it starts."""
+    fm = st.run == "sdrdsp" and st.extra.get("command") == "rx" and st.extra.get("mode") == "wbfm"
+    return fm and "deemphasis" not in st.extra
+
+
 def _local_only(station: Station, device: Device, tool: str) -> None:
     """Tools that open the USB device themselves cannot reach an edge node's radio."""
     if device.remote:

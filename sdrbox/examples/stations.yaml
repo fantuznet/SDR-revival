@@ -111,6 +111,7 @@ openwebrx:
 # OpenWebRX+ profiles, suggested stations and receive rules. `sdrbox regions`
 # lists them; add your own in /etc/sdrbox/regions/. The first one decides the
 # band plan: ITU2 for the Americas, ITU3 for Asia and the Pacific (docs/regions.md).
+# Without this line the country of the position below decides, else that of the licence.
 regions: [CH, FR]
 # Who transmits: any ISO country code. TX limits follow the licence and the
 # country the station stands in, not `regions:`. `sdrbox setup --callsign` writes both.

@@ -451,10 +451,10 @@ async function post(url) {
 
 // Rescan USB: the button says it is working, then a short line what it found.
 let noticeTimer = 0;
-function notice(text) {
+function notice(text, ms = 5000) {
   $("notice").textContent = text;
   clearTimeout(noticeTimer);
-  if (text) noticeTimer = setTimeout(() => { $("notice").textContent = ""; }, 5000);
+  if (text) noticeTimer = setTimeout(() => { $("notice").textContent = ""; }, ms);
 }
 async function rescan(btn) {
   const done = sdrbox.running(btn, "Rescanning");
@@ -775,6 +775,8 @@ async function saveStation() {
   if (editing && editing !== name) body.rename_from = editing;
   const r = await api(`/api/stations/${encodeURIComponent(name)}`, {method: "PUT", json: body});
   if (!r.ok) { $("edit-err").textContent = await detail(r); return; }
+  const kept = Object.entries((await r.json().catch(() => ({}))).results || {}).filter(([, v]) => v.startsWith("keeps"));
+  if (kept.length) notice(kept.map(([n, v]) => `${n} ${v}`).join(" · "), 20000);
   $("edit-dlg").close(); if (!live) load();
 }
 // Delete asks once more on the button itself (a browser dialog would stop

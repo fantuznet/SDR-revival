@@ -87,8 +87,9 @@ def listening(path=STATIONS) -> str | None:
     """Whose frequencies count for receiving, as a code such as US or ITU2.
 
     The first of `regions:` in the stations file, where the owner says what is
-    listened to; else the country the box stands in; else that of the licence.
-    None when nothing is known.
+    listened to; else the country the box stands in (country_there); else that of
+    the licence. None when nothing is known. The dashboard has the same rule
+    (sdrbox/regions.py, plan) and asks `sdrdsp country` for the place.
     """
     from .countries import region_of
 
@@ -109,14 +110,27 @@ def listening(path=STATIONS) -> str | None:
     return known[0] if known else None
 
 
+# Places in the outlines with a code that ISO 3166 only reserves, and the country they
+# belong to: the Canary Islands, Ceuta and Melilla, Ascension, Tristan da Cunha, Diego Garcia,
+# Clipperton.
+_RESERVED = {"IC": "ES", "EA": "ES", "AC": "SH", "TA": "SH", "DG": "IO", "CP": "FR"}
+
+
+def country_there(where) -> str | None:
+    """Whose frequencies count at a place (countries.where.locate): the country it is in,
+    at sea the nearest one within 300 km. None farther out and in Antarctica."""
+    code = where.code or (where.borders[0].code if where.borders else None)
+    return None if code == "AQ" else _RESERVED.get(code, code)
+
+
 def _standing(stations: Path) -> str | None:
-    """The country of the saved position, where the outlines know it."""
+    """The country whose frequencies count at the saved position."""
     from .countries.where import locate
 
     env = _latlon({"lat": os.environ.get("SDRBOX_LAT"), "lon": os.environ.get("SDRBOX_LON")})
     place = env or from_dashboard() or from_stations(stations)
     try:
-        return locate(*place).code if place else None
+        return country_there(locate(*place)) if place else None
     except ValueError:
         return None
 

@@ -117,6 +117,7 @@
           </form>
           <div class="age">Saved by sdrbox in its own file (no restart option needed); it wins over <code>location:</code> in the stations file. The panels follow at once; running decoders, OpenWebRX+ and the ADS-B map after <b>Restart SDR box suite</b>.</div>
         </details>
+        <div id="hw-country" class="age"></div>
         <div id="hw-where-msg" role="status"></div>
       </div>
       <details id="hw-local">
@@ -532,7 +533,9 @@
     $("hw-forget").hidden = w.source !== "dashboard";
     $("hw-save").disabled = !w.editable;
     $("hw-save").title = w.editable ? "" : (w.reason || "");
-    $("hw-restart").hidden = !(moved || w.source === "dashboard");
+    const rx = w.receiving || {};
+    $("hw-country").textContent = rx.after_restart || rx.now || "";
+    $("hw-restart").hidden = !(moved || w.source === "dashboard" || rx.after_restart);
     $("hw-restart").disabled = !w.restart;
     $("hw-restart").title = w.restart ? "Restart sdrbox, OpenWebRX+ and the ADS-B map so every part uses the new position" : (w.restart_reason || "");
     if (loc && !$("hw-lat").value && document.activeElement && !$("hw-form").contains(document.activeElement)) {

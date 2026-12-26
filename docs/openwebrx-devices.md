@@ -412,8 +412,8 @@ to a band with another rate also costs about 6 seconds without a picture
 ([measured](airspy-report.md)); `rate: 2.5M` avoids it, with a narrower view. A band wider
 than that is covered around the start frequency, kept inside the band
 edges. On a radio that does 10 MS/s, `fm-low`, `fm` and `fm-high` together
-cover 87.5-108 MHz, and `airband` with `airband-high` and `acars` covers
-118-137 MHz; an RTL-SDR shows only a part of each. A profile can instead fix
+cover 87.5-108 MHz (in Brazil `fm-ext` adds the part from 76 MHz), and
+`airband` with `airband-high` and `acars` covers 118-137 MHz; an RTL-SDR shows only a part of each. A profile can instead fix
 `center` and `rate`. Any other key in a profile (`initial_squelch_level`,
 `waterfall_levels`, ...) is copied into OpenWebRX+ as it is.
 
@@ -442,6 +442,16 @@ Where the country in the stations file uses 75 µs, sdrbox writes
 `wfm_deemphasis_tau: 7.5e-05` into its device entries. That wins over the
 setting of the same name in the web UI. See
 [regions.md](regions.md#broadcast-fm-treble).
+
+### Programme types in North America
+
+FM stations send a number for what they play. North America numbers them in
+another way than Europe: 5 is rock there and education here. OpenWebRX+ reads
+the European list by default. Where the stations file names the United States,
+Canada, Mexico, Puerto Rico or the US Virgin Islands, sdrbox writes
+`wfm_rds_rbds: true` into its device entries, which wins over the setting
+"Decode USA-specific RBDS information" in the web UI. This was read in the
+source of OpenWebRX+ 1.2.134 and not tried with a station.
 
 ### Converters
 

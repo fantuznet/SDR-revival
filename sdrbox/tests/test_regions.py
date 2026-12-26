@@ -282,21 +282,33 @@ def test_what_the_receivers_are_told(sections, want):
     assert (got["country"], got["deemphasis_us"]) == want
 
 
-def test_openwebrx_gets_the_deemphasis_only_where_it_is_not_its_own():
+@pytest.mark.parametrize(
+    "sections, tau, rbds",
+    [
+        ({}, None, None),
+        ({"regions": ["CH"]}, None, None),
+        ({"regions": ["US"]}, 75e-6, True),
+        ({"licence": {"country": "MX"}}, 75e-6, True),
+        ({"licence": {"country": "UY"}}, 75e-6, None),  # the treble, not the programme types
+        ({"licence": {"country": "KR"}}, 75e-6, None),
+    ],
+)
+def test_openwebrx_gets_the_treble_and_the_rds_only_where_they_are_not_its_own(sections, tau, rbds):
+    """OpenWebRX+ calls an American rock station "Education": programme type 5 is that in
+    Europe and "Rock" in the USA."""
     fm = {"device": "d", "run": "openwebrx", "profiles": ["fm"]}
     raw = {"devices": {"d": {"match": {"driver": "rtlsdr"}}}, "stations": {"s": fm}}
-    for sections, want in (({}, None), ({"regions": ["US"]}, 75e-6), ({"regions": ["CH"]}, None)):
-        c = cfg.parse({**raw, **sections})
-        entry, _ = openwebrx.render_device(
-            c.stations["s"], c.devices["d"], None, openwebrx.section_for(c)
-        )
-        assert entry.get("wfm_deemphasis_tau") == want
+    c = cfg.parse({**raw, **sections})
+    entry, _ = openwebrx.render_device(
+        c.stations["s"], c.devices["d"], None, openwebrx.section_for(c)
+    )
+    assert entry.get("wfm_deemphasis_tau") == tau and entry.get("wfm_rds_rbds") is rbds
 
 
 def test_region_3_and_visitors():
     p = openwebrx.section_for(conf(licence={"country": "AU"})).profiles
     assert p["2m"].high == 148_000_000 and p["80m"].high == 3_900_000 and "4m" not in p
-    assert "pmr446" in p  # sold in parts of Asia
+    assert "pmr446" not in p  # UHF CB there; parts of Asia have it (test_region_countries.py)
     # The first region decides, not the licence: a Swiss operator in Canada or at home.
     away = conf(regions=["ITU2"], licence={"country": "CH"})
     assert regions.plan(away).itu_region == 2 and regions.aprs_hz(away) == 144_390_000
@@ -452,7 +464,9 @@ def test_extension_and_api():
         health.check = orig
     assert [r["code"] for r in data["active"]] == ["CH", "FR"]
     assert data["active"][1]["links"][0]["name"] == "ANFR"
-    assert data["plan"] == {"country": "CH", "itu_region": 1}
+    plan = data["plan"]
+    assert (plan["country"], plan["itu_region"], plan["origin"]) == ("CH", 1, "regions")
+    assert "Switzerland (CH)" in plan["now"] and not plan["after_restart"]
 
 
 def test_cli(tmp_path, example_config_path):

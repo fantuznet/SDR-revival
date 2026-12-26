@@ -3,7 +3,6 @@
 import ast
 import sys
 import time
-from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -16,8 +15,8 @@ from sdrbox.manager import Manager
 from sdrbox.store import Store
 from sdrbox.supervisor import Supervisor
 
+from sdrbox import callprefixes, fmstations, openwebrx
 from sdrbox import config as cfg
-from sdrbox import fmstations
 
 ROOT = Path(__file__).resolve().parents[2]
 NAME = "invent-fm-stations@hackrf"
@@ -152,25 +151,23 @@ def test_the_band_follows_the_country(box):
     # Nobody said where the box is: every FM band is open, and the text says why.
     del config.sections["licence"]
     assert "Japan and Brazil from 76" in box.get("/api/fm").json()["band"]
-    assert fmstations._centre("80M", None) == 80_000_000
+    assert fmstations._centre("80M", config) == 80_000_000
+    config.sections["licence"] = {"country": "CH"}
     with pytest.raises(ValueError, match=r"87\.5 to 108 MHz here"):
-        fmstations._centre("80M", "CH")
+        fmstations._centre("80M", config)
 
 
-def test_a_box_without_a_position_tells_the_finder_its_country(box, tmp_path, monkeypatch):
+def test_the_finder_is_told_whose_band_it_is(box, places):
+    """Alone it would read the settings as they are now, and take the position's country."""
     config = box.manager.config
     config.sections.pop("regions", None)
+    config.sections["location"] = {"lat": 46.5, "lon": 7.0}
+    assert fmstations._told(config) is None  # nobody knows
     config.sections["licence"] = {"country": "JP"}
-    config.sections.pop("location", None)
-    config = box.manager.config = replace(config, source=None)
-    monkeypatch.setenv("SDRBOX_LOCATION_FILE", str(tmp_path / "none.yaml"))
-    assert fmstations._told(config, "JP") == {"country": "JP"}
+    assert fmstations._told(config) == {"country": "JP"}
     ok = box.post("/api/fm/listen", json={"device": "hackrf", "freq": "81M"})
     assert ok.status_code == 200, ok.text
     assert box.manager.quick[NAME].extra["set"] == {"country": "JP"}
-    # The position says it more exactly.
-    config.sections["location"] = {"lat": 46.5, "lon": 7.0}
-    assert fmstations._told(config, "JP") is None
 
 
 def test_the_bands_are_those_of_sdrdsp():
@@ -181,8 +178,12 @@ def test_the_bands_are_those_of_sdrdsp():
         for n in tree.body
         if isinstance(n, ast.AnnAssign) and n.target.id in ("FM", "FM_REGION")
     }
-    assert said == {"FM": fmstations.BAND_IN, "FM_REGION": fmstations.BAND_REGION}
-    assert fmstations.ANYWHERE[0] == min(low for low, _ in fmstations.BAND_IN.values())
+    assert len(said) == 2 and fmstations.ANYWHERE[0] == min(low for low, _ in said["FM"].values())
+    for code in callprefixes.KNOWN:
+        config = cfg.Config({}, {}, sections={"licence": {"country": code}})
+        want = said["FM"].get(code) or said["FM_REGION"][callprefixes.itu_region(code)]
+        assert fmstations.band(config) == want, code
+        assert openwebrx.section_for(config).profiles["fm"].high == want[1] * 1e6
 
 
 def test_without_a_store_the_panel_says_so(box):

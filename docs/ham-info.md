@@ -243,7 +243,9 @@ height. No special option is needed:
 
 The Ham info panel, the RF map and satellite passes follow at once. Running
 decoders, OpenWebRX+ and the ADS-B map keep the old position until they
-restart, so the panel then offers **Restart SDR box suite**: sdrbox writes
+restart. In another country the receivers also stay on the old country's
+frequencies until then, and the panel says so
+([regions.md](regions.md#whose-frequencies-count)). The panel offers **Restart SDR box suite**: sdrbox writes
 `/var/lib/sdrbox/suite-restart`, and the root unit `sdrbox-suite-restart.path`
 (installed and enabled by the sdrbox package) runs
 `/usr/lib/sdr-box/scripts/suite-restart.sh`. That rewrites the ADS-B map's

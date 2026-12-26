@@ -93,6 +93,9 @@ BANDS: tuple[tuple[float, float, str], ...] = (
 )
 
 
+_PROFILE = {"SRD 868": "ism868", "FM broadcast": "fm"}  # whose edges they have
+
+
 def bands_for(config: Any) -> tuple[tuple[float, float, str], ...]:
     """BANDS as they are in the station's country (regions.py)."""
     changed = regions.bands(config) if config is not None else {}
@@ -100,7 +103,7 @@ def bands_for(config: Any) -> tuple[tuple[float, float, str], ...]:
         return BANDS
     out = []
     for low, high, name in BANDS:
-        pid = {"SRD 868": "ism868"}.get(name, name.replace(" ", "").lower())
+        pid = _PROFILE.get(name, name.replace(" ", "").lower())
         if pid in changed:
             if changed[pid] is None:
                 continue

@@ -76,7 +76,7 @@ from collections import OrderedDict
 from collections.abc import Callable
 from pathlib import Path
 
-from . import wigle
+from . import regions, wigle
 from .invent import PanelError, Slot, sdrdsp_json, slot_owner
 from .rfmap_inputs import input_stamp
 from .wificount import Counter, WifiError
@@ -1005,6 +1005,8 @@ def make_extension(args, config, manager):
                     "remotes_editable": file_editable() is None,
                     "restart": own.restart_ready() is None,
                     "restart_reason": own.restart_ready(),
+                    # Whose frequencies count, and from the next start on (docs/regions.md).
+                    "receiving": regions.said(conf),
                 }
 
             def moved(conf) -> None:
@@ -1061,7 +1063,8 @@ def make_extension(args, config, manager):
                     conf = config_now()
                 moved(conf)
                 return {
-                    **described(),
+                    # In a thread: a place seen for the first time is looked up by sdrdsp.
+                    **(await asyncio.to_thread(described)),
                     "stations": stations(),
                     "backup": str(backup) if backup else None,
                 }

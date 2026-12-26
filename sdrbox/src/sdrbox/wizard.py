@@ -49,8 +49,8 @@ from typing import Any
 import yaml
 
 from . import board as boards
+from . import commands, regions
 from . import config as cfg
-from . import regions
 from .inventory import (
     LOCAL_DRIVERS,
     MAX_EXTRA_DRIVERS,
@@ -169,8 +169,8 @@ class Proposal:
 
     def tuning(self, feature: str, freq: str) -> dict[str, Any]:
         """The frequency of a decoder, and its channels, where the box stands."""
-        sections = {**self.old.conf.sections, **self.place}
-        here = regions.features(cfg.Config({}, {}, sections=sections)).get(feature) or {}
+        conf = cfg.Config({}, {}, sections={**self.old.conf.sections, **self.place})
+        here = regions.features(cfg.with_location(conf)).get(feature) or {}
         if "freq" in here:
             freq = f"{here['freq'] / 1e6:.6g}M"
         return {"freq": freq, **here.get("fields", {})}
@@ -1032,7 +1032,7 @@ def _new_file(
         if r.device is None and (r.problem != "not plugged in" or not old.data):
             p.notes.append(f"device {name!r}: {r.problem}")
     p.notes += regions.licence_notes(conf)
-    before, now = regions.aprs_hz(old.conf), regions.aprs_hz(conf)
+    before, now = (regions.aprs_hz(cfg.with_location(c)) for c in (old.conf, conf))
     if p.place and before != now:
         stay = [
             n for n, st in conf.stations.items() if st.decoder == "direwolf" and st.freq == before
@@ -1040,7 +1040,24 @@ def _new_file(
         if stay := [n for n in stay if n in old.conf.stations]:
             p.notes.append(f"APRS is on {now / 1e6:.3f} MHz here; {_names('station', stay)} stays "
                            f"on {before / 1e6:.3f} MHz until you change it")  # fmt: skip
+    p.notes += _treble(old.conf, conf)
     return p, text, conf
+
+
+def _treble(old: cfg.Config, new: cfg.Config) -> list[str]:
+    """What another country changes for the FM stations that were in the file before."""
+    was, now = (regions.receiving(cfg.with_location(c))["deemphasis_us"] for c in (old, new))
+    if was == now:
+        return []
+    out = []
+    known = [st for name, st in new.stations.items() if name in old.stations]
+    if names := [st.name for st in known if commands.countrys_treble(st)]:
+        out.append(f"broadcast FM has the treble for {now} µs here, not {was}: "
+                   f"{_names('station', names)} from the next start on")  # fmt: skip
+    if names := [st.name for st in known if st.extra.get("deemphasis", now) != now]:
+        out.append(f"broadcast FM has the treble for {now} µs here: {_names('station', names)} "
+                   "with a `deemphasis:` of its own until you change it")  # fmt: skip
+    return out
 
 
 def run_setup(

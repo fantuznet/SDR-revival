@@ -1429,6 +1429,7 @@
   }
 
   // ---- mapping another spot than the box (a site to survey) ----
+  let countryNote = "";  // whose frequencies count from the next start on, after a move
   let spot = null;  // [lat, lon] or null: the box
   function showSpot() {
     $("rm-spot").hidden = !spot;
@@ -1450,7 +1451,9 @@
     const who = pick.who;
     const r = await api("/api/location", {method: "PUT", json: {lat: pick.mark[0], lon: pick.mark[1], station: who}}).catch((e) => ({ok: false, statusText: e.message}));
     if (!r.ok) { $("rm-pick-err").textContent = (r.json ? (await r.json().catch(() => ({}))).detail : "") || r.statusText; return; }
-    stations = (await r.json().catch(() => ({}))).stations || stations;
+    const said = await r.json().catch(() => ({}));
+    stations = said.stations || stations;
+    if (who === "this box") countryNote = (said.receiving || {}).after_restart || "";
     endPick(who === "this box");
     if (who !== "this box") return;  // the RF map is around the box: unchanged
     $("rm-demo").checked = false;
@@ -1681,7 +1684,7 @@
       terrain.missing_tiles || terrain.missing_cells || terrain.has_voids
         ? `Partial terrain · ${terrain.missing_tiles} missing tiles · ${terrain.missing_cells} map cells without elevation. Shadows assume 0 m in gaps.`
         : `Elevation available · ${terrain.available_tiles} local tile${terrain.available_tiles === 1 ? "" : "s"}.`;
-    $("rm-note").textContent = m.note || (m.source === "demo" ? "Made-up demo town, not your surroundings." : "");
+    $("rm-note").textContent = [m.note || (m.source === "demo" ? "Made-up demo town, not your surroundings." : ""), countryNote].filter(Boolean).join(" ");
     $("rm-note").className = m.needs_data || (m.data && m.data.fraction < 0.98 && m.source !== "demo") ? "note warn" : "muted small";
     const ms = m.measured || {points: []};
     if (ms.omitted_simulated) $("rm-note").textContent += " Simulated readings excluded from the heatmap.";

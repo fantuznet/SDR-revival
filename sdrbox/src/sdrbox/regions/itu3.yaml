@@ -36,6 +36,8 @@ profiles:
   airband-high: {tuning_step: 25000}
   acars:  {start_freq: 131.55M}
   hf-aero: {name: "HF aero / VOLMET 8.8-8.96 MHz (Hong Kong)", start_freq: 8.828M}
+  fm-low: {name: "FM broadcast 87-96", low: 87M, high: 96M, start_freq: 91.5M}
+  fm:     {low: 87M}
   2m:     {high: 148M}
   2m-ssb: {start_freq: 144.1M}
   9cm:    {name: "9 cm 3300-3500", low: 3300M, high: 3500M}
@@ -58,20 +60,31 @@ features:
   invent-sid:     {freq: 19.8k}    # NWC, Australia
   invent-meteors: {never: "the GRAVES radar is in France, out of reach here"}
 countries:
+  # PMR446 is taken away where a source names other handhelds (sdrdsp/localbands.py). In the
+  # other countries it exists (India, Vietnam) or no source here says.
   JP:
+    without: [pmr446]
+    profiles:    # FM broadcasting is on 76-99 MHz
+      fm-low:  {name: "FM broadcast 76-85", low: 76M, high: 85M, start_freq: 80M}
+      fm:      {low: 76M, high: 99M, start_freq: 87.5M}
+      fm-high: {name: "FM broadcast 90-99", low: 90M, high: 99M, start_freq: 94.5M}
     invent-ism-census:   {freq: 922M}
-    invent-talk-o-meter: {freq: 80M}    # FM broadcasting is on 76-99 MHz
+    invent-talk-o-meter: {freq: 80M}
     invent-band-music:   {freq: 80M}
+    invent-fm-stations:  {freq: 82M}
     invent-trunk-id:     {freq: 422.2M}
     invent-pmr446:   {never: "PMR446 is a European service, there is none in Japan"}
     invent-echo-tof: {never: "it listens to a DAB+ block, and Japan has no DAB"}
   AU:
+    without: [pmr446]
     invent-trunk-id: {freq: 476.425M}
     invent-pmr446: {never: "PMR446 is a European service: UHF CB on 476-477 MHz there"}
   NZ:
+    without: [pmr446]
     invent-trunk-id: {freq: 476.425M}
     invent-pmr446: {never: "PMR446 is a European service: PRS on 476-477 MHz there"}
   CN:
+    without: [pmr446]
     invent-trunk-id: {freq: 409.75M}
     invent-pmr446: {never: "PMR446 is a European service: handhelds on 409.75-410 MHz there"}
 presets:

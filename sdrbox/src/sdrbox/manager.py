@@ -29,7 +29,7 @@ class Manager:
         settings: commands.Settings | None = None,
         supervisor: Supervisor | None = None,
     ):
-        self.config = config
+        self.config = config = regions.settled(config)
         self.backend = backend
         self.settings = replace(settings or commands.Settings(), **regions.receiving(config))
         self.leases = supervisor.leases if supervisor else LeaseManager()
@@ -401,7 +401,7 @@ class Manager:
             try:
                 saved = stations_file.set_clock(name, self.config, clock)
                 spec = saved.config.devices[name]
-                self.config = saved.config
+                self.config = regions.settled(saved.config, self.config)
                 self.resolved[name] = replace(expected, spec=spec)
             finally:
                 self.leases.release(key, owner, lease)
@@ -411,7 +411,9 @@ class Manager:
 
         Stations that changed or were removed are stopped; changed ones that
         were running start again with their new settings. Everything else
-        keeps running. Returns station -> "restarted" | "stopped" | "error: ..".
+        keeps running. Returns station -> "restarted" | "stopped" | "error: .."
+        | "keeps ..": what a running station does not take before its next start.
+        A new position does not change whose frequencies count (regions.settled).
         """
         results: dict[str, str] = {}
         restart: list[str] = []
@@ -447,7 +449,8 @@ class Manager:
                     restart.append(name)
             if config.source is None and old.source:
                 config = replace(config, source=old.source)
-            self.config = config
+            self.config = config = regions.settled(config, old)
+            treble = self.settings.deemphasis_us
             self.settings = replace(self.settings, **regions.receiving(config))
             here = commands.location_of(config.sections)
             if here != self.settings.location:
@@ -475,6 +478,12 @@ class Manager:
                 results[name] = "restarted"
             except Exception as exc:
                 results[name] = f"error: {exc}"
+        if (now := self.settings.deemphasis_us) != treble:
+            for st in self._running_stations():
+                if st.name not in results and commands.countrys_treble(st):
+                    results[st.name] = (
+                        f"keeps the treble for {treble} µs until its next start, then {now} µs"
+                    )
         if moved:
             for listener in location.listeners(self):
                 listener(here)
