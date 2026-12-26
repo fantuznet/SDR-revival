@@ -17,7 +17,7 @@ from __future__ import annotations
 from collections.abc import Callable, Iterable
 from typing import Any
 
-from .netplan import USABLE, Target
+from .netplan import USABLE, Band, Target
 
 SAME_HZ = {"tetra": 6_250, "dmr": 4_500}  # nearer than this it is the same channel
 MAX_CHANNELS = 300  # per network
@@ -300,17 +300,32 @@ def _deaf(looks: Looks, ch: dict) -> frozenset[str]:
     return frozenset(d for d, n in times.items() if n >= DEAF_LOOKS and d not in hear)
 
 
-def targets(view: dict, looks: Looks) -> list[Target]:
-    """What the planner should send radios to: control channels first, then the newest."""
+def _in_bands(ch: dict, bands: tuple[Band, ...]) -> bool:
+    hz = ch["frequency_hz"]
+    return not bands or any(ch["system"] in b.systems and b.low <= hz <= b.high for b in bands)
+
+
+def targets(view: dict, looks: Looks, bands: Iterable[Band] = ()) -> list[Target]:
+    """What the planner should send radios to: control channels first, then the newest.
+
+    Only channels in `bands`, and traffic channels that a control channel there hands out."""
+    bands = tuple(bands)
     found: list[tuple[int, float, Target]] = []
     every: Iterable[tuple[dict | None, dict]] = [
         *((n, c) for n in view["networks"] for c in n["channels"]),
         *((None, c) for c in view["others"]),
     ]
-    for net, ch in every:
-        if ch["frequency_hz"] is None:
-            continue
+    known = [(net, ch) for net, ch in every if ch["frequency_hz"] is not None]
+    inside = {
+        (net["system"], net["id"], ch["site"])
+        for net, ch in known
+        if net and ch["role"] == "control" and ch["state"] == HEARD and _in_bands(ch, bands)
+    }
+    for net, ch in known:
         heard = ch["state"] == HEARD
+        sent = net and ch["role"] == "traffic" and (net["system"], net["id"], ch["site"]) in inside
+        if not sent and not _in_bands(ch, bands):
+            continue
         if not heard and ch.get("neighbour") and ch.get("looks", 0) >= VAIN_LOOKS:
             continue  # a cell out of reach: a search still passes by
         kind = "control" if heard and ch["role"] == "control" else "channel"

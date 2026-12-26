@@ -191,8 +191,9 @@ The **TETRA networks** panel on the Decoders page:
   The radio runs the `tetra` experiment, tuned to the middle of the slice.
   Its results go into the message store and the panel folds them into one
   row per carrier. "Last day" really covers the day, however many scans
-  were made since. Beside a running monitor the panel shows which slice the
-  radio really received, which depends on its sample rate.
+  were made since. **Traffic** is the share over all scans of the period, since one
+  scan of 2.5 seconds easily falls between two calls. Beside a running monitor the
+  panel shows which slice the radio really received, which depends on its sample rate.
 * **Scan a recording** from the data folder.
 * **Neighbour cells they announce**: main carrier, location area, load, and
   whether the box hears that cell too.
