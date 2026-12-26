@@ -424,8 +424,16 @@ class Coordinator:
                 "follow": watch.follow,
                 "started": watch.started,
                 "planned": watch.planned,
-                "left": [{"device": n, "why": why} for n, why in watch.left.items()],
+                "left": [
+                    {"device": n, "why": self._left_why(n, why)} for n, why in watch.left.items()
+                ],
             }
+
+    def _left_why(self, name: str, why: str) -> str:
+        """The reason as it is by now: what took the radio may have ended since."""
+        if name in self.watch.gone and why.startswith("runs ") and self._runs(name) is None:
+            return "another station took it. It is free again: start the watch again to use it"
+        return why
 
 
 def bands_view(chosen: Iterable[netplan.Band]) -> list[dict]:
