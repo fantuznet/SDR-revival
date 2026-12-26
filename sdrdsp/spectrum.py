@@ -25,6 +25,12 @@ bins (1.5 for Hann), so a reader can turn bins into channel power: the sum of
 the bins' linear power across a channel divided by enbw_bins, or a noise
 floor per bin into dBFS/Hz (minus 10*log10(enbw_bins * sample_rate / bins)).
 
+A radio's rows also say what was lost on the way here, counted since the
+start (streamloss.py): "overflows", how often the radio's driver reported lost
+samples, and after a first loss "lost_s", the seconds of signal that never
+came, and "lost_first_t" and "lost_last_t", when, on the clock of "t". No
+transform goes across a gap: its frame starts again behind it.
+
 A recording plays at its own speed (one row every 1/fps seconds of samples),
 so it looks like the live band it was taken from. Only numpy is needed for
 --simulate and recordings; a radio needs SoapySDR's Python module
@@ -42,7 +48,7 @@ from collections.abc import Callable, Iterator
 
 import numpy as np
 
-from . import sigmf_io
+from . import sigmf_io, streamloss
 from .units import parse_hz as parse_freq
 
 MAX_BINS = 16384
@@ -159,11 +165,15 @@ def radio(
     fps: float,
     settings=(),
     ppm: float = 0.0,
+    loss: streamloss.Loss | None = None,
+    frame: int = 1,
 ):
-    """Rows from a radio through SoapySDR. Every sample is read (so the
-    driver never overflows) but only the first n of each 1/fps slice is
+    """Rows from a radio through SoapySDR. Every sample is read (or the
+    driver would overflow) but only the first n of each 1/fps slice is
     transformed, which keeps a 20 MS/s HackRF cheap. freq is what the radio
-    itself tunes (after any upconverter); ppm corrects its crystal."""
+    itself tunes (after any upconverter); ppm corrects its crystal. loss
+    learns what the radio lost. A row holds whole frames of so many samples
+    in a row, so a loss costs the frame it falls into and no more."""
     try:
         import SoapySDR  # type: ignore[import-not-found]
         from SoapySDR import SOAPY_SDR_CF32, SOAPY_SDR_RX  # type: ignore[import-not-found]
@@ -219,21 +229,36 @@ def radio(
     chunk = 1 << 16
     buf = np.empty(chunk, dtype=np.complex64)
     keep = np.empty(n, dtype=np.complex64)
+    if loss is None:
+        loss = streamloss.Loss(rate)
+    total = errors = 0
     t0 = time.monotonic()
     try:
         while True:
             got = 0
             while got < per_row:
                 sr = dev.readStream(stream, [buf], min(chunk, per_row - got), timeoutUs=1_000_000)
-                if sr.ret <= 0:
-                    if sr.ret == -1:  # SOAPY_SDR_TIMEOUT
-                        raise SpectrumError("the radio sends no samples (timeout)")
-                    continue  # overflow and the like: keep reading
-                if got < n:
-                    take = min(sr.ret, n - got)
-                    keep[got : got + take] = buf[:take]
-                got += sr.ret
-            yield time.monotonic() - t0, keep.copy()
+                ret = sr.ret
+                if ret > 0:
+                    if got < n:
+                        take = min(ret, n - got)
+                        keep[got : got + take] = buf[:take]
+                    got += ret
+                    total += ret
+                    errors = 0
+                elif ret == streamloss.TIMEOUT:
+                    raise SpectrumError("the radio sends no samples (timeout)")
+                elif ret != streamloss.OVERFLOW:
+                    errors += 1
+                    if errors >= streamloss.MAX_ERRORS:
+                        raise SpectrumError(f"the radio's stream failed (SoapySDR error {ret})")
+                if streamloss.told(sr):
+                    loss.overflow(time.monotonic() - t0)
+                    if got < n:
+                        got -= got % frame
+            t = time.monotonic() - t0
+            loss.progress(t, total)
+            yield t, keep.copy()
     finally:
         dev.deactivateStream(stream)
         dev.closeStream(stream)
@@ -316,6 +341,7 @@ def rows(
     ranger: Ranger | None = None,
     *,
     rate: float | None = None,
+    loss: streamloss.Loss | None = None,
 ) -> Iterator[dict]:
     win = np.hanning(bins).astype(np.float32)
     enbw = enbw_bins(win)
@@ -330,6 +356,10 @@ def rows(
             reading = {
                 k: round(v, 2) if values["peak_dbfs"] > -199 else None for k, v in values.items()
             }
+        if loss is not None:
+            reading.update(loss.counts())
+            if loss.any:
+                reading.update(lost_first_t=round(loss.first, 1), lost_last_t=round(loss.last, 1))
         lo, hi = ranger.update(db)
         yield {
             "type": "row",
@@ -352,14 +382,17 @@ def stream(
     pace: bool = True,
     clock: Callable[[], float] = time.monotonic,
     sleep: Callable[[float], None] = time.sleep,
+    loss: streamloss.Loss | None = None,
 ) -> int:
     """Write the header and rows; at most one row per 1/fps seconds when pace.
+    loss: what the radio behind the source loses, None without a radio.
     Returns the number of rows written."""
     write(json.dumps({"type": "start", **header}))
     n = 0
     start = clock()
     reason = "end of recording"
-    for row in rows(source, bins, average, rate=header.get("sample_rate")):
+    teller = streamloss.Teller(loss) if loss is not None else None
+    for row in rows(source, bins, average, rate=header.get("sample_rate"), loss=loss):
         if pace:
             due = start + n / fps
             wait = due - clock()
@@ -367,6 +400,8 @@ def stream(
                 sleep(wait)
         write(json.dumps(row))
         n += 1
+        if teller:
+            teller.tell()
         if frames is not None and n >= frames:
             reason = "frames"
             break
@@ -384,9 +419,11 @@ def _settings(pairs) -> list[tuple[str, str]]:
     return out
 
 
-def open_stream(args) -> tuple[Iterator, dict]:
+def open_stream(args) -> tuple[Iterator, dict, streamloss.Loss | None]:
+    """(source, header line, what a radio loses): None without a radio."""
     bins = args.bins
     n = bins * args.average
+    loss = None
     if args.simulate:
         freq = parse_freq(args.freq) if args.freq else 100e6
         rate = parse_freq(args.rate) if args.rate else 2.4e6
@@ -415,7 +452,10 @@ def open_stream(args) -> tuple[Iterator, dict]:
                 rate = airspy_rate(spec.soapy_args())
         except ValueError as exc:
             raise SpectrumError(str(exc)) from None
-        src = radio(args.source, freq + up, rate, args.gain, n, args.fps, settings, args.ppm)
+        loss = streamloss.Loss(rate)
+        src = radio(
+            args.source, freq + up, rate, args.gain, n, args.fps, settings, args.ppm, loss, bins
+        )
         kind = "radio"
     else:
         raise SpectrumError("give --simulate or --source")
@@ -438,7 +478,7 @@ def open_stream(args) -> tuple[Iterator, dict]:
             f"A live radio can supply at most {rate / n:.2f} rows/s. "
             "Reduce FFT size or averaging."
         )
-    return src, header
+    return src, header, loss
 
 
 def _out(line: str) -> None:
@@ -453,8 +493,8 @@ def cmd_spectrum(args) -> None:
         raise SystemExit(f"sdrdsp: --fps must be above 0 and at most {MAX_FPS:g}")
     args.average = max(1, min(int(args.average), 64))
     try:
-        src, header = open_stream(args)
-        stream(src, header, args.bins, args.fps, args.average, _out, args.frames)
+        src, header, loss = open_stream(args)
+        stream(src, header, args.bins, args.fps, args.average, _out, args.frames, loss=loss)
     except SpectrumError as exc:
         _out(json.dumps({"type": "error", "error": str(exc)}))
         raise SystemExit(f"sdrdsp: {exc}") from None
