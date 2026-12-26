@@ -25,7 +25,7 @@ source ./lib.sh
 MBELIB_URL="https://github.com/szechyjs/mbelib"
 MBELIB_COMMIT="9a04ed5c78176a9965f3d43f7aa1b1f5330e771f"  # 1.3.0, 2019-05-28
 ETSI_URL="https://www.etsi.org/deliver/etsi_en/300300_300399/30039502/01.03.01_60/en_30039502v010301p0.zip"
-ETSI_MD5="a8115fe68ef8f8cc466f4192572a1e3e"  # as osmo-tetra names it
+ETSI_SHA256="1fe18c4773c8ccb52ef23ca5b4a0b0841b38d54ddd5d9c7d86eb8b060f132f39"
 # Not on the library path: nothing but sdrdsp/calls/sound.py finds them by itself.
 HOME_DIR="${SDRDSP_VOICE_CODECS:-/usr/local/lib/sdr-box-codecs}"
 HARDEN="-O2 -fstack-protector-strong -U_FORTIFY_SOURCE -D_FORTIFY_SOURCE=2"
@@ -72,8 +72,8 @@ About patents
 NOTE
 else
   name="ETSI's TETRA speech decoder"; result="tetra-sdecoder"; note="tetra-sdecoder"
-  version=$ETSI_MD5
-  source="$name (md5 $ETSI_MD5) from ${zip:-$ETSI_URL}"
+  version=$ETSI_SHA256
+  source="$name (sha256 $ETSI_SHA256) from ${zip:-$ETSI_URL}"
   needs=(ca-certificates curl unzip build-essential)
   cat <<'NOTE'
 About the copyright
@@ -146,7 +146,7 @@ build_tetra() {
     curl --fail --location --silent --show-error --retry 3 --max-time 300 -o "$zip" "$ETSI_URL" ||
       die "Could not get $ETSI_URL. Download it on another computer and name it with --zip"
   fi
-  echo "$ETSI_MD5  $zip" | md5sum --check --status || die "$zip is not the file it should be; not building"
+  echo "$ETSI_SHA256  $zip" | sha256sum --check --status || die "$zip is not the file it should be; not building"
   unzip -q -LL "$zip" -d "$tmp/src"  # its names are in capitals, those in its code are not
   # Written when a long had 32 bits and C had no round() of its own.
   sed -i -E 's/^(typedef[[:space:]]+)long([[:space:]]+Word32;)/\1int\2/' "$tmp"/src/c-code/*.h
