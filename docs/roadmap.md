@@ -18,7 +18,7 @@ checks from observations on a named radio and clock.
 | P1 · Images | Start the [Raspberry Pi images](raspberry-pi.md) on a [real Pi 3 and 4](https://github.com/fantuznet/SDR-revival/issues/324). So far they have booted on an emulated Pi 3 only. |
 | P1 · Windows | Receive aircraft, ships and APRS, and try the Airspy, HackRF and bladeRF on [a real Windows PC](https://github.com/fantuznet/SDR-revival/issues/336). One RTL-SDR has been through the setup, sensors and FM. |
 | P1 · Transmit | Run the first [beacon](transmit.md#repeat-it-a-beacon) into a [dummy load](https://github.com/fantuznet/SDR-revival/issues/340), with a second radio that listens. |
-| P1 · Rules by country | Confirm the [open points in the country files](https://github.com/fantuznet/SDR-revival/issues/371), and let a GPS position in another country [stop the transmitter](https://github.com/fantuznet/SDR-revival/issues/372). Try a [receive region](https://github.com/fantuznet/SDR-revival/issues/373) on the air. |
+| P1 · Rules by country | Confirm the [open points in the country files](https://github.com/fantuznet/SDR-revival/issues/371), and see a real GPS fix in another country [stop the transmitter](countries.md#when-the-gps-says-something-else). Try a [receive region](https://github.com/fantuznet/SDR-revival/issues/373) on the air. |
 | P1 · bladeRF reception | Keep the [DC offset off the signal](https://github.com/fantuznet/SDR-revival/issues/268) in OpenWebRX+ bands and recordings, checked on the radio. |
 | P1 · Reliability | Keep the kiosk responsive during a catalogue scan. Cover both worker expiry and delayed responses within the TDOA deadline. |
 | P2 · DMR | Check [the channel scan and the live monitor](dmr.md) on a [known repeater](https://github.com/fantuznet/sdr-revival/issues/235) with the box's own radios. An idle repeater passed on 2026-12-24, recorded and live. A call is still open. |
@@ -55,7 +55,7 @@ checks that remain need field evidence.
 ## Baseline in v0.24.0
 
 [SDR box v0.24.0](releases/v0.24.0.md) holds transmissions to the
-[rules of eight countries](countries.md), shows several boxes on one
+[rules of 14 countries](countries.md), shows several boxes on one
 [Fleet page](fleet.md), divides [DMR and TETRA networks](network-watch.md)
 between several radios, colours [the land to 200 km around](reception-3d.md#the-land-around)
 by how signals get to the antenna, makes [pictures of satellite
