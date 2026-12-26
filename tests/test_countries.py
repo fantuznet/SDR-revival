@@ -15,11 +15,15 @@ from sdrdsp.countries.where import Where, locate
 
 ROOT = Path(__file__).resolve().parents[1]
 
+OUTLINES = json.loads((ROOT / "sdrdsp/countries/borders.json").read_text("utf-8"))["areas"]
 K, M, G = 10**3, 10**6, 10**9
 GENEVA = (46.204, 6.143)
 ANNEMASSE = (46.194, 6.235)  # France, a kilometre from Geneva
 COMO = (45.808, 9.085)
 SAN_FRANCISCO = (37.77, -122.42)
+LOS_ANGELES = (34.05, -118.24)
+NEW_YORK = (40.71, -74.0)
+TAHOE = (38.955, -119.945)  # South Lake Tahoe, California, at the border of Nevada
 COLDSTREAM = (55.652, -2.25)  # Scotland, on the river that is the border
 CARHAM = (55.639, -2.323)  # England, on its other bank
 
@@ -68,8 +72,11 @@ def stand(monkeypatch):
 # -- the files -------------------------------------------------------------------
 
 
+BUILT_IN = ["AT", "AU", "BE", "CA", "CH", "DE", "ES", "FR", "GB", "IT", "LI", "LU", "NL", "US"]
+
+
 def test_built_in_countries():
-    assert set(countries.known()) == {"AT", "CH", "DE", "ES", "FR", "GB", "IT", "US"}
+    assert set(countries.known()) == set(BUILT_IN)
     assert countries.problems() == {}
 
 
@@ -80,40 +87,42 @@ def test_swiss_limits_did_not_change():
         assert list(bands.ceiling(f"CH-{cls}")) == ranges
 
 
-@pytest.mark.parametrize("code", ["AT", "CH", "DE", "ES", "FR", "GB", "IT", "US"])
+@pytest.mark.parametrize("code", BUILT_IN)
 def test_country_file(code):
     c = countries.load(code)
     assert code in c.covers and c.regulator and c.sources
     assert datetime.date(2026, 1, 1) <= datetime.date.fromisoformat(c.checked)
     assert all(str(s["url"]).startswith("https://") and s["title"] for s in c.sources)
     assert c.unattended.get("rule") and c.visitor("full")
-    # Outside its ITU region's bands only where the file says so (GB and US extras).
+    # Outside its ITU region's bands only where the file says so (extras of these four).
     fence = countries.itu_bands(c.itu_region)
     outside = [b for b in c.bands if not any(a <= b.low and b.high <= z for a, z in fence)]
-    assert not outside or code in ("GB", "US")
+    assert not outside or code in ("AU", "CA", "GB", "US")
     for v in c.visitors:
         assert set(v.areas) <= {
+            *(x["code"] for x in OUTLINES if x["code"].startswith("CA-")),
             "FR-20R",
             "ES-IB",
             "GB-SCT",
             "GB-WLS",
             "GB-NIR",
+        } | (set(c.covers) - {code}) | {p for parts in c.districts.values() for p in parts} | {
             "US-HI",
             "US-AK",
-        } | (set(c.covers) - {code})
+        }
 
 
 def test_places_with_the_rules_of_another_country():
     assert countries.load("JE").code == "GB"
     assert countries.load("pr").code == "US"
-    assert countries.covering("LI") is None
-    with pytest.raises(countries.CountryError, match="no rules for country 'LI'"):
-        countries.load("LI")
+    assert countries.covering("DK") is None
+    with pytest.raises(countries.CountryError, match="no rules for country 'DK'"):
+        countries.load("DK")
 
 
 OWN = """
-code = "NL"
-name = "Netherlands"
+code = "DK"
+name = "Denmark"
 itu_region = 1
 checked = 2026-12-26
 [[source]]
@@ -126,7 +135,7 @@ cept = "full"
 [[visitor]]
 cept = "full"
 as = "F"
-prefix = "PA"
+prefix = "OZ"
 [[band]]
 name = "2 m"
 low = "144M"
@@ -141,7 +150,7 @@ def own(tmp_path):
     folder = tmp_path / "countries"
     folder.mkdir()
 
-    def write(text, name="nl.toml"):
+    def write(text, name="dk.toml"):
         (folder / name).write_text(text, encoding="utf-8")
 
     return write
@@ -149,10 +158,10 @@ def own(tmp_path):
 
 def test_a_country_of_ones_own(own, stand):
     own(OWN)
-    assert "NL-F" in bands.licences() and not countries.load("NL").builtin
-    stand((52.37, 4.9))  # Amsterdam
+    assert "DK-F" in bands.licences() and not countries.load("DK").builtin
+    stand((55.4, 10.39))  # Odense
     assert [(b.name, b.low, b.high) for b in bands.load_tx_bands()] == [("2 m", 144e6, 146e6)]
-    assert txplan.summary("hackrf", 145.5e6, "cw", "HB9XYZ")["on_air"] == "PA/HB9XYZ"
+    assert txplan.summary("hackrf", 145.5e6, "cw", "HB9XYZ")["on_air"] == "OZ/HB9XYZ"
 
 
 @pytest.mark.parametrize(
@@ -160,31 +169,31 @@ def test_a_country_of_ones_own(own, stand):
     [
         ('high = "146M"', 'high = "148M"', "outside the amateur bands of ITU Region 1"),
         ('low = "144M"\nhigh = "146M"', 'low = "88M"\nhigh = "108M"', "outside the amateur"),
-        ('code = "NL"', 'code = "CH"', "CH already has a file"),
-        ('itu_region = 1', 'itu_region = 1\ncovers = ["NL", "FR"]', "FR already has a file"),
+        ('code = "DK"', 'code = "CH"', "CH already has a file"),
+        ('itu_region = 1', 'itu_region = 1\ncovers = ["DK", "FR"]', "FR already has a file"),
         ("[[source]]", "[[other]]", "at least one"),
         ("checked = 2026-12-26", 'checked = "today"', "checked must be"),
         ("400 W PEP", "lots", "want e.g."),
-        ("itu_region = 1", "itu_region = 2", "NL lies in ITU Region 1"),
-        ("itu_region = 1", 'itu_region = 1\ncovers = ["NL", "BE"]', "speaks for NL alone"),
+        ("itu_region = 1", "itu_region = 2", "DK lies in ITU Region 1"),
+        ("itu_region = 1", 'itu_region = 1\ncovers = ["DK", "SE"]', "speaks for DK alone"),
         ('as = "F"', 'as = ["F"]', "visitor"),
         ('as = "F"', 'as = "X"', "visitor"),
         ("{F =", "{G =", "declared licence classes"),
         ("itu_region = 1", "itu_region = 9", "itu_region"),
-        ('code = "NL"', "code = ", "Invalid value"),
+        ('code = "DK"', "code = ", "Invalid value"),
     ],
 )  # fmt: skip
 def test_own_file_that_cannot_be_used(own, old, new, why):
     assert old in OWN
     own(OWN.replace(old, new))
-    assert set(countries.known()) == {"AT", "CH", "DE", "ES", "FR", "GB", "IT", "US"}
-    assert why in countries.problems()["nl.toml"]
+    assert set(countries.known()) == set(BUILT_IN)
+    assert why in countries.problems()["dk.toml"]
     assert list(countries.load("CH").ranges("HB9")) == SWISS["HB9"]
 
 
 def test_own_file_too_large(own):
     own(OWN + "#" * countries.MAX_FILE_BYTES)
-    assert "larger than" in countries.problems()["nl.toml"]
+    assert "larger than" in countries.problems()["dk.toml"]
 
 
 # -- where ------------------------------------------------------------------------
@@ -207,6 +216,12 @@ def test_own_file_too_large(own):
         ((49.43, -2.36), "GG", None),  # Sark, with an outline of its own
         ((54.3932, -4.899), "IM", None),  # off the Isle of Man, nearer than Great Britain
         ((21.31, -157.86), "US", "US-HI"),
+        ((61.2, -149.9), "US", "US-AK"),
+        ((37.77, -122.42), "US", "US-CA"),
+        ((38.9, -77.04), "US", "US-DC"),
+        ((41.17, -71.58), "US", "US-RI"),  # Block Island
+        ((57.12, -170.28), "US", "US-AK"),  # an island that no outline has: the nearest state
+        ((28.4, -178.3), "US", None),  # Kure: no state near
         ((18.46, -66.10), "PR", None),
         ((35.68, 139.69), "JP", None),
         ((-16.8, 179.99), "FJ", None),
@@ -232,6 +247,32 @@ def test_locate_near_a_border():
     lat += b.km / 111.195 * math.cos(math.radians(b.bearing))
     lon += b.km / 111.195 / math.cos(math.radians(lat)) * math.sin(math.radians(b.bearing))
     assert set(locate(lat, lon).codes) == {"CH", "FR"}
+
+
+@pytest.mark.parametrize(
+    ("position", "code", "also"),
+    [
+        ((47.68457, 8.67097), "CH", "DE"),  # Büsingen
+        ((45.97903, 8.97767), "CH", "IT"),  # Campione d'Italia
+        ((42.44885, 1.97543), "FR", "ES"),  # Llívia
+        ((43.90229, 12.43491), "IT", "SM"),
+        ((41.90453, 12.45837), "IT", "VA"),
+        ((51.45057, 4.93689), "NL", "BE"),  # Baarle-Hertog
+        ((51.43682, 4.93458), "BE", "NL"),  # a Dutch piece inside a Belgian one
+        ((50.59800, 6.24566), "BE", "DE"),  # west of the Vennbahn
+    ],
+)
+def test_60_m_outside_an_enclave_both_sides_count(position, code, also):
+    """The outline of the country around it has no hole, so it shows no edge there."""
+    where = locate(*position)
+    assert (where.code, where.also) == (code, (also,))
+    assert where.borders[0].code == also and where.borders[0].km < 0.1
+
+
+def test_beside_an_enclave_without_rules_nothing_is_sent():
+    with pytest.raises(bands.TxNotAllowed, match="in or next to SM"):
+        bands.limits("CH-HB9", locate(43.90229, 12.43491))
+    assert not locate(43.8, 12.4).also  # some kilometres off it is Italy alone
 
 
 @pytest.mark.parametrize("bad", [(91, 0), (0, 999), (float("nan"), 0), ("x", 1), (None, None)])
@@ -278,7 +319,8 @@ def test_abroad_never_more_than_at_home(licence, position):
         ("CH-HB3", COMO, "Italy does not accept"),
         ("DE-N", GENEVA, "Switzerland does not accept"),
         ("CH-HB9", (35.68, 139.69), "in or next to JP"),
-        ("CH-HB9", (47.141, 9.521), "in or next to LI"),
+        ("CH-HB9", (55.4, 10.39), "in or next to DK"),
+        ("CH-HB3", (43.65, -79.38), "Canada does not accept"),
         ("CH-HB9", (40.0, -40.0), "at sea"),
     ],
 )
@@ -336,6 +378,8 @@ def test_a_position_that_cannot_be_read_stops_transmitting(tmp_path):
         ("location.yaml", "position: {lat: 48.85, lon: 2.35}\n"),
         ("location.yaml", "lat: 48.85\n"),
         ("location.yaml", "48.85, 2.35\n"),
+        ("location.yaml", ""),  # a power failure in the middle of a write
+        ("location.yaml", "\n"),
         ("stations.yaml", "location: {latitude: 48.85, longitude: 2.35}\n"),
         ("stations.yaml", "location: 48.85 2.35\n"),
         ("stations.yaml", "Location: {lat: 48.85, lon: 2.35}\n"),
@@ -351,8 +395,8 @@ def test_a_position_written_another_way_is_not_taken_for_none(tmp_path, file, te
 @pytest.mark.parametrize(
     ("file", "text"),
     [
-        ("location.yaml", ""),
         ("location.yaml", "lat: null\nlon: null\n"),
+        ("stations.yaml", ""),
         ("stations.yaml", "devices: {}\n"),
         ("stations.yaml", "location: {alt: 400}\n"),
         ("stations.yaml", "location:\n"),
@@ -430,6 +474,16 @@ def test_kinds_and_width_of_signals(tmp_path, monkeypatch):
         ((55.95, -3.19), "HB9XYZ", None, "MM/HB9XYZ"),
         ((49.19, -2.11), "HB9XYZ", None, "MJ/HB9XYZ"),  # Jersey
         ((21.31, -157.86), "HB9XYZ", None, "KH6/HB9XYZ"),
+        ((61.2, -149.9), "HB9XYZ", None, "KL7/HB9XYZ"),
+        ((18.46, -66.10), "HB9XYZ", None, "KP4/HB9XYZ"),
+        ((18.34, -64.93), "HB9XYZ", None, "KP2/HB9XYZ"),
+        (SAN_FRANCISCO, "HB9XYZ", None, "W6/HB9XYZ"),  # the digit of the state, by itself
+        (LOS_ANGELES, "HB9XYZ", None, "W6/HB9XYZ"),  # California is one district
+        (NEW_YORK, "HB9XYZ", None, "W2/HB9XYZ"),
+        (NEW_YORK, "HB9XYZ", "MM", "W2/HB9XYZ"),  # left over from another country
+        (TAHOE, "HB9XYZ", None, "W6/HB9XYZ"),
+        (TAHOE, "HB9XYZ", "W7", "W7/HB9XYZ"),  # 3 km from Nevada
+        (TAHOE, "W7/HB9XYZ", None, "W7/HB9XYZ"),
         (SAN_FRANCISCO, "HB9XYZ", "w6", "W6/HB9XYZ"),
         (SAN_FRANCISCO, "W6/HB9XYZ-7", None, "W6/HB9XYZ-7"),
     ],
@@ -445,7 +499,11 @@ def test_call_on_the_air(position, given, abroad_as, air):
         (None, "F/HB9XYZ", "no position is saved"),
         (GENEVA, "F/HB9XYZ", "at home in Switzerland"),
         (ANNEMASSE, "I/HB9XYZ", "in France the call is F/HB9XYZ"),
-        (SAN_FRANCISCO, "HB9XYZ", "W6/HB9XYZ"),
+        (SAN_FRANCISCO, "W7/HB9XYZ", "in California, .* the call is W6/HB9XYZ, not"),
+        (NEW_YORK, "W6/HB9XYZ", "in New York, .* the call is W2/HB9XYZ, not"),
+        (TAHOE, "W5/HB9XYZ", "W6/HB9XYZ or W7/HB9XYZ, not"),
+        ((28.4, -178.3), "W6/HB9XYZ", "in no district known"),
+        ((28.4, -178.3), "HB9XYZ", "in no district known"),
         (SAN_FRANCISCO, "W/HB9XYZ", "W6/HB9XYZ"),
         (SAN_FRANCISCO, "W\u00b2/HB9XYZ", "W6/HB9XYZ"),
         ((21.31, -157.86), "W6/HB9XYZ", "KH6/HB9XYZ"),
@@ -461,6 +519,107 @@ def test_call_that_does_not_fit_the_place(position, given, why):
     held = bands.limits("CH-HB9", locate(*position) if position else None)
     with pytest.raises(txplan.PlanError, match=why):
         txplan.on_air(given, held)
+
+
+@pytest.mark.parametrize("stale", ["W6", "w6", "W", "KH6", "KP4", "W1"])
+def test_a_district_left_over_from_an_earlier_stay_is_refused(stale):
+    """The settings and the position contradict each other, and nothing tells which is old."""
+    held = bands.limits("CH-HB9", locate(*NEW_YORK))
+    with pytest.raises(txplan.PlanError, match=f"W2/HB9XYZ, but `abroad_as` says {stale.upper()}"):
+        txplan.on_air("HB9XYZ", held, stale)
+
+
+def test_near_a_border_of_districts_both_are_said_to_fit(stand):
+    stand(TAHOE)
+    plan = txplan.summary("hackrf", 432.5e6, "cw", "HB9XYZ")
+    assert plan["on_air"] == "W6/HB9XYZ" and plan["on_air_also"] == ["W7/HB9XYZ"]
+    doc = report.here_json()
+    assert doc["prefixes"] == ["W6", "W7"] and doc["where"]["area_name"] == "California"
+    text = report.as_text(doc)
+    assert "in California, United States" in text and "W7 fits as well" in text
+    stand(SAN_FRANCISCO)
+    assert txplan.summary("hackrf", 432.5e6, "cw", "HB9XYZ")["on_air_also"] == []
+
+
+# CEPT T/R 61-01, annex 4, table 3 (10 June 2022): the prefix of every state.
+T_R_61_01 = {
+    "W0": "CO IA KS MN MO NE ND SD", "W1": "CT ME MA NH RI VT", "W2": "NJ NY", "W3": "DE DC MD PA",
+    "W4": "AL FL GA KY NC SC TN VA", "W5": "AR LA MS NM OK TX", "W6": "CA",
+    "W7": "AZ ID MT NV OR UT WA WY", "W8": "MI OH WV", "W9": "IL IN WI", "KL7": "AK", "KH6": "HI",
+}  # fmt: skip
+
+
+@pytest.mark.parametrize("cept", ["full", "novice"])
+def test_every_state_has_the_prefix_of_the_recommendation(cept):
+    from sdrdsp.countries import where
+
+    states = {c for c, _rings in where._borders()["states"]}
+    listed = {f"US-{s}": p for p, many in T_R_61_01.items() for s in many.split()}
+    assert set(listed) == states and len(states) == 51
+    areas = countries.load("US").visitor(cept).areas
+    assert areas == {**listed, "PR": "KP4", "VI": "KP2"}
+
+
+@pytest.mark.parametrize(
+    ("position", "state"),
+    [
+        ((38.5767, -121.4934), "CA"), ((30.2747, -97.7404), "TX"), ((39.7393, -104.9848), "CO"),
+        ((42.3581, -71.0636), "MA"), ((33.7490, -84.3880), "GA"), ((47.0358, -122.9049), "WA"),
+        ((39.9612, -82.9988), "OH"), ((41.5912, -93.6037), "IA"), ((43.0747, -89.3844), "WI"),
+        ((40.2643, -76.8836), "PA"), ((58.3019, -134.4197), "AK"), ((38.1867, -84.8753), "KY"),
+    ],
+)  # fmt: skip
+def test_capitals_lie_in_their_state(position, state):
+    assert locate(*position).area == f"US-{state}"
+
+
+def test_state_outlines_follow_the_straight_borders():
+    """Colorado is 37 to 41 degrees north and 102.05 to 109.05 degrees west by law."""
+    for lat, lon, area in (
+        (40.99, -105, "US-CO"), (41.01, -105, "US-WY"), (37.01, -105, "US-CO"),
+        (36.98, -105, "US-NM"), (39, -109.04, "US-CO"), (39, -109.07, "US-UT"),
+    ):  # fmt: skip
+        assert locate(lat, lon).area == area
+        assert len(bands.limits("CH-HB9", locate(lat, lon)).prefixes) == 2
+
+
+@pytest.mark.parametrize("island", [(13.45, 144.75), (-14.28, -170.7), (15.2, 145.75), (28.2, -177.37), (19.28, 166.65)])  # fmt: skip
+def test_the_pacific_islands_have_no_rules_here(island):
+    """Guam, American Samoa, the Northern Marianas, Midway, Wake: ITU Region 3, KH0 to KH9."""
+    with pytest.raises(bands.TxNotAllowed, match=r"in or next to (GU|AS|MP|UM)"):
+        bands.limits("CH-HB9", locate(*island))
+
+
+@pytest.mark.parametrize("bad", ['["California"]', '"US-CA"', "[1]"])
+def test_districts_are_lists_of_iso_codes(own, bad):
+    own(OWN + f"[districts]\nOZ1 = {bad}\n")
+    assert "[districts] needs lists" in countries.problems()["dk.toml"]
+
+
+def test_own_file_with_and_without_districts(own):
+    """A country that asks for the digit: from the place where the file has the parts,
+    else whatever the person gives, as nothing here can check it."""
+    needs = OWN.replace('prefix = "OZ"', 'prefix = "OZ"\nneeds_digit = true')
+    odense = locate(55.4, 10.39)
+    own(needs)
+    held = bands.limits("CH-HB9", odense)
+    assert txplan.on_air("HB9XYZ", held, "OZ5") == "OZ5/HB9XYZ"
+    with pytest.raises(txplan.PlanError, match="abroad_as: OZ6"):
+        txplan.on_air("HB9XYZ", held)
+    own(needs + '[districts]\nOZ3 = ["DK-83"]\n')
+    with pytest.raises(txplan.PlanError, match="in no district known"):
+        txplan.on_air("HB9XYZ", bands.limits("CH-HB9", odense), "OZ5")
+
+
+def test_text_of_a_place_without_a_border_near(capsys, stand):
+    """It ended in a KeyError: only a country's own report has a name and a regulator."""
+    from sdrdsp.__main__ import main
+
+    main(["country"])
+    assert "no position saved" in capsys.readouterr().out
+    stand(SAN_FRANCISCO)
+    main(["country"])
+    assert "As a visitor: W6/<your call>" in capsys.readouterr().out
 
 
 @pytest.mark.parametrize(
@@ -521,6 +680,37 @@ def test_fm_on_the_american_short_wave_bands():
             bands.check_tx(freq, freq, 9e3, wide, ("voice",))
         assert bands.check_tx(freq, freq, 2.8e3, wide, ("voice",))
     assert bands.check_tx(29.6e6, 29.6e6, 9e3, wide, ("voice",))
+
+
+@pytest.mark.parametrize("freq", [3.55e6, 7.05e6, 10.12e6, 14.1e6, 18.1e6, 21.1e6, 24.9e6, 28.2e6])
+def test_american_data_on_short_wave_is_no_wider_than_the_rule(freq):
+    """97.307(f)(3): 2.8 kHz. Packet radio in FM, 10 to 16 kHz wide, belongs on 2 m."""
+    held = bands.limits("US-EXTRA", None)
+    allowed = bands.TxBands((bands.Band("HF", 3e6, 30e6),), "US-EXTRA", held)
+    with pytest.raises(bands.SignalNotAllowed, match="wide"):
+        bands.check_tx(freq, freq, 10.4e3, allowed, ("data",))
+    assert bands.check_tx(freq, freq, 2.8e3, allowed, ("data",))
+    assert bands.check_tx(freq, freq, 200, allowed, ("cw",))
+
+
+def test_the_widths_of_the_spanish_radio_interfaces():
+    """IR-46 to IR-57: 6 kHz on short wave, 16 kHz on 2 m and 70 cm."""
+    held = bands.limits("ES-HAREC", None)
+    allowed = bands.TxBands((bands.Band("all", 1.8e6, 440e6),), "ES-HAREC", held)
+    for freq, most in ((3.6e6, 6e3), (7.15e6, 6e3), (28.5e6, 6e3), (145e6, 16e3), (435e6, 16e3)):
+        assert bands.check_tx(freq, freq, most, allowed)
+        with pytest.raises(bands.SignalNotAllowed, match="wide"):
+            bands.check_tx(freq, freq, most * 1.5, allowed)
+
+
+def test_the_widths_of_the_austrian_ordinance():
+    """Section 10 of the AFV: 7 kHz, 40 kHz and 1 MHz."""
+    held = bands.limits("AT-1", None)
+    allowed = bands.TxBands((bands.Band("all", 1.8e6, 440e6),), "AT-1", held)
+    for freq, most in ((3.6e6, 7e3), (28.5e6, 7e3), (51e6, 40e3), (145e6, 40e3), (435e6, 1e6)):
+        assert bands.check_tx(freq, freq, most, allowed)
+        with pytest.raises(bands.SignalNotAllowed, match="wide"):
+            bands.check_tx(freq, freq, most * 1.5, allowed)
 
 
 def test_at_the_border_the_power_shown_is_that_of_the_country(stand):
@@ -631,12 +821,10 @@ def test_report_where_transmitting_is_not_allowed():
         report.here_json(46.2)
 
 
-def test_report_compares_with_a_country_far_away_and_sees_a_gps_elsewhere():
-    doc = report.here_json(*GENEVA, to="US", fix=COMO)
+def test_report_compares_with_a_country_far_away():
+    doc = report.here_json(*GENEVA, to="US")
     assert doc["to"]["country"] == "US" and doc["to"]["needs_district"]
     assert {b["kind"] for b in doc["to"]["bands"]} >= {"only here", "more there"}
-    assert doc["fix"] == {"country": "IT", "name": "Italy", "elsewhere": True}
-    assert not report.here_json(*GENEVA, fix=GENEVA)["fix"]["elsewhere"]
     with pytest.raises(countries.CountryError):
         report.here_json(*GENEVA, to="JP")
 
@@ -682,7 +870,6 @@ def test_country_command(capsys, stand):
 
 # -- calling and emergency frequencies --------------------------------------------------
 
-BUILT_IN = ["AT", "CH", "DE", "ES", "FR", "GB", "IT", "US"]
 SAFETY = [2182 * K, 2187_500, 121_500 * K, 156_525 * K, 156_800 * K, 243 * M, 406 * M]
 CHANNEL = """
 [[channel]]
@@ -782,7 +969,7 @@ def test_distress_frequencies_lie_outside_a_regions_amateur_bands(region):
 def test_own_file_with_channels(own):
     own(own_channel())
     assert countries.problems() == {}
-    rows = countries.channels_of(countries.load("NL"))
+    rows = countries.channels_of(countries.load("DK"))
     mine = [r for r in rows if r.source["title"] == "made up for a test"]
     assert [r.freq for r in mine] == [145_500 * K, 145_550 * K]
     assert (mine[0].low, mine[0].high) == (145_493_750, 145_506_250)
@@ -812,8 +999,8 @@ def test_own_file_with_channels(own):
 )  # fmt: skip
 def test_own_channel_that_cannot_be_used(own, old, new, why):
     own(own_channel(old, new))
-    assert "NL" not in countries.known()
-    assert why in countries.problems()["nl.toml"]
+    assert "DK" not in countries.known()
+    assert why in countries.problems()["dk.toml"]
 
 
 def test_two_sources_need_two_ids(own):
@@ -821,7 +1008,7 @@ def test_two_sources_need_two_ids(own):
         "[[licence]]", '[[source]]\nid = "plan"\nurl = "https://example.org/2"\n[[licence]]'
     )
     own(text)
-    assert "'plan' is there twice" in countries.problems()["nl.toml"]
+    assert "'plan' is there twice" in countries.problems()["dk.toml"]
 
 
 def test_tx_bands_carries_the_channels_of_the_place(capsys, stand):
@@ -887,8 +1074,10 @@ def test_listening_is_said_only_where_the_receive_notes_say_it():
     for code in BUILT_IN:
         said = countries.load(code).listening
         assert bool(said) == (code in words)
+        if code not in words:  # some have no receive notes at all
+            continue
         notes = " ".join(
             yaml.safe_load((folder / f"{code.lower()}.yaml").read_text("utf-8"))["notes"]
         )
-        for word in words.get(code, ()):
+        for word in words[code]:
             assert word.lower() in said.lower() and word.lower() in notes.lower()

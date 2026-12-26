@@ -8,11 +8,11 @@
   box.innerHTML = `<h2>FM stations <span class="sub">names, countries, distances and distant reception</span></h2>
     <div class="card" id="fm-card" style="overflow-wrap:anywhere">
       <div class="muted small">Names every FM station in a slice of the band and points out those from far away.
-        Distances need the station's location (Overview, Location), and are exact where the transmitter is in a register of the RF map.</div>
+        Distances need the station's location (Overview, Location), and are exact where the transmitter is in a register of the RF map or in your own list there.</div>
       <div class="row" style="flex-wrap:wrap;margin-top:8px">
         <select id="fm-radio" style="flex:1 1 140px;max-width:260px" aria-label="Radio for the FM station finder"></select>
         <input id="fm-centre" type="text" maxlength="32" style="width:100px" aria-label="Centre of the FM band slice"
-          title="Centre of the slice, e.g. 98M. The band runs from 87.5 to 108 MHz">
+          title="Centre of the slice, e.g. 98M">
         <button class="primary" id="fm-start" disabled>Find stations</button><button id="fm-stop" disabled>Stop</button>
       </div>
       <div class="muted small" style="margin-top:6px"><b>Find stations</b> takes the radio over from the job it runs now.</div>
@@ -24,6 +24,7 @@
       </div>
       <div class="muted small" id="fm-empty"></div>
       <div style="max-height:360px;overflow:auto;white-space:nowrap"><table id="fm-list" aria-label="FM stations heard"></table></div>
+      <div class="muted small" id="fm-credits"></div>
     </div>`;
   document.getElementById("panels-main").appendChild(box);
   const $ = (id) => document.getElementById("fm-" + id);
@@ -51,6 +52,7 @@
   function render(res) {
     state = res;
     if (!$("centre").value && document.activeElement !== $("centre")) $("centre").value = res.default_hz / 1e6 + "M";
+    $("centre").title = `Centre of the slice, e.g. ${res.default_hz / 1e6}M. ${res.band}`;
     sdrbox.monitor.show({radio: $("radio"), start: $("start"), stop: $("stop"), live: $("live")}, res, "FM station finder");
     const list = res.stations, far = list.filter((s) => s.distant).length;
     $("count").textContent = !list.length ? "" : `${list.length}${far ? `, ${far} distant` : ""}${res.capped ? ", not all shown" : ""}`;
@@ -60,6 +62,7 @@
     sdrbox.table($("list"), ["MHz", "Station", "Country", "Distance", "Transmitter", "Type", "Code", "Level", "Last heard"],
       list.map((s) => [(s.frequency_hz / 1e6).toFixed(2), name(s), s.countries.join(" or "), distance(s), s.transmitter,
         s.type, s.pi, s.level_db == null ? "" : s.level_db + " dB", when(s.last)]));
+    $("credits").textContent = [...new Set(list.map((s) => s.credit).filter(Boolean))].join(" · ");
   }
 
   async function load() {

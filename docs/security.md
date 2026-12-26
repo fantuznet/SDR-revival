@@ -113,12 +113,17 @@ rerun the edge installer to apply the new policy.
   verified. `sdrbox serve` refuses non-loopback token authentication over
   plain HTTP unless `--allow-plaintext-auth` explicitly accepts that risk.
   The TX page (`--allow-tx`, [transmit.md](transmit.md)) stays off without a
-  token. HSTS is deliberately not emitted for a self-signed/private service,
+  token, and so does dismissing a GPS position that stops transmitting. HSTS is deliberately not emitted for a self-signed/private service,
   so a mistaken trust decision does not pin an unusable origin in a browser.
 - Another box of yours: a [fleet key](fleet.md#who-trusts-whom), not the
   dashboard token. It opens a report and, if you allow it, start and stop of
-  stations and [TDOA recordings](wireguard.md#3-sdrbox-on-the-node); nothing
-  else. `/etc/sdrbox/fleet.key` holds this box's,
+  stations, [TDOA recordings](wireguard.md#3-sdrbox-on-the-node) and the
+  [message log](fleet.md#one-message-log); nothing
+  else. The message log holds everything the box still has of its decodes (`retention_days`, at most),
+  so also pager and ACARS texts: whoever can log in on the main box can then read
+  them there, and they are in its backups. A key made before that right existed
+  does not have it. What comes from another box is treated as data: known fields,
+  bounded, shown as text. `/etc/sdrbox/fleet.key` holds this box's,
   `/etc/sdrbox/fleet/` those of the boxes it watches (`root:plugdev`, 0640).
 - OpenWebRX+: its own users (`docker exec -it openwebrx openwebrx admin adduser
   <name>`).

@@ -11,9 +11,14 @@ import json
 import math
 import re
 import time
+import urllib.parse
+from dataclasses import replace
 from typing import Any
 
+from .fleetnode import MESSAGES_PATH
 from .remotes import Remote
+
+STEP = 20.0  # one more decode every 20 s, the same ones in turn
 
 REMOTES = [
     Remote("attic", "attic-pi.example", key_file="/demo/attic.key", radios=True),
@@ -51,6 +56,7 @@ BOXES: dict[str, dict[str, Any]] = {
                               autostart=False)],
         "health": {"PASS": 9, "WARN": 0, "FAIL": 0, "problems": []},
         "control": True,
+        "messages": True,
     },
     "garden": {
         "host": "garden-pi",
@@ -68,6 +74,7 @@ BOXES: dict[str, dict[str, Any]] = {
             {"device": "storage", "check": "USB disk", "status": "WARN",
              "detail": "none attached: recordings go to the SD card"}]},
         "control": False,
+        "messages": False,
     },
 }  # fmt: skip
 
@@ -107,6 +114,24 @@ def places(name: str, now: float) -> list[dict]:
     ]  # fmt: skip
 
 
+def messages(name: str, asked: dict[str, str], now: float) -> dict:
+    """A page of a made-up message log: the decodes of HEARD in turn, for a day back."""
+    source, rows, newest = f"demo-{name}", HEARD[name], int(now // STEP)
+    after = int(asked.get("after") or 0)
+    anew = asked.get("source") != source or not 0 < after <= newest
+    after = max(0 if anew else after, newest - int(86400 / STEP))
+    last = min(newest, after + int(asked.get("limit") or 1))
+    page = []
+    for turn in range(after + 1, last + 1):
+        station, kind, ident, label, text = rows[turn % len(rows)]
+        page.append({"id": turn, "time": turn * STEP, "station": station, "kind": kind,
+                     "ident": ident, "label": label, "data": {"text": text}})  # fmt: skip
+    return {
+        "source": source, "anew": anew, "messages": page,
+        "after": last, "at": last * STEP, "newest": newest,
+    }  # fmt: skip
+
+
 class Demo:
     """Answers for one made-up box (stands in for fleet.Asker)."""
 
@@ -130,6 +155,9 @@ class Demo:
             self.states[found[1]] = "running" if found[2] == "start" else "stopped"
         elif path.endswith("/places"):
             return 200, json.dumps({"places": places(self.name, time.time())}).encode()
+        elif path.startswith(MESSAGES_PATH):
+            asked = {k: v[0] for k, v in urllib.parse.parse_qs(path.partition("?")[2]).items()}
+            return 200, json.dumps(messages(self.name, asked, time.time())).encode()
         return 200, json.dumps(self.report(box)).encode()
 
     def report(self, box: dict) -> dict:
@@ -139,8 +167,7 @@ class Demo:
         stations = [{**s, "state": self.states.get(s["name"], s["state"])} for s in box["stations"]]
         running = {s["device"]: s["name"] for s in stations if s["state"] == "running"}
         rows = HEARD[self.name]
-        step = 20.0  # one more decode every 20 s, the same ones in turn
-        turn = int(now // step)
+        turn = int(now // STEP)
         return {
             **box,
             "format": 1,
@@ -158,7 +185,7 @@ class Demo:
                         rows[(turn - i) % len(rows)],
                         strict=True,
                     ),
-                    received=(turn - i) * step,
+                    received=(turn - i) * STEP,
                 )
                 for i in range(8)
             ],
@@ -169,4 +196,4 @@ def asker(remote: Remote) -> Any:
     """Made-up answers for a made-up box, real questions to a real one."""
     from .fleet import Asker
 
-    return Demo(remote) if remote in REMOTES else Asker(remote)
+    return Demo(remote) if replace(remote, messages=False) in REMOTES else Asker(remote)

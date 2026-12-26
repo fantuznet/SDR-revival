@@ -2,7 +2,8 @@
 
 Two layers of outlines in borders.json: "fine" (about 40 m, from OpenStreetMap,
 Western and Central Europe) and "coarse" (the whole world, some kilometres off
-in places). Near a border more than one country is returned, so that a caller
+in places). Two more hold parts of a country: "areas" with a callsign prefix of
+their own, and the "states" of the USA. Near a border more than one country is returned, so that a caller
 which allows something can ask for all of them to allow it.
 """
 
@@ -19,8 +20,11 @@ FINE_MARGIN_KM = 0.1
 COARSE_MARGIN_KM = 5.0
 SEARCH_KM = 300.0
 MAX_BORDERS = 8
-AREA_MARGIN_KM = 5.0  # the outlines of Scotland and Wales are coarse as well
+AREA_MARGIN_KM = 5.0  # the outlines of Scotland, Wales and the American states are coarse as well
+STATE_REACH_KM = 50.0  # a small island or a pier outside every outline goes with the nearest state
 KM_PER_DEG = 111.195
+DIVIDED = frozenset({"CA"})  # every place there lies in a part with its own prefix
+DIVIDED_KM = 50.0  # and one outside all outlines belongs to the nearest, up to this far
 SAME = {"CQ": "GG"}  # Sark has an outline of its own, and the rules of Guernsey
 
 Ring = tuple[tuple[float, float, float, float], tuple[tuple[float, float], ...]]
@@ -67,12 +71,13 @@ def _borders() -> dict:
     scale = float(doc["scale"])
     return {
         "names": doc["names"],
+        "parts": {p["code"]: p["name"] for p in (*doc["areas"], *doc["states"])},
         **{
             layer: [
                 (SAME.get(place["code"], place["code"]), [_ring(r, scale) for r in place["rings"]])
                 for place in doc[layer]
             ]
-            for layer in ("fine", "coarse", "areas")
+            for layer in ("fine", "coarse", "areas", "states")
         },
     }
 
@@ -106,6 +111,16 @@ def _containing(layer: str, lon: float, lat: float) -> str | None:
     return min(hits)[1] if hits else None
 
 
+def _whole(code: str | None, lon: float, lat: float) -> str | None:
+    """The nearest part, for a place just outside of all in a country that they divide
+    completely: on a small island, on a shore or in a slit between two outlines."""
+    if code not in DIVIDED:
+        return None
+    parts = [(c, rings) for c, rings in _borders()["areas"] if c.startswith(f"{code}-")]
+    near = [(hit[0], c) for c, rings in parts if (hit := _nearest(lon, lat, rings, DIVIDED_KM))]
+    return min(near)[1] if near else None
+
+
 def _nearest(lon: float, lat: float, rings: list[Ring], best: float) -> tuple[float, float] | None:
     """Distance in km and bearing of the closest point of some outlines, if below `best`."""
     kx = KM_PER_DEG * math.cos(math.radians(lat))
@@ -130,14 +145,31 @@ def _nearest(lon: float, lat: float, rings: list[Ring], best: float) -> tuple[fl
     return found
 
 
+def _states(code: str | None) -> list[tuple[str, list[Ring]]]:
+    """The outlines that divide a whole country, so that no place is outside of all."""
+    return [(c, rings) for c, rings in _borders()["states"] if c.startswith(f"{code}-")]
+
+
 def _part(code: str | None, lon: float, lat: float) -> str | None:
-    """The part of a country with its own prefix. England is one here, as GB-ENG."""
+    """The part of a country with its own prefix (England is one here, as GB-ENG),
+    or its state."""
+    if states := _states(code):
+        if (state := _containing("states", lon, lat)) and state.startswith(f"{code}-"):
+            return state
+        near = [
+            (hit[0], c) for c, rings in states if (hit := _nearest(lon, lat, rings, STATE_REACH_KM))
+        ]
+        return min(near)[1] if near else None
     area = _containing("areas", lon, lat)
-    return area if code and area and area.startswith(f"{code}-") else None
+    return area if code and area and area.startswith(f"{code}-") else _whole(code, lon, lat)
 
 
 def _parts_near(code: str, own: str | None, lat: float, lon: float) -> tuple[str | None, ...]:
-    """The other parts of the same country within AREA_MARGIN_KM over land."""
+    """The other parts of the same country within AREA_MARGIN_KM, over land where
+    only some parts have an outline."""
+    if states := _states(code):
+        near = (c for c, rings in states if _nearest(lon, lat, rings, AREA_MARGIN_KM))
+        return tuple(c for c in near if c != own)
     outlines = [r for c, rings in _borders()["areas"] if c.startswith(f"{code}-") for r in rings]
     if not _nearest(lon, lat, outlines, AREA_MARGIN_KM * 1.5):
         return ()
@@ -152,6 +184,11 @@ def _parts_near(code: str, own: str | None, lat: float, lon: float) -> tuple[str
     if own and any(found):  # the outlines leave slits between two parts, and the sea
         found.discard(None)
     return tuple(sorted(found - {own}, key=str))
+
+
+def part_name(area: str | None) -> str | None:
+    """California for US-CA; None for a part without an outline of its own."""
+    return _borders()["parts"].get(area)
 
 
 def locate(lat: float, lon: float) -> Where:
@@ -178,20 +215,25 @@ def locate(lat: float, lon: float) -> Where:
     for other, rings in [*b["fine"], *(p for p in b["coarse"] if p[0] not in fine)]:
         if other == code:
             continue
-        # Outlines have no holes: a country around an enclave starts at the enclave's edge.
-        around = code is not None and any(_inside(lon, lat, r) for r in rings)
-        if hit := _nearest(lon, lat, own_rings if around else rings, SEARCH_KM):
+        # Outlines have no holes: a country around an enclave starts at the enclave's edge,
+        # or at a piece of its own inside the enclave.
+        apart = [r for r in rings if code is None or not _inside(lon, lat, r)]
+        if hit := _nearest(
+            lon, lat, rings if len(apart) == len(rings) else [*own_rings, *apart], SEARCH_KM
+        ):
             near.append((*hit, other))
     near.sort()
-    # Within the outline's own error of its border, the neighbours count as well.
-    edge = _nearest(lon, lat, own_rings, margin)
-    also = ()
-    if code is None or edge:
-        also = tuple(
-            c for km, _brg, c in near if km <= (FINE_MARGIN_KM if c in fine else COARSE_MARGIN_KM)
-        )
-        if code is None and also:
-            code, also = also[0], also[1:]
+    # Within the outline's own error of its border, the neighbours count as well. A coarse
+    # neighbour that is near does not, while the fine outline of `code` says it is not at its
+    # edge. A fine one does: the outline around an enclave does not show it as an edge.
+    sure = margin == FINE_MARGIN_KM and not _nearest(lon, lat, own_rings, margin)
+    also = tuple(
+        c
+        for km, _brg, c in near
+        if km <= (FINE_MARGIN_KM if c in fine else 0.0 if sure else COARSE_MARGIN_KM)
+    )
+    if code is None and also:
+        code, also = also[0], also[1:]
     names = b["names"]
     area = _part(code, lon, lat)
     return Where(

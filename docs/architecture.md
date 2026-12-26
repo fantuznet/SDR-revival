@@ -114,7 +114,11 @@ flowchart LR
    `ism`, `other`), ident and label in indexed columns, the full message as
    JSON, and an FTS5 index (LIKE when SQLite lacks FTS5). A poller reads
    readsb/dump1090 `aircraft.json` and stores new or changed aircraft. Old
-   rows go after `retention_days`. API: `/api/messages`, `/stats`,
+   rows go after `retention_days`, or earlier when they take more room than `max_mb`
+   (`logroom.py`). Messages of paired boxes (`fleetlog.py`) are in
+   a second table, `box_messages`, with the name of the box; `box_log` holds how far
+   each box's log was read. A query sees them only when it names a `box`, so no
+   feature counts them as this box's reception. API: `/api/messages`, `/stats`,
    `/export.csv`; CLI: `sdrbox messages`.
 10. **Scheduler** (`scheduler.py`, `satpass.py`). Reads `schedules:` and
     `location:` from stations.yaml. Each entry is either cron-like (`at:
@@ -156,6 +160,8 @@ flowchart LR
     ([transmit.md](transmit.md)). A beacon (`txbeacon.py`, off unless
     `tx_console: beacon`) repeats one confirmed request the same way: each
     transmission is checked, guarded and logged like a new one.
+    `gpsplace.py` keeps the last GPS fix next to the saved position. sdrdsp
+    (`gpsfix.py`) compares the two before and while anything transmits.
 14. **Regions** (`regions.py`, data in `sdrbox/regions/*.yaml` and
     `/etc/sdrbox/regions/`). Adds region profiles to the OpenWebRX+
     catalogue (`openwebrx.section_for`), and serves notes and presets.
@@ -240,6 +246,9 @@ hunter:    {device: nesdr, run: sdrdsp, command: hunt, band: 868, threshold: 12}
   (`--upconverter`) and the device `options` (`--setting xb200=auto`) come
   from the matched device; recordings and WAV files go under the data
   directory (`/srv/sdr/recordings/<station>/`, `/srv/sdr/audio/<station>/`).
+- `mode: wbfm` takes the treble of broadcast FM from the country (50 or 75 µs,
+  [regions.md](regions.md#broadcast-fm-treble)). `deemphasis: 50` or `75`
+  on the station wins.
 - `source: file:<path>.sigmf-meta` replaces the radio with a recording
   (relative to the data directory). sdrbox still holds the station's device.
 - An inline [shared capture](shared-capture.md) uses `command: multi`

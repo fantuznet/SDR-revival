@@ -986,9 +986,10 @@ def _level(m: dict) -> float | None:
     return None
 
 
-def _summary(run: dict, msgs: list[dict]) -> dict:
+def _summary(run: dict, msgs: list[dict], shared_s: float | None = None) -> dict:
+    """shared_s: msgs are only those of that long, the time that another run ran too."""
     end = run["ended"] or time.time()
-    dur = max(end - run["started"], 1e-9)
+    dur = max(end - max(run["started"], run.get("deleted_to") or 0), 1e-9)
     if run["kind"] == "replay" and (run.get("stats") or {}).get("capture_s"):
         dur = float(run["stats"]["capture_s"])  # decodes per minute of signal, not of CPU time
     levels = [v for v in (_level(m) for m in msgs) if v is not None]
@@ -1000,10 +1001,11 @@ def _summary(run: dict, msgs: list[dict]) -> dict:
         "device": run.get("meta", {}).get("device"),
         "host": run.get("meta", {}).get("host"),
         "started": run["started"],
+        "deleted_to": run.get("deleted_to"),  # decodes from before then are gone
         "seconds": round(dur, 1),
         "state": run["state"],
         "messages": len(msgs),
-        "per_minute": round(len(msgs) / dur * 60, 2),
+        "per_minute": round(len(msgs) / (shared_s or dur) * 60, 2),
         "kinds": dict(Counter(m["kind"] for m in msgs)),
         "median_level": round(statistics.median(levels), 1) if levels else None,
         "stats": run.get("stats", {}),
@@ -1017,7 +1019,8 @@ def compare_runs(
 
     Two replays: times are stream seconds ("t") when the decoder reports them,
     else ignored (the same recording, so order is enough). Two live runs:
-    wall-clock times, 2 s apart at most, and only the time both ran counts.
+    wall-clock times, 2 s apart at most, and only the time both ran counts, as far
+    back as the message log still has the decodes of both.
     """
     if len(a_msgs) > MAX_COMPARE_MESSAGES or len(b_msgs) > MAX_COMPARE_MESSAGES:
         raise WorkbenchError(
@@ -1030,7 +1033,8 @@ def compare_runs(
             f"tolerance must be finite and between 0 and {MAX_COMPARE_TOLERANCE_S:g} seconds"
         )
     if not replays and a["kind"] == "live" and b["kind"] == "live":
-        lo = max(a["started"], b["started"])
+        gone = [run.get("deleted_to") or 0 for run in (a, b)]
+        lo = max(a["started"], b["started"], *gone)
         hi = min(a["ended"] or time.time(), b["ended"] or time.time())
         a_msgs = [m for m in a_msgs if lo <= m["time"] <= hi]
         b_msgs = [m for m in b_msgs if lo <= m["time"] <= hi]
@@ -1121,8 +1125,8 @@ def compare_runs(
         }
 
     return {
-        "a": _summary(a, a_msgs),
-        "b": _summary(b, b_msgs),
+        "a": _summary(a, a_msgs, overlap),
+        "b": _summary(b, b_msgs, overlap),
         "overlap_s": round(overlap, 1) if overlap is not None else None,
         "tolerance_s": tolerance,
         "common": len(common),
@@ -1166,6 +1170,12 @@ def compare_text(res: dict) -> str:
         f"Common decodes: {res['common']}"
         + (f", over {res['overlap_s']} s both were running" if res["overlap_s"] is not None else "")
     )
+    for run in (a, b):
+        if run["deleted_to"]:
+            lines.append(
+                f"Run {run['id']}: its decodes up to {_fmt_ts(run['deleted_to'])} are no longer "
+                "in the message log, only later ones are compared"
+            )
     if res["level_delta_db"] is not None:
         lines.append(
             f"Run {a['id']} hears common signals {res['level_delta_db']:+} dB vs run {b['id']}"
@@ -1440,6 +1450,12 @@ def annotate_from_run(capture: dict, store: Store, run_id: int) -> dict:
     messages = store.run_messages(run_id, MAX_ANNOTATIONS + 1)
     if len(messages) > MAX_ANNOTATIONS:
         raise WorkbenchError(f"run has more than the {MAX_ANNOTATIONS} annotation limit")
+    if run["deleted_to"]:
+        # Writing what is left would take away the annotations of the rest.
+        raise WorkbenchError(
+            f"decodes of run {run_id} are no longer in the message log (too old, or deleted for "
+            "room): replay the recording again. Annotations in the file stay as they are"
+        )
     anns, skipped = annotations_for(run, messages, capture)
     total = write_annotations(capture, anns, f"run:{run_id}")
     return {"run": run_id, "written": len(anns), "skipped": skipped, "total": total}

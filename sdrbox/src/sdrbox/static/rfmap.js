@@ -35,7 +35,8 @@
     measured_db: {label: "Measured noise (dB against the survey's median)", unit: "dB", sparse: true},
     noise_db: {label: "Noise above thermal", unit: "dB"},
     manmade_db: {label: "Man-made noise (land use)", unit: "dB"},
-    lines_db: {label: "Power lines and railways", unit: "dB"},
+    lines_db: {label: "Power lines, railways and plants", unit: "dB"},
+    lines_high_db: {label: "Power lines, railways and plants, upper end", unit: "dB"},
     inband_dbm: {label: "Strongest transmitter in band", unit: "dBm"},
     overload_dbm: {label: "Front-end overload (all strong signals)", unit: "dBm"},
     wifi_per_km2: {label: "WiFi networks per km² (typical where not counted)", unit: "/km²", log: true},
@@ -122,15 +123,16 @@
         <div id="rm-registers"></div>
         <div id="rm-import" class="row" hidden>
           <select id="rm-import-kind" aria-label="What the file is">
-            <option value="transmitters">Transmitter list CSV (name,lat,lon,freq_mhz,erp_kw,kind)</option>
+            <option value="transmitters">Transmitter list CSV (name,lat,lon,freq_mhz,erp_kw,kind,station,pi)</option>
             <option value="repeaters">HAM repeaters CSV (callsign,lat,lon,freq_mhz,mode,shift_mhz,tone,cc,kind)</option>
             <option value="opencellid">OpenCelliD CSV export</option>
             <option value="wigle">WiGLE CSV export (counts only are kept)</option>
             <option value="overpass">Overpass JSON (for a box that is never online)</option>
             <option value="measurements">Measured points CSV (lat,lon,freq_mhz,floor_db)</option>
             <option value="ofcom">UK: Ofcom TxParams CSV (VHF or DAB) or TV spreadsheet</option>
-            <option value="agcom">Italy: AGCOM register export, saved as CSV</option>
+            <option value="agcom">Italy: AGCOM register export, saved as CSV or .xlsx</option>
             <option value="fcc">US: FCC FM or TV Query, saved as text</option>
+            <option value="acma">Australia: ACMA broadcast transmitters, the Excel zip</option>
           </select>
           <input type="file" id="rm-import-file" aria-label="File to import" accept=".csv,.json,.txt,.gz,.xlsx,text/csv,application/json,application/gzip">
           <label><input type="checkbox" id="rm-import-replace"> replace what is there</label>
@@ -284,9 +286,15 @@
       </div>
       <div class="small" id="rm-summary" style="margin-top:6px"></div>
       <h3>Quietest places</h3>
+      <p class="small muted">The middle of each cell is named. Its noise is the louder of that spot and the average over the cell.</p>
       <div style="max-height:200px;overflow:auto"><table id="rm-sites"></table></div>
       <h3>This spot across the bands</h3>
       <div style="overflow:auto"><table id="rm-strip"></table></div>
+      <div id="rm-lines" hidden>
+        <h3>Power lines, railways and plants</h3>
+        <p class="small muted" id="rm-lines-about"></p>
+        <div style="overflow:auto"><table id="rm-lines-table"></table></div>
+      </div>
     </div>`;
   document.getElementById("panels-main").appendChild(box);
   const $ = (id) => document.getElementById(id);
@@ -720,6 +728,8 @@
       : `<div class="rm-ramp"><span>${esc(fmt(lo))}</span>
           <span style="background:linear-gradient(90deg,${steps})"></span>
           <span>${esc(fmt(hi))}</span></div><div class="muted">${esc(L.label)}${L.terrain ? " · gaps are transparent" : L.good ? "" : ": green is quieter"} · ${units.tall(map.cell_m)} cells${L.log ? " · colours follow the order of magnitude" : ""}</div>`;
+    if (["score", "noise_db", "lines_db"].includes(key) && map.line_sources?.length) out += `<div class="muted">Each cell shows its average. Right beside a line or a plant it is louder: see the layer with the upper end.</div>`;
+    if (key === "lines_high_db") out += `<div class="muted">The loudest spot of each cell, at the upper end of what is known.</div>`;
     const wifi = map.wifi || {};
     if (key === "wifi_per_km2" && wifi.basis === "estimated") out += `<div class="muted">Nobody counted networks here: these are typical numbers for the land use.</div>`;
     if (key === "wifi_per_km2" && wifi.basis === "both") out += `<div class="muted">Counted where someone did, typical for the land use elsewhere.</div>`;
@@ -1422,6 +1432,7 @@
   }
 
   // ---- mapping another spot than the box (a site to survey) ----
+  let countryNote = "";  // whose frequencies count from the next start on, after a move
   let spot = null;  // [lat, lon] or null: the box
   function showSpot() {
     $("rm-spot").hidden = !spot;
@@ -1443,7 +1454,9 @@
     const who = pick.who;
     const r = await api("/api/location", {method: "PUT", json: {lat: pick.mark[0], lon: pick.mark[1], station: who}}).catch((e) => ({ok: false, statusText: e.message}));
     if (!r.ok) { $("rm-pick-err").textContent = (r.json ? (await r.json().catch(() => ({}))).detail : "") || r.statusText; return; }
-    stations = (await r.json().catch(() => ({}))).stations || stations;
+    const said = await r.json().catch(() => ({}));
+    stations = said.stations || stations;
+    if (who === "this box") countryNote = (said.receiving || {}).after_restart || "";
     endPick(who === "this box");
     if (who !== "this box") return;  // the RF map is around the box: unchanged
     $("rm-demo").checked = false;
@@ -1610,6 +1623,13 @@
     return map.layers.wifi_counted ? `about ${v("wifi_per_km2")}/km² (typical here, not counted)` : `${v("wifi_per_km2")}/km²`;
   }
 
+  // A level without its range would look surer than it is.
+  function linesText(v) {
+    const at = v("lines_db"), most = v("lines_high_db");
+    if (!(at || most)) return "lines none";
+    return `lines ${at ? `${at} dB on average` : "none"}${most ? `, up to ${most} dB in this cell` : ""}`;
+  }
+
   function hoverText(x, y, at) {
     const dot = dotAt(x, y);
     if (dot) {
@@ -1643,7 +1663,7 @@
     return `<b>${lat.toFixed(4)}, ${lon.toFixed(4)}</b><br>` + ($("rm-layer").value === "elevation_m"
       ? `Elevation ${v("elevation_m") == null ? "none" : units.tall(v("elevation_m"), (n) => (units.miles ? Math.round(n) : n))}`
       : `Score ${show("score", "")} · ${esc(map.categories[v("category")] || "")}<br>
-      Noise ${show("noise_db", " dB")} (land use ${show("manmade_db", " dB")}, lines ${show("lines_db", " dB")})<br>
+      Noise ${show("noise_db", " dB")} (land use ${show("manmade_db", " dB")}, ${linesText(v)})<br>
       In band ${show("inband_dbm", " dBm")} · overload ${show("overload_dbm", " dBm")}<br>
       WiFi ${wifiText(v)}`);
   }
@@ -1667,7 +1687,7 @@
       terrain.missing_tiles || terrain.missing_cells || terrain.has_voids
         ? `Partial terrain · ${terrain.missing_tiles} missing tiles · ${terrain.missing_cells} map cells without elevation. Shadows assume 0 m in gaps.`
         : `Elevation available · ${terrain.available_tiles} local tile${terrain.available_tiles === 1 ? "" : "s"}.`;
-    $("rm-note").textContent = m.note || (m.source === "demo" ? "Made-up demo town, not your surroundings." : "");
+    $("rm-note").textContent = [m.note || (m.source === "demo" ? "Made-up demo town, not your surroundings." : ""), countryNote].filter(Boolean).join(" ");
     $("rm-note").className = m.needs_data || (m.data && m.data.fraction < 0.98 && m.source !== "demo") ? "note warn" : "muted small";
     const ms = m.measured || {points: []};
     if (ms.omitted_simulated) $("rm-note").textContent += " Simulated readings excluded from the heatmap.";
@@ -1686,7 +1706,25 @@
     return places.length ? "counted in " + places.join(" and ") : w.basis === "estimated" ? "typical for the land use, not counted" : "no numbers here";
   }
 
+  // What the noise of the lines and plants on this map rests on, and how sure it is.
+  const BASIS = {formula: "formula", measured: "measured", limit: "limit only", guess: "rough guess"};
+  function fillLines(m) {
+    const rows = m.line_sources || [], c = (m.cells - 1) / 2;
+    $("rm-lines").hidden = !rows.length;
+    if (!rows.length) { $("rm-lines-table").innerHTML = ""; return; }
+    const db = (v) => (v > 0 ? `${Math.round(v)} dB` : "below thermal");
+    const range = (r) => (r.high_db > 0 ? `${Math.max(0, Math.round(r.low_db))} to ${Math.round(r.high_db)} dB` : "below thermal");
+    const most = (r) => r.basis === "limit" ? `at most ${db(r.high_db)}` : r.peak_limit_db == null ? "not known" : `at most ${db(r.peak_limit_db)} in short peaks`;
+    const land = m.layers.manmade_db?.[c]?.[c];
+    $("rm-lines-about").textContent = `Estimates for ${hz(m.freq)} at ${rows[0].at_m} m, in dB above thermal noise.` +
+      (land == null ? "" : ` The land use at the map centre makes ${Math.round(land)} dB.`);
+    $("rm-lines-table").innerHTML = "<tr><th>Source</th><th>On this map</th><th>Estimate</th><th>Range</th><th>Upper bound</th><th>Rests on</th></tr>" +
+      rows.map((r) => `<tr><td>${esc(r.label)}</td><td>${esc(r.count)}</td><td>${db(r.db)}</td><td>${range(r)}</td><td>${most(r)}</td>
+        <td class="small" style="min-width:14em"><b>${esc(BASIS[r.basis] || r.basis)}</b>: ${esc(r.note)}</td></tr>`).join("");
+  }
+
   function fillResults(m, ms) {
+    fillLines(m);
     if (m.source === "none") {
       if (m.repeaters?.total) {
         $("rm-note").textContent = "Directory sites only. Add open data or readings to estimate RF conditions.";
@@ -1715,7 +1753,7 @@
       ? "<tr><th>#</th><th>Where</th><th>Score</th><th>Environment</th><th>Noise</th><th>Overload</th><th>In band</th></tr>" +
         m.sites.map((s, k) => `<tr data-site="${k}" style="cursor:pointer"><td><b>${k + 1}</b></td>
           <td class="small"><a href="https://www.openstreetmap.org/?mlat=${s.lat}&mlon=${s.lon}#map=15/${s.lat}/${s.lon}" target="_blank" rel="noopener noreferrer">${s.lat.toFixed(4)}, ${s.lon.toFixed(4)}</a></td>
-          <td>${s.score.toFixed(2)}</td><td class="small">${esc(s.environment)}</td><td>${s.noise_db.toFixed(1)} dB</td><td>${s.overload_dbm.toFixed(1)} dBm</td>
+          <td>${s.score.toFixed(2)}</td><td class="small">${esc(s.environment)}</td><td>${s.noise_db.toFixed(1)} dB${s.lines_high_db > s.noise_db + 3 ? ` <span class="small muted">up to ${Math.round(s.lines_high_db)} beside a line or plant</span>` : ""}</td><td>${s.overload_dbm.toFixed(1)} dBm</td>
           <td>${s.inband_dbm == null ? "—" : s.inband_dbm.toFixed(1) + " dBm"}</td></tr>`).join("")
       : `<tr><td class="empty">No suggestions.</td></tr>`;
     if (m.source === "measured") {
@@ -1903,11 +1941,17 @@
     showWifi();
     return j;
   }
+  // Which networks the card cannot have heard, when the box could read its bands.
+  function bandText(bands) {
+    const deaf = ["2.4", "5", "6"].filter((b) => bands?.length && !bands.includes(b));
+    if (!deaf.length) return "";
+    return ` The card hears ${bands.join(" and ")} GHz${bands.length === 1 ? " only" : ""}: networks that only use ${deaf.join(" or ")} GHz are missing from the number.`;
+  }
   async function countWifi(at) {
     const j = await wifiCall($("rm-wifi-go"), "Counting", "/api/rfmap/wifi", at);
     if (!j) return;
     say("rm-wifi-status", `${j.heard} network${j.heard === 1 ? "" : "s"} heard at ${j.position.lat.toFixed(5)}, ${j.position.lon.toFixed(5)}.`
-      + (j.fresh === false ? " This is the card's last list, some minutes old: sdrbox may not ask it to look again (see the docs)." : ""));
+      + (j.fresh === false ? " This is the card's last list, some minutes old: sdrbox may not ask it to look again (see the docs)." : "") + bandText(j.bands));
     load();
   }
   $("rm-wifi-go").addEventListener("click", async () => {

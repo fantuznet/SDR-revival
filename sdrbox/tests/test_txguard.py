@@ -1,3 +1,5 @@
+from dataclasses import replace
+
 import pytest
 from fastapi.testclient import TestClient
 from helpers import wait_for
@@ -340,6 +342,18 @@ def test_menu_stations_are_guarded_too():
     assert m.supervisor.get("invent-meteors@air").state == "stopped"
     done = guard.end()
     assert "invent-meteors@air" in done["resumed"]
+    m.shutdown()
+
+
+def test_an_experiment_is_guarded_on_the_frequency_of_the_country():
+    m = make()
+    m.config.sections["licence"] = {"country": "US"}
+    st = m.config.stations["aprs"]
+    dmr = replace(
+        st, run="sdrdsp", freq=None, rate=None, extra={"command": "invent", "name": "dmr"}
+    )
+    ((low, high),) = txguard.station_ranges(dmr, m.config)
+    assert low < 443_000_000 < high and high - low == 2_400_000
     m.shutdown()
 
 

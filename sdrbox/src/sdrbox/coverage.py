@@ -31,7 +31,7 @@ import statistics
 from collections.abc import Iterable
 from typing import Any
 
-from .positions import heard_direct
+from .positions import aprs, heard_direct
 
 R_EARTH_M = 6_371_000.0
 K_FACTOR = 4 / 3
@@ -212,6 +212,9 @@ def _num(v: Any) -> float | None:
 
 def position(kind: str, data: dict) -> dict | None:
     """lat, lon, alt_m (None when unknown), rssi and direct from one stored decode."""
+    if kind == "aprs" and (read := aprs(data)):
+        # Packets from before the Mic-E fix are stored with a wrong place: read them again.
+        data = {**data, "lat": read["lat"], "lon": read["lon"]}
     lat, lon = _num(data.get("lat")), _num(data.get("lon"))
     if lat is None or lon is None or not (-90 <= lat <= 90 and -180 <= lon <= 180):
         return None  # AIS sends 91/181 for "not available"

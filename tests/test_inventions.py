@@ -345,6 +345,11 @@ def test_wspr_parse_variants_and_files(tmp):
 
     s = wspr.parse_all_wspr("261214 0102  -12  0.2   14.097104  0  K1ABC FN42 37  0  1  0")
     assert s["tx_call"] == "K1ABC" and s["snr"] == -12 and s["mhz"] == pytest.approx(14.097104)
+    # As wsprd writes it: a locator of six characters comes with a hash of the call.
+    line = "261226 1204 -15  0.02  10.1402000  {} FK52UD 37   0  0.65  1  1    0  0   0     1   806"
+    s = wspr.parse_all_wspr(line.format("<PJ4/K1ABC>"))
+    assert (s["tx_call"], s["tx_loc"], s["dbm"]) == ("PJ4/K1ABC", "FK52UD", 37)
+    assert wspr.parse_all_wspr(line.format("<...>")) is None  # its call was not heard yet
     assert wspr.parse_all_wspr("261214 0102 nothing here at all") is None
     assert wspr.parse_all_wspr("too short") is None
     assert wspr.band(50.2935) == "6m" and wspr.band(1000) == "other"

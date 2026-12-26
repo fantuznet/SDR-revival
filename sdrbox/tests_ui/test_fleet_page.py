@@ -3,6 +3,7 @@ fleet of `sdrbox serve --simulate demo` (sdrbox/fleetdemo.py)."""
 
 import json
 import os
+import re
 import subprocess
 import sys
 import time
@@ -198,6 +199,92 @@ def test_what_another_box_says_is_only_text(open_fleet, fleet_server):
     # It does not answer now: nothing to press.
     late = page.locator("#fl-stations tr", has_text="onerror").get_by_role("button")
     expect(late.first).to_be_disabled()
+
+
+def test_the_messages_of_another_box_are_kept_shown_and_filtered(open_fleet, fleet_server):
+    page = open_fleet()
+    attic = box(page, "attic")
+    expect(box(page, "garden")).to_contain_text("message log not shared", timeout=15000)
+    expect(attic).not_to_contain_text("kept here")
+    page.goto(fleet_server["url"] + "/decode")
+    pick = page.locator("#msg-box")
+    expect(page.locator("#msg-total")).to_contain_text("Showing", timeout=15000)
+    expect(pick).to_be_hidden()  # no other box: nothing to choose
+
+    page.goto(fleet_server["url"] + "/fleet")
+    attic.get_by_role("button", name="Keep its messages").click()
+    expect(attic).to_contain_text("messages kept here", timeout=15000)
+    expect(attic.get_by_role("button", name="Stop keeping its messages")).to_be_enabled()
+
+    page.goto(fleet_server["url"] + "/decode")
+    expect(pick).to_be_visible(timeout=15000)
+    expect(pick.locator("option")).to_have_text(["All boxes", "This box", "attic"])
+    expect(pick).to_have_value("*")
+    rows = page.locator("#msg-table tr:has(td)")
+    pick.select_option("attic")
+    expect(rows.filter(has_text="Demo-TH 71").first).to_contain_text("attic")
+    expect(rows.locator("td:nth-child(2) .tag:first-child", has_text="attic")).to_have_count(100)
+    expect(page.locator("#msg-csv")).to_have_attribute("href", re.compile("[?&]box=attic"))
+    page.locator("#msg-q").fill("rain")
+    expect(rows.first).to_contain_text("Demo-Rain 5")
+    expect(rows.filter(has_text="Demo-TH")).to_have_count(0)
+    page.locator("#msg-clear").click()
+    pick.select_option(label="This box")
+    expect(rows.locator(".tag", has_text="attic")).to_have_count(0)
+    expect(page.locator("#msg-csv")).not_to_have_attribute("href", re.compile("box="))
+    # What the page draws every second leaves the choice alone.
+    page.wait_for_timeout(2500)
+    expect(pick).to_have_value("")
+
+    page.goto(fleet_server["url"] + "/fleet")
+    attic.get_by_role("button", name="Stop keeping its messages").click()
+    expect(attic).to_contain_text("kept here, no new ones", timeout=15000)
+
+
+def test_why_no_messages_come_is_said_beside_the_box(open_fleet, fleet_server):
+    answer = answer_of(fleet_server)
+    boxes = {b["name"]: b for b in answer["boxes"]}
+    log = {"keep": True, "message": "", "behind": 0, "left_out": 0, "count": 0, "last": None}
+    boxes["attic"]["messages"] = {
+        **log,
+        "state": "behind",
+        "behind": 740,
+        "count": 1,
+        "left_out": 2,
+    }
+    boxes["garden"]["messages"] = {**log, "state": "error", "message": NASTY}
+    boxes["clubhouse"].update(state="up", report={**boxes["garden"]["report"], "messages": None},
+                              messages={**log, "keep": False, "state": "off"})  # fmt: skip
+    answer["fixed"] = "changes are off"
+    page = open_fleet(answer)
+    attic = box(page, "attic")
+    expect(attic).to_contain_text("1 message kept here · catching up, 740 to come · 2 left out")
+    expect(attic.locator("button[data-keep]")).to_be_disabled()
+    expect(attic.locator("button[data-keep]")).to_have_attribute("title", re.compile("changes are"))
+    expect(box(page, "garden")).to_contain_text("Messages: " + NASTY)
+    expect(box(page, "clubhouse")).to_contain_text("cannot hand out its message log")
+    assert page.locator("main img").count() == 0 and page.evaluate("window.HACKED") is None
+
+
+def test_the_name_of_a_box_is_only_text_in_the_message_log(open_fleet, fleet_server):
+    page = open_fleet()
+    item = {"id": 1, "time": 1.8e9, "iso": "", "station": NASTY, "kind": NASTY, "ident": NASTY,
+            "label": NASTY, "run": None, "data": {"x": NASTY}, "box": NASTY}  # fmt: skip
+    page.route("**/api/messages?*", lambda r: r.fulfill(json={"total": 1, "items": [item]}))
+
+    def status(route):
+        found = route.fetch().json()
+        route.fulfill(json={**found, "store": {**found["store"], "boxes": {NASTY: 1}}})
+
+    page.add_init_script("delete window.EventSource")  # the page then asks for its status
+    page.route("**/api/status*", status)
+    page.goto(fleet_server["url"] + "/decode")
+    expect(page.locator("#msg-table")).to_contain_text(NASTY, timeout=15000)
+    expect(page.locator("#msg-box option")).to_have_text(["All boxes", "This box", NASTY])
+    assert (
+        page.locator("main img:not(#sp-img)").count() == 0
+        and page.evaluate("window.HACKED") is None
+    )
 
 
 @pytest.mark.parametrize("scheme", ["light", "dark"])

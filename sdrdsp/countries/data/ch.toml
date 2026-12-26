@@ -4,8 +4,7 @@
 # power of the terrestrial service are the same on both sides.
 # Not here: 70.0375 to 70.1125 MHz (a gap in the Swiss 4 m band) and all uplink-only
 # satellite extras.
-# Liechtenstein is not covered: it has its own regulator, frequency plan and prefixes
-# (HB0, novice HB0Y).
+# Liechtenstein has its own regulator, frequency plan and prefixes, and its own file.
 code = "CH"
 name = "Switzerland"
 itu_region = 1
@@ -224,7 +223,7 @@ low = "70M"
 high = "70.0375M"
 status = "secondary"
 power = {HB9 = "25 W ERP"}
-note = "The band has a gap from 70.0375 to 70.1125 MHz."
+note = "The band has a gap from 70.0375 to 70.1125 MHz. No unattended stations."
 
 [[band]]
 name = "4 m"
@@ -232,7 +231,7 @@ low = "70.1125M"
 high = "70.5M"
 status = "secondary"
 power = {HB9 = "25 W ERP"}
-note = "The band has a gap from 70.0375 to 70.1125 MHz."
+note = "The band has a gap from 70.0375 to 70.1125 MHz. No unattended stations."
 
 [[band]]
 name = "2 m"

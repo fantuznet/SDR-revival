@@ -35,6 +35,7 @@ def test_fm_stations_on_a_simulated_radio(page, server):  # noqa: F811
         "frequency_hz": 97_700_000, "level_db": 30.0, "stereo": True, "pi": "4001",
         "name": "SWISS A", "type": "Pop music", "blocks_good": 1.0, "countries": ["CH"],
         "transmitter": "Hill", "km": 12, "bearing_deg": 90, "at_least": False, "distant": False,
+        "credit": "Transmitters: somebody, CC BY",
     }  # fmt: skip
     far = {**near, "frequency_hz": 98_300_000, "pi": "E201", "name": "<b>RNE</b>",
            "countries": ["ES"], "transmitter": None, "km": 650, "bearing_deg": None,
@@ -51,8 +52,21 @@ def test_fm_stations_on_a_simulated_radio(page, server):  # noqa: F811
     expect(rows.nth(1)).to_contain_text("<b>RNE</b> distant")  # a name off the air is text
     expect(rows.nth(1)).to_contain_text("at least 650 km")
     expect(rows.nth(2)).to_contain_text("12 km E")
+    expect(page.locator("#fm-credits")).to_have_text("Transmitters: somebody, CC BY")
     expect(page.locator("#fm-count")).to_contain_text("2, 1 distant")
     expect(live).to_contain_text("hears 96.80-99.20 MHz")
+    expect(live).not_to_contain_text("lost")
+    store = Store(server["data"].parent / "messages.db")
+    gaps = {"overflows": 3, "lost_s": 0.82, "blocks_left_out": 1}
+    store.add(
+        "invent-fm-stations@hackrf", {**event, **gaps, "result": {"stations": [near]}}, time.time()
+    )
+    store.close()
+    page.select_option("#fm-hours", "24")
+    expect(live).to_contain_text(
+        "1 block left out: the analysis is slower than the radio. "
+        "The radio lost samples 3 times, about 0.8 s of signal is missing."
+    )
     _fits(page, "#fm-card")
     page.click("#fm-stop")
     expect(live).not_to_contain_text(re.compile("running|starting"), timeout=15000)

@@ -192,7 +192,8 @@
     else if (b.dataset.gpsUse && locationPolicy?.editable && view?.fix && !view.fix_failure && !view.fix.simulated && !view.simulated) {
       const f = view.fix;
       const r = await api("/api/location", {method: "PUT", json: {lat: f.lat, lon: f.lon, alt: f.alt}}).catch((er) => ({ok: false, statusText: er.message}));
-      $("gps-msg").textContent = r.ok ? "Station location set from the GPS fix." : (r.json && (await r.json().catch(() => ({}))).detail) || r.statusText;
+      const said = r.json ? await r.json().catch(() => ({})) : {};
+      $("gps-msg").textContent = r.ok ? `Station location set from the GPS fix. ${(said.receiving || {}).after_restart || ""}`.trim() : said.detail || r.statusText;
       if (!r.ok) locationPolicy = null;
       await load();
     }

@@ -4,6 +4,7 @@ import json
 import os
 import random
 import sqlite3
+import sys
 import threading
 import time
 
@@ -325,6 +326,9 @@ def test_parse_direwolf_keeps_the_position_of_every_format():
     mic = parse_direwolf("[0.3] HB9M-9>TVUWP0,WIDE1-1:`}7\x1c \x1d3>/")
     assert mic["lat"] == pytest.approx(46.95, abs=1e-4)
     assert mic["lon"] == pytest.approx(7.45, abs=1e-4)
+    # Dire Wolf prints control characters as text: here at 9 degrees east, not 132.
+    east = parse_direwolf("[0.3] HB9XAA>T5PPV0,WIDE1-1:`<0x7f>\\+l;D>/<0x0a>")
+    assert (east["lat"], east["lon"]) == (45.01, 9.06917)
     comp = parse_direwolf("HB9B-11>APRS:=/5L!!<*e7O  !")
     assert "lat" in comp and "lon" in comp
 
@@ -648,6 +652,29 @@ def client(mgr, store):
         yield c
 
 
+def test_one_odd_decode_does_not_break_the_message_log(client, store):
+    """Also one that an older version has stored: no browser reads NaN, UTF-8 has no half character."""
+    store.add("ism", {"model": "Bresser", "temperature_C": float("nan")})
+    store.add("ism", {"model": "Bresser", "raw": ["\ud800"]})
+    r = client.get("/api/messages?kind=ism")
+    assert r.status_code == 200, r.text
+    half, nan = (i["data"] for i in r.json()["items"])
+    assert half["raw"] == ["\ufffd"] and nan["temperature_C"] is None
+
+
+def test_a_decoder_that_prints_nan(tmp_path, store):
+    line = r'{"model": "Bresser", "temperature_C": NaN, "id": "\ud800"}'
+    seen = []
+    sup = Supervisor(LeaseManager(), on_message=lambda _job, msg: seen.append(msg))
+    try:
+        sup.start("ism", "rtlsdr:1", [sys.executable, "-c", f"print({line!r}, flush=True)"])
+        assert wait_for(lambda: seen, timeout=10)
+    finally:
+        sup.stop_all()
+    assert seen == [{"model": "Bresser", "temperature_C": None, "id": "\ufffd"}]
+    assert store.add("ism", seen[0])
+
+
 def test_api_messages(client):
     r = client.get("/api/messages?q=fire")
     assert r.status_code == 200 and r.json()["total"] == 1
@@ -790,3 +817,19 @@ def test_classify_acars():
     assert classify(msg, "acarsdec") == ("acars", "HB-JXA", "HELLO")
     assert classify(msg) == ("acars", "HB-JXA", "HELLO")
     assert classify({"label": "_d", "flight": "SWR12"}, "acarsdec") == ("acars", "SWR12", "SWR12")
+
+
+def test_a_deletion_that_had_to_give_up_leaves_the_store_working(tmp_path):
+    """`sdrbox messages` and the service may have the file open at the same time."""
+    store = Store(tmp_path / "m.db")
+    store.add("ism", {"n": 1}, received=1.0)
+    store._db.execute("PRAGMA busy_timeout = 20")
+    other = sqlite3.connect(store.path, isolation_level=None)
+    other.execute("BEGIN IMMEDIATE")
+    with pytest.raises(sqlite3.OperationalError, match="locked"):
+        store.purge(2.0)
+    other.execute("COMMIT")
+    other.close()
+    store.add("ism", {"n": 2}, received=3.0)
+    assert store.purge(2.0) == 1 and store.count() == 1
+    store.close()

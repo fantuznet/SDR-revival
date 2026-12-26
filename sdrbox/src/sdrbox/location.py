@@ -95,11 +95,14 @@ def _holds(p: Path) -> Any:
         kept = _seen.get(p)
         if kept and kept[0] == state:
             return kept[1]
-        doc = yaml.safe_load(p.read_text(encoding="utf-8"))
+        text = p.read_text(encoding="utf-8")
+        if p == path() and not text.strip():  # cut off by a power failure
+            raise ValueError("it is empty, save the position again")
+        doc = yaml.safe_load(text)
     except FileNotFoundError:
         return None
-    except (OSError, UnicodeError, RecursionError, yaml.YAMLError) as exc:
-        why = str(exc).splitlines()[0][:120]
+    except (OSError, ValueError, RecursionError, yaml.YAMLError) as exc:  # also a 45 December
+        why = (str(exc).splitlines() or [type(exc).__name__])[0][:120]
         raise LocationError(f"cannot read the position in {p}: {why}") from None
     _seen[p] = (state, doc)
     return doc
@@ -176,7 +179,10 @@ def write(lat, lon, alt=None, where: Path | None = None) -> dict:
         + yaml.safe_dump(entry, sort_keys=False)
     )
     tmp = p.with_name(p.name + ".tmp")
-    tmp.write_text(text)
+    with tmp.open("w", encoding="utf-8") as fh:
+        fh.write(text)
+        fh.flush()
+        os.fsync(fh.fileno())  # or a power failure may leave an empty file
     os.replace(tmp, p)
     return entry
 

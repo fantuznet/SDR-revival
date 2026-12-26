@@ -41,7 +41,7 @@ Open them all with `make -C gnuradio grc` (this puts the `sdrdsp` package on
 
 | File | Radio | What it does |
 | --- | --- | --- |
-| `rx_fm_broadcast_rtlsdr.grc` | RTL-SDR Blog V3 / NESDR | 88–108 MHz broadcast FM; tunes 250 kHz off the station so the RTL's DC spike stays clear |
+| `rx_fm_broadcast_rtlsdr.grc` | RTL-SDR Blog V3 / NESDR | 88–108 MHz broadcast FM (variable `deemph`: 50 or 75 µs); tunes 250 kHz off the station so the RTL's DC spike stays clear |
 | `rx_nbfm_2m_airspy.grc` | Airspy R2 | Parks at 145.0 MHz, 2.5 MS/s; a slider picks any 12.5 kHz channel in 144–146 MHz; squelch |
 | `rx_am_airband_nesdr.grc` | NESDR (by serial) | VHF airband AM with AGC; 8.33 kHz steps |
 | `rx_explorer_hackrf.grc` | HackRF One | 1 MHz–6 GHz, 10 MS/s spectrum and waterfall; LNA/VGA sliders, amp off |
@@ -91,6 +91,15 @@ python3 -m sdrdsp testsignal /tmp/test --mode nbfm --center 145M --offset 250k
 python3 -m sdrdsp rx file:/tmp/test.sigmf-meta 145.25M nbfm --out wav:/tmp/test.wav
 ```
 
+Broadcast FM (`wbfm`) takes the treble down by the time constant the station
+used: 50 µs in Europe and most of the world, 75 µs in most of the Americas and
+South Korea. `rx` and `multi` follow the country in `/etc/sdrbox/stations.yaml`
+and use 50 µs without one. `--deemphasis 50` or `75` sets it by hand, and so
+does `deemphasis = 75` at the top of the `multi` file or on one channel
+([who uses which](../docs/regions.md#broadcast-fm-treble)). The flowgraph
+`rx_fm_broadcast_rtlsdr.grc` has the variable `deemph`, 50 µs unless you change
+it.
+
 Outputs: `audio` (default sound card), `wav:<path>`, `udp:<host>:<port>`
 (raw S16LE mono 48 kHz, e.g. into Direwolf or `aplay`), `null`.
 
@@ -117,12 +126,18 @@ python3 -m sdrdsp rx airspy 145.5M nbfm --squelch -45 --out null --events signal
 - `t` counts seconds of stream, so a recording that plays faster than real
   time gives the same numbers as the live signal.
 - `record --events` prints a line when the recording starts and when it is done
-  (path, rate, length). In `multi`, a channel can set `events = "signal"` and
+  (path, rate, length, and `overflows`: how often the radio lost samples
+  meanwhile, with `lost_s` for how many seconds). In `multi`, a channel can set `events = "signal"` and
   `threshold = -50` itself; lines carry the channel name.
 
 `sdrdsp record` and `scripts/record-iq.sh` (`sdr-record`) write the same SigMF
 metadata. Use `sdr-record` for the radio's native format at full rate with
 nothing in between; use `sdrdsp record` to cut a narrow slice, or from Python.
+If the radio lost samples, both write `sdrbox:lost_s` into the metadata, and
+`sdrbox:overflows` where the radio's driver or program tells it: the recording is
+shorter than the time it took, and its later parts come too early. Every sdrdsp command that reads a
+radio says on stderr when samples are lost
+([docs/monitoring.md](../docs/monitoring.md#lost-samples)).
 
 ## Transmit tests (licensed amateurs only)
 
@@ -171,7 +186,11 @@ The safety rails, all tested in `tests/`:
   A band file can only narrow the built-in allocations of the licence it
   names (`licence = "CH-HB9"` by default, [others](../docs/countries.md)): a band
   outside them rejects the whole file, and each transmission is checked against
-  them again, abroad also against the visited country's rules.
+  them again, abroad also against the visited country's rules. While the last
+  GPS fix puts the box in another country than its saved position, nothing is
+  sent ([both ways out](../docs/countries.md#when-the-gps-says-something-else)).
+  `tx-test` looks again every second while it sends, the flowgraphs only when
+  they start.
   The TX flowgraphs run the same check through their `tx_plan` variable, and
   their `on_air` variable puts the country's prefix in front of the call.
 - **LO offset.** The radio tunes 100 kHz below the signal (`--lo-offset`) so

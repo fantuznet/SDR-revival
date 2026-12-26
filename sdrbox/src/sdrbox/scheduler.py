@@ -765,7 +765,7 @@ class SchedulerExtension(Extension):
         def schedule(hours: float = 24):
             return sch.upcoming(min(max(hours, 0), 24 * 7))
 
-        @app.post("/api/schedule/{name}/run-now")
+        @app.post("/api/schedule/{name:path}/run-now")
         def run_now(name: str):
             try:
                 return sch.run_now(name).to_dict()

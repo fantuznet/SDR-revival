@@ -47,6 +47,10 @@ class Settings:
     # Antenna position (lat, lon) from the stations file's `location:`; readsb
     # uses it to place aircraft from a single position message.
     location: tuple[float, float] | None = None
+    # Whose frequencies the receivers follow (regions.receiving): a code such as
+    # US or ITU2, None when nobody said; and the treble of broadcast FM there.
+    country: str | None = None
+    deemphasis_us: int = 50
     # ADS-B merging (adsb.py): every ADS-B station feeds one merged readsb (the
     # "hub") instead of serving port 30005 itself, so several radios can run
     # ADS-B at once. adsb_slots gives each device a fixed number: its station
@@ -86,6 +90,12 @@ def location_of(sections: dict) -> tuple[float, float] | None:
     except (KeyError, TypeError, ValueError):
         return None
     return (lat, lon) if -90 <= lat <= 90 and -180 <= lon <= 360 else None
+
+
+def countrys_treble(st: Station) -> bool:
+    """Whether a station takes the treble of broadcast FM from the country, when it starts."""
+    fm = st.run == "sdrdsp" and st.extra.get("command") == "rx" and st.extra.get("mode") == "wbfm"
+    return fm and "deemphasis" not in st.extra
 
 
 def _local_only(station: Station, device: Device, tool: str) -> None:

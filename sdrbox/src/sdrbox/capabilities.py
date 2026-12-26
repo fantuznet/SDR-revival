@@ -449,12 +449,13 @@ def features_for(config: Any) -> tuple[Feature, ...]:
     changes = regions.features(config)
     if not changes:
         return FEATURES
-    return tuple(
-        replace(f, **{**c, "fields": {**f.fields, **c.get("fields", {})}})
-        if (c := changes.get(f.id))
-        else f
-        for f in FEATURES
-    )
+    out = []
+    for f in FEATURES:
+        c = changes.get(f.id, {})
+        if c is None:  # not offered there
+            continue
+        out.append(replace(f, **{**c, "fields": {**f.fields, **c.get("fields", {})}}) if c else f)
+    return tuple(out)
 
 
 def menu(manager: Any) -> dict[str, dict]:
@@ -552,6 +553,7 @@ def station_for(
         name=f"{feature_id}@{device}",
         device=device,
         run=f.run,
+        # An experiment knows its own frequency, also that of the country (--country).
         freq=int(f.freq) if f.freq is not None and f.fields.get("command") != "invent" else None,
         decoder=f.fields.get("decoder"),
         autostart=False,
@@ -621,7 +623,7 @@ class FeaturesExtension(Extension):
         def features():
             return menu(self.manager)
 
-        @app.post("/api/devices/{device}/features/{feature}/start")
+        @app.post("/api/devices/{device:path}/features/{feature}/start")
         def start_feature(device: str, feature: str):
             f = next((x for x in features_for(self.manager.config) if x.id == feature), None)
             if f is not None and f.run == "free" and feature != "explore":

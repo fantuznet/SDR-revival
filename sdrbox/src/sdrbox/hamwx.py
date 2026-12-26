@@ -93,6 +93,9 @@ BANDS: tuple[tuple[float, float, str], ...] = (
 )
 
 
+_PROFILE = {"SRD 868": "ism868", "FM broadcast": "fm"}  # whose edges they have
+
+
 def bands_for(config: Any) -> tuple[tuple[float, float, str], ...]:
     """BANDS as they are in the station's country (regions.py)."""
     changed = regions.bands(config) if config is not None else {}
@@ -100,7 +103,7 @@ def bands_for(config: Any) -> tuple[tuple[float, float, str], ...]:
         return BANDS
     out = []
     for low, high, name in BANDS:
-        pid = {"SRD 868": "ism868"}.get(name, name.replace(" ", "").lower())
+        pid = _PROFILE.get(name, name.replace(" ", "").lower())
         if pid in changed:
             if changed[pid] is None:
                 continue
@@ -125,6 +128,17 @@ def planner_country(config: Any) -> str | None:
     if code in callprefixes.KNOWN:
         return code
     return f"ITU{plan.itu_region}" if plan.itu_region != 1 else None
+
+
+def licence_class(config: Any) -> list[str]:
+    """What tells sdrdsp the licence class: `licence: class:`, or a call sign that shows it."""
+    lic = regions.licence(config) or {}  # planner_country has read it: no mistake left
+    out: list[str] = []
+    for key, flag in (("class", "--class"), ("callsign", "--callsign")):
+        value = lic.get(key, "").strip()
+        if value and not value.startswith("-") and len(value) <= 16:
+            out += [flag, value]
+    return out
 
 
 def band_of(freq: float | None, table: tuple[tuple[float, float, str], ...] = BANDS) -> str:
@@ -298,7 +312,7 @@ def make_extension(args, config, manager):
             if observatory:
                 argv += ["--observatory", observatory]
             if country := planner_country(getattr(manager, "config", None)):
-                argv += ["--country", country]
+                argv += ["--country", country, *licence_class(manager.config)]
                 if self.location():  # abroad: what both countries allow
                     argv.append("--stands-here")
             if offline or offline_now:

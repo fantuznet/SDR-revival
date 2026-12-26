@@ -5,7 +5,6 @@ import dataclasses
 import json
 import math
 import os
-import sys
 import time
 from datetime import UTC, datetime
 from pathlib import Path
@@ -34,6 +33,8 @@ from sdrbox import config as cfg
 from sdrbox import extensions, tracks, trafficmap
 
 ROOT = Path(__file__).resolve().parents[2]
+DATA = Path(__file__).resolve().parent / "data"
+NOBODY = SimpleNamespace(config=SimpleNamespace(sections={}))  # a manager without stations
 
 
 # -- positions ------------------------------------------------------------
@@ -115,7 +116,6 @@ def test_aprs_object_and_item():
 
 
 def test_aprs_compressed_and_mic_e_match_sdrdsp_encoder():
-    sys.path.insert(0, str(ROOT))
     enc = pytest.importorskip("sdrdsp.inventions.aprs")
     body = enc.enc_compressed(46.5, 7.25, "/O", alt_ft=12000)
     c = aprs({"dst": "APRS", "info": "!" + body})
@@ -347,7 +347,6 @@ def test_satellite_subpoint_and_footprint():
 
 @pytest.fixture
 def box(example_config_path, tmp_path):
-    sys.path.insert(0, str(ROOT))
     conf = cfg.load(example_config_path)
     conf = dataclasses.replace(
         conf, sections={**conf.sections, "location": {"lat": 47.0, "lon": 8.0}}
@@ -526,7 +525,6 @@ def test_orbits_are_fetched_in_the_background(box, monkeypatch):
 
 
 def test_demo_traffic_moves(example_config_path, tmp_path):
-    sys.path.insert(0, str(ROOT))
     conf = cfg.load(example_config_path)
     m = Manager(conf, SimulatedBackend(DEMO_DEVICES), Settings(demo=True, data_dir=tmp_path))
     ext = trafficmap.make_extension(SimpleNamespace(), conf, m)
@@ -556,6 +554,12 @@ def test_demo_traffic_moves(example_config_path, tmp_path):
         ("CQ K1ABC FN42                       a1", ("K1ABC", "FN42")),  # decoder's remarks
         ("CQ K1ABC FN42                     ? a2", ("K1ABC", "FN42")),
         ("HB9XYZ <PJ4/K1ABC> FK52", ("PJ4/K1ABC", "FK52")),
+        ("<DL1ZZ> <G4ABC/P> R 570007 IO91NP", ("G4ABC/P", "IO91")),  # European VHF contest
+        ("<...> <G4ABC/P> 570007 IO91NP", ("G4ABC/P", "IO91")),
+        ("<DL1ZZ> <...> R 570007 IO91NP", None),
+        ("K1ABC W9XYZ R 6A WI", None),
+        ("TU; W9XYZ K1ABC R 579 MA", None),
+        ("CQ R FN42", None),
         ("HB9XYZ K1ABC RR73", None),  # looks like a locator in the Arctic, means "bye"
         ("HB9XYZ K1ABC -12", None),
         ("HB9XYZ <...> FN42", None),  # a call the decoder does not know
@@ -596,6 +600,44 @@ def test_ft8_spots_from_the_log_of_wsjtx():
     assert trafficmap.ft8_spots(FT8_LOG.splitlines(), noon + 60, noon + 3600) == []
 
 
+def test_logs_that_the_real_wsjtx_wrote():
+    # Its own simulators, made-up calls: scripts/ci/wsjtx_log.py made them the same way.
+    def stations(name):
+        lines = (DATA / "wsjtx" / name).read_text().splitlines()
+        assert len(list(trafficmap.ft8_heard(lines))) == len(lines)
+        spots = trafficmap.ft8_spots(lines, 0, 4e9)
+        return {(s["mode"], s["call"], s["locator"]) for s in spots}
+
+    assert stations("ALL-2.7.0-rc3.TXT") == {
+        ("FT8", "K1ABC", "FN42"),
+        ("FT8", "G4ABC/P", "IO91"),
+        ("FT8", "PA3XYZ", "JO22"),
+        ("FT8", "DL1ZZ", "JO62"),
+        ("FT8", "W9XYZ", "EN37"),
+        ("FT8", "JA1XYZ", "PM95"),
+        ("FT8", "HB9XYZ", "JN47"),
+        ("FT8", "VK3ABC", "QF22"),
+        ("FT8", "ZL2ABC/R", "RF80"),
+        ("FT4", "K1ABC", "FN42"),
+        ("FT4", "OE1ZZZ", "JN88"),
+        ("FT4", "HB9XYZ", "JN47"),
+        ("FT4", "W9XYZ", "EN37"),
+    }
+    # Version 3 listening for a SuperFox calls the mode FT8_SH.
+    assert stations("ALL-3.0.0-rc1.TXT") == {
+        ("FT8", "K1ABC", "FN42"),
+        ("FT8", "HB9XYZ", "JN47"),
+        ("FT8", "VK3ABC", "QF22"),
+    }
+
+
+def test_ft8_log_columns_may_touch():
+    # "%10.3f" after the time leaves no space for the 122 GHz band.
+    line = "261226_120000122250.174 Rx FT8    -12  0.3 1234 CQ K1ABC FN42"
+    (spot,) = trafficmap.ft8_spots([line], 0, 4e9)
+    assert spot["mhz"] == 122250.174 and spot["band"] == "other"
+
+
 def test_ft8_spots_stay_where_they_were_for_a_replay():
     # The same station an hour later is a second spot, or it would be missing
     # from the map while the slider is before its newest message.
@@ -607,13 +649,54 @@ def test_ft8_spots_stay_where_they_were_for_a_replay():
 
 def test_ft8_log_may_be_the_folder_of_wsjtx(tmp_path):
     # WSJT-X can start a new file every month or year; ALL_WSPR.TXT is beside them.
-    for age, name in enumerate(("202612-ALL.TXT", "202611-ALL.TXT", "ALL.TXT", "ALL_WSPR.TXT")):
+    names = ("2026-12-ALL.TXT", "2026-11-ALL.TXT", "ALL.TXT", "ALL_WSPR.TXT")
+    for age, name in enumerate(names):
         (tmp_path / name).write_text("x")
         os.utime(tmp_path / name, (1e9 - age, 1e9 - age))
     os.utime(tmp_path / "ALL_WSPR.TXT", (2e9, 2e9))
-    assert trafficmap.ft8_file(tmp_path) == tmp_path / "202612-ALL.TXT"
-    assert trafficmap.ft8_file(tmp_path / "ALL.TXT") == tmp_path / "ALL.TXT"
-    assert trafficmap.ft8_file(tmp_path / "none") == tmp_path / "none"
+    assert trafficmap.ft8_files(tmp_path) == [tmp_path / name for name in names[:2]]
+    assert trafficmap.ft8_files(tmp_path / "ALL.TXT") == [tmp_path / "ALL.TXT"]
+    assert trafficmap.ft8_files(tmp_path / "none") == [tmp_path / "none"]
+
+
+def ft8_line(ago: float, message: str) -> str:
+    stamp = datetime.fromtimestamp(time.time() - ago, UTC).strftime("%y%m%d_%H%M%S")
+    return f"{stamp}    14.074 Rx FT8    -12  0.3 1234 {message}\n"
+
+
+def test_a_new_month_keeps_the_stations_of_the_hour_before(tmp_path):
+    folder = tmp_path / "wsjtx"
+    folder.mkdir()
+    old, new = folder / "2026-11-ALL.TXT", folder / "2026-12-ALL.TXT"
+    old.write_text(ft8_line(9000, "CQ W9XYZ EN37") + ft8_line(1200, "CQ K1ABC FN42"))
+    os.utime(old, (1e9, 1e9))
+    new.write_text(ft8_line(300, "CQ DL1ZZ JO62"))
+    args = SimpleNamespace(wspr_log=str(tmp_path / "wspr.txt"), ft8_log=str(folder))
+    ext = trafficmap.make_extension(args, None, NOBODY)
+    res = ext.traffic(3600, None, {"ft8"})
+    assert [s["call"] for s in res["layers"]["ft8"]] == ["K1ABC", "DL1ZZ"]
+    assert not any("FT8" in note for note in res["notes"])
+    res = ext.traffic(600, None, {"ft8"})  # nothing of the old file is needed
+    assert [s["call"] for s in res["layers"]["ft8"]] == ["DL1ZZ"]
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        # WSJT-X 1, whose lines name neither the day nor the band.
+        "2016-Dec-25 12:00  14.078 MHz  JT9\n1200 -12  0.3 1234 @ CQ K1ABC FN42\n",
+        "2016-Dec-25 12:00  14.074 MHz  FT8\n120000 -12  0.3 1234 ~ CQ K1ABC FN42\n",
+    ],
+)
+def test_a_log_in_another_format_is_said(tmp_path, text):
+    log = tmp_path / "ALL.TXT"
+    log.write_text(text)
+    args = SimpleNamespace(wspr_log=str(tmp_path / "wspr.txt"), ft8_log=str(log))
+    ext = trafficmap.make_extension(args, None, NOBODY)
+    res = ext.traffic(3600, None, {"ft8"})
+    assert res["layers"]["ft8"] == [] and "ALL.TXT is not written as WSJT-X" in res["notes"][-1]
+    log.write_text("261225_120000    14.074 Tx FT8      0  0.0 1500 CQ HB9XYZ JN47\n")
+    assert not any("WSJT-X" in n for n in ext.traffic(3600, None, {"ft8"})["notes"])
 
 
 def test_ft8_layer(box, tmp_path):
@@ -651,16 +734,188 @@ def test_a_huge_ft8_log_is_read_from_its_end_only(tmp_path):
     assert len(spots) == 9 * 4  # nine stations, one spot a quarter of an hour
 
 
+# -- JTDX -------------------------------------------------------------------
+#
+# The lines below are made up, by the formats in the source of JTDX 2.2.159
+# (github.com/jtdx-project/jtdx): lib/decoder.f90 prints a message as
+# i6.6,i4,f5.1,i5,1x,'~' or ':',1x,a26,a1 and mainwindow.cpp puts "yyyyMMdd_" before it,
+# with the blanks at both ends cut off. No JTDX was run.
+
+
+def jtdx_line(when: float, message: str, snr=-12, mark="~", sure=" ", written=None) -> str:
+    """One message; `written` is the time at which JTDX writes it, whose day it takes."""
+    day = datetime.fromtimestamp(when if written is None else written, UTC).strftime("%Y%m%d_")
+    clock = datetime.fromtimestamp(when, UTC).strftime("%H%M%S")
+    return day + f"{clock}{snr:4d}{0.3:5.1f}{1234:5d} {mark} {message[:26]:<26}{sure}".strip()
+
+
+def jtdx_dial(when: float, mhz: float, mode="FT8", version=" JTDX v2.2.159") -> str:
+    """The frequency: with the version when it changes, without it after midnight."""
+    stamp = datetime.fromtimestamp(when, UTC).strftime("%Y%m%d_%H%M%S")
+    return f"{stamp}  {mhz:.12g} MHz  {mode}{version}"
+
+
+NOON = datetime(2026, 12, 25, 12, tzinfo=UTC).timestamp()
+
+
+def seen(spots: list[dict]) -> list[tuple]:
+    return [(s["call"], s["locator"], s["mode"], s["band"], s["snr"], s["time"]) for s in spots]
+
+
+def test_the_lines_of_jtdx_look_as_in_its_source():
+    assert jtdx_line(NOON, "CQ K1ABC FN42") == "20261225_120000 -12  0.3 1234 ~ CQ K1ABC FN42"
+    assert jtdx_dial(NOON, 14.074) == "20261225_120000  14.074 MHz  FT8 JTDX v2.2.159"
+    assert jtdx_dial(NOON, 14, version="") == "20261225_120000  14 MHz  FT8"
+
+
+def test_ft8_spots_from_the_log_of_jtdx():
+    log = [
+        jtdx_dial(NOON - 5, 14.074),
+        jtdx_line(NOON, "CQ K1ABC FN42"),
+        "20261225_120015.123(0.1)  Transmitting 14.074 MHz + 1500Hz  FT8:  K1ABC HB9XYZ JN47",
+        jtdx_line(NOON + 30, "HB9XYZ K1ABC FN42", snr=3, sure="*"),
+        jtdx_line(NOON + 30, "<HB9XYZ> PJ4/K1ABC FK52", sure="^"),
+        jtdx_line(NOON + 45, "HB9XYZ K1ABC RR73"),
+        "20261225_120045  nfqso is out of bandwidth                d",
+        jtdx_dial(NOON + 60, 7.0475, "FT4"),
+        jtdx_line(NOON + 60, "CQ DL1ZZ JO62", snr=-7, mark=":"),
+        jtdx_dial(NOON + 90, 7.076, "JT9+JT65"),
+        "20261225_1202 -12  0.3 1234 @ CQ W9XYZ EN37",
+        jtdx_dial(NOON + 180, 1296.174),
+        jtdx_line(NOON + 180, "K1ABC W9XYZ/R R EN37"),
+        "20261399" + jtdx_line(NOON, "CQ K1ABC FN42")[8:],
+    ]
+    want = [
+        ("K1ABC", "FN42", "FT8", "20m", 3, NOON + 30),
+        ("PJ4/K1ABC", "FK52", "FT8", "20m", -12, NOON + 30),
+        ("DL1ZZ", "JO62", "FT4", "40m", -7, NOON + 60),
+        ("W9XYZ/R", "EN37", "FT8", "other", -12, NOON + 180),
+    ]
+    spots = trafficmap.ft8_spots(log, NOON, NOON + 3600)
+    assert seen(spots) == want and spots[2]["mhz"] == 7.0475
+    # On Windows the lines end in CR LF.
+    crlf = trafficmap.ft8_spots([line + "\r" for line in log], NOON, NOON + 3600)
+    assert seen(crlf) == want
+    # Without the line with the frequency the band is not known, and not guessed.
+    (spot,) = trafficmap.ft8_spots(log[1:2], NOON, NOON + 3600)
+    assert spot["band"] is None and spot["mhz"] is None
+
+
+def test_a_decoders_mark_is_no_part_of_a_long_jtdx_message():
+    line = jtdx_line(NOON, "CQ TEST PJ4/K1ABCDEF1 FN42", sure="*")
+    assert line.endswith(" FN42*")
+    (heard,) = trafficmap.ft8_heard([line])
+    assert heard.message == "CQ TEST PJ4/K1ABCDEF1 FN42"
+
+
+def test_jtdx_messages_written_after_midnight_get_their_own_day():
+    midnight = NOON + 12 * 3600
+    late = {"when": midnight - 15, "written": midnight + 1}
+    log = [
+        jtdx_dial(midnight - 600, 14.074),
+        jtdx_line(midnight - 15, "CQ K1ABC FN42"),  # written in time
+        jtdx_line(message="CQ DL1ZZ JO62", **late),  # these a day late
+        jtdx_line(message="CQ W9XYZ EN37", **late),
+        jtdx_dial(midnight + 14, 14.074, version=""),
+        jtdx_line(midnight, "CQ JA1XYZ PM95"),
+    ]
+    assert log[2].startswith("20261226_235945")
+    spots = trafficmap.ft8_spots(log, midnight - 60, midnight + 60)
+    assert {(s["call"], s["time"] - midnight) for s in spots} == {
+        ("K1ABC", -15),
+        ("DL1ZZ", -15),
+        ("W9XYZ", -15),
+        ("JA1XYZ", 0),
+    }
+
+
+def ft8_map(tmp_path, log):
+    args = SimpleNamespace(wspr_log=str(tmp_path / "wspr.txt"), ft8_log=str(log))
+    ext = trafficmap.make_extension(args, None, NOBODY)
+
+    def ask(window=3600):
+        res = ext.traffic(window, None, {"ft8"})
+        return res["layers"]["ft8"], [n for n in res["notes"] if "FT8" in n]
+
+    return ask
+
+
+def test_the_frequency_of_a_long_jtdx_log_is_before_the_part_that_is_read(tmp_path, monkeypatch):
+    now = time.time()
+    log = tmp_path / "202612_ALL.TXT"
+    calls = [jtdx_line(now - 300, f"CQ K{i % 10}ABC FN42") for i in range(60_000)]
+    head = [jtdx_dial(now - 9000, 14.074), jtdx_dial(now - 8000, 7.074)]
+    log.write_text("\n".join([*head, *calls]) + "\n")
+    ask = ft8_map(tmp_path, log)
+    spots, notes = ask()
+    assert len(spots) == 10 and {s["band"] for s in spots} == {"40m"}
+    assert len(notes) == 1 and "only its newest 20,000 messages" in notes[0]
+    # Out of reach: the band is not guessed, and the page says so.
+    monkeypatch.setattr(trafficmap, "DIAL_BYTES", 1_000_000)
+    spots, notes = ask()
+    assert len(spots) == 10 and {s["band"] for s in spots} == {None}
+    assert "The band of 10 FT8 spots is unknown: 202612_ALL.TXT" in notes[-1]
+    assert "in the 1 MB before" in notes[-1]
+
+
+def test_a_new_month_of_jtdx_goes_on_with_the_frequency_of_the_last(tmp_path, monkeypatch):
+    now = time.time()
+    folder = tmp_path / "logs"
+    folder.mkdir()
+    old, new = folder / "202611_ALL.TXT", folder / "202612_ALL.TXT"
+    old.write_text(f"{jtdx_dial(now - 9000, 18.1)}\n{jtdx_line(now - 5000, 'CQ K1ABC FN42')}\n")
+    os.utime(old, (now - 5000, now - 5000))
+    lines = [jtdx_line(now - ago, "CQ DL1ZZ JO62") + "\n" for ago in (3000, 300)]
+    new.write_text("\n" * 200 + "".join(lines))
+    ask = ft8_map(tmp_path, folder)
+    spots, notes = ask()
+    assert [(s["call"], s["band"]) for s in spots] == [("DL1ZZ", "17m")] * 2 and not notes
+    spots, notes = ask(600)  # nothing else of the old file is needed
+    assert [(s["call"], s["band"]) for s in spots] == [("DL1ZZ", "17m")] and not notes
+    assert ask(7200)[0][0]["call"] == "K1ABC"
+    # Not when a part of the new file was not looked at: the frequency may be in there.
+    assert trafficmap.dial_before([new, old], new.stat().st_size) == 18.1
+    monkeypatch.setattr(trafficmap, "DIAL_BYTES", 200)
+    assert trafficmap.dial_before([new, old], new.stat().st_size) is None
+    old.unlink()
+    spots, notes = ask(600)
+    assert [s["band"] for s in spots] == [None] and "band of 1 FT8 spots is unknown" in notes[0]
+    assert ask(200) == ([], [])  # nothing in this window: nothing to say either
+
+
+def test_the_logs_of_wsjtx_and_jtdx_may_share_a_folder(tmp_path):
+    now = time.time()
+    folder = tmp_path / "logs"
+    folder.mkdir()
+    (folder / "ALL.TXT").write_text(ft8_line(9000, "CQ W9XYZ EN37") + ft8_line(60, "CQ K1ABC FN42"))
+    jtdx = folder / "202612_ALL.TXT"
+    jtdx.write_text(f"{jtdx_dial(now - 900, 7.074)}\n{jtdx_line(now - 600, 'CQ DL1ZZ JO62')}\n")
+    os.utime(jtdx, (now - 600, now - 600))
+    for name in ("202611_ALL.TXT", "202610_ALL.TXT"):
+        (folder / name).write_text("x")
+        os.utime(folder / name, (1e9 + int(name[:6]), 1e9 + int(name[:6])))
+    names = [p.name for p in trafficmap.ft8_files(folder)]
+    assert names == ["ALL.TXT", "202612_ALL.TXT", "202611_ALL.TXT"]
+    spots, _ = ft8_map(tmp_path, folder)()
+    assert {(s["call"], s["band"]) for s in spots} == {("K1ABC", "20m"), ("DL1ZZ", "40m")}
+
+
 def test_wspr_without_sdrdsp_reads_the_same_spots():
-    sys.path.insert(0, str(ROOT))
     full = pytest.importorskip("sdrdsp.inventions.wspr")
     lines = [
         "261214 0102  -12  0.2   14.097104  0  K1ABC FN42 37",
         "261214 0104  -25  0.1    7.040123  0  DL1XY JO62 23",
+        "261214 0106  -25  0.1    7.040123  0  <...> JO62QM 23",  # a call not heard yet
         "garbage line",
+        # What the real wsprd wrote, of a compound call too.
+        *(DATA / "wsjtx/ALL_WSPR.TXT").read_text().splitlines(),
         *trafficmap._demo_wspr(time.time()),
     ]
     a = trafficmap.wspr_spots(lines, 0, 2e9, full)
     b = trafficmap.wspr_spots(lines, 0, 2e9, trafficmap.WsprLite)
-    assert len(a) == 32 and a == b
+    assert len(a) == 34 and a == b
+    assert [(s["call"], s["locator"]) for s in a[2:4]] == [
+        ("K1ABC", "FN42"),
+        ("PJ4/K1ABC", "FK52ud"),
+    ]
     assert trafficmap.WsprLite.parse_all_wspr("261214 0102 -12 0.2 14.0971 0 K1ABC") is None

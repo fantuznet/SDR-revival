@@ -20,7 +20,7 @@ when the user explicitly selects it (`demo=1`).
     POST /api/rfmap/fetch        {"lat", "lon", "radius"}: get the area's open
                                  data once from Overpass (default: the box)
     POST /api/rfmap/import?kind=repeaters|transmitters|opencellid|wigle|overpass|measurements
-                           |ofcom|agcom|fcc&replace=0
+                           |ofcom|agcom|fcc|acma&replace=0
                                  the file as the request body: added to the store
     DELETE /api/rfmap/data/{name}  forget an area or an imported kind
     GET /api/rfmap/radios?freq=145M  radios that can take a reading (free, reach it)
@@ -76,7 +76,7 @@ from collections import OrderedDict
 from collections.abc import Callable
 from pathlib import Path
 
-from . import wigle
+from . import regions, wigle
 from .invent import PanelError, Slot, sdrdsp_json, slot_owner
 from .rfmap_inputs import input_stamp
 from .wificount import Counter, WifiError
@@ -110,7 +110,7 @@ MAX_IMPORT_BYTES = 64 * 1024 * 1024
 MAX_REPEATER_BYTES = 2 << 20
 IMPORT_KINDS = (
     "repeaters", "transmitters", "opencellid", "wigle", "overpass", "measurements",
-    "ofcom", "agcom", "fcc",  # official registers that a person downloads
+    "ofcom", "agcom", "fcc", "acma",  # official registers that a person downloads
 )  # fmt: skip
 WIGLE_TILES = 5  # per side: 25 questions of the account's allowance
 RADII = ("2k", "5k", "10k", "15k", "25k", "40k")
@@ -246,7 +246,9 @@ def make_extension(args, config, manager):
 
     store = getattr(args, "rfmap_dir", None)
     stations_file = None
-    if getattr(args, "allow_edit", False) and getattr(args, "config", None):
+    # Until the setup ran, the file is the packaged example and belongs to it (firstrun.py).
+    first_run = bool(getattr(args, "first_run", False))
+    if getattr(args, "allow_edit", False) and getattr(args, "config", None) and not first_run:
         from .editor import StationsFile
 
         backups = getattr(args, "backup_dir", None)
@@ -265,12 +267,14 @@ def make_extension(args, config, manager):
     def config_now():
         """The stations file as it is now, with the dashboard's position."""
         from . import config as cfg_mod
+        from . import firstrun
 
         path = getattr(args, "config", None)
         conf = getattr(manager, "config", None)
         if path:
             with contextlib.suppress(cfg_mod.ConfigError, OSError, ValueError):
-                return cfg_mod.load(path)
+                now = cfg_mod.load(path)
+                return firstrun.blank(now) if first_run else now
         if conf is not None:
             return cfg_mod.with_location(
                 dataclasses.replace(conf, sections={k: v for k, v in conf.sections.items()})
@@ -766,7 +770,8 @@ def make_extension(args, config, manager):
                     ["rfmap-wifi-count", "--lat", f"{where['lat']:.6f}",
                      "--lon", f"{where['lon']:.6f}", "--count", str(heard["networks"])]
                 )  # fmt: skip
-                more = {"heard": heard["networks"], "fresh": heard["fresh"], "position": where}
+                more = {"heard": heard["networks"], "fresh": heard["fresh"], "position": where,
+                        "bands": heard.get("bands")}  # fmt: skip
                 return {**kept, **more}
 
             count_wifi.__annotations__["request"] = Request
@@ -1002,6 +1007,8 @@ def make_extension(args, config, manager):
                     "remotes_editable": file_editable() is None,
                     "restart": own.restart_ready() is None,
                     "restart_reason": own.restart_ready(),
+                    # Whose frequencies count, and from the next start on (docs/regions.md).
+                    "receiving": regions.said(conf),
                 }
 
             def moved(conf) -> None:
@@ -1058,7 +1065,8 @@ def make_extension(args, config, manager):
                     conf = config_now()
                 moved(conf)
                 return {
-                    **described(),
+                    # In a thread: a place seen for the first time is looked up by sdrdsp.
+                    **(await asyncio.to_thread(described)),
                     "stations": stations(),
                     "backup": str(backup) if backup else None,
                 }

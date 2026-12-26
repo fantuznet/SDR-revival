@@ -33,6 +33,13 @@ date = 2024-02-21
 reuse = "facts only, own words"
 
 [[source]]
+about = "no change of the bands since then: the page names only the call signs of October 2025"
+title = "Ofcom, Licensing updates"
+url = "https://www.ofcom.org.uk/manage-your-licence/radiocommunication-licences/amateur-radio/amateur-radio-info/licensing-updates"
+date = 2026-12-26
+reuse = "facts only, own words"
+
+[[source]]
 about = "visitors, Crown Dependencies, bands behind a Notice of Variation, unattended stations"
 title = "Ofcom, Amateur radio guidance for licensees"
 url = "https://www.ofcom.org.uk/__data/assets/pdf_file/0026/82637/amateur_radio_licence_guidance_for_licensees.pdf"

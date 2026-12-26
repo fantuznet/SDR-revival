@@ -54,9 +54,11 @@ from pathlib import Path
 
 import numpy as np
 
-from . import geo
+from . import geo, streamloss
 
 C = geo.C
+CHECK = 1 << 17  # samples read at a time behind a recording that ended late, and dropped
+MAX_SILENT = 5  # reads of a second each without a sample: the radio is gone
 
 
 # ------------------------------------------------------------------ signal side
@@ -1029,6 +1031,7 @@ def capture_all(
     gain: float | None = None,
     soapy=None,
     start_at: float | None = None,
+    clock=time.monotonic,
 ) -> tuple[dict[str, np.ndarray], float]:
     """Record every radio at the same moment (threads, one per radio).
 
@@ -1038,6 +1041,10 @@ def capture_all(
     out what is left. start_at (epoch seconds) holds the start until then,
     so nodes recording on their own machines begin together (to within
     their clocks' agreement, which `locate --max-offset` absorbs).
+
+    A gap shifts everything behind it, by 125 m for one sample at 2.4 MS/s, so a
+    recording with one is an error: when the driver reports it, and when the clock
+    or the driver's time stamps show that it kept quiet (streamloss.Whole).
 
     Returns the recordings and the wall-clock time of the start.
     """
@@ -1091,22 +1098,43 @@ def capture_all(
 
     barrier = threading.Barrier(len(devs), action=go)
 
+    def sample_rate(sdr) -> float:
+        """What the driver makes its time stamps with: the rate it really set."""
+        try:
+            got = float(sdr.getSampleRate(rx, 0))
+        except (AttributeError, RuntimeError, TypeError, ValueError):
+            return rate
+        return got if abs(got - rate) < rate / 100 else rate
+
     def run(name):
         sdr, st = devs[name]
         buf = out[name]
         barrier.wait()
         sdr.activateStream(st)
-        have = 0
+        have = silent = 0
+        whole = streamloss.Whole(sample_rate(sdr))
         while have < n:
             sr = sdr.readStream(st, [buf[have:]], n - have, timeoutUs=1_000_000)
             if sr.ret > 0:
+                whole.came(sr, clock())
                 have += sr.ret
-            elif sr.ret == soapy.SOAPY_SDR_OVERFLOW:
+                silent = 0
+            if streamloss.told(sr) and have < n:  # behind the last sample it does not matter
                 errors.append(f"{name}: dropped samples")
                 break
-            elif sr.ret != soapy.SOAPY_SDR_TIMEOUT:
+            if sr.ret == soapy.SOAPY_SDR_TIMEOUT:
+                silent += 1
+                if silent >= MAX_SILENT:
+                    errors.append(f"{name}: the radio sends no samples")
+                    break
+            elif sr.ret < 0:
                 errors.append(f"{name}: stream error {sr.ret}")
                 break
+        if have == n:
+            spare = np.empty(CHECK, np.complex64)
+            whole.catch_up(lambda: sdr.readStream(st, [spare], CHECK, timeoutUs=1_000_000), clock)
+            if whole.lost_s:
+                errors.append(f"{name}: {whole.text()}")
         sdr.deactivateStream(st)
         sdr.closeStream(st)
 

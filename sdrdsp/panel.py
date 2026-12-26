@@ -13,6 +13,7 @@ Radio), as it runs every sdrdsp job, and reads one JSON document from stdout:
     python3 -m sdrdsp.panel rfmap-import transmitters sites.csv            add a file
     python3 -m sdrdsp.panel hamwx --lat 46.5 --lon 7.0       space weather, bands, sun
     python3 -m sdrdsp.panel country --lat 46.5 --lon 7.0     amateur rules here and next door
+    python3 -m sdrdsp.panel country --where --lat 46.5 --lon 7.0    only which country it is
     python3 -m sdrdsp.panel pocsag /srv/sdr/x.sigmf-meta --freq 439.9875M   pager pages
     python3 -m sdrdsp.panel pocsag-demo                      made-up pages, decoded back
     python3 -m sdrdsp.panel reception-site --lat 46.5 --lon 7.0 --agl 5      sight lines, relief
@@ -62,6 +63,7 @@ LAYERS = (
     "noise_db",
     "manmade_db",
     "lines_db",
+    "lines_high_db",
     "inband_dbm",
     "overload_dbm",
     "wifi_per_km2",
@@ -72,13 +74,14 @@ MAX_EMITTERS = 400
 MAX_LINES = 300
 
 
-def _live(name: str) -> dict | None:
+def _live(name: str, country: str | None = None) -> dict | None:
     """How `sdrdsp invent live` would feed this invention, or None before it existed."""
     try:
         from .inventions.live import plan
+        from .inventions.local import absent
     except ImportError:
         return None
-    lv = plan(name)
+    lv = plan(name, country)
     return {
         "kind": lv.kind,
         "freq": lv.freq,
@@ -88,10 +91,11 @@ def _live(name: str) -> dict | None:
         "feed": lv.feed,
         "span": list(lv.span[:2]) if lv.span else None,
         "radio_why": lv.radio_why,
+        "absent": absent(name, country) or "",
     }
 
 
-def catalogue() -> dict:
+def catalogue(country: str | None = None) -> dict:
     items = []
     for name, mod in registry().items():
         meta = mod.META
@@ -108,8 +112,8 @@ def catalogue() -> dict:
                 "score": score(meta),
                 "references": [list(r) for r in meta.get("references", [])],
                 "doc": (mod.__doc__ or "").strip(),
-                "live": _live(name),
-                "guide": guide.guide(name, mod),
+                "live": _live(name, country),
+                "guide": guide.guide(name, mod, country),
             }
         )
     return {"inventions": items}
@@ -176,6 +180,16 @@ def _grid(a: np.ndarray, floor: float | None = None) -> list:
     return out
 
 
+def _without_outline(count: int) -> str:
+    what, them = "substations or solar plants", "them"
+    if count == 1:
+        what, them = "substation or solar plant", "it"
+    return (
+        f"{count} large {what} on this map: only the middle is known, so the noise beside the "
+        f"fence is too low. Refresh the open data to get the outline of {them}."
+    )
+
+
 def rfmap(
     freq: float,
     lat: float | None,
@@ -190,7 +204,7 @@ def rfmap(
     dem_dir: str | None = None,
     elevation: bool = False,
 ) -> dict:
-    from .rfmap import cli, measured, model, registers, repeaters
+    from .rfmap import cli, linenoise, measured, model, registers, repeaters
     from .rfmap import store as rstore
 
     placed = lat is not None and lon is not None and not use_demo
@@ -300,22 +314,29 @@ def rfmap(
         }
         for e in drawn[:MAX_EMITTERS]
     ]
+    on_map = [ln for ln in scene.lines if any(inside(*p) for p in linenoise.corners(ln))]
+    if missing := sum(1 for ln in on_map if ln.get("point_only")):
+        note = (note + " " + _without_outline(missing)).strip()
     lines = [
         {"kind": ln.get("kind", ""), "kv": ln.get("kv"), "points": ln["points"]}
-        for ln in scene.lines
-        if any(inside(p[0], p[1]) for p in ln["points"])
-    ][:MAX_LINES]
+        for ln in on_map[:MAX_LINES]
+    ]
     centre = cells // 2
+    map_here = model.at_middle(m)
     strip = []
     mid = strip_cells // 2
-    for label, f in STRIP:
-        s = model.build(scene, lat, lon, f, radius, strip_cells, dem, visibility=visibility)
+    fields = model.lines_over(scene, lat, lon, [f for _, f in STRIP], radius, strip_cells)
+    for (label, f), noise in zip(STRIP, fields, strict=True):
+        s = model.build(
+            scene, lat, lon, f, radius, strip_cells, dem, visibility=visibility, lines=noise
+        )
+        here_score, here_noise = model.at_middle(s)
         strip.append(
             {
                 "band": label,
                 "freq": f,
-                "score": round(float(s.score[mid, mid]), 2),
-                "noise_db": round(float(s.noise_db[mid, mid]), 1),
+                "score": round(float(here_score[mid, mid]), 2),
+                "noise_db": round(float(here_noise[mid, mid]), 1),
                 "best": round(float(s.score.max()), 2),
             }
         )
@@ -324,6 +345,7 @@ def rfmap(
         "noise_db": _grid(m.noise_db),
         "manmade_db": _grid(m.manmade_db),
         "lines_db": _grid(m.lines_db),
+        "lines_high_db": _grid(m.lines_high_db),
         "inband_dbm": _grid(m.inband_dbm, -199),
         "overload_dbm": _grid(m.overload_dbm, -199),
         "wifi_per_km2": _grid(m.wifi_per_km2),
@@ -386,8 +408,8 @@ def rfmap(
         "layers": layers,
         "categories": {str(v): k for k, v in model.CATEGORY_CODE.items()},
         "here": {
-            "score": round(float(m.score[centre, centre]), 2),
-            "noise_db": round(float(m.noise_db[centre, centre]), 1),
+            "score": round(float(map_here[0][centre, centre]), 2),
+            "noise_db": round(float(map_here[1][centre, centre]), 1),
         },
         "environment_cells": {
             k: int((m.category == v).sum()) for k, v in model.CATEGORY_CODE.items()
@@ -397,6 +419,7 @@ def rfmap(
         "emitters_left_out": len(drawn) - len(emitters),
         "credits": credits,
         "lines": rounded(lines, 5),
+        "line_sources": rounded(linenoise.table(on_map, freq), 1),
         "scene": {
             "emitters": len(scene.emitters),
             "lines": len(scene.lines),
@@ -797,7 +820,8 @@ def _metres(v: str) -> float:
 def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(prog="python3 -m sdrdsp.panel", description=__doc__)
     sub = p.add_subparsers(dest="what", required=True)
-    sub.add_parser("catalogue")
+    q = sub.add_parser("catalogue")
+    q.add_argument("--country", help="ISO code, or ITU1 to ITU3, whose frequencies count")
     sub.add_parser("rfmap-hearham")
     sub.add_parser("rfmap-oevsv")
     place = sub.add_parser("rfmap-place")
@@ -866,6 +890,8 @@ def main(argv: list[str] | None = None) -> int:
     h.add_argument("--from-dir", help="saved responses instead of the network")
     h.add_argument("--observatory", help="magnetic observatory code (default: nearest)")
     h.add_argument("--country", help="ISO code whose amateur bands the outlook covers")
+    h.add_argument("--class", dest="licence_class", help="licence class of the station, e.g. HB3")
+    h.add_argument("--callsign", help="the call, which shows the class in some countries")
     h.add_argument(
         "--stands-here",
         action="store_true",
@@ -876,7 +902,8 @@ def main(argv: list[str] | None = None) -> int:
     c.add_argument("--lon", type=float)
     c.add_argument("--licence", help="e.g. CH-HB9 (default: the TX band file's)")
     c.add_argument("--to", help="ISO code of a country to compare with")
-    c.add_argument("--fix", type=float, nargs=2, metavar=("LAT", "LON"), help="a GPS position")
+    c.add_argument("--gps", action="store_true", help="compare --lat/--lon with the last GPS fix")
+    c.add_argument("--where", action="store_true", help="only the country at --lat/--lon")
     g = sub.add_parser("pocsag")
     g.add_argument("input")
     g.add_argument("--freq", help="pager channel, if not the recording's centre")
@@ -954,7 +981,12 @@ def main(argv: list[str] | None = None) -> int:
 
 def _answer(a) -> dict:
     if a.what == "catalogue":
-        out = catalogue()
+        from .localbands import check
+
+        try:
+            out = catalogue(check(a.country))
+        except ValueError as exc:
+            raise PanelError(f"--country: {exc}") from None
     elif a.what == "demo":
         out = demo(a.name, a.seed)
     elif a.what == "run":
@@ -998,16 +1030,22 @@ def _answer(a) -> dict:
         out = reception(a)
     elif a.what == "country":
         from .bands import TxNotAllowed
-        from .countries.report import here_json
+        from .countries.report import here_json, where_json
 
         try:
-            out = here_json(a.lat, a.lon, a.licence, a.to, a.fix)
+            if a.where and None in (a.lat, a.lon):
+                raise ValueError("--where needs --lat and --lon")
+            if a.where:
+                out = where_json(a.lat, a.lon)
+            else:
+                out = here_json(a.lat, a.lon, a.licence, a.to, a.gps)
         except (TxNotAllowed, ValueError) as exc:
             raise PanelError(str(exc)) from None
     elif a.what == "hamwx":
         from . import spacewx
         from .propagation import countrybands, windows
 
+        a.country = countrybands.licence(a.country, a.licence_class, a.callsign)
         if a.stands_here:
             a.country = countrybands.planning(a.country, a.lat, a.lon)
         try:

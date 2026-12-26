@@ -10,6 +10,7 @@ HTTPS dashboard address `sdrbox nodes` checks::
         dashboard_pin: 5f1c...                   # which machine it is (tlspin.py)
         key_file: /etc/sdrbox/fleet/attic.key    # what the attic lets us do
         radios: false                            # it does not lend its radios
+        messages: true                           # keep a copy of its message log here
 
 Two commands write that: `sudo sdrbox fleet share` on the other box prints a
 pairing code (its addresses, the fingerprint of its certificate's key, its fleet
@@ -21,8 +22,9 @@ Who trusts whom:
 - This box knows the other by that fingerprint. Another machine at the same
   address gets no key.
 - The other box lets this one read a report and, only if its owner said so,
-  start and stop stations (`share --control`) or have it record for a TDOA run
-  (`share --record`, tdoa.py). Never settings, other files or TX.
+  start and stop stations (`share --control`), have it record for a TDOA run
+  (`share --record`, tdoa.py) or read its message log (`share --messages`,
+  fleetlog.py). Never settings, other files or TX.
 - A report is data from another machine: it is bounded and rebuilt field by
   field here (`tidy`), and the page shows it as text. The other box's own pages
   are never loaded into this one; "Open" is a plain link.
@@ -59,7 +61,7 @@ from typing import Any
 
 import yaml
 
-from . import __version__, fleetnode, remotes
+from . import __version__, fleetlog, fleetnode, remotes
 from .extensions import Extension
 from .fleetnode import (
     BOX_PREFIX,
@@ -134,6 +136,8 @@ def tidy(raw: Any) -> dict:
         "started": _number(raw.get("started")),
         "control": raw.get("control") is True,
         "record": raw.get("record") is True,
+        # None: its sdrbox does not know the question yet.
+        "messages": raw["messages"] if isinstance(raw.get("messages"), bool) else None,
         "board": {"key": clip(board.get("key"), 20), "model": clip(board.get("model"), 80)},
         "system": {
             "temp_c": _number(system.get("temp_c"), -60, 200),
@@ -346,8 +350,10 @@ class Watcher:
         ask=None,
         clock=time.time,
         watched: Callable[[], bool] = lambda: False,
+        log: fleetlog.BoxLog | None = None,
     ):
         self.box = Box(remote, since=clock())
+        self.log = log  # keeps its messages here when its `messages` says so
         self.watched = watched  # does somebody look at a map now?
         self.places: list[dict] = []  # replaced as a whole, never changed
         self.ask = ask or Asker(remote)
@@ -387,7 +393,17 @@ class Watcher:
         with self._lock:
             return replace(self.box)
 
+    def follow(self, remote: Remote) -> None:
+        """Its line in the stations file changed, but not how to reach it."""
+        with self._lock:
+            self.box.remote = remote
+        self._soon.set()
+
     def look(self) -> None:
+        self._ask_report()
+        self._take_messages()
+
+    def _ask_report(self) -> None:
         with self._asking:
             began, tick = self.clock(), time.monotonic()
             try:
@@ -401,6 +417,29 @@ class Watcher:
                 self._ask_places()
             else:
                 self._failed(*explain(status, body, self.box.remote))
+
+    def _take_messages(self) -> None:
+        """One page of its message log. What goes wrong here is said beside the box:
+        its report was fine."""
+        box, log = self.view(), self.log
+        if log is None:
+            return
+        before = log.view
+        if not box.remote.messages:
+            log.off()
+        elif box.state == "up" and box.report is not None:
+            try:
+                log.turn(self._question, box.report, box.offset_s)
+            except (OSError, ValueError) as exc:  # its key file, as in _ask_report
+                log.failed(f"cannot read a file of this pairing: {exc}")
+            except Exception as exc:  # like _run: this box goes on asking
+                log.failed(f"cannot keep its messages: {exc!r}")
+        if log.view != before:
+            self.changed()
+
+    def _question(self, path: str) -> tuple[int, bytes]:
+        with self._asking:  # not while the answer is stored: a click on Start may go first
+            return self.ask("GET", path, TIMEOUT)
 
     def _ask_places(self) -> None:
         """What it heard, for the map. Whatever goes wrong here is no fault of the
@@ -450,7 +489,8 @@ class Watcher:
 
     def act(self, station: str, verb: str) -> tuple[int, str]:
         """Start or stop a station over there: (HTTP status, "" or what went wrong)."""
-        if not self._asking.acquire(timeout=2 * TIMEOUT + 1):  # a report and the places
+        # A report, the places and a page of messages may be ahead of it.
+        if not self._asking.acquire(timeout=3 * TIMEOUT + 1):
             return 409, "still waiting for this box's last answer"
         try:
             path = f"{REPORT_PATH}/stations/{urllib.parse.quote(station, safe='')}/{verb}"
@@ -491,8 +531,10 @@ class Fleet:
         instead: list[Remote] | None = None,
         make_asker: Callable[[Remote], Any] = Asker,
         clock: Callable[[], float] = time.time,
+        stations: Any = None,
     ):
         self.reporter = reporter
+        self.stations = stations  # editor.StationsFile, with --allow-edit only
         self.config_path = Path(config_path) if config_path else None
         self.instead = instead or []  # shown while the file has no boxes (the demo)
         self.make_asker = make_asker
@@ -513,10 +555,21 @@ class Fleet:
         keyed = {r.name: r for r in found if r.key_file}
         with self._lock:
             wanted = dict(list(keyed.items())[:MAX_BOXES])
+            for name, w in self._watchers.items():
+                r, was = wanted.get(name), w.box.remote
+                if r != was and r == replace(was, messages=not was.messages):
+                    w.follow(r)
             gone = [n for n, w in self._watchers.items() if wanted.get(n) != w.box.remote]
             stopped = [self._watchers.pop(n) for n in gone]
             fresh = [
-                Watcher(r, self._changed, self.make_asker(r), self.clock, self.map_open)
+                Watcher(
+                    r,
+                    self._changed,
+                    self.make_asker(r),
+                    self.clock,
+                    self.map_open,
+                    fleetlog.BoxLog(n, self.store, self.clock),
+                )
                 for n, r in wanted.items()
                 if n not in self._watchers
             ]
@@ -529,6 +582,10 @@ class Fleet:
             for w in fresh:
                 w.start()
         self._changed()
+
+    def store(self) -> Any:
+        """This box's message store, or None (--no-store)."""
+        return getattr(getattr(self.reporter, "manager", None), "message_store", None)
 
     def _changed(self) -> None:
         with self._lock:
@@ -617,9 +674,53 @@ class Fleet:
                     out.append({**row, "box": name, "station": station})
         return out
 
+    def why_fixed(self) -> str | None:
+        """Why the page cannot change which messages are kept, or None when it can."""
+        if self.stations is None:
+            return "changes from the dashboard are off (serve --allow-edit)"
+        return self.stations.writable()
+
+    def keep_messages(self, name: str, keep: bool) -> tuple[int, str]:
+        """Keep another box's messages from now on, or stop: (HTTP status, problem)."""
+        with self._lock:
+            watcher = self._watchers.get(name)
+        if watcher is None:
+            return 404, f"no paired box named {clip(name, 80)}"
+        if watcher.view().remote in self.instead:  # the demo's boxes are in no file
+            self.instead = [replace(r, messages=keep if r.name == name else r.messages)
+                            for r in self.instead]  # fmt: skip
+            self.use(self.instead)
+            return 200, ""
+        if reason := self.why_fixed():
+            return 409, reason
+        try:
+            self.stations.set_remote_messages(name, keep)
+        except (OSError, ValueError, yaml.YAMLError) as exc:  # EditError too
+            return 409, clip(exc)
+        self.reread()
+        return 200, ""
+
+    def _log_of(self, box: Box, kept: dict[str, dict]) -> dict:
+        with self._lock:
+            watcher = self._watchers.get(box.remote.name)
+        view = watcher.log.view if watcher and watcher.log else fleetlog.View()
+        here = kept.get(box.remote.name, {})
+        return {
+            "keep": box.remote.messages,
+            "state": view.state,
+            "message": view.message,
+            "behind": view.behind,
+            "left_out": view.left_out,
+            "count": here.get("count", 0),
+            "last": here.get("last"),
+        }
+
     def page(self) -> dict:
         """Everything the Fleet page shows."""
-        now = self.clock()
+        with self._lock:
+            made_up = bool(self.instead) and self._remotes == self.instead
+        now, store = self.clock(), self.store()
+        kept = store.boxes() if store is not None else {}
         here = {**self.reporter.report(), "control": True}
         rows = [
             {
@@ -648,6 +749,7 @@ class Fleet:
                     "rtt_ms": b.rtt_ms,
                     "offset_s": b.offset_s,
                     "version": other_version(b.report["version"]) if b.report else None,
+                    "messages": self._log_of(b, kept),
                     "report": b.report,
                 }
             )
@@ -664,7 +766,13 @@ class Fleet:
             row["report"] = {
                 k: v for k, v in (row["report"] or {}).items() if k != "decodes"
             } or None
-        return {"now": now, "clock_limit": CLOCK_LIMIT, "boxes": rows, "heard": heard[:MAX_HEARD]}
+        return {
+            "now": now,
+            "clock_limit": CLOCK_LIMIT,
+            "fixed": None if made_up else self.why_fixed(),
+            "boxes": rows,
+            "heard": heard[:MAX_HEARD],
+        }
 
     def summary(self) -> dict:
         found = self.boxes()
@@ -711,6 +819,10 @@ class Fleet:
                 side = "ahead of" if b.offset_s > 0 else "behind"
                 text = f"its clock is {abs(b.offset_s):.1f} s {side} this box's"
                 out.append(Result(name, "clock", "WARN", text))
+            with self._lock:
+                watcher = self._watchers.get(b.remote.name)
+            if b.remote.messages and watcher and watcher.log and watcher.log.view.problem:
+                out.append(Result(name, "messages", "WARN", watcher.log.view.problem))
         return out
 
     def metrics(self, add: Callable[..., None]) -> None:
@@ -863,11 +975,15 @@ def cmd_share(args, out) -> int:
     if args.record and args.record_only:
         out.write("error: --record adds to looking, --record-only stands alone: give one\n")
         return 2
+    if args.messages and args.record_only:
+        out.write("error: --messages adds to looking, --record-only stands alone: give one\n")
+        return 2
     now = fleetnode.Grant(path).current()
     if args.record_only:
         role = "record"
-    elif args.control or args.view or args.record:  # exactly what was asked for
-        role = ("control" if args.control else "view") + ("+record" if args.record else "")
+    elif args.control or args.view or args.record or args.messages:  # exactly what was asked for
+        role = "control" if args.control else "view"
+        role += ("+record" if args.record else "") + ("+messages" if args.messages else "")
     else:
         role = now[0] if now else "view"
     key = now[1] if now and not args.new else secrets.token_urlsafe(32)
@@ -892,7 +1008,7 @@ def cmd_share(args, out) -> int:
         key,
     )
     out.write(
-        f"Whoever holds this code may {MAY[role]}.\n"
+        f"Whoever holds this code may {may(role)}.\n"
         "It never opens settings, other files or transmitting. Keep it like a password.\n\n"
         f"{pairing.code()}\n\n"
         "On the main box run `sudo sdrbox fleet join` and paste it there.\n"
@@ -905,13 +1021,23 @@ def cmd_share(args, out) -> int:
     return 0
 
 
-MAY = {
-    "view": "look (--control allows starting and stopping stations, --record recording for TDOA)",
-    "control": "look, and start and stop this box's stations",
-    "record": "have this box record for TDOA, and nothing else",
-    "view+record": "look, and have this box record for TDOA",
-    "control+record": "look, start and stop this box's stations, and have it record for TDOA",
-}
+def may(role: str) -> str:
+    """What the holder of a key with this role may do, in words."""
+    allowed = fleetnode.ROLES[role]
+    if "look" not in allowed:
+        return "have this box record for TDOA, and nothing else"
+    more = {
+        "control": "start and stop this box's stations",
+        "record": "have this box record for TDOA",
+        "messages": "read this box's message log",
+    }
+    said = [text for right, text in more.items() if right in allowed]
+    if not said:
+        return (
+            "look (--control allows starting and stopping stations, --record recording "
+            "for TDOA, --messages reading this box's message log)"
+        )
+    return ", ".join(["look", *said[:-1], f"and {said[-1]}"])
 
 
 def _records(config: str | Path) -> bool:
@@ -1033,6 +1159,11 @@ def cmd_join(args, out) -> int:
             f'To locate transmitters with it, put box = "{name}" and its position in the '
             "TDOA nodes file (docs/wireguard.md).\n"
         )
+    if report is not None and report["messages"]:
+        out.write(
+            "To keep a copy of its message log here: messages: true in its line of the "
+            "stations file, or the button on the Fleet page.\n"
+        )
     if args.radios:
         out.write(
             "To use its radios here too: allow this box there (docs/raspberry-pi.md), "
@@ -1055,6 +1186,7 @@ def cmd_leave(args, out) -> int:
             out.write(f"error: {args.name} is not paired; edit remotes: in {args.config}\n")
             return 2
         key_file = Path(str(entry.pop("key_file", "")))
+        entry.pop("messages", None)  # what is kept here goes when it is too old
         # A node that lends its radios stays in the file for that.
         keep = entry if known is not None and entry.get("radios", True) else None
         stations.set_remote(args.name, keep)
@@ -1132,6 +1264,11 @@ def add_commands(sub) -> None:
     p.add_argument(
         "--record", action="store_true", help="also allow TDOA recordings (docs/wireguard.md)"
     )
+    p.add_argument(
+        "--messages",
+        action="store_true",
+        help="also hand out this box's message log (docs/fleet.md)",
+    )
     p.add_argument("--new", action="store_true", help="a new key: boxes paired before are shut out")
     p.add_argument("--off", action="store_true", help="stop sharing this box")
     p.add_argument("--host", help="address the main box should try first, e.g. a WireGuard one")
@@ -1201,11 +1338,24 @@ class FleetExtension(Extension):
         def fleet():
             return self.fleet.page()
 
-        @app.post("/api/fleet/boxes/{name}/stations/{station}/{verb}")
+        @app.post("/api/fleet/boxes/{name:path}/stations/{station:path}/{verb}")
         def act(name: str, station: str, verb: str):
             if verb not in ("start", "stop"):
                 raise HTTPException(404, "start or stop")
+            if "/" in station:  # not among the addresses a key opens (fleetnode.ACTION_RE)
+                raise HTTPException(
+                    409, f"{station!r} has a slash in its name: use that box's own dashboard"
+                )
             status, problem = self.fleet.act(name, station, verb)
+            if status != 200:
+                raise HTTPException(status, problem)
+            return {"ok": True}
+
+        @app.post("/api/fleet/boxes/{name:path}/messages/{choice}")
+        def messages(name: str, choice: str):
+            if choice not in ("keep", "stop"):
+                raise HTTPException(404, "keep or stop")
+            status, problem = self.fleet.keep_messages(name, choice == "keep")
             if status != 200:
                 raise HTTPException(status, problem)
             return {"ok": True}
@@ -1218,6 +1368,12 @@ def make_extension(args, config, manager):
         from . import fleetdemo
 
         instead, make_asker = fleetdemo.REMOTES, fleetdemo.asker
+    stations = None
+    if getattr(args, "allow_edit", False) and getattr(args, "config", None):
+        from .editor import StationsFile
+
+        backups = getattr(args, "backup_dir", None)
+        stations = StationsFile(Path(args.config), Path(backups) if backups else None)
     return FleetExtension(
         Fleet(
             remotes.of(config) or instead,
@@ -1225,6 +1381,7 @@ def make_extension(args, config, manager):
             config_path=getattr(args, "config", None),
             instead=instead,
             make_asker=make_asker,
+            stations=stations,
         ),
         fleetnode.Grant(getattr(args, "fleet_key", None) or fleetnode.DEFAULT_KEY_FILE),
     )

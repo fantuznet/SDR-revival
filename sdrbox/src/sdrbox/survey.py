@@ -146,8 +146,10 @@ def local_bands(config: Any, table: dict = NOISE_BANDS) -> dict[str, tuple[str, 
     out = {k: b for k, b in out.items() if changed.get(k, b) is not None}
     if table is NOISE_BANDS:
         new = (k for k, b in changed.items() if b and k not in openwebrx.CATALOGUE)
-        # 33 cm is ism915 under another name; below 24 MHz the check needs a converter.
-        out |= {k: row(*changed[k]) for k in new if k != "33cm" and changed[k][2] >= 24e6}
+        # 33 cm is ism915 under another name, fm-ext a part of fm. Below 24 MHz the check
+        # needs a converter.
+        twice = ("33cm", "fm-ext")
+        out |= {k: row(*changed[k]) for k in new if k not in twice and changed[k][2] >= 24e6}
     return out
 
 

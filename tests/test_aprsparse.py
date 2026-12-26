@@ -4,6 +4,12 @@ Vectors follow the APRS Protocol Reference 1.0.1 and the 1.1/1.2 addenda;
 the Mic-E and compressed ones come from sdrdsp's own encoders.
 """
 
+import functools
+import shutil
+import subprocess
+import sys
+import wave
+
 import pytest
 from hypothesis import example, given
 from hypothesis import strategies as st
@@ -72,12 +78,60 @@ def test_mic_e_message_altitude_status_and_radio_suffix():
     assert p["lat"] == pytest.approx(46.95, abs=1e-4) and p["lon"] == pytest.approx(7.45, abs=1e-4)
     assert p["course"] == 123 and p["speed_kmh"] == pytest.approx(74.1, abs=0.1)
     assert p["alt_m"] == ap._b91('"4T') - 10000 and p["comment"] == "On the road"
-    y = P(info + "`Yaesu_%", dst=dest)  # Yaesu: two-character radio type at the end
+    y = P(info + "`Yaesu_%\r", dst=dest)  # Yaesu: two-character radio type at the end
     assert y["comment"] == "Yaesu"
     dest0, info0 = aprs.enc_mic_e(46.95, 7.45, msg=0)
     assert P(info0, dst=dest0)["mic_e"] == "Emergency"
     dest6, info6 = aprs.enc_mic_e(46.95, 7.45, msg=6)
     assert P(info6, dst=dest6)["mic_e"] == "En Route"
+
+
+def test_mic_e_as_dire_wolf_prints_it():
+    """Lines of the real Dire Wolf 1.7 about made-up stations: 9 degrees east is <0x7f>."""
+    p = ap.parse_line("[0.3] HB9XAA>T5PPV0,WIDE1-1:`<0x7f>\\+l;D>/<0x0a>")
+    assert (p["lat"], p["symbol"], p["course"]) == (45.01, "/>", 140)
+    assert p["lon"] == pytest.approx(9.0692, abs=1e-4) and p["speed_kmh"] == 5.6  # 3 knots
+    p = ap.parse_line("[0.2] HB9XAB>T5PSV0,WIDE1-1:`<0x7f>X3p<0x1c>f>/]Hello<0x1c>you=<0x0d>")
+    assert (p["course"], p["speed_kmh"], p["comment"]) == (74, 74.1, "Hello you")
+    assert p["lon"] == pytest.approx(9.0038, abs=1e-4)
+
+
+@pytest.mark.skipif(
+    sys.platform == "win32" or not (shutil.which("direwolf") and shutil.which("gen_packets")),
+    reason="needs Dire Wolf reading standard input",
+)
+def test_mic_e_through_the_real_dire_wolf(tmp_path):
+    """Its own gen_packets sends them, it prints them, and the box must find the places again."""
+    sent = {}
+    for i, lon in enumerate((9.19, 8.5005, 7.45, 100.02, 0.5, 9.9983)):
+        for k, (knots, course) in enumerate(((0, 7), (190, 350), (43, 100))):
+            sent[f"HB9X{chr(65 + i)}{chr(65 + k)}"] = 46.95, lon, knots, course
+    lines = []
+    for call, place in sent.items():
+        dest, info = aprs.enc_mic_e(*place)
+        text = "".join(c if " " <= c <= "~" else f"<0x{ord(c):02x}>" for c in info)
+        lines.append(f"{call}>{dest},WIDE1-1:{text}\n")
+    (tmp_path / "sent.txt").write_text("".join(lines))
+    # A copy without KISS and AGW ports, so that tests can run side by side.
+    (tmp_path / "dw.conf").write_text(
+        "ADEVICE stdin null\nCHANNEL 0\nMODEM 1200\nAGWPORT 0\nKISSPORT 0\n"
+    )
+    run = functools.partial(
+        subprocess.run, cwd=tmp_path, check=True, capture_output=True, timeout=60
+    )
+    run(["gen_packets", "-r", "48000", "-o", "sent.wav", "sent.txt"])
+    with wave.open(str(tmp_path / "sent.wav")) as wav:
+        audio = wav.readframes(wav.getnframes())
+    out = run(["direwolf", "-c", "dw.conf", "-r", "48000", "-t", "0", "-"], input=audio).stdout
+    got = {}
+    for line in out.decode(errors="replace").splitlines():
+        if line.startswith("[0") and (p := ap.parse_line(line)):
+            got[p["from"]] = p
+    assert got.keys() == sent.keys()
+    for call, (lat, lon, knots, course) in sent.items():
+        p = got[call]
+        assert (p["lat"], p["lon"]) == pytest.approx((lat, lon), abs=1e-4), (call, p)
+        assert p["speed_kmh"] == pytest.approx(knots * 1.852, abs=0.1) and p["course"] == course
 
 
 def test_mic_e_ambiguity_and_bad_destinations():

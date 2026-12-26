@@ -6,17 +6,26 @@ kept as JSON. Text search uses SQLite FTS5 when the library has it and
 falls back to LIKE. readsb and dump1090 write aircraft.json files rather
 than printing lines, so a poller reads those; Direwolf and multimon-ng
 print text, which small parsers here turn into messages.
+
+The messages of paired boxes (fleetlog.py) are in a table of their own. Every
+question here is about what this box received itself, unless it names a `box`:
+a reader that knows nothing of other boxes never counts theirs as its own, and
+nor does an older sdrbox that opens the file.
 """
 
 from __future__ import annotations
 
 import contextlib
 import csv
+import hashlib
+import heapq
 import io
+import itertools
 import json
 import math
 import os
 import re
+import secrets
 import sqlite3
 import sys
 import threading
@@ -27,7 +36,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from . import aprsparse
+from . import aprsparse, logroom, safejson
 from .extensions import Extension
 from .fileio import FileBoundaryError, read_json_object
 from .paths import native
@@ -54,6 +63,27 @@ MAX_PANEL_ROWS = 50_000
 READERS = 4  # searches and panels that may read the file at the same time
 NEWEST_ROWS = 20_000  # a text search looks here first: enough for any common word
 AIRCRAFT_JSON_MAX_BYTES = 8 << 20
+
+# Messages of other boxes (fleetlog.py), beside this box's own.
+ALL_BOXES = "*"  # `box` of a search: this box and every other one
+MAX_BOX_BYTES = 500_000_000  # all of them together; the oldest of the fullest box go first
+# What a message takes on disk, measured: its details once, its text up to four times
+# (the row, the copy in the search index and the words there), columns and indexes.
+BOX_ROW_BYTES = 100
+BOX_TEXT_TIMES = 4
+BOX_MERGE_PAGES = 1000  # of the search index put in order after a deletion, at most
+BOX_TRIM_ROWS = 500  # deleted in one go, so that a decoder never waits long to store
+RESUME_BEFORE = 3600.0  # after a new or restored database: looked at again from this long before
+OUT_OF_ORDER = 600.0  # an aircraft is stored up to a minute late: no sign of another database
+MAX_FOLLOWED_DATA = 8 << 10  # longer details of a message are not handed to another box
+ROOM_SAMPLES = 200  # messages looked at to tell how long they are
+# What a message takes: its text is in the row, in the search index and there as words.
+ROW_ROOM = "100 + 4 * length(text) + length(data)"
+DEAD_WORDS = "dead_words"  # in store_meta: deleted messages whose words are in the index
+DELETED_TO = "deleted_to"  # in store_meta: when the newest deleted own message came in
+MAX_EXAMINED = 5000  # rows looked at for one page, replayed recordings included
+OWN_COLUMNS = "m.id, m.ts, m.station, m.kind, m.ident, m.label, m.data, m.run_id, '' AS box"
+BOX_COLUMNS = "m.id, m.ts, m.station, m.kind, m.ident, m.label, m.data, NULL AS run_id, m.box"
 
 
 # -- classification -------------------------------------------------------
@@ -446,6 +476,8 @@ class Store:
             Path(self.path).parent.mkdir(parents=True, exist_ok=True)
         self._lock = threading.Lock()
         self._want_fts = fts
+        self.box_bytes = MAX_BOX_BYTES
+        self.box_days = 0.0  # how old a message may be here; 0: any age (StoreExtension)
         self._count: tuple[int, int] | None = None  # (data version, messages)
         self._idle: list[sqlite3.Connection] = []  # guarded by _idle_lock, as is _closed
         self._idle_lock = threading.Lock()
@@ -504,8 +536,40 @@ class Store:
                 stats TEXT NOT NULL DEFAULT '{}'
             );
             CREATE INDEX IF NOT EXISTS runs_station ON runs(station, started);
+            CREATE TABLE IF NOT EXISTS store_meta (
+                key TEXT PRIMARY KEY,
+                value TEXT NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS box_log (
+                box TEXT PRIMARY KEY,        -- a paired box, by its name here
+                source TEXT NOT NULL,        -- its database, and the last row taken from it
+                after_id INTEGER NOT NULL,
+                after_ts REAL,
+                messages INTEGER NOT NULL DEFAULT 0,
+                bytes INTEGER NOT NULL DEFAULT 0
+            );
+            CREATE TABLE IF NOT EXISTS box_messages (
+                id INTEGER PRIMARY KEY,
+                box TEXT NOT NULL,
+                ts REAL NOT NULL,            -- as that box gave it
+                station TEXT NOT NULL,
+                kind TEXT NOT NULL,
+                ident TEXT,
+                label TEXT,
+                text TEXT NOT NULL,
+                data TEXT NOT NULL,
+                size INTEGER NOT NULL,
+                mark BLOB NOT NULL           -- digest of what it says: the same one comes in once
+            );
+            CREATE UNIQUE INDEX IF NOT EXISTS box_messages_once ON box_messages(box, ts, mark);
+            CREATE INDEX IF NOT EXISTS box_messages_ts ON box_messages(ts);
+            CREATE INDEX IF NOT EXISTS box_messages_ident ON box_messages(ident);
             """
         )
+        if not self._identity(self._db):
+            self._db.execute(
+                "INSERT OR IGNORE INTO store_meta VALUES ('identity', ?)", (secrets.token_hex(8),)
+            )
         cols = {r[1] for r in self._db.execute("PRAGMA table_info(messages)")}
         if "run_id" not in cols:  # databases from sdrbox 0.4 and older
             try:
@@ -518,9 +582,11 @@ class Store:
 
     def _setup_fts(self) -> bool:
         try:
-            self._db.execute(
-                "CREATE VIRTUAL TABLE IF NOT EXISTS messages_fts USING fts5(text, tokenize='unicode61')"
-            )
+            for table in ("messages_fts", "box_messages_fts"):
+                self._db.execute(
+                    f"CREATE VIRTUAL TABLE IF NOT EXISTS {table}"
+                    " USING fts5(text, tokenize='unicode61')"
+                )
         except sqlite3.OperationalError:
             return False
         return True
@@ -612,30 +678,158 @@ class Store:
         return ids
 
     def purge(self, older_than: float) -> int:
-        """Delete messages received before the given epoch time."""
+        """Delete messages received before the given epoch time, here or by another box."""
         with self._lock:
             self._db.execute("BEGIN")
-            if self.fts:
-                self._db.execute(
-                    "DELETE FROM messages_fts WHERE rowid IN (SELECT id FROM messages WHERE ts < ?)",
-                    (older_than,),
-                )
-            n = self._db.execute("DELETE FROM messages WHERE ts < ?", (older_than,)).rowcount
-            self._db.execute("COMMIT")
+            try:
+                newest = "SELECT max(ts) FROM messages WHERE ts < ?"
+                self._note_deleted(self._db.execute(newest, (older_than,)).fetchone()[0])
+                if self.fts:
+                    self._db.execute(
+                        "DELETE FROM messages_fts WHERE rowid IN"
+                        " (SELECT id FROM messages WHERE ts < ?)",
+                        (older_than,),
+                    )
+                n = self._db.execute("DELETE FROM messages WHERE ts < ?", (older_than,)).rowcount
+                self._db.execute("COMMIT")
+            except BaseException:  # left open, it would refuse every message from then on
+                self._db.execute("ROLLBACK")
+                raise
             self._counted(-n)
-        return n
+        return n + self._drop_of_boxes("ts < ?", (older_than,))
 
     def _counted(self, change: int) -> None:
         if self._count is not None:
             self._count = self._count[0], self._count[1] + change
+
+    # -- room for this box's own messages (logroom.py) ------------------------
+    def own_room(self) -> dict[str, Any]:
+        """What this box's own messages take in the file (`bytes`), how many there are
+        (`count`), when the oldest came in (`first`) and how many deleted ones the search
+        index still holds the words of (`dead`).
+
+        The file is measured, without the pages that deleted messages left free. The
+        messages of other boxes are in it too: it is shared out by the length of the
+        texts, from a sample of the own ones and one of theirs."""
+        count = self.count()
+        with self._reading() as db:
+            pages, free, page = (
+                db.execute(f"PRAGMA {name}").fetchone()[0]
+                for name in ("page_count", "freelist_count", "page_size")
+            )
+            first = db.execute("SELECT min(ts) FROM messages").fetchone()[0]
+            size = (pages - free) * page
+            # Not counted by an older sdrbox: as many as it may be, so it is cleared once.
+            dead = int(self._meta(db, DEAD_WORDS) or count) if self.fts else 0
+            others = db.execute("SELECT sum(messages) FROM box_log").fetchone()[0] or 0
+            if others > 0:
+                own = count * self._mean_room(db, "messages")
+                size = int(size * own / (own + others * self._mean_room(db, "box_messages")))
+        return {"bytes": size, "count": count, "first": first, "dead": dead}
+
+    @staticmethod
+    def _mean_room(db, table: str) -> float:
+        """What a row of `table` takes in the file, about, from a sample over all of them."""
+        low, high = db.execute(
+            f"SELECT (SELECT min(id) FROM {table}), (SELECT max(id) FROM {table})"
+        ).fetchone()
+        if low is None:
+            return 0.0
+        spread = {low + (high - low) * k // ROOM_SAMPLES for k in range(ROOM_SAMPLES)} | {high}
+        return db.execute(
+            f"SELECT avg({ROW_ROOM}) FROM {table} WHERE id IN ({','.join('?' * len(spread))})",
+            (*spread,),
+        ).fetchone()[0]
+
+    def drop_oldest(self, rows: int, before: float | None = None) -> int:
+        """Delete this box's oldest messages in one go, at most `rows` of them, and none
+        received at `before` or later. The last one stored stays: SQLite would give its number
+        to the next one, and whoever follows the log goes by the numbers."""
+        with self._lock:
+            self._db.execute("BEGIN IMMEDIATE")
+            try:
+                oldest = self._db.execute(
+                    "SELECT id, ts FROM messages WHERE ts < ? AND id < (SELECT max(id) FROM messages)"
+                    " ORDER BY ts, id LIMIT ?",
+                    (math.inf if before is None else before, rows),
+                ).fetchall()
+                ids = [(r["id"],) for r in oldest]
+                self._note_deleted(oldest[-1]["ts"] if oldest else None)
+                if self.fts:
+                    self._db.executemany("DELETE FROM messages_fts WHERE rowid = ?", ids)
+                self._db.executemany("DELETE FROM messages WHERE id = ?", ids)
+                if (dead := self._meta(self._db, DEAD_WORDS)) is not None:
+                    self._set_meta(DEAD_WORDS, str(int(dead) + len(ids)))
+                self._db.execute("COMMIT")
+            except BaseException:
+                self._db.execute("ROLLBACK")
+                raise
+            self._counted(-len(ids))
+        return len(ids)
+
+    def tidy_search(self, pages: int, begin: bool = False) -> bool:
+        """One step of about `pages` pages in clearing the search index of the words of
+        deleted messages; False when there is nothing left to do. FTS5 only marks them as
+        deleted, and the index can grow to the size of the messages with them.
+        `begin` starts it, over the whole index."""
+        if not self.fts:
+            return False
+        with self._lock:
+            before = self._db.total_changes
+            self._db.execute("BEGIN IMMEDIATE")
+            try:
+                self._db.execute(
+                    "INSERT INTO messages_fts(messages_fts, rank) VALUES ('merge', ?)",
+                    (-pages if begin else pages,),
+                )
+                worked = self._db.total_changes - before >= 2  # as the FTS5 manual says
+                if begin:
+                    self._set_meta(DEAD_WORDS, "0")
+                self._db.execute("COMMIT")
+            except BaseException:
+                self._db.execute("ROLLBACK")
+                raise
+        return worked
+
+    def _note_deleted(self, newest: float | None) -> None:
+        """The own messages up to `newest` go now: a run from that time is not whole."""
+        if newest is not None and newest > self._deleted_to(self._db):
+            self._set_meta(DELETED_TO, repr(newest))
+
+    def _deleted_to(self, db) -> float:
+        """When the newest message that was deleted came in."""
+        kept = self._meta(db, DELETED_TO)
+        return float(kept) if kept else -math.inf
+
+    @staticmethod
+    def _meta(db, key: str) -> str | None:
+        found = db.execute("SELECT value FROM store_meta WHERE key = ?", (key,)).fetchone()
+        return found[0] if found else None
+
+    def meta(self, key: str) -> str | None:
+        with self._reading() as db:
+            return self._meta(db, key)
+
+    def set_meta(self, key: str, value: str) -> None:
+        with self._lock:
+            self._set_meta(key, value)
+
+    def _set_meta(self, key: str, value: str) -> None:
+        self._db.execute("INSERT OR REPLACE INTO store_meta VALUES (?, ?)", (key, value))
 
     # -- reading ---------------------------------------------------------
     @staticmethod
     def _tokens(q: str | None) -> list[str]:
         return re.findall(r"[\w.:/-]+", q or "")
 
-    def _where(self, q, kind, station, since, until) -> tuple[str, list]:
+    def _where(self, q, kind, station, since, until, box=None) -> tuple[str, list]:
+        """The filters on this box's own messages, or on those of another box
+        (its name, or ALL_BOXES for every other one)."""
         clauses, params = [], []
+        index = "box_messages_fts" if box else "messages_fts"
+        if box and box != ALL_BOXES:
+            clauses.append("m.box = ?")
+            params.append(box)
         if kind:
             kinds = [k for k in str(kind).split(",") if k]
             clauses.append(f"m.kind IN ({','.join('?' * len(kinds))})")
@@ -651,7 +845,7 @@ class Store:
             params.append(until)
         tokens = self._tokens(q)
         if tokens and self.fts:
-            clauses.append("m.id IN (SELECT rowid FROM messages_fts WHERE messages_fts MATCH ?)")
+            clauses.append(f"m.id IN (SELECT rowid FROM {index} WHERE {index} MATCH ?)")
             params.append(self._match(tokens))
         else:
             for t in tokens:
@@ -673,10 +867,15 @@ class Store:
         until: float | None = None,
         limit: int = 100,
         offset: int = 0,
+        box: str | None = None,
     ) -> dict:
-        where, params = self._where(q, kind, station, since, until)
+        """The newest messages that match. Without `box` only what this box received
+        itself; the name of another box, or ALL_BOXES for this one and all others."""
         limit = max(0, min(int(limit), MAX_MATERIALIZED))
         offset = max(0, int(offset))
+        if box:
+            return self._search_boxes(box, (q, kind, station, since, until), limit, offset)
+        where, params = self._where(q, kind, station, since, until)
         tokens = self._tokens(q) if self.fts else []
         with self._reading() as db:
             rows = None
@@ -697,8 +896,45 @@ class Store:
                 ).fetchall()
         return {"total": total, "items": [self._row(r) for r in rows]}
 
+    def _parts(self, box: str, filters: tuple) -> list[tuple[str, str, str, list]]:
+        """(table, its columns, WHERE, values) of each table a search over boxes reads."""
+        own = [("messages", OWN_COLUMNS, *self._where(*filters))] if box == ALL_BOXES else []
+        return [*own, ("box_messages", BOX_COLUMNS, *self._where(*filters, box=box))]
+
+    def _search_boxes(self, box: str, filters: tuple, limit: int, offset: int) -> dict:
+        parts = self._parts(box, filters)
+        tokens = self._tokens(filters[0]) if self.fts else []
+        with self._reading() as db:
+            total = sum(
+                db.execute(f"SELECT count(*) FROM {table} m{where}", params).fetchone()[0]
+                for table, _, where, params in parts
+            )
+            if tokens and 0 < offset + limit <= MAX_LIMIT:
+                found = [
+                    self._newest(db, self._match(tokens), *rest[2:], offset + limit, 0, table=table)
+                    for (table, *_), rest in zip(
+                        parts, self._parts(box, (None, *filters[1:])), strict=True
+                    )
+                ]
+                if all(rows is not None for rows in found):
+                    rows = sorted(
+                        (r for part in found for r in part), key=lambda r: (-r["ts"], -r["id"])
+                    )
+                    return {
+                        "total": total,
+                        "items": [self._box_row(r) for r in rows[offset : offset + limit]],
+                    }
+            rows = db.execute(
+                " UNION ALL ".join(f"SELECT {cols} FROM {t} m{w}" for t, cols, w, _ in parts)
+                + " ORDER BY ts DESC, id DESC LIMIT ? OFFSET ?",
+                [*(v for *_, params in parts for v in params), limit, offset],
+            ).fetchall()
+        return {"total": total, "items": [self._box_row(r) for r in rows]}
+
     @staticmethod
-    def _newest(db, match: str, where: str, params: list, limit: int, offset: int) -> list | None:
+    def _newest(
+        db, match: str, where: str, params: list, limit: int, offset: int, table: str = "messages"
+    ) -> list | None:
         """The page of matches if the newest rows hold it, else None.
 
         For a common word SQLite would otherwise fetch and sort every match,
@@ -706,25 +942,26 @@ class Store:
         ids = [
             r[0]
             for r in db.execute(
-                f"SELECT m.id FROM messages m{where} ORDER BY m.ts DESC, m.id DESC LIMIT ?",
+                f"SELECT m.id FROM {table} m{where} ORDER BY m.ts DESC, m.id DESC LIMIT ?",
                 [*params, NEWEST_ROWS],
             )
         ]
         if not ids:
-            return None
+            return []
         found = {
             r[0]
             for r in db.execute(
-                "SELECT rowid FROM messages_fts WHERE messages_fts MATCH ?"
+                f"SELECT rowid FROM {table}_fts WHERE {table}_fts MATCH ?"
                 " AND rowid BETWEEN ? AND ?",
                 (match, min(ids), max(ids)),
             )
         }
         page = [i for i in ids if i in found][offset : offset + limit]
-        if len(page) < limit:
-            return None
+        if len(page) < limit and len(ids) >= NEWEST_ROWS:
+            return None  # there are older ones to look at
+        columns = OWN_COLUMNS if table == "messages" else BOX_COLUMNS
         return db.execute(
-            f"SELECT * FROM messages WHERE id IN ({','.join('?' * len(page))})"
+            f"SELECT {columns} FROM {table} m WHERE id IN ({','.join('?' * len(page))})"
             " ORDER BY ts DESC, id DESC",
             page,
         ).fetchall()
@@ -740,8 +977,204 @@ class Store:
             "ident": r["ident"],
             "label": r["label"],
             "run": r["run_id"],
-            "data": json.loads(r["data"]),
+            "data": safejson.loads(r["data"]),
         }
+
+    def _box_row(self, r: sqlite3.Row) -> dict:
+        """`box` is empty for what this box received; `id` counts apart for the others."""
+        return {**self._row(r), "box": r["box"]}
+
+    # -- messages of other boxes (fleetlog.py) --------------------------------
+    @staticmethod
+    def _identity(db) -> str:
+        found = db.execute("SELECT value FROM store_meta WHERE key = 'identity'").fetchone()
+        return found[0] if found else ""
+
+    @staticmethod
+    def _goes_on(db, after: int, at: float | None, newest: int) -> bool:
+        """Is row `after`, received at `at`, still the one it was? Not after a backup
+        was restored or every message was too old: SQLite then gives the same numbers
+        to other messages."""
+        if after < 1 or after > newest or at is None:
+            return False
+        last = db.execute(
+            "SELECT id, ts FROM messages WHERE id <= ? ORDER BY id DESC LIMIT 1", (after,)
+        ).fetchone()
+        if last is None:
+            return True  # deleted for its age, with all before it
+        return last["ts"] == at if last["id"] == after else last["ts"] <= at + OUT_OF_ORDER
+
+    def follow(
+        self,
+        source: str,
+        after: int,
+        at: float | None,
+        since: float,
+        limit: int,
+        longest: int = MAX_FOLLOWED_DATA,
+    ) -> dict[str, Any]:
+        """What this box received itself after the row where a reader of `source` (this
+        database's identity) stopped, in the order it was stored: at most `limit` rows,
+        none from before `since` and no replayed recordings. The details of a row that
+        are longer than `longest` are None, and `size` says how long they are.
+
+        `anew` says that the reader's row means nothing here: another database, an older
+        copy of it, or one emptied meanwhile. The rows then begin some time before the
+        reader's last one, so it may know the first of them already."""
+        with self._reading() as db:
+            identity = self._identity(db)
+            newest = db.execute("SELECT max(id) FROM messages").fetchone()[0] or 0
+            anew = source != identity or not self._goes_on(db, after, at, newest)
+            if anew:
+                after, since = 0, max(since, -math.inf if at is None else at - RESUME_BEFORE)
+            if anew or at < since:
+                first = db.execute("SELECT min(id) FROM messages WHERE ts >= ?", (since,))
+                after = max(after, (first.fetchone()[0] or newest + 1) - 1)
+                row = db.execute("SELECT ts FROM messages WHERE id = ?", (after,)).fetchone()
+                at = row[0] if row else at
+            rows = []
+            for row in db.execute(
+                "SELECT m.id, m.ts, m.station, m.kind, m.ident, m.label, length(m.data) AS size,"
+                " CASE WHEN length(m.data) <= ? THEN m.data END AS data, r.kind AS run"
+                " FROM messages m LEFT JOIN runs r ON r.id = m.run_id"
+                " WHERE m.id > ? ORDER BY m.id LIMIT ?",
+                (longest, after, MAX_EXAMINED),
+            ):
+                if len(rows) >= limit:
+                    break
+                after, at = row["id"], row["ts"]
+                if row["run"] != "replay" and at >= since:
+                    rows.append(row)
+        return {
+            "source": identity, "anew": anew, "rows": rows,
+            "after": after, "at": at, "newest": newest,
+        }  # fmt: skip
+
+    def box_cursor(self, box: str) -> tuple[str, int, float | None]:
+        """(its database, the last row taken from it, when it received that one)."""
+        with self._reading() as db:
+            row = db.execute(
+                "SELECT source, after_id, after_ts FROM box_log WHERE box = ?", (box,)
+            ).fetchone()
+        return tuple(row) if row else ("", 0, None)
+
+    def add_from_box(
+        self, box: str, rows: list[dict], source: str, after: int, at: float | None
+    ) -> int:
+        """Store messages of another box and where to go on, both or neither. Rows:
+        time, station, kind, ident, label, data. One that is here already stays one."""
+        added = size = 0
+        with self._lock:
+            self._db.execute("BEGIN")
+            try:
+                self._db.execute(
+                    "INSERT INTO box_log(box, source, after_id, after_ts) VALUES (?, ?, ?, ?)"
+                    " ON CONFLICT(box) DO UPDATE SET source = excluded.source,"
+                    " after_id = excluded.after_id, after_ts = coalesce(excluded.after_ts, after_ts)",
+                    (box, source, after, at),
+                )
+                for r in rows:
+                    station, kind, data = r["station"], r["kind"], r["data"]
+                    text = f"{box} {_search_text(station, kind, data)}"
+                    saved = json.dumps(data)
+                    room = BOX_TEXT_TIMES * len(text.encode()) + len(saved) + BOX_ROW_BYTES
+                    said = json.dumps([station, kind, r["ident"], r["label"], data], sort_keys=True)
+                    cur = self._db.execute(
+                        "INSERT OR IGNORE INTO box_messages"
+                        "(box, ts, station, kind, ident, label, text, data, size, mark)"
+                        " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                        (box, r["time"], station, kind, r["ident"], r["label"], text, saved, room,
+                         hashlib.blake2b(said.encode(), digest_size=8).digest()),
+                    )  # fmt: skip
+                    if cur.rowcount < 1:
+                        continue
+                    added, size = added + 1, size + room
+                    if self.fts:
+                        self._db.execute(
+                            "INSERT INTO box_messages_fts(rowid, text) VALUES (?, ?)",
+                            (cur.lastrowid, text),
+                        )
+                self._count_of_box(box, added, size)
+                self._db.execute("COMMIT")
+            except BaseException:
+                self._db.execute("ROLLBACK")
+                raise
+        return added
+
+    def _count_of_box(self, box: str, messages: int, size: int) -> None:
+        self._db.execute(
+            "UPDATE box_log SET messages = messages + ?, bytes = bytes + ? WHERE box = ?",
+            (messages, size, box),
+        )
+
+    def _drop_of_boxes(self, which: str, params: tuple) -> int:
+        """Delete the messages of other boxes that the condition `which` selects."""
+        with self._lock:
+            any_ = f"SELECT 1 FROM box_messages WHERE {which} LIMIT 1"
+            if self._db.execute(any_, params).fetchone() is None:
+                return 0
+            self._db.execute("BEGIN IMMEDIATE")  # it reads first, and another process may write
+            try:
+                counts = self._db.execute(
+                    f"SELECT box, count(*), sum(size) FROM box_messages WHERE {which} GROUP BY box",
+                    params,
+                ).fetchall()
+                if counts and self.fts:
+                    self._db.execute(
+                        "DELETE FROM box_messages_fts WHERE rowid IN"
+                        f" (SELECT id FROM box_messages WHERE {which})",
+                        params,
+                    )
+                    # Deleted words leave the index only when it is merged. Without this
+                    # it grows to several times the limit; the work goes with the size.
+                    self._db.execute(
+                        "INSERT INTO box_messages_fts(box_messages_fts, rank) VALUES ('merge', ?)",
+                        (-min(1 + sum(size for *_, size in counts) // 8192, BOX_MERGE_PAGES),),
+                    )
+                if counts:
+                    self._db.execute(f"DELETE FROM box_messages WHERE {which}", params)
+                for box, n, size in counts:
+                    self._count_of_box(box, -n, -size)
+                self._db.execute("COMMIT")
+            except BaseException:
+                self._db.execute("ROLLBACK")
+                raise
+        return sum(n for _, n, _ in counts)
+
+    def trim_boxes(self, times: int = 4) -> int:
+        """Keep the other boxes within `box_bytes`: the oldest messages of the box that
+        has the most go, so that a loud or broken one never pushes out the others."""
+        dropped = 0
+        for _ in range(times):
+            with self._reading() as db:
+                total = db.execute("SELECT sum(bytes) FROM box_log").fetchone()[0] or 0
+                fullest = db.execute(
+                    "SELECT box, messages, bytes FROM box_log WHERE messages > 0"
+                    " ORDER BY bytes DESC LIMIT 1"
+                ).fetchone()
+            if total <= self.box_bytes or fullest is None:
+                break
+            box, messages, size = fullest
+            wanted = int((total - self.box_bytes) * messages / size) + 1
+            dropped += self._drop_of_boxes(
+                "id IN (SELECT id FROM box_messages WHERE box = ? ORDER BY ts, id LIMIT ?)",
+                (box, min(wanted, BOX_TRIM_ROWS)),
+            )
+        return dropped
+
+    def boxes(self) -> dict[str, dict]:
+        """How much is kept of each other box. Like count(), for the live status: it
+        does not wait until a long search gives up its connection."""
+        with self._lock:
+            return self._boxes(self._db)
+
+    @staticmethod
+    def _boxes(db) -> dict[str, dict]:
+        rows = db.execute(
+            "SELECT box, messages, bytes, (SELECT max(ts) FROM box_messages m WHERE m.box = b.box)"
+            " FROM box_log b WHERE messages > 0 ORDER BY box"
+        ).fetchall()
+        return {r[0]: {"count": r[1], "bytes": r[2], "last": r[3]} for r in rows}
 
     # -- runs (capture workbench) -------------------------------------------
     def start_run(
@@ -773,7 +1206,16 @@ class Store:
                 (time.time(), *keep),
             ).rowcount
 
-    def _run_row(self, r: sqlite3.Row, counts: dict | None = None) -> dict:
+    def _run_row(
+        self, r: sqlite3.Row, counts: dict | None = None, deleted_to: float = -math.inf
+    ) -> dict:
+        """`deleted_to`: when decodes of this run were deleted already (for their age or
+        for room), the time up to which that is so. A run that is whole has None."""
+        left, stats = (counts or {}).get(r["id"], 0), json.loads(r["stats"] or "{}")
+        # A replay counted what it stored; for others only the time says it.
+        stored = stats.get("kinds") if r["kind"] == "replay" else None
+        known = stored is not None
+        whole = sum(stored.values()) <= left if known else r["started"] > deleted_to
         return {
             "id": r["id"],
             "kind": r["kind"],
@@ -783,8 +1225,9 @@ class Store:
             "ended": r["ended"],
             "state": r["state"],
             "meta": json.loads(r["meta"]),
-            "stats": json.loads(r["stats"] or "{}"),
-            "messages": (counts or {}).get(r["id"], 0),
+            "stats": stats,
+            "messages": left,
+            "deleted_to": None if whole else max(deleted_to, r["started"]),
         }
 
     def runs(self, station: str | None = None, kind: str | None = None, limit: int = 100) -> list:
@@ -811,7 +1254,8 @@ class Store:
                         ids,
                     ).fetchall()
                 )
-        return [self._run_row(r, counts) for r in rows]
+            deleted_to = self._deleted_to(db)
+        return [self._run_row(r, counts, deleted_to) for r in rows]
 
     def run(self, run_id: int) -> dict | None:
         with self._reading() as db:
@@ -821,7 +1265,8 @@ class Store:
             n = db.execute("SELECT count(*) FROM messages WHERE run_id = ?", (run_id,)).fetchone()[
                 0
             ]
-        return self._run_row(r, {run_id: n})
+            deleted_to = self._deleted_to(db)
+        return self._run_row(r, {run_id: n}, deleted_to)
 
     def run_messages(self, run_id: int, limit: int = MAX_MATERIALIZED) -> list[dict]:
         with self._reading() as db:
@@ -842,6 +1287,7 @@ class Store:
                 " ORDER BY station"
             ).fetchall()
             first = db.execute("SELECT min(ts) FROM messages").fetchone()[0]
+            boxes = self._boxes(db)
         return {
             "total": sum(r["n"] for r in kinds),
             "first": first,
@@ -850,6 +1296,7 @@ class Store:
                 for r in kinds
             },
             "stations": {r["station"]: {"count": r["n"], "last": r["last"]} for r in stations},
+            "boxes": boxes,  # of other boxes, and in none of the counts above
             "fts": self.fts,
         }
 
@@ -939,7 +1386,7 @@ class Store:
                 "stations": sorted((r[4] or "").split(",")) if r[4] else [],
                 "station": r[5],
                 "label": r[6],
-                "data": json.loads(r[7]),
+                "data": safejson.loads(r[7]),
             }
             for r in rows
         ]
@@ -970,12 +1417,11 @@ class Store:
         snapshot; rows deleted during an export may consequently be absent.
         """
         limit = max(0, min(int(filters.pop("limit", MAX_EXPORT)), MAX_EXPORT))
-        where, params = self._where(
-            filters.get("q"),
-            filters.get("kind"),
-            filters.get("station"),
-            filters.get("since"),
-            filters.get("until"),
+        box = filters.get("box")
+        names = ("q", "kind", "station", "since", "until")
+        wanted = tuple(filters.get(name) for name in names)
+        parts = (
+            self._parts(box, wanted) if box else [("messages", OWN_COLUMNS, *self._where(*wanted))]
         )
         buf = io.StringIO()
         w = csv.writer(buf)
@@ -986,7 +1432,29 @@ class Store:
             w.writerow(values)
             return buf.getvalue()
 
-        yield line(["time", "station", "kind", "ident", "label", "data"])
+        # The column of the box comes last and only when boxes were asked for: a
+        # script that reads the older columns goes on working.
+        yield line(["time", "station", "kind", "ident", "label", "data", *(["box"] if box else [])])
+        # Each table is read newest first; merged, they are one list in that order.
+        newest_first = heapq.merge(
+            *(self._csv_rows(*part, limit) for part in parts), key=lambda r: (-r["ts"], -r["id"])
+        )
+        for r in itertools.islice(newest_first, limit):
+            row = [
+                _iso(r["ts"]),
+                r["station"],
+                r["kind"],
+                r["ident"] or "",
+                r["label"] or "",
+                r["data"],
+                *([r["box"]] if box else []),
+            ]
+            yield line([self._csv_cell(str(c)) for c in row])
+
+    def _csv_rows(
+        self, table: str, columns: str, where: str, params: list, remaining: int
+    ) -> Iterator[sqlite3.Row]:
+        """The matching rows of one table, newest first, in short reads."""
 
         def read(sql: str, values: list) -> list[sqlite3.Row]:
             # StreamingResponse may advance a synchronous iterator on
@@ -996,8 +1464,7 @@ class Store:
             with self._reading() as db:
                 return db.execute(sql, values).fetchall()
 
-        cutoff = read("SELECT max(id) AS id FROM messages", [])[0]["id"]
-        remaining = limit
+        cutoff = read(f"SELECT max(id) AS id FROM {table}", [])[0]["id"]
         cursor: tuple[float, int] | None = None
         while cutoff is not None and remaining > 0:
             extra = ["m.id <= ?"]
@@ -1007,8 +1474,7 @@ class Store:
                 values.extend((cursor[0], cursor[0], cursor[1]))
             page_where = where + (" AND " if where else " WHERE ") + " AND ".join(extra)
             page = read(
-                "SELECT m.id, m.ts, m.station, m.kind, m.ident, m.label, m.data "
-                f"FROM messages m{page_where} "
+                f"SELECT {columns} FROM {table} m{page_where} "
                 "ORDER BY m.ts DESC, m.id DESC LIMIT ?",
                 [*values, min(1000, remaining)],
             )
@@ -1016,16 +1482,7 @@ class Store:
                 break
             remaining -= len(page)
             cursor = (page[-1]["ts"], page[-1]["id"])
-            for r in page:
-                row = [
-                    _iso(r["ts"]),
-                    r["station"],
-                    r["kind"],
-                    r["ident"] or "",
-                    r["label"] or "",
-                    r["data"],
-                ]
-                yield line([self._csv_cell(str(c)) for c in row])
+            yield from page
 
 
 # -- readsb / dump1090 aircraft.json --------------------------------------
@@ -1100,6 +1557,19 @@ def _store_conf(config: Any) -> dict:
     return raw
 
 
+def _boxes_max_mb(value: Any) -> float:
+    if isinstance(value, bool) or not isinstance(value, int | float) or not 1 <= value <= 1e6:
+        raise ValueError("store: boxes_max_mb must be a number of megabytes from 1")
+    return float(value)
+
+
+def check_limits(config: Any) -> None:
+    """Raises ValueError when a size limit of the `store:` section makes no sense."""
+    conf = _store_conf(config)
+    logroom.limit_bytes(conf.get("max_mb"))
+    _boxes_max_mb(conf.get("boxes_max_mb", MAX_BOX_BYTES / 1e6))
+
+
 def default_path(config: Any = None, explicit: str | None = None) -> Path:
     if explicit:
         return Path(explicit)
@@ -1135,8 +1605,13 @@ class StoreExtension(Extension):
         retention_days: float | None = 30,
         poll_interval: float = 5.0,
         aircraft_interval: float = 60.0,
+        boxes_max_mb: float = MAX_BOX_BYTES / 1e6,
+        max_mb: float | None = None,
     ):
         self.store = store
+        self.room = logroom.LogRoom(store, logroom.limit_bytes(max_mb), retention_days)
+        store.box_days = float(retention_days or 0)
+        store.box_bytes = int(boxes_max_mb * 1e6)
         self.manager = manager
         self.retention_days = retention_days
         self.poll_interval = poll_interval
@@ -1144,6 +1619,7 @@ class StoreExtension(Extension):
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
         self._last_purge = 0.0
+        self._too_old_left = False  # the last purge had no time for all of them
         self.errors = 0
         self._parsers: OrderedDict[str, tuple[tuple, Any]] = OrderedDict()
         self._parser_lock = threading.Lock()
@@ -1160,6 +1636,10 @@ class StoreExtension(Extension):
         self.manager = manager
         # Shared with the capture workbench (runs live in the same database).
         manager.message_store = self.store
+        manager.message_room = self.room  # for the System page
+        checks = getattr(manager, "health_checks", None)
+        if checks is not None:
+            checks.append(self.room.health)
         self.poller.on_rows = self._aircraft_decoded
         manager.subscribe("message", self.on_message)
         manager.subscribe("line", self.on_line)
@@ -1218,18 +1698,25 @@ class StoreExtension(Extension):
         return n
 
     def purge(self, now: float | None = None) -> int:
+        now = self._last_purge = time.time() if now is None else now
+        self.store.trim_boxes(200)  # the limit may be lower than it was
         if not self.retention_days:
             return 0
-        now = time.time() if now is None else now
-        self._last_purge = now
-        return self.store.purge(now - float(self.retention_days) * 86400)
+        before = now - float(self.retention_days) * 86400
+        # The own ones in small steps, the decoders store in between; and for a few
+        # seconds only, the next tick goes on.
+        n, all_of_them = self.room.clear(before)
+        self._too_old_left = not all_of_them
+        return n + (self.store.purge(before) if all_of_them else 0)
 
     def tick(self, now: float | None = None) -> None:
         now = time.time() if now is None else now
         try:
             self.poll_aircraft()
-            if now - self._last_purge >= 3600:
+            if now - self._last_purge >= 3600 or self._too_old_left:
                 self.purge(now)
+            else:
+                self.room.turn(now)
         except Exception:
             self.errors += 1
 
@@ -1250,7 +1737,12 @@ class StoreExtension(Extension):
             self._parsers.clear()
 
     def status(self) -> dict:
-        return {"path": self.store.path, "count": self.store.count(), "fts": self.store.fts}
+        return {
+            "path": self.store.path,
+            "count": self.store.count(),
+            "fts": self.store.fts,
+            "boxes": {name: kept["count"] for name, kept in self.store.boxes().items()},
+        }
 
     def routes(self, app: Any) -> None:
         from fastapi import HTTPException
@@ -1258,7 +1750,7 @@ class StoreExtension(Extension):
 
         store = self.store
 
-        def filters(q, kind, station, since, until) -> dict:
+        def filters(q, kind, station, since, until, box) -> dict:
             if kind and any(k not in KINDS for k in kind.split(",")):
                 raise HTTPException(400, f"kind must be one of {', '.join(KINDS)}")
             try:
@@ -1268,6 +1760,7 @@ class StoreExtension(Extension):
                     "station": station,
                     "since": parse_time(since),
                     "until": parse_time(until),
+                    "box": box or None,
                 }
             except ValueError as exc:
                 raise HTTPException(400, str(exc)) from None
@@ -1281,8 +1774,9 @@ class StoreExtension(Extension):
             until: str | None = None,
             limit: int = 100,
             offset: int = 0,
+            box: str | None = None,
         ):
-            f = filters(q, kind, station, since, until)
+            f = filters(q, kind, station, since, until, box)
             return store.search(**f, limit=min(max(limit, 0), MAX_LIMIT), offset=offset)
 
         @app.get("/api/messages/stats")
@@ -1297,8 +1791,9 @@ class StoreExtension(Extension):
             since: str | None = None,
             until: str | None = None,
             limit: int = MAX_EXPORT,
+            box: str | None = None,
         ):
-            f = filters(q, kind, station, since, until)
+            f = filters(q, kind, station, since, until, box)
             return StreamingResponse(
                 store.iter_csv(**f, limit=min(max(limit, 0), MAX_EXPORT)),
                 media_type="text/csv",
@@ -1329,6 +1824,8 @@ def make_extension(args, config, manager) -> StoreExtension | None:
         retention_days=conf.get("retention_days", 30),
         poll_interval=float(conf.get("poll_interval", 5)),
         aircraft_interval=float(conf.get("aircraft_interval", 60)),
+        boxes_max_mb=_boxes_max_mb(conf.get("boxes_max_mb", MAX_BOX_BYTES / 1e6)),
+        max_mb=conf.get("max_mb"),
     )
 
 
@@ -1342,6 +1839,15 @@ def add_commands(sub) -> None:
     s.add_argument("query", nargs="*", help="words to look for (all must match)")
     s.add_argument("--kind", choices=KINDS)
     s.add_argument("--station")
+    boxes = s.add_mutually_exclusive_group()
+    boxes.add_argument("--box", help="what this paired box received (docs/fleet.md)")
+    boxes.add_argument(
+        "--all-boxes",
+        dest="box",
+        action="store_const",
+        const=ALL_BOXES,
+        help="this box and every paired one",
+    )
     s.add_argument("--since", help="epoch, ISO 8601, or 15m / 2h / 7d ago")
     s.add_argument("--until")
     s.add_argument("--limit", type=int, default=50)
@@ -1383,6 +1889,7 @@ def cmd_search(args, out) -> int:
             "station": args.station,
             "since": parse_time(args.since),
             "until": parse_time(args.until),
+            "box": args.box,
         }
     except ValueError as exc:
         out.write(f"error: {exc}\n")
@@ -1400,10 +1907,11 @@ def cmd_search(args, out) -> int:
         return 1
     from .cli import _table
 
-    rows = [["TIME", "STATION", "KIND", "IDENT", "LABEL"]]
+    rows = [["TIME", *(["BOX"] if args.box else []), "STATION", "KIND", "IDENT", "LABEL"]]
     for m in res["items"]:
         label = (m["label"] or "")[:50]
-        rows.append([_fmt_ts(m["time"]), m["station"], m["kind"], m["ident"] or "", label])
+        where = [m["box"] or "-"] if args.box else []
+        rows.append([_fmt_ts(m["time"]), *where, m["station"], m["kind"], m["ident"] or "", label])
     _table(rows, out)
     out.write(f"{len(res['items'])} of {res['total']} shown\n")
     return 0
@@ -1424,6 +1932,12 @@ def cmd_stats(args, out) -> int:
     rows.append(["STATION", "COUNT", "", "LAST"])
     for k, v in s["stations"].items():
         rows.append([k, str(v["count"]), "", _fmt_ts(v["last"])])
+    if s["boxes"]:
+        rows.append(["", "", "", ""])
+        rows.append(["OTHER BOX", "COUNT", "", "LAST"])
+        for k, v in s["boxes"].items():
+            rows.append([k, str(v["count"]), "", _fmt_ts(v["last"])])
     _table(rows, out)
+    out.write(f"{logroom.human(store.own_room()['bytes'])} in {store.path}\n")
     out.write(f"{s['total']} messages\n")
     return 0

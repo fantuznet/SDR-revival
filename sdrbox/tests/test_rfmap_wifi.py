@@ -13,6 +13,7 @@ from fastapi.testclient import TestClient
 from sdrbox import rfmap, wificount, wigle
 
 ROOT = Path(__file__).resolve().parents[2]
+DATA = Path(__file__).resolve().parent / "data"
 CSRF = {"X-Sdrbox": "1"}
 NMCLI = (
     "00\\:00\\:5e\\:00\\:00\\:01:2412 MHz:70\n"
@@ -117,6 +118,58 @@ def test_a_scan_a_moment_ago_is_fresh():
 def test_iw_is_the_fallback():
     asked = Tools(nmcli=(8, ""), iw=(0, IW)).counter().count()
     assert asked == {"networks": 2, "tool": "iw", "fresh": True}
+
+
+def test_iw_names_every_network_on_one_line_of_its_own():
+    """tests/data/iw: iw's own print functions (6.7 and 6.17 write the same) on made-up networks:
+    hidden ones, one on 6 GHz, and names that look like a line of iw."""
+    text = (DATA / "iw/scan.txt").read_text()
+    assert Tools(iw=(0, text)).counter().count()["networks"] == 6
+
+
+def test_a_block_of_flats_full_of_wifi_7_is_not_too_much():
+    # A network with every capability set takes iw 12 kB; the kernel keeps 1000.
+    code = "for i in range(600): print(f'BSS 00:00:5e:00:{i >> 8:02x}:{i & 255:02x}(on wlan0)' + ' ' * 12_000)"  # fmt: skip
+    counter = Tools(iw=None).counter()
+    counter._run = lambda argv, timeout: wificount._run([sys.executable, "-c", code], timeout)
+    assert counter.count()["networks"] == 600
+
+
+def dual(card="wiphy 0", phy=None, nmcli=None):
+    """A counter whose iw and nmcli also describe the card."""
+    phy = phy or (DATA / "iw/phy.txt").read_text()
+    answers = {"iw": IW} | ({"nmcli": NMCLI} if nmcli is not None else {})
+    tools = Tools(**answers)
+
+    def run(argv, timeout):
+        tools.asked.append(argv)
+        out = answers[Path(argv[0]).name]
+        if argv[1:] == ["dev", "wlan0", "info"]:
+            out = f"Interface wlan0\n\tifindex 3\n\ttype managed\n\t{card}\n"
+        if argv[1:] == ["phy#0", "info"]:
+            out = phy
+        if argv[1:] == ["-t", "-f", "WIFI-PROPERTIES", "device", "show", "wlan0"]:
+            out = nmcli
+        return SimpleNamespace(returncode=0, stdout=out, error=None, timed_out=False)
+
+    tools.run = run
+    return tools.counter()
+
+
+@pytest.mark.parametrize("nmcli", [None, ""])
+def test_the_count_names_the_bands_that_the_card_hears(nmcli):
+    assert dual(nmcli=nmcli).count()["bands"] == ["2.4", "5", "6"]
+    b43 = "Wiphy phy0\n\tBand 1:\n\t\tFrequencies:\n\t\t\t* 2412 MHz [1] (20.0 dBm)\n"  # older iw
+    assert dual(phy=b43, nmcli=nmcli).count()["bands"] == ["2.4"]
+    closed = b43 + "\t\t\t* 5180.0 MHz [36] (disabled)\n"  # by the rules of the country
+    assert dual(phy=closed, nmcli=nmcli).count()["bands"] == ["2.4"]
+
+
+def test_networkmanager_names_the_bands_without_iw():
+    says = "WIFI-PROPERTIES.WEP:yes\nWIFI-PROPERTIES.2GHZ:yes\nWIFI-PROPERTIES.5GHZ:{}\n"
+    assert dual(card="", nmcli=says.format("yes")).count()["bands"] == ["2.4", "5"]
+    assert dual(card="", nmcli=says.format("no")).count()["bands"] == ["2.4"]
+    assert "bands" not in dual(card="", nmcli="").count()  # not known: nothing is claimed
 
 
 def test_iw_may_only_show_what_the_kernel_still_knows():
@@ -317,6 +370,7 @@ def test_register_offers_come_with_the_data(tmp_path):
         "it-broadcast": False,
         "us-broadcast": False,
         "ca-broadcast": False,
+        "au-broadcast": False,
     }
 
 

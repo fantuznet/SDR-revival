@@ -64,8 +64,10 @@ def _settings(pairs):
     return out
 
 
-def _run(tb, seconds=None, meter=None):
-    """Run a flowgraph until it ends, Ctrl-C, or `seconds` pass."""
+def _run(tb, seconds=None, meter=None, watches=()):
+    """Run a flowgraph until it ends, Ctrl-C, or `seconds` pass. watches: of the
+    radios in it (sources.watch_losses), None for a recording."""
+    watches = [w for w in watches if w is not None]
     tb.start()
     stop = {"now": False}
     signal.signal(signal.SIGINT, lambda *_: stop.update(now=True))
@@ -88,9 +90,15 @@ def _run(tb, seconds=None, meter=None):
         now = time.monotonic() - t0
         if seconds and now >= seconds:
             break
-        if meter and now - last >= 1.0:
-            meter()
+        second = now - last >= 1.0
+        for watch in watches:  # before the meter: it ends the driver's line of "O"
+            watch.tick(tell=second)
+        if second:
             last = now
+            if meter:
+                meter()
+    for watch in watches:
+        watch.tick(last=True)
     tb.stop()
     tb.wait()
 
@@ -192,9 +200,10 @@ def _with_heartbeat(receivers, meter):
 def cmd_rx(args):
     from gnuradio import gr
 
+    from . import localbands
     from .chains import MODES, Receiver
     from .sinks import audio_sink
-    from .sources import open_source
+    from .sources import open_source, watch_losses
 
     spec = parse_spec(args.device)
     freq = parse_hz(args.freq)
@@ -216,16 +225,21 @@ def cmd_rx(args):
         from .eventprobe import EventProbe
 
         probe = EventProbe(args.events, MODES[args.mode][0], _threshold(args), freq=freq)
-    rx = Receiver(src.sample_rate, offset, args.mode, args.squelch, args.volume, probe)
+    tau = localbands.deemphasis(args.deemphasis)
+    rx = Receiver(
+        src.sample_rate, offset, args.mode, args.squelch, args.volume, probe, deemphasis=tau
+    )
     tb = gr.top_block(f"sdrdsp rx {args.mode}")
     tb.connect(src.block, rx, audio_sink(args.out))
     print(
         f"{src.description}\n{args.mode.upper()} at {fmt_hz(freq)} "
-        f"(offset {offset / 1e3:+.1f} kHz) -> {args.out}",
+        f"(offset {offset / 1e3:+.1f} kHz) -> {args.out}"
+        + (f", de-emphasis {tau * 1e6:.0f} us" if args.mode == "wbfm" else ""),
         file=sys.stderr,
     )
     meter = _rx_meter(rx) if args.meter else None
-    _run(tb, args.seconds, _with_heartbeat([rx], meter) if args.heartbeat else meter)
+    meter = _with_heartbeat([rx], meter) if args.heartbeat else meter
+    _run(tb, args.seconds, meter, [watch_losses(tb, src)])
 
 
 def _threshold(args):
@@ -268,7 +282,7 @@ def cmd_multi(args):
     report = meter if args.meter else None
     if args.heartbeat:
         report = _with_heartbeat([r["rx"] for r in receivers], report)
-    _run(tb, args.seconds, report)
+    _run(tb, args.seconds, report, tb.watches)
 
 
 def cmd_iq(args):
@@ -278,7 +292,7 @@ def cmd_iq(args):
 
     from .chains import Channelizer
     from .sinks import fd_number, sample_fd
-    from .sources import open_source
+    from .sources import open_source, watch_losses
 
     spec = parse_spec(args.device)
     freq = parse_hz(args.freq)
@@ -307,6 +321,7 @@ def cmd_iq(args):
         chain.append(Channelizer(src.sample_rate, freq - src.center, out_rate, out_rate * 0.4))
     if args.seconds:
         chain.append(blocks.head(gr.sizeof_gr_complex, int(out_rate * args.seconds)))
+    watch = watch_losses(tb, src, chain[-1], out_rate if len(chain) > 1 else None)
     chain += [
         blocks.complex_to_interleaved_short(False, 32767.0),
         blocks.file_descriptor_sink(gr.sizeof_short, fd),
@@ -316,7 +331,7 @@ def cmd_iq(args):
         f"{src.description}\nIQ at {fmt_hz(freq)}, {out_rate / 1e3:g} kS/s ci16_le -> fd {fd}",
         file=sys.stderr,
     )
-    _run(tb, None)
+    _run(tb, None, watches=[watch])
 
 
 def cmd_record(args):
@@ -324,7 +339,7 @@ def cmd_record(args):
 
     from . import sigmf_io
     from .chains import Channelizer
-    from .sources import open_source
+    from .sources import open_source, watch_losses
 
     spec = parse_spec(args.device)
     freq = parse_hz(args.freq)
@@ -352,12 +367,13 @@ def cmd_record(args):
     stamp = datetime.now(UTC)
     base = Path(args.out or ".") / f"{stamp:%Y%m%dT%H%M%SZ}_{spec.kind}_{freq / 1e6:.4f}MHz"
     if args.label:
-        base = base.with_name(base.name + "_" + args.label)
+        base = base.with_name(base.name + "_" + re.sub(r"[/\\]", "-", args.label))
     base.parent.mkdir(parents=True, exist_ok=True)
     data, _ = sigmf_io.paths(base)
     chain = [last]
     if args.seconds:
         chain.append(blocks.head(gr.sizeof_gr_complex, int(rate * args.seconds)))
+    watch = watch_losses(tb, src, chain[-1], rate)
     if args.format == "ci16_le":
         chain += [
             blocks.complex_to_interleaved_short(False, 32767.0),
@@ -387,7 +403,10 @@ def cmd_record(args):
 
         emit({**info, "state": "start"})
     t0 = time.monotonic()
-    _run(tb, None)
+    _run(tb, None, watches=[watch])
+    lost = watch.loss.counts() if watch else {}
+    if watch and watch.loss.any:  # the file has no gap to see: its description has to say it
+        sigmf_io.add_fields(base, lost)
     if args.events:
         size = data.stat().st_size if data.exists() else 0
         per_sample = 4 if args.format == "ci16_le" else 8
@@ -398,6 +417,7 @@ def cmd_record(args):
                 "bytes": size,
                 "seconds": round(size / per_sample / rate, 3),
                 "wall_s": round(time.monotonic() - t0, 3),
+                **lost,
             }
         )
 
@@ -499,8 +519,11 @@ def _tx_summary(args, freq):
 
 
 def cmd_tx_test(args):
+    from . import gpsfix
+
     freq = parse_hz(args.freq)
     spec = _tx_spec(args.device)
+    began = gpsfix.place()  # the plan is for this place
     plan = _tx_summary(args, freq)
     if args.check:  # no GNU Radio, no radio: what would happen
         print(json.dumps({"ok": True, **plan}))
@@ -588,7 +611,7 @@ def cmd_tx_test(args):
         paused = ", ".join(sorted(got.get("paused") or {})) or "none"
         print(f"TX guard: paused receive stations: {paused}", file=sys.stderr)
     try:
-        _transmit(args, spec, tb, bb, tx_rate, lo, gain, secs, soapy)
+        _transmit(args, spec, tb, bb, tx_rate, lo, gain, secs, soapy, began)
     finally:
         if guarded:
             try:
@@ -599,7 +622,7 @@ def cmd_tx_test(args):
                 print(f"TX guard: {exc}; stations resume after max_seconds", file=sys.stderr)
 
 
-def _transmit(args, spec, tb, bb, tx_rate, lo, gain, secs, soapy):
+def _transmit(args, spec, tb, bb, tx_rate, lo, gain, secs, soapy, began):
     sink = soapy.sink(spec.soapy_args(), "fc32", 1, "", "", [""], [""])
     sink.set_sample_rate(0, tx_rate)
     sink.set_frequency(0, lo)
@@ -611,17 +634,29 @@ def _transmit(args, spec, tb, bb, tx_rate, lo, gain, secs, soapy):
     for k, v in _settings(args.setting).items():
         sink.write_setting(k, v)
     tb.connect(bb, sink)
-    print("transmitting; Ctrl-C stops", file=sys.stderr)
-    # Never longer than the plan said (plus the radio's start-up), whatever happens.
-    _run(tb, min(secs + 1.0, args.max_seconds + 1.0))
+    from .bands import load_tx_bands
+    from .gpsfix import watched
+
+    with watched(tb.stop, load_tx_bands, began=began) as moved:
+        if not moved:
+            print("transmitting; Ctrl-C stops", file=sys.stderr)
+            # Never longer than the plan said (plus the radio's start-up), whatever happens.
+            _run(tb, min(secs + 1.0, args.max_seconds + 1.0))
+    if moved:
+        raise SystemExit(f"stopped: {moved[0]}")
 
 
 def cmd_tx_bands(args):
-    from .bands import bands_file, load_tx_bands
+    from .bands import GpsElsewhere, bands_file, load_tx_bands
     from .countries.report import channels_near, limits_json
     from .txplan import DEFAULT_LO_OFFSET, OFFSET_FRACTION, occupied_bw
 
-    loaded = load_tx_bands()
+    try:
+        loaded = load_tx_bands()
+    except GpsElsewhere as exc:  # the page offers the ways out, so it gets the details
+        print(json.dumps({"refused": str(exc), "gps": exc.gps}))
+        print(f"refused: {exc}", file=sys.stderr)
+        raise SystemExit(3) from None
     bands = [{"name": b.name, "low": b.low, "high": b.high} for b in loaded]
     path = bands_file()
     # How tx-test places a signal, so a page can say before --check whether
@@ -728,6 +763,13 @@ def build_parser() -> argparse.ArgumentParser:
     rx.add_argument("--agc", action="store_true", help="device AGC instead of fixed gain")
     rx.add_argument("--squelch", type=float, help="squelch level in dB, e.g. -50")
     rx.add_argument("--volume", type=float, default=1.0)
+    rx.add_argument(
+        "--deemphasis",
+        choices=["auto", "50", "75"],
+        default="auto",
+        help="treble of wbfm in microseconds: 50 in Europe and most of the world, 75 in most of "
+        "the Americas and South Korea (default: as the country in the stations file has it)",
+    )
     rx.add_argument("--out", default="audio", help="audio | wav:<path> | udp:<host>:<port> | null")
     rx.add_argument("--meter", action="store_true", help="print channel level every second")
     rx.add_argument("--heartbeat", action="store_true", help="report sample progress on stderr")
@@ -929,7 +971,7 @@ def build_parser() -> argparse.ArgumentParser:
         "--callsign", required=True, help="yours; in another country its prefix is put in front"
     )
     tx.add_argument(
-        "--abroad-as", metavar="PREFIX", help="the prefix with its district, e.g. W6 in California"
+        "--abroad-as", metavar="PREFIX", help="picks the prefix where two fit, e.g. W7 near Reno"
     )
     tx.add_argument(
         "--dummy-load", action="store_true", help="confirm a dummy load or filtered antenna"

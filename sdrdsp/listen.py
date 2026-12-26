@@ -7,7 +7,9 @@ The beacon of the Transmit page asks this before it sends (sdrbox/txbeacon.py):
 One JSON line: `busy`, and how far the channel stood over the quiet spectrum
 around it (`over_db`) in the loudest tenth of a second. The radio is tuned
 beside the channel, so that its own DC offset does not count. Hears what this
-antenna hears: a station behind a hill can still be on the air. Receives only.
+antenna hears: a station behind a hill can still be on the air. A capture with
+samples missing gives no answer but an error: a packet can have been sent in the
+gap, and the beacon takes an error as "could not listen". Receives only.
 """
 
 from __future__ import annotations
@@ -61,6 +63,7 @@ def _simulated(rate: float, seconds: float, busy: bool) -> np.ndarray:
 def _capture(args, freq: float) -> tuple[np.ndarray, float]:
     from . import bench
     from .devices import airspy_rate, check_tuning, parse_spec
+    from .streamloss import ms
 
     spec = parse_spec(args.device)
     if spec.kind == "file":
@@ -83,6 +86,10 @@ def _capture(args, freq: float) -> tuple[np.ndarray, float]:
         raise ValueError(f"cannot listen on {freq / 1e6:g} MHz: {exc}") from None
     if stats.errors or len(x) < want * 0.8:
         raise ValueError(f"the radio gave {len(x)} of {want} samples ({stats.errors} errors)")
+    if stats.overflows or stats.lost_s:
+        # Whatever is missing: a "free" would rest on what nobody heard.
+        what = f"{stats.overflows} overflows, {ms(stats.lost_s)} missing"
+        raise ValueError(f"the radio lost samples while it listened ({what}): it may be in use")
     return x, stats.rate_configured or rate
 
 

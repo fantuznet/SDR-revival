@@ -268,7 +268,7 @@ for any restore test.
   radios.
 - **Several boxes.** The [Fleet page](fleet.md) shows the PC and its nodes
   together. It needs a check with [real Pis](https://github.com/fantuznet/SDR-revival/issues/349);
-  the map, the message log and nodes without a VPN
+  nodes without a VPN
   [come later](https://github.com/fantuznet/SDR-revival/issues/351).
 - **Transmit safety.** Country-specific allocation checks and conducted
   band-edge measurements take priority over automation. A reviewed

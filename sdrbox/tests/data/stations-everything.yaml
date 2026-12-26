@@ -1,0 +1,101 @@
+# The box on the attic. Edited by hand: every section of the docs, and what
+# people add to radios and stations. The tests of `sdrbox setup` read it.
+
+# Radios
+devices:
+  # The one on the mast.
+  mast:                             # not the name setup would give it
+    match: {driver: rtlsdr, serial: "00001090"}
+    ppm: -1.5                       # sdrbox bench --carrier, in March
+    bias_tee: true                  # feeds the LNA
+    power: {hub: "1-1.4", port: 2}
+  nesdr:   {match: {driver: rtlsdr, serial: "00000002"}, options: {direct_samp: "2"}}
+  airspy:  {match: {driver: airspy}, clock: external, upconverter: 125M}  # Ham It Up
+  blade:
+    match: {driver: bladerf, serial: "0123456789abcdef0123456789abcdef"}
+    options:
+      xb200: auto1db                # J62 is open
+      metadata: 1
+  hackrf:  {match: {driver: hackrf}, bias_tee: false}
+  far:     {match: {driver: airspy, node: pi4}}   # on the Pi in the garden
+
+stations:
+  # Aircraft. The gain is low on purpose: the airport is near.
+  adsb:    {device: mast, run: decoder, decoder: readsb, freq: 1090M, gain: 28,
+            stall_timeout: 120}
+  sensors:
+    device: nesdr
+    run: decoder
+    decoder: rtl_433
+    freq: 868.3M                    # not 433
+    args: [-R, "0"]
+    gain_stages: {TUNER: 30}
+    limits: {memory_mb: 256, tasks_max: 64}
+  hf-night: {device: airspy, run: openwebrx, profiles: [40m, 80m], autostart: false}
+  wide:    {device: airspy, run: openwebrx, profiles: [all]}
+  meteor:  {device: airspy, run: recorder, freq: 137.9M, rate: 2.5M, autostart: false}
+  uhf:     {device: blade, run: openwebrx, profiles: [70cm], bias_tee: false}
+  explore: {device: hackrf, run: free}
+  garden:  {device: far, run: free}
+
+openwebrx:
+  settings: /var/lib/openwebrx/settings.json
+  restart: request
+  hold: 10m
+  profiles:
+    club-net: {name: "Club net 145.375", low: 145.3M, high: 145.45M, start_freq: 145.375M,
+               start_mod: nfm, tuning_step: 12500, group: ham}
+
+regions: [FR, CH]   # we listen to France first
+licence:
+  country: CH
+  callsign: HB9XYZ
+  abroad_as: W6     # in summer
+location: {lat: 46.2, lon: 6.14, alt: 410}   # the mast, not the house
+units: km   # whatever the licence country does
+remotes:
+  pi4: {host: sdrbox-pi.local}
+
+tx_guard: {guard: 20M, pause: [adsb], max_seconds: 900}
+tx_console:
+  max_seconds: 60
+  max_gain: {hackrf: 5}
+  beacon: {hours: 2}
+
+adsb: {merge: true, beast_port: 30005, beast_in: 30004, window: 900}
+netwatch: {radios: [nesdr], bands: [tetra-420], dwell: 10}
+tdoa: {nodes: /etc/sdrbox/tdoa-nodes.toml, freq: 227.0M, rate: 2.4M, seconds: 1}
+tdoa_node: {device: nesdr, name: attic, max_seconds: 10, format: ci16}
+direction_finder: {kraken: 192.168.1.30}
+gpsd: localhost:2947
+gpsdo:
+  serial: 0C7BB80E7123
+  feeds: {1: [airspy]}
+
+autotune: {prelaunch: quick, refine: observe}
+autopilot: {recover: true, retry: [1m, 5m]}
+alerts:
+  ntfy: https://ntfy.example/attic
+rules:
+  emergency-squawk:
+    kind: adsb
+    match: {squawk: "7[567]00"}
+    alert: "Aircraft {label} ({ident}) squawks {data.squawk}"
+store: {retention_days: 30, aircraft_interval: 60}
+workbench: {captures: [/srv/sdr/archive]}
+map: {satellites: [ISS, SO-50]}
+ham: {satellites: [ISS], min_elevation: 10}
+satellites: {cache_dir: /var/lib/sdrbox/tle, max_age: 12h}
+schedules:
+  meteor-passes:
+    station: meteor
+    satellites: [METEOR-M2-4]
+    min_elevation: 20
+  evening:
+    station: hf-night
+    at: weekdays 18:00
+    duration: 2h
+
+# Something sdrbox does not know. It is still the owner's.
+notes: {antenna: "discone, 2019", todo: [ground, "new cable"]}
+# The end.

@@ -61,7 +61,7 @@ from typing import Any
 
 import yaml
 
-from . import biastee, oscompat
+from . import biastee, gpsplace, oscompat
 from .config import Resolved
 from .extensions import Extension
 from .inventory import NOT_ANSWERING, SimulatedBackend
@@ -504,7 +504,9 @@ class GpsExtension(Extension):
         self.latest: dict[str, dict] = {}  # device -> last snapshot
         self._pending: dict[str, _Reading] = {}
         self.last_fix: dict | None = None
+        self._fix_run: dict = {}  # gpsplace.uptime() when this run took last_fix
         self.fix_failure: dict | None = None
+        self.place_error: str | None = None  # why the last fix is not where sdrdsp looks
         self.last_try: dict[str, float] = {}
         self.last_fix_try: dict[str, float] = {}
         self.yielded: dict[str, float] = {}  # device key -> when a station asked for it
@@ -542,6 +544,7 @@ class GpsExtension(Extension):
             for stale in (self.dir / "tmp").glob(".snap-*"):
                 shutil.rmtree(stale, ignore_errors=True)
             self.started_at = time.time()
+            self._keep_place(only_newer=True)
             self._thread = threading.Thread(target=self._loop, name="gps", daemon=True)
             self._thread.start()
 
@@ -608,6 +611,33 @@ class GpsExtension(Extension):
         self.last_try[dev] = max(self.last_try.get(dev, 0), entry.get("time", 0))
         if "fix" in entry:
             self.last_fix_try[dev] = max(self.last_fix_try.get(dev, 0), entry.get("time", 0))
+
+    def _keep_place(self, *, only_newer: bool = False) -> bool:
+        """Put the last real fix where the transmit check looks (gpsplace.py).
+        While that fails the Transmit page refuses.
+
+        only_newer: at the start the results log may be behind the file. Later the
+        last fix is the newest, whatever a clock that was set back says.
+        """
+        new = self.last_fix
+        if new is None or new.get("simulated") or self.simulated:
+            return False
+        try:
+            old = (gpsplace.fix() or {}).get("time") if only_newer else None
+            if type(old) in (int, float) and old >= new["time"]:
+                return False
+            gpsplace.record(new, self._fix_run)
+        except (OSError, ValueError, KeyError, TypeError) as exc:
+            self.place_error = str(exc)[:200] or type(exc).__name__
+        else:
+            self.place_error = None
+        return True
+
+    def _place_changed(self) -> None:
+        """What is armed or on the air was checked without the new fix."""
+        console = getattr(getattr(self.manager, "tx_guard", None), "console", None)
+        if console is not None:
+            console.fix_arrived()
 
     def _append(self, entry: dict) -> None:
         try:
@@ -955,6 +985,8 @@ class GpsExtension(Extension):
 
     def tick(self, now: float | None = None) -> None:
         now = time.time() if now is None else now
+        if self.place_error:
+            self._keep_place()
         with self._lock:
             if self.capture is not None or self._stop.is_set():
                 return
@@ -979,6 +1011,7 @@ class GpsExtension(Extension):
         # Write everything (results file, calibration log, feed) before clearing
         # the capture: anything that waits for the capture to end (tests,
         # `sdrbox gps status` right after) reads it all.
+        place_changed = False
         try:
             try:
                 entry = compact(res, cap.device, driver)
@@ -997,6 +1030,9 @@ class GpsExtension(Extension):
             precise = _precise_clock(entry)
             with self._lock:
                 self._remember(entry)
+                if _position(entry):
+                    self._fix_run = gpsplace.uptime()
+                    place_changed = self._keep_place()
                 if precise and cap.radio.spec.clock != "external" and cap.radio.device.serial:
                     self._pending[cap.device] = _Reading(
                         cap.radio, entry["clock"]["ppm"], time.monotonic(), secrets.token_hex(16)
@@ -1009,6 +1045,8 @@ class GpsExtension(Extension):
         finally:
             with self._lock:
                 self.capture = None
+            if place_changed:
+                self._place_changed()
 
     def cancel(self, run_id: str | None = None) -> bool:
         with self._lock:

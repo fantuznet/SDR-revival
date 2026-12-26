@@ -1,7 +1,9 @@
 """The one way a gadget goes on air (paint, pocsag, chat).
 
 1. The band check (sdrdsp.bands.check_tx): the signal and the radio's LO
-   (which leaks) must both sit inside one allowed amateur band.
+   (which leaks) must both sit inside one allowed amateur band. It refuses as
+   well while the GPS puts the box elsewhere than its saved position, and a fix
+   that comes in meanwhile stops the radio (sdrdsp.gpsfix).
 2. A callsign is required, and a Morse ID (FM tone for FM signals, keyed
    carrier otherwise) follows every transmission, abroad with the country's
    prefix in front.
@@ -21,7 +23,7 @@ from dataclasses import dataclass
 
 import numpy as np
 
-from .. import morse, sigmf_io, txplan
+from .. import gpsfix, morse, sigmf_io, txplan
 from ..bands import TxNotAllowed, load_tx_bands, occupied_span
 from ..countries import MODES
 from ..units import fmt_hz
@@ -112,8 +114,9 @@ def tx_baseband(iq: np.ndarray, tx_rate: float, offset: float):
     return hb
 
 
-def transmit(args, iq: np.ndarray, p: Plan) -> None:  # pragma: no cover - needs a radio
-    """Send iq (48 kS/s, centred on p.freq) with the radio in args.tx."""
+def transmit(args, iq: np.ndarray, p: Plan, began) -> None:  # pragma: no cover - needs a radio
+    """Send iq (48 kS/s, centred on p.freq) with the radio in args.tx. began: the saved
+    position that the plan is for (gpsfix.place)."""
     from gnuradio import gr, soapy
 
     from .. import txguard
@@ -157,8 +160,15 @@ def transmit(args, iq: np.ndarray, p: Plan) -> None:  # pragma: no cover - needs
         else:
             sink.set_gain(0, float(gain))
         tb.connect(tx_baseband(iq, TX_RATE, p.freq - p.lo), sink)
-        print(f"transmitting {p.seconds:.1f} s on {fmt_hz(p.freq)} ({p.band})", file=sys.stderr)
-        tb.run()
+        with gpsfix.watched(tb.stop, load_tx_bands, began=began) as moved:
+            if not moved:
+                print(
+                    f"transmitting {p.seconds:.1f} s on {fmt_hz(p.freq)} ({p.band})",
+                    file=sys.stderr,
+                )
+                tb.run()
+        if moved:
+            raise GadgetError(f"stopped: {moved[0]}")
     finally:
         if guarded:
             try:
@@ -172,6 +182,7 @@ def send(args, iq: np.ndarray, bw: float, fm: bool, what: str, needs=MODES) -> s
 
     `needs` is what the signal counts as (sdrdsp.bands.check_tx): cw, data, voice.
     """
+    began = gpsfix.place()
     try:
         bands = load_tx_bands()
         call = txplan.on_air(args.callsign, bands.limits, getattr(args, "abroad_as", None))
@@ -181,7 +192,7 @@ def send(args, iq: np.ndarray, bw: float, fm: bool, what: str, needs=MODES) -> s
     p = plan(args.freq_hz, bw, full.size / RATE, needs=needs, bands=bands)
     if not getattr(args, "tx", None):
         return dry_run(args.out, full, p, what)
-    transmit(args, full, p)
+    transmit(args, full, p, began)
     return f"sent {p.seconds:.1f} s on {fmt_hz(p.freq)} ({p.band})"
 
 
@@ -191,7 +202,7 @@ def add_tx_args(p, default_out: str) -> None:
     )
     p.add_argument("--callsign", required=True, help="your callsign, sent as a Morse ID at the end")
     p.add_argument(
-        "--abroad-as", metavar="PREFIX", help="the prefix with its district, e.g. W6 in California"
+        "--abroad-as", metavar="PREFIX", help="picks the prefix where two fit, e.g. W7 near Reno"
     )
     p.add_argument("--out", default=default_out, help="SigMF file written without --tx")
     p.add_argument(

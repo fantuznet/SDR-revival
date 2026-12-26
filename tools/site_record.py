@@ -116,7 +116,10 @@ ONCE = [
     "/api/radiolog",
     "/api/callsigns?window=7d",
     "/api/rules",  # and compared with every country that has a file
-    *(f"/api/rules?to={c}" for c in ("AT", "DE", "ES", "FR", "GB", "IT", "US")),
+    *(
+        f"/api/rules?to={c}"
+        for c in ("AT", "AU", "BE", "CA", "DE", "ES", "FR", "GB", "IT", "LI", "LU", "NL", "US")
+    ),
     # Lab: the experiments and the recordings they can read.
     "/api/invent",
     "/api/invent/files",

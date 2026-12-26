@@ -6,7 +6,6 @@ import io
 import json
 import os
 import stat
-import sys
 import threading
 import time
 from pathlib import Path
@@ -59,6 +58,9 @@ def test_readings_convert_units():
     assert sensors.battery({"battery_ok": 0}) == "low"
     assert sensors.battery({"battery_ok": 0.4}) == "40 %"
     assert sensors.battery({}) is None
+    assert sensors.battery({"battery_ok": 1, "battery_pct": 66}) == "66 %"
+    assert sensors.battery({"battery_ok": 0, "battery_pct": 15}) == "low"
+    assert sensors.battery({"battery_pct": 255}) == "100 %"
     assert sensors.sensor_key({"model": "Nexus-TH", "id": 12, "channel": 2}) == "Nexus-TH/12/ch2"
     assert sensors.extras({"model": "X", "id": 1, "button": 0, "code": "ab12", "temperature_C": 3})
     assert sensors.extras({"model": "X", "id": 1, "code": "ab12"}) == {"code": "ab12"}
@@ -72,11 +74,12 @@ def _rows(now):
         d.update(humidity=80 - i, battery_ok=1)
         rows.append((t, "ism", d))
         rows.append((t + 0.4, "ism", d))  # the burst's repeat
-    rows.append((now - 300, "ism", {"model": "Toyota-TPMS", "id": "aa", "pressure_PSI": 32}))
-    for k in range(4):
-        rows.append(
-            (now - 600 + k, "ism", {"model": "Schrader-TPMS", "id": "bb", "pressure_kPa": 230})
-        )
+    rows.append(
+        (now - 300, "ism", {"model": "Toyota", "type": "TPMS", "id": "aa", "pressure_PSI": 32})
+    )
+    # rtl_433's own words: the model is the maker, only the type says what it is.
+    tyre = {"model": "Schrader", "type": "TPMS", "id": "bb", "pressure_kPa": 230}
+    rows += [(now - 600 + 3 * k, "ism", tyre) for k in range(4)]
     rows.append((now - 200, "ism", {"model": "Oneoff-Sensor", "id": 5, "temperature_C": 1}))
     return rows
 
@@ -86,6 +89,35 @@ def _store(tmp_path, rows):
     for ts, station, data in rows:
         st.add(station, data, ts, "rtl_433" if station == "ism" else "direwolf")
     return st
+
+
+def test_the_names_that_only_some_decoders_of_rtl_433_use():
+    assert sensors.readings(
+        {
+            "wind_spd_km_h": 12.0,
+            "wind_gust_km_h": 30.0,
+            "uv": 4000,
+            "uv_index": 5,
+            "light_klx": 2.5,
+            "total_kWh": 41.2,
+            "pm_2_5_ug_m3": 7,
+            "estimated_pm10_0_ug_m3": 9,
+            "pressure_psi": 32.0,
+            "temp1_C": 19.5,
+            "temp2_C": 48.0,
+        }
+    ) == {
+        "wind": 12.0,
+        "gust": 30.0,
+        "uv": 5.0,
+        "light": 2500.0,
+        "energy": 41.2,
+        "pm25": 7.0,
+        "pm10": 9.0,
+        "pressure": 2206.32,
+        "temp": 19.5,
+        "temp2": 48.0,
+    }
 
 
 def test_summarize_groups_and_filters(tmp_path):
@@ -101,10 +133,8 @@ def test_summarize_groups_and_filters(tmp_path):
     assert th["metrics"]["humidity"]["unit"] == "%"
     assert th["battery"] == "ok" and th["interval_s"] == 720
     assert th["primary"] == "temp" and 1 < len(th["chart"]) <= sensors.CHART_POINTS
-    assert (
-        by["Schrader-TPMS/bb"]["tpms"]
-        and by["Schrader-TPMS/bb"]["metrics"]["pressure"]["value"] == 2300
-    )
+    tyre = by["Schrader/bb"]
+    assert tyre["tpms"] and tyre["readings"] == 4 and tyre["metrics"]["pressure"]["value"] == 2300
     shown, left = sensors.pick(every)
     assert [s["key"] for s in shown] == ["Nexus-TH/12/ch1"] and left == 3
     shown, left = sensors.pick(every, min_count=1, tpms=True)
@@ -196,7 +226,6 @@ WSPR = """\
 
 
 def _calls_client(tmp_path, now):
-    sys.path.insert(0, str(ROOT))  # sdrdsp lives at the repository root
     st = _store(
         tmp_path,
         [
@@ -268,6 +297,56 @@ def test_callsign_log_api(tmp_path, monkeypatch):
     assert "club friend" in csv_text
 
 
+def _calls_of(tmp_path, rows, home="45.0:9.0"):
+    args = SimpleNamespace(
+        callsign_notes=str(tmp_path / "notes.json"), wspr_log="", radio_home=home
+    )
+    ext = callsigns.make_extension(
+        args, None, SimpleNamespace(message_store=_store(tmp_path, rows))
+    )
+    app = FastAPI()
+    ext.routes(app)
+    return TestClient(app)
+
+
+def test_callsign_log_reads_an_older_mic_e_packet_again(tmp_path):
+    """Dire Wolf prints control characters as text. Packets stored before
+    sdrbox knew that carry a longitude of 132 degrees instead of 9."""
+    frame = {
+        "src": "HB9XAA",
+        "dst": "T5PPV0",
+        "path": ["WIDE1-1"],
+        "info": "`<0x7f>\\+l;D>/<0x0a>",
+        "lat": 45.01,
+        "lon": 132.55,
+    }
+    c = _calls_of(tmp_path, [(time.time() - H, "aprs", frame)])
+    row = c.get("/api/callsigns").json()["calls"][0]
+    assert (row["lat"], row["lon"]) == (45.01, 9.069167) and row["km"] < 6
+    item = c.get("/api/callsigns/HB9XAA").json()["items"][0]
+    assert (item["lat"], item["lon"]) == (45.01, 9.069167)
+
+
+def test_callsign_log_gives_no_object_position_to_its_sender(tmp_path):
+    """The Map and Tracks give an object its own place; so does this log."""
+    now = time.time()
+    obj = {"src": "HB9XAB", "dst": "APRS", "path": [], "lat": 47.0, "lon": 8.0}
+    obj["info"] = ";CLUB     *092345z4700.00N/00800.00E-"
+    relayed = {"src": "HB9XAC", "dst": "APRS", "path": [], "lat": 47.0, "lon": 8.0}
+    relayed["info"] = "}HB9XAD>APRS,TCPIP,HB9XAC*:!4700.00N/00800.00E-"
+    plain = {"src": "HB9XAE", "dst": "APRS", "path": [], "info": "?", "lat": 47.0, "lon": 8.0}
+    c = _calls_of(
+        tmp_path, [(now - 60 * i, "aprs", d) for i, d in enumerate((obj, relayed, plain))]
+    )
+    calls = {e["call"]: e for e in c.get("/api/callsigns").json()["calls"]}
+    assert set(calls) == {"HB9XAB", "HB9XAC", "HB9XAE"}
+    assert not {"lat", "lon", "km"} & (set(calls["HB9XAB"]) | set(calls["HB9XAC"]))
+    # A frame whose text gives no position keeps the stored one.
+    assert calls["HB9XAE"]["lat"] == 47.0 and calls["HB9XAE"]["km"] > 200
+    # The history shows what each packet says, an object's place too.
+    assert c.get("/api/callsigns/HB9XAB").json()["items"][0]["lat"] == 47.0
+
+
 def test_callsign_log_with_wspr(tmp_path, monkeypatch):
     now = time.time()
     _ext, c = _calls_client(tmp_path, now)
@@ -313,7 +392,6 @@ def test_callsign_log_with_wspr(tmp_path, monkeypatch):
 
 
 def test_wspr_log_reads_the_file(tmp_path):
-    sys.path.insert(0, str(ROOT))
     (tmp_path / "w.txt").write_text(WSPR)
     log = callsigns.WsprLog(tmp_path / "w.txt")
     spots = log.spots()

@@ -1,3 +1,4 @@
+import io
 import shutil
 
 import pytest
@@ -12,7 +13,7 @@ from sdrbox.supervisor import Supervisor
 from sdrbox.web import create_app
 
 from sdrbox import config as cfg
-from sdrbox import oscompat
+from sdrbox import editor, oscompat
 
 
 @pytest.fixture
@@ -40,6 +41,81 @@ def test_change_frequency_keeps_order_and_backs_up(sf):
     assert cfg.load(sf.path).stations["ism"].freq == 868_300_000
 
 
+def test_a_change_keeps_the_comments_and_the_layout(sf):
+    """All of the file but the changed value, also what `sdrbox setup` noted in it."""
+    text = "# XB-200 confirmed for Classic serial 0123\n" + sf.path.read_text()
+    sf.path.write_text(text)
+    ism = {"device": "nesdr", "run": "decoder", "decoder": "rtl_433", "freq": "868.3M"}
+    sf.upsert("ism", ism)
+    was = "  ism:     {device: nesdr, run: decoder, decoder: rtl_433, freq: 433.92M}\n"
+    assert was in text
+    text = text.replace(was, was.replace("433.92M", "868.3M"))
+    assert sf.path.read_text() == text
+    sf.upsert("sensors", ism, rename_from="ism")
+    text = text.replace("  ism:     {device", "  sensors:     {device")
+    assert sf.path.read_text() == text
+    sf.set_location(46.2, 6.14)
+    old = "location: {lat: 47.37, lon: 8.54, alt: 410}"
+    text = text.replace(old, "location: {lat: 46.2, lon: 6.14, alt: 410}")
+    assert sf.path.read_text() == text
+
+
+@pytest.mark.parametrize("end", [b"\r\n", b"\n"])
+def test_line_ends_stay_as_they_are(sf, end):
+    before = sf.path.read_bytes().replace(b"\r\n", b"\n").replace(b"\n", end)
+    sf.path.write_bytes(before)
+    sf.set_location(46.2, 6.14)
+    after = sf.path.read_bytes()
+    assert b"lat: 46.2, lon: 6.14" in after
+    assert after.count(end) == before.count(b"\n") == after.count(b"\n")
+
+
+def test_a_change_made_meanwhile_is_not_lost(sf, monkeypatch):
+    """An editor or `sdrbox setup` writes the file between reading and writing it here."""
+    text = sf.path.read_text()
+
+    def validate(data):
+        sf.path.write_text(text + "# mine\n")
+        return cfg.parse(data)
+
+    monkeypatch.setattr(sf, "_validate", validate)
+    with pytest.raises(EditError, match="changed by someone else"):
+        sf.set_location(46.2, 6.14)
+    assert sf.path.read_text() == text + "# mine\n"
+    assert not list(sf.backup_dir.iterdir())
+
+
+def test_a_full_disk_leaves_the_old_file(sf, monkeypatch):
+    before = sf.path.read_bytes()
+
+    class Full(io.TextIOWrapper):
+        def __init__(self, path, mode, **kw):
+            super().__init__(io.FileIO(path, mode))
+
+        def write(self, text):
+            super().write(text[:100])
+            self.flush()
+            raise OSError(28, "No space left on device")
+
+    monkeypatch.setattr(editor, "open", Full, raising=False)
+    with pytest.raises(EditError, match="No space left"):
+        sf.set_location(46.2, 6.14)
+    assert sf.path.read_bytes() == before
+
+
+def test_a_shared_anchor_is_written_anew(sf):
+    """Changing `a` in place would change `b` as well."""
+    data = {"devices": {"r": {"match": {"driver": "rtlsdr"}}}}
+    sf.path.write_text(
+        yaml.safe_dump(data) + "stations:\n"
+        "  a: &a {device: r, run: free}  # mine\n"
+        "  b: {<<: *a, autostart: false}\n"
+    )
+    saved = sf.upsert("a", {"device": "r", "run": "recorder", "freq": "145M"})
+    assert sf.raw()["stations"]["b"] == {"device": "r", "run": "free", "autostart": False}
+    assert "# mine" not in sf.path.read_text() and "# mine" in saved.backup.read_text()
+
+
 def test_invalid_change_writes_nothing(sf):
     text = sf.path.read_text()
     with pytest.raises(EditError, match="needs 'freq'"):
@@ -48,6 +124,8 @@ def test_invalid_change_writes_nothing(sf):
         sf.upsert("new", {"device": "nope", "run": "free"})
     with pytest.raises(EditError, match="only one station may autostart"):
         sf.upsert("ism2", {"device": "nesdr", "run": "free"})
+    with pytest.raises(EditError, match="station name"):  # a trailing line break is no name
+        sf.upsert("ism2\n", {"device": "nesdr", "run": "free", "autostart": False})
     assert sf.path.read_text() == text
     assert not list(sf.backup_dir.iterdir())
 

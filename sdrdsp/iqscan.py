@@ -122,6 +122,12 @@ def read_metadata(f):
     return datatype, rate, centre
 
 
+def read_lost(f) -> dict:
+    """What the same metadata says is missing in the whole recording (sigmf_io.lost)."""
+    f.seek(0)
+    return sigmf_io.lost(json.loads(f.read(MAX_METADATA))["global"])
+
+
 def sample_count(size, datatype):
     bps, _ = sigmf_io.DATATYPES[datatype]
     if size % bps:

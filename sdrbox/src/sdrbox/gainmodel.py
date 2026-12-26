@@ -37,6 +37,7 @@ from __future__ import annotations
 
 import math
 import re
+from collections.abc import Iterator
 from dataclasses import dataclass
 from typing import Any
 
@@ -359,6 +360,7 @@ def ladder_index(driver: str, rungs: list[dict], setting: dict | None) -> int | 
 
 # -- bands: where a stored setting applies ------------------------------------
 
+FM_HZ = (87.5e6, 108e6)
 # Narrow bands first: the first match wins.
 BANDS: tuple[tuple[str, float, float], ...] = (
     ("ism433", 433.05e6, 434.79e6),
@@ -384,7 +386,7 @@ BANDS: tuple[tuple[str, float, float], ...] = (
     ("hf", 1.8e6, 30e6),
     ("6m", 50e6, 54e6),
     ("4m", 70e6, 70.5e6),
-    ("fm", 87.5e6, 108e6),
+    ("fm", *FM_HZ),  # other edges in some countries: band_of(freq, regions.fm_band(config))
     ("navaid", 108e6, 118e6),
     ("airband", 118e6, 137e6),
     ("wxsat", 137e6, 138e6),
@@ -404,16 +406,21 @@ BANDS: tuple[tuple[str, float, float], ...] = (
 BAND_NAMES = tuple(b[0] for b in BANDS)
 
 
-def band_of(freq: float | None) -> str:
+def _bands(fm: tuple[float, float]) -> Iterator[tuple[str, float, float]]:
+    return ((name, *(fm if name == "fm" else (lo, hi))) for name, lo, hi in BANDS)
+
+
+def band_of(freq: float | None, fm: tuple[float, float] = FM_HZ) -> str:
     """Named band of a frequency, else the nearest MHz, like '~150M'.
 
     Gain is stored per band: noise, signal levels and overload risk change
-    with the band, not from one channel to the next inside it.
+    with the band, not from one channel to the next inside it. `fm` is where
+    broadcast FM is in the station's country.
     """
     if freq is None:
         return "any"
     f = float(freq)
-    for name, lo, hi in BANDS:
+    for name, lo, hi in _bands(fm):
         if lo <= f < hi:
             return name
     if f <= 0:
@@ -423,8 +430,8 @@ def band_of(freq: float | None) -> str:
     return f"~{round(f / 1e6):g}M"
 
 
-def band_range(band: str) -> tuple[float, float] | None:
-    for name, lo, hi in BANDS:
+def band_range(band: str, fm: tuple[float, float] = FM_HZ) -> tuple[float, float] | None:
+    for name, lo, hi in _bands(fm):
         if name == band:
             return lo, hi
     return None

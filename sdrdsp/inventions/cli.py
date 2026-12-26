@@ -10,6 +10,7 @@ python3 -m sdrdsp invent live meteors airspy                 # live radio, 60 s 
 rtl_433 -F json -M level | python3 -m sdrdsp invent live ism-census -
 python3 -m sdrdsp invent live ism-census station:ism       # an sdrbox station's feed
 python3 -m sdrdsp invent live-list                          # what each one listens to
+python3 -m sdrdsp invent show pmr446 --country AU           # with the frequencies of a country
 """
 
 from __future__ import annotations
@@ -18,8 +19,10 @@ import json
 import sys
 import time
 
+from ..localbands import here
 from . import registry, score
 from ._common import rounded
+from .local import absent, place
 
 
 def _opts(pairs) -> dict:
@@ -73,18 +76,26 @@ def cmd_invent(args) -> int:
 
     reg = registry()
     verbose = getattr(args, "verbose", False)
+    try:
+        country = here(getattr(args, "country", None))
+    except ValueError as exc:
+        _say(f"--country: {exc}")
+        return 2
     if args.action == "live-list":
         from .live import plan
 
         print(f"{'name':18} {'live':6} {'airspy':7}{'hackrf':7}source")
         for n in reg:
-            lv = plan(n)
+            lv = plan(n, country)
             what = lv.hint if lv.kind else f"not live: {lv.why}"
             if lv.kind == "iq" and lv.freq:
                 what = f"{lv.freq / 1e6:.3f} MHz, {lv.seconds:g} s blocks; {what}"
             elif lv.feed:
-                what = f"radio via {lv.feed}, or {what}"
-            r = guide.radios(n)
+                at = f" at {lv.freq / 1e6:.3f} MHz" if lv.freq else ""
+                what = f"radio via {lv.feed}{at}, or {what}"
+            if absent(n, country):
+                what = f"not in {place(country)}: sdrdsp invent show {n}"
+            r = guide.radios(n, country)
             yes = {d: "yes" if r[d] is None else "no" for d in ("airspy", "hackrf")}
             print(f"{n:18} {lv.kind or '-':6} {yes['airspy']:7}{yes['hackrf']:7}{what}")
         print(
@@ -99,8 +110,10 @@ def cmd_invent(args) -> int:
         print(f"{'name':18} {'inv':>3} {'use':>3} {'diff':>4}  {'live':5} {'where':14} title")
         for m in rows:
             meta = m.META
-            freqs = guide.FREQS.get(meta["name"]) or []
+            freqs = guide.freqs(meta["name"], country)
             where = guide.fmt_hz(freqs[0][0]) if freqs else "(log)"
+            if absent(meta["name"], country):
+                where = "(not there)"
             print(
                 f"{meta['name']:18} {meta['inventiveness']:>3} {meta['usefulness']:>3} "
                 f"{meta['difficulty']:>4}  {plan(meta['name']).kind or '-':5} {where:14} {meta['title']}"
@@ -123,10 +136,10 @@ def cmd_invent(args) -> int:
     if args.action == "show":
         name = names[0]
         if getattr(args, "json", False):
-            out = {**reg[name].META, "guide": guide.guide(name, reg[name])}
+            out = {**reg[name].META, "guide": guide.guide(name, reg[name], country)}
             print(json.dumps(out, indent=2, ensure_ascii=False))
         else:
-            print(guide.describe(name, reg[name]))
+            print(guide.describe(name, reg[name], country))
         return 0
     if args.action == "demo":
         failed = 0
@@ -169,7 +182,7 @@ def cmd_invent(args) -> int:
                 + f"; it reads: {', '.join(sorted(known - {'t0'})) or 'none'}"
             )
     try:
-        info, warns = guide.check_input(name, args.input)
+        info, warns = guide.check_input(name, args.input, country)
     except guide.InputError as exc:
         _say(f"cannot run {name}: {exc}")
         return 2

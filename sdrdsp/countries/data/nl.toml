@@ -1,0 +1,387 @@
+# Netherlands: amateur bands and visitors. Written in own words from the sources below.
+# The rule is annex 1 of the "Regeling gebruik van frequentieruimte met meldingsplicht 2015". The consolidated text at
+# wetten.overheid.nl (BWBR0036375) could not be opened, so the table was put together from the Staatscourant: the full table
+# of December 2015 and every later change that was found (2017, 2021, 2023, 2024). Two issues that may touch the
+# regulation could not be read: 2021 no. 49493 and 2026 no. 24110.
+# Where the frequency plan holds a band to less than the table (135.7 and 472 kHz), the lower figure stands here.
+# Not here:
+# - 2400 to 2450 MHz: for satellites only.
+# - 75.5 to 76 GHz: in the table, but outside the amateur bands of ITU Region 1.
+# - The Caribbean Netherlands (BQ): they lie in ITU Region 2 and have rules of their own.
+# ECC/DEC/(25)01 on 23 cm: under study in the Netherlands when this was checked.
+code = "NL"
+name = "Netherlands"
+itu_region = 1
+covers = ["NL"]
+regulator = "RDI (Rijksinspectie Digitale Infrastructuur)"
+checked = 2026-12-26
+
+[[source]]
+about = "the full table of annex 1: bands, status, power as PEP, kinds of signal; operator present (article 10)"
+title = "Staatscourant 2015, 44086"
+url = "https://zoek.officielebekendmakingen.nl/stcrt-2015-44086.html"
+date = 2015-12-02
+reuse = "public legal act"
+
+[[source]]
+about = "60 m from 1 April 2017 on"
+title = "Staatscourant 2017, 17502"
+url = "https://zoek.officielebekendmakingen.nl/stcrt-2017-17502.html"
+date = 2017-03-28
+reuse = "public legal act"
+
+[[source]]
+about = "7.0 to 7.2 MHz as one row, no more limit on kinds of signal at 10 MHz, class N on short wave, operator away from the station"
+title = "Staatscourant 2021, 31799"
+url = "https://zoek.officielebekendmakingen.nl/stcrt-2021-31799.html"
+date = 2021-06-15          # the day it was signed
+reuse = "public legal act"
+
+[[source]]
+about = "class N on all of 20 m from 1 January 2024 on; article 3a: foreign amateurs on a temporary stay"
+title = "Staatscourant 2023, 31710"
+url = "https://zoek.officielebekendmakingen.nl/stcrt-2023-31710.pdf"
+date = 2023-11-22
+reuse = "public legal act"
+
+[[source]]
+about = "6 m from 20 June 2024 on"
+title = "Staatscourant 2024, 18998"
+url = "https://zoek.officielebekendmakingen.nl/stcrt-2024-18998.pdf"
+date = 2024-06-19
+reuse = "public legal act"
+
+[[source]]
+about = "status, notes 5.67A and 5.80A"
+title = "Nationaal Frequentieplan 2014, text in force since 23 May 2026"
+url = "https://wetten.overheid.nl/BWBR0035791"
+date = 2026-05-23
+reuse = "public legal act"
+
+[[source]]
+about = "note 5.332A on 23 cm"
+title = "Staatscourant 2025, 12990, change of the frequency plan"
+url = "https://zoek.officielebekendmakingen.nl/stcrt-2025-12990.html"
+date = 2025-04-15
+reuse = "public legal act"
+
+[[source]]
+about = "foreign amateurs: no licence needed with a CEPT licence, a temporary one for others"
+title = "RDI form: application for a temporary licence, foreign radio amateurs"
+url = "https://www.rdi.nl/documenten/2017/april/4/application-temporary-license-foreign-radio-amateurs"
+date = 2017-10-26
+reuse = "facts only, own words"
+
+[[source]]
+about = "calls: PA to PH for an F registration, PD for an N registration"
+title = "RDI form: registration of radio amateurs, F or N"
+url = "https://www.rdi.nl/binaries/rdi/documenten/formulieren/2017/april/4/formulier-melden-en-wijzigingen-frequentiegebruik-radiozendamateurs/Melden+frequentieruimte+Radiozendamateurs+F+of+N.pdf"
+date = 2017-04-04
+reuse = "facts only, own words"
+
+[[source]]
+about = "visitors with a full licence: PA, as class F"
+title = "CEPT Recommendation T/R 61-01"
+url = "https://docdb.cept.org/download/4541"
+date = 2024-10-18
+reuse = "public CEPT document, facts only"
+
+[[source]]
+about = "visitors with a novice licence: PD, as class N"
+title = "ECC Recommendation (05)06"
+url = "https://docdb.cept.org/download/4413"
+date = 2024-02-16
+reuse = "public CEPT document, facts only"
+
+[[licence]]
+id = "F"
+name = "F registration (full)"
+cept = "full"
+calls = "PA to PH, but not PD"
+match = 'P[A-CE-H]'
+
+[[licence]]
+id = "N"
+name = "N registration (novice)"
+cept = "novice"
+calls = "PD"
+match = 'PD'
+
+[[visitor]]
+cept = "full"
+as = "F"
+prefix = "PA"
+note = "For a temporary stay, without a Dutch licence. Take the licence of home with you."
+
+[[visitor]]
+cept = "novice"
+as = "N"
+prefix = "PD"
+note = "For a temporary stay, without a Dutch licence. Take the licence of home with you."
+
+[unattended]
+notice = true
+rule = "The operator must be at the station, or be the only one who can run it from afar. Relay stations and beacons need a licence of their own from the RDI."
+url = "https://zoek.officielebekendmakingen.nl/stcrt-2021-31799.html"
+
+[[band]]
+name = "2200 m"
+low = "135.7k"
+high = "137.8k"
+status = "secondary"
+power = {F = "1 W EIRP"}
+modes = ["cw"]
+note = "Morse only. The transmitter may give 400 W PEP; note 5.67A of the frequency plan holds what is radiated to 1 W EIRP."
+
+[[band]]
+name = "630 m"
+low = "472k"
+high = "479k"
+status = "secondary"
+power = {F = "1 W EIRP"}
+modes = ["cw"]
+note = "Morse only, no contests. The transmitter may give 100 W PEP; note 5.80A of the frequency plan holds what is radiated to 1 W EIRP."
+
+[[band]]
+name = "160 m"
+low = "1810k"
+high = "1850k"
+status = "primary"
+power = {F = "400 W PEP"}
+
+[[band]]
+name = "160 m"
+low = "1850k"
+high = "1880k"
+status = "secondary"
+power = {F = "400 W PEP"}
+
+[[band]]
+name = "80 m"
+low = "3500k"
+high = "3800k"
+status = "primary"
+power = {F = "400 W PEP"}
+
+[[band]]
+name = "60 m"
+low = "5351.5k"
+high = "5366.5k"
+status = "secondary"
+power = {F = "15 W EIRP"}
+
+[[band]]
+name = "40 m"
+low = "7000k"
+high = "7200k"
+status = "primary"
+power = {F = "400 W PEP", N = "100 W PEP"}
+
+[[band]]
+name = "30 m"
+low = "10100k"
+high = "10140k"
+status = "secondary"
+power = {F = "400 W PEP"}
+note = "No contests."
+
+[[band]]
+name = "30 m"
+low = "10140k"
+high = "10150k"
+status = "secondary"
+power = {F = "400 W PEP"}
+width = "500"
+note = "No contests."
+
+[[band]]
+name = "20 m"
+low = "14000k"
+high = "14350k"
+status = "primary"
+power = {F = "400 W PEP", N = "100 W PEP"}
+
+[[band]]
+name = "17 m"
+low = "18068k"
+high = "18168k"
+status = "primary"
+power = {F = "400 W PEP"}
+
+[[band]]
+name = "15 m"
+low = "21000k"
+high = "21450k"
+status = "primary"
+power = {F = "400 W PEP"}
+
+[[band]]
+name = "12 m"
+low = "24890k"
+high = "24990k"
+status = "primary"
+power = {F = "400 W PEP"}
+
+[[band]]
+name = "10 m"
+low = "28M"
+high = "29.7M"
+status = "primary"
+power = {F = "400 W PEP", N = "100 W PEP"}
+
+[[band]]
+name = "6 m"
+low = "50M"
+high = "50.5M"
+status = "primary"
+power = {F = "120 W PEP"}
+
+[[band]]
+name = "6 m"
+low = "50.5M"
+high = "52M"
+status = "secondary"
+power = {F = "30 W PEP"}
+note = "No duplex."
+
+[[band]]
+name = "4 m"
+low = "70M"
+high = "70.5M"
+status = "secondary"
+power = {F = "50 W PEP"}
+note = "No duplex."
+
+[[band]]
+name = "2 m"
+low = "144M"
+high = "146M"
+status = "primary"
+power = {F = "400 W PEP", N = "25 W PEP"}
+
+[[band]]
+name = "70 cm"
+low = "430M"
+high = "436M"
+status = "primary"
+power = {F = "400 W PEP", N = "25 W PEP"}
+
+[[band]]
+name = "70 cm"
+low = "436M"
+high = "440M"
+status = "secondary"
+power = {F = "400 W PEP", N = "25 W PEP"}
+
+[[band]]
+name = "23 cm"
+low = "1240M"
+high = "1300M"
+status = "secondary"
+power = {F = "120 W PEP"}
+note = "Must not disturb satellite navigation receivers (ITU footnote 5.332A)."
+
+[[band]]
+name = "13 cm"
+low = "2320M"
+high = "2400M"
+status = "secondary"
+power = {F = "120 W PEP"}
+
+[[band]]
+name = "9 cm"
+low = "3400M"
+high = "3410M"
+status = "secondary"
+power = {F = "120 W PEP"}
+
+[[band]]
+name = "6 cm"
+low = "5650M"
+high = "5850M"
+status = "secondary"
+power = {F = "120 W PEP"}
+
+[[band]]
+name = "3 cm"
+low = "10G"
+high = "10.5G"
+status = "secondary"
+power = {F = "120 W PEP"}
+
+[[band]]
+name = "1.2 cm"
+low = "24G"
+high = "24.05G"
+status = "primary"
+power = {F = "120 W PEP"}
+
+[[band]]
+name = "1.2 cm"
+low = "24.05G"
+high = "24.25G"
+status = "secondary"
+power = {F = "120 W PEP"}
+
+[[band]]
+name = "6 mm"
+low = "47G"
+high = "47.2G"
+status = "primary"
+power = {F = "120 W PEP"}
+
+[[band]]
+name = "4 mm"
+low = "76G"
+high = "77.5G"
+status = "secondary"
+power = {F = "120 W PEP"}
+
+[[band]]
+name = "4 mm"
+low = "77.5G"
+high = "78G"
+status = "primary"
+power = {F = "120 W PEP"}
+
+[[band]]
+name = "4 mm"
+low = "78G"
+high = "81.5G"
+status = "secondary"
+power = {F = "120 W PEP"}
+
+[[band]]
+name = "2.5 mm"
+low = "122.25G"
+high = "123G"
+status = "secondary"
+power = {F = "120 W PEP"}
+
+[[band]]
+name = "2 mm"
+low = "134G"
+high = "136G"
+status = "primary"
+power = {F = "120 W PEP"}
+
+[[band]]
+name = "2 mm"
+low = "136G"
+high = "141G"
+status = "secondary"
+power = {F = "120 W PEP"}
+
+[[band]]
+name = "1 mm"
+low = "241G"
+high = "248G"
+status = "secondary"
+power = {F = "120 W PEP"}
+
+[[band]]
+name = "1 mm"
+low = "248G"
+high = "250G"
+status = "primary"
+power = {F = "120 W PEP"}

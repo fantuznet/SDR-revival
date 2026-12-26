@@ -204,7 +204,7 @@ def _sample(grid: np.ndarray, m, lat: float, lon: float) -> float:
 
 
 def fuse(m, points: list[dict]) -> dict:
-    """Bend the estimate towards the readings (in place: noise_db and score)
+    """Bend the estimate towards the readings (in place: noise_db, spot_db and score)
     and return the measured layer and the points as drawn."""
     from . import model
 
@@ -238,6 +238,7 @@ def fuse(m, points: list[dict]) -> dict:
         rsum += w * r
     correction = csum / (wsum + PRIOR)
     m.noise_db = m.noise_db + correction
+    m.spot_db = m.spot_db + correction
     m.score = model.score_of(m.noise_db, m.overload_dbm, m.inband_dbm, m.freq)
     layer = np.where(wsum >= SHOW_WEIGHT, rsum / np.maximum(wsum, 1e-9), np.nan)
     drawn = [

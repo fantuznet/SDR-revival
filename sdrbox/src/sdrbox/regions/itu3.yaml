@@ -21,9 +21,13 @@ tx: >-
   The software allows only what your home licence and the country you stand in
   both allow. Without data for a country it uses the amateur bands of ITU
   Region 3, which your national rules may narrow (docs/transmit.md).
-without: [lw, 4m]
+# No common band for sensors below 1 GHz: `sensors:` below has one for each country
+# with an official source, the others are offered none.
+without: [lw, 4m, ism868]
 aprs: {default: 144.8M, TH: 144.39M, MY: 144.39M, SG: 144.39M, ID: 144.39M, CN: 144.64M,
        TW: 144.64M, HK: 144.64M, AU: 145.175M, NZ: 144.575M, JP: 144.66M}
+# Treble of broadcast FM in microseconds, as in sdrdsp/localbands.py.
+deemphasis: {default: 50, KR: 75, PH: 75, AS: 75, GU: 75, MP: 75}
 profiles:
   160m:   {low: 1.8M}
   80m:    {high: 3.9M}
@@ -31,13 +35,64 @@ profiles:
   airband:      {tuning_step: 25000}
   airband-high: {tuning_step: 25000}
   acars:  {start_freq: 131.55M}
+  hf-aero: {name: "HF aero / VOLMET 8.8-8.96 MHz (Hong Kong)", start_freq: 8.828M}
+  fm-low: {name: "FM broadcast 87-96", low: 87M, high: 96M, start_freq: 91.5M}
+  fm:     {low: 87M}
   2m:     {high: 148M}
   2m-ssb: {start_freq: 144.1M}
-  ism915: {name: "ISM / LoRa 915-928 MHz", low: 915M, high: 928M, start_freq: 923.2M,
-           start_mod: nfm, tuning_step: 25000, group: ism}
   9cm:    {name: "9 cm 3300-3500", low: 3300M, high: 3500M}
+# Licence-free sensors below 1 GHz, as in sdrdsp/localbands.py. Read on 2026-12-26.
+# Where a country has more than one such band, this is the one for sensors.
+sensors:
+  AU: {low: 915M, high: 928M, freq: 921.5M}       # LIPD Class Licence 2015, March 2023
+  NZ: {low: 915M, high: 928M, freq: 921.5M}       # Gazette notice 2022-go3100
+  JP: {low: 920.5M, high: 923.5M, freq: 922M}     # ARIB STD-T108 1.4
+  KR: {low: 917M, high: 923.5M, freq: 920.25M}    # MSIT notice 2026-9, article 5
+  IN: {low: 865M, high: 868M, freq: 866.5M}       # G.S.R. 853(E), 10 December 2021
+  SG: {low: 920M, high: 925M, freq: 922.5M}       # IMDA TS SRD, also 866-869 MHz
+  HK: {low: 920M, high: 925M, freq: 922.5M}       # OFCA HKCA 1078, also 865-868 MHz
+  CN: {low: 868M, high: 868.6M, freq: 868.3M}     # MIIT notice 2019 No. 52
+  VN: {low: 918.4M, high: 923M, freq: 920.7M}     # Circular 08/2021/TT-BTTTT
+features:
+  ism868:   null    # Europe's band
+  hunt-868: null
+  # Experiments: sdrdsp has the same frequencies (sdrdsp/inventions/local.py).
+  invent-sid:     {freq: 19.8k}    # NWC, Australia
+  invent-meteors: {never: "the GRAVES radar is in France, out of reach here"}
+countries:
+  # PMR446 is taken away where a source names other handhelds (sdrdsp/localbands.py). In the
+  # other countries it exists (India, Vietnam) or no source here says.
+  JP:
+    without: [pmr446]
+    profiles:    # FM broadcasting is on 76-99 MHz
+      fm-low:  {name: "FM broadcast 76-85", low: 76M, high: 85M, start_freq: 80M}
+      fm:      {low: 76M, high: 99M, start_freq: 87.5M}
+      fm-high: {name: "FM broadcast 90-99", low: 90M, high: 99M, start_freq: 94.5M}
+    invent-ism-census:   {freq: 922M}
+    invent-talk-o-meter: {freq: 80M}
+    invent-band-music:   {freq: 80M}
+    invent-fm-stations:  {freq: 82M}
+    invent-trunk-id:     {freq: 422.2M}
+    invent-pmr446:   {never: "PMR446 is a European service, there is none in Japan"}
+    invent-echo-tof: {never: "it listens to a DAB+ block, and Japan has no DAB"}
+  AU:
+    without: [pmr446]
+    invent-trunk-id: {freq: 476.425M}
+    invent-pmr446: {never: "PMR446 is a European service: UHF CB on 476-477 MHz there"}
+  NZ:
+    without: [pmr446]
+    invent-trunk-id: {freq: 476.425M}
+    invent-pmr446: {never: "PMR446 is a European service: PRS on 476-477 MHz there"}
+  CN:
+    without: [pmr446]
+    invent-trunk-id: {freq: 409.75M}
+    invent-pmr446: {never: "PMR446 is a European service: handhelds on 409.75-410 MHz there"}
 presets:
   - {name: ADS-B aircraft, freq: 1090M, how: "decoder readsb"}
   - {name: APRS, freq: 144.8M, how: "decoder direwolf",
      note: "other frequencies in many countries: the profile and the quick start follow yours"}
   - {name: Sensors on 433 MHz, freq: 433.92M, how: "decoder rtl_433"}
+  - {name: VOLMET Hong Kong (weather for aircraft), freq: 8.828M,
+     how: "profile hf-aero (USB, needs an HF receiver)",
+     note: "from minute 15 to 20 and 45 to 50 of every hour, also on 6.679M and 13.282M;
+       AIP Hong Kong GEN 3.5, checked 2026-12-26"}

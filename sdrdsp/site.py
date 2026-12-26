@@ -71,6 +71,72 @@ def country(path=STATIONS) -> str | None:
     return "NO" if code is False else str(code or "").strip().upper() or None  # NO is YAML's false
 
 
+def licence(path=STATIONS) -> str | None:
+    """The licence of the stations file, such as CH-HB3: the country, with the class
+    under `licence: class:` or the one that the call sign shows. "CH" without either."""
+    from .propagation import countrybands
+
+    try:
+        import yaml
+
+        lic = (yaml.safe_load(Path(path).read_text(encoding="utf-8")) or {}).get("licence")
+        return countrybands.licence(country(path), lic.get("class"), lic.get("callsign"))
+    except Exception:  # missing file, no PyYAML, broken YAML, no licence: not set
+        return None
+
+
+def listening(path=STATIONS) -> str | None:
+    """Whose frequencies count for receiving, as a code such as US or ITU2.
+
+    The first of `regions:` in the stations file, where the owner says what is
+    listened to; else the country the box stands in (country_there); else that of
+    the licence. None when nothing is known. The dashboard has the same rule
+    (sdrbox/regions.py, plan) and asks `sdrdsp country` for the place.
+    """
+    from .countries import region_of
+
+    path = Path(path)
+    try:
+        import yaml
+
+        first = (yaml.safe_load(path.read_text(encoding="utf-8")) or {}).get("regions")
+        first = first[0] if isinstance(first, list) and first else first
+    except Exception:  # missing file, no PyYAML, broken YAML: not set
+        first = None
+    code = "NO" if first is False else str(first or "").strip().upper()
+    if len(code) == 2 and code.isascii() and code.isalpha():
+        return code
+    known = [c for c in (_standing(path), country(path)) if c]
+    if code in ("ITU1", "ITU2", "ITU3"):  # a whole region: a country in it says more
+        return next((c for c in known if region_of(c) == int(code[3])), code)
+    return known[0] if known else None
+
+
+# Places in the outlines with a code that ISO 3166 only reserves, and the country they
+# belong to: the Canary Islands, Ceuta and Melilla, Ascension, Tristan da Cunha, Diego Garcia,
+# Clipperton.
+_RESERVED = {"IC": "ES", "EA": "ES", "AC": "SH", "TA": "SH", "DG": "IO", "CP": "FR"}
+
+
+def country_there(where) -> str | None:
+    """Whose frequencies count at a place (countries.where.locate): the country it is in,
+    at sea the nearest one within 300 km. None farther out and in Antarctica."""
+    code = where.code or (where.borders[0].code if where.borders else None)
+    return None if code == "AQ" else _RESERVED.get(code, code)
+
+
+def _standing(stations: Path) -> str | None:
+    """The country whose frequencies count at the saved position."""
+    from .countries.where import locate
+
+    env = _latlon({"lat": os.environ.get("SDRBOX_LAT"), "lon": os.environ.get("SDRBOX_LON")})
+    place = env or from_dashboard() or from_stations(stations)
+    try:
+        return country_there(locate(*place)) if place else None
+    except ValueError:
+        return None
+
+
 def units(path=STATIONS) -> str:
     """What the people here read distances in, "km" or "miles": `units:` of the
     stations file, else the licence country. sdrbox decides the same way
@@ -127,6 +193,8 @@ def saved(stations=None) -> tuple[float, float] | None:
             continue
         except (OSError, UnicodeError) as exc:
             raise ValueError(f"cannot read the position in {path}: {exc}") from None
+        if not key and not text.strip():  # cut off by a power failure: a position was there
+            raise ValueError(f"the position file {path} is empty: save the position again")
         try:
             import yaml
 
@@ -198,6 +266,7 @@ def add_units(p) -> None:
 
 
 COUNTRY_HELP = (
-    "ISO code whose amateur bands count, or CH,FR for what both allow "
-    "(default: licence: country in the stations file, else IARU Region 1)"
+    "ISO code whose amateur bands count, with a licence class (CH-HB3) or without, "
+    "or CH,FR for what both allow (default: licence: in the stations file, "
+    "else IARU Region 1)"
 )

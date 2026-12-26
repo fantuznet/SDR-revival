@@ -5,6 +5,8 @@ a slice of the FM band. Its results land in the message store, and this panel
 folds them into one row per station. Distant stations come first: a station
 from a thousand kilometres away is often gone within the hour.
 
+The band is that of the country the box receives in (regions.plan).
+
     GET  /api/fm?hours=24     radios, running finders, stations heard
     POST /api/fm/listen       {"device": "rtl", "freq": "98M"}
 """
@@ -14,12 +16,11 @@ from __future__ import annotations
 import time
 from collections.abc import Iterator
 
-from . import monitors
+from . import callprefixes, monitors, regions
 from .units import parse_freq
 
 NAME = "fm-stations"  # the experiment
-DEFAULT_HZ = 98_000_000
-BAND = (87.5e6, 108e6)
+ANYWHERE = (76.0, 108.0)  # MHz, all that is FM in some country (regions.fm_band has each)
 MAX_STATIONS = 500
 SAID = ("name", "type", "transmitter", "km", "bearing_deg")  # a later scan may miss them
 
@@ -34,6 +35,7 @@ def _sighting(s: dict, when: float, station: str) -> dict:
         "at_least": bool(s["at_least"]),
         "distant": bool(s["distant"]),
         **{k: s[k] for k in SAID},
+        "credit": s.get("credit"),  # not in results of older versions
         "station": station,
         "heard": 1,
         "first": when,
@@ -51,6 +53,7 @@ def _merge(a: dict, b: dict) -> dict:
     return {
         **new,
         **kept,
+        "credit": old["credit"] if "transmitter" in kept else new["credit"],
         "at_least": old["at_least"] if "km" in kept else new["at_least"],
         "countries": new["countries"] or old["countries"],
         "distant": old["distant"] or new["distant"],
@@ -91,17 +94,55 @@ def stations(rows: list[dict]) -> list[dict]:
     return sorted(out, key=lambda r: (not r["distant"], r["frequency_hz"], r["pi"] or ""))
 
 
-def _centre(value) -> int:
+def country_of(config) -> str | None:
+    """The country the receive side is set up for, if the stations file says so."""
+    try:
+        code = regions.plan(config).country
+    except ValueError:  # `sdrbox check` says what is wrong
+        return None
+    return code if code in callprefixes.KNOWN else None
+
+
+def default_hz(config) -> int:
+    """Where the finder listens when nobody says."""
+    return round(regions.experiment_hz(config, NAME))
+
+
+def band(config) -> tuple[float, float]:
+    """The FM band in MHz. Of a country nobody named, all that is FM anywhere."""
+    if country_of(config) is None:
+        return ANYWHERE
+    low, high = regions.fm_band(config)
+    return low / 1e6, high / 1e6
+
+
+def band_text(config) -> str:
+    country = country_of(config)
+    if country is None:
+        return "The FM band runs from 87.5 to 108 MHz, in Japan and Brazil from 76 MHz."
+    low, high = band(config)
+    return f"The FM band runs from {low:g} to {high:g} MHz here ({country})."
+
+
+def _told(config) -> dict | None:
+    """The country for sdrdsp. Alone it would take the settings as they are now, which can
+    be others than those this sdrbox started with (regions.plan)."""
+    country = country_of(config)
+    return {"country": country} if country else None
+
+
+def _centre(value, config) -> int:
     if value in ("", None):
-        return DEFAULT_HZ
+        return default_hz(config)
     try:
         if not isinstance(value, (str, int, float)) or len(str(value)) > 32:
             raise ValueError
         hz = parse_freq(value)
     except (ValueError, OverflowError):
         raise ValueError("Use a frequency such as 98M.") from None
-    if not BAND[0] <= hz <= BAND[1]:
-        raise ValueError("The FM band runs from 87.5 to 108 MHz.")
+    low, high = band(config)
+    if not low * 1e6 <= hz <= high * 1e6:
+        raise ValueError(band_text(config))
     return hz
 
 
@@ -124,10 +165,12 @@ def make_extension(args, config, manager):
                 hours = max(0.1, min(hours, monitors.MAX_HOURS))
                 store = getattr(manager, "message_store", None)
                 found = self.heard.read(store, hours, time.time()) if store is not None else {}
+                usual = default_hz(manager.config)
                 return {
-                    "default_hz": DEFAULT_HZ,
+                    "default_hz": usual,
+                    "band": band_text(manager.config),
                     "receivers": monitors.receivers(manager, NAME),
-                    "running": monitors.running(manager, NAME, DEFAULT_HZ),
+                    "running": monitors.running(manager, NAME, usual),
                     "hours": hours,
                     "store": store is not None,
                     **{k: v for k, v in found.items() if k != "rows"},
@@ -137,10 +180,11 @@ def make_extension(args, config, manager):
             @app.post("/api/fm/listen")
             def listen(body: dict):
                 try:
-                    hz = _centre(body.get("freq"))
+                    hz = _centre(body.get("freq"), manager.config)
                 except ValueError as exc:
                     raise HTTPException(422, str(exc)) from None
-                return monitors.listen_or_refuse(manager, NAME, body.get("device"), hz)
+                options = _told(manager.config)
+                return monitors.listen_or_refuse(manager, NAME, body.get("device"), hz, options)
 
         def status(self):
             return monitors.status(manager, NAME)

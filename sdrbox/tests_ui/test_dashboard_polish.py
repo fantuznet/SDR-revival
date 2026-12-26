@@ -114,6 +114,66 @@ def test_ham_info_short_weather_error(server):  # noqa: F811
         no_sideways_scroll(pg)
 
 
+def test_band_outlook_names_the_licence_class(server):  # noqa: F811
+    """The line under the grid says whose rights the bands are, as text."""
+
+    def hamwx(route):
+        res = route.fetch()
+        data = res.json()
+        if sw := data.get("spacewx"):
+            sw["bands"] |= {
+                "rules": "Switzerland",
+                "classes": "licence class HB3 <b id=bad>",
+                "notes": ["One note."],
+            }
+        route.fulfill(
+            response=res,
+            body=json.dumps(data),
+            headers={**res.headers, "content-type": "application/json"},
+        )
+
+    with browser_page(server, PHONE) as pg:
+        pg.route("**/api/hamwx", hamwx)
+        log_in(pg)
+        go(pg, "ham")
+        show(pg, "#hw-card")
+        expect(pg.locator("#hw-body")).to_contain_text(
+            "Amateur bands of Switzerland, licence class HB3 <b id=bad>. One note.", timeout=30000
+        )
+        assert pg.locator("#bad").count() == 0
+
+
+def test_invent_says_what_is_not_there(server):  # noqa: F811
+    """An experiment for Europe names its reason elsewhere, as text."""
+
+    def catalogue(route):
+        res = route.fetch()
+        data = res.json()
+        item = next(i for i in data["inventions"] if i["name"] == "pmr446")
+        item["guide"] |= {"absent": "PMR446 is <b id=bad>European</b>", "freqs": []}
+        item["live"]["absent"] = item["guide"]["absent"]
+        route.fulfill(
+            response=res,
+            body=json.dumps(data),
+            headers={**res.headers, "content-type": "application/json"},
+        )
+
+    with browser_page(server) as pg:
+        pg.route("**/api/invent", catalogue)
+        log_in(pg)
+        go(pg, "lab")
+        show(pg, "#iv-card")
+        pg.fill("#iv-filter", "pmr446")
+        row = pg.locator("#iv-list tr[data-name=pmr446]")
+        expect(row).to_be_visible(timeout=20000)
+        row.click()
+        guide = pg.locator("#iv-guide")
+        expect(guide).to_contain_text("Not where you are: PMR446 is <b id=bad>European</b>")
+        expect(guide).to_contain_text("Live: no")
+        expect(guide).not_to_contain_text("Radios:")
+        assert pg.locator("#bad").count() == 0
+
+
 def test_message_log_senders_and_counts(page):  # noqa: F811
     log_in(page)
     go(page, "decode")
@@ -182,6 +242,31 @@ def test_callsign_keyboard_note_and_links(page):  # noqa: F811
     page.click("#cs-save")
     expect(page.locator("#cs-msg")).to_have_text("Saved for HB9XYZ.")
     expect(page.locator("#cs-table")).to_contain_text("polish test")
+
+
+def test_calls_with_a_slash_open(page):  # noqa: F811
+    """F/HB9XYZ on the page opens its own history, whole on the way there. A
+    made-up "call" cannot turn the request into one for another address."""
+    odd = "F/../../status"
+    heard = {"first": 1.0, "last": 1.0, "count": 1, "sources": ["wspr"], "stations": []}
+    calls = [{"call": c, "base": c, "ham": True, "note": "", "star": False} | heard
+             for c in ("F/HB9XYZ", odd)]  # fmt: skip
+    table = {"calls": calls, "others": 0, "countries": 1, "wspr_log": None, "store": True}
+    page.route("**/api/callsigns?*", lambda route: route.fulfill(json=table))
+    log_in(page)
+    go(page, "ham")
+    show(page, "#cs-table")
+    row = page.locator("#cs-table tr[data-call='F/HB9XYZ']")
+    with page.expect_response("**/api/callsigns/F/HB9XYZ?window=30d") as answer:
+        row.locator("button.cs-call").click()
+    assert answer.value.status == 200
+    expect(page.locator("#cs-detail h3")).to_contain_text("F/HB9XYZ France (licence CH)")
+    page.fill("#cs-note", "on holiday")
+    page.click("#cs-save")
+    expect(page.locator("#cs-msg")).to_have_text("Saved for F/HB9XYZ.")
+    with page.expect_request("**/api/callsigns/F%2F..%2F..%2Fstatus?window=30d"):
+        page.locator(f"#cs-table tr[data-call='{odd}'] button.cs-call").click()
+    expect(page.locator("#cs-detail h3")).to_contain_text("F/../../STATUS")
 
 
 def test_rescan_and_schedule_feedback(server):  # noqa: F811

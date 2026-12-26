@@ -131,14 +131,15 @@
     const g = current.guide || {};
     const freqs = (g.freqs || []).map((f) => `<li><b>${esc(hz(f.freq))}</b>: ${esc(f.what)}</li>`).join("");
     const lv = g.live || {};
-    const live = lv.kind === "iq" ? `radio IQ at ${lv.freq ? esc(hz(lv.freq)) : "a frequency you choose"}, ${lv.seconds} s blocks`
+    const live = g.absent ? "no" : lv.kind === "iq" ? `radio IQ at ${lv.freq ? esc(hz(lv.freq)) : "a frequency you choose"}, ${lv.seconds} s blocks`
       : lv.kind === "lines" && lv.feed ? `from a radio (${lv.span ? "power sweep " + esc(hz(lv.span[0])) + "-" + esc(hz(lv.span[1])) : esc(lv.feed) + " at " + esc(hz(lv.freq))}), or text lines: ${esc(lv.hint)}`
       : lv.kind === "lines" ? `text lines: ${esc(lv.hint)}` : `no: ${esc(lv.why || "")}`;
     // Radio types that share an answer are listed together: the same reason four times reads as noise.
     const byWhy = new Map();
-    for (const [d, why] of Object.entries(g.radios || {})) byWhy.set(why || "", [...(byWhy.get(why || "") || []), d]);
+    for (const [d, why] of Object.entries(g.absent ? {} : g.radios || {})) byWhy.set(why || "", [...(byWhy.get(why || "") || []), d]);
     const radios = [...byWhy].map(([why, ds]) => `<li><b>${ds.map(esc).join(", ")}</b>: ${why ? "no, " + esc(why) : "yes"}</li>`).join("");
-    $("iv-guide").innerHTML = (freqs ? `<div><span class="muted">Where to listen:</span><ul style="margin:2px 0 4px;padding-left:18px">${freqs}</ul></div>` : "") +
+    $("iv-guide").innerHTML = (g.absent ? `<div><b>Not where you are:</b> ${esc(g.absent)}</div>` : "") +
+      (freqs ? `<div><span class="muted">Where to listen:</span><ul style="margin:2px 0 4px;padding-left:18px">${freqs}</ul></div>` : "") +
       (radios ? `<div><span class="muted">Radios:</span><ul style="margin:2px 0 4px;padding-left:18px">${radios}</ul></div>` : "") +
       `<div><span class="muted">Input:</span> ${esc(current.input)} <span class="muted">(${esc(g.input_kind || "")})</span></div>` +
       (g.get_input ? `<div><span class="muted">Get it with:</span> <code>${esc(g.get_input)}</code></div>` : "") +
@@ -318,7 +319,7 @@
     }
     const r = ls.radios.find((x) => x.name === sel.value);
     const lv = current && current.live;
-    $("iv-livehint").textContent = lv && lv.kind === "iq" ? `${lv.freq ? hz(lv.freq) + ", " : ""}${lv.seconds} s blocks`
+    $("iv-livehint").textContent = lv && lv.absent ? "" : lv && lv.kind === "iq" ? `${lv.freq ? hz(lv.freq) + ", " : ""}${lv.seconds} s blocks`
       : lv && lv.feed ? (lv.span ? `sweep ${hz(lv.span[0])}-${hz(lv.span[1])}` : `${hz(lv.freq)} through ${lv.feed}`) : "";
     $("iv-start").disabled = !(r && r.ok);
     $("iv-stop").disabled = !running.length;
@@ -342,10 +343,12 @@
     const msgs = (await r.json()).slice().reverse();  // oldest first
     if (fresh || !$("iv-live").querySelector("#iv-livechart")) {
       $("iv-live").innerHTML = `<div class="small"><span class="dot ok" style="display:inline-block"></span> <b>${esc(station)}</b> live
-        <span class="muted" id="iv-livecount"></span></div><div id="iv-livechart"></div>
+        <span class="muted" id="iv-livecount"></span><div id="iv-livegaps" style="color:var(--warn)"></div></div><div id="iv-livechart"></div>
         <div style="max-height:200px;overflow:auto"><table id="iv-livetable"></table></div>`;
     }
     $("iv-livecount").textContent = msgs.length ? `${msgs.length} results, last ${new Date(msgs[msgs.length - 1].received * 1000).toLocaleTimeString()}` : "waiting for the first block…";
+    const newest = msgs.findLast((m) => m.data.event === "invent");
+    $("iv-livegaps").textContent = newest ? sdrboxMissing(newest.data) : "";
     // One series per numeric field of the results, against time.
     // (lists in a result count as "<name> found"; paused and failed blocks are left out).
     const recs = msgs.filter((m) => m.data.result && typeof m.data.result === "object").map((m) => {
