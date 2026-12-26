@@ -85,7 +85,8 @@ def _keep(box, kind="amateur", name="120000-438.51250-1", sound=b"RIFFsound"):
 def test_the_panel_of_the_demo(demo):
     got = demo.get("/api/calls").json()
     assert got["login"] == demo.login and got["trouble"] is None
-    assert got["allowed"]["test"]["who"] == "HB9XYZ" and got["total"] == len(callsdemo.CALLS)
+    assert got["allowed"]["test"]["who"] == "HB9XYZ"
+    assert got["total"] == len(callsdemo.CALLS) + len(callsdemo.TEXTS)
     assert all(calls.CALL_ID.fullmatch(c["id"]) for c in got["calls"])
     assert {c["allowed"]["kind"] for c in got["calls"]} == {"amateur", "test"}
     assert any(r["ok"] for r in got["receivers"]) and got["running"] == []
@@ -162,6 +163,12 @@ def test_calls_of_others_are_played_after_a_login_only(demo):
     for bad in ("2026-12-26/notes", "2026-12-26/120009-438.51250-1", "x/120000-438.51250-1"):
         assert demo.get(f"/api/calls/sound/{bad}").status_code == 404
     assert demo.get("/api/calls/sound/2026-12-26/..%2F..%2Fsecret").status_code == 404
+
+
+def test_texts_of_others_are_shown_after_a_login_only(demo):
+    texts = {c["allowed"]["kind"]: c for c in demo.get("/api/calls").json()["calls"] if "text" in c}
+    assert texts["amateur"]["text"].startswith("Exercise") and set(texts) == {"amateur", "test"}
+    assert texts["test"]["text"] == ("Test 3 of the new handhelds" if demo.login else None)
 
 
 def test_a_dashboard_with_a_login_shows_nothing_without_it(demo):
@@ -273,4 +280,6 @@ def test_the_message_log_names_a_call():
     one, status = callsdemo.lines([HOME], time.time(), 0)
     kind, _, label = classify(one)
     assert kind == "other" and "438.51250 MHz" in label and "4.32 s" in label
+    note = {"event": "call", "kind": "text", "system": "tetra", "frequency_hz": 438_900_000}
+    assert classify(note)[2] == "tetra text message 438.90000 MHz"
     assert classify(status)[2] is None

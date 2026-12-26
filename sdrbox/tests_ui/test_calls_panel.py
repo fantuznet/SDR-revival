@@ -22,6 +22,10 @@ def test_record_and_look_at_the_calls(page, server, width):  # noqa: F811
     for system in ("dmr", "tetra"):
         expect(page.locator("#calls-sound")).to_contain_text(f"13-voice-codecs.sh {system}")
     expect(good.get_by_text("Play")).to_be_disabled()  # nothing makes sound of it here
+    texts = page.locator("#calls-texts li")
+    expect(texts).to_have_count(3)
+    expect(texts.first).to_contain_text("Radio check at 19:00 on the repeater")
+    expect(texts.filter(has_text="test mode")).to_contain_text("DMR 451.21250 MHz, slot 1")
     page.click("#calls-start")
     expect(page.locator("#calls-error")).to_contain_text("channel")  # none was named
     page.fill("#calls-channels", "438.5125M, 438.7M")
@@ -30,6 +34,7 @@ def test_record_and_look_at_the_calls(page, server, width):  # noqa: F811
     expect(live).to_contain_text(re.compile(r"calls@\S+ · 2 channels · running"), timeout=20000)
     expect(page.locator("#calls-error")).to_be_hidden()
     expect(live).to_contain_text("DMR 438.51250 MHz", timeout=20000)
+    expect(live).to_contain_text("2 data messages not opened")
     page.click("#calls-stop")
     expect(live).to_contain_text("2 channels · stopped", timeout=20000)
     page.select_option("#calls-system", "tetra")
@@ -67,4 +72,9 @@ def test_test_mode_and_deleting(page, server):  # noqa: F811
     expect(delete).to_have_text("Click again")
     expect(calls).to_have_count(before)
     delete.click()
+    expect(calls).to_have_count(before - 1)
+    text = page.locator("#calls-texts li").first.locator("button")
+    text.click()
+    text.click()
+    expect(page.locator("#calls-texts li")).to_have_count(2)
     expect(calls).to_have_count(before - 1)

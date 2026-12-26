@@ -1,14 +1,14 @@
-"""Clear calls: record the DMR and TETRA calls that are not encrypted, and hear them.
+"""Clear calls: record the DMR and TETRA calls and texts that are not encrypted.
 
 A radio runs `sdrdsp calls live` as a quick station "calls@<radio>" and follows up
 to 16 channels of one band slice (a TETRA carrier counts as two). What it keeps lies in
-calls/ of the data folder, and `sdrdsp calls` alone decides what that is: encrypted calls never, and outside
-the amateur bands only while test mode or the permanent switch opens them
-(docs/clear-traffic.md). This module starts and shows, it opens nothing itself:
+calls/ of the data folder, and `sdrdsp calls` alone decides what that is: encrypted calls
+never, and outside the amateur bands only while test mode or the permanent switch opens
+them (docs/clear-traffic.md). This module starts and shows, it opens nothing itself:
 
 - Test mode can be switched on here, for at most a day, by a dashboard with a login.
 - The permanent switch cannot. Its file belongs to the administrator of the box.
-- Calls of other services are played only to people who logged in.
+- Calls of other services are played, and their texts shown, only to people who logged in.
 
     GET  /api/calls                    what is open, radios, running jobs, kept calls
     POST /api/calls/start              {"device": "rtl", "channels": "438.5125M, 438.7M"}
@@ -42,7 +42,7 @@ from .tetra import region_notes
 
 FRESH_S = 10.0  # the list is read again after this, or when a new call was kept
 SHOWN = 200
-MAX_ABOUT = 4096
+MAX_ABOUT = 16_384
 CALL_ID = re.compile(r"\d{4}-\d\d-\d\d/\d{6}-\d+\.\d{5}-[1-4x](-\d{1,3})?")
 AMATEUR = "amateur"
 FEATURE = capabilities.Feature(
@@ -70,6 +70,13 @@ def switches() -> list[Path]:
     """The files of the permanent switch and of test mode (sdrdsp/calls/permit.py)."""
     fixed = os.environ.get("SDRDSP_CLEAR_TRAFFIC") or native("/etc/sdrdsp/clear-traffic.toml")
     return [Path(fixed), location.path().with_name("clear-traffic-test.json")]
+
+
+def closed(call: dict) -> dict:
+    """An entry for people who did not log in: without the text, where it needs a login."""
+    if "text" not in call or call["allowed"]["kind"] == AMATEUR:
+        return call
+    return {**call, "text": None}
 
 
 def _ask(argv: list[str], timeout: float = 45, slot: Slot | None = None) -> dict:
@@ -145,6 +152,8 @@ class Calls(Extension):
             found, trouble = self.kept(), None
         except PanelError as exc:
             found, trouble = {"calls": [], "total": 0, "bytes": 0, "allowed": None}, str(exc)
+        if not login:
+            found = {**found, "calls": [closed(c) for c in found["calls"]]}
         return {
             **found,
             "trouble": trouble,

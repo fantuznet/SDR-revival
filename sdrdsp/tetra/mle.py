@@ -158,20 +158,26 @@ def sdu(pdu: Broadcast, kind: str = "BL-UDATA") -> list[int]:
     return put(number, 4) + [0] * extra + body + check
 
 
+def without_llc(bits) -> list[int] | None:
+    """What an LLC header leads. None where its checksum is wrong, or it is about a link."""
+    r = Reader(bits)
+    kind = r.take(4)
+    if kind not in LLC_HEADER:
+        return None
+    r.take(LLC_HEADER[kind])
+    body = list(bits)[r.pos :]
+    if kind >= 4:
+        body, check = body[:-32], body[-32:]
+        if len(check) < 32 or put(_fcs(body), 32) != check:
+            return None
+    return body
+
+
 def read_sdu(bits) -> Broadcast | None:
     """The network broadcast in a MAC SDU, or None for anything else."""
     try:
-        r = Reader(bits)
-        kind = r.take(4)
-        if kind not in LLC_HEADER:
-            return None
-        r.take(LLC_HEADER[kind])
-        body = list(bits)[r.pos :]
-        if kind >= 4:
-            body, check = body[:-32], body[-32:]
-            if len(check) < 32 or put(_fcs(body), 32) != check:
-                return None
-        if Reader(body).take(3) != _MLE:
+        body = without_llc(bits)
+        if body is None or Reader(body).take(3) != _MLE:
             return None
         return Broadcast.parse(body[3:])
     except ValueError:  # shorter than its fields, or another MLE PDU
@@ -207,12 +213,12 @@ def resource(
     return pdu if start else _padded(_whole_octets(pdu), n)
 
 
-def fragments(body: list[int], n: int) -> list[list[int]]:
+def fragments(body: list[int], n: int, address: int = EVERYBODY) -> list[list[int]]:
     """The blocks of n bits that carry `body`, each in the same timeslot of the next frame."""
     head = len(resource([], 0, start=True))
     if head + len(body) <= n - 8:
-        return [resource(body, n)]
-    out, rest = [resource(body[: n - head], 0, start=True)], body[n - head :]
+        return [resource(body, n, address)]
+    out, rest = [resource(body[: n - head], 0, address, start=True)], body[n - head :]
     while len(rest) > n - 13 - 8:
         out.append([*put(1, 2), 0, 0, *rest[: n - 4]])
         rest = rest[n - 4 :]
@@ -269,23 +275,33 @@ class _Pending:
 class Assembler:
     """Finds the network broadcast in the signalling blocks of a carrier, in time order."""
 
+    longest = MAX_SDU_BITS
+    patience = FRAME_SLOTS  # slots from one piece of a message to the next
+
     def __init__(self):
         self.pending: dict[int, _Pending] = {}  # by timeslot
         self.granted: Counter = Counter()  # carriers the cell sent radios to
 
     def push(self, tn: int, slot: int, block: Iterable[int] | None) -> list[Broadcast]:
         """One decoded block (None: unreadable) of timeslot tn, `slot` slots after the start."""
+        return [b for b in map(read_sdu, self.sdus(tn, slot, block)) if b]
+
+    def sdus(self, tn: int, slot: int, block: Iterable[int] | None) -> list[list[int]]:
+        """The messages that end in this block, as the MAC layer carried them."""
         if had := self.pending.get(tn):
-            if block is None or slot - had.slot > FRAME_SLOTS:
+            if block is None or slot - had.slot > self.patience:
                 del self.pending[tn]  # a piece is missing
             had.slot = slot
         if block is None:
             return []
         try:
-            done = self._block(tn, slot, [int(b) for b in block])
+            return self._block(tn, slot, [int(b) for b in block])
         except ValueError:  # shorter than its fields
             return []
-        return [b for b in map(read_sdu, done) if b]
+
+    def _wanted(self, to: int, r: Reader) -> bool:
+        """Whether a clear message is to be opened. The reader stands at its address."""
+        return to in _SSI_TYPES and r.take(24) == EVERYBODY
 
     def _block(self, tn: int, slot: int, bits: list[int]) -> list[list[int]]:
         out: list[list[int]] = []
@@ -314,7 +330,7 @@ class Assembler:
         return out
 
     def _resource(self, r: Reader) -> tuple[int, list[int] | None, int]:
-        """(length, the rest of the block if the PDU is clear and for everybody, fill bits)."""
+        """(length, the rest of the block if the PDU is clear and wanted, fill bits)."""
         filled = r.take(1)
         r.take(1)
         encryption = r.take(2)
@@ -325,7 +341,7 @@ class Assembler:
         if encryption:
             return length, None, 0
         after = r.pos + ADDRESS_BITS[to]
-        everybody = to in _SSI_TYPES and r.take(24) == EVERYBODY
+        wanted = self._wanted(to, r)
         r.pos = after
         try:
             for width in (4, 8):  # power control, slot grant
@@ -335,7 +351,7 @@ class Assembler:
                 self.granted[read_allocation(r)] += 1
         except ValueError:  # shorter than its fields: the next PDU may be whole
             return length, None, 0
-        return length, [int(b) for b in r.bits[r.pos :]] if everybody else None, filled
+        return length, [int(b) for b in r.bits[r.pos :]] if wanted else None, filled
 
     def _fragment(self, r: Reader, tn: int, bits: list[int], out: list[list[int]]) -> int:
         """Take a fragment in; its length in octets, or 0 when it fills the block."""
@@ -352,7 +368,7 @@ class Assembler:
                     self.granted[read_allocation(r)] += 1
         if had:
             had.bits += _without_fill(bits[r.pos : length * 8 or None], filled)
-            if last or len(had.bits) > MAX_SDU_BITS:
+            if last or len(had.bits) > self.longest:
                 del self.pending[tn]
                 if last:
                     out.append(had.bits)

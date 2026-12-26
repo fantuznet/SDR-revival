@@ -12,9 +12,9 @@ from dataclasses import dataclass, field
 
 import numpy as np
 
-from ..tetra import coding, mac, phy, synth
+from ..tetra import coding, mac, mle, phy, synth
 from ..tetra.mac import put
-from . import tchs, words
+from . import sds, tchs, words
 
 REPEAT = 36  # frames, 2 s: how often the set-up is said again for those who come late
 IN_STEP = 9  # frames, 0.5 s: how often radios that encrypt take a slot to stay in step
@@ -58,10 +58,45 @@ class Talk:
 
 
 @dataclass
+class Note:
+    """A text message on the control channel."""
+
+    text: str
+    frame: int = 10
+    protocol: int = 130
+    alphabet: int = 1  # ISO 8859-1
+    encrypted: bool = False
+
+    def pieces(self) -> list[list[int]]:
+        """The blocks that carry it, one in each frame."""
+        body = short_data(self.text, self.protocol, self.alphabet)
+        if self.encrypted:
+            return [_resource(body[:200], 268, True, None, 0.0)]
+        return mle.fragments(body, 268, address=1_234_567)
+
+
+def short_data(
+    text: str, protocol: int = 130, alphabet: int = 1, dated: bool = False, stored: bool = False
+) -> list[int]:
+    """D-SDS-DATA behind its LLC and MLE headers, from a made-up caller."""
+    about = put(protocol, 8)
+    if protocol >= 128:
+        about += [*put(0, 4), *put(1, 2), 0, int(stored), *put(99, 8)]
+        about += [*put(3, 5), *put(1, 3), *put(7_654_321, 24)] if stored else []
+    about += [int(dated), *put(alphabet, 7), *(put(123_456, 24) if dated else [])]
+    written = text.encode(sds.ALPHABETS.get(alphabet, "latin-1"))
+    data = about + [int(b) for b in np.unpackbits(np.frombuffer(written, np.uint8))]
+    caller = put(2, 2) + put(7_654_321, 24) + put(1234, 24)
+    fields = put(1, 4), [0], put(2, 3), put(15, 5), caller, put(3, 2), put(len(data), 11), data, [0]
+    return [bit for f in fields for bit in f]
+
+
+@dataclass
 class Carrier:
     cell: synth.Cell = field(default_factory=lambda: cell(True))
     talks: list[Talk] = field(default_factory=list)  # on its own slots
     says: list[Talk] = field(default_factory=list)  # calls of other carriers it sets up
+    notes: list[Note] = field(default_factory=list)
 
 
 def _message(kind: int, *fields: list[int]) -> list[int]:
@@ -117,8 +152,18 @@ def slot_bits(carrier: Carrier, seconds: float) -> np.ndarray:
     def control(bits: list[int], channel=coding.SCH_F) -> np.ndarray:
         return channel.encode(np.array(bits, np.uint8), seed)
 
+    written: dict[int, list[int]] = {}
+    for note in carrier.notes:
+        f = note.frame
+        for piece in note.pieces():
+            f += f % 18 == 17
+            written[f] = piece
+            f += 1
+
     def said(f: int) -> list[int]:
         """What the control channel says in frame f."""
+        if f in written:
+            return written[f]
         for t in [*carrier.talks, *carrier.says]:
             times = range(t.frame - 3, t.frames[-1], REPEAT)
             if t.set_up and f in [k + (k % 18 == 17) for k in times]:

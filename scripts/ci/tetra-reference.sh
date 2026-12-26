@@ -4,8 +4,8 @@
 #   identity, SYSINFO frequencies, service bits, encryption modes, neighbour
 #   cells and the carriers handed out from the bit stream sdrdsp's generator
 #   writes (docs/tetra.md; tests/test_tetra.py), and find the same speech slots
-#   of a clear call as sdrdsp's recorder (docs/clear-traffic.md;
-#   tests/test_calls_tetra.py);
+#   of a clear call and the same bits of a text message as sdrdsp's recorder
+#   (docs/clear-traffic.md; tests/test_calls_tetra.py, tests/test_calls_texts.py);
 #   scripts/13-voice-codecs.sh builds ETSI's voice decoder, says that it is
 #   there when it runs again, refuses without a yes, and removes it;
 #   ETSI's own coder, channel coder and decoders (EN 300 395-2) must agree with
@@ -36,7 +36,7 @@ git -C "$src/osmo" checkout -q FETCH_HEAD
 make -s -C "$src/osmo/src" -j"$(nproc)" tetra-rx
 export TETRA_RX="$src/osmo/src/tetra-rx"
 
-want=2  # tests that must run: one for the monitor, one for the recorder
+want=3  # tests that must run: one for the monitor, two for the recorder (speech, texts)
 if scripts/13-voice-codecs.sh tetra </dev/null >"$src/refused" 2>&1 || [[ -e $CODECS ]]; then
   echo "it was built without a yes"
   exit 1
@@ -58,16 +58,16 @@ if curl --fail --location --silent --show-error --retry 5 --retry-all-errors --m
   sed -i -E 's/^(typedef[[:space:]]+)long([[:space:]]+Word32;)/\1int\2/' "$ETSI_CODEC"/*.h
   make -s -C "$ETSI_CODEC" CC="gcc -std=gnu89 -w -fno-builtin -Dround=etsi_round" CFLAGS="-I. -O2"
   chmod -R go+rX "$src"
-  want=3
+  want=4
 else
   echo "::warning::ETSI's server gave no file: its speech decoder was not tested in this run"
 fi
 
 out=$(python3 -m pytest -q -p no:cacheprovider tests/test_tetra.py tests/test_calls_tetra.py \
-  -k "osmo_tetra or etsi" -rsP 2>&1) || {
+  tests/test_calls_texts.py -k "osmo_tetra or etsi" -rsP 2>&1) || {
   echo "$out"
   exit 1
 }
-grep -E "slots|passed|skipped" <<<"$out"
+grep -E "slots|text messages|passed|skipped" <<<"$out"
 # A skip would mean that tetra-rx was not found: only passes count.
 grep -q "^$want passed" <<<"$out"
