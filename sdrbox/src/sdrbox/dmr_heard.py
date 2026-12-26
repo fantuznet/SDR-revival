@@ -6,10 +6,10 @@ are spread over tens of thousands of results (`monitors.Heard` reads them).
 
 from __future__ import annotations
 
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping
 from typing import Any
 
-from . import monitors
+from . import dmr_numbers, monitors
 
 MAX_CHANNELS = 300
 SAME_HZ = 4_500  # channels are at least 9 kHz apart; a warming radio drifts less than this
@@ -39,6 +39,8 @@ def _sighting(ch: dict, when: float, station: str) -> dict:
         "neighbours": {(n["model"], n["net"], n["site"]): n for n in ch.get("neighbours") or []},
         "plan": {c["channel"]: c["frequency_hz"] for c in ch.get("channel_plan") or []},
         "granted": {g["channel"]: g["times"] for g in ch.get("granted") or []},
+        "own": {c["channel"]: c for c in ch.get("own_control_channels") or []},
+        "matches": {},
         "radios": {station: {"last": when, "level_db": ch["level_db"], "heard": 1}},
         "makers": list(ch["makers"]),
         "encryption": ch["encryption"],
@@ -72,6 +74,8 @@ def _merge(a: dict, b: dict) -> dict:
         "neighbours": {**old["neighbours"], **new["neighbours"]},
         "plan": dict(list(plan.items())[-MAX_PLAN:]),
         "granted": monitors.merge_counts(old["granted"], new["granted"]),
+        "own": dict(list({**old["own"], **new["own"]}.items())[-MAX_NEIGHBOURS:]),
+        "matches": dmr_numbers.merge_matches(old["matches"], new["matches"]),
         "radios": monitors.merge_radios(old["radios"], new["radios"]),
         "type": max(old["type"], new["type"], key=TYPES.index),
         "control_channel": old["control_channel"] or new["control_channel"],
@@ -106,8 +110,9 @@ def _sightings(result: dict, when: float, station: str) -> Iterator[dict]:
     return (_sighting(ch, when, station) for ch in result["channels"])
 
 
-def networks(rows: list[dict]) -> list[dict]:
+def networks(rows: list[dict], plans: Mapping | None = None) -> list[dict]:
     """Tier III channels of the same network, as in a recording's result."""
+    places = dmr_numbers.places(rows, plans)
     nets: dict[tuple, dict] = {}
     heard = set()
     for r in rows:
@@ -118,19 +123,17 @@ def networks(rows: list[dict]) -> list[dict]:
         net = nets.setdefault(
             (code["model"], code["net"]),
             {"model": code["model"], "net": code["net"], "sites": set(), "channels": [],
-             "control_channels": [], "neighbours": {}, "plan": {}},
+             "control_channels": [], "neighbours": {}},
         )  # fmt: skip
         net["sites"].add(code["site"])
         net["channels"].append(r["frequency_hz"])
         if r["control_channel"]:
             net["control_channels"].append(r["frequency_hz"])
         net["neighbours"].update(r["neighbours"])
-        net["plan"].update(r["plan"])
     out = []
-    for _, net in sorted(nets.items()):
-        plan = net.pop("plan")
+    for name, net in sorted(nets.items()):
         near = [
-            {**n, "frequency_hz": plan.get(n["channel"]), "heard": where in heard}
+            {**n, "frequency_hz": places[name].hz(n["channel"]), "heard": where in heard}
             for where, n in sorted(net["neighbours"].items())[:MAX_NEIGHBOURS]
         ]
         out.append({**net, "sites": sorted(net["sites"]), "neighbours": near})
@@ -141,20 +144,20 @@ class Heard(monitors.Heard):
     """Channels heard in the last hours, from the message store."""
 
     def __init__(self):
-        super().__init__("dmr", _sightings, _add)
+        super().__init__("dmr", _sightings, _add, dmr_numbers.Timing)
 
-    def read(self, store: Any, hours: float, now: float) -> dict:
+    def read(self, store: Any, hours: float, now: float, plans: Mapping | None = None) -> dict:
         found = super().read(store, hours, now)
         rows = found.pop("rows")
         rows.sort(key=lambda r: r["frequency_hz"])
-        inner = ("anchor", "neighbours", "plan", "granted", "radios")
+        inner = ("anchor", "neighbours", "plan", "granted", "radios", "own", "matches")
         channels = [{k: v for k, v in r.items() if k not in inner} for r in rows]
         for ch in channels:
             ch["calls"] = {
                 slot: {kind: round(s, 1) for kind, s in use.items()}
                 for slot, use in sorted(ch["calls"].items())
             }
-        return {**found, "channels": channels, "networks": networks(rows)}
+        return {**found, "channels": channels, "networks": networks(rows, plans)}
 
 
 def reader(manager: Any) -> Heard:

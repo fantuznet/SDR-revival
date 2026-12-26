@@ -23,6 +23,7 @@ MAX_HOURS = 24 * 7
 HOUR_S = 3600
 PART_S = 300  # an hour that is not over (or partly too old) is read in parts
 PARTS_KEPT = 96
+BLOCK_S = 2.5  # one look of a live monitor, where a stored result does not say
 SETTLE_S = 60  # results may reach the store a moment after the period ends
 MAX_SLICES = 500  # slices remembered per period, over all stations
 MAX_STATIONS = 50  # stations named per channel
@@ -51,6 +52,12 @@ def missing(event: dict, result: dict) -> dict:
     return out
 
 
+def _blocks(event: dict) -> int:
+    """How many blocks a stored line stands for: `sdrdsp netwatch` skips those without news."""
+    n = (event.get("watch") or {}).get("blocks", 1)
+    return n if isinstance(n, int) and 0 < n < 10_000 else 1
+
+
 def merge_counts(old: dict, new: dict, limit: int = 200) -> dict:
     out = dict(old)
     for key, times in new.items():
@@ -68,6 +75,8 @@ class Heard:
 
     `sightings(result, time, station)` gives the rows of one result, and
     `add(table, row)` merges a row into a table (False when it is full).
+    `timing()` makes an object that compares results of one period with each other:
+    note(event, result, station, time) for each, then finish(rows).
     """
 
     def __init__(
@@ -75,8 +84,9 @@ class Heard:
         name: str,
         sightings: Callable[[dict, float, str], Iterable[dict]],
         add: Callable[[dict[int, dict], dict], bool],
+        timing: Callable[[], Any] | None = None,
     ):
-        self.name, self._sightings, self._add = name, sightings, add
+        self.name, self._sightings, self._add, self._timing = name, sightings, add, timing
         self._lock = threading.Lock()
         self._done: dict[int, dict] = {}  # finished clock hours
         self._parts: OrderedDict[int, dict] = OrderedDict()  # finished parts of others
@@ -85,7 +95,7 @@ class Heard:
         """Stored results of one period: channels, slices, the newest word of each station."""
         rows: dict[int, dict] = {}
         out = {"scans": 0, "capped": found["total"] > len(found["items"]), "latest": {}, "seen": {}}
-        latest = out["latest"]
+        latest, timing = out["latest"], self._timing() if self._timing else None
         for m in found["items"]:
             d = m["data"]
             if d.get("event") != "invent" or d.get("name") != self.name:
@@ -101,21 +111,27 @@ class Heard:
                 half = d["rate"] / 2
                 heard = {"time": when, "low_hz": d["freq"] - half, "high_hz": d["freq"] + half}
                 latest.setdefault(station, {**heard, **missing(d, result)})
-                self._see(out["seen"], {(station, round(d["freq"])): {**heard, "scans": 1}})
+                here = {**heard, "scans": 1, "seconds": d.get("seconds", BLOCK_S) * _blocks(d)}
+                self._see(out["seen"], {(station, round(d["freq"])): here})
                 for row in self._sightings(result, when, station):
                     out["capped"] |= not self._add(rows, row)
+                if timing is not None:
+                    timing.note(d, result, station, when)
             except (KeyError, TypeError, ValueError, AttributeError):
                 continue  # not written by this version of the experiment
         out["rows"] = list(rows.values())
+        if timing is not None:
+            timing.finish(out["rows"])
         return out
 
     @staticmethod
     def _see(seen: dict, more: dict) -> None:
-        """Slices that stations listened to: when last, and how often."""
+        """Slices that stations listened to: when last, how often and how long."""
         for key, s in more.items():
             if had := seen.get(key):
                 newest = s if s["time"] >= had["time"] else had
-                seen[key] = {**newest, "scans": had["scans"] + s["scans"]}
+                total = {k: had[k] + s[k] for k in ("scans", "seconds")}
+                seen[key] = {**newest, **total}
             elif len(seen) < MAX_SLICES:
                 seen[key] = s
 
@@ -171,12 +187,27 @@ class Heard:
                 if at <= now and at + PART_S > since:
                     yield self._part(store, at, since, now)
 
+    def hour(self, store: Any, hour: int) -> dict:
+        """One finished clock hour (Unix time // 3600), in the shape `raw` has."""
+        with self._lock:
+            found = self._done.get(hour)
+        if found is None:  # outside the lock: the panels need not wait for it
+            found = self._hour(store, hour * HOUR_S)
+            with self._lock:
+                self._done[hour] = found
+                self._done = {h: p for h, p in self._done.items() if h >= hour - MAX_HOURS - 1}
+        return self._listed(found)
+
+    @staticmethod
+    def _listed(found: dict) -> dict:
+        seen = [{"station": st, "freq": hz, **s} for (st, hz), s in found["seen"].items()]
+        return {**found, "seen": seen}
+
     def raw(self, store: Any, hours: float, now: float) -> dict:
         """Channels as merged rows, and the slices every station listened to."""
         with self._lock:
             out = self._join(self._periods(store, now - min(hours, MAX_HOURS) * HOUR_S, now))
-        seen = [{"station": st, "freq": hz, **s} for (st, hz), s in out["seen"].items()]
-        return {**out, "seen": seen}
+        return self._listed(out)
 
     def read(self, store: Any, hours: float, now: float) -> dict:
         found = self.raw(store, hours, now)

@@ -21,7 +21,7 @@ import threading
 import time
 from pathlib import Path
 
-from . import boxconf, dmr_heard, fileio, monitors
+from . import boxconf, dmr_heard, fileio, monitors, netplan
 from .invent import MAX_DEPTH, PanelError, Slot, input_listing, sdrdsp_json, slot_owner
 from .tetra import region_notes
 from .units import parse_freq
@@ -127,7 +127,13 @@ def make_extension(args, config, manager):
                     "running": monitors.running(manager, NAME, DEFAULT_HZ),
                     "hours": hours,
                     "store": store is not None,
-                    **(self.heard.read(store, hours, time.time()) if store is not None else {}),
+                    **(
+                        self.heard.read(
+                            store, hours, time.time(), netplan.given_plans(manager.config)
+                        )
+                        if store is not None
+                        else {}
+                    ),
                 }
 
             @app.post("/api/dmr/listen")

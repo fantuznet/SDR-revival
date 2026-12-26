@@ -34,10 +34,13 @@ def test_dmr_grant_gives_the_channel_and_nobody():
         block = _grant(opcode)
         got = link.parse_csbk(block)
         assert got["kind"] == "channel grant" and got["granted"] == 206
-        block[28:] ^= 1  # time slot, flags and both addresses
+        block[29:] ^= 1  # flags and both addresses
         assert link.parse_csbk(block) == got
+        block[28] ^= 1
+        assert link.parse_csbk(block) == {**got, "slot": 3 - got["slot"]}
     assert link.parse_csbk(_grant(channel=0))["granted"] is None
-    assert link.parse_csbk(_grant(channel=link.FOLLOWS))["granted"] is None  # in a second block
+    later = link.parse_csbk(_grant(channel=link.FOLLOWS))  # number and frequency in a second block
+    assert later["granted"] is None and later["channel_follows"]
     assert "granted" not in link.parse_csbk(_grant(fid=0x10))
 
 
@@ -183,6 +186,62 @@ def test_only_news_calls_and_a_sign_of_life_are_printed():
     assert not news.worth(empty, "tetra", {"carriers": []})
 
 
+def test_a_line_stands_for_the_blocks_before_it(monkeypatch):
+    """The share of traffic of all blocks: a line comes twice a minute, calls in between."""
+    now, x = [0.0], np.zeros(100, np.complex64)
+    monkeypatch.setattr(netwatch.time, "monotonic", lambda: now[0])
+    shares = iter([0.0, 0.5, 1.0, 0.5, 0.0])
+    monkeypatch.setattr(
+        netwatch,
+        "_decoders",
+        lambda: {"tetra": SimpleNamespace(run=lambda *a: _tetra(traffic_share=next(shares)))},
+    )
+    monkeypatch.setattr(netwatch.News.__init__, "__defaults__", (lambda: now[0],))
+
+    def captures():
+        for k in range(5):
+            now[0] = 10.0 * k
+            yield Slice(("tetra",), 420e6), False, x, now[0]
+
+    lines: list[dict] = []
+    watch(captures(), 1e6, lines.append)
+    assert [m["watch"]["blocks"] for m in lines] == [1, 3]
+    assert [m["result"]["carriers"][0]["looks"] for m in lines] == [
+        {"blocks": 1, "traffic_share": 0.0},
+        {"blocks": 3, "traffic_share": 0.667},
+    ]
+
+
+def test_a_line_tells_when_nothing_happened():
+    """A number handed out without a call after it counts against a match, also when the
+    silent blocks were not printed."""
+    news, dmr, other = netwatch.News(lambda: 0.0), Slice(("dmr",), 438e6), Slice(("dmr",), 440e6)
+    empty = {"channels": []}
+    for end in (100.0, 102.6, 105.1):  # one visit
+        news.heard(dmr, "dmr", empty, end)
+    news.heard(other, "dmr", empty, 108.0)
+    for end in (118.0, 120.5):  # the next one
+        news.heard(dmr, "dmr", empty, end)
+    assert news.told(dmr, "dmr", empty) == {
+        "blocks": 5, "silent": [[-23.0, -15.4], [-5.0, -2.5]],
+    }  # fmt: skip
+    assert news.told(other, "dmr", empty) == {"blocks": 1, "silent": []}
+    news.heard(dmr, "dmr", empty, 123.0)
+    assert news.told(dmr, "dmr", empty) == {"blocks": 1, "silent": []}
+    for k in range(500):
+        news.heard(dmr, "dmr", empty, 200.0 + 10 * k)
+    told = news.told(dmr, "dmr", empty)
+    assert told["blocks"] == 500 and len(told["silent"]) == netwatch.MAX_SILENT - 1
+
+
+def test_every_grant_is_printed():
+    now = [100.0]
+    news, s = News(lambda: now[0]), Slice(("dmr",), 456e6)
+    grant = _dmr(granted=[{"channel": 206, "times": 1}])
+    assert all(news.worth(s, "dmr", grant) for _ in range(3))
+    assert not news.worth(s, "dmr", _dmr(granted=[]))
+
+
 def test_known_facts_stay_bounded(monkeypatch):
     now = [0.0]
     monkeypatch.setattr(netwatch, "FACTS_MAX", 50)
@@ -230,7 +289,8 @@ def test_watch_pauses_near_a_transmission_and_survives_a_bad_block(monkeypatch):
     assert [(m["name"], m.get("why") or m.get("error")) for m in lines] == [
         ("tetra", "we transmit"), ("dmr", "we transmit"), ("tetra", None), ("dmr", "broken block"),
     ]  # fmt: skip
-    assert lines[2]["watch"] == {"slice": "tetra+dmr:420M", "search": True}
+    here = {"slice": "tetra+dmr:420M", "search": True, "blocks": 1, "silent": []}
+    assert lines[2]["watch"] == here
     assert lines[2]["freq"] == 420e6 and lines[2]["rate"] == 1e6
 
 
@@ -355,7 +415,8 @@ def test_command_follows_a_grant_to_another_slice(capsys):
     plan = {p["channel"]: p["frequency_hz"] for p in control["channel_plan"]}
     (told,) = second["result"]["channels"]
     assert abs(told["frequency_hz"] - plan[206]) < 100 and told["encryption"] == "encrypted"
-    assert second["watch"] == {"slice": "dmr:460.4M", "search": True}
+    here = {"slice": "dmr:460.4M", "search": True, "blocks": 1, "silent": []}
+    assert second["watch"] == here
     assert "source" not in json.dumps(first) and "target" not in json.dumps(first)
 
 

@@ -9,19 +9,26 @@ turns the same view into what the planner (netplan.py) sends radios to.
 
 A network is known by what it broadcasts: country and network code for TETRA,
 model and network number for DMR Tier III. Channels that do not say belong to
-no network and are listed on their own.
+no network and are listed on their own. DMR names its channels by number:
+dmr_numbers.py finds the frequencies.
+
+A network that has a control channel in the chosen bands is followed wherever it
+leads: its neighbour cells or sites, their neighbours, and all the channels
+they hand out, in the bands or not.
 """
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Mapping
 from typing import Any
 
+from . import dmr_numbers
+from .monitors import BLOCK_S
 from .netplan import USABLE, Band, Target
 
 SAME_HZ = {"tetra": 6_250, "dmr": 4_500}  # nearer than this it is the same channel
 MAX_CHANNELS = 300  # per network
-VAIN_LOOKS = 40  # an announced neighbour never heard in so many looks is left alone
+VAIN_LOOKS = 40  # a neighbour or a guess never heard in so many looks is left alone
 DEAF_LOOKS = 8  # a radio that misses a control channel this often does not hear it
 
 HEARD, COVERED, NOT_COVERED, NO_FREQUENCY = "heard", "covered", "not covered", "no frequency"
@@ -35,7 +42,8 @@ class Looks:
         for system, slices in seen.items():
             rows = []
             for s in slices:
-                half = (s["high_hz"] - s["low_hz"]) / 2 * USABLE
+                width = (s["high_hz"] - s["low_hz"]) / 2
+                half = width * USABLE
                 rows.append(
                     {
                         "device": device_of(s["station"]),
@@ -43,8 +51,10 @@ class Looks:
                         "freq": s["freq"],
                         "low_hz": s["freq"] - half,
                         "high_hz": s["freq"] + half,
+                        "width": width,
                         "last": s["time"],
                         "scans": s["scans"],
+                        "seconds": s["seconds"],
                     }
                 )
             self.by_system[system] = sorted(rows, key=lambda r: -r["last"])
@@ -52,6 +62,14 @@ class Looks:
     def at(self, system: str, hz: float) -> list[dict]:
         """Slices that held a frequency, the newest first."""
         return [s for s in self.by_system.get(system, []) if s["low_hz"] <= hz <= s["high_hz"]]
+
+    def seconds(self, system: str, hz: float, devices: Iterable[str]) -> float:
+        """How long radios that hear a channel listened to it, the edges of a slice included."""
+        return sum(
+            s["seconds"]
+            for s in self.by_system.get(system, [])
+            if s["device"] in devices and abs(s["freq"] - hz) <= s["width"]
+        )
 
     def last(self) -> dict[tuple[tuple[str, ...], int], float]:
         """When a search slice was visited last, for netplan.plan."""
@@ -68,7 +86,8 @@ class Looks:
         return out
 
     def view(self) -> list[dict]:
-        return [r for rows in self.by_system.values() for r in rows]
+        rows = (r for rows in self.by_system.values() for r in rows)
+        return [{k: v for k, v in r.items() if k != "width"} for r in rows]
 
 
 def _radios(row: dict, device_of: Callable[[str], str]) -> list[dict]:
@@ -88,7 +107,25 @@ def _radios(row: dict, device_of: Callable[[str], str]) -> list[dict]:
     return sorted(out.values(), key=lambda r: -(r["level_db"] or 0))
 
 
-def _heard(system: str, row: dict, role: str, site: Any, device_of) -> dict:
+def _load(system: str, row: dict, role: str, listened: float) -> float | None:
+    """Share of a channel's time slots with calls or data, while radios listened there."""
+    if not listened:
+        return None
+    if system == "dmr":  # two slots
+        busy = sum(s for use in row["calls"].values() for s in use.values())
+        return round(min(1.0, busy / listened / 2), 4)
+    total, looks = row["shares"]
+    if not looks:
+        return None
+    share = total / looks
+    if role != "control":  # a traffic carrier may be off between calls
+        share = min(share, total * BLOCK_S / listened)
+    return round(share, 4)
+
+
+def _heard(system: str, row: dict, role: str, site: Any, looks: Looks, device_of) -> dict:
+    radios = _radios(row, device_of)
+    listened = looks.seconds(system, row["frequency_hz"], {r["device"] for r in radios})
     ch = {
         "system": system,
         "frequency_hz": row["frequency_hz"],
@@ -100,7 +137,9 @@ def _heard(system: str, row: dict, role: str, site: Any, device_of) -> dict:
         "first": row["first"],
         "last": row["last"],
         "heard": row["heard"],
-        "radios": _radios(row, device_of),
+        "radios": radios,
+        "listened_s": round(listened, 1),
+        "load": _load(system, row, role, listened),
         "handed_out": 0,
         "hands_out": sum(row["granted"].values()),
     }
@@ -136,6 +175,7 @@ class _Network:
         self.system, self.facts = system, {"system": system, "id": name, **facts}
         self.sites: dict[Any, dict] = {}
         self.channels: list[dict] = []
+        self.names: dict[Any, set] = {}  # site -> neighbours it announces
 
     def site(self, key: Any, **facts) -> dict:
         site = self.sites.setdefault(key, {"id": key, "heard": False})
@@ -152,13 +192,39 @@ class _Network:
         ]
         return min(close, key=lambda c: abs(c["frequency_hz"] - hz)) if close else None
 
+    def _sites(self) -> list[dict]:
+        """Each site with its control channel, and who announces whom."""
+        controls: dict[Any, dict] = {}
+        for ch in self.channels:
+            if ch["role"] == "control":
+                had = controls.get(ch["site"])
+                if had is None or (had["state"] != HEARD and ch["state"] == HEARD):
+                    controls[ch["site"]] = ch
+        out = []
+        for key in sorted(self.sites, key=lambda k: (k is None, k)):
+            ch = controls.get(key) or {}
+            out.append(
+                {
+                    **self.sites[key],
+                    "frequency_hz": ch.get("frequency_hz"),
+                    "number": ch.get("number"),
+                    "state": ch.get("state"),
+                    "last": ch.get("last") if ch.get("state") == HEARD else None,
+                    "names": sorted(self.names.get(key, ())),
+                    "named_by": sorted(k for k, near in self.names.items() if key in near),
+                }
+            )
+        return out
+
     def view(self) -> dict:
         self.channels.sort(key=lambda c: (c["frequency_hz"] is None, c["frequency_hz"] or 0))
         heard = [c for c in self.channels if c["state"] == HEARD]
         return {
             **self.facts,
-            "sites": [self.sites[k] for k in sorted(self.sites, key=str)],
-            "channels": self.channels[:MAX_CHANNELS],
+            "sites": self._sites(),
+            "channels": [
+                {**c, "given_up": True} if given_up(c) else c for c in self.channels[:MAX_CHANNELS]
+            ],
             "heard": len(heard),
             "gaps": sum(c["state"] == NOT_COVERED for c in self.channels),
             "last": max((c["last"] for c in heard), default=None),
@@ -177,7 +243,8 @@ def _tetra(rows: list[dict], looks: Looks, device_of) -> tuple[list[_Network], l
 
     for r in rows:
         main = r["frequency_hz"] if r["main_carrier"] else r["cell_hz"]
-        ch = _heard("tetra", r, "control" if r["main_carrier"] else "traffic", main, device_of)
+        role = "control" if r["main_carrier"] else "traffic"
+        ch = _heard("tetra", r, role, main, looks, device_of)
         if not r["network"]:
             others.append(ch)
             continue
@@ -208,12 +275,26 @@ def _tetra(rows: list[dict], looks: Looks, device_of) -> tuple[list[_Network], l
                 )
             load = None if n["load"] == "unknown" else n["load"]
             net.site(hz, location_area=n["location_area"], load=load)
+            if main and net is nets[r["network"]] and hz != main:
+                net.names.setdefault(main, set()).add(hz)
     return list(nets.values()), others
 
 
-def _dmr(rows: list[dict], looks: Looks, device_of) -> tuple[list[_Network], list[dict]]:
+def _number(ch: dict, number: int, place: dict | None) -> None:
+    """Note the number of a channel, and how its frequency is known."""
+    ch["number"] = number
+    if place:
+        ch["number_by"] = place["by"]
+        if "calls" in place:
+            ch["number_calls"] = place["calls"]
+
+
+def _dmr(
+    rows: list[dict], looks: Looks, device_of, plans: Mapping | None
+) -> tuple[list[_Network], list[dict]]:
     nets: dict[tuple, _Network] = {}
     others = []
+    numbers = dmr_numbers.places(rows, plans)
 
     def network(code: dict) -> _Network:
         key = (code["model"], code["net"])
@@ -223,54 +304,60 @@ def _dmr(rows: list[dict], looks: Looks, device_of) -> tuple[list[_Network], lis
     for r in rows:
         role = "control" if r["control_channel"] else "traffic"
         code = r["system"]
-        ch = _heard("dmr", r, role, code["site"] if code else None, device_of)
+        ch = _heard("dmr", r, role, code["site"] if code else None, looks, device_of)
         if code is None:
             others.append(ch)
             continue
         net = network(code)
         net.channels.append(ch)
         net.site(code["site"], heard=True)
-    plans: dict[tuple, dict[int, int]] = {}
-    for r in rows:
-        if r["system"]:
-            key = (r["system"]["model"], r["system"]["net"])
-            plans.setdefault(key, {}).update(r["plan"])
+    for key, found in numbers.items():
+        nets[key].facts["numbers"] = found.view()
+        for number, place in found.places.items():
+            if ch := nets[key].near(place["frequency_hz"]):
+                _number(ch, number, place)
     for r in rows:
         if not r["system"]:
             continue
-        net = network(r["system"])
-        plan = plans[r["system"]["model"], r["system"]["net"]]
+        net, own = network(r["system"]), r["system"]["site"]
+        found = numbers[r["system"]["model"], r["system"]["net"]]
         for number, times in r["granted"].items():
-            hz = plan.get(number)
+            hz = found.hz(number)
             ch = net.near(hz) or next((c for c in net.channels if c.get("number") == number), None)
             if ch is None:
-                site = r["system"]["site"]
-                ch = _announced("dmr", hz, "traffic", site, looks, last=r["last"])
+                ch = _announced("dmr", hz, "traffic", own, looks, last=r["last"])
                 net.channels.append(ch)
-            ch["number"] = number
+            _number(ch, number, found.places.get(number))
             ch["handed_out"] += times
-        for (model, number, site), n in r["neighbours"].items():
-            other = network({"model": model, "net": number})
-            hz = plan.get(n["channel"]) if n["channel"] else None
-            known = other.near(hz) or any(c["site"] == site for c in other.channels)
+        for (model, code, site), n in r["neighbours"].items():
+            other = network({"model": model, "net": code})
+            hz = found.hz(n["channel"])
+            known = other.near(hz) or any(
+                c["site"] == site and c["role"] == "control" for c in other.channels
+            )
             if not known:
-                more = {"number": n["channel"]} if n["channel"] else {}
-                other.channels.append(
-                    _announced("dmr", hz, "control", site, looks, last=r["last"],
-                               neighbour=True, **more)
-                )  # fmt: skip
+                ch = _announced("dmr", hz, "control", site, looks, last=r["last"], neighbour=True)
+                if n["channel"]:
+                    _number(ch, n["channel"], found.places.get(n["channel"]))
+                other.channels.append(ch)
             other.site(site, online=n["online"])
+            if other is net and site != own:
+                net.names.setdefault(own, set()).add(site)
     return list(nets.values()), others
 
 
 def build(
-    tetra: dict | None, dmr: dict | None, device_of: Callable[[str], str]
+    tetra: dict | None,
+    dmr: dict | None,
+    device_of: Callable[[str], str],
+    plans: Mapping | None = None,
 ) -> tuple[dict, Looks]:
-    """The combined view of what monitors.Heard.raw gave for both systems."""
+    """The combined view of what monitors.Heard.raw gave for both systems. `plans`: your own
+    lists of DMR channel numbers (netplan.Conf)."""
     found = {"tetra": tetra or {}, "dmr": dmr or {}}
     looks = Looks({name: raw.get("seen", []) for name, raw in found.items()}, device_of)
     nets, others = _tetra(found["tetra"].get("rows", []), looks, device_of)
-    more, rest = _dmr(found["dmr"].get("rows", []), looks, device_of)
+    more, rest = _dmr(found["dmr"].get("rows", []), looks, device_of, plans)
     views = [n.view() for n in [*nets, *more]]
     views.sort(key=lambda n: (n["system"] != "tetra", n["last"] is None, n["id"]))
     others = sorted([*others, *rest], key=lambda c: c["frequency_hz"])
@@ -282,6 +369,44 @@ def build(
         or len(others) > MAX_CHANNELS,
     }
     return view, looks
+
+
+def summary(net: dict) -> dict:
+    """How complete the view of a network is, in counts: no name, no frequency."""
+    controls = [c for c in net["channels"] if c["role"] == "control"]
+    controls = {c["site"]: c for c in sorted(controls, key=lambda c: c["state"] == HEARD)}
+    named = {s for site in net["sites"] for s in site["names"]}
+    named |= {c["site"] for c in net["channels"] if c.get("neighbour")}
+    states = [controls[s]["state"] if s in controls else NO_FREQUENCY for s in named]
+    out = {
+        "system": net["system"],
+        "sites": len(net["sites"]),
+        "sites_heard": sum(s["heard"] for s in net["sites"]),
+        "announced": {
+            "all": len(named),
+            "heard": states.count(HEARD),
+            "in_vain": states.count(COVERED),
+            "not_looked": states.count(NOT_COVERED),
+            "no_frequency": states.count(NO_FREQUENCY),
+        },
+        "channels_heard": net["heard"],
+        "handed_out": sum(bool(c["handed_out"]) for c in net["channels"]),
+        "security": len(net.get("security") or []),
+        "numbers": None,
+    }
+    if numbers := net.get("numbers"):
+        placed = [c for c in net["channels"] if c.get("number_by")]
+        by: dict[str, int] = {}
+        for c in placed:
+            by[c["number_by"][0]] = by.get(c["number_by"][0], 0) + 1
+        out["numbers"] = {
+            "named": numbers["named"],
+            "placed": numbers["placed"],
+            "confirmed": sum(c["state"] == HEARD for c in placed),
+            "disputed": len(numbers["disputed"]),
+            "by": by,
+        }
+    return out
 
 
 def _label(net: dict | None, ch: dict) -> str:
@@ -305,10 +430,19 @@ def _in_bands(ch: dict, bands: tuple[Band, ...]) -> bool:
     return not bands or any(ch["system"] in b.systems and b.low <= hz <= b.high for b in bands)
 
 
-def targets(view: dict, looks: Looks, bands: Iterable[Band] = ()) -> list[Target]:
+def given_up(ch: dict) -> bool:
+    """A neighbour out of reach, or a wrong guess: a search still passes by."""
+    guess = ch.get("neighbour") or ch.get("number_by") == ["rule"]
+    return ch["state"] == COVERED and bool(guess) and ch["looks"] >= VAIN_LOOKS
+
+
+def targets(
+    view: dict, looks: Looks, bands: Iterable[Band] = (), follow: bool = True
+) -> list[Target]:
     """What the planner should send radios to: control channels first, then the newest.
 
-    Only channels in `bands`, and traffic channels that a control channel there hands out."""
+    Channels in `bands`, and with `follow` every channel of a network that has a control
+    channel there. Without it only the traffic channels those control channels hand out."""
     bands = tuple(bands)
     found: list[tuple[int, float, Target]] = []
     every: Iterable[tuple[dict | None, dict]] = [
@@ -321,13 +455,17 @@ def targets(view: dict, looks: Looks, bands: Iterable[Band] = ()) -> list[Target
         for net, ch in known
         if net and ch["role"] == "control" and ch["state"] == HEARD and _in_bands(ch, bands)
     }
+    led = {(system, name) for system, name, _ in inside}
     for net, ch in known:
         heard = ch["state"] == HEARD
-        sent = net and ch["role"] == "traffic" and (net["system"], net["id"], ch["site"]) in inside
-        if not sent and not _in_bands(ch, bands):
+        if follow:
+            sent = net and (net["system"], net["id"]) in led
+        else:
+            sent = (
+                ch["role"] == "traffic" and net and (net["system"], net["id"], ch["site"]) in inside
+            )
+        if (not sent and not _in_bands(ch, bands)) or given_up(ch):
             continue
-        if not heard and ch.get("neighbour") and ch.get("looks", 0) >= VAIN_LOOKS:
-            continue  # a cell out of reach: a search still passes by
         kind = "control" if heard and ch["role"] == "control" else "channel"
         levels = {r["device"]: r["level_db"] for r in ch["radios"] if r["level_db"] is not None}
         target = Target(

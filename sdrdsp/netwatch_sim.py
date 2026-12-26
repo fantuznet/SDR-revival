@@ -7,8 +7,9 @@ in the slice it is tuned to, so a network has to be put together from several.
 TETRA 901-9999 has two cells. The first one's control channel names the
 other cell and sends radios to three carriers, one of them far from the rest.
 TETRA 901-8888 is encrypted. The DMR Tier III network 31 has a control channel
-that names a second site and hands out a channel 4 MHz further up, whose
-frequency it announces. Then there is an amateur repeater of its own.
+that names itself by number, names a second site and hands out a channel 4 MHz
+further up, whose frequency it announces. Then there is an amateur repeater of
+its own.
 
 901 is the shared code no country uses. Nothing is transmitted.
 """
@@ -20,7 +21,7 @@ import time
 import numpy as np
 
 from .dmr import synth as dmr_synth
-from .dmr.link import SystemCode
+from .dmr.link import ControlChannel, SystemCode
 from .netwatch import BLOCK_S, WANTED_RATE, Slice, WatchError, watch
 from .tetra import mac, mle
 from .tetra import synth as tetra_synth
@@ -55,6 +56,7 @@ def dmr_channels() -> list[dmr_synth.Channel]:
             neighbours=((six, 44),),
             plan=((206, int(GRANTED)), (44, int(SITE_6))),
             grants=(206,),
+            own_control=(ControlChannel(12, 3, True),),
         ),
         dmr_synth.Channel(GRANTED, 3, ("encrypted", "idle"), system=five, fid=0x10),
         dmr_synth.Channel(SITE_6, 4, ("control", "idle"), system=six),

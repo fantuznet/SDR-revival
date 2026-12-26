@@ -15,7 +15,8 @@ idle, slot 2 in use. The box also reads its calls as clear. That sample is
 audio after the FM detector, turned back into IQ for the test. A second
 independent decoder, [dsd-fme](https://github.com/lwvmobile/dsd-fme), reads
 the made-up Tier III control channel in CI and agrees on the channels handed
-out and how often, the channel plan, the site and its neighbours. On
+out and how often, the frequencies sent with them, the channel plan, the site, its own
+control channels and its neighbours. On
 2026-12-24 a bladeRF x115 (2.5 MS/s, gain 45 dB) recorded an **amateur
 repeater**: listed at its frequency with the published colour code,
 10.5 dB over the noise, 131 syncs in 4 s, readable share 1.0. Both slots
@@ -38,8 +39,10 @@ XPT are checked on made-up signals only.
 | Use of each slot: voice, data, control or idle | slot types and sync, with the slot number from the repeater's announcement channel (CACH) |
 | Tier III network size, network number and site, control channel or not | Short LC and the control blocks C_ALOHA and C_BCAST |
 | Channels handed out: the channel number a Tier III control channel sends radios to, and how often | channel grants (the numbers of who calls whom are stepped over) |
+| When, inside a live block: a number was handed out, and a slot of a Tier III traffic channel was in use | the same grants, and the slot types. Only for matching [numbers to frequencies](network-watch.md#dmr-channel-numbers) |
 | Neighbour sites, their channel number and whether they are connected | announcements of a Tier III control channel (C_BCAST, types Adjacent Site and Vote Now) |
-| Channel plan: the frequency behind a channel number | two-block announcements (type Chan_Freq) |
+| Channel plan: the frequency behind a channel number | two-block announcements (type Chan_Freq), and grants that carry the frequency |
+| The site's own control channels, by number | announcements of type Ann_WD_TSCC |
 | Equipment maker | feature set ID in calls and vendor control blocks |
 | Vendor trunking system: Capacity Plus, Connect Plus or XPT | opcodes of the vendor's control blocks and Short LC |
 | Encryption: clear, encrypted or mixed | privacy bit of each call's link control, and the privacy header |
@@ -97,8 +100,10 @@ The **DMR networks** panel on the Decoders page:
 * **Find channels** searches the full width of a recording and lists the
   channels and the Tier III networks they belong to.
 * The network tables name the neighbour sites a control channel announces,
-  with their frequency if the site also sent its channel plan, else with
-  the channel number. **heard** marks a site that was received itself.
+  with their frequency if it is known, else with the channel number. For channels heard
+  live the box also [works frequencies out](network-watch.md#dmr-channel-numbers); in a
+  recording it needs the site's channel plan. **heard** marks a site that was received
+  itself.
 * **Check one channel** looks at a single frequency, or at the centre of
   the recording if the field is empty.
 * **Run self-test** decodes a made-up band with six channels, one of them
@@ -161,8 +166,10 @@ the channels between them and fills this list too.
 | `system`, `control_channel` | Tier III identity as sent. Some radios show network and site one higher. |
 | `neighbours` | Sites the control channel announces: identity, `channel` (a number in the network's plan, null if not given) and `online` (connected to the network, null if not said). |
 | `channel_plan` | Channel numbers with their downlink and uplink frequency. Many networks program the plan into the radios and never send it. |
+| `own_control_channels` | The site's own control channels: `channel`, `colour_code`, and `active` (false when it was withdrawn). |
+| `granted`, `grant_times` | Channel numbers handed out and how often; and when, as `[second, number, slot]` from the start of the recording, 64 at most. |
 | `trunking` | `Capacity Plus`, `Connect Plus` or `XPT`, or null. |
-| `slots` | Bursts by use, `traffic_share` (voice and data among the bursts read) and `encryption` per slot. Slots are 1 and 2, or A and B when the numbers could not be read. |
+| `slots` | Bursts by use, `traffic_share` (voice and data among the bursts read) and `encryption` per slot. Slots are 1 and 2, or A and B when the numbers could not be read. On a Tier III channel `in_use` lists when the slot was in use, `[from, to]` in seconds, 64 stretches at most. |
 | `encryption` | `clear`, `encrypted`, `mixed`, or `unknown` if a call was heard but not its flag. Null without calls. |
 | `readable_share` | Share of the repeater's bursts that could be read. Low values mean a weak or disturbed signal. |
 | `failed_checks` | Blocks dropped because their checksum was wrong. |
