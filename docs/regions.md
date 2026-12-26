@@ -116,7 +116,7 @@ regulator's pages and the law are what count.
 | AT | Listening to, recording or passing on messages of others needs everyone's consent. Heard by accident: do not record or tell | TKG 2021, section 161 |
 | CH | Only public traffic may be listened to freely: CB, amateur radio and, as an exception, aeronautical radio. Using or passing on other traffic is an offence | OFCOM; Telecommunications Act, article 50 |
 | DE | Only messages for you, for radio amateurs, for the general public or for no particular group. Of all others neither content nor reception may be told | TDDDG, section 5 |
-| ES | The secrecy of communications is protected | Constitution, article 18.3; Ley 11/2022, article 58 |
+| ES | The secrecy of communications is protected | Constitution, article 18.3; Ley 11/2022, article 106 (15) |
 | FR | Intercepting, using or disclosing private correspondence is an offence | Code penal, article 226-15 |
 | GB | Using a radio to learn the content, sender or addressee of a message not meant for you is an offence, and so is telling others | Wireless Telegraphy Act 2006, section 48 |
 | IT | The amateur bands are free to hear. Conversations of others are protected | Codice delle comunicazioni elettroniche, article 134; Codice penale, article 617 |

@@ -1,8 +1,10 @@
 # Germany: amateur bands and visitors. Written in own words from the sources below.
 # Not here:
 # - 4 m (70 MHz): the last yearly permission (order 105/2024: class A, 70.150 to 70.210 MHz,
-#   25 W ERP) ended on 2025-12-31. The amended frequency ordinance (2026-11) only prepares
-#   a release of 70.0 to 70.5 MHz; up to 2026-12-25 the Bundesnetzagentur had not opened it.
+#   25 W ERP) ended on 2025-12-31. Anlage 1 of the AFuV has no row for 70 MHz in the copy of
+#   2026-12-26, and the Bundesnetzagentur's page names no newer order. The amended frequency
+#   ordinance (2026-11) only prepares a release of 70.0 to 70.5 MHz. In the draft of it that
+#   was read (Bundesrat 364/26) 70 to 74.2 MHz is still a military row.
 # - 6 m for class E: the same order, also ended on 2025-12-31.
 # - Everything above 250 GHz.
 # Weekend rule on 160 m: the lower weekday figures stand in `power`, the higher ones in `note`.
@@ -47,6 +49,13 @@ title = "12db.de: notices of the Bundesnetzagentur for radio amateurs"
 url = "https://www.12db.de/amateurfunk/bundesnetzagentur/"
 date = 2026-12-25
 reuse = "facts only"
+
+[[source]]
+about = "the amended frequency ordinance: 70 to 74.2 MHz, row 197 (its notes could not be read)"
+title = "Bundesrat 364/26, fifth ordinance amending the Frequenzverordnung"
+url = "https://dserver.bundestag.de/brd/2026/0364-26.pdf"
+date = 2026-09-25
+reuse = "public legal act"
 
 [[source]]
 about = "visitors with a full licence"

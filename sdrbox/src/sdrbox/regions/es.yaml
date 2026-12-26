@@ -2,9 +2,10 @@
 # Notes are a summary to point you to the rules, not legal advice; the
 # regulator's pages and the law are what count.
 # Sources: Constitution article 18.3 and Ley 11/2022 General de Telecomunicaciones
-# article 58 (secrecy of communications). The law before it, Ley 9/2014 article 76,
-# listed intercepting telecommunications not meant for the general public as a very
-# serious infringement; the matching article of the 2022 law was not checked.
+# article 106, paragraph 15: intercepting telecommunications not meant for the
+# general public, and telling others what was in them, is a very serious
+# infringement (read at https://www.iberley.es/legislacion/articulo-106-general-telecomunicaciones).
+# Article 58 is about the duties of the operators.
 # Visitors: sdrdsp/countries/data/es.toml.
 code: ES
 name: Spain

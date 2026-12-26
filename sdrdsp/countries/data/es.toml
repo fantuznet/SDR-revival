@@ -12,6 +12,8 @@
 #   (-39 dBW EIRP) that nothing useful is left.
 # - 81 to 81.5, 122.25 to 123, 134 to 141 and 241 to 250 GHz: no official Spanish text with
 #   their status was read.
+# The Spanish notes of the 2026 table (UN-122 for 23 cm, UN-132 for 70 MHz) are still to be compared with this file: the
+# text offered for reading ends before them. What is here is the narrower of the texts that were read.
 # One class exists since 2006. There is no Spanish novice licence.
 # Visitors with a CEPT novice licence have no automatic right: they need a temporary
 # authorisation from the ministry (up to 90 days), so there is no [[visitor]] entry for them.
@@ -37,7 +39,7 @@ date = 2015-07-09
 reuse = "public legal act"
 
 [[source]]
-about = "frequency table in force; only its front part and radio regulation notes could be read"
+about = "frequency table in force since 2026-07-18; only its front part and the radio regulation notes 5.67A, 5.80A, 5.133B and 5.166A to 5.166C could be read, not the Spanish UN notes"
 title = "Orden TDF/732/2026, Cuadro Nacional de Atribución de Frecuencias (CNAF)"
 url = "https://www.boe.es/buscar/pdf/2026/BOE-A-2026-15661-consolidado.pdf"
 date = 2026-07-17
