@@ -705,7 +705,7 @@ def create_app(
     # server decodes %2F before it looks for a route.
     @app.get("/api/stations/{name:path}/log")
     def station_log(name: str, lines: int = 200):
-        if name not in manager.config.stations:
+        if manager.station(name) is None:
             raise HTTPException(404, f"unknown station {name!r}")
         job = manager.supervisor.get(name)
         tail = list(job.log)[-max(1, min(lines, 1000)) :] if job else []

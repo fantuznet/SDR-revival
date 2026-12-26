@@ -79,6 +79,11 @@ stations:
   meteor-iq:
     {device: airspy, run: sdrdsp, command: record, freq: 137.9M, rate: 2.5M, channel: 200k,
      seconds: 900, autostart: false}
+  # Amateur satellites and the ISS: the amateur-satellites schedule below tunes this
+  # station for each pass, to what that satellite sends.
+  amsat:
+    {device: airspy, run: sdrdsp, command: record, freq: 437.5M, rate: 2.5M, channel: 125k,
+     autostart: false}
   explore: {device: hackrf, run: free}
 
 openwebrx:
@@ -174,6 +179,9 @@ satellites:
   cache_dir: /var/lib/sdrbox/tle
   max_age: 12h
   # tle_file: /etc/sdrbox/weather.tle
+  # amsat_reports: false     do not ask status.amsat.org which satellites were heard
+  # add: [{name: MYSAT, norad: 99999, downlinks: [{freq: 437.1M, modes: [fsk]}]}]
+  # skip: [CO-57]            of the list of amateur satellites
 
 # React to decodes (docs/maintenance.md, "Rules"): send an alert through an
 # alerts: section, or start a station for a while. The Overview's Automation
@@ -199,6 +207,17 @@ schedules:
     satellites: [METEOR-M2-3, METEOR-M2-4]
     min_elevation: 20
     priority: 10
+  # Amateur satellites and the ISS: pictures, packets and Morse beacons, decoded after
+  # each pass (docs/amateur-satellites.md). About 30 satellites pass a hundred times a
+  # day; the 12 most promising passes of any 24 hours are recorded, some 2 hours in
+  # which the Airspy does nothing else. The Decoders page lists them with the reasons.
+  amateur-satellites:
+    station: amsat
+    satellites: amateur
+    min_elevation: 20
+    per_day: 12
+    priority: 5
+    enabled: false          # true starts it
   # Weekday evenings: the NESDR leaves ISM for the airband in OpenWebRX+.
   evening-airband:
     station: airband

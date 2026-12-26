@@ -43,7 +43,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-from . import __version__
+from . import __version__, oscompat
 from .paths import native
 from .units import format_hz
 
@@ -301,7 +301,8 @@ class Reporter:
         manager.subscribe("health", self._health)
 
     def _message(self, station: str, received: float, data: dict) -> None:
-        self.counts.add(station)
+        if data.get("event") != "recording":  # it began or ended: nothing was decoded
+            self.counts.add(station)
 
     def _health(self, results: list[dict]) -> None:
         # What this box says about others (Fleet.health) stays here: two boxes
@@ -438,6 +439,7 @@ class Reporter:
             "format": FORMAT,
             "host": clip(socket.gethostname(), 80),
             "version": __version__,
+            "windows": oscompat.WINDOWS,  # there the commands need no sudo
             "started": self.started,
             "board": self.board,
             "system": self._host(),

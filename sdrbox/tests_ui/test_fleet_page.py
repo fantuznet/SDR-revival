@@ -293,6 +293,24 @@ def test_the_name_of_a_box_is_only_text_in_the_message_log(open_fleet, fleet_ser
     )
 
 
+def test_windows_needs_no_sudo(open_fleet):
+    """The commands on the page are the ones that work on that computer."""
+    page = open_fleet()
+
+    def all_windows(route):
+        found = route.fetch().json()
+        for box in found["boxes"]:
+            box["report"] = {**(box["report"] or {}), "windows": True} if box["report"] else None
+        route.fulfill(json=found)
+
+    expect(page.locator("#p-fleet-add")).to_contain_text("On this box: sudo sdrbox fleet join")
+    page.route("**/api/fleet", all_windows)
+    page.goto(page.url)
+    expect(page.locator("#p-fleet-add")).to_contain_text("On this box:")
+    expect(page.locator(".fl-sudo:visible")).to_have_count(0)
+    assert page.locator("#fl-boxes [title*=sudo], #fl-stations [title*=sudo]").count() == 0
+
+
 @pytest.mark.parametrize("scheme", ["light", "dark"])
 def test_a_phone_shows_everything_without_scrolling_sideways(open_fleet, scheme):
     page = open_fleet(viewport={"width": 360, "height": 740}, color_scheme=scheme)

@@ -513,6 +513,7 @@ def _tx_summary(args, freq):
             max_seconds=args.max_seconds,
             abroad_as=args.abroad_as,
             clock_ppm=args.clock_ppm,
+            amp=args.allow_amp,
         )
     except (PlanError, TxNotAllowed) as exc:
         if args.check:
@@ -664,7 +665,7 @@ def _transmit(args, spec, tb, bb, plan, gain, soapy, began):
 def cmd_tx_bands(args):
     from .bands import GpsElsewhere, bands_file, load_tx_bands
     from .countries.report import channels_near, limits_json
-    from .txplan import DEFAULT_LO_OFFSET, OFFSET_FRACTION, occupied_bw
+    from .txplan import AMP_FROM, DEFAULT_LO_OFFSET, OFFSET_FRACTION, occupied_bw
 
     try:
         loaded = load_tx_bands()
@@ -681,6 +682,7 @@ def cmd_tx_bands(args):
         "offset_fraction": OFFSET_FRACTION,
         "occupied_bw": {m: occupied_bw(m) for m in ("cw", "nbfm", "aprs")},
         "ppm": {k: d.tx_ppm for k, d in DEVICES.items() if d.tx},  # not for playback
+        "amp_from": AMP_FROM,  # Hz: no amplifier below
     }
     out = {
         "bands": bands,
@@ -701,6 +703,12 @@ def cmd_reduce(args):
     from . import narrow
 
     narrow.main(args)
+
+
+def cmd_downlink(args):
+    from . import downlink
+
+    downlink.main(args)
 
 
 def cmd_country(args):
@@ -863,6 +871,26 @@ def build_parser() -> argparse.ArgumentParser:
     small.add_argument("--json", action="store_true")
     small.set_defaults(fn=cmd_reduce)
 
+    sat = sub.add_parser(
+        "downlink",
+        help="pictures, packets and Morse beacons of an amateur satellite in a recorded pass",
+    )
+    sat.add_argument("recording", help="a .sigmf-meta file")
+    sat.add_argument("out", help="folder for the pictures and packets")
+    sat.add_argument("--freq", type=parse_hz, help="the transmitter, e.g. 437.625M")
+    sat.add_argument(
+        "--mode", metavar="LIST", help="sstv, afsk, fsk, cw, separated by commas (default: all)"
+    )
+    sat.add_argument("--baud", type=parse_hz, default=9600, help="of fsk packets (default 9600)")
+    sat.add_argument(
+        "--plan", metavar="FILE", help="transmitters and Doppler shift, as sdrbox writes them"
+    )
+    sat.add_argument(
+        "--keep-channel", action="store_true", help="keep the 48 kS/s recording of the channel"
+    )
+    sat.add_argument("--json", action="store_true")
+    sat.set_defaults(fn=cmd_downlink)
+
     iq = sub.add_parser("iq", help="stream a slice of the band as ci16_le IQ to a decoder (fd:3)")
     hw(iq)
     iq.add_argument("--channel", required=True, help="output sample rate (slice width), e.g. 288k")
@@ -1006,7 +1034,9 @@ def build_parser() -> argparse.ArgumentParser:
         type=float,
         help="TX gain (HackRF VGA 0-47; bladeRF -35..25); default lowest useful",
     )
-    tx.add_argument("--allow-amp", action="store_true", help="HackRF: TX amp on (about 11 dB)")
+    tx.add_argument(
+        "--allow-amp", action="store_true", help="HackRF: TX amp on (about 11 dB), from 100 MHz up"
+    )
     tx.add_argument("--rate", default="2M")
     tx.add_argument(
         "--lo-offset",

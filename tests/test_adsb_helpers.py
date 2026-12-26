@@ -1,0 +1,71 @@
+"""Aircraft read by helper processes: the same as by one alone, and nothing is left behind."""
+
+import subprocess
+import sys
+
+import numpy as np
+import pytest
+from test_adsb import POSITIONS, signal
+
+from sdrdsp import adsb, helpers
+
+RATE = 2_400_000
+
+
+@pytest.fixture(scope="module")
+def blocks():
+    iq = signal(POSITIONS, seconds=2, snr_db=12)
+    return np.split(iq, 20)
+
+
+def decode(blocks, using=None, each=None):
+    docs, sky = [], adsb.Sky()
+
+    def on_second(doc):
+        docs.append(doc)
+        if each:
+            each()
+
+    adsb.run(blocks, RATE, sky, on_second, lambda: 0.0, False, using)
+    return docs, sky.messages
+
+
+def test_helpers_read_the_same_in_the_same_order(blocks):
+    alone = decode(blocks)
+    assert alone[1] > 30 and len(alone[0]) == 3
+    with helpers.Helpers(2) as two:
+        assert decode(blocks, two) == alone
+        processes = [*two._free, *two._busy]
+        assert len(processes) == 2 and all(p.poll() is None for p in processes)
+    assert all(p.returncode == 0 for p in processes)
+
+
+def test_it_goes_on_alone_when_a_helper_ends(blocks, capfd):
+    alone = decode(blocks)
+    with helpers.Helpers(2) as two:
+        docs, messages = decode(blocks, two, each=lambda: [p.kill() for p in two._free])
+    assert messages == alone[1] and docs[-1] == alone[0][-1]
+    assert "goes on with one core" in capfd.readouterr().err
+
+
+def test_without_helpers_it_reads_alone(monkeypatch, capsys):
+    monkeypatch.setattr(helpers.os, "cpu_count", lambda: 2)
+    assert helpers.for_this_computer() is None
+    monkeypatch.setattr(helpers.os, "cpu_count", lambda: 8)
+    monkeypatch.setattr(helpers.sys, "executable", "no-such-python")
+    assert helpers.for_this_computer() is None
+    assert "reads on one core" in capsys.readouterr().err
+
+
+def test_helpers_end_with_the_process_that_started_them():
+    code = (
+        "import time; from sdrdsp import helpers; two = helpers.Helpers(2);"
+        "print('ready', flush=True); time.sleep(60)"
+    )
+    root = str(helpers.Path(helpers.__file__).parents[1])
+    pipes = {"stdout": subprocess.PIPE, "stderr": subprocess.PIPE}
+    first = subprocess.Popen([sys.executable, "-c", code], cwd=root, **pipes)
+    assert first.stdout.readline().split() == [b"ready"]
+    first.kill()  # it cannot tell them
+    # The helpers have its error output too, so that ends when all of them did.
+    first.communicate(timeout=20)

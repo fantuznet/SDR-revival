@@ -1,9 +1,10 @@
-// Satellite pictures panel: the weather satellite passes that were recorded and
-// decoded afterwards (satpictures.py), how many frames each gave, and its pictures.
+// Satellite pictures panel: the passes of weather and amateur satellites that were
+// recorded and decoded afterwards (satpictures.py, satsignals.py), and what each gave:
+// pictures, packets, Morse texts.
 (() => {
   const {api, when} = sdrbox;
   const box = document.createElement("div");
-  box.innerHTML = `<h2>Satellite pictures <span class="sub">weather satellite passes, decoded after the recording</span></h2>
+  box.innerHTML = `<h2>Satellite pictures <span class="sub">passes of weather and amateur satellites, decoded after the recording</span></h2>
     <div class="card" id="sp-card" style="overflow-wrap:anywhere">
       <div class="muted small" id="sp-info"></div>
       <div class="small" id="sp-now" role="status"></div>
@@ -15,6 +16,8 @@
           <select id="sp-pick" aria-label="Picture of this pass" style="flex:0 1 320px"></select>
           <a id="sp-full" target="_blank" rel="noopener">Full size</a>
         </div>
+        <div id="sp-heard" class="muted small"></div>
+        <table id="sp-texts" class="small" aria-label="What the satellite sent"></table>
         <a id="sp-link" target="_blank" rel="noopener"><img id="sp-img" alt="" style="display:block;max-width:100%;max-height:560px;margin-top:8px"></a>
       </div>
     </div>`;
@@ -26,9 +29,22 @@
   const name = (p) => p.satellite || p.how.pipeline;
   const url = (p, i) => `/api/satpictures/${p.id}/${i}`;
 
+  const some = (n, one) => `${n} ${one}${n === 1 ? "" : "s"}`;
+  const mhz = (f) => `${(f / 1e6).toFixed(4)} MHz`;
+  const sent = (p) => p.kind === "signals";  // an amateur satellite
+  const texts = (p) => (p.beacons || []).length + (p.texts || []).length;
+  const open = (p) => p.pictures.length || (sent(p) && p.heard && (p.downlinks || []).length);
+
   function result(p) {
-    if (STEP[p.state]) return STEP[p.state];
+    if (STEP[p.state]) return sent(p) && p.state === "decoding" ? "being decoded" : STEP[p.state];
     if (p.state === "failed") return p.error || "failed";
+    if (sent(p)) {
+      const got = [[p.pictures.length, "picture"], [p.packets, "packet"], [(p.beacons || []).length, "Morse text"],
+        [p.telemetry, "frame"]].filter(([n]) => n).map(([n, one]) => some(n, one) + (one === "frame" ? " from gr-satellites" : ""));
+      if (got.length) return got.join(", ");
+      if (!p.heard) return "no signal";
+      return `signal for ${Math.round(Math.max(...p.downlinks.map((d) => d.signal_s)))} s, nothing decoded${p.needs_gr ? ": only gr-satellites reads it" : ""}`;
+    }
     const n = p.frames == null ? "" : `, ${p.frames} frame${p.frames === 1 ? "" : "s"}`;
     if (p.state === "empty") return `no picture${n}: the signal was probably too weak`;
     return `${p.pictures.length} picture${p.pictures.length === 1 ? "" : "s"}${n}`;
@@ -45,7 +61,16 @@
     $("view").hidden = false;
     $("title").textContent = `${name(p)}, ${when(p.time)}`;
     $("pick").replaceChildren(...p.pictures.map((x, i) => new Option(`${x.title} (${x.width} × ${x.height})`, i)));
-    pick();
+    for (const id of ["pick", "full", "link"]) $(id).hidden = !p.pictures.length;
+    const heard = (p.downlinks || []).filter((d) => d.peak_db != null).map((d) =>
+      `${mhz(d.freq)}: signal for ${Math.round(d.signal_s)} s, up to ${Math.round(d.peak_db)} dB over the noise, ${d.offset_hz > 0 ? "+" : ""}${d.offset_hz} Hz from its frequency.`);
+    const from = (p.senders || []).map(([who, n]) => `${who} ${n}`).join(", ");
+    $("heard").textContent = heard.join(" ") + (from ? ` Packets from ${from}.` : "");
+    const rows = [...(p.beacons || []).map((b) => [b.at, `Morse, ${Math.round(b.wpm)} words a minute`, b.text]),
+      ...(p.texts || []).map((t) => [t.at, `packet from ${t.src}`, t.text])];
+    rows.sort((a, b) => String(a[0]).localeCompare(String(b[0])));
+    sdrbox.table($("texts"), ["Time", "Kind", "Text"], rows.map(([at, kind, text]) => [at ? when(at, {seconds: true}) : "", kind, text]));
+    if (p.pictures.length) pick();
   }
   // SatDump's first line is the first one received. A satellite on its way north
   // sends the south first, so its picture is turned to have the north on top.
@@ -65,7 +90,7 @@
   }
   async function pick() {
     const p = state.passes.find((x) => x.id === shown), i = +$("pick").value;
-    if (!p) return;
+    if (!p || !p.pictures[i]) return;
     const mine = ++asked;
     let src = url(p, i);
     if (p.northbound) src = await northUp(src).catch(() => src);  // then as SatDump wrote it
@@ -92,22 +117,21 @@
   function render(res) {
     state = res;
     const said = [];
-    if (!res.satdump) said.push("SatDump is not on this computer: install it with sudo sdrbox extras install more-decoders.");
+    if (!res.satdump) said.push("Weather satellites need SatDump, which is not on this computer: sudo sdrbox extras install more-decoders.");
     said.push(res.schedules.length ? `Each pass of ${res.schedules.join(", ")} is decoded by itself when it is over.`
-      : "No schedule records a weather satellite yet. The example stations file has one, meteor-passes.");
+      : "No schedule records a satellite yet. The example stations file has two, meteor-passes and amateur-satellites.");
     $("info").textContent = said.join(" ");
     const now = res.passes.find((p) => p.id === res.active);
     $("now").textContent = now ? `${name(now)}, ${when(now.time)}: ${result(now)}.` : "";
     sdrbox.table($("list"), ["Pass", "Satellite", "Highest", "Result"], res.passes.map((p) => {
       const label = `${name(p)}, ${when(p.time)}`, acts = [];
       const add = (...x) => acts.push(" ", button(...x));
-      if (p.pictures.length && !STEP[p.state]) add("Show", `Show the pictures of ${label}`, () => show(p));
-      if (["failed", "empty"].includes(p.state)) add("Decode again", `Decode ${label} again`, (b) => again(p, b));
+      if (open(p) && !STEP[p.state]) add("Show", `Show ${sent(p) ? "what came from" : "the pictures of"} ${label}`, () => show(p));
+      if (p.state === "failed" || (p.state === "empty" && !(sent(p) && p.drop === false && p.saved))) add("Decode again", `Decode ${label} again`, (b) => again(p, b));
       return [when(p.time), name(p), p.max_elevation == null ? "" : `${Math.round(p.max_elevation)}°`, [result(p), ...acts]];
     }));
-    const open = res.passes.find((p) => p.id === shown && p.pictures.length);
-    if (!open) {
-      const first = res.passes.find((p) => p.pictures.length);
+    if (!res.passes.some((p) => p.id === shown && open(p))) {
+      const first = res.passes.find((p) => p.pictures.length) || res.passes.find((p) => open(p) && texts(p));
       $("view").hidden = !first;
       if (first) show(first);
     }

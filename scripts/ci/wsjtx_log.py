@@ -38,9 +38,10 @@ RATE = 12_000
 WAIT_S = 60.0  # for a window or for one recording to be decoded
 PERIOD_S = {"FT8": 15.0, "FT4": 7.5}
 QUIET_S = 4.0  # it decodes a recording in three rounds
-CLOSE_S = 20.0  # to end by itself
+CLOSE_S = 20.0  # for the program or a window to close
 MAGIC = 0xADBCCBDA  # of WSJT-X's UDP messages
 MAIN_WINDOW = "WSJT-X +v[0-9]"  # the main window's title
+OPEN_WINDOW = "^Open File$"
 
 # (message, dB, the station and square it puts on the map)
 FT8 = [
@@ -253,8 +254,10 @@ class Wsjtx:
         return ""
 
     def press(self, window: str, key: str) -> None:
+        # A real key press: xdotool's --window sends a message to the window instead, and
+        # after a Ctrl+O like that the next "o" of a real press was lost from the file name.
         self.xdotool("windowfocus", "--sync", window)
-        self.xdotool("key", "--window", window, key)
+        self.xdotool("key", key)
 
     def decodes(self) -> list[str]:
         """What it says it decoded, until its decoder has been quiet for some seconds."""
@@ -278,10 +281,15 @@ class Wsjtx:
 
     def open(self, recordings: list[Path]) -> list[str]:
         self.press(self.window, "ctrl+o")
-        dialog = self.find("^Open File$")
+        dialog = self.find(OPEN_WINDOW)
         self.xdotool("windowfocus", "--sync", dialog)
         self.xdotool("type", "--delay", "10", str(recordings[0]))
         self.press(dialog, "Return")
+        until = time.monotonic() + CLOSE_S
+        while self.xdotool("search", "--onlyvisible", "--name", OPEN_WINDOW):
+            if time.monotonic() > until:
+                fail(f"WSJT-X did not take the file name {recordings[0]}")
+            time.sleep(0.3)
         out = self.decodes()
         for _ in recordings[1:]:
             self.press(self.window, "F6")  # Open next in directory

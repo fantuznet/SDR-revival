@@ -1,3 +1,4 @@
+import json
 import os
 import sys
 import tempfile
@@ -33,3 +34,27 @@ def wait_for(cond, timeout=5.0, step=0.02):
             return True
         time.sleep(step)
     return False
+
+
+def orbit_elements(name: str, number: int, k: int, epoch) -> dict:
+    """Made-up elements (OMM JSON) of a satellite 600 km up, the k-th of many."""
+    return {
+        "OBJECT_NAME": name, "OBJECT_ID": "2023-001A", "NORAD_CAT_ID": number,
+        "EPOCH": epoch.strftime("%Y-%m-%dT%H:%M:%S.000000"), "MEAN_MOTION": 15.0,
+        "ECCENTRICITY": 0.001, "INCLINATION": 97.5, "RA_OF_ASC_NODE": k * 47.0 % 360,
+        "ARG_OF_PERICENTER": 90.0, "MEAN_ANOMALY": k * 83.0 % 360, "BSTAR": 0.0001,
+        "MEAN_MOTION_DOT": 0.0, "MEAN_MOTION_DDOT": 0.0, "EPHEMERIS_TYPE": 0,
+        "CLASSIFICATION_TYPE": "U", "ELEMENT_SET_NO": 999, "REV_AT_EPOCH": 1,
+    }  # fmt: skip
+
+
+def amateur_sky(path, epoch):
+    """An element file with every satellite of the built-in list, on made-up orbits."""
+    from sdrbox import satcatalog
+
+    rows = [
+        orbit_elements(s.name, s.norad, k, epoch)
+        for k, s in enumerate(satcatalog.builtin().satellites)
+    ]
+    path.write_text(json.dumps(rows))
+    return path

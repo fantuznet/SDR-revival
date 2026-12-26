@@ -4,6 +4,7 @@ streamed as JSON lines for the dashboard's live spectrum and waterfall.
     python3 -m sdrdsp spectrum --simulate --freq 433.92M --rate 2.4M
     python3 -m sdrdsp spectrum --source file:rec.sigmf-meta --loop
     python3 -m sdrdsp spectrum --source rtlsdr:serial=00000001 --freq 144.8M --rate 2.4M
+    python3 -m sdrdsp spectrum --source rtlsdr --freq 145.75M --near 145.5M:100k
 
 The first line describes the stream, each further line is one row:
 
@@ -31,6 +32,20 @@ samples, and after a first loss "lost_s", the seconds of signal that never
 came, and "lost_first_t" and "lost_last_t", when, on the clock of "t". No
 transform goes across a gap: its frame starts again behind it.
 
+--near FREQ:SPAN is for a signal meter. A picture of the band needs a glance
+ten times a second: a few FFTs, a few per cent of the signal. A meter wants
+all of it, or it misses short pulses and jumps about on weak signals. So with
+--near a row averages every sample, up to 3 million a second, and instead of
+the picture ("min_db", "max_db", "data") it has
+
+    "near"        "hz" and "step" (Hz of the first bin and between two), then for
+                  each bin of the span its level in 1/100 dB: "mean" over the row,
+                  "peak" in the strongest 8 ms of it, which finds short pulses
+    "noise"       the median bin outside the span (dBFS), "noise_peak" for "peak"
+    "full_scale"  the share of samples at the edge of the converter's range:
+                  more than a few in a thousand and the levels are too low
+    "at"          when the middle of the samples came, on the clock of "t"
+
 A recording plays at its own speed (one row every 1/fps seconds of samples),
 so it looks like the live band it was taken from. Only numpy is needed for
 --simulate and recordings; a radio needs SoapySDR's Python module
@@ -56,6 +71,12 @@ MIN_BINS = 64
 MAX_FPS = 30.0
 # How fast the colour range follows the band: about 3 s at 10 rows/s.
 RANGE_ALPHA = 0.03
+# --near: samples a second that are transformed (an RTL-SDR's 2.4 million are all
+# of them), and how long a pulse has to be to show its full level.
+NEAR_RATE = 3e6
+NEAR_SLICE_S = 0.008
+NEAR_MIN_BINS = 4
+FULL_SCALE = 0.97  # an 8-bit stick ends at 127/128
 
 
 class SpectrumError(ValueError):
@@ -357,9 +378,7 @@ def rows(
                 k: round(v, 2) if values["peak_dbfs"] > -199 else None for k, v in values.items()
             }
         if loss is not None:
-            reading.update(loss.counts())
-            if loss.any:
-                reading.update(lost_first_t=round(loss.first, 1), lost_last_t=round(loss.last, 1))
+            reading.update(_lost(loss))
         lo, hi = ranger.update(db)
         yield {
             "type": "row",
@@ -383,16 +402,23 @@ def stream(
     clock: Callable[[], float] = time.monotonic,
     sleep: Callable[[float], None] = time.sleep,
     loss: streamloss.Loss | None = None,
+    near: Near | None = None,
+    delay: float = 0.0,
 ) -> int:
     """Write the header and rows; at most one row per 1/fps seconds when pace.
     loss: what the radio behind the source loses, None without a radio.
+    near, delay: the rows of a signal meter instead (near_rows).
     Returns the number of rows written."""
     write(json.dumps({"type": "start", **header}))
     n = 0
     start = clock()
     reason = "end of recording"
     teller = streamloss.Teller(loss) if loss is not None else None
-    for row in rows(source, bins, average, rate=header.get("sample_rate"), loss=loss):
+    if near is not None:
+        made = near_rows(source, near, delay, loss)
+    else:
+        made = rows(source, bins, average, rate=header.get("sample_rate"), loss=loss)
+    for row in made:
         if pace:
             due = start + n / fps
             wait = due - clock()
@@ -409,6 +435,82 @@ def stream(
     return n
 
 
+class Near:
+    """Rows for a signal meter: the levels around one frequency, from every
+    sample of the row instead of a glance at it."""
+
+    def __init__(self, center: float, rate: float, bins: int, freq: float, span: float):
+        self.rate, self.bins = rate, bins
+        step = rate / bins
+        first = center - bins // 2 * step  # frequency of bin 0, shifted
+        lo = round((freq - span / 2 - first) / step)
+        hi = round((freq + span / 2 - first) / step)
+        if lo < 0 or hi >= bins:
+            raise SpectrumError("--near: the span reaches beyond what the radio receives")
+        if hi - lo + 1 < NEAR_MIN_BINS:
+            raise SpectrumError(f"--near: span below {NEAR_MIN_BINS * step:.0f} Hz")
+        self.inside = slice(lo, hi + 1)
+        self.rest = np.r_[0:lo, hi + 1 : bins]
+        if len(self.rest) < bins // 4:
+            raise SpectrumError("--near: the span leaves too little beside it for the noise")
+        self.first, self.step = first + lo * step, step
+        self.win = np.hanning(bins).astype(np.float32)
+        self.scale = float(np.sum(self.win) ** 2)
+        self.group = max(1, round(NEAR_SLICE_S * rate / bins))  # FFTs in a slice
+
+    @staticmethod
+    def frames(rate: float, fps: float, bins: int) -> int:
+        """FFTs a row that use every sample, up to NEAR_RATE."""
+        return max(1, int(min(rate, NEAR_RATE) / fps) // bins)
+
+    def row(self, iq: np.ndarray) -> dict:
+        frames = len(iq) // self.bins
+        iq = iq[: frames * self.bins]
+        power = np.abs(np.fft.fft(iq.reshape(frames, self.bins) * self.win, axis=1)) ** 2
+        power = np.fft.fftshift(power, axes=1) / self.scale
+        starts = np.arange(0, frames - self.group + 1, self.group) if frames > self.group else [0]
+        slices = np.add.reduceat(power[: len(starts) * self.group], starts, axis=0)
+        peak = slices.max(axis=0) / min(self.group, frames)
+        mean = power.mean(axis=0)
+
+        def db(x):
+            return 10 * np.log10(x + 1e-20)
+
+        def cents(x):
+            return np.rint(100 * db(x[self.inside])).astype(int).tolist()
+
+        flat = iq.view(iq.real.dtype)
+        return {
+            "peak_dbfs": round(float(db(mean.max())), 2),
+            "near": {"hz": round(self.first, 1), "step": round(self.step, 4),
+                     "mean": cents(mean), "peak": cents(peak)},
+            "noise": round(float(np.median(db(mean[self.rest]))), 2),
+            "noise_peak": round(float(np.median(db(peak[self.rest]))), 2),
+            "full_scale": round(float(np.mean(np.abs(flat) >= FULL_SCALE)), 5),
+        }  # fmt: skip
+
+
+def near_rows(
+    source: Iterator, near: Near, delay: float, loss: streamloss.Loss | None = None
+) -> Iterator[dict]:
+    """delay: from a row's "t" to the middle of its samples (s)."""
+    for t, iq in source:
+        yield {
+            "type": "row",
+            **near.row(iq),
+            **(_lost(loss) if loss is not None else {}),
+            "t": round(float(t), 3),
+            "at": round(float(t) + delay, 3),
+        }
+
+
+def _lost(loss: streamloss.Loss) -> dict:
+    out = dict(loss.counts())
+    if loss.any:
+        out.update(lost_first_t=round(loss.first, 1), lost_last_t=round(loss.last, 1))
+    return out
+
+
 def _settings(pairs) -> list[tuple[str, str]]:
     out = []
     for p in pairs or []:
@@ -419,19 +521,42 @@ def _settings(pairs) -> list[tuple[str, str]]:
     return out
 
 
+def parse_near(text: str) -> tuple[float, float]:
+    freq, sep, span = text.partition(":")
+    try:
+        out = parse_freq(freq), parse_freq(span)
+    except ValueError as exc:
+        raise SpectrumError(f"--near: {exc}") from None
+    if not sep or not (math.isfinite(out[0]) and math.isfinite(out[1]) and out[1] > 0):
+        raise SpectrumError("--near: FREQ:SPAN, for example 145.5M:100k")
+    return out
+
+
 def open_stream(args) -> tuple[Iterator, dict, streamloss.Loss | None]:
     """(source, header line, what a radio loses): None without a radio."""
     bins = args.bins
-    n = bins * args.average
+    near = parse_near(args.near) if args.near else None
+
+    def samples(rate: float) -> int:
+        """Samples of one row. The made-up band is slow to make: a few FFTs do."""
+        if near is None:
+            return bins * args.average
+        if not math.isfinite(rate) or rate <= 0:
+            raise SpectrumError("sample rate must be positive and finite")
+        frames = Near.frames(rate, args.fps, bins)
+        return bins * (min(frames, 16) if args.simulate else frames)
+
     loss = None
     if args.simulate:
         freq = parse_freq(args.freq) if args.freq else 100e6
         rate = parse_freq(args.rate) if args.rate else 2.4e6
+        n = samples(rate)
         src = simulated(freq, rate, n, args.fps)
         kind = "simulated"
     elif args.source and args.source.startswith("file:"):
         base = args.source[len("file:") :]
         freq, rate = recording_info(base)
+        n = samples(rate)
         src = recording(base, n, args.fps, args.loop)
         kind = "recording"
     elif args.source:
@@ -453,6 +578,7 @@ def open_stream(args) -> tuple[Iterator, dict, streamloss.Loss | None]:
         except ValueError as exc:
             raise SpectrumError(str(exc)) from None
         loss = streamloss.Loss(rate)
+        n = samples(rate)
         src = radio(
             args.source, freq + up, rate, args.gain, n, args.fps, settings, args.ppm, loss, bins
         )
@@ -466,7 +592,7 @@ def open_stream(args) -> tuple[Iterator, dict, streamloss.Loss | None]:
         "sample_rate": rate,
         "bins": bins,
         "fps": args.fps,
-        "average": args.average,
+        "average": n // bins,
         "source": kind,
         "units": "dBFS",
         "window": "hann",
@@ -474,7 +600,7 @@ def open_stream(args) -> tuple[Iterator, dict, streamloss.Loss | None]:
     }
     if n * args.fps > rate:
         header["warning"] = (
-            f"{args.average} × {bins} samples take {n / rate:.3f} s per row. "
+            f"{n // bins} × {bins} samples take {n / rate:.3f} s per row. "
             f"A live radio can supply at most {rate / n:.2f} rows/s. "
             "Reduce FFT size or averaging."
         )
@@ -494,7 +620,17 @@ def cmd_spectrum(args) -> None:
     args.average = max(1, min(int(args.average), 64))
     try:
         src, header, loss = open_stream(args)
-        stream(src, header, args.bins, args.fps, args.average, _out, args.frames, loss=loss)
+        near, delay = None, 0.0
+        if args.near:
+            rate = header["sample_rate"]
+            near = Near(header["frequency"], rate, args.bins, *parse_near(args.near))
+            # A radio's row is read before its time is taken, others start at it.
+            half = header["average"] * args.bins / rate / 2
+            delay = half - max(1 / args.fps, 2 * half) if header["source"] == "radio" else half
+        stream(
+            src, header, args.bins, args.fps, args.average, _out, args.frames,
+            loss=loss, near=near, delay=delay,
+        )  # fmt: skip
     except SpectrumError as exc:
         _out(json.dumps({"type": "error", "error": str(exc)}))
         raise SystemExit(f"sdrdsp: {exc}") from None
@@ -520,6 +656,11 @@ def add_parser(sub) -> None:
     p.add_argument("--bins", type=int, default=1024, help="FFT size, a power of two")
     p.add_argument("--fps", type=float, default=10.0, help="rows per second")
     p.add_argument("--average", type=int, default=4, help="FFTs averaged per row")
+    p.add_argument(
+        "--near",
+        metavar="FREQ:SPAN",
+        help="for a signal meter: the levels around FREQ from all samples, e.g. 145.5M:100k",
+    )
     p.add_argument("--loop", action="store_true", help="start a recording again at its end")
     p.add_argument("--frames", type=int, help="stop after this many rows")
     p.set_defaults(fn=cmd_spectrum)

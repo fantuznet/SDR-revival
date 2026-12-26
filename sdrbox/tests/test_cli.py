@@ -3,6 +3,8 @@ import os
 
 from sdrbox.cli import main
 
+from sdrbox import config as cfg
+
 
 def run(*argv):
     out = io.StringIO()
@@ -18,7 +20,7 @@ def test_devices_demo():
 
 def test_check(example_config_path):
     code, text = run("--config", str(example_config_path), "check")
-    assert code == 0 and "6 devices, 15 stations" in text
+    assert code == 0 and "6 devices, 16 stations" in text
 
 
 def test_check_bad(tmp_path):
@@ -52,3 +54,17 @@ def test_jobs_are_told_the_stations_file(example_config_path, tmp_path, monkeypa
     monkeypatch.chdir(example_config_path.parent)
     run("--config", example_config_path.name, "check")
     assert os.environ["SDRBOX_STATIONS"] == str(example_config_path)
+
+
+def test_the_clock_command_starts_with_and_without_a_stations_file(
+    example_config_path, monkeypatch
+):
+    """Its own --config must not replace the one of sdrbox with nothing."""
+    from sdrbox import clockref
+
+    seen = []
+    monkeypatch.setattr(clockref, "cmd_clock", lambda args, out: seen.append(args.config) or 0)
+    assert run("clock", "--cached")[0] == 0
+    assert run("--config", str(example_config_path), "clock", "--cached")[0] == 0
+    assert run("clock", "--cached", "--config", str(example_config_path))[0] == 0
+    assert seen == [str(cfg.DEFAULT_PATH), str(example_config_path), str(example_config_path)]

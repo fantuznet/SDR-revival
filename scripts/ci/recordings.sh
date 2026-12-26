@@ -1,11 +1,13 @@
 #!/usr/bin/env bash
-# CI check of two decoders against published recordings of real signals:
-# weather balloons (sdrdsp.sonde) and the name an FM station sends (sdrdsp.rds).
+# CI check of decoders against published recordings of real signals: weather
+# balloons (sdrdsp.sonde), the name an FM station sends (sdrdsp.rds), packets of
+# two satellites (sdrdsp.g3ruh) and an SSTV picture (sdrdsp.sstv).
 # The recordings come from the projects rs1729/RS, bazjo/RS41_Decoding (with
 # the frames another decoder read from it), radiosonde_auto_rx (as published by
-# airframesio/xng), SondeFox/libsonde (humidity readings) and windytan/redsea.
+# airframesio/xng), SondeFox/libsonde (humidity readings), windytan/redsea,
+# daniestevez/satellite-recordings and colaclanth/sstv.
 # Data only: none of those projects' programs is built or run.
-# Needs curl and flac. Usage: scripts/ci/recordings.sh PYTHON (with numpy and pytest)
+# Needs curl, flac and oggdec (vorbis-tools). Usage: scripts/ci/recordings.sh PYTHON (with numpy and pytest)
 set -euo pipefail
 cd "$(dirname "$(readlink -f "$0")")/../.." || exit 1
 
@@ -40,11 +42,17 @@ fetch $fox/cal_blob_Y1342009.bin 788a82801fc64a9dffd6bfde0058987ab8d530ad700ebc3
 redsea=https://media.githubusercontent.com/media/windytan/redsea/b16943e17f6b954c87a70a35307691fc1bf5b735/test/resources
 fetch $redsea/mpx-testfile-yksi.flac c92b9c72f132e37cbe253a19a6ae17c52f17f5318672c391ce7f3b9657320eb1
 flac -s -d -o "$tmp/yle-yksi.wav" "$tmp/mpx-testfile-yksi.flac"
+sats=https://raw.githubusercontent.com/daniestevez/satellite-recordings/952ddfe53f62a150c53559249c83370630254cab
+fetch $sats/koyo.wav 5ea334d60a4da8db7a59595154e538abadaece876a56276ab125811fb46b48d1
+fetch $sats/us01.wav ef99d20ab8f0bbe474e1557414b8871dbcb10d1ced59f3f8788fb167fc4b05da
+fetch https://raw.githubusercontent.com/colaclanth/sstv/3e556eee8ad4c4425799cb652bac26ee58f8e113/examples/m1.ogg 051bdb63f6f84abd3abdf90281361bf79bd1c95ad0c4e2255fb2657b1bd37c16
+oggdec -Q -o "$tmp/m1.wav" "$tmp/m1.ogg"
 
-out=$(SDR_SAMPLES="$tmp" "$python" -m pytest -q -p no:cacheprovider tests/test_sonde.py tests/test_sonde_makes.py tests/test_rds.py -k published -rs 2>&1) || {
+tests=(tests/test_sonde.py tests/test_sonde_makes.py tests/test_rds.py tests/test_satmodes.py tests/test_sstv.py)
+out=$(SDR_SAMPLES="$tmp" "$python" -m pytest -q -p no:cacheprovider "${tests[@]}" -k published -rs 2>&1) || {
   echo "$out"
   exit 1
 }
 echo "$out"
 # A skip would mean the recordings were not found: only a pass counts.
-grep -q "10 passed" <<<"$out" && ! grep -q "skipped" <<<"$out"
+grep -q "13 passed" <<<"$out" && ! grep -q "skipped" <<<"$out"

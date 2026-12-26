@@ -5,6 +5,7 @@ import sys
 import time
 from pathlib import Path
 
+import numpy as np
 import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -99,7 +100,9 @@ def test_radios_find_a_network_from_its_control_channel(tmp_path):
 
 def test_the_radios_find_which_carrier_a_channel_number_is(tmp_path):
     """The site sends no frequency for its channels. Calls begin where it sends radios:
-    from made-up signals through the real decoder to a number with a frequency."""
+    from made-up signals through the real decoder to a number with a frequency.
+    The same half minute comes twice: with eight calls each, one that goes unseen, as at
+    a full hour, was enough to leave a number without its frequency."""
     rate, center, seconds = 200e3, 456_200_000, 30.0
     five = link.SystemCode(1, 31, 5)
     # (second, number, slot): 301 is on 456.15 MHz, 302 on 456.2375 MHz, 303 out of reach.
@@ -112,8 +115,8 @@ def test_the_radios_find_which_carrier_a_channel_number_is(tmp_path):
         synth.Channel(456_150_000, 3, ("idle", "idle"), system=five, calls_at=used[301]),
         synth.Channel(456_237_500, 3, ("idle", "idle"), system=five, calls_at=used[302]),
     ]  # fmt: skip
-    air = synth.scene(channels, center, rate, seconds)
-    n, begin = int(netwatch.BLOCK_S * rate), time.time() - 60
+    air = np.tile(synth.scene(channels, center, rate, seconds), 2)
+    n, begin = int(netwatch.BLOCK_S * rate), time.time() - 90
     blocks = [
         (netwatch.Slice(("dmr",), center), False, air[k : k + n], begin + (k + n) / rate)
         for k in range(0, len(air), n)
@@ -128,7 +131,7 @@ def test_the_radios_find_which_carrier_a_channel_number_is(tmp_path):
         ch = by_number[number]
         assert abs(ch["frequency_hz"] - hz) < 1500 and ch["number_by"] == ["timing"], number
         explained, all_calls = ch["number_calls"]
-        assert 5 <= explained <= all_calls <= 9
+        assert 10 <= explained <= all_calls <= 18
     assert by_number[303]["frequency_hz"] is None and by_number[303]["state"] == "no frequency"
     assert net["numbers"]["named"] == 3 and net["numbers"]["placed"] == 2
 

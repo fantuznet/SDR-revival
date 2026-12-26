@@ -16,10 +16,14 @@ step a short capture gives:
     top_dbfs   strongest sample: how close the ADC is to full scale
     clip_pct   samples at full scale
     snr_db     how far the strongest steady signals stand over the floor
-    im         spurs that grow two to three times faster than the gain:
-               third-order intermodulation, the receiver overloading on
-               strong signals without clipping yet
+    im         spurs that grow two to three times faster than the gain, or a
+               floor that grows faster than the strong signals: third-order
+               intermodulation, the receiver overloading on strong signals
+               without clipping yet
     compressed strong signals growing much less than the gain
+
+The steps between which an overload starts are measured CONFIRM more times. A
+signal that changes by itself, like FM broadcast, looks the same in one capture.
 
 The choice, explained (docs/gain.md):
 
@@ -72,6 +76,8 @@ STRONG_DB = 15.0  # a bin this far over the floor is a strong, steady signal
 SIGNAL_DB = 10.0
 SHARE_DB = 0.46  # own noise = a tenth of the floor costs this much sensitivity
 OWN_DB = 10.0  # the same tenth, where the own noise is measured by itself
+OUTRUN_DB = 3.0  # a floor that grows this much more than the signals is overload
+CONFIRM = 2  # more captures of two steps before an overload between them counts
 
 
 # -- measuring ----------------------------------------------------------------
@@ -100,12 +106,12 @@ def measure(x: np.ndarray, rate: float | None = None, *, bins: int = NFFT) -> di
     mid = db[keep]
     floor = float(np.median(mid))
     reading = {}
+    average = np.fft.fftshift(p.mean(axis=0))
     if rate is not None:
         # Maintain the burst-resistant gain decision and compare the same
         # mean power spectrum as noisemap and live, from the same FFTs.
         enbw = enbw_bins(win)
-        mean_power = np.fft.fftshift(p.mean(axis=0))[keep]
-        coherent = 10 * np.log10(mean_power * enbw + 1e-20)
+        coherent = 10 * np.log10(average[keep] * enbw + 1e-20)
         reading = levels(coherent, rate, nfft, enbw, blocks)
     top = float(np.max(np.abs(x))) if len(x) else 0.0
     clip = (
@@ -117,7 +123,24 @@ def measure(x: np.ndarray, rate: float | None = None, *, bins: int = NFFT) -> di
         "top_dbfs": 20 * math.log10(top) if top > 0 else -200.0,
         "clip_pct": clip,
         "psd": np.where(keep, db, np.nan),
+        "power": np.where(keep, average, np.nan),
     }
+
+
+def merge(captures: list[dict]) -> dict:
+    """Several captures of one step as one. What changes between them, like the
+    spectrum of a station that plays music, evens out."""
+    out = {
+        k: float(np.median([c[k] for c in captures]))
+        for k in ("floor_db", "floor_dbfs_hz", "peak_dbfs")
+        if k in captures[0]
+    }
+    out |= {k: max(c[k] for c in captures) for k in ("top_dbfs", "clip_pct")}
+    each = [c["psd"] for c in captures]
+    out["psd"] = np.median(each, axis=0)
+    out["least"], out["most"] = np.min(each, axis=0), np.max(each, axis=0)
+    out["power"] = np.mean([c["power"] for c in captures], axis=0)
+    return out
 
 
 def _runs(mask: np.ndarray) -> int:
@@ -134,30 +157,64 @@ def _snr(psd: np.ndarray, floor: float, k: int = 5) -> float | None:
     return float(np.mean(levels[:k]))
 
 
-def compare(prev: dict, cur: dict, step_db: float | None) -> dict:
-    """What changed from one gain step to the next: real gain, spurs, compression."""
+def _signal_rise(prev: dict, cur: dict) -> float:
+    """dB by which all power over the floor grew, strong bins or not."""
+
+    def over(m: dict) -> float:
+        p = m["power"][~np.isnan(m["power"])]
+        return max(float(np.sum(p) - len(p) * np.median(p)), 1e-30)
+
+    return 10 * math.log10(over(cur) / over(prev))
+
+
+def compare(prev: dict, cur: dict, step_db: float | None, in_db: bool = True) -> dict:
+    """What changed from one gain step to the next: real gain, spurs, compression.
+
+    in_db False: step_db counts the radio's own gain steps, each of them more
+    than 1 dB (an Airspy). It says how much the gain grows at least, not how much.
+    """
     a, b = prev["psd"], cur["psd"]
     both = ~np.isnan(a) & ~np.isnan(b)
     strong = both & (a > prev["floor_db"] + STRONG_DB) & (b > cur["floor_db"] + STRONG_DB)
     rise = None
     if np.any(strong):
-        idx = np.where(strong)[0]
-        top = idx[np.argsort(a[idx])[::-1][:8]]
-        rise = float(np.median(b[top] - a[top]))
-    ref = rise if rise is not None else step_db
+        # Together, not bin by bin: music moves the power of an FM station from
+        # bin to bin, 10 dB and more, but does not change its sum.
+        rise = 10 * math.log10(
+            float(np.sum(cur["power"][strong])) / float(np.sum(prev["power"][strong]))
+        )
+    ref = rise if rise is not None else step_db if in_db else None
     im = 0
     if ref is not None and ref >= 1.0:
         seen = both & (a > prev["floor_db"] + 6)
         # Linear signals grow by the gain step; third-order products by three
-        # times it. Anything growing more than twice as fast is nonlinear.
-        im = _runs(seen & ((b - a) > 2 * ref + 3))
+        # times it. Anything growing more than twice as fast is nonlinear. With
+        # several captures it must be there in all of them, not come and go.
+        always = cur.get("least", b) - prev.get("most", a) > ref + 3
+        im = _runs(seen & always & ((b - a) > 2 * ref + 3))
+    if rise is not None and cur["floor_db"] - prev["floor_db"] > rise + OUTRUN_DB:
+        im = max(im, 2)  # noise cannot grow faster than the gain: products all over the band
     compressed = bool(
-        step_db is not None and step_db >= 2 and rise is not None and rise < 0.5 * step_db
+        step_db is not None
+        and step_db >= 2
+        and rise is not None
+        and rise < 0.5 * step_db
+        and _signal_rise(prev, cur) < 0.5 * step_db
     )
     return {"signal_rise_db": rise, "im_spurs": im, "compressed": compressed}
 
 
 # -- deciding -------------------------------------------------------------------
+
+
+def overloaded_from(steps: list[dict]) -> int | None:
+    """The first position where intermodulation or compression starts, in ladder order."""
+    for i, s in enumerate(steps):
+        im_here = s.get("im_spurs", 0)
+        im_next = steps[i + 1].get("im_spurs", 0) if i + 1 < len(steps) else 0
+        if im_here >= 2 or (im_here >= 1 and im_next >= 1) or s.get("compressed"):
+            return i
+    return None
 
 
 def decide(steps: list[dict], headroom_db: float = 3.0, knee_db: float = 4.0, tol_db: float = 1.0):
@@ -167,14 +224,7 @@ def decide(steps: list[dict], headroom_db: float = 3.0, knee_db: float = 4.0, to
     steps = sorted(steps, key=lambda s: s["index"])
     if not steps:
         raise ValueError("nothing measured")
-    capped = None  # first position where intermodulation or compression starts
-    for i, s in enumerate(steps):
-        im_here = s.get("im_spurs", 0)
-        im_next = steps[i + 1].get("im_spurs", 0) if i + 1 < len(steps) else 0
-        if capped is None and (im_here >= 2 or (im_here >= 1 and im_next >= 1)):
-            capped = i
-        if capped is None and s.get("compressed"):
-            capped = i
+    capped = overloaded_from(steps)
     for i, s in enumerate(steps):
         why = []
         if s["clip_pct"] >= 0.01:
@@ -406,6 +456,7 @@ def run(radio, ladder: list[dict], centres: list[float], *, mode: str = "quick",
     own_floor: dict[str, float] = {}
     done: dict[int, dict] = {}
     raw: dict[int, list[dict]] = {}
+    sure: set[int] = set()  # steps measured more than once
 
     def total(i: int) -> float | None:
         v = ladder[i].get("total")
@@ -424,10 +475,7 @@ def run(radio, ladder: list[dict], centres: list[float], *, mode: str = "quick",
             own_floor[key] = round(measure(samples)["floor_db"], 2)
         return own_floor[key]
 
-    def step(i: int) -> None:
-        if i in done:
-            return
-        own_db = own_noise(i)
+    def capture(i: int) -> list[dict]:
         radio.set(ladder[i])
         parts = []
         for f in centres:
@@ -437,6 +485,15 @@ def run(radio, ladder: list[dict], centres: list[float], *, mode: str = "quick",
             if len(samples) < NFFT or not np.isfinite(samples).all() or not samples.any():
                 raise ValueError("gain capture was short, non-finite or silent")
             parts.append(measure(samples, radio.rate))
+        return parts
+
+    def step(i: int) -> None:
+        if i in done:
+            return
+        own_db = own_noise(i)
+        take(i, capture(i), own_db)
+
+    def take(i: int, parts: list[dict], own_db: float | None) -> None:
         raw[i] = parts
         row = {
             "index": i,
@@ -465,12 +522,35 @@ def run(radio, ladder: list[dict], centres: list[float], *, mode: str = "quick",
             j = order[k - 1]
             ti, tj = total(i), total(j)
             step_db = (ti - tj) if ti is not None and tj is not None else None
-            cmp = [compare(a, b, step_db) for a, b in zip(raw[j], raw[i], strict=True)]
+            in_db = ladder[i].get("gain_db") is not None
+            cmp = [compare(a, b, step_db, in_db) for a, b in zip(raw[j], raw[i], strict=True)]
             row["im_spurs"] = max(c["im_spurs"] for c in cmp)
             row["compressed"] = any(c["compressed"] for c in cmp)
             rises = [c["signal_rise_db"] for c in cmp if c["signal_rise_db"] is not None]
             row["signal_rise_db"] = round(float(np.mean(rises)), 2) if rises else None
         return [dict(done[i]) for i in order]
+
+    def judge():
+        """Decide, but measure the steps again between which an overload starts:
+        a signal that changed by itself looks the same in one capture of each."""
+        while True:
+            rows = link()
+            at = overloaded_from(rows)
+            again = set()
+            if at:
+                alone = rows[at]["im_spurs"] >= 2 or rows[at]["compressed"]
+                again = {r["index"] for r in rows[at - 1 : at + (1 if alone else 2)]} - sure
+            if not again:
+                return decide(rows, headroom_db, knee_db)
+            more = {i: [raw[i]] for i in sorted(again)}
+            for _ in range(CONFIRM):
+                for i, captures in more.items():
+                    captures.append(capture(i))
+            for i, captures in more.items():
+                take(
+                    i, [merge(list(c)) for c in zip(*captures, strict=True)], done[i].get("own_db")
+                )
+                sure.add(i)
 
     n = len(ladder)
     plan = list(range(n)) if mode == "full" else coarse_plan(n, around)
@@ -478,7 +558,7 @@ def run(radio, ladder: list[dict], centres: list[float], *, mode: str = "quick",
         step(i)
         if emit:
             emit({"event": "autotune-step", **done[i]})
-    pos, reason, warnings, rows = decide(link(), headroom_db, knee_db)
+    pos, reason, warnings, rows = judge()
     if own and max(done) < n - 1 and pos == len(rows) - 1:
         # A re-check around an old best that was far too low: look higher too.
         for i in coarse_plan(n):
@@ -486,7 +566,7 @@ def run(radio, ladder: list[dict], centres: list[float], *, mode: str = "quick",
                 step(i)
                 if emit:
                     emit({"event": "autotune-step", **done[i]})
-        pos, reason, warnings, rows = decide(link(), headroom_db, knee_db)
+        pos, reason, warnings, rows = judge()
     if mode != "full":
         # refine: the unmeasured rungs next to the pick
         chosen = rows[pos]["index"]
@@ -501,7 +581,7 @@ def run(radio, ladder: list[dict], centres: list[float], *, mode: str = "quick",
             if emit:
                 emit({"event": "autotune-step", **done[i]})
         if extra:
-            pos, reason, warnings, rows = decide(link(), headroom_db, knee_db)
+            pos, reason, warnings, rows = judge()
     best = rows[pos]
     return {
         "event": "autotune",

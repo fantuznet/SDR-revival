@@ -323,7 +323,7 @@ FEATURES: tuple[Feature, ...] = (
                 "try-weather-sat",
                 "Weather satellite images, Meteor-M 137.9 MHz (SatDump)",
                 137.9e6,
-                "radio freed: run satdump-ui during a pass (sdrbox passes)",
+                "radio freed: run satdump-ui during a pass (sdrbox schedule list)",
             ),
             (
                 "try-cubesats",
