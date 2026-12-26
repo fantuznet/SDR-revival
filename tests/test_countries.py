@@ -249,6 +249,32 @@ def test_locate_near_a_border():
     assert set(locate(lat, lon).codes) == {"CH", "FR"}
 
 
+@pytest.mark.parametrize(
+    ("position", "code", "also"),
+    [
+        ((47.68457, 8.67097), "CH", "DE"),  # Büsingen
+        ((45.97903, 8.97767), "CH", "IT"),  # Campione d'Italia
+        ((42.44885, 1.97543), "FR", "ES"),  # Llívia
+        ((43.90229, 12.43491), "IT", "SM"),
+        ((41.90453, 12.45837), "IT", "VA"),
+        ((51.45057, 4.93689), "NL", "BE"),  # Baarle-Hertog
+        ((51.43682, 4.93458), "BE", "NL"),  # a Dutch piece inside a Belgian one
+        ((50.59800, 6.24566), "BE", "DE"),  # west of the Vennbahn
+    ],
+)
+def test_60_m_outside_an_enclave_both_sides_count(position, code, also):
+    """The outline of the country around it has no hole, so it shows no edge there."""
+    where = locate(*position)
+    assert (where.code, where.also) == (code, (also,))
+    assert where.borders[0].code == also and where.borders[0].km < 0.1
+
+
+def test_beside_an_enclave_without_rules_nothing_is_sent():
+    with pytest.raises(bands.TxNotAllowed, match="in or next to SM"):
+        bands.limits("CH-HB9", locate(43.90229, 12.43491))
+    assert not locate(43.8, 12.4).also  # some kilometres off it is Italy alone
+
+
 @pytest.mark.parametrize("bad", [(91, 0), (0, 999), (float("nan"), 0), ("x", 1), (None, None)])
 def test_locate_refuses_no_position(bad):
     with pytest.raises(ValueError, match="not a position"):

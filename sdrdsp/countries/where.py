@@ -215,20 +215,25 @@ def locate(lat: float, lon: float) -> Where:
     for other, rings in [*b["fine"], *(p for p in b["coarse"] if p[0] not in fine)]:
         if other == code:
             continue
-        # Outlines have no holes: a country around an enclave starts at the enclave's edge.
-        around = code is not None and any(_inside(lon, lat, r) for r in rings)
-        if hit := _nearest(lon, lat, own_rings if around else rings, SEARCH_KM):
+        # Outlines have no holes: a country around an enclave starts at the enclave's edge,
+        # or at a piece of its own inside the enclave.
+        apart = [r for r in rings if code is None or not _inside(lon, lat, r)]
+        if hit := _nearest(
+            lon, lat, rings if len(apart) == len(rings) else [*own_rings, *apart], SEARCH_KM
+        ):
             near.append((*hit, other))
     near.sort()
-    # Within the outline's own error of its border, the neighbours count as well.
-    edge = _nearest(lon, lat, own_rings, margin)
-    also = ()
-    if code is None or edge:
-        also = tuple(
-            c for km, _brg, c in near if km <= (FINE_MARGIN_KM if c in fine else COARSE_MARGIN_KM)
-        )
-        if code is None and also:
-            code, also = also[0], also[1:]
+    # Within the outline's own error of its border, the neighbours count as well. A coarse
+    # neighbour that is near does not, while the fine outline of `code` says it is not at its
+    # edge. A fine one does: the outline around an enclave does not show it as an edge.
+    sure = margin == FINE_MARGIN_KM and not _nearest(lon, lat, own_rings, margin)
+    also = tuple(
+        c
+        for km, _brg, c in near
+        if km <= (FINE_MARGIN_KM if c in fine else 0.0 if sure else COARSE_MARGIN_KM)
+    )
+    if code is None and also:
+        code, also = also[0], also[1:]
     names = b["names"]
     area = _part(code, lon, lat)
     return Where(
