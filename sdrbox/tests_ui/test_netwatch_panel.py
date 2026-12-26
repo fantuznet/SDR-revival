@@ -125,9 +125,10 @@ def test_networks_over_days(page, server):  # noqa: F811
     expect(line).to_contain_text("420.11250")
     expect(line).to_contain_text("100 %")
 
+    # The drawings follow the new width one frame later.
     page.set_viewport_size({"width": 390, "height": 840})
-    assert page.locator("#nw-card").evaluate("e => e.scrollWidth <= e.clientWidth + 1")
     widths = "e => e.getBoundingClientRect().right <= innerWidth"
     page.wait_for_function(
-        f"innerWidth === 390 && [...document.querySelectorAll('.nw-days svg')].every({widths})"
+        f"() => innerWidth === 390 && [...document.querySelectorAll('.nw-days svg')].every({widths})"
     )
+    assert page.locator("#nw-card").evaluate("e => e.scrollWidth <= e.clientWidth + 1")

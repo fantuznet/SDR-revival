@@ -14,6 +14,7 @@ from sdrbox.config import DeviceSpec
 from sdrbox.guide import Guide
 from sdrbox.guidechecks import Box
 from sdrbox.guidepaths import GOALS, STEPS
+from sdrbox.store import Store
 from sdrbox.web import create_app
 
 from sdrbox import extensions, guidechecks, pointing
@@ -140,7 +141,8 @@ def test_bearings_messages_and_surveys_are_read(built, tmp_path):
     hunts = m.extensions["foxhunt"].hunts
     hunts.add("fox", {"freq": 145.5e6, "bearing": 90, "lat": 47.0, "lon": 8.0})
     steps = guide.view()["steps"]
-    assert (steps["aircraft"]["state"], steps["aircraft"]["time"]) == ("done", NOW - 60)
+    # The demo's own station may have sent newer ones by now.
+    assert steps["aircraft"]["state"] == "done" and steps["aircraft"]["time"] >= NOW - 60
     assert "aircraft" in steps["decode"]["said"]
     assert steps["bearing"]["said"] == "Hunt “fox”: 1 bearing"
     assert steps["crossing"]["state"] == "open"
@@ -154,6 +156,19 @@ def test_bearings_messages_and_surveys_are_read(built, tmp_path):
     steps = guide.view()["steps"]
     assert steps["crossing"]["state"] == "done"
     assert steps["pattern"]["time"] == NOW - 30 and "roof, beam" in steps["pattern"]["said"]
+
+
+def test_the_newest_message_counts(tmp_path):
+    b = box()
+    assert guidechecks.aircraft(b).said == "No aircraft heard yet."
+    b = box()
+    b.manager.message_store = Store(tmp_path / "m.db")
+    for hour in (3, 1, 2):
+        b.manager.message_store.add(f"radio{hour}", {"hex": "4b1805"}, NOW - hour * 3600, "readsb")
+    assert guidechecks.aircraft(b) == guidechecks.Found(
+        True, "Aircraft heard by radio1", NOW - 3600
+    )
+    b.manager.message_store.close()
 
 
 def test_the_history_needs_days():
