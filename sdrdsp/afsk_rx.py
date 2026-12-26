@@ -265,19 +265,22 @@ def _slicer(m: np.ndarray, s: np.ndarray, gain: float, rate: float, t0: float) -
     return hdlc_frames(s_bits, margin=margin, times=t0 + centres[1:] / rate)
 
 
-def decode_audio(audio: np.ndarray, rate: float, t0: float = 0.0) -> list[dict]:
+def decode_audio(
+    audio: np.ndarray, rate: float, t0: float = 0.0, frames: bool = False
+) -> list[dict]:
     """Every AX.25 frame in demodulated FM audio: [{time, src, dst, path,
-    info, tnc2, ui, repaired}], oldest first, each frame once."""
+    info, tnc2, ui, repaired}], oldest first, each frame once. `frames` adds
+    the bytes of each as `frame`."""
     if np.asarray(audio).size < rate / BAUD * MIN_FRAME * 8:
         return []
     m, s, r = tone_levels(audio, rate)
     found = []
     for g in SPACE_GAINS:
         found += _slicer(m, s, g, r, t0)
-    return _merge(found)
+    return _merge(found, frames)
 
 
-def _merge(found: list[dict]) -> list[dict]:
+def _merge(found: list[dict], frames: bool = False) -> list[dict]:
     found.sort(key=lambda f: (f["time"] or 0.0, f["repaired"]))
     out: list[dict] = []
     last: dict[bytes, dict] = {}
@@ -294,8 +297,9 @@ def _merge(found: list[dict]) -> list[dict]:
         row["frame"] = f["frame"]
         last[f["frame"]] = row
         out.append(row)
-    for row in out:
-        row.pop("frame", None)
+    if not frames:
+        for row in out:
+            row.pop("frame", None)
     return out
 
 

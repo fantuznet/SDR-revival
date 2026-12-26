@@ -4,8 +4,7 @@ A picture is a tone that slides between 1500 Hz (black) and 2300 Hz (white), one
 line after the other, with a 1200 Hz pulse in each line. Most satellites send
 Robot 36 (36 seconds), the ISS PD 120 or Robot 36, SONATE-2 Martin 1.
 
-    sdrdsp sstv pass.sigmf-meta --freq 437.625M --out pictures
-    sdrdsp sstv audio.wav
+    sdrdsp downlink pass.sigmf-meta out --freq 437.625M --mode sstv
 
 How a picture is read:
 

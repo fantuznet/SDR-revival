@@ -13,7 +13,7 @@ How they are read from FM audio:
    the zero. Then the scrambler and the frames of afsk_rx.py, with its repair of
    a weak bit: a wrong bit of the line is six wrong bits after the scrambler.
 
-    sdrdsp downlink pass.sigmf-meta out --freq 436.925M --mode fsk9600
+    sdrdsp downlink pass.sigmf-meta out --freq 436.925M --mode fsk
 
 numpy only.
 """
@@ -25,7 +25,7 @@ import itertools
 
 import numpy as np
 
-from . import afsk_rx
+from . import afsk_rx, fastfft
 
 CLOCK_BITS = (256, 96)  # the bit clock is an average over this many bits: long for
 # weak signals, short for a transmitter whose clock is far off
@@ -42,9 +42,12 @@ PAIRS = 6  # ... and two at once among the weakest of them
 
 
 def lowpass(x: np.ndarray, rate: float, edge: float) -> np.ndarray:
-    f = np.abs(np.fft.rfftfreq(x.size, 1 / rate))
+    n = fastfft.good_size(x.size)
+    f = np.arange(n // 2 + 1) * (rate / n)
     fall = np.clip((1.3 * edge - f) / (0.6 * edge), 0, 1)
-    return np.fft.irfft(np.fft.rfft(x) * np.sin(np.pi / 2 * fall) ** 2, x.size).astype(np.float32)
+    mask = (np.sin(np.pi / 2 * fall) ** 2).astype(np.float32)
+    padded = np.concatenate((x, np.zeros(n - x.size, np.float32))).astype(np.float32, copy=False)
+    return fastfft.irfft(fastfft.rfft(padded) * mask, n)[: x.size]
 
 
 def _box(x: np.ndarray, n: int) -> np.ndarray:
@@ -55,21 +58,24 @@ def _box(x: np.ndarray, n: int) -> np.ndarray:
     return (total[hi] - total[lo]) / (hi - lo)
 
 
-def symbols(
-    audio: np.ndarray, rate: float, baud: float, clock_bits: int = CLOCK_BITS[0]
-) -> tuple[np.ndarray, np.ndarray]:
-    """(level in the middle of each bit, its time in seconds)."""
+def shape(audio: np.ndarray, rate: float, baud: float) -> np.ndarray:
+    """The audio without clicks, noise above the bits and slow drift."""
     x = np.asarray(audio, np.float32)
     sps = rate / baud
-    if x.size < MIN_BITS * sps:
-        return np.zeros(0, np.float32), np.zeros(0)
     # A click of the demodulator is far larger than any bit. The size is that of
     # the moment: a packet may stand between long stretches of silence.
     x = x - np.median(x)
-    size = 4 * _box(np.abs(x), round(clock_bits * sps)).astype(np.float32)
+    size = 4 * _box(np.abs(x), round(CLOCK_BITS[0] * sps)).astype(np.float32)
     x = np.clip(x, -size, size)
     x = lowpass(x, rate, 0.55 * baud)
-    x = x - _box(x, round(SLOW_BITS * sps)).astype(np.float32)
+    return x - _box(x, round(SLOW_BITS * sps)).astype(np.float32)
+
+
+def symbols(
+    x: np.ndarray, rate: float, baud: float, clock_bits: int = CLOCK_BITS[0]
+) -> tuple[np.ndarray, np.ndarray]:
+    """(level in the middle of each bit, its time in seconds) of shaped audio."""
+    sps = rate / baud
     n = np.arange(x.size)
     line = x * x * np.exp(-2j * np.pi * np.mod(n / sps, 1.0))
     line = _box(line.real, round(clock_bits * sps)) + 1j * _box(line.imag, round(clock_bits * sps))
@@ -207,11 +213,12 @@ def decode_audio(
 ) -> list[dict]:
     """Every AX.25 frame in FM audio, as afsk_rx.decode_audio gives them, with
     the bytes of the frame under `frame`."""
+    if np.asarray(audio).size < MIN_BITS * rate / baud:
+        return []
     found = []
+    x = shape(audio, rate, baud)
     for clock_bits in CLOCK_BITS:
-        level, at = symbols(audio, rate, baud, clock_bits)
-        if not level.size:
-            return []
+        level, at = symbols(x, rate, baud, clock_bits)
         size = _box(np.abs(level), CLOCK_BITS[0]).astype(np.float32)
         for part in LEVELS:
             found += _frames(level - part * size, t0 + at, scrambled)
