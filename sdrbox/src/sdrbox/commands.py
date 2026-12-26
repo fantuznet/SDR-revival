@@ -1024,8 +1024,9 @@ def _sdrdsp_recorder(st: Station, dev: Device, s: Settings, spec: DeviceSpec) ->
 
 def check_room(st: Station, s: Settings) -> None:
     """Refuse a recorder's start when the disk would get too full. record-iq.sh does
-    this itself, so it is only for the recorder that replaces it on Windows."""
-    if not (oscompat.WINDOWS and st.run == "recorder"):
+    this itself, so it is only for the recorder that replaces it on Windows. The demo
+    records nothing."""
+    if not oscompat.WINDOWS or st.run != "recorder" or s.demo:
         return
     from . import clean
 

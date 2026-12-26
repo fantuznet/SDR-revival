@@ -582,8 +582,10 @@ def test_a_recorder_on_windows_leaves_room_on_the_disk(monkeypatch, tmp_path):
     monkeypatch.setattr(commands.shutil, "disk_usage", lambda p: free if p == tmp_path else 1 / 0)
     minute, _ = station(run="recorder", freq="100M", rate="2.4M", seconds=60)  # 0.6 GB
     hour, _ = station(run="recorder", freq="100M", rate="2.4M", seconds=3600)  # 34.6 GB
-    commands.check_room(hour, here)  # on Linux record-iq.sh looks
+    monkeypatch.setattr(commands.oscompat, "WINDOWS", False)
+    commands.check_room(hour, here)  # record-iq.sh looks itself
     monkeypatch.setattr(commands.oscompat, "WINDOWS", True)
+    commands.check_room(hour, replace(here, demo=True))
     commands.check_room(minute, here)
     with pytest.raises(commands.CommandError, match=r"35 GB, and 21 GB are free.*20 GB"):
         commands.check_room(hour, here)
