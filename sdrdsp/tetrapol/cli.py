@@ -34,8 +34,8 @@ def bands() -> dict:
             {"band": name, "low_hz": low, "high_hz": high, "note": note}
             for name, low, high, note in scan.BANDS
         ],
-        "hint": "the carriers of a cell are always on the air, its traffic channels only "
-        "during a call",
+        "hint": "the carriers of a cell are on the air all the time, its traffic channels often "
+        "too: at rest they repeat one frame",
     }
 
 

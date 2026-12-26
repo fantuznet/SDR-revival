@@ -1,7 +1,8 @@
 """Read one TETRAPOL carrier from IQ samples: whose it is and how it is used.
 
 The receiver takes the carrier to bits (phy.py), finds its frames and the scrambling code,
-and tells a control channel from a traffic channel by whether the frames carry data or voice.
+and tells a control channel from a traffic channel: a control channel names its cell, a
+traffic channel carries voice, or repeats one and the same frame while it is at rest.
 On a control channel it reads what the cell says to all radios: network, cell, location area,
 the cells next door. It counts how full the channel is and notes which channels radios are
 sent to and whether the call is marked as encrypted (link.py).
@@ -28,6 +29,7 @@ CODE_FRAMES = 40  # frames that decide the scrambling code
 MIN_MARGIN = 0.02  # by how much the best code must beat the next: noise gives 0.005
 MIN_FRAMES = 8
 MIN_READ = 0.3  # share of frames whose check fits: noise gives 0.08
+SURE_READ, SURE_MARGIN = 0.8, 0.1  # no need to try another place
 CONTROL, TRAFFIC = "control", "traffic"
 
 
@@ -43,6 +45,7 @@ class _Heard:
     infos: list[link.SystemInfo] = field(default_factory=list)
     near: dict[int, link.Neighbour] = field(default_factory=dict)
     grants: Counter = field(default_factory=Counter)
+    rest: int = 0  # frames that only repeat the ones before
     used: int = 0  # blocks of the signalling channel with a message
     idle: int = 0  # and with a filler
 
@@ -101,25 +104,50 @@ def _control(kind: np.ndarray, bits: np.ndarray, heard: _Heard) -> None:
             heard.grants[sent] += 1
 
 
-def _piece(x: np.ndarray, heard: _Heard) -> None:
-    """One stretch of a channel at 64 kS/s."""
-    bits = phy.demodulate(x)
-    heard.offsets += bits.offsets_hz
-    heard.quality += bits.quality
-    for run in phy.find_frames(bits):
+def _read(places: list[phy.Frames]) -> tuple[phy.Frames, int, np.ndarray, np.ndarray] | None:
+    """(frames, scrambling code, kinds, bits) of the place in a stretch that reads best."""
+    best, found = 0.0, None
+    for run in places:
         coded = coding.coded_soft(run.soft)
         middle = max(0, (len(coded) - CODE_FRAMES) // 2)
         code, margin = coding.find_scramble(coded[middle : middle + CODE_FRAMES])
         if margin < MIN_MARGIN:
             continue
         kind, data = coding.decode_frames(coded, code)
-        read = int(np.sum(kind != coding.BROKEN))
-        if len(kind) < MIN_FRAMES or read < MIN_READ * len(kind):
+        share = float(np.mean(kind != coding.BROKEN))
+        if len(kind) >= MIN_FRAMES and share >= MIN_READ and share * margin > best:
+            best, found = share * margin, (run, code, kind, data)
+            if share > SURE_READ and margin > SURE_MARGIN:
+                break
+    return found
+
+
+def _at_rest(kind: np.ndarray, bits: np.ndarray) -> int:
+    """How many frames are the one that the channel repeats, 0 if it does not repeat one."""
+    data = bits[kind == coding.DATA]
+    if len(data) < MIN_FRAMES:
+        return 0
+    same = (data[1:] == data[:-1]).all(axis=1)
+    return int(same.sum()) + 1 if same.mean() > 0.5 else 0
+
+
+def _piece(x: np.ndarray, heard: _Heard) -> None:
+    """One stretch of a channel at 64 kS/s."""
+    bits = phy.demodulate(x)
+    heard.offsets += bits.offsets_hz
+    heard.quality += bits.quality
+    for places in phy.find_frames(bits):
+        if (read := _read(places)) is None:
             continue
+        run, code, kind, data = read
+        good = int(np.sum(kind != coding.BROKEN))
         heard.kinds.update(kind.tolist())
-        heard.codes[code] += read
-        heard.ways[run.direction] += read
-        if run.direction == phy.DOWN and np.sum(kind == coding.DATA) > np.sum(kind == coding.VOICE):
+        heard.codes[code] += good
+        heard.ways[run.direction] += good
+        rest = _at_rest(kind, data)
+        heard.rest += rest
+        talk = np.sum(kind == coding.VOICE) >= np.sum(kind == coding.DATA)
+        if not rest and not talk and run.direction == phy.DOWN:
             _control(kind, data, heard)
 
 
@@ -190,12 +218,13 @@ def describe(heard: _Heard, seconds: float) -> dict:
         report["note"] = "no TETRAPOL carrier found here"
         return report
     network, cell = _cell(heard.infos)
-    control = bool(cell) or data > voice
+    control = bool(cell) or (data > voice and not heard.rest)
+    on_air = min(1.0, frames * phy.FRAME_S / seconds)
     report |= {
         "kind": CONTROL if control else TRAFFIC,
         "direction": heard.ways.most_common(1)[0][0],
         "scrambling_code": heard.codes.most_common(1)[0][0],
-        "on_air_share": round(min(1.0, frames * phy.FRAME_S / seconds), 3),
+        "on_air_share": round(on_air, 3),
         "voice_share": round(voice / max(1, voice + data), 3),
         "network": network,
         "cell": cell,
@@ -206,7 +235,10 @@ def describe(heard: _Heard, seconds: float) -> dict:
         blocks = heard.used + heard.idle
         report["signalling_share"] = round(heard.used / blocks, 3) if blocks else None
         report["encryption"] = _encryption(report["granted"])
-    elif control:
+    elif not control:
+        # Frames that do not repeat: somebody has the channel.
+        report["used_share"] = round(on_air * (1 - heard.rest / max(1, voice + data)), 3)
+    else:
         report["note"] = "data frames, but no cell named itself: too weak, or a data channel"
     return report
 

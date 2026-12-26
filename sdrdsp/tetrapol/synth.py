@@ -3,7 +3,7 @@
 The generator builds real downlink timing: rounds of 200 frames with the cell's own message in
 its places, frames that call (made-up) radios, and the signalling between them, where the cells
 next door are named, radios are sent to other channels, and fillers take the rest. A traffic
-channel carries random bits in place of speech.
+channel carries random bits in place of speech, or repeats one frame while it is at rest.
 
 The bit stream can also be written one octet per bit in the form that TETRAPOL-kit's
 `tetrapol_dump` reads, which CI uses to check this encoder against an independent decoder.
@@ -44,6 +44,7 @@ class Carrier:
     neighbours: tuple[link.Neighbour, ...] = ()
     grants: tuple[link.Grant, ...] = ()  # the channels it sends radios to, in turn
     busy: float = 0.3  # share of messages among the signalling, the rest are fillers
+    used: float = 1.0  # share of the time that a traffic channel is in use, at the beginning
     direction: str = phy.DOWN
     level_db: float = 0.0
 
@@ -108,9 +109,10 @@ def frame_bits(c: Carrier, seconds: float, seed: int = 1, start: int | None = No
     count = max(1, math.ceil(seconds / phy.FRAME_S))
     first = int(r.integers(link.SUPERFRAME)) if start is None else start
     if c.info is None:
-        return np.concatenate(
-            [coding.encode_voice(r.integers(0, 2, 122), c.scrambling) for _ in range(count)]
-        )
+        talk = round(c.used * count)
+        said = [coding.encode_voice(r.integers(0, 2, 122), c.scrambling) for _ in range(talk)]
+        rest = np.concatenate([[0, 0], r.integers(0, 2, 64), [0, 0]]).astype(np.uint8)
+        return np.concatenate(said + [coding.encode_data(rest, c.scrambling)] * (count - talk))
     said = {}
     for second in (False, True):
         facts = {**vars(c.info), "second_half": second}

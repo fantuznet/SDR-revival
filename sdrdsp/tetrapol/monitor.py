@@ -1,7 +1,7 @@
 """What `sdrdsp netwatch` says about TETRAPOL in one block of samples: a short row per carrier.
 
 On a control channel `traffic_share` is the share of its signalling blocks that carry a message,
-on a traffic channel the share of the time it was on the air. Neighbours and channels handed
+on a traffic channel the share of the time somebody had it: at rest it only repeats a frame. Neighbours and channels handed
 out are numbers: the frequency behind a number is not in the published interface, and the
 dashboard works it out from where the channels are heard (sdrbox/tetrapol.py).
 """
@@ -35,7 +35,7 @@ def row(c: dict) -> dict:
         "neighbours": [n["channel"] for n in c.get("neighbours", [])],
         "granted": c.get("granted", []),
         "encryption": c.get("encryption"),
-        "traffic_share": c.get("signalling_share") if control else c["on_air_share"],
+        "traffic_share": c.get("signalling_share") if control else c["used_share"],
     }
 
 

@@ -41,10 +41,12 @@ FRAME_S = FRAME_BITS / BIT_RATE
 KEEP_HZ = 7_500.0  # what is kept of a channel, each side
 CHUNK_S = 0.4  # frequency and timing are taken anew this often
 SEARCH_HZ = 2_500.0  # how far a carrier may lie from where it is looked for
-MIN_QUALITY = 0.1  # strength of the two lines: noise alone gives less than half of it
+MIN_QUALITY = 0.05  # strength of the two lines: noise alone gives less than half of it
 SMOOTH = 81  # bits the phase is averaged over
 MARGIN = 64  # bits read before and after a chunk
 MIN_MATCH = 0.4  # of the synchronisation bits, averaged over the frames of a run
+NEXT_MATCH = 0.65  # a place that fits this much as well as the best one may be the right one
+MAX_PLACES = 8
 DOWN, UP = "down", "up"
 
 # The synchronisation bits, each against the one before it: +1 = the same, -1 = another.
@@ -198,8 +200,12 @@ class Frames:
     match: float  # of the synchronisation bits, 1 = all
 
 
-def find_frames(bits: Bits) -> list[Frames]:
-    """The frames in every stretch with a signal, and which way it is sent."""
+def find_frames(bits: Bits) -> list[list[Frames]]:
+    """For every stretch with a signal: the places where its frames may begin, best first.
+
+    A channel at rest repeats one frame for ever. Then seven bits that look like the
+    synchronisation may stand elsewhere in every frame too, and only reading tells which.
+    """
     out = []
     for start, end in bits.runs:
         a = bits.soft[start:end]
@@ -209,15 +215,20 @@ def find_frames(bits: Bits) -> list[Frames]:
         steps = np.clip(a[1:] * a[:-1], -1.5, 1.5)
         fits = np.correlate(steps, _SYNC_STEPS, mode="valid")[: rows * FRAME_BITS]
         match = fits.reshape(rows, FRAME_BITS).mean(axis=0) / len(_SYNC_STEPS)
-        phase = int(np.argmax(np.abs(match)))
-        if abs(match[phase]) < max(MIN_MATCH, 5 / math.sqrt(rows * len(_SYNC_STEPS))):
+        order = np.argsort(-np.abs(match))[:MAX_PLACES]
+        least = max(MIN_MATCH, 5 / math.sqrt(rows * len(_SYNC_STEPS)))
+        if abs(match[order[0]]) < least:
             continue
-        direction = UP if match[phase] > 0 else DOWN
-        whole = (len(a) - phase) // FRAME_BITS
-        a = a[phase : phase + whole * FRAME_BITS]
-        if direction == DOWN:
-            a = a * (1.0 - 2.0 * (np.arange(len(a)) & 1))
-        out.append(
-            Frames(direction, start + phase, a.reshape(-1, FRAME_BITS), float(abs(match[phase])))
-        )
+        least = max(least, NEXT_MATCH * abs(match[order[0]]))
+        out.append([_cut(a, start, p, match[p]) for p in order if abs(match[p]) >= least])
     return out
+
+
+def _cut(a: np.ndarray, start: int, place: int, match: float) -> Frames:
+    """The frames of a stretch that begin at one place of it."""
+    direction = UP if match > 0 else DOWN
+    whole = (len(a) - place) // FRAME_BITS
+    a = a[place : place + whole * FRAME_BITS]
+    if direction == DOWN:
+        a = a * (1.0 - 2.0 * (np.arange(len(a)) & 1))
+    return Frames(direction, start + int(place), a.reshape(-1, FRAME_BITS), float(abs(match)))

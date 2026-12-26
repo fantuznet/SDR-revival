@@ -62,7 +62,11 @@ def _networks(carriers: list[dict]) -> list[dict]:
     for c in carriers:
         if not (net := c.get("network")):
             continue
-        n = found.setdefault(tuple(net.values()), {**net, "cells": set(), "carriers": []})
+        # The version may differ from one cell of a network to the next.
+        key = net["country_code"], net["network"]
+        n = found.setdefault(
+            key, {"country_code": key[0], "network": key[1], "cells": set(), "carriers": []}
+        )
         cell = c["cell"]
         n["cells"].add((cell["base_network"], cell["switch"], cell["station"]))
         n["carriers"].append(round(c["frequency_hz"]))
