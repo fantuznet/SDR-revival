@@ -5,7 +5,8 @@ one background worker, on the computer's spare time,
 
   1. cuts the recording down to the satellite's channel (`sdrdsp reduce`):
      SatDump found nothing in a real 2.5 MS/s recording and 1680 frames in the
-     same one after this (GitHub issue 367);
+     same one after this (GitHub issue 367). The satellite's signal is moved to
+     the middle on the way, where SatDump does not lose it (issue 407);
   2. runs SatDump on that, if it is installed;
   3. leaves the pictures in SDR_DATA/satellites/<time>_<satellite>/ with a
      pass.json, and shows them on the Decoders page.
@@ -57,6 +58,12 @@ FOLDER = "satellites"
 # Satellites that send pictures sdrbox knows how to decode. Meteor-M2-3 and
 # M2-4 send LRPT at 72 kBd on 137.9 MHz, at times on 137.1 MHz.
 KNOWN = ((re.compile(r"^METEOR-?M ?2[- ][34]$"), "meteor_m2-x_lrpt"),)
+# The symbol rate of pipelines whose signal `sdrdsp reduce` keeps in the middle.
+FOLLOWED = {"meteor_m2-x_lrpt": 72_000, "meteor_m2-x_lrpt_80k": 80_000}
+# SatDump's carrier loop may then stay within 1 Hz. Free, it wanders off in a
+# fade and often misses the signal afterwards. Only for a signal in the middle:
+# one that is a few kHz off gives no frame at all with this.
+HOLD = ["--costas_max_offset", "1"]
 IN_NAME = re.compile(r"meteor-?m-?2-([34])(?!\d)", re.IGNORECASE)
 KEEP = ("full", "reduced")
 ID = re.compile(r"^\d{8}T\d{6}Z_[a-z0-9][a-z0-9-]{0,60}$")
@@ -421,6 +428,8 @@ class Decoder:
             old.unlink(missing_ok=True)
         argv = [self.python, "-m", "sdrdsp", "reduce", str(meta), str(small), "--json"]
         argv += ["--width", f"{how.width:.0f}", "--offset", f"{(how.freq or centre) - centre:.0f}"]
+        if baud := FOLLOWED.get(how.pipeline):
+            argv += ["--follow", str(baud)]
         got, words = self._run(argv, REDUCE_S)
         try:
             reduced = json.loads(got.stdout) if got.returncode == 0 else None
@@ -435,6 +444,8 @@ class Decoder:
         work.mkdir()
         argv = [program, how.pipeline, "baseband", f"{small}.sigmf-data", str(work)]
         argv += ["--samplerate", f"{reduced['rate']:.0f}", "--baseband_format", "cs16"]
+        if reduced.get("followed"):
+            argv += HOLD
         got, words = self._run(argv, DECODE_S)
         (folder / "satdump.log").write_text(words, encoding="utf-8")
         shown, count = pictures(work), frames(work)

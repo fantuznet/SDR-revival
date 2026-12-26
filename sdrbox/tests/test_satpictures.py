@@ -140,6 +140,32 @@ def test_a_pass_becomes_pictures(box):
             box.decoder.picture(rid, number)
 
 
+@pytest.mark.parametrize("found", [True, False])
+def test_the_satellite_is_kept_in_the_middle(box, monkeypatch, found):
+    asked = []
+    real = type(box.decoder)._run
+
+    def run(self, argv, *more, **options):
+        asked.append(argv)
+        got, words = real(self, argv, *more, **options)
+        if found and "reduce" in argv:
+            said = json.loads(got.stdout) | {"followed": {"baud": 72e3}}
+            got = SimpleNamespace(returncode=0, stdout=json.dumps(said))
+        return got, words
+
+    monkeypatch.setattr(type(box.decoder), "_run", run)
+    got = box.decoder.decode(box.decoder.add(recording(box.data), METEOR, "METEOR-M2-4"))
+    assert got["state"] == "done" and asked[0][-2:] == ["--follow", "72000"]
+    # Held in place only when it is in the middle: else SatDump would find nothing.
+    assert (box.calls()[0][-2:] == ["--costas_max_offset", "1"]) is found
+
+
+def test_an_unknown_signal_is_only_cut_out(box):
+    other = recording(box.data, "iq/2026-12-26/20261226T050000Z_airspy_137.1000MHz_other")
+    got = box.decoder.decode(box.decoder.add(other, Decode("other_lrpt"), "OTHER"))
+    assert got["state"] == "done" and "--costas_max_offset" not in box.calls()[0]
+
+
 def test_a_list_changed_by_hand_opens_no_other_file(box):
     note = box.decoder.decode(box.decoder.add(recording(box.data), METEOR, "METEOR-M2-4"))
     outside = box.data / "secret.png"

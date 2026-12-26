@@ -838,6 +838,13 @@ def build_parser() -> argparse.ArgumentParser:
     small.add_argument(
         "--offset", type=parse_hz, default=0.0, help="Hz from the recording's centre"
     )
+    small.add_argument(
+        "--follow",
+        type=parse_hz,
+        metavar="BAUD",
+        help="keep a passing satellite's offset QPSK signal of this symbol rate in the middle, "
+        "e.g. 72k for Meteor-M2-4",
+    )
     small.add_argument("--json", action="store_true")
     small.set_defaults(fn=cmd_reduce)
 
