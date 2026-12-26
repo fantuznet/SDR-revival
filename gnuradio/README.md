@@ -133,9 +133,9 @@ python3 -m sdrdsp rx airspy 145.5M nbfm --squelch -45 --out null --events signal
 `sdrdsp record` and `scripts/record-iq.sh` (`sdr-record`) write the same SigMF
 metadata. Use `sdr-record` for the radio's native format at full rate with
 nothing in between; use `sdrdsp record` to cut a narrow slice, or from Python.
-If the radio lost samples, `sdrdsp record` writes `sdrbox:overflows` and
-`sdrbox:lost_s` into the metadata: the recording is shorter than the time it
-took, and its later parts come too early. Every sdrdsp command that reads a
+If the radio lost samples, both write `sdrbox:lost_s` into the metadata, and
+`sdrbox:overflows` where the radio's driver or program tells it: the recording is
+shorter than the time it took, and its later parts come too early. Every sdrdsp command that reads a
 radio says on stderr when samples are lost
 ([docs/monitoring.md](../docs/monitoring.md#lost-samples)).
 

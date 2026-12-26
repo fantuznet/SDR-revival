@@ -194,7 +194,8 @@ keeps the offset out of the channel:
 | OpenWebRX+ bands | tunes beside the band or its opening frequency; ADS-B samples at 10 MS/s to get its whole channel beside the offset |
 | Recordings with `sdr-record` | sets the radio's own correction (`cal dc rx`) for the recording's frequency and gain |
 
-A recording says in its metadata whether the offset was removed. It goes on when
+A recording says in its metadata whether the offset was removed, and how much
+signal is [missing](monitoring.md#recordings-by-sdr-record). It goes on when
 the correction fails, with a warning. The last two rows were tested without a
 radio ([#268](https://github.com/fantuznet/SDR-revival/issues/268)).
 

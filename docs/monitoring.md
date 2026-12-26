@@ -52,6 +52,7 @@ not beside another busy radio), less work for the computer. More under
 | `sdrdsp netwatch` | `overflows` in each JSON line. It counts only losses inside the decoded blocks, and has no `lost_s`, because the radio is retuned all the time |
 | `sdrdsp invent live` | `overflows` and `lost_s` in each update from a radio's IQ. ADS-B lines keep the format other programs read, so there it is on stderr only |
 | `sdrdsp record` | the `done` event, and `sdrbox:overflows` and `sdrbox:lost_s` in the recording's metadata if something was lost |
+| `sdr-record`, and stations with `run: recorder` | `sdrbox:lost_s` in the metadata, and `sdrbox:overflows` where the program tells it. A warning from 0.1 s on ([below](#recordings-by-sdr-record)) |
 | `sdrdsp autotune` | `overflows` in the result, and a warning |
 | `sdrdsp bench` | `overflows`; the bench fails above 0 |
 | `sdrdsp tdoa` | no result: a recording with a gap has no usable time, so it is an error |
@@ -105,6 +106,32 @@ it".
   quiet losses.
 - `sdrdsp netwatch`, `autotune`, `tdoa` and `bench` go by the driver's word
   alone. The bench measures the rate over the whole run as well.
+
+### Recordings by `sdr-record`
+
+`sdr-record` starts the radio's own program. All four write as many samples as
+they were asked for, so a gap does not show in the size of the file: the
+recording only takes longer. What they say about a loss, from their source code:
+
+| Program | What it says |
+| --- | --- |
+| `rtl_sdr` | nothing |
+| `airspy_rx` | nothing, although libairspy counts the buffers it dropped |
+| `hackrf_transfer` | with `-B`, how often the HackRF's own buffer ran over. It cannot see a loss in the computer |
+| `bladeRF-cli` | `RX overrun` for each one, but only with `-v debug` |
+
+`sdr-record` asks for both, keeps the count as `sdrbox:overflows` and leaves
+these lines out of its output. The seconds come from the clock: it compares the
+growing file with the time, in the same way as above. It sees a single gap from
+0.05 s on, or from two buffers where that is longer (0.11 s at 2.4 MS/s). Smaller
+gaps show once they add up to more than that and 0.2 ms for each second of the
+recording, because the radio's clock can be off by as much. A gap in the last
+second can go unseen.
+
+It warns from 0.1 s on. That is about the shortest message people record for (a
+frame of a Meteor weather satellite takes 0.11 s), so such a gap can have
+swallowed a whole one. A recording that ends early is a warning of its own, with
+the seconds that were not recorded.
 
 All of this was tested with made-up drivers that lose a known number of samples,
 with and without a report. No radio took part.

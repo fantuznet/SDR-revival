@@ -20,6 +20,10 @@
 #   sdr-record airspy 137.9M 2.5M 900 15 meteor-pass
 #   sdr-record hackrf 433.92M 2M 30 "" ism
 #
+# A gap in the samples does not show in the file. So the growing file is compared
+# with the clock: what is missing goes into the metadata (sdrbox:lost_s, in
+# seconds) and onto the screen. docs/monitoring.md#lost-samples
+#
 # Receive only. Output goes to $SDR_DATA/iq/<date>/ and is removed after
 # IQ_RETENTION_DAYS (see /etc/sdr-box.conf); move keepers to $SDR_DATA/projects.
 set -euo pipefail
@@ -46,6 +50,8 @@ serial=""; [[ "$dev" == *:* ]] && { serial="${dev#*:}"; dev="${dev%%:*}"; }
 
 case "$dev" in
   rtlsdr)  dtype=cu8;    bps=2; gain="${gain:-30}"; hw="RTL-SDR (RTL2832U)"
+           # rtl_sdr counts the bytes in 32 bits and starts again at 0 behind that.
+           (( samples < 1 << 31 )) || die "rtl_sdr records $(((1 << 31) / rate)) s at this rate at most"
            # rtl_sdr has no bias flag: sdrbox switches it before the job starts;
            # by hand, rtl_biast -b 1 (RTL-SDR Blog V3/V4 only).
            (( bias == 0 )) || warn "rtl_sdr leaves the bias tee as it is (sdrbox or rtl_biast set it)" ;;
@@ -69,7 +75,7 @@ base="$day/${stamp}_${dev}_$(awk -v f="$freq" 'BEGIN{printf "%.4fMHz", f/1e6}')$
 data="$base.sigmf-data"; meta="$base.sigmf-meta"
 iso=$(date -u +%Y-%m-%dT%H:%M:%SZ)
 
-blade() { bladeRF-cli ${serial:+-d "*:serial=$serial"} -e "$1"; }
+blade() { bladeRF-cli ${serial:+-d "*:serial=$serial"} -e "$1" "${@:2}"; }
 
 # A bladeRF 1 (x40, x115) adds a constant about ten times its noise at the
 # frequency it is tuned to. `cal dc rx` sets the radio's own correction, for this
@@ -88,25 +94,138 @@ remove_dc_offset() {
   fi
 }
 
+# None of the four programs reports a gap. They write as many samples as they were
+# asked for, so a loss only makes them take longer:
+#   rtl_sdr          says nothing
+#   airspy_rx        says nothing, although libairspy counts the buffers it drops
+#   hackrf_transfer  with -B: how often the HackRF's own buffer ran over
+#   bladeRF-cli      "RX overrun" for each, but only with -v debug
+# This reads what they print, passes it on without those two extras (sdrbox would
+# count each line with "overrun" in it), and watches the file until they end. The
+# time between the radio and the file goes up and down, but its shortest value of
+# some seconds rises for good only when samples are missing. sdrdsp measures its
+# own streams in the same way (sdrdsp/streamloss.py).
+read -r -d '' WATCH <<'PY' || true
+import os, re, select, signal, sys, time
+
+data, per_sample, rate, asked = sys.argv[1], *map(float, sys.argv[2:])
+BLOCK = 131072  # samples that arrive in the file at once, at most
+LEAST = max(0.05, 2 * BLOCK / rate)  # seconds: a smaller step is no sure loss
+CRYSTAL = 200e-6  # no radio's clock is further off
+WINDOW = min(5.0, asked / 4)
+LAST = max(min(1.0, WINDOW / 2), 3 * BLOCK / rate)  # seconds that tell for the end
+LINE = 4096  # bytes: a longer line is passed on in pieces
+STATS = re.compile(rb", -?\d+ bytes \w+ in buffer, (\d+) overruns, longest \d+ bytes")
+# At the end the HackRF runs over once more, because nobody reads it any longer.
+AFTER = re.compile(rb"Transfer statistics:|\d+ bytes transferred by M\d|\d+ overruns, longest")
+
+overruns = size = 0
+start = until = first = base = None
+low, lost, recent, no_stats = float("inf"), 0.0, [], False
+
+
+def step(late):
+    """The shortest delay is now `late`: more than before is lost, less was only late."""
+    global lost
+    if abs(late - base) > LEAST:
+        lost = max(0.0, lost + late - base)
+
+
+def look():
+    global size, start, until, first, base, low, recent
+    try:
+        now_size = os.stat(data).st_size
+    except OSError:
+        return
+    if now_size == size:
+        return
+    size, now = now_size, time.monotonic()
+    late = now - size / per_sample / rate
+    if start is None:
+        start, until = now, now + WINDOW
+    low = min(low, late)
+    recent = [r for r in recent if r[0] > now - LAST] + [(now, late)]
+    if now >= until:
+        if base is None:
+            first = low
+        else:
+            step(low)
+        base, low, until = low, float("inf"), now + WINDOW
+
+
+def shown(line):
+    global overruns, no_stats
+    if line.startswith(b"[DEBUG"):  # libbladeRF
+        overruns += b"RX overrun" in line
+        return b""
+    if m := STATS.search(line):
+        overruns = int(m[1])
+        return line[: m.start()] + line[m.end() :]
+    if line.startswith(b"hackrf_get_m0_state() failed"):  # old firmware: once is enough
+        no_stats, before = True, no_stats
+        return b"" if before else line
+    return b"" if AFTER.match(line) else line
+
+
+# It ends with the program, when nobody is left to write to its input.
+signal.signal(signal.SIGINT, signal.SIG_IGN)
+signal.signal(signal.SIGTERM, signal.SIG_IGN)
+rest = b""
+while True:
+    ready = select.select([0], [], [], 0.02)[0]
+    look()
+    if not ready:
+        continue
+    chunk = os.read(0, 65536)
+    *lines, rest = (rest + chunk).splitlines(True) or [b""]
+    if rest.endswith(b"\n") or len(rest) > LINE or not chunk:
+        lines, rest = [*lines, rest], b""
+    try:
+        os.write(2, b"".join(map(shown, lines)))
+    except OSError:
+        pass  # nobody reads it: the recording goes on
+    if not chunk:
+        break
+if base is not None:
+    late, seconds = min(r[1] for r in recent), recent[-1][0] - start
+    step(late)
+    # Many small gaps, each below LEAST, add up too.
+    if late - first > LEAST + CRYSTAL * seconds:
+        lost = max(lost, late - first - CRYSTAL * seconds)
+print(f"{lost:.2f} {overruns}")
+PY
+
 info "Recording $dev at $(awk -v f="$freq" 'BEGIN{print f/1e6}') MHz, $rate S/s, ${secs}s, gain $shown"
 info "About $(awk -v b="$bytes" 'BEGIN{printf "%.0f", b/1e6}') MB to $data"
 
+found=$(mktemp); trap 'rm -f "$found"' EXIT
+exec {told}> >(exec python3 -I -c "$WATCH" "$data" "$bps" "$rate" "$secs" > "$found")
+watch=$!
+code=0
 case "$dev" in
-  rtlsdr)  rtl_sdr ${serial:+-d "$serial"} -f "$freq" -s "$rate" -g "$gain" -n "$samples" "$data" ;;
-  hackrf)  hackrf_transfer ${serial:+-d "$serial"} -r "$data" -f "$freq" -s "$rate" -n "$samples" -l "$gain" -g 20 \
-             -p "$bias" ;;
+  # rtl_sdr never stops when the last sample fills one of its buffers.
+  rtlsdr)  rtl_sdr ${serial:+-d "$serial"} -f "$freq" -s "$rate" -g "$gain" \
+             -n "$((samples % 131072 ? samples : samples - 1))" "$data" ;;
+  hackrf)  stats=(); [[ "$(hackrf_transfer -h 2>&1)" != *"[-B]"* ]] || stats=(-B)
+           hackrf_transfer ${serial:+-d "$serial"} -r "$data" -f "$freq" -s "$rate" -n "$samples" -l "$gain" -g 20 \
+             -p "$bias" "${stats[@]}" ;;
   # airspy_rx takes a serial number without 0x for a decimal one and refuses it.
   airspy)  airspy_rx ${serial:+-s "0x${serial#0x}"} -r "$data" -f "$(awk -v f="$freq" 'BEGIN{printf "%.6f", f/1e6}')" \
              -a "$rate" -t 2 -g "$gain" -n "$samples" -b "$bias" ;;
   bladerf) tuned="set frequency rx $freq; set samplerate rx $rate; set gain rx $gain"
            remove_dc_offset
-           blade "$tuned; rx config file=$data format=bin n=$samples; rx start; rx wait" ;;
-esac
+           blade "$tuned; rx config file=$data format=bin n=$samples; rx start; rx wait" -v debug ;;
+esac 2>&"$told" || code=$?
+exec {told}>&-  # the last words of the program, and what the watcher found
+wait "$watch" || true
+(( code == 0 )) || exit "$code"
+lost_s=0 overruns=0
+read -r lost_s overruns < "$found" || true
 
 got=$(stat -c %s "$data" 2>/dev/null || echo 0)
-python3 -I - "$meta" "$dtype" "$rate" "$freq" "$iso" "$hw" "$shown" "$label" "$dev" "$serial" "$note" <<'PY'
+python3 -I - "$meta" "$dtype" "$rate" "$freq" "$iso" "$hw" "$shown" "$label" "$dev" "$serial" "$note" "$lost_s" "$overruns" <<'PY'
 import json, sys
-meta, dtype, rate, freq, iso, hw, gain, label, dev, serial, note = sys.argv[1:]
+meta, dtype, rate, freq, iso, hw, gain, label, dev, serial, note, lost_s, overruns = sys.argv[1:]
 doc = {
   "global": {
     "core:datatype": dtype,
@@ -119,12 +238,32 @@ doc = {
   "captures": [{"core:sample_start": 0, "core:frequency": float(freq), "core:datetime": iso}],
   "annotations": [],
 }
+# As `sdrdsp record` writes it, and only when something was lost.
+lost = {"sdrbox:overflows": int(overruns), "sdrbox:lost_s": float(lost_s)}
+if lost := {k: v for k, v in lost.items() if v}:
+    extension = {"name": "sdrbox", "version": "1.0.0", "optional": True}
+    doc["global"] |= {**lost, "core:extensions": [extension]}
 with open(meta, "w") as f:
     json.dump(doc, f, indent=2)
 PY
 
-if (( got < bytes * 95 / 100 )); then
-  warn "Got $got of $bytes bytes: the device stopped early or dropped samples."
+# From a tenth of a second on, a loss is worth a warning. That is about the shortest
+# message people record for: a frame of a Meteor weather satellite takes 0.11 s, a
+# packet longer. So a gap of that length can have swallowed a whole one. It is not a
+# share of the recording, because a gap costs the same message in a long one as in a
+# short one. It is also about the least that the clock can tell for sure. What is
+# shorter stands in the metadata only.
+LOSS_S=0.1
+matters() { awk -v s="$1" -v least="$LOSS_S" 'BEGIN{exit !(s >= least)}'; }
+short_s=$(awk -v b="$((bytes - got))" -v r="$((rate * bps))" 'BEGIN{printf "%.2f", b/r}')
+often=""; (( overruns == 0 )) || often=" The program reported $overruns overrun(s)."
+if matters "$lost_s"; then
+  warn "Samples lost: about $lost_s s of signal are missing in this recording.$often A lower sample rate or another USB port helps."
+elif (( overruns > 0 )); then
+  info "Samples lost, less than $LOSS_S s together.$often"
+fi
+if matters "$short_s"; then
+  warn "The recording ended $short_s s early: got $got of $bytes bytes."
 else
   ok "Saved $(awk -v b="$got" 'BEGIN{printf "%.0f", b/1e6}') MB"
 fi
