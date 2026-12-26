@@ -96,6 +96,7 @@ ONCE = [
     f"/api/rfmap/data?radius=15k&{HERE}",
     "/api/rfmap/radios?freq=145M",
     "/api/rfmap/hearham",
+    "/api/rfmap/oevsv",
     "/api/survey",
     # 3D reception map: its first questions (made-up receptions), and the one
     # comparison and search the planner's form starts with.

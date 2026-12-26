@@ -65,7 +65,8 @@ def load_scene(folder: Path, bounds: dict | None = None) -> model.Scene:
         )
 
     # Exact directory matches use the operator's entry, then the local OSM
-    # extract, then the worldwide listing. Keep other outputs at the same site.
+    # extract, then the national list, then the worldwide listing. Keep other
+    # outputs at the same site.
     listings = {}
     for r in sc.repeaters:
         if "freq" in r:
@@ -74,9 +75,10 @@ def load_scene(folder: Path, bounds: dict | None = None) -> model.Scene:
     for r in store._read(folder / "repeaters.json", []):
         if near(r, 0):
             listings[repeaters.key(r)] = r
-    for r in hearham.cached(folder):
-        if near(r, 0):
-            listings.setdefault(repeaters.key(r), r)
+    national = [r for r in hearham.cached(folder, "oevsv") if near(r, 0)]
+    world = [r for r in hearham.cached(folder) if near(r, 0)]
+    for r in [*national, *repeaters.without_copies(world, national)]:
+        listings.setdefault(repeaters.key(r), r)
     sc.repeaters.extend(listings.values())
     cells = [r for r in store._read(folder / "opencellid.json", []) or [] if near(r, 1.0)]
     official = registers.emitters(folder, lambda r: near(r, 1.0))

@@ -177,3 +177,24 @@ def test_only_an_explicit_preference_can_schedule_downloads(tmp_path, flag):
     (tmp_path / "hearham.auto").write_bytes(flag)
     ext, _ = panel(tmp_path)
     assert not ext.directory.status()["enabled"]
+
+
+def test_each_directory_has_its_own_files_and_worker(tmp_path, monkeypatch):
+    asked = []
+
+    def fetch(command, timeout, *, slot):
+        asked.append(command)
+        return {"sites": [SITE]}
+
+    monkeypatch.setattr(hamfeed, "sdrdsp_json", fetch)
+    ext, client = panel(tmp_path)
+    assert client.post("/api/rfmap/oevsv?action=enable").json()["enabled"]
+    assert asked == [["rfmap-oevsv"]]
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["oevsv.auto", "oevsv.json"]
+    world = client.get(API).json()
+    assert not world["enabled"] and not world["updated"] and not world["retry_after"]
+    assert client.post(API + "?action=refresh").json()["updated"]
+    assert client.post("/api/rfmap/oevsv?action=forget").json()["updated"] is None
+    assert [p.name for p in tmp_path.iterdir()] == ["hearham.json"]
+    assert {d.generation for d in ext.directories.values()} == {1, 2}
+    assert client.get("/api/rfmap/other").status_code == 404

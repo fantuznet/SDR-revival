@@ -765,6 +765,7 @@ def main(argv: list[str] | None = None) -> int:
     sub = p.add_subparsers(dest="what", required=True)
     sub.add_parser("catalogue")
     sub.add_parser("rfmap-hearham")
+    sub.add_parser("rfmap-oevsv")
     place = sub.add_parser("rfmap-place")
     place.add_argument("--name", required=True, help="asked of OpenStreetMap's Nominatim")
     d = sub.add_parser("demo")
@@ -977,6 +978,10 @@ def _answer(a) -> dict:
         from .rfmap import hearham
 
         out = {"sites": hearham.download()}
+    elif a.what == "rfmap-oevsv":
+        from .rfmap import oevsv
+
+        out = {"sites": oevsv.download()}
     elif a.what.startswith("rfmap-"):
         out = rfmap_data(a)
     else:
