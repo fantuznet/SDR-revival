@@ -632,8 +632,8 @@ def cmd_tx_test(args):
         if guarded:
             try:
                 back = txguard.end(args.sdrbox)
-                resumed = ", ".join(back.get("resumed") or []) or "none"
-                print(f"TX guard: resumed {resumed}", file=sys.stderr)
+                for line in txguard.told(back):
+                    print(f"TX guard: {line}", file=sys.stderr)
             except txguard.GuardUnavailable as exc:
                 print(f"TX guard: {exc}; stations resume after max_seconds", file=sys.stderr)
 

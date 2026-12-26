@@ -76,3 +76,15 @@ def begin(url: str, freq: float, device: str, seconds: float, opener=None, span=
 
 def end(url: str, opener=None) -> dict:
     return _post(url, "/api/tx/end", {}, opener, _token())
+
+
+def told(back: dict) -> list[str]:
+    """What end() answered, for the terminal: who came back, who did not and why."""
+    return [
+        f"resumed {', '.join(back.get('resumed') or []) or 'none'}",
+        *(
+            f"{name} stays stopped, {other} uses its radio now"
+            for name, other in (back.get("left") or {}).items()
+        ),
+        *(f"{name} did not start again: {why}" for name, why in (back.get("errors") or {}).items()),
+    ]

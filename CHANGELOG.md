@@ -318,6 +318,16 @@ cut one: [docs/releasing.md](docs/releasing.md).
   When another browser is first, it asks again after a second, where the list stayed empty
   for ten.
 - The panel Clock reference stayed empty when it was opened through a link to it.
+- **A radio that you use yourself during a transmission.** The TX guard pauses the receive
+  radios near a transmission and starts their stations again afterwards. It also took a
+  radio back from a program that you had started on it in the meantime. That program stays
+  now, the paused station stays stopped, and the record of the transmission, the audit log
+  and `sdrdsp tx-test` name both. All other stations come back as before
+  ([docs/transmit.md](docs/transmit.md#the-tx-guard-and-the-radio),
+  [#442](https://github.com/fantuznet/SDR-revival/issues/442)).
+- **`sdrbox backup` says what went wrong.** With a full disk, or a file that got shorter
+  while it was read, the message was about an "unsafe restore parent". It names the file and
+  the reason now ([#442](https://github.com/fantuznet/SDR-revival/issues/442)).
 
 ## [0.24.0] - 2026-12-26
 

@@ -11,6 +11,7 @@ import sys
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import replace
 
 import pytest
 from fastapi.testclient import TestClient
@@ -768,6 +769,23 @@ def test_real_radio_command_line_and_lease(tmp_path, sdrdsp_env):
     assert wait_for(lambda: c.current is None)
     assert m.leases.holder(key) is None and guard.session is None
     assert audit(tmp_path)[-1]["exit_code"] == -2
+
+
+def test_the_log_names_a_station_whose_radio_was_taken(tmp_path, sdrdsp_env):
+    m, _, c = make(tmp_path)
+    m.start_station("uhf")
+    armed = c.arm(GOOD, "x")
+    c.fire({"arm_id": armed["arm_id"], "confirm": armed["confirm"]}, "x")
+    uhf = m.config.stations["uhf"]
+    m.start_quick(
+        replace(uhf, name="mine", run="decoder", decoder="rtl_433", profiles=(), freq=100_000_000)
+    )
+    c.stop("x")
+    assert wait_for(lambda: c.current is None)
+    ended = audit(tmp_path)[-1]
+    assert ended["event"] == "ended" and ended["resumed"] == []
+    assert ended["left_stopped"] == {"uhf": "mine"}
+    m.shutdown()
 
 
 def test_rejected_listen_during_tx_preserves_pager_settings(tmp_path, sdrdsp_env, monkeypatch):
