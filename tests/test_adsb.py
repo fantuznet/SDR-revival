@@ -20,8 +20,11 @@ from sdrdsp import adsb, modes
 ROOT = Path(__file__).resolve().parents[1]
 
 
-def signal(frames, rate=2_400_000, seconds=1.0, snr_db=25.0, seed=1, full_scale=0.05, drift=0):
-    """Noise with one frame every so often, each at its own fraction of a sample."""
+def signal(
+    frames, rate=2_400_000, seconds=1.0, snr_db=25.0, seed=1, full_scale=0.05, drift=0, start=0
+):
+    """Noise with one frame every so often, each at its own fraction of a sample.
+    `drift`: of the carrier in a frame, Hz. `start`: the preamble's phase against the data."""
     rng = np.random.default_rng(seed)
     n, fine = int(rate * seconds), 20  # slices of a sample
     pulse = rate * adsb.PULSE * fine
@@ -40,6 +43,7 @@ def signal(frames, rate=2_400_000, seconds=1.0, snr_db=25.0, seed=1, full_scale=
         level = shape.reshape(-1, fine).mean(1)
         turn = 2 * np.pi * rng.uniform(-3e4, 3e4) / rate * np.arange(len(level))
         turn += np.pi * drift / len(level) / rate * (np.arange(len(level)) - len(level) / 2) ** 2
+        turn[: round(adsb.DATA * pulse / fine)] += start
         x[at : at + len(level)] += peak * level * np.exp(1j * (turn + rng.uniform(0, 6)))
     return (x * full_scale / peak).astype(np.complex64)
 
@@ -61,6 +65,17 @@ def masked(kind, code, address, size=7):
 POSITIONS = [
     modes.encode_position(0x4B1800 + i, 47.4, 8.5 + i / 50, 12000, i % 2) for i in range(40)
 ]
+
+
+def test_weak_frames_whose_preamble_has_another_phase_than_the_data():
+    # Three of eight aircraft heard on one evening sent like that, about -140 degrees.
+    for start in (-2.5, 1.5, 3.1):
+        heard = 0
+        for seed in (1, 2, 3):
+            got = {f.msg for _, f in receive(signal(POSITIONS, snr_db=8, seed=seed, start=start))}
+            assert not got - set(POSITIONS)
+            heard += len(got)
+        assert heard > 60  # of 120; 5 when the preamble must have the data's phase
 
 
 @pytest.mark.parametrize("drift", [-60_000, 60_000])

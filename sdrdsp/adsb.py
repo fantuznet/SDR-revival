@@ -80,7 +80,7 @@ ABOVE = 1.2  # pulses less half the pauses, over the median level
 CONTRAST = 1.4  # pulses over pauses, at least
 CLEAR = 2.0  # the same where the levels alone may be enough
 LINE = 22.0  # the carrier's line over the power of all half microseconds; noise hardly gets to 20
-WHOLE = {SHORTEST: 24.0, FRAME: 45.0}  # the same for whole frames
+WHOLE = {112: 24.0, 224: 45.0}  # the same for the data of whole frames
 PREAMBLE = 0.3  # pulses over pauses in the preamble, of what a pulse in the data has
 PULSE_LEVEL = 1.5  # of a pulse, over the mean difference of pulse and pause
 MOMENTS = np.arange(-2, 3)  # ticks beside a preamble where a frame is read with the phase,
@@ -355,16 +355,16 @@ _PART = (np.arange(8) - 3.5).astype(np.float32)
 _BENDS = np.linspace(-0.5, 0.5, 41).astype(np.float32)  # every 4th is tried first
 _BENT = np.exp(-1j * _BENDS[::4, None] * _PART**2).astype(np.complex64)
 _UNBEND = {
-    2 * size + DATA: np.exp(
-        -1j * _BENDS[:, None] * ((np.arange(2 * size + DATA) + 0.5) / (size // 4 + 2) - 4) ** 2
+    2 * size: np.exp(
+        -1j * _BENDS[:, None] * ((np.arange(2 * size) + 0.5) / (size // 4) - 4) ** 2
     ).astype(np.complex64)
     for size in (56, 112)
 }
 
 
 def _straight(chips: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
-    """The rows with a carrier to their end, without what is left of its turn, nor the
-    change of that: a transmitter may drift while it sends."""
+    """The data with a carrier to its end, and in which rows: without what is left of the
+    carrier's turn, nor the change of that. A transmitter may drift while it sends."""
     width = chips.shape[1]
     size = width // 8
     parts = chips.reshape(len(chips), 8, size).sum(2)
@@ -390,11 +390,12 @@ def _straight(chips: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
 
 def _preamble(chips: np.ndarray) -> np.ndarray:
     """How much more pulses have than pauses where the preamble should be, in pulses of
-    the data. Little in the middle of a frame."""
-    line = chips.sum(1)
-    along = (chips[:, :DATA] * line.conj()[:, None]).real
-    pulse = np.abs(line) ** 2 / (len(PULSES) + (chips.shape[1] - DATA) / 2)
-    return (along[:, PULSES].mean(1) - along[:, PAUSES].mean(1)) / pulse
+    the data. Little in the middle of a frame.
+    Its four pulses share a phase, but not always that of the data: some transmitters turn
+    by 140 degrees between the two."""
+    pulse = np.abs(chips[:, DATA:].sum(1)) / ((chips.shape[1] - DATA) / 2)
+    pulses, pauses = (np.abs(chips[:, list(at)].mean(1)) for at in (PULSES, PAUSES))
+    return (pulses - pauses) / np.maximum(pulse, 1e-12)
 
 
 def _by_phase(iq, h, half: int, step: int, at: np.ndarray, known: np.ndarray) -> list[Frame]:
@@ -441,19 +442,19 @@ def _read(chips, h, half: int, step: int, at, turns, known) -> list[Frame]:
         turn = turn.repeat(KEEP)
         frame = _turned(chips(base, FRAME), turn)
         # Long frames begin with a 1, short ones with a 0.
-        line = frame[:, :SHORTEST].sum(1).conj()
+        line = frame[:, DATA:SHORTEST].sum(1).conj()
         first = ((frame[:, DATA] - frame[:, DATA + 1]) * line).real
-        sure = SURE * np.abs(line) ** 2 / (len(PULSES) + 56)
+        sure = SURE * np.abs(line) ** 2 / 56
         for size, kinds, rows in ((56, SHORT, first < sure), (112, LONG, first > -sure)):
             if rows.any():
-                part = frame[rows, : DATA + 2 * size]
+                part = frame[rows, DATA : DATA + 2 * size]
                 found += _along(h, half, step, base[rows], part, kinds, known)
     return found
 
 
 def _along(h, half, step, base, frame, kinds, known) -> list[Frame]:
-    """Read whole frames of one length along their carrier."""
-    size = (frame.shape[1] - DATA) // 2
+    """Read the data of whole frames of one length along their carrier."""
+    size = frame.shape[1] // 2
     rows, frame = _straight(frame)
     if not len(rows):
         return []
@@ -461,8 +462,8 @@ def _along(h, half, step, base, frame, kinds, known) -> list[Frame]:
     line = frame.sum(1)
     strength = np.abs(line)
     along = (frame * (line.conj() / np.maximum(strength, 1e-12))[:, None]).real
-    over = along[:, DATA::2] - along[:, DATA + 1 :: 2]
-    strength = strength / ((len(PULSES) + size) * half / step)
+    over = along[:, ::2] - along[:, 1::2]
+    strength = strength / (size * half / step)
     over = _unmixed(over, base, half, step, strength)
     found = _of_known(h, half, base, over, known)
     kind = (over[:, :5] > 0) @ _TYPE
