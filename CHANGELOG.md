@@ -236,6 +236,10 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 ### Fixed
 
+- **An antenna survey that ended during a satellite pass started its old station again on the
+  same radio.** That station now waits for the end of the pass. A noise reading, a gain tuning
+  or a survey no longer stops a pass or another planned run to have its radio
+  ([docs/radio-plan.md](docs/radio-plan.md#borrow-and-give-back)).
 - **Networks across radios:** after another station had taken a radio of the watch and ended, the
   page still said that the radio runs it. It now says that the radio is free again.
 - `sdrbox satpictures decode` with a data folder given from the current folder (`--data mine`)

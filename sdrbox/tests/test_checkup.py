@@ -183,6 +183,7 @@ def make(tmp_path, monkeypatch=None, runner=None, *, busy=(), demo=False, bias=F
 
     manager = SimpleNamespace(
         log=log, resolved=resolved, stop_station=stop,
+        kept=lambda name: None,
         give_back=lambda name: log.append(("start", name)),
         settings=SimpleNamespace(demo=demo, data_dir=tmp_path),
         config=SimpleNamespace(

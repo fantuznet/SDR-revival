@@ -462,6 +462,7 @@ class Scheduler:
             self.schedules = parse_schedules(self.config)
         self.by_name = {s.name: s for s in self.schedules}
         self.active: dict[str, Run] = {}  # device -> running run
+        self._starting: Run | None = None  # takes its radio right now
         self.finished: dict[str, Run] = {}  # run id -> done/failed/skipped run
         self.log: deque = deque(maxlen=200)
         self.errors: list[str] = []
@@ -763,6 +764,9 @@ class Scheduler:
 
     def holds(self, device: str) -> Run | None:
         """The run that has this radio now. Takes no lock: the manager asks under its own."""
+        run = self._starting
+        if run is not None and run.device == device:
+            return run
         run = self.active.get(device)
         if run is not None:
             job = self.manager.supervisor.get(run.station)
@@ -784,10 +788,18 @@ class Scheduler:
         return None if boot is not None and boot.name == current else current
 
     def _begin(self, run: Run, now: datetime) -> None:
+        self._starting = run  # what has to make room must not come back on top of it
+        try:
+            self._start(run, now)
+        finally:
+            self._starting = None
+
+    def _start(self, run: Run, now: datetime) -> None:
         st = self.manager.config.stations.get(run.station)
         previous: str | None = None
         if run.began is None and (first := self.retrying.get(run.id)) is not None:
             run.previous, run.was_free = first[0].previous, first[0].was_free
+        before = run.previous
         try:
             kw: dict[str, Any] = {}
             if st is None:
@@ -819,8 +831,9 @@ class Scheduler:
                     self.manager.start_station(run.station, **kw)
         except Exception as exc:
             run.reason = str(exc)
-            if run.began is None and previous not in (None, run.station) and self._idle(run.device):
-                run.previous = previous  # stopped already: it gets the radio back
+            stopped = previous not in (None, run.station) and self._idle(run.device)
+            if run.began is None and stopped and run.previous == before:
+                run.previous = previous  # it gets the radio back
             if not run.manual and run.end - now > self.start_retry:
                 again = run.id in self.retrying
                 run.status = "retrying"
@@ -832,10 +845,14 @@ class Scheduler:
                         f"trying again every {secs:g} s until {run.end:%H:%M}"
                     )
                 return
+            if run.began:  # its last try
+                self._finish(run, now, run.reason)
+                return
             run.status = "failed"
             self.retrying.pop(run.id, None)
             self.finished[run.id] = run
             self._note(f"{run.schedule}: could not start {run.station}: {exc}")
+            self._put_back(run)
             return
         if self.retrying.pop(run.id, None) is not None:
             self._note(f"{run.schedule}: {run.station} started on a later try")
@@ -843,7 +860,10 @@ class Scheduler:
         if run.began is None:  # a later try knows nothing of what ran before
             run.began = now
             run.was_on = previous == run.station
-            run.previous = None if run.was_on else previous or run.previous
+            if run.was_on:
+                run.previous = None
+            elif run.previous == before:  # else a tool handed it over just now (put_back)
+                run.previous = previous or before
         self.active[run.device] = run
         what = f" for {run.satellite} (max {run.max_elevation}°)" if run.satellite else ""
         pre = f", preempting {previous}" if run.previous else ""
@@ -948,9 +968,9 @@ class Scheduler:
                 if not run.tries:  # one log line, not one per try
                     secs = self.start_retry.total_seconds()
                     self._note(f"{run.schedule}: {why}; trying again every {secs:g} s")
-                self.active.pop(run.device, None)
                 run.status, run.reason = "retrying", why
                 self.retrying[run.id] = (run, now + self.start_retry)
+                self.active.pop(run.device, None)  # after that: `holds` takes no lock
 
     def _again(self, run: Run, now: datetime) -> None:
         """Start the station of a run that has begun once more, if nobody took the radio."""

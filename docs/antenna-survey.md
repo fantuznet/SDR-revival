@@ -37,7 +37,9 @@ altitude from when it starts, including after a restart. For each radio:
   cannot do are greyed out with the reason (the same rules as its menu).
 - **take over**: a radio busy with another station is left alone unless
   this is ticked; then that station is stopped for the survey and started
-  again at the end.
+  again at the end. A radio with a
+  [planned run or a booking](radio-plan.md#borrow-and-give-back) is left alone
+  either way.
 - **Antenna**: type (collinear, ground plane, discone, whip, dipole: all
   round; yagi, LPDA, moxon, patch, helix, dish: directional), an optional
   name, for a directional one the heading it points to (degrees from north)
