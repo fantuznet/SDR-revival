@@ -22,7 +22,8 @@ cut one: [docs/releasing.md](docs/releasing.md).
   antenna, and the picture can be moved over the land. Hills beyond 50 km now
   count for the sight lines too. One button downloads the terrain, about 150 MB in
   the Alps. Estimates from the shape of the land, not yet compared with stations
-  on the air ([docs/reception-3d.md](docs/reception-3d.md#the-land-around)).
+  on the air ([docs/reception-3d.md](docs/reception-3d.md#the-land-around),
+  [#382](https://github.com/fantuznet/SDR-revival/issues/382)).
 - **Setup program for Windows.** `sdrbox-windows-x64-<version>-setup.exe` installs SDR
   box without administrator rights, with Start menu entries, and can start the
   dashboard when you sign in. A newer one updates it, also while the dashboard

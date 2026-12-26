@@ -330,7 +330,7 @@ the compass, the helper and the table still work.
   higher on 23 cm (6 lower and 1.4 higher on 2 m). Reflections depend on how
   rough a slope is, which no terrain model knows: take them as a hint where
   to turn the antenna. None of it has been compared with stations on the air yet
-  ([#274](https://github.com/fantuznet/SDR-revival/issues/274)).
+  ([#382](https://github.com/fantuznet/SDR-revival/issues/382)).
 - Reading the wide terrain takes about 350 MB of memory for those ten seconds.
 - Standard air is assumed. On days with a strong inversion, distant points
   appear beyond the terrain although nothing reflected them.
