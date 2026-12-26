@@ -251,7 +251,8 @@ cut one: [docs/releasing.md](docs/releasing.md).
   with it. Found with a real RTL-SDR.
 - **Windows: all files are in one folder.** The message and reception databases
   were in `C:\var\lib\sdrbox`. They move to the data folder at the next start. Space
-  weather, terrain and the position that sdrdsp looks up are there too.
+  weather, terrain, orbital elements and Linux paths written in the stations file
+  are there too.
 - **Windows: stations can be edited** on the dashboard from the first start. The folder
   for the backups was missing.
 - **Windows: a radio in use is no longer "not plugged in".** Only one program can open

@@ -123,6 +123,9 @@ next to the launchers with the zip.
 | `/var/log/sdr-box/health.log` | `var\log\sdr-box\health.log` |
 | `/srv/sdr` (recordings) | `srv\sdr` |
 
+A Linux path in the stations file means the same: `cache_dir: /var/lib/sdrbox/tle`
+is `var\lib\sdrbox\tle` in that folder. A path with a drive letter is used as it is.
+
 Up to 0.23.0 the message and reception databases were in `C:\var\lib\sdrbox`
 instead. The dashboard moves them here at its next start, unless this folder has
 its own already.

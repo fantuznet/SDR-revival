@@ -36,6 +36,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from . import biastee, edgeiq, netplan, shared
+from .paths import native
 from .units import parse_hz
 
 if TYPE_CHECKING:  # pragma: no cover
@@ -215,7 +216,7 @@ def restarts(st: Station) -> bool:
 
 
 def _file_path(text: str, s: Settings) -> str:
-    path = Path(text[len("file:") :]).expanduser()
+    path = native(text[len("file:") :]).expanduser()
     if not path.is_absolute():
         path = s.data_dir / path
     return f"file:{path}"
@@ -301,7 +302,7 @@ def build(st: Station, dev: Device, spec: DeviceSpec, s: Settings) -> list[str]:
             plan = shared.plan(st, dev, spec, device_spec(st, dev, spec, s))
             argv = [*prefix, "multi", "--shared", plan]
         else:
-            receivers = Path(str(x["receivers"])).expanduser()
+            receivers = native(str(x["receivers"])).expanduser()
             argv = [*prefix, "multi", str(receivers)]
         if x.get("events") in EVENT_KINDS:
             argv += ["--events", x["events"]]
@@ -356,7 +357,7 @@ def build(st: Station, dev: Device, spec: DeviceSpec, s: Settings) -> list[str]:
 
 def _hunt_argv(prefix: list[str], target: str, st: Station, spec: DeviceSpec, s: Settings):
     x = st.extra
-    out = Path(str(x.get("out") or s.data_dir / "hunt")).expanduser()
+    out = native(str(x["out"])).expanduser() if x.get("out") else s.data_dir / "hunt"
     if not out.is_absolute():
         out = s.data_dir / out
     argv = [*prefix, "gadget", "hunt", "--source", target, "--band", str(x.get("band", "433"))]

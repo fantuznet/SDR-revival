@@ -200,7 +200,7 @@ def parse(section: Any) -> HuntConfig | None:
             raise cfg.ConfigError(f"tdoa: needs {key}")
     try:
         hc = HuntConfig(
-            nodes=Path(str(section["nodes"])),
+            nodes=native(str(section["nodes"])),
             freq=parse_hz(section["freq"]),
             rate=parse_hz(section.get("rate", "2.4M")),
             seconds=float(section.get("seconds", 1.0)),

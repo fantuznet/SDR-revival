@@ -90,3 +90,21 @@ def test_linux_folders_belong_to_the_package(monkeypatch, tmp_path):
     monkeypatch.setattr(paths, "WINDOWS", False)
     paths.prepare(tmp_path / "backups", old=tmp_path / "old")
     assert not (tmp_path / "backups").exists()
+
+
+def test_a_linux_path_in_the_stations_file_is_in_the_folder_too(pc):
+    """The example that comes with sdrbox names /var/lib/sdrbox/tle."""
+    from sdrbox import config, scheduler, store
+
+    state = pc / "data" / "var" / "lib" / "sdrbox"
+    example = Path(__file__).resolve().parents[1] / "examples" / "stations.yaml"
+    assert scheduler.element_source(config.load(example)).cache_dir == state / "tle"
+    named = config.parse(
+        {
+            "store": {"path": "/var/lib/sdrbox/other.db"},
+            "satellites": {"tle_file": "/etc/sdrbox/weather.tle"},
+        }
+    )
+    assert store.default_path(named) == state / "other.db"
+    source = scheduler.element_source(named)
+    assert Path(source.file) == pc / "data" / "etc" / "sdrbox" / "weather.tle"
