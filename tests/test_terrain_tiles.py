@@ -162,9 +162,9 @@ def test_limits_reserve_before_read_and_count_failed_downloads(tmp_path, monkeyp
             pytest.fail("read an over-budget body")
 
     monkeypatch.setattr(tiles, "_open", lambda _: NoBody(b"", 100))
-    monkeypatch.setattr(tiles, "CACHE_LIMIT", 99)
+    monkeypatch.setitem(tiles.CACHE_LIMIT, 30, 99)
     assert "cache full" in tiles.prepare(tmp_path, *SITE, fetch=True)["errors"][0]
-    monkeypatch.setattr(tiles, "CACHE_LIMIT", 101)
+    monkeypatch.setitem(tiles.CACHE_LIMIT, 30, 101)
     monkeypatch.setattr(tiles.shutil, "disk_usage", lambda _: SimpleNamespace(free=tiles.MIN_FREE))
     assert "disk space" in tiles.prepare(tmp_path, *SITE, fetch=True)["errors"][0]
     monkeypatch.setattr(tiles, "MIN_FREE", 0)

@@ -32,7 +32,9 @@ COPERNICUS = {
     30: "https://copernicus-dem-30m.s3.amazonaws.com/{name}/{name}.tif",
     90: "https://copernicus-dem-90m.s3.amazonaws.com/{name}/{name}.tif",
 }
+# Where the dashboard puts its downloads, per cell size (tiles.py).
 MANAGED = "dashboard-glo30"
+MANAGED_WIDE = "dashboard-glo90"
 MAX_TILE_BYTES = 96 << 20
 MAX_GRID_SIDE = 4096
 MAX_BLOCK_BYTES = 16 << 20
@@ -336,9 +338,9 @@ class DEM:
             p = self.folder / name
             if p.is_file():
                 return p
-        managed = self.folder / MANAGED
+        managed = self.folder / (MANAGED if self.res == 30 else MANAGED_WIDE)
         p = managed / tif
-        if self.res == 30 and not managed.is_symlink() and not p.is_symlink() and p.is_file():
+        if not managed.is_symlink() and not p.is_symlink() and p.is_file():
             return p
         return None
 
@@ -411,6 +413,62 @@ class DEM:
         return out
 
 
+class WideDEM:
+    """Fine tiles near a place, coarse ones in the country around it.
+
+    Within `near_m` of the centre a height comes from the 30 m tiles, and from
+    the 90 m ones where a fine tile is missing. Further out it is the other
+    way round: a 30 m tile holds nine times the data for hills that far away,
+    so it is only read where no coarse one is. Local files only."""
+
+    def __init__(self, folder, lat: float, lon: float, near_m: float = 50_000.0):
+        self.folder = Path(folder)
+        self.centre, self.near_m = (lat, lon), near_m
+        self.fine = DEM(folder, res=30)
+        self.coarse = DEM(folder, res=90, cache=16)
+        self.missing_tiles: set[tuple[int, int]] = set()  # asked for near the centre
+        self.far_missing: set[tuple[int, int]] = set()
+        self.has_voids = False
+
+    @property
+    def available_tiles(self) -> set[tuple[int, int]]:
+        return self.fine.available_tiles | self.coarse.available_tiles
+
+    def path_for(self, lat: int, lon: int) -> Path | None:
+        return self.fine.path_for(lat, lon) or self.coarse.path_for(lat, lon)
+
+    def height(self, lat, lon, *, missing: float = 0.0) -> np.ndarray:
+        from .terrain import distance_m
+
+        lat, lon = np.broadcast_arrays(
+            np.atleast_1d(np.asarray(lat, float)), np.asarray(lon, float)
+        )
+        near = distance_m(*self.centre, lat, lon) <= self.near_m + 100
+        out = np.full(lat.shape, np.nan)
+        for part, order, lacking in (
+            (near, (self.fine, self.coarse), self.missing_tiles),
+            (~near, (self.coarse, self.fine), self.far_missing),
+        ):
+            left = part
+            for model in order:
+                if left.any():
+                    out[left] = model.height(lat[left], lon[left], missing=np.nan)
+                    left = part & np.isnan(out)
+            if left.any():
+                self._note(lat[left], lon[left], lacking)
+        out[np.isnan(out)] = missing
+        return out
+
+    def _note(self, lat: np.ndarray, lon: np.ndarray, lacking: set) -> None:
+        """Remember whether a tile is missing or only has a hole."""
+        lon = (lon + 180) % 360 - 180
+        for la, lo in np.unique(np.floor(np.stack([lat, lon], -1)), axis=0).astype(int).tolist():
+            if self.path_for(la, lo) is None:
+                lacking.add((la, lo))
+            else:
+                self.has_voids = True
+
+
 class SyntheticDEM:
     """A made-up landscape: height = f(lat, lon) in metres. For tests and demos."""
 
@@ -422,7 +480,9 @@ class SyntheticDEM:
 
 
 def demo_landscape() -> SyntheticDEM:
-    """Valley at 450 m around (46.5, 7.0), a 1600 m ridge 8 km east, a 2500 m peak to the south-east."""
+    """Valley at 450 m around (46.5, 7.0), a 1600 m ridge 8 km east, a 2500 m peak to
+    the south-east. Further out folded hills in the north-west, and high mountains
+    from the east to the south."""
 
     def f(lat, lon):
         lat, lon = np.asarray(lat, float), np.asarray(lon, float)
@@ -433,6 +493,20 @@ def demo_landscape() -> SyntheticDEM:
         )
         peak = 2050 * np.exp(-(((dx - 14) ** 2 + (dy + 10) ** 2) / 18.0))
         hills = 60 * np.sin(dx / 1.7) * np.cos(dy / 2.3)
-        return 450 + ridge + peak + hills
+        km = np.hypot(dx, dy)
+        toward = np.degrees(np.arctan2(dx, dy))  # -180 to 180, 0 is north
+        # Two folds, 45 and 58 km out, open in the middle.
+        across = -0.72 * dx + 0.69 * dy + 4 * np.sin((dx + dy) / 19)
+        along = 0.69 * dx + 0.72 * dy
+        folds = 620 * np.exp(-(((across - 45) / 3.5) ** 2)) + 780 * np.exp(-(((across - 58) / 4) ** 2))
+        folds = folds * np.exp(-((along / 75) ** 4)) * (0.8 + 0.2 * np.sin(along / 7))
+        # A chain of summits with valleys through it.
+        chain = np.exp(-(((km - 125 - 9 * np.sin(toward / 11)) / 34) ** 4))
+        chain = chain * np.exp(-(((toward - 118) / 62) ** 6))
+        rough = (
+            0.5 + 0.23 * np.sin(dx / 5.1 + 1.6 * np.sin(dy / 13)) * np.cos(dy / 4.3)
+            + 0.17 * np.sin((dx - dy) / 8.7) + 0.1 * np.sin((dx + 2 * dy) / 3.1)
+        )  # fmt: skip
+        return 450 + ridge + peak + hills + folds + 3300 * chain * rough
 
     return SyntheticDEM(f)

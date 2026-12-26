@@ -598,8 +598,10 @@ def make_extension(args, config, manager):
                 # Always use an explicit centre. A station may have moved
                 # between displaying the area and confirming a download.
                 here = check_spot(lat, lon)
-                if here is None or radius not in (*RADII, "50k"):
-                    raise HTTPException(422, "Select a map area or the 50 km survey area.")
+                if here is None or radius not in (*RADII, "50k", "200k"):
+                    raise HTTPException(
+                        422, "Select a map area, the 50 km survey area or the 200 km around it."
+                    )
                 argv = [
                     "rfmap-terrain",
                     action,
