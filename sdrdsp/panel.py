@@ -16,6 +16,8 @@ Radio), as it runs every sdrdsp job, and reads one JSON document from stdout:
     python3 -m sdrdsp.panel pocsag /srv/sdr/x.sigmf-meta --freq 439.9875M   pager pages
     python3 -m sdrdsp.panel pocsag-demo                      made-up pages, decoded back
     python3 -m sdrdsp.panel reception-site --lat 46.5 --lon 7.0 --agl 5      sight lines, relief
+    python3 -m sdrdsp.panel reception-land --lat 46.5 --lon 7.0 --agl 5 --other 10   the land up to
+                                             200 km around and the ways a signal takes from there
     python3 -m sdrdsp.panel reception-spots --lat 46.5 --lon 7.0 --agl 9 --within 5 --alt 1500
                                                              the widest views nearby
     python3 -m sdrdsp.panel pagers x.sigmf-meta --decoders pocsag,flex,selcall
@@ -580,7 +582,16 @@ def _reception_dem(a):
             raise PanelError("--demo-at wants lat,lon") from None
         return dems.SyntheticDEM(lambda la, lo: land.fn(la - lat + 46.5, lo - lon + 7.0)), None
     folder = Path(a.dem) if a.dem else dem_dir()
-    return dems.DEM(folder, fetch=False), folder
+    return dems.WideDEM(folder, a.lat, a.lon), folder
+
+
+def _reception_radius(folder, lat: float, lon: float) -> float:
+    """How far (m) the terrain around a place is worth reading."""
+    from .propagation import sight, tiles
+
+    if folder is None or tiles.wide_ready(folder, lat, lon):
+        return float(tiles.WIDE_M)
+    return sight.RADIUS_M
 
 
 def _reception_need_ground(dem, folder, lat: float, lon: float) -> None:
@@ -633,9 +644,22 @@ def reception(a) -> dict:
             ]
         }
     elif a.what == "reception-path":
+        try:
+            bands = [parse_hz(f) for f in str(a.bands or "").split(",") if f.strip()]
+        except ValueError:
+            raise PanelError("--bands wants frequencies, e.g. 145M,435M") from None
+        if not 0 <= a.to_agl <= 1000 or len(bands) > 12:
+            raise PanelError("--to-agl wants up to 1000 m, --bands up to 12 frequencies")
         out = sight.path_report(
-            dem, (a.lat, a.lon, a.agl), (a.to_lat, a.to_lon), a.to_alt, parse_hz(a.freq)
-        )
+            dem, (a.lat, a.lon, a.agl), (a.to_lat, a.to_lon), a.to_alt, parse_hz(a.freq),
+            agl=a.to_agl, bands=bands,
+        )  # fmt: skip
+    elif a.what == "reception-land":
+        from .propagation import land
+
+        radius = _reception_radius(folder, a.lat, a.lon)
+        out = land.around(dem, (a.lat, a.lon, a.agl), radius, a.other, not a.no_heights)
+        out["far_missing"] = len(getattr(dem, "far_missing", ()))
     else:
         try:
             agls = sorted({float(v) for v in str(a.agl).split(",") if v.strip()})
@@ -645,10 +669,13 @@ def reception(a) -> dict:
             raise PanelError("--agl wants 1 to 8 heights up to 1000 m")
         if not 9 <= a.cells <= 161:
             raise PanelError("--cells must be 9 to 161")
-        sweeps = {f"{v:g}": sight.Sweep(dem, (a.lat, a.lon, v)) for v in agls}
+        far = _reception_radius(folder, a.lat, a.lon)
+        rays = sight.Rays(dem, a.lat, a.lon, far=far)
+        sweeps = {f"{v:g}": sight.Sweep(dem, (a.lat, a.lon, v), rays=rays) for v in agls}
         out = {
             "ground_m": round(float(np.asarray(dem.height(a.lat, a.lon)).reshape(-1)[0]), 1),
             "radius_km": sight.RADIUS_M / 1000,
+            "sight_km": far / 1000,
             "sight": {h: sight.sight_lines(dem, w.site, sweep=w) for h, w in sweeps.items()},
             "relief": sight.relief(dem, a.lat, a.lon, sight.RADIUS_M, a.cells),
             "cover": {h: sight.cover(dem, w, a.cells) for h, w in sweeps.items()},
@@ -879,7 +906,8 @@ def main(argv: list[str] | None = None) -> int:
     z.add_argument("--agl", default="10", help="antenna heights above ground, comma separated (m)")
     z.add_argument("--step", type=int, default=10, help="sector width (degrees)")
     z.add_argument("--dem", help="terrain tiles folder")
-    for name in ("reception-site", "reception-heights", "reception-path", "reception-spots"):
+    for name in ("reception-site", "reception-heights", "reception-path", "reception-spots",
+                 "reception-land"):  # fmt: skip
         q = sub.add_parser(name)
         q.add_argument("--lat", type=float, required=True)
         q.add_argument("--lon", type=float, required=True)
@@ -889,6 +917,10 @@ def main(argv: list[str] | None = None) -> int:
         if name == "reception-site":
             q.add_argument("--agl", default="10", help="antenna heights (m), comma separated")
             q.add_argument("--cells", type=int, default=81, help="relief grid cells per side")
+        elif name == "reception-land":
+            q.add_argument("--agl", type=float, default=10.0, help="antenna height (m)")
+            q.add_argument("--other", type=float, default=10.0, help="the other antenna's (m)")
+            q.add_argument("--no-heights", action="store_true", help="only the ways")
         elif name == "reception-heights":
             q.add_argument("--points", required=True, help="lat,lon;lat,lon;...")
         elif name == "reception-spots":
@@ -903,7 +935,11 @@ def main(argv: list[str] | None = None) -> int:
             q.add_argument("--to-lat", type=float, required=True)
             q.add_argument("--to-lon", type=float, required=True)
             q.add_argument("--to-alt", type=float, help="metres above sea level (default: ground)")
+            q.add_argument("--to-agl", type=float, default=2.0, help="without --to-alt (m)")
             q.add_argument("--freq", required=True)
+            q.add_argument(
+                "--bands", help="also the loss along the ground at these, e.g. 145M,435M"
+            )
     a = p.parse_args(argv)
     try:
         out = _answer(a)

@@ -225,12 +225,13 @@
         <div id="rm-profile-table" style="max-height:240px;overflow:auto"></div>
       </details>
       <details id="rm-terrain-tools">
-        <summary>Terrain tiles <span class="muted">elevation and antenna surveys</span></summary>
+        <summary>Terrain tiles <span class="muted">elevation, antenna surveys, 3D reception map</span></summary>
         <p>Check local coverage at the mapped position. Downloading sends the one-degree tile names
-          to the public Copernicus GLO-30 bucket on AWS. Tiles stay on this box for offline use.</p>
+          to the public Copernicus store on AWS. Tiles stay on this box for offline use.</p>
         <div class="row">
           <label>Area <select id="rm-terrain-area"><option value="map">Current map</option>
-            <option value="50k">${units.dist(50)} antenna survey</option></select></label>
+            <option value="50k">${units.dist(50)} antenna survey</option>
+            <option value="200k">${units.dist(200)} 3D reception map</option></select></label>
           <button id="rm-terrain-check" disabled>Check tiles</button>
           <button class="primary" id="rm-terrain-fetch" disabled>Download missing tiles</button>
           <button id="rm-terrain-stop" hidden>Cancel download</button>
@@ -1960,7 +1961,7 @@
     if (window.SDRBOX_REPLAY || !map || $("rm-demo").checked || map.source === "demo" ||
         !(spot || map.has_location) || pick) return "";
     const params = where();
-    if ($("rm-terrain-area").value === "50k") params.set("radius", "50k");
+    if ($("rm-terrain-area").value !== "map") params.set("radius", $("rm-terrain-area").value);
     return params.toString();
   }
   function updateTileTools() {
@@ -1980,7 +1981,8 @@
     $("rm-terrain-fetch").disabled = terrainBusy || !terrainInfo?.missing;
     $("rm-terrain-clear").hidden = !terrainInfo?.removable;
     $("rm-terrain-clear").disabled = terrainBusy;
-    $("rm-elevation").disabled = terrainBusy || !terrainInfo?.available;
+    // The coarse tiles of the 200 km around are for the 3D reception map only.
+    $("rm-elevation").disabled = terrainBusy || !terrainInfo?.available || terrainInfo.cell_m === 90;
     // A survey shortcut may change the area while a local check is pending.
     // Its stale response is ignored and the new query runs in finally.
     $("rm-terrain-area").disabled = terrainBusy === "POST" || terrainBusy === "DELETE";
@@ -2020,7 +2022,7 @@
       status.textContent = `${j.available} of ${j.total} local · ${j.missing} missing · ${cacheMB} MiB cached` +
         (j.downloaded ? ` · ${j.downloaded} downloaded` : "") + (j.removed ? ` · ${j.removed} removed` : "");
       error.textContent = j.errors.join(" ");
-      if (download && j.available) showElevation();
+      if (download && j.available && j.cell_m !== 90) showElevation();
       if (method === "DELETE" && ($("rm-terrain").checked || $("rm-layer").value === "elevation_m")) load();
     } catch (e) {
       if (tileQuery() !== query) return;

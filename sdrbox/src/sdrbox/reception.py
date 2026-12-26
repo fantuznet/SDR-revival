@@ -16,6 +16,8 @@ them into
                to the antenna) and where a directional antenna would help
     change     before and after "I moved or changed the antenna"
     plan       what another height or place would see over the terrain
+    land       the terrain up to 200 km around, and the ways a signal from a
+               station on the ground takes from every place on it
     trend      level and covered area over time, and a warning when they fall
     live       what is received right now, seen the same way
 
@@ -31,6 +33,7 @@ skyline in that direction (sdrdsp.propagation.sight, 4/3 earth):
 
     GET  /api/reception?days=30&kind=&device=&setup=&survey=
     GET  /api/reception/site              terrain relief around the antenna
+    GET  /api/reception/land?other=10&height=9  the country around, for any band
     GET  /api/reception/path?lat=&lon=..  one point: profile, ridges, reflectors
     GET  /api/reception/plan?height=15&lat=&lon=  another height or place
     GET  /api/reception/trend             level and area per day, week, month
@@ -114,6 +117,11 @@ MAX_LIVE = 500
 LIVE_ROWS = 4000
 TRAIL_POINTS = 60
 LAYER_ALTS = (1500, 3000, 10_000)  # m above the sea: outlines for the traffic map
+OTHER_M = (0.5, 200.0)  # antenna of the station at the other end, above its ground
+FREQ_RANGE = (30e6, 6e9)  # below it the ionosphere carries signals further
+MAX_BANDS = 12
+LAND_WAIT_S = 180.0
+SITE_VERSION = 2  # sight lines past 50 km; a site kept by an older version is read again
 DEFAULT_AGL = 5.0  # what coverage.antenna() assumes until the survey is answered
 
 
@@ -451,6 +459,9 @@ class Reception:
         self._usual: dict[tuple[str, str], float] = {}  # level at 1 km, for live senders
         self._planning = threading.Lock()  # one comparison at a time: it costs seconds
         self._plans: OrderedDict[tuple, dict] = OrderedDict()
+        self._landing = threading.Lock()  # one reading of the wide terrain at a time
+        self._relief: tuple[tuple, str] | None = None  # its heights: one for all antennas
+        self._lands: OrderedDict[tuple, dict] = OrderedDict()
         self._trend: tuple[float, tuple, dict] | None = None
         self._stop = threading.Event()
         self._wake = threading.Event()
@@ -544,9 +555,9 @@ class Reception:
     def _stamp(folder: str | None) -> list:
         """Changes when terrain tiles are added or removed."""
         out = []
-        for p in ([Path(folder), Path(folder) / "dashboard-glo30"]) if folder else ():
+        for name in ("", "dashboard-glo30", "dashboard-glo90") if folder else ():
             with contextlib.suppress(OSError):
-                out.append(p.stat().st_mtime_ns)
+                out.append((Path(folder) / name).stat().st_mtime_ns)
         return out
 
     def _ground_setting(self) -> float:
@@ -585,9 +596,7 @@ class Reception:
         self._checked = now
         hist = self.history()
         kept = hist.fact("site")
-        key = [round(home[0], 6), round(home[1], 6), heights]
-        if kept and "cover" not in kept["site"]:
-            kept = None  # kept by an earlier version
+        key = [SITE_VERSION, round(home[0], 6), round(home[1], 6), heights]
         if kept and kept["key"] == key and kept["stamp"] == self._stamp(kept["site"]["dem_dir"]):
             if self._site is None or self._heights != heights or self._place.home != home:
                 self._put_place(home, heights, kept["site"])
@@ -840,10 +849,12 @@ class Reception:
                 self.refresh_site(home)
         return home, self.history()
 
-    def site(self) -> dict:
-        """The land to draw under the receptions."""
+    def site(self, fresh: bool = False) -> dict:
+        """The land to draw under the receptions. fresh: tiles were just
+        downloaded, look at the folder again."""
         home, _ = self._ready()
-        if self._site is None and time.monotonic() - self._asked > SITE_CHECK_S:
+        waited = time.monotonic() - self._asked > SITE_CHECK_S
+        if not self.demo and (fresh or (self._site is None and waited)):
             with self._work:  # tiles may just have been downloaded on this page
                 self.refresh_site(home, force=True)
         site = self._site
@@ -856,11 +867,57 @@ class Reception:
             # Per antenna height: how high above the ground something has to be
             # to be in direct sight, on the relief's grid.
             "cover": site.get("cover") if site else None,
+            "sight_km": site.get("sight_km", site["relief"]["radius_km"]) if site else None,
             "demo": self.demo,
         }
 
-    def path_to(self, lat: float, lon: float, alt: float | None, freq: float, device: str) -> dict:
-        """One received point: how its signal can have come here."""
+    def land(self, height: float, other: float, relief: bool = True) -> dict:
+        """The country around an antenna `height` metres up, and how a signal
+        gets here from a station `other` metres above the ground on any place
+        of it (sdrdsp.propagation.land). relief=False: without the heights, for
+        one who has them already."""
+        home, _ = self._ready()
+        if self._site is None:
+            raise ReceptionError(self.terrain_note or "No terrain tiles for this place.")
+        if not all(OTHER_M[0] <= v <= OTHER_M[1] for v in (height, other)):
+            raise ReceptionError("Antenna heights must be 0.5 to 200 m above the ground.")
+        if not self._landing.acquire(timeout=LAND_WAIT_S):
+            raise ReceptionError("The terrain is still being read. Try again in a moment.")
+        try:
+            place = (home, self._places)
+            key = (*place, round(height, 1), round(other, 1))
+            got = self._lands.get(key)
+            if got is None:
+                known = self._relief is not None and self._relief[0] == place
+                args = ["--agl", f"{key[2]:g}", "--other", f"{key[3]:g}"]
+                got = self.panel(
+                    self._terrain_args(
+                        "reception-land", home, *args, *(["--no-heights"] if known else [])
+                    ),
+                    300.0,
+                )
+                heights = got.pop("heights", None)
+                if heights is not None:
+                    self._relief = (place, heights)
+                self._lands[key] = got
+                while len(self._lands) > 4:
+                    self._lands.popitem(last=False)
+            self._lands.move_to_end(key)
+            heights = self._relief[1] if self._relief else None
+        finally:
+            self._landing.release()
+        facts = {k: v for k, v in got.items() if k != "dem_dir"}
+        return facts | {
+            "home": {"lat": home[0], "lon": home[1]},
+            "place": self._places,
+            "heights": heights if relief else None,
+        }
+
+    def path_to(self, lat: float, lon: float, alt: float | None, freq: float, device: str,
+                agl: float | None = None, bands: Iterable[float] = ()) -> dict:  # fmt: skip
+        """One received point: how its signal can have come here. alt: metres
+        above the sea; without it a station on the ground, its antenna agl
+        metres up. bands: frequencies to work the way along the ground out for."""
         home, _ = self._ready()
         if not (-90 <= lat <= 90 and -180 <= lon <= 180) or not 1e6 <= freq <= 1e11:
             raise ReceptionError("not a place and frequency")
@@ -870,6 +927,10 @@ class Reception:
                 "--to-lon", f"{lon:.6f}", "--freq", f"{freq:.0f}"]  # fmt: skip
         if alt is not None:
             args += ["--to-alt", f"{alt:.1f}"]
+        elif agl is not None:
+            args += ["--to-agl", f"{agl:g}"]
+        if bands:
+            args += ["--bands", ",".join(f"{f:.0f}" for f in bands)]
         return self.panel(self._terrain_args("reception-path", home, *args), 120.0)
 
     def _survey_cells(self, sid: str) -> tuple[dict[tuple, list], Place, dict]:
@@ -1449,8 +1510,16 @@ def make_extension(args, config, manager):
                 )
 
             @app.get("/api/reception/site")
-            async def site():
-                return await ask(eng.site)
+            async def site(fresh: bool = False):
+                return await ask(eng.site, fresh)
+
+            @app.get("/api/reception/land")
+            async def land(
+                height: float = Query(ge=OTHER_M[0], le=OTHER_M[1]),
+                other: float = Query(10.0, ge=OTHER_M[0], le=OTHER_M[1]),
+                relief: bool = True,
+            ):
+                return await ask(eng.land, height, other, relief)
 
             @app.get("/api/reception/path")
             async def path(
@@ -1459,9 +1528,20 @@ def make_extension(args, config, manager):
                 kind: str = "adsb",
                 alt: float | None = Query(None, ge=-500, le=60_000),
                 device: str = Query("", max_length=80),
+                agl: float | None = Query(None, ge=OTHER_M[0], le=OTHER_M[1]),
+                freq: float | None = Query(None, ge=FREQ_RANGE[0], le=FREQ_RANGE[1]),
+                bands: str = Query("", max_length=200),
             ):
-                freq = FREQS[known_kind(kind) or "adsb"]
-                return await ask(eng.path_to, lat, lon, alt, freq, device)
+                try:
+                    also = [float(f) for f in bands.split(",") if f.strip()]
+                except ValueError:
+                    raise HTTPException(400, "bands must be frequencies in Hz") from None
+                if len(also) > MAX_BANDS or not all(
+                    FREQ_RANGE[0] <= f <= FREQ_RANGE[1] for f in also
+                ):
+                    raise HTTPException(400, f"up to {MAX_BANDS} bands from 30 MHz to 6 GHz")
+                at = freq or FREQS[known_kind(kind) or "adsb"]
+                return await ask(eng.path_to, lat, lon, alt, at, device, agl, also)
 
             @app.get("/api/reception/plan")
             async def plan(

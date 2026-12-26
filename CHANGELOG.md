@@ -41,6 +41,17 @@ cut one: [docs/releasing.md](docs/releasing.md).
   band. Not yet run on a real Airspy
   ([docs/openwebrx-devices.md](docs/openwebrx-devices.md#an-airspy-that-stops-for-6-seconds-between-bands),
   [#115](https://github.com/fantuznet/SDR-revival/issues/115)).
+- **3D reception map: terrain to 200 km, and how a signal gets here from every
+  place on it.** The land can be coloured by the way a signal takes on a band
+  (direct, bent over ridges, reflected off a slope, scattered), by the bands that
+  should be open, and by the echoes of the slopes around, for a home station, a car, a
+  hand-held, a sensor or a mast. A click on the land shows the terrain cut and what
+  FM, SSB and FT8 have left there on 6 m to 23 cm. A new view looks out from the
+  antenna, and the picture can be moved over the land. Hills beyond 50 km now
+  count for the sight lines too. One button downloads the terrain, about 150 MB in
+  the Alps. Estimates from the shape of the land, not yet compared with stations
+  on the air ([docs/reception-3d.md](docs/reception-3d.md#the-land-around),
+  [#382](https://github.com/fantuznet/SDR-revival/issues/382)).
 - **Transmitting abroad.** Limits now depend on the licence and on the country the
   box stands in, for Austria, France, Germany, Great Britain, Italy, Spain,
   Switzerland and the USA. Abroad only what the home licence and the visited country
@@ -365,6 +376,10 @@ cut one: [docs/releasing.md](docs/releasing.md).
   other programs could then not open it. A satellite pass that the scheduler ended a
   second too soon was enough. `record-iq.sh` now writes it first.
 - **`sdrdsp country` without a saved position** stopped with a Python error.
+- **`sdrdsp prop profile` counted the Earth's curve twice for troposcatter**, so paths
+  far over the horizon looked worse than they are: about 13 dB too much loss at
+  200 km. The terrain cuts of the 3D reception map used the same sum
+  ([docs/propagation.md](docs/propagation.md#what-the-loss-model-does)).
 - **The GNU Radio transmit flowgraphs and gadgets** identify as a visitor abroad too.
 - **APRS on an Airspy, HackRF, bladeRF or edge node was far too loud for Dire Wolf.** A
   normal packet read 150 to 200 on its scale (about 50 is ideal), louder ones were clipped,
