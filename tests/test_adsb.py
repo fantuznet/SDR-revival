@@ -218,6 +218,17 @@ def test_the_first_repaired_frame_counts_once_the_aircraft_is_sure():
     assert sky.aircraft[0x4B1800].messages == 1
 
 
+def test_a_repaired_message_without_an_altitude_is_not_refused_for_one():
+    """The parity of a DF 11 stands where a DF 17 has its type: it looked like an altitude."""
+    replies = ((a, all_call(a)) for a in range(0x4B0000, 0x4C0000, 257))
+    address, reply = next((a, m) for a, m in replies if 9 <= modes.typecode(m) <= 18)
+    sky = adsb.Sky()
+    sky.add(0.0, adsb.Frame(0, modes.encode_position(address, 47, 8, 9000, 0), 0.1, address))
+    sky.add(1.0, adsb.Frame(0, reply, 0.1, address, 2))
+    assert sky.aircraft[address].messages == 2
+    assert sky.aircraft[address].data["alt_baro"] == 9000
+
+
 def test_a_wrong_repair_moves_no_aircraft():
     def frame(lat, feet, odd, repaired):
         msg = modes.encode_position(0x4B1800, lat, 8.0, feet, odd)
