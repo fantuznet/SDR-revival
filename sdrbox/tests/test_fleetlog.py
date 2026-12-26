@@ -22,7 +22,7 @@ from sdrbox.store import ALL_BOXES, Store, StoreExtension
 from sdrbox.web import create_app
 from test_fleet import KEY, REPORT, TOKEN, make_manager
 
-from sdrbox import fleet, fleetlog, fleetnode, remotes
+from sdrbox import fleet, fleetdemo, fleetlog, fleetnode, remotes
 from sdrbox import store as store_mod
 
 NOW = 1_800_000_000.0
@@ -403,6 +403,31 @@ def test_a_database_emptied_by_age_counts_its_rows_anew(boxes):
     main_box.turn()
     assert len(everything(main_box)) == 10
     assert main_box.view("attic").state == "on"
+
+
+def test_which_cursor_still_means_something(tmp_path):
+    a, b = Store(tmp_path / "a.db"), Store(tmp_path / "b.db")
+    for s in (a, b):  # two databases with the same numbers and times
+        s.add_many([("ism", ISM, NOW + i, None) for i in range(10)])
+    me = a.follow("", 0, None, 0.0, 1)["source"]
+    assert me and me != b.follow("", 0, None, 0.0, 1)["source"]
+
+    def next_id(store, after, at, since=0.0):
+        page = store.follow(me, after, at, since, 1)
+        return page["anew"], page["rows"][0]["id"] if page["rows"] else None
+
+    assert next_id(a, 5, NOW + 4) == (False, 6)
+    assert next_id(b, 5, NOW + 4) == (True, 1)  # another database: all of the hour before
+    assert next_id(a, 5, NOW + 3) == (True, 1)  # another message has this number now
+    assert next_id(a, 5, None) == (True, 1) and next_id(a, 11, NOW + 4) == (True, 1)
+    assert next_id(a, 5, NOW + 4, since=NOW + 8) == (False, 9)  # skips what is too old
+    assert next_id(a, 10, NOW + 9) == (False, None)
+    # Row 5 is gone. The rows before it are older: it was deleted. Far newer: renumbered.
+    a._db.execute("DELETE FROM messages WHERE id = 5")
+    assert next_id(a, 5, NOW + 4) == (False, 6)
+    assert next_id(a, 5, NOW - 5000) == (True, 1)
+    a.close()
+    b.close()
 
 
 def test_an_older_copy_of_this_box_fetches_the_rest_again(boxes):
@@ -888,11 +913,12 @@ def test_the_demo_boxes_have_a_log_too(example_config_path, tmp_path):
     args = SimpleNamespace(
         simulate="demo", config=str(example_config_path), fleet_key=str(tmp_path / "k")
     )
-    f = fleet.make_extension(args, None or SimpleNamespace(sections={}), m).fleet
+    f = fleet.make_extension(args, SimpleNamespace(sections={}), m).fleet
     w = f._watchers["attic"]
     w.look()
     assert f.page()["fixed"] is None and m.message_store.boxes() == {}
     assert f.keep_messages("attic", True) == (200, "")
+    assert isinstance(f.make_asker(w.view().remote), fleetdemo.Demo)  # still a made-up one
     for _ in range(3):
         w.look()
     assert w.log.view.state in ("on", "behind")
