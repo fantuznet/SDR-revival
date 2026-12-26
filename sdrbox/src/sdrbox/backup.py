@@ -405,7 +405,13 @@ def _add_open_file(
         raise RestoreError(f"archive filter changed the type or size of {name!r}")
     budget.add(name, info.size)
     reader = _HashingReader(source, info.size)
-    tar.addfile(info, reader)
+    try:
+        tar.addfile(info, reader)
+    except OSError as exc:
+        if exc.errno is not None:
+            raise
+        # tarfile's "unexpected end of data": the file got shorter.
+        raise RestoreError(f"{name!r} changed size while it was being backed up") from exc
     if reader.size != info.size:
         raise RestoreError(f"{name!r} changed size while it was being backed up")
     after = os.fstat(source.fileno())
@@ -1033,6 +1039,7 @@ def _open_parent_fd(target: Path, *, create: bool = True):
     flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
     flags |= getattr(os, "O_CLOEXEC", 0)
     fd = os.open("/", flags)
+    opened = False
     try:
         for part in target.parent.parts[1:]:
             try:
@@ -1059,8 +1066,11 @@ def _open_parent_fd(target: Path, *, create: bool = True):
                         os.fsync(fd)
             os.close(fd)
             fd = child
+        opened = True
         yield fd
     except OSError as exc:
+        if opened:  # what the caller did there: a full disk is no unsafe folder
+            raise RestoreError(f"{target}: {exc}") from exc
         raise RestoreError(f"refusing unsafe restore parent for {target}: {exc}") from exc
     finally:
         os.close(fd)
