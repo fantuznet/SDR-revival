@@ -207,14 +207,20 @@ receivers work as usual.
   pulse and pause were almost equal, and repairs up to three. What such a message says
   counts only if it fits the aircraft: the address must be known or come twice, and the
   altitude and position must be near the last ones.
+- Answers to radars carry no address of their own, so they count for known aircraft only.
+  One whose altitude or squawk is far from the last one counts when it comes twice.
 - An aircraft is shown from its second message on, as with readsb.
 
 On made-up signals at 2.4 MS/s it read more frames than dump1090-mutability 1.15 with
 `--fix`: of 400 each, 395 against 366 at 13 dB over the noise, 314 against 193 at 11 dB
 and 177 against 68 at 10 dB. In three minutes of noise and other pulses it showed no
-aircraft. Its first real aircraft came on 2026-12-26
-([#336](https://github.com/fantuznet/SDR-revival/issues/336)); a comparison on real
-signals is still to do. On Linux readsb stays the decoder. By hand, on any system:
+aircraft. On real signals (three recordings of a minute with an RTL-SDR and an antenna for
+1090 MHz, 2026-12-26) it read 546 messages of the kind that carries positions, the
+Windows port of dump1090 in the bundle 421 and SDR box 0.24.0 383. Of the 114 that no other
+decoder had, 110 came from aircraft that dump1090 heard too, and no repaired message
+contradicted its aircraft. The recordings played backwards gave no message at all
+([#336](https://github.com/fantuznet/SDR-revival/issues/336)). On Linux readsb stays the
+decoder. By hand, on any system:
 
 ```text
 sdrdsp adsb rtlsdr                       what the radio hears, listed on Ctrl-C

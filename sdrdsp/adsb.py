@@ -57,9 +57,9 @@ STEP = 2  # ticks between two looks for a preamble
 FINE = 10e6  # ticks a second, at least
 MIN_RATE, MAX_RATE = 2_400_000, 12_000_000
 CONTRAST = 2.0  # pulses over pauses, as a level; lower finds little more and costs time
-CLEAR = 2.6  # the same for frames whose parity cannot be checked by itself
 
 SQUITTER = (17, 18)
+LONG = (16, 17, 18, 20, 21)
 SHORT = (0, 4, 5, 11)
 MASKED = (0, 4, 5, 16, 20, 21)  # address and parity in one
 KNOWN_S = 60.0
@@ -155,11 +155,11 @@ class Frame:
     repaired: int = 0  # bits
 
 
-def _candidates(h: np.ndarray, half: int, end: int) -> tuple[np.ndarray, np.ndarray]:
-    """Ticks before `end` where a preamble stands out, with its contrast."""
+def _candidates(h: np.ndarray, half: int, end: int) -> np.ndarray:
+    """Ticks before `end` where a preamble stands out."""
     n = min(end, len(h) - FRAME * half - 2)
     if n <= STEP:
-        return np.empty(0, np.int64), np.empty(0, np.float32)
+        return np.empty(0, np.int64)
 
     def total(places: tuple[int, ...]) -> np.ndarray:
         out = h[places[0] * half : n + places[0] * half : STEP].copy()
@@ -172,9 +172,7 @@ def _candidates(h: np.ndarray, half: int, end: int) -> tuple[np.ndarray, np.ndar
     peak = over > 0
     peak[1:] &= over[1:] >= over[:-1]
     peak[:-1] &= over[:-1] > over[1:]
-    at = np.flatnonzero(peak)
-    contrast = pulses[at] / np.maximum(pauses[at], 1e-9) * (len(PAUSES) / len(PULSES))
-    return at * STEP, contrast
+    return np.flatnonzero(peak) * STEP
 
 
 def frames(
@@ -183,24 +181,21 @@ def frames(
     """The frames in a block of levels (the size of each sample), in order.
     `known`: addresses that may stand behind a masked answer."""
     h, half = pulse_grid(level, rate), round(rate * grid_step(rate) * PULSE)
-    at, contrast = _candidates(h, half, len(h) if end is None else end)
+    at = _candidates(h, half, len(h) if end is None else end)
     known = np.fromiter(known, np.int64)
     found: list[Frame] = []
     places = half * (DATA + 2 * np.arange(112))
     for i in range(0, len(at), 8192):
         base = at[i : i + 8192]
-        clear = contrast[i : i + 8192] > CLEAR
         # The preamble tells the time to a pulse's tenth only: read beside it as well.
         base = (base[:, None] + np.array([0, -1, 1])).reshape(-1)
-        clear = clear.repeat(3)[base >= 0]
         base = base[base >= 0]
         over = h[base[:, None] + places] - h[base[:, None] + places + half]
         bits = (over > 0).astype(np.uint8)
         kind = bits[:, :5] @ np.array([16, 8, 4, 2, 1], np.uint8)
         for size, rows in (
-            (112, np.flatnonzero(np.isin(kind, SQUITTER))),
-            (112, np.flatnonzero(np.isin(kind, (16, 20, 21)) & clear)),
-            (56, np.flatnonzero(np.isin(kind, SHORT) & (clear | (kind == 11)))),
+            (112, np.flatnonzero(np.isin(kind, LONG))),
+            (56, np.flatnonzero(np.isin(kind, SHORT))),
         ):
             if len(rows):
                 found += _checked(h, half, base[rows], over[rows, :size], kind[rows], known)
@@ -384,6 +379,7 @@ class Aircraft:
     level: float = 0.0
     seen_pos: float | None = None
     data: dict = field(default_factory=dict)
+    odd: dict = field(default_factory=dict)  # values that did not fit, and when
 
 
 def _km(a: tuple[float, float], b: tuple[float, float]) -> float:
@@ -413,7 +409,9 @@ class Sky:
             if frame.repaired and not self._again(frame.address, t):
                 return
             plane = self.aircraft[frame.address] = Aircraft(frame.address)
-        elif frame.repaired > 1 and not self._fits(plane, t, msg):
+        elif (frame.repaired > 1 and not self._fits(plane, t, msg)) or (
+            kind in MASKED and not self._believed(plane, t, msg)
+        ):
             return
         self.messages += 1
         plane.messages += 1
@@ -441,7 +439,30 @@ class Sky:
         if not 9 <= tc <= 18 or not isinstance(before, int):
             return True
         now = altitude12((msg[5] << 4) | (msg[6] >> 4))
-        return now is None or abs(now - before) <= FEET + FEET_S * (t - plane.seen)
+        return now is None or self._near(before, now, t - plane.seen)
+
+    @staticmethod
+    def _near(before, now, seconds: float) -> bool:
+        if isinstance(before, int) and isinstance(now, int):  # altitudes
+            return abs(now - before) <= FEET + FEET_S * seconds
+        return before == now
+
+    def _believed(self, plane: Aircraft, t: float, msg: bytes) -> bool:
+        """The parity of an answer to a radar has the address mixed in, so noise, or an
+        answer of the next aircraft with one wrong bit, can fit. Such an altitude or
+        squawk is far from the last one. A right one that is comes again."""
+        code = int.from_bytes(msg[2:4], "big") & 0x1FFF
+        if modes.df(msg) in (5, 21):
+            key, value = "squawk", squawk(code)
+        else:
+            key, value = "alt_baro", altitude13(code)
+            if value is None:
+                return code == 0  # "I have none"; aircraft send no other such code
+        if (before := plane.data.get(key)) is None or self._near(before, value, t - plane.seen):
+            return True
+        at, other = plane.odd.get(key, (-math.inf, None))
+        plane.odd[key] = t, value
+        return t - at < KNOWN_S and self._near(other, value, t - at)
 
     @staticmethod
     def _set(plane: Aircraft, key: str, value) -> None:

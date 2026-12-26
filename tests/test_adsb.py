@@ -146,6 +146,49 @@ def test_answers_to_radars_need_a_known_address():
     assert frame.address == 0x4B1800 and modes.df(frame.msg) == 5
 
 
+def test_weak_answers_to_radars():
+    # Without a limit on the preamble of their own. With it 0.53 were read here, and on
+    # real recordings 837 where dump1090 read 1180.
+    known = [0x4B1800, 0x3C6444, 0xA0B1C2]
+    kinds = ((4, 7), (5, 7), (20, 14))
+    answers = [
+        masked(kinds[i % 3][0], 0x0010 + (i << 7), known[i // 3 % 3], kinds[i % 3][1])
+        for i in range(60)
+    ]
+    got = [f.msg for _, f in receive(signal(answers * 4, seconds=2.4, snr_db=13), known=known)]
+    assert set(got) <= set(answers) and len(got) > 0.65 * 4 * len(answers)
+
+
+def test_noise_that_fits_an_address_changes_no_aircraft():
+    # The parity of an answer to a radar carries the address, so nothing else shows that
+    # it is one. A value that is new and far from the last one must come twice.
+    def answer(kind, code):
+        return adsb.Frame(0, masked(kind, code, 0x4B1800), 0.1, 0x4B1800)
+
+    def row(t):
+        return sky.report(t, t)["aircraft"][0]
+
+    level, near, far = 0x1838, 0x1839, 0x0838
+    assert [adsb.altitude13(c) for c in (level, near, far)] == [38000, 38025, 12400]
+    sky = adsb.Sky()
+    sky.add(0.0, adsb.Frame(0, all_call(0x4B1800), 0.1, 0x4B1800))
+    sky.add(1.0, answer(4, level))
+    sky.add(2.0, answer(4, far))
+    assert row(2.0)["alt_baro"] == 38000 and row(2.0)["messages"] == 2
+    sky.add(3.0, answer(4, near))
+    assert row(3.0)["alt_baro"] == 38025
+    sky.add(4.0, answer(0, far))  # twice: so it was the first one that was wrong
+    assert row(4.0)["alt_baro"] == 12400
+    sky.add(6.0, answer(4, 0x0040))  # metres: no aircraft sends that
+    assert row(6.0)["messages"] == 4
+    sky.add(7.0, answer(5, 0x0808))
+    first = row(7.0)["squawk"]
+    sky.add(8.0, answer(5, 0x0AAA))
+    assert row(8.0)["squawk"] == first
+    sky.add(9.0, answer(21, 0x0AAA))
+    assert row(9.0)["squawk"] == adsb.squawk(0x0AAA) != first
+
+
 def all_call(address, radar=0):
     """DF 11: what an aircraft sends by itself (radar 0), or answers to that radar."""
     head = bytes([11 << 3 | 5]) + address.to_bytes(3, "big")

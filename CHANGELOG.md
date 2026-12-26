@@ -16,8 +16,10 @@ cut one: [docs/releasing.md](docs/releasing.md).
 - **Windows: aircraft from weaker signals.** `sdrdsp adsb` repairs up to three wrong bits,
   chosen among those it was least sure of, and reads each message at three moments. On
   made-up signals it reads 314 of 400 messages at 11 dB over the noise, where it read 129
-  and dump1090-mutability reads 193. A repaired message must fit what is known of the
-  aircraft ([docs/windows.md](docs/windows.md#aircraft)).
+  and dump1090-mutability reads 193. On three real recordings it read 546 messages with
+  aircraft data, SDR box 0.24.0 383 and the bundle's dump1090 421. It also reads weaker
+  answers to radars. A repaired message must fit what is known of the aircraft
+  ([docs/windows.md](docs/windows.md#aircraft)).
 
 ### Fixed
 
