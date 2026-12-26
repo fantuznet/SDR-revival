@@ -98,8 +98,8 @@ flowchart LR
    checks for dropped samples. Results also go to the existing
    `/var/log/sdr-box/health.log`.
 7. **API and dashboard.** FastAPI (Python). One page shell with tabs
-   (Overview, Decoders, Tracking, Spectrum & RF, Ham radio, Lab, Map,
-   Transmit; [dashboard.md](dashboard.md#pages)): the Overview has a card
+   (Overview, Decoders, Tracking, Spectrum & RF, Ham radio, Lab, Fleet,
+   System, Map, Transmit; [dashboard.md](dashboard.md#pages)): the Overview has a card
    per device with its job, status, health and a menu, the decoded-messages
    feed and a link to OpenWebRX+; feature panels sit on the page of their
    theme.

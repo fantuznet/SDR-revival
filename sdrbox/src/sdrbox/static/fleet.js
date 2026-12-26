@@ -1,0 +1,210 @@
+// Fleet page: this box and every box paired with it (sdrbox/fleet.py).
+// Each other box answers with a small report; this page shows it as text and
+// never loads anything from that box. Start and Stop go through this box, and
+// only to boxes that allow it (`sudo sdrbox fleet share --control` there).
+"use strict";
+(() => {
+  const {esc, api} = sdrbox;
+  const $ = (id) => document.getElementById(id);
+  const BUSY = ["running", "held", "starting", "restarting", "stopping"];
+  const DOT = {running: "ok", held: "ok", finished: "ok", restarting: "warn", starting: "warn", stopping: "warn", failed: "fail"};
+  const KIND = {adsb: "ADS-B", ais: "AIS", aprs: "APRS", pager: "Pager", ism: "ISM", acars: "ACARS"};
+  // What a box's state is called here, and its dot.
+  const STATES = {
+    up: ["ok", "up"], new: ["", "asking…"], late: ["warn", "late"], down: ["fail", "down"],
+    refused: ["fail", "key refused"], certificate: ["fail", "another machine"], old: ["warn", "needs an update"],
+    error: ["fail", "unexpected answer"], setup: ["fail", "pairing incomplete"], unpaired: ["", "not paired"], limit: ["warn", "not watched"],
+  };
+  let data = null, last = 0, asking = false, acting = "";
+
+  const size = (n) => n >= 1e12 ? (n / 1e12).toFixed(1) + " TB" : n >= 1e9 ? Math.round(n / 1e9) + " GB" : Math.round(n / 1e6) + " MB";
+  const span = (s) => s < 90 ? `${Math.round(s)} s` : s < 5400 ? `${Math.round(s / 60)} min` : s < 172800 ? `${Math.round(s / 3600)} h` : `${Math.round(s / 86400)} days`;
+  const plural = (n, one, many) => `${n} ${n === 1 ? one : many || one + "s"}`;
+  const busyOf = (box) => (box.report?.stations || []).filter((s) => ["running", "held"].includes(s.state)).length;
+
+  // One box per panel, registered right after it is added (index.html).
+  function panel(side, id, title, sub, inner, draw) {
+    const box = document.createElement("div");
+    box.id = id;
+    box.innerHTML = `<h2>${title} <span class="sub">${sub}</span></h2>${inner}`;
+    $(side ? "panels-side" : "panels-main").appendChild(box);
+    sdrbox.panels.push({render: async (status) => { await refresh(status); draw(); }});
+  }
+
+  // Every panel here draws the same answer: ask when a box has news, at most
+  // every 3 s, and every 6 s for this box's own row.
+  let revision = -1;
+  async function refresh(status, force) {
+    const news = status && status.fleet && status.fleet.revision !== revision;
+    if (asking || (!force && Date.now() - last < (news ? 3000 : 6000))) return;
+    asking = true; last = Date.now();
+    if (status && status.fleet) revision = status.fleet.revision;
+    try {
+      const r = await api("/api/fleet");
+      if (r.ok) data = await r.json();
+      $("fl-err").textContent = r.ok ? "" : `Cannot read the fleet: HTTP ${r.status}`;
+    } catch (e) { $("fl-err").textContent = String(e.message || e); } finally { asking = false; }
+  }
+
+  // -- Boxes ---------------------------------------------------------------------
+  function facts(r) {
+    const s = r.system, out = [];
+    const add = (text, bad, title) => out.push(`<span${bad ? ' class="warn-text"' : ""} title="${title}">${text}</span>`);
+    if (s.temp_c != null) add(`${Math.round(s.temp_c)} °C`, s.temp_c >= 80, "Processor temperature: a Pi slows down from 80 °C");
+    if (s.load != null) add(`load ${s.load.toFixed(1)}${s.cpus ? " of " + s.cpus : ""}`, s.cpus && s.load > s.cpus * 1.5, "Work waiting for the processor, and its cores");
+    if (s.memory.total) {
+      const used = 1 - (s.memory.available ?? 0) / s.memory.total;
+      add(`memory ${Math.round(used * 100)} %`, used > 0.92, "Memory in use");
+    }
+    if (s.disk.total) add(`${size(s.disk.free ?? 0)} free`, (s.disk.free ?? 0) < s.disk.total * 0.05, "Free space on the data disk");
+    if (s.uptime_s != null) add(`on for ${span(s.uptime_s)}`, false, "Since this machine started");
+    return out.join(" · ");
+  }
+
+  function radioTag(r) {
+    const cls = !r.present ? "fail" : r.active || r.in_use ? "ok" : "";
+    const title = !r.present ? r.problem || "not plugged in" : r.active ? "used by " + r.active : r.in_use ? "in use" : "idle";
+    return `<span class="tag ${cls}" title="${esc(title)}">${esc(r.name)}${r.present ? "" : " missing"}</span>`;
+  }
+
+  function card(b) {
+    const [dot, word] = STATES[b.state] || ["", b.state];
+    const r = b.report, old = r && !b.here && b.state !== "up";
+    const lines = [];
+    if (b.message) lines.push(`<div class="small"><span class="${dot === "fail" ? "err" : "muted"}">${esc(b.message)}</span></div>`);
+    if (b.state === "unpaired") lines.push('<div class="small muted">This box may use its radios. Pair it to see it here: "Add a box" below.</div>');
+    if (old) lines.push(`<div class="small muted">Last answer ${esc(span(Math.max(0, data.now - b.seen)))} ago. What it said then:</div>`);
+    else if (!r && b.state !== "unpaired" && b.state !== "new") lines.push('<div class="small muted">Never answered since this box started.</div>');
+    if (r) {
+      lines.push(`<div class="small muted">${esc([r.board.model, "sdrbox " + r.version].filter(Boolean).join(" · "))}</div>`);
+      lines.push(`<div class="job">${busyOf(b)} of ${plural(r.stations.length, "station")} running<br><span class="small muted">${plural(r.hour, "decode")} in the last hour</span></div>`);
+      if (r.radios.length) lines.push(`<div class="fv-chips">${r.radios.map(radioTag).join("")}</div>`);
+      else lines.push('<div class="small muted">No radios set up.</div>');
+      lines.push(`<div class="small fl-facts">${facts(r)}</div>`);
+      const bad = r.health.problems, more = r.health.WARN + r.health.FAIL - 3;
+      for (const p of bad.slice(0, 3)) {
+        lines.push(`<div class="small fl-bad"><span class="dot ${p.status === "FAIL" ? "fail" : "warn"}"></span>${esc(p.device)} ${esc(p.check)}: ${esc(p.detail)}</div>`);
+      }
+      if (more > 0) lines.push(`<div class="small muted">and ${plural(more, "more finding")} in its health check</div>`);
+      if (!bad.length) lines.push(`<div class="small"><span class="dot ok"></span>${plural(r.health.PASS, "health check")} passed</div>`);
+    }
+    if (b.offset_s != null && Math.abs(b.offset_s) > data.clock_limit) {
+      lines.push(`<div class="small warn-text">Its clock is ${Math.abs(b.offset_s).toFixed(1)} s ${b.offset_s > 0 ? "ahead of" : "behind"} this box's.</div>`);
+    }
+    if (b.encrypted === false) lines.push('<div class="small warn-text">Not encrypted: only inside a VPN tunnel.</div>');
+    const foot = [];
+    if (b.here) foot.push('<a href="/">Overview</a>');
+    else {
+      foot.push(`<a href="${esc(b.url)}" target="_blank" rel="noopener noreferrer" title="Its own dashboard, with its own login">Open ↗</a>`);
+      if (r) foot.push(r.control ? '<span class="tag" title="This box may start and stop its stations">may start and stop</span>'
+        : '<span class="tag" title="Allow more there: sudo sdrbox fleet share --control">look only</span>');
+      if (b.lends) foot.push('<span class="tag" title="This box may use its radios over the network (SoapyRemote)">lends its radios</span>');
+      if (b.state === "up" && b.rtt_ms != null) foot.push(`<span class="muted" title="Time for one question and its answer">${esc(b.rtt_ms)} ms</span>`);
+    }
+    return `<div class="card fl-box" data-box="${esc(b.name)}"${old ? " data-old" : ""}>
+      <div class="dev-head"><span class="dot ${dot}"></span><b>${esc(b.name)}</b>${b.here ? '<span class="tag">this box</span>' : ""}
+        <span class="small fl-state">${esc(word)}</span></div>
+      ${lines.join("")}<div class="small fl-foot">${foot.join(" ")}</div></div>`;
+  }
+
+  panel(false, "p-fleet-boxes", "Boxes", "this one and every box paired with it",
+    '<div class="small muted" id="fl-sum" role="status">Loading…</div><div class="devices" id="fl-boxes"></div><div class="err" id="fl-err" role="alert"></div>',
+    () => {
+      if (!data) return;
+      const boxes = data.boxes, others = boxes.length - 1;
+      const live = boxes.filter((b) => b.state === "up");
+      const sum = (fn) => live.reduce((n, b) => n + fn(b), 0);
+      $("fl-sum").textContent = others === 0
+        ? 'Only this box so far. "Add a box" below shows how to pair another one.'
+        : `${live.length} of ${boxes.length} boxes up · ${sum(busyOf)} stations running · ${plural(sum((b) => b.report.hour), "decode")} in the last hour`;
+      sdrbox.patch($("fl-boxes"), boxes.map(card).join(""));
+    });
+
+  // -- Stations --------------------------------------------------------------------
+  panel(false, "p-fleet-stations", "Stations on all boxes", "what runs where",
+    `<div class="card"><div class="row fl-filter"><select id="fl-pick" aria-label="Box"></select>
+       <label class="small"><input type="checkbox" id="fl-all"> Also the stopped ones</label></div>
+     <table id="fl-stations" class="stations"></table><div class="small muted" id="fl-hidden"></div><div class="err" id="fl-act-err" role="alert"></div></div>`,
+    drawStations);
+
+  function drawStations() {
+    if (!data) return;
+    const pick = $("fl-pick").value || "";
+    sdrbox.patch($("fl-pick"), `<option value="" ${pick ? "" : "selected"}>All boxes</option>` + data.boxes.filter((b) => b.report)
+      .map((b) => {
+        const v = (b.here ? "here:" : "box:") + b.name;
+        return `<option value="${esc(v)}" ${v === pick ? "selected" : ""}>${esc(b.name)}</option>`;
+      }).join(""));
+    const rows = [];
+    let hidden = 0;
+    for (const b of data.boxes) {
+      if (pick && pick !== (b.here ? "here:" : "box:") + b.name) continue;
+      for (const s of b.report?.stations || []) {
+        if (!$("fl-all").checked && s.state === "stopped") { hidden++; continue; }
+        rows.push(row(b, s));
+      }
+    }
+    sdrbox.patch($("fl-stations"), rows.length
+      ? '<tr><th>Box</th><th>Station</th><th>Job</th><th>State</th><th>Last hour</th><th><span class="visually-hidden">Actions</span></th></tr>' + rows.join("")
+      : `<tr><td class="empty">No station ${$("fl-all").checked ? "set up" : "running"}.</td></tr>`);
+    $("fl-hidden").textContent = hidden ? `${plural(hidden, "stopped station")} not shown.` : "";
+  }
+
+  function row(b, s) {
+    const up = b.state === "up", verb = BUSY.includes(s.state) ? "stop" : "start";
+    const may = b.report.control;
+    const key = JSON.stringify([b.here, b.name, s.name, verb]);
+    const why = !up ? "The box does not answer" : !may ? "This box may only look. Allow it there: sudo sdrbox fleet share --control" : "";
+    const wait = acting === key ? "…" : "";
+    return `<tr class="${up ? "" : "muted"}"><td class="fl-on">${esc(b.name)}</td>
+      <td class="st-name"><b>${esc(s.name)}</b><br><span class="small muted">${esc(s.device)}</span></td>
+      <td class="st-job">${esc(s.what)}${s.error ? `<br><span class="small err">${esc(s.error)}</span>` : ""}</td>
+      <td class="st-state"><span class="dot ${up ? DOT[s.state] || "" : ""}"></span>${esc(up ? s.state : "was " + s.state)}${s.restarts ? `<br><span class="small muted">${plural(s.restarts, "restart")}</span>` : ""}</td>
+      <td class="fl-hour">${s.hour ? plural(s.hour, "decode") : "–"}</td>
+      <td class="st-act"><button class="small" data-act="${esc(key)}" title="${esc(why)}" ${why || acting ? "disabled" : ""}>${verb === "stop" ? "Stop" : "Start"}${wait}</button></td></tr>`;
+  }
+
+  $("fl-stations").addEventListener("click", async (e) => {
+    const button = e.target.closest("button[data-act]");
+    if (!button || acting) return;
+    acting = button.dataset.act;
+    const [here, box, station, verb] = JSON.parse(acting);
+    const path = `stations/${encodeURIComponent(station)}/${verb}`;
+    $("fl-act-err").textContent = "";
+    drawStations();
+    try {
+      const r = await api(here ? "/api/" + path : `/api/fleet/boxes/${encodeURIComponent(box)}/${path}`, {method: "POST"});
+      if (!r.ok) {
+        const why = await r.json().then((j) => j.detail, () => "");
+        $("fl-act-err").textContent = `${box}, ${station}: ${why || "HTTP " + r.status}`;
+      }
+      await refresh(null, true);
+    } catch (err) { $("fl-act-err").textContent = String(err.message || err); } finally { acting = ""; drawStations(); }
+  });
+  for (const id of ["fl-pick", "fl-all"]) $(id).addEventListener("change", drawStations);
+
+  // -- Add a box -------------------------------------------------------------------
+  panel(false, "p-fleet-add", "Add a box", "two commands, one on each side",
+    `<div class="card"><ol class="fl-steps">
+       <li>On the other box (over SSH): <code>sudo sdrbox fleet share</code><br><span class="small muted">It prints a pairing code.
+         Add <code>--control</code> to let this box start and stop its stations.</span></li>
+       <li>On this box: <code>sudo sdrbox fleet join</code> and paste the code.<br><span class="small muted">It shows up here in a few seconds.</span></li>
+     </ol>
+     <div class="small muted">The code carries the other box's address, its fingerprint and a key that opens its report
+       (and Start and Stop, if allowed), never its settings, files or transmitter. This box sends the key only to the machine with that fingerprint.
+       To end it: <code>sudo sdrbox fleet leave NAME</code> here, <code>sudo sdrbox fleet share --off</code> there.
+       Boxes at other sites need a VPN between them: docs/fleet.md.</div></div>`,
+    () => {});
+
+  // -- Heard lately ------------------------------------------------------------------
+  panel(true, "p-fleet-heard", "Heard on all boxes", "newest first",
+    '<div class="card feed" id="fl-heard"><span class="muted">Nothing decoded yet.</span></div>',
+    () => {
+      if (!data || !data.heard.length) return;
+      sdrbox.patch($("fl-heard"), data.heard.map((d) => `<div class="msg"><span class="tag">${esc(d.box)}</span> <span class="tag">${esc(d.station)}</span>
+        ${KIND[d.kind] && d.kind !== d.station.toLowerCase() ? `<span class="tag">${KIND[d.kind]}</span>` : ""}
+        ${d.ident ? `<span class="fv-id">${esc(d.ident)}</span>` : ""} ${esc(d.label)}
+        <span class="muted small" style="white-space:nowrap">${esc(new Date(d.received * 1000).toLocaleTimeString())}</span>
+        <div class="small">${esc(d.text)}</div></div>`).join(""));
+    });
+})();

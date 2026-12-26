@@ -1,0 +1,1057 @@
+"""One page over several boxes: the main PC and its Raspberry Pi edge nodes.
+
+The main box asks every machine in its stations file's `remotes:` that has a
+fleet key for a small report (fleetnode.py) every few seconds, over the same
+HTTPS dashboard address `sdrbox nodes` checks::
+
+    remotes:
+      attic:
+        host: attic-pi.local
+        dashboard_pin: 5f1c...                   # which machine it is (tlspin.py)
+        key_file: /etc/sdrbox/fleet/attic.key    # what the attic lets us do
+        radios: false                            # it does not lend its radios
+
+Two commands write that: `sudo sdrbox fleet share` on the other box prints a
+pairing code (its addresses, the fingerprint of its certificate's key, its fleet
+key), and `sudo sdrbox fleet join` on this one takes the code, checks the machine
+against it before anything is sent, and adds the box.
+
+Who trusts whom:
+
+- This box knows the other by that fingerprint. Another machine at the same
+  address gets no key.
+- The other box lets this one read a report and, only if its owner said so
+  (`share --control`), start and stop stations. Never settings, files or TX.
+- A report is data from another machine: it is bounded and rebuilt field by
+  field here (`tidy`), and the page shows it as text. The other box's own pages
+  are never loaded into this one; "Open" is a plain link.
+
+One thread per box, one question at a time, each with a time limit, so a box
+that hangs costs nothing but its own row.
+"""
+
+from __future__ import annotations
+
+import base64
+import binascii
+import contextlib
+import hashlib
+import hmac
+import json
+import re
+import secrets
+import socket
+import ssl
+import sys
+import threading
+import time
+import urllib.parse
+from collections.abc import Callable
+from dataclasses import dataclass, replace
+from pathlib import Path
+from typing import Any
+
+import yaml
+
+from . import fleetnode, remotes
+from .extensions import Extension
+from .fleetnode import (
+    BOX_PREFIX,
+    MAX_DECODES,
+    MAX_PROBLEMS,
+    MAX_RADIOS,
+    MAX_STATIONS,
+    REPORT_PATH,
+    clip,
+)
+from .health import Result
+from .paths import native
+from .remotes import Remote
+from .tlspin import OTHER_KEY, PIN_RE, PinnedContext, pin_of_file
+
+STORE = native("/etc/sdrbox/fleet")
+MAX_BOXES = 32
+INTERVAL = 10.0  # between two questions to a box that answers
+RETRY = 30.0  # to one that has not answered for a while
+TIMEOUT = 6.0
+ACT_TIMEOUT = 25.0  # stopping one station and starting the next takes its time
+LATE = 60.0  # no answer for this long: down, not late
+CLOCK_LIMIT = 2.0  # seconds between two boxes' clocks worth a warning
+MAX_HEARD = 60
+
+STATION_STATES = {
+    "running", "held", "starting", "restarting", "stopping", "stopped", "finished", "failed",
+}  # fmt: skip
+
+
+# -- a report from another box -------------------------------------------------------
+
+
+def _number(value: Any, low: float = 0.0, high: float = 1e15) -> float | int | None:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    return value if low <= value <= high else None  # False for NaN and infinity too
+
+
+def _rows(value: Any, limit: int) -> list[dict]:
+    return (
+        [row for row in value[:limit] if isinstance(row, dict)] if isinstance(value, list) else []
+    )
+
+
+def _count(n: int, thing: str) -> str:
+    return f"{n} {thing}" if n == 1 else f"{n} {thing}s"
+
+
+def _dict(value: Any) -> dict:
+    return value if isinstance(value, dict) else {}
+
+
+def tidy(raw: Any) -> dict:
+    """A report as this box keeps it: known fields, right types, bounded lengths.
+    Raises ValueError when it is not a report at all."""
+    if not isinstance(raw, dict) or not isinstance(raw.get("format"), int):
+        raise ValueError("not a fleet report")
+    system, board, health = (
+        _dict(raw.get("system")),
+        _dict(raw.get("board")),
+        _dict(raw.get("health")),
+    )
+    memory, disk = _dict(system.get("memory")), _dict(system.get("disk"))
+    report = {
+        "host": clip(raw.get("host"), 80),
+        "version": clip(raw.get("version"), 40),
+        "time": _number(raw.get("time")),
+        "started": _number(raw.get("started")),
+        "control": raw.get("control") is True,
+        "board": {"key": clip(board.get("key"), 20), "model": clip(board.get("model"), 80)},
+        "system": {
+            "temp_c": _number(system.get("temp_c"), -60, 200),
+            "load": _number(system.get("load"), 0, 1e6),
+            "cpus": _number(system.get("cpus"), 1, 1e4),
+            "uptime_s": _number(system.get("uptime_s")),
+            "memory": {k: _number(memory.get(k)) for k in ("total", "available")},
+            "disk": {k: _number(disk.get(k)) for k in ("total", "free")},
+        },
+        "radios": [
+            {
+                "name": clip(r.get("name"), 80),
+                "driver": clip(r.get("driver"), 40),
+                "present": r.get("present") is True,
+                "problem": clip(r.get("problem")),
+                "active": clip(r.get("active"), 80),
+                "in_use": r.get("in_use") is True,
+            }
+            for r in _rows(raw.get("radios"), MAX_RADIOS)
+        ],
+        "unnamed": _number(raw.get("unnamed"), 0, 1000) or 0,
+        "stations": [
+            {
+                "name": clip(s.get("name"), 80),
+                "device": clip(s.get("device"), 80),
+                "what": clip(s.get("what")),
+                "state": clip(s.get("state"), 20),
+                "autostart": s.get("autostart") is True,
+                "restarts": _number(s.get("restarts"), 0, 1e9) or 0,
+                "error": clip(s.get("error")),
+                "hour": _number(s.get("hour"), 0, 1e9) or 0,
+            }
+            for s in _rows(raw.get("stations"), MAX_STATIONS)
+        ],
+        "health": {
+            **{k: _number(health.get(k), 0, 1e6) or 0 for k in ("PASS", "WARN", "FAIL")},
+            "problems": [
+                {
+                    "device": clip(p.get("device"), 80),
+                    "check": clip(p.get("check"), 80),
+                    "status": "FAIL" if p.get("status") == "FAIL" else "WARN",
+                    "detail": clip(p.get("detail")),
+                }
+                for p in _rows(health.get("problems"), MAX_PROBLEMS)
+            ],
+        },
+        "hour": _number(raw.get("hour"), 0, 1e9) or 0,
+        "decodes": [
+            {
+                "station": clip(d.get("station"), 80),
+                "received": _number(d.get("received")),
+                "kind": clip(d.get("kind"), 20),
+                "ident": clip(d.get("ident"), 80),
+                "label": clip(d.get("label"), 80),
+                "text": clip(d.get("text")),
+            }
+            for d in _rows(raw.get("decodes"), MAX_DECODES)
+        ],
+    }
+    for s in report["stations"]:
+        if s["state"] not in STATION_STATES:
+            s["state"] = "unknown"
+    return report
+
+
+# -- asking a box --------------------------------------------------------------------
+
+
+class Asker:
+    """HTTPS questions to one box: that machine only, with its key, in limited time."""
+
+    def __init__(self, remote: Remote, key: str | None = None):
+        self.remote = remote
+        self.key = key  # else its key file is read for every question
+        self._stamp: tuple | None = None
+        self._context: ssl.SSLContext | None = None
+
+    def _tls(self) -> ssl.SSLContext | None:
+        if not self.remote.dashboard_tls:
+            return None
+        ca = self.remote.dashboard_ca
+        info = Path(ca).stat() if ca else None
+        stamp = (info.st_ino, info.st_mtime_ns, info.st_size) if info else ()
+        if self._context is None or stamp != self._stamp:
+            self._context, self._stamp = remotes.tls_context(self.remote), stamp
+        return self._context
+
+    def __call__(self, method: str, path: str, timeout: float) -> tuple[int, bytes]:
+        """(HTTP status, body); status 0 and the reason when there is no answer.
+        Raises OSError or ValueError when a file of ours cannot be read."""
+        from . import tdoa
+
+        key = self.key or read_key(self.remote.key_file or "")
+        return tdoa.http(
+            method,
+            self.remote.dashboard_url + path,
+            key,
+            {} if method == "POST" else None,
+            timeout,
+            context=self._tls(),
+        )
+
+
+def read_key(path: str | Path) -> str:
+    from .tdoa import _read_regular_file
+
+    text = _read_regular_file(path, fleetnode.MAX_KEY_BYTES).decode("ascii").strip()
+    if not re.fullmatch(r"[A-Za-z0-9_-]{32,128}", text):
+        raise ValueError(f"{path} holds no fleet key")
+    return text
+
+
+def explain(status: int, body: bytes, remote: Remote) -> tuple[str, str]:
+    """(state, message) of an answer that is not a report."""
+    text = clip(body[:2000].decode("utf-8", "replace"))
+    if status == 0:
+        low = text.lower()
+        if "certificate" in low and "verif" in low:
+            if OTHER_KEY in text:
+                why = "another machine than the paired one answers at this address, or it was set up again"
+                return "certificate", f"{why} (then pair it again). Nothing was sent to it."
+            return "certificate", f"{text}. Nothing was sent to it."
+        return "down", text or "no answer"
+    if status in (401, 403):
+        return "refused", "it does not accept our key: pair it again"
+    if status == 404:
+        return "old", "its sdrbox has no fleet report yet: update it"
+    return "error", f"unexpected answer (HTTP {status})"
+
+
+@dataclass
+class Box:
+    """What this box knows of another one."""
+
+    remote: Remote
+    state: str = "new"
+    message: str = ""
+    since: float = 0.0  # in this state since
+    seen: float | None = None  # last report
+    report: dict | None = None
+    rtt_ms: int | None = None
+    offset_s: float | None = None
+
+
+class Watcher:
+    """Asks one box again and again, in a thread of its own."""
+
+    def __init__(self, remote: Remote, changed: Callable[[], None], ask=None, clock=time.time):
+        self.box = Box(remote, since=clock())
+        self.ask = ask or Asker(remote)
+        self.changed = changed
+        self.clock = clock
+        self._lock = threading.Lock()  # the box's fields
+        self._asking = threading.Lock()  # one question at a time
+        self._stop = threading.Event()
+        self._soon = threading.Event()
+        self._thread: threading.Thread | None = None
+
+    def start(self) -> None:
+        self._thread = threading.Thread(
+            target=self._run, name=f"fleet-{self.box.remote.name}", daemon=True
+        )
+        self._thread.start()
+
+    def stop(self) -> None:
+        self._stop.set()
+        self._soon.set()
+
+    def _run(self) -> None:
+        while not self._stop.is_set():
+            try:
+                self.look()
+            except Exception as exc:  # whatever that box answered: its row says so
+                self._failed("error", clip(f"cannot read its answer: {exc!r}"))
+            pause = INTERVAL if self.view().state in ("up", "late", "new") else RETRY
+            # Not all boxes in step: they would answer, and load a Pi, at once.
+            self._soon.wait(pause * (0.9 + 0.2 * secrets.randbelow(100) / 100))
+            self._soon.clear()
+
+    def view(self) -> Box:
+        with self._lock:
+            return replace(self.box)
+
+    def look(self) -> None:
+        with self._asking:
+            began, tick = self.clock(), time.monotonic()
+            try:
+                status, body = self.ask("GET", REPORT_PATH, TIMEOUT)
+            except (OSError, ValueError) as exc:
+                self._failed("setup", clip(f"cannot read a file of this pairing: {exc}"))
+                return
+            took = time.monotonic() - tick
+            if status == 200:
+                self._answered(body, began, took)
+            else:
+                self._failed(*explain(status, body, self.box.remote))
+
+    def _answered(self, body: bytes, began: float, took: float) -> None:
+        try:
+            report = tidy(json.loads(body))
+        except (ValueError, RecursionError):
+            self._failed("error", "its answer is not a fleet report")
+            return
+        now = self.clock()
+        with self._lock:
+            b = self.box
+            if b.state != "up":
+                b.state, b.since = "up", now
+            b.message, b.seen, b.report = "", now, report
+            b.rtt_ms = round(took * 1000)
+            b.offset_s = (
+                round(report["time"] - (began + took / 2), 2)
+                if report["time"] is not None
+                else None
+            )
+        self.changed()
+
+    def _failed(self, state: str, message: str) -> None:
+        now = self.clock()
+        with self._lock:
+            b = self.box
+            if state == "down" and b.seen is not None and now - b.seen < LATE:
+                state = "late"
+            if state != b.state:
+                b.state, b.since = state, now
+            b.message = message
+        self.changed()
+
+    def act(self, station: str, verb: str) -> tuple[int, str]:
+        """Start or stop a station over there: (HTTP status, "" or what went wrong)."""
+        if not self._asking.acquire(timeout=TIMEOUT + 1):
+            return 409, "still waiting for this box's last answer"
+        try:
+            path = f"{REPORT_PATH}/stations/{urllib.parse.quote(station, safe='')}/{verb}"
+            began, tick = self.clock(), time.monotonic()
+            try:
+                status, body = self.ask("POST", path, ACT_TIMEOUT)
+            except (OSError, ValueError) as exc:
+                return 409, clip(f"cannot read a file of this pairing: {exc}")
+            if status == 200:
+                self._answered(body, began, time.monotonic() - tick)
+                return 200, ""
+            detail = ""
+            with contextlib.suppress(ValueError, RecursionError):
+                detail = clip(_dict(json.loads(body)).get("detail"))
+            if status in (403, 404, 409) and detail:
+                return status, detail
+            return 502, explain(status, body, self.box.remote)[1]
+        finally:
+            self._asking.release()
+            self._soon.set()
+
+
+def read_remotes(path: str | Path) -> list[Remote]:
+    """`remotes:` of the stations file as it is now."""
+    data = yaml.safe_load(Path(path).read_text())
+    return remotes.parse(_dict(data).get("remotes"))
+
+
+class Fleet:
+    """This box and every box it watches."""
+
+    def __init__(
+        self,
+        found: list[Remote],
+        reporter: fleetnode.Reporter,
+        *,
+        config_path: str | Path | None = None,
+        instead: list[Remote] | None = None,
+        make_asker: Callable[[Remote], Any] = Asker,
+        clock: Callable[[], float] = time.time,
+    ):
+        self.reporter = reporter
+        self.config_path = Path(config_path) if config_path else None
+        self.instead = instead or []  # shown while the file has no boxes (the demo)
+        self.make_asker = make_asker
+        self.clock = clock
+        self.revision = 0
+        self._lock = threading.Lock()
+        self._watchers: dict[str, Watcher] = {}
+        self._remotes: list[Remote] = []
+        self._running = False
+        self._stop = threading.Event()
+        self._stamp = self._file_stamp()
+        self.use(found)
+
+    # -- which boxes ---------------------------------------------------------------
+    def use(self, found: list[Remote]) -> None:
+        """Watch exactly these boxes from now on; unchanged ones go on as they are."""
+        keyed = {r.name: r for r in found if r.key_file}
+        with self._lock:
+            wanted = dict(list(keyed.items())[:MAX_BOXES])
+            gone = [n for n, w in self._watchers.items() if wanted.get(n) != w.box.remote]
+            stopped = [self._watchers.pop(n) for n in gone]
+            fresh = [
+                Watcher(r, self._changed, self.make_asker(r), self.clock)
+                for n, r in wanted.items()
+                if n not in self._watchers
+            ]
+            self._watchers.update({w.box.remote.name: w for w in fresh})
+            self._remotes = list(found)
+            running = self._running
+        for w in stopped:
+            w.stop()
+        if running:
+            for w in fresh:
+                w.start()
+        self._changed()
+
+    def _changed(self) -> None:
+        with self._lock:
+            self.revision += 1
+
+    def _file_stamp(self) -> tuple | None:
+        try:
+            info = self.config_path.stat() if self.config_path else None
+        except OSError:
+            return None
+        return (info.st_ino, info.st_mtime_ns, info.st_size) if info else None
+
+    def reread(self) -> None:
+        """Pick up `sdrbox fleet join` and `leave` without a restart."""
+        stamp = self._file_stamp()
+        if stamp is None or stamp == self._stamp:
+            return
+        try:
+            found = read_remotes(self.config_path) or self.instead
+        except (OSError, ValueError, yaml.YAMLError):
+            return  # half written, or a mistake `sdrbox check` explains: look again later
+        self._stamp = stamp
+        if found != self._remotes:
+            self.use(found)
+
+    def start(self) -> None:
+        with self._lock:
+            self._running = True
+            watchers = list(self._watchers.values())
+        for w in watchers:
+            w.start()
+        if self.config_path:
+            threading.Thread(target=self._follow_file, name="fleet-file", daemon=True).start()
+
+    def _follow_file(self) -> None:
+        while not self._stop.wait(2.0):
+            self.reread()
+
+    def stop(self) -> None:
+        self._stop.set()
+        with self._lock:
+            watchers = list(self._watchers.values())
+        for w in watchers:
+            w.stop()
+
+    # -- what is known ---------------------------------------------------------------
+    def boxes(self) -> list[Box]:
+        with self._lock:
+            found, watchers = list(self._remotes), dict(self._watchers)
+        out = []
+        for r in found:
+            if r.name in watchers:
+                out.append(watchers[r.name].view())
+            elif r.key_file:
+                out.append(Box(r, "limit", f"only {MAX_BOXES} boxes are watched"))
+            else:
+                out.append(Box(r, "unpaired", "in remotes: but not paired yet"))
+        return out
+
+    def page(self) -> dict:
+        """Everything the Fleet page shows."""
+        now = self.clock()
+        here = {**self.reporter.report(), "control": True}
+        rows = [
+            {
+                "name": here["host"],
+                "here": True,
+                "state": "up",
+                "message": "",
+                "since": here["started"],
+                "seen": now,
+                "report": here,
+            }
+        ]
+        for b in self.boxes():
+            rows.append(
+                {
+                    "name": b.remote.name,
+                    "here": False,
+                    "state": b.state,
+                    "message": b.message,
+                    "since": b.since or None,
+                    "seen": b.seen,
+                    "url": b.remote.dashboard_url,
+                    "encrypted": b.remote.dashboard_tls,
+                    "lends": b.remote.radios,
+                    "rtt_ms": b.rtt_ms,
+                    "offset_s": b.offset_s,
+                    "report": b.report,
+                }
+            )
+        heard = []
+        for row in rows:
+            # A box whose clock is off would sort its decodes in the wrong place.
+            off = row.get("offset_s") or 0.0
+            off = off if abs(off) > CLOCK_LIMIT else 0.0
+            for d in (row["report"] or {}).get("decodes", []):
+                if d["received"] is not None:
+                    heard.append({**d, "box": row["name"], "received": d["received"] - off})
+        heard.sort(key=lambda d: -d["received"])
+        for row in rows:
+            row["report"] = {
+                k: v for k, v in (row["report"] or {}).items() if k != "decodes"
+            } or None
+        return {"now": now, "clock_limit": CLOCK_LIMIT, "boxes": rows, "heard": heard[:MAX_HEARD]}
+
+    def summary(self) -> dict:
+        found = self.boxes()
+        return {
+            "boxes": len(found),
+            "up": sum(b.state == "up" for b in found),
+            "revision": self.revision,
+        }
+
+    def health(self) -> list[Result]:
+        """One line per box for this box's health check, so its alerts cover them."""
+        out = []
+        for b in self.boxes():
+            if b.state in ("new", "unpaired"):
+                continue
+            name = f"{BOX_PREFIX}{b.remote.name}"
+            if b.state == "late":
+                out.append(Result(name, "fleet", "WARN", f"missed an answer: {b.message}"))
+                continue
+            if b.state != "up" or b.report is None:
+                seen = (
+                    time.strftime("last answer %Y-%m-%d %H:%M", time.localtime(b.seen))
+                    if b.seen
+                    else "never answered"
+                )
+                out.append(Result(name, "fleet", "FAIL", f"{b.message} ({seen})"))
+                continue
+            health = b.report["health"]
+            problems = health["problems"]
+            if problems:
+                first = problems[0]
+                more = health["WARN"] + health["FAIL"] - 1
+                text = f"{first['device']} {first['check']}: {first['detail']}"
+                text += f" (and {more} more)" if more > 0 else ""
+                level = "FAIL" if health["FAIL"] else "WARN"
+                out.append(Result(name, "fleet", level, text))
+            else:
+                busy = sum(s["state"] in ("running", "held") for s in b.report["stations"])
+                detail = (
+                    f"{_count(len(b.report['radios']), 'radio')}, {_count(busy, 'station')} running"
+                )
+                out.append(Result(name, "fleet", "PASS", detail))
+            if b.offset_s is not None and abs(b.offset_s) > CLOCK_LIMIT:
+                side = "ahead of" if b.offset_s > 0 else "behind"
+                text = f"its clock is {abs(b.offset_s):.1f} s {side} this box's"
+                out.append(Result(name, "clock", "WARN", text))
+        return out
+
+    def metrics(self, add: Callable[..., None]) -> None:
+        for b in self.boxes():
+            if b.state == "unpaired":
+                continue
+            name = b.remote.name
+            up = 1 if b.state == "up" else 0
+            add("sdrbox_fleet_box_up", "gauge", "1 while the box answers", up, box=name)
+            if b.report and up:
+                running = sum(s["state"] in ("running", "held") for s in b.report["stations"])
+                add(
+                    "sdrbox_fleet_stations_running",
+                    "gauge",
+                    "stations running there",
+                    running,
+                    box=name,
+                )
+                for level in ("WARN", "FAIL"):
+                    add(
+                        "sdrbox_fleet_health_problems",
+                        "gauge",
+                        "health checks of the box that do not pass",
+                        b.report["health"][level],
+                        box=name,
+                        level=level,
+                    )
+
+    def act(self, name: str, station: str, verb: str) -> tuple[int, str]:
+        with self._lock:
+            watcher = self._watchers.get(name)
+        if watcher is None:
+            return 404, f"no paired box named {clip(name, 80)}"
+        return watcher.act(station, verb)
+
+
+# -- pairing ---------------------------------------------------------------------------
+
+CODE_PREFIX = "sdrbox-fleet:"
+MAX_CODE = 4096
+
+
+class PairingError(ValueError):
+    pass
+
+
+@dataclass(frozen=True)
+class Pairing:
+    host: str
+    addresses: tuple[str, ...]
+    port: int
+    pin: str  # of its certificate's key (tlspin.py)
+    key: str
+
+    def code(self) -> str:
+        data = {
+            "n": self.host,
+            "a": list(self.addresses),
+            "p": self.port,
+            "f": self.pin,
+            "k": self.key,
+        }
+        raw = json.dumps(data, separators=(",", ":")).encode()
+        # A short check so a code cut off while copying says so.
+        raw += hashlib.sha256(raw).digest()[:4]
+        return CODE_PREFIX + base64.urlsafe_b64encode(raw).decode().rstrip("=")
+
+
+def _address(value: Any) -> bool:
+    return (
+        isinstance(value, str)
+        and 0 < len(value) <= 253
+        and re.fullmatch(r"[A-Za-z0-9.:_-]+", value) is not None
+        and not value.startswith("-")
+    )
+
+
+def read_code(text: str) -> Pairing:
+    text = "".join(text.split())
+    if len(text) > MAX_CODE or not text.startswith(CODE_PREFIX):
+        raise PairingError(f"a pairing code starts with {CODE_PREFIX}")
+    body = text[len(CODE_PREFIX) :]
+    try:
+        raw = base64.b64decode(body + "=" * (-len(body) % 4), altchars=b"-_", validate=True)
+        data, check = raw[:-4], raw[-4:]
+        if not hmac.compare_digest(hashlib.sha256(data).digest()[:4], check):
+            raise PairingError("the pairing code is incomplete: copy all of it")
+        d = json.loads(data)
+        found = Pairing(d["n"], tuple(d["a"]), d["p"], d["f"], d["k"])
+    except PairingError:
+        raise
+    except (binascii.Error, ValueError, KeyError, TypeError, RecursionError):
+        raise PairingError("the pairing code is incomplete: copy all of it") from None
+    if (
+        not _address(found.host)
+        or not 1 <= len(found.addresses) <= 16
+        or not all(_address(a) for a in found.addresses)
+        or type(found.port) is not int
+        or not 0 < found.port < 65536
+        or not PIN_RE.fullmatch(str(found.pin))
+        or not re.fullmatch(r"[A-Za-z0-9_-]{32,128}", str(found.key))
+    ):
+        raise PairingError("this pairing code holds something unexpected")
+    return found
+
+
+def answers(host: str, port: int, pin: str, timeout: float = 5.0) -> str | None:
+    """None when the machine with this pin answers there, else why not. Nothing
+    but the TLS handshake is sent."""
+    try:
+        with (
+            socket.create_connection((host, port), timeout=timeout) as raw,
+            PinnedContext(pin).wrap_socket(raw, server_hostname=host),
+        ):
+            return None
+    except (OSError, ValueError) as exc:
+        return "another machine" if OTHER_KEY in str(exc) else clip(exc, 120)
+
+
+def share_addresses(first: str | None = None) -> list[str]:
+    """How another machine may reach this one, best first: names outlive the
+    addresses a router hands out."""
+    import ipaddress
+
+    from .certificates import certificate_names
+
+    _, dns, ips = certificate_names()
+    names = [n for n in dns if n != "localhost"]
+    names.sort(key=lambda n: not n.endswith(".local"))
+    found = [ipaddress.ip_address(i) for i in ips]
+    addresses = [str(i) for i in found if not (i.is_loopback or i.is_link_local)]
+    return list(dict.fromkeys([*([first] if first else []), *names, *addresses]))[:16]
+
+
+def cmd_share(args, out) -> int:
+    from . import cli
+
+    path = Path(args.key_file)
+    if args.off:
+        try:
+            path.unlink()
+        except FileNotFoundError:
+            out.write("This box was not shared.\n")
+            return 0
+        except OSError as exc:
+            out.write(f"error: cannot remove {path}: {exc}\n")
+            return 2
+        out.write("Not shared any more: every box that watched this one is shut out now.\n")
+        return 0
+    now = fleetnode.Grant(path).current()
+    role = "control" if args.control else "view" if args.view else now[0] if now else "view"
+    key = now[1] if now and not args.new else secrets.token_urlsafe(32)
+    try:
+        pin = pin_of_file(args.cert_file)
+    except (OSError, ValueError) as exc:
+        out.write(f"error: cannot read this box's certificate {args.cert_file}: {exc}\n")
+        out.write("The fleet needs the HTTPS dashboard of the sdrbox service (docs/fleet.md).\n")
+        return 2
+    if args.host and not _address(args.host):
+        out.write(f"error: {args.host!r} is not a host name or address\n")
+        return 2
+    if now != (role, key):
+        code = cli.write_secret(path, f"{role}:{key}", out)
+        if code:
+            return code
+    pairing = Pairing(
+        fleetnode.clip(socket.gethostname(), 80) or "sdrbox",
+        tuple(share_addresses(args.host)),
+        args.port,
+        pin,
+        key,
+    )
+    may = (
+        "look, and start and stop this box's stations"
+        if role == "control"
+        else "look (allow starting and stopping stations with --control)"
+    )
+    out.write(
+        f"Whoever holds this code may {may}.\n"
+        "It never opens settings, files or transmitting. Keep it like a password.\n\n"
+        f"{pairing.code()}\n\n"
+        "On the main box run `sudo sdrbox fleet join` and paste it there.\n"
+    )
+    return 0
+
+
+def _join_name(pairing: Pairing, wanted: str | None) -> str:
+    from .editor import NAME_RE
+
+    name = wanted or pairing.host.split(".")[0]
+    if not NAME_RE.fullmatch(name):
+        raise PairingError(f"{name!r} cannot be a box's name here: give one with --name")
+    return name
+
+
+def _find(pairing: Pairing, addresses: list[str]) -> str:
+    """The first address where the paired machine answers."""
+    tried = []
+    for address in dict.fromkeys(addresses):
+        why = answers(address, pairing.port, pairing.pin)
+        if why is None:
+            return address
+        tried.append(f"{address}: {why}")
+    raise PairingError(
+        "cannot reach that box:\n  "
+        + "\n  ".join(tried)
+        + "\nGive its address with --host (a WireGuard address works too: docs/wireguard.md)."
+    )
+
+
+def _joined(known: dict, name: str, pairing: Pairing, args) -> dict:
+    """The entry for `remotes:` after the box has answered with this pairing."""
+    old = known.get(name)
+    entry = {"host": old} if isinstance(old, str) else dict(old or {})
+    for other, found in known.items():
+        if other != name and _dict(found).get("dashboard_pin") == pairing.pin:
+            raise PairingError(f"this box is paired already, as {other}")
+    if entry.get("key_file") and not args.replace and entry.get("dashboard_pin") != pairing.pin:
+        raise PairingError(
+            f"another box is paired already as {name}.\n"
+            "Give this one its own name with --name, or --replace the other."
+        )
+    if fleetnode.Grant(fleetnode.DEFAULT_KEY_FILE).role(pairing.key):
+        raise PairingError("this code is from this very box: run join on the main one")
+    before = [str(entry["host"])] if entry.get("host") else []
+    entry["host"] = _find(pairing, [args.host] if args.host else [*before, *pairing.addresses])
+    for key in ("dashboard", "dashboard_tls", "dashboard_ca"):
+        entry.pop(key, None)
+    if pairing.port != remotes.DASHBOARD_PORT:
+        entry["dashboard"] = pairing.port
+    entry["dashboard_pin"] = pairing.pin
+    entry["key_file"] = str(Path(args.store) / f"{name}.key")
+    if args.radios:
+        entry.pop("radios", None)
+    elif old is None:
+        entry["radios"] = False  # watched, not lending its radios (SoapyRemote)
+    return entry
+
+
+def cmd_join(args, out) -> int:
+    from . import cli
+    from .editor import StationsFile
+
+    text = args.code
+    if not text:
+        out.write("Paste the pairing code from `sudo sdrbox fleet share` on the other box:\n")
+        if hasattr(out, "flush"):
+            out.flush()
+        text = sys.stdin.readline(2 * MAX_CODE)
+    try:
+        pairing = read_code(text)
+        name = _join_name(pairing, args.name)
+        backups = Path(args.backup_dir)
+        stations = StationsFile(
+            Path(args.config), backups if backups.is_dir() else Path(args.config).parent
+        )
+        if reason := stations.writable():
+            raise PairingError(reason)
+        known = _dict(stations.raw().get("remotes"))
+        entry = _joined(known, name, pairing, args)
+        # The real question, before anything is kept.
+        remote = remotes.parse({name: entry})[0]
+        status, body = Asker(remote, pairing.key)("GET", REPORT_PATH, TIMEOUT)
+        if status != 200:
+            raise PairingError(f"{remote.host} answers, but {explain(status, body, remote)[1]}")
+        report = tidy(json.loads(body))
+        code = cli.write_secret(remote.key_file, pairing.key, out)
+        if code:
+            return code
+        try:
+            stations.set_remote(name, entry)
+        except (OSError, ValueError):
+            if name not in known:
+                Path(remote.key_file).unlink(missing_ok=True)
+            raise
+    except (OSError, ValueError, RecursionError) as exc:  # PairingError, EditError too
+        out.write(f"error: {exc}\n")
+        return 2
+    may = "look, start and stop stations" if report["control"] else "look only"
+    out.write(
+        f"Paired {name} at {remote.host}: sdrbox {report['version']}, "
+        f"{_count(len(report['radios']), 'radio')}, "
+        f"{_count(len(report['stations']), 'station')} ({may}).\n"
+        "It shows on the dashboard's Fleet page in a few seconds.\n"
+    )
+    if args.radios:
+        out.write(
+            "To use its radios here too: allow this box there (docs/raspberry-pi.md), "
+            "then sudo systemctl restart sdrbox.\n"
+        )
+    return 0
+
+
+def cmd_leave(args, out) -> int:
+    from .editor import EditError, StationsFile
+
+    backups = Path(args.backup_dir)
+    stations = StationsFile(
+        Path(args.config), backups if backups.is_dir() else Path(args.config).parent
+    )
+    try:
+        known = _dict(stations.raw().get("remotes")).get(args.name)
+        entry = dict(known) if isinstance(known, dict) else {}
+        if known is not None and not entry.get("key_file"):
+            out.write(f"error: {args.name} is not paired; edit remotes: in {args.config}\n")
+            return 2
+        key_file = Path(str(entry.pop("key_file", "")))
+        # A node that lends its radios stays in the file for that.
+        keep = entry if known is not None and entry.get("radios", True) else None
+        stations.set_remote(args.name, keep)
+    except EditError as exc:
+        out.write(f"error: {exc}\n")
+        return 2
+    if key_file.parent == Path(args.store):  # one that join wrote
+        with contextlib.suppress(OSError):
+            key_file.unlink()
+    out.write(
+        f"{args.name} left the fleet. Its key still works for whoever has it: "
+        "run `sudo sdrbox fleet share --new` or `--off` there to end that.\n"
+    )
+    return 0
+
+
+def cmd_status(args, out) -> int:
+    from . import config as cfg
+
+    try:
+        found = remotes.of(cfg.load(args.config))
+    except cfg.ConfigError as exc:
+        out.write(f"error: {exc}\n")
+        return 2
+    paired = [r for r in found if r.key_file]
+    if not paired:
+        out.write(
+            "No paired boxes. On another box: sudo sdrbox fleet share\nHere: sudo sdrbox fleet join\n"
+        )
+        return 0
+    watchers = [Watcher(r, lambda: None) for r in paired[:MAX_BOXES]]
+    threads = [threading.Thread(target=w.look, daemon=True) for w in watchers]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join(2 * TIMEOUT)
+    bad = 0
+    for w in watchers:
+        b = w.view()
+        if b.state != "up" or b.report is None:
+            bad += 1
+            out.write(f"{b.remote.name:<14} {b.state.upper():<12} {b.message or 'no answer'}\n")
+            continue
+        r = b.report
+        health = r["health"]
+        running = sum(s["state"] in ("running", "held") for s in r["stations"])
+        bad += health["FAIL"] > 0
+        out.write(
+            f"{b.remote.name:<14} {'up':<12} sdrbox {r['version']}, {running} of "
+            f"{len(r['stations'])} stations running, {r['hour']} decodes in the last hour, "
+            f"{health['FAIL']} failed checks, {health['WARN']} warnings\n"
+        )
+        for p in health["problems"]:
+            out.write(f"  {p['status']} {p['device']} {p['check']}: {p['detail']}\n")
+    return 1 if bad else 0
+
+
+def add_commands(sub) -> None:
+    from .cli import DEFAULT_TLS_CERT_FILE
+
+    fleet = sub.add_parser("fleet", help="show several boxes on one dashboard page")
+    parts = fleet.add_subparsers(dest="fleet_command", required=True)
+    p = parts.add_parser("status", help="ask every paired box how it is")
+    p.set_defaults(func=cmd_status)
+
+    p = parts.add_parser("share", help="on the other box: print the code that pairs it")
+    may = p.add_mutually_exclusive_group()
+    may.add_argument("--control", action="store_true", help="also allow start and stop of stations")
+    may.add_argument("--view", action="store_true", help="allow looking only (the default)")
+    p.add_argument("--new", action="store_true", help="a new key: boxes paired before are shut out")
+    p.add_argument("--off", action="store_true", help="stop sharing this box")
+    p.add_argument("--host", help="address the main box should try first, e.g. a WireGuard one")
+    p.add_argument("--port", type=int, default=remotes.DASHBOARD_PORT, help="dashboard port")
+    p.add_argument("--key-file", default=str(fleetnode.DEFAULT_KEY_FILE), help="where the key is")
+    p.add_argument("--cert-file", default=str(DEFAULT_TLS_CERT_FILE), help="this box's certificate")
+    p.set_defaults(func=cmd_share)
+
+    backups = str(native("/var/lib/sdrbox/backups"))
+    p = parts.add_parser("join", help="on the main box: add the box a pairing code is from")
+    p.add_argument("code", nargs="?", help="the pairing code (asked for when left out)")
+    p.add_argument("--name", help="its name here (default: its host name)")
+    p.add_argument("--host", help="its address, when none in the code can be reached")
+    p.add_argument("--radios", action="store_true", help="it also lends its radios (SoapyRemote)")
+    p.add_argument("--replace", action="store_true", help="replace the box paired under that name")
+    p.add_argument("--store", default=str(STORE), help="folder for its key")
+    p.add_argument("--backup-dir", default=backups, help="where the old stations file is kept")
+    p.set_defaults(func=cmd_join)
+
+    p = parts.add_parser("leave", help="on the main box: stop watching a box")
+    p.add_argument("name", help="its name on the Fleet page")
+    p.add_argument("--store", default=str(STORE), help="folder of its key")
+    p.add_argument("--backup-dir", default=backups, help="where the old stations file is kept")
+    p.set_defaults(func=cmd_leave)
+
+
+def add_serve_args(parser) -> None:
+    parser.add_argument(
+        "--fleet-key",
+        default=str(fleetnode.DEFAULT_KEY_FILE),
+        help="this box's fleet key, made by `sdrbox fleet share`",
+    )
+
+
+class FleetExtension(Extension):
+    name = "fleet"
+    script = "fleet.js"
+    page = "fleet"
+
+    def __init__(self, fleet: Fleet, grant: fleetnode.Grant):
+        self.fleet = fleet
+        self.grant = grant
+
+    def attach(self, manager: Any) -> None:
+        manager.fleet = self.fleet
+        self.fleet.reporter.attach(manager)
+        manager.health_checks.append(self.fleet.health)
+
+    def start(self) -> None:
+        self.fleet.start()
+
+    def stop(self) -> None:
+        self.fleet.stop()
+
+    def status(self) -> dict:
+        return self.fleet.summary()
+
+    def grants(self, method: str, path: str, bearer: str) -> bool:
+        return fleetnode.granted(self.grant, method, path, bearer)
+
+    def routes(self, app: Any) -> None:
+        from fastapi import HTTPException
+
+        fleetnode.add_routes(app, self.fleet.reporter, self.grant)
+
+        @app.get("/api/fleet")
+        def fleet():
+            return self.fleet.page()
+
+        @app.post("/api/fleet/boxes/{name}/stations/{station}/{verb}")
+        def act(name: str, station: str, verb: str):
+            if verb not in ("start", "stop"):
+                raise HTTPException(404, "start or stop")
+            status, problem = self.fleet.act(name, station, verb)
+            if status != 200:
+                raise HTTPException(status, problem)
+            return {"ok": True}
+
+
+def make_extension(args, config, manager):
+    instead: list[Remote] = []
+    make_asker: Callable[[Remote], Any] = Asker
+    if getattr(args, "simulate", None) == "demo":
+        from . import fleetdemo
+
+        instead, make_asker = fleetdemo.REMOTES, fleetdemo.asker
+    return FleetExtension(
+        Fleet(
+            remotes.of(config) or instead,
+            fleetnode.Reporter(manager),
+            config_path=getattr(args, "config", None),
+            instead=instead,
+            make_asker=make_asker,
+        ),
+        fleetnode.Grant(getattr(args, "fleet_key", None) or fleetnode.DEFAULT_KEY_FILE),
+    )

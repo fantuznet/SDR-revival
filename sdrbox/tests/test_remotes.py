@@ -46,6 +46,10 @@ def test_dashboard_ca_requires_a_native_absolute_path(tmp_path):
         ({"pi": {"host": "h", "user": "x"}}, "unknown key"),
         ({"pi": {"host": "h", "dashboard_tls": "yes"}}, "true or false"),
         ({"pi": {"host": "h", "dashboard_ca": "relative.pem"}}, "absolute path"),
+        ({"pi": {"host": "h", "key_file": "relative.key"}}, "absolute path"),
+        ({"pi": {"host": "h", "radios": "no"}}, "true or false"),
+        ({"pi": {"host": "h", "dashboard_pin": "AB" * 32}}, "64 hexadecimal"),
+        ({"pi": {"host": "h", "dashboard_pin": "ab" * 32, "dashboard_tls": False}}, "alone"),
     ],
 )
 def test_parse_rejects(raw, msg):
@@ -159,6 +163,18 @@ def test_health_check_per_node():
     rs = remotes.parse({"up": "10.0.0.1", "down": "10.0.0.2"})
     results = remotes.check(rs, probe=lambda host, port: None if host == "10.0.0.1" else "refused")
     assert [(r.device, r.status) for r in results] == [("node:up", "PASS"), ("node:down", "FAIL")]
+
+
+def test_a_node_that_does_not_lend_its_radios(tmp_path, monkeypatch):
+    rs = remotes.parse({"a": "10.0.0.1", "b": {"host": "10.0.0.2", "radios": False}})
+    assert [r.name for r in remotes.lending(rs)] == ["a"]
+    assert [r.device for r in remotes.check(rs, probe=lambda h, p: None)] == ["node:a"]
+    path = tmp_path / "s.yaml"
+    path.write_text("remotes:\n  b: {host: 10.0.0.2, radios: false}\n")
+    monkeypatch.setattr(remotes, "dashboard_state", lambda r: "dashboard up (HTTP 200)")
+    out = io.StringIO()
+    assert main(["--config", str(path), "nodes"], out) == 0
+    assert "radios not shared; dashboard up" in out.getvalue()
 
 
 def test_make_extension_adds_check(monkeypatch):

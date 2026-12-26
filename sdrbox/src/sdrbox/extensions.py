@@ -48,6 +48,7 @@ FEATURES: list[str] = [
     "sdrbox.rtleeprom",
     "sdrbox.board",
     "sdrbox.remotes",
+    "sdrbox.fleet",
     "sdrbox.perf",
     "sdrbox.calibration",
     "sdrbox.clockref",
@@ -98,6 +99,7 @@ PAGES = {
     "spectrum": "Spectrum & RF",
     "ham": "Ham radio",
     "lab": "Lab",
+    "fleet": "Fleet",
     "system": "System",
 }
 
@@ -138,6 +140,11 @@ class Extension:
 
     def stop(self) -> None:
         pass
+
+    def grants(self, method: str, path: str, bearer: str) -> bool:
+        """May `bearer`, which is not the dashboard's token, make this request?
+        For keys that open a few addresses only (fleetnode.py)."""
+        return False
 
     def status(self) -> dict | None:
         """Extra data merged into /api/status under the extension's name."""

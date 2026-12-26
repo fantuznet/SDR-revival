@@ -401,7 +401,8 @@ def _edge_shared(p: Proposal, dev: Device, found: list[Device], board: boards.Bo
     limit = f" at up to {boards.msps(cap)}" if cap else ""
     p.notes.append(
         f"{kind}: left free on this {board.model}; the main box can use it{limit} over "
-        "the network (add this node under 'remotes:' in its stations file)"
+        "the network (add this node under 'remotes:' in its stations file). To see this "
+        "node on the main box's Fleet page: sudo sdrbox fleet share"
     )
 
 
