@@ -1,0 +1,181 @@
+"""The Fleet page (static/fleet.js) in a real browser, against the made-up
+fleet of `sdrbox serve --simulate demo` (sdrbox/fleetdemo.py)."""
+
+import json
+import os
+import subprocess
+import sys
+import time
+import urllib.request
+
+import pytest
+import yaml
+from test_dashboard import EXAMPLE, expect, free_port, playwright
+
+NASTY = "<img src=x onerror=window.HACKED=1>\"'&"
+
+
+@pytest.fixture(scope="module")
+def fleet_server(tmp_path_factory):
+    tmp = tmp_path_factory.mktemp("fleet")
+    data = yaml.safe_load(EXAMPLE.read_text())
+    for schedule in data["schedules"].values():
+        schedule["enabled"] = False
+    data["satellites"] = {"tle_file": str(EXAMPLE.parents[1] / "tests" / "data" / "sats.tle")}
+    stations = tmp / "stations.yaml"
+    stations.write_text(yaml.safe_dump(data, sort_keys=False))
+    port = free_port()
+    places = {"--data-dir": "data", "--db": "messages.db", "--health-log": "health.log",
+              "--survey-dir": "survey", "--rfmap-dir": "rfmap", "--backup-dir": "backups",
+              "--fleet-key": "fleet.key", "--token-file": "no-token"}  # fmt: skip
+    with (tmp / "server.log").open("w") as log:
+        proc = subprocess.Popen(
+            [sys.executable, "-m", "sdrbox.cli", "--config", str(stations), "--simulate", "demo",
+             "serve", "--port", str(port),
+             *(x for k, v in places.items() for x in (k, str(tmp / v)))],
+            stdout=log, stderr=subprocess.STDOUT,
+        )  # fmt: skip
+    url = f"http://127.0.0.1:{port}"
+    try:
+        for _ in range(200):
+            try:
+                with urllib.request.urlopen(url + "/api/auth", timeout=1):
+                    break
+            except OSError:
+                assert proc.poll() is None, (tmp / "server.log").read_text()[-4000:]
+                time.sleep(0.1)
+        yield {"url": url, "stations": stations}
+    finally:
+        proc.terminate()
+        proc.wait(15)
+
+
+@pytest.fixture
+def open_fleet(fleet_server, request):
+    """Opens the page; every script error fails the test."""
+    with playwright.sync_playwright() as pw:
+        browser = pw.chromium.launch(executable_path=os.environ.get("SDRBOX_CHROMIUM") or None)
+        errors, pages = [], []
+
+        def open_page(answer=None, **options):
+            pg = browser.new_page(**options)
+            pg.on("console", lambda m: m.type == "error" and errors.append(m.text))
+            pg.on("pageerror", lambda e: errors.append(str(e)))
+            if answer is not None:
+                pg.route("**/api/fleet", lambda r: r.fulfill(json=answer))
+            pg.goto(fleet_server["url"] + "/fleet")
+            pages.append(pg)
+            return pg
+
+        yield open_page
+        pages[-1].screenshot(path=f"/tmp/sdrbox-ui-{request.node.name}.png", full_page=True)
+        browser.close()
+        assert errors == []
+
+
+def box(page, name):
+    return page.locator(f'.fl-box[data-box="{name}"]')
+
+
+def answer_of(server):
+    with urllib.request.urlopen(server["url"] + "/api/fleet", timeout=5) as r:
+        return json.load(r)
+
+
+def test_boxes_stations_and_decodes(open_fleet):
+    page = open_fleet()
+    expect(page.locator('#pages a[data-page="fleet"]')).to_have_attribute("aria-current", "page")
+    expect(page.locator(".fl-box")).to_have_count(4, timeout=15000)
+    expect(page.locator(".fl-box").first).to_contain_text("this box")
+    expect(page.locator("#fl-sum")).to_contain_text("3 of 4 boxes up")
+    expect(box(page, "attic")).to_contain_text("Raspberry Pi 4")
+    expect(box(page, "attic")).to_contain_text("may start and stop")
+    expect(box(page, "garden")).to_contain_text("rtl-ais missing")
+    expect(box(page, "garden")).to_contain_text("look only")
+    expect(box(page, "clubhouse")).to_contain_text("no route to host")
+    link = box(page, "attic").locator("a", has_text="Open")
+    expect(link).to_have_attribute("href", "https://attic-pi.example:8080")
+    expect(link).to_have_attribute("rel", "noopener noreferrer")
+    heard = page.locator("#fl-heard")
+    expect(heard).to_contain_text("attic")
+    expect(heard).to_contain_text("N0CALL-9")
+
+    # One box, and its stopped stations only when asked for.
+    rows = page.locator("#fl-stations tr:has(td)")
+    page.select_option("#fl-pick", label="attic")
+    expect(rows).to_have_count(2)
+    expect(page.locator("#fl-hidden")).to_have_text("1 stopped station not shown.")
+    page.check("#fl-all")
+    expect(rows).to_have_count(3)
+    # Start and Stop reach the box, and the choice of the box stays.
+    row = rows.filter(has_text="sensors")
+    row.get_by_role("button", name="Stop").click()
+    expect(row.locator(".st-state")).to_have_text("stopped", timeout=10000)
+    expect(page.locator("#fl-pick")).to_have_value("box:attic")
+    row.get_by_role("button", name="Start").click()
+    expect(row.locator(".st-state")).to_have_text("running", timeout=10000)
+    expect(page.locator("#fl-act-err")).to_have_text("")
+    # A box that may only be looked at.
+    page.select_option("#fl-pick", label="garden")
+    expect(rows).to_have_count(2)
+    for button in rows.get_by_role("button").all():
+        expect(button).to_be_disabled()
+    expect(rows.filter(has_text="ais-catcher")).to_contain_text("not plugged in")
+
+
+def test_this_box_starts_and_stops_its_own(open_fleet):
+    page = open_fleet()
+    page.select_option("#fl-pick", index=1)
+    page.check("#fl-all")
+    row = page.locator("#fl-stations tr", has=page.locator("b", has_text="explore"))
+    row.get_by_role("button", name="Stop").click()
+    expect(row.locator(".st-state")).to_contain_text("stopped", timeout=10000)
+    row.get_by_role("button", name="Start").click()
+    expect(row.locator(".st-state")).to_contain_text("held", timeout=10000)
+
+
+def test_what_another_box_says_is_only_text(open_fleet, fleet_server):
+    answer = answer_of(fleet_server)
+    b = next(b for b in answer["boxes"] if b["name"] == "garden")
+    b.update(name=NASTY, state="late", message=NASTY, url="https://h/" + NASTY, offset_s=-90)
+    b["report"].update(version=NASTY, control=True, board={"key": "pc", "model": NASTY})
+    b["report"]["radios"][1].update(name=NASTY, problem=NASTY)
+    b["report"]["stations"][0].update(name=NASTY, device=NASTY, what=NASTY, error=NASTY)
+    b["report"]["health"]["problems"][0].update(device=NASTY, check=NASTY, detail=NASTY)
+    answer["heard"] = [{"box": NASTY, "station": NASTY, "received": 1.0, "kind": NASTY,
+                        "ident": NASTY, "label": NASTY, "text": NASTY}]  # fmt: skip
+    page = open_fleet(answer)
+    card = page.locator(".fl-box", has_text="onerror")
+    expect(card).to_contain_text(NASTY)
+    expect(card).to_contain_text("90.0 s behind")
+    expect(card).to_have_attribute("data-old", "")
+    expect(page.locator("#fl-stations")).to_contain_text(NASTY)
+    expect(page.locator("#fl-heard")).to_contain_text(NASTY)
+    assert page.locator("main img").count() == 0
+    assert page.evaluate("window.HACKED") is None
+    # It does not answer now: nothing to press.
+    late = page.locator("#fl-stations tr", has_text="onerror").get_by_role("button")
+    expect(late.first).to_be_disabled()
+
+
+@pytest.mark.parametrize("scheme", ["light", "dark"])
+def test_a_phone_shows_everything_without_scrolling_sideways(open_fleet, scheme):
+    page = open_fleet(viewport={"width": 360, "height": 740}, color_scheme=scheme)
+    expect(page.locator(".fl-box")).to_have_count(4, timeout=15000)
+    page.locator("#fl-stations").scroll_into_view_if_needed()
+    expect(page.locator("#fl-stations .st-act button").first).to_be_visible()
+    assert page.evaluate("document.documentElement.scrollWidth - innerWidth") <= 0
+    for part in ("#fl-boxes", "#fl-stations"):
+        assert page.evaluate("(s) => { const e = document.querySelector(s); return e.scrollWidth - e.clientWidth; }", part) <= 1  # fmt: skip
+
+
+# Last: it changes the stations file for good.
+def test_a_box_added_while_the_page_is_open(open_fleet, fleet_server):
+    page = open_fleet()
+    expect(box(page, "attic")).to_be_visible(timeout=15000)
+    with fleet_server["stations"].open("a") as fh:
+        fh.write("\nremotes:\n  barn: {host: 127.0.0.1}\n")
+    expect(box(page, "barn")).to_contain_text("not paired", timeout=15000)
+    expect(page.locator(".fl-box")).to_have_count(2)  # the made-up ones are gone
+    page.locator("#p-fleet-add").scroll_into_view_if_needed()
+    expect(page.locator("#p-fleet-add")).to_contain_text("sudo sdrbox fleet join")

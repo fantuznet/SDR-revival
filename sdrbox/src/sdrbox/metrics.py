@@ -390,6 +390,9 @@ class MetricsExtension(Extension):
         if temp is not None:
             e.add("sdrbox_temperature_celsius", "gauge", "hottest temperature sensor", temp)
         self.gpu.metrics(e.add)
+        fleet = getattr(self.manager, "fleet", None)  # the other boxes (fleet.py)
+        if fleet is not None:
+            fleet.metrics(e.add)
         return e.text()
 
     def routes(self, app) -> None:

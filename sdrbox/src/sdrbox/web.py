@@ -451,6 +451,15 @@ def create_app(
             return hmac.compare_digest(bearer[7:].strip(), token)
         return False
 
+    def granted(request: Request) -> bool:
+        """A key of an extension's own, for the addresses that extension names."""
+        bearer = request.headers.get("authorization", "")
+        if bearer[:7].lower() != "bearer ":
+            return False
+        # The path the router matches, not the one rebuilt from the URL.
+        asked = request.method, request.scope["path"], bearer[7:].strip()
+        return any(ext.grants(*asked) for ext in extensions)
+
     @app.middleware("http")
     async def same_origin_only(request: Request, call_next):
         # The dashboard may have no login. A page from another site could
@@ -468,7 +477,12 @@ def create_app(
                 return JSONResponse({"detail": "cross-origin API request refused"}, status_code=403)
         if request.method not in SAFE_METHODS and request.headers.get(CSRF_HEADER) != "1":
             return JSONResponse({"detail": f"missing {CSRF_HEADER} header"}, status_code=403)
-        if not (path in OPEN_PATHS or path.startswith("/static/") or authorized(request)):
+        if not (
+            path in OPEN_PATHS
+            or path.startswith("/static/")
+            or authorized(request)
+            or granted(request)
+        ):
             return JSONResponse({"detail": "login required"}, status_code=401)
         return await call_next(request)
 

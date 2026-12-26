@@ -6,7 +6,8 @@ timestamped backup first. Comments in the file are not kept by a dashboard
 edit; the backup still has them.
 
 Only `stations:` entries change (plus `location:` from the RF map and GPS
-panels, a measured `ppm:` or a device clock expectation). Other devices and schedules
+panels, a measured `ppm:`, a device clock expectation or a box of the fleet in
+`remotes:`). Other devices and schedules
 are written back as they were read. Only a shell user on the box can set
 extra command-line arguments, resource limits, progress timeouts and the
 fixed edge IQ streaming policy.
@@ -69,6 +70,40 @@ def render(data: dict[str, Any]) -> str:
     if rest:
         lines.append(yaml.safe_dump(rest, sort_keys=False, width=100).rstrip())
     return "\n".join(lines).rstrip() + "\n"
+
+
+def _with_remote(text: str, name: str, entry: dict[str, Any] | None) -> str:
+    """`text` with one line under `remotes:` added, changed or removed. A guess
+    from the usual layout: the caller checks that it means the right thing."""
+    lines = text.rstrip().split("\n")
+    new = [] if entry is None else [f"  {_flow({name: entry})[1:-1]}"]
+    head = next((i for i, ln in enumerate(lines) if re.match(r"remotes:\s*(#.*)?$", ln)), None)
+    if head is None:
+        return "\n".join([*lines, "", "remotes:", *new]) + "\n"
+    end = next(
+        (i for i in range(head + 1, len(lines)) if re.match(r"[^\s#]", lines[i])), len(lines)
+    )
+    block = lines[head + 1 : end]
+    indent = next((m[0] for ln in block if (m := re.match(r" +(?=[^\s#])", ln))), "  ")
+    new = [indent + ln.strip() for ln in new]
+    key = rf"{indent}['\"]?{re.escape(name)}['\"]?:"
+    old = re.compile(rf"{key}\s*(\{{.*\}}|[^\s{{#]+)\s*(#.*)?$")
+    at = next((i for i, ln in enumerate(block) if old.match(ln)), None)
+    if at is None:
+        if any(re.match(key, ln) for ln in block):
+            return ""  # spread over several lines: not one to change by hand
+        block = [*new, *block]
+    else:
+        block[at : at + 1] = new
+    kept = lines[head : head + 1] if any(re.match(r" +[^\s#]", ln) for ln in block) else []
+    return "\n".join([*lines[:head], *kept, *block, *lines[end:]]) + "\n"
+
+
+def _means(text: str, data: dict[str, Any]) -> bool:
+    try:
+        return yaml.safe_load(text) == data
+    except yaml.YAMLError:
+        return False
 
 
 # Several extensions can edit the same file through separate StationsFile
@@ -217,6 +252,24 @@ class StationsFile:
         return self._save(data)
 
     @_serialized
+    def set_remote(self, name: str, entry: dict[str, Any] | None) -> Saved:
+        """Add, change or (None) remove one box in `remotes:` (sdrbox fleet
+        join / leave). The rest of the file, comments included, stays as
+        written when that is possible."""
+        data = self.raw()
+        remotes = dict(data.get("remotes") or {})
+        if entry is None and name not in remotes:
+            raise EditError(f"unknown remote {name!r}")
+        if entry is None:
+            del remotes[name]
+        else:
+            remotes[name] = entry
+        data["remotes"] = remotes
+        if not remotes:
+            del data["remotes"]
+        return self._save(data, text=_with_remote(self.path.read_text(), name, entry))
+
+    @_serialized
     def set_device_ppm(
         self, device: str, ppm: float, *, expected_spec: cfg.DeviceSpec | None = None
     ) -> Saved:
@@ -271,8 +324,13 @@ class StationsFile:
         return conf
 
     def _save(
-        self, data: dict[str, Any], check: Callable[[cfg.Config], None] | None = None
+        self,
+        data: dict[str, Any],
+        check: Callable[[cfg.Config], None] | None = None,
+        text: str | None = None,
     ) -> Saved:
+        """`text` is the new file as a small change to the old one; it is used
+        only when it means exactly `data`, else the file is written anew."""
         conf = self._validate(data)
         if check is not None:
             try:
@@ -282,7 +340,8 @@ class StationsFile:
         reason = self.writable()
         if reason:
             raise EditError(reason)
-        text = render(data)
+        if text is None or not _means(text, data):
+            text = render(data)
         # Written text must load back to the same config.
         if cfg.parse(yaml.safe_load(text)) != conf:
             raise EditError("internal error: the rewritten file does not match the change")

@@ -25,7 +25,7 @@ def make_backend(simulate: str | None, remotes=()) -> Backend:
         from .inventory import SoapyBackend
 
         try:
-            return SoapyBackend(remotes)
+            return SoapyBackend([r for r in remotes if r.radios])
         except ImportError:
             sys.exit(
                 "SoapySDR Python bindings not found (apt install python3-soapysdr), "
@@ -367,8 +367,19 @@ def read_token(path: str | None, out) -> str | None:
     return text or None
 
 
+def write_secret(path: str | Path, value: str, out, group: str = "plugdev") -> int:
+    """Put `value` in a small private file for the service: as `sdrbox token`
+    writes the login token (no links followed, atomic, root:plugdev 0640)."""
+    return cmd_token(
+        argparse.Namespace(file=str(path), value=value, group=group, if_missing=False, quiet=True),
+        out,
+    )
+
+
 def cmd_token(args, out) -> int:
-    """Write a new random dashboard token, readable by root and group plugdev."""
+    """Write a new random dashboard token, readable by root and group plugdev.
+
+    `args.value`, when set, is written instead of a random token (write_secret)."""
     import os
     import secrets
     import stat
@@ -527,7 +538,7 @@ def cmd_token(args, out) -> int:
         if existing_fd is not None:
             os.close(existing_fd)
 
-        value = secrets.token_urlsafe(24)
+        value = getattr(args, "value", None) or secrets.token_urlsafe(24)
         fd = -1
         temporary: str | None = None
         temporary_info = None

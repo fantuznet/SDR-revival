@@ -37,6 +37,11 @@ sequenceDiagram
     Note over PC: sdrdsp tdoa locate --max-offset 0.05
 ```
 
+The same tunnel also carries the [Fleet page](fleet.md#boxes-at-other-sites),
+which shows the health and stations of every node on the PC's dashboard. For
+that a node hands out a narrow key; TDOA still uses its full login token
+([#350](https://github.com/fantuznet/SDR-revival/issues/350)).
+
 ## 1. WireGuard: the PC as hub
 
 Install on the PC and on every node (Debian 13, Ubuntu 26.04 and Raspberry

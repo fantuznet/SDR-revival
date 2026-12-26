@@ -51,6 +51,11 @@ postrm_tls_purge_test() (
   install -m 0644 /dev/null "$tls/server.crt"
   install -m 0640 /dev/null "$tls/server.key"
   install -m 0600 /dev/null "$tls/.sdrbox-certificate.lock"
+  # So are the login token and the keys of paired boxes (docs/fleet.md).
+  install -d -m 0755 "$root/etc/sdrbox/fleet"
+  install -m 0640 /dev/null "$root/etc/sdrbox/token"
+  install -m 0640 /dev/null "$root/etc/sdrbox/fleet.key"
+  install -m 0640 /dev/null "$root/etc/sdrbox/fleet/attic.key"
   DPKG_ROOT="$root" sh "$REPO/packaging/deb/sdrbox/postrm" purge
   absent "$root/etc/sdrbox"
 
