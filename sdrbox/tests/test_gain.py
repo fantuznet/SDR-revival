@@ -126,6 +126,16 @@ def test_bands_and_paths():
     assert gainmodel.path_tag(0, {"direct_samp": "2"}) == "direct"
 
 
+def test_an_experiment_has_the_band_of_the_country():
+    raw = {
+        "devices": {"d": {"match": {"driver": "rtlsdr"}}},
+        "stations": {"x": {"device": "d", "run": "sdrdsp", "command": "invent", "name": "sid"}},
+    }
+    for lic, hz in (({}, 23.4e3), ({"licence": {"country": "US"}}, 24e3)):
+        conf = cfg.parse({**raw, **lic})
+        assert gain.where(conf.stations["x"], conf.devices["d"], conf)[2] == hz
+
+
 # -- stations file ----------------------------------------------------------------------
 
 

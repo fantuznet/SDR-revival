@@ -70,6 +70,7 @@ rate = "2.4M"
   [[receiver.channel]]
   freq = "98.5M"
   mode = "wbfm"
+  # deemphasis = 75        # 50 or 75 (microseconds); default: as your country has it
   out = "audio"
 
 # A recording works anywhere a radio does (repeat = true loops it):

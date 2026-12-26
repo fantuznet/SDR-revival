@@ -191,6 +191,7 @@ def _with_heartbeat(receivers, meter):
 def cmd_rx(args):
     from gnuradio import gr
 
+    from . import localbands
     from .chains import MODES, Receiver
     from .sinks import audio_sink
     from .sources import open_source
@@ -215,12 +216,16 @@ def cmd_rx(args):
         from .eventprobe import EventProbe
 
         probe = EventProbe(args.events, MODES[args.mode][0], _threshold(args), freq=freq)
-    rx = Receiver(src.sample_rate, offset, args.mode, args.squelch, args.volume, probe)
+    tau = localbands.deemphasis(args.deemphasis)
+    rx = Receiver(
+        src.sample_rate, offset, args.mode, args.squelch, args.volume, probe, deemphasis=tau
+    )
     tb = gr.top_block(f"sdrdsp rx {args.mode}")
     tb.connect(src.block, rx, audio_sink(args.out))
     print(
         f"{src.description}\n{args.mode.upper()} at {fmt_hz(freq)} "
-        f"(offset {offset / 1e3:+.1f} kHz) -> {args.out}",
+        f"(offset {offset / 1e3:+.1f} kHz) -> {args.out}"
+        + (f", de-emphasis {tau * 1e6:.0f} us" if args.mode == "wbfm" else ""),
         file=sys.stderr,
     )
     meter = _rx_meter(rx) if args.meter else None
@@ -730,6 +735,13 @@ def build_parser() -> argparse.ArgumentParser:
     rx.add_argument("--agc", action="store_true", help="device AGC instead of fixed gain")
     rx.add_argument("--squelch", type=float, help="squelch level in dB, e.g. -50")
     rx.add_argument("--volume", type=float, default=1.0)
+    rx.add_argument(
+        "--deemphasis",
+        choices=["auto", "50", "75"],
+        default="auto",
+        help="treble of wbfm in microseconds: 50 in Europe and most of the world, 75 in most of "
+        "the Americas and South Korea (default: as the country in the stations file has it)",
+    )
     rx.add_argument("--out", default="audio", help="audio | wav:<path> | udp:<host>:<port> | null")
     rx.add_argument("--meter", action="store_true", help="print channel level every second")
     rx.add_argument("--heartbeat", action="store_true", help="report sample progress on stderr")

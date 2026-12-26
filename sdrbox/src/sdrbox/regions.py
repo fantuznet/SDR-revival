@@ -9,6 +9,7 @@ stands in (docs/transmit.md), never this list.
 
     regions: [CH, FR]          # in the stations file; default: none
     licence: {country: CH, callsign: HB9XYZ}   # optional, any ISO country code
+                               # class: HB3 for the band advice (docs/propagation.md)
 
 The built-in band plan is that of ITU Region 1 (Europe, Africa, the Middle
 East, northern Asia). The first region named, or else the licence country,
@@ -43,6 +44,7 @@ from .units import parse_hz
 BUILTIN_DIR = Path(__file__).parent / "regions"
 LOCAL_DIR = native("/etc/sdrbox/regions")
 APRS_HZ = 144_800_000  # Region 1, and wherever no file says otherwise
+DEEMPHASIS = (50, 75)  # microseconds; the first wherever no file says otherwise
 # Suggestions from the position: stations this far across a border are heard here.
 NEAR_KM = 50.0
 MOST_NEAR = 3
@@ -64,8 +66,15 @@ class Region:
     without: tuple[str, ...] = ()
     # APRS frequency by ISO country code, "default" for the others.
     aprs: dict[str, int] = field(default_factory=dict)
-    # Quick starts of the dashboard (capabilities.FEATURES) by id, and what changes.
-    features: dict[str, dict[str, Any]] = field(default_factory=dict)
+    # De-emphasis of broadcast FM in microseconds, by country code in the same way.
+    deemphasis: dict[str, int] = field(default_factory=dict)
+    # Quick starts of the dashboard (capabilities.FEATURES) by id, and what changes;
+    # None takes one away.
+    features: dict[str, dict[str, Any] | None] = field(default_factory=dict)
+    # The same for one country of a region: code -> features.
+    countries: dict[str, dict[str, dict[str, Any] | None]] = field(default_factory=dict)
+    # Where licence-free sensors are, below 1 GHz: code -> low, high, freq.
+    sensors: dict[str, tuple[int, int, int]] = field(default_factory=dict)
     source: str = ""
 
     def view(self) -> dict:
@@ -83,8 +92,10 @@ class Region:
         }
 
 
-def _feature(raw: dict[str, Any]) -> dict[str, Any]:
-    if unknown := set(raw) - {"id", "label", "freq", "fields"}:
+def _feature(raw: dict[str, Any] | None) -> dict[str, Any] | None:
+    if raw is None:
+        return None
+    if unknown := set(raw) - {"id", "label", "freq", "fields", "never"}:
         raise ValueError(f"features: unknown keys {', '.join(sorted(map(str, unknown)))}")
     out = dict(raw)
     if "freq" in raw:
@@ -92,6 +103,21 @@ def _feature(raw: dict[str, Any]) -> dict[str, Any]:
     if "fields" in raw:
         out["fields"] = dict(raw["fields"])
     return out
+
+
+def _sensors(raw: dict[str, Any]) -> tuple[int, int, int]:
+    if set(raw) != {"low", "high", "freq"}:
+        raise ValueError("sensors: each country needs low, high and freq")
+    low, high, freq = (parse_hz(raw[key]) for key in ("low", "high", "freq"))
+    if not low <= freq <= high:
+        raise ValueError(f"sensors: {raw!r} needs low, high and a freq between them")
+    return low, high, freq
+
+
+def _deemphasis(value: Any) -> int:
+    if type(value) is not int or value not in DEEMPHASIS:
+        raise ValueError(f"deemphasis: {value!r} is not 50 or 75 (microseconds)")
+    return value
 
 
 def country_code(value: Any) -> str:
@@ -119,7 +145,13 @@ def _region(raw: Any, source: str) -> Region:
             presets=presets,
             without=tuple(str(p) for p in raw.get("without") or ()),
             aprs={str(k): parse_hz(v) for k, v in (raw.get("aprs") or {}).items()},
+            deemphasis={str(k): _deemphasis(v) for k, v in (raw.get("deemphasis") or {}).items()},
             features={str(k): _feature(v) for k, v in (raw.get("features") or {}).items()},
+            countries={
+                country_code(code): {str(k): _feature(v) for k, v in feats.items()}
+                for code, feats in (raw.get("countries") or {}).items()
+            },
+            sensors={country_code(k): _sensors(v) for k, v in (raw.get("sensors") or {}).items()},
             source=source,
         )
     except (TypeError, ValueError, AttributeError) as exc:
@@ -230,6 +262,13 @@ def profiles(config: Config, dirs: list[Path] | None = None) -> dict[str, dict[s
             }
         for pid, prof in r.profiles.items():
             out[pid] = {**(out.get(pid) or {}), **prof}
+        if band := r.sensors.get(p.country or ""):
+            low, high, hz = band
+            text = f"ISM / LoRa {low / 1e6:g}-{high / 1e6:g} MHz"
+            pid = f"ism{_band_id(low)}"
+            usual = {"start_mod": "nfm", "tuning_step": 25000, "group": "ism"}
+            changed = {"name": text, "low": low, "high": high, "start_freq": hz}
+            out[pid] = {**usual, **(out.get(pid) or {}), **changed}
     return out
 
 
@@ -242,17 +281,68 @@ def aprs_hz(config: Config) -> int:
         return APRS_HZ
 
 
-def features(config: Config) -> dict[str, dict[str, Any]]:
-    """The dashboard's quick starts that are different here: id -> what changes."""
-    out: dict[str, dict[str, Any]] = {}
+def receiving(config: Config) -> dict[str, Any]:
+    """What sdrdsp's receivers need to know of the plan (commands.Settings): whose
+    frequencies count, None when nobody said, and the treble of broadcast FM."""
     try:
-        for r in plan(config).layers:
+        p = plan(config)
+    except ConfigError:
+        return {"country": None, "deemphasis_us": DEEMPHASIS[0]}
+    us = DEEMPHASIS[0]
+    for r in p.layers:
+        us = r.deemphasis.get(p.country or "", r.deemphasis.get("default", us))
+    country = p.country if p.country in callprefixes.KNOWN else None
+    if p.itu_region != (callprefixes.itu_region(country) if country else 1):
+        country = f"ITU{p.itu_region}"  # `regions: [ITU2]` with a licence from Europe
+    return {"country": country, "deemphasis_us": us}
+
+
+def features(config: Config) -> dict[str, dict[str, Any] | None]:
+    """The dashboard's quick starts that are different here: id -> what changes,
+    None for one that is not offered."""
+    out: dict[str, dict[str, Any] | None] = {}
+    try:
+        p = plan(config)
+        for r in p.layers:
             out.update(r.features)
+            if band := r.sensors.get(p.country or ""):
+                out.update(_sensor_features(*band))
+            out.update(r.countries.get(p.country or "", {}))
     except ConfigError:
         return {}
     if (hz := aprs_hz(config)) != APRS_HZ:
         out["aprs"] = {"label": f"APRS {hz / 1e6:.3f} MHz (Dire Wolf)", "freq": hz}
+        out["invent-aprs"] = {"freq": hz}
     return out
+
+
+def _band_id(low: int) -> str:
+    return "915" if low >= 900_000_000 else "868"
+
+
+def _sensor_features(low: int, _high: int, hz: int) -> dict[str, dict[str, Any]]:
+    """The two quick starts for sensors, on the band of one country."""
+    band, mhz = _band_id(low), f"{hz / 1e6:g} MHz"
+    return {
+        "ism868": {"id": f"ism{band}", "label": f"ISM sensors {mhz} (rtl_433)", "freq": hz},
+        "hunt-868": {
+            "id": f"hunt-{band}",
+            "label": f"Burst hunter {mhz} (gadget hunt)",
+            "freq": hz,
+            "fields": {"band": band},
+        },
+    }
+
+
+def experiment_hz(config: Config, name: str) -> float | None:
+    """Where an experiment listens when its station gives no frequency (sdrdsp gets
+    the country and does the same); None when it has none or sweeps a range."""
+    from .sdrdsp_jobs import INVENT_FEED, INVENT_LIVE
+
+    usual = INVENT_LIVE[name][0] if name in INVENT_LIVE else None
+    if name in INVENT_FEED and INVENT_FEED[name][0] == INVENT_FEED[name][1]:
+        usual = INVENT_FEED[name][0]
+    return (features(config).get(f"invent-{name}") or {}).get("freq", usual)
 
 
 def bands(config: Config) -> dict[str, tuple[str, str, float, float] | None]:
@@ -363,6 +453,9 @@ def licence_notes(config: Config) -> list[str]:
     abroad = str(lic.get("abroad_as", "")).strip().upper()
     if abroad and not (abroad.isascii() and abroad.isalnum() and len(abroad) <= 4):
         return [f"licence: abroad_as is a prefix such as W6, without the slash (got {abroad!r})"]
+    cls = str(lic.get("class", "")).strip().removeprefix(f"{code}-")
+    if cls and not (cls.isascii() and cls.isalnum() and len(cls) <= 16):
+        return [f"licence: class is a short name such as HB3 or HAREC (got {cls!r})"]
     if code not in callprefixes.KNOWN:
         return [
             f"licence: {code!r} is not an ISO country code (CH, FR, US...), so the bands "
@@ -386,6 +479,13 @@ def describe(r: Region) -> str:
     if r.aprs:
         places = (f"{hz / 1e6:.3f} MHz in {c}" for c, hz in r.aprs.items() if c != "default")
         lines.append(f"  APRS: {', '.join([_mhz(r.aprs.get('default')), *places])}")
+    if r.deemphasis:
+        others = (f"{us} in {c}" for c, us in r.deemphasis.items() if c != "default")
+        usual = r.deemphasis.get("default", DEEMPHASIS[0])
+        lines.append(f"  Broadcast FM de-emphasis: {', '.join([f'{usual} us', *others])}")
+    if r.sensors:
+        bands = (f"{lo / 1e6:g}-{hi / 1e6:g} MHz in {c}" for c, (lo, hi, _) in r.sensors.items())
+        lines.append(f"  Sensors below 1 GHz: {', '.join(bands)}")
     if r.profiles:
         lines.append(f"  OpenWebRX+ profiles: {', '.join(sorted(r.profiles))}")
     if r.without:

@@ -29,7 +29,10 @@ sdrbox setup                      # suggests regions for the saved position
 | `profiles` | Added to the OpenWebRX+ catalogue, so stations can use them (`profiles: [radiosonde]`). A profile with the name of a built-in one changes only the fields it gives. Your own `openwebrx: profiles:` still win |
 | `without` | Built-in profiles that make no sense there, for example PMR446 in America |
 | `aprs` | The APRS frequency by country code, `default` for the others |
-| `features` | Quick starts of the dashboard with another frequency or name |
+| `deemphasis` | The treble of broadcast FM, 50 or 75 µs, by country code in the same way |
+| `sensors` | The licence-free band for sensors below 1 GHz by country code: `low`, `high` and `freq`, where to listen first. It sets the ISM profile and the two quick starts for sensors |
+| `features` | Quick starts of the dashboard with another frequency or name. `null` takes one away, `never:` with a reason keeps it in the menu and says why it cannot work |
+| `countries` | The same as `features` for one country of a region, by country code |
 | `presets` | Suggested receive stations, shown by `sdrbox regions` |
 | `notes`, `links` | What receiving is allowed, and where the rules are |
 | `tx` | A note only. Transmit limits are never changed by a region |
@@ -79,13 +82,14 @@ regions you named:
 | 6 m | 50-52 MHz | 50-54 | 50-54 |
 | 2 m | 144-146 MHz | 144-148 | 144-148 |
 | 70 cm | 430-440 MHz | 420-450 | 430-440 |
-| Only there | 4 m, PMR446, 868 MHz | 1.25 m, 33 cm, 902-928 MHz | 915-928 MHz |
+| Only there | 4 m, PMR446, 868 MHz | 1.25 m, 33 cm, 902-928 MHz | a sensor band per country, [below](#sensors-in-asia-and-the-pacific) |
 | APRS | 144.800 MHz | 144.390, other in AR, BR, UY | 144.800, other in AU, CN, HK, ID, JP, MY, NZ, SG, TH, TW |
 | Medium wave steps | 9 kHz | 10 kHz | 9 kHz |
 | Airband steps | 8.33 kHz | 25 kHz | 25 kHz |
 
-The plan also reaches the quick starts (APRS, 915 MHz sensors, the calling
-channels on 2 m and 70 cm, ACARS), the noise check of the antenna survey, the
+The plan also reaches the quick starts (APRS, sensors below 1 GHz, the calling
+channels on 2 m and 70 cm, ACARS, [the experiments](inventions.md#in-another-country)),
+the noise check of the antenna survey, the
 band picker of the live spectrum and the band names on the Ham info panel. The
 APRS frequency follows the country, so `licence: {country: JP}` alone gives
 144.660 MHz.
@@ -96,6 +100,93 @@ may transmit on comes from the country data in
 
 A country without a region file works too. `licence: {country: CA}` is
 enough at home. A visitor there names the region: `regions: [ITU2]`.
+
+### Sensors in Asia and the Pacific
+
+Region 1 has its sensors on 863-870 MHz and Region 2 on 902-928 MHz. Region 3
+has no common band. These come from the rules of each country:
+
+| Country | Band | Starts at | Source |
+| --- | --- | --- | --- |
+| Australia | 915-928 MHz | 921.5 | ACMA, LIPD Class Licence 2015, compilation of 2 March 2023 |
+| China | 868-868.6 MHz | 868.3 | MIIT notice 2019 No. 52 (meters also on 470-510 MHz) |
+| Hong Kong | 920-925 MHz | 922.5 | OFCA, HKCA 1078 issue 2 (HKCA 1049 adds 865-868 MHz) |
+| India | 865-868 MHz | 866.5 | G.S.R. 853(E) of 10 December 2021 (865-867 MHz before) |
+| Japan | 920.5-923.5 MHz | 922 | ARIB STD-T108 version 1.4 |
+| New Zealand | 915-928 MHz | 921.5 | Gazette notice 2022-go3100 |
+| Singapore | 920-925 MHz | 922.5 | IMDA TS SRD issue 1 rev 7 (also 866-869 MHz) |
+| South Korea | 917-923.5 MHz | 920.25 | Ministry of Science and ICT, notice 2026-9, article 5 |
+| Vietnam | 918.4-923 MHz | 920.7 | Circular 08/2021/TT-BTTTT |
+
+Read on 2026-12-26. "Starts at" is the middle of the band, not a channel that
+someone published. Australia replaced its class licence on 1 October 2025, and
+the text of the new one could not be read.
+
+Any other country of Region 3 gets no quick start and no profile for sensors
+below 1 GHz: Thailand, Taiwan, Malaysia, the Philippines and Indonesia have
+such bands, but no official text could be read here. The quick start for
+433 MHz stays. If you know the source for your country, add it to `sensors:` in
+a file of your own, and tell us.
+
+`sdrdsp` has the same table in `sdrdsp/localbands.py`, and a test keeps the two
+equal.
+
+### Weather for aircraft on HF
+
+VOLMET stations read the weather of the airports aloud, in upper sideband, at
+fixed minutes of every hour. The profile `hf-aero` starts on the one that suits
+the region. It needs a receiver that reaches HF. Last checked on 2026-12-26:
+
+| Station | kHz (USB) | Minutes of the hour | Source |
+| --- | --- | --- | --- |
+| New York (`ITU2`) | 3485 by night, 6604, 10051, 13270 by day | 00 to 20 and 30 to 50 | [FAA AIP, GEN 3.4](https://www.faa.gov/Air_traffic/Publications/atpubs/aip_html/part1_gen_section_3.4.html) |
+| Hong Kong (`ITU3`) | 6679, 8828, 13282 | 15 to 20 and 45 to 50 | AIP Hong Kong, GEN 3.5, April 2026 |
+| Shannon (built in) | 3413, 5505, 8957, 13264 | not checked here | ICAO, North Atlantic air navigation plan, volume II, October 2025 |
+
+New York's night begins an hour after sunset and ends an hour before sunrise,
+and its day begins an hour before sunrise and ends an hour after sunset.
+
+Not listed, although older lists have them:
+
+- **Gander** closed on 12 June 2025
+  ([NAV CANADA](https://www.navcanada.ca/en/flight-planning/service-notices/2025-06-12-gander)).
+- **Honolulu** is no longer in the FAA's list, nor in ICAO's for Asia and the
+  Pacific.
+- **Tokyo** (minutes 10 to 15 and 40 to 45) and **Auckland** (20 to 25 and 50
+  to 55) are on the air according to ICAO in 2025, but no official text with
+  their frequencies could be read. Both are said to share 8828 kHz with Hong
+  Kong, so the profile is a good place to look.
+- **Australia**: its AIP could not be read.
+
+Nobody here has listened to these stations.
+
+### Broadcast FM treble
+
+Broadcast stations lift the treble before they send it, and the receiver takes
+it down again. The time constant is 50 µs in some countries and 75 µs in
+others. With the wrong one everything sounds dull or shrill.
+
+| µs | Where | Source |
+| --- | --- | --- |
+| 50 | Europe | [ITU-R BS.450-4](https://www.itu.int/rec/R-REC-BS.450), 1.2, note 2 |
+| 75 | United States | the same note; 47 CFR 73.317 |
+| 75 | Canada, Mexico, Uruguay, the Philippines | BETS-6 issue 3; DT-IFT-002; URSEC, Reglamento Técnico FM 7.2; KBP technical standards 5.2.3 |
+| 50 | Japan, Brazil | ordinance on FM broadcasting; Anatel, Ato 4174/2021, 1.1.3 |
+| 75 | South Korea, the rest of the Americas | no official source read, only [Wikipedia](https://en.wikipedia.org/wiki/FM_broadcasting) |
+| 50 | the rest of the world, Greenland and the French territories in the Americas | the same, and an assumption for the last two |
+
+Read on 2026-12-26. If your country is wrong here, say `deemphasis: 50` or `75`
+on the station, and tell us with a source.
+
+The value follows the country in `sdrdsp rx` and `multi`, in stations with
+`run: sdrdsp` and `mode: wbfm`, and in OpenWebRX+: there sdrbox writes
+`wfm_deemphasis_tau` into its own device entries where the country uses 75 µs,
+and leaves OpenWebRX+'s own 50 µs alone elsewhere. Without a country it is
+50 µs. Until this was added, `sdrdsp rx` used 75 µs everywhere.
+
+Measured on a made-up station that sends with 50 µs, 10 kHz against 400 Hz:
+4.5 dB too little treble with 75 µs, 1.2 dB with 50 µs. The 1.2 dB are GNU
+Radio's filter, which falls a little early at 48 kHz.
 
 ## Transmitting: licence and place
 
@@ -139,7 +230,7 @@ licences) and ECC/REC (05)06 (novice licences) and the national rules:
 | IT | Italy | `radiosonde`, `dcf77` | [MIMIT](https://www.mimit.gov.it) |
 | US | United States | `radiosonde`, `wxradio` (NOAA Weather Radio), `wwv`, `wwvb`, `chu`, `60m` with the US channels, `murs`, `frs`, `srd315` | [FCC](https://www.fcc.gov) |
 | ITU2 | The Americas | the band plan above, with `1.25m`, `33cm`, `ism915` | that of the country |
-| ITU3 | Asia and the Pacific | the band plan above, with `ism915` | that of the country |
+| ITU3 | Asia and the Pacific | the band plan above, with `ism868` or `ism915` where the sensor band is known | that of the country |
 
 ## What may be received
 

@@ -236,6 +236,9 @@ hunter:    {device: nesdr, run: sdrdsp, command: hunt, band: 868, threshold: 12}
   (`--upconverter`) and the device `options` (`--setting xb200=auto`) come
   from the matched device; recordings and WAV files go under the data
   directory (`/srv/sdr/recordings/<station>/`, `/srv/sdr/audio/<station>/`).
+- `mode: wbfm` takes the treble of broadcast FM from the country (50 or 75 µs,
+  [regions.md](regions.md#broadcast-fm-treble)). `deemphasis: 50` or `75`
+  on the station wins.
 - `source: file:<path>.sigmf-meta` replaces the radio with a recording
   (relative to the data directory). sdrbox still holds the station's device.
 - An inline [shared capture](shared-capture.md) uses `command: multi`

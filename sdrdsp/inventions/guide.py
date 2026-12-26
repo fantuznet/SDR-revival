@@ -251,6 +251,13 @@ TOOL_OF = {
 IQ_SUFFIX = ".sigmf-meta"
 
 
+def freqs(name: str, country: str | None = None) -> list[tuple[float, str]]:
+    """Frequencies to try, those of the country first (local.py)."""
+    from . import local
+
+    return local.freqs(name, FREQS.get(name) or [], country)
+
+
 def close(name: str, names) -> list[str]:
     """Invention names that look like a mistyped `name`."""
     names = list(names)
@@ -292,15 +299,19 @@ def iq_input(name: str) -> bool:
     return name in ("passive-radar", "clocks")
 
 
-def guide(name: str, module=None) -> dict:
+def guide(name: str, module=None, country: str | None = None) -> dict:
     """Everything the help shows for one invention (JSON-friendly)."""
+    from . import local
     from .live import plan
 
-    lv = plan(name)
+    lv = plan(name, country)
+    absent = local.absent(name, country) or ""
+    how = "" if absent else GET.get(name, "")
     out = {
-        "freqs": [{"freq": f, "what": w} for f, w in FREQS.get(name, [])],
-        "get_input": GET.get(name, ""),
-        "tip": TIPS.get(name, ""),
+        "freqs": [{"freq": f, "what": w} for f, w in freqs(name, country)],
+        "absent": absent,
+        "get_input": local.command(how, lv.freq, plan(name).freq),
+        "tip": local.tip(TIPS.get(name, ""), country),
         "input_kind": "SigMF IQ recording" if iq_input(name) else "text log",
         "tool": TOOL_OF.get(name, ""),
         "live": {
@@ -313,8 +324,8 @@ def guide(name: str, module=None) -> dict:
             "feed": lv.feed,
             "span": list(lv.span[:2]) if lv.span else None,
         },
-        "radios": radios(name),
-        "examples": examples(name),
+        "radios": radios(name, country),
+        "examples": examples(name, country),
     }
     if module is not None:
         out["options"] = [{"key": k, "default": d} for k, d in options(module)]
@@ -336,22 +347,25 @@ def example_radio(name: str) -> str:
     return "rtlsdr"
 
 
-def radios(name: str) -> dict:
+def radios(name: str, country: str | None = None) -> dict:
     """Per radio: None when it can run the invention live, else why not."""
     from .live import radio_check
 
-    return {d: radio_check(name, d) for d in RADIO_ORDER}
+    return {d: radio_check(name, d, country=country) for d in RADIO_ORDER}
 
 
-def examples(name: str) -> list[str]:
+def examples(name: str, country: str | None = None) -> list[str]:
     from .live import plan
+    from .local import absent
 
-    lv = plan(name)
+    lv = plan(name, country)
     ex = [f"python3 -m sdrdsp invent demo {name}"]
     if iq_input(name):
         ex.append(f"python3 -m sdrdsp invent run {name} /srv/sdr/recordings/<name>.sigmf-meta -v")
     else:
         ex.append(f"python3 -m sdrdsp invent run {name} <log file> -v")
+    if absent(name, country):
+        return ex
     if lv.kind == "iq":
         freq = "" if lv.freq else f" --freq {_mhz(FREQS[name][0][0]) if FREQS.get(name) else '<f>'}"
         ex.append(f"python3 -m sdrdsp invent live {name} {example_radio(name)}{freq} -v")
@@ -385,10 +399,10 @@ def fmt_hz(f: float) -> str:
     return f"{f:g} Hz"
 
 
-def describe(name: str, module) -> str:
+def describe(name: str, module, country: str | None = None) -> str:
     """`invent show` as text a person reads."""
     meta = module.META
-    g = guide(name, module)
+    g = guide(name, module, country)
     lines = [
         f"{meta['title']}  ({name})",
         f"  inventive {meta['inventiveness']}/5 · useful {meta['usefulness']}/5 · "
@@ -398,11 +412,15 @@ def describe(name: str, module) -> str:
         f"Hardware   {meta.get('hardware', '')}",
         f"Input      {meta.get('input', '')} ({g['input_kind']})",
     ]
+    if g["absent"]:
+        lines.append(f"Not there  {g['absent']}")
     if g["freqs"]:
         lines.append("Where      " + fmt_hz(g["freqs"][0]["freq"]) + ": " + g["freqs"][0]["what"])
         lines += [f"           {fmt_hz(f['freq'])}: {f['what']}" for f in g["freqs"][1:]]
     lv = g["live"]
-    if lv["kind"] == "iq":
+    if g["absent"]:
+        lines.append("Live       with --freq or --span only")
+    elif lv["kind"] == "iq":
         at = fmt_hz(lv["freq"]) if lv["freq"] else "the --freq you give"
         lines.append(f"Live       radio IQ at {at}, {lv['rate']:g} S/s, {lv['seconds']:g} s blocks")
     elif lv["kind"] == "lines" and lv["feed"]:
@@ -416,7 +434,7 @@ def describe(name: str, module) -> str:
         lines.append(f"Live       text lines: {lv['hint']}")
     else:
         lines.append(f"Live       no: {lv['why']}")
-    for d, why in g["radios"].items():
+    for d, why in () if g["absent"] else g["radios"].items():
         lines.append(f"  {d:<8} " + ("yes" if why is None else f"no: {why}"))
     if g["get_input"]:
         lines.append(f"Get input  {g['get_input']}")
@@ -451,7 +469,7 @@ class InputError(ValueError):
     """The input cannot be analysed; the message says what to do."""
 
 
-def check_input(name: str, path: str) -> tuple[dict, list[str]]:
+def check_input(name: str, path: str, country: str | None = None) -> tuple[dict, list[str]]:
     """What the input is, plus warnings; InputError when it cannot work at all."""
     p = Path(path)
     how = GET.get(name, "")
@@ -510,7 +528,7 @@ def check_input(name: str, path: str) -> tuple[dict, list[str]]:
             warn.append(
                 f"sample rate {rate:g} S/s is low for {name} (it expects about {lv.rate:g} S/s)"
             )
-        want = [f for f, _ in FREQS.get(name, [])]
+        want = [f for f, _ in freqs(name, country)]
         if want and freq and lv.freq and not any(abs(freq - f) <= max(rate, 5e3) for f in want):
             warn.append(
                 f"recorded at {fmt_hz(freq)}, but {name} listens at {fmt_hz(want[0])}"

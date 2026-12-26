@@ -1018,7 +1018,7 @@ def text_report(s: dict) -> str:
     )
     lines.append(now_row)
     if b.get("country"):
-        lines.append(f"  Bands as in {b['rules']}")
+        lines.append(f"  Bands as in {b['rules']}, {b['classes']}")
         lines += [f"  ~ {note}" for note in b["notes"]]
     sun = s["sun"]
     lines.append(
@@ -1126,8 +1126,10 @@ def run_cli(args) -> int:
 
     lat, lon = site.resolve(args.lat, args.lon)
     get = fixture_getter(args.from_dir) if args.from_dir else None
-    country = args.country or countrybands.planning(site.country(), lat, lon)
+    country = args.country or countrybands.planning(site.licence(), lat, lon)
     try:
+        if args.country:
+            countrybands.check(args.country)
         windows.country_bands(country)
     except ValueError as exc:
         print(f"--country: {exc}", file=sys.stderr)

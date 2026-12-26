@@ -435,6 +435,14 @@ container lifts the ban. On a receiver that only you can reach, you can turn
 this off in OpenWebRX+ under **Settings → General settings**, "Detect and ban
 bots trying to connect".
 
+### Treble of broadcast FM
+
+OpenWebRX+ takes the treble of broadcast FM down with 50 µs, as Europe needs it.
+Where the country in the stations file uses 75 µs, sdrbox writes
+`wfm_deemphasis_tau: 7.5e-05` into its device entries. That wins over the
+setting of the same name in the web UI. See
+[regions.md](regions.md#broadcast-fm-treble).
+
 ### Converters
 
 Only the device decides whether HF goes through a converter:

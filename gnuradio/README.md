@@ -41,7 +41,7 @@ Open them all with `make -C gnuradio grc` (this puts the `sdrdsp` package on
 
 | File | Radio | What it does |
 | --- | --- | --- |
-| `rx_fm_broadcast_rtlsdr.grc` | RTL-SDR Blog V3 / NESDR | 88–108 MHz broadcast FM; tunes 250 kHz off the station so the RTL's DC spike stays clear |
+| `rx_fm_broadcast_rtlsdr.grc` | RTL-SDR Blog V3 / NESDR | 88–108 MHz broadcast FM (variable `deemph`: 50 or 75 µs); tunes 250 kHz off the station so the RTL's DC spike stays clear |
 | `rx_nbfm_2m_airspy.grc` | Airspy R2 | Parks at 145.0 MHz, 2.5 MS/s; a slider picks any 12.5 kHz channel in 144–146 MHz; squelch |
 | `rx_am_airband_nesdr.grc` | NESDR (by serial) | VHF airband AM with AGC; 8.33 kHz steps |
 | `rx_explorer_hackrf.grc` | HackRF One | 1 MHz–6 GHz, 10 MS/s spectrum and waterfall; LNA/VGA sliders, amp off |
@@ -90,6 +90,15 @@ python3 -m sdrdsp record airspy 137.9M --rate 2.5M --seconds 900 --label meteor
 python3 -m sdrdsp testsignal /tmp/test --mode nbfm --center 145M --offset 250k
 python3 -m sdrdsp rx file:/tmp/test.sigmf-meta 145.25M nbfm --out wav:/tmp/test.wav
 ```
+
+Broadcast FM (`wbfm`) takes the treble down by the time constant the station
+used: 50 µs in Europe and most of the world, 75 µs in most of the Americas and
+South Korea. `rx` and `multi` follow the country in `/etc/sdrbox/stations.yaml`
+and use 50 µs without one. `--deemphasis 50` or `75` sets it by hand, and so
+does `deemphasis = 75` at the top of the `multi` file or on one channel
+([who uses which](../docs/regions.md#broadcast-fm-treble)). The flowgraph
+`rx_fm_broadcast_rtlsdr.grc` has the variable `deemph`, 50 µs unless you change
+it.
 
 Outputs: `audio` (default sound card), `wav:<path>`, `udp:<host>:<port>`
 (raw S16LE mono 48 kHz, e.g. into Direwolf or `aplay`), `null`.

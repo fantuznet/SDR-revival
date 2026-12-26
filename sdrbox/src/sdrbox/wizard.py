@@ -170,7 +170,7 @@ class Proposal:
     def tuning(self, feature: str, freq: str) -> dict[str, Any]:
         """The frequency of a decoder, and its channels, where the box stands."""
         sections = {**self.old.conf.sections, **self.place}
-        here = regions.features(cfg.Config({}, {}, sections=sections)).get(feature, {})
+        here = regions.features(cfg.Config({}, {}, sections=sections)).get(feature) or {}
         if "freq" in here:
             freq = f"{here['freq'] / 1e6:.6g}M"
         return {"freq": freq, **here.get("fields", {})}

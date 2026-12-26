@@ -9,7 +9,7 @@ from collections import deque
 from collections.abc import Callable
 from dataclasses import replace
 
-from . import biastee, commands, flowhealth, location
+from . import biastee, commands, flowhealth, location, regions
 from .config import Config, Resolved, Station, edge_iq, resolve, unconfigured
 from .inventory import Backend, discover_radios, not_in_use
 from .leases import DeviceBusy, LeaseManager
@@ -31,7 +31,7 @@ class Manager:
     ):
         self.config = config
         self.backend = backend
-        self.settings = settings or commands.Settings()
+        self.settings = replace(settings or commands.Settings(), **regions.receiving(config))
         self.leases = supervisor.leases if supervisor else LeaseManager()
         self.supervisor = supervisor or Supervisor(self.leases)
         self.supervisor.on_message = self._on_message
@@ -446,6 +446,7 @@ class Manager:
             if config.source is None and old.source:
                 config = replace(config, source=old.source)
             self.config = config
+            self.settings = replace(self.settings, **regions.receiving(config))
             here = commands.location_of(config.sections)
             if here != self.settings.location:
                 self.settings, moved = replace(self.settings, location=here), True

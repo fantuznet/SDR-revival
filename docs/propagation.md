@@ -108,6 +108,7 @@ and reasons:
 | --- | --- |
 | 160 m to 10 m | F2 between LUF and 0.85 x MUF for 500, 1500, 3000 and 8000 km; sporadic E from 15 m up in season; flare fade-outs; storm flutter |
 | 6 m | F2 when the 4000 km MUF passes 50 MHz; sporadic E (May to August, mornings and evenings); aurora at Kp 6+; meteor showers; tropo |
+| 4 m | Sporadic E in the season, less often than on 6 m; aurora at Kp 6+; meteor showers; tropo |
 | 2 m | Tropo and ducts; meteor showers (best before noon); aurora at Kp 7+; rare sporadic E at the June peak |
 | 1.25 m, 70 cm, 33 cm, 23 cm | Tropo and ducts (with the duct's lowest trapped frequency) |
 
@@ -119,28 +120,44 @@ and reasons:
 ### Which bands it looks at
 
 ```bash
-sdrdsp prop windows                    # the country of your licence
-sdrdsp prop windows --country US       # as in the USA
+sdrdsp prop windows                    # the country and class of your licence
+sdrdsp prop windows --country US       # as in the USA, all licence classes
+sdrdsp prop windows --country CH-HB3   # one licence class
 sdrdsp prop windows --country CH,FR    # what Switzerland and France both allow
 ```
 
 The bands and their edges come from the country data in
 `sdrdsp/countries/data/`. A band that the country does not open is left out,
-and 1.25 m and 33 cm show only where a country has them. Without `--country`,
-`licence: {country: ...}` in the stations file counts. The Ham info panel and
-`sdrdsp spacewx` do the same. The output names the country (`rules`) and the
-edges (`bands_mhz`).
+and 4 m, 1.25 m and 33 cm show only where a country has them. Without
+`--country`, `licence:` in the stations file counts. The Ham info panel and
+`sdrdsp spacewx` do the same. The output names the country (`rules`), the
+licence class (`classes`) and the edges (`bands_mhz`).
 
+- The licence class comes from the stations file:
+
+  ```yaml
+  licence: {country: CH, callsign: HB3XYZ}             # HB3 shows the class
+  licence: {country: AT, callsign: OE1ABC, class: 4}   # an Austrian call does not
+  ```
+
+  `class` is the name in the country file (`sdrdsp country` lists them). Where
+  the call shows it, as in Switzerland, Germany, France and the United Kingdom,
+  the call is enough. Without a class every class of the country counts, and
+  the output says "all licence classes" with their names. A class that the
+  country does not have is reported in `notes`, and all count.
 - Abroad, both sets of rules count. With a saved position the Ham info panel,
   `sdrdsp spacewx` and `sdrdsp prop windows` see by themselves that the box is in another country; on the
   command line `--country CH,FR` asks for a Swiss guest in France
-  ([docs/countries.md](countries.md)).
+  ([docs/countries.md](countries.md)). A visitor gets the class that the visited
+  country gives to the licence: HB3 counts as class E in Germany. In France it
+  counts for nothing, so no band is left, and `notes` says why.
 - For a country without a file the planner takes the amateur bands of its ITU
   region and says so in `notes`. The country may allow less.
 - With no country at all it uses `sdrdsp/propagation/bands.toml`, the plan of
   IARU Region 1.
-- All licence classes of a country count. A novice licence may allow less.
-- 4 m is not planned yet, although some countries open it.
+
+How often sporadic E reaches 4 m is a rule of thumb here (its score is 0.4 of
+the season and hour, against 0.7 on 6 m), not a measurement.
 
 This is advice only. What may be sent is decided elsewhere
 ([transmit.md](transmit.md#limits)).

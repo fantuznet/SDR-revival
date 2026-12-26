@@ -374,6 +374,7 @@ def make_extension(args, config, manager):
 
         def __init__(self):
             self._catalogue: dict | None = None
+            self._cat_country: str | None = None
             self._failed: tuple[float, dict] | None = None
             self._cat_lock = threading.Lock()
             self.slot = Slot()
@@ -414,15 +415,19 @@ def make_extension(args, config, manager):
             return value
 
         def catalogue(self) -> dict:
-            if self._catalogue is not None:
+            """What sdrdsp offers, with the frequencies of the station's country."""
+            country = getattr(manager.settings, "country", None)
+            if self._catalogue is not None and self._cat_country == country:
                 return self._catalogue
             with self._cat_lock:
-                if self._catalogue is not None:
+                if self._catalogue is not None and self._cat_country == country:
                     return self._catalogue
                 if self._failed and time.time() - self._failed[0] < RETRY_S:
                     return self._failed[1]
                 try:
-                    self._catalogue = {"available": True, **sdrdsp_json(["catalogue"], 60)}
+                    args = ["catalogue", *(["--country", country] if country else [])]
+                    self._catalogue = {"available": True, **sdrdsp_json(args, 60)}
+                    self._cat_country = country
                 except PanelError as exc:
                     why = {"available": False, "why": str(exc), "inventions": []}
                     self._failed = (time.time(), why)

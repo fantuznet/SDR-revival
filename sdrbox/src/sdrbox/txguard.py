@@ -117,10 +117,13 @@ def station_ranges(st: Station, config: Config) -> list[tuple[int, int]] | None:
     center = st.freq
     rate = st.rate
     if st.run == "sdrdsp" and st.extra.get("command") == "invent" and center is None:
+        from . import regions
         from .sdrdsp_jobs import INVENT_LIVE
 
-        center, rate, _ = INVENT_LIVE.get(str(st.extra.get("name")), (None, 0, 0))
-        center = int(center) if center is not None else None
+        name = str(st.extra.get("name"))
+        _, rate, _ = INVENT_LIVE.get(name, (None, 0, 0))
+        hz = regions.experiment_hz(config, name) if name in INVENT_LIVE else None
+        center = int(hz) if hz is not None else None
     if st.run == "sdrdsp" and "center" in st.extra:
         try:
             center = parse_hz(st.extra["center"])

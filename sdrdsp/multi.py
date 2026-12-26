@@ -227,6 +227,16 @@ def _fastconv(src, chans, mode, managed):
     return FastConvChannelizer(engine), plan, engine
 
 
+def _deemphasis(cfg, ch) -> float:
+    """Seconds for a wbfm channel: its own `deemphasis`, the file's, or the country's."""
+    from . import localbands
+    from .chains import DEEMPHASIS
+
+    if ch["mode"] != "wbfm":
+        return DEEMPHASIS
+    return localbands.deemphasis(ch.get("deemphasis", cfg.get("deemphasis", "auto")))
+
+
 def build(cfg, events=None, accel_mode=None, *, managed=False):
     """Return (top_block, list of channel dicts with their Receiver blocks).
 
@@ -299,6 +309,7 @@ def build(cfg, events=None, accel_mode=None, *, managed=False):
                     ch.get("squelch"),
                     float(ch.get("volume", 1.0)),
                     probe,
+                    _deemphasis(cfg, ch),
                 )
                 tb.connect((shared, i), rx)
             else:
@@ -309,6 +320,7 @@ def build(cfg, events=None, accel_mode=None, *, managed=False):
                     ch.get("squelch"),
                     float(ch.get("volume", 1.0)),
                     probe,
+                    _deemphasis(cfg, ch),
                 )
                 tb.connect(src.block, rx)
             out = ch.get("out", "null")

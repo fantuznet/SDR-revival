@@ -248,7 +248,7 @@
     const iono = (sw.ionosonde || [])[0];
     return `<h3>Band outlook, next 24 h <span class="age">(local hours; green = open, from the planning model)</span></h3>
       <div style="overflow:auto"><table class="grid" style="width:auto;border-collapse:separate;border-spacing:1px">${head}${sun}${rows}</table></div>
-      ${b.rules ? `<div class="small muted" style="margin-top:4px">Amateur bands of ${esc(b.rules)}, all licence classes. ${esc((b.notes || []).join(" "))}</div>` : ""}
+      ${b.rules ? `<div class="small muted" style="margin-top:4px">Amateur bands of ${esc(b.rules)}, ${esc(b.classes || "all licence classes")}. ${esc((b.notes || []).join(" "))}</div>` : ""}
       <div class="small" style="margin-top:6px">MUF now: ${muf} · foF2 <b>${num(b.fof2_mhz, 1)}</b> MHz (${esc(b.fof2_source)})${iono ? ` · nearest ionosonde ${esc(iono.station)} ${iono.distance_km} km: foF2 ${iono.fof2} MHz, MUF(3000) ${num(iono.mufd, 1)} MHz at ${utc(iono.t)}` : ""}</div>
       ${best ? `<div class="small" style="margin-top:4px">Best openings:<ul style="margin:2px 0;padding-left:18px">${best}</ul></div>` : ""}`;
   }

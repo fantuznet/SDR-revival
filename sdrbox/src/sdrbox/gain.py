@@ -63,7 +63,7 @@ from dataclasses import asdict, fields, replace
 from pathlib import Path
 from typing import Any
 
-from . import biastee, dccal, gainmodel, gainstore, netplan, oscompat, sdrdsp_jobs
+from . import biastee, dccal, gainmodel, gainstore, netplan, oscompat, regions, sdrdsp_jobs
 from .config import ConfigError, DeviceSpec, Station
 from .extensions import Extension
 from .inventory import Device, SimulatedBackend
@@ -98,8 +98,10 @@ def gain_mode(st: Station) -> str | None:
     return str(raw) if raw else None
 
 
-def station_freq(st: Station) -> float | None:
-    """Signal frequency the station listens to (None: sdrbox cannot know)."""
+def station_freq(st: Station, config: Any = None) -> float | None:
+    """Signal frequency the station listens to (None: sdrbox cannot know).
+
+    config: for the frequency an experiment has in the station's country."""
     if st.freq:
         return float(st.freq)
     if st.run == "sdrdsp":
@@ -111,6 +113,8 @@ def station_freq(st: Station) -> float | None:
             return slices[0].hz if slices else None
         if cmd == "invent":
             name = str(st.extra.get("name"))
+            if config is not None and (hz := regions.experiment_hz(config, name)):
+                return float(hz)
             if name in sdrdsp_jobs.INVENT_LIVE:
                 return sdrdsp_jobs.INVENT_LIVE[name][0]
             if name in sdrdsp_jobs.INVENT_FEED:
@@ -125,9 +129,9 @@ def station_settings(st: Station, spec: DeviceSpec, driver: str = "") -> dict[st
     return biastee.radio_settings(st, spec, driver or spec.match.get("driver", ""))
 
 
-def where(st: Station, spec: DeviceSpec) -> tuple[str, str, float | None, int]:
+def where(st: Station, spec: DeviceSpec, config: Any = None) -> tuple[str, str, float | None, int]:
     """(band, band key, signal frequency, converter offset) of a station."""
-    freq = station_freq(st)
+    freq = station_freq(st, config)
     offset = int(st.offset or spec.upconverter or 0)
     band = gainmodel.band_of(freq)
     path = gainmodel.path_tag(offset, station_settings(st, spec))
@@ -482,7 +486,7 @@ class Gain(Extension):
             # inventories with real-looking serials and demo jobs disabled.
             policy = {**policy, "dc_calibration": False}
         driver = dev.driver
-        band, bkey, freq, offset = where(st, resolved.spec)
+        band, bkey, freq, offset = where(st, resolved.spec, self.manager.config)
         rungs = ladder_for(driver, policy)
         try:
             dec = gainstore.decide(
@@ -775,7 +779,7 @@ class Gain(Extension):
                        *[q for q in self.manager.quick.values() if q.device == name]]:  # fmt: skip
                 job = jobs.get(st.name)
                 info = None if st.manual_only else (data.get("applied") or {}).get(st.name)
-                band, bkey, freq, _ = where(st, r.spec)
+                band, bkey, freq, _ = where(st, r.spec, self.manager.config)
                 running.append(
                     {
                         "station": st.name,

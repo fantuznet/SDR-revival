@@ -84,6 +84,26 @@ def test_outlook_covers_the_bands_of_the_licence_country(tmp_path):
 
 
 @pytest.mark.parametrize(
+    "licence, classes, forty",
+    [
+        ({"country": "CH"}, "all licence classes (HB9, HB3)", True),
+        ({"country": "CH", "class": "HB3"}, "licence class HB3", False),
+        ({"country": "CH", "callsign": "HB3YYY"}, "licence class HB3", False),
+        ({"country": "CH", "class": "HB9", "callsign": "HB3YYY"}, "licence class HB9", True),
+        ({"country": "CH", "class": "--json"}, "all licence classes (HB9, HB3)", True),
+    ],
+)
+def test_outlook_covers_the_bands_of_the_licence_class(tmp_path, licence, classes, forty):
+    ext, c = _ext(tmp_path, sections={"licence": licence})
+    ext.update_spacewx()
+    snap = c.get("/api/hamwx").json()
+    assert snap["spacewx_error"] is None
+    bands = snap["spacewx"]["bands"]
+    assert bands["classes"] == classes
+    assert ("40 m" in {r["band"] for r in bands["rows"]}) == forty
+
+
+@pytest.mark.parametrize(
     "sections,want",
     [
         ({}, None),

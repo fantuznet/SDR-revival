@@ -361,11 +361,12 @@ def _edges(country) -> dict:
 
 
 def test_swiss_bands_are_the_planners_own_list():
-    """A Swiss box gets the same advice as before there were country files."""
+    """A Swiss box gets the same advice as before there were country files, and 4 m."""
     own = {b.name: (b.low, b.high, b.kind) for b in windows.load_bands()}
     swiss = {b.name: (b.low, b.high, b.kind) for b in windows.country_bands("CH").bands}
+    assert swiss.pop("4 m") == (70e6, 70.5e6, "vhf")
     assert swiss == own and list(swiss) == list(own)
-    assert "1.25 m" not in own and "33 cm" not in own
+    assert not {"1.25 m", "33 cm", "4 m"} & set(own)
     nobody = windows.country_bands(None)
     assert nobody.bands == windows.load_bands() and nobody.as_dict() == {}
 
@@ -414,6 +415,84 @@ def test_every_country_file_gives_the_planner_bands(path):
     assert itu == countrybands.region_of(code)
 
 
+def _names(country) -> set:
+    return {b.name for b in windows.country_bands(country).bands}
+
+
+def test_four_metres_where_a_country_opens_it():
+    assert _edges("CH")["4 m"] == [[70.0, 70.0375], [70.1125, 70.5]]  # in two pieces
+    assert _edges("GB")["4 m"] == [[70.0, 70.5]] and _edges("ES")["4 m"] == [[70.15, 70.25]]
+    for country in ("FR", "US", "AT", "IT", "JP", None):
+        assert "4 m" not in _names(country)
+    poland = windows.country_bands("PL")  # no file: the table of the region has it, and a note
+    assert "4 m" in {b.name for b in poland.bands} and "may allow less" in poland.notes[0]
+    band = [b for b in windows.country_bands("GB").bands if b.name in ("6 m", "4 m", "2 m")]
+
+    def look(when, **cond):
+        rows = windows.plan(51.5, 0.0, when, 1, windows.Conditions(**cond), band)
+        return {w.band: w for w in rows}
+
+    june = datetime(2026, 6, 20, 10, tzinfo=UTC)  # sporadic E: less often than on 6 m
+    got = look(june)
+    assert got["6 m"].score > got["4 m"].score > got["2 m"].score > 0
+    assert "4 m opens less often than 6 m" in " ".join(got["4 m"].reasons)
+    assert not any("6 m" in r and "4 m" not in r for r in got["4 m"].reasons)
+    november = datetime(2026, 11, 5, 10, tzinfo=UTC)
+    assert look(november)["4 m"].modes == []
+    storm = look(november, kp=[(november, 6.3)])
+    assert storm["4 m"].modes == ["aurora"] and storm["2 m"].modes == []
+
+
+def test_only_the_bands_of_the_licence_class():
+    """HB3 has no 40 m; every class of the country counts only where none is named."""
+    novice, full, unnamed = (windows.country_bands(c) for c in ("CH-HB3", "ch-hb9", "CH"))
+    assert _names("CH-HB3") == {"160 m", "80 m", "15 m", "10 m", "2 m", "70 cm"}
+    assert {"40 m", "6 m", "4 m"} <= _names("CH-HB9")
+    assert novice.as_dict()["classes"] == "licence class HB3"
+    assert full.as_dict()["classes"] == "licence class HB9" and full.country == "CH-HB9"
+    assert unnamed.as_dict()["classes"] == "all licence classes (HB9, HB3)"
+    assert _edges("US-TECHNICIAN")["10 m"] == [[28.0, 28.5]]
+    wrong = windows.country_bands("CH-HB2")  # a slip in the stations file: said, and all count
+    assert wrong.bands == unnamed.bands and "HB2 is no licence class" in wrong.notes[0]
+    assert windows.country_bands("MX-BASIC").classes == "licence classes not known"
+
+
+def test_a_visitor_has_the_class_the_country_gives():
+    guest = windows.country_bands("CH-HB3,DE")
+    assert guest.classes == "licence class HB3, in Germany as class E" and guest.bands
+    refused = windows.country_bands("CH-HB3,FR")  # France takes no novices
+    assert refused.bands == [] and "France does not recognise CH-HB3" in refused.notes[0]
+    assert windows.country_bands("CH-HB9,FR").classes.endswith("in France as class HAREC")
+    assert windows.country_bands("CH,FR").classes == "all licence classes"
+
+
+@pytest.mark.parametrize(
+    "country, cls, call, want",
+    [
+        ("CH", "HB3", None, "CH-HB3"),
+        ("ch", "ch-hb9", "HB3YYY", "CH-HB9"),  # what is written wins over the call
+        ("CH", None, "HB3YYY", "CH-HB3"),
+        ("GB", "", "M7ABC", "GB-FOUNDATION"),
+        ("JE", None, "MJ7ABC", "JE-FOUNDATION"),
+        ("AT", 4, "OE1ABC", "AT-4"),  # YAML reads a bare 4 as a number
+        ("AT", None, "OE1ABC", "AT"),  # the call does not show the class
+        ("US", None, "W1AW", "US"),
+        ("CH", None, "DO1ABC", "CH"),  # a German call says nothing about a Swiss class
+        ("NL", None, "PA1ABC", "NL"),
+        (None, "HB9", "HB9XYZ", None),
+    ],
+)
+def test_class_of_the_licence(country, cls, call, want):
+    assert countrybands.licence(country, cls, call) == want
+
+
+def test_a_typed_country_or_class_must_exist():
+    assert countrybands.check("ch-hb3,FR") and countrybands.check("ITU2")
+    for bad, why in (("CH-HB2", "HB9, HB3"), ("DK-FULL", "no licence classes"), ("XYZ", "ISO")):
+        with pytest.raises(ValueError, match=why):
+            countrybands.check(bad)
+
+
 def test_a_band_that_is_not_allowed_drops_out_of_the_advice():
     t = datetime(2026, 6, 21, tzinfo=UTC)
     only = [b for b in windows.country_bands("CH").bands if b.name == "20 m"]
@@ -433,6 +512,15 @@ def test_country_comes_from_the_licence_in_the_stations_file(tmp_path):
     ):
         f.write_text(text)
         assert site.country(f) == want
+    for text, want in (
+        ("licence: {country: CH, class: HB3}", "CH-HB3"),
+        ("licence: {country: CH, callsign: HB3YYY}", "CH-HB3"),
+        ("licence: {country: CH}", "CH"),
+        ("licence: {class: HB3}", None),
+        ("licence: [", None),
+    ):
+        f.write_text(text)
+        assert site.licence(f) == want
 
 
 # ------------------------------------------------------------------ CLI
@@ -517,7 +605,7 @@ def test_cli_tropo_and_windows_from_store(tmp_path, capsys):
     best = json.loads(capsys.readouterr().out)["best"]
     assert any(b["band"] == "70 cm" and "tropo duct" in b["modes"] for b in best)
     assert cli.cmd_prop(Args(action="windows", context=ctx, all=True, hours=2, kp=5, f107=90)) == 0
-    assert len(json.loads(capsys.readouterr().out)) == 2 * len(windows.load_bands())
+    assert len(json.loads(capsys.readouterr().out)) == 2 * len(windows.country_bands("CH").bands)
 
 
 def test_cli_windows_by_country(tmp_path, capsys, monkeypatch):
@@ -529,15 +617,20 @@ def test_cli_windows_by_country(tmp_path, capsys, monkeypatch):
         return rc, json.loads(out) if out else None, err
 
     rc, us, err = run(country="US")
-    assert rc == 0 and us["country"] == "US" and us["rules"] == "United States" and not err
+    assert rc == 0 and us["country"] == "US" and us["rules"] == "United States"
+    assert "note:" not in err and "all licence classes (NOVICE," in err
+    rc, novice, err = run(country="CH-HB3")
+    assert rc == 0 and "40 m" not in novice["bands_mhz"] and novice["classes"].endswith("HB3")
+    assert "Bands of Switzerland, licence class HB3" in err
+    assert run(country="CH-HB2")[0] == 2
     assert us["bands_mhz"]["60 m"][0] == [5.3306, 5.3334] and us["advice_only"]
-    monkeypatch.setattr(site, "country", lambda: "MX")
+    monkeypatch.setattr(site, "licence", lambda: "MX")
     rc, mx, err = run(country="MX")
     assert rc == 0 and mx["rules"] == "ITU Region 2" and "note: No band data for MX" in err
     # Not told which: the licence's country, and the one the station stands in.
     rc, mx, err = run(country=None)
     assert rc == 0 and mx["country"] == "MX,CH" and "note: No band data for MX" in err
-    monkeypatch.setattr(site, "country", lambda: None)
+    monkeypatch.setattr(site, "licence", lambda: None)
     rc, none, _ = run(country=None)
     assert rc == 0 and "country" not in none and none["bands_mhz"]["2 m"] == [[144.0, 146.0]]
     assert run(country="XYZ")[0] == 2
@@ -550,6 +643,9 @@ def test_cli_windows_by_country(tmp_path, capsys, monkeypatch):
         ("CH", None, "CH"),
         ("CH", (46.2, 6.14), "CH"),
         ("CH", (46.194, 6.235), "CH,FR"),
+        ("CH-HB3", (46.2, 6.14), "CH-HB3"),
+        ("CH-HB3", (46.194, 6.235), "CH-HB3,FR"),
+        ("GB-FULL", (49.19, -2.11), "GB-FULL"),
         ("GB", (49.19, -2.11), "GB"),  # Jersey has the British rules
         ("CH", (40.0, -40.0), "CH"),  # at sea
         ("CH,FR", (45.8, 9.08), "CH,FR"),

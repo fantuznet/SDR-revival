@@ -185,6 +185,12 @@ licence = "FR-HAREC"
 callsign must fit where it shows its class: HB3XYZ does not transmit with the
 limits of CH-HB9, nor DO1XYZ with those of DE-A.
 
+The band advice (`sdrdsp prop windows`, `sdrdsp spacewx`, the Ham info panel)
+does not read the transmit band file. It takes the class from `licence: class:`
+in the stations file, or from the callsign
+([propagation.md](propagation.md#which-bands-it-looks-at)). That entry changes
+nothing about transmitting.
+
 ## Adding a country
 
 Write `/etc/sdrdsp/countries/<code>.toml` (`$SDRDSP_COUNTRIES_DIR` for another

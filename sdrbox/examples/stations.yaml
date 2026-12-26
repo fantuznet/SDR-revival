@@ -116,6 +116,7 @@ regions: [CH, FR]
 # country the station stands in, not `regions:`. `sdrbox setup --callsign` writes both.
 # Abroad the call gets the prefix of the place by itself (F/HB9XYZ, W6/HB9XYZ);
 # abroad_as: W7 picks one where two fit, near a border (docs/countries.md).
+# class: is for the band advice, where the call does not show it (docs/propagation.md).
 # licence: {country: CH, callsign: HB9XYZ}
 
 # Radios that a transmission nearby could hurt are paused while sdrdsp

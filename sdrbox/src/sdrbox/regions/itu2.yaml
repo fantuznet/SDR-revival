@@ -25,6 +25,9 @@ tx: >-
 # 3.9-4.0 MHz is an amateur band.
 without: [lw, 75m, 4m, dab, pmr446, ism868]
 aprs: {default: 144.39M, AR: 144.93M, UY: 144.93M, BR: 145.57M}
+# Treble of broadcast FM in microseconds, as in sdrdsp/localbands.py, which has the
+# sources. The French territories and Greenland are taken to follow Europe.
+deemphasis: {default: 75, BR: 50, BL: 50, GF: 50, GL: 50, GP: 50, MF: 50, MQ: 50, PM: 50}
 profiles:
   mw:       {low: 530k, high: 1700k, start_freq: 1000k, tuning_step: 10000}
   160m:     {low: 1.8M}
@@ -35,6 +38,9 @@ profiles:
   airband:      {tuning_step: 25000}
   airband-high: {tuning_step: 25000}
   acars:    {start_freq: 131.55M}
+  # New York Radio. Gander closed in June 2025, Honolulu is no longer in the FAA's list.
+  hf-aero:  {name: "HF aero / VOLMET 10 MHz (New York)", low: 10.005M, high: 10.1M,
+             start_freq: 10.051M}
   2m:       {high: 148M, start_freq: 146.52M, tuning_step: 5000}
   2m-ssb:   {start_freq: 144.2M}
   1.25m:    {name: "1.25 m", low: 220M, high: 225M, start_freq: 223.5M, start_mod: nfm,
@@ -56,8 +62,25 @@ features:
   watch-70cm: {label: "Watch 70 cm calling 446.000 MHz (signal events)", freq: 446M}
   acars:      {label: "Aircraft messages (ACARS 130.0-131.6 MHz, acarsdec)", freq: 131.55M,
                fields: {channels: [130.025M, 130.45M, 131.125M, 131.55M]}}
+  # Experiments: sdrdsp has the same frequencies (sdrdsp/inventions/local.py).
+  invent-tetra:        {freq: 460M}
+  invent-dmr:          {freq: 443M}
+  invent-sid:          {freq: 24k}      # NAA, Cutler
+  invent-talk-o-meter: {freq: 98.1M}
+  invent-pmr446:   {never: "PMR446 is a European service, there is none in the Americas"}
+  invent-meteors:  {never: "the GRAVES radar is in France, out of reach here"}
+  invent-echo-tof: {never: "it listens to a DAB+ block, and the Americas have no DAB"}
+countries:
+  US: &frs
+    invent-trunk-id: {freq: 462.5625M}   # FRS / GMRS channel 1
+    invent-pmr446: {never: "PMR446 is a European service: FRS and GMRS on 462-467 MHz there"}
+  CA: *frs
 presets:
   - {name: ADS-B aircraft, freq: 1090M, how: "decoder readsb"}
   - {name: APRS, freq: 144.39M, how: "decoder direwolf",
      note: "144.930 MHz in Argentina and Uruguay, 145.570 MHz in Brazil"}
   - {name: Sensors on 433 and 915 MHz, freq: 433.92M, how: "decoder rtl_433"}
+  - {name: VOLMET New York (weather for aircraft), freq: 10.051M,
+     how: "profile hf-aero (USB, needs an HF receiver)",
+     note: "from minute 00 to 20 and 30 to 50 of every hour, also on 6.604M; 3.485M by night and
+       13.270M by day; FAA AIP GEN 3.4, checked 2026-12-26"}

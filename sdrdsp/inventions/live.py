@@ -251,8 +251,11 @@ LIVE: dict[str, Live] = {
 }
 
 
-def plan(name: str) -> Live:
-    return LIVE.get(name, Live(None, why="no live input defined"))
+def plan(name: str, country: str | None = None) -> Live:
+    """How it runs live; country: with the frequency used there (local.py)."""
+    from .local import adapt
+
+    return adapt(name, LIVE.get(name, Live(None, why="no live input defined")), country)
 
 
 # -- which radio can feed which invention -------------------------------------
@@ -288,14 +291,17 @@ def radio_check(
     settings: dict | None = None,
     freq: float | None = None,
     span: tuple[float, float] | None = None,
+    country: str | None = None,
 ) -> str | None:
     """Why this radio cannot run the invention live, or None when it can.
 
-    A hardware limit only (range, channels, a decoder that does not exist
-    here); a missing program is reported when the run starts."""
+    A hardware limit (range, channels, a decoder that does not exist here), or
+    a country where there is nothing to hear, unless freq or span is given. A
+    missing program is reported when the run starts."""
     from ..devices import DEVICES
+    from .local import absent
 
-    lv = plan(name)
+    lv = plan(name, country)
     if driver not in DEVICES:
         return f"sdrdsp has no source for {driver}"
     if lv.radio_why:
@@ -304,6 +310,8 @@ def radio_check(
         return lv.why
     if lv.kind == "lines" and not lv.feed:
         return f"reads {lv.hint}, not a radio"
+    if freq is None and span is None and (why := absent(name, country)):
+        return why
     dev = DEVICES[driver]
     rs = radio_ranges(driver, upconverter, settings)
     reach = ", ".join(f"{_mhz(lo)}-{_mhz(hi)}" for lo, hi in rs)
@@ -783,6 +791,13 @@ def _lease_ok(spec, args, url: str) -> bool:
     return True
 
 
+def _country(args) -> str | None:
+    """--country, else the one the box's settings name (localbands.here)."""
+    from ..localbands import here
+
+    return here(getattr(args, "country", None))
+
+
 def _cannot(name: str, spec, why: str) -> int:
     from . import guide
 
@@ -791,6 +806,20 @@ def _cannot(name: str, spec, why: str) -> int:
     if how:
         print(f"  input it takes instead: {how}", file=sys.stderr)
     return 2
+
+
+def _say_where(name: str, lv: Live, country: str | None) -> None:
+    """One line when the country changed what is listened to, or nobody knows."""
+    from . import local
+
+    if (usual := plan(name).freq) != lv.freq and lv.freq:
+        print(
+            f"{name}: {_mhz(lv.freq)} in {local.place(country)} (Europe: {_mhz(usual or 0)}); "
+            "--freq for another",
+            file=sys.stderr,
+        )
+    if note := local.doubt(name, country):
+        print(f"{name}: {note}", file=sys.stderr)
 
 
 def _text_lines(name: str, lv: Live, source: str | None, url: str):
@@ -862,7 +891,12 @@ def cmd_live(args, reg: dict, opts: dict) -> int:
     if name not in reg:
         print(guide.unknown(name, reg), file=sys.stderr)
         return 2
-    lv = plan(name)
+    try:
+        country = _country(args)
+    except ValueError as exc:
+        print(f"--country: {exc}", file=sys.stderr)
+        return 2
+    lv = plan(name, country)
     if lv.kind is None:
         print(f"{name} has no live input: {lv.why}.", file=sys.stderr)
         how = guide.GET.get(name)
@@ -879,6 +913,7 @@ def cmd_live(args, reg: dict, opts: dict) -> int:
     spec = _spec_or_none(source)
     if spec is not None and spec.kind != "file":
         from ..units import parse_hz
+        from .local import absent
 
         hw = _hw(args)
         freq = parse_hz(args.freq) if args.freq else None
@@ -886,9 +921,14 @@ def cmd_live(args, reg: dict, opts: dict) -> int:
         if getattr(args, "span", None):
             a, _, b = args.span.partition(":")
             span = (parse_hz(a), parse_hz(b))
-        why = radio_check(name, spec.kind, hw["upconverter"], hw["settings"], freq, span)
+        why = radio_check(name, spec.kind, hw["upconverter"], hw["settings"], freq, span, country)
+        if why and why == absent(name, country):
+            print(f"{name}: {why}.", file=sys.stderr)
+            return 2
         if why:
             return _cannot(name, spec, why)
+        if freq is None and span is None:
+            _say_where(name, lv, country)
     text = lv.kind == "lines" or (lv.text and spec is None)
     if text:
         if lv.kind != "lines":  # an IQ one fed its decoder's text (wspr: ALL_WSPR.TXT)
@@ -950,7 +990,7 @@ def cmd_live(args, reg: dict, opts: dict) -> int:
         freq = parse_hz(args.freq) if args.freq else lv.freq
         if freq is None:
             print(f"{name} live needs --freq: {lv.hint}", file=sys.stderr)
-            for f, what in guide.FREQS.get(name, []):
+            for f, what in guide.freqs(name, country):
                 print(f"  --freq {guide._mhz(f)}   {what}", file=sys.stderr)
             return 2
         if not _lease_ok(spec, args, url):
@@ -966,7 +1006,7 @@ def cmd_live(args, reg: dict, opts: dict) -> int:
 
     if spec.kind == "file":
         try:
-            info, warns = guide.check_input(name, spec.args)
+            info, warns = guide.check_input(name, spec.args, country)
         except guide.InputError as exc:
             print(f"cannot replay: {exc}", file=sys.stderr)
             return 2
@@ -1008,6 +1048,12 @@ def cmd_live(args, reg: dict, opts: dict) -> int:
 def add_arguments(p) -> None:
     g = p.add_argument_group("live (sdrdsp invent live NAME SOURCE)")
     g.add_argument("--freq", help="radio frequency for IQ experiments (default per experiment)")
+    g.add_argument(
+        "--country",
+        metavar="CODE",
+        help="ISO code whose frequencies count, also for list, show and live-list (default: "
+        "regions:, the position or licence: in the stations file, else Europe)",
+    )
     g.add_argument("--rate", help="analysis sample rate (default per experiment)")
     g.add_argument("--seconds", type=float, help="IQ block length (default per experiment)")
     g.add_argument("--blocks", type=int, default=0, help="stop after N IQ blocks (0: run on)")
