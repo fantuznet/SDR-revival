@@ -36,7 +36,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from . import aprsparse
+from . import aprsparse, safejson
 from .extensions import Extension
 from .fileio import FileBoundaryError, read_json_object
 from .paths import native
@@ -846,7 +846,7 @@ class Store:
             "ident": r["ident"],
             "label": r["label"],
             "run": r["run_id"],
-            "data": json.loads(r["data"]),
+            "data": safejson.loads(r["data"]),
         }
 
     def _box_row(self, r: sqlite3.Row) -> dict:
@@ -1236,7 +1236,7 @@ class Store:
                 "stations": sorted((r[4] or "").split(",")) if r[4] else [],
                 "station": r[5],
                 "label": r[6],
-                "data": json.loads(r[7]),
+                "data": safejson.loads(r[7]),
             }
             for r in rows
         ]

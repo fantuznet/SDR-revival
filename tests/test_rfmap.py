@@ -21,6 +21,16 @@ def scene():
     return cli.fixture_scene(FIX)
 
 
+def test_a_transformer_kiosk_without_a_voltage_is_a_small_substation():
+    def kv(**tags):
+        node = {"type": "node", "lat": 46.5, "lon": 7.0, "tags": {"power": "substation", **tags}}
+        return sources.parse_overpass({"elements": [node]})["lines"][0]["kv"]
+
+    assert kv(substation="minor_distribution") == 20.0
+    assert kv(substation="minor_distribution", voltage="60000") == 60.0
+    assert kv() == kv(substation="distribution") == 110.0
+
+
 def test_overpass_parser_sorts_features():
     p = sources.parse_overpass(json.loads((FIX / "overpass.json").read_text()))
     kinds = sorted(e["kind"] for e in p["emitters"])

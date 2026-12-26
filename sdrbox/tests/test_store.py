@@ -4,6 +4,7 @@ import json
 import os
 import random
 import sqlite3
+import sys
 import threading
 import time
 
@@ -649,6 +650,29 @@ def client(mgr, store):
     store.add("pagers", PAGER, 1_800_000_100.0, "multimon")
     with TestClient(app, headers={"X-Sdrbox": "1"}) as c:
         yield c
+
+
+def test_one_odd_decode_does_not_break_the_message_log(client, store):
+    """Also one that an older version has stored: no browser reads NaN, UTF-8 has no half character."""
+    store.add("ism", {"model": "Bresser", "temperature_C": float("nan")})
+    store.add("ism", {"model": "Bresser", "raw": ["\ud800"]})
+    r = client.get("/api/messages?kind=ism")
+    assert r.status_code == 200, r.text
+    half, nan = (i["data"] for i in r.json()["items"])
+    assert half["raw"] == ["\ufffd"] and nan["temperature_C"] is None
+
+
+def test_a_decoder_that_prints_nan(tmp_path, store):
+    line = r'{"model": "Bresser", "temperature_C": NaN, "id": "\ud800"}'
+    seen = []
+    sup = Supervisor(LeaseManager(), on_message=lambda _job, msg: seen.append(msg))
+    try:
+        sup.start("ism", "rtlsdr:1", [sys.executable, "-c", f"print({line!r}, flush=True)"])
+        assert wait_for(lambda: seen, timeout=10)
+    finally:
+        sup.stop_all()
+    assert seen == [{"model": "Bresser", "temperature_C": None, "id": "\ufffd"}]
+    assert store.add("ism", seen[0])
 
 
 def test_api_messages(client):

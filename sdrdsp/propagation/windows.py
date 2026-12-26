@@ -302,7 +302,8 @@ def _vhf(band: Band, when: datetime, lat, lon, cond: Conditions) -> Window:
     if kp >= aurora_kp and f < 450:
         modes.append("aurora")
         score = max(score, 0.5 if f < 160 else 0.25)
-        reasons.append(f"Kp {kp:.0f}: auroral scatter to the north (CW/SSB, raspy)")
+        pole = "north" if lat >= 0 else "south"
+        reasons.append(f"Kp {kp:.0f}: auroral scatter to the {pole} (CW/SSB, raspy)")
     name, zhr = shower_activity(when.date())
     if name and zhr >= 15 and f < 160:
         local = (when.hour + lon / 15) % 24

@@ -430,6 +430,30 @@ def test_a_fix_that_agrees_does_not_stop_it():
     assert not moved and not radio.stops
 
 
+@pytest.mark.parametrize("then", [COMO, (47.37, 8.54), None])
+def test_another_saved_position_stops_it(then):
+    """The call and the limits on the air were made for the place saved at the start."""
+    stand(GENEVA)
+    radio = Radio()
+
+    def move():
+        stand(then) if then else site.dashboard_file().unlink()
+
+    threading.Timer(0.1, move).start()
+    with gpsfix.watched(radio.stop, bands.load_tx_bands, every=0.02) as moved:
+        radio.run()
+    assert radio.stops and "the saved position has changed" in moved[0]
+
+
+def test_saving_the_same_position_again_does_not_stop_it():
+    stand(GENEVA)
+    radio = Radio(seconds=0.4)
+    threading.Timer(0.1, lambda: stand(GENEVA)).start()
+    with gpsfix.watched(radio.stop, bands.load_tx_bands, every=0.02) as moved:
+        radio.run()
+    assert not moved and not radio.stops
+
+
 def test_a_check_that_fails_stops_it_too():
     """Also when the answer is an error that nobody thought of."""
 

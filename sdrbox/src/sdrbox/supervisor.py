@@ -7,7 +7,6 @@ kept free for SDR++ and GNU Radio.
 
 from __future__ import annotations
 
-import json
 import os
 import re
 import signal
@@ -18,7 +17,7 @@ from collections import deque
 from collections.abc import Callable
 from dataclasses import dataclass, field
 
-from . import flowhealth, oscompat, stationlimits, streamloss, wintree
+from . import flowhealth, oscompat, safejson, stationlimits, streamloss, wintree
 from .leases import DeviceBusy, Lease, LeaseManager
 from .processio import (
     MAX_LINE_BYTES,
@@ -540,7 +539,7 @@ class Supervisor:
                 job.missing = os.path.basename(m.group(1))
         if line.startswith("{"):
             try:
-                msg = json.loads(line)
+                msg = safejson.loads(line)
             except (ValueError, RecursionError):
                 msg = None
             if isinstance(msg, dict):

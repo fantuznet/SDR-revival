@@ -302,6 +302,9 @@ def test_planner_modes_and_reasons():
     assert any("geomagnetic storm" in r for r in rows["20 m"].reasons)
     assert "sporadic E" in rows["6 m"].modes
     assert "aurora" in rows["2 m"].modes
+    south = {w.band: w for w in windows.plan(-41.3, 174.8, t, 1, cond)}  # aurora australis
+    for found, pole in ((rows, "north"), (south, "south")):
+        assert any(f"scatter to the {pole}" in r for r in found["2 m"].reasons)
     assert "tropo" in rows["70 cm"].modes
     # Quiet winter night: no Es, a meteor shower, super-refraction, high pressure.
     t2 = datetime(2026, 12, 14, 3, tzinfo=UTC)

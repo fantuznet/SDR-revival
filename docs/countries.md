@@ -125,8 +125,9 @@ command line) and when. It holds for that one fix and that saved position:
 - a fix anywhere else counts at once, and ends the dismissal for good;
 - another saved position ends it too.
 
-A new fix also stops what is on the air. `sdrdsp tx-test` and the gadgets look
-once a second, the Transmit page and its beacons when the fix comes in. A
+A new fix that says otherwise also stops what is on the air, and so does another
+saved position, whichever it is: the call and the limits were made for the place
+that was saved at the start. `sdrdsp tx-test` and the gadgets look once a second, the Transmit page and its beacons when the fix comes in. A
 transmit flowgraph that you run from GNU Radio Companion looks only when it
 starts.
 

@@ -362,7 +362,9 @@ def parse_overpass(data: dict) -> dict[str, list[dict]]:
             out["lines"].append(
                 {
                     "kind": "substation",
-                    "kv": _kv(tags) or 110.0,
+                    # Without a voltage: the transformer kiosk of a street, or a big one.
+                    "kv": _kv(tags)
+                    or (20.0 if tags.get("substation") == "minor_distribution" else 110.0),
                     "points": [list(c)],
                     "source": "osm",
                 }

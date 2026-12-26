@@ -203,14 +203,15 @@ def verdict(
 
 def stamp() -> tuple:
     """Changes with every fix and every dismissal, without reading them."""
-    out = []
-    for path in (fix_file(), dismissed_file()):
-        try:
-            st = path.stat()
-            out.append((st.st_mtime_ns, st.st_size, st.st_ino))
-        except OSError as exc:
-            out.append(type(exc).__name__)
-    return tuple(out)
+    return _stat(fix_file()), _stat(dismissed_file())
+
+
+def _stat(path: Path) -> tuple | str:
+    try:
+        st = path.stat()
+        return st.st_mtime_ns, st.st_size, st.st_ino
+    except OSError as exc:
+        return type(exc).__name__
 
 
 @contextlib.contextmanager
@@ -218,15 +219,21 @@ def watched(
     stop: Callable[[], object], check: Callable[[], object], every: float = WATCH_S
 ) -> Iterator[list[str]]:
     """While something is on the air: `stop` it when a new fix or dismissal has come
-    in and `check` raises. Yields the list that then holds the reason."""
+    in and `check` raises, or when the saved position is another one than at the start:
+    the call and the limits were made for that. Yields the list that then holds the reason."""
     done, why = threading.Event(), []
+    began = site.saved()
 
     def look() -> None:
         seen = None
         while True:
-            if (now := stamp()) != seen:
+            if (now := (stamp(), _stat(site.dashboard_file()), _stat(site.STATIONS))) != seen:
                 seen = now
                 try:
+                    if site.saved() != began:
+                        raise ValueError(
+                            "the saved position has changed: start again for the new one"
+                        )
                     check()
                 except Exception as exc:  # whatever it is, what cannot be checked stops
                     stop()

@@ -67,7 +67,8 @@ tx status` shows whether one is in the way.
 A fix that comes in after arming asks you to arm again, even if it agrees. One
 that contradicts the saved position while something is on the air stops it, and
 ends a beacon; the health check then warns. If the new fix cannot be compared,
-because sdrdsp gives no answer, that stops it too. How old a fix may be and what
+because sdrdsp gives no answer, that stops it too. So does another saved
+position. How old a fix may be and what
 counts near a border is in [countries.md](countries.md#when-the-gps-says-something-else).
 
 ## What an administrator can change
