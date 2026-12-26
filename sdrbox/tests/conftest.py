@@ -106,7 +106,6 @@ WINDOWS_SKIP_MODULES = {
     "test_storage.py": "data disks: lsblk, mount, udisks",
     "test_profile.py": "box profiles write /etc of a Linux system",
     "test_wear.py": "SD-card wear offload: Linux block devices",
-    "test_kiosk.py": "touch kiosk: Linux only",
     "test_doctor.py": "sdrbox doctor reads /etc, /proc and systemd",
     "test_gpu_tune.py": "GPU installer and sdrbox tune: Linux only",
     "test_openwebrx.py": "OpenWebRX+ is not in the Windows bundle",

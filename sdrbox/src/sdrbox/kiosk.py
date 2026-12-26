@@ -12,6 +12,7 @@ display) is scripts/07-kiosk.sh and image/kiosk/; see docs/kiosk.md.
 
 from __future__ import annotations
 
+import ctypes
 import os
 import shutil
 import socket
@@ -19,7 +20,7 @@ import time
 from pathlib import Path
 from typing import Any
 
-from . import __version__
+from . import __version__, oscompat
 from . import board as boards
 from .commands import location_of
 
@@ -40,8 +41,42 @@ def cpu_temp(thermal: Path = THERMAL) -> float | None:
     return None
 
 
+class _WindowsMemory(ctypes.Structure):
+    """MEMORYSTATUSEX, which GlobalMemoryStatusEx fills in."""
+
+    _fields_ = (
+        ("size", ctypes.c_uint32),
+        ("load", ctypes.c_uint32),
+        ("total", ctypes.c_uint64),
+        ("available", ctypes.c_uint64),
+        ("others", ctypes.c_uint64 * 5),
+    )
+
+
+def _windows_memory() -> dict[str, int] | None:
+    status = _WindowsMemory(size=ctypes.sizeof(_WindowsMemory))
+    if not ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(status)):
+        return None
+    return {"total": status.total, "available": status.available}
+
+
+def _windows_uptime() -> float:
+    ticks = ctypes.windll.kernel32.GetTickCount64
+    ticks.restype = ctypes.c_uint64
+    return ticks() / 1000
+
+
+def loadavg() -> list[float] | None:
+    try:
+        return list(os.getloadavg())
+    except (OSError, AttributeError):  # Windows has no load average
+        return None
+
+
 def meminfo(proc: Path = PROC) -> dict[str, int] | None:
-    """Total and available memory in bytes, from /proc/meminfo."""
+    """Total and available memory in bytes, from /proc/meminfo or Windows."""
+    if oscompat.WINDOWS and proc is PROC:
+        return _windows_memory()
     try:
         text = (proc / "meminfo").read_text()
     except OSError:
@@ -61,6 +96,8 @@ def meminfo(proc: Path = PROC) -> dict[str, int] | None:
 
 
 def uptime(proc: Path = PROC) -> float | None:
+    if oscompat.WINDOWS and proc is PROC:
+        return _windows_uptime()
     try:
         return float((proc / "uptime").read_text().split()[0])
     except (OSError, ValueError, IndexError):
@@ -92,10 +129,6 @@ def addresses() -> list[str]:
 
 
 def system(data_dir: Path | None = None) -> dict[str, Any]:
-    try:
-        load = list(os.getloadavg())
-    except OSError:
-        load = None
     disk = None
     for d in (data_dir, Path("/")):
         if d is not None and d.exists():
@@ -104,7 +137,7 @@ def system(data_dir: Path | None = None) -> dict[str, Any]:
             break
     return {
         "temp_c": cpu_temp(),
-        "load": load,
+        "load": loadavg(),
         "cpus": os.cpu_count(),
         "memory": meminfo(),
         "uptime_s": uptime(),

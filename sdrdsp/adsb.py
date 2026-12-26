@@ -18,7 +18,8 @@ read and the 24 parity bits decide whether it was a frame.
 Extended squitters (DF 17, 18) carry their address in clear and get one wrong
 bit repaired. Answers to radars (DF 0, 4, 5, 16, 20, 21) have the address mixed
 into the parity, so they count only for aircraft that a clean frame has named
-within the last minute.
+within the last minute; so do all-call replies (DF 11) with a radar's number.
+An aircraft is shown from its second message on, as readsb does it.
 
 aircraft.json has the fields of readsb that sdrbox reads. Positions follow
 ICAO Annex 10 (sdrdsp/modes.py; "The 1090 MHz Riddle" by Junzi Sun).
@@ -86,6 +87,7 @@ _BITS = {112: _syndromes(112), 56: _syndromes(56)}
 _PLACES = {
     size: ((s[:, None] >> np.arange(24)) & 1).astype(np.float32) for size, s in _BITS.items()
 }
+_ADDRESS = 1 << np.arange(23, -1, -1, dtype=np.int64)
 _WRONG = {int(s): k for k, s in enumerate(_BITS[112]) if k >= 5}  # not in the format itself
 
 
@@ -192,7 +194,11 @@ def _checked(h, half, base, bits, kind, known) -> Iterator[Frame]:
     rest = parity(bits)
     masked = np.isin(kind, MASKED)
     good = np.where(masked, np.isin(rest, known), rest == 0)
-    good |= (kind == 11) & (rest < 80)  # the radar's number is mixed in there
+    # An all-call reply has the number of the radar it answers, 0 to 79, mixed into the
+    # parity. 80 values that fit instead of one let noise through, so a reply to a radar
+    # counts for known aircraft only. Every aircraft also sends one with 0 each second.
+    named = np.isin(bits[:, 8:32] @ _ADDRESS, known)
+    good |= (kind == 11) & (rest < 80) & named
     fixable = np.isin(kind, SQUITTER) & ~good
     for row in np.flatnonzero(good | fixable):
         frame, repaired = bits[row], False
@@ -416,6 +422,8 @@ class Sky:
             del self.aircraft[address]
         rows = []
         for p in self.aircraft.values():
+            if p.messages < 2:  # one alone may be noise that happened to fit
+                continue
             row = {
                 "hex": f"{p.address:06x}",
                 "type": "adsb_icao" if p.seen_pos else "mode_s",

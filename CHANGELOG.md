@@ -18,6 +18,13 @@ cut one: [docs/releasing.md](docs/releasing.md).
   file, in `srv\sdr\recordings\<station>`
   ([docs/windows.md](docs/windows.md#what-works),
   [#391](https://github.com/fantuznet/SDR-revival/issues/391)).
+- **Windows: aircraft that were none.** `sdrdsp adsb` took noise for the answer of an
+  unknown aircraft to a radar now and then, which gave an aircraft heard once. Such answers
+  count for known aircraft only, and an aircraft is shown from its second message on, as
+  readsb does it. Found with a real antenna
+  ([docs/windows.md](docs/windows.md#aircraft)).
+- **Windows: the kiosk page and the Fleet page.** The kiosk's data ended in an error, and
+  the Fleet page did not show the PC itself. Both show its memory and how long it is on.
 - **`sdrdsp listen` on a busy computer.** When the computer stood still for a moment, the
   samples that waited in the driver were thrown away and the answer was "the radio gave
   622592 of 960000 samples". They count now, and both messages about missing samples say

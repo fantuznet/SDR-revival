@@ -114,6 +114,29 @@ def test_answers_to_radars_need_a_known_address():
     assert frame.address == 0x4B1800 and modes.df(frame.msg) == 5
 
 
+def all_call(address, radar=0):
+    """DF 11: what an aircraft sends by itself (radar 0), or answers to that radar."""
+    head = bytes([11 << 3 | 5]) + address.to_bytes(3, "big")
+    return head + (modes.crc24(head) ^ radar).to_bytes(3, "big")
+
+
+def test_an_answer_with_a_radar_number_names_no_new_aircraft():
+    # 80 of the 2^24 parities would do for one, so noise came through as an aircraft
+    # that was heard once.
+    x = signal([all_call(0x4B1800, 42)], seconds=0.3)
+    assert receive(x) == []
+    assert [f.address for _, f in receive(x, known=[0x111111, 0x4B1800])] == [0x4B1800]
+    assert [f.address for _, f in receive(signal([all_call(0x4B1800)], seconds=0.3))] == [0x4B1800]
+
+
+def test_an_aircraft_heard_once_is_not_shown_yet():
+    sky = adsb.Sky()
+    sky.add(0.0, adsb.Frame(0, all_call(0x4B1800), 0.1, 0x4B1800))
+    assert sky.report(1.0, 1.0)["aircraft"] == [] and sky.known(1.0) == [0x4B1800]
+    sky.add(1.5, adsb.Frame(0, all_call(0x4B1800), 0.1, 0x4B1800))
+    assert [p["messages"] for p in sky.report(2.0, 2.0)["aircraft"]] == [2]
+
+
 def test_two_masked_lengths():
     long = masked(20, 0x1838, 0x4B1800, size=14)
     [(_, frame)] = receive(signal([long], seconds=0.3), known=[0x4B1800])
@@ -181,11 +204,12 @@ def test_positions_and_the_report():
         (0.0, "8D40621D58C382D690C8AC2863A7"),
         (1.0, "8D40621D58C386435CC412692AD6"),
         (2.0, "8D4840D6202CC371C32CE0576098"),
+        (2.0, "8D4840D6202CC371C32CE0576098"),
     ):
         msg = hexmsg(text)
         sky.add(t, adsb.Frame(0, msg, 0.1, int.from_bytes(msg[1:4], "big")))
     doc = sky.report(3.0, 1_000_003.0)
-    assert doc["messages"] == 3 and doc["now"] == 1_000_003.0
+    assert doc["messages"] == 4 and doc["now"] == 1_000_003.0
     first, second = doc["aircraft"]
     assert first["hex"] == "40621d" and first["alt_baro"] == 38000
     assert (first["lat"], first["lon"]) == pytest.approx((52.266, 3.939), abs=0.02)
