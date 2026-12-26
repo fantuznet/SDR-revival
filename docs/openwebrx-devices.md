@@ -407,9 +407,7 @@ so `aprs` opened after `2m` can stay on 145.5 MHz. A profile under `openwebrx:
 profiles:` may add `group:` to join a group. For each device sdrbox picks
 the smallest of the device's good sample rates that covers the band (at most
 10 MS/s, which a small box can still compute waterfalls for). A station's
-`rate:` lowers that limit, for a slow computer or network. On an Airspy a change
-to a band with another rate also costs about 6 seconds without a picture
-([measured](airspy-report.md)); `rate: 2.5M` avoids it, with a narrower view. A band wider
+`rate:` lowers that limit, for a slow computer or network. A band wider
 than that is covered around the start frequency, kept inside the band
 edges. On a radio that does 10 MS/s, `fm-low`, `fm` and `fm-high` together
 cover 87.5-108 MHz, and `airband` with `airband-high` and `acars` covers
@@ -434,6 +432,29 @@ it treat you as a robot: it bans your address for 12 hours. Restarting the
 container lifts the ban. On a receiver that only you can reach, you can turn
 this off in OpenWebRX+ under **Settings → General settings**, "Detect and ban
 bots trying to connect".
+
+### An Airspy that stops for 6 seconds between bands
+
+On an Airspy, a change to a band with another sample rate costs about 6 seconds
+without a picture ([measured](airspy-report.md)): its driver restarts the stream,
+and OpenWebRX+ waits 5 seconds before it opens the radio again. Changes between
+bands of the same rate take less than half a second, so one rate for all bands
+avoids it. Pick what fits, on the Airspy's station:
+
+| Setting | View | Cost |
+| --- | --- | --- |
+| nothing | each band in its own width, 2.5 or 10 MS/s | 6 seconds at a change between the two |
+| `one_rate: true` | 10 MHz around every band | more processor time and data on USB on narrow bands, and a coarser waterfall there |
+| `rate: 2.5M` | 2.5 MHz | FM, airband and 70 cm show only a part of the band |
+
+```yaml
+stations:
+  wide: {device: airspy, run: openwebrx, profiles: [all], one_rate: true}
+```
+
+With `rate:` as well, `one_rate: true` takes the widest rate below it. It works on
+every radio, but a HackRF changes its rate without a gap. The settings are written
+and checked against OpenWebRX+; `one_rate: true` has not run on a real Airspy yet.
 
 ### Converters
 

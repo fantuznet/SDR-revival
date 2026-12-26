@@ -65,6 +65,8 @@ stations:
   # broadcast, aviation, marine, pmr, ism, satellite, utility) or all. Groups
   # and all keep only the bands the radio really reaches (`sdrbox openwebrx
   # bands DEVICE` lists them); HF needs an upconverter declared on the device.
+  # one_rate: true keeps an Airspy at one sample rate: no 6 second gap between
+  # bands, but a coarser waterfall on narrow ones (docs/openwebrx-devices.md).
   airband: {device: nesdr, run: openwebrx, profiles: [airband], autostart: false}
   wide:    {device: airspy, run: openwebrx, profiles: [all]}
   vhf-uhf: {device: bladerf, run: openwebrx, profiles: [ham, satellite]}

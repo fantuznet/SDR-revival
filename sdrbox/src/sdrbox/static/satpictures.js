@@ -77,11 +77,12 @@
     $("info").textContent = said.join(" ");
     const now = res.passes.find((p) => p.id === res.active);
     $("now").textContent = now ? `${name(now)}, ${when(now.time)}: ${result(now)}.` : "";
-    sdrbox.table($("list"), ["Pass", "Satellite", "Highest", "Result", ""], res.passes.map((p) => {
+    sdrbox.table($("list"), ["Pass", "Satellite", "Highest", "Result"], res.passes.map((p) => {
       const label = `${name(p)}, ${when(p.time)}`, acts = [];
-      if (p.pictures.length && !STEP[p.state]) acts.push(button("Show", `Show the pictures of ${label}`, () => show(p)));
-      if (["failed", "empty"].includes(p.state)) acts.push(button("Decode again", `Decode ${label} again`, (b) => again(p, b)));
-      return [when(p.time), name(p), p.max_elevation == null ? "" : `${Math.round(p.max_elevation)}°`, result(p), acts];
+      const add = (...x) => acts.push(" ", button(...x));
+      if (p.pictures.length && !STEP[p.state]) add("Show", `Show the pictures of ${label}`, () => show(p));
+      if (["failed", "empty"].includes(p.state)) add("Decode again", `Decode ${label} again`, (b) => again(p, b));
+      return [when(p.time), name(p), p.max_elevation == null ? "" : `${Math.round(p.max_elevation)}°`, [result(p), ...acts]];
     }));
     const open = res.passes.find((p) => p.id === shown && p.pictures.length);
     if (!open) {
