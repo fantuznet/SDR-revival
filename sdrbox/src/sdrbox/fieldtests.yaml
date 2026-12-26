@@ -297,7 +297,8 @@ tests:
     needs: a station on the radio, a schedule for the same radio, and for one point a second box
     with: [rtlsdr, airspy, hackrf, bladerf]
     page: home
-    doc: unattended-stations.md
+    panel: p-who-gets-which-radio
+    doc: radio-plan.md
     checks:
       - {id: by-hand, line: "A program by hand", with: [airspy], text: "A program of your own gets the Airspy from its station for five minutes. The station and OpenWebRX+ come back after it."}
       - {id: not-asked, line: "A program that did not ask", text: "A program that took a radio without booking it is named, with a warning when a run is planned."}
