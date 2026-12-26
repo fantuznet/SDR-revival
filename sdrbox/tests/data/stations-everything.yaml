@@ -78,7 +78,7 @@ gpsdo:
   feeds: {1: [airspy]}
 
 autotune: {prelaunch: quick, refine: observe}
-autopilot: {recover: true, retry: [1m, 5m]}
+autopilot: {recover: true, retry: [1m, 5m], tries: 10, usb_reset: false}
 alerts:
   ntfy: https://ntfy.example/attic
 rules:

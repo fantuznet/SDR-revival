@@ -65,6 +65,7 @@ from . import __version__, fleetlog, fleetnode, remotes
 from .extensions import Extension
 from .fleetnode import (
     BOX_PREFIX,
+    MAX_ADVICE,
     MAX_DECODES,
     MAX_PROBLEMS,
     MAX_RADIOS,
@@ -153,7 +154,9 @@ def tidy(raw: Any) -> dict:
                 "name": clip(r.get("name"), 80),
                 "driver": clip(r.get("driver"), 40),
                 "present": r.get("present") is True,
-                "problem": clip(r.get("problem")),
+                "problem": clip(r.get("problem"), MAX_ADVICE),
+                "silent": r.get("silent") is True,
+                "trouble": clip(r.get("trouble"), MAX_ADVICE),
                 "active": clip(r.get("active"), 80),
                 "in_use": r.get("in_use") is True,
             }
