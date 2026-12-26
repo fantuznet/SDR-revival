@@ -9,6 +9,7 @@
 (() => {
   const PAGES = [
     ["home", "Overview", "Radios, stations, health and the newest decodes"],
+    ["guide", "Guide", "Step by step to a goal: what to do, what it takes, and what you have done already"],
     ["decode", "Decoders", "Message log, pagers, sensors"],
     ["track", "Tracking", "Aircraft, GPS, direction finding and hunting"],
     ["spectrum", "Spectrum & RF", "Live spectrum, RF map, antennas, gain, calibration, clock reference"],
@@ -97,6 +98,12 @@
       a.textContent = txc.on_air ? `ON AIR ${txc.freq}` : txc.beacon ? "Transmit · beacon on" : txc.enabled ? "Transmit" : "Transmit (off)";
     },
   };
+  // On the way through a guided path (guide.js): its strip goes along to every page.
+  if (current !== "guide" && new URLSearchParams(location.search).has("guide")) {
+    const script = document.createElement("script");
+    script.src = document.currentScript.src.replace("nav.js", "guidebar.js");
+    addEventListener("DOMContentLoaded", () => document.body.append(script));
+  }
   // The map page has no status stream: ask once whether to show Transmit.
   if (current === "map") {
     fetch("/api/tx").then((r) => r.ok ? r.json() : null).then((j) => j && window.sdrboxNav.transmit(j.console)).catch(() => {});

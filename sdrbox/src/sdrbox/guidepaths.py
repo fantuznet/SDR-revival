@@ -1,0 +1,568 @@
+"""The goals of the Guide page and the steps to each (guide.py, docs/guide.md).
+
+A step points to a panel of the dashboard and uses the names on its buttons.
+tests/test_guide.py checks that panel, buttons and document exist. A step
+without `check` leaves no trace on the box: people tick it by hand.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+from dataclasses import dataclass
+
+from . import guidechecks as see
+from .guidechecks import Box, Found
+
+Check = Callable[[Box], Found]
+Lack = Callable[[Box], str]
+
+
+@dataclass(frozen=True)
+class Step:
+    id: str
+    title: str
+    do: str  # what to press, with the names on the buttons
+    know: str  # how to see that it worked
+    page: str  # a page of static/nav.js
+    panel: str = ""  # the panel's id there, without "#"
+    ext: str = ""  # the extension that brings the panel
+    needs: str = ""  # hardware or software, in words
+    check: Check | None = None  # None: ticked by hand
+    lack: Lack | None = None  # why it cannot be done on this box now, or ""
+    makes: bool = False  # the step sets its panel up: open while there is none
+    doc: str = ""  # a page in docs/, with an anchor
+
+
+@dataclass(frozen=True)
+class Goal:
+    id: str
+    title: str
+    about: str
+    needs: str
+    steps: tuple[Step, ...]
+    doc: str = ""
+    note: str = ""
+
+
+PLACE = Step(
+    "place",
+    "Tell the box where it stands",
+    "On the RF map press “Pick a spot…”, click your place and press “Save as position”.",
+    "The maps open at your place. Satellite passes and the country's rules count from it.",
+    "spectrum",
+    "p-rf-map",
+    "rfmap",
+    check=see.place,
+    doc="rf-map.md",
+)
+SELF_TEST = Step(
+    "networks-demo",
+    "See what a network looks like, without a radio",
+    "In DMR networks press “Run self-test”. It decodes six made-up channels.",
+    "The table fills and the line above it says “self-test passed”.",
+    "decode",
+    "p-dmr-networks",
+    "dmr",
+    needs="sdrdsp on the box",
+    doc="dmr.md#dashboard",
+)
+
+GOALS: tuple[Goal, ...] = (
+    Goal(
+        "first",
+        "First steps",
+        "From a radio on USB to the first aircraft or sensor on your screen.",
+        "Any supported radio with an antenna",
+        (
+            Step(
+                "radios",
+                "Find your radios",
+                "Plug them in. Each one gets a card under Receivers. Is one missing? Press "
+                "“Rescan USB”.",
+                "The card shows the radio's name and no fault.",
+                "home",
+                "top-receivers",
+                needs="RTL-SDR, Airspy, HackRF or bladeRF",
+                check=see.radios,
+                doc="install.md",
+            ),
+            PLACE,
+            Step(
+                "country",
+                "Check your country",
+                "The box takes the country of your position when it starts the next time. With an "
+                "amateur licence run “sdrbox setup --callsign” and your call, on Linux with sudo.",
+                "Rules where you stand names your country, its bands and its limits.",
+                "ham",
+                "p-rules-where-you-stand",
+                "rules",
+                check=see.country,
+                doc="regions.md",
+            ),
+            Step(
+                "listen",
+                "Look at the air yourself",
+                "In Live spectrum choose a free radio and a band, then press “Start”. Click a "
+                "signal to read its frequency and level.",
+                "The waterfall runs. FM stations between 88 and 108 MHz are wide and strong: a "
+                "good first look.",
+                "spectrum",
+                "p-live-spectrum",
+                "spectrum",
+                needs="A radio that no station uses",
+                doc="dashboard.md#live-spectrum",
+            ),
+            Step(
+                "decode",
+                "Let a station decode",
+                "Press “Start” on a station. One for aircraft or for sensors hears something "
+                "within minutes in most places. No station yet? “Add station” makes one.",
+                "New lines appear under Decoded.",
+                "home",
+                "top-stations",
+                check=see.decode,
+                doc="dashboard.md",
+            ),
+            Step(
+                "map",
+                "See it on the map",
+                "Open the map and click a symbol: what it is, which radio heard it, and when.",
+                "Aircraft, ships and APRS stations stand where they say they are. Most sensors "
+                "send no position.",
+                "map",
+                ext="trafficmap",
+                doc="traffic-map.md",
+            ),
+        ),
+        doc="bringup.md",
+    ),
+    Goal(
+        "clock",
+        "Calibrate the radios with a GPS clock",
+        "All radios on one exact 10 MHz clock, and a measurement that proves it.",
+        "A GPS clock with a 10 MHz output, for example from Leo Bodnar, and a radio with a "
+        "clock input",
+        (
+            Step(
+                "lock",
+                "Let the GPS clock lock",
+                "Give its antenna a free view of the sky and connect its USB to the box.",
+                "The clock's own light, and Clock and receiver in the panel, say locked. Give it "
+                "a quarter of an hour to settle before you measure.",
+                "spectrum",
+                "p-clock-reference",
+                "clock",
+                needs="A GPS clock and its antenna",
+                check=see.lock,
+                doc="clock-reference.md#leo-bodnar-gps-reference-clock",
+            ),
+            Step(
+                "cable",
+                "Bring 10 MHz to a radio",
+                "First check which level the input takes: too much can damage the radio. End the "
+                "cable with 50 ohms. Stop the radio's station, then press “Probe” beside it.",
+                "Observation says that the radio sees or uses the external clock. An Airspy R2 "
+                "chooses its clock when it gets power: plug it in again.",
+                "spectrum",
+                "p-clock-reference",
+                "clock",
+                needs="HackRF One, Airspy R2 or bladeRF, and a cable with the right plug",
+                check=see.cable,
+                lack=see.no_input,
+                doc="clock-reference.md#leo-bodnar-gps-reference-clock",
+            ),
+            Step(
+                "expect",
+                "Tell the box to expect it",
+                "Under Expected clock choose “external” and press “Save expectation”. Without "
+                "station editing, write “clock: external” at the radio in the stations file.",
+                "Comparison says that the radio matches. The box warns you when the clock fails.",
+                "spectrum",
+                "p-clock-reference",
+                "clock",
+                check=see.expected,
+                lack=see.no_input,
+                doc="clock-reference.md",
+            ),
+            Step(
+                "measure",
+                "Measure it against DAB+",
+                "Under Measured against DAB+ choose “Search all” and press “Measure” beside a "
+                "free radio. DAB+ transmitters run on GPS time.",
+                "The result says “follows the reference”, with an error within 0.05 ppm. That "
+                "checks clock, cable and radio at once. Measure again to rule out chance.",
+                "spectrum",
+                "p-clock-reference",
+                "clock",
+                needs="DAB+ on the air. Where there is none, use a known carrier in Calibration",
+                check=see.proof,
+                lack=see.no_dab,
+                doc="clock-reference.md#is-the-10-mhz-right-measure-it-against-dab",
+            ),
+            Step(
+                "crystals",
+                "Correct the radios without a clock input",
+                "In Calibration choose the radio and “DAB+ · Band III”, press “Measure”, then "
+                "“Save correction”.",
+                "The table shows the radio's error. After saving, a second measurement is close "
+                "to zero.",
+                "spectrum",
+                "p-calibration",
+                "calibration",
+                needs="An RTL-SDR, for example, that has been running for ten minutes",
+                check=see.crystals,
+                lack=see.no_crystal,
+                doc="calibration.md#measure-and-save-in-the-dashboard",
+            ),
+            Step(
+                "follow",
+                "Follow it over days",
+                "Measure the same radio again on other days, warm and cold.",
+                "Calibration lists the spread and the drift per day. A radio on the GPS clock "
+                "stays where it is, a crystal wanders with the temperature.",
+                "spectrum",
+                "p-calibration",
+                "calibration",
+                check=see.followed,
+                doc="calibration.md#drift-log",
+            ),
+        ),
+        doc="clock-reference.md",
+    ),
+    Goal(
+        "antenna",
+        "Find the best place for the antenna",
+        "Measure what the antenna hears in every direction, move it, and compare.",
+        "A radio with a 1090 MHz antenna. Aircraft are the test signals",
+        (
+            PLACE,
+            Step(
+                "aircraft",
+                "Receive aircraft",
+                "Press “Start” on the station for aircraft (ADS-B, 1090 MHz) and let it run.",
+                "Aircraft appear under Decoded and on the map.",
+                "home",
+                "top-stations",
+                needs="A radio that reaches 1090 MHz",
+                check=see.aircraft,
+                lack=see.no_aircraft,
+                doc="adsb.md",
+            ),
+            Step(
+                "gain",
+                "Set the gain",
+                "In Gain & sensitivity choose the radio and the band and press “Tune now”.",
+                "The panel shows the chosen setting. A comparison of two places is only fair "
+                "with the same gain.",
+                "spectrum",
+                "p-gain-sensitivity",
+                "gain",
+                check=see.gain,
+                doc="gain.md",
+            ),
+            Step(
+                "survey",
+                "Measure the coverage",
+                "In Antenna survey say which antenna is on which radio, choose 15 minutes and "
+                "press “Start survey”.",
+                "A map shows how far the antenna hears in each direction, and where something "
+                "stands in the way.",
+                "spectrum",
+                "p-antenna-survey",
+                "survey",
+                check=see.survey,
+                lack=see.no_aircraft,
+                doc="antenna-survey.md#running-a-survey",
+            ),
+            Step(
+                "shape",
+                "See the shape in 3D",
+                "Leave the station running for some days, then open the 3D reception map.",
+                "It names the blocked directions and says how high the shadow stands. That tells "
+                "you how far to raise the antenna.",
+                "spectrum",
+                "p-3d-reception-map",
+                "reception",
+                check=see.reception,
+                doc="reception-3d.md#antenna-positioning",
+            ),
+            Step(
+                "move",
+                "Move it and compare",
+                "First ask “Try another height or place” what a change would bring. Then move the "
+                "antenna, open “I moved or changed the antenna” and press “Start a new setup now”.",
+                "After some traffic the map says which directions gained.",
+                "spectrum",
+                "p-3d-reception-map",
+                "reception",
+                check=see.moved,
+                doc="reception-3d.md#try-another-height-or-place",
+            ),
+        ),
+        doc="antenna-survey.md",
+    ),
+    Goal(
+        "hunt",
+        "Find a transmitter with a Yagi",
+        "Turn a directional antenna by hand, take bearings from two places, see where they cross.",
+        "A directional antenna, a radio that no station uses, and a laptop or Pi you can carry",
+        (
+            Step(
+                "signal",
+                "Pick the signal",
+                "In Live spectrum tune to the band, press “Start” and click the signal. Note its "
+                "frequency.",
+                "The signal stands clearly above the noise, and stays there.",
+                "spectrum",
+                "p-live-spectrum",
+                "spectrum",
+                needs="A radio that no station uses",
+                doc="dashboard.md#live-spectrum",
+            ),
+            Step(
+                "bearing",
+                "Take the first bearing",
+                "In Fox hunt enter the frequency and press “Start meter”. Turn the antenna to the "
+                "loudest direction, enter bearing and place, and press “Mark”.",
+                "The reading stands in the list, and the plot shows a line.",
+                "track",
+                "p-fox-hunt",
+                "foxhunt",
+                needs="A directional antenna and a compass",
+                check=see.bearing,
+                doc="tracks.md#fox-hunt",
+            ),
+            Step(
+                "crossing",
+                "Take a second one from another place",
+                "Walk or drive until the direction has changed a lot, best by a right angle, and "
+                "mark again.",
+                "The panel says where the lines cross, and by how much they miss.",
+                "track",
+                "p-fox-hunt",
+                "foxhunt",
+                check=see.crossing,
+                doc="tracks.md#fox-hunt",
+            ),
+            Step(
+                "walk",
+                "Go there",
+                "Walk towards the crossing with “beep” on. Close to the transmitter the meter "
+                "stops rising: take gain away, or turn so that your body shields the antenna.",
+                "You see the antenna you were looking for.",
+                "track",
+                "p-fox-hunt",
+                "foxhunt",
+                doc="tracks.md#fox-hunt",
+            ),
+        ),
+        doc="tracks.md#fox-hunt",
+    ),
+    Goal(
+        "satellite",
+        "Catch a satellite pass",
+        "The box records a weather satellite by itself and shows its picture.",
+        "An outdoor antenna for 137 MHz, a radio that receives it, and SatDump for the pictures",
+        (
+            PLACE,
+            Step(
+                "vhf-antenna",
+                "Put up an antenna for 137 MHz",
+                "Outdoors, with a free view of the sky. Then look at 137.9 MHz in Live spectrum.",
+                "The band is quiet: no wide humps, no row of evenly spaced lines. Those come from "
+                "electronics nearby.",
+                "spectrum",
+                "p-live-spectrum",
+                "spectrum",
+                needs="A V-dipole, turnstile or QFH antenna",
+                lack=see.no_vhf,
+                doc="satellite-pictures.md#what-you-need",
+            ),
+            Step(
+                "passes",
+                "Let the box wait for the satellite",
+                "Copy the schedule “meteor-passes” and the station “meteor” from the example "
+                "stations file into yours.",
+                "Schedule on the Overview lists the next passes of METEOR-M2-3 and M2-4 with "
+                "their height above the horizon.",
+                "home",
+                "p-schedule",
+                "schedule",
+                check=see.passes_planned,
+                makes=True,
+                doc="satellite-pictures.md#what-you-need",
+            ),
+            Step(
+                "record",
+                "Record a pass",
+                "Nothing to do: the box starts and stops the radio. The higher the satellite climbs, "
+                "the better the picture.",
+                "After the pass it stands in Satellite pictures.",
+                "decode",
+                "p-satellite-pictures",
+                "satpictures",
+                check=see.recorded,
+                doc="satellite-pictures.md#what-happens-after-a-pass",
+            ),
+            Step(
+                "picture",
+                "Look at the picture",
+                "Open the pass. No picture and no frames means that the signal was too weak: try a "
+                "better place for the antenna, or wait for a higher pass.",
+                "You see clouds and coastlines.",
+                "decode",
+                "p-satellite-pictures",
+                "satpictures",
+                needs="SatDump, on Linux",
+                check=see.picture,
+                lack=see.no_satdump,
+                doc="satellite-pictures.md",
+            ),
+        ),
+        doc="satellite-pictures.md",
+    ),
+    Goal(
+        "networks",
+        "Watch DMR and TETRA networks",
+        "Which digital radio networks are on the air, on which channels, and what they announce.",
+        "A radio with an antenna for 400 to 470 MHz. A second radio shares the work",
+        (
+            SELF_TEST,
+            Step(
+                "networks-listen",
+                "Listen with one radio",
+                "In TETRA networks or DMR networks choose a radio and press “Monitor”. Many DMR "
+                "repeaters send only while somebody talks, so give it an hour.",
+                "Networks heard names the network, its cells and its channels.",
+                "decode",
+                "p-tetra-networks",
+                "tetra",
+                needs="A radio that reaches 410 to 430 MHz (TETRA) or 438 to 440 MHz (DMR)",
+                check=see.networks,
+                lack=see.no_uhf,
+                doc="tetra.md#dashboard",
+            ),
+            Step(
+                "networks-share",
+                "Share the work between radios",
+                "In Networks across radios tick two or more radios and the bands, look at “Show "
+                "the plan”, then press “Start watching”.",
+                "Each radio shows what it does: it stays on a control channel, visits the others, "
+                "or searches.",
+                "decode",
+                "p-networks-across-radios",
+                "netwatch",
+                needs="Two radios",
+                check=see.shared,
+                lack=see.no_second_uhf,
+                doc="network-watch.md",
+            ),
+            Step(
+                "networks-read",
+                "Read the result",
+                "Set the period to the last 7 days and open a network.",
+                "You see its sites or cells, their channels, and which radio hears each of them "
+                "best.",
+                "decode",
+                "p-networks-across-radios",
+                "netwatch",
+                doc="network-watch.md",
+            ),
+        ),
+        doc="network-watch.md",
+        note="The box reads only what a network says about itself. No voice, no messages, no "
+        "decryption. Check the law where you are before you keep or share even that.",
+    ),
+    Goal(
+        "unattended",
+        "Let the box run by itself",
+        "It keeps to a timetable, repairs itself, and tells you when something is wrong.",
+        "A box that stays on",
+        (
+            Step(
+                "timetable",
+                "Give it a timetable",
+                "Add “schedules:” to the stations file: a station at fixed times, or for "
+                "satellite passes.",
+                "Schedule on the Overview lists the runs of the next 24 hours. “Run now” tries "
+                "one.",
+                "home",
+                "p-schedule",
+                "schedule",
+                check=see.scheduled,
+                makes=True,
+                doc="maintenance.md#schedules-on-a-box-left-alone",
+            ),
+            Step(
+                "recover",
+                "Let it repair itself",
+                "In Automation leave “Recover failed stations” on. “rules:” in the stations file "
+                "can start a station or send an alert when something is heard.",
+                "Unplug a radio and plug it in again: its station comes back by itself.",
+                "home",
+                "p-automation",
+                "autopilot",
+                check=see.recovers,
+                doc="maintenance.md#recovery-stations-come-back-by-themselves",
+            ),
+            Step(
+                "alerts",
+                "Let it call you",
+                "Add “alerts:” to the stations file: your phone (ntfy), e-mail or a chat. Then "
+                "press “Send test alert”.",
+                "The test message arrives.",
+                "system",
+                "p-sys-alerts",
+                "system",
+                check=see.alerts,
+                doc="maintenance.md#alerts",
+            ),
+            Step(
+                "backup",
+                "Keep a backup",
+                "In Backups press “Back up now”, then copy the file to another computer.",
+                "The archive stands in the list, and “Verify” finds no fault in it.",
+                "system",
+                "p-sys-backups",
+                "system",
+                check=see.backup,
+                doc="maintenance.md",
+            ),
+        ),
+        doc="maintenance.md",
+    ),
+    Goal(
+        "practice",
+        "Try the tools without a radio",
+        "Made-up signals show what the tools do before any hardware arrives.",
+        "Nothing but this page, with sdrdsp on the box",
+        (
+            Step(
+                "experiment",
+                "Run an experiment",
+                "In Invent choose one of the easiest experiments, read how it works and press "
+                "“Run demo”.",
+                "It decodes a made-up scene and checks its own answer: ok.",
+                "lab",
+                "p-invent",
+                "invent",
+                needs="sdrdsp on the box",
+                doc="inventions.md",
+            ),
+            SELF_TEST,
+            Step(
+                "noise-town",
+                "Read a map of noise",
+                "On the RF map tick “made-up demo town” and try the layers and frequencies.",
+                "You see where a receiver would be quiet, and which buildings and lines make "
+                "noise.",
+                "spectrum",
+                "p-rf-map",
+                "rfmap",
+                doc="rf-map.md",
+            ),
+        ),
+        doc="inventions.md",
+    ),
+)
+STEPS: dict[str, Step] = {s.id: s for p in GOALS for s in p.steps}

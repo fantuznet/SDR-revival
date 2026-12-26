@@ -57,6 +57,7 @@ OWN_FILES = {"/api/reception/land": "reception-land.json"}
 HERE = f"lat={site_day.HOME[0]}&lon={site_day.HOME[1]}"
 ONCE = [
     "/api/auth",
+    "/api/guide",
     "/api/config",
     "/api/kiosk",
     "/api/autopilot",

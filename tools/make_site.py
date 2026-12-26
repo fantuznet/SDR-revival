@@ -52,7 +52,7 @@ from sdrdsp import mlat, modes, tdoa  # noqa: E402
 NODES = ROOT / "config" / "tdoa-nodes.example.toml"  # made-up positions
 STATIC = ROOT / "sdrbox" / "src" / "sdrbox" / "static"
 # The dashboard's pages: the keys of sdrbox/extensions.py PAGES (a test checks).
-PAGES = ("home", "decode", "track", "spectrum", "ham", "lab", "fleet", "system")
+PAGES = ("home", "guide", "decode", "track", "spectrum", "ham", "lab", "fleet", "system")
 OWN_PAGES = ("map", "tx", "kiosk")  # pages of their own, not panels of index.html
 
 SITE_IMAGES = ["architecture.svg"]
@@ -66,6 +66,7 @@ SHARE_PICTURES = {
     "signals.html": "signals",
     "inventions.html": "inventions",
     "dashboard/index.html": "spectrum",
+    "dashboard/guide.html": "guide",
     "dashboard/decode.html": "sensors",
     "dashboard/track.html": "foxhunt",
     "dashboard/spectrum.html": "reception",

@@ -322,6 +322,7 @@ def test_dashboard_replay_is_the_real_page(open_page):
     "page, shows",
     [
         ("index", {"#devices .card": 6, "#stations tr": 5}),
+        ("guide", {"#gu-goals .gu-goal": 8, "#gu-steps li": 4}),
         ("decode", {"#sn-grid > *": 8, "#tt-carriers tr": 4, "#nw-nets tr": 8}),
         (
             "track",

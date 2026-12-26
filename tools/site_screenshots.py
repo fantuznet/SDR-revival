@@ -87,6 +87,7 @@ CARDS = (
     Card("gadgets", "dashboard/track.html", "#p-gadgets .card", 406, narrow=True),
     Card("foxhunt", "dashboard/track.html", "#fx-plot", whole=True, narrow=True),
     Card("ham", "dashboard/ham.html", "#hw-body h3:has-text('Band outlook')", 406, narrow=True),
+    Card("guide", "dashboard/guide.html?path=hunt", "#gu-steps", 406, "#gu-steps li", narrow=True),
     Card("captures", "dashboard/lab.html", "#wb-wf", 370, click=MORSE, narrow=True),
     Card("fleet", "dashboard/fleet.html", "#fl-boxes", 700, ".fl-box:nth-child(4)"),
     Card("system", "dashboard/index.html", "#p-schedule", 406, narrow=True),

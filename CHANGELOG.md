@@ -11,8 +11,18 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 ## [Unreleased]
 
+### Added
+
+- **A Guide page leads through the box's tools.** Eight goals, such as "Calibrate the radios
+  with a GPS clock" or "Find a transmitter with a Yagi", each with its steps in order. A step
+  opens the right panel, and a strip at the bottom of the screen goes along with what to do.
+  The box sees by itself which steps are done, also from work before the update, and says what
+  is missing for the others ([docs/guide.md](docs/guide.md)).
+
 ### Fixed
 
+- **A link to a panel lower on a page now ends there.** Panels above it filled in later and
+  pushed it away: `/spectrum#p-clock-reference` ended at another panel.
 - **Meteor pictures no longer lose parts of a strong pass.** Meteor-M2-4 sends some
   3.5 kHz too low, and SatDump often did not find it again after a fade. The box now
   follows the satellite's signal, moves it to the middle and holds SatDump there. One real

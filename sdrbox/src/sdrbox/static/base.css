@@ -91,6 +91,10 @@ button:hover:not(:disabled) { border-color: var(--muted); }
 button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
 button.danger { background: var(--fail); border-color: var(--fail); color: #fff; font-weight: 600; }
 button.small { font-size: 12px; padding: 2px 8px; }
+/* A link that is the next thing to press looks like a button. */
+a.button { display: inline-block; font-size: 13px; padding: 5px 9px; border-radius: 6px; border: 1px solid var(--line); background: var(--card); color: var(--text); text-decoration: none; }
+a.button:hover { border-color: var(--muted); }
+a.button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
 /* A button that reads as a link (a sender or callsign to click in a table):
    reachable with the keyboard, looks like the text around it. */
 button.link { background: none; border: 0; padding: 0; font: inherit; font-weight: 600; color: var(--accent); text-align: left; overflow-wrap: break-word; }
@@ -122,3 +126,14 @@ th { font-weight: 600; font-size: 12px; color: var(--muted); }
 #login .err { display: inline; }
 #login .err:not(:empty) { display: block; margin: 8px 0; }
 #login input { width: 100%; margin: 10px 0; }
+
+/* The strip of a guided path at the bottom of any page (static/guidebar.js).
+   Sticky, not fixed: it takes its own room at the end of a long page, and
+   shares the height with a page that fills the screen, such as the map. */
+#guidebar { position: sticky; bottom: 0; z-index: 6; flex: none; max-height: 55vh; overflow: auto; padding: 8px 24px 10px; background: var(--card); border-top: 2px solid var(--accent); box-shadow: 0 -2px 10px rgb(0 0 0 / .14); }
+#guidebar .gb-head, #guidebar .gb-go { display: flex; align-items: center; gap: 8px; }
+#guidebar .gb-go { flex-wrap: wrap; margin-top: 8px; }
+#guidebar .sp { flex: 1; }
+#guidebar p { margin: 4px 0 0; max-width: 110ch; }
+#guidebar.folded .gb-text { display: none; }
+@media (max-width: 680px) { #guidebar { padding: 6px 12px 10px; } #gb-name { display: none; } }
