@@ -74,6 +74,18 @@ def test_the_constant_of_a_radio_goes(tmp_path):
     assert levels(got["path"], 30e3, 0.0)[1] < -40
 
 
+def test_a_channel_cut_before_is_not_cut_again(tmp_path):
+    source = wide(tmp_path, [(20e3, 0.2), (59e3, 0.1)], 0.5)
+    first = narrow.reduce(source, tmp_path / "small")
+    again = narrow.reduce(first["path"], tmp_path / "again")
+    assert again["rate"] == first["rate"] and again["bytes"] == first["bytes"]
+    files = [tmp_path / f"{n}.sigmf-data" for n in ("small", "again")]
+    assert files[0].read_bytes() == files[1].read_bytes()
+    # A narrower channel of it is cut as before.
+    narrower = narrow.reduce(first["path"], tmp_path / "narrow", width=60e3)
+    assert levels(narrower["path"], 20e3, 59e3)[1] < -40
+
+
 def test_description_is_kept_and_annotations_are_not(tmp_path):
     source = wide(tmp_path, [(0.1e3, 0.2)], 0.2, hw="Airspy R2", description="meteor-m2-4")
     doc = json.loads(source.read_text())

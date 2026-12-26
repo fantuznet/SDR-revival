@@ -37,6 +37,15 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 ### Fixed
 
+- **Meteor pictures no longer lose parts of a strong pass.** Meteor-M2-4 sends some
+  3.5 kHz too low, and SatDump often did not find it again after a fade. The box now
+  follows the satellite's signal, moves it to the middle and holds SatDump there. One real
+  pass gave 1880 to 1892 frames at five channel widths instead of 0 to 1680, another 2622
+  instead of 2483 (`sdrdsp reduce --follow 72k`,
+  [docs/satellite-pictures.md](docs/satellite-pictures.md#why-the-signal-is-moved-to-the-middle),
+  [issue 407](https://github.com/fantuznet/SDR-revival/issues/407)).
+- **A recording that was cut down before is not filtered a second time** when its pass is
+  decoded again. That cost 9 % of the frames.
 - **A stopped DMR, TETRA or experiment job leaves no samples behind.** Its last block, 20 to
   150 MB, stayed in the temporary folder at every stop. On Debian 13 that folder is memory,
   and old files leave it after 10 days or at a restart. The job now removes the block and
