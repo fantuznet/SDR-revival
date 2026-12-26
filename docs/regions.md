@@ -17,6 +17,7 @@ sdrbox regions                    # known regions, * = active
 sdrbox regions CH FR              # notes, links, profiles and suggested stations
 sdrbox check                      # validates the regions and the licence too
 sdrbox setup --callsign HB9XYZ    # writes both lines for you
+sdrbox setup                      # suggests regions for the saved position
 ```
 
 `GET /api/regions` returns the same for the dashboard and scripts.
@@ -32,6 +33,35 @@ sdrbox setup --callsign HB9XYZ    # writes both lines for you
 | `presets` | Suggested receive stations, shown by `sdrbox regions` |
 | `notes`, `links` | What receiving is allowed, and where the rules are |
 | `tx` | A note only. Transmit limits are never changed by a region |
+
+## Suggested by setup
+
+When the position of the box is saved (on the dashboard, or as `location:` in
+the stations file), `sdrbox setup` suggests regions for it: the country the
+position is in, and up to three countries whose border is within 50 km. It
+shows them with the reason and asks:
+
+```text
+Regions to receive in, from the saved position (docs/regions.md):
+  CH    Switzerland, where the position is
+  FR    France, 2 km away
+  DE    Germany, 2 km away
+Receive in CH, FR, DE? [Y/n]
+```
+
+- With `--yes` it takes them and prints the same lines.
+- A `regions:` list in the file is yours. Setup asks whether to add what is
+  missing, and the default is no, also with `--yes`.
+- A call with a place in it, `--callsign F/HB9XYZ`, puts that country first. If
+  the saved position is in another country, setup says so and does not use it.
+- Without a position, `--callsign` or `--country` decide alone.
+- A country without a file of its own gets the plan of its ITU Region: a box in
+  Toronto gets `ITU2` and `US`. In Europe and Africa that plan is built in, so
+  there only the neighbours are suggested.
+
+The outlines of the countries are in the box (`sdrdsp country`, see
+[countries.md](countries.md)), so the position is not sent anywhere. The regions
+are for receiving. They never change what may be transmitted.
 
 ## The band plan: ITU Regions 1, 2 and 3
 

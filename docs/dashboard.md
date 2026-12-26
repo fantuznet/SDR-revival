@@ -124,7 +124,7 @@ The setup also runs by itself at each boot until it has found radios, and by
 hand with `sudo sdrbox setup`. The button exists only until then: it never
 changes a stations file somebody wrote or a box that is set up. Later radios
 go into the [stations file](#editing-stations), or run `sudo sdrbox setup`
-again.
+again: it adds them and [keeps what you wrote](../sdrbox/README.md#running-setup-again).
 
 The dashboard runs without root rights. The button writes
 `/var/lib/sdrbox/find-radios`, which makes `sdrbox-find-radios.path` start
@@ -466,6 +466,7 @@ list. On the command line:
 sdrbox calls                    # the last 7 days (same as sdrbox calls list)
 sdrbox calls list --window 30d --search HB9 --csv > calls.csv
 sdrbox calls show HB9XYZ-9
+sdrbox calls show F/HB9XYZ
 ```
 
 The **Message log** on the **Decoders** page has a time window, **Show more** (up to 1000
@@ -1102,8 +1103,10 @@ in the Stations panel and on its radio's card.
 - **Delete** asks once more on the button itself (**Delete?**) before it
   removes the station.
 - The old file is copied to the backup folder first
-  (`/var/lib/sdrbox/backups/stations.yaml.<time>.bak`). Comments in the file
-  are not kept by a dashboard edit; the backup has them.
+  (`/var/lib/sdrbox/backups/stations.yaml.<time>.bak`). Only the changed values
+  are written: comments and layout stay. When that is not possible, for
+  example because two stations share one YAML anchor, the file is written out
+  whole and only the backup has its comments.
 - Only the changed station restarts; the others keep running.
 - `args:` (extra command-line arguments) cannot be set from the page; edit
   the file for those. Existing `args` are kept.
@@ -1238,6 +1241,10 @@ pages open in a LAN browser cannot drive the dashboard.
 
 ## API
 
+A name or a call in an address may have a slash, as in `F/HB9XYZ` or
+`HB9XYZ/P`. Write it as it is or as `%2F`: both reach the same place, also
+behind a proxy that decodes `%2F`. A call has at most 20 characters.
+
 | Request | What it does |
 | --- | --- |
 | `GET /api/status` | devices, stations, health, extension data, `editable`. `features` holds `id`, `ok` and `why` per radio, `feature_names` each feature's `label`, `group` and `run` once |
@@ -1300,7 +1307,7 @@ pages open in a LAN browser cannot drive the dashboard.
 | `POST /api/autopilot/recover/{station}` | try a waiting station now |
 | `POST /api/alerts/test` | Automation panel test alert. Requires `--allow-edit` and configured targets. Shares the System page limit of one test per minute |
 | `GET /api/fleet` | this box and every paired one: state, health, radios, stations, newest decodes ([fleet.md](fleet.md)) |
-| `POST /api/fleet/boxes/{name}/stations/{station}/start`, `/stop` | start or stop a station on a paired box that allows it |
+| `POST /api/fleet/boxes/{name}/stations/{station}/start`, `/stop` | start or stop a station on a paired box that allows it; 409 for a station with a slash in its name, which only that box's own dashboard starts |
 | `GET /api/fleet/box`, `GET /api/fleet/box/places`, `POST /api/fleet/box/stations/{name}/start`, `/stop` | the same for this box alone, as others ask it, and where the senders are that it heard in the last hour. Opens with the dashboard's token or this box's [fleet key](fleet.md#who-trusts-whom); a key made without `--control` gets 403 on the last two |
 | `GET /api/system/qualification.json` | Download a hardware snapshot from memory. Available without editing. See [fields and limits](support-levels.md#hardware-snapshot). |
 | `GET /api/system/storage`, `/backups`, `/backups/plan?name=`, `/report`, `/biastee`, `/alerts`, `/host` | the [System page](#system-page): storage, archives, a restore dry run, the diagnostics report job, bias tee, alert targets, host checks |

@@ -184,6 +184,31 @@ def test_callsign_keyboard_note_and_links(page):  # noqa: F811
     expect(page.locator("#cs-table")).to_contain_text("polish test")
 
 
+def test_calls_with_a_slash_open(page):  # noqa: F811
+    """F/HB9XYZ on the page opens its own history, whole on the way there. A
+    made-up "call" cannot turn the request into one for another address."""
+    odd = "F/../../status"
+    heard = {"first": 1.0, "last": 1.0, "count": 1, "sources": ["wspr"], "stations": []}
+    calls = [{"call": c, "base": c, "ham": True, "note": "", "star": False} | heard
+             for c in ("F/HB9XYZ", odd)]  # fmt: skip
+    table = {"calls": calls, "others": 0, "countries": 1, "wspr_log": None, "store": True}
+    page.route("**/api/callsigns?*", lambda route: route.fulfill(json=table))
+    log_in(page)
+    go(page, "ham")
+    show(page, "#cs-table")
+    row = page.locator("#cs-table tr[data-call='F/HB9XYZ']")
+    with page.expect_response("**/api/callsigns/F/HB9XYZ?window=30d") as answer:
+        row.locator("button.cs-call").click()
+    assert answer.value.status == 200
+    expect(page.locator("#cs-detail h3")).to_contain_text("F/HB9XYZ France (licence CH)")
+    page.fill("#cs-note", "on holiday")
+    page.click("#cs-save")
+    expect(page.locator("#cs-msg")).to_have_text("Saved for F/HB9XYZ.")
+    with page.expect_request("**/api/callsigns/F%2F..%2F..%2Fstatus?window=30d"):
+        page.locator(f"#cs-table tr[data-call='{odd}'] button.cs-call").click()
+    expect(page.locator("#cs-detail h3")).to_contain_text("F/../../STATUS")
+
+
 def test_rescan_and_schedule_feedback(server):  # noqa: F811
     def broken(route):
         route.fulfill(

@@ -15,6 +15,12 @@ box can use them over the network through SoapyRemote.
 On Windows (docs/windows.md) there is no OpenWebRX+ or acarsdec, so it proposes
 the decoders that run there, on every radio.
 
+A stations file that somebody has changed belongs to them (sdrbox/README.md,
+"Running setup again"). Setup adds the radios it does not know, with their
+stations, and changes what it is asked to; everything else stays, comments
+included. A radio that is not plugged in goes only when its owner says so on
+the terminal. The packaged example is nobody's: there setup starts anew.
+
 Interactive by default (plain questions on the terminal). `--yes` takes the
 default answer to every question, and `--firstboot` is what
 sdrbox-firstboot.service runs at every boot until radios were found. Without
@@ -25,10 +31,13 @@ radios it starts the dashboard, whose "Find radios" button runs it again
 from __future__ import annotations
 
 import argparse
+import contextlib
+import copy
 import difflib
 import os
 import re
 import shutil
+import stat
 import subprocess
 import tempfile
 from collections.abc import Callable
@@ -42,10 +51,18 @@ import yaml
 from . import board as boards
 from . import config as cfg
 from . import regions
-from .inventory import LOCAL_DRIVERS, MAX_EXTRA_DRIVERS, Backend, Device, SoapyBackend
+from .inventory import (
+    LOCAL_DRIVERS,
+    MAX_EXTRA_DRIVERS,
+    Backend,
+    Device,
+    SoapyBackend,
+    local_drivers,
+)
 from .oscompat import WINDOWS
 from .paths import native
 from .units import parse_hz
+from .yamledit import flow, revise
 
 MARKER = native("/etc/sdrbox/.configured")
 # Untouched copy of the packaged stations.yaml; an /etc file that still
@@ -56,6 +73,8 @@ if WINDOWS and os.environ.get("SDRBOX_PRISTINE"):
     PRISTINE = Path(os.environ["SDRBOX_PRISTINE"])
 
 XB200_CONFIRMATION = "# XB-200 confirmed for Classic serial "
+SPYVERTER_HZ = cfg.UPCONVERTERS["spyverter"]
+MAX_FILE = 1 << 20  # bytes of a stations file; a big one has some thousands
 
 Ask = Callable[[str], str]
 
@@ -111,20 +130,47 @@ class Prompter:
         return default
 
 
+@dataclass(frozen=True)
+class Old:
+    """The stations file as it stands. Without `data` setup starts anew: there is
+    no file, or it is the packaged example, whose radios are nobody's."""
+
+    text: str = ""
+    data: dict[str, Any] = field(default_factory=dict)
+    conf: cfg.Config = field(default_factory=lambda: cfg.Config({}, {}))
+
+
 @dataclass
 class Proposal:
     devices: dict[str, dict[str, Any]] = field(default_factory=dict)
     stations: dict[str, dict[str, Any]] = field(default_factory=dict)
     notes: list[str] = field(default_factory=list)
-    # `regions:` and `licence:`, when a country or call was given.
+    # `regions:` and `licence:`, as far as this run writes them.
     place: dict[str, Any] = field(default_factory=dict)
+    old: Old = field(default_factory=Old)
+    # Radios of the file that are plugged in: Device.key -> name.
+    known: dict[str, str] = field(default_factory=dict)
+    # Names of those that have stations already. They get no others.
+    settled: set[str] = field(default_factory=set)
+    # Names of bladeRFs whose XB-200 this run confirms.
+    expanded: list[str] = field(default_factory=list)
 
     def as_dict(self) -> dict[str, Any]:
-        return {"devices": self.devices, "stations": self.stations, **self.place}
+        """What the whole file says."""
+        out = {**self.old.data, **self.place}
+        for key, now in (("devices", self.devices), ("stations", self.stations)):
+            if not self.old.data or now != (out.get(key) or {}):
+                out[key] = now
+        return out
+
+    def needs(self, dev: Device) -> bool:
+        """Whether a radio is new here, or has no stations yet."""
+        return self.known.get(dev.key) not in self.settled
 
     def tuning(self, feature: str, freq: str) -> dict[str, Any]:
         """The frequency of a decoder, and its channels, where the box stands."""
-        here = regions.features(cfg.Config({}, {}, sections=self.place)).get(feature, {})
+        sections = {**self.old.conf.sections, **self.place}
+        here = regions.features(cfg.Config({}, {}, sections=sections)).get(feature, {})
         if "freq" in here:
             freq = f"{here['freq'] / 1e6:.6g}M"
         return {"freq": freq, **here.get("fields", {})}
@@ -151,25 +197,34 @@ def _unique(name: str, used: dict[str, Any]) -> str:
     return out
 
 
-def _match(device: Device, found: list[Device]) -> dict[str, str]:
-    """Match by driver when it is the only one of its kind, else by serial too."""
+def _match(p: Proposal, device: Device, found: list[Device]) -> dict[str, str]:
+    """Match by driver when it is the only one of its kind, else by serial too.
+    One in the file counts as well, also when it is not plugged in now."""
     same = [d for d in found if d.driver == device.driver]
-    if len(same) == 1:
+    filed = [e for e in p.devices.values() if str(e["match"].get("driver")) == device.driver]
+    if len(same) == 1 and not filed:
         return {"driver": device.driver}
     return {"driver": device.driver, "serial": device.serial}
 
 
-def _add_device(p: Proposal, name: str, dev: Device, found: list[Device], **options: str) -> str:
+def _pin(entry: dict[str, Any], serial: str) -> None:
+    """Match one radio by its serial."""
+    if str(entry["match"].get("serial")) != serial:
+        entry["match"] = {**entry["match"], "serial": serial}
+
+
+def _add_device(p: Proposal, name: str, dev: Device, found: list[Device]) -> str:
+    """The radio's name. One that is in the file keeps the name and the settings it has."""
+    if dev.key in p.known:
+        return p.known[dev.key]
     name = _unique(name, p.devices)
-    entry: dict[str, Any] = {"match": _match(dev, found)}
-    if options:
-        entry["options"] = dict(options)
-    p.devices[name] = entry
+    p.devices[name] = {"match": _match(p, dev, found)}
     return name
 
 
 def _add_station(p: Proposal, name: str, **fields: Any) -> None:
-    p.stations[_unique(name, p.stations)] = fields
+    if fields["device"] not in p.settled:
+        p.stations[_unique(name, p.stations)] = fields
 
 
 def _rtl_name(device: Device) -> str:
@@ -194,68 +249,93 @@ def _rtl(
             "`sdrbox rtl-serial set <index> <serial>` (one stick plugged in at a time), "
             "then run `sdrbox setup` again"
         )
+    # Sticks that are in the file keep their jobs, plugged in or not; the new ones get
+    # those that are left.
+    new = [d for d in rtls if p.needs(d)]
+    theirs = {n for n, s in p.old.conf.devices.items() if s.match.get("driver") == "rtlsdr"}
+    theirs &= {st["device"] for st in p.stations.values()}
+    runs = {
+        cfg.decoder_name(str(st.get("decoder") or ""))
+        for st in p.stations.values()
+        if st["device"] in theirs
+    }
+    if not new:
+        return
+    busy = len(theirs)
     # ADS-B gets the V3 (TCXO, bias tee) and ISM/airband the NESDR when both are here.
     rank = {"rtl-v3": 0, "nesdr": 1}
-    rtls = sorted(rtls, key=lambda d: (rank.get(model(d), 2), d.serial))
-    adsb_idx = 0
-    if len(rtls) > 1:
-        adsb_idx = prompter.choose(
-            "Two or more RTL sticks: which one does ADS-B (1090 MHz, around the clock)?",
-            [f"{d.label or d.driver} [{d.serial}]" for d in rtls],
-        )
-    adsb = rtls[adsb_idx]
-    others = [d for i, d in enumerate(rtls) if i != adsb_idx]
-    name = _add_device(p, _rtl_name(adsb), adsb, found)
-    _add_station(p, "adsb", device=name, run="decoder", decoder="readsb", freq="1090M", rate="2.4M")
-    if not others:
+    new.sort(key=lambda d: (rank.get(model(d), 2), d.serial))
+    if not runs & {"readsb", "dump1090"}:
+        idx = 0
+        if len(new) > 1:
+            idx = prompter.choose(
+                "Two or more RTL sticks: which one does ADS-B (1090 MHz, around the clock)?",
+                [f"{d.label or d.driver} [{d.serial}]" for d in new],
+            )
+        adsb = new.pop(idx)
+        name = _add_device(p, _rtl_name(adsb), adsb, found)
         _add_station(
-            p, "ism", device=name, run="decoder", decoder="rtl_433", freq="433.92M", autostart=False
+            p, "adsb", device=name, run="decoder", decoder="readsb", freq="1090M", rate="2.4M"
         )
-        return
-    second = others[0]
-    name = _add_device(p, _rtl_name(second), second, found)
-    _add_station(p, "ism", device=name, run="decoder", decoder="rtl_433", freq="433.92M")
-    if not board.edge:  # an edge node has no OpenWebRX+
-        _add_station(
-            p, "airband", device=name, run="openwebrx", profiles=["airband"], autostart=False
-        )
-    if len(others) > 1 and board.key == "pi3":
+        busy += 1
+        if len(rtls) == 1 and not theirs:
+            _add_station(
+                p, "ism", device=name, run="decoder", decoder="rtl_433", freq="433.92M",
+                autostart=False,
+            )  # fmt: skip
+    jobs = [job for job in ("rtl_433", "direwolf") if job not in runs]
+    if board.key == "pi3":
         # Two decoders already fill a Pi 3's USB 2 link next to Ethernet.
-        for extra in others[1:]:
-            name = _add_device(p, _rtl_name(extra), extra, found)
+        jobs = jobs[: max(0, 2 - busy)]
+        if len(new) > len(jobs):
+            p.notes.append(
+                "Raspberry Pi 3: only two RTL decoders autostart; the other sticks are left "
+                "free (move them to a Pi 4 or the main box)"
+            )
+    for dev in new:
+        name = _add_device(p, _rtl_name(dev), dev, found)
+        job = jobs.pop(0) if jobs else None
+        if job == "rtl_433":
+            _add_station(p, "ism", device=name, run="decoder", decoder=job, freq="433.92M")
+            if not board.edge:  # an edge node has no OpenWebRX+
+                _add_station(
+                    p, "airband", device=name, run="openwebrx", profiles=["airband"],
+                    autostart=False,
+                )  # fmt: skip
+        elif job == "direwolf":
+            # APRS: 144.800 MHz unless the country has its own.
+            _add_station(
+                p, "aprs", device=name, run="decoder", decoder=job, **p.tuning("aprs", "144.8M")
+            )
+        else:
             _add_station(p, f"{name}-free", device=name, run="free")
-        p.notes.append(
-            "Raspberry Pi 3: only two RTL decoders autostart; the other sticks are left "
-            "free (move them to a Pi 4 or the main box)"
-        )
-        return
-    if len(others) > 1:
-        # A third stick listens to APRS (144.800 MHz unless the country has its own).
-        third = others[1]
-        name = _add_device(p, _rtl_name(third), third, found)
-        _add_station(
-            p, "aprs", device=name, run="decoder", decoder="direwolf", **p.tuning("aprs", "144.8M")
-        )
-    for extra in others[2:]:
-        name = _add_device(p, _rtl_name(extra), extra, found)
-        _add_station(p, f"{name}-free", device=name, run="free")
 
 
 def _airspy(
     p: Proposal, dev: Device, found: list[Device], prompter: Prompter, spyverter: bool | None
 ) -> None:
-    if prompter.yes_no(
-        f"Airspy {dev.serial}: is a SpyVerter (HF upconverter) attached?", False, spyverter
-    ):
+    filed = p.known.get(dev.key)
+    lo = p.old.conf.devices[filed].upconverter if filed else 0
+    fitted = lo == SPYVERTER_HZ
+    if spyverter or lo in (0, SPYVERTER_HZ):  # another converter in the file: no question
+        fitted = prompter.yes_no(
+            f"Airspy {dev.serial}: is a SpyVerter (HF upconverter) attached?", fitted, spyverter
+        )
+    name = _add_device(p, "airspy", dev, found)
+    if fitted and lo != SPYVERTER_HZ:
+        p.devices[name]["upconverter"] = "spyverter"
+    elif not fitted and lo == SPYVERTER_HZ:
+        del p.devices[name]["upconverter"]
+    if not p.needs(dev):
+        return
+    if fitted or lo not in (0, SPYVERTER_HZ):
         # The SpyVerter is powered from the Airspy bias tee and shifts HF up by 120 MHz.
         # Only when the user says so: an Airspy without one hears nothing below 24 MHz.
         # OpenWebRX+ powers it (bias tee) and adds the 120 MHz LO on the HF bands only.
-        name = _add_device(p, "airspy", dev, found)
-        p.devices[name]["upconverter"] = "spyverter"
         _add_station(p, "hf", device=name, run="openwebrx", profiles=["all"])
-        p.notes.append("Airspy: HF through the SpyVerter (120 MHz LO on HF bands) and VHF/UHF")
+        if fitted:
+            p.notes.append("Airspy: HF through the SpyVerter (120 MHz LO on HF bands) and VHF/UHF")
     else:
-        name = _add_device(p, "airspy", dev, found)
         _add_station(p, "vhf", device=name, run="openwebrx", profiles=["all"])
         _add_station(
             p, "meteor", device=name, run="recorder", freq="137.9M", rate="2.5M", autostart=False
@@ -317,17 +397,39 @@ def _bladerf(
         old not in (None, "disabled"),
         choice,
     )
-    options = {}
+    name = _add_device(p, "bladerf", dev, found)
     if enabled:
-        options["xb200"] = old if old and old != "disabled" else "auto"
-    elif eligible and old == "disabled" and choice is None:
-        options["xb200"] = "disabled"
-    name = _add_device(p, "bladerf", dev, found, **options)
-    if options:
-        p.devices[name]["match"]["serial"] = dev.serial
-    if not enabled:
-        p.notes.append(f"{dev.key}: no XB-200 requested, using the native tuning range")
+        # A filter in the file that was not confirmed until now counts from here on.
+        filed = p.devices[name].get("options") or {}
+        value = old or cfg.xb200_filter(filed)
+        value = value if value != "disabled" else "auto"
+        _set_xb200(p, name, value, dev.serial)
+        if choice or value != old:  # else it was confirmed before, and stays as it is
+            p.expanded.append(name)
+    else:
+        same = eligible and old == "disabled" and choice is None
+        _set_xb200(p, name, "disabled" if same else None, dev.serial)
+        if p.needs(dev):
+            p.notes.append(f"{dev.key}: no XB-200 requested, using the native tuning range")
     return name, enabled
+
+
+def _set_xb200(p: Proposal, name: str, value: str | None, serial: str) -> None:
+    """Write the option for one Classic, matched by its serial, or take it out."""
+    entry = p.devices[name]
+    options = entry.get("options") or {}
+    if value is None:
+        if "xb200" in options:
+            if cfg.xb200_filter(options) != "disabled":
+                p.notes.append(f"{name}: xb200 taken out, no XB-200 was confirmed")
+            options = {k: v for k, v in options.items() if k != "xb200"}
+            entry["options"] = options
+            if not options:
+                del entry["options"]
+        return
+    if "xb200" not in options or cfg.xb200_filter(options) != value:
+        entry["options"] = {**options, "xb200": value}
+    _pin(entry, serial)
 
 
 # What runs on Windows, in the order of who gets which first: the station's
@@ -361,7 +463,8 @@ def _propose_windows(
 ) -> None:
     # An RTL-SDR costs the PC least, so the station that always runs goes there.
     for dev in sorted(found, key=lambda d: d.driver != "rtlsdr"):
-        kind, first = model(dev), not any("autostart" not in s for s in p.stations.values())
+        kind = model(dev)
+        first = not any(s.get("autostart", True) for s in p.stations.values())
         if dev.driver == "rtlsdr":
             _windows(p, _add_device(p, _rtl_name(dev), dev, found), first=first)
         elif kind == "airspy":
@@ -373,19 +476,22 @@ def _propose_windows(
             name = _add_device(p, "hackrf", dev, found)
             _windows(p, name, first=first)
         else:
-            name = _add_device(p, dev.driver, dev, found)
-            _add_station(p, f"{name}-free", device=name, run="free")
-            p.notes.append(f"{dev.key}: not a radio sdrbox knows; left free")
+            _left_free(p, dev, found)
 
 
-def _check_xb200(conf: cfg.Config, out) -> None:
-    """Verify only the serial explicitly selected for expansion. Never change J62."""
+def _left_free(p: Proposal, dev: Device, found: list[Device]) -> None:
+    if p.needs(dev):
+        name = _add_device(p, dev.driver, dev, found)
+        _add_station(p, f"{name}-free", device=name, run="free")
+        p.notes.append(f"{dev.key}: not a radio sdrbox knows; left free")
+
+
+def _check_xb200(conf: cfg.Config, names: list[str], out) -> None:
+    """Verify only the serials selected for expansion. Never change J62."""
     from . import firmware, firmware_bladerf
 
-    for spec in conf.devices.values():
-        if spec.match.get("driver") != "bladerf" or cfg.xb200_filter(spec.options) == "disabled":
-            continue
-        serial = spec.match["serial"]
+    for name in names:
+        serial = conf.devices[name].match["serial"]
         if not re.fullmatch("[0-9a-fA-F]{8,32}", serial):
             raise cfg.ConfigError("cannot verify bladeRF serial, use the full hexadecimal serial")
         argv = [firmware_bladerf.CLI, *firmware_bladerf.device_arg(serial)]
@@ -405,10 +511,16 @@ def _check_xb200(conf: cfg.Config, out) -> None:
             out.write("J62 is unavailable. Only your confirmed setup identifies the XB-200.\n")
 
 
-def _edge_shared(p: Proposal, dev: Device, found: list[Device], board: boards.Board) -> None:
+def _edge_shared(
+    p: Proposal, dev: Device, found: list[Device], board: boards.Board, xb200: bool | None
+) -> None:
     """On an edge node a wideband radio stays free, lent to the main box by SoapyRemote."""
     kind = model(dev)
     name = _add_device(p, kind, dev, found)
+    if xb200 is False:
+        _set_xb200(p, name, None, dev.serial)
+    if not p.needs(dev):
+        return
     _add_station(p, f"{name}-shared", device=name, run="free")
     cap = board.cap(dev.driver)
     limit = f" at up to {boards.msps(cap)}" if cap else ""
@@ -429,8 +541,10 @@ def propose(
     xb200_serial: str | None = None,
     previous: cfg.Config | None = None,
     windows: bool | None = None,
-    place: dict[str, Any] | None = None,
+    start: Proposal | None = None,
 ) -> Proposal:
+    """Stations for the radios found. `start` holds what the file says already
+    (keep()), `previous` its settings with only the XB-200s that were confirmed."""
     blades = [d for d in found if d.driver == "bladerf"]
     if board.edge and (xb200 or xb200_serial is not None):
         raise cfg.ConfigError("configure XB-200 on a full profile, edge radios are shared")
@@ -439,7 +553,7 @@ def propose(
             raise cfg.ConfigError("--xb200-serial needs one matching bladeRF and no --no-xb200")
     elif xb200 and len(blades) != 1:
         raise cfg.ConfigError("select a single Classic with --xb200-serial SERIAL")
-    p = Proposal(place=place or {})
+    p = start or Proposal()
 
     def choice_for(dev: Device) -> bool | None:
         if xb200_serial is not None:
@@ -453,14 +567,14 @@ def propose(
     for dev in found:
         kind = model(dev)
         if board.edge and kind in ("airspy", "bladerf", "hackrf"):
-            _edge_shared(p, dev, found, board)
+            _edge_shared(p, dev, found, board, xb200)
         elif kind == "airspy":
             _airspy(p, dev, found, prompter, spyverter)
         elif kind == "bladerf":
             name, low = _bladerf(p, dev, found, prompter, choice_for(dev), previous)
             station = "vhf-uhf" if low else "uhf"
             _add_station(p, station, device=name, run="openwebrx", profiles=["all"])
-        elif kind == "hackrf":
+        elif kind == "hackrf" and p.needs(dev):
             name = _add_device(p, "hackrf", dev, found)
             _add_station(p, "explore", device=name, run="free")
             if not board.edge:
@@ -474,14 +588,8 @@ def propose(
                 "SDR++ and the PortaPack"
             )
         elif kind == "unknown":
-            name = _add_device(p, dev.driver, dev, found)
-            _add_station(p, f"{name}-free", device=name, run="free")
-            p.notes.append(f"{dev.key}: not a radio sdrbox knows; left free")
+            _left_free(p, dev, found)
     return p
-
-
-def _flow(value: Any) -> str:
-    return yaml.safe_dump(value, default_flow_style=True, sort_keys=False, width=10**6).strip()
 
 
 def render(p: Proposal) -> str:
@@ -497,51 +605,327 @@ def render(p: Proposal) -> str:
             lines.append(XB200_CONFIRMATION + entry["match"]["serial"])
     lines.extend(["", "devices:"])
     width = max((len(n) for n in [*p.devices, *p.stations]), default=0) + 1
-    lines += [f"  {(n + ':').ljust(width)} {_flow(v)}" for n, v in p.devices.items()]
+    lines += [f"  {(n + ':').ljust(width)} {flow(v)}" for n, v in p.devices.items()]
     lines += ["", "stations:"]
-    lines += [f"  {(n + ':').ljust(width)} {_flow(v)}" for n, v in p.stations.items()]
+    lines += [f"  {(n + ':').ljust(width)} {flow(v)}" for n, v in p.stations.items()]
     if p.place:
         lines += ["", "# Where the box listens, and whose licence counts (docs/regions.md)."]
-        lines += [f"{k}: {_flow(v)}" for k, v in p.place.items()]
+        lines += [f"{k}: {flow(v)}" for k, v in p.place.items()]
     return "\n".join(lines) + "\n"
 
 
-def _body(text: str) -> list[str]:
-    """Ignore timestamps, but persist a new confirmation even on identical YAML."""
-    return [
-        ln
-        for ln in text.splitlines(keepends=True)
-        if not ln.startswith("#") or ln.startswith(XB200_CONFIRMATION)
-    ]
+# -- a stations file that is there already ----------------------------------------
 
 
-def _previous_setup(text: str, unattended: bool) -> cfg.Config:
-    """An old wizard could set auto on every board, including serial-pinned entries."""
-    conf = cfg.parse(yaml.safe_load(text) or {})
+def read_old(path: Path, pristine: Path) -> Old:
+    """What the file says. ConfigError when it is wrong: setup adds to a file it
+    can read, and never writes over one it cannot."""
+    if not path.exists():
+        return Old()
+    try:
+        if path.stat().st_size > MAX_FILE:
+            raise ValueError(f"larger than {MAX_FILE >> 10} KiB")
+        text = path.read_text()
+        if not _edited_by_admin(path, pristine):
+            return Old(text)
+        data = yaml.safe_load(text) or {}
+        return Old(text, data, replace(_checked(data), source=path))
+    except (ValueError, yaml.YAMLError) as exc:
+        raise cfg.ConfigError(
+            f"{path}: {exc}\nCorrect it first (sdrbox check), or move it away to start anew."
+        ) from None
+
+
+def _checked(data: dict[str, Any]) -> cfg.Config:
+    """The configuration, with its schedules: they name stations too."""
+    from .scheduler import parse_schedules
+
+    conf = cfg.parse(data)
+    try:
+        parse_schedules(cfg.with_location(conf))
+    except ValueError as exc:
+        raise cfg.ConfigError(f"schedules: {exc}") from None
+    return conf
+
+
+def _names(kind: str, names: list[Any]) -> str:
+    return f"{kind}{'' if len(names) == 1 else 's'} {', '.join(map(str, names))}"
+
+
+def _stations_of(p: Proposal, name: str) -> list[str]:
+    return [n for n, st in p.stations.items() if st["device"] == name]
+
+
+def _elsewhere(spec: cfg.DeviceSpec) -> bool:
+    """A radio of an edge node in `remotes:`. Setup looks at this box alone."""
+    return bool(spec.match.get("node") or spec.match.get("remote"))
+
+
+def keep(
+    p: Proposal, old: Old, found: list[Device], prompter: Prompter, new_stations: bool = False
+) -> None:
+    """Start from the file: its radios and stations, and which of them are plugged in.
+
+    A radio that is not plugged in stays with its stations, unless the owner
+    says on the terminal that it is gone. `new_stations` leaves the stations of
+    the others out, so that propose() makes them anew."""
+    p.old = old
+    p.devices = {n: copy.deepcopy(e) for n, e in (old.data.get("devices") or {}).items()}
+    p.stations = {n: copy.deepcopy(e) for n, e in (old.data.get("stations") or {}).items()}
+    absent = _bind(p, found, prompter)
+    for name in absent:
+        jobs = _stations_of(p, name)
+        its = f"its {_names('station', jobs)}" if jobs else ""
+        radio = f"{name} ({' '.join(old.conf.devices[name].match.values())})"
+        if not prompter.yes_no(f"{radio} is not plugged in. Keep it{its and f' and {its}'}?", True):
+            rest = replace(p, devices={n: e for n, e in p.devices.items() if n != name})
+            rest.stations = {n: e for n, e in p.stations.items() if n not in jobs}
+            try:
+                _checked(rest.as_dict())
+            except cfg.ConfigError as exc:
+                prompter.out.write(f"It stays, because something else needs it: {exc}\n")
+            else:
+                p.devices, p.stations = rest.devices, rest.stations
+                continue
+        p.notes.append(
+            f"WARNING: {radio} is not plugged in. It stays in the file{its and f', with {its}'}"
+        )
+        if old.conf.devices[name].options.get("xb200") == "auto" and name in _unconfirmed(old):
+            p.notes.append(f"{name}: nobody confirmed its XB-200 yet; run setup with it plugged in")
+    here = set(p.known.values())
+    if new_stations:
+        anew = here - p.settled
+        p.stations = {n: st for n, st in p.stations.items() if st["device"] not in anew}
+    p.settled |= {name for name in here if _stations_of(p, name)}
+
+
+def _bind(p: Proposal, found: list[Device], prompter: Prompter) -> list[str]:
+    """Which radio of the file each radio found is; the names of those that are not here.
+
+    An entry that fits several radios, or two that say the same (sticks as
+    they are sold share a serial, `sdrbox rtl-serial` changes it), gets the serial
+    of the radio it means."""
+    specs = {n: s for n, s in p.old.conf.devices.items() if not _elsewhere(s)}
+    keys = [d.key for d in found]
+    free = [d for d in found if keys.count(d.key) == 1]
+    twins = {n for n, s in specs.items() if sum(s.match == o.match for o in specs.values()) > 1}
+    absent = []
+
+    def take(name: str, dev: Device) -> None:
+        free.remove(dev)
+        p.known[dev.key] = name
+
+    def kin(name: str) -> list[Device]:
+        """The radios an entry may mean: those that fit, or for one of two that say
+        the same any of its kind."""
+        spec = specs[name]
+        if name in twins:
+            return [d for d in free if d.driver == spec.match.get("driver")]
+        return [d for d in free if spec.matches(d)]
+
+    def named_after(name: str, dev: Device) -> bool:
+        return _rtl_name(dev) == re.sub(r"-\d+$", "", str(name))
+
+    def order(name: str) -> int:
+        """What says most about its radio first: a serial, and of two that say the
+        same the one named after a stick that is here."""
+        if name in twins:
+            return 1 if any(named_after(name, d) for d in others) else 2
+        return 0 if specs[name].match.get("serial") else 3
+
+    claimed = {str(s.match.get("serial")) for n, s in specs.items() if n not in twins}
+    others = [d for d in free if d.serial not in claimed]
+    for name in sorted(specs, key=order):
+        fits = [d for d in found if specs[name].matches(d)]
+        same = {d.key for d in fits if keys.count(d.key) > 1}
+        if same:  # one serial on several sticks: nothing tells them apart
+            p.known.update(dict.fromkeys(same, name))
+            p.settled.add(name)
+            continue
+        may = kin(name)
+        if not may:
+            absent.append(name)
+            continue
+        dev = may[0]
+        if len(may) > 1:
+            like = [i for i, d in enumerate(may) if named_after(name, d)]
+            dev = may[
+                prompter.choose(
+                    f"Which radio is {name} of the stations file?",
+                    [f"{d.label or d.driver} [{d.serial}]" for d in may],
+                    like[0] if like else 0,
+                )
+            ]
+        take(name, dev)
+        if (name in twins or len(fits) > 1) and specs[name].match.get("serial") != dev.serial:
+            _pin(p.devices[name], dev.serial)
+            p.notes.append(f"{name}: now matched by serial {dev.serial}")
+    for dev in list(free):
+        gone = [n for n in absent if specs[n].match.get("driver") == dev.driver]
+        if gone:
+            pick = prompter.choose(
+                f"{dev.label or dev.driver} [{dev.serial}] is not in the stations file. Is it",
+                [
+                    "an additional radio",
+                    *(f"in place of {n}, which is not plugged in" for n in gone),
+                ],
+            )
+            if pick:
+                name = gone[pick - 1]
+                absent.remove(name)
+                take(name, dev)
+                _pin(p.devices[name], dev.serial)
+                if specs[name].ppm:
+                    p.notes.append(f"{name}: ppm {specs[name].ppm:g} is of the radio before; "
+                                   "measure it again")  # fmt: skip
+    return absent
+
+
+def _unconfirmed(old: Old) -> set[str]:
+    """Radios with `xb200: auto` and no word that somebody confirmed it. An old
+    wizard could set auto on every board, also on those matched by serial."""
     confirmed = {
-        ln.removeprefix(XB200_CONFIRMATION)
-        for ln in text.splitlines()
+        ln.removeprefix(XB200_CONFIRMATION).strip()
+        for ln in old.text.splitlines()
         if ln.startswith(XB200_CONFIRMATION)
     }
-    devices = dict(conf.devices)
-    for name, spec in conf.devices.items():
-        if spec.options.get("xb200") != "auto" or spec.match.get("serial") in confirmed:
+    return {
+        name
+        for name, spec in old.conf.devices.items()
+        if spec.options.get("xb200") == "auto" and spec.match.get("serial") not in confirmed
+    }
+
+
+def _confirmed(p: Proposal, unattended: bool) -> cfg.Config:
+    """The file's settings with only the XB-200s that count as confirmed. Without
+    anybody to ask, one in doubt on a radio that is plugged in stops the setup."""
+    devices = dict(p.old.conf.devices)
+    doubt = _unconfirmed(p.old)
+    for name in p.known.values():
+        spec = devices[name]
+        if cfg.xb200_filter(spec.options) == "disabled":
             continue
-        if unattended:
+        if unattended and (name in doubt or not spec.match.get("serial")):
             raise cfg.ConfigError(
                 f"unconfirmed XB-200 for {name}, select --xb200-serial SERIAL or --no-xb200"
             )
-        # Interactive and explicitly targeted runs must opt in again for this board.
-        devices[name] = replace(
-            spec, options={k: v for k, v in spec.options.items() if k != "xb200"}
-        )
-    return replace(conf, devices=devices)
+        if name in doubt:
+            # Interactive and explicitly targeted runs must opt in again for this board.
+            options = {k: v for k, v in spec.options.items() if k != "xb200"}
+            devices[name] = replace(spec, options=options)
+    return replace(p.old.conf, devices=devices)
+
+
+def merged(p: Proposal) -> tuple[str, bool]:
+    """The file with the changes, and whether its comments could stay."""
+    from . import editor
+
+    data = p.as_dict()
+    text = revise(p.old.text, data)
+    kept = text is not None
+    if text is None:
+        text = editor.render(data, "by `sdrbox setup`")
+    doubt = _unconfirmed(p.old)
+    conf = cfg.parse(data)
+    auto = {
+        spec.match.get("serial", ""): name in p.expanded or name not in doubt
+        for name, spec in conf.devices.items()
+        if spec.options.get("xb200") == "auto"
+    }
+    want = [XB200_CONFIRMATION + serial for serial, sure in auto.items() if sure]
+    lines = [
+        ln
+        for ln in text.splitlines(keepends=True)
+        if not ln.startswith(XB200_CONFIRMATION) or ln.rstrip() in want
+    ]
+    new = [f"{ln}\n" for ln in want if not any(old.rstrip() == ln for old in lines)]
+    top = next((i for i, ln in enumerate(lines) if not ln.startswith("#")), len(lines))
+    return "".join([*lines[:top], *new, *lines[top:]]), kept
+
+
+def _say_what_changes(was: dict[str, Any], now: dict[str, Any], out) -> None:
+    came, changed, gone = [], [], []
+    for section, kind in (("devices", "radio"), ("stations", "station")):
+        a, b = was.get(section) or {}, now.get(section) or {}
+        for said, names in (
+            (came, [n for n in b if n not in a]),
+            (changed, [n for n in b if n in a and a[n] != b[n]]),
+            (gone, [n for n in a if n not in b]),
+        ):
+            if names:
+                said.append(_names(kind, names))
+    for key in now:
+        if key not in ("devices", "stations") and now[key] != was.get(key):
+            (changed if key in was else came).append(f"{key}:")
+    for word, said in (("New", came), ("Changed", changed), ("Goes", gone)):
+        if said:
+            out.write(f"{word}: {', '.join(said)}\n")
+    out.write("Everything else stays as it is.\n")
+
+
+# -- where the box stands ----------------------------------------------------------
+
+
+def _suggested(p: Proposal, out) -> list[tuple[str, str]]:
+    """Regions for the saved position, with the reason for each."""
+    from .invent import PanelError
+    from .location import LocationError, standing
+
+    try:
+        here = standing(p.old.conf)
+        return regions.near(*here) if here else []
+    except (LocationError, PanelError, cfg.ConfigError) as exc:
+        out.write(f"note: no regions suggested from the saved position: {exc}\n")
+        return []
+
+
+def locate(p: Proposal, said: dict[str, Any], call: str, prompter: Prompter) -> None:
+    """`licence:` and `regions:`: what the command line says, and what the saved
+    position suggests. A list in the file is its owner's. Setup only offers to add to it."""
+    out = prompter.out
+    if licence := said.get("licence"):
+        now = p.old.data.get("licence")
+        now = now if isinstance(now, dict) else {}
+        call_now = str(now.get("callsign") or "").upper()
+        if (regions.country_code(now.get("country")), licence.get("callsign", call_now)) != (
+            licence["country"],
+            call_now,
+        ):
+            p.place["licence"] = {**now, **licence}
+    mine = p.old.data.get("regions")
+    listed = "regions" in p.old.data
+    have = [mine] if isinstance(mine, str) else mine or []
+    if not isinstance(have, list):
+        return  # `sdrbox check` says what is wrong with it
+    codes = [regions.country_code(c) for c in have]
+    by_call = regions.names_a_place(call)
+    named = said.get("regions", [])
+    near = _suggested(p, out)
+    if by_call and near and near[0][0] not in named:
+        out.write(f"note: {call} says another country than the saved position; "
+                  "set the position again\n")  # fmt: skip
+        near = []
+    first = [c for c in named if c not in codes] if by_call or not (listed or near) else []
+    more = [(code, why) for code, why in near if code not in codes and code not in first]
+    if first:
+        out.write(f"Regions to receive in: {first[0]}, from {call or 'the country'}\n")
+    if more:
+        out.write("Regions to receive in, from the saved position (docs/regions.md):\n")
+        out.write("".join(f"  {code:<5} {why}\n" for code, why in more))
+        names = ", ".join(code for code, _why in more)
+        ask = f"Add {names} to regions: [{', '.join(codes)}]?" if listed else f"Receive in {names}?"
+        if not prompter.yes_no(ask, not listed):
+            more = []
+            first = first or ([] if listed else named)
+    if first or more:
+        p.place["regions"] = [*first, *have, *(code for code, _why in more)]
 
 
 def write_with_backup(path: Path, text: str, out) -> Path | None:
     path.parent.mkdir(parents=True, exist_ok=True)
-    backup = None
+    backup = was = None
     if path.exists():
+        was = path.stat()
         backup = path.with_name(f"{path.name}.{datetime.now():%Y%m%d-%H%M%S}.bak")
         shutil.copy2(path, backup)
         out.write(f"Backup: {backup}\n")
@@ -549,7 +933,10 @@ def write_with_backup(path: Path, text: str, out) -> Path | None:
     try:
         with os.fdopen(fd, "w") as fh:
             fh.write(text)
-        os.chmod(tmp, 0o644)
+        if was and hasattr(os, "chown"):  # its group may be allowed to write it (--allow-edit)
+            with contextlib.suppress(PermissionError):
+                os.chown(tmp, was.st_uid, was.st_gid)
+        os.chmod(tmp, stat.S_IMODE(was.st_mode) if was else 0o644)
         os.replace(tmp, path)
     except BaseException:
         Path(tmp).unlink(missing_ok=True)
@@ -595,6 +982,64 @@ def _start_without_radios(out, runner) -> None:
         out.write("Started the dashboard: plug radios in and press Find radios there.\n")
 
 
+def _new_file(
+    args,
+    old: Old,
+    found: list[Device],
+    prompter: Prompter,
+    board: boards.Board,
+    said: dict[str, Any],
+    call: str,
+) -> tuple[Proposal, str, cfg.Config]:
+    """What setup proposes, as text and as the configuration it means."""
+    out = prompter.out
+    p = Proposal(old=old)
+    locate(p, said, call, prompter)
+    serial = getattr(args, "xb200_serial", None)
+    previous = None
+    if old.data:
+        keep(p, old, found, prompter, getattr(args, "new_stations", False))
+        if args.xb200 is not False and not board.edge:
+            previous = _confirmed(p, args.yes and args.xb200 is None and not serial)
+        if p.settled:
+            out.write(f"In the file already, with stations: {', '.join(sorted(p.settled))}\n")
+    propose(
+        found,
+        prompter,
+        spyverter=args.spyverter,
+        xb200=args.xb200,
+        board=board,
+        xb200_serial=serial,
+        previous=previous,
+        start=p,
+    )
+    if not old.data:
+        text = render(p)
+        out.write("\nProposed stations file:\n\n" + text + "\n")
+    else:
+        text, kept = merged(p)
+        if not kept:
+            p.notes.append("this layout cannot be changed in place: the file is written "
+                           "anew, and only the backup has its comments")  # fmt: skip
+        if p.settled and getattr(args, "profile", "auto") != "auto":
+            p.notes.append("--profile counts for the radios that get stations now; "
+                           "--new-stations makes those of the others anew")  # fmt: skip
+    conf = _checked(yaml.safe_load(text))
+    for name, r in cfg.resolve(conf, found).items():
+        if r.device is None and (r.problem != "not plugged in" or not old.data):
+            p.notes.append(f"device {name!r}: {r.problem}")
+    p.notes += regions.licence_notes(conf)
+    before, now = regions.aprs_hz(old.conf), regions.aprs_hz(conf)
+    if p.place and before != now:
+        stay = [
+            n for n, st in conf.stations.items() if st.decoder == "direwolf" and st.freq == before
+        ]
+        if stay := [n for n in stay if n in old.conf.stations]:
+            p.notes.append(f"APRS is on {now / 1e6:.3f} MHz here; {_names('station', stay)} stays "
+                           f"on {before / 1e6:.3f} MHz until you change it")  # fmt: skip
+    return p, text, conf
+
+
 def run_setup(
     args, out, ask: Ask | None = None, runner=subprocess.run, backend: Backend | None = None
 ) -> int:
@@ -607,20 +1052,26 @@ def run_setup(
         out.write(f"Already configured ({marker} exists); nothing to do.\n")
         return 0
 
-    call, country = getattr(args, "callsign", None), getattr(args, "country", None)
+    call, country = getattr(args, "callsign", None) or "", getattr(args, "country", None) or ""
+    keeps = firstboot and _edited_by_admin(path, Path(args.pristine))
     try:
-        place = regions.suggest(call or "", country or "") if call or country else {}
-    except cfg.ConfigError as exc:
+        said = regions.suggest(call, country) if call or country else {}
+        old = Old() if keeps else read_old(path, Path(args.pristine))
+    except (cfg.ConfigError, OSError) as exc:
         out.write(f"error: {exc}\n")
         return 2
-    extras = getattr(args, "extra_driver", ())
-    if len(extras) > MAX_EXTRA_DRIVERS:
+    # Radios in the file count too: without its driver one would seem to be gone.
+    extras = {*getattr(args, "extra_driver", ()), *local_drivers(old.conf.devices.values())}
+    extras = sorted(extras.difference(LOCAL_DRIVERS))
+    if (
+        len(getattr(args, "extra_driver", ())) > MAX_EXTRA_DRIVERS
+        or len(extras) > MAX_EXTRA_DRIVERS
+    ):
         out.write(f"Specify at most {MAX_EXTRA_DRIVERS} extra drivers.\n")
         return 2
     backend = backend or make_backend(args.simulate)
     if isinstance(backend, SoapyBackend):
-        drivers = tuple(dict.fromkeys((*LOCAL_DRIVERS, *extras)))
-        found = backend.enumerate(local_drivers=drivers)
+        found = backend.enumerate(local_drivers=(*LOCAL_DRIVERS, *extras))
     else:
         found = backend.enumerate()
     if not found:
@@ -637,69 +1088,35 @@ def run_setup(
     for d in found:
         out.write(f"  {d.key:<40} {d.label}\n")
 
-    if firstboot and _edited_by_admin(path, Path(args.pristine)):
+    if keeps:
         out.write(f"{path} was edited by hand; keeping it.\n")
     else:
         prompter = Prompter(out, ask, assume_yes=args.yes or firstboot)
         board = _board(getattr(args, "profile", "auto"))
         if board.edge:
             out.write(f"Edge-node profile for this {board.model} ({board.advice}).\n")
-        old = path.read_text() if path.exists() else ""
         try:
-            previous = None
-            if old and not firstboot and args.xb200 is not False:
-                unattended = (
-                    args.yes and args.xb200 is None and not getattr(args, "xb200_serial", None)
-                )
-                previous = _previous_setup(old, unattended)
-                if unattended:
-                    for spec in previous.devices.values():
-                        if cfg.xb200_filter(spec.options) == "disabled":
-                            continue
-                        if board.edge or not any(
-                            device.driver == "bladerf"
-                            and spec.match.get("serial")
-                            and spec.matches(device)
-                            for device in found
-                        ):
-                            raise cfg.ConfigError(
-                                f"cannot confirm XB-200 for {spec.name}, select --xb200-serial "
-                                "SERIAL or --no-xb200"
-                            )
-            proposal = propose(
-                found,
-                prompter,
-                spyverter=args.spyverter,
-                xb200=args.xb200,
-                board=board,
-                xb200_serial=getattr(args, "xb200_serial", None),
-                previous=previous,
-                place=place,
-            )
-            text = render(proposal)
-            conf = cfg.parse(yaml.safe_load(text))
+            p, text, conf = _new_file(args, old, found, prompter, board, said, call)
             if not args.simulate:
-                _check_xb200(conf, out)
+                _check_xb200(conf, p.expanded, out)
         except (cfg.ConfigError, yaml.YAMLError) as exc:
-            out.write(f"error: proposed file is invalid or unsafe: {exc}\n")
+            out.write(f"error: proposed file is invalid or unsafe: {exc}\nNothing written.\n")
             return 2
-        for name, r in cfg.resolve(conf, found).items():
-            if r.device is None:
-                proposal.notes.append(f"device {name!r}: {r.problem}")
-        out.write("\nProposed stations file:\n\n" + text + "\n")
-        for note in proposal.notes:
-            out.write(f"note: {note}\n")
-        if old and _body(old) == _body(text):
+        for note in p.notes:
+            out.write(f"note: {note}\n" if not note.startswith("WARNING") else f"{note}\n")
+        if old.text == text:
             out.write(f"{path} already says this; nothing to write.\n")
         else:
-            if old:
+            if old.text:
                 diff = difflib.unified_diff(
-                    old.splitlines(keepends=True),
+                    old.text.splitlines(keepends=True),
                     text.splitlines(keepends=True),
                     fromfile=str(path),
                     tofile=f"{path} (proposed)",
                 )
                 out.write("\nChanges:\n" + "".join(diff) + "\n")
+            if old.data:
+                _say_what_changes(old.data, p.as_dict(), out)
             if args.dry_run:
                 out.write("Dry run: nothing written.\n")
                 return 0
@@ -758,6 +1175,12 @@ def add_commands(sub) -> None:
     )
     p.add_argument("-y", "--yes", action="store_true", help="take every default, ask nothing")
     p.add_argument("--dry-run", action="store_true", help="show the proposal, write nothing")
+    p.add_argument(
+        "--new-stations",
+        action="store_true",
+        help="make the stations of every radio that is plugged in anew (default: those in the "
+        "file stay)",
+    )
     p.add_argument(
         "--spyverter",
         action=argparse.BooleanOptionalAction,

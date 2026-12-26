@@ -107,7 +107,9 @@ stations for the decoders that run on Windows: sensors (rtl_433 on 433.92 MHz),
 aircraft (1090 MHz), ships (AIS-catcher) and APRS (Dire Wolf); a bladeRF without
 an XB-200 only the first two, because it starts at 300 MHz. The sensors run on the first radio, the
 others wait for **Start**. Change them on the dashboard, in
-`etc\sdrbox\stations.yaml`, or run `sdrbox setup` again.
+`etc\sdrbox\stations.yaml`. After plugging in another radio run `sdrbox setup`
+again: it adds that one and
+[keeps what you wrote](../sdrbox/README.md#running-setup-again).
 
 ## Where files go
 

@@ -621,7 +621,7 @@ class FeaturesExtension(Extension):
         def features():
             return menu(self.manager)
 
-        @app.post("/api/devices/{device}/features/{feature}/start")
+        @app.post("/api/devices/{device:path}/features/{feature}/start")
         def start_feature(device: str, feature: str):
             f = next((x for x in features_for(self.manager.config) if x.id == feature), None)
             if f is not None and f.run == "free" and feature != "explore":

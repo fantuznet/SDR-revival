@@ -46,7 +46,8 @@ sdrbox devices                       # every serial listed once
 ```
 
 Then match each device by serial in `/etc/sdrbox/stations.yaml`, or run
-`sudo sdrbox setup` again.
+`sudo sdrbox setup` again: it writes the new serials and
+[keeps the rest](../sdrbox/README.md#running-setup-again).
 
 ## bladeRF: FPGA not loaded
 

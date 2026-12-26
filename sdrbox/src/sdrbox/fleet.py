@@ -1201,10 +1201,14 @@ class FleetExtension(Extension):
         def fleet():
             return self.fleet.page()
 
-        @app.post("/api/fleet/boxes/{name}/stations/{station}/{verb}")
+        @app.post("/api/fleet/boxes/{name:path}/stations/{station:path}/{verb}")
         def act(name: str, station: str, verb: str):
             if verb not in ("start", "stop"):
                 raise HTTPException(404, "start or stop")
+            if "/" in station:  # not among the addresses a key opens (fleetnode.ACTION_RE)
+                raise HTTPException(
+                    409, f"{station!r} has a slash in its name: use that box's own dashboard"
+                )
             status, problem = self.fleet.act(name, station, verb)
             if status != 200:
                 raise HTTPException(status, problem)

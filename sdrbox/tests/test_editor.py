@@ -40,6 +40,38 @@ def test_change_frequency_keeps_order_and_backs_up(sf):
     assert cfg.load(sf.path).stations["ism"].freq == 868_300_000
 
 
+def test_a_change_keeps_the_comments_and_the_layout(sf):
+    """All of the file but the changed value, also what `sdrbox setup` noted in it."""
+    text = "# XB-200 confirmed for Classic serial 0123\n" + sf.path.read_text()
+    sf.path.write_text(text)
+    ism = {"device": "nesdr", "run": "decoder", "decoder": "rtl_433", "freq": "868.3M"}
+    sf.upsert("ism", ism)
+    was = "  ism:     {device: nesdr, run: decoder, decoder: rtl_433, freq: 433.92M}\n"
+    assert was in text
+    text = text.replace(was, was.replace("433.92M", "868.3M"))
+    assert sf.path.read_text() == text
+    sf.upsert("sensors", ism, rename_from="ism")
+    text = text.replace("  ism:     {device", "  sensors:     {device")
+    assert sf.path.read_text() == text
+    sf.set_location(46.2, 6.14)
+    old = "location: {lat: 47.37, lon: 8.54, alt: 410}"
+    text = text.replace(old, "location: {lat: 46.2, lon: 6.14, alt: 410}")
+    assert sf.path.read_text() == text
+
+
+def test_a_shared_anchor_is_written_anew(sf):
+    """Changing `a` in place would change `b` as well."""
+    data = {"devices": {"r": {"match": {"driver": "rtlsdr"}}}}
+    sf.path.write_text(
+        yaml.safe_dump(data) + "stations:\n"
+        "  a: &a {device: r, run: free}  # mine\n"
+        "  b: {<<: *a, autostart: false}\n"
+    )
+    saved = sf.upsert("a", {"device": "r", "run": "recorder", "freq": "145M"})
+    assert sf.raw()["stations"]["b"] == {"device": "r", "run": "free", "autostart": False}
+    assert "# mine" not in sf.path.read_text() and "# mine" in saved.backup.read_text()
+
+
 def test_invalid_change_writes_nothing(sf):
     text = sf.path.read_text()
     with pytest.raises(EditError, match="needs 'freq'"):
