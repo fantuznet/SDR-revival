@@ -92,7 +92,14 @@ STATIONS = {
         "roof/watch": {"device": "roof/rtl", "run": "free", "autostart": False},
         "roof/old": {"device": "roof/rtl", "run": "free", "autostart": False},
     },
-    "schedules": {"day/one": {"station": "roof/watch", "at": "07:00", "duration": "5m"}},
+    # Half a day from now: at its hour the schedule would take the radio by itself.
+    "schedules": {
+        "day/one": {
+            "station": "roof/watch",
+            "at": time.strftime("%H:%M", time.localtime(time.time() + 43200)),
+            "duration": "5m",
+        }
+    },
 }
 
 
