@@ -129,7 +129,7 @@
             <option value="overpass">Overpass JSON (for a box that is never online)</option>
             <option value="measurements">Measured points CSV (lat,lon,freq_mhz,floor_db)</option>
             <option value="ofcom">UK: Ofcom TxParams CSV (VHF or DAB) or TV spreadsheet</option>
-            <option value="agcom">Italy: AGCOM register export, saved as CSV</option>
+            <option value="agcom">Italy: AGCOM register export, saved as CSV or .xlsx</option>
             <option value="fcc">US: FCC FM or TV Query, saved as text</option>
           </select>
           <input type="file" id="rm-import-file" aria-label="File to import" accept=".csv,.json,.txt,.gz,.xlsx,text/csv,application/json,application/gzip">

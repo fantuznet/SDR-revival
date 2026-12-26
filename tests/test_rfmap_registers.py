@@ -316,6 +316,22 @@ def test_british_tv_comes_from_a_spreadsheet(tmp_path):
     assert imported(tmp_path, "newer.xlsx", book)["total"] == 3
 
 
+def test_all_the_columns_that_ofcom_describes(tmp_path):
+    """The names that Ofcom's page lists for its spreadsheet of October 2024. Its own
+    layout was not seen. The first row names a region like a column: Channel Islands."""
+    head = ["ITV Region", "ITV Regional News Service", "BBC Region", "Transmitter Group",
+            "Site Number", "Site Name", "Alternative Form", "GBNGR", "GBNGRX", "GBNGRY", "IrishGR",
+            "IrishGRX", "IrishGRY", "Site Height", "Average Antenna Height", "Channel", "Offset",
+            "ERP (kW)", "Aerial Group", "Polarisation"]  # fmt: skip
+    rows = [["Channel Islands", "Channel TV", "South West", "Group ERP", "101.00", name, "", "TG514131",
+             651410, 313177, "", "", "", 10, 50, channel, "+", erp, "K", "H"]
+            for name, channel, erp in (("Water Tower", 41, 20), ("Water Tower", 44, 10))]  # fmt: skip
+    assert imported(tmp_path, "tv.xlsx", xlsx_file([head, *rows]))["added"] == 1
+    (tower,) = registers.emitters(tmp_path / "rfmap")
+    assert tower["info"] == "channel 41, channel 44" and tower["name"] == "Water Tower"
+    assert tower["eirp_dbm"] == pytest.approx(10 * math.log10(20e6) + 2.15, abs=0.1)
+
+
 def test_the_multiplexes_of_a_site_can_stand_below_each_other():
     head = ["Site Name", "Multiplex", "GBNGRX", "GBNGRY", "Channel", "ERP (kW)"]
     rows = [head, ["Hill", "PSB1", "500000", "300000", "30", "1"]]
@@ -399,10 +415,34 @@ def test_exports_of_other_provinces_add_up(tmp_path):
     assert [e["eirp_dbm"] for e in fm] == pytest.approx([72.15, 62.15], abs=0.1)
     assert fm[1]["lat"] == pytest.approx(45.7667, abs=1e-4) and fm[1]["lon"] == 9.5
     assert imported(tmp_path, "two.csv", more, "agcom", replace=True)["total"] == 2
+    assert registers._degrees("45N2735") == pytest.approx(45.4597, abs=1e-4)
     with pytest.raises(ValueError, match="AGCOM"):
         imported(tmp_path, "x.csv", b"a;b\n1;2\n", "agcom")
     with pytest.raises(ValueError, match="no program can download"):
         registers.fetch(tmp_path, "it-broadcast", lambda *a, **kw: pytest.fail("asked"))
+
+
+def test_an_export_with_the_columns_that_agcom_describes(tmp_path):
+    """AGCOM's guide (guida_0.pdf, 2024) shows its list with one column for both
+    coordinates and one for the power. The export itself was not seen: made up."""
+    head = ["OPERATORE", "ID IMPIANTO", "TIPO", "UBICAZIONE", "PROV", "LAT. / LONG.", "ALTITUDINE",
+            "CANALE", "FREQUENZA", "BOUQUET", "ERP MAX"]  # fmt: skip
+    rows = [
+        ["RADIO S.R.L.", "1", "FM", "TORRE", "MI", "45N2735 / 009E1126", 117, "", "92,4", "", "37"],
+        ["TV S.R.L.", "2", "TD(T2)", "TORRE", "MI", "45N2735\n009E1126", 117, "36", "594", "MUX", "27 H\n24 V"],
+        ["TV S.R.L.", "3", "TD", "SPENTA", "MI", "45N2735 009E1126", 117, "36", "594", "MUX", "--"],
+        ["RADIO S.R.L.", "4", "FM", "MONTE", "MI", "45,50 / 9,20", 117, "", "95,1", "RADIO PROVA", "30"],
+    ]  # fmt: skip
+    assert imported(tmp_path, "x.xlsx", xlsx_file([head, *rows]), "agcom")["added"] == 3
+    fm, tv, hill = registers.emitters(tmp_path / "rfmap")
+    assert (fm["lat"], fm["lon"]) == (45.45972, 9.19056)
+    assert fm["stations"] == [[92_400_000, "RADIO S.R.L.", None]]  # no programme: its operator
+    assert fm["eirp_dbm"] == pytest.approx(67 + 2.15, abs=0.1)
+    assert tv["info"] == "MUX, channel 36"
+    assert tv["eirp_dbm"] == pytest.approx(10 * math.log10(10**5.7 + 10**5.4) + 2.15, abs=0.1)
+    assert (hill["lat"], hill["lon"]) == (45.5, 9.2) and hill["stations"][0][1] == "RADIO PROVA"
+    text = "\n".join(";".join(str(c).replace("\n", " ") for c in row) for row in [head, *rows])
+    assert imported(tmp_path, "x.csv", text.encode(), "agcom", replace=True)["added"] == 3
 
 
 # The FCC's text lists: the fields of its key, with bars around them. All made up.

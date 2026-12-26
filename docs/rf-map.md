@@ -299,7 +299,7 @@ October 2024.
 `it-broadcast` is filled from AGCOM's [Catasto nazionale delle
 frequenze](https://catastofrequenze.agcom.it/), which anyone can search
 without an account. It has no file of the whole country: search for your area,
-export the result, save it as CSV in your spreadsheet program and import it.
+export the result, save it as CSV or .xlsx in your spreadsheet program and import it.
 More files add up; **replace what is there** (`--replace`) starts afresh.
 
 ```sh
@@ -308,7 +308,10 @@ sdrdsp rfmap import agcom export.csv
 
 The first line must name the columns, as in the [extract of the city of
 Milan](https://dati.comune.milano.it/dataset/7fae4996-02e1-4a80-8794-9ec22454041b)
-(CC BY 4.0). That file should import as it is.
+(CC BY 4.0), which is read as it is. AGCOM's own
+[guide](https://www.agcom.it/sites/default/files/media/allegato/2024/guida_0.pdf)
+shows its list with one column for both coordinates (`45N2735`) and one for the
+power. That is read as well.
 
 #### United States and Canada
 

@@ -233,10 +233,12 @@ def _number(value) -> float | None:
 
 
 def _degrees(value) -> float | None:
-    """Decimal degrees, or the licences' own way to write them: 013E12 30."""
-    dms = re.fullmatch(r"([0-9]{1,3})[NE] ?([0-9]{1,2}) ([0-9]{1,2})", _text(value, 32))
+    """Decimal degrees, or the licences' own way to write them: 013E12 30 or 45N2735."""
+    dms = re.fullmatch(
+        r"([0-9]{1,3})[NE] ?(?:([0-9]{1,2}) ([0-9]{1,2})|([0-9]{2})([0-9]{2}))", _text(value, 32)
+    )
     if dms:
-        degrees, minutes, seconds = map(int, dms.groups())
+        degrees, minutes, seconds = (int(n) for n in dms.groups() if n is not None)
         return degrees + minutes / 60 + seconds / 3600
     return _number(value)
 
@@ -337,7 +339,11 @@ def _table(stream, separator: str, *names: str) -> Iterator[list[str]]:
 
     A column that goes by one of several names is given as "one|other".
     """
-    rows = csv.reader(_lines(stream), delimiter=separator)
+    yield from _picked(csv.reader(_lines(stream), delimiter=separator), *names)
+
+
+def _picked(rows: Iterator[list[str]], *names: str) -> Iterator[list[str]]:
+    """The named columns of rows that begin with the names."""
     head = [_plain(name) for name in next(rows, [])]
     at = [next((head.index(n) for n in name.split("|") if n in head), -1) for name in names]
     if -1 in at:
@@ -460,6 +466,11 @@ ITALIAN_COLUMNS = (
     "tipo", "ubicazione", "canale", "bouquet", "erpmaxh", "erpmaxv",
     "freqcentraleportante|frequenza", "laty4326|lat|latitudine", "longx4326|long|longitudine",
 )  # fmt: skip
+# As AGCOM describes its public list, whose export holds the same: one column for both
+# coordinates (45N2735 009E1122) and one for the power (guida_0.pdf, agcom.it, 2024).
+ITALIAN_EXPORT = (
+    "tipo", "ubicazione", "canale", "bouquet", "operatore", "erpmax", "frequenza", "latlong",
+)  # fmt: skip
 ITALIAN_KINDS = {"FM": "fm", "RD": "dab", "TD": "tv"}
 
 
@@ -485,17 +496,34 @@ def _italian(row: list[str]) -> list[dict]:
     return [out]
 
 
+def _italian_export(row: list[str]) -> list[str]:
+    """The same in the order of ITALIAN_COLUMNS."""
+    kind, site, channel, programme, operator, power, mhz, place = row
+    angle = r"[0-9]{1,3}[NE] ?[0-9]{1,2} ?[0-9]{1,2}|[0-9]{1,2}[.,][0-9]+"
+    lat, lon, *_ = *re.findall(angle, place), "", ""
+    # One value, or one for each polarisation.
+    powers = re.findall(r"-?[0-9]+(?:[.,][0-9]+)?", power)
+    across, upright, *_ = *powers, "", ""
+    return [kind, site, channel, programme.strip() or operator, across, upright, mhz, lat, lon]
+
+
 def _agcom(data: bytes) -> list[dict]:
-    head = data[: data.find(b"\n")]
-    separator = max(";,\t", key=lambda sign: head.count(sign.encode()))
-    try:
-        rows = list(_table(io.BytesIO(data), separator, *ITALIAN_COLUMNS))
-    except ValueError:
-        raise ValueError(
-            "this is not a table from AGCOM's register: save its export as CSV, with the first "
-            "row that names the columns (TIPO, UBICAZIONE, CANALE, BOUQUET, ERP MAX H, ERP MAX V, ...)"
-        ) from None
-    return [e for row in rows for e in _italian(row)]
+    if data[:4] == b"PK\x03\x04":
+        tables = list(xlsx.sheets(data))
+    else:
+        head = data[: data.find(b"\n")]
+        separator = max(";,\t", key=lambda sign: head.count(sign.encode()))
+        tables = [list(csv.reader(_lines(io.BytesIO(data)), delimiter=separator))]
+    for table in tables:
+        with contextlib.suppress(ValueError):  # not the one with these columns
+            return [e for r in _picked(iter(table), *ITALIAN_COLUMNS) for e in _italian(r)]
+        with contextlib.suppress(ValueError):
+            rows = map(_italian_export, _picked(iter(table), *ITALIAN_EXPORT))
+            return [e for r in rows for e in _italian(r)]
+    raise ValueError(
+        "this is not a table from AGCOM's register: save its export (.xls) as CSV or .xlsx, with "
+        "the first row that names the columns (TIPO, UBICAZIONE, CANALE, BOUQUET, ERP MAX, ...)"
+    )
 
 
 def _american_channel(number: int) -> list[float] | None:
