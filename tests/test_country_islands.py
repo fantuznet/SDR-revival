@@ -8,7 +8,7 @@ import re
 
 import pytest
 
-from sdrdsp import bands, countries, site
+from sdrdsp import bands, countries
 from sdrdsp.countries.where import locate
 
 # Code: name, latitude, longitude; ...
@@ -124,7 +124,7 @@ def no_settings(monkeypatch, tmp_path):
         monkeypatch.delenv(name, raising=False)
     monkeypatch.setenv("SDRBOX_LOCATION_FILE", str(tmp_path / "location.yaml"))
     monkeypatch.setenv("SDRDSP_COUNTRIES_DIR", str(tmp_path / "countries"))
-    monkeypatch.setattr(site, "STATIONS", tmp_path / "stations.yaml")
+    monkeypatch.setenv("SDRBOX_STATIONS", str(tmp_path / "stations.yaml"))
 
 
 def test_every_place_lies_in_its_country():

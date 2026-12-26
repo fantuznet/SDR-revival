@@ -4,6 +4,7 @@ Positions are towns and well-known places, and the fixes are made up: files as s
 writes them. No radio and no GPS receiver took part.
 """
 
+import datetime
 import json
 import threading
 import time
@@ -512,6 +513,28 @@ def test_a_check_that_fails_stops_it_too():
     assert moved == ["RuntimeError"]
 
 
+def test_limits_that_change_in_the_middle_stop_it(monkeypatch):
+    """A limit with a date begins or ends at a full hour: then the whole check runs again."""
+    from sdrdsp.countries import dates
+
+    stand((48.85, 2.35))  # Paris: 1258 to 1296 MHz are for 20 mW from 27 June 2028
+    now = [datetime.datetime(2028, 6, 26, 9, 59, 59, tzinfo=datetime.UTC).timestamp()]
+    monkeypatch.setattr(dates, "synchronised", lambda: True)
+    monkeypatch.setattr(gpsfix.time, "time", lambda: now[0])
+    asked, radio = [], Radio()
+
+    def check():
+        asked.append(now[0])
+        txplan.allowed_now(1290e6, 1289.9e6, 500.0, ("cw",))()
+        if len(asked) == 2:
+            raise bands.TxNotAllowed("not from today")
+
+    threading.Timer(0.2, lambda: now.__setitem__(0, now[0] + 1)).start()
+    with gpsfix.watched(radio.stop, check, every=0.02) as moved:
+        radio.run()
+    assert radio.stops and moved == ["not from today"] and len(asked) == 2
+
+
 def test_it_is_stopped_again_when_the_first_stop_came_too_early():
     radio = Radio()
 
@@ -542,12 +565,14 @@ def test_tx_test_stops_in_the_middle(monkeypatch):
     monkeypatch.setattr(gpsfix.watched.__wrapped__, "__defaults__", (0.02,))
     radio = Radio()
     radio.connect = lambda *_args: None
-    args = SimpleNamespace(allow_amp=False, setting=None, max_seconds=30.0)
+    args = SimpleNamespace(allow_amp=False, setting=None, max_seconds=30.0, mode="cw")
+    plan = {"freq": 432.5e6, "lo": 432.4e6, "occupied_bw": 500.0, "ppm": 20, "tx_rate": 2e6,
+            "seconds": 20.0}  # fmt: skip
     spec = SimpleNamespace(kind="hackrf", soapy_args=lambda: "driver=hackrf")
     soapy = SimpleNamespace(sink=lambda *_args: Sink())
     threading.Timer(0.3, lambda: fix(COMO)).start()
     with pytest.raises(SystemExit, match="stopped: the GPS puts the box in Italy"):
-        cli._transmit(args, spec, radio, None, 2e6, 432.4e6, 0, 20.0, soapy, GENEVA)
+        cli._transmit(args, spec, radio, None, plan, 0, soapy, GENEVA)
     assert radio.stops
 
 
@@ -570,7 +595,7 @@ def test_a_gadget_stops_in_the_middle_and_ends_the_guard(monkeypatch):
     monkeypatch.setattr(txguard, "begin", lambda *_args, **_kw: {})
     monkeypatch.setattr(txguard, "end", ended.append)
     args = SimpleNamespace(tx="hackrf", dummy_load=True, gain=None, no_guard=False, sdrbox="x")
-    plan = txpath.Plan(433.4e6, 433.3e6, "70 cm", 20.0, (433.3e6, 433.41e6))
+    plan = txpath.plan(433.4e6, 12.5e3, 20.0)
     threading.Timer(0.3, lambda: fix(COMO)).start()
     with pytest.raises(txpath.GadgetError, match="stopped: the GPS puts the box in Italy"):
         txpath.transmit(args, None, plan, GENEVA)

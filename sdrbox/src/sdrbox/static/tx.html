@@ -305,7 +305,10 @@ function renderBeacon(b) {
 // real check; this only says it before.
 function placement(f) {
   const bands = state?.bands || [], shape = state?.band_shape, m = $("t-mode").value;
-  const inBand = (lo, hi) => bands.find((x) => x.low <= lo && hi <= x.high);
+  // How far the radio may be off its frequency: the edges stay that much farther away.
+  const driver = device()?.driver;
+  const off = m === "playback" ? 0 : f * (shape?.ppm?.[driver] || 0) / 1e6;
+  const inBand = (lo, hi) => bands.find((x) => x.low <= lo - off && hi + off <= x.high);
   let bw = shape?.occupied_bw?.[m], los = [f - (shape?.lo_offset || 0), f + (shape?.lo_offset || 0)];
   if (m === "playback") {
     const rec = (state?.recordings || []).find((r) => r.id === $("t-rec").value);
@@ -316,9 +319,9 @@ function placement(f) {
     return {band: inBand(f, f), exact: false};
   for (const lo of los) {
     const band = inBand(Math.min(f - bw / 2, lo), Math.max(f + bw / 2, lo));
-    if (band) return {band, lo, bw, exact: true};
+    if (band) return {band, lo, bw, off, exact: true};
   }
-  return {band: null, near: inBand(f, f), bw, exact: true};
+  return {band: null, near: bands.find((x) => x.low <= f && f <= x.high), bw, off, exact: true};
 }
 // This diagram uses only metadata already loaded by the page. It is not a spectrum measurement.
 function previewPlacement(f, p) {
@@ -343,7 +346,8 @@ function previewPlacement(f, p) {
   $("placement-scale").lastElementChild.textContent = mhz(high);
   note.textContent = name + " · Signal width " + hz(p.bw) + " · LO " + hz(p.lo);
   $("placement-range").textContent = "Signal " + hz(start) + " – " + hz(end) +
-    ". The nearest band edge is " + hz(margin) + " away, including the LO.";
+    ". The nearest band edge is " + hz(margin) + " away, including the LO" +
+    (p.off ? ". The radio itself may be " + hz(p.off) + " off." : ".");
   $("placement").hidden = false;
 }
 function freqHint() {
@@ -356,7 +360,7 @@ function freqHint() {
   if (!p) { el.textContent = "Not a frequency (e.g. 432.5 or 144.8M)"; el.style.color = "var(--fail)"; return; }
   let text = mhz(f);
   if (p.band) text += ` · ${p.band.name}` + (p.exact && p.lo !== f ? ` · LO ${mhz(p.lo)}${p.lo > f ? " (above, band edge)" : ""}` : "");
-  else if (p.near) text += ` · in ${p.near.name}, but ${(p.bw / 1e3).toFixed(1)} kHz of signal and the LO do not both fit: move away from the band edge`;
+  else if (p.near) text += ` · in ${p.near.name}, but ${(p.bw / 1e3).toFixed(1)} kHz of signal and the LO do not both fit${p.off ? `, with ${(p.off / 1e3).toFixed(1)} kHz for the radio's own error` : ""}: move away from the band edge`;
   else text += " · outside the allowed bands";
   el.textContent = text;
   el.style.color = p.band ? "var(--ok)" : "var(--fail)";

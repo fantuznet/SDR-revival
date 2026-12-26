@@ -1556,6 +1556,8 @@ class TxConsole:
             now = self.clock()
             # sdrdsp was handed the position and cannot see that the saved one changed.
             moved = self._moved(tx.armed)
+            if tx.stop_reason is None and not self.switched_on():
+                self.stop("switch", "switched off (sudo sdrbox tx off)")
             with self._transition_lock:
                 with self._lock:
                     overdue = now >= tx.until or time.monotonic() >= tx.deadline

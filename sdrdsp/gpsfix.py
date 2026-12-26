@@ -270,7 +270,7 @@ def watched(
     began=NOW,
 ) -> Iterator[list[str]]:
     """While something is on the air: `stop` it when a new fix or dismissal has come
-    in and `check` raises, or when the saved position is another one than `began`, the
+    in and `check` raises, at each full hour too (limits with a date), or when the saved position is another one than `began`, the
     one that the call and the limits were made for. Yields the list that then holds the
     reason. It looks for the first time before that: with a reason in the list already,
     the caller must not transmit."""
@@ -280,7 +280,8 @@ def watched(
 
     def look() -> None:
         nonlocal seen
-        if (now := (stamp(), _stat(site.dashboard_file()), _stat(site.stations_file()))) == seen:
+        files = (stamp(), _stat(site.dashboard_file()), _stat(site.stations_file()))
+        if (now := (*files, time.time() // 3600)) == seen:
             return
         seen = now
         try:

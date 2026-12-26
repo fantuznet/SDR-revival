@@ -441,6 +441,20 @@ def test_turning_tx_off_ends_it(box, tmp_path):
     assert [r for check in b.m.health_checks for r in check()] == []
 
 
+def test_turning_tx_off_stops_a_beacon_on_the_air(box):
+    b = box(allow_tx=False)
+    b.c.switch.write_text("")
+    first = datetime.fromtimestamp(b.ask()["next"], UTC)
+    b.step(first.timestamp())
+    tx = b.c.current
+    assert tx and tx.stop_reason is None
+    b.c.switch.unlink()
+    assert wait_for(lambda: b.c.current is None)
+    st = b.c.state()["beacon"]
+    assert "switched off" in tx.stop_reason and not st["on"] and "switched off" in st["ended_why"]
+    assert [r for check in b.m.health_checks for r in check()] == []
+
+
 def test_another_callsign_than_the_confirmed_one_ends_it(box):
     b = box()
     b.ask()
