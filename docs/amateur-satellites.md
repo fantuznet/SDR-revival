@@ -6,9 +6,10 @@ APRS packets and, some weeks a year, pictures. The box chooses the most promisin
 of a day, records them, decodes each one afterwards and shows what was in it. Nothing
 here transmits.
 
-> No real pass has been recorded and decoded this way yet. The parts were tested on
-> made-up signals and published recordings
-> ([how well the decoders work](#how-well-the-decoders-work), [limits](#limits)).
+> On 26 December 2026 the box recorded its first passes by itself, too weak to read a
+> packet or a picture. Their [Doppler curves](#the-doppler-shift) were clear all the same,
+> and showed four satellites. The decoders were tested on made-up signals and published
+> recordings ([how well they work](#how-well-the-decoders-work), [limits](#limits)).
 
 ## What you need
 
@@ -94,6 +95,13 @@ to the rating. The box remembers these choices over a restart. **Point at it** o
 [Point page](pointing.md#satellite), which shows where to turn an antenna held by hand
 through that pass.
 
+**Details** shows one pass by itself: its way across the sky, where to tune for each
+frequency from its rise to its end, how far and how high up the satellite is, and whether
+it is in the sun or in the Earth's shadow. During the pass one line says where it is
+now and which frequency to tune to. In the evening and before dawn the panel also says
+when you could see the satellite with your eyes: while it is in the sun and your sky is
+dark.
+
 The box asks AMSAT for one summary every 45 minutes. The request holds no position and no
 name.
 
@@ -121,6 +129,10 @@ sdrbox satplan --all --hours 12
 The results are in `$SDR_DATA/satellites/<time>_<satellite>/`: `pass.json`, `plan.json`
 and `signals/`. They go after `DECODED_RETENTION_DAYS` (180 days).
 
+The box also measures the [Doppler shift](#the-doppler-shift) of everything that moved in
+the recording, and keeps the recording when it finds a satellite that way, even when no
+decoder heard one.
+
 A recording from elsewhere, or a second try with other settings:
 
 ```bash
@@ -130,6 +142,74 @@ sdrbox satpictures list
 
 The orbit is that of today. For a recording that is older than some days give the orbital
 elements of its day with `--tle-file`.
+
+## The Doppler shift
+
+A satellite comes nearer and goes away again at 7 km/s, so its signal arrives up to 10 kHz
+higher and then lower at 437 MHz. How the frequency falls during a pass is as good as a
+fingerprint: every satellite has its own curve. **Satellite pictures** shows it for each
+recorded pass of an amateur satellite: the whole recording as a picture, what was
+measured in it, the curve through that and the one that the orbit gives. **Take off the
+shift of** puts a satellite's signal on a level line, which shows its keying and drift.
+
+What the box reads from the curve:
+
+| | What it means |
+| --- | --- |
+| Which satellite it was | The curve is compared with those of all satellites that were above the horizon, usually some sixty. So a signal gets the right name even when another satellite sends on nearly the same frequency, and one that nobody expected gets one too |
+| How far off its frequency is | In Hz and in millionths (ppm), against the frequency on the list. The sum of the satellite's error and the radio's. After passes of three satellites the box tells the radio's part from it |
+| Early or late | Old orbital elements, or a clock of the computer that is off. All satellites late by the same time means the clock |
+| How near it came, and when | From how fast the frequency fell. A few km off, against the distance that the orbit gives |
+| How often it sends | A beacon every 30 seconds, for example |
+
+The same for the command line, also for a recording from elsewhere:
+
+```bash
+sdrbox satpictures doppler                      # what the curves of all passes say
+sdrbox satpictures doppler 20270102T190500Z_rs90s
+sdrbox satpictures doppler pass.sigmf-meta --satellite RS90S
+python3 -m sdrdsp doppler pass.sigmf-meta --picture pass.png    # only measure
+```
+
+**How it works.** `sdrdsp doppler` looks for signals 100 Hz to 14 kHz wide in every quarter
+of a second, leaves out what stands still, and gives time, frequency and error of each
+one. Two lines at the same time count as one signal in two tones. `satdoppler.py` then
+fits the curve of each satellite to these points, with two unknowns: the frequency that was
+sent and how early the satellite was. The same with the times mixed up says how well chance
+does, and only what is clearly better counts. Satellites of one launch fly close behind each
+other and have nearly the same curve; there the box asks
+[SatNOGS DB](https://db.satnogs.org) which of them sends on that frequency. Orbits of
+the satellites come from [CelesTrak's list for SatNOGS](https://celestrak.org/NORAD/elements/)
+at most twice a day. CelesTrak and SatNOGS get no position; SatNOGS gets a satellite's
+number.
+
+**How well it works.** On 56 made-up passes with two satellites in noise the expected one was
+found each time. The second one was named rightly in 30, in 5 more together with others of
+the same curve, and never wrongly; in the other 21 it had sent five times or less. In 3 of
+120 passes without a second one chance made one up. The usual error was 17 Hz for the
+frequency, half a second for the time and 4 km for the distance.
+
+On the first evening with the Airspy, which runs from a GPS clock:
+
+| Recording of | Found by its curve | Beside its listed frequency | Sends every |
+| --- | --- | --- | --- |
+| RS90S | RS90S at 437.1800 MHz | −0.1 ppm | 30 s |
+| | ASTROCAST 0.1 at 437.1466 MHz, which nobody expected | +0.2 ppm | 60 s |
+| HC1PX | HC1PX at 437.0500 MHz | −0.1 ppm | 34 s |
+| RS95S | RS95S at 436.9499 MHz | −0.3 ppm | 30 s |
+
+The decoder had found a signal in the first of the three recordings only. What is still to
+be tried is in [issue 454](https://github.com/fantuznet/SDR-revival/issues/454).
+
+**What the lines say when the box is not certain.** "Probably" stands before a name when the
+points lie beside its curve by more than their error, and "but also" names others that fit
+as well. A signal without any orbit that fits is called a satellite that is not known here.
+A satellite that is missing in the list can get the name of one with almost the same curve.
+Less than about five bursts, or a low pass in which the frequency hardly bends, are often
+not enough.
+
+> The curve, the distance and the time of a pass together say where the antenna stands. The
+> dashboard shows them to you; take them out before you publish a result.
 
 ## Which satellites
 
@@ -234,6 +314,7 @@ published Martin 1 picture comes out whole
 | [SatNOGS](https://satnogs.org) | A network: volunteers' stations record passes that others order, and publish everything, with the station's position | The box decides by itself, with their statistics, and publishes nothing |
 | [gr-satellites](https://github.com/daniestevez/gr-satellites) | Decodes the telemetry of a few hundred satellites; no pictures in SSTV, no schedule | Used as the second reader |
 | [SatDump](https://www.satdump.org) | Weather and science satellites, with its own scheduler | Used for [Meteor pictures](satellite-pictures.md) |
+| [strf](https://github.com/cbassa/strf) | Radio observers use it to identify satellites from their Doppler curves and to determine their orbits, by hand in a waterfall viewer | The same idea by itself, for the passes that the box records. It does not correct orbits ([issue 455](https://github.com/fantuznet/SDR-revival/issues/455)) |
 | [QSSTV](https://www.qsl.net/on4qz/) and other SSTV programs | Decode what a sound card hears | The box takes the Doppler shift off the recording first |
 
 ## L-band: Inmarsat and Iridium
@@ -254,7 +335,7 @@ What is missing is in [issue 423](https://github.com/fantuznet/SDR-revival/issue
 
 ## Limits
 
-- **Not tried on a real pass yet.** [What to check on the box](https://github.com/fantuznet/SDR-revival/issues/422).
+- **Nothing was decoded from a real pass yet.** [What to check on the box](https://github.com/fantuznet/SDR-revival/issues/422).
 - The frequency of a satellite can be some kHz off its list, and old crystals drift with
   the temperature. The decoders look 3 kHz (Morse) to 6 kHz around it.
 - One radio records one satellite at a time. Two that pass together are decided by their

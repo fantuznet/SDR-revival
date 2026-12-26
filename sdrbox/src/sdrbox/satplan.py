@@ -18,6 +18,7 @@ that is kept in /var/lib/sdrbox/satplan.json until the pass is over.
       amsat_reports: false     # do not ask status.amsat.org
 
     GET  /api/satplan          the passes of the next 24 hours
+    GET  /api/satplan/pass     one of them, second by second: ?satellite=ISS&start=...
     POST /api/satplan/choose   {"satellite", "start", "record": true, false or null}
     sdrbox satplan
 """
@@ -27,6 +28,7 @@ from __future__ import annotations
 import contextlib
 import json
 import logging
+import math
 import os
 import re
 import threading
@@ -53,6 +55,8 @@ GOOD, FAIR = 0.6, 0.35  # stars: three from GOOD on, two from FAIR on
 OWN_WEIGHT = 2.0  # the reports count like this many recordings of this box
 OWN_DAYS = 21
 TRACK_POINTS = 13  # of a pass, for the drawing
+MAX_STEPS = 180  # of a pass that is shown by itself, 5 s or more each
+DARK = -6.0  # the sun is so far down when satellites can be seen by eye
 SAME = timedelta(minutes=10)  # fresh elements move a pass by seconds, not by this
 MAX_CHOICES = 200
 MIN_ELEVATION = 15.0  # of the list when no schedule says otherwise
@@ -466,6 +470,67 @@ class Planner:
             },
         }
 
+    def one(self, satellite: str, start: str) -> dict:
+        """Everything about one pass of the list: where the satellite is every few
+        seconds, what its Doppler shift does, and whether it is in the sun."""
+        try:
+            at = datetime.fromisoformat(start)
+        except ValueError:
+            raise PlanError("start is not a time") from None
+        if at.tzinfo is None or abs(at - self.clock()) > timedelta(days=3):
+            raise PlanError("only passes of these days can be shown")
+        sat = self.catalog.find(satellite)
+        sch = self.scheduler()
+        orbit = (sch._orbits or {}).get(sat.name) if sat else None
+        place = next((s.location for s in sch.schedules if s.tune and s.location), None)
+        if sat is None or orbit is None or place is None:
+            raise PlanError("the orbit of this satellite is not known")
+        near = satpass.passes(
+            orbit, place, at - timedelta(minutes=2), at + timedelta(minutes=20), 0
+        )
+        if not near:
+            raise PlanError("no such pass")
+        p = min(near, key=lambda p: abs(p.aos - at))
+        _, links = self.links(p)
+        length = (p.los - p.aos).total_seconds()
+        step = max(5.0, math.ceil(length / MAX_STEPS))
+        rows, seen = [], []
+        for k in range(int(length / step) + 1):
+            when = p.aos + timedelta(seconds=k * step)
+            up, az = satpass.look_angles(orbit.teme(when), place, when)
+            lit = orbit.sunlit(when)
+            rows.append(
+                [
+                    round(k * step, 1),
+                    round(az, 1),
+                    round(up, 1),
+                    round(orbit.distance(place, when)),
+                    round(orbit.height(when)),
+                    round(orbit.doppler(place, when), 9),
+                    int(lit),
+                ]
+            )
+            if lit and up > 10 and _sun_height(place, when) < DARK:
+                seen.append(k * step)
+        speed = 2 * math.pi * (6371 + rows[len(rows) // 2][4]) / (orbit.period_min * 60)
+        return {
+            "satellite": sat.name,
+            "start": p.aos.isoformat(timespec="seconds"),
+            "end": p.los.isoformat(timespec="seconds"),
+            "columns": ["s", "azimuth", "elevation", "km", "height_km", "share", "sunlit"],
+            "rows": rows,
+            "downlinks": [
+                {"freq": d.freq, "what": ", ".join(satcatalog.MODES[m] for m in d.modes)}
+                for d in links
+            ],
+            "period_min": round(orbit.period_min, 1),
+            "inclination": round(orbit.inclination, 1),
+            "speed_kms": round(speed, 2),
+            "age_days": round(abs(orbit.age_days(p.aos)), 1),
+            # Seconds in which the sky is dark and the satellite is not.
+            "visible": [seen[0], seen[-1]] if len(seen) > 1 else None,
+        }
+
     def choose(self, satellite: str, start: str, record: bool | None) -> None:
         if self.catalog.find(satellite) is None:
             raise PlanError("no such satellite")
@@ -480,6 +545,11 @@ class Planner:
         if record and not self.scheduled():
             raise PlanError("no schedule records satellites: see docs/amateur-satellites.md")
         self.choices.set(satellite, at, record)
+
+
+def _sun_height(place: satpass.Location, when: datetime) -> float:
+    far = tuple(150e6 * v for v in satpass.sun_direction(when))
+    return satpass.look_angles(far, place, when)[0]
 
 
 def _track(orbit: satpass.Orbit | None, schedule: Any, run: Any) -> list[list[float]]:
@@ -562,6 +632,13 @@ def make_extension(args, config, manager):
                     return {"error": str(exc), "passes": []}
                 pages = {getattr(r, "path", "") for r in app.routes}
                 return {**got, "pointing": "/point" in pages}
+
+            @app.get("/api/satplan/pass")
+            def one(satellite: str, start: str):
+                try:
+                    return self.planner.one(satellite, start)
+                except (PlanError, satpass.SatError) as exc:
+                    raise HTTPException(404, str(exc)) from None
 
             @app.post("/api/satplan/choose")
             def choose(

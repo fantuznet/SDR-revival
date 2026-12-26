@@ -7,11 +7,13 @@ within one second).
 """
 
 import json
+import math
 import urllib.error
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
+from helpers import orbit_elements
 
 pytest.importorskip("sgp4")
 
@@ -316,3 +318,21 @@ def test_the_highest_point_does_not_depend_on_where_the_search_begins():
         p = satpass.passes(meteor, loc, start, begin + timedelta(hours=1), 30.0)[0]
         azimuth = satpass.look_angles(meteor.teme(p.max_at), loc, p.max_at)[1]
         assert azimuth == pytest.approx(104.26, abs=0.3)
+
+
+def test_height_and_the_earths_shadow():
+    """A polar orbit over the terminator stays lit; one through noon and midnight does not."""
+    epoch = datetime(2026, 3, 20, 12, 0, tzinfo=UTC)  # the sun is over the equator, at 0 h
+    row = orbit_elements("A", 1, 3, epoch)
+    row.update(INCLINATION=90.0, MEAN_MOTION=15.2, ECCENTRICITY=0.0001)
+    share = {}
+    for node in (0.0, 90.0):
+        orbit = satpass.Orbit.from_omm({**row, "RA_OF_ASC_NODE": node})
+        times = [epoch + timedelta(minutes=k) for k in range(95)]
+        share[node] = sum(orbit.sunlit(t) for t in times) / len(times)
+        assert all(480 < orbit.height(t) < 545 for t in times)
+        assert orbit.period_min == pytest.approx(94.7, abs=0.2) and orbit.inclination == 90
+    assert share[90.0] == 1 and 0.58 < share[0.0] < 0.68
+    x, y, z = satpass.sun_direction(datetime(2026, 6, 21, 8, tzinfo=UTC))
+    assert math.degrees(math.asin(z)) == pytest.approx(23.44, abs=0.01)
+    assert x * x + y * y + z * z == pytest.approx(1)

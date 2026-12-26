@@ -1,8 +1,9 @@
 """The pass planner and passes of amateur satellites on the Decoders page (made up)."""
 
 import json
+import math
 import re
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 import pytest
 from test_dashboard import expect, go, log_in, page, server, show  # noqa: F401
@@ -40,6 +41,28 @@ def plan(schedules=("amateur-satellites",), **more):
         ],
         "reports": {"on": True, "at": now - 600, "error": None, "credit": "AMSAT"},
         **more,
+    }  # fmt: skip
+
+
+def way(begins=-240.0, seconds=600, satellite="ISS"):
+    """What /api/satplan/pass answers: from the west over the south to the east."""
+    start = datetime.now(UTC) + timedelta(seconds=begins)
+    rows = []
+    for k in range(0, seconds + 1, 5):
+        u = (k - seconds / 2) / 60
+        up = 60 / (1 + (u / 1.6) ** 2)
+        rows.append(
+            [k, round(180 - 80 * math.tanh(u / 2), 1), round(up, 1), round(420 + 330 * abs(u)),
+             420, round(-2.3e-5 * math.tanh(u / 1.5), 9), int(k < 420)]
+        )  # fmt: skip
+    return {
+        "satellite": satellite, "start": start.isoformat(timespec="seconds"),
+        "end": (start + timedelta(seconds=seconds)).isoformat(timespec="seconds"),
+        "columns": [], "rows": rows,
+        "downlinks": [{"freq": 437.55e6, "what": "pictures (SSTV)"},
+                      {"freq": 145.825e6, "what": "packets"}],
+        "period_min": 92.9, "inclination": 51.6, "speed_kms": 7.66, "age_days": 0.4,
+        "visible": [60, 410],
     }  # fmt: skip
 
 
@@ -104,7 +127,8 @@ def test_without_a_schedule_it_shows_what_there_is(page, answers):  # noqa: F811
     show(page, "#pl-card")
     expect(page.locator("#pl-info")).to_contain_text("Nothing records them yet", timeout=15000)
     expect(page.locator("#pl-list tr")).to_have_count(3)
-    expect(page.locator("#pl-list button")).to_have_count(0)
+    # Nothing to choose, only to look at.
+    expect(page.locator("#pl-list button")).to_have_text(["Details", "Details"])
     expect(page.locator("#pl-list")).to_contain_text("one of the best")
 
 
@@ -189,3 +213,67 @@ def test_what_an_amateur_satellite_sent(page, server):  # noqa: F811
     # A recording that the clean-up took cannot be decoded again.
     row = list_.locator("tr", has_text="RS40S")
     expect(row.get_by_role("button")).to_have_count(0)
+
+
+def test_one_pass_while_it_runs(page, answers):  # noqa: F811
+    asked = []
+
+    def one(route):
+        asked.append(route.request.url)
+        route.fulfill(json=way())
+
+    page.route("**/api/satplan/pass?*", one)
+    log_in(page)
+    go(page, "decode")
+    show(page, "#pl-card")
+    page.get_by_role("button", name="Details of ISS").click(timeout=15000)
+    expect(page.locator("#pl-name")).to_contain_text("ISS")
+    assert "satellite=ISS&start=20" in asked[0] and "%2B00%3A00" in asked[0]
+    live = page.locator("#pl-live")
+    expect(live).to_contain_text(re.compile(r"Now \d+° high in the (S|SE|SW)"))
+    expect(live).to_contain_text("coming nearer. Tune to 437.55")
+    facts = page.locator("#pl-facts")
+    expect(facts).to_contain_text("once around the Earth in 92.9 minutes")
+    expect(facts).to_contain_text("In the sun until")
+    expect(facts).to_contain_text("you can see it with your eyes")
+    expect(page.locator("#pl-way svg")).to_have_attribute(
+        "aria-label", re.compile("rises in the W, 60° high in the S, sets in the E")
+    )
+    # What is drawn moves on, and the other frequency has its own shift.
+    before = page.locator("#pl-dot").get_attribute("cx")
+    page.wait_for_function(
+        "(old) => document.getElementById('pl-dot').getAttribute('cx') !== old", arg=before
+    )
+    page.locator("#pl-shift svg").hover(position={"x": 150, "y": 100})
+    expect(page.locator("#pl-shift svg")).to_contain_text("° high, ")
+    page.select_option("#pl-freq", "145825000")
+    expect(live).to_contain_text("Tune to 145.82")
+    page.get_by_text("Every half minute as a table").click()
+    expect(page.locator("#pl-steps tr")).to_have_count(22)
+    expect(page.locator("#pl-steps tr").nth(1)).to_contain_text("145.8283 MHz")
+    page.get_by_role("button", name="Close").click()
+    expect(page.locator("#pl-one")).to_be_hidden()
+
+
+def test_a_pass_that_is_gone_is_said(server):  # noqa: F811
+    with browser_page(server, viewport=PHONE, allowed=("status of 404",)) as pg:
+        answers = {"code": 404}
+
+        def one(route):
+            if answers["code"] == 404:
+                route.fulfill(status=404, json={"detail": "no such pass"})
+            else:
+                route.fulfill(json=way(begins=1500))
+
+        pg.route("**/api/satplan", lambda route: route.fulfill(json=plan()))
+        pg.route("**/api/satplan/pass?*", one)
+        log_in(pg)
+        go(pg, "decode")
+        show(pg, "#pl-card")
+        pg.get_by_role("button", name="Details of RS40S").click(timeout=15000)
+        expect(pg.locator("#pl-error")).to_have_text("no such pass")
+        answers["code"] = 200
+        pg.get_by_role("button", name="Details of RS40S").click()
+        expect(pg.locator("#pl-live")).to_contain_text("Rises in 25 minutes in the W")
+        expect(pg.locator("#pl-dot")).to_be_hidden()
+        no_sideways_scroll(pg)

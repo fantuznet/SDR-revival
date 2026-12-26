@@ -63,11 +63,12 @@ qualification records: antenna, gain and firmware were not noted.
 | FM station names (RDS) | `fm-stations` | HackRF One, Airspy R2 | three stations by name on six frequencies; none matched to a transmitter |
 | Digital radio networks | `tetra`, `dmr` | bladeRF x115 | see [TETRA](tetra.md) and [DMR](dmr.md) |
 | Weather satellite pictures (Meteor-M2-4) | SatDump | Airspy R2 | 1,680 frames from a pass up to 29°, decoded by hand, and 2,483 from one up to 88°, decoded by itself; 19 pictures each ([satellite-pictures.md](satellite-pictures.md)) |
+| Doppler curves of amateur satellites at 437 MHz | `sdrdsp doppler`, sdrbox | Airspy R2 | four satellites in three recordings, 0.1 to 0.3 ppm from their listed frequencies ([amateur-satellites.md](amateur-satellites.md#the-doppler-shift)) |
 
 These experiments ran on the radios and found nothing yet: `gps-tof`,
 `faraday` and `meteors`. Ships (AIS), WSPR, weather balloons and
-[amateur satellites](amateur-satellites.md#how-well-the-decoders-work) have no real
-reception on record.
+the [decoders for amateur satellites](amateur-satellites.md#how-well-the-decoders-work)
+have no real reception on record.
 
 ## Hardware snapshot
 

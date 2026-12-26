@@ -20,6 +20,7 @@ MAX_BYTES = 256 * 1024
 MAX_ROWS = 256
 MAX_DEPTH = 16
 MAX_DOWNLINKS = 32
+MAX_DRIFT = 100_000
 MIN_HZ = 9_000
 MAX_HZ = 6_000_000_000
 IO_TIMEOUT = 5
@@ -138,15 +139,17 @@ def _parse(norad: int, raw: str) -> dict:
         # explicitly listed under the amateur service when both are available.
         amateur = row.get("service") == "Amateur"
         if key not in unique or (amateur and not unique[key][0]):
-            unique[key] = (
-                amateur,
-                {
-                    "freq": low,
-                    "high": high if high != low else None,
-                    "mode": mode,
-                    "description": _label(row.get("description"), 120),
-                },
-            )
+            link = {
+                "freq": low,
+                "high": high if high != low else None,
+                "mode": mode,
+                "description": _label(row.get("description"), 120),
+            }
+            # Observers note how far off a transmitter really is, in parts per billion.
+            drift = row.get("downlink_drift")
+            if type(drift) is int and 0 < abs(drift) <= MAX_DRIFT:
+                link["drift_hz"] = round(low * drift / 1e9)
+            unique[key] = (amateur, link)
     ordered = sorted(unique, key=lambda k: (not unique[k][0], k))
     note = "SatNOGS DB lists active downlinks. Reception is unverified."
     if not ordered:

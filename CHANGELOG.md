@@ -165,6 +165,21 @@ cut one: [docs/releasing.md](docs/releasing.md).
   the antenna. It compares with the check before and says in plain words what to do. Tried on
   made-up signals only: the list for real radios is
   [#453](https://github.com/fantuznet/SDR-revival/issues/453).
+- **The Doppler shift of a satellite pass, and what it tells.** Every recorded pass of an
+  amateur satellite is shown as a picture with the measured curve and the one from the
+  orbit. The box compares the curves with those of all satellites that were up, and says:
+  - which satellites were heard, also when nobody expected them and when the signal is too
+    weak to decode
+  - how far off each frequency is, whether the satellite came early or late, how near it
+    was, and how often it sends. After three satellites, how far off the radio is
+  - **Details** in "Satellites worth recording" shows a pass before and while it runs: its way
+    across the sky, where to tune now, distance, sun or shadow
+
+  It works by itself for the passes that the schedule records. `sdrbox satpictures doppler`
+  does the same for a recording from elsewhere, and `sdrdsp doppler` only measures. On the
+  first three real passes it found four satellites, two of them in recordings in which the
+  decoder found no signal ([docs/amateur-satellites.md](docs/amateur-satellites.md#the-doppler-shift),
+  [#454](https://github.com/fantuznet/SDR-revival/issues/454)).
 - **A choice of colours on every page: Auto, Light, Dark and Night**, at the right of the
   header. Night is for eyes that are used to the dark, on a hunt or a satellite pass: the page
   gives off red light only, maps, pictures and waterfalls included. Auto follows the device, as
