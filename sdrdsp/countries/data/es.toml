@@ -1,0 +1,355 @@
+# Spain: amateur bands and visitors. Written in own words from the sources below.
+# Power: the regulation gives a figure for each band and allows half of it where the
+# amateur service is secondary (Annex I, 3.2). `power` has the halved figure there.
+# Not here, because a permit of one's own or a passing permission is needed:
+# - 2300 to 2316, 2332 to 2450, 5650 to 5700, 5720 to 5760, 5762 to 5850 MHz and
+#   24.05 to 24.25 GHz: only with a special authorisation.
+# - 1850 to 2000 kHz: only in contests, by a resolution that ends on 2026-12-31.
+# - 2400 to 2410 MHz: uplink to a satellite, by a resolution that ends on 2026-12-26.
+# - 8 m: an experiment by separate resolution (2025-10), not read.
+# Not here, because the sources read are not clear enough:
+# - 1240 to 1255.76 MHz: the national society's note on the 2026 table gives a limit so low
+#   (-39 dBW EIRP) that nothing useful is left.
+# - 81 to 81.5, 122.25 to 123, 134 to 141 and 241 to 250 GHz: no official Spanish text with
+#   their status was read.
+# One class exists since 2006. There is no Spanish novice licence.
+# Visitors with a CEPT novice licence have no automatic right: they need a temporary
+# authorisation from the ministry (up to 90 days), so there is no [[visitor]] entry for them.
+code = "ES"
+name = "Spain"
+itu_region = 1
+covers = ["ES", "IC", "EA"]
+regulator = "SETSI, the State Secretariat for Telecommunications"
+checked = 2026-12-26
+
+[[source]]
+about = "power per band, half power on secondary bands, special authorisations, visitors, unattended stations"
+title = "Orden IET/1311/2013, regulation on the use of the spectrum by radio amateurs, consolidated text"
+url = "https://www.boe.es/buscar/act.php?id=BOE-A-2013-7624"
+date = 2015-04-10
+reuse = "public legal act"
+
+[[source]]
+about = "status and power per band, 1830 kHz to 81 GHz"
+title = "Resolution of 2015-06-25 on the radio interfaces IR-46 to IR-67 for amateur equipment"
+url = "https://www.boe.es/boe/dias/2015/07/09/pdfs/BOE-A-2015-7704.pdf"
+date = 2015-07-09
+reuse = "public legal act"
+
+[[source]]
+about = "frequency table in force; only its front part and radio regulation notes could be read"
+title = "Orden TDF/732/2026, Cuadro Nacional de Atribución de Frecuencias (CNAF)"
+url = "https://www.boe.es/buscar/pdf/2026/BOE-A-2026-15661-consolidado.pdf"
+date = 2026-07-17
+reuse = "public legal act"
+
+[[source]]
+about = "status and power per band, 135.7 kHz to 5850 MHz, note UN-132 on 70 MHz"
+title = "URE: Bandas atribuidas"
+url = "https://www.ure.es/bandas-atribuidas/"
+date = 2024-06-12
+reuse = "facts only"
+
+[[source]]
+about = "23 cm after the 2026 table"
+title = "URE: Nota informativa CNAF 2026"
+url = "https://www.ure.es/images/noticias/generales/Nota_informativa_CNAF_2026_y_CMR-27_URE.pdf"
+date = 2026-07-30
+reuse = "facts only"
+
+[[source]]
+about = "limits in 1258 to 1300 MHz"
+title = "ECC Decision (25)01, Annex 1"
+url = "https://www.iaru-r1.org/wp-content/uploads/2025/07/ECC-Decision-2501.pdf"
+date = 2025-06-27
+reuse = "public CEPT document, facts only"
+
+[[source]]
+about = "Spain applies ECC Decision (25)01 since 2026-07-18"
+title = "CEPT implementation register"
+url = "https://docdb.cept.org/implementation/28651"
+date = 2026-07-18
+reuse = "public CEPT document, facts only"
+
+[[source]]
+about = "160 m above 1850 kHz, contests in 2026 only"
+title = "Resolution on 1850 to 2000 kHz"
+url = "https://avance.digital.gob.es/espectro/radioaficionados/autorizaciones/Documents/RESOLUCIoN-AUTORIZACIoN-EN-LA-BANDA-1850-2000-kHz.pdf"
+date = 2025-12-04
+reuse = "public legal act"
+
+[[source]]
+about = "visitors, islands and North African cities"
+title = "URE: Licensing and basic info for visitor hams"
+url = "https://www.ure.es/licensing-and-basic-info-for-visitor-hams/"
+date = 2026-09-22
+reuse = "facts only"
+
+[[source]]
+about = "visitors with a novice licence need a temporary authorisation"
+title = "FEDI-EA news"
+url = "https://fediea.org/news/?lang=eu&news=20241125"
+date = 2024-11-25
+reuse = "facts only"
+
+[[source]]
+about = "visitors with a full licence"
+title = "CEPT Recommendation T/R 61-01"
+url = "https://docdb.cept.org/download/4541"
+date = 2024-10-18
+reuse = "public CEPT document, facts only"
+
+[[source]]
+about = "Spain is not in the novice scheme"
+title = "ECC Recommendation (05)06"
+url = "https://docdb.cept.org/download/4413"
+date = 2024-02-16
+reuse = "public CEPT document, facts only"
+
+[[licence]]
+id = "HAREC"
+name = "Amateur authorisation (HAREC), the only class"
+cept = "full"
+calls = "EA, EB, EC"
+
+[[visitor]]
+cept = "full"
+as = "HAREC"
+prefix = "EA"
+areas = {ES-IB = "EA6", IC = "EA8", EA = "EA9"}   # islands, Ceuta and Melilla
+note = "For a temporary stay by people who do not live in Spain; the rules give no number of days. The district digit after EA is optional."
+
+[unattended]
+notice = true
+rule = "Unattended stations (beacons, repeaters) need a licence of their own, which only recognised amateur associations can get. They need a remote switch and 6 hours of backup power, and may use 50 W on HF and outside towns, 10 W in towns on VHF and UHF."
+url = "https://www.boe.es/buscar/act.php?id=BOE-A-2013-7624"
+
+[[band]]
+name = "2200 m"
+low = "135.7k"
+high = "137.8k"
+status = "secondary"
+power = {HAREC = "1 W EIRP"}
+
+[[band]]
+name = "630 m"
+low = "472k"
+high = "479k"
+status = "secondary"
+power = {HAREC = "1 W EIRP"}
+note = "5 W EIRP in places more than 800 km from the African countries that the radio regulations name."
+
+[[band]]
+name = "160 m"
+low = "1810k"
+high = "1830k"
+status = "secondary"
+power = {HAREC = "500 W PEP"}
+
+[[band]]
+name = "160 m"
+low = "1830k"
+high = "1850k"
+status = "primary"
+power = {HAREC = "1000 W PEP"}
+
+[[band]]
+name = "80 m"
+low = "3500k"
+high = "3800k"
+status = "primary"
+power = {HAREC = "1000 W PEP"}
+
+[[band]]
+name = "60 m"
+low = "5351.5k"
+high = "5366.5k"
+status = "secondary"
+power = {HAREC = "15 W EIRP"}
+
+[[band]]
+name = "40 m"
+low = "7000k"
+high = "7200k"
+status = "primary"
+power = {HAREC = "1000 W PEP"}
+
+[[band]]
+name = "30 m"
+low = "10100k"
+high = "10150k"
+status = "secondary"
+power = {HAREC = "500 W PEP"}
+
+[[band]]
+name = "20 m"
+low = "14000k"
+high = "14350k"
+status = "primary"
+power = {HAREC = "1000 W PEP"}
+
+[[band]]
+name = "17 m"
+low = "18068k"
+high = "18168k"
+status = "primary"
+power = {HAREC = "1000 W PEP"}
+
+[[band]]
+name = "15 m"
+low = "21000k"
+high = "21450k"
+status = "primary"
+power = {HAREC = "1000 W PEP"}
+
+[[band]]
+name = "12 m"
+low = "24890k"
+high = "24990k"
+status = "primary"
+power = {HAREC = "1000 W PEP"}
+
+[[band]]
+name = "10 m"
+low = "28M"
+high = "29.7M"
+status = "primary"
+power = {HAREC = "1000 W PEP"}
+
+[[band]]
+name = "6 m"
+low = "50M"
+high = "52M"
+status = "secondary"
+power = {HAREC = "300 W PEP"}
+note = "Antenna gain of 6 dB at most. The national society gives 600 W; read here as a secondary band with half of that."
+
+[[band]]
+name = "4 m"
+low = "70.15M"
+high = "70.25M"
+status = "secondary"
+power = {HAREC = "300 W PEP"}
+note = "The national society gives 600 W; the band is secondary, so half of that is taken here."
+
+[[band]]
+name = "2 m"
+low = "144M"
+high = "146M"
+status = "primary"
+power = {HAREC = "600 W PEP"}
+note = "1000 W for moonbounce and meteor scatter outside towns."
+
+[[band]]
+name = "70 cm"
+low = "430M"
+high = "440M"
+status = "primary"
+power = {HAREC = "300 W PEP"}
+note = "1000 W for moonbounce and meteor scatter outside towns. Other radio equipment may interfere from 433.05 to 434.79 MHz."
+
+[[band]]
+name = "23 cm"
+low = "1255.76M"
+high = "1256.52M"
+status = "secondary"
+power = {HAREC = "250 W EIRP"}
+note = "Figure from the national society's note on the 2026 frequency table."
+
+[[band]]
+name = "23 cm"
+low = "1256.52M"
+high = "1258M"
+status = "secondary"
+power = {HAREC = "125 W EIRP"}
+note = "Figure from the national society's note on the 2026 frequency table."
+
+[[band]]
+name = "23 cm"
+low = "1258M"
+high = "1296M"
+status = "secondary"
+power = {HAREC = "0.0199 W EIRP"}
+note = "Limit since 2026-07-18, to protect satellite navigation. Signals wider than 150 kHz: at most 0.0199 W EIRP in each MHz."
+
+[[band]]
+name = "23 cm"
+low = "1296M"
+high = "1298M"
+status = "secondary"
+power = {HAREC = "50 W PEP"}
+note = "Not more than 500 W EIRP. Signals wider than 150 kHz: at most 0.0199 W EIRP in each MHz."
+
+[[band]]
+name = "23 cm"
+low = "1298M"
+high = "1300M"
+status = "secondary"
+power = {HAREC = "158 W PEP"}
+note = "Not more than 500 W EIRP. Signals wider than 150 kHz: at most 0.0199 W EIRP in each MHz."
+
+[[band]]
+name = "13 cm"
+low = "2316M"
+high = "2332M"
+status = "secondary"
+power = {HAREC = "500 W EIRP"}
+note = "The rest of 2300 to 2450 MHz needs a special authorisation."
+
+[[band]]
+name = "6 cm"
+low = "5700M"
+high = "5720M"
+status = "secondary"
+power = {HAREC = "500 W EIRP"}
+note = "The rest of 5650 to 5850 MHz needs a special authorisation."
+
+[[band]]
+name = "6 cm"
+low = "5760M"
+high = "5762M"
+status = "secondary"
+power = {HAREC = "500 W EIRP"}
+note = "The rest of 5650 to 5850 MHz needs a special authorisation."
+
+[[band]]
+name = "3 cm"
+low = "10G"
+high = "10.5G"
+status = "secondary"
+power = {HAREC = "500 W EIRP"}
+
+[[band]]
+name = "1.2 cm"
+low = "24G"
+high = "24.05G"
+status = "primary"
+power = {HAREC = "1000 W EIRP"}
+
+[[band]]
+name = "6 mm"
+low = "47G"
+high = "47.2G"
+status = "primary"
+power = {HAREC = "1000 W EIRP"}
+
+[[band]]
+name = "4 mm"
+low = "76G"
+high = "77.5G"
+status = "secondary"
+power = {HAREC = "500 W EIRP"}
+
+[[band]]
+name = "4 mm"
+low = "77.5G"
+high = "78G"
+status = "primary"
+power = {HAREC = "1000 W EIRP"}
+
+[[band]]
+name = "4 mm"
+low = "78G"
+high = "81G"
+status = "secondary"
+power = {HAREC = "500 W EIRP"}

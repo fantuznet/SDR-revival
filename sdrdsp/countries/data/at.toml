@@ -1,0 +1,386 @@
+# Austria: amateur bands and visitors. Written in own words from the sources below.
+# Power levels: every Austrian licence carries a level, A = 100 W, B = 200 W, C = 400 W,
+# D = 1000 W (peak). Classes 3 and 4 have level A only. The ordinance names no level for a
+# visitor, so `power` gives level A for class 1 too; what a higher level allows is in `note`.
+# Where the frequency table sets a figure of its own, that figure stands here.
+# Not here:
+# - 52 to 54 MHz: only for research projects, for a limited time.
+# - 439.1 to 440 MHz: receive only (one channel is for pager repeaters).
+# - 2300 to 2304, 2310 to 2320, 2322 to 2400, 3410 to 3475 MHz, 10 to 10.368 and 10.370 to
+#   10.4 GHz: not released in Austria.
+# - 70 MHz: not in the table.
+# - Everything above 250 GHz.
+# Callsigns (OE, a digit for the province, letters) do not show the class.
+# The amendment of 2026-04-15 (BGBl. II 93/2026) left the amateur table as it was.
+code = "AT"
+name = "Austria"
+itu_region = 1
+covers = ["AT"]
+regulator = "Fernmeldebehörde (Austrian telecommunications authority)"
+checked = 2026-12-26
+
+[[source]]
+about = "bands, status, classes, power limits of single bands"
+title = "Frequenznutzungsverordnung 2013, Anlage 4 (BGBl. II 61/2023)"
+url = "https://rdb.manz.at/__api/documents/ris.n.NOR40251381/attachments/ris.n.NOR40251381.II_61_2023_Anlage_4.pdf"
+date = 2023-03-13
+reuse = "public legal act"
+
+[[source]]
+about = "classes, power levels, visitors, beacons and repeaters"
+title = "Amateurfunkverordnung (AFV), consolidated text"
+url = "https://www.ris.bka.gv.at/GeltendeFassung.wxe?Abfrage=Bundesnormen&Gesetzesnummer=10012930"
+date = 2026-12-25
+reuse = "public legal act"
+
+[[source]]
+about = "the 2026 amendment does not touch the amateur table"
+title = "BGBl. II 93/2026"
+url = "https://ris.bka.gv.at/Dokumente/BgblAuth/BGBLA_2026_II_93/BGBLA_2026_II_93.pdf"
+date = 2026-04-15
+reuse = "public legal act"
+
+[[source]]
+about = "power in each band after the change of 2023, as the national society explains it"
+title = "ÖVSV: Neue Frequenznutzungsverordnung in Kraft"
+url = "https://oe6.oevsv.at/pdflink/en/ca595340-57ca-11e5-a989-0242ac11002b/Neue-Frequenznutzungs-Verordnung-in-Kraft.pdf"
+date = 2023-03-13
+reuse = "facts only"
+
+[[source]]
+about = "bands from 50 MHz up, parts that are not released"
+title = "ÖVSV: UKW-Bandplan"
+url = "https://adl612.oevsv.at/export/shared/.content/.galleries/Downloads_Referate/UKW-Referat-Downloads/UKW-Bandplan.pdf"
+date = 2023-08-01
+reuse = "CC BY 4.0"
+
+[[source]]
+about = "bands of classes 3 and 4"
+title = "OERadio: Amateurfunkprüfung in Österreich 2026"
+url = "https://oeradio.at/amateurfunkpruefung-in-oesterreich-2026-der-komplette-leitfaden/"
+date = 2026-07-12
+reuse = "facts only"
+
+[[source]]
+about = "visitors with a full licence"
+title = "CEPT Recommendation T/R 61-01"
+url = "https://docdb.cept.org/download/4541"
+date = 2024-10-18
+reuse = "public CEPT document, facts only"
+
+[[source]]
+about = "visitors with a novice licence"
+title = "ECC Recommendation (05)06"
+url = "https://docdb.cept.org/download/4413"
+date = 2024-02-16
+reuse = "public CEPT document, facts only"
+
+[[licence]]
+id = "1"
+name = "Class 1"
+cept = "full"
+
+[[licence]]
+id = "3"
+name = "Class 3, valid in Austria only, factory-built transmitters only"
+cept = "none"
+
+[[licence]]
+id = "4"
+name = "Class 4 (CEPT novice), factory-built transmitters only"
+cept = "novice"
+
+[[visitor]]
+cept = "full"
+as = "1"
+prefix = "OE"
+note = "Three months from the day of entry, from the age of 14. Not aboard aircraft. 100 W, unless the authority grants more."
+
+[[visitor]]
+cept = "novice"
+as = "4"
+prefix = "OE"
+note = "Three months from the day of entry, from the age of 14. Only with a transmitter as it was sold, 100 W."
+
+[unattended]
+notice = true
+rule = "Beacons and repeaters need a permit of their own, which only amateur radio clubs and bodies working in the public interest can get. A beacon may use 100 W. The ordinance has no general rule for other unattended stations: ask the authority first."
+url = "https://www.ris.bka.gv.at/GeltendeFassung.wxe?Abfrage=Bundesnormen&Gesetzesnummer=10012930"
+
+[[band]]
+name = "2200 m"
+low = "135.7k"
+high = "137.8k"
+status = "secondary"
+power = {1 = "1 W ERP"}
+
+[[band]]
+name = "630 m"
+low = "472k"
+high = "479k"
+status = "secondary"
+power = {1 = "1 W EIRP"}
+
+[[band]]
+name = "160 m"
+low = "1810k"
+high = "1850k"
+status = "primary"
+power = {1 = "100 W PEP", 4 = "100 W PEP"}
+note = "Class 1 may use 200 W with power level B in the licence."
+
+[[band]]
+name = "160 m"
+low = "1850k"
+high = "2000k"
+status = "secondary"
+power = {1 = "100 W PEP", 4 = "100 W PEP"}
+note = "100 W is the limit at every power level."
+
+[[band]]
+name = "80 m"
+low = "3500k"
+high = "3800k"
+status = "primary"
+power = {1 = "100 W PEP", 4 = "100 W PEP"}
+note = "Class 1 may use 200 W with power level B in the licence, and up to 1000 W with a permit for the site."
+
+[[band]]
+name = "60 m"
+low = "5351.5k"
+high = "5366.5k"
+status = "secondary"
+power = {1 = "15 W EIRP"}
+
+[[band]]
+name = "40 m"
+low = "7000k"
+high = "7200k"
+status = "primary"
+power = {1 = "100 W PEP"}
+note = "Class 1 may use 200 W with power level B in the licence, and up to 1000 W with a permit for the site."
+
+[[band]]
+name = "30 m"
+low = "10100k"
+high = "10150k"
+status = "secondary"
+power = {1 = "100 W PEP"}
+note = "Class 1 may use 200 W with power level B in the licence."
+
+[[band]]
+name = "20 m"
+low = "14000k"
+high = "14350k"
+status = "primary"
+power = {1 = "100 W PEP"}
+note = "Class 1 may use 200 W with power level B in the licence, and up to 1000 W with a permit for the site."
+
+[[band]]
+name = "17 m"
+low = "18068k"
+high = "18168k"
+status = "primary"
+power = {1 = "100 W PEP"}
+note = "Class 1 may use 200 W with power level B in the licence, and up to 1000 W with a permit for the site."
+
+[[band]]
+name = "15 m"
+low = "21000k"
+high = "21450k"
+status = "primary"
+power = {1 = "100 W PEP", 4 = "100 W PEP"}
+note = "Class 1 may use 200 W with power level B in the licence, and up to 1000 W with a permit for the site."
+
+[[band]]
+name = "12 m"
+low = "24890k"
+high = "24990k"
+status = "primary"
+power = {1 = "100 W PEP"}
+note = "Class 1 may use 200 W with power level B in the licence, and up to 1000 W with a permit for the site."
+
+[[band]]
+name = "10 m"
+low = "28M"
+high = "29.7M"
+status = "primary"
+power = {1 = "100 W PEP", 4 = "100 W PEP"}
+note = "Class 1 may use 200 W with power level B in the licence, and up to 1000 W with a permit for the site."
+
+[[band]]
+name = "6 m"
+low = "50M"
+high = "50.5M"
+status = "primary"
+power = {1 = "100 W PEP"}
+note = "Class 1 may use 200 W with power level B in the licence."
+
+[[band]]
+name = "6 m"
+low = "50.5M"
+high = "52M"
+status = "secondary"
+power = {1 = "100 W PEP"}
+note = "Class 1 may use 200 W with power level B in the licence."
+
+[[band]]
+name = "2 m"
+low = "144M"
+high = "146M"
+status = "primary"
+power = {1 = "100 W PEP", 3 = "100 W PEP", 4 = "100 W PEP"}
+note = "Class 1 may use 200 W with power level B in the licence; 1000 W on request, only for moonbounce and meteor scatter with antennas of 15 dBd or more."
+
+[[band]]
+name = "70 cm"
+low = "430M"
+high = "439.1M"
+status = "primary"
+power = {1 = "100 W PEP", 3 = "100 W PEP", 4 = "100 W PEP"}
+note = "Class 1 may use 200 W with power level B in the licence; 1000 W on request, only for moonbounce and meteor scatter with antennas of 15 dBd or more."
+
+[[band]]
+name = "23 cm"
+low = "1240M"
+high = "1300M"
+status = "secondary"
+power = {1 = "10 W PEP"}
+width = "16k"
+note = "Narrow signals only, to protect satellite navigation."
+
+[[band]]
+name = "13 cm"
+low = "2304M"
+high = "2310M"
+status = "secondary"
+power = {1 = "100 W PEP"}
+note = "Class 1 may use 200 W with power level B in the licence."
+
+[[band]]
+name = "13 cm"
+low = "2320M"
+high = "2322M"
+status = "secondary"
+power = {1 = "100 W PEP"}
+note = "Class 1 may use 200 W with power level B in the licence."
+
+[[band]]
+name = "13 cm"
+low = "2400M"
+high = "2450M"
+status = "secondary"
+power = {1 = "100 W PEP"}
+note = "Class 1 may use 200 W with power level B in the licence."
+
+[[band]]
+name = "9 cm"
+low = "3400M"
+high = "3410M"
+status = "secondary"
+power = {1 = "100 W PEP"}
+note = "Class 1 may use 200 W with power level B in the licence. The table attaches a condition (A01) that could not be read: ask the authority first."
+
+[[band]]
+name = "6 cm"
+low = "5650M"
+high = "5850M"
+status = "secondary"
+power = {1 = "100 W PEP"}
+note = "Class 1 may use 200 W with power level B in the licence."
+
+[[band]]
+name = "3 cm"
+low = "10.368G"
+high = "10.37G"
+status = "secondary"
+power = {1 = "10000 W EIRP"}
+note = "At most 40 dBW EIRP. The transmitter also keeps to the power level of the licence (100 W at level A)."
+
+[[band]]
+name = "3 cm"
+low = "10.4G"
+high = "10.5G"
+status = "secondary"
+power = {1 = "10000 W EIRP"}
+note = "At most 40 dBW EIRP. The transmitter also keeps to the power level of the licence (100 W at level A)."
+
+[[band]]
+name = "1.2 cm"
+low = "24G"
+high = "24.25G"
+status = "secondary"
+power = {1 = "100 W PEP"}
+note = "Class 1 may use 200 W with power level B in the licence."
+
+[[band]]
+name = "6 mm"
+low = "47G"
+high = "47.2G"
+status = "primary"
+power = {1 = "100 W PEP"}
+note = "Class 1 may use 200 W with power level B in the licence."
+
+[[band]]
+name = "4 mm"
+low = "76G"
+high = "77.5G"
+status = "secondary"
+power = {1 = "100 W PEP"}
+note = "Class 1 may use 200 W with power level B in the licence."
+
+[[band]]
+name = "4 mm"
+low = "77.5G"
+high = "78G"
+status = "primary"
+power = {1 = "100 W PEP"}
+note = "Class 1 may use 200 W with power level B in the licence."
+
+[[band]]
+name = "4 mm"
+low = "78G"
+high = "81.5G"
+status = "secondary"
+power = {1 = "100 W PEP"}
+note = "Class 1 may use 200 W with power level B in the licence."
+
+[[band]]
+name = "2.5 mm"
+low = "122.25G"
+high = "123G"
+status = "secondary"
+power = {1 = "100 W PEP"}
+note = "Class 1 may use 200 W with power level B in the licence."
+
+[[band]]
+name = "2 mm"
+low = "134G"
+high = "136G"
+status = "primary"
+power = {1 = "100 W PEP"}
+note = "Class 1 may use 200 W with power level B in the licence."
+
+[[band]]
+name = "2 mm"
+low = "136G"
+high = "141G"
+status = "secondary"
+power = {1 = "100 W PEP"}
+note = "Class 1 may use 200 W with power level B in the licence."
+
+[[band]]
+name = "1 mm"
+low = "241G"
+high = "248G"
+status = "secondary"
+power = {1 = "100 W PEP"}
+note = "Class 1 may use 200 W with power level B in the licence."
+
+[[band]]
+name = "1 mm"
+low = "248G"
+high = "250G"
+status = "primary"
+power = {1 = "100 W PEP"}
+note = "Class 1 may use 200 W with power level B in the licence."

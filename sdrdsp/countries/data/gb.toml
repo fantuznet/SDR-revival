@@ -1,0 +1,507 @@
+# United Kingdom: amateur bands and visitors. Written in own words from the sources below.
+# Not listed on purpose:
+#   Bands that need a separate Notice of Variation or Ofcom's written consent: 70.5-71.5 MHz, 146-147 MHz,
+#     24.05-24.15 GHz. Also 2300-2302 MHz, which is not in the licence schedule.
+#   Amateur-satellite only: 10.475-10.5 GHz (the licence gives no terrestrial allocation there).
+#   Not in the UK schedule: 2350-2390, 3410-3475, 5680-5755, 5765-5820 MHz, 10.125-10.225 GHz.
+# Outside the ITU Region 1 allocations, but granted by the UK licence at home: the 5 MHz segments other than 5354-5358 and
+#   5362-5366.5 kHz, 1300-1325 MHz and 75.5-76 GHz. Not a mistake in this file.
+# The world-wide segment 5351.5-5366.5 kHz is NOT open as a whole: only the UK segments listed here.
+# Power: the schedule gives dBW; the watts are Ofcom's own rounding (13.98 dBW = 25 W, 16 = 40, 22 = 160, 26 = 400, 30 = 1000).
+# On board aircraft: only the primary bands, 500 mW EIRP.
+code = "GB"
+name = "United Kingdom"
+itu_region = 1
+covers = ["GB", "GG", "IM", "JE"]   # condition 4: the UK, the Channel Islands, the Isle of Man and their territorial seas
+regulator = "Ofcom"
+checked = 2026-12-26
+
+[[source]]
+about = "bands, status, power, unattended stations, places covered"
+title = "Ofcom, Amateur Radio Licence Conditions Booklet OFW611 (still the current edition)"
+url = "https://www.ofcom.org.uk/__data/assets/pdf_file/0027/62991/amateur-terms.pdf"
+date = 2024-02-21
+reuse = "facts only, own words"
+
+[[source]]
+about = "the decision that put the new schedule into every licence"
+title = "Ofcom, General Notice of decision to vary amateur radio licences"
+url = "https://ofcom.org.uk/siteassets/resources/documents/manage-your-licence/amateur/general-notice-of-decision-to-vary-amateur-radio-licences"
+date = 2024-02-21
+reuse = "facts only, own words"
+
+[[source]]
+about = "visitors, Crown Dependencies, bands behind a Notice of Variation, unattended stations"
+title = "Ofcom, Amateur radio guidance for licensees"
+url = "https://www.ofcom.org.uk/__data/assets/pdf_file/0026/82637/amateur_radio_licence_guidance_for_licensees.pdf"
+date = 2025-10-14
+reuse = "facts only, own words"
+
+[[source]]
+about = "where unattended stations are banned or need clearance"
+title = "Ofcom, Notice of coordination procedures"
+url = "https://www.ofcom.org.uk/siteassets/resources/documents/manage-your-licence/amateur/notice-of-coordination-procedures?v=330959"
+date = 2024-02-21
+reuse = "facts only, own words"
+
+[[source]]
+about = "second copy of the band table, compared row by row"
+title = "Online Amateur Radio Community wiki, UK band limits"
+url = "https://wiki.oarc.uk/uk-band-limits"
+date = 2026-12-26
+reuse = "facts only, own words"
+
+[[source]]
+about = "visitors: prefixes and national class"
+title = "CEPT recommendation T/R 61-01"
+url = "https://docdb.cept.org/download/4541"
+date = 2024-10-18
+reuse = "facts only, own words"
+
+[[licence]]
+id = "FOUNDATION"
+name = "Foundation"
+cept = "none"
+calls = "M3, M6, M7"
+
+[[licence]]
+id = "INTERMEDIATE"
+name = "Intermediate"
+cept = "none"
+calls = "2 followed by a letter and 0 or 1 (2E0), M8, M9"
+
+[[licence]]
+id = "FULL"
+name = "Full"
+cept = "full"
+calls = "G, and M0, M1, M5"
+
+[[visitor]]
+cept = "full"
+as = "FULL"
+prefix = "M"
+areas = {GB-SCT = "MM", GB-WLS = "MW", GB-NIR = "MI", IM = "MD", JE = "MJ", GG = "MU"}
+note = "M is for England. Stays under three months. A longer stay needs a UK licence from Ofcom. Foreign novice licences are not accepted."
+
+[unattended]
+notice = true
+rule = "Beacons, gateways and data stations up to 5 W ERP need no permit, except on 1240 to 1325 MHz, where Ofcom must clear any unattended station first. From 5 to 25 W ERP a call sign from the RSGB is needed (not for Foundation), above that a Notice of Variation. Beacons are banned near some sites on several bands. The station must be closed down within two hours when Ofcom asks."
+url = "https://www.ofcom.org.uk/siteassets/resources/documents/manage-your-licence/amateur/notice-of-coordination-procedures?v=330959"
+
+[[band]]
+name = "2200 m"
+low = "135.7k"
+high = "137.8k"
+status = "secondary"
+power = {FOUNDATION = "1 W ERP", INTERMEDIATE = "1 W ERP", FULL = "1 W ERP"}
+note = "Must not disturb any other service, at home or abroad."
+
+[[band]]
+name = "630 m"
+low = "472k"
+high = "479k"
+status = "secondary"
+power = {FULL = "5 W EIRP"}
+
+[[band]]
+name = "160 m"
+low = "1810k"
+high = "1850k"
+status = "primary"
+power = {FOUNDATION = "25 W PEP", INTERMEDIATE = "100 W PEP", FULL = "1000 W PEP"}
+note = "1810 to 1830 kHz: must not disturb services outside the UK."
+
+[[band]]
+name = "160 m"
+low = "1850k"
+high = "2000k"
+status = "secondary"
+power = {FOUNDATION = "25 W PEP", INTERMEDIATE = "32 W PEP", FULL = "32 W PEP"}
+note = "Must not disturb any other service, at home or abroad."
+
+[[band]]
+name = "80 m"
+low = "3500k"
+high = "3800k"
+status = "primary"
+power = {FOUNDATION = "25 W PEP", INTERMEDIATE = "100 W PEP", FULL = "1000 W PEP"}
+note = "Shared with other services."
+
+[[band]]
+name = "60 m"
+low = "5258.5k"
+high = "5264k"
+status = "secondary"
+power = {FULL = "100 W PEP"}
+width = "6k"
+note = "Also 200 W EIRP at most, antenna no higher than 20 m, Only from the main address or a temporary place in the UK or Crown Dependencies, reachable by telephone. Stop at once if military use is disturbed."
+
+[[band]]
+name = "60 m"
+low = "5276k"
+high = "5284k"
+status = "secondary"
+power = {FULL = "100 W PEP"}
+width = "6k"
+note = "Also 200 W EIRP at most, antenna no higher than 20 m, Only from the main address or a temporary place in the UK or Crown Dependencies, reachable by telephone. Stop at once if military use is disturbed."
+
+[[band]]
+name = "60 m"
+low = "5288.5k"
+high = "5292k"
+status = "secondary"
+power = {FULL = "100 W PEP"}
+width = "6k"
+note = "Also 200 W EIRP at most, antenna no higher than 20 m, Only from the main address or a temporary place in the UK or Crown Dependencies, reachable by telephone. Stop at once if military use is disturbed."
+
+[[band]]
+name = "60 m"
+low = "5298k"
+high = "5307k"
+status = "secondary"
+power = {FULL = "100 W PEP"}
+width = "6k"
+note = "Also 200 W EIRP at most, antenna no higher than 20 m, Only from the main address or a temporary place in the UK or Crown Dependencies, reachable by telephone. Stop at once if military use is disturbed."
+
+[[band]]
+name = "60 m"
+low = "5313k"
+high = "5323k"
+status = "secondary"
+power = {FULL = "100 W PEP"}
+width = "6k"
+note = "Also 200 W EIRP at most, antenna no higher than 20 m, Only from the main address or a temporary place in the UK or Crown Dependencies, reachable by telephone. Stop at once if military use is disturbed."
+
+[[band]]
+name = "60 m"
+low = "5333k"
+high = "5338k"
+status = "secondary"
+power = {FULL = "100 W PEP"}
+width = "6k"
+note = "Also 200 W EIRP at most, antenna no higher than 20 m, Only from the main address or a temporary place in the UK or Crown Dependencies, reachable by telephone. Stop at once if military use is disturbed."
+
+[[band]]
+name = "60 m"
+low = "5354k"
+high = "5358k"
+status = "secondary"
+power = {FULL = "100 W PEP"}
+width = "6k"
+note = "Also 200 W EIRP at most, antenna no higher than 20 m, Only from the main address or a temporary place in the UK or Crown Dependencies, reachable by telephone. Stop at once if military use is disturbed."
+
+[[band]]
+name = "60 m"
+low = "5362k"
+high = "5374.5k"
+status = "secondary"
+power = {FULL = "100 W PEP"}
+width = "6k"
+note = "Also 200 W EIRP at most, antenna no higher than 20 m, Only from the main address or a temporary place in the UK or Crown Dependencies, reachable by telephone. Stop at once if military use is disturbed."
+
+[[band]]
+name = "60 m"
+low = "5378k"
+high = "5382k"
+status = "secondary"
+power = {FULL = "100 W PEP"}
+width = "6k"
+note = "Also 200 W EIRP at most, antenna no higher than 20 m, Only from the main address or a temporary place in the UK or Crown Dependencies, reachable by telephone. Stop at once if military use is disturbed."
+
+[[band]]
+name = "60 m"
+low = "5395k"
+high = "5401.5k"
+status = "secondary"
+power = {FULL = "100 W PEP"}
+width = "6k"
+note = "Also 200 W EIRP at most, antenna no higher than 20 m, Only from the main address or a temporary place in the UK or Crown Dependencies, reachable by telephone. Stop at once if military use is disturbed."
+
+[[band]]
+name = "60 m"
+low = "5403.5k"
+high = "5406.5k"
+status = "secondary"
+power = {FULL = "100 W PEP"}
+width = "6k"
+note = "Also 200 W EIRP at most, antenna no higher than 20 m, Only from the main address or a temporary place in the UK or Crown Dependencies, reachable by telephone. Stop at once if military use is disturbed."
+
+[[band]]
+name = "40 m"
+low = "7000k"
+high = "7200k"
+status = "primary"
+power = {FOUNDATION = "25 W PEP", INTERMEDIATE = "100 W PEP", FULL = "1000 W PEP"}
+
+[[band]]
+name = "30 m"
+low = "10100k"
+high = "10150k"
+status = "secondary"
+power = {FOUNDATION = "25 W PEP", INTERMEDIATE = "100 W PEP", FULL = "400 W PEP"}
+
+[[band]]
+name = "20 m"
+low = "14000k"
+high = "14350k"
+status = "primary"
+power = {FOUNDATION = "25 W PEP", INTERMEDIATE = "100 W PEP", FULL = "1000 W PEP"}
+
+[[band]]
+name = "17 m"
+low = "18068k"
+high = "18168k"
+status = "primary"
+power = {FOUNDATION = "25 W PEP", INTERMEDIATE = "100 W PEP", FULL = "1000 W PEP"}
+
+[[band]]
+name = "15 m"
+low = "21000k"
+high = "21450k"
+status = "primary"
+power = {FOUNDATION = "25 W PEP", INTERMEDIATE = "100 W PEP", FULL = "1000 W PEP"}
+
+[[band]]
+name = "12 m"
+low = "24890k"
+high = "24990k"
+status = "primary"
+power = {FOUNDATION = "25 W PEP", INTERMEDIATE = "100 W PEP", FULL = "1000 W PEP"}
+
+[[band]]
+name = "10 m"
+low = "28M"
+high = "29.7M"
+status = "primary"
+power = {FOUNDATION = "25 W PEP", INTERMEDIATE = "100 W PEP", FULL = "1000 W PEP"}
+
+[[band]]
+name = "6 m"
+low = "50M"
+high = "51M"
+status = "primary"
+power = {FOUNDATION = "25 W PEP", INTERMEDIATE = "100 W PEP", FULL = "1000 W PEP"}
+note = "Must not disturb services outside the UK and Crown Dependencies."
+
+[[band]]
+name = "6 m"
+low = "51M"
+high = "52M"
+status = "secondary"
+power = {FOUNDATION = "25 W PEP", INTERMEDIATE = "100 W PEP", FULL = "100 W PEP"}
+note = "Must not disturb any other service, at home or abroad."
+
+[[band]]
+name = "4 m"
+low = "70M"
+high = "70.5M"
+status = "secondary"
+power = {FOUNDATION = "25 W PEP", INTERMEDIATE = "100 W PEP", FULL = "160 W PEP"}
+note = "Must not disturb any other service, at home or abroad."
+
+[[band]]
+name = "2 m"
+low = "144M"
+high = "146M"
+status = "primary"
+power = {FOUNDATION = "25 W PEP", INTERMEDIATE = "100 W PEP", FULL = "1000 W PEP"}
+
+[[band]]
+name = "70 cm"
+low = "430M"
+high = "431M"
+status = "secondary"
+power = {FOUNDATION = "25 W ERP", INTERMEDIATE = "40 W ERP", FULL = "40 W ERP"}
+
+[[band]]
+name = "70 cm"
+low = "431M"
+high = "432M"
+status = "secondary"
+power = {FOUNDATION = "25 W ERP", INTERMEDIATE = "40 W ERP", FULL = "40 W ERP"}
+partly = true
+note = "Closed within 100 km of Charing Cross, London (51.508 N, 0.123 W)."
+
+[[band]]
+name = "70 cm"
+low = "432M"
+high = "440M"
+status = "secondary"
+power = {FOUNDATION = "25 W PEP", INTERMEDIATE = "100 W PEP", FULL = "400 W PEP"}
+
+[[band]]
+name = "23 cm"
+low = "1240M"
+high = "1325M"
+status = "secondary"
+power = {INTERMEDIATE = "100 W PEP", FULL = "400 W PEP"}
+note = "Any unattended station needs clearance from Ofcom first."
+
+[[band]]
+name = "13 cm"
+low = "2310M"
+high = "2350M"
+status = "secondary"
+power = {INTERMEDIATE = "100 W PEP", FULL = "400 W PEP"}
+note = "Must not disturb any other service, at home or abroad."
+
+[[band]]
+name = "13 cm"
+low = "2390M"
+high = "2400M"
+status = "secondary"
+power = {INTERMEDIATE = "100 W PEP", FULL = "400 W PEP"}
+note = "Must not disturb any other service, at home or abroad."
+
+[[band]]
+name = "13 cm"
+low = "2400M"
+high = "2450M"
+status = "secondary"
+power = {FOUNDATION = "2 W PEP", INTERMEDIATE = "100 W PEP", FULL = "400 W PEP"}
+note = "Must accept interference from industrial, scientific and medical devices."
+
+[[band]]
+name = "9 cm"
+low = "3400M"
+high = "3410M"
+status = "secondary"
+power = {INTERMEDIATE = "100 W PEP", FULL = "400 W PEP"}
+note = "Must not disturb any other service, at home or abroad."
+
+[[band]]
+name = "6 cm"
+low = "5650M"
+high = "5680M"
+status = "secondary"
+power = {FOUNDATION = "2 W PEP", INTERMEDIATE = "100 W PEP", FULL = "400 W PEP"}
+
+[[band]]
+name = "6 cm"
+low = "5755M"
+high = "5765M"
+status = "secondary"
+power = {FOUNDATION = "2 W PEP", INTERMEDIATE = "100 W PEP", FULL = "400 W PEP"}
+note = "Must accept interference from industrial, scientific and medical devices."
+
+[[band]]
+name = "6 cm"
+low = "5820M"
+high = "5830M"
+status = "secondary"
+power = {FOUNDATION = "2 W PEP", INTERMEDIATE = "100 W PEP", FULL = "400 W PEP"}
+note = "Must accept interference from industrial, scientific and medical devices."
+
+[[band]]
+name = "6 cm"
+low = "5830M"
+high = "5850M"
+status = "secondary"
+power = {INTERMEDIATE = "100 W PEP", FULL = "400 W PEP"}
+note = "Must accept interference from industrial, scientific and medical devices."
+
+[[band]]
+name = "3 cm"
+low = "10G"
+high = "10.125G"
+status = "secondary"
+power = {FOUNDATION = "1 W PEP", INTERMEDIATE = "100 W PEP", FULL = "400 W PEP"}
+
+[[band]]
+name = "3 cm"
+low = "10.225G"
+high = "10.475G"
+status = "secondary"
+power = {FOUNDATION = "1 W PEP", INTERMEDIATE = "100 W PEP", FULL = "400 W PEP"}
+
+[[band]]
+name = "1.2 cm"
+low = "24G"
+high = "24.05G"
+status = "primary"
+power = {INTERMEDIATE = "100 W PEP", FULL = "1000 W PEP"}
+note = "Must accept interference from industrial, scientific and medical devices."
+
+[[band]]
+name = "1.2 cm"
+low = "24.15G"
+high = "24.25G"
+status = "secondary"
+power = {INTERMEDIATE = "100 W PEP", FULL = "400 W PEP"}
+
+[[band]]
+name = "6 mm"
+low = "47G"
+high = "47.2G"
+status = "primary"
+power = {INTERMEDIATE = "100 W PEP", FULL = "1000 W PEP"}
+
+[[band]]
+name = "4 mm"
+low = "75.5G"
+high = "75.875G"
+status = "secondary"
+power = {INTERMEDIATE = "100 W PEP", FULL = "400 W PEP"}
+
+[[band]]
+name = "4 mm"
+low = "75.875G"
+high = "76G"
+status = "primary"
+power = {INTERMEDIATE = "100 W PEP", FULL = "1000 W PEP"}
+
+[[band]]
+name = "4 mm"
+low = "76G"
+high = "77.5G"
+status = "secondary"
+power = {INTERMEDIATE = "100 W PEP", FULL = "400 W PEP"}
+
+[[band]]
+name = "4 mm"
+low = "77.5G"
+high = "78G"
+status = "primary"
+power = {INTERMEDIATE = "100 W PEP", FULL = "1000 W PEP"}
+
+[[band]]
+name = "4 mm"
+low = "78G"
+high = "81G"
+status = "secondary"
+power = {INTERMEDIATE = "100 W PEP", FULL = "400 W PEP"}
+
+[[band]]
+name = "2.5 mm"
+low = "122.25G"
+high = "123G"
+status = "secondary"
+power = {INTERMEDIATE = "100 W PEP", FULL = "400 W PEP"}
+
+[[band]]
+name = "2 mm"
+low = "134G"
+high = "136G"
+status = "primary"
+power = {INTERMEDIATE = "100 W PEP", FULL = "1000 W PEP"}
+
+[[band]]
+name = "2 mm"
+low = "136G"
+high = "141G"
+status = "secondary"
+power = {INTERMEDIATE = "100 W PEP", FULL = "400 W PEP"}
+
+[[band]]
+name = "1 mm"
+low = "241G"
+high = "248G"
+status = "secondary"
+power = {INTERMEDIATE = "100 W PEP", FULL = "400 W PEP"}
+
+[[band]]
+name = "1 mm"
+low = "248G"
+high = "250G"
+status = "primary"
+power = {INTERMEDIATE = "100 W PEP", FULL = "1000 W PEP"}

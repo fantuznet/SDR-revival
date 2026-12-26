@@ -1,0 +1,326 @@
+# Italy: amateur bands and visitors. Written in own words from the sources below.
+# Not listed on purpose:
+#   Class N (novice): created by the ministerial decree of 26 January 2026, but its article 4 keeps the old rules until the
+#     directorial decrees are out, and no exam programme, power limit or call signs were published when this was checked.
+#     Article 135 of the code gives class N every amateur band within the limits of Allegato 26, which does not mention it yet.
+#   Amateur-satellite only: 145.8-146 MHz (note 69 of the plan), 1260-1270 MHz, 5650-5670 MHz.
+#   No amateur row in the plan: 1810-1830 kHz, 70 MHz, 434-435, 438-440, 1245-1260, 1298-1300 MHz, 5670-5760, 5770-5830 MHz,
+#     10-10.3 GHz, 24.05-24.25 GHz.
+#   The experiment on 1810-1830 kHz, 40.66-40.70 MHz and 70.1/70.2/70.3 MHz (10 W, through the ARI) ended on 31 December 2025;
+#     no renewal was found.
+#   San Marino and the Vatican have their own rules and are not covered.
+code = "IT"
+name = "Italy"
+itu_region = 1
+covers = ["IT"]
+regulator = "MIMIT (Ministero delle Imprese e del Made in Italy)"
+checked = 2026-12-26
+
+[[source]]
+about = "bands and status below 27.5 MHz"
+title = "PNRF, national frequency plan, table A"
+url = "https://www.mimit.gov.it/images/stories/digitale/02-Tabella_A.pdf"
+date = 2022-08-31
+reuse = "public legal act"
+
+[[source]]
+about = "bands and status 27.5 MHz to 10 GHz"
+title = "PNRF, national frequency plan, table B"
+url = "https://www.mimit.gov.it/images/stories/digitale/03-Tabella_B.docx.pdf"
+date = 2022-08-31
+reuse = "public legal act"
+
+[[source]]
+about = "bands and status above 10 GHz"
+title = "PNRF, national frequency plan, table C"
+url = "https://www.mimit.gov.it/images/stories/digitale/04-Tabella_C.pdf"
+date = 2022-08-31
+reuse = "public legal act"
+
+[[source]]
+about = "conditions: notes 8, 16, 32B, 57, 69, 117 (notes from 144 up could not be read in this edition)"
+title = "PNRF, national frequency plan, notes"
+url = "https://www.mimit.gov.it/images/stories/digitale/05-Note.pdf"
+date = 2022-08-31
+reuse = "public legal act"
+
+[[source]]
+about = "power (article 15), unattended repeaters (article 9), long stays (article 2)"
+title = "Allegato 26 to the electronic communications code, decree of 1 March 2021"
+url = "https://www.mimit.gov.it/images/stories/documenti/allegati/Allegato_n_26_al_CdC_testo_vigente.pdf"
+date = 2021-03-01
+reuse = "public legal act"
+
+[[source]]
+about = "classes (article 135), visitors (article 140), repeaters and beacons (article 143)"
+title = "Electronic communications code (D.Lgs. 259/2003), articles 134 to 145, text in force on 28 April 2025"
+url = "https://www.mimit.gov.it/images/stories/documenti/allegati/artt_da_134_a_145_del_CdC.pdf"
+date = 2025-04-28
+reuse = "public legal act"
+
+[[source]]
+about = "class N and what stays in force until later decrees"
+title = "Decree of 26 January 2026, Gazzetta Ufficiale 51 of 3 March 2026"
+url = "https://www.gazzettaufficiale.it/eli/gu/2026/03/03/51/sg/pdf"
+date = 2026-01-26
+reuse = "public legal act"
+
+[[source]]
+about = "visitors: prefix and national class"
+title = "CEPT recommendation T/R 61-01"
+url = "https://docdb.cept.org/download/4541"
+date = 2024-10-18
+reuse = "facts only, own words"
+
+[[licence]]
+id = "A"
+name = "Class A (the only class issued so far)"
+cept = "full"
+calls = "I, and IA to IZ"
+
+[[visitor]]
+cept = "full"
+as = "A"
+prefix = "I"
+note = "Temporary stays, with a portable or mobile station only, not on board aircraft. For more than three months ask for the Italian licence. The law names citizens of CEPT states: others should ask the ministry first. Foreign novice licences are not accepted."
+
+[unattended]
+notice = true
+rule = "Unattended repeaters and automatic stations need a declaration to the ministry (general authorisation), 10 W ERP at most. A beacon needs a notice to the ministry and signs with /B after the call."
+url = "https://www.mimit.gov.it/images/stories/documenti/allegati/artt_da_134_a_145_del_CdC.pdf"
+
+[[band]]
+name = "2200 m"
+low = "135.7k"
+high = "137.8k"
+status = "secondary"
+power = {A = "1 W EIRP"}
+
+[[band]]
+name = "630 m"
+low = "472k"
+high = "479k"
+status = "secondary"
+power = {A = "1 W EIRP"}
+
+[[band]]
+name = "160 m"
+low = "1830k"
+high = "1850k"
+status = "primary"
+power = {A = "500 W PEP"}
+
+[[band]]
+name = "80 m"
+low = "3500k"
+high = "3800k"
+status = "secondary"
+power = {A = "500 W PEP"}
+
+[[band]]
+name = "60 m"
+low = "5351.5k"
+high = "5366.5k"
+status = "secondary"
+power = {A = "15 W EIRP"}
+
+[[band]]
+name = "40 m"
+low = "7000k"
+high = "7200k"
+status = "primary"
+power = {A = "500 W PEP"}
+
+[[band]]
+name = "30 m"
+low = "10100k"
+high = "10150k"
+status = "secondary"
+power = {A = "500 W PEP"}
+
+[[band]]
+name = "20 m"
+low = "14000k"
+high = "14350k"
+status = "primary"
+power = {A = "500 W PEP"}
+
+[[band]]
+name = "17 m"
+low = "18068k"
+high = "18168k"
+status = "primary"
+power = {A = "500 W PEP"}
+
+[[band]]
+name = "15 m"
+low = "21000k"
+high = "21450k"
+status = "primary"
+power = {A = "500 W PEP"}
+
+[[band]]
+name = "12 m"
+low = "24890k"
+high = "24990k"
+status = "primary"
+power = {A = "500 W PEP"}
+
+[[band]]
+name = "10 m"
+low = "28M"
+high = "29.7M"
+status = "primary"
+power = {A = "500 W PEP"}
+
+[[band]]
+name = "6 m"
+low = "50M"
+high = "52M"
+status = "secondary"
+power = {A = "500 W PEP"}
+note = "Must not disturb wind profiler radars."
+
+[[band]]
+name = "2 m"
+low = "144M"
+high = "145.8M"
+status = "primary"
+power = {A = "500 W PEP"}
+note = "145.8 to 146 MHz is for contacts through satellites only."
+
+[[band]]
+name = "70 cm"
+low = "430M"
+high = "434M"
+status = "secondary"
+power = {A = "500 W PEP"}
+note = "434 to 435 MHz is closed to amateurs."
+
+[[band]]
+name = "70 cm"
+low = "435M"
+high = "436M"
+status = "primary"
+power = {A = "500 W PEP"}
+
+[[band]]
+name = "70 cm"
+low = "436M"
+high = "438M"
+status = "secondary"
+power = {A = "500 W PEP"}
+
+[[band]]
+name = "23 cm"
+low = "1240M"
+high = "1245M"
+status = "secondary"
+power = {A = "500 W PEP"}
+note = "Must not disturb satellite navigation receivers (ITU footnote 5.332A)."
+
+[[band]]
+name = "23 cm"
+low = "1270M"
+high = "1298M"
+status = "secondary"
+power = {A = "500 W PEP"}
+note = "Must not disturb satellite navigation receivers (ITU footnote 5.332A)."
+
+[[band]]
+name = "13 cm"
+low = "2300M"
+high = "2450M"
+status = "secondary"
+power = {A = "500 W PEP"}
+
+[[band]]
+name = "6 cm"
+low = "5760M"
+high = "5770M"
+status = "primary"
+power = {A = "500 W PEP"}
+
+[[band]]
+name = "6 cm"
+low = "5830M"
+high = "5850M"
+status = "secondary"
+power = {A = "500 W PEP"}
+
+[[band]]
+name = "3 cm"
+low = "10.3G"
+high = "10.5G"
+status = "secondary"
+power = {A = "500 W PEP"}
+
+[[band]]
+name = "1.2 cm"
+low = "24G"
+high = "24.05G"
+status = "primary"
+power = {A = "500 W PEP"}
+
+[[band]]
+name = "6 mm"
+low = "47G"
+high = "47.2G"
+status = "primary"
+power = {A = "500 W PEP"}
+
+[[band]]
+name = "4 mm"
+low = "76G"
+high = "77.5G"
+status = "secondary"
+power = {A = "500 W PEP"}
+
+[[band]]
+name = "4 mm"
+low = "77.5G"
+high = "78G"
+status = "primary"
+power = {A = "500 W PEP"}
+
+[[band]]
+name = "4 mm"
+low = "78G"
+high = "81G"
+status = "secondary"
+power = {A = "500 W PEP"}
+
+[[band]]
+name = "2.5 mm"
+low = "122.25G"
+high = "123G"
+status = "secondary"
+power = {A = "500 W PEP"}
+
+[[band]]
+name = "2 mm"
+low = "134G"
+high = "136G"
+status = "primary"
+power = {A = "500 W PEP"}
+
+[[band]]
+name = "2 mm"
+low = "136G"
+high = "141G"
+status = "secondary"
+power = {A = "500 W PEP"}
+
+[[band]]
+name = "1 mm"
+low = "241G"
+high = "248G"
+status = "secondary"
+power = {A = "500 W PEP"}
+
+[[band]]
+name = "1 mm"
+low = "248G"
+high = "250G"
+status = "primary"
+power = {A = "500 W PEP"}
