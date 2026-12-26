@@ -275,6 +275,8 @@ Bad input gets a 422, a start while the box transmits a 409.
 * 64 slices of each kind per radio, 16 bands, 400 channels in a plan, 300 channels
   per network and seven days of results in the view. `plans:` takes 50 networks with
   1,000 numbers each.
+* The history shows the 400 channels that were heard in the most hours. A year of 60 channels
+  is answered in about two seconds and then kept for the hour.
 * While the box transmits near a slice, the radio pauses like every other station
   ([docs/transmit.md](transmit.md)).
 * Traffic channels are visited, not followed call by call. A call lasts seconds and

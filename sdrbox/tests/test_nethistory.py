@@ -121,12 +121,21 @@ def test_boxes_are_hours_days_and_weeks_of_the_local_clock(monkeypatch):
     ]  # fmt: skip
 
 
+def test_an_answer_has_a_size_limit(history, monkeypatch):
+    monkeypatch.setattr(nethistory, "MAX_CHANNELS", 2)
+    for ago in (3, 2, 1):
+        rows = [channel(MAIN), *([channel(NEXT)] if ago > 1 else []), channel(FAR + 50_000 * ago)]
+        history.add(HOUR - ago, rows, [WIDE])
+    found, sites = one(history)
+    assert found["capped"] and set(sites) == {MAIN, NEXT}  # heard in the most hours
+
+
 def test_the_oldest_hours_go(history):
     old = HOUR - (nethistory.MAX_DAYS + 2) * 24
     for hour in (old, HOUR - 3, HOUR - 2, HOUR - 1):
         history.add(hour, [channel(MAIN), channel(NEXT)], [WIDE])
     history.prune(NOW)
-    assert history.first_hour() == HOUR - 3 and len(history.channels(0)) == 6
+    assert history.first_hour() == HOUR - 3 and len(list(history.channels(0))) == 6
     history.prune(NOW, rows=4)
     assert [r[0] for r in history.channels(0)] == [HOUR - 2, HOUR - 1] * 2
     history.prune(NOW, rows=4)
@@ -136,10 +145,10 @@ def test_the_oldest_hours_go(history):
 def test_an_hour_is_written_whole_or_not_at_all(history):
     with pytest.raises(sqlite3.Error):
         history.add(HOUR, [channel(MAIN), ("tetra", None)], [WIDE])
-    assert history.last_hour() is None and history.channels(0) == []
+    assert history.last_hour() is None and list(history.channels(0)) == []
     history.add(HOUR, [channel(MAIN)], [WIDE])
     history.add(HOUR, [channel(MAIN)], [WIDE])  # read again after a crash: the same rows
-    assert len(history.channels(0)) == 1
+    assert len(list(history.channels(0))) == 1
 
 
 def cell(hz, **more):
@@ -181,7 +190,7 @@ def test_each_finished_hour_is_added_once(tmp_path):
     keeper = _keeper(store, path, lambda: now[0])
     assert keeper.catch_up() == nethistory.BACK_HOURS  # a week back, with what is stored
     assert keeper.catch_up() == 0
-    rows = keeper.history().channels(0)
+    rows = list(keeper.history().channels(0))
     assert [(r[0] - HOUR, r[2]) for r in rows] == [(-30, MAIN), (-2, MAIN), (-1, MAIN), (-1, NEXT)]
     _, system, _, network, site, role, level, listened, busy = rows[0]
     assert (system, network, site, role) == ("tetra", NET, str(MAIN), "control")
@@ -258,7 +267,7 @@ def test_a_year_is_answered_quickly(tmp_path):
     found = answer(h, 365, NOW)
     took = time.monotonic() - began
     assert len(found["networks"][0]["sites"]) == 10 and len(found["starts"]) in (53, 54)
-    assert len(json.dumps(found)) < 40_000
+    assert len(json.dumps(found)) < 40_000 and not found["capped"]
     assert took < 15, took  # measured: about 2 s
     h.close()
 

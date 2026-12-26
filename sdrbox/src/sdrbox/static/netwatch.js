@@ -470,7 +470,7 @@
     const nets = past.networks, width = Math.max(120, ($("past").clientWidth || 640) - 142 - 22);
     pastWidth = $("past").clientWidth;
     $("past-empty").textContent = past.note || (!past.store ? "The message store is off (--no-store): no history is kept."
-      : nets.length ? (past.since > past.starts[0] + 3600 * past.step_h ? `Kept since ${sdrbox.when(past.since)}.` : "")
+      : nets.length ? (past.since > past.starts[0] + 3600 * past.step_h ? `Kept since ${sdrbox.when(past.since)}. ` : "") + (past.capped ? "Only the channels heard most often are shown." : "")
         : "Nothing kept yet. Each hour is added some minutes after it ended.");
     $("past-empty").hidden = !$("past-empty").textContent;
     $("past-table").hidden = !nets.length;

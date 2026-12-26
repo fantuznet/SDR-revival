@@ -24,8 +24,9 @@ import logging
 import sqlite3
 import threading
 import time
+from array import array
 from collections import defaultdict
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Iterator
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -39,6 +40,7 @@ SLOTS = {"tetra": 4, "dmr": 2}
 MAX_DAYS = 400
 MAX_ROWS = 1_000_000  # of channels; the oldest days go first
 MAX_SLICES = 200  # per hour
+MAX_CHANNELS = 400  # in an answer; those heard in the most hours
 BACK_HOURS = monitors.MAX_HOURS  # read from the message store when the history begins
 TICK_S = 300.0
 STEPS_H = ((2, 1), (8, 3), (100, 24), (MAX_DAYS, 24 * 7))  # up to so many days: hours per box
@@ -135,13 +137,14 @@ class History:
             for table in ("channels", "slices", "hours"):
                 db.execute(f"DELETE FROM {table} WHERE hour < ?", (oldest,))
 
-    def channels(self, since: int) -> list[tuple]:
+    def channels(self, since: int) -> Iterator[tuple]:
+        """Row by row: all of them at once would take hundreds of megabytes."""
         with self._lock:
-            return self._db.execute(
+            yield from self._db.execute(
                 "SELECT hour, system, hz, network, site, role, level, listened, busy"
                 " FROM channels WHERE hour >= ? ORDER BY system, hz, hour",
                 (since,),
-            ).fetchall()
+            )
 
     def slices(self, since: int) -> list[tuple]:
         with self._lock:
@@ -217,8 +220,9 @@ class _Channel:
         self.system, self.hz = system, hz
         self.network = self.site = ""
         self.role = "traffic"
-        self.hours: dict[int, tuple[float, float, float | None]] = {}  # listened, busy, level
+        self.level: float | None = None
         self.newest = -1
+        self._rows = array("d")  # hour, seconds listened, seconds busy
 
     def add(self, hour, network, site, role, level, listened, busy) -> None:
         if hour >= self.newest or not self.network:
@@ -227,12 +231,24 @@ class _Channel:
                 self.network, self.site = network, site
         if role == "control":
             self.role = role
-        had = self.hours.get(hour, (0.0, 0.0, None))
-        levels = [x for x in (had[2], level) if x is not None]
-        self.hours[hour] = (had[0] + listened, had[1] + busy, max(levels, default=None))
+        if level is not None:
+            self.level = level if self.level is None else max(self.level, level)
+        self._rows.extend((hour, listened, busy))
+
+    def __len__(self) -> int:
+        return len(self._rows) // 3
+
+    def hours(self) -> dict[int, tuple[float, float]]:
+        """Hour -> seconds listened and busy."""
+        out: dict[int, tuple[float, float]] = {}
+        rows = iter(self._rows)
+        for hour, listened, busy in zip(rows, rows, rows, strict=True):
+            had = out.get(int(hour), (0.0, 0.0))
+            out[int(hour)] = (had[0] + listened, had[1] + busy)
+        return out
 
 
-def _joined(rows: list[tuple]) -> list[_Channel]:
+def _joined(rows: Iterable[tuple]) -> list[_Channel]:
     """`rows` come sorted by system and frequency: near ones are one channel."""
     out: list[_Channel] = []
     for hour, system, hz, *rest in rows:
@@ -243,19 +259,13 @@ def _joined(rows: list[tuple]) -> list[_Channel]:
     return out
 
 
-def _mean(pairs: Iterable[tuple[float, float]]) -> float | None:
-    listened = busy = 0.0
-    for a, b in pairs:
-        listened, busy = listened + a, busy + b
-    return busy / listened if listened else None
-
-
 class _Site:
     def __init__(
         self,
         channels: list[_Channel],
         listened: Callable[[_Channel, int], float],
         where: dict[int, int],
+        clock: dict[int, int],
         count: int,
     ):
         self.channels = channels
@@ -264,13 +274,15 @@ class _Site:
             self.hz = channels[0].hz
         self.load: list[float | None] = [None] * count
         self.heard: list[float | None] = [None] * count
-        self.by_hour: dict[int, list[float]] = defaultdict(list)  # hour -> load of each channel
+        # For each hour of the day: loads added up, and of how many hours.
+        self.by_hour = [[0.0, 0] for _ in range(24)]
         per_box: list[list[float]] = [[] for _ in range(count)]
         present: list[dict[int, bool]] = [{} for _ in range(count)]
         for ch in channels:
             sums: dict[int, list[float]] = {}
+            hours = ch.hours()
             for hour, box in where.items():
-                if had := ch.hours.get(hour):
+                if had := hours.get(hour):
                     on, busy = had[0], had[1]
                 elif on := listened(ch, hour):
                     busy = 0.0
@@ -279,7 +291,9 @@ class _Site:
                 total = sums.setdefault(box, [0.0, 0.0])
                 total[0] += on
                 total[1] += busy
-                self.by_hour[hour].append(busy / on)
+                day = self.by_hour[clock[hour]]
+                day[0] += busy / on
+                day[1] += 1
                 present[box][hour] = present[box].get(hour, False) or bool(had)
             for box, (on, busy) in sums.items():
                 per_box[box].append(busy / on)
@@ -291,7 +305,7 @@ class _Site:
     def view(self, lives: Callable[[_Channel], tuple[int, int]], silent: Callable) -> dict:
         spans = [lives(c) for c in self.channels]
         first, last = min(a for a, _ in spans), max(b for _, b in spans)
-        levels = [x[2] for c in self.channels for x in c.hours.values() if x[2] is not None]
+        levels = [c.level for c in self.channels if c.level is not None]
         site = self.channels[0].site
         loads = [x for x in self.load if x is not None]
         return {
@@ -310,13 +324,12 @@ class _Site:
 
 
 def _busiest(sites: list[_Site]) -> list[float | None]:
-    """The load of a network at each hour of the day, on average."""
-    hours: list[list[float]] = [[] for _ in range(24)]
-    for site in sites:
-        for hour, loads in site.by_hour.items():
-            at = datetime.fromtimestamp(hour * HOUR_S).astimezone().hour
-            hours[at].append(sum(loads) / len(loads))
-    return [round(sum(h) / len(h), 4) if h else None for h in hours]
+    """The load of a network at each hour of the day, on average over its channels."""
+    sums = [
+        [sum(x) for x in zip(*at, strict=True)]
+        for at in zip(*(s.by_hour for s in sites), strict=True)
+    ]
+    return [round(total / n, 4) if n else None for total, n in sums]
 
 
 def answer(history: History, days: float, now: float) -> dict:
@@ -324,6 +337,7 @@ def answer(history: History, days: float, now: float) -> dict:
     until = int(now // HOUR_S)
     since = until - max(1, round(days * 24))
     starts, where = boxes(since, until, step_hours(days))
+    clock = {h: datetime.fromtimestamp(h * HOUR_S).astimezone().hour for h in where}
     begun = history.first_hour()
     out: dict[str, Any] = {
         "days": days,
@@ -332,6 +346,7 @@ def answer(history: History, days: float, now: float) -> dict:
         "since": begun * HOUR_S if begun is not None else None,
         "until": until * HOUR_S,
         "networks": [],
+        "capped": False,
     }
     slices: dict[tuple[str, int], list] = defaultdict(list)
     for hour, system, low, high, listened in history.slices(since):
@@ -342,7 +357,11 @@ def answer(history: History, days: float, now: float) -> dict:
 
     lives = _lives(history.lives())
     sites: dict[tuple, list[_Channel]] = defaultdict(list)
-    for ch in _joined(history.channels(since)):
+    found = _joined(history.channels(since))
+    if len(found) > MAX_CHANNELS:
+        out["capped"] = True
+        found = sorted(found, key=len, reverse=True)[:MAX_CHANNELS]
+    for ch in found:
         # A channel that names no network is a row of its own.
         sites[ch.system, ch.network, ch.site if ch.network else f"{ch.hz}"].append(ch)
 
@@ -359,14 +378,14 @@ def answer(history: History, days: float, now: float) -> dict:
 
     nets: dict[tuple, list[_Site]] = defaultdict(list)
     for (system, network, _), channels in sorted(sites.items()):
-        nets[system, network].append(_Site(channels, listened, where, len(starts)))
-    for (system, network), found in sorted(
+        nets[system, network].append(_Site(channels, listened, where, clock, len(starts)))
+    for (system, network), group in sorted(
         nets.items(), key=lambda kv: (not kv[0][1], kv[0][0] != "tetra", kv[0][1])
     ):
-        views = [s.view(lives, state) for s in found]
+        views = [s.view(lives, state) for s in group]
         views.sort(key=lambda v: (v["id"] is None, v["id"]))
         out["networks"].append(
-            {"system": system, "id": network, "sites": views, "by_hour": _busiest(found)}
+            {"system": system, "id": network, "sites": views, "by_hour": _busiest(group)}
         )
     return out
 
