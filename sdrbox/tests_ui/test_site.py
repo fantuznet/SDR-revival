@@ -333,7 +333,7 @@ def test_dashboard_replay_is_the_real_page(open_page):
         ("fleet", {"#fl-boxes .fl-box": 4, "#fl-stations tr": 5, "#fl-heard .msg": 3}),
         ("system", {"#sy-bt tr": 2}),
         ("map", {}),
-        ("point", {"#dial svg": 1, "#h-list li": 5, "#h-found b": 1, "#s-list li": 2}),
+        ("point", {"#dial circle": 3, "#h-list li": 5, "#h-found b": 1, "#s-list li": 2}),
         ("tx", {"#off-why li": 2}),
         ("kiosk", {}),
     ],

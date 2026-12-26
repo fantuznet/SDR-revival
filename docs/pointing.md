@@ -55,7 +55,7 @@ Three ways, all in degrees from true north:
 - **Type** the direction.
 - **Use this phone's compass.** Lay the phone flat on the boom with its top edge
   forward, or hold it upright so that the back camera looks where the antenna
-  points. Upright it also measures how high the antenna points.
+  points. Either way it also measures how high the antenna points.
 
 A phone's compass counts from magnetic north. The page adds the declination of
 your position (World Magnetic Model 2025).
@@ -88,7 +88,7 @@ until you forget it. Correct again when you move the phone on the antenna.
 4. Save the bearing, walk or drive to another place, and do it again.
 
 The readings are the same as in the [Fox hunt panel](tracks.md#fox-hunt), and
-both show them. The [traffic map](traffic-map.md) draws each bearing as a line,
+both show them. The page opens the newest hunt until you name one. The [traffic map](traffic-map.md) draws each bearing as a line,
 as wide as it is unsure, with the crossing and the area around it.
 
 ## Pattern

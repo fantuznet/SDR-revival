@@ -64,7 +64,7 @@ window.sdrboxMeter = (() => {
     return {close, get live() { return open && es.readyState === EventSource.OPEN; }};
   }
 
-  // A beep, eight times a second, whose pitch climbs from 300 Hz to 2 kHz: the
+  // Four beeps a second, whose pitch climbs from 300 Hz to 2 kHz: the
   // scale of `sdrdsp gadget fox`. `sounding` says whether there is something to
   // hear. Browsers let a page make sound only after a tap or a click.
   function tone(sounding) {

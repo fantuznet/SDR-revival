@@ -251,7 +251,7 @@
       if (p.bearing !== undefined) {
         const b = p.bearing * Math.PI / 180, L = 420, off = (p.accuracy ?? 8) * Math.PI / 180;
         const edge = (a) => `${(x + Math.sin(a) * L).toFixed(1)} ${(y - Math.cos(a) * L).toFixed(1)}`;
-        svg += `<path d="M${x.toFixed(1)} ${y.toFixed(1)}L${edge(b - off)}L${edge(b + off)}Z" style="fill:var(--accent)" fill-opacity=".07"/><line x1="${x.toFixed(1)}" y1="${y.toFixed(1)}" x2="${(x + Math.sin(b) * L).toFixed(1)}" y2="${(y - Math.cos(b) * L).toFixed(1)}" style="stroke:var(--accent)" stroke-opacity=".55" stroke-width="1.2"/>`;
+        svg += `<polygon points="${x.toFixed(1)} ${y.toFixed(1)} ${edge(b - off)} ${edge(b + off)}" style="fill:var(--accent)" fill-opacity=".07"/><line x1="${x.toFixed(1)}" y1="${y.toFixed(1)}" x2="${(x + Math.sin(b) * L).toFixed(1)}" y2="${(y - Math.cos(b) * L).toFixed(1)}" style="stroke:var(--accent)" stroke-opacity=".55" stroke-width="1.2"/>`;
       }
       svg += `<circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="${(3 + 4 * rise(p) / maxRise).toFixed(1)}" style="fill:var(--accent)"><title>#${p.i + 1} ${when(p.time)}${p.level !== undefined ? ` ${p.level} dB` : ""}${p.bearing !== undefined ? ` → ${p.bearing}°${p.accuracy ? ` ± ${p.accuracy}°` : ""}` : ""}</title></circle>`;
     }

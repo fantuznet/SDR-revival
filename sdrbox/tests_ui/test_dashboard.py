@@ -1623,7 +1623,7 @@ def test_panels_share_one_look(server, scheme):
         assert seen.get("p-gnss-sdr") == "home", seen
         assert seen.get("p-gps") == "track", seen
         # The other pages take the same colours from the same file.
-        for path in ("/map", "/tx"):
+        for path in ("/map", "/point", "/tx"):
             pg.goto(server["url"] + path)
             # The same row of page tabs, with this page marked.
             expect(pg.locator("#pages a[aria-current=page]")).to_have_attribute("href", path)
