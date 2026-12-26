@@ -22,7 +22,8 @@ the demo website is this page fed a recording of
 | Tab | Address | Panels |
 | --- | --- | --- |
 | **Overview** | `/` | Receivers (each radio's card and menu), Stations, Health, Decoded (newest decodes), [GNSS-SDR](gps.md#one-run-from-overview), Schedule, Automation ([recovery, rules, alerts](maintenance.md#recovery-stations-come-back-by-themselves)), OpenWebRX+ bridge |
-| **Decoders** | `/decode` | Message log, Pagers, [TETRA networks](tetra.md#dashboard), [DMR networks](dmr.md#dashboard), [Networks across radios](network-watch.md), [Satellites worth recording](#satellites-worth-recording-panel), [Satellite pictures](#satellite-pictures-panel), Sensors |
+| **Guide** | `/guide` | [Goals and the steps to each](guide.md): Goals, Steps |
+| **Decoders** | `/decode` | Message log, Pagers, [TETRA networks](tetra.md#dashboard), [DMR networks](dmr.md#dashboard), [Networks across radios](network-watch.md), [Clear calls](#clear-calls-panel), [Satellites worth recording](#satellites-worth-recording-panel), [Satellite pictures](#satellite-pictures-panel), Sensors |
 | **Tracking** | `/track` | ADS-B receivers, GPS, TDOA (direction finding and hunting), Gadgets (signal hunter, bestiary), Tracks (senders over time and their links), Fox hunt ([tracks.md](tracks.md)), [GPS interference](#gps-interference-panel) |
 | **Spectrum & RF** | `/spectrum` | Live spectrum, RF map, Antenna survey, [3D reception map](reception-3d.md), [FM stations](#fm-stations-panel), Gain & sensitivity, Calibration, [Clock reference](clock-reference.md) |
 | **Ham radio** | `/ham` | Ham info (space weather, bands), WSPR and APRS, Callsign log |
@@ -39,7 +40,7 @@ and a slow PC does not run every panel at once. A panel that a box does not
 have (its feature is not installed or not configured) is simply missing
 from its page. Links to a panel work from anywhere:
 `https://<box>:8080/track#p-tdoa` opens the Tracking page at the TDOA panel,
-unfolded.
+unfolded. It stays at the top while the panels above it fill in.
 
 Use Left and Right to move focus along the tab bar, Home or End to reach
 the edges and Enter to follow a link. Section links open folded panels.
@@ -51,7 +52,8 @@ OpenWebRX+ keeps the receiver, the map and the settings apart; tar1090 is a
 page for aircraft only; Home Assistant and Grafana dashboards put each area
 or topic on its own view, as tabs. Usability guidance for top navigation is
 a handful of task-named sections (about five to nine), each one screen or a
-few long. The Overview answers "is everything running?", the next pages
+few long. The Overview answers "is everything running?", and **Guide** "what
+can I do here?": its paths lead through the other pages. The next pages
 follow what you do with the radios: read decodes, follow things that move,
 look at the RF itself, ham operating, and experiments. **Fleet** answers
 "is everything running?" for the other boxes. **System** looks
@@ -678,6 +680,16 @@ radio covers yet. DMR channels carry their number and how its frequency was foun
 **Over days** draws how full each cell or site was, and marks new and silent ones. How the
 radios are divided, the bands, the commands and the limits:
 [network-watch.md](network-watch.md).
+
+## Clear calls panel
+
+The **Clear calls** panel (Decoders page) records DMR and TETRA calls that are not encrypted,
+on up to 16 channels of one radio (a TETRA carrier counts as two), and lists them with
+their share of wrong bits. **Play** needs a voice decoder for each system, which you
+build on the box yourself. Channels outside the amateur bands need **test mode**, for at
+most 24 hours, or the permanent switch, which only the administrator can turn on the
+box. Both name who answers for it and why. Encrypted calls are never kept. What the law
+says, the settings, the files and the API: [clear-traffic.md](clear-traffic.md).
 
 ## Satellites worth recording panel
 

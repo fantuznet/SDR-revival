@@ -1,4 +1,4 @@
-"""JSON for the sdrbox dashboard's Invent, RF map, Ham info and Pagers panels.
+"""JSON for the sdrbox dashboard's Invent, RF map, Ham info, Pagers and other panels.
 
 sdrbox runs this with the distro's python3 (the one with numpy and GNU
 Radio), as it runs every sdrdsp job, and reads one JSON document from stdout:
@@ -22,9 +22,10 @@ Radio), as it runs every sdrdsp job, and reads one JSON document from stdout:
     python3 -m sdrdsp.panel reception-spots --lat 46.5 --lon 7.0 --agl 9 --within 5 --alt 1500
                                                              the widest views nearby
     python3 -m sdrdsp.panel pagers x.sigmf-meta --decoders pocsag,flex,selcall
+    python3 -m sdrdsp.panel calls list --folder /srv/sdr/calls   what `sdrdsp calls` answers
 
-Nothing here receives or transmits: it reads recordings, logs and the RF map
-store, like `sdrdsp invent` and `sdrdsp rfmap` do.
+Nothing here receives or transmits: it reads recordings, logs and the box's own
+stores, like `sdrdsp invent` and `sdrdsp rfmap` do.
 """
 
 from __future__ import annotations
@@ -923,6 +924,7 @@ def main(argv: list[str] | None = None) -> int:
     dn.add_argument("input")
     dn.add_argument("--max", type=int, default=32)
     sub.add_parser("dmr-demo").add_argument("--networks", action="store_true")
+    sub.add_parser("calls").add_argument("args", nargs=argparse.REMAINDER)
     t = sub.add_parser("tetra-scan")
     t.add_argument("input")
     t.add_argument("--max", type=int, default=16)
@@ -1010,6 +1012,13 @@ def _answer(a) -> dict:
         from .dmr import demo as dmr_demo
 
         out = dmr_demo.networks_demo() if a.networks else dmr_demo.demo()
+    elif a.what == "calls":
+        from .calls import cli as calls
+
+        try:
+            out = calls.answer(a.args)
+        except (OSError, RuntimeError) as exc:
+            raise PanelError(str(exc)) from None
     elif a.what == "tetra-scan":
         from .tetra import scan as tetra_scan
 

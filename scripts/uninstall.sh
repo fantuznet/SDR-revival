@@ -53,7 +53,7 @@ FILES=(
   /usr/local/bin/sdr-build
   /usr/local/bin/sdr-check
 )
-DIRS=(/opt/sdr-box/scripts /opt/sdr-box/venv)
+DIRS=(/opt/sdr-box/scripts /opt/sdr-box/venv /usr/local/lib/sdr-box-codecs)
 KEEP=(/etc/sdr-box.conf /srv/sdr /var/log/sdr-box /opt/sdr-box/src /var/backups/sdrbox)
 
 # The FPGA image `sdrbox firmware install` put before the distribution's. It

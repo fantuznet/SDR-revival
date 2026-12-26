@@ -7,8 +7,9 @@ or voice calls (header, privacy header if the call is flagged as encrypted,
 speech frames, terminator). Calls and the grants that send radios to them can be
 given a time. A mobile radio keys its transmitter for one slot only.
 
-Speech frames, data and addresses are random bits. There is no vocoder and
-no cipher here, and nothing transmits: the output is an array or a file.
+Speech frames, data and addresses are random bits, or speech frames that the
+caller brings along. There is no vocoder and no cipher here, and nothing
+transmits: the output is an array or a file.
 """
 
 from __future__ import annotations
@@ -53,6 +54,7 @@ class Channel:
     grants_at: tuple[tuple[float, int, int], ...] = ()  # second, channel, slot: once, then
     calls_at: tuple[tuple[int, float, float], ...] = ()  # slot, first and last second
     trunking: str | None = None  # a vendor system instead of Tier III
+    speech: tuple[bytes, ...] = ()  # 27 bytes per burst, over and over; else random bits
 
     def __post_init__(self):
         if not 0 <= self.colour <= 15:
@@ -61,6 +63,8 @@ class Channel:
             raise ValueError(f"the mode is one of {', '.join(link.MODES)}")
         if len(self.slots) != 2 or any(use not in USES for use in self.slots):
             raise ValueError(f"each slot is one of {', '.join(USES)}")
+        if any(len(burst) != 27 for burst in self.speech):
+            raise ValueError("a burst holds 27 bytes of speech")
         if self.trunking and self.trunking not in link.TRUNKING.values():
             raise ValueError(
                 f"the system is one of {', '.join(dict.fromkeys(link.TRUNKING.values()))}"
@@ -162,13 +166,16 @@ def _voice_call(
         bursts.append(_data_burst(link.PI, _checked(info, "pi"), ch))
     fragments = coding.embedded_lc_encode(lc).reshape(4, 32)
     sync = coding.int_bits(link.SYNC_WORDS[ch.mode] ^ 0xAAAAAAAAAAAA, 48)
-    for _ in range(superframes):
+    for frame in range(superframes):
         middles = [sync]
         for lcss, part in zip((1, 3, 3, 2, 0), (*fragments, np.zeros(32, np.uint8)), strict=True):
             emb = coding.QR.encode(ch.colour << 3 | lcss)
             middles.append(np.concatenate([emb[:8], part, emb[8:]]))
-        for middle in middles:
+        for i, middle in enumerate(middles):
             speech = r.integers(0, 2, 216).astype(np.uint8)
+            if ch.speech:
+                given = ch.speech[(6 * frame + i) % len(ch.speech)]
+                speech = np.unpackbits(np.frombuffer(given, np.uint8))
             bursts.append(np.concatenate([speech[:108], middle, speech[108:]]))
     bursts.append(with_lc("terminator", link.TERMINATOR))
     return bursts
@@ -264,7 +271,9 @@ def baseband(ch: Channel, seconds: float, seed: int = 1) -> np.ndarray:
     iq = np.exp((2j * np.pi / BASE_RATE) * np.cumsum(hz[:length]))
     if on.all():
         return iq
-    envelope = np.convolve(np.repeat(on, BASE_SPS).astype(float), np.ones(20) / 20, mode="same")
+    # A radio reaches full power in the guard time, before the first symbol of its burst.
+    early = np.convolve(on, np.ones(5), mode="same") > 0
+    envelope = np.convolve(np.repeat(early, BASE_SPS).astype(float), np.ones(20) / 20, mode="same")
     return iq * envelope[:length]
 
 
