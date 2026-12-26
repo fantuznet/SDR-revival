@@ -33,6 +33,10 @@ cut one: [docs/releasing.md](docs/releasing.md).
   ([docs/windows.md](docs/windows.md#aircraft)).
 - **Windows: the kiosk page and the Fleet page.** The kiosk's data ended in an error, and
   the Fleet page did not show the PC itself. Both show its memory and how long it is on.
+- **Closing a radio on Windows could hang.** One of six runs of `sdrdsp adsb` with a real
+  RTL-SDR did not end and kept the radio. Two threads waited there for the same flowgraph,
+  which its library does not promise to survive on Windows. One thread waits now, in the
+  live tools and in every `sdrdsp` command that runs for some seconds.
 - **`sdrdsp listen` on a busy computer.** When the computer stood still for a moment, the
   samples that waited in the driver were thrown away and the answer was "the radio gave
   622592 of 960000 samples". They count now, and both messages about missing samples say
