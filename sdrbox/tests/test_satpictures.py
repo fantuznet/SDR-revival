@@ -1,10 +1,12 @@
 """Recorded satellite passes: reduced, decoded and listed, with a stand-in for SatDump."""
 
+import contextlib
 import json
 import os
 import struct
 import sys
 import textwrap
+import threading
 import time
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -280,6 +282,40 @@ def test_the_worker_goes_on_after_a_restart_and_an_error(box):
     finally:
         worker.stop()
     assert not worker._thread.is_alive()
+
+
+def test_a_note_is_never_replaced_while_it_is_read(box, monkeypatch):
+    """Windows refuses that: the page asked, and the decoding broke off or the pass was gone."""
+    note = box.decoder.add(recording(box.data), METEOR, "METEOR-M2-4")
+    reading = []
+
+    @contextlib.contextmanager
+    def slow_open(*args):
+        with open(*args) as f:
+            reading.append(1)
+            time.sleep(0.002)
+            yield f
+            reading.pop()
+
+    def windows_replace(src, dst, real=os.replace):
+        if reading:
+            raise PermissionError(13, "in use", str(dst))
+        real(src, dst)
+
+    monkeypatch.setattr(satpictures, "open", slow_open, raising=False)
+    monkeypatch.setattr(satpictures.os, "replace", windows_replace)
+    end = threading.Event()
+    page = threading.Thread(
+        target=lambda: [box.decoder.note(note["id"]) for _ in iter(end.is_set, True)]
+    )
+    page.start()
+    try:
+        for n in range(50):
+            satpictures._write(box.decoder.folder(note["id"]), note | {"n": n})
+    finally:
+        end.set()
+        page.join()
+    assert box.decoder.note(note["id"])["n"] == 49
 
 
 def test_a_stopped_service_decodes_again_later(box):

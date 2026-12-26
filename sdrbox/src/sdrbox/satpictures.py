@@ -81,6 +81,8 @@ MAX_PICTURES = 40  # of one pass
 MAX_PICTURE_BYTES = 64 << 20
 MAX_SCAN = 2000  # folders looked at
 MAX_NOTE = 64 << 10  # bytes read of a pass.json
+# One at a time reads or replaces a pass.json: Windows does not replace an open file.
+NOTES = threading.Lock()
 LOG_TAIL = 32 << 10
 TIDY_S = 60.0
 START_SLACK = timedelta(minutes=2)
@@ -146,7 +148,7 @@ def satdump() -> str | None:
 def _read(path: Path) -> dict | None:
     """A pass.json, or None if it is not one of ours."""
     try:
-        with open(path, "rb") as f:
+        with NOTES, open(path, "rb") as f:
             got = json.loads(f.read(MAX_NOTE + 1))
     except (OSError, ValueError):
         return None
@@ -156,7 +158,8 @@ def _read(path: Path) -> dict | None:
 def _write(folder: Path, note: dict) -> None:
     tmp = folder / "pass.json.tmp"
     tmp.write_text(json.dumps(note, indent=1) + "\n", encoding="utf-8")
-    os.replace(tmp, folder / "pass.json")
+    with NOTES:
+        os.replace(tmp, folder / "pass.json")
 
 
 def png_size(path: Path) -> tuple[int, int] | None:

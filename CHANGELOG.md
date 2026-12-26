@@ -79,6 +79,8 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 ### Fixed
 
+- **Windows:** decoding a Meteor pass could break off, or the pass be missing in the list for a
+  moment, when the page asked for it just while its note was written.
 - **Automatic gain no longer takes music for overload.** On FM broadcast an Airspy got far too
   little gain in about half of the tries, step 4 of 21 for example. The tuner now adds up the
   power of the strong signals and measures a suspected overload two more times. It also sees an
