@@ -401,6 +401,39 @@ def test_the_web_side(sky, tmp_path):
     ext.stop()
 
 
+def test_one_pass_second_by_second(sky, tmp_path):
+    conf = config(sky, amateur())
+    ext = satplan.make_extension(
+        SimpleNamespace(satplan_file=str(tmp_path / "p")), conf, SimpleNamespace(
+            scheduler=scheduler(conf), settings=SimpleNamespace(data_dir=tmp_path, demo=False),
+            subscribe=lambda event, fn: None),
+    )  # fmt: skip
+    planner = ext.planner
+    planner.clock, planner.reports.enabled = lambda: T0, False
+    listed = planner.rows(24, wait=True)["passes"][0]
+    app = FastAPI()
+    ext.routes(app)
+    with TestClient(app) as web:
+        ask = {"satellite": listed["satellite"], "start": listed["start"]}
+        got = web.get("/api/satplan/pass", params=ask).json()
+        for bad in ({"start": "x"}, {"start": "2020-01-01T00:00:00+00:00"}, {"satellite": "X"}):
+            assert web.get("/api/satplan/pass", params={**ask, **bad}).status_code == 404
+        late = (datetime.fromisoformat(listed["start"]) + timedelta(minutes=40)).isoformat()
+        assert web.get("/api/satplan/pass", params={**ask, "start": late}).status_code == 404
+    rows = [dict(zip(got["columns"], r, strict=True)) for r in got["rows"]]
+    assert 40 < len(rows) <= satplan.MAX_STEPS + 1
+    assert got["downlinks"][0]["freq"] > 1e8
+    top = max(rows, key=lambda r: r["elevation"])
+    assert top["elevation"] == pytest.approx(listed["max_elevation"], abs=0.6)
+    # Nearest where it is highest, and there the shift goes from plus to minus.
+    near = min(rows, key=lambda r: r["km"])
+    assert abs(near["s"] - top["s"]) < 20 and abs(near["share"]) < 2e-6
+    assert rows[0]["share"] > 1.5e-5 and rows[-1]["share"] < -1.5e-5
+    assert rows[0]["elevation"] == pytest.approx(0, abs=0.5)
+    assert all(300 < r["height_km"] < 1600 for r in rows)
+    assert 7 < got["speed_kms"] < 7.8 and 88 < got["period_min"] < 120
+
+
 def test_the_point_page_leads_through_a_pass_of_the_plan(sky, tmp_path):
     """The panel's link "Point at it" opens /point?sat=NAME&freq=HZ."""
     conf = config(sky, amateur())
