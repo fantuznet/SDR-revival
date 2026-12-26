@@ -184,6 +184,28 @@ stations:
 - An XB-300 (Nuand's LNA and PA board) or a 1090 MHz filter and LNA helps,
   as with any radio.
 
+## With the box's own decoder
+
+`own_decoder: true` on the station reads the aircraft with `sdrdsp adsb` in place of readsb,
+on an RTL-SDR, an Airspy, a HackRF or a bladeRF:
+
+```yaml
+stations:
+  adsb: {device: rtl-adsb, run: decoder, decoder: readsb, own_decoder: true, freq: 1090M}
+```
+
+- It reads weaker messages, along the phase of their carrier, and takes steady carriers near
+  1090 MHz out of the signal ([how, and how it compares](windows.md#aircraft)). On Windows it
+  is the only one.
+- The box's own Map page, message store, tracks and coverage pages work as before. It serves no
+  Beast data, so tar1090, feeders, MLAT and the merged receivers do not get this station.
+- It takes more computing than readsb: 10 to 20 % of a core of a 2.1 GHz server processor, and
+  60 MB of memory. Above half a core two more processes help, and a computer that still cannot
+  keep up leaves the weakest messages out and says so in the station's log. It has not been
+  measured on a Raspberry Pi yet ([#448](https://github.com/fantuznet/SDR-revival/issues/448)).
+- With an RTL-SDR it takes 2.4 MS/s, as readsb does. It needs GNU Radio, which the images and
+  the packages of sdrdsp bring along.
+
 ## In the images
 
 The Raspberry Pi SD-card images and the live USB images (and systems

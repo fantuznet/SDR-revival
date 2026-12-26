@@ -222,9 +222,10 @@ receivers work as usual.
   One whose altitude or squawk is far from the last one counts when it comes twice. A
   repaired one must say what the aircraft said before.
 - All of that comes from the antenna alone. Nothing is asked online.
-- On a PC with four cores or more, two helper processes read the samples in turn. They end
-  with the station. A PC that still cannot keep up leaves the weakest messages out for a
-  minute, then for longer, and says so in the station's log.
+- One process does it all. When it needs more than half a core and the PC has four or more,
+  two helper processes start and read the samples in turn. They end with the station. A PC that
+  still cannot keep up leaves the weakest messages out for a minute, then for longer, and says
+  so in the station's log.
 - An aircraft is shown from its second message on, as with readsb.
 
 How it compares, on made-up signals at 2.4 MS/s in 8 bits, of 400 messages with a position

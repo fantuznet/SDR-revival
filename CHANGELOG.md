@@ -130,6 +130,10 @@ cut one: [docs/releasing.md](docs/releasing.md).
 - **`sdrdsp dmr` reads frequencies sent with a grant** and the numbers of a site's own control
   channels. dsd-fme reads the same from the same made-up signal in CI
   ([docs/dmr.md](docs/dmr.md#read-a-result)).
+- **The box's own aircraft decoder on every system**, not only on Windows: `own_decoder: true` on
+  an aircraft station reads weaker messages along the phase of their carrier. It serves no Beast
+  data for tar1090 and feeders. Not yet measured on a Raspberry Pi
+  ([docs/adsb.md](docs/adsb.md#with-the-boxs-own-decoder), [#448](https://github.com/fantuznet/SDR-revival/issues/448)).
 
 ### Changed
 
@@ -161,6 +165,9 @@ cut one: [docs/releasing.md](docs/releasing.md).
 - **"In use" in the networks panel is the share of time slots over the time a radio
   listened.** Before it was the mean of the looks at a TETRA channel that found it on the air,
   and DMR channels had none.
+- **The box's own aircraft decoder needs two to two and a half times less computing** for the same
+  messages, and one process of 60 MB instead of three. Two more start only when it needs more than
+  half a core.
 
 ### Fixed
 
