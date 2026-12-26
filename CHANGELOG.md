@@ -11,6 +11,16 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 ## [Unreleased]
 
+- Nothing yet.
+
+## [0.24.0] - 2026-12-26
+
+[SDR box v0.24.0](docs/releases/v0.24.0.md) holds transmissions to the rules of
+the country the box stands in, shows the land to 200 km around the antenna and
+several boxes on one page, turns satellite passes into pictures, divides DMR and
+TETRA networks between radios, and adds a setup program for Windows. An Airspy
+hears weak signals now.
+
 ### Added
 
 - **Lost samples are shown.** The live spectrum says when the radio's samples do not
@@ -273,7 +283,8 @@ cut one: [docs/releasing.md](docs/releasing.md).
   the channels those hand out and the neighbour cells and sites, and search the
   rest of the bands. The plan follows what the radios find, and there is one view
   per network that says who hears each channel. A `netwatch:` section starts it with
-  the box. Tested on made-up networks
+  the box. Tested on made-up networks,
+  and with two real radios on TETRA
   ([docs/network-watch.md](docs/network-watch.md)).
 - **The TETRA and DMR monitors count the channels a control channel hands out.** Only
   the channel is read, never who is called. CI jobs compare them with osmo-tetra and
@@ -386,7 +397,6 @@ cut one: [docs/releasing.md](docs/releasing.md).
 - **CI decodes real aircraft messages (ACARS)**: the seven messages of
   acarsdec's own recording, as the IQ slice sdrbox gives it. Before, it only
   read silence.
-
 - **Map: FT8 and FT4 stations heard by WSJT-X.** The map reads WSJT-X's
   `ALL.TXT`, also one file per month, from `/var/lib/sdrbox/wsjtx` (`--ft8-log`) and draws the stations that sent their locator, one square per
   locator, next to the WSPR spots
@@ -664,6 +674,21 @@ cut one: [docs/releasing.md](docs/releasing.md).
   visited when a control channel inside them hands it out
   ([docs/network-watch.md](docs/network-watch.md#what-each-radio-does),
   [#379](https://github.com/fantuznet/SDR-revival/issues/379)).
+- **A running radio takes a new plan, frequency or trial gain.** The panel showed the new
+  settings, but the program kept running with those it was started with. So the network
+  watch never moved a radio after its start, **Listen** on another frequency (DMR, TETRA,
+  pagers) stayed on the old one, and `refine: explore` never tried its gain. The program is
+  now started again when something changed. A recording is not cut for a gain trial
+  ([#396](https://github.com/fantuznet/SDR-revival/issues/396)).
+- **Networks across radios counts a radio again after a satellite pass** or another
+  scheduled run. Before, it listened on with its old part, and the others took that part
+  over as well. A watch that you stop during the pass now stays stopped
+  ([docs/network-watch.md](docs/network-watch.md#start-it),
+  [#397](https://github.com/fantuznet/SDR-revival/issues/397)).
+- **The search of Networks across radios has no gaps between its slices.** With an RTL-SDR
+  strips of 2.5 or 5 kHz between two slices belonged to neither. They lie where the radio's
+  filter falls off, so a channel there was heard less well rather than missed
+  ([#399](https://github.com/fantuznet/SDR-revival/issues/399)).
 - **TETRA traffic is the share of all looks in the period**, no longer of the last 2.5
   seconds: a channel that was busy in three looks out of four read 0 % between two calls
   ([#380](https://github.com/fantuznet/SDR-revival/issues/380)).
@@ -810,12 +835,14 @@ cut one: [docs/releasing.md](docs/releasing.md).
   the fuzzer experiment says that the two bugs it finds are planted.
 - **Weak signals on an Airspy.** With the default gain in sdrdsp, OpenWebRX+
   and rtl_433 its last amplifier stage stayed at zero, so weak signals were
-  lost. All three stages are set now. Not yet confirmed on the radio.
+  lost. All three stages are set now. On an Airspy R2 weak DAB+ signals came in
+  clearly better ([#329](https://github.com/fantuznet/SDR-revival/issues/329)).
 - **Weak sensors on 433 and 868 MHz.** rtl_433 ignored every sensor below 6 % of
   full scale; it now follows the noise level on every radio, not only on a
   bladeRF. On an Airspy or a HackRF it also gets a 250 kHz slice instead of the
   whole band, and decodes signals about 12 dB weaker (measured on made-up
-  sensors). `rate:` on the station brings the whole band back
+  sensors). On real radios it heard twice as many messages on an Airspy R2 and
+  four times as many on a HackRF One. `rate:` on the station brings the whole band back
   ([docs/architecture.md](docs/architecture.md#which-radio-runs-which-decoder)).
 - **Sensors and ships on Windows, on every radio.** rtl_433 and AIS-catcher read samples
   from another program as text there and stopped at once. They now get them

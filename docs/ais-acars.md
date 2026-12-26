@@ -104,8 +104,7 @@ kind in the **Message log** panel on the **Decoders** page (`/decode`), or `sdrb
 - `sdrdsp testsignal --ais N` writes a recording with N synthetic class A
   position reports (GMSK, both channels). CI decodes it with the real
   AIS-catcher directly and through the exact command a bladeRF station runs
-  (`sdrdsp iq` from the recording into AIS-catcher), and runs acarsdec the
-  same way on noise.
+  (`sdrdsp iq` from the recording into AIS-catcher).
 - `scripts/ci/ais-acars-test.sh` builds both on Debian 13 and Ubuntu 26.04
   and checks that a second run builds nothing. acarsdec then has to decode the
   seven messages of the airband recording in its own source, put back on four
