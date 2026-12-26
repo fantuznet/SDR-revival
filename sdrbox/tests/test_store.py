@@ -325,6 +325,9 @@ def test_parse_direwolf_keeps_the_position_of_every_format():
     mic = parse_direwolf("[0.3] HB9M-9>TVUWP0,WIDE1-1:`}7\x1c \x1d3>/")
     assert mic["lat"] == pytest.approx(46.95, abs=1e-4)
     assert mic["lon"] == pytest.approx(7.45, abs=1e-4)
+    # Dire Wolf prints control characters as text: here at 9 degrees east, not 132.
+    east = parse_direwolf("[0.3] HB9XAA>T5PPV0,WIDE1-1:`<0x7f>\\+l;D>/<0x0a>")
+    assert (east["lat"], east["lon"]) == (45.01, 9.06917)
     comp = parse_direwolf("HB9B-11>APRS:=/5L!!<*e7O  !")
     assert "lat" in comp and "lon" in comp
 
