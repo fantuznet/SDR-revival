@@ -145,6 +145,67 @@ def test_region_2_band_plan(sections):
     assert "915" in capabilities.names(c)["ism915"]["label"]
 
 
+@pytest.mark.parametrize(
+    "country, pid, low, high, hz",
+    [
+        ("AU", "ism915", 915, 928, 921.5),
+        ("JP", "ism915", 920.5, 923.5, 922),
+        ("KR", "ism915", 917, 923.5, 920.25),
+        ("IN", "ism868", 865, 868, 866.5),
+        ("CN", "ism868", 868, 868.6, 868.3),
+    ],
+)
+def test_sensors_in_region_3(country, pid, low, high, hz):
+    c = conf(licence={"country": country})
+    p = openwebrx.section_for(c).profiles
+    assert {k for k in p if k in ("ism868", "ism915")} == {pid}
+    assert (p[pid].low, p[pid].high, p[pid].start_freq) == (low * 1e6, high * 1e6, hz * 1e6)
+    assert survey.local_bands(c)[pid][2:] == (low * 1e6, high * 1e6)
+    jobs = {f.id: f for f in capabilities.features_for(c)}
+    hunt = jobs["hunt-" + pid[3:]]
+    assert jobs[pid].freq == hunt.freq == hz * 1e6 and f"{hz:g} MHz" in jobs[pid].label
+    assert hunt.fields == {"command": "hunt", "band": pid[3:]}
+    assert jobs["ism"].freq == 433.92e6 and len(jobs) == len(capabilities.FEATURES)
+
+
+@pytest.mark.parametrize("sections", [{"licence": {"country": "TH"}}, {"regions": ["ITU3"]}])
+def test_no_sensors_without_a_source(sections):
+    """868 MHz is Europe's: a country nobody has read the rules of gets no guess."""
+    c = conf(**sections)
+    assert not {"ism868", "ism915"} & set(openwebrx.section_for(c).profiles)
+    jobs = {f.id for f in capabilities.features_for(c)}
+    assert "ism" in jobs and not {j for j in jobs if j.endswith(("868", "915"))}
+
+
+def test_experiments_that_make_no_sense_there():
+    def jobs(country):
+        c = conf(licence={"country": country})
+        return {f.id: f for f in capabilities.features_for(c)}, c
+
+    us, c = jobs("US")
+    assert {n for n in us if us[n].never} - {n for n in jobs("CH")[0] if jobs("CH")[0][n].never} \
+        == {"invent-pmr446", "invent-meteors", "invent-echo-tof"}  # fmt: skip
+    assert regions.experiment_hz(c, "aprs") == 144.39e6
+    assert regions.experiment_hz(c, "trunk-id") == 462.5625e6
+    assert regions.experiment_hz(c, "wspr") == 14.0956e6
+    assert regions.experiment_hz(c, "pmr446") is None  # a sweep
+    assert "UHF CB" in jobs("AU")[0]["invent-pmr446"].never
+    assert not jobs("IN")[0]["invent-pmr446"].never  # India has PMR446
+    assert regions.experiment_hz(conf(), "aprs") == 144.8e6
+
+
+def test_mistakes_in_the_sensor_and_country_tables(tmp_path):
+    base = "code: XX\nname: x\n"
+    for text, why in (
+        ("sensors: {JP: {low: 920M, high: 923M, freq: 868M}}", "sensors"),
+        ("sensors: {JP: {low: 920M}}", "high"),
+        ("countries: {JP: {aprs: {frequency: 1M}}}", "unknown keys"),
+    ):
+        (tmp_path / "xx.yaml").write_text(base + text + "\n")
+        with pytest.raises(regions.ConfigError, match=why):
+            regions.known([tmp_path])
+
+
 def test_us_extras_and_what_the_dashboard_calls_them():
     c = conf(regions=["US"])
     p = openwebrx.section_for(c).profiles

@@ -70,13 +70,14 @@ MAX_EMITTERS = 400
 MAX_LINES = 300
 
 
-def _live(name: str) -> dict | None:
+def _live(name: str, country: str | None = None) -> dict | None:
     """How `sdrdsp invent live` would feed this invention, or None before it existed."""
     try:
         from .inventions.live import plan
+        from .inventions.local import absent
     except ImportError:
         return None
-    lv = plan(name)
+    lv = plan(name, country)
     return {
         "kind": lv.kind,
         "freq": lv.freq,
@@ -86,10 +87,11 @@ def _live(name: str) -> dict | None:
         "feed": lv.feed,
         "span": list(lv.span[:2]) if lv.span else None,
         "radio_why": lv.radio_why,
+        "absent": absent(name, country) or "",
     }
 
 
-def catalogue() -> dict:
+def catalogue(country: str | None = None) -> dict:
     items = []
     for name, mod in registry().items():
         meta = mod.META
@@ -106,8 +108,8 @@ def catalogue() -> dict:
                 "score": score(meta),
                 "references": [list(r) for r in meta.get("references", [])],
                 "doc": (mod.__doc__ or "").strip(),
-                "live": _live(name),
-                "guide": guide.guide(name, mod),
+                "live": _live(name, country),
+                "guide": guide.guide(name, mod, country),
             }
         )
     return {"inventions": items}
@@ -770,7 +772,8 @@ def _metres(v: str) -> float:
 def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(prog="python3 -m sdrdsp.panel", description=__doc__)
     sub = p.add_subparsers(dest="what", required=True)
-    sub.add_parser("catalogue")
+    q = sub.add_parser("catalogue")
+    q.add_argument("--country", help="ISO code, or ITU1 to ITU3, whose frequencies count")
     sub.add_parser("rfmap-hearham")
     sub.add_parser("rfmap-oevsv")
     place = sub.add_parser("rfmap-place")
@@ -920,7 +923,12 @@ def main(argv: list[str] | None = None) -> int:
 
 def _answer(a) -> dict:
     if a.what == "catalogue":
-        out = catalogue()
+        from .localbands import check
+
+        try:
+            out = catalogue(check(a.country))
+        except ValueError as exc:
+            raise PanelError(f"--country: {exc}") from None
     elif a.what == "demo":
         out = demo(a.name, a.seed)
     elif a.what == "run":

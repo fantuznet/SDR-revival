@@ -6,7 +6,8 @@ PMR446 is the licence-free walkie-talkie band in Europe (CH and FR alike):
 (4FSK, 6.25 kHz channels, 446.003125 + 6.25 kHz x (n - 1)) or DMR446
 (DMR Tier I, 12.5 kHz). Hunters, building sites, ski schools, events and
 families all share these channels, so before an event it pays to know
-which ones are quiet.
+which ones are quiet. The Americas, Australia, New Zealand, Japan and China
+have other handhelds, and there the experiment says which.
 
 From an `rtl_power` or `hackrf_sweep` log over 446.0-446.2 MHz this module
 gives, per 12.5 kHz channel:

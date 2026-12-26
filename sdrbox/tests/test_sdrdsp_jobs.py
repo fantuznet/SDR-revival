@@ -1,5 +1,6 @@
 import json
 import subprocess
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -410,11 +411,15 @@ def test_invent_live():
     argv = commands.build(st, AIR, spec, S)
     assert argv[5:10] == ["invent", "live", "meteors", "airspy:serial=a74068c82f531693", "--leased"]
     assert "--freq" not in argv  # meteors listens on GRAVES by default
+    assert argv[argv.index("--country") + 1] == "ITU1"  # what the menu shows, wherever the box is
     assert argv[argv.index("--seconds") + 1] == "30"
     assert argv[argv.index("--gain") + 1] == "12"
     assert argv[argv.index("--setting") + 1].startswith("biastee=")
     assert argv[-2:] == ["--set", "snr=12"]
     assert commands.restarts(st) is True
+    # The experiment knows the frequencies of the country, or why there are none.
+    argv = commands.build(st, AIR, spec, replace(S, country="US"))
+    assert argv[argv.index("--country") + 1] == "US" and "--freq" not in argv
     st, spec = station(
         run="sdrdsp",
         command="invent",

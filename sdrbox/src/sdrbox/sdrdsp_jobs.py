@@ -10,7 +10,8 @@
             (`sdrdsp gadget hunt`: a recording of every burst in <data dir>/hunt)
     invent: {device: airspy, run: sdrdsp, command: invent, name: meteors}
             (`sdrdsp invent live`: an experiment on the live radio, one JSON
-            result per block; freq/rate/seconds default per experiment.
+            result per block; freq/rate/seconds default per experiment, freq
+            also by the country in `regions:` or `licence:`.
             The text ones (aprs, ism-census, pmr446, spectrum-watch,
             coax-light) get their decoder pipe or power sweep from sdrdsp;
             span: LOW:HIGH moves a sweep)
@@ -319,7 +320,7 @@ def build(st: Station, dev: Device, spec: DeviceSpec, s: Settings) -> list[str]:
     if command == "hunt":
         return assert_receive_only(_hunt_argv(prefix, target, st, spec, s))
     if command == "invent":
-        return assert_receive_only(_invent_argv(prefix, target, st, spec))
+        return assert_receive_only(_invent_argv(prefix, target, st, spec, s.country))
     if command == "netwatch":
         return assert_receive_only(_netwatch_argv(prefix, target, st, spec, dev.driver))
     argv = [*prefix, command, target, str(st.freq)]
@@ -385,10 +386,16 @@ def _hunt_argv(prefix: list[str], target: str, st: Station, spec: DeviceSpec, s:
     return argv
 
 
-def _invent_argv(prefix: list[str], target: str, st: Station, spec: DeviceSpec) -> list[str]:
-    """`sdrdsp invent live`: sdrbox holds the lease (--leased); rate is the analysis rate."""
+def _invent_argv(
+    prefix: list[str], target: str, st: Station, spec: DeviceSpec, country: str | None = None
+) -> list[str]:
+    """`sdrdsp invent live`: sdrbox holds the lease (--leased); rate is the analysis rate.
+    country: whose frequencies it uses where the station gives none. Always said:
+    sdrdsp alone would also look at the position, and tune elsewhere than the menu
+    and the TX guard think."""
     x = st.extra
     argv = [*prefix, "invent", "live", str(x["name"]), target, "--leased"]
+    argv += ["--country", country or "ITU1"]
     if st.freq:
         argv += ["--freq", str(st.freq)]
     if st.rate:

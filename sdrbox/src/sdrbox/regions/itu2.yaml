@@ -59,6 +59,19 @@ features:
   watch-70cm: {label: "Watch 70 cm calling 446.000 MHz (signal events)", freq: 446M}
   acars:      {label: "Aircraft messages (ACARS 130.0-131.6 MHz, acarsdec)", freq: 131.55M,
                fields: {channels: [130.025M, 130.45M, 131.125M, 131.55M]}}
+  # Experiments: sdrdsp has the same frequencies (sdrdsp/inventions/local.py).
+  invent-tetra:        {freq: 460M}
+  invent-dmr:          {freq: 443M}
+  invent-sid:          {freq: 24k}      # NAA, Cutler
+  invent-talk-o-meter: {freq: 98.1M}
+  invent-pmr446:   {never: "PMR446 is a European service, there is none in the Americas"}
+  invent-meteors:  {never: "the GRAVES radar is in France, out of reach here"}
+  invent-echo-tof: {never: "it listens to a DAB+ block, and the Americas have no DAB"}
+countries:
+  US: &frs
+    invent-trunk-id: {freq: 462.5625M}   # FRS / GMRS channel 1
+    invent-pmr446: {never: "PMR446 is a European service: FRS and GMRS on 462-467 MHz there"}
+  CA: *frs
 presets:
   - {name: ADS-B aircraft, freq: 1090M, how: "decoder readsb"}
   - {name: APRS, freq: 144.39M, how: "decoder direwolf",

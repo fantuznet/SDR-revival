@@ -12,6 +12,9 @@ Privacy: identifiers are hashed with a salt that changes every day, and
 only aggregates are kept: a census, not a tracker. Tyre IDs belong to cars
 passing by, so they only add to a traffic count.
 
+The band depends on the country: 868 MHz in Europe, 915 MHz in the Americas,
+others in Asia and the Pacific (`sdrdsp invent show ism-census`).
+
     rtl_433 -f 433.92M -f 868.3M -H 30 -M level -M time:unix -F json > ism.jsonl
 """
 
@@ -44,7 +47,7 @@ BANDS = [
     ("315", 300e6, 320e6),
     ("433", 433.0e6, 435.0e6),
     ("868", 863e6, 870e6),
-    ("915", 902e6, 928e6),
+    ("915", 902e6, 930e6),  # the Americas, Australia, and Asia's 916-930 MHz
 ]
 
 CATEGORIES = [

@@ -77,6 +77,36 @@ python3 -m sdrdsp invent live ism-census station:ism               # the ism sta
 python3 -m sdrdsp invent live-list                                 # what each one listens to
 ```
 
+### In another country
+
+The frequencies in this page are those of Europe. An experiment reads the
+country where the box listens and uses the ones there: the first entry of
+`regions:` in the stations file, or else the country the position of the box is
+in, or else the country of `licence:`. `--country US` sets it by hand, and
+`--freq` or `--span` always wins. Without a country, and in the rest of ITU
+Region 1, nothing changes. The dashboard goes by `regions:` and `licence:`
+alone and passes the country on, so its menu, the TX guard and the radio agree.
+
+| Experiment | Europe | Elsewhere |
+| --- | --- | --- |
+| aprs | 144.800 MHz | 144.390 in North America, 145.175 in Australia, 144.660 in Japan and so on: the APRS table in [regions.md](regions.md#the-band-plan-itu-regions-1-2-and-3) |
+| pmr446 | 446.0-446.2 MHz | also in India and Vietnam. Not in the Americas, Japan, Australia, New Zealand and China: it says so and names the handhelds of that country (FRS and GMRS, UHF CB, PRS). In the rest of Region 3 it runs and says that nobody here knows |
+| ism-census | 433.92 MHz | the same, but 922 MHz in Japan, where 433 MHz is an amateur band |
+| trunk-id | PMR446 channel 1 | a channel of those handhelds: 462.5625 MHz in the USA and Canada, 476.425 in Australia and New Zealand, 422.2 in Japan, 409.75 in China |
+| tetra, dmr | 420 and 438.8 MHz | 460 and 443 MHz in the Americas |
+| talk-o-meter, band-music | 98 MHz | 80 MHz in Japan (76-99 MHz). talk-o-meter 98.1 MHz in the Americas, where stations sit on odd tenths |
+| sid | DHO38 on 23.4 kHz | NAA on 24.0 kHz in the Americas, NWC on 19.8 kHz in Region 3 |
+| meteors | the GRAVES radar | says that GRAVES is out of reach and what to look for instead |
+| echo-tof | a DAB+ block | the Americas and Japan have no DAB: it says so |
+| clocks | the 10 MHz of a GPSDO | the same. `sdrdsp invent show clocks` also lists the time signals on the air there: DCF77, MSF, ALS162, WWV, WWVB, CHU, JJY |
+
+`sdrdsp invent live-list --country JP` prints the list for a country, and
+`sdrdsp invent show pmr446 --country US` says why one makes no sense there. The
+Invent panel and the radio menus of the dashboard say the same. A recording is
+read everywhere. The tables and their sources are in `sdrdsp/localbands.py`
+and `sdrdsp/inventions/local.py`. They were read on 2026-12-26 and tried on
+made-up signals only.
+
 | Kind | Experiments | Each update |
 | --- | --- | --- |
 | IQ from a radio | meteors, hydrogen, presence, navaids, trunk-id, tetra, dmr, radiosonde, fm-stations, doppler-pass, sid, sferics, clocks, wspr (decoded by wsprd every 2 minutes), gps-tof, echo-tof, moon-echo, faraday, radio-check, talk-o-meter, band-music | one block (`--seconds`) |
@@ -379,7 +409,9 @@ it is (a rough distance) and, with two or more receivers, a rough position.
 
 **Analysis.** Categories come from rtl_433's model names; bands from the
 reported frequency (315 MHz devices in Europe are imported US car keys
-and sensors, 915 MHz ones are out of place too). The position is an
+and sensors, 915 MHz ones are out of place too; in the Americas they are at
+home, and Region 3 has [a band per country](regions.md#sensors-in-asia-and-the-pacific)).
+The position is an
 RSSI-weighted centroid of the nodes that heard the burst: tens to hundreds
 of metres (about 200 m in the simulation with nodes 300 m apart). For
 metre-level fixes, record the same bursts on the GPSDO-timed nodes and
@@ -483,7 +515,8 @@ python3 -m sdrdsp invent run presence level.csv   # t, dB at 10 per second
 Sardinia on 20.27 kHz) reach Switzerland by bouncing off the ionosphere's D
 layer. A solar flare's X-rays thicken that layer within minutes, and the
 received level jumps, then relaxes over half an hour or more. Stanford's
-SuperSID network does this with a sound card.
+SuperSID network does this with a sound card. In the Americas listen to NAA in
+Maine on 24.0 kHz, in Asia and the Pacific to NWC in Australia on 19.8 kHz.
 
 **Analysis.** The carrier level every few seconds; a three-hour running
 median removes the sunrise and sunset steps; a rise of 3 dB within 15
@@ -756,7 +789,8 @@ The dashboard shows the same summary in its **WSPR and APRS** panel on the Ham r
 
 ## APRS station, track and weather map
 
-**Idea.** APRS is the amateur packet network on 144.800 MHz in Europe:
+**Idea.** APRS is the amateur packet network on 144.800 MHz in Europe
+([elsewhere](#in-another-country) on another frequency):
 cars, hikers, balloons, weather stations and digipeaters send position,
 course, altitude and weather. Dire Wolf already decodes it on the box;
 this turns its log into a station table and a map.
@@ -1291,7 +1325,9 @@ off: only the metadata is needed.
 (446.00625 MHz + 12.5 kHz per channel), digital ones dPMR446 (6.25 kHz)
 or DMR446. Hunters, ski schools, building sites, events and families all
 share them, so before a field day it pays to know which channels are
-quiet.
+quiet. The Americas, Japan, Australia, New Zealand and China have other
+handhelds on other frequencies: there `invent live pmr446`
+[says so](#in-another-country) and does not start.
 
 **Analysis.** An `rtl_power` or `hackrf_sweep` log over the band gives,
 per channel, the share of sweeps with a carrier 10 dB over the floor, the

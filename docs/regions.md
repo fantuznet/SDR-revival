@@ -29,7 +29,9 @@ sdrbox setup --callsign HB9XYZ    # writes both lines for you
 | `without` | Built-in profiles that make no sense there, for example PMR446 in America |
 | `aprs` | The APRS frequency by country code, `default` for the others |
 | `deemphasis` | The treble of broadcast FM, 50 or 75 µs, by country code in the same way |
-| `features` | Quick starts of the dashboard with another frequency or name |
+| `sensors` | The licence-free band for sensors below 1 GHz by country code: `low`, `high` and `freq`, where to listen first. It sets the ISM profile and the two quick starts for sensors |
+| `features` | Quick starts of the dashboard with another frequency or name. `null` takes one away, `never:` with a reason keeps it in the menu and says why it cannot work |
+| `countries` | The same as `features` for one country of a region, by country code |
 | `presets` | Suggested receive stations, shown by `sdrbox regions` |
 | `notes`, `links` | What receiving is allowed, and where the rules are |
 | `tx` | A note only. Transmit limits are never changed by a region |
@@ -50,13 +52,14 @@ regions you named:
 | 6 m | 50-52 MHz | 50-54 | 50-54 |
 | 2 m | 144-146 MHz | 144-148 | 144-148 |
 | 70 cm | 430-440 MHz | 420-450 | 430-440 |
-| Only there | 4 m, PMR446, 868 MHz | 1.25 m, 33 cm, 902-928 MHz | 915-928 MHz |
+| Only there | 4 m, PMR446, 868 MHz | 1.25 m, 33 cm, 902-928 MHz | a sensor band per country, [below](#sensors-in-asia-and-the-pacific) |
 | APRS | 144.800 MHz | 144.390, other in AR, BR, UY | 144.800, other in AU, CN, HK, ID, JP, MY, NZ, SG, TH, TW |
 | Medium wave steps | 9 kHz | 10 kHz | 9 kHz |
 | Airband steps | 8.33 kHz | 25 kHz | 25 kHz |
 
-The plan also reaches the quick starts (APRS, 915 MHz sensors, the calling
-channels on 2 m and 70 cm, ACARS), the noise check of the antenna survey, the
+The plan also reaches the quick starts (APRS, sensors below 1 GHz, the calling
+channels on 2 m and 70 cm, ACARS, [the experiments](inventions.md#in-another-country)),
+the noise check of the antenna survey, the
 band picker of the live spectrum and the band names on the Ham info panel. The
 APRS frequency follows the country, so `licence: {country: JP}` alone gives
 144.660 MHz.
@@ -67,6 +70,36 @@ may transmit on comes from the country data in
 
 A country without a file of its own works too. `licence: {country: CA}` is
 enough at home. A visitor there names the region: `regions: [ITU2]`.
+
+### Sensors in Asia and the Pacific
+
+Region 1 has its sensors on 863-870 MHz and Region 2 on 902-928 MHz. Region 3
+has no common band. These come from the rules of each country:
+
+| Country | Band | Starts at | Source |
+| --- | --- | --- | --- |
+| Australia | 915-928 MHz | 921.5 | ACMA, LIPD Class Licence 2015, compilation of 2 March 2023 |
+| China | 868-868.6 MHz | 868.3 | MIIT notice 2019 No. 52 (meters also on 470-510 MHz) |
+| Hong Kong | 920-925 MHz | 922.5 | OFCA, HKCA 1078 issue 2 (HKCA 1049 adds 865-868 MHz) |
+| India | 865-868 MHz | 866.5 | G.S.R. 853(E) of 10 December 2021 (865-867 MHz before) |
+| Japan | 920.5-923.5 MHz | 922 | ARIB STD-T108 version 1.4 |
+| New Zealand | 915-928 MHz | 921.5 | Gazette notice 2022-go3100 |
+| Singapore | 920-925 MHz | 922.5 | IMDA TS SRD issue 1 rev 7 (also 866-869 MHz) |
+| South Korea | 917-923.5 MHz | 920.25 | Ministry of Science and ICT, notice 2026-9, article 5 |
+| Vietnam | 918.4-923 MHz | 920.7 | Circular 08/2021/TT-BTTTT |
+
+Read on 2026-12-26. "Starts at" is the middle of the band, not a channel that
+someone published. Australia replaced its class licence on 1 October 2025, and
+the text of the new one could not be read.
+
+Any other country of Region 3 gets no quick start and no profile for sensors
+below 1 GHz: Thailand, Taiwan, Malaysia, the Philippines and Indonesia have
+such bands, but no official text could be read here. The quick start for
+433 MHz stays. If you know the source for your country, add it to `sensors:` in
+a file of your own, and tell us.
+
+`sdrdsp` has the same table in `sdrdsp/localbands.py`, and a test keeps the two
+equal.
 
 ### Broadcast FM treble
 
@@ -132,7 +165,7 @@ licences) and ECC/REC (05)06 (novice licences) and the national rules:
 | IT | Italy | `radiosonde`, `dcf77` | [MIMIT](https://www.mimit.gov.it) |
 | US | United States | `radiosonde`, `wxradio` (NOAA Weather Radio), `wwv`, `wwvb`, `chu`, `60m` with the US channels, `murs`, `frs`, `srd315` | [FCC](https://www.fcc.gov) |
 | ITU2 | The Americas | the band plan above, with `1.25m`, `33cm`, `ism915` | that of the country |
-| ITU3 | Asia and the Pacific | the band plan above, with `ism915` | that of the country |
+| ITU3 | Asia and the Pacific | the band plan above, with `ism868` or `ism915` where the sensor band is known | that of the country |
 
 ## What may be received
 

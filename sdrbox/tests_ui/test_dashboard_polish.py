@@ -143,6 +143,37 @@ def test_band_outlook_names_the_licence_class(server):  # noqa: F811
         assert pg.locator("#bad").count() == 0
 
 
+def test_invent_says_what_is_not_there(server):  # noqa: F811
+    """An experiment for Europe names its reason elsewhere, as text."""
+
+    def catalogue(route):
+        res = route.fetch()
+        data = res.json()
+        item = next(i for i in data["inventions"] if i["name"] == "pmr446")
+        item["guide"] |= {"absent": "PMR446 is <b id=bad>European</b>", "freqs": []}
+        item["live"]["absent"] = item["guide"]["absent"]
+        route.fulfill(
+            response=res,
+            body=json.dumps(data),
+            headers={**res.headers, "content-type": "application/json"},
+        )
+
+    with browser_page(server) as pg:
+        pg.route("**/api/invent", catalogue)
+        log_in(pg)
+        go(pg, "lab")
+        show(pg, "#iv-card")
+        pg.fill("#iv-filter", "pmr446")
+        row = pg.locator("#iv-list tr[data-name=pmr446]")
+        expect(row).to_be_visible(timeout=20000)
+        row.click()
+        guide = pg.locator("#iv-guide")
+        expect(guide).to_contain_text("Not where you are: PMR446 is <b id=bad>European</b>")
+        expect(guide).to_contain_text("Live: no")
+        expect(guide).not_to_contain_text("Radios:")
+        assert pg.locator("#bad").count() == 0
+
+
 def test_message_log_senders_and_counts(page):  # noqa: F811
     log_in(page)
     go(page, "decode")
