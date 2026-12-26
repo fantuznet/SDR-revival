@@ -1,0 +1,150 @@
+"""`sdrdsp calls`: record clear DMR calls and turn them into sound.
+
+    python3 -m sdrdsp calls allowed                          # what may be opened here, and why
+    python3 -m sdrdsp calls live rtlsdr --freq 438.5125M     # record with a radio
+    python3 -m sdrdsp calls read rec.sigmf-meta --freq 438.5125M   # from a recording
+    python3 -m sdrdsp calls list                             # the calls that are kept
+    python3 -m sdrdsp calls sound 2026-12-26/190233-438.51250-1    # make a WAV file
+    python3 -m sdrdsp calls demo                             # self-test, no radio needed
+
+A call that is encrypted is never kept. On the amateur bands nothing else is needed.
+Elsewhere the box must have been opened, by its administrator for good or in test
+mode for some hours (docs/clear-traffic.md). Sound needs a voice decoder, which
+scripts/13-voice-codecs.sh builds on the box.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import sys
+import time
+from pathlib import Path
+
+from ..units import parse_hz
+
+MAX_RECORDING_S = 600.0
+
+
+def add_parser(sub) -> None:
+    p = sub.add_parser(
+        "calls",
+        help="record clear DMR calls and turn them into sound",
+        description=__doc__,
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+    )
+    actions = p.add_subparsers(dest="calls_cmd", required=True)
+    actions.add_parser("allowed", help="what may be opened here, and why, as JSON")
+    lv = actions.add_parser("live", help="record with a radio until stopped")
+    lv.add_argument("radio", help="rtlsdr, airspy, hackrf, bladerf (:serial=...)")
+    lv.add_argument("--rate", help="sample rate (default: the radio's slowest from 1 MS/s)")
+    lv.add_argument("--gain", type=float, help="radio gain (dB)")
+    lv.add_argument("--setting", action="append", help="Soapy setting key=value (biastee=true)")
+    lv.add_argument("--upconverter", help="upconverter LO, e.g. 120M for a SpyVerter")
+    lv.add_argument("--ppm", type=float, default=0.0, help="radio clock correction")
+    lv.add_argument("--seconds", type=float, help="stop after this long")
+    lv.add_argument("--sdrbox", help="sdrbox URL for leases and the TX guard")
+    lv.add_argument(
+        "--leased", action="store_true", help="sdrbox started this and holds the radio's lease"
+    )
+    rd = actions.add_parser("read", help="find the calls in a recording")
+    rd.add_argument("recording", help="SigMF .sigmf-meta")
+    for q in (lv, rd):
+        q.add_argument("--freq", action="append", required=True, help="a channel, up to 16 of them")
+        q.add_argument("--no-sound", action="store_true", help="keep the speech code, make no WAV")
+    ls = actions.add_parser("list", help="the calls that are kept, the newest first")
+    ls.add_argument("--limit", type=int, default=200)
+    sd = actions.add_parser("sound", help="make the WAV file of a call")
+    sd.add_argument("id", help="a call as `calls list` names it")
+    sd.add_argument("--here", action="store_true", help=argparse.SUPPRESS)  # the helper process
+    rm = actions.add_parser("delete", help="delete a call")
+    rm.add_argument("id")
+    for q in (lv, rd, ls, sd, rm):
+        q.add_argument("--folder", help="where calls are kept (default: calls/ in the data folder)")
+    actions.add_parser("demo", help="self-test on a made-up channel, no radio needed")
+    p.set_defaults(fn=run_cli)
+
+
+def _live(args, folder: Path) -> int:
+    from ..devices import parse_spec
+    from ..inventions import live as radios
+    from ..netwatch import SoapyRadio
+    from . import live, permit
+
+    channels = [parse_hz(f) for f in args.freq]
+    for hz in channels:
+        permit.grant(hz)  # before the radio is touched
+    url = args.sdrbox or os.environ.get("SDRBOX_URL") or radios.DEFAULT_SDRBOX
+    spec = parse_spec(args.radio)
+    if spec.kind == "file":
+        raise ValueError("use `sdrdsp calls read` for a recording")
+    hw = radios._hw(args)
+    hw["rate"] = parse_hz(args.rate) if args.rate else radios.pick_rate(spec.kind, 1e6)
+    centre = live.middle(channels, hw["rate"])
+    if why := radios.radio_check("dmr", spec.kind, hw["upconverter"], hw["settings"], centre):
+        raise ValueError(why)
+    if not radios._lease_ok(spec, args, url):
+        return 3
+    radio = SoapyRadio(spec, centre, hw)
+    job = live.Recorder(folder, radio.rate, centre, channels, live.print_line, not args.no_sound)
+    print(f"{radio.description}: {len(channels)} channels", file=sys.stderr)
+    pieces = live.Pieces(radio, job.cutter.hop, args.seconds)
+    with radios.cleans_up():
+        job.run(iter(pieces), lambda: pieces.left_out)
+    return 0
+
+
+def _read(args, folder: Path) -> dict:
+    from .. import sigmf_io
+    from . import live
+
+    meta = sigmf_io.read_meta(args.recording)
+    rate, centre = float(meta["sample_rate"]), float(meta["frequency"] or 0)
+    x = sigmf_io.read_samples(args.recording, 0, int(MAX_RECORDING_S * rate))
+    lines: list[dict] = []
+    channels = [parse_hz(f) for f in args.freq]
+    job = live.Recorder(folder, rate, centre, channels, lines.append, not args.no_sound)
+    job.run(live.pieces_of(x, job.cutter.hop, time.time() - len(x) / rate))
+    return {"calls": [c for c in lines if c["event"] == "call"], **lines[-1]}
+
+
+def _run(args) -> dict:
+    from . import permit, sound, store
+
+    if args.calls_cmd == "allowed":
+        return {**permit.state(), "voice_decoder": sound.library() is not None}
+    if args.calls_cmd == "demo":
+        from .demo import demo
+
+        return demo()
+    folder = Path(args.folder) if args.folder else store.default_folder()
+    if args.calls_cmd == "read":
+        return _read(args, folder)
+    if args.calls_cmd == "list":
+        return {"calls": store.listing(folder, max(1, min(args.limit, 1000)))}
+    if args.calls_cmd == "sound":
+        if not args.here:
+            return sound.make(folder, args.id)
+        call = store.find(folder, args.id)
+        return sound.write_wav(call.with_suffix(".wav"), call)
+    store.delete(store.find(folder, args.id))
+    return {"deleted": args.id}
+
+
+def run_cli(args) -> None:
+    from . import store
+
+    try:
+        if args.calls_cmd == "live":
+            folder = Path(args.folder) if args.folder else store.default_folder()
+            if code := _live(args, folder):
+                raise SystemExit(code)
+            return
+        result = _run(args)
+    except (ValueError, OSError, RuntimeError, ImportError) as exc:
+        print(json.dumps({"error": str(exc)}))
+        raise SystemExit(2) from None
+    print(json.dumps(result, ensure_ascii=False, allow_nan=False))
+    if args.calls_cmd == "demo" and not result["ok"]:
+        raise SystemExit(1)

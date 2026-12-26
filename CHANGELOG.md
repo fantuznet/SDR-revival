@@ -13,6 +13,17 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 ### Added
 
+- **Clear DMR calls can be recorded and turned into sound** (`sdrdsp calls`,
+  [docs/clear-traffic.md](docs/clear-traffic.md)). Up to 16 channels in one slice of the
+  band, without a gap, with the share of wrong bits of every call:
+  - calls on the amateur bands need no switch. Elsewhere the box must have been opened, in
+    **test mode** for at most 24 hours, or for good with the **permanent switch**, a file that
+    only its administrator can write. Both name who answers for it and why
+  - an encrypted call is never kept, in any mode, and there is no decryption
+  - the voice decoder is not part of the box. `scripts/13-voice-codecs.sh dmr` builds it for
+    those who may use one. Without it calls are recorded and measured all the same
+
+  Tested on made-up signals only.
 - **Point page (`/point`) for a directional antenna held by hand**, a Yagi for example, made
   for a phone outdoors ([docs/pointing.md](docs/pointing.md)):
   - a large signal meter over the noise, with a tone that follows the signal or the aim

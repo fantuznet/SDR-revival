@@ -1,0 +1,130 @@
+# Recording clear calls
+
+Some digital radio networks are not encrypted: amateur repeaters, many company networks,
+and emergency networks that fall back to clear operation when something breaks. The box
+can record the calls of a DMR channel, measure how cleanly they came in, and turn them into
+sound. This page says what it keeps, what it never keeps, and who may switch it on.
+
+Two uses are meant: checking the quality of a link, and listening on a network whose
+operator agreed, or where an authority asked for it.
+
+> [!WARNING]
+> That a call is not encrypted does not make it lawful to listen to. In Switzerland only
+> public traffic is free to hear (CB, amateur radio and, as an exception, aeronautical
+> radio); listening to company or police radio is an offence, and so is telling others
+> about it. Other countries differ: see
+> [what may be received](regions.md#what-may-be-received). No switch on this page changes
+> the law. It records who decided, and why.
+
+## What is kept, and what never
+
+| | |
+| --- | --- |
+| Kept | The speech of a clear DMR call as it was received, its frequency, time slot, colour code, time and length, and the share of wrong bits |
+| Never kept | Anything of an encrypted call. One sign of encryption anywhere in a call throws the whole call away, also what was already read |
+| Not kept | Speech that no link control confirmed as clear, for example when the end of a call was lost |
+| Not read | Radio numbers, talkgroup numbers and talker names. The program steps over them |
+
+There is no decryption in the box and no way to give it a key. The
+[network monitors](network-watch.md) stay as they are: they never open what a network
+carries. Recording is a job of its own.
+
+TETRA speech and data such as text messages are not recorded yet.
+
+## Three ways to a yes
+
+1. **Amateur bands**: always open, those of the country where the station listens.
+2. **Test mode**: for at most 24 hours, to check that decoding is right while a station is
+   being set up. It ends by itself, and what it kept outside the amateur bands is deleted
+   after 3 days.
+3. **The permanent switch**: a file that only the administrator of the box can write. It is
+   off unless somebody makes it.
+
+The permission is checked when recording starts and again for every call. When test mode
+ends, or the switch is taken away, nothing more is kept.
+
+`/etc/sdrdsp/clear-traffic.toml`:
+
+```toml
+enabled = true
+who = "HB9XYZ, radio officer"
+reason = "network of our own club, agreed on 2026-12-01"
+channels = ["451.2125M", "451.4M"]   # leave it out to open every channel
+keep_days = 30                       # 1 to 365
+```
+
+A name and a reason are required and are written into every recording. A file with a
+mistake in it opens nothing, and `sdrdsp calls allowed` says what is wrong.
+
+## Recording
+
+```bash
+sdrdsp calls allowed                             # what is open here, and why
+sdrdsp calls live rtlsdr --freq 438.5125M        # record until stopped (Ctrl+C)
+sdrdsp calls live airspy --freq 438.5125M --freq 439.1M
+sdrdsp calls read rec.sigmf-meta --freq 438.5125M   # from an IQ recording
+sdrdsp calls list                                # what is kept, the newest first
+sdrdsp calls sound 2026-12-26/190233-438.51250-1    # make the WAV file of one call
+sdrdsp calls delete 2026-12-26/190233-438.51250-1
+sdrdsp calls demo                                # self-test on a made-up channel
+```
+
+One radio stays on one slice of the band and follows up to 16 channels in it without a
+gap. Encrypted calls are counted, nothing more.
+
+A call becomes two files in `calls/` of the data folder, and a third one with a voice
+decoder:
+
+| File | Content |
+| --- | --- |
+| `.json` | when, where, how long, how clean, and why it was allowed |
+| `.dmr` | the speech code as received, 28 bytes for each 60 ms |
+| `.wav` | the sound, 8 kHz |
+
+Calls are deleted when their time is over, and the oldest ones when the folder holds more
+than 2 GB or 20,000 calls.
+
+### How clean a call was
+
+`error_rate` is the share of wrong bits in the part of each speech frame that can be
+checked, 23 bits in 20 ms. It needs no voice decoder.
+
+| `error_rate` | What it means |
+| --- | --- |
+| 0 to 0.01 | clean |
+| 0.05 | the limit at which makers state the sensitivity of a DMR radio (5 % wrong bits) |
+| about 0.14 | bits at random: there was only noise |
+
+`missed_s` is how much of the call was not heard at all. With a voice decoder, `bad_frames`
+counts the frames that it had to repeat or mute.
+
+## Sound
+
+DMR speaks a code (AMBE+2) that its maker holds patents on. The box ships no decoder for
+it. If you may use one, build it on the box:
+
+```bash
+sudo scripts/13-voice-codecs.sh dmr      # shows a note about patents and asks
+sudo scripts/13-voice-codecs.sh remove
+```
+
+It builds [mbelib](https://github.com/szechyjs/mbelib) from one fixed commit and puts it where
+only `sdrdsp` finds it. The library reads what came over the air, so it runs in a process of
+its own, with limits on time and memory. Without it calls are recorded and measured all the
+same, and `sdrdsp calls sound` makes the sound later.
+
+## How far it is proven
+
+On made-up signals only: every speech bit of the clear calls comes out as it was sent, with
+several channels in one slice and with mobile radios that send without a repeater. Nothing
+of an encrypted call is kept, also when its beginning was not heard. The sound was checked
+against the pitch that was sent. A check with a real radio is open.
+
+## Compared with other programs
+
+| Program | What it does | Difference |
+| --- | --- | --- |
+| [dsd-fme](https://github.com/lwvmobile/dsd-fme) | Many digital modes from FM audio or one radio, WAV file per call, sound through mbelib | One channel at a time, shows radio and talkgroup numbers, can take keys |
+| [SDRTrunk](https://github.com/DSheirer/sdrtrunk) | Many channels on several radios, plays and records calls | A desktop program. Its AMBE decoder (JMBE) is also built by the user, for the same reason as here |
+| [DSDcc](https://github.com/f4exb/dsdcc) | One channel from FM audio, used by SDRangel | Sound through mbelib or an AMBE chip |
+| [OpenWebRX+](openwebrx-bands.md) | One channel, live in the browser | Needs an AMBE chip or a codec server for DMR speech |
