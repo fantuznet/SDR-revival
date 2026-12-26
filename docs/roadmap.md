@@ -8,7 +8,8 @@ integrity take priority over features.
 ## v0.25.0 priorities
 
 Use the [field checklist](field-checklist.md) to distinguish simulated
-checks from observations on a named radio and clock.
+checks from observations on a named radio and clock. Every check on a real
+radio that is still open is in [Field tests](field-tests.md).
 
 | Priority | Acceptance evidence |
 | --- | --- |

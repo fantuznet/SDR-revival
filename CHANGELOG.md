@@ -130,6 +130,19 @@ cut one: [docs/releasing.md](docs/releasing.md).
 - **`sdrdsp dmr` reads frequencies sent with a grant** and the numbers of a site's own control
   channels. dsd-fme reads the same from the same made-up signal in CI
   ([docs/dmr.md](docs/dmr.md#read-a-result)).
+- **Field tests: what was tried on real radios, and what was not.** A panel at the end of the
+  Guide page lists every check, one test for each GitHub issue, and names the day, the radio
+  and what was seen where one passed. Note your own results there: they stay on the box, go
+  into its backup, and one button makes a text for the issue. A simulated box takes none. The
+  dashboard never asks GitHub; a weekly job compares the list with the issues. Also as `sdrbox
+  fieldtests` and as a page ([docs/field-tests.md](docs/field-tests.md)). The Guide page links
+  to two more new texts:
+  - [Your first evening with the box](docs/first-evening.md): seven things to do in order, with
+    what came out on real radios.
+  - Six faults that a radio does not report, in
+    [Troubleshooting](docs/troubleshooting.md#reception-is-weak-silent-or-wrong): a broken HackRF
+    amplifier, an Airspy that lost its 10 MHz, a clock's line near 1090 MHz, stations that fold
+    in, satellite passes without a picture, a low gain on FM radio.
 - **A choice of colours on every page: Auto, Light, Dark and Night**, at the right of the
   header. Night is for eyes that are used to the dark, on a hunt or a satellite pass: the page
   gives off red light only, maps, pictures and waterfalls included. Auto follows the device, as
@@ -175,6 +188,10 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 ### Fixed
 
+- **Networks across radios:** after another station had taken a radio of the watch and ended, the
+  page still said that the radio runs it. It now says that the radio is free again.
+- `sdrbox satpictures decode` with a data folder given from the current folder (`--data mine`)
+  ended in "No such file or directory".
 - **Networks across radios: a HackRF no longer hears channels that do not exist.** At 4 MS/s its
   own filter let strong stations beside the slice through, 4 MHz away from their real place. On
   the real box 8 of the 9 channels that the watch sent it to were such ghosts. It now runs at

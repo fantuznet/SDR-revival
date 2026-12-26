@@ -206,6 +206,8 @@ def default_items(config_path: Path) -> list[Item]:
     items.append(Item("tx-audit", native("/var/lib/sdrbox/tx-audit.jsonl"), "file"))
     # best gain per radio and band (sdrbox/gainstore.py)
     items.append(Item("gain", native("/var/lib/sdrbox/gain/tuning.json"), "file"))
+    # what was tried on this box's radios (sdrbox/fieldtests.py)
+    items.append(Item("field-tests", native("/var/lib/sdrbox/fieldtests.json"), "file"))
     if owrx is not None:
         items.append(Item("openwebrx", owrx, "dir"))
     # /etc/sdrbox holds the stations file in a default install: keep one copy.

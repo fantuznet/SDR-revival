@@ -163,6 +163,27 @@
   .gu-go { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 10px; }
   /* Phones: what a goal is about only at the chosen one, so that the steps are not far down. */
   @media (max-width: 480px) { .gu-goal:not([aria-current]) .gu-about { display: none; } }
+  /* Field tests: one line per test, its points inside. */
+  #ft-sum { margin: 12px 0 10px; }
+  #ft-sum .gu-bar { margin-bottom: 6px; }
+  .ft-filter { flex-wrap: wrap; align-items: center; gap: 8px 16px; margin: 0; }
+  #ft-list summary { padding: 4px 0; }
+  .ft-checks { list-style: none; margin: 8px 0 12px; padding: 0; }
+  .ft-checks li { display: grid; grid-template-columns: 20px minmax(0, 1fr); gap: 0 10px; padding: 7px 0; border-top: 1px solid var(--line); }
+  .ft-checks li > div > div { max-width: 90ch; overflow-wrap: anywhere; }
+  .ft-mark { display: grid; place-items: center; width: 20px; height: 20px; border-radius: 50%; border: 1px solid var(--idle); font-size: 11px; font-weight: 600; }
+  li[data-state="done"] > .ft-mark { background: var(--ok); border-color: var(--ok); color: var(--card); }
+  li[data-state="partly"] > .ft-mark { border-color: var(--warn); color: var(--warn); }
+  li[data-state="failed"] > .ft-mark { border-color: var(--fail); color: var(--fail); }
+  .ft-res { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 8px; margin-top: 3px; }
+  .ft-form { display: grid; gap: 8px; margin: 8px 0 4px; padding: 10px; border: 1px solid var(--line); border-radius: 8px; }
+  .ft-form fieldset { display: flex; flex-wrap: wrap; gap: 4px 14px; margin: 0; padding: 0; border: 0; min-width: 0; }
+  .ft-form legend { float: left; padding: 0; margin-right: 14px; }
+  .ft-note input { display: block; width: 100%; margin-top: 3px; }
+  .ft-go { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+  .ft-report { margin: 8px 0 14px; }
+  .ft-report textarea { display: block; width: 100%; margin-top: 6px; }
+  .ft-checks button.link { margin-top: 3px; }
   .fl-steps { margin: 0 0 10px; padding-left: 20px; }
   .fl-steps li { margin-bottom: 6px; }
   /* Stations: the buttons keep their places; a row without a log keeps an

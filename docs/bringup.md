@@ -7,6 +7,10 @@ issue per step is open in the
 (issues 8 to 13). Report each with the "Hardware report" issue form, the
 `sdrbox bench` table and a `sudo sdrbox doctor` report.
 
+[Field tests](field-tests.md) lists which of these steps, and which other parts of the box,
+have been seen to work on a real radio. [Your first evening](first-evening.md) goes on where
+this plan ends.
+
 Nothing here transmits, except step 7, which is optional and needs your
 licence.
 
