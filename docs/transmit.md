@@ -20,7 +20,7 @@ The page is off until all three of these hold:
 
    ```sh
    sudo sdrbox tx on        # takes effect at once, no restart
-   sudo sdrbox tx off       # off again
+   sudo sdrbox tx off       # off again; stops what is on the air
    sudo sdrbox tx status    # what is still missing
    ```
 
@@ -108,7 +108,8 @@ For APRS, the source may carry an SSID (`callsign: HB9GUS-7` in `licence:`).
 Playback sends the whole recording span, so all of it must fit inside one
 band: a 2 MS/s recording needs 2 MHz of band, which in 2 m means centred on
 145 MHz exactly. The HackRF sends 2 to 20 MS/s, so record at 2 MS/s or more if
-you want to play a recording back on it.
+you want to play a recording back on it. The recording must still be the one
+that was checked: when its file was replaced or changed since, nothing is sent.
 
 The page runs `sdrdsp tx-test` for each transmission, the same command you
 can run by hand ([gnuradio/README.md](../gnuradio/README.md#transmit-tests-licensed-amateurs-only)).
@@ -126,6 +127,24 @@ The preview works in the browser without sending a request, running a DSP
 command or arming the radio. As before, editing an armed form disarms it.
 This diagram does not measure anything or authorize a transmission: for the
 signal itself see the next section. The existing checks still run when arming and transmitting.
+
+### How close to the edge of a band
+
+A radio's clock is never exact, and the frequency on the air is off by as much.
+The check therefore keeps the edges of a band clear by the error a radio can
+have: 20 ppm for a HackRF, which has a plain crystal, and 2 ppm for a bladeRF.
+
+| Band | HackRF (20 ppm) | bladeRF (2 ppm) |
+| --- | --- | --- |
+| 2 m | 2.9 kHz | 0.3 kHz |
+| 70 cm | 8.8 kHz | 0.9 kHz |
+| 23 cm | 26 kHz | 2.6 kHz |
+
+So an FM test on 145.993 MHz, 9 kHz wide, passes with a bladeRF and is refused
+with a HackRF. The page always counts with these figures, also when the radio has a
+better clock. On the command line `sdrdsp tx-test ... --clock-ppm 1` states what
+yours can be off, for example one that runs on a GPS clock. A playback has no such
+margin: there the whole rate of the recording must fit, which is more than its signal.
 
 ## Preview the signal
 
@@ -184,6 +203,9 @@ a real radio yet.
    It also stops by itself after its planned length plus 15 s (the on-air
    card counts this down), and when sdrbox stops. If STOP cannot reach
    sdrbox, the page says so under the button instead of failing silently.
+
+`sudo sdrbox tx off` on the box stops what is on the air within a second or
+so and ends a beacon, unless the service was started with the TX option.
 
 The dashboard header shows **ON AIR** with the frequency while it sends.
 Only one transmission runs at a time, and none while `sdrdsp tx-test` from

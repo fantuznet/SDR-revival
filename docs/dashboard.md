@@ -1194,7 +1194,11 @@ in the Stations panel and on its radio's card.
   (`/var/lib/sdrbox/backups/stations.yaml.<time>.bak`). Only the changed values
   are written: comments and layout stay. When that is not possible, for
   example because two stations share one YAML anchor, the file is written out
-  whole and only the backup has its comments.
+  whole and only the backup has its comments. The dialog says so.
+- A power cut while it writes loses nothing: the new text is in the backup
+  folder first, and sdrbox completes the change at its next start. If the file
+  does not load for another reason, the message names the newest backup that does.
+- When the station does not start again after the change, the dialog says why.
 - When something else changed the file at the same moment, nothing is written
   and the dialog asks you to try again.
 - Only the changed station restarts; the others keep running.

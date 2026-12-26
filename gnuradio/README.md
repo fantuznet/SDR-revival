@@ -189,10 +189,15 @@ The safety rails, all tested in `tests/`:
   them again, abroad also against the visited country's rules. While the last
   GPS fix puts the box in another country than its saved position, nothing is
   sent ([both ways out](../docs/countries.md#when-the-gps-says-something-else)).
-  `tx-test` looks again every second while it sends, the flowgraphs only when
-  they start.
+  `tx-test` and the flowgraphs look again every second while they send, and
+  at the limits themselves at each full hour, because some change on a date.
   The TX flowgraphs run the same check through their `tx_plan` variable, and
   their `on_air` variable puts the country's prefix in front of the call.
+- **Clock error.** A HackRF can be 20 ppm off, a bladeRF 2 ppm, so the edges of
+  the band stay clear by that much on both sides: 2.9 kHz on 2 m and 8.8 kHz on
+  70 cm for a HackRF. If yours is better, because it runs on a GPS clock or you
+  measured it, say so with `--clock-ppm 1`. For playback the rate of the
+  recording is what must fit.
 - **LO offset.** The radio tunes 100 kHz below the signal (`--lo-offset`) so
   LO leakage is not on top of it, or as far above it when below would leave
   the band (CW on 144.050 MHz: LO 144.150 MHz); the guard checks the leak is
@@ -203,8 +208,12 @@ The safety rails, all tested in `tests/`:
 - **Low power by default.** HackRF VGA 0 dB with the amp (about 11 dB) off
   (`--allow-amp` to enable); bladeRF −20 dB. Both radios are well under
   100 mW even at full gain, but their harmonics are not small: keep the filter.
+  GNU Radio's own bladeRF block sends nothing below 17 dB, whatever it shows, so
+  the flowgraph sets its gain past the block. Take that part (`exact_gain`) over
+  into a flowgraph of your own.
 - **Explicit confirmation.** Nothing transmits without `--dummy-load`
-  (`--dummy-load yes` for the flowgraphs), a callsign, and a finite duration.
+  (`--dummy-load yes` for the flowgraphs), a callsign, and a finite duration
+  (a carrier of the flowgraphs lasts 300 s at most).
 - **TX guard.** Before keying up, `tx-test` asks sdrbox (`--sdrbox`, default
   `https://127.0.0.1:8080`, or `$SDRBOX_URL`; private certificates use
   `$SDRBOX_CA_CERT`) to pause the receive stations

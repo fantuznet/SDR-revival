@@ -26,6 +26,42 @@ cut one: [docs/releasing.md](docs/releasing.md).
   150 MB, stayed in the temporary folder at every stop. On Debian 13 that folder is memory,
   and old files leave it after 10 days or at a restart. The job now removes the block and
   closes the radio before it ends ([#403](https://github.com/fantuznet/SDR-revival/issues/403)).
+- **The bladeRF transmit flowgraph sends with the gain it shows.** GNU Radio's own bladeRF
+  block raises every gain below 17 dB to 17 dB, so the preset −20 dB went out as +17 dB.
+  `tx_bladerf_cw_test.grc` now sets the gain itself. `sdrdsp tx-test` and the Transmit page
+  never used that block ([#418](https://github.com/fantuznet/SDR-revival/issues/418)).
+- **Checks before and during a transmission are stricter**
+  ([#390](https://github.com/fantuznet/SDR-revival/issues/390)):
+  - A band's edges stay clear by the error of the radio's clock: 20 ppm for a HackRF (3 kHz
+    on 2 m, 9 kHz on 70 cm), 2 ppm for a bladeRF. `--clock-ppm` says so when yours is better
+    ([docs/transmit.md](docs/transmit.md#how-close-to-the-edge-of-a-band)).
+  - The two transmit flowgraphs look at the position, the GPS and the limits all the time,
+    not only at the start, and send a carrier of 300 s at most.
+  - `sudo sdrbox tx off` stops what is on the air, and ends a beacon.
+  - A recording that is replaced after its check is not sent.
+  - Limits that change on a date are looked at again at each full hour of a transmission.
+  - Signals wider than 150 kHz on 23 cm show the lower power that Belgium, Spain and (from
+    2028) France allow them. Data signals in the USA have the widths of their bands.
+- **The stations file survives a power cut while the dashboard writes it.** The change is
+  completed at the next start. A file that does not load is answered with the newest backup
+  that does, and the edit dialog says when comments went or the station did not come back
+  ([#393](https://github.com/fantuznet/SDR-revival/issues/393)).
+- **Runs without messages leave the message database after a year.** They stayed for good
+  before (issue 393).
+- **Jobs use the stations file that sdrbox was started with.** With `sdrbox --config FILE`,
+  sdrdsp still took the position and the licence from `/etc/sdrbox/stations.yaml`
+  ([#401](https://github.com/fantuznet/SDR-revival/issues/401)).
+- **A busy computer is no longer reported as a wrong clock** when a TDOA node is checked
+  ([#387](https://github.com/fantuznet/SDR-revival/issues/387)).
+- **Lost samples too few to notice one by one add up**, and are reported from 0.1 % of the
+  signal on. `sdrdsp calibrate dab` measures again when a quiet gap spoiled its result, and
+  says how much was missing ([#391](https://github.com/fantuznet/SDR-revival/issues/391)).
+- **A noise reading beside a power line no longer makes its surroundings loud on the RF map.**
+  It is compared with the level at its place, not with the average of its map cell
+  ([#392](https://github.com/fantuznet/SDR-revival/issues/392)).
+- **The nightly mutation tests test something again.** Since 15 December they had ended
+  without trying one change of the code, and stayed green
+  ([#402](https://github.com/fantuznet/SDR-revival/issues/402)).
 
 ## [0.24.0] - 2026-12-26
 

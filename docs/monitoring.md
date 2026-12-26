@@ -101,15 +101,19 @@ it".
 
 - A quiet loss shows up after 5 to 10 seconds. It is seen only if more than
   50 ms, or two buffers of 131,072 samples where that is longer, went missing
-  within 5 seconds: 0.11 s at 2.4 MS/s. Less than that goes unseen, also when it
-  happens again and again.
+  within 5 seconds: 0.11 s at 2.4 MS/s.
+- Less than that adds up while more than 0.1 % of the signal goes: one buffer
+  of 6.5 ms every 3 seconds, for example, is reported after one to two minutes.
+  A single small loss, or rarer ones, go unseen, because a clock that the system
+  is setting right looks the same.
 - `lost_s` can be some hundredths of a second off.
 - It cannot say what was lost, only when: on a page the minute, in a row the
   second.
 - A radio that always sends more slowly than its set rate looks like steady
   quiet losses.
-- `sdrdsp netwatch`, `autotune`, `dabcal` and `noisemap` go by the driver's
-  word alone.
+- `sdrdsp netwatch`, `autotune` and `noisemap` go by the driver's word alone.
+- `sdrdsp calibrate dab` leaves out the DAB frames behind a gap. When too few are
+  left it measures once more, and its result has `lost_s` when signal was missing.
 
 `sdrdsp tdoa`, `listen` and `bench` need a finer answer for a short time, so
 they look at every read. A gap counts from 5 ms on, plus 0.2 ms for every second
