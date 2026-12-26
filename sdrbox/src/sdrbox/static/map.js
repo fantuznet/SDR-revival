@@ -549,19 +549,10 @@
   // Share of the aircraft in sight that are heard, from none to all.
   const SHARES = [[0.1, "#a50026", "under 10 %"], [0.3, "#f46d43", "10 to 30 %"], [0.6, "#fdae61", "30 to 60 %"], [0.85, "#a6d96a", "60 to 85 %"], [1.01, "#1a9850", "more"]];
   const shareColour = (v) => SHARES.find(([top]) => v < top)[1];
-  // Without a position of its own the box works out roughly where the antenna is.
-  const about = () => (!home && online?.about?.km ? online.about : null);
   function drawOnline() {
-    const guess = about(), centre = home || (guess && [guess.lat, guess.lon]);
-    if (!on.online || !centre) return;
+    const centre = home;
+    if (!on.online || !centre || !online?.report) return;
     ctx.save();
-    if (guess) {
-      const ring = [];
-      for (let b = 0; b < 360; b += 6) ring.push(dest(centre[0], centre[1], guess.km, b));
-      ctx.setLineDash([5, 4]); ctx.lineWidth = 1.5; ctx.strokeStyle = LAYERS.nodes.colour;
-      pathLatLon(ring, true); ctx.stroke(); ctx.setLineDash([]);
-    }
-    if (!online?.report) { ctx.restore(); return; }
     for (const c of online.report.cells) {
       const [from, to] = c.bearing, [near, far] = c.km, pts = [];
       for (let b = from; b <= to; b += 2) pts.push(dest(centre[0], centre[1], far, b));
@@ -828,10 +819,8 @@
     const source = `<a href="${esc(online.service.url)}" target="_blank" rel="noopener">${esc(online.service.name)}</a>`;
     const buttons = online.running ? `<button data-online="stop">Stop</button> until ${clock(online.until)}`
       : online.place ? `<button data-online="10">Compare 10 min</button> <button data-online="60">1 hour</button>`
-        : `Set the antenna’s position on the <a href="/spectrum#p-rf-map">RF map</a> first${online.about?.needs ? `, or let the aircraft station run: from about ${online.about.needs} aircraft the box works out roughly where it is (${online.about.aircraft} so far)` : ""}.`;
-    const guess = about();
+        : `Set the antenna’s position on the <a href="/spectrum#p-rf-map">RF map</a> first.`;
     return `<div class="muted small" id="online-key">${buttons}
-      ${guess ? `<br>No position is set. From ${guess.aircraft} aircraft the antenna is within about ${u.dist(guess.km)} of the dashed circle’s middle, so directions of near aircraft are rough.` : ""}
       ${online.problem ? `<br><span class="err">${esc(online.problem)}</span>` : ""}
       ${r && !r.aircraft.all ? "<br>An aircraft counts once it was there for half a minute." : r ? `<br><b>${r.aircraft.heard} of ${r.aircraft.all}</b> aircraft in sight heard, ${pct(r.total.share)} of the time${r.furthest_km ? `, furthest ${u.dist(r.furthest_km)}` : ""}<br>${r.advice.map(esc).join("<br>")}
         <br>${SHARES.map(([, c, name]) => `<span style="white-space:nowrap"><span class="dot" style="background:${c}"></span>${name}</span>`).join(" ")}` : ""}

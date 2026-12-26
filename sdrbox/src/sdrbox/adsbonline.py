@@ -25,11 +25,10 @@ import time
 import urllib.error
 import urllib.request
 from collections.abc import Callable, Iterable
-from dataclasses import asdict, dataclass, field
+from dataclasses import dataclass, field
 
 from .adsbcompare import distance_bearing
 from .adsbmeter import Meter, demo_doc
-from .adsbplace import FEW_FLIGHTS, Whereabouts
 
 SERVICE = "adsb.fi"
 SERVICE_URL = "https://adsb.fi/"
@@ -408,7 +407,6 @@ def watch(
 
 LONGEST_MIN = 24 * 60
 KEEP_RUNS = 20
-LISTEN_S, AGAIN_S = 10.0, 300.0  # for a place that nobody gave: read, and work out
 
 
 class _Stopped(Exception):
@@ -449,25 +447,7 @@ def make_extension(args, config, manager):
             self.started = self.until = 0.0
             self.problem: str | None = None
             self.runs: list[dict] = self._load()
-            self.whereabouts = Whereabouts()
-            self._end = threading.Event()
             self.meter = Meter()
-
-        def start(self) -> None:
-            if not self.simulated:
-                threading.Thread(target=self._listen, daemon=True).start()
-
-        def _listen(self) -> None:
-            """Works out roughly where the antenna is, while no position is set."""
-            again = 0.0
-            while not self._end.wait(LISTEN_S):
-                paths = adsb_paths(manager)
-                if not paths or location_of(manager.config.sections):
-                    continue
-                self.whereabouts.add((name, read_json(p)) for name, p in paths.items())
-                if (now := time.monotonic()) >= again:
-                    self.whereabouts.work_out()
-                    again = now + AGAIN_S
 
         @property
         def simulated(self) -> bool:
@@ -487,19 +467,7 @@ def make_extension(args, config, manager):
 
         def place(self) -> tuple[float, float] | None:
             here = location_of(manager.config.sections)
-            if here or self.simulated:
-                return here or DEMO_CENTRE
-            about = self.whereabouts.place
-            return (about.lat, about.lon) if about else None
-
-        def about(self) -> dict | None:
-            """What stands in for a position that nobody gave, and how sure it is."""
-            if self.simulated or location_of(manager.config.sections):
-                return None
-            place = self.whereabouts.place
-            if place is not None:
-                return asdict(place)
-            return {"aircraft": self.whereabouts.heard(), "needs": FEW_FLIGHTS}
+            return here or (DEMO_CENTRE if self.simulated else None)
 
         @property
         def running(self) -> bool:
@@ -508,10 +476,7 @@ def make_extension(args, config, manager):
         def begin(self, minutes: float) -> None:
             place = self.place()
             if place is None:
-                raise ValueError(
-                    "Set the antenna's position first, on the RF map, or wait until the box has "
-                    "worked out roughly where it is from the aircraft it hears."
-                )
+                raise ValueError("Set the antenna's position first, on the RF map.")
             if not 1 <= minutes <= LONGEST_MIN:
                 raise ValueError(f"Between 1 and {LONGEST_MIN} minutes.")
             with self._lock:
@@ -571,7 +536,6 @@ def make_extension(args, config, manager):
                 self._thread.join(timeout=5)
 
         def stop(self) -> None:
-            self._end.set()
             self.halt()
 
         def payload(self) -> dict:
@@ -583,7 +547,6 @@ def make_extension(args, config, manager):
                 "until": self.until if running else None,
                 "problem": self.problem,
                 "place": self.place() is not None,
-                "about": self.about(),
                 "service": {"name": SERVICE, "url": SERVICE_URL},
                 "report": comparison.report() if comparison is not None else None,
                 "earlier": self.runs[-KEEP_RUNS:],

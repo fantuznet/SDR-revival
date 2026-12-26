@@ -17,8 +17,7 @@ cut one: [docs/releasing.md](docs/releasing.md).
   compare what the box hears with adsb.fi for as long as asked: missed aircraft, the share
   heard by direction and distance, what that says about the antenna, and the result before.
   It asks only when started, for a place given to 0.1°, and the decoder never gets the
-  answers. If no position is set, the box works out roughly where the antenna is, from the
-  aircraft it hears ([docs/adsb.md](docs/adsb.md#what-the-antenna-misses),
+  answers. It needs the antenna's position ([docs/adsb.md](docs/adsb.md#what-the-antenna-misses),
   [#426](https://github.com/fantuznet/SDR-revival/issues/426)).
 - **A meter for turning and moving the ADS-B antenna**, on the Map page and as `sdrbox adsb
   meter`. It reads senders that stand still, such as an airport's ground station, and says how
@@ -172,6 +171,8 @@ cut one: [docs/releasing.md](docs/releasing.md).
   ([#444](https://github.com/fantuznet/SDR-revival/issues/444)).
 - **Windows: `sdrbox doctor` writes its report** with the drivers, what each radio's own tool
   sees, the stations file and the health log. It ended in an `AttributeError`.
+- **A `sdrbox doctor` report can go into a public issue:** positions, the user's name in paths,
+  and the names, addresses and fingerprints of this and the paired boxes are left out too.
 - **Windows: each Python program of the box takes less memory.** OpenBLAS set memory aside
   for every core, though the box's programs use one
   ([#429](https://github.com/fantuznet/SDR-revival/issues/429)).

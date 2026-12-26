@@ -316,43 +316,6 @@ def test_the_dashboard_says_why_it_cannot_compare(extension, monkeypatch):
     assert "no network" in said["problem"] and not said["earlier"]
 
 
-def test_a_place_worked_out_from_the_aircraft_will_do(extension, monkeypatch):
-    from sdrbox.adsbplace import Place
-
-    client = app_of(extension)
-    assert client.get("/api/adsb/online").json()["about"] is None  # the demo has a place
-    monkeypatch.setattr(type(extension), "simulated", False)
-    said = client.get("/api/adsb/online").json()
-    assert not said["place"] and said["about"] == {"aircraft": 0, "needs": 25}
-    extension.whereabouts.place = Place(46.512, 7.034, 6.0, 40)
-    said = client.get("/api/adsb/online").json()
-    assert said["place"] and said["about"]["km"] == 6.0
-    asked = []
-    monkeypatch.setattr(adsbonline, "ask", lambda place, nm: asked.append(place) or ANSWER)
-    client.post("/api/adsb/online", json={"minutes": 10})
-    wait_for(lambda: asked)
-    assert asked == [(46.512, 7.034)]
-
-
-def test_it_listens_only_while_no_position_is_set(tmp_path, monkeypatch, request):
-    (tmp_path / "aircraft.json").write_text(json.dumps(own(["4b1801"], 0)))
-    paths = {"roof": tmp_path / "aircraft.json"}
-    monkeypatch.setattr("sdrbox.trafficmap.adsb_paths", lambda manager: paths)
-    monkeypatch.setattr(adsbonline, "LISTEN_S", 0.01)
-    extension = request.getfixturevalue("extension")
-    monkeypatch.setattr(type(extension), "simulated", False)
-    heard = []
-    monkeypatch.setattr(extension.whereabouts, "add", lambda docs: heard.extend(docs))
-    extension.start()
-    wait_for(lambda: heard)
-    assert heard[0][0] == "roof" and heard[0][1]["aircraft"][0]["hex"] == "4b1801"
-    extension.manager.config.sections["location"] = {"lat": 46.5, "lon": 7.0}
-    time.sleep(0.1)
-    count = len(heard)
-    time.sleep(0.1)
-    assert len(heard) == count and extension.place() == (46.5, 7.0)
-
-
 def test_a_broken_file_of_earlier_results_is_no_trouble(extension):
     extension._file().parent.mkdir(parents=True, exist_ok=True)
     for text in ("", "{}", "[1, 2]", "nonsense"):

@@ -109,7 +109,7 @@ values stay in km and m. These are not converted:
   nothing). Restoring stays on the command line (`sudo sdrbox restore
   FILE`), because it overwrites settings.
 - **Diagnostics report**: the [`sdrbox doctor`](#diagnostics-sdrbox-doctor)
-  report, secrets redacted, to copy or download. All probes share one time
+  report, without secrets, positions and names, to copy or download. All probes share one time
   limit, so a stuck tool cannot hang the dashboard. **Download hardware JSON**
   saves a smaller [hardware snapshot](support-levels.md#hardware-snapshot)
   from existing readings without running any probes. Review both files
@@ -1463,5 +1463,12 @@ limit, `SoapySDRUtil --info` and `--find`, `rtl_test -t`, `airspy_info`,
 `hackrf_info`, `bladeRF-cli`, kernel modules that grab SDRs, USB lines of the
 kernel log, sdrbox and package versions, service state and log, containers,
 time sync, the health log and the stations file (checked). Missing tools are
-listed in the summary at the top. Tokens and passwords are redacted. Run it
-with sudo for the kernel log.
+listed in the summary at the top. Run it with sudo for the kernel log. On
+Windows it asks for less: the drivers, the CPU, the tools of the radios, the
+clock, the health log and the stations file.
+
+A report is meant for an issue, so it leaves out tokens and passwords, positions,
+the user's name in paths, and the names, addresses and fingerprints of this box and
+of the paired ones. Still read it before you post it: station names and callsigns
+are in it. The tools of the radios open a free one for a moment. One that a station
+uses cannot be opened: they then find none or ask for permissions, and nothing is wrong.
