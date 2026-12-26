@@ -849,7 +849,7 @@ def main(argv: list[str] | None = None) -> int:
     c.add_argument("--lon", type=float)
     c.add_argument("--licence", help="e.g. CH-HB9 (default: the TX band file's)")
     c.add_argument("--to", help="ISO code of a country to compare with")
-    c.add_argument("--fix", type=float, nargs=2, metavar=("LAT", "LON"), help="a GPS position")
+    c.add_argument("--gps", action="store_true", help="compare --lat/--lon with the last GPS fix")
     g = sub.add_parser("pocsag")
     g.add_argument("input")
     g.add_argument("--freq", help="pager channel, if not the recording's centre")
@@ -965,7 +965,7 @@ def _answer(a) -> dict:
         from .countries.report import here_json
 
         try:
-            out = here_json(a.lat, a.lon, a.licence, a.to, a.fix)
+            out = here_json(a.lat, a.lon, a.licence, a.to, a.gps)
         except (TxNotAllowed, ValueError) as exc:
             raise PanelError(str(exc)) from None
     elif a.what == "hamwx":

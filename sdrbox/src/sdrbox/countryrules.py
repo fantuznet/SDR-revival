@@ -9,7 +9,8 @@ Nothing is asked on the internet, so the position stays in the box.
     GET /api/rules?to=IT          compared with one country, near or far
 
 It shows; it does not decide. The transmit check is sdrdsp's own
-(sdrdsp/bands.py) and reads the same tables.
+(sdrdsp/bands.py) and reads the same tables, and the same last GPS fix
+(gpsplace.py) to notice a box that is somewhere else than its position says.
 """
 
 from __future__ import annotations
@@ -19,6 +20,7 @@ import threading
 import time
 from typing import Any
 
+from . import gpsplace
 from .invent import PanelError, sdrdsp_json
 
 TIMEOUT_S = 30.0
@@ -44,27 +46,16 @@ def make_extension(args: Any, config: Any, manager: Any):
         def position(self) -> tuple[float, float] | None:
             return standing(getattr(manager, "config", None) or config)
 
-        def fix(self) -> tuple[float, float] | None:
-            """The last GPS position, to notice a box that has moved to another country."""
-            last = getattr(getattr(manager, "gps", None), "last_fix", None)
-            if not isinstance(last, dict) or last.get("simulated"):
-                return None
-            try:  # to about a kilometre: only the country counts
-                return round(float(last["lat"]), 2), round(float(last["lon"]), 2)
-            except (KeyError, TypeError, ValueError):
-                return None
-
         def answer(self, to: str | None = None) -> dict:
-            here, fix = self.position(), self.fix()
-            key = (here, fix, to)
+            here = self.position()
+            key = (here, gpsplace.stamp(), to)
             with self.lock:  # one run at a time; the others take its answer
                 at, got = self.kept.get(key, (0.0, {}))
                 if not got or time.monotonic() - at > KEEP_S:
                     argv = ["country"]
                     if here:
-                        argv += [f"--lat={here[0]}", f"--lon={here[1]}"]
-                    if fix:
-                        argv += ["--fix", str(fix[0]), str(fix[1])]
+                        # Without a position sdrdsp looks for the saved one itself.
+                        argv += [f"--lat={here[0]}", f"--lon={here[1]}", "--gps"]
                     if to:
                         argv += ["--to", to]
                     got = sdrdsp_json(argv, timeout=TIMEOUT_S)

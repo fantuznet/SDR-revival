@@ -1,18 +1,24 @@
 #!/usr/bin/env python3
 """Build sdrdsp/countries/borders.json: which country a position is in, offline.
 
-Two layers from two published packages:
+Layers from three published packages:
 
 - `fine`: central and western Europe to about 50 m, from OpenStreetMap's borders.
   The time zone map of timezone-boundary-builder follows them, and timezonefinder
   6.2.0 carries it with one zone per country (later releases join countries).
 - `coarse`: the whole world, one to a few kilometres off, from country-coder 6.0.0.
+- `areas`: parts of a country with a callsign prefix of their own, from country-coder.
+- `states`: the states of the USA, some hundred metres off, from the Census Bureau's
+  cartographic boundaries (2017) as packed in us-atlas 3.0.1. They cover the country,
+  so that every place in it has its state, and with it its FCC call district.
 
-    pip download timezonefinder==6.2.0 --no-deps    # unpack it
-    npm pack @rapideditor/country-coder@6.0.0       # unpack it
-    python3 tools/make_borders.py timezonefinder-6.2.0/timezonefinder package/src/data/borders.json
+    pip download timezonefinder==6.2.0 --no-deps    # unpack each of them
+    npm pack @rapideditor/country-coder@6.0.0
+    npm pack us-atlas@3.0.1
+    python3 tools/make_borders.py timezonefinder-6.2.0/timezonefinder \
+        country-coder/src/data/borders.json us-atlas/states-10m.json
 
-Both are read as plain data; nothing from them runs. The licences are in
+All are read as plain data; nothing from them runs. The licences are in
 sdrdsp/countries/README.md.
 """
 
@@ -27,7 +33,8 @@ import numpy as np
 
 OUT = Path(__file__).resolve().parent.parent / "sdrdsp" / "countries" / "borders.json"
 SCALE = 10_000  # a unit of the file: 1e-4 degrees, 11 m
-FINE_M, COARSE_M = 40.0, 60.0  # how far a dropped point may lie from the line that is kept
+# How far a dropped point may lie from the line that is kept.
+FINE_M, COARSE_M, STATES_M = 40.0, 60.0, 300.0
 
 # Time zones that are a country.
 ZONES = {
@@ -44,8 +51,16 @@ ZONES = {
 # Parts of a country with a callsign prefix of their own (country-coder's names).
 AREAS = {
     "England": "GB-ENG", "Scotland": "GB-SCT", "Wales": "GB-WLS", "Northern Ireland": "GB-NIR",
-    "Balearic Islands": "ES-IB", "Alaska": "US-AK", "Hawaii": "US-HI",
+    "Balearic Islands": "ES-IB",
 }  # fmt: skip
+# The states and the federal district by their FIPS number, the id in us-atlas. Puerto Rico
+# and the islands are places with an ISO code of their own, in `coarse`.
+_FIPS = """
+01AL 02AK 04AZ 05AR 06CA 08CO 09CT 10DE 11DC 12FL 13GA 15HI 16ID 17IL 18IN 19IA 20KS
+21KY 22LA 23ME 24MD 25MA 26MI 27MN 28MS 29MO 30MT 31NE 32NV 33NH 34NJ 35NM 36NY 37NC
+38ND 39OH 40OK 41OR 42PA 44RI 45SC 46SD 47TN 48TX 49UT 50VT 51VA 53WA 54WV 55WI 56WY
+"""
+STATES = {x[:2]: x[2:] for x in _FIPS.split()}
 CORSICA = [[8.45, 41.3], [9.7, 41.3], [9.7, 43.1], [8.45, 43.1]]
 
 
@@ -129,15 +144,37 @@ def world(path: Path) -> tuple[list[dict], dict[str, str]]:
     return rows, areas, names
 
 
+def states(path: Path) -> list[dict]:
+    """The outer rings of a TopoJSON file: arcs of steps that neighbours share."""
+    doc = json.loads(path.read_text())
+    grow, start = np.array(doc["transform"]["scale"]), np.array(doc["transform"]["translate"])
+    arcs = [np.cumsum(np.array(a), axis=0) * grow + start for a in doc["arcs"]]
+
+    def ring(ids: list[int]) -> np.ndarray:
+        line = [arcs[i] if i >= 0 else arcs[~i][::-1] for i in ids]
+        return np.vstack([line[0], *(a[1:] for a in line[1:])])
+
+    rows = []
+    for f in doc["objects"]["states"]["geometries"]:
+        if code := STATES.get(f["id"]):
+            polygons = f["arcs"] if f["type"] == "MultiPolygon" else [f["arcs"]]
+            rings = [r for p in polygons if (r := packed(ring(p[0]), STATES_M))]
+            rows.append({"code": f"US-{code}", "name": f["properties"]["name"], "rings": rings})
+    if len(rows) != len(STATES):
+        raise SystemExit("this is not the states file of us-atlas 3.0.1")
+    return sorted(rows, key=lambda r: r["code"])
+
+
 def main() -> None:
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawTextHelpFormatter)
     p.add_argument("zones", type=Path, help="folder with poly_data.bin")
     p.add_argument("world", type=Path, help="country-coder's borders.json")
+    p.add_argument("states", type=Path, help="us-atlas's states-10m.json")
     p.add_argument("--out", type=Path, default=OUT)
     args = p.parse_args()
     coarse, areas, names = world(args.world)
     fine = zones(args.zones)
-    layers = {"fine": fine, "coarse": coarse, "areas": areas}
+    layers = {"fine": fine, "coarse": coarse, "areas": areas, "states": states(args.states)}
     with args.out.open("w", encoding="utf-8", newline="\n") as f:
         f.write('{"about": "made by tools/make_borders.py; sources and licences: README.md",\n')
         f.write(f'"scale": {SCALE},\n"names": ')

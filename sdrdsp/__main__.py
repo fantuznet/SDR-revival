@@ -611,16 +611,27 @@ def _transmit(args, spec, tb, bb, tx_rate, lo, gain, secs, soapy):
         sink.write_setting(k, v)
     tb.connect(bb, sink)
     print("transmitting; Ctrl-C stops", file=sys.stderr)
-    # Never longer than the plan said (plus the radio's start-up), whatever happens.
-    _run(tb, min(secs + 1.0, args.max_seconds + 1.0))
+    from .bands import load_tx_bands
+    from .gpsfix import watched
+
+    with watched(tb.stop, load_tx_bands) as moved:
+        # Never longer than the plan said (plus the radio's start-up), whatever happens.
+        _run(tb, min(secs + 1.0, args.max_seconds + 1.0))
+    if moved:
+        raise SystemExit(f"stopped: {moved[0]}")
 
 
 def cmd_tx_bands(args):
-    from .bands import bands_file, load_tx_bands
+    from .bands import GpsElsewhere, bands_file, load_tx_bands
     from .countries.report import limits_json
     from .txplan import DEFAULT_LO_OFFSET, OFFSET_FRACTION, occupied_bw
 
-    loaded = load_tx_bands()
+    try:
+        loaded = load_tx_bands()
+    except GpsElsewhere as exc:  # the page offers the ways out, so it gets the details
+        print(json.dumps({"refused": str(exc), "gps": exc.gps}))
+        print(f"refused: {exc}", file=sys.stderr)
+        raise SystemExit(3) from None
     bands = [{"name": b.name, "low": b.low, "high": b.high} for b in loaded]
     path = bands_file()
     # How tx-test places a signal, so a page can say before --check whether
@@ -909,7 +920,7 @@ def build_parser() -> argparse.ArgumentParser:
         "--callsign", required=True, help="yours; in another country its prefix is put in front"
     )
     tx.add_argument(
-        "--abroad-as", metavar="PREFIX", help="the prefix with its district, e.g. W6 in California"
+        "--abroad-as", metavar="PREFIX", help="picks the prefix where two fit, e.g. W7 near Reno"
     )
     tx.add_argument(
         "--dummy-load", action="store_true", help="confirm a dummy load or filtered antenna"

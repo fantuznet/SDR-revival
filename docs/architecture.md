@@ -150,6 +150,8 @@ flowchart LR
     ([transmit.md](transmit.md)). A beacon (`txbeacon.py`, off unless
     `tx_console: beacon`) repeats one confirmed request the same way: each
     transmission is checked, guarded and logged like a new one.
+    `gpsplace.py` keeps the last GPS fix next to the saved position. sdrdsp
+    (`gpsfix.py`) compares the two before and while anything transmits.
 14. **Regions** (`regions.py`, data in `sdrbox/regions/*.yaml` and
     `/etc/sdrbox/regions/`). Adds region profiles to the OpenWebRX+
     catalogue (`openwebrx.section_for`), and serves notes and presets.

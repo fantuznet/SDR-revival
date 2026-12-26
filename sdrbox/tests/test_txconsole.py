@@ -183,6 +183,8 @@ def test_real_arm_refuses_unverified_limits_even_after_good_poll(tmp_path, monke
 
 ANNEMASSE = (46.194, 6.235)  # France, a kilometre from Geneva
 SAN_FRANCISCO = (37.77, -122.42)
+NEW_YORK = (40.71, -74.0)
+TAHOE = (38.955, -119.945)
 
 
 def abroad(tmp_path, where, raw=RAW, **kw):
@@ -223,13 +225,22 @@ def test_either_form_of_the_call_confirms(tmp_path, sdrdsp_env, typed):
     wait_for(lambda: c.current is None and guard.session is None)
 
 
-def test_the_district_comes_from_the_stations_file(tmp_path, sdrdsp_env):
+def test_the_district_comes_from_the_position(tmp_path, sdrdsp_env):
     _, _, c = abroad(tmp_path, SAN_FRANCISCO, simulate=False, popen=FakeProc)
-    with pytest.raises(txconsole.ConsoleError, match="abroad_as: W6"):
-        c.arm(GOOD, "x")
+    assert c.arm(GOOD, "x")["confirm"] == "W6/HB9GUS"
+    assert c.state()["rules"]["prefixes"] == ["W6"]
     raw = {**RAW, "licence": {**RAW["licence"], "abroad_as": "w6"}}
     _, _, c = abroad(tmp_path, SAN_FRANCISCO, raw, simulate=False, popen=FakeProc)
     assert c.arm(GOOD, "x")["confirm"] == "W6/HB9GUS"
+    # The same line in New York is left over from an earlier stay.
+    _, _, c = abroad(tmp_path, NEW_YORK, raw, simulate=False, popen=FakeProc)
+    with pytest.raises(txconsole.ConsoleError, match="the call is W2/HB9GUS"):
+        c.arm(GOOD, "x")
+    # Beside Lake Tahoe both districts are too near to tell apart: the line picks one.
+    raw = {**RAW, "licence": {**RAW["licence"], "abroad_as": "W7"}}
+    _, _, c = abroad(tmp_path, TAHOE, raw, simulate=False, popen=FakeProc)
+    armed = c.arm(GOOD, "x")
+    assert armed["confirm"] == "W7/HB9GUS" and armed["plan"]["on_air_also"] == ["W6/HB9GUS"]
 
 
 def test_a_country_without_rules_stops_the_page(tmp_path, sdrdsp_env):

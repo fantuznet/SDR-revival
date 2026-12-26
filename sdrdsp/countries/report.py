@@ -9,8 +9,9 @@ from __future__ import annotations
 import itertools
 
 from .. import bands as tx
+from .. import site
 from . import Band, Country, covering, known, load, watts
-from .where import Where, locate
+from .where import Where, locate, part_name
 
 ACROSS = 3  # how many neighbouring countries with other rules are compared
 FAR_KM = 50.0  # the text leaves out borders farther than this, except the next one
@@ -49,6 +50,7 @@ def _where(where: Where | None) -> dict | None:
         "country": where.code,
         "name": where.name,
         "area": where.area,
+        "area_name": part_name(where.area),
         "also": list(where.also),
         "borders": [
             {"country": b.code, "name": b.name, "km": b.km, "bearing": b.bearing}
@@ -73,6 +75,7 @@ def limits_json(limits: tx.Limits) -> dict:
         "needs_district": bool(v and v.needs_digit and prefix(limits) == v.prefix),
         "visitor_note": v.note if v else "",
         "unattended": limits.stands.country.unattended,
+        "gps": limits.gps,
         "licences": tx.licences(),
         "layers": [_layer(x) for x in limits.layers],
         "stands": limits.layers.index(limits.stands),  # the layer of the country it is in
@@ -100,7 +103,7 @@ def country_json(code: str) -> dict:
             for v in c.visitors
         ],
         "unattended": c.unattended,
-        "districts": c.districts,
+        "districts": {p: [part_name(x) or x for x in parts] for p, parts in c.districts.items()},
         "bands": [
             {
                 "name": b.name,
@@ -206,12 +209,13 @@ def visit_json(licence: str, here: tx.Limits | None, iso: str, name: str) -> dic
     }
 
 
-def here_json(lat=None, lon=None, licence=None, to=None, fix=None) -> dict:
+def here_json(lat=None, lon=None, licence=None, to=None, gps=False) -> dict:
     """The rules at a position (default: the saved one) for a licence (default:
     the band file's), and how they change across the next borders.
 
     to: compare with this country as well, near or far.
-    fix: a GPS position, to notice when it is in another country than the saved one.
+    gps: --lat and --lon are the saved position, so compare it with the last GPS fix.
+    Without them that is always done.
     """
     if (lat is None) != (lon is None):
         raise ValueError("give both --lat and --lon, or neither")
@@ -261,14 +265,9 @@ def here_json(lat=None, lon=None, licence=None, to=None, fix=None) -> dict:
     if to:
         c = load(to)
         out["to"] = visit_json(licence, limits, c.code, c.name)
-    if fix:
-        found = locate(*fix)
-        saved = set(where.codes) if where else set()
-        out["fix"] = {
-            "country": found.code,
-            "name": found.name,
-            "elsewhere": bool(where and found.codes and not saved & set(found.codes)),
-        }
+    if gps or lat is None:
+        position = site.saved() if lat is None else (lat, lon)
+        out["gps"] = tx.gps_verdict(licence, position, where)
     return out
 
 
@@ -294,13 +293,20 @@ _KINDS = {
 def _here_text(doc: dict) -> list[str]:
     where = doc["where"]
     at = f"in {where['name']}" if where else "no position saved, so the rules of home"
+    if where and where["area_name"]:
+        at = f"in {where['area_name']}, {where['name']}"
     lines = [f"Licence {doc['licence']} ({doc['licence_name']}), {at}"]
+    if refused := (doc.get("gps") or {}).get("refused"):
+        lines.append(f"No transmitting now: {refused}")
     if not doc["allowed"]:
         lines.append(f"No transmitting here: {doc['why']}")
     else:
         if doc["visiting"]:
             digit = " and the digit of the district" if doc["needs_district"] else ""
             lines.append(f"As a visitor: {doc['prefix']}{digit}/<your call>. {doc['visitor_note']}")
+            if len(doc["prefixes"]) > 1:
+                also = " or ".join(doc["prefixes"][1:])
+                lines.append(f"Too near a border inside the country to tell: {also} fits as well.")
             lines.append("Only what the home licence and this country both allow:")
         layer = doc["layers"][doc["stands"]]
         for r in layer["rows"]:
@@ -350,5 +356,5 @@ def _country_text(doc: dict) -> list[str]:
 
 
 def as_text(doc: dict) -> str:
-    body = _country_text(doc) if "bands" in doc else _here_text(doc)
+    body = _country_text(doc) if "visitors" in doc else _here_text(doc)
     return "\n".join([*body, "", "A summary to find the rules, not legal advice."])

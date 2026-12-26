@@ -114,8 +114,8 @@ openwebrx:
 regions: [CH, FR]
 # Who transmits: any ISO country code. TX limits follow the licence and the
 # country the station stands in, not `regions:`. `sdrbox setup --callsign` writes both.
-# Abroad the call gets the country's prefix by itself (F/HB9XYZ); in the USA add
-# the district: abroad_as: W6 (docs/countries.md).
+# Abroad the call gets the prefix of the place by itself (F/HB9XYZ, W6/HB9XYZ);
+# abroad_as: W7 picks one where two fit, near a border (docs/countries.md).
 # licence: {country: CH, callsign: HB9XYZ}
 
 # Radios that a transmission nearby could hurt are paused while sdrdsp

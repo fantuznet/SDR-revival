@@ -171,7 +171,11 @@ The safety rails, all tested in `tests/`:
   A band file can only narrow the built-in allocations of the licence it
   names (`licence = "CH-HB9"` by default, [others](../docs/countries.md)): a band
   outside them rejects the whole file, and each transmission is checked against
-  them again, abroad also against the visited country's rules.
+  them again, abroad also against the visited country's rules. While the last
+  GPS fix puts the box in another country than its saved position, nothing is
+  sent ([both ways out](../docs/countries.md#when-the-gps-says-something-else)).
+  `tx-test` looks again every second while it sends, the flowgraphs only when
+  they start.
   The TX flowgraphs run the same check through their `tx_plan` variable, and
   their `on_air` variable puts the country's prefix in front of the call.
 - **LO offset.** The radio tunes 100 kHz below the signal (`--lo-offset`) so
