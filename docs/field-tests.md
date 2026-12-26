@@ -75,7 +75,7 @@ receiver, TETRA and DMR).
 
 <!-- field tests: begin -->
 
-Compared with the issues on 2026-12-26: 34 of 223 points proven.
+Compared with the issues on 2026-12-26: 34 of 239 points proven.
 
 ### The computer and its radios
 
@@ -205,6 +205,26 @@ It takes a Leo Bodnar LBE-1418 on USB, with no radio on its outputs for the poin
 - [ ] A new frequency on output 2 leaves output 1 at 10 MHz.
 - [ ] The clock makes 800 MHz.
 - [ ] The health check warns while the clock's antenna is off.
+
+#### An Airspy loses its 10 MHz and gets it back
+
+[Issue 449](https://github.com/fantuznet/sdr-revival/issues/449) · 0 of 13 proven · Airspy R2 / Mini · [how it works](clock-reference.md)
+
+It takes an Airspy R2 on a 10 MHz clock, and a station that runs on it.
+
+- [ ] Without its 10 MHz the radio's card says within a minute that it does not answer and why, and so does the station's log.
+- [ ] The alert arrives, once.
+- [ ] “sdrbox clock” names the radio that does not answer.
+- [ ] The station's program ends by itself when the 10 MHz goes away. If it hangs, that is worth noting.
+- [ ] With the 10 MHz back and the USB cable unplugged and plugged in, the station runs again within half a minute, without a click.
+- [ ] A watch of DMR and TETRA networks takes the radio back too.
+- [ ] A station that was stopped by hand before stays stopped.
+- [ ] Plugged in without the 10 MHz the radio works on its own crystal.
+- [ ] With the 10 MHz back and the cable not touched, a USB reset brings the radio back.
+- [ ] After a USB reset without the 10 MHz the radio stays in the list of “lsusb”.
+- [ ] With “USB resets” switched on, the box brings the station back by itself after a minute without the 10 MHz.
+- [ ] The radio is on a hub whose power the box can switch.
+- [ ] Radios that stood idle for an hour still open and stream: the box's question every 10 seconds does not disturb them.
 
 #### Receiving with the graphics card
 
@@ -568,6 +588,16 @@ It takes a Raspberry Pi 3 or 4 and a card.
 - [ ] Aircraft and 433 MHz stations run with sticks on a powered hub.
 - [ ] The touch screen page starts on a panel.
 - [ ] A week of running: temperature, writes to the card, restarts.
+
+#### The box's own aircraft decoder on a Raspberry Pi
+
+[Issue 448](https://github.com/fantuznet/sdr-revival/issues/448) · 0 of 3 proven · RTL-SDR, Airspy R2 / Mini, HackRF One or bladeRF x115 · [how it works](adsb.md)
+
+It takes a Raspberry Pi 4 with an antenna for 1090 MHz.
+
+- [ ] Half an hour with the own decoder and half an hour with readsb: messages, aircraft with a position, and the share of the processor.
+- [ ] The station's log never says that the computer is too busy for the weakest aircraft.
+- [ ] Whether two helper processes start in dense traffic is written down.
 
 #### Windows with real radios
 
