@@ -60,6 +60,7 @@ def test_state_first_program_decides():
     assert comp.state(c, fake_which({"acarsdec"}))[0] == "missing"
 
 
+@pytest.mark.usefixtures("as_linux")
 def test_problems_list_only_missing_defaults():
     everything = {p for c in comp.load() for p in c.proves}
     assert comp.problems("pi", fake_which(everything)) == []
@@ -74,18 +75,27 @@ def test_windows_is_its_own_platform(monkeypatch):
     monkeypatch.setattr(comp, "_windows", lambda: True)
     assert comp.detect_platform() == "win"
     rc, text = run_cli("extras", "install", "adsb")
-    assert rc == 1 and "zip is the whole install" in text
+    assert rc == 1 and "nothing is added after the installation" in text
 
 
 @pytest.mark.checkout
 def test_windows_zip_carries_its_base_components():
-    """The win column matches what packaging/windows puts in the zip."""
+    """The win column matches what packaging/windows builds."""
     base = {c.id for c in comp.load() if c.level("win") == "base"}
-    assert base == {"sdrdsp", "decoders", "ais-acars"}
+    assert base == {"sdrdsp", "decoders", "adsb", "ais-acars"}
     pins = json.loads((ROOT / "packaging/windows/decoders.json").read_text(encoding="utf-8"))
     exes = {d["exe"].removesuffix(".exe") for d in pins["decoders"]}
     for cid in base - {"sdrdsp"}:
-        assert comp.by_id(cid).proves[0] in exes, cid
+        assert comp.WINDOWS_PROVES.get(cid, comp.by_id(cid).proves)[0] in {*exes, "sdrdsp"}, cid
+
+
+def test_windows_aircraft_come_with_sdrdsp(monkeypatch):
+    aircraft = comp.by_id("adsb")
+    monkeypatch.setattr(comp, "_windows", lambda: True)
+    assert comp.state(aircraft, fake_which({"sdrdsp"})) == ("installed", [])
+    assert comp.state(aircraft, fake_which({"readsb"})) == ("missing", ["sdrdsp"])
+    monkeypatch.setattr(comp, "_windows", lambda: False)
+    assert comp.state(aircraft, fake_which({"sdrdsp"}))[0] == "missing"
 
 
 def test_platform_detection(monkeypatch, tmp_path):

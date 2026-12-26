@@ -162,6 +162,7 @@
   // A bar above the dashboard: what this is, pause and speed, the way back.
   document.addEventListener("DOMContentLoaded", async () => {
     const bar = document.createElement("div");
+    const project = '<a href="https://github.com/fantuznet/SDR-revival" style="color:#fff">GitHub</a>';
     bar.id = "replay-bar";
     bar.style.cssText = "display:flex;gap:6px 12px;align-items:center;flex-wrap:wrap;padding:8px 24px;background:#2457c5;color:#fff;font:13px system-ui,sans-serif";
     bar.innerHTML = `<b>Simulated replay</b><span>The real dashboard on simulated radios: made-up traffic, names and places.</span>
@@ -169,10 +170,10 @@
       <span id="replay-clock"></span>
       <button id="replay-pause" style="font:inherit;padding:2px 10px;border-radius:5px;border:0;cursor:pointer">Pause</button>
       <select id="replay-speed" aria-label="Replay speed" style="flex:none;font:inherit;border-radius:5px;border:0;padding:2px 4px"><option value="1">1×</option><option value="2">2×</option><option value="4">4×</option></select>
-      <a href="../index.html" style="color:#fff">All demos</a>`;
+      <a href="../index.html" style="color:#fff">All demos</a>${project}`;
     if (real) {
       bar.style.background = "#12805c";
-      bar.innerHTML = `<b>Real capture</b><span style="flex:1 1 300px"></span><a href="../measured.html#coverage" style="color:#fff">Back to the measurements</a>`;
+      bar.innerHTML = `<b>Real capture</b><span style="flex:1 1 300px"></span><a href="../measured.html#coverage" style="color:#fff">Back to the measurements</a>${project}`;
       const style = document.createElement("style");
       // The land, the levels and the times are not in the file: nothing that needs them.
       style.textContent = `[id^="p-"]:not(#p-3d-reception-map), nav, #r3-controls, #r3-colour-box, #r3-live-box, #r3-seen-box, #r3-point,
@@ -189,6 +190,13 @@
         #replay-bar span:nth-of-type(1) { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
         #replay-bar { flex-wrap: nowrap !important; } #replay-bar > * { flex: none; } #replay-bar span:nth-of-type(1) { flex: 0 1 auto; }
         @media (max-width: 600px) { #replay-bar span:nth-of-type(1) { display: none; } }
+        #replay-notice { position: fixed; top: 42px; left: 6px; z-index: 1000; }
+        @media (max-width: 520px) {
+          #replay-bar { display: grid !important; grid-auto-flow: column; grid-template-rows: 1fr 1fr;
+            padding: 0 6px !important; gap: 0 6px !important; font-size: 12px !important; }
+          #replay-bar span:nth-of-type(2) { display: none; }
+          #replay-bar button, #replay-bar select { grid-row: span 2; }
+        }
         body { position: relative; height: calc(100% - 40px) !important; }
         .map-wrap { height: calc(100vh - var(--bar) - var(--nav) - 68px) !important; }`;
       document.head.append(style);

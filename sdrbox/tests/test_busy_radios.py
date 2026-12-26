@@ -5,13 +5,27 @@ SoapySDR's list. sdrbox used to take that as "not plugged in": stations on
 it could not start, health said FAIL, and --auto-power-cycle cut its power.
 """
 
+import sys
+from dataclasses import replace
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 import yaml
 from sdrbox.config import parse
-from sdrbox.inventory import Device, SimulatedBackend, UsbRadio, add_busy, usb_radios
+from sdrbox.health import check
+from sdrbox.inventory import (
+    Device,
+    SimulatedBackend,
+    SoapyBackend,
+    UsbRadio,
+    add_busy,
+    usb_radios,
+)
 from sdrbox.manager import Manager
+from sdrbox.winusb import UsbNode, WinError
+
+from sdrbox import oscompat, winusb
 
 SERIAL = "0000000000000000909864c8338c31cf"
 
@@ -197,3 +211,61 @@ def test_held_station_still_shows_the_other_program():
         assert m.resolved["hackrf"].device.get("in_use") == "1"
     finally:
         m.shutdown()
+
+
+# -- Windows: one program at a time can open a radio, so any kind can be missing --
+
+
+@pytest.fixture
+def pc(monkeypatch):
+    """Windows' device list, with SoapySDR finding none of the radios."""
+    monkeypatch.setitem(
+        sys.modules,
+        "SoapySDR",
+        SimpleNamespace(Device=SimpleNamespace(enumerate=lambda query: [])),
+    )
+    monkeypatch.setattr(oscompat, "WINDOWS", True)
+    nodes = [
+        UsbNode(
+            "USB\\VID_0BDA&PID_2838&MI_00\\6&2A&0&0000",
+            ("USB\\VID_0BDA&PID_2838&MI_00",),
+            service="WINUSB",
+            has_guid=True,
+            parent="USB\\VID_0BDA&PID_2838\\00000001",
+        ),
+        UsbNode(
+            "USB\\VID_1D50&PID_60A1\\AIRSPY_SN:A74068C82F531693",
+            ("USB\\VID_1D50&PID_60A1",),
+            service="WinUSB",
+            has_guid=True,
+        ),
+        UsbNode("USB\\VID_2CF0&PID_5246\\0123ABCD", ("USB\\VID_2CF0&PID_5246",), problem=28),
+    ]
+    monkeypatch.setattr(winusb, "usb_nodes", lambda: nodes)
+    return nodes
+
+
+def test_a_radio_in_use_on_windows_is_plugged_in(pc):
+    found = SoapyBackend().enumerate()
+    # The bladeRF has no driver yet: that is what `sdrbox drivers` is for.
+    assert {d.key for d in found} == {"rtlsdr:00000001", "airspy:a74068c82f531693"}
+    assert all(d.get("in_use") == "1" for d in found)
+    config = parse({"devices": {"stick": {"match": {"driver": "rtlsdr", "serial": "00000001"}}}})
+    (first, *_) = check(Manager(config, SoapyBackend()))
+    assert first.status == "PASS" and "in use by another program" in first.detail
+
+
+def test_a_serial_number_in_small_letters_is_found_again(pc):
+    pc[0] = replace(pc[0], parent="USB\\VID_0BDA&PID_2838\\ROOF")
+    backend = SoapyBackend()
+    seen = Device("rtlsdr", "Roof", "Generic RTL2832U OEM :: Roof")
+    backend._seen[seen.key] = seen
+    assert "rtlsdr:Roof" in [d.key for d in backend.enumerate()]
+
+
+def test_without_windows_device_list_nothing_is_added(pc, monkeypatch):
+    def broken():
+        raise WinError(5, "list the devices")
+
+    monkeypatch.setattr(winusb, "usb_nodes", broken)
+    assert SoapyBackend().enumerate() == []

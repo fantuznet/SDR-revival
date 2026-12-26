@@ -190,7 +190,7 @@ def parse_section(raw: Any) -> ConsoleConfig:
         max_gain=gains,
         allow_amp=bool(raw.get("allow_amp", False)),
         arm_seconds=arm_seconds,
-        audit_log=Path(str(raw["audit_log"])) if raw.get("audit_log") else None,
+        audit_log=native(str(raw["audit_log"])) if raw.get("audit_log") else None,
         modes=modes,
         beacon=txbeacon.parse_section(raw.get("beacon")),
     )

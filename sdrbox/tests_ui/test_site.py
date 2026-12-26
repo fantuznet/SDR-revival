@@ -28,6 +28,7 @@ expect = playwright.expect
 pytestmark = pytest.mark.xdist_group("site")
 
 ROOT = Path(__file__).resolve().parents[2]
+PROJECT_LINK = 'a[href="https://github.com/fantuznet/SDR-revival"]'
 # A 1x1 transparent PNG for every map tile.
 BLANK_PNG = bytes.fromhex(
     "89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c489"
@@ -94,6 +95,7 @@ def targets(pg, selector):
 
 def test_overview_links_every_demo(open_page, site):
     pg = open_page("index.html")
+    expect(pg.locator(f".top {PROJECT_LINK}")).to_be_visible()
     pages = targets(pg, "main a")
     assert {"tdoa.html", "adsb.html", "signals.html", "inventions.html"} <= pages
     assert {"measured.html", "decoders.html", "dashboard/map.html"} <= pages
@@ -202,6 +204,7 @@ def test_measured_page_shows_real_waterfalls_once_there_are_some(open_page, site
 
 def test_real_capture_fills_the_3d_map_alone(open_page):
     pg = open_page("dashboard/spectrum.html?capture=coverage-0")
+    expect(pg.locator(f"#replay-bar {PROJECT_LINK}")).to_be_visible()
     expect(pg.locator("#r3-compass svg")).to_be_visible(timeout=15_000)
     expect(pg.locator("#replay-bar")).to_contain_text("Real capture")
     # Nothing simulated beside it, and no tool that needs what the file leaves out.
@@ -337,12 +340,19 @@ def test_dashboard_replay_is_the_real_page(open_page):
 def test_dashboard_pages_find_every_answer(open_page, page, shows):
     """No panel asks for something that tools/site_record.py did not record."""
     pg = open_page(f"dashboard/{page}.html")
+    project = pg.locator(f"#replay-bar {PROJECT_LINK}")
+    expect(project).to_be_visible()
     for selector, least in shows.items():
         expect(pg.locator(selector).nth(least - 1)).to_be_attached(timeout=15_000)
     pg.wait_for_timeout(3000)
     assert pg.evaluate("[...window.SDRBOX_MISSING]") == []
     expect(pg.locator("body")).not_to_contain_text("not in this recording")
     expect(pg.locator("body")).not_to_contain_text("[object Object]")
+    if page == "kiosk":
+        # The fixed-height kiosk bar must fit both the controls and the links.
+        pg.set_viewport_size({"width": 320, "height": 640})
+        for control in pg.locator("#replay-clock, #replay-bar :is(button, select, a)").all():
+            expect(control).to_be_in_viewport(ratio=1)
 
 
 def test_dashboard_replay_keeps_the_time_of_the_recording(open_page, site):

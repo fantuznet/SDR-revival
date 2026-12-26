@@ -88,12 +88,15 @@
     const hubText = {
       running: `merged readsb running: Beast on port ${hub.beast_port}, input for other feeders on ${hub.beast_in}`,
       simulated: "simulated radios: made-up aircraft, to show how the comparison looks",
+      none: "each station decodes by itself; the box's map page shows them together",
       idle: "merged readsb starts with the first ADS-B station",
       restarting: "merged readsb is restarting",
       problem: (hub.detail && hub.detail.problem) || "merged readsb has a problem",
     }[hub.state] || "";
     const map = res.map || {};
-    const mapText = map.state === "off"
+    const mapText = hub.state === "none"  // Windows: no Beast for a map container
+      ? `<a href="/map" style="color:inherit">open the map</a>`
+      : map.state === "off"
       ? `<span class="muted">no map on port ${esc(map.port)} (sudo scripts/06-adsb.sh starts it)</span>`
       : `<a href="${esc(mapUrl)}" target="_blank" rel="noopener" style="color:inherit">open the map</a>`;
     const notes = [`<div>${esc(hubText)} · ${mapText}</div>`];

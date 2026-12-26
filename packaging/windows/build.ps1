@@ -1,17 +1,21 @@
 <#
 .SYNOPSIS
-  Builds the portable Windows bundle of sdrbox and sdrdsp (a zip, no installer).
+  Builds the Windows downloads of sdrbox and sdrdsp: a portable zip and a
+  setup program with the same content.
 
 .DESCRIPTION
   1. Creates a conda environment from environment.yml (Python, GNU Radio,
      SoapySDR and the RTL-SDR, Airspy, HackRF and bladeRF drivers, conda-forge).
   2. pip-installs sdrbox into it and packs it relocatable with conda-pack
-     (the launchers run conda-unpack on first start).
+     (the launchers run conda-unpack on first start), without the files that
+     exclude.txt names.
   3. Copies sdrdsp, the flowgraphs and examples to app\ and the decoders
      pinned in decoders.json to bin\decoders\. The POSIX shell and tools
      for decoder pipelines (sh, env, dd) come with the environment (MSYS2
      builds from conda-forge, in python\Library\usr\bin).
-  4. Zips it as dist\sdrbox-windows-x64-<version>.zip with a .sha256 file.
+  4. Zips it as dist\sdrbox-windows-x64-<version>.zip and compiles setup.iss
+     into dist\sdrbox-windows-x64-<version>-setup.exe (Inno Setup 6), each
+     with a .sha256 file.
 
   Every download is pinned by sha256. Runs on the GitHub windows runner
   (.github/workflows/windows.yml) and on any Windows PC with conda or
@@ -20,6 +24,7 @@
 param(
   [string]$Out = 'dist',
   [string]$Work = '',
+  [string]$Iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe",
   [string]$Conda = $(if ($env:CONDA) { Join-Path $env:CONDA 'Scripts\conda.exe' } else { 'conda' })
 )
 $ErrorActionPreference = 'Stop'
@@ -42,6 +47,7 @@ function Get-Pinned($url, $sha256, $dest) {
   }
 }
 
+if (-not (Test-Path $Iscc)) { throw "Inno Setup 6 not found at $Iscc (-Iscc, https://jrsoftware.org/isdl.php)" }
 Remove-Item -Recurse -Force $Work -ErrorAction SilentlyContinue
 New-Item -ItemType Directory -Force $Work, $Stage, $Out | Out-Null
 
@@ -63,8 +69,12 @@ if ($LASTEXITCODE) { throw "unexpected sdrbox build backend versions" }
 if ($LASTEXITCODE) { throw "pip install sdrbox failed" }
 
 Step "pack the environment (relocatable)"
-& "$Env\Scripts\conda-pack.exe" -p $Env --format no-archive -o "$Stage\python" --quiet
+$Skip = Get-Content "$Here\exclude.txt" | Where-Object { $_ -and $_ -notmatch '^#' }
+& "$Env\Scripts\conda-pack.exe" -p $Env --format no-archive -o "$Stage\python" --quiet @($Skip | ForEach-Object { '--exclude', $_ })
 if ($LASTEXITCODE) { throw "conda-pack failed" }
+foreach ($dll in 'mkl_*.dll', 'libclang-*.dll') {
+  if (Get-ChildItem "$Stage\python\Library\bin" -Filter $dll) { throw "$dll is in the bundle again (environment.yml, exclude.txt)" }
+}
 Copy-Item (Join-Path $Work 'conda-packages.txt') "$Stage\python\conda-packages.txt"
 Copy-Item (Join-Path $Work 'conda-explicit.txt') "$Stage\python\conda-explicit.txt"
 
@@ -118,7 +128,18 @@ foreach ($d in $Pins.decoders) {
     if (-not $found) { throw "$($d.name): $($d.exe) not found in the download" }
     Get-ChildItem $found.DirectoryName | Move-Item -Destination $dest -Force
   }
+  foreach ($part in $d.drop) { Remove-Item -Recurse -Force (Join-Path $dest $part) }
 }
+
+function Write-Hash($file) {
+  $hash = (Get-FileHash -Algorithm SHA256 $file).Hash.ToLowerInvariant()
+  "$hash  $([IO.Path]::GetFileName($file))" | Out-File -Encoding ascii -NoNewline "$file.sha256"
+  Write-Output "built $file ($([math]::Round((Get-Item $file).Length / 1MB)) MB)"
+}
+$files = Get-ChildItem -Recurse -File $Stage
+$size = [math]::Round(($files | Measure-Object Length -Sum).Sum / 1MB)
+$longest = ($files | ForEach-Object { $_.FullName.Length - $Stage.Length - 1 } | Measure-Object -Maximum).Maximum
+Write-Output "staged $Stage ($($files.Count) files, $size MB, longest path $longest characters)"
 
 Step "zip"
 $Zip = Join-Path (Resolve-Path $Out) "$Name.zip"
@@ -127,8 +148,9 @@ Push-Location $Work
 & 7z a -tzip -mx=5 -bso0 -bsp0 $Zip $Name
 if ($LASTEXITCODE) { throw "7z failed" }
 Pop-Location
-$hash = (Get-FileHash -Algorithm SHA256 $Zip).Hash.ToLowerInvariant()
-"$hash  $Name.zip" | Out-File -Encoding ascii -NoNewline "$Zip.sha256"
-$size = [math]::Round((Get-Item $Zip).Length / 1MB)
-Write-Output "built $Zip ($size MB)"
-Write-Output "staged $Stage"
+Write-Hash $Zip
+
+Step "setup program"
+& $Iscc /Qp "/DVersion=$Version" "/DStage=$Stage" "/O$(Resolve-Path $Out)" "$Here\setup.iss"
+if ($LASTEXITCODE) { throw "Inno Setup failed" }
+Write-Hash (Join-Path (Resolve-Path $Out) "$Name-setup.exe")

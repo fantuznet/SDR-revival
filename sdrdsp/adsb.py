@@ -1,0 +1,548 @@
+"""Aircraft from 1090 MHz samples: a Mode S / ADS-B receiver in numpy.
+
+    sdrdsp adsb rtlsdr --json-dir DIR --lat 47.4 --lon 8.5
+    sdrdsp adsb file:recording.sigmf-meta
+    some-program | sdrdsp adsb - --rate 2.4M          (ci16_le samples)
+
+On Linux readsb does this, and better tested. It has no Windows version, so
+sdrbox runs this module there for the same station (sdrbox/commands.py).
+
+How it works. A transponder sends pulses of half a microsecond: a preamble of
+four, then 56 or 112 bits as "pulse, pause" (1) or "pause, pulse" (0). On a
+grid of about 12 MHz :func:`pulse_grid` has for each tick the mean level of the
+half microsecond that starts there, by weighing the samples it covers. So one
+frame is read at the time it really arrived, not at the nearest sample. Where
+the four preamble pulses stand out from the pauses between them, the bits are
+read and the 24 parity bits decide whether it was a frame.
+
+Extended squitters (DF 17, 18) carry their address in clear and get one wrong
+bit repaired. Answers to radars (DF 0, 4, 5, 16, 20, 21) have the address mixed
+into the parity, so they count only for aircraft that a clean frame has named
+within the last minute.
+
+aircraft.json has the fields of readsb that sdrbox reads. Positions follow
+ICAO Annex 10 (sdrdsp/modes.py; "The 1090 MHz Riddle" by Junzi Sun).
+"""
+
+from __future__ import annotations
+
+import argparse
+import contextlib
+import itertools
+import json
+import math
+import os
+import signal
+import sys
+import time
+from collections import deque
+from collections.abc import Callable, Iterable, Iterator
+from dataclasses import dataclass, field
+from pathlib import Path
+
+import numpy as np
+
+from . import modes
+
+PULSE = 0.5e-6  # seconds
+# In pulses from the start of the preamble:
+PULSES = (0, 2, 7, 9)
+PAUSES = (1, 3, 4, 5, 6, 8, 10, 11, 12, 13)
+DATA = 16
+FRAME = DATA + 2 * 112
+STEP = 2  # ticks between two looks for a preamble
+FINE = 10e6  # ticks a second, at least
+MIN_RATE, MAX_RATE = 2_400_000, 12_000_000
+CONTRAST = 2.0  # pulses over pauses, as a level; lower finds little more and costs time
+CLEAR = 2.6  # the same for frames whose parity cannot be checked by itself
+
+SQUITTER = (17, 18)
+SHORT = (0, 4, 5, 11)
+MASKED = (0, 4, 5, 16, 20, 21)  # address and parity in one
+KNOWN_S = 60.0
+BLOCK_S = 0.1
+TELL_S = 10
+# The rate and gain a radio starts at here; its other defaults are in devices.py.
+RADIO_RATE = {"rtlsdr": 2_400_000, "hackrf": 4_000_000, "bladerf": 4_000_000}
+RADIO_GAIN = {"rtlsdr": 49.6, "airspy": 18}
+FORGET_S = 300.0
+
+
+# -- parity -------------------------------------------------------------------------
+
+
+def _syndromes(size: int) -> np.ndarray:
+    """What one wrong bit at each place of a frame of `size` bits does to its parity."""
+    out = np.zeros(size, np.int64)
+    for k in range(size):
+        bits = np.zeros(size, np.uint8)
+        bits[k] = 1
+        frame = np.packbits(bits).tobytes()
+        out[k] = modes.crc24(frame[:-3]) ^ int.from_bytes(frame[-3:], "big")
+    return out
+
+
+_BITS = {112: _syndromes(112), 56: _syndromes(56)}
+_PLACES = {
+    size: ((s[:, None] >> np.arange(24)) & 1).astype(np.float32) for size, s in _BITS.items()
+}
+_WRONG = {int(s): k for k, s in enumerate(_BITS[112]) if k >= 5}  # not in the format itself
+
+
+def parity(bits: np.ndarray) -> np.ndarray:
+    """The parity of frames (one a row) against what they carry: 0 for a clean
+    squitter, the address for a masked answer."""
+    odd = (bits.astype(np.float32) @ _PLACES[bits.shape[1]]).astype(np.int64) & 1
+    return odd @ (1 << np.arange(24, dtype=np.int64))
+
+
+# -- samples to frames --------------------------------------------------------------
+
+
+def grid_step(rate: int) -> int:
+    """Ticks a sample, so that a pulse is a whole number of ticks."""
+    # Not below 2.4 MS/s: with two samples a bit, a frame that arrives a quarter
+    # sample off has every pulse spread evenly over two of them.
+    if not MIN_RATE <= rate <= MAX_RATE:
+        raise ValueError("aircraft need a sample rate of 2.4 to 12 MS/s")
+    for step in range(1, 21):
+        ticks = rate * step * PULSE
+        if rate * step >= FINE and abs(ticks - round(ticks)) < 1e-6:
+            return step
+    raise ValueError(f"no pulse grid for {rate} samples a second; try 2.4M, 2.5M, 3M, 4M or 10M")
+
+
+def pulse_grid(level: np.ndarray, rate: int) -> np.ndarray:
+    """The mean of `level` over half a microsecond from each tick on."""
+    step = grid_step(rate)
+    width = rate * PULSE
+    taps = math.ceil(width + (step - 1) / step - 1e-9)
+    n = len(level) - taps
+    out = np.empty((n, step), np.float32)
+    for phase in range(step):
+        start, end = phase / step, phase / step + width
+        total = None
+        for k in range(taps):
+            share = min(end, k + 1) - max(start, k)
+            if share > 1e-9:
+                part = level[k : n + k] * np.float32(share / width)
+                total = part if total is None else np.add(total, part, out=total)
+        out[:, phase] = total
+    return out.reshape(-1)
+
+
+@dataclass(frozen=True)
+class Frame:
+    tick: int  # of its preamble, on the grid of the block
+    msg: bytes
+    level: float  # mean level of the preamble's pulses, full scale = 1
+    address: int
+    repaired: bool = False
+
+
+def _candidates(h: np.ndarray, half: int, end: int) -> tuple[np.ndarray, np.ndarray]:
+    """Ticks before `end` where a preamble stands out, with its contrast."""
+    n = min(end, len(h) - FRAME * half - 2)
+    if n <= STEP:
+        return np.empty(0, np.int64), np.empty(0, np.float32)
+
+    def total(places: tuple[int, ...]) -> np.ndarray:
+        out = h[places[0] * half : n + places[0] * half : STEP].copy()
+        for k in places[1:]:
+            out += h[k * half : n + k * half : STEP]
+        return out
+
+    pulses, pauses = total(PULSES), total(PAUSES)
+    over = pulses - np.float32(CONTRAST * len(PULSES) / len(PAUSES)) * pauses
+    peak = over > 0
+    peak[1:] &= over[1:] >= over[:-1]
+    peak[:-1] &= over[:-1] > over[1:]
+    at = np.flatnonzero(peak)
+    contrast = pulses[at] / np.maximum(pauses[at], 1e-9) * (len(PAUSES) / len(PULSES))
+    return at * STEP, contrast
+
+
+def frames(
+    level: np.ndarray, rate: int, known: Iterable[int] = (), end: int | None = None
+) -> list[Frame]:
+    """The frames in a block of levels (the size of each sample), in order.
+    `known`: addresses that may stand behind a masked answer."""
+    h, half = pulse_grid(level, rate), round(rate * grid_step(rate) * PULSE)
+    at, contrast = _candidates(h, half, len(h) if end is None else end)
+    known = np.fromiter(known, np.int64)
+    found: list[Frame] = []
+    places = half * (DATA + 2 * np.arange(112))
+    for i in range(0, len(at), 8192):
+        base = at[i : i + 8192]
+        clear = contrast[i : i + 8192] > CLEAR
+        first = h[base[:, None] + places]
+        bits = (first > h[base[:, None] + places + half]).astype(np.uint8)
+        kind = bits[:, :5] @ np.array([16, 8, 4, 2, 1], np.uint8)
+        for size, rows in (
+            (112, np.flatnonzero(np.isin(kind, SQUITTER))),
+            (112, np.flatnonzero(np.isin(kind, (16, 20, 21)) & clear)),
+            (56, np.flatnonzero(np.isin(kind, SHORT) & (clear | (kind == 11)))),
+        ):
+            if len(rows):
+                found += _checked(h, half, base[rows], bits[rows, :size], kind[rows], known)
+    return _once(found, FRAME * half // 2)
+
+
+def _checked(h, half, base, bits, kind, known) -> Iterator[Frame]:
+    rest = parity(bits)
+    masked = np.isin(kind, MASKED)
+    good = np.where(masked, np.isin(rest, known), rest == 0)
+    good |= (kind == 11) & (rest < 80)  # the radar's number is mixed in there
+    fixable = np.isin(kind, SQUITTER) & ~good
+    for row in np.flatnonzero(good | fixable):
+        frame, repaired = bits[row], False
+        if fixable[row]:
+            place = _WRONG.get(int(rest[row]))
+            if place is None:
+                continue
+            frame = frame.copy()
+            frame[place] ^= 1
+            repaired = True
+        msg = np.packbits(frame).tobytes()
+        address = int(rest[row]) if masked[row] else int.from_bytes(msg[1:4], "big")
+        tick = int(base[row])
+        level = float(sum(h[tick + p * half] for p in PULSES)) / len(PULSES)
+        yield Frame(tick, msg, level, address, repaired)
+
+
+def _once(found: list[Frame], near: int) -> list[Frame]:
+    """One entry a frame: its neighbours on the grid read the same one."""
+    out: list[Frame] = []
+    for f in sorted(found, key=lambda f: f.tick):
+        if out and f.tick - out[-1].tick < near and f.msg == out[-1].msg:
+            if f.level > out[-1].level:
+                out[-1] = f
+        else:
+            out.append(f)
+    return out
+
+
+def levels(iq: np.ndarray) -> np.ndarray:
+    """The size of each sample, without the constant part a radio adds."""
+    if not len(iq):
+        return np.empty(0, np.float32)
+    mean = iq.mean()
+    re, im = iq.real - np.float32(mean.real), iq.imag - np.float32(mean.imag)
+    re *= re
+    im *= im
+    re += im
+    return np.sqrt(re, out=re)
+
+
+class Receiver:
+    """Feed blocks of complex samples; get the frames, each once, with its time."""
+
+    def __init__(self, rate: int):
+        self.rate, self.step = int(rate), grid_step(int(rate))
+        self._keep = math.ceil(FRAME * PULSE * rate) + 8  # a frame may start in the last samples
+        self._rest = np.empty(0, np.float32)
+        self._taken = 0  # samples before self._rest
+
+    def feed(self, iq: np.ndarray, known: Iterable[int] = ()) -> list[tuple[float, Frame]]:
+        level = np.concatenate([self._rest, levels(iq)])
+        done = len(level) - self._keep
+        if done <= 0:
+            self._rest = level
+            return []
+        found = frames(level, self.rate, known, end=done * self.step)
+        out = [((self._taken + f.tick / self.step) / self.rate, f) for f in found]
+        self._rest, self._taken = level[done:].copy(), self._taken + done
+        return out
+
+
+# -- frames to aircraft --------------------------------------------------------------
+
+CHARSET = "#ABCDEFGHIJKLMNOPQRSTUVWXYZ#####_###############0123456789######"
+
+
+def callsign(msg: bytes) -> str:
+    me = int.from_bytes(msg[5:11], "big")
+    text = "".join(CHARSET[(me >> (42 - 6 * k)) & 63] for k in range(8))
+    return text.replace("_", " ").replace("#", "").strip()
+
+
+def category(msg: bytes) -> str:
+    return f"{'DCBA'[max(1, modes.typecode(msg)) - 1]}{msg[4] & 7}"
+
+
+def _gray(value: int) -> int:
+    out = 0
+    while value:
+        out ^= value
+        value >>= 1
+    return out
+
+
+def altitude13(code: int) -> int | None:
+    """The altitude in feet of a 13-bit field (DF 0, 4, 16, 20), None when it has none."""
+    if not code or code & 0x40:  # nothing, or metres (not in use)
+        return None
+    if code & 0x10:
+        n = (code & 0x1F80) >> 2 | (code & 0x20) >> 1 | code & 0xF
+        return n * 25 - 1000
+    # Steps of 100 ft in Gillham code: C1 A1 C2 A2 C4 A4 - B1 (D1) B2 D2 B4 D4
+    c1, a1, c2, a2, c4, a4, _, b1, _, b2, d2, b4, d4 = (code >> (12 - k) & 1 for k in range(13))
+    hundreds = _gray(c1 << 2 | c2 << 1 | c4)
+    five = _gray(d2 << 7 | d4 << 6 | a1 << 5 | a2 << 4 | a4 << 3 | b1 << 2 | b2 << 1 | b4)
+    if hundreds not in (1, 2, 3, 4, 7):
+        return None
+    hundreds = min(hundreds, 5)
+    if five % 2:
+        hundreds = 6 - hundreds
+    return five * 500 + hundreds * 100 - 1300
+
+
+def altitude12(code: int) -> int | None:
+    """The same for the 12 bits of a position squitter, which leave out the metre bit."""
+    return altitude13((code & 0xFC0) << 1 | code & 0x3F)
+
+
+def squawk(code: int) -> str:
+    c1, a1, c2, a2, c4, a4, _, b1, d1, b2, d2, b4, d4 = (code >> (12 - k) & 1 for k in range(13))
+    digits = ((a4, a2, a1), (b4, b2, b1), (c4, c2, c1), (d4, d2, d1))
+    return "".join(str(4 * hi + 2 * mid + lo) for hi, mid, lo in digits)
+
+
+def velocity(msg: bytes) -> dict:
+    """gs, track and baro_rate of a type 19 squitter; airspeed and heading instead
+    of the first two when the aircraft sends those."""
+    me = int.from_bytes(msg[4:11], "big")
+    sub = (me >> 48) & 7
+    out: dict = {}
+    if sub in (1, 2):
+        unit = 4 if sub == 2 else 1
+        east, north = (me >> 32) & 0x3FF, (me >> 21) & 0x3FF
+        if east and north:
+            vx = (east - 1) * unit * (-1 if (me >> 42) & 1 else 1)
+            vy = (north - 1) * unit * (-1 if (me >> 31) & 1 else 1)
+            out["gs"] = round(math.hypot(vx, vy), 1)
+            out["track"] = round(math.degrees(math.atan2(vx, vy)) % 360, 1)
+    elif sub in (3, 4):
+        speed = (me >> 21) & 0x3FF
+        if (me >> 42) & 1:
+            out["mag_heading"] = round(((me >> 32) & 0x3FF) * 360 / 1024, 1)
+        if speed:
+            out["tas" if (me >> 31) & 1 else "ias"] = (speed - 1) * (4 if sub == 4 else 1)
+    rate = (me >> 10) & 0x1FF
+    if rate:
+        feet = (rate - 1) * 64 * (-1 if (me >> 19) & 1 else 1)
+        out["baro_rate" if (me >> 20) & 1 else "geom_rate"] = feet
+    return out
+
+
+@dataclass
+class Aircraft:
+    address: int
+    seen: float = 0.0
+    named: float = -1e9  # when a frame last gave its address in clear
+    messages: int = 0
+    level: float = 0.0
+    seen_pos: float | None = None
+    data: dict = field(default_factory=dict)
+
+
+class Sky:
+    """The aircraft heard lately, from frames with their times (seconds)."""
+
+    def __init__(self, near: tuple[float, float] | None = None, reach_km: float = 600):
+        self.near, self.reach_km = near, reach_km
+        self.aircraft: dict[int, Aircraft] = {}
+        self.messages = 0
+        self._tracker = modes.Tracker()
+
+    def known(self, now: float) -> list[int]:
+        return [a.address for a in self.aircraft.values() if now - a.named < KNOWN_S]
+
+    def add(self, t: float, frame: Frame) -> None:
+        msg, kind = frame.msg, modes.df(frame.msg)
+        plane = self.aircraft.get(frame.address)
+        if plane is None:
+            # A repaired frame can be noise that came close: only a clean one starts a plane.
+            if frame.repaired or kind in MASKED or not frame.address:
+                return
+            plane = self.aircraft[frame.address] = Aircraft(frame.address)
+        self.messages += 1
+        plane.messages += 1
+        plane.seen = t
+        plane.level = 0.8 * plane.level + 0.2 * frame.level if plane.level else frame.level
+        if kind not in MASKED and not frame.repaired:
+            plane.named = t
+        if kind in (4, 20, 0, 16):
+            self._set(plane, "alt_baro", altitude13(int.from_bytes(msg[2:4], "big") & 0x1FFF))
+        elif kind in (5, 21):
+            plane.data["squawk"] = squawk(int.from_bytes(msg[2:4], "big") & 0x1FFF)
+        elif kind in SQUITTER:
+            self._squitter(plane, t, msg)
+
+    @staticmethod
+    def _set(plane: Aircraft, key: str, value) -> None:
+        if value is not None:
+            plane.data[key] = value
+
+    def _squitter(self, plane: Aircraft, t: float, msg: bytes) -> None:
+        tc = modes.typecode(msg)
+        if 1 <= tc <= 4:
+            self._set(plane, "flight", callsign(msg) or None)
+            if msg[4] & 7:
+                plane.data["category"] = category(msg)
+        elif 5 <= tc <= 8:
+            plane.data["alt_baro"] = "ground"
+        elif 9 <= tc <= 18 or 20 <= tc <= 22:
+            code = (msg[5] << 4) | (msg[6] >> 4)
+            if tc < 19:
+                self._set(plane, "alt_baro", altitude12(code))
+            pos = self._tracker.update(msg, t)
+            if pos and self._plausible(pos):
+                plane.data["lat"], plane.data["lon"] = round(pos[0], 6), round(pos[1], 6)
+                plane.seen_pos = t
+        elif tc == 19:
+            plane.data.update(velocity(msg))
+
+    def _plausible(self, pos: tuple[float, float]) -> bool:
+        if self.near is None:
+            return True
+        north = (pos[0] - self.near[0]) * 111.2
+        turn = (pos[1] - self.near[1] + 180) % 360 - 180
+        return math.hypot(north, turn * 111.2 * math.cos(math.radians(pos[0]))) < self.reach_km
+
+    def report(self, t: float, now: float) -> dict:
+        """aircraft.json at time `t` of the samples, `now` on the clock."""
+        for address in [a for a, p in self.aircraft.items() if t - p.seen > FORGET_S]:
+            del self.aircraft[address]
+        rows = []
+        for p in self.aircraft.values():
+            row = {
+                "hex": f"{p.address:06x}",
+                "type": "adsb_icao" if p.seen_pos else "mode_s",
+                **p.data,
+            }
+            if p.seen_pos is not None:
+                row["seen_pos"] = round(t - p.seen_pos, 1)
+            row["messages"] = p.messages
+            row["seen"] = round(t - p.seen, 1)
+            row["rssi"] = round(20 * math.log10(max(p.level, 1e-5)), 1)
+            rows.append(row)
+        return {"now": round(now, 1), "messages": self.messages, "aircraft": rows}
+
+
+# -- command ---------------------------------------------------------------------------
+
+
+def write_json(path: Path, doc: dict) -> None:
+    """In one step, so a reader never sees half a file. On Windows the step fails
+    while somebody has the file open: the next second brings another."""
+    part = path.with_name(path.name + ".part")
+    part.write_text(json.dumps(doc, separators=(",", ":")), encoding="utf-8")
+    with contextlib.suppress(PermissionError):
+        os.replace(part, path)
+
+
+def stream_blocks(stream, rate: int, seconds: float = BLOCK_S) -> Iterator[np.ndarray]:
+    """Complex samples from a binary stream of ci16_le until it ends."""
+    size = 4 * int(rate * seconds)
+    while data := stream.read(size):
+        whole = np.frombuffer(data[: len(data) // 4 * 4], "<i2").astype(np.float32)
+        if len(whole):
+            yield (whole / 32768).view(np.complex64)
+
+
+def run(
+    blocks: Iterable[np.ndarray], rate: int, sky: Sky, on_second, clock: Callable[[], float]
+) -> None:
+    """Decode blocks of samples until they end; a report each second of samples."""
+    receiver = Receiver(rate)
+    samples, told = 0, 0.0
+    for iq in blocks:
+        for when, frame in receiver.feed(iq, sky.known(samples / rate)):
+            sky.add(when, frame)
+        samples += len(iq)
+        if samples / rate - told >= 1:
+            told = samples / rate
+            on_second(sky.report(told, clock()))
+    on_second(sky.report(samples / rate, clock()))
+
+
+def radio_blocks(args) -> tuple[Iterator[np.ndarray], int]:
+    """Samples of a radio or a SigMF recording, at the rate they come."""
+    from .devices import airspy_rate, parse_spec
+    from .inventions.live import iq_blocks
+    from .sources import open_source
+    from .units import parse_hz
+
+    spec = parse_spec(args.source)
+    rate = parse_hz(args.rate) if args.rate else RADIO_RATE.get(spec.kind)
+    if spec.kind == "airspy" and not rate:
+        rate = airspy_rate(spec.soapy_args())  # 2.5M on an R2, 3M on a Mini
+    settings = dict(pair.partition("=")[::2] for pair in args.setting or [])
+    source = open_source(
+        spec,
+        freq=parse_hz(args.freq),
+        rate=rate,
+        gain=RADIO_GAIN.get(spec.kind) if args.gain is None else args.gain,
+        settings=settings,
+        upconverter=parse_hz(args.upconverter),
+        ppm=args.ppm,
+    )
+    live = spec.kind != "file"
+    blocks = iq_blocks(source, source.center, None, BLOCK_S, drop=live, name="adsb")
+    return (iq for iq, _rate, _centre in blocks), round(source.sample_rate)
+
+
+def cmd_adsb(args) -> None:
+    near = None if args.lat is None or args.lon is None else (args.lat, args.lon)
+    path = None
+    if args.json_dir:
+        path = Path(args.json_dir) / "aircraft.json"
+        path.parent.mkdir(parents=True, exist_ok=True)
+    if args.source == "-":
+        from .units import parse_hz
+
+        rate = round(parse_hz(args.rate or "2.4M"))
+        grid_step(rate)
+        blocks = stream_blocks(sys.stdin.buffer, rate)
+    else:
+        blocks, rate = radio_blocks(args)
+    # sdrbox stops a job with SIGTERM, on Windows with Ctrl-Break.
+    for name in ("SIGTERM", "SIGBREAK"):
+        if hasattr(signal, name):
+            signal.signal(getattr(signal, name), signal.default_int_handler)
+    reports: deque = deque(maxlen=TELL_S + 1)
+    seconds = itertools.count(1)
+
+    def on_second(doc: dict) -> None:
+        reports.append(doc)
+        if path:
+            write_json(path, doc)
+        if next(seconds) % TELL_S == 0:
+            planes = doc["aircraft"]
+            rate_s = (doc["messages"] - reports[0]["messages"]) / max(1, len(reports) - 1)
+            text = f"{len(planes)} aircraft, {sum('lat' in p for p in planes)} with a position"
+            print(f"{text}, {rate_s:.0f} messages/s", file=sys.stderr, flush=True)
+
+    with contextlib.suppress(KeyboardInterrupt):
+        run(blocks, rate, Sky(near), on_second, time.time)
+    if not path and reports:  # no file to keep: say at the end what was heard
+        for plane in reports[-1]["aircraft"]:
+            print(json.dumps(plane))
+
+
+def add_parser(sub) -> None:
+    p = sub.add_parser("adsb", help="aircraft (Mode S, ADS-B) from a radio or a recording")
+    p.add_argument(
+        "source", help="rtlsdr[:serial=..], airspy, hackrf, bladerf, file:<x.sigmf-meta>, or -"
+    )
+    p.add_argument("--freq", default="1090M")
+    p.add_argument("--rate", help="sample rate, 2.4M to 12M (default per radio; - : 2.4M)")
+    p.add_argument("--gain", type=float, help="gain in dB, on an Airspy a step 0-21")
+    p.add_argument("--setting", action="append", metavar="KEY=VALUE", help="e.g. biastee=true")
+    p.add_argument("--upconverter", default="0", help=argparse.SUPPRESS)
+    p.add_argument("--ppm", type=float, default=0.0, help="frequency correction")
+    p.add_argument("--json-dir", help="keep aircraft.json there, as readsb --write-json does")
+    p.add_argument("--lat", type=float, help="the antenna: positions out of reach are dropped")
+    p.add_argument("--lon", type=float)
+    p.set_defaults(fn=cmd_adsb)

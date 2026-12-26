@@ -18,7 +18,7 @@ from collections import deque
 from collections.abc import Callable
 from dataclasses import dataclass, field
 
-from . import flowhealth, oscompat, stationlimits
+from . import flowhealth, oscompat, stationlimits, wintree
 from .leases import DeviceBusy, Lease, LeaseManager
 from .processio import (
     MAX_LINE_BYTES,
@@ -91,6 +91,7 @@ class Job:
     shared_capture: bool = False
     edge_iq: bool = False
     _scope: stationlimits.Scope | None = field(default=None, repr=False, compare=False)
+    _tree: wintree.Tree | None = field(default=None, repr=False, compare=False)  # Windows
 
     def cache_message(self, message: dict, encoded_bytes: int) -> None:
         """Keep a small recent sample without retaining an input-sized history."""
@@ -309,7 +310,9 @@ class Supervisor:
                     f"pid {proc.pid} did not exit {self.kill_wait:g}s after SIGKILL "
                     "(stuck in the kernel, e.g. a wedged USB device); holding radio until exit"
                 )
-        join_deadline = max(deadline, kill_deadline) + 1.0
+        # On Windows the first process can go and leave the one that has the radio.
+        wintree.end(job._tree for _name, job, _proc, _thread in pending)
+        join_deadline = max(deadline, kill_deadline, time.monotonic()) + 1.0
         for name, job, proc, thread in pending:
             if thread and (proc is None or proc.poll() is not None):
                 # A helper outside the leader's process group may still hold
@@ -379,6 +382,7 @@ class Supervisor:
                     job.missing = os.path.basename(job.argv[0])
                 code = 127
             else:
+                job._tree = wintree.around(proc)
                 with self._lock:
                     self._procs[job.name] = proc
                     job.pid = proc.pid
@@ -433,6 +437,9 @@ class Supervisor:
                 if healthy_until - began >= self.stable_after:
                     job.streak = 0
             finally:
+                if job._tree is not None:
+                    job._tree.close()
+                    job._tree = None
                 cleaned = scope.close(job.log.append, code)
                 if scope.pending:
                     # The leader is gone but a scoped helper still owns the
@@ -526,7 +533,9 @@ def _signal_group(proc: subprocess.Popen, sig: int) -> None:
 
 
 def _force_stop(job: Job, proc: subprocess.Popen) -> None:
-    _signal_group(proc, oscompat.SIGKILL)
+    tree = job._tree
+    if tree is None or not tree.kill():
+        _signal_group(proc, oscompat.SIGKILL)
     _kill_scope(job)
 
 

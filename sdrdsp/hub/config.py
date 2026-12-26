@@ -12,7 +12,9 @@ import tomllib
 from dataclasses import dataclass, field
 from pathlib import Path
 
-DEFAULT_PATH = Path("/etc/sdrbox/sharing.toml")
+from ..boxpaths import native
+
+DEFAULT_PATH = native("/etc/sdrbox/sharing.toml")
 CALL = re.compile(r"^[A-Z0-9]{1,3}[0-9][A-Z0-9]{0,4}(-\d{1,2})?$")
 SINKS = ("wsprnet", "aprs_is")
 

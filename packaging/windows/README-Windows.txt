@@ -1,26 +1,29 @@
-sdrbox and sdrdsp for Windows (portable)
-========================================
+sdrbox and sdrdsp for Windows, without installing
+=================================================
 
-Unzip anywhere (a folder you own, or a USB stick). Nothing is installed and
-nothing outside this folder changes. Settings, logs and recordings go to
-the data\ folder next to these files.
+Unzip anywhere (a folder you own, or a USB stick). Nothing outside this folder
+changes, except the USB driver of a radio when you ask for it in step 1.
+Settings, logs and recordings go to the data\ folder next to these files.
+There is also a setup program with Start menu entries and updates:
+https://github.com/fantuznet/sdr-revival/releases/latest
 
-1. Radio drivers, once per radio: run Zadig (https://zadig.akeo.ie),
-   Options > List All Devices, pick the radio and install "WinUSB".
-     RTL-SDR: choose "Bulk-In, Interface (Interface 0)".
-     HackRF, bladeRF: as listed.
-     Airspy: usually works already; use Zadig only if it is not found.
-   Keep SDR# or other tools that need a different driver in mind: one
-   driver per radio at a time.
+1. Radio drivers, once per radio: plug the radios in and double-click
+   radio-drivers.cmd. It gives those that need it the USB driver that Windows
+   brings along (WinUSB). Windows asks for permission.
+   A radio set up with Zadig before is ready already.
+   One driver per radio at a time: a TV program for an RTL-SDR stick no longer
+   sees it afterwards. "sdrbox drivers restore SERIAL" brings the old one back.
 
-2. Check the radios: double-click sdr-shell.cmd, then type
-     SoapySDRUtil --find
-     sdrbox devices
-
-3. Run: double-click sdrbox-dashboard.cmd. The dashboard opens on
-   http://127.0.0.1:8080 (this computer only). To try it without radios:
+2. Run: double-click sdrbox-dashboard.cmd. The dashboard opens on
+   http://127.0.0.1:8080 (this computer only). Press "Find radios": it
+   writes a first station for each radio and starts them. Close the window
+   with the text to stop. To try it without radios:
      sdrbox-dashboard.cmd --simulate demo
-   Edit your stations in data\etc\sdrbox\stations.yaml.
+   Your stations are in data\etc\sdrbox\stations.yaml.
+
+3. Command line: double-click sdr-shell.cmd, then for example
+     sdrbox devices
+     SoapySDRUtil --find
 
 What is in it
   python\   Python with GNU Radio 3.10, SoapySDR and the RTL-SDR, Airspy,
@@ -28,8 +31,9 @@ What is in it
   app\      sdrdsp, GNU Radio flowgraphs, example configs
   bin\      decoders with official Windows builds
 
-Not in the Windows bundle: OpenWebRX+ (Linux/Docker), firmware flashing,
-the kiosk, data-disk and system tuning commands, readsb and acarsdec.
-docs\windows.md lists what works on Windows.
+Not in the Windows version: OpenWebRX+ (Linux/Docker), firmware flashing,
+the kiosk, data-disk and system tuning commands, and acarsdec. Aircraft are
+decoded by sdrdsp instead of readsb.
 
-Documentation: https://github.com/fantuznet/sdr-revival/blob/main/docs/windows.md
+What works, and all the rest:
+https://github.com/fantuznet/sdr-revival/blob/main/docs/windows.md

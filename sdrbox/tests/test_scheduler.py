@@ -15,6 +15,7 @@ from sdrbox.commands import Settings
 from sdrbox.inventory import DEMO_DEVICES, SimulatedBackend
 from sdrbox.leases import LeaseManager
 from sdrbox.manager import Manager
+from sdrbox.paths import native
 from sdrbox.scheduler import (
     CronRule,
     Run,
@@ -689,7 +690,7 @@ def test_make_extension(manager):
     assert make_extension(Args(), conf_with({}), manager) is None
     ext = make_extension(Args(), cfg.load(EXAMPLE), manager)
     assert isinstance(ext, SchedulerExtension)
-    assert ext.scheduler.elements.cache_dir == Path("/var/lib/sdrbox/tle")
+    assert ext.scheduler.elements.cache_dir == native("/var/lib/sdrbox/tle")
     with pytest.raises(SystemExit):
         make_extension(Args(), conf_with({"x": {"station": "nope"}}), manager)
     with pytest.raises(ScheduleError):

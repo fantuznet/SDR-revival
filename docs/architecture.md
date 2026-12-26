@@ -25,7 +25,7 @@ watches health, and shows it all in one dashboard.
 | Need | Existing software sdrbox drives |
 | --- | --- |
 | Listening, waterfall, many demodulators in a browser | OpenWebRX+ (Docker) |
-| ADS-B | readsb / dump1090-fa |
+| ADS-B | readsb / dump1090-fa; `sdrdsp adsb` on Windows, where neither runs |
 | ISM sensors 433/868 MHz | rtl_433 |
 | APRS, packet | Dire Wolf (fed by rtl_fm or `sdrdsp rx`), or the built-in APRS decoder in a [shared capture](shared-capture.md) |
 | Pagers, misc | multimon-ng (fed the same way) |
@@ -179,6 +179,9 @@ flowchart LR
 | acarsdec (ACARS) | its RTL driver | its Airspy driver | `sdrdsp iq` slice | `sdrdsp iq` slice | `sdrdsp iq` over SoapyRemote |
 | recorder | record-iq.sh | record-iq.sh | record-iq.sh | record-iq.sh | no: use `run: sdrdsp`, `command: record` |
 
+On Windows readsb and dump1090 stations run `sdrdsp adsb` on all four radios, and
+over SoapyRemote too ([windows.md](windows.md#aircraft)).
+
 For Dire Wolf and multimon-ng on anything but a local RTL stick (or an RTL
 stick behind an upconverter, `offset:`), sdrbox runs
 `sdrdsp rx <radio> <freq> nbfm --out fd:3:<rate> | decoder`: the same audio
@@ -198,8 +201,9 @@ from an RTL-SDR, so these radios give it a 250 kHz slice too. On made-up
 sensors it then decoded signals 12 dB weaker, for about the same CPU time. Two
 cases keep the wide view: a station with `rate:` (`rate: 2.5M` hears sensors
 spread over the whole band), and a computer without GNU Radio, where rtl_433
-opens the radio itself and the log says so. On Windows rtl_433 always opens the
-radio itself ([windows.md](windows.md)).
+opens the radio itself and the log says so. On Windows the
+samples reach rtl_433 and AIS-catcher through a named pipe
+([windows.md](windows.md#samples-for-the-decoders)).
 
 The dashboard's station editor checks this table when a station is saved:
 a decoder the radio cannot run is refused with the reason, before the file

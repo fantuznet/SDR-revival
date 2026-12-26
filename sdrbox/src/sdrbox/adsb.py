@@ -23,6 +23,10 @@ ignores, so it never lands in the public repository:
     cd adsb && docker compose up -d         map on http://<box>:8078
 
 `sdrbox adsb` alone shows what would be written and checks the stations.
+
+On Windows sdrdsp decodes instead of readsb (docs/windows.md). It serves no
+Beast, so there is no merged readsb and no tar1090 map: the box's own map page
+shows the aircraft of every station, and the comparison works the same.
 """
 
 from __future__ import annotations
@@ -626,7 +630,7 @@ def make_extension(args, config, manager):
             with self._lock:
                 if names:
                     self.idle_since = 0.0
-                    if not self.simulated:
+                    if not self.simulated and not oscompat.WINDOWS:
                         if self.hub is None:
                             self.hub = Hub(self.hub_argv())
                         self.hub.ensure(now)
@@ -674,7 +678,7 @@ def make_extension(args, config, manager):
 
         def start(self) -> None:
             assign_slots(manager.config, manager.settings)
-            if not self.simulated:
+            if not self.simulated and not oscompat.WINDOWS:
                 self._map_thread = threading.Thread(
                     target=self._watch_map, name="adsb-map", daemon=True
                 )
@@ -694,6 +698,8 @@ def make_extension(args, config, manager):
         def hub_state(self) -> str:
             if self.simulated:
                 return "simulated"
+            if oscompat.WINDOWS:
+                return "none"
             if self.hub is None:
                 return "idle"
             if self.hub.problem:
@@ -719,7 +725,7 @@ def make_extension(args, config, manager):
             if problem:
                 results.append(Result("adsb", "aircraft map", "WARN", problem))
             state = self.hub_state()
-            if state in ("idle", "simulated", "running"):
+            if state in ("idle", "simulated", "running", "none"):
                 return results
             hub = self.hub
             detail = (hub.problem if hub else None) or "the merged readsb keeps exiting"
@@ -728,14 +734,15 @@ def make_extension(args, config, manager):
             return [*results, Result("adsb", "merged readsb", "WARN", detail)]
 
         def payload(self) -> dict:
+            beast = not oscompat.WINDOWS
             with self._lock:
-                ports = receiver_ports(manager.config, manager.settings)
+                ports = receiver_ports(manager.config, manager.settings) if beast else {}
                 return {
                     **self.report,
                     "hub": {
                         "state": self.hub_state(),
-                        "beast_port": self.conf["beast_port"],
-                        "beast_in": self.conf["beast_in"],
+                        "beast_port": self.conf["beast_port"] if beast else None,
+                        "beast_in": self.conf["beast_in"] if beast else None,
                         "map_port": MAP_PORT,
                         **({"detail": self.hub.summary()} if self.hub else {}),
                     },

@@ -865,6 +865,10 @@ def build_parser() -> argparse.ArgumentParser:
 
     add_spacewx(sub)
 
+    from .adsb import add_parser as add_adsb
+
+    add_adsb(sub)
+
     from .hub.cli import add_parser as add_hub
 
     add_hub(sub)

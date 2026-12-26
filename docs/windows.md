@@ -1,85 +1,204 @@
 # sdrbox and sdrdsp on Windows
 
-A portable zip for Windows 10 and 11 (x64): sdrbox, the dashboard, sdrdsp,
-GNU Radio 3.10, SoapySDR and the drivers and tools for the RTL-SDR, Airspy,
-HackRF and bladeRF, a POSIX shell (MSYS2 sh, dd) for the decoder pipelines, and the decoders that
-publish official Windows builds. Unzip it anywhere and run; nothing is
-installed and nothing outside the folder changes.
+For Windows 10 and 11 (x64): sdrbox, the dashboard, sdrdsp, GNU Radio 3.10,
+SoapySDR and the drivers and tools for the RTL-SDR, Airspy, HackRF and bladeRF,
+a POSIX shell (MSYS2 sh, dd) for the decoder pipelines, and the decoders that
+publish official Windows builds. As a setup program, or as a zip that runs
+without installing.
 
 Linux stays the main platform (the box, the live USB images, the Pi). The
-Windows bundle is for a laptop in the field, a shack PC that already runs
+Windows version is for a laptop in the field, a shack PC that already runs
 Windows, or trying sdrbox before setting up the Linux box.
 
-## Get it
+## Install
 
-Each release has `sdrbox-windows-x64-<version>.zip` and its `.sha256`. Every
-CI run on a pull request also uploads it as the `sdrbox-windows-x64` artifact
-(14 days).
+Each [release](https://github.com/fantuznet/SDR-revival/releases/latest) has
+both, each with a `.sha256` file:
 
-## First run
+| File | For |
+| --- | --- |
+| `sdrbox-windows-x64-<version>-setup.exe` | most people: Start menu entries, updates, an uninstaller |
+| `sdrbox-windows-x64-<version>.zip` | a USB stick, or a PC where nothing may be installed: unzip it anywhere, everything stays in that folder |
 
-1. **Driver, once per radio.** Run [Zadig](https://zadig.akeo.ie), *Options >
-   List All Devices*, pick the radio, choose **WinUSB** and *Install Driver*.
+1. **Run the setup program.** It installs for you alone and needs no
+   administrator rights. Windows may say that it protected your PC, because the
+   file is not signed yet
+   ([#352](https://github.com/fantuznet/SDR-revival/issues/352)): compare the
+   checksum, then choose *More info > Run anyway*.
+2. **Radio drivers.** Plug the radios in and leave **Set up the radio drivers**
+   ticked on the last page. Windows asks once for administrator rights.
+   See [below](#radio-drivers).
+3. **Dashboard.** It opens in the browser on <http://127.0.0.1:8080>. Press
+   **Find radios**: it writes a first station for each radio and starts them.
 
-   | Radio | In Zadig |
-   | --- | --- |
-   | RTL-SDR (Blog V3, NESDR) | "Bulk-In, Interface (Interface 0)" |
-   | HackRF One (with PortaPack: in HackRF mode) | "HackRF One" |
-   | bladeRF x115 | "bladeRF" |
-   | Airspy R2 | usually works already; Zadig only if it is not found |
+With the zip, double-click `radio-drivers.cmd`, then `sdrbox-dashboard.cmd`. The
+first start takes a minute, because it fixes the paths of the bundled Python
+for the folder it is in (`conda-unpack`). Moving the folder later is fine; delete
+`python\.unpacked` to have it fixed again.
 
-   One driver per radio at a time: a radio set up for another program's
-   driver (for example an old SDR# setup) must be switched to WinUSB.
-2. **Check.** Double-click `sdr-shell.cmd`, then `SoapySDRUtil --find` and
-   `sdrbox devices`.
-3. **Run.** Double-click `sdrbox-dashboard.cmd`: the dashboard opens on
-   <http://127.0.0.1:8080>. Without radios: `sdrbox-dashboard.cmd --simulate demo`.
-   Stations live in `data\etc\sdrbox\stations.yaml` (copied from the
-   example on first start).
+To try it without radios: `sdrbox-dashboard.cmd --simulate demo`.
 
-The first start takes a minute: it fixes the paths of the bundled Python for
-the folder it was unzipped to (`conda-unpack`). Moving the folder later is
-fine; delete `python\.unpacked` to have it fixed again.
+### Start menu
+
+| Entry | What it does |
+| --- | --- |
+| SDR box dashboard | starts the stations and shows the dashboard; a second click shows the one that runs. Close its window to stop |
+| Radio drivers | gives plugged-in radios the driver they need, also for a radio you buy later |
+| SDR box command prompt | `sdrbox`, `sdrdsp`, `SoapySDRUtil`, `rtl_test`, `hackrf_info`, `bladeRF-cli` and the decoders |
+| Stations, logs and recordings | your files, in `%LOCALAPPDATA%\sdrbox` |
+
+The setup program can also put the dashboard on the desktop, and start it when
+you sign in to Windows (in a minimized window, without opening the browser).
+It does not run while nobody is signed in: Windows then has no session for it.
+
+### Update and uninstall
+
+Run the newer setup program. It closes a running dashboard with its decoders,
+replaces the program and leaves your stations, settings and recordings alone.
+
+Uninstall from *Settings > Apps*. It asks whether to delete your stations and
+recordings too; the answer it suggests is no.
+
+For many PCs: `...-setup.exe /VERYSILENT /TASKS=desktop,signin`, and the same with
+`unins000.exe /VERYSILENT` in the program's folder, which then keeps the files.
+
+From the zip to the setup program: copy the folders inside `data\` to
+`%LOCALAPPDATA%\sdrbox`.
+
+## Radio drivers
+
+Windows reaches a radio through a generic USB driver, WinUSB. An Airspy and a
+HackRF ask for it themselves. An RTL-SDR comes up as a TV receiver or without
+a driver, and a bladeRF without one.
+
+```text
+sdrbox drivers                   what is plugged in, and whether it is ready
+sdrbox drivers install           give the radios that need it WinUSB
+sdrbox drivers restore SERIAL    let Windows choose the driver again
+```
+
+`install` picks the WinUSB driver that Windows itself carries and Microsoft
+signed, for the radios on sdrbox's list and no other device. It downloads
+nothing and adds no certificate. The **Radio drivers** entry runs it, the
+dashboard's health check names a radio that still needs it, and so does
+`sdrbox devices`.
+
+- One driver per radio at a time. Programs that need another one, such as a TV
+  program for an RTL-SDR stick, no longer see the radio; `restore` brings the
+  old driver back. SDR# and SDR++ use WinUSB too.
+- A driver installed with Zadig stays in use: there is nothing to do.
+- If a radio still is not ready after unplugging and plugging it in, use
+  [Zadig](https://zadig.akeo.ie) (*Options > List All Devices*, choose the
+  radio, **WinUSB**, *Install Driver*). For an RTL-SDR that is "Bulk-In, Interface
+  (Interface 0)". Please tell us in an
+  [issue](https://github.com/fantuznet/SDR-revival/issues) with the output of
+  `sdrbox drivers`.
+
+CI runs all of this against a made-up RTL-SDR in Windows' device list: Windows
+binds its driver to it and lets go again. One real RTL-SDR (R820T tuner) has
+been through it, on Windows 11 on 2026-12-26: it had no driver before, was ready
+eight seconds after the permission question and lost no samples in 20 s at
+2.4 MS/s. The other radios are still to do ([#336](https://github.com/fantuznet/SDR-revival/issues/336)).
+
+## First stations
+
+**Find radios** runs `sdrbox setup --firstboot` for the radios that answer. Each gets
+stations for the decoders that run on Windows: sensors (rtl_433 on 433.92 MHz),
+aircraft (1090 MHz), ships (AIS-catcher) and APRS (Dire Wolf); a bladeRF without
+an XB-200 only the first two, because it starts at 300 MHz. The sensors run on the first radio, the
+others wait for **Start**. Change them on the dashboard, in
+`etc\sdrbox\stations.yaml`, or run `sdrbox setup` again.
 
 ## Where files go
 
 sdrbox names its files the Linux way. On Windows the same tree sits under one
-folder, `SDRBOX_ROOT`, which the launchers set to `data\` next to them:
+folder, `SDRBOX_ROOT`: `%LOCALAPPDATA%\sdrbox` with the setup program, `data\`
+next to the launchers with the zip.
 
-| Linux | Windows bundle |
+| Linux | In that folder |
 | --- | --- |
-| `/etc/sdrbox/stations.yaml` | `data\etc\sdrbox\stations.yaml` |
-| `/etc/sdrbox/token` | `data\etc\sdrbox\token` |
-| `/var/lib/sdrbox/messages.db` | `data\var\lib\sdrbox\messages.db` |
-| `/var/log/sdr-box/health.log` | `data\var\log\sdr-box\health.log` |
+| `/etc/sdrbox/stations.yaml` | `etc\sdrbox\stations.yaml` |
+| `/etc/sdrbox/token` | `etc\sdrbox\token` |
+| `/var/lib/sdrbox/messages.db` | `var\lib\sdrbox\messages.db` |
+| `/var/log/sdr-box/health.log` | `var\log\sdr-box\health.log` |
+| `/srv/sdr` (recordings) | `srv\sdr` |
 
-Set `SDRBOX_ROOT` yourself to keep data elsewhere. Without the launchers
+A Linux path in the stations file means the same: `cache_dir: /var/lib/sdrbox/tle`
+is `var\lib\sdrbox\tle` in that folder. A path with a drive letter is used as it is.
+
+Up to 0.23.0 the message and reception databases were in `C:\var\lib\sdrbox`
+instead. The dashboard moves them here at its next start, unless this folder has
+its own already.
+
+Set `SDRBOX_ROOT` yourself to keep them elsewhere. Without the launchers
 (sdrbox installed with pip) the default is `%LOCALAPPDATA%\sdrbox`.
 
 ## What works
 
-CI checks all of this on a Windows runner without radios; nothing has been
-tried on real radios under Windows yet ([docs/bringup.md](bringup.md) applies).
+CI checks all of this on a Windows runner without radios. With a real one there
+is a single record so far, an RTL-SDR on Windows 11 with a small stick antenna:
+setup program, driver step, **Find radios**, sensors and FM reception worked. No
+aircraft came in during five minutes at night. An Airspy, a HackRF and a
+bladeRF have not been tried on Windows
+([#336](https://github.com/fantuznet/SDR-revival/issues/336), [docs/bringup.md](bringup.md) applies).
 
 | Part | Windows | Notes |
 | --- | --- | --- |
-| sdrbox jobs, leases, supervisor, health | yes | jobs stop with Ctrl-Break, then `taskkill /T` |
+| sdrbox jobs, leases, supervisor, health | yes | a stop is a Ctrl-Break, then whatever is left of the station is ended, also when only part of it obeyed (a Windows job object holds all its programs). They end with sdrbox too |
 | Dashboard, API, message store, schedules | yes | listens on 127.0.0.1 unless you pass `--host 0.0.0.0`; a network listener also needs a login token (`sdrbox token`) and `--ssl-certfile`/`--ssl-keyfile`, or it refuses to start |
 | sdrdsp (rx, record, multi, spectrum, invent, gadgets, weak, TDOA) | yes | GNU Radio 3.10 from conda-forge |
-| SoapySDR: RTL-SDR, Airspy, HackRF, bladeRF | yes | WinUSB through Zadig |
+| SoapySDR: RTL-SDR, Airspy, HackRF, bladeRF | yes | WinUSB with `sdrbox drivers` ([above](#radio-drivers)) |
 | Driver tools (`rtl_test`, `hackrf_info`, `airspy_info`, `bladeRF-cli`) | yes | |
 | Decoder pipelines (`rtl_fm \| multimon-ng`) | yes | run by the bundled MSYS2 `sh` |
 | Decoders with official Windows builds | yes | rtl_433, multimon-ng, Dire Wolf, AIS-catcher, dump1090 (Windows port); pinned in `packaging/windows/decoders.json` |
 | Dire Wolf (APRS) | yes, with a sound card | Dire Wolf for Windows insists on an output device: the bundle's config names the first sound card (`ADEVICE stdin 0`); it never plays or keys anything. CI has no sound card, so it is not decoded there |
-| AIS through sdrdsp (bladeRF, radios on an edge node, recordings) | not yet | AIS-catcher decodes nothing from IQ on a pipe on Windows; on an RTL-SDR, Airspy or HackRF it opens the radio itself |
-| Sensors (rtl_433) | yes, not on a bladeRF | rtl_433 for Windows (25.12) reads samples from a pipe as text and stops at the first byte 0x1A. So it opens an Airspy or a HackRF itself and hears weak sensors less well than on Linux ([architecture.md](architecture.md#which-radio-runs-which-decoder)). A bladeRF needs the pipe and is refused |
+| Sensors (rtl_433) and ships (AIS-catcher) | yes, on every radio | on an Airspy, a HackRF or a bladeRF they get a slice of the band from sdrdsp, as on Linux ([how](#samples-for-the-decoders)) |
+| Aircraft (ADS-B) | yes, on every radio | sdrdsp decodes them instead of readsb and serves no Beast port, so nothing feeds other maps or sites ([how](#aircraft)) |
 | TX page and `sdrdsp tx-test` | yes | same allowlist, guard and audit log |
 | [Edge IQ](edge-iq.md), [station cgroups](station-limits.md), [private backup socket](security.md#dashboard-backups) | no | These services use Linux facilities |
 | OpenWebRX+ | no | Linux and Docker; Docker Desktop cannot pass USB radios through reliably |
-| readsb, acarsdec | no | no Windows builds; the ADS-B and ACARS stations need them. `dump1090` is there to run by hand (it serves its own map) |
+| ACARS (acarsdec) | no | no Windows build |
+| readsb, dump1090-fa | no | no Windows builds. A station with either runs sdrdsp's decoder. The Windows port of `dump1090` is there to run by hand (it serves its own map) |
+| GNU Radio Companion (`gnuradio-companion`, `grcc`) | yes | with an accented letter in the folder's path, as in a user name, it needs the short names that Windows keeps on its own drive; on a drive without them choose a folder without such letters. The rest of SDR box works in any folder |
 | Firmware flashing (`sdrbox firmware`) | not yet | the vendor tools are in the bundle (`hackrf_spiflash`, `bladeRF-cli`) |
 | Kiosk, data disk, profiles, `sdrbox tune`, GPU installer, firewall | no | Linux system integration; the dashboard's System page shows free space and says the rest is Linux only (backups and `sdrbox doctor` too) |
-| Starting at boot | by hand | a shortcut to `sdrbox-dashboard.cmd` in `shell:startup` |
+| Starting by itself | when you sign in | an option of the setup program; with the zip, a shortcut to `sdrbox-dashboard.cmd --no-open` in `shell:startup` |
+
+## Samples for the decoders
+
+rtl_433 and AIS-catcher for Windows open their standard input as text: the
+first byte 0x1A in the samples ends it. On Linux sdrbox pipes samples into
+them. On Windows `python -m sdrdsp.winpipe` starts the decoder, gives it a named
+pipe instead of standard input and copies the samples there unchanged. It adds
+a small copy and no decoding of its own. CI decodes a made-up sensor and
+made-up ships through it.
+
+## Aircraft
+
+An aircraft station has the same lines in the stations file as on Linux
+(`run: decoder`, `decoder: readsb`). On Windows it starts `sdrdsp adsb`, a Mode S
+decoder in Python that writes the same `aircraft.json`, so the
+[map page](traffic-map.md), the feed, the 3D reception map and the comparison of
+receivers work as usual.
+
+- `gain:` is the radio's gain as sdrdsp takes it: dB, on an Airspy a step from 0
+  to 21. Without it an RTL-SDR gets 49.6 dB, close to an airport use less. `rate:`
+  may be 2.4M to 12M; without it each radio uses a rate that suits it.
+- Several stations do not merge into one Beast stream for tar1090 or a feeder.
+  The box's own map shows them together.
+- It leaves out what readsb also does: Mode A/C, MLAT, TIS-B details, two
+  repaired bits in one frame.
+
+On made-up signals at 2.4 MS/s it read as many frames as dump1090-mutability 1.15
+(345 against 326 of 400 at 13 dB over the noise, 65 against 66 at 10 dB), and none
+in noise alone. It has not met real aircraft yet
+([#336](https://github.com/fantuznet/SDR-revival/issues/336)). On Linux readsb
+stays the decoder. By hand, on any system:
+
+```text
+sdrdsp adsb rtlsdr                       what the radio hears, listed on Ctrl-C
+sdrdsp adsb file:capture.sigmf-meta      the same from a recording
+```
 
 ## How it is built
 
@@ -92,11 +211,19 @@ tried on real radios under Windows yet ([docs/bringup.md](bringup.md) applies).
 3. sdrdsp, the flowgraphs and the examples into `app\`; the decoders into
    `bin\`, every download checked against its pinned
    sha256.
-4. Zipped with 7-Zip.
+4. Zipped with 7-Zip, and compiled into the setup program with
+   [Inno Setup](https://jrsoftware.org/isinfo.php) from
+   `packaging/windows/setup.iss`.
 
-`packaging/windows/smoke.ps1` then unzips it elsewhere and checks it from
-there: the launchers, GNU Radio imports, the four SoapySDR modules, the
-driver tools, a shell pipeline, every decoder, the dashboard in demo mode,
+`packaging/windows/exclude.txt` lists what stays out: files that only serve to
+compile software. OpenBLAS replaces Intel's MKL, which was the largest part.
+
+`packaging/windows/check_setup.ps1` installs, updates over a running dashboard and
+uninstalls, and checks what is left each time.
+`packaging/windows/smoke.ps1` unzips the zip into a folder with spaces and an
+accented letter and checks it from there: the launchers, GNU Radio imports, the
+four SoapySDR modules, the driver tools and the driver step (`check_drivers.py`),
+a shell pipeline, every decoder, the dashboard in demo mode,
 and the sdrdsp test suite with the bundled Python (with `--durations=15`,
 so the slowest tests and their times are in the log). The headless playback
 test in `tests/test_grc.py` gives the cold start of the freshly unpacked
@@ -110,7 +237,8 @@ they are and `sdrbox.oscompat` uses sessions and `killpg` as before.
 
 ## Build it yourself
 
-On Windows with [Miniforge](https://conda-forge.org/download/) and 7-Zip:
+On Windows with [Miniforge](https://conda-forge.org/download/), 7-Zip and Inno
+Setup 6:
 
 ```powershell
 .\packaging\windows\build.ps1 -Out dist -Conda "$env:USERPROFILE\miniforge3\Scripts\conda.exe"

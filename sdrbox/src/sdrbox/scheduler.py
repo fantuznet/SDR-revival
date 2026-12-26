@@ -238,9 +238,10 @@ def element_source(config: Any, tle_file: str | None = None) -> satpass.ElementS
     if not isinstance(raw, dict):
         raise ScheduleError("satellites: expected a mapping")
     max_age = raw.get("max_age", "12h")
+    local = raw.get("tle_file")
     return satpass.ElementSource(
-        file=tle_file or raw.get("tle_file"),
-        cache_dir=raw.get("cache_dir", str(native("/var/lib/sdrbox/tle"))),
+        file=tle_file or (native(local) if local else None),
+        cache_dir=native(raw.get("cache_dir") or "/var/lib/sdrbox/tle"),
         max_age=parse_duration(max_age).total_seconds(),
     )
 

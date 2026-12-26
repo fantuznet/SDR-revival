@@ -11,8 +11,10 @@ from __future__ import annotations
 import os
 from pathlib import Path
 
-STATIONS = Path("/etc/sdrbox/stations.yaml")
-DASHBOARD = Path("/var/lib/sdrbox/location.yaml")
+from .boxpaths import native
+
+STATIONS = native("/etc/sdrbox/stations.yaml")
+DASHBOARD = native("/var/lib/sdrbox/location.yaml")
 
 
 def dashboard_file() -> Path:

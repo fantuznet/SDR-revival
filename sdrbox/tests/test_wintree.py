@@ -1,0 +1,118 @@
+"""Stopping a station on Windows: the program that has the radio must go too.
+
+Found with a real RTL-SDR: `sdrbox gain launch` went at the Ctrl-Break, rtl_433
+behind it took that as "next frequency" and kept the radio.
+"""
+
+import os
+import subprocess
+import sys
+import time
+
+import pytest
+from helpers import py, wait_for
+from sdrbox.leases import LeaseManager
+from sdrbox.supervisor import Supervisor
+
+from sdrbox import wintree
+
+windows = pytest.mark.skipif(os.name != "nt", reason="job objects are Windows'")
+
+# A program that starts another one and waits for it, as `gain launch` does.
+LAUNCH = "import subprocess, sys; sys.exit(subprocess.call([sys.executable, '-u', '-c', {!r}]))"
+DEAF = (  # what rtl_433 does with a Ctrl-Break
+    "import signal, time\n"
+    "signal.signal(signal.SIGBREAK, lambda *a: print('next frequency', flush=True))\n"
+    "print('receiving', flush=True)\n"
+    "while True: time.sleep(0.1)\n"
+)
+TIDY = (  # what sdrdsp does with it
+    "import signal, sys, time\n"
+    "def bye(*a): time.sleep(0.3); print('closed the radio', flush=True); sys.exit(0)\n"
+    "signal.signal(signal.SIGBREAK, bye)\n"
+    "print('receiving', flush=True)\n"
+    "while True: time.sleep(0.1)\n"
+)
+
+
+@pytest.fixture
+def sup():
+    s = Supervisor(LeaseManager(), max_restarts=2, backoff=(0.05,))
+    yield s
+    s.stop_all()
+
+
+def running(sup, child):
+    job = sup.start("ism", "rtlsdr:1", py(LAUNCH.format(child)))
+    assert wait_for(lambda: "receiving" in job.log, timeout=20), list(job.log)
+    return job
+
+
+@windows
+def test_a_program_that_ignores_the_stop_goes_with_its_station(sup):
+    job = running(sup, DEAF)
+    tree = job._tree
+    assert tree.running() >= 2
+    began = time.monotonic()
+    sup.stop("ism")
+    assert job.state == "stopped" and sup.leases.holder("rtlsdr:1") is None
+    assert tree.running() == 0 and time.monotonic() - began < 6
+    # and the radio is free for the next station
+    assert running(sup, TIDY).state == "running"
+
+
+@windows
+def test_a_program_that_closes_its_radio_gets_the_time_for_it(sup):
+    job = running(sup, TIDY)
+    sup.stop("ism")
+    assert job.state == "stopped" and "closed the radio" in job.log
+
+
+@windows
+def test_what_a_dead_leader_left_behind_is_stopped(sup):
+    job = running(sup, DEAF)
+    subprocess.run(["taskkill", "/F", "/PID", str(job.pid)], check=True, capture_output=True)
+    assert wait_for(lambda: sup._procs["ism"].poll() is not None)
+    sup.stop("ism")
+    assert job.state == "stopped" and sup.leases.holder("rtlsdr:1") is None
+
+
+@windows
+def test_stations_go_when_sdrbox_itself_is_ended():
+    child = subprocess.Popen(
+        [sys.executable, "-c", "import time; time.sleep(60)"], stdout=subprocess.DEVNULL
+    )
+    tree = wintree.around(child)
+    assert tree.running() >= 1
+    tree._api.CloseHandle(tree._handle)  # what Windows does with every handle of a dead process
+    tree._handle = None
+    assert child.wait(10) is not None
+
+
+@pytest.mark.skipif(os.name == "nt", reason="Linux has process groups")
+def test_no_job_object_on_linux():
+    proc = subprocess.Popen(["true"])
+    assert wintree.around(proc) is None
+    proc.wait()
+
+
+class FakeTree:
+    def __init__(self, polls):
+        self.polls, self.killed = polls, False
+
+    def running(self):
+        self.polls -= 1
+        return max(self.polls, 0)
+
+    def kill(self):
+        self.killed = True
+        return True
+
+
+def test_the_wait_ends_early_and_what_stays_is_killed():
+    quick, stuck = FakeTree(2), FakeTree(10**6)
+    began = time.monotonic()
+    wintree.end([quick, None], grace=5)
+    assert time.monotonic() - began < 2
+    wintree.end([quick, stuck], grace=0.2)
+    assert stuck.killed and time.monotonic() - began < 3

@@ -62,7 +62,7 @@ Ubuntu 26.04; the single **CI gate** check passes only when all of these do:
 | Pi image configs, Pi edge install | the Pi images' cloud-init files checked by each distribution's cloud-init; `01-install.sh --edge --with-debs` on arm64 |
 | Touch kiosk | `scripts/ci/kiosk-test.sh` on Debian 13 and Ubuntu 26.04, amd64 and arm64 ([kiosk.md](docs/kiosk.md#tested)) |
 | Vulkan GPU package | build, install, check and purge `sdrdsp-vulkan` on lavapipe (amd64 and arm64) |
-| Benchmarks, Windows | quick benchmarks ([perf.yml](.github/workflows/perf.yml)); the portable Windows bundle build and smoke test ([windows.yml](.github/workflows/windows.yml)) |
+| Benchmarks, Windows | quick benchmarks ([perf.yml](.github/workflows/perf.yml)); the Windows zip and setup program: built, smoke-tested, installed, updated and removed ([windows.yml](.github/workflows/windows.yml)) |
 
 The **GPS fix on a real recording** job (GNSS-SDR on a public recording) also runs on every pull request but is not part of the gate.
 

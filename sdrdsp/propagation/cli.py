@@ -24,6 +24,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from .. import site
+from ..boxpaths import native
 from ..inventions._common import rounded
 from ..units import parse_hz
 from . import dem as demmod
@@ -34,15 +35,13 @@ def _print(obj) -> None:
     print(json.dumps(rounded(obj), indent=2, ensure_ascii=False))
 
 
-BOX = Path("/var/lib/sdrbox")
-
-
 def dem_dir() -> Path:
     env = os.environ.get("SDRDSP_DEM")
     if env:
         return Path(env)
-    if BOX.is_dir() and os.access(BOX, os.W_OK):
-        return BOX / "dem"
+    box = native("/var/lib/sdrbox") / "dem"
+    if box.parent.is_dir() and os.access(box.parent, os.W_OK):
+        return box
     return own_cache()
 
 
@@ -52,12 +51,12 @@ def own_cache() -> Path:
 
 def box_tiles_out_of_reach(folder: Path) -> bool:
     """The box has terrain, but this user cannot use it, so dem_dir chose their own cache."""
-    box = BOX / "dem"
+    box = native("/var/lib/sdrbox") / "dem"
     try:
         there = (box / demmod.MANAGED).is_dir() or any(box.glob("*.tif"))
     except OSError:
         return False
-    return there and folder == own_cache() and not os.access(BOX, os.W_OK)
+    return there and folder == own_cache() and not os.access(box.parent, os.W_OK)
 
 
 def _dem(args):

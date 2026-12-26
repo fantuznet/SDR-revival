@@ -162,7 +162,7 @@ def cell(rows, cells, north_km, east_km, radius_km):
 def test_panel_says_sudo_where_only_the_service_reads_the_tiles(monkeypatch, tmp_path):
     from sdrdsp.propagation import cli
 
-    monkeypatch.setattr(cli, "BOX", tmp_path / "box")
+    monkeypatch.setattr(cli, "native", lambda path: tmp_path / "box")
     monkeypatch.setattr(cli.Path, "home", lambda: tmp_path / "home")
     mine = cli.own_cache()
     assert not cli.box_tiles_out_of_reach(mine)

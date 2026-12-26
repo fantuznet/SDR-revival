@@ -30,6 +30,7 @@ def test_readsb():
     assert argv[-1] == "/srv/sdr/decoded/s"
 
 
+@pytest.mark.usefixtures("as_linux")
 def test_readsb_needs_a_supported_radio():
     st, spec = station(run="decoder", decoder="readsb", freq="1090M")
     with pytest.raises(commands.CommandError, match="an Airspy, a HackRF or a bladeRF"):
@@ -138,6 +139,7 @@ def test_bladerf_adsb_says_what_to_do_when_an_old_image_is_loaded(tmp_path):
     assert "Unplug and replug" in err and "v0.16.0" in err
 
 
+@pytest.mark.usefixtures("as_linux")
 def test_readsb_on_a_hackrf_uses_its_own_driver():
     hackrf = Device("hackrf", "0000000000000000457863c8")
     st, spec = station(run="decoder", decoder="readsb", freq="1090M")
@@ -179,12 +181,14 @@ def test_readsb_on_an_airspy_runs_airspy_adsb_into_readsb():
     assert "-g auto" in script and " -b " not in script and "-s 0xa7" in script
 
 
+@pytest.mark.usefixtures("as_linux")
 def test_readsb_airspy_gain_is_a_step():
     st, spec = station(run="decoder", decoder="readsb", freq="1090M", gain=38.6)
     with pytest.raises(commands.CommandError, match="0 to 21"):
         commands.build(st, AIR, spec, S)
 
 
+@pytest.mark.usefixtures("as_linux")
 def test_dump1090_still_needs_rtl():
     st, spec = station(run="decoder", decoder="dump1090", freq="1090M")
     with pytest.raises(commands.CommandError, match="use decoder: readsb"):
@@ -269,30 +273,61 @@ def test_fm_decoders_refuse_audio_rate_and_unknown_radios():
         commands.build(st, Device("limesdr", "1"), spec, S)
 
 
-@pytest.fixture
-def pipes(monkeypatch):
-    """These commands as on Linux: rtl_433 for Windows cannot read samples from a pipe."""
-    monkeypatch.setattr(commands.oscompat, "WINDOWS", False)
-
-
-@pytest.mark.parametrize(("dev", "rate"), [(AIR, "2500000"), (HACKRF, "2000000")])
-def test_rtl_433_on_windows_opens_a_wide_radio_itself(monkeypatch, dev, rate):
+@pytest.mark.parametrize("dev", [AIR, HACKRF, BLADE], ids=lambda d: d.driver)
+@pytest.mark.parametrize(
+    ("decoder", "freq", "by_name"),
+    [
+        ("rtl_433", "433.92M", "rtl_433 -r cs16:@samples@ "),
+        ("ais-catcher", "162M", "AIS-catcher -r CS16 @samples@ "),
+    ],
+)
+def test_windows_decoders_get_their_samples_by_name(monkeypatch, dev, decoder, freq, by_name):
+    """Their Windows builds read standard input as text: a byte 0x1A ends it."""
     monkeypatch.setattr(commands.oscompat, "WINDOWS", True)
-    st, spec = station(run="decoder", decoder="rtl_433", freq="433.92M")
-    argv = commands.build(st, dev, spec, S)
-    assert argv[:3] == ["rtl_433", "-d", dev.soapy_args()]
-    assert argv[argv.index("-s") + 1] == rate
+    monkeypatch.setattr(commands.oscompat, "shell_argv", lambda line: ["sh", "-c", line])
+    st, spec = station(run="decoder", decoder=decoder, freq=freq)
+    if decoder == "ais-catcher" and dev is not BLADE:
+        st = replace(st, offset=1000)  # these two radios it opens itself otherwise
+    line = commands.build(st, dev, spec, S)[2]
+    before, after = line.rsplit(" | ", 1)
+    assert after.startswith(shlex.join(["env", f"PYTHONPATH={S.sdrdsp_dir}"]) + " ")
+    assert f" -m sdrdsp.winpipe {by_name}" in after
+    assert "--out fd:" in before and "@samples@" not in before
 
 
-def test_rtl_433_on_windows_refuses_a_bladerf(monkeypatch):
-    """Only a pipe avoids its DC offset, and there rtl_433 would hear nothing."""
+@pytest.mark.parametrize("dev", [RTL, AIR, HACKRF, BLADE], ids=lambda d: d.driver)
+@pytest.mark.parametrize("decoder", ["readsb", "dump1090"])
+def test_windows_aircraft_are_decoded_by_sdrdsp(monkeypatch, dev, decoder):
     monkeypatch.setattr(commands.oscompat, "WINDOWS", True)
+    here = replace(S, location=(46.2, 6.1))
+    st, spec = station(run="decoder", decoder=decoder, freq="1090M", gain=20)
+    argv = commands.build(st, dev, spec, here)
+    assert argv[argv.index("sdrdsp") + 1 :][:4] == [
+        *("adsb", f"{dev.driver}:serial={dev.serial}", "--freq", "1090000000")
+    ]
+    assert Path(argv[argv.index("--json-dir") + 1]) == S.data_dir / "decoded" / "s"
+    assert argv[-4:] == ["--lat", "46.20000", "--lon", "6.10000"]
+    assert argv[argv.index("--gain") + 1] == "20" and "--rate" not in argv
+
+
+def test_windows_aircraft_need_a_radio_and_rate_that_fit(monkeypatch):
+    monkeypatch.setattr(commands.oscompat, "WINDOWS", True)
+    st, spec = station(run="decoder", decoder="readsb", freq="1090M")
+    with pytest.raises(commands.CommandError, match="no source for limesdr"):
+        commands.build(st, Device("limesdr", "f00d"), spec, S)
+    with pytest.raises(commands.CommandError, match=r"2\.4M to 12M, not 2000000"):
+        commands.build(replace(st, rate=2_000_000), RTL, spec, S)
+
+
+@pytest.mark.usefixtures("as_linux")
+def test_linux_decoders_read_samples_from_standard_input():
     st, spec = station(run="decoder", decoder="rtl_433", freq="433.92M")
-    with pytest.raises(commands.CommandError, match="Windows"):
-        commands.build(st, BLADE, spec, S)
+    assert " | rtl_433 -r cs16:- " in commands.build(st, BLADE, spec, S)[2]
+    st, spec = station(run="decoder", decoder="ais-catcher", freq="162M")
+    assert " | AIS-catcher -r CS16 . " in commands.build(st, BLADE, spec, S)[2]
 
 
-@pytest.mark.usefixtures("pipes")
+@pytest.mark.usefixtures("as_linux")
 @pytest.mark.parametrize("dev", [AIR, HACKRF], ids=lambda d: d.driver)
 def test_rtl_433_hears_a_slice_of_a_wide_radio(dev):
     """rtl_433 measures the level of all it is given: in 2 to 2.5 MHz that is ten
@@ -366,7 +401,7 @@ def test_rtl_433_names_the_gain_stages_of_a_wide_radio():
     assert _rtl_433_gain(AIR, gain=45) == "45"  # an overall gain, as in sdrdsp
 
 
-@pytest.mark.usefixtures("pipes")
+@pytest.mark.usefixtures("as_linux")
 @pytest.mark.parametrize("dev", [RTL, AIR, HACKRF, BLADE], ids=lambda d: d.driver)
 def test_rtl_433_follows_the_noise_level(dev):
     """Its fixed level ignores sensors below 6 % of full scale, however clean."""
@@ -379,7 +414,7 @@ def test_rtl_433_follows_the_noise_level(dev):
     assert line.index("autolevel") < line.index("minlevel=-30")  # the station's own wins
 
 
-@pytest.mark.usefixtures("pipes")
+@pytest.mark.usefixtures("as_linux")
 def test_rtl_433_on_a_bladerf_stays_beside_the_dc_offset():
     st, spec = station(run="decoder", decoder="rtl_433", freq="433.92M", gain=40)
     script = commands.build(st, BLADE, spec, S)[2]
@@ -479,6 +514,7 @@ def test_device_ppm_reaches_sdrdsp_and_openwebrx():
     assert entry["ppm"] == 2
 
 
+@pytest.mark.usefixtures("as_linux")
 def test_readsb_serves_beast_for_the_map_and_knows_where_it_is():
     st, spec = station(run="decoder", decoder="readsb", freq="1090M")
     argv = commands.build(st, RTL, spec, S)
@@ -616,6 +652,7 @@ def merging():
     return commands.Settings(data_dir=Path("/srv/sdr"), adsb_hub=True)
 
 
+@pytest.mark.usefixtures("as_linux")
 def test_merging_gives_each_radio_its_own_beast_port():
     conf, s = two_radio_conf(), merging()
     from sdrbox import adsb
@@ -643,6 +680,7 @@ def test_merging_gives_each_radio_its_own_beast_port():
     assert argv[argv.index("--net-bo-port") + 1] == "30005"
 
 
+@pytest.mark.usefixtures("as_linux")
 def test_merging_keeps_a_stations_own_beast_port_unless_it_is_the_maps():
     s = merging()
     st, spec = station(run="decoder", decoder="readsb", freq="1090M", beast_port=30105)
@@ -653,6 +691,7 @@ def test_merging_keeps_a_stations_own_beast_port_unless_it_is_the_maps():
     assert argv[argv.index("--net-bo-port") + 1] == "30200"
 
 
+@pytest.mark.usefixtures("as_linux")
 def test_merging_dump1090_opens_only_its_own_port():
     st, spec = station(run="decoder", decoder="dump1090", freq="1090M")
     argv = commands.build(st, RTL, spec, merging())

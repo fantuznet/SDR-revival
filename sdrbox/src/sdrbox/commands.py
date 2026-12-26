@@ -166,7 +166,38 @@ BLADERF_ADSB_FX3_END = 2005  # FX3 firmware 2.5 (major * 1000 + minor) refuses t
 BLADERF_LNA_DB = {"min": 0, "mid": 3, "max": 6}
 
 
+def _sdrdsp_adsb(st: Station, dev: Device, spec: DeviceSpec, s: Settings) -> list[str]:
+    """Aircraft on Windows, where readsb and dump1090-fa do not run: sdrdsp's own
+    decoder keeps the same aircraft.json. It serves no Beast port."""
+    try:
+        radio = sdrdsp_jobs.device_spec(st, dev, spec, s)
+    except ValueError as exc:
+        raise CommandError(str(exc)) from None
+    if st.rate is not None and not 2_400_000 <= st.rate <= 12_000_000:
+        raise CommandError(
+            f"station {st.name!r}: aircraft need a sample rate of 2.4M to 12M, not {st.rate}; "
+            "leave rate out for the radio's default"
+        )
+    argv = [
+        "env",
+        f"PYTHONPATH={s.sdrdsp_dir}",
+        s.sdrdsp_python,
+        "-m",
+        "sdrdsp",
+        "adsb",
+        radio,
+        *("--freq", str(st.freq or 1_090_000_000)),
+        *sdrdsp_jobs.hardware_flags(st, spec, dev.driver),
+        *("--json-dir", str(live_json_dir(s, st.name))),
+    ]
+    if s.location:
+        argv += ["--lat", f"{s.location[0]:.5f}", "--lon", f"{s.location[1]:.5f}"]
+    return sdrdsp_jobs.assert_receive_only(argv)
+
+
 def _readsb(st: Station, dev: Device, spec: DeviceSpec, s: Settings) -> list[str]:
+    if oscompat.WINDOWS:
+        return _sdrdsp_adsb(st, dev, spec, s)
     where = ["--lat", f"{s.location[0]:.5f}", "--lon", f"{s.location[1]:.5f}"] if s.location else []
     if dev.driver == "airspy":
         return _readsb_airspy(st, dev, spec, s, where)
@@ -400,6 +431,8 @@ def _readsb_bladerf(
 
 
 def _dump1090(st: Station, dev: Device, spec: DeviceSpec, s: Settings) -> list[str]:
+    if oscompat.WINDOWS:
+        return _sdrdsp_adsb(st, dev, spec, s)
     if dev.driver in ("airspy", "hackrf", "bladerf") and not dev.remote:
         raise CommandError(
             f"station {st.name!r}: dump1090 needs an RTL-SDR, device is {dev.driver}; "
@@ -438,21 +471,11 @@ RTL433_LEVEL = ("-Y", "autolevel")
 # open the radio itself and listen to all of that band instead.
 RTL433_SLICE, RTL433_SLICE_MAX = 250_000, 2_000_000
 RTL433_RATES = {"airspy": (2_500_000, 3_000_000, 6_000_000, 10_000_000)}
-# Without GNU Radio (a small edge node) and on Windows it opens these itself, at
-# their lowest rate.
+# Without GNU Radio (a small edge node) it opens these itself, at their lowest rate.
 RTL433_ALONE = {"airspy": 2_500_000, "hackrf": 2_000_000}
 
 
 def _rtl_433_sliced(st: Station, dev: Device) -> bool:
-    if oscompat.WINDOWS:
-        # rtl_433 for Windows (25.12) reads piped samples as text: they end at the
-        # first byte 0x1A.
-        if dev.driver == "bladerf":
-            raise CommandError(
-                f"station {st.name!r}: rtl_433 for Windows cannot read samples from another "
-                "program, which a bladeRF needs; use an RTL-SDR, an Airspy or a HackRF"
-            )
-        return False
     return dev.driver == "bladerf" or (dev.driver in RTL433_ALONE and st.rate is None)
 
 
@@ -476,7 +499,8 @@ def _rtl_433_slice(st: Station, dev: Device, spec: DeviceSpec, s: Settings) -> l
         rate = -(-need // width) * width
     extra = [str(a) for a in st.extra.get("args", [])]
     consumer = [
-        *("rtl_433", "-r", "cs16:-", "-f", str(st.freq), "-s", str(width), *RTL433_LEVEL),
+        *("rtl_433", "-r", f"cs16:{oscompat.SAMPLES}", "-f", str(st.freq), "-s", str(width)),
+        *RTL433_LEVEL,
         *("-M", "time:iso", "-M", "level", "-F", "json"),
         *extra,
     ]
@@ -491,7 +515,7 @@ def _rtl_433_slice(st: Station, dev: Device, spec: DeviceSpec, s: Settings) -> l
         command="iq",
         freq=st.freq or 0,
         tail=["--channel", str(width), "--out", oscompat.sample_out()],
-        consumer=shlex.join(consumer),
+        consumer=oscompat.sample_reader(consumer, "-", s.sdrdsp_python, s.sdrdsp_dir),
         dc_offset=beside,
         alone=alone,
     )
@@ -790,7 +814,7 @@ def _ais_catcher(st: Station, dev: Device, spec: DeviceSpec, s: Settings) -> lis
             *(["-s", str(st.rate)] if st.rate else []),
             *out,
         ]
-    consumer = shlex.join(["AIS-catcher", "-r", "CS16", ".", "-s", str(AIS_SLICE), *out])
+    consumer = ["AIS-catcher", "-r", "CS16", oscompat.SAMPLES, "-s", str(AIS_SLICE), *out]
     return _sdrdsp_pipe(
         st,
         dev,
@@ -799,7 +823,7 @@ def _ais_catcher(st: Station, dev: Device, spec: DeviceSpec, s: Settings) -> lis
         command="iq",
         freq=AIS_CENTER,
         tail=["--channel", str(AIS_SLICE), "--out", oscompat.sample_out()],
-        consumer=consumer,
+        consumer=oscompat.sample_reader(consumer, ".", s.sdrdsp_python, s.sdrdsp_dir),
     )
 
 
