@@ -60,6 +60,15 @@ def test_confirmed_exact_downlinks_only():
     ]
 
 
+def test_how_far_off_observers_found_a_transmitter():
+    rows = [
+        {**ACTIVE, "downlink_low": 437_150_000 + k, "downlink_drift": drift}
+        for k, drift in enumerate((-8006, 0, None, "5", True, ham.MAX_DRIFT + 1))
+    ]
+    got = ham._parse(ISS, json.dumps(rows))["downlinks"]
+    assert [d.get("drift_hz") for d in got] == [-3500, None, None, None, None, None]
+
+
 def test_missing_confirmation_and_empty_set():
     row = dict(ACTIVE)
     del row["unconfirmed"]

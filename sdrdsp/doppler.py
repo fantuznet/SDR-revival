@@ -314,11 +314,14 @@ def png(grey: np.ndarray) -> bytes:
 
 def measure(source, out: str | Path | None = None, span: float = SPAN_HZ) -> dict:
     """Everything as one document; the picture goes to `out`."""
-    s = spectrum(source, span)
+    return tell(spectrum(source, span), Path(source).name, out)
+
+
+def tell(s: Spectrum, name: str, out: str | Path | None = None) -> dict:
     looks = find(s)
     doc = {
         "event": "doppler",
-        "recording": Path(source).name,
+        "recording": name,
         "middle": s.middle,
         "seconds": round(s.seconds, 2),
         "row_s": round(s.row_s, 4),

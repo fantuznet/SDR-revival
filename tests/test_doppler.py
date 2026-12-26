@@ -51,6 +51,23 @@ def at(t: float, offset: float = 25e3) -> float:
     return offset + (MIDDLE + offset) * float(np.interp(t, np.arange(SHARE.size) * STEP, SHARE))
 
 
+def test_two_tones_are_one_signal_between_them():
+    """Slow data sends two lines; neither is where the satellite's frequency is."""
+    line = [10.0, 0, 30.0, 12.0, 300]
+    two = [[10.0, -1200.0, *line[2:]], [10.1, 1210.0, *line[2:]]]
+    (middle,) = doppler._pairs(two)
+    assert middle[0] == pytest.approx(10.05) and abs(middle[1] - 5) < 1
+    assert 2400 < middle[4] < 3100
+    # Too far apart, at different times, not alike, or wide: two signals.
+    for other in (
+        [10.0, 9000.0, *line[2:]],
+        [12.0, 1200.0, *line[2:]],
+        [10.0, 1200.0, 30.0, 25.0, 300],
+        [10.0, 1200.0, 30.0, 12.0, 4000],
+    ):
+        assert doppler._pairs([two[0], other]) == []
+
+
 def test_bursts_are_found_along_their_curve(tmp_path):
     starts = np.arange(3, 58, 6.0)
     got = doppler.measure(record(tmp_path, sky(starts, snr=-2.0)), tmp_path / "p.png")

@@ -126,7 +126,7 @@
   const WINDS = ["N", "NE", "E", "SE", "S", "SW", "W", "NW"];
   const wind = (az) => WINDS[Math.round(az / 45) % 8];
   let one = null, ticking = null;
-  const clock = (s, second = "2-digit") => new Date(new Date(one.start).getTime() + s * 1000).toLocaleTimeString([], {hour: "2-digit", minute: "2-digit", second});
+  const clock = (s, more = {second: "2-digit"}) => new Date(new Date(one.start).getTime() + s * 1000).toLocaleTimeString([], {hour: "2-digit", minute: "2-digit", ...more});
   // Where it is at a second of the pass, between two rows.
   function at(s) {
     const rows = one.rows, step = rows[1][S] - rows[0][S], i = Math.max(0, Math.min(rows.length - 2, Math.floor(s / step)));
@@ -148,7 +148,7 @@
     $("freqs").hidden = !one.downlinks.length;
     const high = one.rows.map((x) => x[HIGH]), lit = one.rows.map((x) => x[SUN]);
     const change = lit.findIndex((v, i) => i && v !== lit[i - 1]);
-    const facts = [`${Math.min(...high)} to ${Math.max(...high)} km above the ground at ${one.speed_kms} km/s, once around the Earth in ${one.period_min} minutes, orbit inclined by ${one.inclination}°.`,
+    const facts = [`${[...new Set([Math.min(...high), Math.max(...high)])].join(" to ")} km above the ground at ${one.speed_kms} km/s, once around the Earth in ${one.period_min} minutes, orbit inclined by ${one.inclination}°.`,
       change < 0 ? (lit[0] ? "In the sun all the time." : "In the Earth's shadow all the time: a satellite without a good battery may be silent.")
         : `${lit[0] ? "In the sun until" : "In the Earth's shadow until"} ${clock(one.rows[change][S])}, then in ${lit[0] ? "the Earth's shadow" : "the sun"}.`];
     if (one.visible) facts.push(`From ${clock(one.visible[0])} to ${clock(one.visible[1])} the sky is dark and the satellite is not${one.satellite === "ISS" ? ": you can see it with your eyes, brighter than the stars" : ""}.`);
@@ -182,7 +182,7 @@
     const [sx, sy] = xy(one.rows[0]);
     sky.append(svg("circle", {cx: sx, cy: sy, r: 4, "stroke-width": 2, style: "fill:var(--card);stroke:var(--accent)"}));
     const [hx, hy] = xy(top);
-    sky.append(svg("text", {x: hx + (hx > mid ? -8 : 8), y: hy - 6, "font-size": 11, "text-anchor": hx > mid ? "end" : "start", "paint-order": "stroke", "stroke-width": 4, style: "fill:var(--text);stroke:var(--card)"}, `${Math.round(top[UP])}°, ${clock(top[S], undefined)}`));
+    sky.append(svg("text", {x: hx + (hx > mid ? -8 : 8), y: hy - 6, "font-size": 11, "text-anchor": hx > mid ? "end" : "start", "paint-order": "stroke", "stroke-width": 4, style: "fill:var(--text);stroke:var(--card)"}, `${Math.round(top[UP])}°, ${clock(top[S], {})}`));
     sky.append(svg("circle", {id: "pl-dot", r: 6, "stroke-width": 2, visibility: "hidden", style: "fill:var(--accent);stroke:var(--card)"}));
     $("way").replaceChildren(sky);
     $("shift").replaceChildren();
@@ -208,7 +208,7 @@
         svg("text", {x: left - 5, y: y(hz) + 3, "font-size": 10, "text-anchor": "end", style: "fill:var(--muted)"}, ((f + hz) / 1e6).toFixed(4)));
     }
     const every = [60, 120, 180, 300].find((k) => (end / k) * 56 < wide - left) || 600, first = new Date(one.start);
-    for (let s = (60 - first.getSeconds()) % 60; s < end; s += every) if (x(s) > left + 14 && x(s) < wide - 20) root.append(svg("text", {x: x(s), y: high - 4, "font-size": 10, "text-anchor": "middle", style: "fill:var(--muted)"}, clock(s, undefined)));
+    for (let s = (60 - first.getSeconds()) % 60; s < end; s += every) if (x(s) > left + 14 && x(s) < wide - 20) root.append(svg("text", {x: x(s), y: high - 4, "font-size": 10, "text-anchor": "middle", style: "fill:var(--muted)"}, clock(s, {})));
     root.append(svg("polyline", {points: one.rows.map((r) => `${x(r[S]).toFixed(1)},${y(f * r[SHARE]).toFixed(1)}`).join(" "), fill: "none", "stroke-width": 2, "stroke-linejoin": "round", style: "stroke:var(--accent)"}));
     const cross = svg("line", {y1: 6, y2: high - foot, "stroke-width": 1, style: "stroke:var(--text)", visibility: "hidden"});
     const said = svg("text", {y: 16, "font-size": 11, "paint-order": "stroke", "stroke-width": 4, style: "fill:var(--text);stroke:var(--card)"});

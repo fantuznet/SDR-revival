@@ -4,11 +4,16 @@ import json
 import re
 import shutil
 import struct
+import sys
+import time
 import zlib
+from pathlib import Path
 
 import pytest
 from test_dashboard import expect, go, log_in, page, server, show  # noqa: F401
 from test_dashboard_polish import PHONE, browser_page, no_sideways_scroll
+
+ROOT = Path(__file__).resolve().parents[2]
 
 
 def png(width, height, seed):
@@ -109,6 +114,70 @@ def test_a_pass_towards_the_north_is_turned(page, server, passes):  # noqa: F811
     # A pass towards the south, or of unknown direction, stays as it is.
     page.get_by_role("button", name="Show the pictures of METEOR-M2-3").click()
     expect(img).to_have_attribute("src", "/api/satpictures/20261224T034010Z_meteor-m2-3/0")
+
+
+@pytest.fixture
+def curves(server, passes, tmp_path):  # noqa: F811
+    """A made-up pass of LASARSAT with a second satellite in it (tools/site_day.py)."""
+    sys.path[:0] = [str(ROOT), str(ROOT / "tools")]
+    try:
+        import site_day
+        import site_record
+    finally:
+        del sys.path[:2]
+    root = server["stations"].parent / "data" / "satellites"
+    return site_day.satellite_pass(root, site_record._elements(tmp_path), time.time())
+
+
+def test_the_doppler_shift_of_a_pass(server, curves):  # noqa: F811
+    for size in ({"width": 1300, "height": 1000}, PHONE):
+        with browser_page(server, viewport=size) as pg:
+            log_in(pg)
+            go(pg, "decode")
+            show(pg, "#sp-card")
+            row = pg.locator("#sp-list tr", has_text="LASARSAT")
+            expect(row).to_contain_text("2 packets; also HC1PX", timeout=15000)
+            row.get_by_role("button", name=re.compile("^Show what came from")).click()
+            said = pg.locator("#sp-said")
+            expect(said).to_contain_text("LASARSAT, by its curve and its frequency")
+            expect(said).to_contain_text("HC1PX, by its curve")
+            expect(said).to_contain_text(re.compile(r"nearest at \d+:\d\d:\d\d"))
+            expect(said).not_to_contain_text("{")
+            fall = pg.locator("#sp-fall")
+            # The picture, two curves, one line from the orbit, and what was measured.
+            assert dark_share(pg) > 0.002
+            expect(fall.locator("polyline")).to_have_count(3)
+            assert fall.locator("circle").count() > 20
+            slope = drop(pg)
+            # With its shift taken off the first one is level, the second one is not.
+            pg.locator("#sp-level").select_option(label="LASARSAT")
+            assert drop(pg) < 0.2 * slope
+            pg.locator("#sp-level").select_option("")
+            pg.locator("#sp-zoom").select_option("all")
+            assert drop(pg) < slope  # more of the frequencies in the same height
+            fall.hover(position={"x": 150, "y": 100})
+            expect(fall).to_contain_text(re.compile(r"HC1PX|LASARSAT: 436\.\d{4} MHz, shift"))
+            pg.locator("#sp-doppler summary").click()
+            expect(pg.locator("#sp-looks")).to_contain_text("436.9")
+            no_sideways_scroll(pg)
+
+
+def drop(pg):
+    """How far the first satellite's curve goes down, in dots."""
+    line = pg.locator("#sp-fall polyline").nth(1).get_attribute("points")
+    y = [float(p.split(",")[1]) for p in line.split()]
+    return max(y) - min(y)
+
+
+def dark_share(pg):
+    """The part of the picture that is not the card's colour."""
+    return pg.evaluate("""() => {
+      const c = document.querySelector("#sp-fall canvas");
+      const d = c.getContext("2d").getImageData(0, 0, c.width, c.height).data;
+      let n = 0;
+      for (let i = 0; i < d.length; i += 4) n += Math.abs(d[i] - d[0]) + Math.abs(d[i + 1] - d[1]) > 60;
+      return n / (d.length / 4);
+    }""")
 
 
 def test_decoding_again_says_why_it_cannot(server, passes):  # noqa: F811

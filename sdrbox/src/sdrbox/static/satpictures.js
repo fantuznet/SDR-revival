@@ -343,6 +343,7 @@
   $("zoom").addEventListener("change", drawFall);
   $("level").addEventListener("change", drawFall);
   matchMedia("(prefers-color-scheme: dark)").addEventListener("change", drawFall);
+  window.addEventListener("sdrbox-theme", drawFall);
   let fallWide = 0;
   new ResizeObserver(() => {
     const now = $("fall").clientWidth;

@@ -635,6 +635,10 @@ def tracks(
         if got:
             got.others = _others(got, left, found)
             got.sender = {"freq": freq, "what": None}
+            # Where it was expected, on its own frequency: another one with the same curve
+            # raises a doubt only if it is known to send here as well.
+            alike = [c for c in found if got.others.get(c.name, 1e9) <= CLEAR * max(got.rms, 30)]
+            got.only = got.fits(1.25) and not any(senders.near(c, got.sent) for c in alike)
             out.append(got)
             left = _without(left, got)
     unknown: list[tuple[Shape, Curve]] | None = None

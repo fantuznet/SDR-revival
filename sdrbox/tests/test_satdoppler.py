@@ -176,6 +176,35 @@ def test_the_frequency_tells_twins_apart(source, pass_, seconds, sky, other):
     assert t["sender"] == "Mode U TLM FSK" and t["offset_hz"] == pytest.approx(-400, abs=100)
 
 
+def test_the_expected_satellite_is_doubted_only_for_a_reason(source, pass_, seconds, sky):
+    mine = next(c for c in sky["curves"] if c["name"] == "LASARSAT")
+    twins = {**sky, "curves": [*sky["curves"], {**mine, "name": "TWIN", "norad": 99001}]}
+    own = source.orbits(["LASARSAT"])["LASARSAT"]
+    made = Sky(pass_, seconds, 6).signal(own, FREQ + 200, 30).doc()
+    for sends, sure in ((145.9e6, True), (FREQ + 1e3, False)):
+        rows = [{"freq": sends, "mode": "FSK"}]
+        (t,) = satdoppler.report(made, twins, lambda norad, rows=rows: rows)["tracks"]
+        assert t["satellite"] == "LASARSAT" and t["sure"] is sure
+        assert ("but also TWIN" in satdoppler.sentences(t)[0]) is not sure
+
+
+def test_few_bursts_count_when_the_satellite_is_known_to_send_there(
+    source, pass_, seconds, sky, other
+):
+    """Four or five bursts could be chance. Not at a frequency where one is known to send,
+    also when observers note that it is really 3.5 kHz lower."""
+    made = Sky(pass_, seconds, 2).signal(other, FREQ - 31e3, 150, 40).strays(80)
+    assert satdoppler.report(made.doc(), sky)["tracks"] == []
+
+    def lookup(norad):
+        row = {"freq": round(FREQ - 27.5e3), "drift_hz": -3500, "mode": "FSK", "description": "TLM"}
+        return [row] if norad == other.catnr else []
+
+    (t,) = satdoppler.report(made.doc(), sky, lookup)["tracks"]
+    assert t["satellite"] == other.name and t["sender"] == "TLM FSK" and t["moments"] <= 6
+    assert abs(t["offset_hz"]) < 200
+
+
 @pytest.mark.parametrize("seed", range(6))
 def test_chance_makes_no_satellite(pass_, seconds, sky, seed):
     made = Sky(pass_, seconds, seed).strays(25).ground(-12e3).ground(100.0)
