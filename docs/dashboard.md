@@ -1061,8 +1061,10 @@ longer than the message store does, and tells a direct line of sight from a
 signal that bent over a ridge or was reflected. The antenna positioning
 helper compares every direction with an antenna that hears evenly and says
 what to change; the planner works out what another height or place would
-bring and finds the best places nearby. Live traffic, a cut through any direction and the level over time are
-there too. Details: [reception-3d.md](reception-3d.md).
+bring and finds the best places nearby. The land up to 200 km around can show
+how a signal gets here from every place, direct, bent, reflected or scattered,
+and which bands should be open from there. Live traffic, a cut through any
+direction and the level over time are there too. Details: [reception-3d.md](reception-3d.md).
 
 ## Job logs
 

@@ -910,12 +910,17 @@
       return {mhz, name, way, extra, margin: Object.fromEntries(modes.map((m) => [m, LAND.budget(st, m, mhz) - b.free_db - extra]))};
     });
     const cell = (m) => { const s = LAND.state(m); return `<td style="text-align:right;white-space:nowrap${s === "closed" ? `;color:${T.muted}` : s === "open" ? ";font-weight:600" : ""}">${s} <span class="muted" style="font-weight:400">${m >= 0 ? "+" : "−"}${num(Math.abs(m))} dB</span></td>`; };
-    const open = modes.map((m) => [LAND.MODES[m][0], rows.filter((q) => q.margin[m] >= LAND.OPEN_DB).map((q) => q.name)]).filter((q) => q[1].length).map(([m, on]) => `${m} on ${on.join(", ")}`);
+    const on = {};  // the bands -> the modes that should work there
+    for (const m of modes) {
+      const bands = rows.filter((q) => q.margin[m] >= LAND.OPEN_DB).map((q) => q.name.replace(" ", "\u00a0")).join(", ");
+      if (bands) (on[bands] = on[bands] || []).push(LAND.MODES[m][0]);
+    }
+    const open = Object.entries(on).map(([bands, m]) => `${m.join(", ").replace(/, ([^,]*)$/, " and $1")} on ${bands}`);
     const drawn = rows.find((q) => Math.abs(q.mhz - r.freq / 1e6) < 0.01) || rows[0];
     const sight = r.line_of_sight ? `In direct sight: the closest terrain stays ${num(Math.abs(r.clearance_m))} m below the line.` : `Not in direct sight: the terrain ${num(r.worst_km, 1)} km away stands ${num(Math.abs(r.clearance_m))} m above the line.`;
     el.innerHTML = head + `<p class="small" style="margin:4px 0" id="r3-land-words">${sight} ${open.length ? `Should work from ${esc(LAND.STATIONS[st][0])}: ${esc(open.join("; "))}.` : `No band should work from ${esc(LAND.STATIONS[st][0])}.`}</p>
       ${profile({ink: T.way[drawn.way], on: drawn.name}, r)}
-      <div class="small" style="overflow:auto"><table id="r3-land-bands" style="width:auto"><tr><th>Band</th><th>Best way</th><th>Loss over free space</th>${modes.map((m) => `<th style="text-align:right">${LAND.MODES[m][0]}</th>`).join("")}</tr>
+      <div class="small" style="overflow:auto"><table id="r3-land-bands" style="width:auto;white-space:nowrap"><tr><th>Band</th><th>Best way</th><th>Loss over free space</th>${modes.map((m) => `<th style="text-align:right">${LAND.MODES[m][0]}</th>`).join("")}</tr>
       ${rows.map((q) => `<tr><td>${esc(q.name)} <span class="muted">${num(q.mhz, q.mhz < 100 ? 1 : 0)} MHz</span></td><td>${swatch(T.way[q.way])}${wayWords[q.way]}</td><td>${q.extra <= 0.5 ? "none" : num(q.extra) + " dB"}</td>${modes.map((m) => cell(q.margin[m])).join("")}</tr>`).join("")}</table></div>
       <div class="muted small" style="margin-top:4px">Both antennas ${num(p.up)} m and ${num(data.antenna_m)} m above their ground. Open: at least ${LAND.OPEN_DB} dB to spare. An estimate from the shape of the land in normal air; trees, houses and the weather are not in it.</div>${slopes(r)}`;
   }
@@ -1363,7 +1368,7 @@
     const from = `from ${esc(LAND.STATIONS[$("r3-station").value][0])}`, sent = LAND.MODES[$("r3-mode").value][0], sum = (o) => pct(o.reduce((a, b) => a + b, 0) / total);
     const how = LAND.WAYS.filter((k) => ways[k]).map((k) => `${pct(ways[k] / total)} ${{direct: "directly", bent: "bent over the terrain", reflected: "reflected", scattered: "scattered"}[k]}`).join(", ");
     el.innerHTML = `<p style="margin:6px 0" id="r3-open-words">${what === "bands" ? `${sent} ${from} should reach this antenna from this much of the land within ${num(land.km)} km: ${amateur.map(([f, name]) => `${name} ${sum(open[bands.findIndex((b) => b[0] === f)])}`).join(", ")}.` : `${esc(bands[now][1])}, ${sent}, ${from}: should reach this antenna from ${pct(reached / total)} of the land within ${num(land.km)} km${how ? ` (${how})` : ""}.`}</p>
-      <details${wasOpen ? " open" : ""} id="r3-open-table"><summary>Open land by distance and band</summary><div style="overflow:auto"><table style="width:auto"><tr><th>Distance</th>${bands.map(([, name]) => `<th style="text-align:right">${esc(name)}</th>`).join("")}</tr>${edges.slice(1).map((v, g) => `<tr><td>${edges[g]} to ${num(v)} km</td>${open.map((o) => `<td style="text-align:right">${pct(o[g + 1] / all[g + 1])}</td>`).join("")}</tr>`).join("")}</table></div>
+      <details${wasOpen ? " open" : ""} id="r3-open-table"><summary>Open land by distance and band</summary><div style="overflow:auto"><table style="width:auto;white-space:nowrap"><tr><th>Distance</th>${bands.map(([, name]) => `<th style="text-align:right">${esc(name)}</th>`).join("")}</tr>${edges.slice(1).map((v, g) => `<tr><td>${edges[g]} to ${num(v)} km</td>${open.map((o) => `<td style="text-align:right">${pct(o[g + 1] / all[g + 1])}</td>`).join("")}</tr>`).join("")}</table></div>
       <p class="muted" style="margin:4px 0">Estimated from the shape of the land in normal air, with an antenna of ${LAND.HERE_DBI} dBi here and the noise of a residential area. Trees, houses, reflections from aircraft and warm layers of air are not in it.</p></details>`;
   }
   let wasOpen = false;
@@ -1377,16 +1382,17 @@
     if (!key) { if (land) { land = null; unpack(); draw(true); } landAsked = ""; return; }
     if (key === landAsked) return;
     landAsked = key;
-    const old = land && land.place === key.split(",").slice(0, 2).join() ? land : null, up = LAND.STATIONS[$("r3-station").value][3];
+    // Another antenna height, here or there: the land itself stays as it is.
+    const place = [data.home.lat, data.home.lon, site.ground_m, site.sight_km].join(), old = land && land.place === place ? land : null, up = LAND.STATIONS[$("r3-station").value][3];
     groundBox("Reading the terrain around the antenna…");
     let note = "";
     try {
-      const r = await api(`/api/reception/land?${new URLSearchParams({height: data.antenna_m, other: up})}`);
+      const r = await api(`/api/reception/land?${new URLSearchParams({height: data.antenna_m, other: up, ...(old ? {relief: false} : {})})}`);
       if (landAsked !== key) return;
       if (r.ok) {
         const got = await r.json();
         if (landAsked !== key) return;
-        land = Object.assign(LAND.unpack(got, old && old.heights), {id: key, place: key.split(",").slice(0, 2).join(), gaps: got.far_missing});
+        land = Object.assign(LAND.unpack(got, old && old.heights), {id: key, place});
       } else { note = window.SDRBOX_REPLAY ? "" : await detail(r); land = null; }
     } catch { note = "The box did not answer."; landAsked = ""; }
     unpack(); show(); draw(true); groundBox(note); openBox();
@@ -1427,13 +1433,16 @@
       }
       groundBox("Reading the new terrain. The history is judged again with it…");
       const s = await api("/api/reception/site?fresh=true");
-      if (s.ok) { site = await s.json(); landAsked = ""; }
+      if (s.ok) { site = await s.json(); landAsked = ""; if (land) land.place = ""; }
       await load();
     } catch (err) { problems.push(err.message); }
     fetching = false;
     groundBox(problems.slice(0, 2).join(" "));
     loadLand().catch(fail);
   });
+
+  // The recorded demo has the land for the antenna height of the first station.
+  if (window.SDRBOX_REPLAY) for (const o of $("r3-station").options) o.disabled = LAND.STATIONS[o.value][3] !== LAND.STATIONS.home[3];
 
   // ---- all of it ----
   function show() {

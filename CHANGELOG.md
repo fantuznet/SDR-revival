@@ -13,6 +13,16 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 ### Added
 
+- **3D reception map: terrain to 200 km, and how a signal gets here from every
+  place on it.** The land can be coloured by the way a signal takes on a band
+  (direct, bent over ridges, reflected off a slope, scattered), by the bands that
+  should be open, and by the echoes of the slopes around, for a home station, a car, a
+  hand-held, a sensor or a mast. A click on the land shows the terrain cut and what
+  FM, SSB and FT8 have left there on 6 m to 23 cm. A new view looks out from the
+  antenna, and the picture can be moved over the land. Hills beyond 50 km now
+  count for the sight lines too. One button downloads the terrain, about 150 MB in
+  the Alps. Estimates from the shape of the land, not yet compared with stations
+  on the air ([docs/reception-3d.md](docs/reception-3d.md#the-land-around)).
 - **Setup program for Windows.** `sdrbox-windows-x64-<version>-setup.exe` installs SDR
   box without administrator rights, with Start menu entries, and can start the
   dashboard when you sign in. A newer one updates it, also while the dashboard
@@ -251,6 +261,10 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 ### Fixed
 
+- **`sdrdsp prop profile` counted the Earth's curve twice for troposcatter**, so paths
+  far over the horizon looked worse than they are: about 13 dB too much loss at
+  200 km. The terrain cuts of the 3D reception map used the same sum
+  ([docs/propagation.md](docs/propagation.md#what-the-loss-model-does)).
 - **Recordings from an Airspy never started** when sdrbox gave the radio's serial number:
   `airspy_rx` wants `0x` in front of it. Satellite passes on an Airspy recorded nothing.
   The schedule called such a run "done"; it now says "failed", with the exit code

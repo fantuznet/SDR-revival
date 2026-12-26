@@ -5,7 +5,7 @@ space it covers, a point for every place a signal came from, and the terrain
 under both. It uses every decode with a position the box stores anyway, from
 any band. It tunes no radio and only receives.
 
-![3D reception map, demo traffic: covered space over the terrain, reach by direction and antenna advice](img/reception-3d.png)
+![3D reception map, demo traffic: covered space over 200 km of terrain, reach by direction and antenna advice](img/reception-3d.png)
 
 Open **Spectrum & RF → 3D reception map**. It stands next to the
 [antenna survey](antenna-survey.md) because both answer the same question:
@@ -28,9 +28,8 @@ height as well as direction.
 - **Live now**: everything heard in the last minutes with its way of the last
   quarter of an hour, coloured by path. An aircraft that turns from blue to
   orange has just gone behind a ridge.
-- **Ground in sight**: the land the antenna looks straight at is lit, and
-  darker land needs that much height above it. It shows where a car, a hiker
-  or a sensor can be heard directly, within 50 km.
+- **Land**: the terrain up to 200 km around, plain by height or coloured by
+  what a signal from there meets on its way ([below](#the-land-around)).
 - **Antenna pattern**: the sky seen from the antenna, stronger directions
   blue, weaker ones red, holes where nothing was heard, the terrain as a grey
   rim. With [GPS](gps.md) results, the satellites heard and missed since the
@@ -39,10 +38,11 @@ height as well as direction.
 - **Reach by direction**: the same as a compass, one bar per 10°, and dotted
   the reach before the last antenna change.
 
-![Ground in sight, demo landscape: the west side of a ridge is lit, the land behind it is dark](img/reception-3d-ground.png)
-
 Drag to turn, use the wheel or **+ / −** to zoom, and the arrow keys when the
-picture has the focus. **Heights** stretches the vertical, since 12 km of
+picture has the focus. Drag with the right button, with Shift held down or with two
+fingers to move over the land, and **Look → angled** to come back. **From
+the antenna** stands at the antenna and looks around, true to scale: what is
+above the skyline is in direct sight. **Heights** stretches the vertical, since 12 km of
 height is nothing next to 400 km of distance. **Every direction** holds all
 numbers in a table. **Period**, **Traffic**, **Radio** and **Antenna setup**
 choose what counts. The two buttons under the zoom show the picture on the
@@ -53,6 +53,65 @@ The Map page has the same points as an optional layer, **Received points (30
 days)**, off at first ([traffic map](traffic-map.md)). It also draws how far
 the terrain lets an aircraft at 1500, 3000 and 10,000 m be seen. Traffic
 missing inside such a line is the antenna's doing, not the hills'.
+
+## The land around
+
+**Land** colours the terrain by what the box works out for a station on the
+ground at every place:
+
+- **Ground in sight**: the land the antenna looks straight at is lit, and
+  darker land needs that much height above it. It shows where a car, a hiker
+  or a sensor can be heard directly.
+- **How a signal gets here**, on one band: direct, bent over the terrain,
+  reflected off a slope, or scattered in the troposphere, whichever costs
+  least. Pale land has under 10 dB to spare, grey land is too weak.
+- **Open bands**: how many of 6 m, 2 m, 70 cm and 23 cm have at least 10 dB to
+  spare.
+- **Reflections**: how strong the echoes from the slopes around are, where
+  the direct way is blocked. Dots mark the slopes that serve most of the land.
+
+![Land lit where the antenna looks straight at it, demo landscape: the west side of a ridge is in sight, the land behind it is dark](img/reception-3d-ground.png)
+
+![How a signal on 2 m gets to an antenna at 46.5, 7.0: orange land is reached over ridges, pink land by reflections off slopes, grey land is too weak](img/reception-3d-land.png)
+
+![Open bands around the same antenna, seen from above: dark blue land for all four bands, pale blue for one, grey for none](img/reception-3d-bands.png)
+
+**Band**, **From** and **Sending** say what comes from there: ten bands from 6 m
+to 23 cm with FM radio, air band, AIS, TETRA and 868 MHz sensors, a home station
+of 50 W, a car, a hand-held, a sensor or a transmitter on a mast, with FM, SSB, FT8
+or an FM broadcast. The line under the picture says how much of the land that
+reaches, and its table how much per distance and band. Changing the band
+is instant, since the ridges on a path are the same for every band.
+
+**Click the land** for one place: the terrain cut on the way here, and per band
+the best way, its loss and what is left for each kind of signal. **Turn around it**
+moves the view there, **an antenna there** compares it as a place for the
+antenna.
+
+![A spot 87 km away behind two ridges: terrain cut, and per band whether FM, SSB and FT8 from there should work](img/reception-3d-spot.png)
+
+![The view from the antenna, true to scale: aircraft above the skyline, lit ground in sight, compass degrees](img/reception-3d-inside.png)
+
+These colours are estimates for normal air from the shape of the land alone.
+They say which bands and directions are worth a try, not what will be heard
+today: trees and houses take signals away, and
+[inversions](propagation.md#troposphere-bending-and-ducting), sporadic E and
+aircraft bring others in from much further. The pictures here are the real
+terrain around the made-up position the documentation uses. Terrain © DLR
+e.V. 2010-2014 and © Airbus Defence and Space GmbH 2014-2018, provided under
+COPERNICUS by the European Union and ESA; all rights reserved.
+
+### Get the terrain
+
+Without tiles the panel offers **Get the terrain around the antenna**, and with
+the 50 km of the antenna survey **Get the terrain to 200 km**. Nothing is
+downloaded before that click. The first 50 km come in 30 m cells (about 40 MB
+per tile), the country around in 90 m cells (about 5 MB per tile): some 150 MB
+for 200 km in the Alps, kept on the box and read offline from then on. The
+public Copernicus store on AWS learns which squares of one degree the box asks
+for. **RF map → Terrain tiles** checks and clears both kinds.
+
+With tiles for 50 km only, everything else works, and the land ends there.
 
 ## Direct, bent or reflected
 
@@ -189,9 +248,8 @@ is part of the box's health checks as `antenna`, a WARN, so
 - The [message store](../sdrbox/README.md#message-store) and a station whose
   decodes carry positions: aircraft, ships, APRS, radiosondes, or sensors
   with a GPS.
-- [Terrain tiles](propagation.md) for hills, relief and paths. **RF map →
-  Terrain tiles** downloads them. Without them only the Earth's curve counts,
-  and the path of senders on the ground stays unknown.
+- [Terrain tiles](#get-the-terrain) for hills, relief and paths. Without them only
+  the Earth's curve counts, and the path of senders on the ground stays unknown.
 - Each antenna's type, height and heading, answered once in the antenna
   survey. Until then it assumes an all-round antenna 5 m above the ground,
   and says so.
@@ -233,6 +291,16 @@ The terrain comes from `sdrdsp`: one sight line per degree out to the horizon,
 with the 4/3 Earth radius for radio
 ([propagation](propagation.md#what-the-loss-model-does)). In the picture the
 Earth's curve is bent under the terrain, so a radio ray is a straight line.
+Hills up to 200 km away count for the skyline when their tiles are there.
+
+The land is 256 rings, 100 m apart at the antenna and under 3 km at the edge.
+Along each of 360 directions the box looks for up to three ridges between
+every ring and the antenna, the angle for scatter over the horizon and the
+height of both antennas over the land between them. It keeps the shape of a
+ridge without a frequency, and the browser works out the loss for a band from
+it. For reflections it picks the slopes the antenna sees best, up to 100 in five
+distances to 80 km, and adds up what each sends on. That takes about ten
+seconds on a PC, once per antenna height, and 2 MB for the browser.
 
 Aircraft report a pressure altitude, which is off by up to some hundred metres
 with the weather. Many also send their GPS height. The box learns the
@@ -254,8 +322,16 @@ the compass, the helper and the table still work.
 
 ## Limits
 
-- The terrain is a surface model with 30 m cells. A chimney or a tree beside
-  the antenna is not in it; that is what the helper finds.
+- The terrain is a surface model with 30 m cells, 90 m beyond 50 km. A chimney
+  or a tree beside the antenna is not in it; that is what the helper finds.
+- The colours of the land are rougher than the cut of one place. Against that
+  cut, at 250 random places around 46.5, 7.0, the loss of bending was 0.7 dB
+  lower in the middle, and for four of five places between 10 dB lower and 2.5 dB
+  higher on 23 cm (6 lower and 1.4 higher on 2 m). Reflections depend on how
+  rough a slope is, which no terrain model knows: take them as a hint where
+  to turn the antenna. None of it has been compared with stations on the air yet
+  ([#274](https://github.com/fantuznet/SDR-revival/issues/274)).
+- Reading the wide terrain takes about 350 MB of memory for those ten seconds.
 - Standard air is assumed. On days with a strong inversion, distant points
   appear beyond the terrain although nothing reflected them.
 - The path class uses the single worst ridge. Several ridges cost more, so
@@ -280,7 +356,11 @@ draws the furthest aircraft per direction and height band from tar1090 data,
 and [adsb-3d](https://github.com/hook-365/adsb-3d) shows live traffic in 3D.
 tar1090 can overlay a horizon computed by HeyWhatsThat for some heights, and
 [ADS-B Heatmaps](https://github.com/AD-Wright/ADS-B_heatmaps) plots signal
-strength by angle, distance and altitude. This map adds other bands than
+strength by angle, distance and altitude. For the land,
+[SPLAT!](https://www.qsl.net/k/kd2bd/splat.html) and the [Meshtastic Site
+Planner](https://github.com/meshtastic/meshtastic-site-planner) built on it draw
+coverage maps with the full Longley-Rice model, one frequency per run; use them
+to plan a transmitter. This map adds other bands than
 ADS-B, the terrain on the way of each signal, the comparison between antenna
 setups, the planner and the advice, without an outside service.
 
@@ -289,8 +369,9 @@ setups, the planner and the advice, without an outside service.
 | Request | What |
 | --- | --- |
 | `GET /api/reception?days=30&kind=&device=&setup=&survey=` | points, directions, sky pattern, helper, change. `days=0`: everything kept |
-| `GET /api/reception/site` | terrain relief around the antenna, and per antenna height how high above the ground something has to be to be in direct sight |
-| `GET /api/reception/path?lat=&lon=&alt=&kind=&device=` | one place: terrain cut, ridges, ways and their loss, reflecting slopes |
+| `GET /api/reception/site` | terrain relief within 50 km, and per antenna height how high above the ground something has to be to be in direct sight. `fresh=true`: look for new tiles first |
+| `GET /api/reception/land?height=&other=10&relief=true` | the land up to 200 km around for an antenna `height` metres up and a station `other` metres above the ground: heights, ridges, scatter angle and echoes per place, packed as base64 (`sdrdsp/propagation/land.py` says how). `relief=false`: without the heights |
+| `GET /api/reception/path?lat=&lon=&alt=&kind=&device=` | one place: terrain cut, ridges, ways and their loss, reflecting slopes. For a station on the ground `agl=` (its antenna in metres) in place of `alt=`, `freq=` in Hz, and `bands=` for the loss on up to 12 frequencies |
 | `GET /api/reception/plan?height=&lat=&lon=` | another height, here or at another place, against the antenna as it stands |
 | `GET /api/reception/spots?height=&within=5` | the places within that many kilometres (0.5 to 20) with the widest view, against the antenna as it stands |
 | `GET /api/reception/kml?days=30&kind=&device=&setup=` | the map as a file for Google Earth, with the exact position |

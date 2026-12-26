@@ -410,6 +410,12 @@ def test_dashboard_replays_the_3d_reception_map(open_page):
     pg.locator("#r3-card").scroll_into_view_if_needed()
     expect(pg.locator("#r3-compass svg")).to_be_visible(timeout=15_000)
     expect(pg.locator("#r3-new")).to_be_disabled()
+    # The land around, from a file of its own, for the recorded antenna height.
+    expect(pg.locator("#r3-ground")).to_contain_text("Terrain 200 km", timeout=20_000)
+    pg.select_option("#r3-land", "ways")
+    expect(pg.locator("#r3-open-words")).to_contain_text("of the land within 200 km")
+    assert pg.locator("#r3-station option:not([disabled])").count() == 1
+    pg.select_option("#r3-land", "height")
     pg.locator("#r3-best").click()
     expect(pg.locator("#r3-verdict")).to_contain_text("Not in direct sight", timeout=10_000)
     expect(pg.locator("#r3-trend svg")).to_have_count(2, timeout=10_000)

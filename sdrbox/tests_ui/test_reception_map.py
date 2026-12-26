@@ -252,9 +252,11 @@ def test_the_land_says_how_signals_get_here_and_on_which_bands(page):
     expect(page.locator("#r3-open-table")).to_contain_text("100 to 200 km")
 
     # Another station at the other end: its height is asked for once.
-    with page.expect_response(re.compile(r"/api/reception/land\?height=\d+&other=2$")) as got:
+    with page.expect_response(
+        re.compile(r"/api/reception/land\?height=\d+&other=2&relief=false$")
+    ) as got:
         page.select_option("#r3-station", "hand")
-    assert got.value.json()["ways"]["other_m"] == 2
+    assert got.value.json()["ways"]["other_m"] == 2 and got.value.json()["heights"] is None
     expect(words).to_contain_text("hand-held")
 
     page.select_option("#r3-land", "bands")

@@ -401,6 +401,13 @@ def build_dashboard(out: Path, seconds: float, tick: float) -> None:
     for page in PAGES:
         if page != "home":
             shutil.copy(dash / "index.html", dash / f"{page}.html")
+    # Large answers get files of their own: only the page that asks reads them.
+    rec["files"] = {}
+    for url in [u for u in rec["once"] if u.split("?")[0] in site_record.OWN_FILES]:
+        if (answer := rec["once"].pop(url)) is not None:
+            name = site_record.OWN_FILES[url.split("?")[0]]
+            (out / "data" / name).write_text(json.dumps(answer, separators=(",", ":")))
+            rec["files"][url] = name
     (out / "data" / "dashboard.json").write_text(json.dumps(rec, separators=(",", ":")))
 
 
