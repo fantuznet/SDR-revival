@@ -28,12 +28,48 @@ cut one: [docs/releasing.md](docs/releasing.md).
   [#414](https://github.com/fantuznet/SDR-revival/issues/414).
 - **Fox hunt bearings on the traffic map**: a line for each, as wide as it is unsure, where they
   cross, and the area around it. `/map?hunt=NAME` opens on one hunt.
+- **DMR channel numbers get their frequencies.** A Tier III site names channels by number
+  and often never sends the frequency behind it. The box now takes it from the site, from
+  your own list (`netwatch: {plans: ...}`), from a neighbour that is heard, from the site's
+  own control channels, from calls that begin right after the number was handed out, or
+  from the grid the other numbers lie on, and says which one it was. Tested on made-up
+  signals only
+  ([docs/network-watch.md](docs/network-watch.md#dmr-channel-numbers),
+  [#354](https://github.com/fantuznet/SDR-revival/issues/354)).
+- **Radios follow a network to its neighbour cells and sites**, also outside the chosen bands.
+  The panel lists the sites with who announces whom. `follow: false` keeps the radios
+  in the bands ([docs/network-watch.md](docs/network-watch.md#following-a-network)).
+- **A history of networks over days**: how full each cell or site was, which are new and
+  which went silent, for up to 400 days in `networks.db` beside the message store. In the
+  panel, as `GET /api/netwatch/history` and as `sdrbox netwatch history`. Backups,
+  profiles and the data disk take the file along
+  ([docs/network-watch.md](docs/network-watch.md#history-over-days)).
+- **`sdrbox netwatch summary`** counts what a watch found, without names and frequencies, so
+  that a test on a real network can be reported in an issue.
+- **`sdrdsp dmr` reads frequencies sent with a grant** and the numbers of a site's own control
+  channels. dsd-fme reads the same from the same made-up signal in CI
+  ([docs/dmr.md](docs/dmr.md#read-a-result)).
 
 ### Changed
 
 - **The fox hunt finds a better crossing.** A bearing is off by an angle, so the box now gives one
   taken nearby more weight than one from far away, and heeds how sure each one is (`accuracy`,
   new in readings and exports). It also gives the area that holds the fox 95 % of the time.
+- **Windows: aircraft from weaker signals.** `sdrdsp adsb` repairs up to three wrong bits,
+  chosen among those it was least sure of, and reads each message at three moments. On
+  made-up signals it reads 314 of 400 messages at 11 dB over the noise, where it read 129
+  and dump1090-mutability reads 193. On three real recordings it read 546 messages with
+  aircraft data, SDR box 0.24.0 383 and the bundle's dump1090 421. It also reads weaker
+  answers to radars: 1399, where that dump1090 read 1180. A repaired message must fit what
+  is known of the aircraft ([docs/windows.md](docs/windows.md#aircraft)).
+- **Closing a radio: one thread alone waits for it**, in the live tools and in every
+  `sdrdsp` command that runs for some seconds. Two did before, which is a possible reason
+  why one run of `sdrdsp adsb` on Windows did not end and kept the radio. The hang did not
+  come back in 80 runs, with or without this change, so it is not proven
+  ([#421](https://github.com/fantuznet/SDR-revival/issues/421)).
+- **"In use" in the networks panel is the share of time slots over the time a radio
+  listened.** Before it was the mean of the looks at a TETRA channel that found it on the air,
+  and DMR channels had none.
 
 ### Fixed
 
@@ -87,6 +123,27 @@ cut one: [docs/releasing.md](docs/releasing.md).
 - **The nightly mutation tests test something again.** Since 15 December they had ended
   without trying one change of the code, and stayed green
   ([#402](https://github.com/fantuznet/SDR-revival/issues/402)).
+- **Windows: recorder stations work.** `run: recorder` called a Linux script that the
+  Windows version could not run. It is `sdrdsp record` there now, with the same kind of
+  file, in `srv\sdr\recordings\<station>`
+  ([docs/windows.md](docs/windows.md#what-works),
+  [#391](https://github.com/fantuznet/SDR-revival/issues/391)).
+- **Windows: aircraft that were none.** `sdrdsp adsb` took noise for the answer of an
+  unknown aircraft to a radar now and then, which gave an aircraft heard once. Such answers
+  count for known aircraft only, and an aircraft is shown from its second message on, as
+  readsb does it. Found with a real antenna
+  ([docs/windows.md](docs/windows.md#aircraft)).
+- **Windows: the kiosk page and the Fleet page.** The kiosk's data ended in an error, and
+  the Fleet page did not show the PC itself. Both show its memory and how long it is on.
+- **`sdrdsp listen` on a busy computer.** When the computer stood still for a moment, the
+  samples that waited in the driver were thrown away and the answer was "the radio gave
+  622592 of 960000 samples". They count now, and both messages about missing samples say
+  that the radio may be in use. `bench`, `noisemap` and `calibrate dab` keep them too
+  ([#405](https://github.com/fantuznet/SDR-revival/issues/405)).
+- **Pictures from a satellite pass that `sdrdsp record` recorded.** A schedule on a
+  `run: sdrdsp`, `command: record` station recorded the pass, but the box looked for the
+  recording in another folder and made no pictures
+  ([docs/satellite-pictures.md](docs/satellite-pictures.md)).
 
 ## [0.24.0] - 2026-12-26
 
