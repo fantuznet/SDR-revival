@@ -57,9 +57,9 @@ cut one: [docs/releasing.md](docs/releasing.md).
   new in readings and exports). It also gives the area that holds the fox 95 % of the time.
 - **Windows: aircraft from much weaker signals.** `sdrdsp adsb` reads a message along the phase
   of its carrier, takes steady carriers near 1090 MHz out first, and repairs up to four of the
-  bits it was least sure of. On made-up signals it reads 398 of 400 messages at 9 dB over the
-  noise, where SDR box 0.24.0 reads 8. On six real recordings of a minute it read
-  16220 messages, dump1090x 11360. A repaired message must fit what is known of the aircraft
+  bits it was least sure of. On made-up signals it reads 397 of 400 messages at 9 dB over the
+  noise, where SDR box 0.24.0 reads 8. On nine real recordings of a minute it read
+  25298 messages, dump1090x 15102. A repaired message must fit what is known of the aircraft
   ([docs/windows.md](docs/windows.md#aircraft),
   [#413](https://github.com/fantuznet/SDR-revival/issues/413)).
 - **Closing a radio: one thread alone waits for it**, in the live tools and in every

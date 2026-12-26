@@ -204,7 +204,8 @@ receivers work as usual.
   The box's own map shows them together.
 - It leaves out what readsb also does: Mode A/C, MLAT, TIS-B details.
 - **Weak messages** are read along the phase of their carrier, where only half of the noise
-  counts. The preamble is looked for against the noise of all samples.
+  counts. The preamble is looked for against the noise of all samples, whatever phase it
+  has: some aircraft send it with another one than the data.
 - **Steady carriers** near 1090 MHz are taken out first. Reference clocks of 10 MHz have
   their 109th harmonic there, and so do other devices. One that is as strong as all the
   noise costs nothing then.
@@ -227,25 +228,28 @@ and 400 answers to radars (2026-12-26):
 
 | Over the noise | sdrdsp | [dump1090x](https://github.com/CharlesBaud/dump1090x) | FlightAware's dump1090 11.1 |
 | --- | --- | --- | --- |
-| 11 dB | 400 and 397 | 398 and 362 | 211 and 131 |
-| 10 dB | 400 and 389 | 393 and 292 | 92 and 80 |
-| 9 dB | 398 and 357 | 375 and 176 | 23 and 24 |
-| 8 dB | 368 and 277 | 301 and 78 | 2 and 6 |
+| 11 dB | 400 and 396 | 398 and 362 | 211 and 131 |
+| 10 dB | 400 and 390 | 393 and 292 | 92 and 80 |
+| 9 dB | 397 and 354 | 375 and 176 | 23 and 24 |
+| 8 dB | 368 and 281 | 301 and 78 | 2 and 6 |
 
 Both others ran with `--fix`. On real signals, an RTL-SDR with an antenna for 1090 MHz on
-the same day, three minutes at each of two places of the antenna, all messages:
+the same day, three recordings of a minute each. All messages, and in brackets those of
+DF 17 and 18, which carry the positions:
 
 | | sdrdsp | dump1090x | dump1090x, steady carrier taken out for it |
 | --- | --- | --- | --- |
-| First place | 9202 | 6291 | 7987 |
-| Second place | 7018 | 5069 | 5621 |
+| First place of the antenna | 11892 (1891) | 6291 (1262) | 7987 (1715) |
+| Second place | 7444 (1337) | 5069 (1118) | 5621 (1230) |
+| Second place, weaker carrier | 5962 (723) | 3742 (641) | 3880 (658) |
 
-- A reference clock near by sent such a carrier, with 17 to 61 % of all the noise.
-- Without that carrier dump1090x read more messages of the kind that carries positions at
-  the first place, 1715 against 1541.
-- About three in ten of sdrdsp's messages had a repaired bit. Of the repaired positions,
-  315 could be compared with the aircraft's track, and none was off it.
-- The recordings played backwards gave no message that would be counted.
+- A reference clock near by sent that carrier, with up to 61 % of all the noise, and about
+  10 % in the last row.
+- sdrdsp had positions of 26, 19 and 11 aircraft, dump1090x at best of 25, 17 and 12.
+- About a third of sdrdsp's messages had a repaired bit. Of the repaired positions, 448
+  could be compared with the aircraft's track, and none was off it. Where both decoders read
+  a message of DF 17 or 18 or an answer at the same moment, it was always the same.
+- The first three recordings played backwards gave no message that would be counted.
 - sdrdsp needs far more computing: dump1090x takes 3 s for a minute of these signals.
 
 The measurements are in [#413](https://github.com/fantuznet/SDR-revival/issues/413) and
