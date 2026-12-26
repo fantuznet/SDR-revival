@@ -132,8 +132,8 @@ def test_the_strip_folds_and_closes(guide, server):  # noqa: F811
 
 def test_the_strip_is_at_the_bottom_of_a_short_page(guide, server):  # noqa: F811
     """While the panels still load the page is shorter than the screen."""
-    empty = {"content_type": "text/javascript", "body": ""}
-    guide.route("**/static/spectrum.js*", lambda route: route.fulfill(**empty))
+    panels = re.compile(r"/static/(?!(dom|nav|login|guidebar)\.js)[\w-]+\.js")
+    guide.route(panels, lambda route: route.fulfill(content_type="text/javascript", body=""))
     for size in (PHONE, {"width": 1280, "height": 2400}):
         guide.set_viewport_size(size)
         guide.goto(server["url"] + "/spectrum?guide=clock.cable")
