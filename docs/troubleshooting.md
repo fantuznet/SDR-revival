@@ -276,6 +276,8 @@ the noise. Since 0.25.0 it chose 18 three times in a row. Update, then press **T
 | Symptom | Fix |
 | --- | --- |
 | No passes listed | `sdrbox schedule list`. Needs `location:` in the stations file and orbital elements: from CelesTrak (needs network) or `satellites: {tle_file: ...}` |
+| A pass or run was left out, or cut short | the panel **Who gets which radio** on the Overview, or `sudo sdrbox plan show`, names the winner and the rule ([radio-plan.md](radio-plan.md)) |
+| A recording by hand keeps a planned run from starting | start it with `sudo sdrbox plan with RADIO --for 15m -- COMMAND`: the box makes way and takes the radio back afterwards |
 | Pass times off by an hour | the box's time zone: `timedatectl`; `at:` times are local time |
 | Decoders off frequency, FT8 does not decode | clock not synced: `chronyc tracking` (installed by `04-workstation.sh`) |
 

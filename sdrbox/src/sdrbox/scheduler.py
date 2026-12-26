@@ -30,7 +30,14 @@ for each pass to what that satellite sends (satcatalog.tuning).
 For a box left alone for weeks: orbital elements are fetched again every
 ELEMENTS_REFRESH (passes computed from week-old elements drift by minutes),
 and a run that cannot start (its radio is off the bus, say) is tried again
-every START_RETRY until its window closes, instead of being given up.
+every START_RETRY until its window closes, instead of being given up. One whose
+program dies on the way (another program had the radio open) is tried again as
+often as MAX_TRIES, but never while something transmits and never against a
+station that somebody started meanwhile.
+
+Bookings of a radio (radioplan.py) are runs like the others, above them all:
+there is one plan, and one place that decides who gets a radio.
+docs/radio-plan.md has the rules in words.
 """
 
 from __future__ import annotations
@@ -44,7 +51,7 @@ from dataclasses import dataclass, field, replace
 from datetime import UTC, date, datetime, timedelta, tzinfo
 from typing import Any
 
-from . import satcatalog, satpass, satpictures, satsignals
+from . import origin, satcatalog, satpass, satpictures, satsignals
 from .extensions import Extension
 from .paths import native
 from .txguard import automation_session
@@ -65,10 +72,13 @@ ELEMENTS_REFRESH = timedelta(hours=12)
 # A run whose start failed is tried again this often until its window ends,
 # as long as at least START_RETRY of the window is left.
 START_RETRY = timedelta(seconds=30)
+# A run whose program ended is tried again this often.
+MAX_TRIES = 20
 # Schedules that tune for each pass (`tune:`):
 PER_DAY = 12  # passes recorded in 24 hours, unless `per_day:` says otherwise
 TUNED_HORIZON = 5.0  # degrees: nothing but noise is lost below
 PICKED = 1000  # priority of a pass that somebody asked for
+BOOKED = 2000  # priority of a booking (radioplan.py): above everything planned
 AGAIN = 0.7  # what the next pass of the same satellite counts, compared with the last
 WORTHLESS = 0.1  # passes rated lower are never recorded by themselves
 
@@ -189,6 +199,7 @@ class Schedule:
     tune: bool = False  # to what each satellite sends (satcatalog.py)
     per_day: int = 0  # of a schedule that tunes: this many of its passes in 24 hours
     span: tuple[float, float] | None = None  # frequencies the antenna is for
+    preempt: bool = True  # false: waits while anything but the start-at-boot station runs
 
     @property
     def kind(self) -> str:
@@ -235,6 +246,7 @@ def _schedule(name: str, e: dict, config: Any, top_loc: Any) -> Schedule:
         "device": st.device,
         "priority": int(e.get("priority", 0)),
         "enabled": bool(e.get("enabled", True)),
+        "preempt": _yes_no(e, "preempt", True),
     }
     if sats:
         loc_raw = e.get("location", top_loc)
@@ -268,6 +280,13 @@ def _schedule(name: str, e: dict, config: Any, top_loc: Any) -> Schedule:
     if "duration" not in e:
         raise ScheduleError("needs 'duration' (e.g. 10m)")
     return Schedule(**common, rule=CronRule.parse(e["at"]), duration=parse_duration(e["duration"]))
+
+
+def _yes_no(e: dict, key: str, default: bool) -> bool:
+    value = e.get(key, default)
+    if not isinstance(value, bool):
+        raise ScheduleError(f"{key} must be true or false")
+    return value
 
 
 def _tuned(e: dict, st: Any, sats: list, config: Any) -> dict:
@@ -338,10 +357,33 @@ class Run:
     worth: float | None = None  # how promising, from 0 to 1 (satplan.py)
     picked: bool = False  # somebody asked for this pass
     freq: float | None = None  # what the radio was tuned to
+    # Of a booking (radioplan.py): its number and what it is for
+    booking: str | None = None
+    note: str | None = None
+    # Why it is skipped: the id of the run that has the radio, and which rule
+    # says so (running booked picked priority first).
+    lost_to: str | None = None
+    rule: str | None = None
+    # How it went:
+    began: datetime | None = None  # its station started
+    tries: int = 0  # starts after its program ended
+    was_on: bool = False  # the station ran already, and goes on afterwards
+    was_free: bool = False  # somebody had freed the radio, and gets it back so
 
     @property
     def id(self) -> str:
         return f"{self.schedule}@{self.start.astimezone(UTC):%Y%m%dT%H%M%SZ}"
+
+    @property
+    def title(self) -> str:
+        """What it is, in a sentence about its radio."""
+        if self.booking:
+            return self.note or "a booking"
+        return (
+            f"{self.satellite} ({self.schedule})"
+            if self.satellite
+            else (f"the schedule {self.schedule}")
+        )
 
     def file_label(self) -> str:
         """Label for recordings: the satellite (or schedule) name.
@@ -371,6 +413,11 @@ class Run:
             "worth": self.worth,
             "picked": self.picked,
             "freq": self.freq,
+            "booking": self.booking,
+            "note": self.note,
+            "lost_to": self.lost_to,
+            "rule": self.rule,
+            "tries": self.tries,
         }
 
 
@@ -415,6 +462,7 @@ class Scheduler:
             self.schedules = parse_schedules(self.config)
         self.by_name = {s.name: s for s in self.schedules}
         self.active: dict[str, Run] = {}  # device -> running run
+        self._starting: Run | None = None  # takes its radio right now
         self.finished: dict[str, Run] = {}  # run id -> done/failed/skipped run
         self.log: deque = deque(maxlen=200)
         self.errors: list[str] = []
@@ -426,9 +474,12 @@ class Scheduler:
         # Set by satplan.py: how promising a pass is, and what people chose.
         self.rate: Callable[[Schedule, satpass.Pass], float] = lambda s, p: p.max_elevation / 90
         self.chosen: Callable[[Schedule, satpass.Pass], bool | None] = lambda s, p: None
+        # Set by radioplan.py: the radios that people booked, as runs.
+        self.booked: Callable[[], list[Run]] = list
         self._lock = threading.RLock()
         self._fetch_lock = threading.Lock()  # one orbital-element fetch at a time
         self._stop = threading.Event()
+        self._wake = threading.Event()  # a radio of a run changed hands: look now
         self._thread: threading.Thread | None = None
 
     # -- time ------------------------------------------------------------
@@ -438,6 +489,10 @@ class Scheduler:
 
     def _localize(self, naive: datetime) -> datetime:
         return naive.replace(tzinfo=self.tz) if self.tz else naive.astimezone()
+
+    def hhmm(self, t: datetime) -> str:
+        """A time on the clock of this box (passes come in UTC)."""
+        return f"{t.astimezone(self.tz):%H:%M}"
 
     def _note(self, text: str) -> None:
         self.log.append({"time": self.now().isoformat(), "event": text})
@@ -591,7 +646,7 @@ class Scheduler:
                 out += self._sat_runs(s, start, end, wait)
             else:
                 out += self._cron_runs(s, start, end)
-        return out
+        return out + [r for r in self.booked() if r.start < end and r.end > start]
 
     # -- planning --------------------------------------------------------
     def plan(
@@ -612,13 +667,14 @@ class Scheduler:
             runs = [
                 r for r in self.candidates(now, now + window, wait) if r.id not in self.finished
             ]
-            active_ids = {r.id for r in self.active.values()}
-            runs = [r for r in runs if r.id not in active_ids]
+            mine = self.held()
+            held_ids = {r.id for r in mine}
+            runs = [r for r in runs if r.id not in held_ids]
             # Fresh orbital elements move a pass by a few seconds, which gives
             # it a new id: the same pass must not run (or be skipped) twice.
-            done = [*self.active.values(), *self.finished.values()]
+            done = [*mine, *self.finished.values()]
             runs = [r for r in runs if not any(_same_run(r, d) for d in done)]
-            accepted: list[Run] = list(self.active.values())
+            accepted: list[Run] = list(mine)
             free = [r for r in runs if r.worth is None or r.picked]
             free.sort(key=lambda r: (-r.priority, r.start, r.schedule))
             tuned = [r for r in runs if r.worth is not None and not r.picked]
@@ -629,7 +685,7 @@ class Scheduler:
                 self._choose([r for r in tuned if r.priority == level], accepted)
             if not everything:
                 tuned = [r for r in tuned if r.status in ("planned", "retrying")]
-            shown = [*free, *tuned, *self.active.values()]
+            shown = [*free, *tuned, *mine]
             return sorted(shown, key=lambda r: (r.start, r.schedule))
 
     def _settle(self, r: Run, accepted: list[Run]) -> None:
@@ -648,12 +704,17 @@ class Scheduler:
             if retry is not None:
                 r.status, r.reason = "retrying", retry[0].reason
             return
-        r.status = "skipped"
-        if clash.status == "running":
-            why = "is running"
+        r.status, r.lost_to = "skipped", clash.id
+        if clash.booking:
+            r.rule = "booked"
+            r.reason = f"{r.device} is booked" + (f" ({clash.note})" if clash.note else "")
+            return
+        if clash.began:
+            r.rule, why = "running", "is running"
         elif clash.picked:
-            why = "chosen by hand"
+            r.rule, why = "picked", "chosen by hand"
         else:
+            r.rule = "priority" if clash.priority != r.priority else "first"
             why = f"priority {clash.priority}"
         r.reason = f"overlaps {clash.schedule} on {r.device} ({why})"
 
@@ -697,16 +758,57 @@ class Scheduler:
         return satcatalog.tuning(sat, run.start, s.span if s else None) if sat else None
 
     # -- running ---------------------------------------------------------
+    def held(self) -> list[Run]:
+        """Runs that have a radio: on the air, or between two tries."""
+        # Copied in one step: `holds` comes here from other threads, without the lock.
+        again = list(self.retrying.values())
+        return [*list(self.active.values()), *(r for r, _ in again if r.began)]
+
+    def holds(self, device: str) -> Run | None:
+        """The run that has this radio now. Takes no lock: the manager asks under its own."""
+        run = self._starting
+        if run is not None and run.device == device:
+            return run
+        run = self.active.get(device)
+        if run is not None:
+            job = self.manager.supervisor.get(run.station)
+            # A recording that is complete has nothing left to lose.
+            return None if job is not None and job.state in ("finished", "stopped") else run
+        return next((r for r in self.held() if r.device == device), None)
+
     def _current_station(self, device: str) -> str | None:
         key = self.manager.device_key(device)
         jobs = self.manager.supervisor.active_on(key)
         return jobs[0].name if jobs else None
 
+    def _in_its_way(self, run: Run, current: str | None) -> str | None:
+        """What a schedule with `preempt: false` waits for."""
+        s = self.by_name.get(run.schedule)
+        if s is None or s.preempt or run.manual or current in (None, run.station):
+            return None
+        boot = self.manager.config.autostart_station(run.device)
+        return None if boot is not None and boot.name == current else current
+
     def _begin(self, run: Run, now: datetime) -> None:
-        st = self.manager.config.stations[run.station]
+        self._starting = run  # what has to make room must not come back on top of it
+        try:
+            self._start(run, now)
+        finally:
+            self._starting = None
+
+    def _start(self, run: Run, now: datetime) -> None:
+        st = self.manager.config.stations.get(run.station)
+        previous: str | None = None
+        if run.began is None and (first := self.retrying.get(run.id)) is not None:
+            run.previous, run.was_free = first[0].previous, first[0].was_free
+        before = run.previous
         try:
             kw: dict[str, Any] = {}
-            if st.run == "recorder" or (st.run == "sdrdsp" and st.extra.get("command") == "record"):
+            if st is None:
+                pass  # booked for a program outside: only keep the radio
+            elif st.run == "recorder" or (
+                st.run == "sdrdsp" and st.extra.get("command") == "record"
+            ):
                 run.label = run.file_label()
                 seconds = max(1, int((run.end - now).total_seconds()))
                 kw = {"label": run.label, "extra": {"seconds": seconds}}
@@ -717,13 +819,23 @@ class Scheduler:
                     run.freq = tuned.freq
                     kw["freq"] = round(tuned.freq)
                     kw["extra"]["channel"] = tuned.channel
-            with automation_session(self.manager) as tx:
+            who = ("booking", run.note or "") if run.booking else ("schedule", run.schedule)
+            with automation_session(self.manager) as tx, origin.by(*who):
                 if tx is not None:
-                    raise ScheduleError("TX guard active")
+                    raise ScheduleError("TX guard active: waits for the end of the transmission")
+                run.was_free = run.was_free or run.device in self.manager.freed
                 previous = self._current_station(run.device)
-                self.manager.start_station(run.station, **kw)
+                if other := self._in_its_way(run, previous):
+                    raise ScheduleError(f"{run.device} runs {other}, and preempt is false")
+                if st is None:
+                    self.manager.lend(run.device, run.station)
+                else:
+                    self.manager.start_station(run.station, **kw)
         except Exception as exc:
             run.reason = str(exc)
+            stopped = previous not in (None, run.station) and self._idle(run.device)
+            if run.began is None and stopped and run.previous == before:
+                run.previous = previous  # it gets the radio back
             if not run.manual and run.end - now > self.start_retry:
                 again = run.id in self.retrying
                 run.status = "retrying"
@@ -735,46 +847,178 @@ class Scheduler:
                         f"trying again every {secs:g} s until {run.end:%H:%M}"
                     )
                 return
+            if run.began:  # its last try
+                self._finish(run, now, run.reason)
+                return
             run.status = "failed"
             self.retrying.pop(run.id, None)
             self.finished[run.id] = run
             self._note(f"{run.schedule}: could not start {run.station}: {exc}")
+            self._put_back(run)
             return
         if self.retrying.pop(run.id, None) is not None:
             self._note(f"{run.schedule}: {run.station} started on a later try")
-        run.status = "running"
-        run.previous = previous if previous != run.station else None
+        run.status, run.reason = "running", None
+        if run.began is None:  # a later try knows nothing of what ran before
+            run.began = now
+            run.was_on = previous == run.station
+            if run.was_on:
+                run.previous = None
+            elif run.previous == before:  # else a tool handed it over just now (put_back)
+                run.previous = previous or before
         self.active[run.device] = run
         what = f" for {run.satellite} (max {run.max_elevation}°)" if run.satellite else ""
         pre = f", preempting {previous}" if run.previous else ""
         self._note(f"{run.schedule}: started {run.station} on {run.device}{what}{pre}")
 
-    def _finish(self, run: Run, status: str = "done") -> None:
+    def cut(self, run: Run, now: datetime, why: str, back: bool = True) -> None:
+        """End a run before its time. Without `back` the radio is for whoever asked."""
+        if run.began is not None:
+            minutes = max(0, round((now - run.began).total_seconds() / 60))
+            why = f"cut short after {minutes} min: {why}"
+        self._finish(run, now, why, back)
+
+    def _finish(
+        self, run: Run, now: datetime, reason: str | None = None, back: bool = True
+    ) -> None:
+        """End a run and give its radio back. `reason`: why it did not do its work."""
+        m = self.manager
         self.active.pop(run.device, None)
-        run.status = status
-        if (failure := self.manager.timed_failure(run.station)) is not None:
-            run.status, run.reason = "failed", failure
+        self.retrying.pop(run.id, None)
+        cut = self._taken(run)
+        if cut and run.began:
+            minutes = max(0, round((now - run.began).total_seconds() / 60))
+            reason = f"cut short after {minutes} min: {cut}"
+        elif reason is None:
+            reason = m.timed_failure(run.station)
+        run.status, run.reason = ("failed", reason) if reason else ("done", None)
         self.finished[run.id] = run
-        result = self.manager.finish_timed(run.station, run.device, run.previous)
+        if cut:
+            result = reason
+        elif not back:
+            m.stop_station(run.station)
+            result = reason
+        elif run.was_on and m.timed_failure(run.station) is None:
+            result = f"done, {run.station} goes on as before"
+        else:
+            with origin.by("booking" if run.booking else "schedule", run.note or run.schedule):
+                result = m.finish_timed(run.station, run.device, run.previous)
+            if run.was_free and self._idle(run.device):
+                m.freed.add(run.device)
+        if run.booking and run.station not in m.config.stations:
+            m.quick.pop(run.station, None)
         self._note(f"{run.schedule}: {result}")
-        self.manager.emit("run_finished", run=run)
+        m.emit("run_finished", run=run)
+
+    def _put_back(self, run: Run) -> None:
+        """Start again what a run stopped that never began itself."""
+        m = self.manager
+        with automation_session(m) as tx, origin.by("back", run.schedule):
+            if not run.previous or run.previous in m.stopped or not self._idle(run.device):
+                return
+            if tx is not None:
+                tx.expired[run.station] = run.previous
+                return
+            try:
+                m.give_back(run.previous)
+            except Exception as exc:
+                self._note(f"{run.schedule}: could not start {run.previous} again: {exc}")
+
+    def _idle(self, device: str) -> bool:
+        try:
+            return self._current_station(device) is None
+        except Exception:  # unplugged: nothing runs on it
+            return True
+
+    def _taken(self, run: Run) -> str | None:
+        """Who ended a run before its time, or None. During a transmission nobody did."""
+        m = self.manager
+        with automation_session(m) as tx, m._lock:  # not in the middle of a start or stop
+            if tx is not None:
+                return None
+            job = m.supervisor.get(run.station)
+            if job is None or job.state not in ("stopped", "failed"):
+                return None
+            others = [j.name for j in m.supervisor.active_on(job.device) if j.name != run.station]
+            if others:
+                who = m.started_by.get(others[0])
+                by = f" by {who.text()}" if who is not None and who.text() else ""
+                return f"{others[0]} was started on {run.device}{by}"
+            if run.device in m.freed:
+                return f"{run.device} was freed"
+            return f"{run.station} was stopped by hand" if run.station in m.stopped else None
+
+    def _look_after(self, run: Run, now: datetime) -> None:
+        """A run whose station is gone: say who took its radio, or try again."""
+        with automation_session(self.manager) as tx:
+            if tx is not None:
+                return  # paused: the guard starts it again
+            if self._taken(run):
+                self._finish(run, now)
+                return
+            job = self.manager.supervisor.get(run.station)
+            if job is None or job.state != "failed":
+                return
+            if job.missing:
+                self._finish(run, now, f"{job.missing} is not installed")
+                return
+            said = f": {tail}" if (tail := (list(job.log) or [""])[-1].strip()) else ""
+            why = f"{run.station} ended{said}"
+            if run.tries >= MAX_TRIES:
+                self._finish(run, now, f"gave up after {run.tries} more tries: {why}")
+            elif run.end - now > self.start_retry:
+                if not run.tries:  # one log line, not one per try
+                    secs = self.start_retry.total_seconds()
+                    self._note(f"{run.schedule}: {why}; trying again every {secs:g} s")
+                run.status, run.reason = "retrying", why
+                self.retrying[run.id] = (run, now + self.start_retry)
+                self.active.pop(run.device, None)  # after that: `holds` takes no lock
+
+    def _again(self, run: Run, now: datetime) -> None:
+        """Start the station of a run that has begun once more, if nobody took the radio."""
+        with automation_session(self.manager) as tx:
+            if tx is not None:
+                run.reason = "waits for the end of a transmission"
+                self.retrying[run.id] = (run, now + self.start_retry)
+            elif self._taken(run):
+                self._finish(run, now)
+            else:
+                run.tries += 1
+                self._begin(run, now)
+
+    def hand_over(self, device: str, station: str, previous: str | None) -> bool:
+        """Something else that borrowed a radio (a rule) ends while a run has it: the
+        run gives the radio back to what ran before both."""
+        with self._lock:
+            run = next((r for r in self.held() if r.device == device), None)
+            if run is None or run.previous != station:
+                return False
+            run.previous = previous
+            return True
 
     def tick(self, now: datetime | None = None) -> None:
         now = now or self.now()
         self.orbits()  # any network fetch happens here, outside the lock
         with self._lock:
-            for run in list(self.active.values()):
+            for run in self.held():
                 if run.end <= now:
-                    self._finish(run)
+                    self._finish(run, now)
+                elif run.id not in self.retrying:
+                    self._look_after(run, now)
+                elif self._due(run) <= now:
+                    self._again(run, now)
             if self.manager is None:
                 return
             # Runs still failing to start when their window closes failed.
             for rid, (run, _) in list(self.retrying.items()):
-                if run.end - now <= self.start_retry:
+                if run.end - now <= self.start_retry and run.began:
+                    self._finish(run, now)
+                elif run.end - now <= self.start_retry:
                     del self.retrying[rid]
                     run.status = "failed"
                     self.finished[rid] = run
                     self._note(f"{run.schedule}: gave up starting {run.station}: {run.reason}")
+                    self._put_back(run)
             for run in self.plan(now):
                 if run.status == "skipped" and run.start <= now:
                     if run.id not in self.finished:
@@ -798,9 +1042,9 @@ class Scheduler:
             raise KeyError(name)
         now = now or self.now()
         with self._lock:
-            busy = self.active.get(s.device)
+            busy = next((r for r in self.held() if r.device == s.device), None)
             if busy is not None:
-                raise ScheduleError(f"{s.device} is busy with schedule {busy.schedule}")
+                raise ScheduleError(f"{s.device} is busy with {busy.title}")
             run = Run(
                 s.name,
                 s.station,
@@ -818,6 +1062,11 @@ class Scheduler:
                 best = max(up, key=lambda r: r.worth or 0)
                 run.satellite, run.max_elevation = best.satellite, best.max_elevation
                 run.worth, run.end = max(best.worth or 0, 0), best.end
+            run.end = min(
+                [run.end, *(b.start for b in self.booked() if b.device == s.device and b.end > now)]
+            )
+            if run.end <= now:
+                raise ScheduleError(f"{s.device} is booked now")
             self._begin(run, now)
             if run.status == "failed":
                 raise ScheduleError(run.reason or "failed")
@@ -881,11 +1130,20 @@ class SchedulerExtension(Extension):
 
     def attach(self, manager: Any) -> None:
         manager.subscribe("reloaded", self._reloaded)
+        manager.subscribe("started", self._changed)
+        manager.subscribe("stopped", self._changed)
         # Automation (autopilot.py) leaves radios with a run in progress alone.
         manager.scheduler = self.scheduler
         checks = getattr(manager, "health_checks", None)
         if checks is not None:
             checks.append(self.scheduler.health)
+
+    def _changed(self, station: str, job: Any = None) -> None:
+        # Comes under the manager's lock, so the loop does the work.
+        st = self.scheduler.manager.station(station)
+        device = st.device if st is not None else None  # a freed radio's quick station is gone
+        if any(station == r.station or device == r.device for r in self.scheduler.held()):
+            self.scheduler._wake.set()
 
     def _reloaded(self, config: Any) -> None:
         # Station edits from the dashboard: schedules stay, the stations they
@@ -901,9 +1159,11 @@ class SchedulerExtension(Extension):
 
         def loop() -> None:
             while True:
+                sch._wake.clear()
                 with contextlib.suppress(Exception):
                     sch.tick()
-                if sch._stop.wait(sch.interval):
+                sch._wake.wait(sch.interval)
+                if sch._stop.is_set():
                     return
 
         sch._thread = threading.Thread(target=loop, name="scheduler", daemon=True)
@@ -911,6 +1171,7 @@ class SchedulerExtension(Extension):
 
     def stop(self) -> None:
         self.scheduler._stop.set()
+        self.scheduler._wake.set()
         if self.scheduler._thread:
             self.scheduler._thread.join(5)
 

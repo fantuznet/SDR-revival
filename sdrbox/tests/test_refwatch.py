@@ -32,7 +32,7 @@ from sdrbox.supervisor import Job, Supervisor
 from sdrbox.txguard import GuardConfig, TxGuard
 from sdrbox.web import create_app
 
-from sdrbox import bodnar, health, oscompat, usbport
+from sdrbox import bodnar, health, origin, oscompat, usbport
 from sdrbox import config as cfg
 
 pytestmark = pytest.mark.skipif(oscompat.WINDOWS, reason="Linux only: other systems do not ask")
@@ -351,7 +351,9 @@ def test_a_planned_pass_is_named_and_warned_of(box):
 
     at = box.clock.t + 3 * 3600
     runs = [run(box.clock.t + 600, "hackrf"), run(at), run(at + 6000)]
-    box.m.scheduler = SimpleNamespace(upcoming=lambda hours: {"runs": runs}, active={})
+    box.m.scheduler = SimpleNamespace(
+        upcoming=lambda hours: {"runs": runs}, held=list, holds=lambda device: None
+    )
     assert box.w.next_pass("airspy") == ("METEOR-M2 4", at)
     box.lose_10_mhz()
     box.go(20)
@@ -851,3 +853,51 @@ def test_the_reset_ioctl(tmp_path):
     assert "cannot open" in usbport.reset(tmp_path / "gone")
     with pytest.raises(ValueError):
         usbport.node("../1", "2")
+
+
+# -- a radio that was away when a station should have got it back ----------------------
+
+
+def lent(box, station="band-2m"):
+    """Another station has the Airspy for a while; the radio is unplugged meanwhile."""
+    box.m.start_station("sonde")
+    assert box.m.supervisor.get(station).state == "stopped"
+    box.bus.unplug("airspy")
+    box.fail("sonde", "no samples from the radio")
+    box.m.refresh()
+
+
+def runs(box, station="band-2m"):
+    job = box.m.supervisor.get(station)
+    return job is not None and job.state == "held"
+
+
+def test_after_a_planned_run_the_station_comes_back_with_the_radio(box):
+    lent(box)
+    said = box.m.finish_timed("sonde", "airspy", "band-2m")
+    assert "failed with exit code" in said and "band-2m waits for airspy" in said
+    assert box.m.owed == {"band-2m"} and not runs(box)
+    box.go(120)
+    assert "band-2m" in box.pilot.recovering and not runs(box)
+    box.bus.plug("airspy", AIRSPY, "1-4")
+    box.go(40)
+    assert runs(box) and box.m.owed == set()
+
+
+@pytest.mark.parametrize("who", ["stop", "free", "start"])
+def test_a_person_who_decided_otherwise_is_not_overruled(box, who):
+    lent(box)
+    box.m.finish_timed("sonde", "airspy", "band-2m")
+    if who == "stop":
+        box.m.stop_station("band-2m")
+    box.bus.plug("airspy", AIRSPY, "1-4")
+    box.m.refresh()
+    if who == "free":
+        box.m.free_device("airspy")
+    if who == "start":
+        with origin.by("person"):
+            box.m.start_station("sonde")
+        box.m.supervisor.stop("sonde")
+    assert box.m.owed == set()
+    box.go(120)
+    assert not runs(box)

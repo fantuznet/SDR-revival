@@ -186,7 +186,8 @@ class PowerExtension(Extension):
                     return cycled
                 result = self.cycle(name, reason=f"auto: {reason}")
             cycled.append(name)
-            if result["ok"] and restart:
+            # A planned run starts its station again itself (scheduler.py).
+            if result["ok"] and restart and self.manager.planned(name) is None:
                 if self._stop.wait(self.settle):
                     return cycled
                 with automation_session(self.manager) as tx:
