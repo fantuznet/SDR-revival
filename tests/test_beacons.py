@@ -1,6 +1,7 @@
 """The NCDXF/IARU schedule against the times that NCDXF publishes."""
 
 import json
+import re
 
 import pytest
 
@@ -56,6 +57,23 @@ def test_command(capsys, monkeypatch):
     cli.main()
     v = json.loads(capsys.readouterr().out)
     assert [n["call"] for n in v["now"]] == ["4U1UN", "YV5B", "OA4B", "LU4AA", "CS3B"]
+
+
+def test_units_and_locator(capsys, monkeypatch):
+    argv = ["sdrdsp", "beacons", "--locator", "JN36", "--at", "2026-12-26T12:00:05Z"]
+
+    def said(*more):
+        monkeypatch.setattr("sys.argv", [*argv, *more])
+        cli.main()
+        return capsys.readouterr().out
+
+    km, miles = said("--units", "km"), said("--units", "miles")
+    assert " km " in km and " mi " not in km and " mi " in miles and " km " not in miles
+    far = [int(re.search(r"(\d+) (?:km|mi) ", text)[1]) for text in (km, miles)]
+    assert far[1] == pytest.approx(far[0] / 1.609344, abs=1)
+    monkeypatch.setattr("sdrdsp.site.units", lambda: "miles")  # what the stations file says
+    assert said() == miles
+    assert said("--json") == said("--json", "--units", "km")  # data stay in km
 
 
 def test_command_without_a_position(capsys, monkeypatch):

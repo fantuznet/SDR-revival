@@ -534,6 +534,17 @@ def test_a_mini_rate_gives_an_airspy_the_minis_rates():
     assert entry["profiles"]["2m"]["samp_rate"] == 3_000_000
 
 
+@pytest.mark.parametrize("rate, want", [(None, 10e6), ("2.5M", 2.5e6), ("6M", 6e6)])
+def test_one_rate_for_every_band_of_an_airspy(rate, want):
+    # OpenWebRX+ loses an Airspy for 6 seconds at each change of rate (issue 115).
+    more = {"rate": rate} if rate else {}
+    entry, _ = rendered("airspy", ["all"], one_rate=True, **more)
+    assert len(entry["profiles"]) > 10
+    assert {p["samp_rate"] for p in entry["profiles"].values()} == {want}
+    entry, _ = rendered("airspy", ["all"], **more)
+    assert len({p["samp_rate"] for p in entry["profiles"].values()}) == (1 if want == 2.5e6 else 2)
+
+
 def test_one_purpose_bands_open_with_their_decoder_on():
     got = {p: ow.CATALOGUE[p].start_mod for p in ("aprs", "adsb", "dab", "acars")}
     assert got == {"aprs": "packet", "adsb": "adsb", "dab": "dab", "acars": "acars"}

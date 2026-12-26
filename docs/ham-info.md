@@ -171,7 +171,9 @@ IARU Region 1 lists are under **References**.
 ```sh
 sdrdsp beacons                                # who sends now, seen from the station
 sdrdsp beacons --all                          # and the whole list with start times
-sdrdsp beacons --lat 46.5 --lon 7.0 --json    # as JSON
+sdrdsp beacons --locator JN36                 # seen from another place
+sdrdsp beacons --units miles                  # distances in miles
+sdrdsp beacons --lat 46.5 --lon 7.0 --json    # as JSON, always in km
 sdrdsp beacons --at 2026-12-26T12:00:00Z      # at another time
 ```
 
@@ -208,7 +210,7 @@ sdrdsp spacewx --force                       # fetch every source now
 sdrdsp spacewx --observatory NGK             # another magnetometer than the nearest
 ```
 
-The position comes from `--lat`/`--lon`, `$SDRBOX_LAT`/`$SDRBOX_LON`, the
+The position comes from `--lat`/`--lon` or `--locator`, `$SDRBOX_LAT`/`$SDRBOX_LON`, the
 position set in the dashboard, or `location:` in `/etc/sdrbox/stations.yaml`.
 Without a location the dashboard uses the project's made-up example point and
 says so: the indices are global, but the sun times, band outlook, weather and
@@ -218,7 +220,8 @@ magnetic field then are not yours.
 
 **Change position…** at the top of the panel takes latitude and longitude, a
 Maidenhead locator (`JN36dm`) or the browser's own position, and an optional
-height. No special option is needed:
+height in m. The locator field shows the square of the coordinates you type.
+No special option is needed:
 
 - Without `--allow-edit`, sdrbox saves the position in its own file,
   `/var/lib/sdrbox/location.yaml`. That file wins over `location:` in the

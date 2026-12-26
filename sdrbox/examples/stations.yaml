@@ -65,6 +65,8 @@ stations:
   # broadcast, aviation, marine, pmr, ism, satellite, utility) or all. Groups
   # and all keep only the bands the radio really reaches (`sdrbox openwebrx
   # bands DEVICE` lists them); HF needs an upconverter declared on the device.
+  # one_rate: true keeps an Airspy at one sample rate: no 6 second gap between
+  # bands, but a coarser waterfall on narrow ones (docs/openwebrx-devices.md).
   airband: {device: nesdr, run: openwebrx, profiles: [airband], autostart: false}
   wide:    {device: airspy, run: openwebrx, profiles: [all]}
   vhf-uhf: {device: bladerf, run: openwebrx, profiles: [ham, satellite]}
@@ -117,6 +119,9 @@ regions: [CH, FR]
 # Abroad the call gets the country's prefix by itself (F/HB9XYZ); in the USA add
 # the district: abroad_as: W6 (docs/countries.md).
 # licence: {country: CH, callsign: HB9XYZ}
+# Distances in km (and m) or miles (and ft). Without this line the licence
+# country decides: miles for the USA and Great Britain, km for all others.
+# units: miles
 
 # Radios that a transmission nearby could hurt are paused while sdrdsp
 # tx-test runs (sdrbox asks nothing of you; see docs/rf-frontend.md).
@@ -181,7 +186,8 @@ rules:
 # skipped and shown with the reason.
 schedules:
   # Meteor-M N2-3 and N2-4 send LRPT on 137.9 MHz; record each pass that
-  # climbs above 20° with the Airspy, then decode it with SatDump.
+  # climbs above 20° with the Airspy. SatDump then decodes it, if it is
+  # installed (docs/satellite-pictures.md; decode: false only records).
   # (NOAA 15/18/19 APT ended in 2025 when NOAA switched them off.)
   meteor-passes:
     station: meteor

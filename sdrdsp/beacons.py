@@ -22,7 +22,9 @@ import math
 import time
 from datetime import UTC, datetime
 
+from . import site
 from .aprsparse import maidenhead
+from .units import distance
 
 BANDS = (14_100_000, 18_110_000, 21_150_000, 24_930_000, 28_200_000)
 SLOT_S = 10
@@ -93,12 +95,15 @@ def view(home: tuple[float, float] | None, now: float) -> dict:
     }
 
 
-def _way(row: dict) -> str:
-    way = f"{row['km']:6d} km {row['bearing']:4d}°" if "km" in row else ""
+def _way(row: dict, units: str) -> str:
+    way = ""
+    if "km" in row:
+        far, unit = distance(row["km"], units)
+        way = f"{far:6.0f} {unit} {row['bearing']:4d}°"
     return way + ("  reported off the air" if row["off"] else "")
 
 
-def text_report(v: dict, now: float, everything: bool = False) -> str:
+def text_report(v: dict, now: float, everything: bool = False, units: str = "km") -> str:
     rows = {r["call"]: r for r in v["beacons"]}
     order = list(rows)
     when = datetime.fromtimestamp(now, UTC).strftime("%Y-%m-%d %H:%M:%S")
@@ -107,12 +112,13 @@ def text_report(v: dict, now: float, everything: bool = False) -> str:
         after = order[(order.index(n["call"]) + 1) % len(order)]
         lines.append(
             f"  {n['freq'] / 1e6:6.3f} MHz  {n['call']:6}  {rows[n['call']]['place']:30}"
-            f" {_way(rows[n['call']])}  (next in {n['left_s']:.0f} s: {after})"
+            f" {_way(rows[n['call']], units)}  (next in {n['left_s']:.0f} s: {after})"
         )
     if everything:
         lines.append("")
         lines += [
-            f"  {i * SLOT_S // 60}:{i * SLOT_S % 60:02d}  {r['call']:6}  {r['place']:30} {_way(r)}"
+            f"  {i * SLOT_S // 60}:{i * SLOT_S % 60:02d}  {r['call']:6}  {r['place']:30}"
+            f" {_way(r, units)}"
             for i, r in enumerate(v["beacons"])
         ]
         lines.append("  (minute and second of each three minutes on 14.100 MHz)")
@@ -131,8 +137,8 @@ def add_parser(sub) -> None:
         description=__doc__,
         formatter_class=__import__("argparse").RawDescriptionHelpFormatter,
     )
-    p.add_argument("--lat", type=float, help="latitude (default: station location)")
-    p.add_argument("--lon", type=float, help="longitude (default: station location)")
+    site.add_arguments(p)
+    site.add_units(p)
     p.add_argument("--at", type=_time, help="a UTC time instead of now (2026-12-26T12:00:00Z)")
     p.add_argument("--all", action="store_true", help="list all 18 beacons too")
     p.add_argument("--json", action="store_true", help="print everything as JSON")
@@ -140,15 +146,14 @@ def add_parser(sub) -> None:
 
 
 def run_cli(args) -> int:
-    from . import site
-
     now = time.time() if args.at is None else args.at
     try:
         home = site.resolve(args.lat, args.lon)
     except SystemExit:  # no position: the schedule is the same everywhere
         home = None
     v = view(home, now)
-    print(
-        json.dumps(v, indent=2, ensure_ascii=False) if args.json else text_report(v, now, args.all)
-    )
+    if args.json:
+        print(json.dumps(v, indent=2, ensure_ascii=False))
+    else:
+        print(text_report(v, now, args.all, args.units or site.units()))
     return 0

@@ -26,7 +26,7 @@ def test_the_rules_here_and_across_the_border(page, server):  # noqa: F811
     with standing(server, {"lat": 46.204, "lon": 6.143}):
         page.goto(server["url"] + "/ham")
         here = page.locator("#cr-here")
-        expect(here).to_contain_text("Switzerland · licence CH-HB9", timeout=20000)
+        expect(here).to_contain_text("Switzerland, JN36be · licence CH-HB9", timeout=20000)
         expect(here).to_contain_text("on the air as HB9GUS")
         expect(page.locator("#cr-there")).to_contain_text("France starts")
         expect(page.locator("#cr-there")).to_contain_text("There you are F/HB9GUS")
@@ -44,6 +44,43 @@ def test_the_rules_here_and_across_the_border(page, server):  # noqa: F811
         page.get_by_text("Unattended stations, sources").click()
         expect(page.locator("#cr-unattended")).to_contain_text("OFCOM")
         assert page.locator("#cr-sources a[href^=https]").count() > 2
+
+
+def test_calling_and_emergency_frequencies(page, server):  # noqa: F811
+    log_in(page)
+    with standing(server, {"lat": 46.204, "lon": 6.143}):
+        page.goto(server["url"] + "/ham")
+        table = page.locator("#cr-ch-table")
+        expect(page.locator("#cr-ch-where")).to_contain_text("in Switzerland", timeout=20000)
+        rows = table.locator("tr")
+        expect(rows.filter(has_text="29.600")).to_contain_text("145.500 · 433.500")
+        expect(rows.filter(has_text="National emergency traffic FM")).to_have_count(2)  # FR too
+        expect(table).to_contain_text("Other services: listen only, never transmit")
+        expect(rows.filter(has_text="rescue services")).to_contain_text("161.300")
+        expect(page.locator("#cr-ch-listen")).to_contain_text("Aeronautical radio")
+        # It follows the country that is compared: France first, then the USA.
+        expect(table).to_contain_text("in France only")
+        expect(table).to_contain_text("145.4625")
+        page.select_option("#cr-to", "US")
+        expect(table).to_contain_text("in United States only", timeout=20000)
+        expect(table).to_contain_text("146.520")
+        expect(table).not_to_contain_text("145.4625")
+        page.get_by_text("Unattended stations, sources").click()
+        assert page.locator("#cr-sources a[href*='iaru-r1.org']").count()
+        # A click opens the RF map there; it tunes nothing.
+        table.get_by_role("link", name="161.300", exact=True).click()
+        page.wait_for_url("**/spectrum?rx_hz=161300000#p-rf-map")
+        expect(page.locator("#rm-freq")).to_have_value("161.3M", timeout=20000)
+
+
+def test_frequencies_on_a_phone(server):  # noqa: F811
+    with standing(server, ANNEMASSE), browser_page(server, PHONE) as pg:
+        log_in(pg)
+        go(pg, "ham")
+        expect(pg.locator("#cr-ch-where")).to_contain_text("in France", timeout=20000)
+        expect(pg.locator("#cr-ch-listen")).to_contain_text("ask the regulator")
+        pg.locator("#cr-channels").scroll_into_view_if_needed()
+        no_sideways_scroll(pg)
 
 
 def test_abroad_on_a_phone_and_on_the_transmit_page(server):  # noqa: F811

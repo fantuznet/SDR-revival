@@ -226,6 +226,8 @@ sdr-record airspy 137.9M 2.5M 900 15 meteor-pass
 
 Each recording is a SigMF pair (`.sigmf-data` + `.sigmf-meta` with frequency,
 rate, time and device), readable by SatDump, Inspectrum, GNU Radio and Python.
+`python3 -m sdrdsp reduce` cuts one channel out of it into a smaller recording
+([satellite-pictures.md](satellite-pictures.md#by-hand)).
 
 | Device and rate | Sample format | Disk per hour |
 | --- | --- | --- |

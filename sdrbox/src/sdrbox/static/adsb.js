@@ -4,7 +4,7 @@
 // per direction (coverage of each antenna) and signal against the others
 // on the same aircraft (sensitivity). Data: GET /api/adsb/compare (adsb.py).
 (() => {
-  const {esc, api} = sdrbox;
+  const {esc, api, units} = sdrbox;
   const patch = (el, html) => (sdrbox.patch ? sdrbox.patch(el, html) : (el.innerHTML = html));
   const box = document.createElement("div");
   box.innerHTML = `<style>
@@ -41,6 +41,7 @@
   let last = 0, rep = null, live = new Set();
   const LIVE = ["running", "starting", "restarting"];
 
+  const far = (km) => (km == null ? "–" : units.num(km, 0));
   const fmt = (v, d = 0) => (v === null || v === undefined ? "–" : Number(v).toFixed(d));
   const pct = (v) => `${Math.round((v || 0) * 100)}%`;
 
@@ -48,19 +49,21 @@
     const rows = rep.receivers;
     const R = 150;
     const all = [...rows.flatMap((r) => r.sectors_km), ...rep.merged.sectors_km];
-    const top = Math.max(50, ...all);
+    const {name: unit, km: unitKm} = units.far;
+    const top = Math.max(50, ...all) / unitKm;
     const step = top > 300 ? 100 : top > 120 ? 50 : 25;
     const scaleMax = Math.ceil(top / step) * step;
-    const k = R / scaleMax;
+    const k = R / scaleMax / unitKm;
     const deg = rep.sector_deg;
     const pt = (i, km) => {
       const a = ((i + 0.5) * deg - 90) * Math.PI / 180;
       return [Math.cos(a) * km * k, Math.sin(a) * km * k];
     };
     let svg = "", labels = "";
-    for (let r = step; r <= scaleMax; r += step) {
-      svg += `<circle r="${r * k}" fill="none" stroke="var(--line)" stroke-width="1"/>`;
-      labels += `<text x="3" y="${-r * k - 2}">${r} km</text>`;
+    for (let n = step; n <= scaleMax; n += step) {
+      const r = n * R / scaleMax;
+      svg += `<circle r="${r}" fill="none" stroke="var(--line)" stroke-width="1"/>`;
+      labels += `<text x="3" y="${-r - 2}">${n} ${unit}</text>`;
     }
     for (const [lab, x, y] of [["N", 0, -R - 16], ["E", R + 12, 4], ["S", 0, R + 22], ["W", -R - 12, 4]])
       labels += `<text x="${x}" y="${y}" text-anchor="middle">${lab}</text>`;
@@ -75,7 +78,7 @@
       svg += r.sectors_km.map((km, i) => {
         if (!km) return "";
         const [x, y] = pt(i, km);
-        return `<circle class="hit" cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="5" style="color:${c}"><title>${esc(r.name)}: ${km.toFixed(0)} km, bearing ${i * deg}–${(i + 1) * deg}°</title></circle>`;
+        return `<circle class="hit" cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="5" style="color:${c}"><title>${esc(r.name)}: ${units.dist(km, 0)}, bearing ${i * deg}–${(i + 1) * deg}°</title></circle>`;
       }).join("");
     }
     return svg + labels;  // labels last, with a halo, over the lines
@@ -111,7 +114,7 @@
     }
     if (!res.has_location) notes.push(`<div class="muted">No <code>location:</code> in the stations file, so no ranges.</div>`);
     patch($("ab-notes"), notes.join(""));
-    const head = `<tr><th>Receiver</th><th title="Its own Beast port, to look at this radio alone">Port</th><th class="num">msg/s</th><th class="num" title="Heard in the last minute (with a position)">Now</th><th class="num" title="Different aircraft in the window">Seen</th><th class="num" title="Aircraft no other receiver heard">Only here</th><th class="num">Max km</th><th class="num" title="Median signal on the same aircraft, against the other receivers' average">Signal</th></tr>`;
+    const head = `<tr><th>Receiver</th><th title="Its own Beast port, to look at this radio alone">Port</th><th class="num">msg/s</th><th class="num" title="Heard in the last minute (with a position)">Now</th><th class="num" title="Different aircraft in the window">Seen</th><th class="num" title="Aircraft no other receiver heard">Only here</th><th class="num">Max ${units.far.name}</th><th class="num" title="Median signal on the same aircraft, against the other receivers' average">Signal</th></tr>`;
     const rows = res.receivers.map((r) => `<tr>
       <td><span class="key" style="background:${colourOf(res, r.name)}"></span>${esc(r.name)}</td>
       <td class="small">${esc((res.ports || {})[r.name] ?? "")}</td>
@@ -119,11 +122,11 @@
       <td class="num">${r.aircraft} <span class="muted">(${r.positions})</span></td>
       <td class="num">${r.seen} <span class="muted">${res.receivers.length > 1 ? pct(r.share_of_all) : ""}</span></td>
       <td class="num">${res.receivers.length > 1 ? `${r.only} <span class="muted">${pct(r.only_share)}</span>` : "–"}</td>
-      <td class="num">${res.has_location ? fmt(r.max_km) : "–"}</td>
+      <td class="num">${res.has_location ? far(r.max_km) : "–"}</td>
       <td class="num" title="${r.signal_n} comparisons on shared aircraft">${r.signal_db === null ? "–" : `${r.signal_db > 0 ? "+" : ""}${fmt(r.signal_db, 1)} dB`}</td></tr>`).join("");
     const m = res.merged;
     const merged = res.receivers.length > 1 ? `<tr><td><b>All merged</b></td><td class="small">${esc(hub.beast_port ?? "")}</td><td class="num">${fmt(m.msg_rate)}</td><td class="num">${m.aircraft}</td>
-      <td class="num">${m.seen} <span class="muted small" title="Best single receiver">(best ${m.best_single})</span></td><td></td><td class="num">${res.has_location ? fmt(m.max_km) : "–"}</td><td></td></tr>` : "";
+      <td class="num">${m.seen} <span class="muted small" title="Best single receiver">(best ${m.best_single})</span></td><td></td><td class="num">${res.has_location ? far(m.max_km) : "–"}</td><td></td></tr>` : "";
     patch($("ab-table"), res.receivers.length ? head + rows + merged : "");
     const mins = Math.round(res.window_s / 60);
     $("ab-since").textContent = ` window ${mins} min, counting since ${new Date(res.since * 1000).toLocaleTimeString([], {hour: "2-digit", minute: "2-digit"})}`;

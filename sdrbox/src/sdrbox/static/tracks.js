@@ -4,7 +4,7 @@
 // radios (which hears it best), hunter bursts a decoder understood, senders
 // that always show up together. Data: /api/tracks (tracks.py).
 (() => {
-  const {esc, api} = sdrbox;
+  const {esc, api, units} = sdrbox;
   const box = document.createElement("div");
   box.innerHTML = `<h2>Tracks <span class="sub">every sender over time, across radios and decoders</span> <span class="sub muted" id="tk-count"></span></h2>
     <div class="card">
@@ -174,7 +174,7 @@
       `${esc(n)} <span class="muted">${esc([s.device, s.tuned ? (s.tuned / 1e6).toFixed(3) + " MHz" : "", s.decoder].filter(Boolean).join(" · "))}</span>`).join("<br>");
     d.innerHTML = `<h3>${esc(KIND[kind] || kind)} <code>${esc(ident)}</code> <span class="sub">${esc(t.latest.label || "")}</span>
         <button class="small" id="tk-close" style="float:right">Close</button></h3>
-      <div class="small">${t.facts.map(([k, v]) => `<span class="muted">${esc(k)}</span> ${esc(v)}`).join(" · ")}</div>
+      <div class="small">${t.facts.map(([k, v]) => `<span class="muted">${esc(k)}</span> ${esc(units.fact(k, v))}`).join(" · ")}</div>
       <div class="small" style="margin:4px 0">Last from ${esc(t.latest.station)} at ${when(t.latest.time)} · ${path}</div>
       <h3>Heard over the last ${t.step * t.counts.length > 90000 ? "days" : "24 hours"}</h3>${bars(t.counts, t.start, t.step)}
       <h3>Signal level per station</h3>${levels(t.levels, t.level_units, end)}

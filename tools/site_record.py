@@ -52,6 +52,8 @@ TIMED = [
 SLOW = ["/api/map/traffic?window=3600", "/api/fleet"]
 # Asked before the first tick: the trails the live ones above go on from.
 FIRST = ["/api/reception/live?trail=900"]
+# Too large for the recording every page reads: make_site.py writes a file each.
+OWN_FILES = {"/api/reception/land": "reception-land.json"}
 HERE = f"lat={site_day.HOME[0]}&lon={site_day.HOME[1]}"
 ONCE = [
     "/api/auth",
@@ -72,6 +74,7 @@ ONCE = [
     "/api/dmr?hours=24",
     "/api/dmr/files",
     "/api/netwatch?hours=24",
+    "/api/satpictures",
     "/api/fm?hours=24",
     # Tracking
     "/api/adsb/compare",
@@ -360,10 +363,17 @@ def clearest_way(got: dict | None) -> str | None:
     return "/api/reception/path?" + urllib.parse.urlencode(query)
 
 
+def land_around(got: dict | None) -> str:
+    """The land the 3D reception map draws, for the antenna as it stands and
+    the first of its stations (static/reception.js asks exactly this)."""
+    return f"/api/reception/land?height={(got or {}).get('antenna_m') or 5:g}&other=10"
+
+
 def _details(box: Box, once: dict, status: dict, surveys: list[str]) -> Iterator[str]:
     """What opens on a click, for the first few of each list."""
     if way := clearest_way(once.get("/api/reception?days=30")):  # "Show the clearest one"
         yield way
+    yield land_around(once.get("/api/reception?days=30"))
     for sid in surveys:
         yield f"/api/survey/{sid}"
     # Record details and one full waterfall per synthetic recording.

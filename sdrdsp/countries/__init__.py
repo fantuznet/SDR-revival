@@ -4,6 +4,9 @@
 were read; `itu.toml` the bands of the three ITU regions; `borders.json` the
 country outlines (see README.md here for where they come from).
 
+Both kinds of file also name calling and emergency frequencies ([[channel]]):
+those of the region hold in each of its countries, next to the country's own.
+
 A country without a built-in file can be added on the box, in
 /etc/sdrdsp/countries/<cc>.toml ($SDRDSP_COUNTRIES_DIR). Such a file is held to
 the amateur bands of the ITU region the country lies in, speaks for that
@@ -35,6 +38,18 @@ CEPT = ("full", "novice", "none")
 MAX_FILE_BYTES = 256 * 1024
 MAX_LOCAL_FILES = 64
 MAX_ROWS = 256
+MAX_CHANNELS = 128  # [[channel]] tables in a file, and frequencies in one of them
+
+# What a frequency is for. The first two are amateur radio's own; `distress`
+# belongs to other services and lies outside the amateur bands.
+KINDS = ("calling", "emergency", "distress")
+# Hz on either side of the named frequency that belong to its channel. An SSB
+# or data signal lies beside the frequency the dial shows, so its whole width
+# counts on both sides. "any" is the 5 kHz that the IARU Region 3 plan gives
+# its emergency centres.
+REACH = {
+    "cw": 250, "ssb": 2_700, "data": 3_000, "am": 3_000, "fm": 6_250, "dv": 6_250, "any": 5_000,
+}  # fmt: skip
 _CODE = re.compile(r"[A-Z]{2}")
 _CLASS = re.compile(r"[A-Z0-9]{1,16}")
 _PREFIX = re.compile(r"[A-Z0-9]{1,4}")
@@ -105,6 +120,26 @@ class Visitor:
 
 
 @dataclass(frozen=True)
+class Channel:
+    """A calling frequency, an emergency one, or one of another service."""
+
+    freq: int
+    name: str
+    mode: str  # one of REACH
+    kind: str  # one of KINDS
+    source: dict = field(compare=False)  # its title and url
+    read: str = ""  # the day the source was read
+
+    @property
+    def low(self) -> int:
+        return self.freq - REACH[self.mode]
+
+    @property
+    def high(self) -> int:
+        return self.freq + REACH[self.mode]
+
+
+@dataclass(frozen=True)
 class Country:
     code: str
     name: str
@@ -119,6 +154,8 @@ class Country:
     districts: dict[str, str]
     bands: tuple[Band, ...]
     builtin: bool = True
+    channels: tuple[Channel, ...] = ()  # its own; channels_of() adds the region's
+    listening: str = ""  # which of the other services' channels may be listened to
 
     def licence(self, cls: str) -> Licence | None:
         return next((x for x in self.licences if x.id == cls), None)
@@ -223,6 +260,60 @@ def _band(raw: dict, classes: set[str]) -> Band:
     )
 
 
+def _sources(doc: dict) -> dict[str, dict]:
+    """The sources a [[channel]] can name, by their id."""
+    found: dict[str, dict] = {}
+    for raw in _tables(doc, "source", 40):
+        if "id" not in raw:
+            continue
+        key, url = _text(raw, "id", 40), _text(raw, "url", 500)
+        if key in found:
+            raise CountryError(f"[[source]] {key!r} is there twice")
+        found[key] = {"title": _text(raw, "title", 300, url), "url": url}
+    return found
+
+
+def _channels(
+    doc: dict, sources: dict[str, dict], read: str, amateur: Iterable[Segment], own=None
+) -> tuple[Channel, ...]:
+    """The [[channel]] tables of a file. Amateur ones must lie in one of the
+    `own` bands (default: `amateur`), those of other services outside both."""
+    amateur = tuple(amateur)
+    own = amateur if own is None else tuple(own)
+    out: dict[tuple[int, str], Channel] = {}
+    for raw in _tables(doc, "channel", MAX_CHANNELS):
+        name, kind, mode = _text(raw, "name", 120).strip(), raw.get("kind"), raw.get("mode")
+        if not name:
+            raise CountryError("[[channel]] needs a name")
+        if kind not in KINDS:
+            raise CountryError(f"channel {name!r}: kind must be one of {', '.join(KINDS)}")
+        if not isinstance(mode, str) or mode not in REACH:
+            raise CountryError(f"channel {name!r}: mode must be one of {', '.join(REACH)}")
+        source = raw.get("source")
+        if not isinstance(source, str) or source not in sources:
+            raise CountryError(f"channel {name!r}: source must be the id of a [[source]]")
+        freqs = raw.get("freq")
+        freqs = freqs if isinstance(freqs, list) else [freqs]
+        if not 1 <= len(freqs) <= MAX_CHANNELS or any(not isinstance(f, str) for f in freqs):
+            raise CountryError(f'channel {name!r}: freq must be "145.5M", or a list of such texts')
+        for hz in map(_hz, freqs):
+            if kind == "distress":
+                if any(a <= hz <= b for a, b in (*own, *amateur)):
+                    raise CountryError(
+                        f"{fmt_hz(hz)}: distress is for other services, outside the amateur bands "
+                        "(an amateur one is kind emergency)"
+                    )
+            elif not any(a <= hz <= b for a, b in own):
+                raise CountryError(
+                    f"{fmt_hz(hz)}: a{'n' * (kind == 'emergency')} {kind} frequency must lie in an "
+                    "amateur band of this file (one of another service is kind distress)"
+                )
+            if (hz, kind) in out:
+                raise CountryError(f"[[channel]] {fmt_hz(hz)} ({kind}) is there twice")
+            out[hz, kind] = Channel(hz, name, mode, kind, sources[source], read)
+    return tuple(out.values())
+
+
 def parse(doc: dict, *, builtin: bool = True) -> Country:
     """A country from its parsed TOML; CountryError says what is wrong with it."""
     code = doc.get("code")
@@ -306,6 +397,14 @@ def parse(doc: dict, *, builtin: bool = True) -> Country:
         districts={str(k): str(v) for k, v in districts.items()},
         bands=bands,
         builtin=builtin,
+        channels=_channels(
+            doc,
+            _sources(doc),
+            checked.isoformat(),
+            itu_bands(region),
+            [(b.low, b.high) for b in bands],
+        ),
+        listening=_text(doc, "listening", default=""),
     )
 
 
@@ -324,16 +423,44 @@ def _builtin() -> dict[str, Country]:
 
 
 @lru_cache(maxsize=1)
-def _regions() -> dict[int, tuple[str, tuple[Segment, ...]]]:
-    doc = _read(HERE / "itu.toml")["region"]
-    return {
-        int(n): (r["name"], joined((_hz(a), _hz(b)) for a, b in r["bands"])) for n, r in doc.items()
-    }
+def _regions() -> dict[int, tuple[str, tuple[Segment, ...], tuple[Channel, ...]]]:
+    doc = _read(HERE / "itu.toml")
+    sources, read = _sources(doc), doc["checked"].isoformat()
+    out = {}
+    for n, r in doc["region"].items():
+        bands = joined((_hz(a), _hz(b)) for a, b in r["bands"])
+        # Those at the top of the file hold in all three regions.
+        rows = {"channel": [*_tables(doc, "channel", MAX_CHANNELS), *r["channel"]]}
+        out[int(n)] = (r["name"], bands, _channels(rows, sources, read, bands))
+    return out
 
 
 def itu_bands(region: int) -> tuple[Segment, ...]:
     """The amateur bands of an ITU region: the outer fence, not a permission."""
     return _regions()[region][1]
+
+
+def _by_freq(rows: Iterable[Channel]) -> tuple[Channel, ...]:
+    return tuple(sorted(rows, key=lambda r: (r.freq, KINDS.index(r.kind))))
+
+
+def region_channels(region: int) -> tuple[Channel, ...]:
+    """The calling and emergency frequencies that hold in a whole ITU region."""
+    return _by_freq(_regions()[region][2])
+
+
+def channels_of(country: Country) -> tuple[Channel, ...]:
+    """A country's own calling and emergency frequencies, and those of its
+    region. Where both name one, the country's word counts; the amateur ones of
+    the region are left out where the country has no such band."""
+    own = {(r.freq, r.kind) for r in country.channels}
+    region = (
+        r
+        for r in region_channels(country.itu_region)
+        if (r.freq, r.kind) not in own
+        and (r.kind == "distress" or any(b.low <= r.freq <= b.high for b in country.bands))
+    )
+    return _by_freq((*country.channels, *region))
 
 
 def itu_name(region: int) -> str:

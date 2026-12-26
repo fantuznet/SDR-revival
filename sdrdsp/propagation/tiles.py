@@ -1,4 +1,6 @@
-"""Explicit dashboard acquisition of Copernicus GLO-30 for a fixed map area.
+"""Explicit dashboard acquisition of Copernicus terrain for a fixed map area:
+GLO-30 (30 m cells) for a radius up to 50 km, GLO-90 (90 m cells, about an
+eighth of the size) for the country within 200 km that the 3D map draws.
 
 Use the normal DEM reader and its offline search order. Only this module's
 private subdirectory is writable here. The panel also owns a process slot
@@ -21,9 +23,12 @@ import numpy as np
 
 from . import dem, terrain
 
-MAX_TILES = 12
+NEAR_M = 50_000
+WIDE_M = 200_000  # the only larger area, in 90 m cells
+MAX_TILES = {30: 12, 90: 72}
 MAX_BATCH_BYTES = 384 << 20
-CACHE_LIMIT = 1024 << 20
+CACHE_LIMIT = {30: 1024 << 20, 90: 512 << 20}
+TILE_MB = {30: 40, 90: 5}  # what a tile of land is about, to announce a download
 MIN_FREE = 128 << 20
 MAX_ENTRIES = 512
 BATCH_SECONDS = 240
@@ -31,20 +36,27 @@ SOCKET_SECONDS = 20
 CHUNK = 128 << 10
 
 
+def cell_size(radius_m: float) -> int:
+    """The cells (30 or 90 m) an area of this radius is kept in."""
+    return 90 if radius_m == WIDE_M else 30
+
+
 def _area(lat: float, lon: float, radius_m: float) -> list[tuple[int, int]]:
-    if not -90 <= lat <= 90 or not -180 <= lon <= 180 or not 2_000 <= radius_m <= 50_000:
-        raise ValueError("Terrain needs a valid position and a radius of 2 to 50 km.")
+    fits = 2_000 <= radius_m <= NEAR_M or radius_m == WIDE_M
+    if not -90 <= lat <= 90 or not -180 <= lon <= 180 or not fits:
+        raise ValueError("Terrain needs a valid position and a radius of 2 to 50 km, or 200 km.")
     # Cover the map grid and the survey's spherical horizon, including the
     # final 90 m sampling step on its 50 km paths.
-    angular = (radius_m + (90 if radius_m == 50_000 else 0)) / terrain.R_EARTH
+    angular = (radius_m + (90 if radius_m == NEAR_M else 0)) / terrain.R_EARTH
     dlat = math.degrees(angular)
     if abs(lat) + dlat >= 90:
         raise ValueError("Terrain area crosses a pole. Choose a smaller radius.")
     dlon = math.degrees(math.asin(math.sin(angular) / math.cos(math.radians(lat))))
     rows = range(math.floor(lat - dlat), math.floor(lat + dlat) + 1)
     cols = range(math.floor(lon - dlon), math.floor(lon + dlon) + 1)
-    if len(rows) * len(cols) > MAX_TILES:
-        raise ValueError(f"Terrain needs more than {MAX_TILES} tiles. Choose a smaller radius.")
+    most = MAX_TILES[cell_size(radius_m)]
+    if len(rows) * len(cols) > most:
+        raise ValueError(f"Terrain needs more than {most} tiles. Choose a smaller radius.")
     return [(row, (col + 180) % 360 - 180) for row in rows for col in cols]
 
 
@@ -100,14 +112,15 @@ def _open(url):
     return urllib.request.build_opener(_NoRedirect).open(url, timeout=SOCKET_SECONDS)
 
 
-def _validate(path: Path, lat: int, lon: int):
+def _validate(path: Path, lat: int, lon: int, res: int):
     grid = dem.read_geotiff(path)
     rows, cols = grid.data.shape
-    # GLO-30 longitude spacing varies with latitude. Check both extents
-    # and the expected origin, allowing the pixel-as-area half-pixel offset.
+    side = 3600 * 30 // res
+    # The longitude spacing varies with latitude. Check both extents and
+    # the expected origin, allowing the pixel-as-area half-pixel offset.
     if not (
-        rows == 3600
-        and 360 <= cols <= 3600
+        rows == side
+        and side // 10 <= cols <= side
         and math.isclose(grid.dlat * rows, 1.0)
         and math.isclose(grid.dlon * cols, 1.0)
         and abs(grid.lat0 - lat - 1) <= grid.dlat
@@ -118,8 +131,8 @@ def _validate(path: Path, lat: int, lon: int):
         raise ValueError("unexpected Copernicus grid")
 
 
-def _fetch(cache: Path, stage: Path, area, errors: list[str]) -> int:
-    reader = dem.DEM(cache.parent)
+def _fetch(cache: Path, stage: Path, area, res: int, errors: list[str]) -> int:
+    reader = dem.DEM(cache.parent, res=res)
     used, entries = _usage(cache)
     remaining = MAX_BATCH_BYTES
     deadline = time.monotonic() + BATCH_SECONDS
@@ -127,18 +140,18 @@ def _fetch(cache: Path, stage: Path, area, errors: list[str]) -> int:
     for lat, lon in area:
         if reader.path_for(lat, lon):
             continue
-        if entries >= MAX_ENTRIES or used >= CACHE_LIMIT:
+        if entries >= MAX_ENTRIES or used >= CACHE_LIMIT[res]:
             errors.append("Terrain cache full. Remove old dashboard tiles first.")
             break
         if remaining <= 0 or time.monotonic() >= deadline:
             errors.append("Download limit reached. Request the remaining tiles again.")
             break
-        name = dem.copernicus_name(lat, lon)
+        name = dem.copernicus_name(lat, lon, res)
         dest = cache / f"{name}.tif"
         if dest.is_symlink() or dest.exists():
             errors.append(f"{name}: invalid terrain cache entry.")
             continue
-        url = dem.COPERNICUS[30].format(name=name)
+        url = dem.COPERNICUS[res].format(name=name)
         try:
             with _open(url) as response:
                 size = int(response.headers.get("Content-Length", 0))
@@ -147,7 +160,7 @@ def _fetch(cache: Path, stage: Path, area, errors: list[str]) -> int:
                 if size > remaining:
                     errors.append("Download limit reached. Request the remaining tiles again.")
                     break
-                if size + used > CACHE_LIMIT:
+                if size + used > CACHE_LIMIT[res]:
                     errors.append("Terrain cache full. Remove old dashboard tiles first.")
                     break
                 if shutil.disk_usage(cache).free < size + MIN_FREE:
@@ -164,7 +177,7 @@ def _fetch(cache: Path, stage: Path, area, errors: list[str]) -> int:
                         if not block or len(block) > limit:
                             raise ValueError("incomplete tile")
                         out.write(block)
-            _validate(stage, lat, lon)
+            _validate(stage, lat, lon, res)
             stage.replace(dest)
             used += size
             downloaded += 1
@@ -184,13 +197,13 @@ def _fetch(cache: Path, stage: Path, area, errors: list[str]) -> int:
     return downloaded
 
 
-def _status(cache: Path, area) -> dict:
-    reader = dem.DEM(cache.parent)
+def _status(cache: Path, area, res: int) -> dict:
+    reader = dem.DEM(cache.parent, res=res)
     used, _ = _usage(cache)
     tiles = []
     for lat, lon in area:
         path = reader.path_for(lat, lon)
-        name = dem.copernicus_name(lat, lon) + ".tif"
+        name = dem.copernicus_name(lat, lon, res) + ".tif"
         managed = cache / name
         tiles.append(
             {
@@ -201,18 +214,20 @@ def _status(cache: Path, area) -> dict:
         )
     available = sum(t["available"] for t in tiles)
     return {
+        "cell_m": res,
+        "tile_mb": TILE_MB[res],
         "total": len(tiles),
         "available": available,
         "missing": len(tiles) - available,
         "removable": sum(t["managed"] for t in tiles),
         "cache_bytes": used,
-        "cache_limit_bytes": CACHE_LIMIT,
+        "cache_limit_bytes": CACHE_LIMIT[res],
         "tiles": tiles,
     }
 
 
-def _cache(folder) -> Path:
-    cache = Path(folder) / dem.MANAGED
+def _cache(folder, res: int) -> Path:
+    cache = Path(folder) / (dem.MANAGED if res == 30 else dem.MANAGED_WIDE)
     if cache.is_symlink() or (hasattr(cache, "is_junction") and cache.is_junction()):
         raise ValueError("Invalid dashboard terrain cache directory.")
     return cache
@@ -220,26 +235,42 @@ def _cache(folder) -> Path:
 
 def prepare(folder, lat, lon, radius_m, *, fetch=False) -> dict:
     """Report coverage without network access unless explicitly requested."""
-    cache = _cache(folder)
+    res = cell_size(radius_m)
+    cache = _cache(folder, res)
     area = _area(lat, lon, radius_m)
     errors: list[str] = []
     downloaded = 0
     if fetch:
         with _writer(cache) as stage:
-            downloaded = _fetch(cache, stage, area, errors)
-    return {**_status(cache, area), "downloaded": downloaded, "removed": 0, "errors": errors}
+            downloaded = _fetch(cache, stage, area, res, errors)
+    return {**_status(cache, area, res), "downloaded": downloaded, "removed": 0, "errors": errors}
 
 
 def clear(folder, lat, lon, radius_m) -> dict:
     """Remove only dashboard downloads in the selected area. Keep manual files."""
-    cache = _cache(folder)
+    res = cell_size(radius_m)
+    cache = _cache(folder, res)
     area = _area(lat, lon, radius_m)
     removed = 0
     if cache.is_dir():
         with _writer(cache):
             for la, lo in area:
-                tile = cache / (dem.copernicus_name(la, lo) + ".tif")
+                tile = cache / (dem.copernicus_name(la, lo, res) + ".tif")
                 if tile.is_file() and not tile.is_symlink():
                     tile.unlink()
                     removed += 1
-    return {**_status(cache, area), "downloaded": 0, "removed": removed, "errors": []}
+    return {**_status(cache, area, res), "downloaded": 0, "removed": removed, "errors": []}
+
+
+def wide_ready(folder, lat: float, lon: float) -> bool:
+    """Whether the country within 200 km is on disk: a coarse tile was
+    downloaded for it, or most of it is there in other files."""
+    try:
+        area = _area(lat, lon, WIDE_M)
+    except ValueError:  # near a pole
+        return False
+    fine, coarse = dem.DEM(folder, res=30), dem.DEM(folder, res=90)
+    found = [(coarse.path_for(*t), fine.path_for(*t)) for t in area]
+    if any(c is not None and c.suffix == ".tif" for c, _ in found):
+        return True
+    return sum(c is not None or f is not None for c, f in found) >= 0.6 * len(area)

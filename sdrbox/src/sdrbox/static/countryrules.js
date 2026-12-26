@@ -1,9 +1,10 @@
 // Rules where you stand: the country the station is in, the call it uses on the
 // air there, what its licence may do on each amateur band, and what changes
-// across the next border (or in any country with a rule file). Shows only; the
-// transmit check in sdrdsp reads the same tables and has the last word.
+// across the next border (or in any country with a rule file), and the calling
+// and emergency frequencies of both. Shows only; the transmit check in sdrdsp
+// reads the same tables and has the last word.
 (() => {
-  const {api} = sdrbox;
+  const {api, units} = sdrbox;
   const box = document.createElement("div");
   box.innerHTML = `<h2>Rules where you stand <span class="sub">bands and power by country, and across the border</span></h2>
     <div class="card" id="cr-card" style="overflow-wrap:anywhere">
@@ -18,6 +19,11 @@
       <p class="small" id="cr-there" style="margin:8px 0"></p>
       <div style="max-height:420px;overflow:auto;overflow-wrap:break-word"><table id="cr-table" aria-label="Amateur bands here and there"></table></div>
       <div class="muted small" id="cr-empty"></div>
+      <div id="cr-channels" hidden>
+        <h3 style="margin:16px 0 4px">Calling and emergency frequencies <span class="muted small" id="cr-ch-where"></span></h3>
+        <div style="max-height:420px;overflow:auto;overflow-wrap:break-word" tabindex="0" role="region" aria-label="Calling and emergency frequencies"><table id="cr-ch-table"></table></div>
+        <p class="muted small" id="cr-ch-listen" style="margin:6px 0 0"></p>
+      </div>
       <details class="small" style="margin-top:8px"><summary>Unattended stations, sources</summary>
         <p id="cr-unattended"></p><ul id="cr-sources"></ul>
         <p class="muted">A summary to find the rules, not legal advice: the law and the regulator's pages are what count.</p></details>
@@ -40,17 +46,18 @@
     const [unit, name] = low >= 1e10 ? [1e9, "GHz"] : low >= 6e6 ? [1e6, "MHz"] : [1e3, "kHz"];
     return `${+(low / unit).toPrecision(10)}–${+(high / unit).toPrecision(10)} ${name}`;
   }
-  // "120 W PEP, Morse only, up to 2.7 kHz wide"; a dash where nothing is allowed.
+  const away = (km) => units.dist(km, km < 10 ? 1 : 0);
+  // "120 W PEP, Morse only, up to 2.7 kHz wide"; "1 W ERP (1.64 W EIRP)" next to a side that counts EIRP.
   function side(s) {
     if (!s) return "not allowed";
     const only = s.modes.length < 3 ? `, ${s.modes.map((m) => MODES[m] || m).join(" and ")} only` : "";
-    return s.power.replace(" unstated", "") + only + (s.width ? `, up to ${s.width / 1e3} kHz wide` : "");
+    return s.power.replace(" unstated", "") + (s.as_eirp ? ` (${s.as_eirp})` : "") + only + (s.width ? `, up to ${s.width / 1e3} kHz wide` : "");
   }
   const KIND = {"only here": "fail", "only there": "ok", "less there": "warn", "more there": "", power: "", signals: "warn", same: ""};
 
   function pick(rules) {
     const near = rules.across, sel = $("to"), was = sel.value;
-    const options = near.map((x) => [x.country, `${x.name}, ${x.km < 10 ? x.km.toFixed(1) : Math.round(x.km)} km`]);
+    const options = near.map((x) => [x.country, `${x.name}, ${away(x.km)}`]);
     const seen = new Set([...near.map((x) => x.country), rules.rules?.country]);
     for (const [code, name] of Object.entries(rules.countries)) if (!seen.has(code)) options.push([code, name]);
     const words = JSON.stringify(options);
@@ -68,7 +75,7 @@
     $("table").replaceChildren();
     $("empty").textContent = "";
     if (!there) return;
-    if (there.km != null) text.append(`${there.name} starts ${there.km < 10 ? there.km.toFixed(1) : Math.round(there.km)} km to the ${COMPASS[Math.round(there.bearing / 45) % 8]}. `);
+    if (there.km != null) text.append(`${there.name} starts ${away(there.km)} to the ${COMPASS[Math.round(there.bearing / 45) % 8]}. `);
     if (!there.allowed) { text.append(strong(`No transmitting there with this licence: ${there.why}`)); return; }
     text.append(there.prefix ? "There you are " : "There you are at home, as ", strong(call(there.prefix, there.needs_district)), `. ${there.note}`);
     const rows = there.bands.filter((b) => !$("diff").checked || b.kind !== "same");
@@ -82,13 +89,73 @@
     }));
   }
 
+  // Calling and emergency frequencies: those of the country the box is in, then
+  // what the country chosen above has besides. One line for each use, and every
+  // frequency opens the RF map there, as in Ham info.
+  const KINDS = {emergency: "Emergency traffic, amateur radio", calling: "Calling and centres of activity",
+    distress: "Other services: listen only, never transmit"};
+  const WAYS = {cw: "Morse", ssb: "SSB", fm: "FM", am: "AM", data: "digital", dv: "digital voice", any: "any mode"};
+  const spectrum = window.SDRBOX_REPLAY ? "spectrum.html" : "/spectrum";
+  function mapLink(hz) {
+    const a = document.createElement("a");
+    a.href = `${spectrum}?rx_hz=${hz}#p-rf-map`;
+    a.title = "View frequency in RF Map";
+    a.textContent = (hz / 1e6).toFixed(6).replace(/0{1,3}$/, "");  // 145.500, 145.4625
+    return a;
+  }
+  function uses(rows) {  // one entry for each use, in the order of its lowest frequency
+    const out = new Map();
+    for (const r of rows) {
+      const key = r.name + r.mode;
+      if (!out.has(key)) out.set(key, {...r, list: []});
+      out.get(key).list.push(r.freq);
+    }
+    return [...out.values()];
+  }
+  function channels(rules) {
+    const here = rules.channels, there = pick(rules)?.channels, table = $("ch-table");
+    $("channels").hidden = !here;
+    if (!here) return;
+    $("ch-where").textContent = `MHz, in ${here.name}` + (there ? ` and what ${there.name} has besides` : "");
+    const known = new Set(here.rows.map((r) => r.kind + r.freq));
+    const extra = (there?.rows || []).filter((r) => !known.has(r.kind + r.freq));
+    const lines = [];
+    const add = (title, rows) => {
+      const tr = document.createElement("tr"), th = document.createElement("th");
+      th.textContent = title;
+      th.style.cssText = "position:sticky;top:0;background:var(--card)";
+      tr.append(th);
+      if (rows.length) lines.push(tr);
+      for (const use of uses(rows)) {
+        const line = document.createElement("tr"), cell = document.createElement("td");
+        const what = document.createElement("span"), at = document.createElement("span");
+        what.append(use.name + " ");
+        what.append(Object.assign(document.createElement("span"), {className: "muted", textContent: WAYS[use.mode] || use.mode}));
+        at.append(...use.list.flatMap((hz, i) => i ? [" · ", mapLink(hz)] : [mapLink(hz)]));
+        // Side by side; on a phone the frequencies go below the name.
+        cell.style.cssText = "display:flex;flex-wrap:wrap;gap:0 16px";
+        what.style.flex = "0 1 340px"; at.style.flex = "1 1 300px";
+        cell.append(what, at);
+        line.append(cell);
+        lines.push(line);
+      }
+    };
+    for (const [kind, title] of Object.entries(KINDS)) {
+      add(title, here.rows.filter((r) => r.kind === kind));
+      add(`${title}, in ${there?.name} only`, extra.filter((r) => r.kind === kind));
+    }
+    table.replaceChildren(...lines);
+    $("ch-listen").textContent = `Listening in ${here.name}: ` + (here.listening ||
+      "the receive notes of the box do not say whether other services may be listened to, so ask the regulator.");
+  }
+
   function render(res) {
     state = res;
     const r = res.rules, here = $("here"), warn = $("warn");
     here.replaceChildren(); warn.replaceChildren();
     if (!r) return;
     const place = r.where?.country ? r.where.name : r.where ? "At sea" : `${r.home_name} (home)`;
-    here.append(strong(place), ` · licence ${r.licence} (${r.licence_name})`);
+    here.append(strong(place), r.locator ? `, ${r.locator}` : "", ` · licence ${r.licence} (${r.licence_name})`);
     if (r.allowed) here.append(" · on the air as ", strong(call(r.prefix, r.needs_district, r.prefixes)));
     if (r.visitor_note) warn.append(`${r.visitor_note} Only what your licence at home and ${place} both allow can be sent.`);
     const notes = [];
@@ -104,8 +171,10 @@
       warn.append(p);
     }
     compare(r);
+    channels(r);
     $("unattended").textContent = r.rules?.unattended?.rule || "Nothing known for this country.";
-    $("sources").replaceChildren(...(r.rules?.sources || []).map((s) => {
+    const sources = new Map([...(r.rules?.sources || []), ...(r.channels?.sources || [])].map((s) => [s.url, s]));
+    $("sources").replaceChildren(...[...sources.values()].map((s) => {
       const li = document.createElement("li"), a = document.createElement("a");
       a.textContent = s.title || s.url; a.target = "_blank"; a.rel = "noopener";
       if (/^https?:\/\//.test(s.url)) a.href = s.url;
@@ -132,7 +201,7 @@
   }
   $("to").addEventListener("change", () => {
     const near = state?.rules?.across.some((x) => x.country === $("to").value);
-    if (near) compare(state.rules); else load($("to").value);
+    if (near) { compare(state.rules); channels(state.rules); } else load($("to").value);
   });
   $("diff").addEventListener("change", () => state?.rules && compare(state.rules));
   const again = () => load(state?.rules?.across.some((x) => x.country === $("to").value) ? "" : $("to").value);

@@ -2,7 +2,7 @@
 // first/last heard, count, distance and your own note and star. Click a
 // callsign for everything it sent.
 (() => {
-  const {esc, api} = sdrbox;
+  const {esc, api, units} = sdrbox;
   const box = document.createElement("div");
   box.innerHTML = `<h2>Callsign log <span class="sub">every call heard on APRS and WSPR</span></h2>
     <div class="card">
@@ -48,12 +48,12 @@
     $("cs-info").textContent = `${plural(res.calls.length, "callsign")} from ${plural(res.countries, "country", "countries")}` +
       (res.others ? `, ${plural(res.others, "other APRS name")}` : "") + (src ? ` · from ${src}` : "");
     sdrbox.patch($("cs-table"), res.calls.length
-      ? "<tr><th></th><th>Call</th><th>Country</th><th>Last heard</th><th>Count</th><th>Heard by</th><th>km</th><th>Last message</th><th>Note</th></tr>" +
+      ? "<tr><th></th><th>Call</th><th>Country</th><th>Last heard</th><th>Count</th><th>Heard by</th><th>" + units.far.name + "</th><th>Last message</th><th>Note</th></tr>" +
         res.calls.map((e) => `<tr data-call="${esc(e.call)}" style="cursor:pointer${open === e.call ? ";background:var(--bg)" : ""}">
           <td>${e.star ? "★" : ""}</td><td><button type="button" class="link cs-call" style="white-space:nowrap" aria-expanded="${open === e.call}" title="Everything ${esc(e.call)} sent">${esc(e.call)}</button></td><td class="small">${esc(countryOf(e))}</td>
           <td class="small" title="first ${when(e.first)}">${when(e.last)}</td><td>${e.count}</td>
           <td class="small">${heardBy(e.sources, e.stations)}</td>
-          <td>${e.km !== undefined ? e.km.toFixed(0) : ""}</td>
+          <td>${e.km !== undefined ? units.num(e.km, 0) : ""}</td>
           <td class="small">${esc(e.last_text || (e.locator ? `${e.locator}${e.best_snr !== undefined ? `, best ${e.best_snr} dB` : ""}${e.bands ? " " + e.bands.join(" ") : ""}` : ""))}${e.via && e.via.length ? ` <span class="muted">via ${esc(e.via.join(","))}</span>` : ""}</td>
           <td class="small">${esc(e.note)}</td></tr>`).join("")
       : `<tr><td class="empty">No callsigns heard yet. APRS (decoder: direwolf) and WSPR stations fill this log.</td></tr>`);

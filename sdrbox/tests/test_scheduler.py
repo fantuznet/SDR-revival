@@ -379,6 +379,24 @@ def test_satellite_pass_records_with_label_and_length(manager, monkeypatch):
     assert calls[-1] == ("hf", {})
 
 
+def test_a_finished_pass_is_announced(manager):
+    """satpictures.py decodes the recording when it hears of the end."""
+    ended = []
+    manager.subscribe("run_finished", lambda run: ended.append(run))
+    clock = Clock(datetime(2026, 12, 10, 10, 30, tzinfo=UTC))
+    entry = {"station": "meteor", "satellites": ["METEOR-M2-3"], "min_elevation": 60}
+    sch = runner(manager, {"m": {**entry, "decode": {"keep": "reduced"}}}, clock)
+    run = sch.plan()[0]
+    sch.tick(run.start + timedelta(seconds=1))
+    assert not ended
+    sch.tick(run.end)
+    assert [(r.id, r.status, r.label) for r in ended] == [(run.id, "done", "meteor-m2-3")]
+    assert sch.by_name["m"].decode == {"keep": "reduced"}
+    for bad in ("yes", {"keep": "all"}, {"pipeline": "../x"}):
+        with pytest.raises(ScheduleError, match="schedule 'm': decode"):
+            parse_schedules(conf_with({"m": {**entry, "decode": bad}}))
+
+
 def test_timed_sdrdsp_recording_gets_the_run_length(manager, monkeypatch):
     calls = []
     real = manager.start_station

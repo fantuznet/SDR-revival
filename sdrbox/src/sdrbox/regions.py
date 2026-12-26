@@ -10,6 +10,9 @@ stands in (docs/transmit.md), never this list.
     regions: [CH, FR]          # in the stations file; default: none
     licence: {country: CH, callsign: HB9XYZ}   # optional, any ISO country code
 
+The licence country also decides whether the dashboard says km or miles, unless
+`units: km` or `units: miles` stands in the stations file.
+
 The built-in band plan is that of ITU Region 1 (Europe, Africa, the Middle
 East, northern Asia). The first region named, or else the licence country,
 decides which plan the receive side uses: in the Americas itu2.yaml comes
@@ -183,6 +186,20 @@ def licence(config: Config) -> dict[str, str] | None:
     out = {str(k): str(v) for k, v in raw.items()}
     out["country"] = _country(raw["country"])
     return out
+
+
+def units(config: Config) -> str:
+    """What the people here read distances in, "km" or "miles": `units:` of the
+    stations file, else the custom of the licence country, else km. Only what a
+    person reads changes, never data (sdrboxUnits in static/dom.js)."""
+    said = config.sections.get("units")
+    if said is not None:
+        if not isinstance(said, str) or said.lower() not in ("km", "miles"):
+            raise ConfigError(f"units: is km or miles, not {said!r}")
+        return said.lower()
+    lic = config.sections.get("licence")
+    country = _country(lic.get("country")) if isinstance(lic, dict) else ""
+    return "miles" if callprefixes.LICENSED_BY.get(country, country) in ("US", "GB") else "km"
 
 
 @dataclass(frozen=True)

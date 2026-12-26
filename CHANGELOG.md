@@ -13,6 +13,45 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 ### Added
 
+- **Pictures from weather satellites by themselves.** After a recorded pass of
+  Meteor-M2-3 or M2-4 the box cuts the recording down to the satellite's channel, runs
+  SatDump on it at the lowest priority and shows the pictures and the number of frames
+  on the Decoders page. The full recording stays unless you ask for the small one
+  (`decode: {keep: reduced}`). By hand: `sdrbox satpictures decode`
+  ([docs/satellite-pictures.md](docs/satellite-pictures.md),
+  [#367](https://github.com/fantuznet/SDR-revival/issues/367)).
+- **`sdrdsp reduce`** cuts one channel out of a SigMF recording into a smaller one
+  ([docs/satellite-pictures.md](docs/satellite-pictures.md#by-hand)).
+- **Calling and emergency frequencies** for eight countries and the three ITU regions,
+  each with its source, in the panel **Rules where you stand** and in `sdrdsp country`.
+  Your own country file can name them too. The Transmit page warns before a single
+  transmission on an emergency frequency
+  ([docs/countries.md](docs/countries.md)).
+- **Miles and feet.** Distances and heights follow the country of the licence (miles in
+  the USA and Great Britain), `units: miles` or `units: km` in the stations file, or a
+  switch in the header for one browser. `sdrdsp country` and `sdrdsp beacons` take
+  `--units` ([docs/dashboard.md](docs/dashboard.md#kilometres-or-miles)).
+- **Maidenhead locator** in the GPS, GNSS-SDR and rules panels, in the location form and in
+  `sdrdsp country`. Commands that take a position from the stations file also take
+  `--locator`.
+- **ERP next to EIRP.** Where one country counts ERP and the other EIRP, the rules show
+  both: `1 W ERP (1.64 W EIRP)`.
+- **`one_rate: true` on an OpenWebRX+ station** gives all its bands the same sample rate.
+  An Airspy then does not stop for 6 seconds at a change between a narrow and a wide
+  band. Not yet run on a real Airspy
+  ([docs/openwebrx-devices.md](docs/openwebrx-devices.md#an-airspy-that-stops-for-6-seconds-between-bands),
+  [#115](https://github.com/fantuznet/SDR-revival/issues/115)).
+- **3D reception map: terrain to 200 km, and how a signal gets here from every
+  place on it.** The land can be coloured by the way a signal takes on a band
+  (direct, bent over ridges, reflected off a slope, scattered), by the bands that
+  should be open, and by the echoes of the slopes around, for a home station, a car, a
+  hand-held, a sensor or a mast. A click on the land shows the terrain cut and what
+  FM, SSB and FT8 have left there on 6 m to 23 cm. A new view looks out from the
+  antenna, and the picture can be moved over the land. Hills beyond 50 km now
+  count for the sight lines too. One button downloads the terrain, about 150 MB in
+  the Alps. Estimates from the shape of the land, not yet compared with stations
+  on the air ([docs/reception-3d.md](docs/reception-3d.md#the-land-around),
+  [#382](https://github.com/fantuznet/SDR-revival/issues/382)).
 - **Transmitting abroad.** Limits now depend on the licence and on the country the
   box stands in, for Austria, France, Germany, Great Britain, Italy, Spain,
   Switzerland and the USA. Abroad only what the home licence and the visited country
@@ -264,6 +303,10 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 ### Changed
 
+- **Beacons stay off calling and emergency frequencies** of the country the box is in.
+  This is checked when a beacon is armed and before each transmission. It needs an sdrdsp
+  of the same version: with an older one every beacon is refused
+  ([docs/transmit.md](docs/transmit.md#repeat-it-a-beacon)).
 - **Transmit checks are stricter.** The callsign must fit the licence whose limits are
   used (HB3XYZ needs `licence = "CH-HB3"` in the TX band file), the Transmit page asks to
   arm again after the position changed, and a position that is saved but cannot be read
@@ -329,6 +372,14 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 ### Fixed
 
+- **A recording that was stopped early lost its description file** (`.sigmf-meta`), and
+  other programs could then not open it. A satellite pass that the scheduler ended a
+  second too soon was enough. `record-iq.sh` now writes it first.
+- **`sdrdsp country` without a saved position** stopped with a Python error.
+- **`sdrdsp prop profile` counted the Earth's curve twice for troposcatter**, so paths
+  far over the horizon looked worse than they are: about 13 dB too much loss at
+  200 km. The terrain cuts of the 3D reception map used the same sum
+  ([docs/propagation.md](docs/propagation.md#what-the-loss-model-does)).
 - **Networks across radios keeps to the bands you choose.** A DMR watch after a TETRA one
   left a radio on the TETRA channels heard before, for up to a day. The bands limited only
   the search. Now they decide every visit; a traffic channel outside them is still

@@ -75,6 +75,22 @@ url = "https://docdb.cept.org/download/4541"
 date = 2024-10-18
 reuse = "facts only, own words"
 
+[[source]]
+id = "iaru-emergency"
+about = "emergency frequencies by country"
+title = "IARU Region 1, Emergency communications frequencies"
+url = "https://www.iaru-r1.org/index.php/emergency-communications/emergency-communications-frequencies"
+date = 2026-06-05
+reuse = "facts only, own words"
+
+[[source]]
+id = "ref-2m"
+about = "emergency traffic in Morse on 2 m"
+title = "REF, 144 MHz band plan"
+url = "https://thf.r-e-f.org/plans_des_bandes/144.htm"
+date = 2017-11-28
+reuse = "facts only, own words"
+
 [[licence]]
 id = "HAREC"
 name = "HAREC certificate, and the old classes 1 and 2"
@@ -336,3 +352,40 @@ low = "248G"
 high = "250G"
 status = "primary"
 power = {HAREC = "120 W PEP"}
+
+# Calling and emergency frequencies of this country. Those of all of its ITU region are in ../itu.toml.
+# 144.800 MHz (APRS) of the IARU list is left out. IARU says 144.032 MHz, REF 144.037 MHz: both are here.
+# The mountain emergency channel is not here: no current official text with its frequency could be read.
+[[channel]]
+freq = [
+  "3532k", "3582k", "7032k", "7042k", "14032k", "14042k", "21032k", "21042k", "28032k", "28082k", "144.032M",
+  "144.082M", "432.032M", "432.082M",
+]
+name = "National emergency traffic"
+mode = "cw"
+kind = "emergency"
+source = "iaru-emergency"
+
+[[channel]]
+freq = [
+  "3632k", "3682k", "7082k", "7092k", "10132k", "10142k", "14132k", "14182k", "18132k", "18142k", "21232k",
+  "21282k", "24932k", "24942k", "28532k", "28582k",
+]
+name = "National emergency traffic"
+mode = "any"
+kind = "emergency"
+source = "iaru-emergency"
+
+[[channel]]
+freq = ["145.45M", "145.4625M", "145.475M", "432.525M", "432.5375M", "432.55M"]
+name = "National emergency traffic"
+mode = "fm"
+kind = "emergency"
+source = "iaru-emergency"
+
+[[channel]]
+freq = "144.037M"
+name = "National emergency traffic"
+mode = "cw"
+kind = "emergency"
+source = "ref-2m"
