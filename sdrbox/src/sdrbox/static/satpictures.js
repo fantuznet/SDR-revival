@@ -345,7 +345,7 @@
   matchMedia("(prefers-color-scheme: dark)").addEventListener("change", drawFall);
   window.addEventListener("sdrbox-theme", drawFall);
   let fallWide = 0;
-  new ResizeObserver(() => {
+  sdrboxResized(() => {
     const now = $("fall").clientWidth;
     if (now && now !== fallWide) { fallWide = now; drawFall(); }
   }).observe($("fall"));

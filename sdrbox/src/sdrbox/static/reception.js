@@ -1052,7 +1052,7 @@
         ${dots.filter((p) => !p.now).slice(-700).map((p) => `<circle data-p="${pts.indexOf(p)}" cx="${X(p.km).toFixed(1)}" cy="${Y(flat(p.alt, p.km)).toFixed(1)}" r="${p.path === "direct" ? 2.5 : 3.5}" fill="${hex(colour(p))}" opacity="${p.path === "direct" ? 0.6 : 0.95}" style="cursor:pointer"/>`).join("")}
         ${dots.filter((p) => p.now).map((p) => `<circle cx="${X(p.km)}" cy="${Y(flat(p.alt, p.km))}" r="5" fill="${hex(colour(p))}" stroke="${T.card}" stroke-width="2"/><text x="${X(p.km) + 8}" y="${Y(flat(p.alt, p.km)) - 6}" fill="${T.text}">${esc(p.name)}</text>`).join("")}
         <circle cx="${X(0)}" cy="${Y(0)}" r="4" fill="${T.text}"/></svg>
-      <div class="muted small">Blue line: the lowest direct line of sight over the skyline. Below it (shaded) nothing arrives directly. ${sea}; the curved lines follow the Earth.${above ? ` ${num(above)} points are higher than the picture.` : ""}${relief() ? ` Terrain is known for ${away(relief().radius_km)}.` : ""}</div>`;
+      <div class="muted small">Straight line: the lowest direct line of sight over the skyline. Below it (shaded) nothing arrives directly. ${sea}; the curved lines follow the Earth.${above ? ` ${num(above)} points are higher than the picture.` : ""}${relief() ? ` Terrain is known for ${away(relief().radius_km)}.` : ""}</div>`;
   }
   $("r3-point").addEventListener("click", (e) => {
     if (e.target.id === "r3-cut-near") { cutNear = !cutNear; cutCard(); }
