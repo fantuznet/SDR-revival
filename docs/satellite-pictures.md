@@ -21,7 +21,9 @@ otherwise.
 ## What happens after a pass
 
 1. `sdrdsp reduce` cuts the recording down to the satellite's channel, 120 kHz
-   wide at 250 kS/s. SatDump needs this, see [the numbers](#why-the-recording-is-reduced-first).
+   wide at 250 kS/s, and keeps the satellite's signal in the middle of it. SatDump
+   needs both: [why it is cut down](#why-the-recording-is-reduced-first),
+   [why the signal is moved](#why-the-signal-is-moved-to-the-middle).
 2. SatDump decodes that and writes its pictures.
 3. The pass appears in the panel with its highest elevation, the number of frames
    and the pictures. The most finished picture opens first.
@@ -82,14 +84,18 @@ It does the same as the dashboard and puts the result beside the others. `--sate
 one by one:
 
 ```bash
-python3 -m sdrdsp reduce pass.sigmf-meta small --width 120k --rate 250k
+python3 -m sdrdsp reduce pass.sigmf-meta small --width 120k --rate 250k --follow 72k
 mkdir out
-satdump meteor_m2-x_lrpt baseband small.sigmf-data out --samplerate 250000 --baseband_format cs16
+satdump meteor_m2-x_lrpt baseband small.sigmf-data out --samplerate 250000 --baseband_format cs16 --costas_max_offset 1
 ```
+
+Leave out `--costas_max_offset 1` when `sdrdsp reduce` says that it found no signal.
 
 `sdrdsp reduce` works on every SigMF recording: it cuts out one channel (`--offset`
 from the centre) and writes it as a new, smaller recording. The old one stays as it
-is.
+is. A recording that was cut down to the same channel before is only copied.
+`--follow` takes the symbol rate of an offset QPSK signal, for one pass of a satellite
+of up to 45 minutes.
 
 ## Why the recording is reduced first
 
@@ -112,16 +118,51 @@ receiver's constant at the centre and sets the level; which of them helps was no
 looked into. Loudness alone made no difference in one test, and cutting narrow
 interference lines out of the channel gave no frame at all.
 
+## Why the signal is moved to the middle
+
+Meteor-M2-4 sent 3.4 to 3.7 kHz below 137.9 MHz on 26 December 2026, and the Doppler
+shift adds up to 3 kHz to either side. SatDump 1.2.2 often did not find the signal
+again after a fade when it was more than about 1.5 kHz off, however strong it was. So
+the result changed with every small change of the input
+([issue 407](https://github.com/fantuznet/SDR-revival/issues/407)). The pass from
+[above](#why-the-recording-is-reduced-first), cut to different widths:
+
+| Width | Frames, only cut down | Moved to the middle | And SatDump held there |
+| --- | --- | --- | --- |
+| 100 kHz | 680 | 1749 | 1880 |
+| 120 kHz | 1680 | 1674 | 1890 |
+| 140 kHz | 795 | 1698 | 1892 |
+| 160 kHz | 1138 | 1739 | 1892 |
+| 180 kHz | 0 | 1662 | 1888 |
+
+A second pass of the same day, highest 88°, gave 2483, 2359 and 2622 frames at 120 kHz.
+
+- **How the signal is found**: the square of the samples has two lines, one symbol
+  rate above and one below twice the carrier. `sdrdsp reduce --follow` looks for
+  them every quarter of a second and takes the best path that a passing satellite can
+  have. It needs no orbit and no exact clock. On the two passes it took about 45 s
+  and was right to within 3 Hz where the signal was clear.
+- **Held there**: `--costas_max_offset 1` lets SatDump's carrier loop move by 1 Hz
+  only, so it does not wander off in a fade. The same option on a signal that was not
+  moved gave no frame at all, so sdrbox uses it only after the signal was found.
+- **No signal found**: the recording is only cut down, and SatDump runs as before.
+
 ## Limits
 
 - **Meteor-M2-3 is much weaker than M2-4.** Its antenna did not open completely
   ([Wikipedia](https://en.wikipedia.org/wiki/Low-rate_picture_transmission)).
   A pass of 26 December 2026 that went up to 45° was at most 4.4 dB above the noise and gave
-  no frame, with the antenna that received M2-4 at 29° with 8.3 dB. For M2-3 take a better
-  antenna or a preamplifier, or leave it out of `satellites:`.
-- One real pass gave pictures so far, decoded with the command. The start by itself after
-  a scheduled pass ran in tests only. A strong pass and the 137.1 MHz channel are still
-  to be compared.
+  no frame, with the antenna that received M2-4 at 29° with 8.3 dB. Most of that level was
+  one steady line at the carrier. The satellite was found and followed for 8 minutes, but
+  its data lay some 4 dB below the noise. For M2-3 take a better antenna or a preamplifier,
+  or leave it out of `satellites:`.
+- Two real passes of Meteor-M2-4 gave pictures so far, one of them by itself after a
+  scheduled pass (26 December 2026, Airspy R2, 0.24.0). A pass on 137.1 MHz is still to be
+  tried, and so is the 80 kBd mode (`pipeline: meteor_m2-x_lrpt_80k`).
+- Following the signal needs one that is clear for 3 seconds. A steady interference line in
+  the channel can be taken for it when the satellite is weak.
+- A pass towards the north gives pictures that are upside down
+  ([issue 406](https://github.com/fantuznet/SDR-revival/issues/406)).
 - The pictures show the region around the box. Think of that before you publish them.
 - SatDump can also decode during the pass, with its own
   [autotrack](https://docs.satdump.org/autotrack.html). sdrbox records first, so a
