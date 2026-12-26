@@ -61,7 +61,7 @@ from typing import Any
 
 import yaml
 
-from . import __version__, fleetlog, fleetnode, remotes
+from . import __version__, fleetlog, fleetnode, origin, remotes
 from .extensions import Extension
 from .fleetnode import (
     BOX_PREFIX,
@@ -501,6 +501,9 @@ class Watcher:
             return 409, "still waiting for this box's last answer"
         try:
             path = f"{REPORT_PATH}/stations/{urllib.parse.quote(station, safe='')}/{verb}"
+            asked = origin.current()
+            if asked.radio:
+                path += f"?radio={asked.radio}"
             began, tick = self.clock(), time.monotonic()
             try:
                 status, body = self.ask("POST", path, ACT_TIMEOUT)
@@ -511,13 +514,27 @@ class Watcher:
                 return 200, ""
             detail = ""
             with contextlib.suppress(ValueError, RecursionError):
-                detail = clip(_dict(json.loads(body)).get("detail"))
+                said = _dict(json.loads(body))
+                detail = clip(said.get("detail"))
+                if status == 409 and (kept := _dict(said.get("kept"))):
+                    asked.kept = _question(kept)  # for the page here to ask (web.py)
             if status in (403, 404, 409) and detail:
                 return status, detail
             return 502, explain(status, body, self.box.remote)[1]
         finally:
             self._asking.release()
             self._soon.set()
+
+
+def _question(kept: dict) -> dict:
+    """What another box says about a radio in use (manager.RadioKept), checked."""
+    until = kept.get("until")
+    return {
+        "radio": clip(kept.get("radio"), 80),
+        "until": clip(until, 40) if isinstance(until, str) else None,
+        "after": kept.get("after") is True,
+        "later": kept.get("later") is True,
+    }
 
 
 def read_remotes(path: str | Path) -> list[Remote]:

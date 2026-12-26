@@ -276,6 +276,11 @@ def test_resume_errors_are_reported(monkeypatch):
     assert out["resumed"] == [] and out["errors"]["aprs"] == "radio gone"
     ended = [f for f in m.feed if f.get("data", {}).get("event") == "tx-guard"][-1]["data"]
     assert ended["state"] == "end" and ended["errors"]["aprs"] == "radio gone"  # in the feed too
+    # Its radio is there again: recovery may start it, though nobody calls it failed.
+    monkeypatch.undo()
+    device = m.station("aprs").device
+    assert "aprs" in m.owed and m.supervisor.get("aprs").state == "stopped"
+    assert m.recover_station("aprs", device) and "aprs" not in m.owed
     m.shutdown()
 
 

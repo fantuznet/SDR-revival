@@ -246,7 +246,7 @@ It only receives, and one check takes about half a minute.
 
 #### Radio planner: a radio changes hands
 
-[Issue 451](https://github.com/fantuznet/sdr-revival/issues/451) · 0 of 7 proven · RTL-SDR, Airspy R2 / Mini, HackRF One or bladeRF x115 · [how it works](unattended-stations.md)
+[Issue 451](https://github.com/fantuznet/sdr-revival/issues/451) · 0 of 7 proven · RTL-SDR, Airspy R2 / Mini, HackRF One or bladeRF x115 · [how it works](radio-plan.md)
 
 It takes a station on the radio, a schedule for the same radio, and for one point a second box.
 

@@ -32,6 +32,7 @@ radio that is still open is in [Field tests](field-tests.md).
 | P2 · Point page | Take bearings, a pattern and a satellite pass with a [real Yagi and a phone's compass](https://github.com/fantuznet/SDR-revival/issues/414) on the [Point page](pointing.md). |
 | P2 · Night and phones | See whether the [night colours](dashboard.md#light-dark-and-night) keep eyes used to the dark, and use the pages with one hand on an [iPhone and an Android phone](https://github.com/fantuznet/SDR-revival/issues/450). |
 | P2 · Guide | Follow the paths of the [Guide page](guide.md) on [the real box and a phone](https://github.com/fantuznet/SDR-revival/issues/424). |
+| P2 · Sharing radios | Watch radios [change hands](radio-plan.md) between a planned run, a booking and a program of your own on [the real radios](https://github.com/fantuznet/SDR-revival/issues/451). |
 | P2 · 3D reception map | Compare the picture with [what the real antenna hears](https://github.com/fantuznet/SDR-revival/issues/274), and its land colours with [stations on the air](https://github.com/fantuznet/SDR-revival/issues/382). |
 
 ## v0.19.0 hardware reliability and precision timing
