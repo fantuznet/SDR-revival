@@ -160,3 +160,46 @@ def test_reload_says_stopped_for_quick_stations_it_stops(mgr):
     assert ("quick-adsb", True) in events
     assert "quick-adsb" not in mgr.quick
     assert mgr.supervisor.get("quick-adsb").state == "stopped"
+
+
+def test_a_changed_quick_station_starts_again_with_its_new_settings(mgr):
+    """Listen on another frequency: the running program knows only the old one."""
+    from sdrbox.config import Station
+
+    seen = []
+    mgr.subscribe("stopped", lambda station: seen.append(("stopped", station)))
+    mgr.subscribe("started", lambda station, job: seen.append(("started", station)))
+    st = Station("adsb@rtl", "rtl-v3", "decoder", freq=1090_000_000, decoder="readsb")
+    first = mgr.start_quick(st)
+    assert mgr.start_quick(replace(st)) is first  # nothing changed: it keeps running
+    seen.clear()
+    second = mgr.start_quick(replace(st, freq=978_000_000))
+    assert second is not first and first.state == "stopped"
+    assert second.state in ("starting", "running")
+    assert seen == [("stopped", "adsb@rtl"), ("started", "adsb@rtl")]
+
+
+def test_a_refused_change_leaves_the_running_job_alone(mgr, monkeypatch):
+    from sdrbox.config import Station
+
+    st = Station("adsb@rtl", "rtl-v3", "decoder", freq=1090_000_000, decoder="readsb")
+    first = mgr.start_quick(st)
+
+    def refuse(*_a, **_kw):
+        raise commands.CommandError("not with this radio")
+
+    monkeypatch.setattr(commands, "build", refuse)
+    with pytest.raises(StationError, match="not with this radio"):
+        mgr.start_quick(replace(st, freq=978_000_000))
+    assert mgr.supervisor.get("adsb@rtl") is first and first.state in ("starting", "running")
+    assert mgr.quick["adsb@rtl"] == st
+
+
+def test_restart_station_starts_a_running_one_again(mgr):
+    first = mgr.start_station("adsb")
+    assert mgr.start_station("adsb") is first  # Start on a running station changes nothing
+    second = mgr.restart_station("adsb")
+    assert second is not first and first.state == "stopped"
+    assert second.state in ("starting", "running")
+    with pytest.raises(StationError, match="unknown"):
+        mgr.restart_station("nope")

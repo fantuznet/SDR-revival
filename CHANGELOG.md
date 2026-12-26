@@ -386,6 +386,17 @@ cut one: [docs/releasing.md](docs/releasing.md).
   visited when a control channel inside them hands it out
   ([docs/network-watch.md](docs/network-watch.md#what-each-radio-does),
   [#379](https://github.com/fantuznet/SDR-revival/issues/379)).
+- **A running radio takes a new plan, frequency or trial gain.** The panel showed the new
+  settings, but the program kept running with those it was started with. So the network
+  watch never moved a radio after its start, **Listen** on another frequency (DMR, TETRA,
+  pagers) stayed on the old one, and `refine: explore` never tried its gain. The program is
+  now started again when something changed. A recording is not cut for a gain trial
+  ([#396](https://github.com/fantuznet/SDR-revival/issues/396)).
+- **Networks across radios counts a radio again after a satellite pass** or another
+  scheduled run. Before, it listened on with its old part, and the others took that part
+  over as well. A watch that you stop during the pass now stays stopped
+  ([docs/network-watch.md](docs/network-watch.md#start-it),
+  [#397](https://github.com/fantuznet/SDR-revival/issues/397)).
 - **TETRA traffic is the share of all looks in the period**, no longer of the last 2.5
   seconds: a channel that was busy in three looks out of four read 0 % between two calls
   ([#380](https://github.com/fantuznet/SDR-revival/issues/380)).

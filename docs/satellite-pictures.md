@@ -114,7 +114,12 @@ interference lines out of the channel gave no frame at all.
 
 ## Limits
 
-- One real pass was decoded so far, started with the command. The start by itself after
+- **Meteor-M2-3 is much weaker than M2-4.** Its antenna did not open completely
+  ([Wikipedia](https://en.wikipedia.org/wiki/Low-rate_picture_transmission)).
+  A pass of 26 December 2026 that went up to 45° was at most 4.4 dB above the noise and gave
+  no frame, with the antenna that received M2-4 at 29° with 8.3 dB. For M2-3 take a better
+  antenna or a preamplifier, or leave it out of `satellites:`.
+- One real pass gave pictures so far, decoded with the command. The start by itself after
   a scheduled pass ran in tests only. A strong pass and the 137.1 MHz channel are still
   to be compared.
 - The pictures show the region around the box. Think of that before you publish them.

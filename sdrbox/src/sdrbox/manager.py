@@ -186,7 +186,10 @@ class Manager:
         return True
 
     def start_quick(self, st: Station) -> Job:
-        """Start a job from a radio's feature menu (capabilities.station_for)."""
+        """Start a job from a radio's feature menu (capabilities.station_for).
+
+        One that runs with other settings, e.g. on another frequency, is
+        stopped first: its program knows only what it was started with."""
         if st.manual_only:
             raise StationError("Configure edge-iq in the stations file on the receiver")
         with self._lock:
@@ -197,7 +200,7 @@ class Manager:
             old = self.quick.get(st.name)
             self.quick[st.name] = st
             try:
-                job = self._start(st, st)
+                job = self._start(st, st, again=old is not None and old != st)
             except (StationError, DeviceBusy):
                 # A refused start must not change the job the TX guard resumes.
                 if old is None:
@@ -212,7 +215,20 @@ class Manager:
         self.emit("started", station=st.name, job=job)
         return job
 
-    def _start(self, st: Station, run_as: Station) -> Job:
+    def restart_station(self, name: str) -> Job:
+        """Stop a running station and start it again, e.g. with another gain.
+        start_station leaves a running one alone."""
+        with self._lock:
+            st = self.station(name)
+            if st is None:
+                raise StationError(f"unknown station {name!r}")
+            if st.manual_only:
+                raise StationError("Use Start on the dashboard for a new edge-iq transfer")
+            job = self._start(st, st, again=True)
+        self.emit("started", station=name, job=job)
+        return job
+
+    def _start(self, st: Station, run_as: Station, again: bool = False) -> Job:
         key = self.device_key(st.device)
         r = self.resolved[st.device]
         try:
@@ -247,7 +263,7 @@ class Manager:
         self._preempt(key, f"station {st.name} started on this radio")
         took_over = False
         for job in self.supervisor.active_on(key):
-            if job.name != st.name:
+            if job.name != st.name or again:
                 self._stop_job(job.name)
                 self.emit("stopped", station=job.name)
                 took_over = True
@@ -329,6 +345,8 @@ class Manager:
                     tx.expired[name] = previous
                     if previous:
                         return f"{end}, waiting for the TX guard to restore {previous}"
+                elif previous in self.stopped:
+                    return f"{end}, {previous} was stopped meanwhile, {device} idle"
                 elif previous:
                     self.start_station(previous)
                     return f"{end}, restored {previous} on {device}"

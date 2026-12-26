@@ -49,6 +49,8 @@ def apply(tmp_path, **env):
         "IMG_HAVE": "sha256:img1",
         "RUNNING": "true",
         "RECREATE": "1",
+        # Not the owner's own file of the computer the tests run on.
+        "SDRBOX_OWRX_COMPOSE": str(tmp_path / "none.yml"),
     }
     full = dict(os.environ, PATH=f"{bin_dir}:{os.environ['PATH']}", DOCKER_LOG=str(log))
     full.update(base)

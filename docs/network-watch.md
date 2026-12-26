@@ -55,8 +55,9 @@ How the box shares out the work:
 
 What the radios find changes the plan. The box looks every 20 seconds and moves
 radios at most once in three minutes, only when that covers a channel nobody
-covered, or makes a round at least a quarter shorter. A neighbour cell or site
-that stayed silent for 40 visits is given up.
+covered, or makes a round at least a quarter shorter. A radio whose part changed
+starts its program again, which takes a few seconds; the others keep listening. A
+neighbour cell or site that stayed silent for 40 visits is given up.
 
 ## Start it
 
@@ -64,7 +65,9 @@ On the dashboard's **Decoders** page, open **Networks across radios**, tick the
 radios and the bands, and press **Start**. **Show the plan** says first what each
 radio would do. A radio that runs another job is taken over, as with every other
 Start button. It leaves the watch when you stop its job, free it or start another
-station on it, and the others share its work. **Stop** ends the watch on all of them.
+station on it, and the others share its work. A schedule, such as a satellite pass,
+takes a radio only for its run: afterwards it is part of the watch again, unless you
+pressed **Stop** meanwhile. **Stop** ends the watch on all of them.
 
 At the command line:
 
