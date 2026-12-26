@@ -147,6 +147,10 @@ cut one: [docs/releasing.md](docs/releasing.md).
   `run: sdrdsp`, `command: record` station recorded the pass, but the box looked for the
   recording in another folder and made no pictures
   ([docs/satellite-pictures.md](docs/satellite-pictures.md)).
+- **Lab page: the list of recordings.** The page asked for it twice at once, and the box
+  refuses the second look while it is still busy with the first. It asks once at a time now.
+  When another browser is first, it asks again after a second, where the list stayed empty
+  for ten.
 
 ## [0.24.0] - 2026-12-26
 

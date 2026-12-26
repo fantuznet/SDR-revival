@@ -22,6 +22,16 @@ def _heard_before(folder):
     store.close()
 
 
+def fits(pg):
+    """The panel is as wide as the window. Its pictures are drawn anew a moment after that changed."""
+    pg.wait_for_function(
+        """() => {
+          const card = document.querySelector("#nw-card");
+          return card.scrollWidth <= card.clientWidth + 1;
+        }"""
+    )
+
+
 def test_several_radios_share_the_networks(page, server):  # noqa: F811
     _heard_before(server["data"].parent)
     log_in(page)
@@ -84,7 +94,7 @@ def test_several_radios_share_the_networks(page, server):  # noqa: F811
     page.fill("#nw-dwell", "10")
 
     page.set_viewport_size({"width": 390, "height": 840})
-    assert page.locator("#nw-card").evaluate("e => e.scrollWidth <= e.clientWidth + 1")
+    fits(page)
 
 
 def test_networks_over_days(page, server):  # noqa: F811
@@ -126,7 +136,7 @@ def test_networks_over_days(page, server):  # noqa: F811
     expect(line).to_contain_text("100 %")
 
     page.set_viewport_size({"width": 390, "height": 840})
-    assert page.locator("#nw-card").evaluate("e => e.scrollWidth <= e.clientWidth + 1")
+    fits(page)
     widths = "e => e.getBoundingClientRect().right <= innerWidth"
     page.wait_for_function(
         f"innerWidth === 390 && [...document.querySelectorAll('.nw-days svg')].every({widths})"
