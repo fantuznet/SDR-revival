@@ -299,6 +299,56 @@ def test_callsign_log_api(tmp_path, monkeypatch):
     assert "club friend" in csv_text
 
 
+def _calls_of(tmp_path, rows, home="45.0:9.0"):
+    args = SimpleNamespace(
+        callsign_notes=str(tmp_path / "notes.json"), wspr_log="", radio_home=home
+    )
+    ext = callsigns.make_extension(
+        args, None, SimpleNamespace(message_store=_store(tmp_path, rows))
+    )
+    app = FastAPI()
+    ext.routes(app)
+    return TestClient(app)
+
+
+def test_callsign_log_reads_an_older_mic_e_packet_again(tmp_path):
+    """Dire Wolf prints control characters as text. Packets stored before
+    sdrbox knew that carry a longitude of 132 degrees instead of 9."""
+    frame = {
+        "src": "HB9XAA",
+        "dst": "T5PPV0",
+        "path": ["WIDE1-1"],
+        "info": "`<0x7f>\\+l;D>/<0x0a>",
+        "lat": 45.01,
+        "lon": 132.55,
+    }
+    c = _calls_of(tmp_path, [(time.time() - H, "aprs", frame)])
+    row = c.get("/api/callsigns").json()["calls"][0]
+    assert (row["lat"], row["lon"]) == (45.01, 9.069167) and row["km"] < 6
+    item = c.get("/api/callsigns/HB9XAA").json()["items"][0]
+    assert (item["lat"], item["lon"]) == (45.01, 9.069167)
+
+
+def test_callsign_log_gives_no_object_position_to_its_sender(tmp_path):
+    """The Map and Tracks give an object its own place; so does this log."""
+    now = time.time()
+    obj = {"src": "HB9XAB", "dst": "APRS", "path": [], "lat": 47.0, "lon": 8.0}
+    obj["info"] = ";CLUB     *092345z4700.00N/00800.00E-"
+    relayed = {"src": "HB9XAC", "dst": "APRS", "path": [], "lat": 47.0, "lon": 8.0}
+    relayed["info"] = "}HB9XAD>APRS,TCPIP,HB9XAC*:!4700.00N/00800.00E-"
+    plain = {"src": "HB9XAE", "dst": "APRS", "path": [], "info": "?", "lat": 47.0, "lon": 8.0}
+    c = _calls_of(
+        tmp_path, [(now - 60 * i, "aprs", d) for i, d in enumerate((obj, relayed, plain))]
+    )
+    calls = {e["call"]: e for e in c.get("/api/callsigns").json()["calls"]}
+    assert set(calls) == {"HB9XAB", "HB9XAC", "HB9XAE"}
+    assert not {"lat", "lon", "km"} & (set(calls["HB9XAB"]) | set(calls["HB9XAC"]))
+    # A frame whose text gives no position keeps the stored one.
+    assert calls["HB9XAE"]["lat"] == 47.0 and calls["HB9XAE"]["km"] > 200
+    # The history shows what each packet says, an object's place too.
+    assert c.get("/api/callsigns/HB9XAB").json()["items"][0]["lat"] == 47.0
+
+
 def test_callsign_log_with_wspr(tmp_path, monkeypatch):
     now = time.time()
     _ext, c = _calls_client(tmp_path, now)

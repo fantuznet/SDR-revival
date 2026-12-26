@@ -33,7 +33,7 @@ import time
 from pathlib import Path
 from typing import Any
 
-from . import callprefixes
+from . import callprefixes, positions
 from .sensors import window_seconds
 
 HAM = re.compile(r"^(?:[A-Z0-9]{1,4}/)?[A-Z0-9]{0,2}[A-Z][0-9]{1,2}[A-Z]{1,4}(?:/[A-Z0-9]{1,4})?$")
@@ -167,8 +167,12 @@ def _aprs_entry(row: dict, home: tuple[float, float] | None) -> dict:
         "last_text": str(data.get("comment") or data.get("info") or "")[:120],
         "via": [p for p in path if p.endswith("*")] if isinstance(path, list) else [],
     }
-    if isinstance(data.get("lat"), int | float) and isinstance(data.get("lon"), int | float):
-        e["lat"], e["lon"] = data["lat"], data["lon"]
+    # The packet is read again: one stored by an older sdrbox may carry a wrong
+    # place. An object's place and one passed on for another station are not
+    # where this callsign is.
+    pos = positions.aprs(data)
+    if pos and positions.position_ident(pos, call) == call:
+        e["lat"], e["lon"] = pos["lat"], pos["lon"]
         if home:
             e["km"] = round(km_between(home, (e["lat"], e["lon"])), 1)
     return e
@@ -264,6 +268,7 @@ class Callsigns:
                 if (m["ident"] or "").upper() != call and base_call(m["ident"] or "") != call:
                     continue
                 d = m["data"]
+                pos = positions.aprs(d) or {}
                 items.append(
                     {
                         "time": m["time"],
@@ -272,8 +277,8 @@ class Callsigns:
                         "station": m["station"],
                         "text": d.get("info") or "",
                         "path": ",".join(d.get("path") or []),
-                        "lat": d.get("lat"),
-                        "lon": d.get("lon"),
+                        "lat": pos.get("lat"),
+                        "lon": pos.get("lon"),
                     }
                 )
         for s in self.wspr.spots():
