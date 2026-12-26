@@ -11,8 +11,25 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 ## [Unreleased]
 
+### Added
+
+- **Amateur satellites and the ISS, by themselves.** A schedule with `satellites: amateur`
+  records the most promising passes of some thirty satellites, tunes the station for each
+  and decodes it afterwards: pictures (SSTV), packets at 1200 and 9600 baud, and Morse
+  beacons, with the Doppler shift taken off. Recordings without a signal are deleted. It is
+  off until you switch it on. Tested on made-up signals and published recordings, not on a
+  real pass yet ([docs/amateur-satellites.md](docs/amateur-satellites.md),
+  [issue 422](https://github.com/fantuznet/SDR-revival/issues/422)).
+- **Satellites worth recording**, a panel on the Decoders page, and `sdrbox satplan`: the
+  passes of the next 24 hours with stars and the reasons for them, from the reports of
+  radio amateurs to AMSAT, what is sent, how high the pass climbs and what this box read
+  before. Record a pass or leave it out with a click.
+- **`sdrdsp downlink`** decodes any SigMF recording of a satellite pass.
+
 ### Fixed
 
+- **A pass that `sdrdsp record` recorded is found and decoded.** The box only looked where
+  the `run: recorder` stations write, so such a schedule for Meteor gave no picture.
 - **Meteor pictures no longer lose parts of a strong pass.** Meteor-M2-4 sends some
   3.5 kHz too low, and SatDump often did not find it again after a fade. The box now
   follows the satellite's signal, moves it to the middle and holds SatDump there. One real

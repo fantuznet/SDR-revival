@@ -38,7 +38,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
-from . import satcatalog, satpass
+from . import satcatalog, satpass, satpictures
 from .paths import native
 
 log = logging.getLogger(__name__)
@@ -372,6 +372,8 @@ class Planner:
         sat, links = self.links(p, span)
         if not links:
             return Rating(0.0, 0.0, ("sends nothing now",))
+        if all(d.modes == ("gr",) for d in links) and not satpictures.gr_satellites():
+            return Rating(0.0, 0.0, ("only gr-satellites reads it, which is not installed",))
         return rate(
             sat,
             links,
@@ -577,9 +579,7 @@ def make_extension(args, config, manager):
 
 
 def _notes(data: Path | None) -> list[dict]:
-    from .satpictures import Decoder
-
-    return Decoder(data).passes(300) if data else []
+    return satpictures.Decoder(data).passes(300) if data else []
 
 
 def add_serve_args(parser) -> None:

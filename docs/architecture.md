@@ -139,6 +139,13 @@ flowchart LR
     priority, and keeps `pass.json` and the pictures in
     `SDR_DATA/satellites/`. API: `/api/satpictures`; CLI: `sdrbox satpictures`
     ([satellite-pictures.md](satellite-pictures.md)).
+    A schedule with `satellites: amateur` takes them from the list in
+    `satellites.yaml` (`satcatalog.py`). The **pass planner** (`satplan.py`)
+    rates every pass, the scheduler takes the best ones and tunes the station
+    for each. `satsignals.py` then has `sdrdsp downlink` take the Doppler shift
+    off the recording and decode it, in the same worker thread. API:
+    `/api/satplan`; CLI: `sdrbox satplan`
+    ([amateur-satellites.md](amateur-satellites.md)).
 11. **Metrics** (`metrics.py`). Subscribes to `line` and `message` events,
     counts dropped-sample lines per station, follows the kernel log for USB
     errors, and adds health checks (new drops, USB errors, low disk) through

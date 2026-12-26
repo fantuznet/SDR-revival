@@ -75,6 +75,7 @@ ONCE = [
     "/api/dmr/files",
     "/api/netwatch?hours=24",
     "/api/satpictures",
+    "/api/satplan",
     "/api/fm?hours=24",
     # Tracking
     "/api/adsb/compare",
@@ -186,6 +187,31 @@ def _free_port() -> int:
         return s.getsockname()[1]
 
 
+def _elements(tmp: Path) -> Path:
+    """The saved orbital elements, and made-up ones for the other amateur satellites."""
+    from datetime import UTC, datetime
+
+    from sdrbox import satcatalog
+
+    rows = json.loads(ELEMENTS.read_text())
+    known = {r["NORAD_CAT_ID"] for r in rows}
+    epoch = f"{datetime.now(UTC):%Y-%m-%dT%H:%M:%S}.000000"
+    for k, sat in enumerate(satcatalog.builtin().satellites):
+        if sat.norad in known:
+            continue
+        rows.append({
+            "OBJECT_NAME": sat.name, "OBJECT_ID": "2023-001A", "NORAD_CAT_ID": sat.norad,
+            "EPOCH": epoch, "MEAN_MOTION": 15.0, "ECCENTRICITY": 0.001, "INCLINATION": 97.5,
+            "RA_OF_ASC_NODE": k * 47.0 % 360, "ARG_OF_PERICENTER": 90.0,
+            "MEAN_ANOMALY": k * 83.0 % 360, "BSTAR": 0.0001, "MEAN_MOTION_DOT": 0.0,
+            "MEAN_MOTION_DDOT": 0.0, "EPHEMERIS_TYPE": 0, "CLASSIFICATION_TYPE": "U",
+            "ELEMENT_SET_NO": 999, "REV_AT_EPOCH": 1,
+        })  # fmt: skip
+    path = tmp / "elements.json"
+    path.write_text(json.dumps(rows))
+    return path
+
+
 def _files(tmp: Path) -> Path:
     """The stations file and three synthetic recordings."""
     import yaml
@@ -200,7 +226,8 @@ def _files(tmp: Path) -> Path:
         "hunt": True,
     }
     conf.pop("openwebrx", None)
-    conf["satellites"] = {"tle_file": str(ELEMENTS)}  # saved: nothing is downloaded
+    # Saved, and made up for the amateur satellites: nothing is downloaded.
+    conf["satellites"] = {"tle_file": str(_elements(tmp)), "amsat_reports": False}
     # Made up, like every place on the site.
     conf["location"] = {"lat": site_day.HOME[0], "lon": site_day.HOME[1], "alt": 450}
     conf["licence"] = {"country": "CH", "callsign": "HB9XYZ"}
@@ -245,6 +272,7 @@ def demo_box(tmp: Path, port: int | None = None) -> Iterator[Box]:
         "--spacewx-dir": tmp / "spacewx",
         "--callsign-notes": tmp / "callsigns.json",
         "--autopilot-state": tmp / "autopilot.json",
+        "--satplan-file": tmp / "satplan.json",
         "--bestiary-salt": tmp / "salt",
         "--map-cache": tmp / "tiles",
         "--spacewx-from-dir": SPACEWX,
@@ -315,6 +343,10 @@ def first_evening(box: Box, tmp: Path) -> tuple[dict, list[str]]:
         for row in site_day.noise_log(noise):
             log.write(json.dumps(row) + "\n")
     posts = {url: box.post(url) for url in SELF_TESTS}
+    for _ in range(60):  # the orbits of the amateur satellites load at the first question
+        if not (box.get("/api/satplan") or {}).get("loading"):
+            break
+        time.sleep(0.5)
     for _ in range(90):
         gps = box.get("/api/gps") or {}
         if not gps.get("running") and not gps.get("queue") and gps.get("fix"):

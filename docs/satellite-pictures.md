@@ -5,7 +5,8 @@ Meteor-M2-3 and Meteor-M2-4 send pictures of the ground below them on 137.9 MHz
 ([schedules](../sdrbox/README.md#schedules-and-satellite-passes)). When the pass
 is over it decodes the recording with [SatDump](https://www.satdump.org/) and
 shows the pictures under **Satellite pictures** on the dashboard's Decoders page.
-NOAA 15, 18 and 19, which sent APT, were switched off in 2025.
+NOAA 15, 18 and 19, which sent APT, were switched off in 2025. Pictures and packets of
+amateur satellites and the ISS have [a page of their own](amateur-satellites.md).
 
 ## What you need
 
@@ -65,7 +66,7 @@ schedules:
 | `keep: reduced` | after a pass that gave a picture, keep the reduced recording and delete the full one: 0.8 GB instead of 7.9 GB for 13 minutes at 2.5 MS/s |
 | `freq: 137.1M` | the satellite's channel, when it is not the centre of the recording |
 | `width: 120k` | how much around the channel is kept |
-| `pipeline: NAME` | the SatDump pipeline, needed for any other satellite (`satdump` lists them) |
+| `pipeline: NAME` | the SatDump pipeline, needed for any other weather satellite (`satdump` lists them) |
 
 `keep: reduced` deletes by the rules of
 [Clean up recordings](dashboard.md#clean-up-recordings): not within 15 minutes, and

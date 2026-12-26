@@ -285,8 +285,8 @@ def _tuned(e: dict, st: Any, sats: list, config: Any) -> dict:
         )
     satsignals.parse(e.get("decode"))
     per_day = int(e.get("per_day", PER_DAY))
-    if not 1 <= per_day <= 200:
-        raise ScheduleError("per_day must be 1 to 200")
+    if not 0 <= per_day <= 200:
+        raise ScheduleError("per_day must be 0 to 200")
     span = None
     if (raw := e.get("range")) is not None:
         lo, dash, hi = str(raw).partition("-")
@@ -671,6 +671,8 @@ class Scheduler:
             if best.worth is not None and best.worth < WORTHLESS:
                 best.status = "left"
                 best.reason = "left out by hand" if best.worth < 0 else "hardly worth it"
+            elif not limit:
+                best.status, best.reason = "left", "only passes chosen by hand"
             elif _most_in_a_day([*same, best.start], best.start) > limit:
                 best.status, best.reason = "left", f"{limit} better passes in 24 hours"
             else:

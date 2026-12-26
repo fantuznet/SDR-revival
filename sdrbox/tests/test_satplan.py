@@ -19,7 +19,7 @@ from sdrbox.scheduler import ScheduleError, Scheduler, element_source, parse_sch
 from sdrbox.supervisor import Supervisor
 
 from sdrbox import config as cfg
-from sdrbox import satcatalog, satplan
+from sdrbox import satcatalog, satpass, satpictures, satplan
 
 pytest.importorskip("sgp4")
 
@@ -78,7 +78,7 @@ def test_satellites_amateur_is_the_whole_list(sky):
     [
         ({"station": "listen"}, "command: record"),
         ({"tune": False}, "needs tune: true"),
-        ({"per_day": 0}, "1 to 200"),
+        ({"per_day": -1}, "0 to 200"),
         ({"range": "435M"}, "bad range"),
         ({"range": "438M-435M"}, "bad range"),
         ({"decode": {"pipeline": "x"}}, "unknown pipeline"),
@@ -90,6 +90,17 @@ def test_satellites_amateur_is_the_whole_list(sky):
 def test_mistakes_in_the_schedule_are_named(sky, more, why):
     with pytest.raises(ScheduleError, match=why):
         parse_schedules(config(sky, amateur(**more)))
+
+
+def test_nothing_is_recorded_unasked_with_per_day_0(sky):
+    sch = scheduler(config(sky, amateur(per_day=0)))
+    assert sch.plan(T0, DAY) == []
+    left = sch.plan(T0, DAY, everything=True)
+    assert {r.reason for r in left} == {"only passes chosen by hand"}
+    asked = left[5]
+    sch.chosen = lambda _s, p: True if p.aos == asked.start else None
+    (run,) = sch.plan(T0, DAY)
+    assert run.picked and run.satellite == asked.satellite
 
 
 def most_in_a_day(runs):
@@ -424,3 +435,12 @@ def test_command_line(sky, tmp_path, capsys, monkeypatch):
     write()
     assert main(["--config", str(path), "satplan"]) == 2
     assert "position" in capsys.readouterr().out
+
+
+def test_satellites_that_only_gr_satellites_reads(sky, monkeypatch):
+    plan = planner(config(sky))
+    ao73 = satpass.Pass("AO-73", T0, T0 + timedelta(minutes=10), 60.0, T0 + timedelta(minutes=5))
+    monkeypatch.setattr(satpictures, "gr_satellites", lambda: None)
+    assert plan.rating(ao73).worth == 0 and "not installed" in plan.rating(ao73).reasons[0]
+    monkeypatch.setattr(satpictures, "gr_satellites", lambda: "/usr/bin/gr_satellites")
+    assert plan.rating(ao73).worth > 0.1

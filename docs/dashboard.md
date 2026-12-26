@@ -22,7 +22,7 @@ the demo website is this page fed a recording of
 | Tab | Address | Panels |
 | --- | --- | --- |
 | **Overview** | `/` | Receivers (each radio's card and menu), Stations, Health, Decoded (newest decodes), [GNSS-SDR](gps.md#one-run-from-overview), Schedule, Automation ([recovery, rules, alerts](maintenance.md#recovery-stations-come-back-by-themselves)), OpenWebRX+ bridge |
-| **Decoders** | `/decode` | Message log, Pagers, [TETRA networks](tetra.md#dashboard), [DMR networks](dmr.md#dashboard), [Networks across radios](network-watch.md), [Satellite pictures](#satellite-pictures-panel), Sensors |
+| **Decoders** | `/decode` | Message log, Pagers, [TETRA networks](tetra.md#dashboard), [DMR networks](dmr.md#dashboard), [Networks across radios](network-watch.md), [Satellites worth recording](#satellites-worth-recording-panel), [Satellite pictures](#satellite-pictures-panel), Sensors |
 | **Tracking** | `/track` | ADS-B receivers, GPS, TDOA (direction finding and hunting), Gadgets (signal hunter, bestiary), Tracks (senders over time and their links), Fox hunt ([tracks.md](tracks.md)), [GPS interference](#gps-interference-panel) |
 | **Spectrum & RF** | `/spectrum` | Live spectrum, RF map, Antenna survey, [3D reception map](reception-3d.md), [FM stations](#fm-stations-panel), Gain & sensitivity, Calibration, [Clock reference](clock-reference.md) |
 | **Ham radio** | `/ham` | Ham info (space weather, bands), WSPR and APRS, Callsign log |
@@ -670,14 +670,26 @@ each one, and which announced channels no radio covers yet. How the radios are
 divided, the bands, the commands and the limits:
 [network-watch.md](network-watch.md).
 
+## Satellites worth recording panel
+
+The **Satellites worth recording** panel (Decoders page) lists the passes of amateur
+satellites and the ISS in the next 24 hours: when, how high, on which frequency, what is
+sent, one to three stars and the reasons for them. Passes that a schedule will record
+are marked. **Record** adds a pass and **Leave out** drops one, and **Undo** takes either
+back. These buttons need a schedule with `satellites: amateur`; without one the panel is
+a list to look at. How passes are rated and how to switch the recording on:
+[amateur-satellites.md](amateur-satellites.md).
+
 ## Satellite pictures panel
 
-The **Satellite pictures** panel (Decoders page) lists the weather satellite passes
-that were recorded and decoded afterwards, with the highest elevation, the frames
-SatDump recovered and the result. **Show** opens a pass; the menu above the picture
-holds all of its pictures, and a click on it opens the full size. **Decode again**
-repeats a pass that gave no picture. What is needed, the settings and the files:
-[satellite-pictures.md](satellite-pictures.md).
+The **Satellite pictures** panel (Decoders page) lists the satellite passes that were
+recorded and decoded afterwards, with the highest elevation and the result. **Show**
+opens a pass. For a weather satellite the menu above the picture holds all of its
+pictures, and a click on it opens the full size. For an amateur satellite there are its
+pictures, packets and Morse text, and how strong the signal was. **Decode again** repeats
+a pass that gave nothing. What is needed, the settings and the files:
+[satellite-pictures.md](satellite-pictures.md) for the weather satellites and
+[amateur-satellites.md](amateur-satellites.md#what-happens-after-a-pass) for the others.
 
 ## FM stations panel
 
@@ -1370,6 +1382,7 @@ behind a proxy that decodes `%2F`. A call has at most 20 characters.
 | `POST /api/invent/{name}/demo` / `run` | an invention's demo `{"seed": 1}`, or a run on a data-folder file `{"path": ..., "set": {...}}` |
 | `GET /api/pagers`, `GET /api/pagers/files` | latest POCSAG pages, most-paged RICs, radios that can listen; recordings to decode ([Pagers panel](#pagers-panel)) |
 | `POST /api/pagers/start` / `decode` / `demo` | listen on a radio `{"device", "freq", "modes"}`, decode a data-folder recording `{"path", "freq", "baud", "decoders"}`, the self-test |
+| `GET /api/satplan?hours=24` (1 to 48), `POST /api/satplan/choose` | passes of amateur satellites, rated, with reasons; record one or leave it out: `{"satellite", "start", "record": true}`, `false`, or `null` for neither ([Satellites worth recording panel](#satellites-worth-recording-panel)) |
 | `GET /api/satpictures`, `GET /api/satpictures/{id}/{number}`, `POST /api/satpictures/{id}/decode` | decoded satellite passes and what is being decoded now; one picture (PNG); decode a pass again ([Satellite pictures panel](#satellite-pictures-panel)) |
 | `GET /api/adsb/compare`, `POST /api/adsb/compare/reset` | ADS-B receivers compared, state of the merged readsb and the map, ports; start the comparison again ([ADS-B receivers panel](#ads-b-receivers-panel)) |
 | `POST /api/hamwx/downlinks/{norad}` | [SatNOGS downlinks](ham-info.md#satellite-downlinks) for a satellite on the current pass list |
