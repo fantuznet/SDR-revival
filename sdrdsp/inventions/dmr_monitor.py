@@ -3,8 +3,11 @@
 trunk-id names the system on one channel from its physics. This goes one
 layer further for DMR only. In a wideband block it finds every DMR channel
 and reports its colour code, Tier III network and site, the neighbour sites
-a control channel announces, the channels it hands out, equipment maker and vendor trunking system, what
-each of the two time slots carried and whether calls were flagged as encrypted.
+a control channel announces, the channels it hands out, equipment maker and
+vendor trunking system, what each of the two time slots carried and whether
+calls were flagged as encrypted. On a Tier III network it also says when a
+channel was handed out and when a slot was in use, in seconds from the start of
+the block: that is how the dashboard finds out which number is which channel.
 
 It never decodes voice or messages, never reports who is talking (radio and
 talkgroup numbers are dropped), and contains no decryption. The decoder is
@@ -53,7 +56,13 @@ def _layout(ch: dict) -> dict:
     """What a control channel announced. Left out where there is nothing."""
     plan = [{k: c[k] for k in ("channel", "frequency_hz")} for c in ch["channel_plan"]]
     granted = [{k: g[k] for k in ("channel", "times")} for g in ch["granted"]]
-    found = {"neighbours": ch["neighbours"], "channel_plan": plan, "granted": granted}
+    found = {
+        "neighbours": ch["neighbours"],
+        "channel_plan": plan,
+        "granted": granted,
+        "own_control_channels": ch["own_control_channels"],
+        "grant_times": ch["grant_times"],
+    }
     return {key: value for key, value in found.items() if value}
 
 
@@ -70,6 +79,7 @@ def _compact(survey: dict) -> dict:
                         "voice_bursts": s["bursts"].get("voice", 0),
                         "data_bursts": s["bursts"].get("data", 0),
                         "encryption": s["encryption"],
+                        **({"in_use": s["in_use"]} if s.get("in_use") else {}),
                     }
                     for s in ch["slots"]
                 ],

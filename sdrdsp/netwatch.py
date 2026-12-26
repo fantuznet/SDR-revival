@@ -18,7 +18,9 @@ time, for --dwell seconds each. Each block of 2.5 s goes to the decoders of
 that slice (sdrdsp.tetra, sdrdsp.dmr) and gives one JSON line per system, the
 same line that `invent live` prints, so the dashboard's TETRA and DMR panels
 show it too. A block that adds nothing new is not printed more than twice a
-minute, or a week on several radios would fill the message store.
+minute, or a week on several radios would fill the message store. The next line
+says how many blocks it stands for, and how full the TETRA carriers were in all
+of them, so that a load over hours can be worked out.
 
 A TETRA main carrier says its own frequency, which gives the radio's error.
 The DMR channels of the same radio are corrected with it, so that several
@@ -280,6 +282,7 @@ def facts(system: str, result: dict) -> set[tuple]:
         out |= {(at, "near", n["net"], n["site"]) for n in c.get("neighbours", [])}
         out |= {(at, "plan", p["channel"]) for p in c.get("channel_plan", [])}
         out |= {(at, "granted", g["channel"]) for g in c.get("granted", [])}
+        out |= {(at, "own", o["channel"]) for o in c.get("own_control_channels", [])}
     return out
 
 
@@ -290,6 +293,30 @@ class News:
         self.clock = clock
         self.known: dict[tuple, float] = {}
         self.last: dict[tuple, float] = {}
+        self.blocks: dict[tuple, int] = {}  # since the last line of a slice and system
+        self.traffic: dict[tuple, dict[int, list]] = {}  # carrier -> [shares added up, how many]
+
+    def heard(self, where: Slice, system: str, result: dict) -> None:
+        """Count a block, whether it is printed or not."""
+        key = where.hz, system
+        self.blocks[key] = self.blocks.get(key, 0) + 1
+        if system == "tetra":
+            sums = self.traffic.setdefault(key, {})
+            for c in result["carriers"]:
+                if (share := c.get("traffic_share")) is not None:
+                    total = sums.setdefault(round(c["frequency_hz"] / 6250), [0.0, 0])
+                    total[0] += share
+                    total[1] += 1
+
+    def told(self, where: Slice, system: str, result: dict) -> int:
+        """How many blocks the line that is printed now stands for. A TETRA carrier in it
+        gets its traffic share over all of them."""
+        key = where.hz, system
+        sums = self.traffic.pop(key, {})
+        for c in result["carriers"] if system == "tetra" else ():
+            if total := sums.get(round(c["frequency_hz"] / 6250)):
+                c["looks"] = {"blocks": total[1], "traffic_share": round(total[0] / total[1], 3)}
+        return self.blocks.pop(key, 1)
 
     def worth(self, where: Slice, system: str, result: dict) -> bool:
         now = self.clock()
@@ -297,9 +324,11 @@ class News:
             self.known = {f: t for f, t in self.known.items() if now - t < FRESH_S}
         said = {(system, *f) for f in facts(system, result)}
         new = any(now - self.known.get(f, -FRESH_S) >= FRESH_S for f in said)
-        # Seconds of calls are added up from the DMR lines: none may be missing.
+        # Seconds of calls are added up from the DMR lines, and what a control channel hands
+        # out is compared with the calls that follow: none may be missing.
         busy = system == "dmr" and any(
-            s["voice_bursts"] or s["data_bursts"] for c in result["channels"] for s in c["slots"]
+            c.get("granted") or any(s["voice_bursts"] or s["data_bursts"] for s in c["slots"])
+            for c in result["channels"]
         )
         due = now - self.last.get((where.hz, system), -QUIET_S) >= QUIET_S
         if not (new or busy or due):
@@ -376,8 +405,10 @@ def watch(
                     emit({**head, "name": system, "error": str(exc), **tail})
                     continue
                 error.learn(result) if system == "tetra" else error.correct(result)
+                news.heard(s, system, result)
                 if every_block or news.worth(s, system, result):
-                    emit({**head, "name": system, **tail, "result": result})
+                    here = {**tail["watch"], "blocks": news.told(s, system, result)}
+                    emit({**head, "name": system, **tail, "watch": here, "result": result})
             count += 1
     return count
 
