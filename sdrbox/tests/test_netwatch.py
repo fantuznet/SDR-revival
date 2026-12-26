@@ -258,6 +258,12 @@ def test_a_radio_taken_away_is_not_taken_back(box):
     spans = [x for r in watch["radios"] for x in r["looks"]]
     for hz in (420.1e6, 425e6, 430.9e6, 438.3e6):
         assert any(x["low_hz"] <= hz <= x["high_hz"] for x in spans), hz
+    m.stop_station("watch-2m")  # free again: the watch says so, and how to use it
+    later(box, 1)
+    (left,) = box.get("/api/netwatch").json()["watch"]["left"]
+    assert "free again" in left["why"] and "now" not in left["why"]
+    assert m.supervisor.get("netwatch@nesdr").state == "stopped"
+    m.start_station("watch-2m")
     m.stop_station("netwatch@rtl-3")
     later(box, 1)
     m.free_device("hackrf")
