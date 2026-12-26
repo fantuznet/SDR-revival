@@ -129,6 +129,21 @@ def test_a_day_lists_what_was_heard_hours_ago_while_the_monitor_runs(box, monkey
     assert res["scans"] == 137
 
 
+def test_traffic_is_the_share_of_all_looks_not_of_the_last_one(box):
+    """A look lasts 2.5 s: one between two calls must not make a busy channel read 0 %."""
+    store, now, st = box.manager.message_store, time.time(), "invent-tetra@hackrf"
+    # Two hours apart, so finished hours are joined as well as single results.
+    for ago, share in ((7300, 0.6), (7200, 0.3), (60, None), (30, 0.0)):
+        store.add(st, _block([_carrier(420_112_500, traffic_share=share)]), now - ago)
+    (row,) = box.get("/api/tetra").json()["carriers"]
+    assert row["heard"] == 4 and row["traffic_share"] == pytest.approx(0.3)
+    (row,) = box.get("/api/tetra?hours=1").json()["carriers"]
+    assert row["traffic_share"] == 0.0
+    store.add(st, _block([_carrier(424_512_500, traffic_share=None)], freq=424.4e6), now - 20)
+    rows = {r["frequency_hz"]: r for r in box.get("/api/tetra").json()["carriers"]}
+    assert rows[424_512_500]["traffic_share"] is None
+
+
 def test_neighbour_cells_and_security_class_outlast_the_scans_without_them(box):
     """A cell says these every few seconds only: most 2.5 s scans come without."""
     store, now, st = box.manager.message_store, time.time(), "invent-tetra@hackrf"

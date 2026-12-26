@@ -251,6 +251,15 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 ### Fixed
 
+- **Networks across radios keeps to the bands you choose.** A DMR watch after a TETRA one
+  left a radio on the TETRA channels heard before, for up to a day. The bands limited only
+  the search. Now they decide every visit; a traffic channel outside them is still
+  visited when a control channel inside them hands it out
+  ([docs/network-watch.md](docs/network-watch.md#what-each-radio-does),
+  [#379](https://github.com/fantuznet/SDR-revival/issues/379)).
+- **TETRA traffic is the share of all looks in the period**, no longer of the last 2.5
+  seconds: a channel that was busy in three looks out of four read 0 % between two calls
+  ([#380](https://github.com/fantuznet/SDR-revival/issues/380)).
 - **Recordings from an Airspy never started** when sdrbox gave the radio's serial number:
   `airspy_rx` wants `0x` in front of it. Satellite passes on an Airspy recorded nothing.
   The schedule called such a run "done"; it now says "failed", with the exit code
