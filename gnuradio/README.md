@@ -206,7 +206,8 @@ The safety rails, all tested in `tests/`:
   0.16 to 40 MS/s): past half the rate the offset would wrap round and put
   the signal where the band check never looked.
 - **Low power by default.** HackRF VGA 0 dB with the amp (about 11 dB) off
-  (`--allow-amp` to enable); bladeRF −20 dB. Both radios are well under
+  (`--allow-amp` to enable, refused below 100 MHz where it breaks easily);
+  bladeRF −20 dB. Both radios are well under
   100 mW even at full gain, but their harmonics are not small: keep the filter.
   GNU Radio's own bladeRF block sends nothing below 17 dB, whatever it shows, so
   the flowgraph sets its gain past the block. Take that part (`exact_gain`) over

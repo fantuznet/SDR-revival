@@ -921,6 +921,12 @@ def test_transmit_page_arm_confirm_stop(page, server):
     page.select_option("#t-device", "hackrf")
     expect(page.locator("#t-amp")).to_be_visible()
     page.check("#t-amp")
+    page.fill("#t-freq", "50.1")  # a chip for 100 MHz and up
+    expect(page.locator("#t-amp")).to_be_disabled()
+    expect(page.locator("#t-amp-why")).to_contain_text("stays off below 100 MHz")
+    page.fill("#t-freq", "145")
+    expect(page.locator("#t-amp")).to_be_enabled()
+    expect(page.locator("#t-amp-why")).to_be_empty()
     page.select_option("#t-mode", "cw")
     page.fill("#t-freq", "98.5M")
     expect(page.locator("#t-freq-hint")).to_contain_text("outside the allowed bands")

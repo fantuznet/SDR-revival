@@ -869,6 +869,21 @@ def test_amp_only_when_allowed(tmp_path, sdrdsp_env):
     assert wait_for(lambda: c.current is None)
 
 
+def test_the_amplifier_is_refused_on_a_low_band(tmp_path, sdrdsp_env, monkeypatch):
+    """sdrdsp decides when arming, before anything is armed or sent (issue 431)."""
+    bands = tmp_path / "tx-bands.toml"
+    bands.write_text('[[band]]\nname = "10 m"\nlow = "28M"\nhigh = "29.7M"\n')
+    monkeypatch.setenv("SDRDSP_TX_BANDS", str(bands))
+    _, _, c = make(
+        tmp_path, console={"audit_log": str(tmp_path / "audit.jsonl"), "allow_amp": True}
+    )
+    low = {**GOOD, "freq": "28.2M"}
+    with pytest.raises(txconsole.ConsoleError, match=r"amplifier stays off below 100\.000 MHz"):
+        c.arm({**low, "amp": True}, "x")
+    assert c.armed == {} and audit(tmp_path)[-1]["event"] == "refused"
+    assert c.arm(low, "x")["arm_id"]
+
+
 def test_playback_of_own_recording(tmp_path, sdrdsp_env):
     from sdrdsp import sigmf_io
 

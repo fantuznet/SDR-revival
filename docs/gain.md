@@ -41,6 +41,21 @@ the amplifier is on. The actual gain varies with frequency. The station
 configuration and SoapySDR still use `AMP: 14` for on and `AMP: 0` for
 off. Existing settings and transmit power limits are unchanged.
 
+### Is the HackRF's amplifier broken?
+
+It breaks easily, and the radio works on without it, so it can go unnoticed.
+Listen to a steady signal, an FM station for example, once with `AMP: 0` and
+once with `AMP: 14`. The signal should get about 11 dB stronger. If it gets much
+weaker instead, the amplifier is broken: leave it off. On the box this was seen
+with, 20 signals between 50 and 462 MHz were 24 to 32 dB weaker with it on, and
+reception with it off was normal
+([#428](https://github.com/fantuznet/SDR-revival/issues/428), with a chip that
+can replace it).
+
+`sdrdsp autotune hackrf` still tries the amplifier. With a broken one, take the
+dashboard's tuner, which leaves it off. How to keep it alive:
+[transmit.md](transmit.md#do-not-break-the-hackrf).
+
 A *setting* is one of:
 
 ```yaml
@@ -96,7 +111,7 @@ The first rule that applies wins:
 5. The radio's tuned setting for the band, if younger than
    `max_age_days` (14).
 6. Otherwise, with `prelaunch: quick` (the default) or `gain: tune` on the
-   station: a quick tune right before the program starts (two to six
+   station: a quick tune right before the program starts (two to ten
    seconds), stored for next time.
 7. Otherwise the program's default, as before.
 
@@ -154,7 +169,7 @@ strongest signals, which a few short captures measure. Waiting for traffic
 first would mean running the first hours with a setting that may clip or
 intermodulate (a broadcast or paging transmitter nearby is enough), and a
 decoder that is overloaded receives *less* traffic, so it could not learn
-its way out. A quick tune costs two to six seconds once per radio and band
+its way out. A quick tune costs two to ten seconds once per radio and band
 (less when re-checking near an old setting), so it is done when there is
 no fresh setting: the first start on a band, after `max_age_days`, or from
 the dashboard. A scheduled satellite pass starts at the horizon, where
@@ -182,8 +197,18 @@ then rxvga2. At each step it captures a short burst and measures:
 - the peak sample against ADC full scale, and how many samples clip
 - the SNR of the steady signals (strongest bins over the floor)
 - spurs that grow two to three times faster than the gain (third-order
-  intermodulation: overload that does not clip yet), and strong signals
-  that grow much less than the gain (compression)
+  intermodulation: overload that does not clip yet), a noise floor that
+  grows more than 3 dB faster than the strong signals (the same, all over the
+  band), and strong signals that grow much less than the gain (compression)
+
+A signal can also change by itself between two steps. Music moves the power of an
+FM station from bin to bin by 10 dB and more. So the tuner adds up the power of the
+strong signals, and measures the steps two more times between which an overload seems
+to start. Only what is still there counts. On an Airspy at two FM
+broadcast frequencies on 2026-12-26, one capture of each step made the tuner stop
+far too early in 40 and 53 % of the runs (step 3 to 9 of 21, with the best signal at 16 to 20).
+With this check it chose 14 to 20 in all of them, and 18 three times out of three on the radio. These were 300 searches per
+frequency, replayed from eight recorded rounds of all steps.
 
 Each step also reports an estimated noise density (`floor_dbfs_hz`) and
 the strongest spectral bin (`peak_dbfs`) on the
@@ -218,7 +243,7 @@ is the cure, not gain.
 
 Quick mode measures about seven spread-out steps, then the steps next to
 the best one; when re-checking, the steps around the old best plus the
-lowest one. Full mode measures every step at three points across the band.
+lowest one. Steps at the start of an overload are measured three times. Full mode measures every step at three points across the band.
 `sdrdsp autotune simulate` runs the same search on a model receiver (ADC
 noise, a front end with a third-order intercept, clipping) with a quiet
 band or two strong nearby carriers.
