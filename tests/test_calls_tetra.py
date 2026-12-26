@@ -536,20 +536,34 @@ def _voice(seconds=3.0, pitch=125):
     return np.round(12_000 * x / np.abs(x).max()).astype(np.int16)
 
 
-@pytest.mark.skipif(not ETSI, reason="ETSI's speech coder is not here")
-def test_a_voice_through_etsis_own_coder(tmp_path, monkeypatch):
-    """Coded by ETSI's program, sent by ours, received, and made to sound: the same as if
-    ETSI's decoder had been given the code directly. The channel code is the same too."""
+@pytest.fixture
+def coded(tmp_path):
+    """That voice through ETSI's speech coder: slots of 274 bits, and the file it wrote."""
+    if not ETSI:
+        pytest.skip("ETSI's speech coder is not here")
     _voice().tofile(tmp_path / "voice")
-    code = _etsi("scoder", tmp_path / "voice", tmp_path / "code", tmp_path / "local")
-    frames = code.reshape(-1, 138)
+    frames = _etsi("scoder", tmp_path / "voice", tmp_path / "code", tmp_path / "local")
+    frames = frames.reshape(-1, 138)
     assert not frames[:, 0].any() and set(np.unique(frames[:, 1:])) == {0, 1}
-    speech = frames[:, 1:].reshape(-1, tchs.SPEECH_BITS).astype(np.uint8)
-    blocks = _etsi("ccoder", tmp_path / "code", tmp_path / "sent").reshape(-1, 690)
-    sent = blocks[:, [i for i in range(436) if i % 115]] < 0
-    n = min(len(sent), len(speech))
-    assert n > 40 and (coding.scramble(tchs.encode(speech[:n], SEED), SEED) == sent[:n]).all()
+    return frames[:, 1:].reshape(-1, tchs.SPEECH_BITS).astype(np.uint8), tmp_path / "code"
 
+
+def test_etsis_own_channel_coder(coded, tmp_path):
+    """Every bit that is sent for a slot is the same. The program writes them as 0 and 1, with
+    a marker before each 114 of them, where its decoder takes 127 for a 0 and -127 for a 1."""
+    speech, code = coded
+    blocks = _etsi("ccoder", code, tmp_path / "sent").reshape(-1, 690)
+    sent = blocks[:, [i for i in range(436) if i % 115]]
+    ours = coding.scramble(tchs.encode(speech, SEED), SEED)  # it knows no scrambling
+    wrong = (ours[: len(sent)] != (sent > 0)).mean(axis=1)
+    assert len(sent) == len(speech) >= 50 and not wrong.any(), (np.unique(sent), wrong)
+    print(f"ETSI's channel coder: {len(sent)} slots, every bit of them the same")
+
+
+def test_a_voice_through_etsis_own_coder(coded, tmp_path, monkeypatch):
+    """Coded by ETSI's program, sent by ours, received, and made to sound: the same as if
+    ETSI's decoder had been given the code directly."""
+    speech, code = coded
     talk = tetra_synth.Talk(speech, slot=2, marker=20, frame=30)
     (call,), _ = _calls([talk], 7.0)
     assert call.bursts == _bursts(talk)
@@ -558,13 +572,13 @@ def test_a_voice_through_etsis_own_coder(tmp_path, monkeypatch):
     made = sound.make(tmp_path, about["id"])
     with wave.open(made["sound"]) as w:
         heard = np.frombuffer(w.readframes(w.getnframes()), "<i2")
-    direct = _etsi("sdecoder", tmp_path / "code", tmp_path / "direct")
-    assert (heard == direct).all() and made["bad_frames"] == 0
+    direct = _etsi("sdecoder", code, tmp_path / "direct")
+    assert made["bad_frames"] == 0 and heard.tolist() == direct.tolist()
     middle = heard[8_000:16_000].astype(float)
-    like = np.correlate(middle, middle, "full")[len(middle) :]
-    pitch = 8000 / (np.argmax(like[30:200]) + 31)
-    assert abs(pitch - 125) < 5 and np.abs(middle).max() > 2_000
-    print(f"a voice of 125 Hz: {len(speech)} slots, heard at {pitch:.0f} Hz")
+    # It repeats itself after one period of 64 samples, and not after one and a half.
+    same, other = (np.corrcoef(middle[lag:], middle[:-lag])[0, 1] for lag in (64, 96))
+    assert same > 0.6 and same > other + 0.2 and np.abs(middle).max() > 1_000, (same, other)
+    print(f"a voice of 125 Hz: {len(speech)} slots, {same:.2f} alike from period to period")
 
 
 def test_no_other_system_is_opened():

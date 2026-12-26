@@ -58,7 +58,7 @@ if curl --fail --location --silent --show-error --retry 5 --retry-all-errors --m
   sed -i -E 's/^(typedef[[:space:]]+)long([[:space:]]+Word32;)/\1int\2/' "$ETSI_CODEC"/*.h
   make -s -C "$ETSI_CODEC" CC="gcc -std=gnu89 -w -fno-builtin -Dround=etsi_round" CFLAGS="-I. -O2"
   chmod -R go+rX "$src"
-  want=4
+  want=5
 else
   echo "::warning::ETSI's server gave no file: its speech decoder was not tested in this run"
 fi
