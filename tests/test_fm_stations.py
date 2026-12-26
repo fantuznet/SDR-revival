@@ -111,8 +111,8 @@ def test_codes_have_american_meanings_in_america(tmp_path):
     assert near["countries"] == ["US"] and north["countries"] == ["CA"]
     assert near["type"] == "Country"  # the number that says pop music in Europe
     assert near["transmitter"] == "Tower A" and near["km"] == 11 and not near["distant"]
-    # Such large countries have no "at least so far": nothing is claimed.
-    assert north["km"] is None and north["distant"] is None
+    # Canada begins some 100 km north of Seattle. The code does not say how far in.
+    assert 50 < north["km"] < 120 and north["at_least"] and north["distant"] is False
     # The same recording heard in Europe.
     assert "US" not in fmscan.survey(path, home=HOME)["stations"][0]["countries"]
 
@@ -137,7 +137,7 @@ def test_no_distance_is_better_than_at_least_0_km():
 
 
 def test_countries_reach_at_least_to_their_capitals():
-    """The circle of every country holds a few of its far corners."""
+    """No corner of a country is said to be outside it."""
     corners = {
         "CH": [(46.0, 8.95), (46.2, 6.1), (47.7, 8.6)], "FR": [(42.0, 9.0), (48.4, -4.8), (51.0, 2.4)],
         "IT": [(35.5, 12.6), (45.7, 7.0), (40.1, 18.5)], "DE": [(54.9, 8.4), (47.5, 10.3), (51.2, 15.0)],
@@ -148,6 +148,92 @@ def test_countries_reach_at_least_to_their_capitals():
     }  # fmt: skip
     for code, places in corners.items():
         assert all(fmscan.at_least_km(place, code) == 0 for place in places), code
+
+
+def test_far_islands_belong_to_their_country():
+    """No station of the Canary Islands is "at least 900 km away" on Tenerife."""
+    at_home = {
+        "ES": (28.47, -16.25), "PT": (37.74, -25.67), "FR": (-20.88, 55.45),
+        "US": (21.31, -157.86), "DK": (62.01, -6.77), "NO": (78.22, 15.65),
+    }  # fmt: skip
+    for code, place in at_home.items():
+        assert fmscan.at_least_km(place, code) == 0, code
+    assert fmscan.at_least_km((32.65, -16.91), "PT") == 0  # Madeira
+    assert fmscan.at_least_km((14.6, -61.0), "FR") == 0  # Martinique
+    # From there the mainland's neighbours are far, as they should be.
+    assert 1900 < fmscan.at_least_km((28.47, -16.25), "FR") < 2150
+    assert fmscan.at_least_km(HOME, "ES") == pytest.approx(430, abs=80)  # as before
+
+
+def test_codes_mean_what_they_mean_in_this_part_of_the_world():
+    sydney, tenerife, tokyo = (-33.87, 151.21), (28.47, -16.25), (35.68, 139.69)
+    assert "AU" in fmscan._countries("1234", None, "AU", sydney)
+    assert not {"DE", "GR", "MA"} & set(fmscan._countries("1234", None, "AU", sydney))
+    spain = fmscan._countries("E212", None, "ES", tenerife)
+    assert "ES" in spain and "AU" not in spain
+    # Mauritania is around the corner there, and in Switzerland no station of it is heard.
+    assert "MR" in fmscan._countries("4212", None, "ES", tenerife)
+    assert "MR" not in fmscan._countries("4212", None, "CH", HOME)
+    assert fmscan._countries("4212", 0xE1, "AU", sydney) == ["CH"]  # it says so itself
+    assert "JP" in fmscan._countries("9212", None, "JP", tokyo)
+    assert fmscan._countries("9212", None, "JP", None)  # only the country is known
+    # Nobody knows where: Europe, as ever.
+    assert set(fmscan._countries("4001", None, None, None)) >= {"CH", "MK"}
+
+
+@pytest.fixture(scope="module")
+def low_band(tmp_path_factory):
+    sent = [fmscan.Sent(80_000_000, None), fmscan.Sent(80_300_000, _station(0xB123, "RADIO BR"))]
+    x = fmscan.scene(sent, 80_100_000, RATE, 3.0, snr_db=45, seed=3)
+    path = tmp_path_factory.mktemp("low") / "band"
+    return sigmf_io.write_samples(path, x, RATE, 80_100_000)
+
+
+def test_the_band_starts_at_76_mhz_in_japan_and_brazil(low_band):
+    tokyo, sao_paulo = (35.68, 139.69), (-23.55, -46.63)
+    for where in ({"country": "JP"}, {"home": tokyo}, {"home": sao_paulo}):
+        found = fmscan.survey(low_band, **where)["stations"]
+        assert [s["frequency_hz"] for s in found] == [80_000_000, 80_300_000], where
+    assert "BR" in fmscan.survey(low_band, home=sao_paulo)["stations"][1]["countries"]
+    # Elsewhere that is another band, and the message says what to do in Japan.
+    for where in ({}, {"home": HOME}, {"country": "CH"}):
+        with pytest.raises(ValueError, match=r"87\.5 and 108 MHz.*country=JP"):
+            fmscan.survey(low_band, **where)
+
+
+def test_the_band_ends_at_99_mhz_in_japan(tmp_path):
+    x = fmscan.scene([fmscan.Sent(100_000_000, None)], 100_000_000, 256_000, 1.0, seed=4)
+    path = sigmf_io.write_samples(tmp_path / "x", x, 256_000, 100_000_000)
+    assert len(fmscan.survey(path, home=HOME)["stations"]) == 1
+    with pytest.raises(ValueError, match="76 and 99 MHz"):
+        fmscan.survey(path, country="JP")
+
+
+def test_your_own_list_names_a_station(band, tmp_path):
+    """Germany, Spain and France have no register that names stations."""
+    from sdrdsp.rfmap import store
+
+    folder = tmp_path / "rfmap"
+    store.import_text(
+        folder,
+        "transmitters",
+        "name,lat,lon,freq_mhz,erp_kw,kind,station,pi\n"
+        "Made-up hill,46.60,7.10,97.7,10,fm,Swiss A,4001\n"
+        "Made-up hill,46.60,7.10,103.0,10,fm,Swiss B,\n"
+        "Made-up peak,42.30,2.10,98.25,20,fm,,\n"
+        "Elsewhere,46.60,7.10,,20,fm,,\n"
+        "Taxi,46.60,7.10,160.0,0.1,comms,,\n",
+    )
+    rows = store.fm_emitters(folder)
+    assert [r["stations"][0] for r in rows] == [
+        [97_700_000, "Swiss A", "4001"], [103_000_000, "Swiss B", None], [98_250_000, "Made-up peak", None],
+    ]  # fmt: skip
+    res = fm_stations.run(str(band), {"home": "46.5:7.0", "registers": str(folder)})
+    near, _, far = res["stations"]
+    assert near["transmitter"] == "Made-up hill" and near["km"] == 13
+    # The only one in Spain on that channel, by its place: the row says no country.
+    assert far["transmitter"] == "Made-up peak" and far["at_least"] is False
+    assert 550 < far["km"] < 650 and far["distant"]
 
 
 def test_a_station_on_the_edge_of_the_slice_is_left_to_the_next(tmp_path):
@@ -189,7 +275,7 @@ def test_the_experiment(band, tmp_path):
     # A nearer limit makes more stations distant.
     res = fm_stations.run(str(band), {"home": "46.5:7.0", "registers": str(folder), "far": "50"})
     assert len(res["distant"]) == 2
-    for opts in ({"home": "nowhere"}, {"far": "x"}, {"max": "0"}):
+    for opts in ({"home": "nowhere"}, {"far": "x"}, {"max": "0"}, {"country": "Japan"}):
         with pytest.raises(ValueError):
             fm_stations.run(str(band), opts)
 

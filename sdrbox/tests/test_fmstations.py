@@ -1,7 +1,9 @@
 """FM stations heard live: starting the finder on a radio, and the list it fills."""
 
+import ast
 import sys
 import time
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -83,6 +85,14 @@ def test_two_stations_can_share_a_frequency_at_different_times(box):
     assert rows[0]["km"] == 1100 and rows[0]["distant"]
 
 
+def test_the_register_that_knows_a_transmitter_is_named(box):
+    known = {"transmitter": "Hill", "km": 12, "credit": "Transmitters: somebody, CC BY"}
+    _store(box, _station(**known), at=30)
+    _store(box, _station(), at=20)  # a later scan without the register
+    (row,) = box.get("/api/fm").json()["stations"]
+    assert (row["transmitter"], row["credit"]) == ("Hill", known["credit"])
+
+
 def test_a_station_without_a_name_is_kept_until_it_has_one(box):
     _store(box, _station(pi=None, name=None), at=50)
     rows = box.get("/api/fm").json()["stations"]
@@ -111,6 +121,52 @@ def test_listen_starts_the_finder_and_refuses_other_bands(box):
     run = box.get("/api/fm").json()["running"]
     assert [(r["station"], r["freq"]) for r in run] == [(NAME, 101_500_000)]
     assert box.ext.status() == {"monitoring": [NAME]}
+
+
+def test_the_band_follows_the_country(box):
+    config = box.manager.config
+    config.sections.pop("regions", None)
+    config.sections["licence"] = {"country": "JP", "callsign": "JA1XYZ"}
+    res = box.get("/api/fm").json()
+    assert res["default_hz"] == 82_000_000 and "from 76 to 99 MHz" in res["band"]
+    bad = box.post("/api/fm/listen", json={"device": "hackrf", "freq": "104M"})
+    assert bad.status_code == 422 and "76 to 99" in bad.json()["detail"]
+    config.sections["licence"] = {"country": "AU"}
+    assert "from 87 to 108 MHz" in box.get("/api/fm").json()["band"]
+    # Nobody said where the box is: every FM band is open, and the text says why.
+    del config.sections["licence"]
+    assert "Japan and Brazil from 76" in box.get("/api/fm").json()["band"]
+    assert fmstations._centre("80M", None) == 80_000_000
+    with pytest.raises(ValueError, match=r"87\.5 to 108 MHz here"):
+        fmstations._centre("80M", "CH")
+
+
+def test_a_box_without_a_position_tells_the_finder_its_country(box, tmp_path, monkeypatch):
+    config = box.manager.config
+    config.sections.pop("regions", None)
+    config.sections["licence"] = {"country": "JP"}
+    config.sections.pop("location", None)
+    config = box.manager.config = replace(config, source=None)
+    monkeypatch.setenv("SDRBOX_LOCATION_FILE", str(tmp_path / "none.yaml"))
+    assert fmstations._told(config, "JP") == {"country": "JP"}
+    ok = box.post("/api/fm/listen", json={"device": "hackrf", "freq": "81M"})
+    assert ok.status_code == 200, ok.text
+    assert box.manager.quick[NAME].extra["set"] == {"country": "JP"}
+    # The position says it more exactly.
+    config.sections["location"] = {"lat": 46.5, "lon": 7.0}
+    assert fmstations._told(config, "JP") is None
+
+
+def test_the_bands_are_those_of_sdrdsp():
+    """Neither package imports the other: read as text, as sdrbox has no numpy."""
+    tree = ast.parse((ROOT / "sdrdsp/broadcastbands.py").read_text(encoding="utf-8"))
+    said = {
+        n.target.id: ast.literal_eval(n.value)
+        for n in tree.body
+        if isinstance(n, ast.AnnAssign) and n.target.id in ("FM", "FM_REGION")
+    }
+    assert said == {"FM": fmstations.BAND_IN, "FM_REGION": fmstations.BAND_REGION}
+    assert fmstations.ANYWHERE[0] == min(low for low, _ in fmstations.BAND_IN.values())
 
 
 def test_without_a_store_the_panel_says_so(box):

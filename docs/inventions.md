@@ -1144,29 +1144,50 @@ no loops that take time to lock, and a second of signal is enough for the code.
 
 | Known | Distance shown |
 | --- | --- |
-| The transmitter is in a [register](rf-map.md#official-registers) of the RF map (Switzerland, Austria, United Kingdom, Italy, United States, Canada) by its code, name or channel | kilometres and direction to that transmitter |
-| Only the country is known from the code | "at least" the distance to the nearest point of a circle round that country |
+| The transmitter is in a [register](rf-map.md#official-registers) of the RF map (Switzerland, Austria, United Kingdom, Italy, United States, Canada, Australia) or in [your own list](rf-map.md#your-own-list) there, by its code, name or channel | kilometres and direction to that transmitter |
+| Only the country is known from the code | "at least" the distance to the nearest point of that country, less 20 km because the outlines are coarse. Its islands count: the Canary Islands, the Azores, Madeira, Hawaii and the French overseas parts |
 | Nothing | no distance |
 
 A station is *distant* from 250 km on (`--set far=`). The first digit of the
 code is shared by several countries. Stations that also send the extended code
 name theirs exactly; for the others the finder takes the nearest candidate, so
-it calls a station distant only if every candidate is.
+it calls a station distant only if every candidate is. Candidates are the
+countries whose codes this part of the world uses, and those within 2,200 km,
+the reach of one reflection in the ionosphere. Without a position they are the
+countries of Europe and around it.
+
+Germany, Spain and France have no register that names stations. Write the
+transmitters that you know into [your own list](rf-map.md#your-own-list).
 
 With a position in the United States, Canada or Mexico, codes and programme
 types are read by the North American rules (NRSC-4): there the first digit
-names the country, and an American station's code follows from its call
-sign.
+names the country, and the code of an American or a Canadian station follows
+from its call sign.
+
+**The band.** The position also tells which band to search. `--set country=JP`
+says it without a position.
+
+| Where | FM band | Source |
+| --- | --- | --- |
+| Japan | 76 to 99 MHz (to 95 MHz until May 2025) | [Ministry of Internal Affairs and Communications](https://www.soumu.go.jp/menu_seisaku/ictseisaku/housou_suishin/fm-seibi.html) |
+| Brazil | 76 to 108 MHz | [Anatel, Resolução 721/2020](https://informacoes.anatel.gov.br/legislacao/resolucoes/2020/1383-) |
+| Other countries of Asia and the Pacific (ITU Region 3) | 87 to 108 MHz | [ITU](https://www.itu.int/en/ITU-R/terrestrial/broadcast/Pages/bands.aspx) |
+| Everywhere else | 87.5 to 108 MHz | the same |
+
+A country can allow less than its region has. Stations that send no RDS are
+listed with their frequency and level only.
 
 **Limits.** One radio sees one slice of the band (2.4 MHz by default); the
-band is 20.5 MHz wide. A weak station 200 kHz beside one that is 30 dB
+band is 20.5 MHz wide in Europe. A weak station 200 kHz beside one that is 30 dB
 stronger is missed. In a very full slice the analysis can take as long as the
 block itself on a small computer, and then blocks are skipped. Traffic
 announcements, radio text and alternative frequencies are not read.
 
 **Evidence.** CI reads a [published recording](https://github.com/windytan/redsea)
 of a real station (code 6201, YLE YKSI) without an error. Names, countries,
-distances and the edge of the slice are tested on made-up bands. On the box's
+distances, the bands of Japan and Brazil, your own list and the edge of the
+slice are tested on made-up bands. Canadian codes were compared with eleven
+that listeners noted off the air. On the box's
 own antennas a HackRF One and an Airspy R2 read three station names on six
 frequencies; none was matched to a transmitter, so the distances are not
 checked on real signals.
@@ -1174,6 +1195,7 @@ checked on real signals.
 ```sh
 python3 -m sdrdsp invent demo fm-stations
 python3 -m sdrdsp invent live fm-stations rtlsdr --freq 98M --set home=46.5:7.0 -v
+python3 -m sdrdsp invent live fm-stations rtlsdr --freq 82M --set country=JP -v
 python3 -m sdrdsp invent run fm-stations /srv/sdr/fm.sigmf-meta --set far=400
 ```
 

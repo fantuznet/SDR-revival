@@ -56,6 +56,7 @@ FREQS: dict[str, list[tuple[float, str]]] = {
         (98e6, "the middle of the FM band, 87.5-108 MHz"),
         (88.7e6, "87.5-89.9 MHz: long-distance stations show here first in summer"),
         (106.8e6, "105.6-108 MHz: the top of the band"),
+        (82e6, "80.8-83.2 MHz: Japan (76-99 MHz) and Brazil (from 76 MHz) only"),
     ],
     "doppler-pass": [
         (145.825e6, "ISS APRS digipeater"),
@@ -191,7 +192,9 @@ TIPS: dict[str, str] = {
     "heard over 300 km away. The temperature of a Vaisala RS41 needs calibration values that "
     "arrive over 51 seconds. sondehub.org shows what is in the air now.",
     "fm-stations": "A strong local station can overload the receiver: lower the gain if names are "
-    "missing. Fetch the transmitter register on the RF map for the distance to each site. "
+    "missing. Fetch the transmitter register on the RF map for the distance to each site, or "
+    "import your own list there. The position tells which band and codes the country uses; "
+    "without one say --set country=JP. "
     "--set far=250 is the distance (km) from which a station counts as distant.",
     "wspr": "HF: the HackRF tunes it directly (a long wire, an HF filter helps); the Airspy R2 "
     "needs a SpyVerter. Add --set rx_loc=<your locator> for distances. Spots are public: "

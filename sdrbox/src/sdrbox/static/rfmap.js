@@ -122,7 +122,7 @@
         <div id="rm-registers"></div>
         <div id="rm-import" class="row" hidden>
           <select id="rm-import-kind" aria-label="What the file is">
-            <option value="transmitters">Transmitter list CSV (name,lat,lon,freq_mhz,erp_kw,kind)</option>
+            <option value="transmitters">Transmitter list CSV (name,lat,lon,freq_mhz,erp_kw,kind,station,pi)</option>
             <option value="repeaters">HAM repeaters CSV (callsign,lat,lon,freq_mhz,mode,shift_mhz,tone,cc,kind)</option>
             <option value="opencellid">OpenCelliD CSV export</option>
             <option value="wigle">WiGLE CSV export (counts only are kept)</option>

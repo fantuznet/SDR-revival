@@ -235,15 +235,19 @@ def running(manager: Any, name: str, default_hz: float) -> list[dict]:
     return out
 
 
-def listen(manager: Any, name: str, device: str, hz: int) -> dict:
-    """Start the experiment on a radio, tuned to `hz`."""
+def listen(manager: Any, name: str, device: str, hz: int, options: dict | None = None) -> dict:
+    """Start the experiment on a radio, tuned to `hz`, with options of its own (`set:`)."""
     from .capabilities import station_for
 
     st = station_for(device, f"invent-{name}", manager, freq=hz)
+    if options:
+        st = replace(st, extra={**st.extra, "set": {**(st.extra.get("set") or {}), **options}})
     return manager.start_quick(replace(st, freq=hz)).summary()
 
 
-def listen_or_refuse(manager: Any, name: str, device: Any, hz: int) -> dict:
+def listen_or_refuse(
+    manager: Any, name: str, device: Any, hz: int, options: dict | None = None
+) -> dict:
     """`listen` for a dashboard request: what stands in the way becomes its answer."""
     from fastapi import HTTPException
 
@@ -251,7 +255,7 @@ def listen_or_refuse(manager: Any, name: str, device: Any, hz: int) -> dict:
     from .manager import StationError
 
     try:
-        return listen(manager, name, str(device or ""), hz)
+        return listen(manager, name, str(device or ""), hz, options)
     except ValueError as exc:
         message = str(exc)
         unknown = message.startswith("unknown device")

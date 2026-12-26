@@ -213,13 +213,62 @@ tagged for radio or TV counts as a typical one, on the whole band. Where
 mappers wrote its frequencies
 ([`frequency`](https://wiki.openstreetmap.org/wiki/Key:frequency), with a
 unit: `88.5 MHz;101.2 MHz`), it counts on those channels only. Adding them for
-the masts around you helps everybody. For the rest, import your own
-[transmitter list CSV](#data). Private collections such as FMLIST are not open
-data and are not used.
+the masts around you helps everybody. For the rest, import [your own
+list](#your-own-list). Private collections such as FMLIST are not open data and
+are not used.
 
-In the United States and Canada, mapped TV and mobile masts use the bands of
-these countries. The bands of other countries outside Europe are not known to
-the map yet: it takes the European ones.
+#### Which bands a mapped mast is on
+
+A mast without frequencies counts on the bands of the country it stands in.
+The tables are in `sdrdsp/broadcastbands.py`, with the page behind each line.
+
+| Where | FM | TV | Base stations |
+| --- | --- | --- | --- |
+| Europe (the CEPT countries) with their parts overseas | 87.5 to 108 MHz | 470 to 694 MHz | the European bands |
+| United States, Canada | 87.5 to 108 MHz | their channels 2 to 36 | their bands |
+| Brazil | from 76 MHz | its channels 7 to 51 | its bands of 2022: the newer rule could not be read |
+| Japan | 76 to 99 MHz | its channels 13 to 52 | its bands |
+| Australia, New Zealand | from 87 MHz | their channels | their bands |
+| China, India, Indonesia, Malaysia, Philippines, Singapore, South Korea, Thailand, Vietnam | from 87 MHz | what the region gives to TV | their bands, from a list of the Asia-Pacific Telecommunity that leaves out some newer 5G bands |
+| Other countries | as their ITU region | what their region gives to TV | the two or three bands that nearly every country of the region has |
+| Far out at sea, Antarctica | 87.5 to 108 MHz | none | none |
+
+So in most of Africa, Asia and Latin America a base station counts on fewer
+bands than it may have, and the map can show too little there. That is better
+than a mast on a band that nobody uses. A mast without bands is drawn with
+"bands not known here" and adds nothing to the levels. Masts that an older
+version imported from OpenCelliD get today's bands when the map is made. Do you
+know your country's bands? Please [open an
+issue](https://github.com/fantuznet/sdr-revival/issues) with the regulator's page.
+
+#### Your own list
+
+Where no register names the transmitters, such as in Germany and Spain, write a
+CSV file with this first line and import it (**Transmitter list CSV**):
+
+```csv
+name,lat,lon,freq_mhz,erp_kw,kind,station,pi
+Made-up hill,50.10,8.40,98.7,50,fm,Radio One,D123
+Made-up hill,50.10,8.40,101.3,20,fm,Radio Two,
+```
+
+`kind` is `fm`, `dab`, `tv`, `mobile` or `comms`. The last two columns are for
+the [FM station finder](inventions.md#fm-stations), which then names the
+transmitter and gives its distance: `station` is the name that the station
+shows, `pi` its RDS code. Both may be empty or left out. Without a station name
+the finder takes `name`. Several programmes of one mast are several lines. A
+line with the same place, name and frequency replaces the old one.
+
+#### French TV channels
+
+The French register says that a mast sends TV and not on which channel. Its
+regulator once published the plan of TV channels as open data: [Plans de
+fréquences de télévision numérique
+terrestre](https://www.data.gouv.fr/datasets/plans-de-frequences-de-television-numerique-terrestre-30383045)
+(Licence Ouverte). It is one file in the old Excel format, last changed in
+January 2025, without a description of its columns or its state. It could not be opened when this was
+written, so whether it has the places of the transmitters is not known. The map
+does not read it.
 
 #### Registers that come by hand
 

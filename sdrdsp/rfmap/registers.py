@@ -604,7 +604,8 @@ def _canadian(row: list[str]) -> list[dict]:
         "eirp_dbm": _eirp(watts),
     }  # fmt: skip
     if mhz >= 87.8 and (found := _channel(f"{mhz:g} MHz")):
-        named = {"stations": [[round(mhz * 1e6), call, None]]} if call else {}
+        # As in the USA, a relay sends the code of its main station.
+        named = {"stations": [[round(mhz * 1e6), call, call_code(call)]]} if call else {}
         info = f"{call}, {mhz:g} MHz".lstrip(", ")
         return [out | {"bands": [found[1]], "info": info} | named]
     for number in range(2, 37):

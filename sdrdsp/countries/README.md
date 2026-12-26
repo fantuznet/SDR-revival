@@ -19,4 +19,7 @@
 - `areas`: parts of countries with a callsign prefix of their own, from
   country-coder and boxes drawn by hand.
 
+The FM station finder and the RF map use the outlines as well (`reach.py`), to
+know the country of a mast and how far a country is at least.
+
 How the files are used, and how to add a country: [docs/countries.md](../../docs/countries.md).

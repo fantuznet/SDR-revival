@@ -624,8 +624,10 @@ country, distance, transmitter, programme type, code, level and when it was
 last heard. Stations from far away stand first with the mark **distant**,
 because that kind of reception can end within the hour. Distances need the
 box's position. They are exact where a [register](rf-map.md#official-registers)
-on the RF map knows the transmitter, and "at least" where only the country is
-known. How it works and its limits:
+on the RF map or [your own list](rf-map.md#your-own-list) there knows the
+transmitter, and "at least" where only the country is known. The registers used
+are named below the list. The band is that of the country in `regions:` or
+`licence:` (from 76 MHz in Japan and Brazil). How it works and its limits:
 [inventions.md](inventions.md#fm-stations).
 
 `GET /api/fm?hours=24` gives the list, `POST /api/fm/listen`

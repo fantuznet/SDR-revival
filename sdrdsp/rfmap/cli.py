@@ -81,12 +81,13 @@ def load_scene(folder: Path, bounds: dict | None = None) -> model.Scene:
     for r in [*national, *repeaters.without_copies(world, national)]:
         listings.setdefault(repeaters.key(r), r)
     sc.repeaters.extend(listings.values())
-    cells = [r for r in store._read(folder / "opencellid.json", []) or [] if near(r, 1.0)]
+    cells = store._read(folder / "opencellid.json", []) or []
+    cells = [sources.with_todays_bands(r) for r in cells if near(r, 1.0)]
     official = registers.emitters(folder, lambda r: near(r, 1.0))
     sc.emitters = registers.without_guesses(sc.emitters + cells, official) + official
     # Your own list stands as you wrote it.
     own = store._read(folder / "transmitters.json", []) or []
-    sc.emitters.extend(r for r in own if near(r, 1.0))
+    sc.emitters.extend(sources.with_todays_bands(r) for r in own if near(r, 1.0))
     for name, margin in (("wifi.json", 0.0), ("wifi_tiles.json", 0.5)):
         # A tile's centre may lie outside a map that it reaches into.
         sc.wifi.extend(r for r in store._read(folder / name, []) or [] if near(r, margin))

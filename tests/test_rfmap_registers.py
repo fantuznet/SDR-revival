@@ -12,7 +12,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from sdrdsp import panel, rds
+from sdrdsp import broadcastbands, panel, rds
 from sdrdsp.rfmap import cli, model, registers, sources, store, xlsx
 
 LAT, LON = 46.9511, 7.4386  # Bern, the origin of the Swiss grid
@@ -525,6 +525,9 @@ def test_canadian_stations(tmp_path):
     assert uhf["eirp_dbm"] == pytest.approx(80 + 2.15, abs=0.1)
     assert vhf["bands"] == [[174e6, 180e6]] and vhf["lon"] == -73.592
     assert vhf["name"] == "MONTRÉAL, QC"
+    # The station's code follows from its call sign (rds.call_code).
+    (known,) = registers._canadian(canadian(call="CJOC-FM"))
+    assert known["stations"] == [[98_100_000, "CJOC-FM", "CAC1"]]
     for bad in (b"PK not a zip", canadian_zip(canadian(), name="readme.txt")):
         with pytest.raises(ValueError, match="not the register"):
             registers.fetch(tmp_path, "ca-broadcast", opener(bad))
@@ -1024,7 +1027,7 @@ def test_base_stations_and_tv_use_other_bands_in_north_america():
     cells = "LTE,310,1,1,1,0,-74.0,40.7\nLTE,228,1,1,1,0,7.44,46.95\n"
     new_york, bern = sources.parse_opencellid(cells)
     assert bern["bands"] == sources.BANDS["mobile"]
-    assert new_york["bands"] == sources.AMERICAN_BANDS["mobile"]
+    assert new_york["bands"] == broadcastbands.mobile("US")
     # The phones' own halves of the bands stay free.
     assert not any(lo < 835e6 < hi or lo < 1880e6 < hi for lo, hi in new_york["bands"])
     assert sources.bands_at("fm", 40.7, -74.0) == sources.BANDS["fm"]
