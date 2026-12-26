@@ -434,6 +434,11 @@ def cmd_tune(args, out) -> int:
         if not args.ids:
             out.write("name one or more settings, e.g. sudo sdrbox tune apply writeback\n")
             return 2
+        if not hasattr(os, "geteuid"):
+            out.write(
+                "sdrbox tune changes settings of the Linux kernel; Windows has none of them\n"
+            )
+            return 1
         if os.geteuid() != 0 and str(env.root) == "/":
             out.write("needs root: sudo sdrbox tune " + action + "\n")
             return 1

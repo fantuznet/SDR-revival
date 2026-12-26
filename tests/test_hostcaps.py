@@ -65,6 +65,16 @@ def test_x86_levels(flags, level, has, lacks):
         assert f not in rep["simd"]
 
 
+def test_without_cpuinfo_numpy_tells_the_flags(monkeypatch):
+    """On Windows: the report said "SIMD: none found" there."""
+    monkeypatch.setattr(hostcaps, "_read", lambda path: "")
+    have = ["SSE2", "SSE3", "SSSE3", "SSE41", "SSE42", "POPCNT", "LAHF", "CX16", "AVX", "F16C"]
+    have += ["FMA3", "AVX2", "MOVBE", "BMI", "BMI2", "LZCNT"]
+    monkeypatch.setattr(hostcaps, "_numpy_flags", lambda: have)
+    rep = hostcaps.cpu_report(machine="AMD64")
+    assert rep["level"] == "x86-64-v3" and rep["simd"][-2:] == ["fma", "avx2"]
+
+
 def test_simd_listed_oldest_first():
     rep = hostcaps.cpu_report(cpuinfo("x", SKYLAKE_X), machine="x86_64")
     assert rep["simd"].index("sse2") < rep["simd"].index("avx") < rep["simd"].index("avx512f")

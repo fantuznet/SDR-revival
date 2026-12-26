@@ -72,6 +72,8 @@ FEATURES: list[str] = [
     "sdrbox.reception",
     "sdrbox.basemap",
     "sdrbox.trafficmap",
+    # after trafficmap: a layer of its map
+    "sdrbox.adsbonline",
     "sdrbox.gadgets",
     "sdrbox.foxhunt",
     # after trafficmap: reads its satellites

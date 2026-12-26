@@ -255,6 +255,8 @@ other.
 - For the map, the newest places of each box: at most 300, and 100 of a kind.
 - Settings, stations files and updates stay on each box: use **Open**.
 - Copies of message logs have [limits of their own](#its-limits).
-- Tested with several sdrbox processes and simulated radios, over real HTTPS
-  connections, the message log with made-up decodes. Not yet tried with real Pis on a real network
+- A Windows PC tells neither its temperature nor its load.
+- Tried on a real network with two boxes, a Windows PC that watches a Debian PC: pairing, what
+  the card shows, and the message log. A week with 17,000 messages came over in ten minutes, and
+  new ones were there after 5 to 11 seconds. Not yet tried with real Pis or over WireGuard
   ([#349](https://github.com/fantuznet/SDR-revival/issues/349)).

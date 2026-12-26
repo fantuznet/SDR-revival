@@ -288,6 +288,64 @@ LNA except the thing you test; and let it run for a busy hour. A signal
 difference of a few dB on dozens of aircraft (n in the panel) is real, a
 difference on three aircraft is noise.
 
+### What the antenna misses
+
+A map of what was heard cannot tell "nothing flew there" from "one flew there and was
+missed". The layer **Missed aircraft (online data)** on the [Map page](traffic-map.md) can:
+press **Compare 10 min**, and the box asks [adsb.fi](https://adsb.fi/) every 15 seconds which
+aircraft are around it. Then it shows
+
+- the aircraft in the air that it does not hear, as circles with a cross
+- the share heard by direction and distance, from red to green, grey where too few flew
+- a sentence on what that says about the antenna, such as a side that something blocks
+- the result of the comparison before, so that the antenna can be moved in between.
+
+The same for a terminal, here for five minutes:
+
+```bash
+sdrbox adsb online --seconds 300
+```
+
+What counts: aircraft in the air, above the horizon of flat ground, there for at least
+30 seconds, with a position no older than that. Each one counts once a minute. A share needs
+20 of those from 5 aircraft.
+
+The comparison needs the antenna's position: set it on the RF map, or as `location:` in the
+stations file. Working it out from the aircraft alone was tried on an hour from a real antenna
+and gave a wrong place, so the box does not do that
+([#426](https://github.com/fantuznet/SDR-revival/issues/426)).
+
+#### A meter for turning and moving it
+
+Aircraft come and go, so a better place shows only after an hour of them. **Antenna meter**,
+in the same layer, uses what never changes: an airport's ground station sends the same message
+once a second, day and night, and so do vehicles and aircraft that stand still. Open it, press
+**Set to zero**, move the antenna, and read how many dB it gained or lost. In a terminal:
+
+```bash
+sdrbox adsb meter
+```
+
+- Wait 10 s at each place, and stand where you stood before: a body near the antenna counts too.
+- Leave the gain as it is. A change of the gain moves the meter as well.
+- One real ground station scattered by 0.4 dB and drifted by 0.8 dB over an hour, so 1 dB shows within a
+  minute or two, not from one day to the next. Moving the antenna to a better place gave 12 dB.
+- It measures one direction. The best place for the ground station need not be the best for
+  aircraft from the other side, so run a comparison afterwards.
+- Not every place hears such a sender. It takes 20 s to recognise one.
+- Nothing is asked online, and the files are read only while the meter is open.
+
+What to keep in mind about the comparison:
+
+- **It asks only when you start it**, and stops by itself. The question contains the
+  antenna's place to 0.1° (about 10 km) and a distance: 185 km, or 400 km once the antenna
+  hears that far. Nothing that the box received is sent.
+- **The online data does not help the decoder.** What the box shows was received by its own
+  antenna, or the comparison would say nothing.
+- adsb.fi hears only what its own feeders hear, so low aircraft can be missing there too.
+- The horizon knows no hills. The [3D reception map](reception-3d.md) does.
+- Their data is for personal, non-commercial use, and they ask to be named with a link.
+
 ## Versions
 
 readsb is built from source at a pinned tag, checked against its commit
