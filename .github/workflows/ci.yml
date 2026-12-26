@@ -473,6 +473,8 @@ jobs:
     # distribution's package) reads sdrdsp's made-up signal, and both agree on
     # the off-air sample in DSDcc's source package; dsd-fme (pinned commit,
     # built here without a voice codec) reads the made-up control channel.
+    # scripts/13-voice-codecs.sh builds the voice decoder, and dsd-fme with it
+    # reads the same speech as sdrdsp's recorder.
     # Then the weather balloon and RDS decoders against published recordings
     # of real signals.
     name: DMR vs DSDcc and dsd-fme, published recordings (${{ matrix.image }})
@@ -494,6 +496,8 @@ jobs:
         run: scripts/ci/dmr-reference.sh
       - name: Build dsd-fme and compare the control channel
         run: scripts/ci/dmr-control-reference.sh
+      - name: Build the voice decoder and compare recorded speech
+        run: scripts/ci/voice-codecs.sh
       - name: Read published recordings
         run: scripts/ci/recordings.sh
 

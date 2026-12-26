@@ -30,11 +30,17 @@ def pitch_hz(number: int) -> float:
     return 8000 * 2 ** (-(number + 196.126) / 45.368)
 
 
-def frame(pitch: int, voiced: int = 0, loudness: int = 16, *shape: int) -> np.ndarray:
+def packed(pitch: int, voiced: int = 0, loudness: int = 16, *shape: int) -> np.ndarray:
+    """The 49 bits that hold the numbers of one frame."""
     data = np.zeros(49, np.uint8)
     for value, places in zip((pitch, voiced, loudness, *shape), PLACES, strict=False):
         for i, at in enumerate(reversed(places)):
             data[at] = value >> i & 1
+    return data
+
+
+def frame(*numbers: int) -> np.ndarray:
+    data = packed(*numbers)
     first = int("".join(map(str, data[:12])), 2)
     second = int("".join(map(str, data[12:24])), 2)
     code = np.empty((4, 24), np.uint8)
@@ -47,6 +53,12 @@ def frame(pitch: int, voiced: int = 0, loudness: int = 16, *shape: int) -> np.nd
     code[2, :11] = data[24:35][::-1]
     code[3, :14] = data[35:49][::-1]
     return np.array([code[row, column] for row, column in sound.LAYOUT], np.uint8)
+
+
+def anything(r: np.random.Generator) -> tuple[int, ...]:
+    """Numbers of a frame, picked at random."""
+    most = (SILENCE - 4, *(2 ** len(places) for places in PLACES[1:]))
+    return tuple(int(r.integers(0, n)) for n in most)
 
 
 def burst(*frames: np.ndarray) -> bytes:

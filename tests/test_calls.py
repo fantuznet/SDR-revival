@@ -1,8 +1,11 @@
 """Recording clear DMR calls: every bit of them, nothing of an encrypted one, only where allowed."""
 
+import difflib
 import io
 import json
+import os
 import re
+import subprocess
 import threading
 import time
 import tokenize
@@ -587,8 +590,6 @@ def test_sound_is_made_beside_the_radio(tmp_path, monkeypatch):
 
 def _codecs() -> Path | None:
     """The real decoder, where CI (or a developer) has built it."""
-    import os
-
     folder = os.environ.get("SDRDSP_TEST_VOICE_CODECS")
     return Path(folder) if folder else None
 
@@ -642,6 +643,88 @@ def test_from_the_antenna_to_a_wav_file(tmp_path, monkeypatch):
 def test_a_missed_burst_is_silence(monkeypatch):
     monkeypatch.setenv("SDRDSP_VOICE_CODECS", str(_codecs()))
     assert not sound.Decoder().burst(None).any()
+
+
+# --- against dsd-fme, and on a real repeater -------------------------------------------------
+
+DSD_FME = os.environ.get("DSD_FME_VOICE")  # both from scripts/ci/voice-codecs.sh
+SAMPLE = os.environ.get("DMR_SAMPLE")
+needs_dsd_fme = pytest.mark.skipif(not DSD_FME, reason="dsd-fme (DSD_FME_VOICE) not built")
+
+
+def _dsd_fme(audio: np.ndarray, folder: Path) -> list[str]:
+    """The 49 bits of every speech frame that dsd-fme reads, in hexadecimal digits."""
+    path = folder / "discriminator.wav"
+    with wave.open(str(path), "wb") as out:
+        out.setnchannels(1)
+        out.setsampwidth(2)
+        out.setframerate(dmr.RATE)
+        out.writeframes(audio.astype("<i2").tobytes())
+    done = subprocess.run(
+        [DSD_FME, "-fs", "-Z", "-i", str(path), "-o", "null"],
+        cwd=folder, stdin=subprocess.DEVNULL, capture_output=True, timeout=120, check=True,
+    )  # fmt: skip
+    log = done.stderr.decode(errors="replace")
+    return re.findall(r"AMBE (\w{14}) err = ", log)
+
+
+def _hex(bits) -> str:
+    return np.packbits(np.asarray(bits, np.uint8)).tobytes().hex().upper()
+
+
+def _our_frames(calls) -> list[str]:
+    out = []
+    for call in calls:
+        d = sound.Decoder()
+        for speech in filter(None, call.bursts):
+            for bits in np.unpackbits(np.frombuffer(speech, np.uint8)).reshape(3, 72):
+                d._one(bits)
+                out.append(_hex(list(d.data)))
+    return out
+
+
+@needs_decoder
+@needs_dsd_fme
+def test_dsd_fme_reads_the_same_speech(tmp_path, monkeypatch):
+    """Two receivers, the same 49 bits in every frame, and those that were sent."""
+    monkeypatch.setenv("SDRDSP_VOICE_CODECS", str(_codecs()))
+    r = np.random.default_rng(1)
+    sent = [ambe_frames.anything(r) for _ in range(72)]
+    frames = [ambe_frames.frame(*numbers) for numbers in sent]
+    speech = tuple(ambe_frames.burst(*frames[i : i + 3]) for i in range(0, 72, 3))
+    iq = synth.baseband(synth.Channel(HZ, 7, ("voice", "idle"), speech=speech), 8.0)
+    ours = _our_frames([c for c in _calls(iq)[0] if len(c.bursts) == 24])
+    want = [_hex(ambe_frames.packed(*numbers)) for numbers in sent]
+    assert ours == want * (len(ours) // 72) and len(ours) >= 3 * 72
+    # dsd-fme takes some symbols of a made-up signal wrong: about one bit in a hundred. With
+    # another order of the bits, half of them would differ.
+    audio = np.angle(iq[1:] * iq[:-1].conj()) * dmr.RATE / (2 * np.pi) * 5
+    theirs = [int(x, 16) for x in _dsd_fme(audio, tmp_path)]
+    differ = min(
+        np.mean([(x ^ int(want[(i + shift) % 72], 16)).bit_count() for i, x in enumerate(theirs)])
+        for shift in range(72)
+    )
+    print(f"{len(theirs)} frames in dsd-fme, {differ:.2f} of 49 bits differ")
+    assert len(theirs) >= 3 * 72 and differ < 1.5
+
+
+@needs_decoder
+@needs_dsd_fme
+@pytest.mark.skipif(not SAMPLE, reason="needs the DMR sample of DSDcc's source package")
+def test_a_real_call_off_the_air(tmp_path, monkeypatch):
+    """A repeater that DSDcc's authors recorded: how clean it is, and that dsd-fme agrees."""
+    monkeypatch.setenv("SDRDSP_VOICE_CODECS", str(_codecs()))
+    audio = np.fromfile(SAMPLE, "<i2")
+    iq = np.exp(2j * np.pi / dmr.RATE * np.cumsum(audio * (1944 / 13_000)))
+    calls, c = _calls(iq)
+    assert c.stats() == {"encrypted": 0, "unconfirmed": 0} and c.colour == 4
+    assert {x.slot for x in calls} == {"2"} and sum(x.seconds for x in calls) > 19
+    assert all(x.missed == 0 and x.error_rate < 0.005 for x in calls)
+    ours, theirs = _our_frames(calls), _dsd_fme(audio, tmp_path)
+    pairs = difflib.SequenceMatcher(None, ours, theirs, autojunk=False).get_matching_blocks()
+    same = sum(p.size for p in pairs)
+    print(f"{len(ours)} frames here, {len(theirs)} in dsd-fme, {same} the same")
+    assert same > 0.9 * max(len(ours), len(theirs))
 
 
 # --- the command line -----------------------------------------------------------------------------

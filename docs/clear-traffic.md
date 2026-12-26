@@ -115,10 +115,14 @@ same, and `sdrdsp calls sound` makes the sound later.
 
 ## How far it is proven
 
-On made-up signals only: every speech bit of the clear calls comes out as it was sent, with
-several channels in one slice and with mobile radios that send without a repeater. Nothing
-of an encrypted call is kept, also when its beginning was not heard. The sound was checked
-against the pitch that was sent. A check with a real radio is open.
+| | |
+| --- | --- |
+| Made-up signals | Every speech bit of the clear calls comes out as it was sent, with several channels in one slice and with mobile radios that send without a repeater. Nothing of an encrypted call is kept, also when its beginning was not heard. The sound has the pitch that was sent |
+| A real repeater | The off-air sample in DSDcc's source package (20 seconds of FM audio, turned back into IQ): 19.6 s of speech without a missed burst, 0.1 % wrong bits, 2 of 978 frames without sound |
+| A second program | [dsd-fme](https://github.com/lwvmobile/dsd-fme) finds the same 978 frames in that sample, and reads 934 of them bit for bit the same |
+| With the box's own radios | Not done yet |
+
+CI repeats the first three on Debian and Ubuntu (`scripts/ci/voice-codecs.sh`).
 
 ## Compared with other programs
 

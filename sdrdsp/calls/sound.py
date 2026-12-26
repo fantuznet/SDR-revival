@@ -93,6 +93,7 @@ class Decoder:
         self.state = [_Parameters() for _ in range(3)]
         self.lib.mbe_initMbeParms(*map(ctypes.byref, self.state))
         self.bad = self.frames = 0
+        self.data = b""  # the 49 bits of the last frame, one per byte, after its correction
 
     def _one(self, bits: np.ndarray) -> np.ndarray:
         frame = ((ctypes.c_char * 24) * 4)()
@@ -104,6 +105,7 @@ class Decoder:
         self.frame(sound, ctypes.byref(wrong), ctypes.byref(all_wrong), note, frame, data,
                    *map(ctypes.byref, self.state), QUALITY)  # fmt: skip
         self.frames += 1
+        self.data = data.raw
         self.bad += b"R" in note.value or b"M" in note.value  # repeated or muted
         return np.ctypeslib.as_array(sound).copy()
 
