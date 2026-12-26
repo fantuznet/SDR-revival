@@ -25,6 +25,7 @@ checks from observations on a named radio and clock.
 | P2 · Networks across radios | Repeat the [network watch](network-watch.md#how-far-it-is-proven) with [three or more of the box's radios](https://github.com/fantuznet/SDR-revival/issues/354) in busy hours, and compare the DMR channels handed out with a published plan. |
 | P2 · Several boxes | Pair a [real Raspberry Pi](https://github.com/fantuznet/SDR-revival/issues/349) with the PC on the [Fleet page](fleet.md). |
 | P2 · New decoders | Receive a [weather balloon, distant FM stations and the GPS interference watch](https://github.com/fantuznet/SDR-revival/issues/294) on the box's own antennas. Compare [TETRA neighbour cells and DMR neighbour sites](https://github.com/fantuznet/SDR-revival/issues/296) with real networks. |
+| P2 · Satellite pictures and Airspy bands | Let a [scheduled pass become pictures by itself](https://github.com/fantuznet/SDR-revival/issues/389), and change between narrow and wide OpenWebRX+ bands with `one_rate: true` on a real Airspy. |
 | P2 · 3D reception map | Compare the picture with [what the real antenna hears](https://github.com/fantuznet/SDR-revival/issues/274), and its land colours with [stations on the air](https://github.com/fantuznet/SDR-revival/issues/382). |
 
 ## v0.19.0 hardware reliability and precision timing
@@ -56,9 +57,11 @@ checks that remain need field evidence.
 [SDR box v0.24.0](releases/v0.24.0.md) holds transmissions to the
 [rules of eight countries](countries.md), shows several boxes on one
 [Fleet page](fleet.md), divides [DMR and TETRA networks](network-watch.md)
-between several radios and adds a [setup program for Windows](windows.md). An
-Airspy uses all its gain stages, checked on an R2 on 2026-12-26. Everything
-else new still needs the checks in the table above.
+between several radios, colours [the land to 200 km around](reception-3d.md#the-land-around)
+by how signals get to the antenna, makes [pictures of satellite
+passes](satellite-pictures.md) and adds a [setup program for
+Windows](windows.md). An Airspy uses all its gain stages, checked on an R2 on
+2026-12-26. Everything else new still needs the checks in the table above.
 
 [SDR box v0.23.0](releases/v0.23.0.md) picks an FPGA image that keeps a
 bladeRF 1 receiving, checks the 10 MHz of each radio against DAB+ and adds
