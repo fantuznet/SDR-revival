@@ -220,6 +220,7 @@ as = "A"                        # get the rights of this class
 prefix = "OZ"
 # may_digit = true              # a district digit may follow; needs_digit: must,
                                 # and the box cannot tell whether it is the right one
+# areas = {ES-IB = "EA6"}       # parts with a prefix of their own, see below
 
 [[band]]                        # ascending; an overlap only on different days
 name = "2 m"
@@ -241,6 +242,13 @@ are made up. Please send it as a pull request with
 its sources, so that others get it too. The files that come along are in
 [`sdrdsp/countries/data`](../sdrdsp/countries/data).
 
+`areas` names parts of the country by a code of ISO 3166-2. The box has the
+outlines of these parts only: the states of the USA, the provinces of Canada,
+England, Scotland, Wales and Northern Ireland, Corsica (`FR-20R`), the Balearic
+Islands (`ES-IB`), the Azores (`PT-20`) and Madeira (`PT-30`). Without `areas` a
+visitor gets the same prefix everywhere, so a file for Portugal should name its
+two.
+
 ## Where the data come from
 
 - **Bands, power, visitors:** the regulators' own texts, listed with their dates
@@ -249,7 +257,7 @@ its sources, so that others get it too. The files that come along are in
   left out and why, and where a text could not be read the narrower limit
   stands. [What is still open](#what-is-still-open) lists the weak points.
 - **Borders:** [OpenStreetMap](https://www.openstreetmap.org/copyright)
-  contributors (ODbL) for Western and Central Europe, and
+  contributors (ODbL) for Western and Central Europe, the Azores and Madeira, and
   [country-coder](https://github.com/rapideditor/country-coder) (ISC) for the
   rest of the world. States of the USA: US Census Bureau (public domain), as
   packed in [us-atlas](https://github.com/topojson/us-atlas) (ISC). See
@@ -257,6 +265,30 @@ its sources, so that others get it too. The files that come along are in
   runs in the box; the position is sent nowhere.
 - **Provinces of Canada:** [Natural Earth](https://www.naturalearthdata.com/),
   public domain.
+
+## Islands
+
+An island counts as a part of its country only where the text behind the
+country file covers it:
+
+| Islands | Rules | From |
+| --- | --- | --- |
+| Balearic and Canary Islands, Ceuta and Melilla | Spain | Orden IET/1311/2013 and the prefixes EA6, EA8, EA9 |
+| Corsica | France | ARCEP decision 2019-1412 and the prefix TK |
+| Channel Islands, Isle of Man | Great Britain | the licence itself, condition 4 of OFW611 |
+| Alaska and Hawaii, Puerto Rico, US Virgin Islands | United States | 47 CFR 97.301 and T/R 61-01, table 3 |
+| Azores, Madeira | Portugal, no rules here: nothing is sent | |
+| Svalbard and Jan Mayen, Faroe Islands, Åland, Greek islands | no rules here: nothing is sent | |
+| Caribbean Netherlands, overseas parts of France, Guam and the other Pacific islands of the USA, Norfolk, Christmas and Cocos Islands | not covered by the files of their countries: nothing is sent | |
+
+The other islands off the coast of a country in the list, such as Sicily,
+Sardinia, Lampedusa, the Hebrides, Shetland or Helgoland, are parts of it like
+the mainland. A test looks up 250 towns, most of them on islands. One or two
+points on each of the 4,300 pieces of land of Natural Earth's map were looked up
+once as well: the Azores, Madeira, the Caribbean Netherlands and Svalbard were
+wrong, and are put right.
+On the British bases in Cyprus and in the north of that island the message says
+"at sea", because the map has no country for them. Nothing is sent there either.
 
 ## What is still open
 

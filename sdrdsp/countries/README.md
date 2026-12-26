@@ -16,6 +16,8 @@
   licence.
 - `coarse`: [country-coder](https://github.com/rapideditor/country-coder) 6.0.0,
   ISC licence, © 2019-2026 its contributors. Some kilometres off in places.
+  `SJ` (Svalbard and Jan Mayen) and `BQ` (the Caribbean Netherlands) are put
+  together from its outlines of the single islands.
 - `areas`, the provinces and territories of Canada:
   [Natural Earth](https://www.naturalearthdata.com/) 5.1.2, public domain. Some
   kilometres off in places, and without the small islands. `CA-LAB` (Labrador)
