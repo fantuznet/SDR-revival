@@ -18,12 +18,15 @@ BASH = shutil.which("bash") if sys.platform.startswith("linux") else None
 
 # A stand-in apt-get: each call appends its arguments to calls.log and fails
 # with the next line of script.txt ("rc message"), or succeeds once it runs out.
+# "slow N" works for N seconds and then succeeds, as a slow mirror does;
+# done.log lists the calls that came to their end.
 FAKE_APT = """#!/usr/bin/env bash
 d="$(dirname "$0")"
 echo "$*" >> "$d/calls.log"
 n=$(wc -l < "$d/calls.log")
 line=$(sed -n "${n}p" "$d/script.txt")
-[[ -z "$line" ]] && exit 0
+if [[ "$line" == slow* ]]; then sleep "${line#slow }"; line=""; fi
+if [[ -z "$line" || "$line" == ok ]]; then echo "$*" >> "$d/done.log"; exit 0; fi
 echo "${line#* }" >&2
 exit "${line%% *}"
 """
@@ -113,14 +116,9 @@ class AptRetry(unittest.TestCase):
             "gnuradio",
         )
         self.assertEqual(proc.returncode, 0, proc.stderr)
-        self.assertEqual(
-            calls,
-            [
-                "install -y -qq --no-install-recommends gnuradio",
-                "update -qq",
-                "install -y -qq --no-install-recommends gnuradio",
-            ],
-        )
+        install = "install -y -qq --no-install-recommends gnuradio"
+        fetch = f"--download-only -y {install}"
+        self.assertEqual(calls, [fetch, "update -qq", fetch, install])
 
     def test_a_missing_package_fails_at_once(self):
         proc, calls = self.run_apt(
@@ -159,6 +157,83 @@ class AptRetry(unittest.TestCase):
         proc, calls = self.run_apt([f"100 {MIRROR_SYNC}"], "clean")
         self.assertEqual(proc.returncode, 100)
         self.assertEqual(calls, ["clean"])
+
+    def slow(self, script, *args, lists="1", download="1"):
+        self.env.update(SDRBOX_APT_LISTS_SECONDS=lists, SDRBOX_APT_DOWNLOAD_SECONDS=download)
+        proc, calls = self.run_apt(script, *args)
+        done = self.dir / "done.log"
+        return proc, calls, done.read_text(encoding="utf-8").splitlines() if done.exists() else []
+
+    def switches(self):
+        return (
+            self.harden_log.read_text(encoding="utf-8").split() if self.harden_log.exists() else []
+        )
+
+    def test_slow_package_lists_change_the_mirror_at_once(self):
+        # #357: 162 kB/s never fails, so apt stayed on that mirror for 25 minutes.
+        proc, calls, done = self.slow(["slow 20"], "update")
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertEqual((calls, done), (["update"] * 2, ["update"]))
+        self.assertEqual(self.switches(), ["--use-fallback"])
+        self.assertIn("not finished its downloads after 1s (try 1 of 4)", proc.stderr)
+
+    def test_a_slow_download_is_stopped_and_goes_on_with_the_other_mirror(self):
+        proc, calls, done = self.slow(["slow 20"], "install", "-y", "firefox-libs")
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        fetch = "--download-only -y install -y firefox-libs"
+        self.assertEqual(calls[0], fetch)
+        # The new lists must not throw away what was downloaded (Docker's images do).
+        self.assertRegex(calls[1], r"^-c \S+ update -qq$")
+        self.assertEqual(calls[2:], [fetch, "install -y firefox-libs"])
+        self.assertEqual(done, calls[1:])
+        self.assertEqual(self.switches(), ["--use-fallback"])
+
+    def test_unpacking_has_no_time_limit(self):
+        proc, calls, done = self.slow(["ok", "slow 3"], "install", "-y", "gnuradio")
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertEqual(calls, ["--download-only -y install -y gnuradio", "install -y gnuradio"])
+        self.assertEqual(done, calls)
+        self.assertNotIn("::warning::", proc.stderr)
+        self.assertEqual(self.switches(), [])
+
+    def test_the_last_try_may_be_slow(self):
+        proc, calls, done = self.slow(["slow 20"] * 3 + ["slow 3"], "update")
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertEqual((len(calls), done), (4, ["update"]))
+
+    def test_a_package_missing_from_lists_that_did_not_come_is_no_real_error(self):
+        proc, calls, _ = self.slow(
+            [
+                "slow 20",
+                f"100 {MIRROR_SYNC}",
+                "100 E: Unable to locate package git",
+                "ok",
+                "100 E: Unable to locate package git",
+            ],
+            "install",
+            "git",
+        )
+        # The second refresh worked, so the package is really missing: stop.
+        self.assertEqual(proc.returncode, 100)
+        self.assertEqual(len(calls), 5)
+
+    def test_a_simulation_runs_once_and_download_only_is_not_done_twice(self):
+        for args in (
+            ["-s", "install", "x"],
+            ["install", "-yqqs", "x"],
+            ["install", "--dry-run", "x"],
+            ["install", "-qq", "--download-only", "x"],
+            ["install", "-yd", "x"],
+            ["download", "x"],
+        ):
+            (self.dir / "calls.log").unlink(missing_ok=True)
+            proc, calls = self.run_apt([], *args)
+            self.assertEqual((proc.returncode, calls), (0, [" ".join(args)]))
+
+    def test_options_with_an_s_or_d_inside_are_not_a_simulation(self):
+        args = ["install", "-oDpkg::Use-Pty=0", "-t", "sid", "--no-install-recommends", "x"]
+        _, calls = self.run_apt([], *args)
+        self.assertEqual(calls, ["--download-only -y " + " ".join(args), " ".join(args)])
 
     def test_stdout_stays_separate_from_errors(self):
         # Callers hide stdout with >/dev/null and must still see apt's errors.
@@ -199,6 +274,33 @@ class FallbackMirrors(unittest.TestCase):
             {"sources.list": "deb http://azure.archive.ubuntu.com/ubuntu/ noble main\n"}
         )["sources.list"]
         self.assertEqual(out, "deb http://archive.ubuntu.com/ubuntu/ noble main\n")
+
+    def test_hosted_runner_moves_azure_to_the_end_of_its_mirror_list(self):
+        # The runner images name a list, not a host (actions/runner-images,
+        # configure-apt-sources.sh), so replacing hosts in the sources alone
+        # changed nothing there (#357).
+        sources = (
+            "Types: deb\nURIs: mirror+file:/etc/apt/apt-mirrors.txt\nSuites: noble noble-updates\n"
+        )
+        out = self.switch(
+            {
+                "sources.list.d/ubuntu.sources": sources,
+                "apt-mirrors.txt": (
+                    "http://azure.archive.ubuntu.com/ubuntu/\tpriority:1\n"
+                    "https://archive.ubuntu.com/ubuntu/\tpriority:2\n"
+                    "https://security.ubuntu.com/ubuntu/\tpriority:3\n"
+                ),
+            }
+        )
+        self.assertEqual(out["sources.list.d/ubuntu.sources"], sources)
+        self.assertEqual(
+            out["apt-mirrors.txt"].splitlines(),
+            [
+                "http://azure.archive.ubuntu.com/ubuntu/\tpriority:99",
+                "https://archive.ubuntu.com/ubuntu/\tpriority:2",
+                "https://security.ubuntu.com/ubuntu/\tpriority:3",
+            ],
+        )
 
     def test_debian_moves_to_the_second_cdn(self):
         out = self.switch(
