@@ -610,14 +610,39 @@ All layers are for one receive frequency (`--freq`):
 | Layer | How |
 | --- | --- |
 | `manmade_db` | ITU-R P.372 man-made noise for the environment category (city, residential, rural, quiet rural) derived from land use around each cell, in dB above thermal noise |
-| `lines_db` | Power lines, electrified railways, trams, substations, wind turbines and solar plants ([what the levels rest on](#power-lines-railways-and-plants)) |
-| `lines_high_db` | The same at the upper end of what is known. Not part of `noise_db` |
+| `lines_db` | Power lines, electrified railways, trams, substations, wind turbines and solar plants, [averaged over the cell](#what-a-cell-stands-for) ([what the levels rest on](#power-lines-railways-and-plants)) |
+| `lines_high_db` | The loudest spot of the cell, at the upper end of what is known. Not part of `noise_db` |
 | `noise_db` | Power sum of thermal, man-made, `lines_db` and galactic noise ([the floor](#the-noise-floor)) |
+| `spot_db` | The same at the very middle of the cell. In `sdrdsp rfmap map` only |
 | `inband_dbm` | Strongest transmitter whose band covers the frequency, at an isotropic antenna; with `--terrain` the DEM shadows it |
 | `overload_dbm` | Total power of strong transmitters in any band a wideband SDR sees (FM, DAB, TV, mobile): above about -30 dBm an RTL-SDR or HackRF starts making intermodulation products |
 | `wifi_per_km2` | WiFi networks per km², counted or typical of the land use ([WiFi networks](#wifi-networks)) |
 | `wifi_counted` | The same, only where somebody counted |
 | `score` | 0 (bad) to 1 (quiet), from the noise above the quietest possible at this frequency, overload and in-band occupancy |
+
+### What a cell stands for
+
+At 15 km radius a cell is 500 m wide, at 40 km up to 2 km. A line is loud within some 100 m.
+So the map does not take its level at the middle of the cell, where it would show up in some
+cells and be missed in the next:
+
+- **The layers and the score** use the average power over the cell. It is the same wherever
+  the line runs in the cell, and a coarse map is the average of a fine one. Right beside the
+  line it is louder.
+- **The upper end** (`lines_high_db`) is the loudest spot of the cell.
+- **The map centre and the strip of bands** use the distance from that very spot, because
+  the page says how noisy it is there.
+- **Quiet places** are named by the middle of their cell. They count the louder of that spot
+  and the average. The table says so where a line or plant in the cell can be much louder:
+  look at the street map and keep away from it.
+
+Lines of one kind count by the nearest one, not as a sum. OpenStreetMap cuts a line into
+many pieces and has every track of a station, and one train makes the noise. Turbines, plants
+and substations add up.
+
+The averages were compared with 160,000 spots per cell for made-up lines, turbines and plants:
+within 0.6 dB for cells up to 500 m and 1 dB for cells up to 1.3 km. A station 60 m wide in
+such a large cell came out 1.4 dB too low.
 
 ### The noise floor
 

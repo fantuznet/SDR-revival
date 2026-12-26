@@ -319,8 +319,8 @@ def cmd_rfmap(args) -> int:
             "noise_db": [float(m.noise_db.min()), float(m.noise_db.max())],
             "overload_dbm_max": float(m.overload_dbm.max()),
             "score": [float(m.score.min()), float(m.score.max())],
-            "here": {"score": float(m.score[args.cells // 2, args.cells // 2]),
-                     "noise_db": float(m.noise_db[args.cells // 2, args.cells // 2])},
+            "here": {k: float(v[args.cells // 2, args.cells // 2])
+                     for k, v in zip(("score", "noise_db"), model.at_middle(m), strict=True)},
             "line_sources": linenoise.table(scene.lines, m.freq),
         }  # fmt: skip
         if args.svg:
@@ -419,6 +419,7 @@ def add_parser(sub) -> None:
         choices=[
             "score",
             "noise_db",
+            "spot_db",
             "lines_db",
             "lines_high_db",
             "inband_dbm",

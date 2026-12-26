@@ -834,8 +834,9 @@ frequency, a radius (2 to 40 km) and the detail, then a layer: the
 quietness score, total noise, man-made noise from land use, power lines, railways
 and plants (the estimate or its upper end), the strongest transmitter in the band, front-end overload from all
 strong signals, WiFi density (or only the places where somebody counted), or the
-ITU-R P.372 environment. Hover a cell
-for every layer at that spot. On top: the box (cross), the suggested quiet
+ITU-R P.372 environment. A cell shows the
+average over its area ([what a cell stands for](rf-map.md#what-a-cell-stands-for)). Hover it
+for every layer there. On top: the box (cross), the suggested quiet
 sites (numbered, also listed with a map link), transmitters (triangles,
 filled when they are in the band; mobile base stations are small dots) and
 lines. Hover a transmitter for its name, channels and power. A strip shows the box's spot

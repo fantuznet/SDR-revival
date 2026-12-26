@@ -212,7 +212,8 @@ def test_segment_minima_and_oversized_blur_are_exact(monkeypatch):
     scene = model.Scene(lines=[line])
     result = model.build(scene, 46.5, 7, 7e6, 2000, 21)
     # An L-shaped line runs north and east from the middle of the map.
-    assert result.lines_db[0, 10] == result.lines_db[10, -1] > result.lines_db[-1, 0]
+    assert result.lines_db[0, 10] == pytest.approx(result.lines_db[10, -1])
+    assert result.lines_db[0, 10] > result.lines_db[-1, 0]
     sample = np.arange(35).reshape((7, 5))
     pad = np.pad
 
