@@ -518,8 +518,11 @@ def _tx_summary(args, freq):
 
 
 def cmd_tx_test(args):
+    from . import gpsfix
+
     freq = parse_hz(args.freq)
     spec = _tx_spec(args.device)
+    began = gpsfix.place()  # the plan is for this place
     plan = _tx_summary(args, freq)
     if args.check:  # no GNU Radio, no radio: what would happen
         print(json.dumps({"ok": True, **plan}))
@@ -607,7 +610,7 @@ def cmd_tx_test(args):
         paused = ", ".join(sorted(got.get("paused") or {})) or "none"
         print(f"TX guard: paused receive stations: {paused}", file=sys.stderr)
     try:
-        _transmit(args, spec, tb, bb, tx_rate, lo, gain, secs, soapy)
+        _transmit(args, spec, tb, bb, tx_rate, lo, gain, secs, soapy, began)
     finally:
         if guarded:
             try:
@@ -618,7 +621,7 @@ def cmd_tx_test(args):
                 print(f"TX guard: {exc}; stations resume after max_seconds", file=sys.stderr)
 
 
-def _transmit(args, spec, tb, bb, tx_rate, lo, gain, secs, soapy):
+def _transmit(args, spec, tb, bb, tx_rate, lo, gain, secs, soapy, began):
     sink = soapy.sink(spec.soapy_args(), "fc32", 1, "", "", [""], [""])
     sink.set_sample_rate(0, tx_rate)
     sink.set_frequency(0, lo)
@@ -630,13 +633,14 @@ def _transmit(args, spec, tb, bb, tx_rate, lo, gain, secs, soapy):
     for k, v in _settings(args.setting).items():
         sink.write_setting(k, v)
     tb.connect(bb, sink)
-    print("transmitting; Ctrl-C stops", file=sys.stderr)
     from .bands import load_tx_bands
     from .gpsfix import watched
 
-    with watched(tb.stop, load_tx_bands) as moved:
-        # Never longer than the plan said (plus the radio's start-up), whatever happens.
-        _run(tb, min(secs + 1.0, args.max_seconds + 1.0))
+    with watched(tb.stop, load_tx_bands, began=began) as moved:
+        if not moved:
+            print("transmitting; Ctrl-C stops", file=sys.stderr)
+            # Never longer than the plan said (plus the radio's start-up), whatever happens.
+            _run(tb, min(secs + 1.0, args.max_seconds + 1.0))
     if moved:
         raise SystemExit(f"stopped: {moved[0]}")
 

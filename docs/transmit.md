@@ -67,8 +67,10 @@ tx status` shows whether one is in the way.
 A fix that comes in after arming asks you to arm again, even if it agrees. One
 that contradicts the saved position while something is on the air stops it, and
 ends a beacon; the health check then warns. If the new fix cannot be compared,
-because sdrdsp gives no answer, that stops it too. So does another saved
-position. How old a fix may be and what
+because sdrdsp gives no answer, that stops it too. Another saved position, or
+one that can no longer be read, stops what is on the air as well. A beacon then
+looks at the new place before its next turn and ends if its call or its licence
+no longer fits. How old a fix may be and what
 counts near a border is in [countries.md](countries.md#when-the-gps-says-something-else).
 
 ## What an administrator can change
@@ -343,9 +345,9 @@ or installed.
 
 On top of the list sits a built-in licence ceiling: the amateur
 allocations of the licence that the file names in a top-level
-`licence = "CH-HB9"` (the default when the key is missing). Austria, France,
-Germany, Great Britain, Italy, Spain, Switzerland and the USA are built in with
-their licence classes ([countries.md](countries.md)); the Swiss table is OFCOM's
+`licence = "CH-HB9"` (the default when the key is missing). 14 countries are
+built in with their licence classes ([countries.md](countries.md)); the Swiss
+table is OFCOM's
 "Art. 6 VVNF Frequency bands allocated to the radio amateur service"
 (27.10.2025, on the
 [OFCOM amateur radio pages](https://www.bakom.admin.ch/en/amateur-radio)).

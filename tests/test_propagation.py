@@ -481,7 +481,7 @@ def test_a_visitor_has_the_class_the_country_gives():
         ("AT", None, "OE1ABC", "AT"),  # the call does not show the class
         ("US", None, "W1AW", "US"),
         ("CH", None, "DO1ABC", "CH"),  # a German call says nothing about a Swiss class
-        ("NL", None, "PA1ABC", "NL"),
+        ("NL", None, "PA1ABC", "NL-F"),
         (None, "HB9", "HB9XYZ", None),
     ],
 )

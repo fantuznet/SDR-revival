@@ -73,6 +73,13 @@ date = 2017-10-26
 reuse = "facts only, own words"
 
 [[source]]
+about = "calls: PA to PH for an F registration, PD for an N registration"
+title = "RDI form: registration of radio amateurs, F or N"
+url = "https://www.rdi.nl/binaries/rdi/documenten/formulieren/2017/april/4/formulier-melden-en-wijzigingen-frequentiegebruik-radiozendamateurs/Melden+frequentieruimte+Radiozendamateurs+F+of+N.pdf"
+date = 2017-04-04
+reuse = "facts only, own words"
+
+[[source]]
 about = "visitors with a full licence: PA, as class F"
 title = "CEPT Recommendation T/R 61-01"
 url = "https://docdb.cept.org/download/4541"
@@ -90,6 +97,8 @@ reuse = "public CEPT document, facts only"
 id = "F"
 name = "F registration (full)"
 cept = "full"
+calls = "PA to PH, but not PD"
+match = 'P[A-CE-H]'
 
 [[licence]]
 id = "N"

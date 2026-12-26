@@ -72,6 +72,9 @@ def test_both_packages_mean_the_same_files_and_place():
     assert (gpsfix.SAME_KM, gpsfix.MAX_BYTES) == (gpsplace.SAME_KM, gpsplace.MAX_BYTES)
     kept = fix(COMO, spread_m=6.0)
     assert gpsfix.last() == gpsfix.Fix(*COMO, kept["time"], 0.006)
+    boot, up = gpsfix.uptime()  # both read it the same way, where there is one
+    run = gpsplace.uptime()
+    assert run.get("boot", "") == boot and abs(run.get("up", 0.0) - up) < 60
     assert gpsfix.stamp() == gpsplace.stamp()
 
 
@@ -146,6 +149,30 @@ def test_a_fix_that_cannot_be_kept_is_tried_again(setup, files):  # noqa: F811
     files.mkdir()
     ext.tick()
     assert ext.place_error is None and gpsplace.fix()["lat"] == COMO[0]
+
+
+def test_a_clock_set_after_the_fix_does_not_make_it_old(setup, files, monkeypatch):  # noqa: F811
+    """A Raspberry Pi that was off for three weeks takes its first fix with the old date."""
+    if not gpsplace.uptime():
+        pytest.skip("only Linux says how long it has been on")
+    from sdrdsp import bands, gpsfix
+    from sdrdsp.countries.where import locate
+
+    _, ext, fake, _ = setup
+    real = time.time
+    monkeypatch.setattr(time, "time", lambda: real() - 21 * 86400)
+    files.rmdir()  # and it is kept at the second try only
+    capture(ext, fake, COMO)
+    monkeypatch.setattr(time, "time", real)  # a time source answers
+    files.mkdir()
+    ext.tick()
+    kept = gpsfix.last()
+    assert kept.time < real() - 20 * 86400
+    assert bands.gps_verdict("CH-HB9", GENEVA, locate(*GENEVA))["counts"]
+    ext.last_fix = {**ext.last_fix, "time": kept.time + 1}
+    ext._fix_run = {}  # from the results log, after another start of the computer
+    ext._keep_place()
+    assert not bands.gps_verdict("CH-HB9", GENEVA, locate(*GENEVA))["counts"]
 
 
 def test_the_fix_of_the_last_run_counts_after_a_restart(setup, monkeypatch):  # noqa: F811
@@ -304,6 +331,43 @@ def test_a_fix_stops_what_is_on_the_air(tmp_path, sdrdsp_env, simulate):  # noqa
     assert wait_for(lambda: c.current is None and guard.session is None)
     stop = [e for e in audit(tmp_path) if e["event"] == "stop"][-1]
     assert stop["client"] == "gps" and "in Italy" in stop["reason"]
+
+
+@pytest.mark.parametrize("then", [COMO, (46.21, 6.15), None, "lat: [", "set: 2026-13-45"])
+def test_another_saved_position_stops_what_is_on_the_air(tmp_path, sdrdsp_env, files, then):  # noqa: F811
+    """sdrdsp gets the position from here and never sees that the file changed."""
+    location.write(*GENEVA)
+    _, guard, c = make(tmp_path, simulate=False, popen=FakeProc)
+    armed = c.arm(GOOD, "x")
+    c.fire({"arm_id": armed["arm_id"], "confirm": "HB9GUS"}, "x")
+    tx = c.current
+    location.write(*GENEVA)  # saved again: the same place
+    time.sleep(0.5)
+    assert c.current is tx and tx.stop_reason is None
+    if isinstance(then, tuple):
+        location.write(*then)
+    elif then:
+        location.path().write_text(then)
+    else:
+        location.clear()
+    assert wait_for(lambda: c.current is None and guard.session is None)
+    assert "saved position has changed" in tx.stop_reason
+    assert "saved position has changed" in audit(tmp_path)[-1]["stopped"]
+
+
+def test_another_saved_position_stops_a_beacon_on_the_air(box, files):  # noqa: F811
+    location.write(*GENEVA)
+    b = box()
+    first = datetime.fromtimestamp(b.ask()["next"], UTC)
+    b.step(first.timestamp())
+    tx = b.c.current
+    time.sleep(0.5)
+    assert b.c.current is tx and tx.stop_reason is None
+    location.write(*COMO)
+    assert wait_for(lambda: b.c.current is None)
+    assert "saved position has changed" in tx.stop_reason
+    b.step(b.c.beacon.next)  # and the next turn is not sent with the old call
+    assert len(b.procs) == 1 and not b.c.beacon.on
 
 
 @pytest.mark.parametrize("fault", ["error", "crash", "busy"])

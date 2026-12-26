@@ -26,7 +26,8 @@ from .coverage import distance_km
 
 MAX_BYTES = 4096
 SAME_KM = 2.0  # sdrdsp.gpsfix has the same: a fix farther away is another place
-KEEP = ("lat", "lon", "alt", "time", "spread_m", "sats", "device")
+KEEP = ("lat", "lon", "alt", "time", "spread_m", "sats", "device", "boot", "up")
+BOOT_ID = Path("/proc/sys/kernel/random/boot_id")
 TRIES = 10  # Windows cannot replace a file while somebody reads it
 
 
@@ -76,9 +77,20 @@ def fix() -> dict | None:
     return _read(fix_file())
 
 
-def record(position: dict) -> None:
-    """Keep a real fix. OSError or ValueError when it cannot be kept."""
-    new = {k: position[k] for k in KEEP if position.get(k) is not None}
+def uptime() -> dict:
+    """This run of the computer and the seconds since its start, which no correction of
+    the clock changes. Empty where it cannot be told. sdrdsp.gpsfix has the same."""
+    try:
+        boot = BOOT_ID.read_text(encoding="ascii").strip()[:64]
+        return {"boot": boot, "up": round(time.clock_gettime(time.CLOCK_BOOTTIME), 1)}
+    except (OSError, UnicodeError, AttributeError):
+        return {}
+
+
+def record(position: dict, run: dict | None = None) -> None:
+    """Keep a real fix. OSError or ValueError when it cannot be kept. run: uptime()
+    when it was taken, which tells its age after a correction of the clock."""
+    new = {k: position[k] for k in KEEP if position.get(k) is not None} | (run or {})
     try:
         old = (_read(dismissed_file()) or {})["fix"]
         far = distance_km(old["lat"], old["lon"], new["lat"], new["lon"]) > SAME_KM

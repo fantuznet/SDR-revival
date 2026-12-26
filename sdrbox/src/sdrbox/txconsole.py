@@ -1095,7 +1095,7 @@ class TxConsole:
         """Whether the rules may be other ones than when it was armed."""
         try:
             return self._place() != armed.place
-        except location.LocationError:
+        except Exception:  # whatever it is: the watchdog of a transmission asks this, too
             return True
 
     # -- the GPS (gpsplace.py) ----------------------------------------------------
@@ -1205,6 +1205,10 @@ class TxConsole:
     def beacon_fire(self, beacon: txbeacon.Beacon, due: float) -> Transmission | None:
         """One transmission of a beacon, checked like a new request."""
         body = {**beacon.request, "dummy_load": True}
+        try:
+            place = self._place()
+        except location.LocationError as exc:
+            raise ConsoleError(f"cannot tell which country the station is in: {exc}", 403) from None
         request, argv, r = self._validate(body)
         if request["callsign"] != beacon.request["callsign"]:
             raise ConsoleError(
@@ -1231,6 +1235,7 @@ class TxConsole:
             device_key=r.device.key,
             client="beacon",
             expires=self.clock(),
+            place=place,
         )
         ears = beacon.plan.listen
         guarded = bool(ears) and not self._ears_free(ears, request, plan)
@@ -1511,11 +1516,15 @@ class TxConsole:
         interrupted_at = None
         while tx.proc.poll() is None:
             now = self.clock()
+            # sdrdsp was handed the position and cannot see that the saved one changed.
+            moved = self._moved(tx.armed)
             with self._transition_lock:
                 with self._lock:
                     overdue = now >= tx.until or time.monotonic() >= tx.deadline
                     if tx.stop_reason is None and overdue:
                         tx.stop_reason = "max_seconds"
+                    if tx.stop_reason is None and moved:
+                        tx.stop_reason = "the saved position has changed"
                     stopping = tx.stop_reason is not None
                 if stopping:
                     if interrupted_at is None:

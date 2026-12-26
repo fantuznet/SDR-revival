@@ -249,6 +249,32 @@ def test_locate_near_a_border():
     assert set(locate(lat, lon).codes) == {"CH", "FR"}
 
 
+@pytest.mark.parametrize(
+    ("position", "code", "also"),
+    [
+        ((47.68457, 8.67097), "CH", "DE"),  # Büsingen
+        ((45.97903, 8.97767), "CH", "IT"),  # Campione d'Italia
+        ((42.44885, 1.97543), "FR", "ES"),  # Llívia
+        ((43.90229, 12.43491), "IT", "SM"),
+        ((41.90453, 12.45837), "IT", "VA"),
+        ((51.45057, 4.93689), "NL", "BE"),  # Baarle-Hertog
+        ((51.43682, 4.93458), "BE", "NL"),  # a Dutch piece inside a Belgian one
+        ((50.59800, 6.24566), "BE", "DE"),  # west of the Vennbahn
+    ],
+)
+def test_60_m_outside_an_enclave_both_sides_count(position, code, also):
+    """The outline of the country around it has no hole, so it shows no edge there."""
+    where = locate(*position)
+    assert (where.code, where.also) == (code, (also,))
+    assert where.borders[0].code == also and where.borders[0].km < 0.1
+
+
+def test_beside_an_enclave_without_rules_nothing_is_sent():
+    with pytest.raises(bands.TxNotAllowed, match="in or next to SM"):
+        bands.limits("CH-HB9", locate(43.90229, 12.43491))
+    assert not locate(43.8, 12.4).also  # some kilometres off it is Italy alone
+
+
 @pytest.mark.parametrize("bad", [(91, 0), (0, 999), (float("nan"), 0), ("x", 1), (None, None)])
 def test_locate_refuses_no_position(bad):
     with pytest.raises(ValueError, match="not a position"):
@@ -352,6 +378,8 @@ def test_a_position_that_cannot_be_read_stops_transmitting(tmp_path):
         ("location.yaml", "position: {lat: 48.85, lon: 2.35}\n"),
         ("location.yaml", "lat: 48.85\n"),
         ("location.yaml", "48.85, 2.35\n"),
+        ("location.yaml", ""),  # a power failure in the middle of a write
+        ("location.yaml", "\n"),
         ("stations.yaml", "location: {latitude: 48.85, longitude: 2.35}\n"),
         ("stations.yaml", "location: 48.85 2.35\n"),
         ("stations.yaml", "Location: {lat: 48.85, lon: 2.35}\n"),
@@ -367,8 +395,8 @@ def test_a_position_written_another_way_is_not_taken_for_none(tmp_path, file, te
 @pytest.mark.parametrize(
     ("file", "text"),
     [
-        ("location.yaml", ""),
         ("location.yaml", "lat: null\nlon: null\n"),
+        ("stations.yaml", ""),
         ("stations.yaml", "devices: {}\n"),
         ("stations.yaml", "location: {alt: 400}\n"),
         ("stations.yaml", "location:\n"),
@@ -652,6 +680,37 @@ def test_fm_on_the_american_short_wave_bands():
             bands.check_tx(freq, freq, 9e3, wide, ("voice",))
         assert bands.check_tx(freq, freq, 2.8e3, wide, ("voice",))
     assert bands.check_tx(29.6e6, 29.6e6, 9e3, wide, ("voice",))
+
+
+@pytest.mark.parametrize("freq", [3.55e6, 7.05e6, 10.12e6, 14.1e6, 18.1e6, 21.1e6, 24.9e6, 28.2e6])
+def test_american_data_on_short_wave_is_no_wider_than_the_rule(freq):
+    """97.307(f)(3): 2.8 kHz. Packet radio in FM, 10 to 16 kHz wide, belongs on 2 m."""
+    held = bands.limits("US-EXTRA", None)
+    allowed = bands.TxBands((bands.Band("HF", 3e6, 30e6),), "US-EXTRA", held)
+    with pytest.raises(bands.SignalNotAllowed, match="wide"):
+        bands.check_tx(freq, freq, 10.4e3, allowed, ("data",))
+    assert bands.check_tx(freq, freq, 2.8e3, allowed, ("data",))
+    assert bands.check_tx(freq, freq, 200, allowed, ("cw",))
+
+
+def test_the_widths_of_the_spanish_radio_interfaces():
+    """IR-46 to IR-57: 6 kHz on short wave, 16 kHz on 2 m and 70 cm."""
+    held = bands.limits("ES-HAREC", None)
+    allowed = bands.TxBands((bands.Band("all", 1.8e6, 440e6),), "ES-HAREC", held)
+    for freq, most in ((3.6e6, 6e3), (7.15e6, 6e3), (28.5e6, 6e3), (145e6, 16e3), (435e6, 16e3)):
+        assert bands.check_tx(freq, freq, most, allowed)
+        with pytest.raises(bands.SignalNotAllowed, match="wide"):
+            bands.check_tx(freq, freq, most * 1.5, allowed)
+
+
+def test_the_widths_of_the_austrian_ordinance():
+    """Section 10 of the AFV: 7 kHz, 40 kHz and 1 MHz."""
+    held = bands.limits("AT-1", None)
+    allowed = bands.TxBands((bands.Band("all", 1.8e6, 440e6),), "AT-1", held)
+    for freq, most in ((3.6e6, 7e3), (28.5e6, 7e3), (51e6, 40e3), (145e6, 40e3), (435e6, 1e6)):
+        assert bands.check_tx(freq, freq, most, allowed)
+        with pytest.raises(bands.SignalNotAllowed, match="wide"):
+            bands.check_tx(freq, freq, most * 1.5, allowed)
 
 
 def test_at_the_border_the_power_shown_is_that_of_the_country(stand):

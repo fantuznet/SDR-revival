@@ -504,6 +504,7 @@ class GpsExtension(Extension):
         self.latest: dict[str, dict] = {}  # device -> last snapshot
         self._pending: dict[str, _Reading] = {}
         self.last_fix: dict | None = None
+        self._fix_run: dict = {}  # gpsplace.uptime() when this run took last_fix
         self.fix_failure: dict | None = None
         self.place_error: str | None = None  # why the last fix is not where sdrdsp looks
         self.last_try: dict[str, float] = {}
@@ -625,7 +626,7 @@ class GpsExtension(Extension):
             old = (gpsplace.fix() or {}).get("time") if only_newer else None
             if type(old) in (int, float) and old >= new["time"]:
                 return False
-            gpsplace.record(new)
+            gpsplace.record(new, self._fix_run)
         except (OSError, ValueError, KeyError, TypeError) as exc:
             self.place_error = str(exc)[:200] or type(exc).__name__
         else:
@@ -1030,6 +1031,7 @@ class GpsExtension(Extension):
             with self._lock:
                 self._remember(entry)
                 if _position(entry):
+                    self._fix_run = gpsplace.uptime()
                     place_changed = self._keep_place()
                 if precise and cap.radio.spec.clock != "external" and cap.radio.device.serial:
                     self._pending[cap.device] = _Reading(

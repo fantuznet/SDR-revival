@@ -36,7 +36,9 @@ python3 -m sdrdsp country --licence CH-HB3 --json
 
 The position comes from the dashboard (**Location**) or from `location:` in
 the stations file, read again before every transmission. One that is there and
-cannot be read stops transmitting; it is never taken for "not set".
+cannot be read stops transmitting; it is never taken for "not set". The same
+goes for an empty `location.yaml`, which a power failure can leave behind: save
+the position again, or delete the file.
 
 - **At home** the licence's own bands apply. Without a position the box takes
   itself to be at home and says so.
@@ -111,7 +113,7 @@ What counts:
 | In the same country, where your call needs another prefix (`W6/` and `W2/`, `M/` and `MM/`) | Nothing is sent, for visitors: at home the call stays the same |
 | Near a border | It agrees when the saved country is within 300 m of it, or within the spread of the fix where that is more (up to 5 km). Off a coast 5 km |
 | No position is saved | It is compared with the country of the licence, because the box then takes itself to be at home |
-| Older than 7 days | The pages say so, and transmitting goes on. The GPS takes a fix twice a day by itself where a radio hears it, so an older one says little about today |
+| Older than 7 days | The pages say so, and transmitting goes on. On Linux the time since the computer started counts as well as its clock: a Raspberry Pi has no battery, so after weeks without power its first fix carries an old date until a time source sets the clock. That fix still counts for 7 days. The GPS takes a fix twice a day by itself where a radio hears it, so an older one says little about today |
 | There, but it cannot be read | Nothing is sent |
 
 The box does not judge whether a fix is plausible. A jammed or spoofed receiver
@@ -143,8 +145,8 @@ made-up positions and fixes and with simulated radios.
 | The kind of signal, where a country opens a range to some kinds only (US, French class 3): Morse, digital, voice | Conditions in the notes, such as a report to the regulator first |
 | Its width, where the country sets one per range | Band plans of the IARU and of clubs |
 
-Shortwave voice in the USA is held to 6 kHz: FM of the usual width is not
-allowed below 29 MHz there.
+Shortwave voice in the USA is held to 6 kHz and data to 2.8 kHz: FM of the
+usual width, and packet radio in FM, are not allowed below 29 MHz there.
 
 A range that is open in parts of a country only (431 to 432 MHz in Great
 Britain, 420 to 430 MHz in the USA) is left out of the limits, because the box
