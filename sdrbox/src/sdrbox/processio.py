@@ -22,6 +22,9 @@ from . import oscompat
 
 READ_CHUNK = 64 * 1024
 PIPE_POLL_SECONDS = 0.05
+# A pipe holds a few kB on Windows, and a child that is busy fills it again at once.
+# Waiting a full poll after each read would hold it to some 100 kB/s.
+PIPE_REFILL_SECONDS = 0.002
 PIPE_DRAIN_GRACE = 0.5
 # A reader that detected overflow can already be stopping the tree on Windows.
 PIPE_CANCEL_GRACE = PIPE_DRAIN_GRACE + (oscompat.TASKKILL_TIMEOUT if oscompat.WINDOWS else 0)
@@ -88,13 +91,17 @@ def _pipe_chunks(
         import msvcrt
 
         handle = msvcrt.get_osfhandle(fd)
+        emptied = float("-inf")  # perf_counter: monotonic() ticks every 16 ms there
         while not cancel.is_set():
             if on_poll:
                 on_poll()
             try:
                 available = _winapi.PeekNamedPipe(handle)[0]
                 if not available:
-                    cancel.wait(PIPE_POLL_SECONDS)
+                    if time.perf_counter() - emptied < PIPE_REFILL_SECONDS:
+                        time.sleep(0)
+                    else:
+                        cancel.wait(PIPE_POLL_SECONDS)
                     continue
                 chunk = os.read(fd, min(available, chunk_size))
             except BrokenPipeError:
@@ -102,6 +109,7 @@ def _pipe_chunks(
             if not chunk:
                 return
             yield chunk
+            emptied = time.perf_counter()
         return
 
     import select

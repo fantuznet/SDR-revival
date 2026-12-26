@@ -46,6 +46,9 @@ from typing import Any
 WINDOWS = sys.platform == "win32"
 READ_CHUNK = 64 * 1024
 PIPE_POLL_SECONDS = 0.05
+# A pipe holds a few kB on Windows, and a child that is busy fills it again at once.
+# Waiting a full poll after each read would hold it to some 100 kB/s.
+PIPE_REFILL_SECONDS = 0.002
 PIPE_DRAIN_GRACE = 0.5
 TASKKILL_TIMEOUT = 2
 # Ceilings for ordinary probes: far above any version string, CSV row set or
@@ -98,11 +101,15 @@ def _chunks(stream: Any, cancel: threading.Event) -> Iterator[bytes]:
         import msvcrt
 
         handle = msvcrt.get_osfhandle(fd)
+        emptied = float("-inf")  # perf_counter: monotonic() ticks every 16 ms there
         while not cancel.is_set():
             try:
                 available = _winapi.PeekNamedPipe(handle)[0]
                 if not available:
-                    cancel.wait(PIPE_POLL_SECONDS)
+                    if time.perf_counter() - emptied < PIPE_REFILL_SECONDS:
+                        time.sleep(0)
+                    else:
+                        cancel.wait(PIPE_POLL_SECONDS)
                     continue
                 chunk = os.read(fd, min(available, READ_CHUNK))
             except BrokenPipeError:
@@ -110,6 +117,7 @@ def _chunks(stream: Any, cancel: threading.Event) -> Iterator[bytes]:
             if not chunk:
                 return
             yield chunk
+            emptied = time.perf_counter()
         return
 
     import select

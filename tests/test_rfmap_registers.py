@@ -356,6 +356,7 @@ def test_the_multiplexes_of_a_site_can_stand_below_each_other():
         (xlsx_file(extra={"xl/worksheets/sheet1.xml": '<!DOCTYPE a [<!ENTITY b "c">]><a>&b;</a>'}),
          "not a plain"),
     ],
+    ids=["zip", "columns", "other", "cut", "doctype"],  # the files differ from run to run
 )  # fmt: skip
 def test_a_spreadsheet_that_is_not_ofcoms_changes_nothing(tmp_path, data, says):
     with pytest.raises(ValueError, match=says):
@@ -819,6 +820,7 @@ def test_a_low_french_mast_is_taken_as_a_small_transmitter(tmp_path):
         ({"etalab-data.zip": b"PK not a zip"}, "not the register"),
         ({"etalab-data.zip": french_zip([], [])}, "no usable"),
     ],
+    ids=["none", "page", "elsewhere", "zip", "empty"],
 )  # fmt: skip
 def test_a_bad_french_answer_leaves_no_trace(tmp_path, change, says):
     with pytest.raises(ValueError, match=says):
