@@ -39,7 +39,8 @@
 :root[data-theme="night"]::after { z-index: 2147483647; background: #f00; mix-blend-mode: multiply; }
 /* A dialog lies above those layers: theme.js brings a filter that does the same for it. */
 :root[data-theme="night"] dialog { filter: url("#night-red"); }
-:root[data-theme="night"] :is(canvas, img) { filter: brightness(.7); }
+/* Waterfalls and pictures can be bright all over. The map is dark already and has names to read. */
+:root[data-theme="night"] :is(canvas:not(#map), img) { filter: brightness(.7); }
 :root[data-theme="night"] .dot.warn { background: none; border: 2px solid var(--warn); }
 :root[data-theme="night"] .dot.fail { border-radius: 0; rotate: 45deg; }
 :root[data-theme="night"] .err:not(:empty) { font-weight: 600; }

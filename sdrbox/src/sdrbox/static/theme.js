@@ -12,6 +12,7 @@
 //   sdrboxTheme.now    "light", "dark" or "night"
 //   sdrboxTheme.dark   true for dark and night: what a canvas or a map draws with
 //   sdrboxTheme.ink    lines and words on a map or picture; .halo: the rim around them
+//   sdrboxTheme.line("#rrggbb")  that colour for a line or a mark, light enough for the dark
 //   sdrboxTheme.tile(image)  a tile of the street map in the colours of the theme
 //   window "sdrbox-theme" event: the colours have changed, draw again
 "use strict";
@@ -20,7 +21,7 @@ window.sdrboxTheme = (() => {
   const CHOICES = [["auto", "Auto"], ["light", "Light"], ["dark", "Dark"], ["night", "Night"]];
   const root = document.documentElement, device = matchMedia("(prefers-color-scheme: dark)");
   const valid = (v) => (CHOICES.some(([k]) => k === v) ? v : "auto");
-  const tiles = new WeakMap();  // image -> the same in the dark
+  const tiles = new WeakMap(), lines = new Map();  // image or colour -> the same in the dark
   let choice = "auto";
   try { choice = valid(localStorage.getItem(KEY)); } catch { /* private mode */ }
 
@@ -30,6 +31,15 @@ window.sdrboxTheme = (() => {
     get choice() { return choice; },
     get ink() { return theme.dark ? "#e6e9ef" : "#1d2330"; },
     get halo() { return theme.dark ? "rgba(11,14,19,.85)" : "rgba(255,255,255,.9)"; },
+    line(colour) {
+      if (!theme.dark) return colour;
+      if (!lines.has(colour)) {
+        const rgb = [1, 3, 5].map((i) => parseInt(colour.slice(i, i + 2), 16));
+        const bright = .21 * rgb[0] + .72 * rgb[1] + .07 * rgb[2], white = Math.max(0, (130 - bright) / (255 - bright));
+        lines.set(colour, "#" + rgb.map((v) => Math.round(v + (255 - v) * white).toString(16).padStart(2, "0")).join(""));
+      }
+      return lines.get(colour);
+    },
     // Street maps are made for paper. In the dark: light becomes dark, water stays
     // blue and woods stay green. Made once for each image, then kept with it.
     tile(image) {

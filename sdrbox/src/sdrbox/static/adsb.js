@@ -9,7 +9,7 @@
   const box = document.createElement("div");
   box.innerHTML = `<style>
     .adsbv { --s1:#257de0; --s2:#f47230; --s3:#00b894; --s4:#f2a600; --s5:#ee7fac; --s6:#008a17; --s7:#6a4ce2; --s8:#ec4647; }
-    @media (prefers-color-scheme: dark) { .adsbv { --s1:#338ced; --s2:#e76624; --s3:#00a888; --s4:#d28e05; --s5:#e24d8b; --s6:#0aac23; --s7:#9887ef; --s8:#eb6263; } }
+    :root:not([data-theme="light"]) .adsbv { --s1:#338ced; --s2:#e76624; --s3:#00a888; --s4:#d28e05; --s5:#e24d8b; --s6:#0aac23; --s7:#9887ef; --s8:#eb6263; }
     .adsbv svg text { fill: var(--muted); font-size: 11px; paint-order: stroke; stroke: var(--card); stroke-width: 3px; }
     .adsbv .key { display:inline-block; width:12px; height:3px; border-radius:2px; vertical-align:middle; margin-right:5px; }
     .adsbv td.num { text-align:right; font-variant-numeric: tabular-nums; }
