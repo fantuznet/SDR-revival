@@ -120,6 +120,16 @@ def test_plan_for_radios_recordings_and_simulation(setup):
     assert argv[argv.index("--freq") + 1] == "433920000"
 
 
+def test_plan_of_a_signal_meter(setup):
+    _, ext = setup
+    _, argv, _ = ext.plan("device:far", {"freq": "145.75M", "near": "145.5M:100k"})
+    assert argv[argv.index("--near") + 1] == "145500000:100000"
+    # Not the station's 1 MS/s: every meter sees the same band width.
+    assert argv[argv.index("--rate") + 1] == "2400000"
+    _, argv, _ = ext.plan("device:far", {"freq": "145.75M", "near": "145.5M:100k", "rate": "2M"})
+    assert argv[argv.index("--rate") + 1] == "2000000"
+
+
 def test_plan_follows_the_radios_boards_clock_and_rates(tmp_path):
     """A bladeRF with an XB-200 shows 2 m, an Airspy with a SpyVerter shows
     HF through it, the RTL's ppm reaches the view, and each radio is offered
@@ -179,6 +189,10 @@ def test_plan_follows_the_radios_boards_clock_and_rates(tmp_path):
         ("device:rtl", {"gain": "nan"}, "gain must be auto", 400),
         ("device:rtl", {"gain": "inf"}, "gain must be auto", 400),
         ("device:rtl", {"gain": "500"}, "gain must be auto", 400),
+        ("device:rtl", {"near": "145.5M"}, "near: FREQ:SPAN", 400),
+        ("device:rtl", {"near": "x:100k"}, "near: FREQ:SPAN", 400),
+        ("device:rtl", {"near": "145.5M:nan"}, "near", 400),
+        ("device:rtl", {"near": "145.5M:5k"}, "near: the span must be", 400),
         ("device:rtl", {"average": "0"}, "average must be", 400),
         ("device:rtl", {"average": "64"}, "average must be", 400),
         ("device:rtl", {"average": "lots"}, "average must be", 400),

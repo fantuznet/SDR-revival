@@ -146,14 +146,15 @@
     const radio = $("fx-radio").value, f = parseFloat($("fx-freq").value);
     if (!radio || !(f > 0)) { info("Pick a radio and the fox's frequency.", true); return; }
     stop();
-    const mine = meter = listen({radio, freq: f * 1e6}, {
+    const mine = meter = listen({radio, freq: f * 1e6, width: parseFloat($("fx-bw").value)}, {
       start(head) {
         clearLevel();
         info(`${head.label} · fox at ${f} MHz (tuned ${(head.frequency / 1e6).toFixed(3)}) · ${(head.sample_rate / head.bins / 1e3).toFixed(1)} kHz per bin` +
           (head.source === "simulated" ? " · simulated band" : ""));
       },
       row(row, head) {
-        show(measure(head, row, parseFloat($("fx-freq").value) * 1e6, parseFloat($("fx-bw").value)).level);
+        const m = measure(head, row, parseFloat($("fx-freq").value) * 1e6, parseFloat($("fx-bw").value));
+        if (m) show(m.level);
         if ($("fx-mark").disabled) canMark();
       },
       lost() {
@@ -224,8 +225,9 @@
     const pts = heat ? samples.filter((r) => r.freq === last.freq && r.radio === last.radio &&
       r.bandwidth_hz === last.bandwidth_hz) : placed;
     const est = !heat && view.estimate && view.estimate.ok ? view.estimate : null;
-    const all = pts.map((p) => [p.lat, p.lon]);
+    const all = pts.map((p) => [p.lat, p.lon]), odd = new Set(est?.doubtful || []);
     if (est) all.push([est.lat, est.lon]);
+    if (est?.next) all.push([est.next.lat, est.next.lon]);
     // The box only when it is near the hunt: 50 km away it would shrink the
     // readings to a dot (the line above says where it is).
     const km = (a, b) => Math.hypot((a[0] - b[0]) * 111.32, (a[1] - b[1]) * 111.32 * Math.cos(a[0] * Math.PI / 180));
@@ -251,7 +253,7 @@
       if (p.bearing !== undefined) {
         const b = p.bearing * Math.PI / 180, L = 420, off = (p.accuracy ?? 8) * Math.PI / 180;
         const edge = (a) => `${(x + Math.sin(a) * L).toFixed(1)} ${(y - Math.cos(a) * L).toFixed(1)}`;
-        svg += `<polygon points="${x.toFixed(1)} ${y.toFixed(1)} ${edge(b - off)} ${edge(b + off)}" style="fill:var(--accent)" fill-opacity=".07"/><line x1="${x.toFixed(1)}" y1="${y.toFixed(1)}" x2="${(x + Math.sin(b) * L).toFixed(1)}" y2="${(y - Math.cos(b) * L).toFixed(1)}" style="stroke:var(--accent)" stroke-opacity=".55" stroke-width="1.2"/>`;
+        svg += `${odd.has(p.i) ? "" : `<polygon points="${x.toFixed(1)} ${y.toFixed(1)} ${edge(b - off)} ${edge(b + off)}" style="fill:var(--accent)" fill-opacity=".07"/>`}<line x1="${x.toFixed(1)}" y1="${y.toFixed(1)}" x2="${(x + Math.sin(b) * L).toFixed(1)}" y2="${(y - Math.cos(b) * L).toFixed(1)}" style="stroke:var(--accent)" stroke-opacity=".55" stroke-width="1.2"${odd.has(p.i) ? ` stroke-dasharray="2 4"` : ""}/>`;
       }
       svg += `<circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="${(3 + 4 * rise(p) / maxRise).toFixed(1)}" style="fill:var(--accent)"><title>#${p.i + 1} ${when(p.time)}${p.level !== undefined ? ` ${p.level} dB` : ""}${p.bearing !== undefined ? ` → ${p.bearing}°${p.accuracy ? ` ± ${p.accuracy}°` : ""}` : ""}</title></circle>`;
     }
@@ -264,6 +266,7 @@
       const {a_m, b_m, bearing} = est.ellipse || {a_m: est.spread_m, b_m: est.spread_m, bearing: 0};
       svg += `<ellipse cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" rx="${size(b_m)}" ry="${size(a_m)}" transform="rotate(${bearing} ${x.toFixed(1)} ${y.toFixed(1)})" style="fill:var(--fail);stroke:var(--fail)" fill-opacity=".12"/>
         <path d="M${x - 7} ${y - 7}L${x + 7} ${y + 7}M${x - 7} ${y + 7}L${x + 7} ${y - 7}" style="stroke:var(--fail)" stroke-width="2.5"><title>Where the bearings cross</title></path>`;
+      if (est.next) { const [u, v] = P(xy(est.next.lat, est.next.lon)); svg += `<circle cx="${u.toFixed(1)}" cy="${v.toFixed(1)}" r="6" fill="none" style="stroke:var(--ok)" stroke-width="2" stroke-dasharray="3 2"><title>The next bearing helps most from about here</title></circle>`; }
     }
     return svg + caption;
   }
@@ -279,7 +282,8 @@
       est = `<b>Fox about here:</b> ${e.lat.toFixed(5)}, ${e.lon.toFixed(5)} · ${e.lines} bearings, lines within ±${units.tall(e.spread_m)}` +
         (e.ellipse ? ` · 95 % sure within ${units.near(e.ellipse.a_m)} by ${units.near(e.ellipse.b_m)} of it` : "") +
         (view.from_box ? ` · ${units.dist(view.from_box.km)} from the box at ${view.from_box.bearing}°` : "") +
-        (e.why ? `<div class="warn-text">${esc(e.why)}</div>` : "");
+        (e.why ? `<div class="warn-text">${esc(e.why)}.</div>` : "") +
+        (e.next ? `<div>The next bearing helps most from about ${e.next.lat.toFixed(4)}, ${e.next.lon.toFixed(4)} (dashed circle): the area would shrink to ${units.near(e.next.a_m)} by ${units.near(e.next.b_m)}.</div>` : "");
     } else if (e) est = `<span class="warn-text">${esc(e.why)}</span>`;
     else est = `<span class="muted">Two bearings from different places give a crossing.</span>`;
     if (s) est += `<div>Reading #${s.index + 1} had the highest rise in this hunt (+${s.rise_db} dB over its floor)${s.lat !== undefined ? ` at ${s.lat.toFixed(5)}, ${s.lon.toFixed(5)}` : ""}.</div>`;
@@ -297,7 +301,7 @@
           <td>${i + 1}</td><td class="small">${when(r.time)}</td><td>${r.level ?? ""}</td>
           <td>${r.level !== undefined && r.floor !== undefined ? "+" + (r.level - r.floor).toFixed(1) : ""}</td>
           <td>${r.bearing ?? ""}</td>
-          <td class="small">${r.lat !== undefined ? `${r.lat.toFixed(4)}, ${r.lon.toFixed(4)}` : ""}${r.to_estimate_m !== undefined ? ` <span class="muted">${units.tall(r.to_estimate_m)} to fox</span>` : ""}${r.note ? ` · ${esc(r.note)}` : ""}</td>
+          <td class="small">${r.lat !== undefined ? `${r.lat.toFixed(4)}, ${r.lon.toFixed(4)}` : ""}${r.to_estimate_m !== undefined ? ` <span class="muted">${units.tall(r.to_estimate_m)} to fox</span>` : ""}${e?.doubtful?.includes(i) ? ` · <span class="warn-text">does not fit the others</span>` : ""}${r.note ? ` · ${esc(r.note)}` : ""}</td>
           <td><button class="small" data-forget="${i}" title="Forget this reading">×</button></td></tr>`).join("")
       : `<tr><td class="empty">No readings in hunt “${esc(view.hunt)}” yet: start the meter, point the antenna, and press Mark.</td></tr>`);
     $("fx-export").innerHTML = rows.length

@@ -343,6 +343,8 @@ def first_evening(box: Box, tmp: Path) -> tuple[dict, list[str]]:
         box.post("/api/fox/reading", reading)
     for sweep in site_day.sweeps():
         box.post("/api/point/sweep", sweep)
+    for check in site_day.pointing_checks(time.time()):
+        box.post("/api/point/check", check)
     for device in ("airspy", "hackrf"):
         box.post(f"/api/devices/{device}/free")
         box.post("/api/gps/capture", {"device": device, "fix": True})

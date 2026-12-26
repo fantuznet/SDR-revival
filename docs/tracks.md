@@ -124,6 +124,9 @@ phone or laptop:
    taken nearby counts for more than one from far away, and one that you call
    sure counts for more than a guess. A bearing that points away from the
    crossing can indicate a reflection or the antenna's back lobe.
+   From four bearings on, those that do not fit the others are marked and
+   left out. A dashed circle shows
+   [where the next bearing helps most](pointing.md#hunt).
 
 On a phone in the field use the [Point page](pointing.md) instead: a larger
 meter, a compass rose, the phone's compass and the same readings. The

@@ -34,7 +34,20 @@ cut one: [docs/releasing.md](docs/releasing.md).
   - **Pattern** draws the level all around while the antenna turns once, and gives the
     bearing, the beam width and the front to back ratio. Sweeps are kept and compared
   - **Satellite** shows direction, height, distance and Doppler shift through a pass
-  - `sdrbox pointing` lists the sweeps and prints a pass
+  - **Check** compares your readings with directions that are known, and turns them into a
+    compass correction and an honest ± for new bearings
+  - `sdrbox pointing` lists the sweeps and the checks, and prints a pass
+
+  It is built for precision outdoors:
+  - the level comes from every sample of the radio, up to 3 million a second, with the time it
+    was measured, and counts for the direction the antenna had at that time
+  - the needle follows the phone's gyroscope, and the compass only says where north is. A whole
+    turn takes out what the metal of the antenna does to the compass
+  - the bearing of a sweep is the direction around which the pattern mirrors best. In simulated
+    sweeps with fading and a compass 10° off that is 2° wrong, where the middle of the 3 dB
+    points is 8° wrong
+  - signals with pauses, signals beside the channel and an overdriven radio are recognised
+  - bearings, sweeps and checks wait in the phone when the box is out of reach
 
   Tested on simulated radios with a made-up antenna. The check with a real one is
   [#414](https://github.com/fantuznet/SDR-revival/issues/414).
@@ -67,6 +80,10 @@ cut one: [docs/releasing.md](docs/releasing.md).
 - **The fox hunt finds a better crossing.** A bearing is off by an angle, so the box now gives one
   taken nearby more weight than one from far away, and heeds how sure each one is (`accuracy`,
   new in readings and exports). It also gives the area that holds the fox 95 % of the time.
+  From four bearings on it leaves out those that do not fit the others, a reflection for example,
+  and it says where the next bearing would help most.
+- **Live spectrum streams can carry the exact levels around one signal** (`near=FREQ:SPAN`,
+  `sdrdsp spectrum --near`), measured from all samples. The Fox hunt panel's meter uses them too.
 - **Windows: aircraft from weaker signals.** `sdrdsp adsb` repairs up to three wrong bits,
   chosen among those it was least sure of, and reads each message at three moments. On
   made-up signals it reads 314 of 400 messages at 11 dB over the noise, where it read 129

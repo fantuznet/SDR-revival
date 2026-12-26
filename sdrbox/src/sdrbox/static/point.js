@@ -3,11 +3,16 @@
 //
 //   the meter    how far one channel is over the noise, large, with a tone
 //   the rose     where the antenna points: tapped or dragged, typed, or read
-//                from the phone's compass
+//                from the phone's compass and gyroscope (compass.js)
 //   Hunt         keep a bearing; two or more from different places cross at
 //                the transmitter (the Fox hunt panel's readings)
 //   Pattern      the level all around, turned slowly or in steps
 //   Satellite    where to point through a pass, live
+//   Check        something whose direction is known against what was read: how
+//                far this antenna, phone and hand are off
+//
+// Outdoors the box may be out of reach for a while: bearings, sweeps and checks
+// then wait in this browser and go to the box when it answers again.
 //
 // Every bearing here is from true north. A phone's compass counts from
 // magnetic north: the declination of the place is added. Nothing transmits,
@@ -15,11 +20,10 @@
 (() => {
   const $ = (id) => document.getElementById(id);
   const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"}[c]));
-  const {measure, listen, tone, MAX_AGE_MS} = sdrboxMeter;
+  const {measure, strongest, listen, tone, MAX_AGE_MS} = sdrboxMeter;
   const patch = sdrboxPatch, units = sdrboxUnits;
   const rad = (d) => d * Math.PI / 180, deg = (r) => r * 180 / Math.PI;
-  const wrap = (d) => ((d % 360) + 360) % 360;
-  const diff = (a, b) => wrap(a - b + 180) - 180;  // how far a is to the right of b
+  const {wrap, diff} = sdrboxCompass;  // diff(a, b): how far a is to the right of b
   const SIDES = ["N", "NNE", "NE", "ENE", "E", "ESE", "SE", "SSE", "S", "SSW", "SW", "WSW", "W", "WNW", "NW", "NNW"];
   const side = (d) => SIDES[Math.round(wrap(d) / 22.5) % 16];
   const whole = (d) => Math.round(wrap(d)) % 360;
@@ -29,6 +33,9 @@
   const GRID = 5, BINS = 360 / GRID;  // as pointing.py
   const C = 299792.458;  // km/s
   const ON_AIM = 4;  // degrees: nobody holds an antenna steadier
+  const PULSE_MS = 1500;  // a signal that comes and goes counts with its strongest moment in this time
+  const POST_MS = 8000;  // no answer in this time: the box is out of reach
+  const OLD_DAYS = 14;  // orbital elements older than this may be a beam's width off
 
   function say(id, text, bad) {
     $(id).textContent = text || "";
@@ -40,7 +47,7 @@
     if (method !== "GET") headers["X-Sdrbox"] = "1";
     let body;
     if (opts.json !== undefined) { headers["Content-Type"] = "application/json"; body = JSON.stringify(opts.json); }
-    const r = await fetch(url, {method, headers, body});
+    const r = await fetch(url, {method, headers, body, signal: opts.within ? AbortSignal.timeout?.(opts.within) : undefined});
     if (r.status === 401 && !url.startsWith("/api/login")) { $("login").hidden = false; $("login-token").focus(); throw new Error("login required"); }
     return r;
   }
@@ -48,15 +55,59 @@
   async function ask(url, opts) {
     const r = await api(url, opts);
     const d = await r.json().catch(() => ({}));
-    if (!r.ok) throw new Error(typeof d.detail === "string" ? d.detail : `the box answered ${r.status}`);
+    if (!r.ok) throw Object.assign(new Error(typeof d.detail === "string" ? d.detail : `the box answered ${r.status}`), {status: r.status});
     return d;
   }
+
+  // ---- what waits for the box ----
+  const OUTBOX = "sdrbox.point.outbox";
+  let outbox = (() => { try { const v = JSON.parse(localStorage.getItem(OUTBOX) || "[]"); return Array.isArray(v) ? v : []; } catch { return []; } })();
+  let sending = false;
+  const newKey = () => `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10).padEnd(8, "0")}`;
+  function keepOutbox() {
+    try { localStorage.setItem(OUTBOX, JSON.stringify(outbox)); } catch { /* private mode, or full: it waits as long as the page is open */ }
+    const names = {"/api/fox/reading": ["bearing", "bearings"], "/api/point/sweep": ["sweep", "sweeps"], "/api/point/check": ["check", "checks"]};
+    const parts = Object.entries(names).map(([url, [one, more]]) => { const n = outbox.filter((o) => o.url === url).length; return n ? `${n} ${n === 1 ? one : more}` : ""; }).filter(Boolean);
+    patch($("o-info"), outbox.length ? `<span class="grow">The box is out of reach. ${parts.join(" and ")} kept on this phone, sent when it answers.</span><button class="small" data-send="1">Try now</button>` : "");
+    $("o-info").hidden = !outbox.length;
+  }
+  // The box's answer, or null when it cannot be reached: then it is kept. A
+  // refusal is an error as ever. The key lets the box know a second copy.
+  async function deliver(url, json) {
+    const item = {url, json: {...json, [url === "/api/fox/reading" ? "id" : "key"]: newKey(), time: now()}};
+    try { return await ask(url, {method: "POST", json: item.json, within: POST_MS}); } catch (e) {
+      if (e.status && e.status < 500) throw e;
+      outbox.push(item);
+      keepOutbox();
+      return null;
+    }
+  }
+  async function send() {
+    if (sending || !outbox.length) return;
+    sending = true;
+    const refused = [];
+    let sent = 0;
+    while (outbox.length) {
+      const {url, json} = outbox[0];
+      try { await ask(url, {method: "POST", json, within: POST_MS}); sent++; } catch (e) {
+        if (!e.status || e.status >= 500) break;
+        refused.push(e.message);
+      }
+      outbox.shift();
+    }
+    sending = false;
+    keepOutbox();
+    if (sent) { await refresh(); await loadHunt(huntName()); say("h-info", `The box has what was kept: ${sent} sent.`); }
+    if (refused.length) say("h-info", `The box refused what was kept: ${refused[0]}`, true);
+  }
+  $("o-info").onclick = (e) => { if (e.target.dataset.send) send(); };
+  window.addEventListener("online", send);
 
   // ---- what this browser remembers ----
   const KEY = "sdrbox.point";
   const kept = (() => { try { return JSON.parse(localStorage.getItem(KEY) || "{}") || {}; } catch { return {}; } })();
   const prefs = {radio: "", freq: 145.5, width: 12500, span: 40, gain: 30, lastGain: 30, tone: "off", mode: "hunt",
-    mount: "top", correction: 0, step: 30, up: "north", hunt: "", ...kept};
+    signal: "steady", mount: "top", correction: 0, step: 30, turns: 1, up: "north", hunt: "", sure: "8", ...kept};
   const save = () => { try { localStorage.setItem(KEY, JSON.stringify(prefs)); } catch { /* private mode */ } };
 
   let box = null;  // /api/point: home, declination, sun, sweeps, demo
@@ -72,25 +123,29 @@
 
   let bearing = 0, tilt = null;  // degrees; the tilt only from a phone on the antenna
   let mode = prefs.mode;
-  let aims = null, aim = null;  // what the box knows to point at; the choice, {label, bearing, freq?}
+  let aims = null, aim = null;  // what the box knows to point at; the choice, {label, bearing, freq?, guess?}
   let sat = null;  // the chosen pass, from /api/point/pass
 
   // ---- the meter ----
   let meter = null, cur = null, hist = [], peak = null, beep = null, gone = 0, held = null;
+  let rows = [], loud = 0;  // the last second of rows; how many in a row overdrove the radio
+  let pointed = 0;  // when the direction was last set by hand
   const fresh = () => !!cur && !!meter?.live && performance.now() - cur.at < MAX_AGE_MS;
   const speed = () => satAt(now())?.away || 0;
   // The frequency to measure: a satellite's is shifted by its speed.
-  const tuned = () => prefs.freq * 1e6 * (1 - (mode === "sat" ? speed() / C : 0));
+  const shift = () => 1 - (mode === "sat" ? speed() / C : 0);
+  const tuned = () => prefs.freq * 1e6 * shift();
 
   // The demo's radio hears the same from every side: a made-up Yagi and
   // transmitter shape the level, so that the page can be tried at a desk.
-  function madeUp(m) {
+  function madeUp(m, b) {
     const spot = mode === "sat" ? satAt(now())?.az : box.demo.bearing;
     if (spot === undefined) return m;
-    const x = wrap(bearing - spot) / GRID, i = Math.floor(x), p = box.demo.pattern;
+    const x = wrap(b - spot) / GRID, i = Math.floor(x), p = box.demo.pattern;
     const db = p[i % BINS] + (p[(i + 1) % BINS] - p[i % BINS]) * (x - i);
     const signal = m.noise + 32 + db + Math.random() * 0.6;
-    return {noise: m.noise, level: 10 * Math.log10(10 ** (signal / 10) + 10 ** (m.noise / 10))};
+    const level = 10 * Math.log10(10 ** (signal / 10) + 10 ** (m.noise / 10));
+    return {noise: m.noise, level, noisePeak: m.noise, peak: level};
   }
 
   // The scale's lower end: the noise, or higher when the signal would run off
@@ -98,24 +153,66 @@
   const low = () => Math.max(cur.noise, Math.max(...hist.map((h) => h[1])) + 1 - prefs.span);
   const height = (level) => Math.min(1, Math.max(0, (level - low()) / prefs.span));
 
-  function onRow(row, head) {
+  // A row, and when it was measured (performance.now()): the radio's samples, the
+  // box and the Wi-Fi take a moment, and the antenna turns on meanwhile. So its
+  // direction is the one of that time, from the compass's memory.
+  function onRow(row, head, when) {
     let m = measure(head, row, tuned(), prefs.width);
-    if (m.noise === null || !Number.isFinite(m.level)) return;
-    if (box?.demo && head.source === "simulated") m = madeUp(m);
+    if (!m) { restart(); return; }  // a satellite's shift left the span: tune anew
+    const was = compass.on ? compass.made.at(when) : null, b = was ? truly(was.b) : bearing;
+    const made = !!box?.demo && head.source === "simulated";
+    if (made) m = madeUp(m, b);
+    const pulsed = prefs.signal === "pulsed", raw = pulsed ? m.peak : m.level, noise = pulsed ? m.noisePeak : m.noise;
+    if (!Number.isFinite(raw) || !Number.isFinite(noise)) return;
     const at = performance.now();
-    cur = {...m, at, over: m.level - m.noise, hot: m.level > -10 || row.peak_dbfs > -6};
-    hist.push([at, m.level]);
+    hist.push([at, raw]);
     hist = hist.filter((h) => at - h[0] < 20000);
-    peak = Math.max(m.level, (peak ?? m.level) - 0.3);  // falls 3 dB a second
+    const level = pulsed ? Math.max(...hist.filter((h) => at - h[0] <= PULSE_MS).map((h) => h[1])) : raw;
+    cur = {at, when, level, raw, noise, over: level - noise, hot: !!m.hot, b,
+      turn: was?.turn ?? null, mag: was && was.mag !== null ? truly(was.mag) : null, stale: !was && when < pointed};
+    rows = [...rows.slice(-9), row];
+    peak = Math.max(level, (peak ?? level) - 0.3);  // falls 3 dB a second
     clearTimeout(gone);
     gone = setTimeout(noLevel, MAX_AGE_MS);
     $("m-level").textContent = cur.over < 0.5 ? "0" : `+${cur.over.toFixed(cur.over < 9.95 ? 1 : 0)}`;
-    $("m-abs").textContent = `${m.level.toFixed(1)} dB`;
-    $("m-bar").style.width = `${(height(m.level) * 100).toFixed(1)}%`;
+    $("m-abs").textContent = `${level.toFixed(1)} dB`;
+    $("m-bar").style.width = `${(height(level) * 100).toFixed(1)}%`;
     $("m-peak").hidden = false;
     $("m-peak").style.left = `calc(${(height(peak) * 100).toFixed(1)}% - 3px)`;
     sing();
+    if (!made) beside();
+    if (tooStrong()) return;
     onLevel();
+  }
+
+  // Cheap radios are some kHz off, and so are cheap transmitters: the strongest
+  // signal near the channel, when it is not in the middle of it.
+  let near = null;
+  function beside() {
+    const found = rows.length < 10 || sweep ? null : strongest(rows), off = found ? found.freq - tuned() : 0;
+    const reach = Math.max(15e3, tuned() * 3e-5);
+    near = found && found.over > 10 && Math.abs(off) > prefs.width * 0.3 && Math.abs(off) <= reach ? Math.round(found.freq / shift() / 100) / 1e4 : null;
+    $("m-near").hidden = near === null;
+    if (near !== null) patch($("m-near"), `<span class="grow small">A signal is ${(Math.abs(off) / 1e3).toFixed(1)} kHz ${off < 0 ? "lower" : "higher"} than the meter listens.</span><button class="small">Centre on it</button>`);
+  }
+  $("m-near").onclick = (e) => { if (e.target.tagName === "BUTTON" && near) { prefs.freq = near; save(); settings(); forgetTrace(); restart(); } };
+
+  // An overdriven radio shows less than there is, and the strongest direction the
+  // least. Half a second of it: less gain, by itself. True when it starts anew.
+  let warned = false;
+  function tooStrong() {
+    loud = cur.hot ? loud + 1 : 0;
+    if (!loud) { if (warned) { warned = false; say("m-info", ""); } return false; }
+    if (sweep || prefs.gain === "auto" || prefs.gain <= 0) {
+      warned = true;
+      say("m-info", `Too strong for the radio: ${prefs.gain === 0 ? "put an attenuator in the cable" : "less gain, or an attenuator"}.`, true);
+      return false;
+    }
+    if (loud < 5) return false;
+    prefs.gain = prefs.lastGain = Math.max(0, prefs.gain - 10);
+    save(); settings(); forgetTrace();
+    start(`Too strong for the radio: its gain went down to ${prefs.gain} dB.`);
+    return true;
   }
 
   function sing() {
@@ -126,7 +223,8 @@
 
   function noLevel() {
     clearTimeout(gone);
-    cur = peak = null; hist = [];
+    cur = peak = null; hist = []; rows = []; loud = 0;
+    $("m-near").hidden = true;
     $("m-level").textContent = "–";
     $("m-abs").textContent = meter ? "waiting…" : "";
     $("m-bar").style.width = "0";
@@ -143,12 +241,12 @@
     awake();
   }
 
-  function start() {
+  function start(because = "") {
     if (!prefs.radio) { say("m-info", "No radio is free: stop a station on the Overview page first.", true); $("m-set").open = true; return; }
     if (!(prefs.freq > 0)) { say("m-info", "Type the frequency in MHz.", true); $("m-set").open = true; return; }
     stop();
-    const mine = meter = listen({radio: prefs.radio, freq: prefs.freq * 1e6, gain: prefs.gain}, {
-      start(head) { noLevel(); say("m-info", head.source === "simulated" ? (box?.demo ? `Simulated: a made-up Yagi, and a transmitter at ${box.demo.bearing}°.` : "Simulated radio.") : ""); },
+    const mine = meter = listen({radio: prefs.radio, freq: prefs.freq * 1e6, gain: prefs.gain, width: prefs.width}, {
+      start(head) { noLevel(); say("m-info", because || (head.source === "simulated" ? (box?.demo ? `Simulated: a made-up Yagi, and a transmitter at ${box.demo.bearing}°.` : "Simulated radio.") : "")); if (outbox.length) send(); },
       row: onRow,
       lost() { noLevel(); say("m-info", "Connection lost. Trying again…", true); },
       over: () => { if (meter === mine) stop(); },
@@ -156,12 +254,12 @@
     }, api);
     $("m-go").textContent = "Stop"; $("m-go").classList.remove("primary");
     $("m-abs").textContent = "waiting…";
-    say("m-info", "Starting the radio…");
+    say("m-info", because || "Starting the radio…");
     awake();
   }
   // A change of radio, frequency or gain needs the stream anew. Not at every tap.
   let again = 0;
-  function restart() { clearTimeout(again); if (meter) again = setTimeout(() => { if (meter) start(); }, 500); }
+  function restart() { if (meter && !again) again = setTimeout(() => { again = 0; if (meter) start(); }, 500); }
 
   async function radios() {
     let r;
@@ -175,7 +273,7 @@
   }
 
   function settings() {
-    for (const [id, v] of [["m-freq", prefs.freq], ["m-width", prefs.width], ["m-span", prefs.span], ["m-tone", prefs.tone]]) {
+    for (const [id, v] of [["m-freq", prefs.freq], ["m-width", prefs.width], ["m-span", prefs.span], ["m-tone", prefs.tone], ["m-signal", prefs.signal]]) {
       if (document.activeElement !== $(id)) $(id).value = v;
     }
     const auto = prefs.gain === "auto";
@@ -183,11 +281,11 @@
     $("g-now").textContent = auto ? "auto" : `${prefs.gain} dB`;
     $("m-what").textContent = `${+prefs.freq.toFixed(4)} MHz · ${prefs.radio || "no radio"} · ${$("m-width").selectedOptions[0]?.textContent || ""}`;
     const busy = !!sweep;  // a sweep is measured with one setting
-    for (const id of ["m-radio", "m-freq", "m-width", "g-auto", "g-up", "g-down"]) $(id).disabled = busy;
+    for (const id of ["m-radio", "m-freq", "m-width", "m-signal", "g-auto", "g-up", "g-down"]) $(id).disabled = busy;
     if (auto) $("g-up").disabled = $("g-down").disabled = true;
   }
 
-  $("m-go").onclick = () => { if (meter) stop("Stopped."); else start(); };
+  $("m-go").onclick = () => { clearTimeout(again); again = 0; if (meter) stop("Stopped."); else start(); };
   $("m-tone").onchange = (e) => { prefs.tone = e.target.value; save(); sound(true); };
   function sound(tapped) {
     beep?.stop();
@@ -198,7 +296,8 @@
   document.addEventListener("click", () => { if (prefs.tone !== "off" && !beep) sound(true); });
   $("m-radio").onchange = (e) => { prefs.radio = e.target.value; save(); settings(); restart(); };
   $("m-freq").onchange = (e) => { const f = parseFloat(e.target.value); if (f > 0) { prefs.freq = f; save(); settings(); forgetTrace(); restart(); } };
-  $("m-width").onchange = (e) => { prefs.width = +e.target.value; save(); settings(); forgetTrace(); };
+  $("m-width").onchange = (e) => { prefs.width = +e.target.value; save(); settings(); forgetTrace(); restart(); };
+  $("m-signal").onchange = (e) => { prefs.signal = e.target.value; save(); forgetTrace(); hist = []; panes(); };
   $("m-span").onchange = (e) => { prefs.span = +e.target.value; save(); };
   $("g-auto").onchange = (e) => { prefs.gain = e.target.checked ? "auto" : prefs.lastGain; save(); settings(); forgetTrace(); restart(); };
   const step = (by) => { prefs.gain = prefs.lastGain = Math.min(80, Math.max(0, prefs.gain + by)); save(); settings(); forgetTrace(); restart(); };
@@ -229,40 +328,24 @@
     draw();
   }
 
-  // The phone's compass. Its axes: x to the right edge, y to the top edge, z out
-  // of the screen. alpha, beta and gamma turn them from the earth's (east,
-  // north, up): first about z, then x, then y (W3C Device Orientation).
-  const compass = {on: false, seen: 0, offset: null, vector: null, sure: null, wait: 0};
-  function heading(a, b, g, mount) {
-    const [ca, sa, cb, sb, cg, sg] = [Math.cos(rad(a)), Math.sin(rad(a)), Math.cos(rad(b)), Math.sin(rad(b)), Math.cos(rad(g)), Math.sin(rad(g))];
-    return mount === "camera"
-      ? [-ca * sg - sa * sb * cg, -sa * sg + ca * sb * cg, -cb * cg]  // out of the back: -z
-      : [-sa * cb, ca * cb, sb];  // the top edge: y
-  }
+  // The phone's compass, with its gyroscope (compass.js). It counts from magnetic
+  // north; `truly` makes it a bearing from true north, with the person's correction.
+  const compass = {on: false, made: null, wait: 0, said: 0};
+  const truly = (magnetic) => wrap(magnetic + (box?.declination || 0) + prefs.correction);
+  function byCompass() { const at = compass.made?.last; if (at) point(truly(at.b), at.el); }
   function turned(e) {
-    if (!compass.on || e.alpha === null || e.beta === null || e.gamma === null) return;
-    let a = e.alpha;
-    if (typeof e.webkitCompassHeading === "number") {
-      // An iPhone: alpha counts from anywhere, and a separate heading says where
-      // the top edge points. Read it while the phone lies flat, and keep the difference.
-      compass.sure = e.webkitCompassAccuracy;
-      if (Math.abs(e.beta) < 40 && Math.abs(e.gamma) < 40 && compass.sure >= 0) compass.offset = wrap(-e.webkitCompassHeading - a);
-      if (compass.offset === null) { compass.seen = performance.now(); say("c-info", "Hold the phone flat for a moment."); return; }
-      a += compass.offset;
-    } else if (!e.absolute) return;  // counts from wherever it started: no compass
-    const v = heading(a, e.beta, e.gamma, prefs.mount), before = compass.vector;
-    // Steadier than one reading, and still quick: about a fifth of a second.
-    const at = performance.now(), k = before ? 1 - Math.exp(-(at - compass.seen) / 200) : 1;
-    compass.vector = before ? before.map((x, i) => x + (v[i] - x) * k) : v;
-    compass.seen = at;
-    const [x, y, z] = compass.vector;
-    if (Math.hypot(x, y) < 0.05) return;  // straight up or down: no direction
-    point(deg(Math.atan2(x, y)) + (box?.declination || 0) + prefs.correction, deg(Math.atan2(z, Math.hypot(x, y))));
-    compassSays();
+    if (!compass.on) return;
+    const t = performance.now(), got = compass.made.feed(e, t);
+    if (compass.made.needsFlat) { clearTimeout(compass.wait); say("c-info", "Hold the phone flat for a moment."); return; }
+    if (!got) return;
+    clearTimeout(compass.wait);
+    byCompass();
+    if (t - compass.said > 300) { compass.said = t; compassSays(); }
   }
   function compassSays() {
-    const d = box?.declination, parts = [];
-    if (compass.sure !== null && (compass.sure < 0 || compass.sure > 20)) parts.push("The compass is unsure: move the phone in a figure of eight, away from metal.");
+    const d = box?.declination, parts = [], {sure, north} = compass.made || {};
+    if (north && performance.now() - north > 120000) parts.push("The compass was last read some minutes ago: hold the phone flat for a moment.");
+    if (sure !== null && sure !== undefined && (sure < 0 || sure > 20)) parts.push("The compass is unsure: move the phone in a figure of eight, away from metal.");
     parts.push(d === null || d === undefined ? `${here() ? "The box cannot work out the declination without sdrdsp" : "Your position is not known"}, so this is magnetic north.` : `Declination ${d > 0 ? "+" : ""}${d}° added.`);
     if (prefs.correction) parts.push(`Corrected by ${prefs.correction > 0 ? "+" : ""}${prefs.correction}°.`);
     else parts.push("Metal near the phone pulls it: check it against a known direction.");
@@ -270,7 +353,7 @@
     $("c-reset").hidden = !prefs.correction;
   }
   function compassStop(text, bad) {
-    compass.on = false; compass.vector = null; clearTimeout(compass.wait);
+    compass.on = false; compass.made = null; clearTimeout(compass.wait);
     window.removeEventListener("deviceorientationabsolute", turned);
     window.removeEventListener("deviceorientation", turned);
     tilt = null;
@@ -289,24 +372,24 @@
       const may = await DeviceOrientationEvent.requestPermission?.(true);
       if (may && may !== "granted") throw new Error();
     } catch { say("c-info", "The compass was not allowed. Allow motion and orientation for this site, then try again.", true); return; }
-    Object.assign(compass, {on: true, seen: 0, offset: null, vector: null, sure: null});
+    Object.assign(compass, {on: true, made: sdrboxCompass.make(prefs.mount), said: -1000});
     window.addEventListener("deviceorientationabsolute", turned);
     window.addEventListener("deviceorientation", turned);
     $("c-go").textContent = "Compass on: stop it"; $("c-go").setAttribute("aria-pressed", "true");
     $("c-more").hidden = false;
     say("c-info", "Waiting for the compass…");
-    compass.wait = setTimeout(() => { if (!compass.seen) compassStop("This device sends no compass readings. Tap the rose or type the direction.", true); }, 3000);
+    compass.wait = setTimeout(() => { if (compass.on && !compass.made.seen) compassStop("This device sends no compass readings. Tap the rose or type the direction.", true); }, 3000);
     awake(); actions();
   }
   $("c-go").onclick = compassGo;
-  $("c-mount").onchange = (e) => { prefs.mount = e.target.value; compass.vector = null; save(); };
+  $("c-mount").onchange = (e) => { prefs.mount = e.target.value; if (compass.on) compass.made = sdrboxCompass.make(prefs.mount); save(); checks(); };
   $("c-set").onclick = () => {
     const to = target();
     if (!to || !compass.on) return;
     prefs.correction = Math.round(diff(prefs.correction + diff(to.bearing, bearing), 0) * 10) / 10;
-    save(); point(to.bearing, tilt); compassSays();
+    save(); point(to.bearing, tilt); compassSays(); checks();
   };
-  $("c-reset").onclick = () => { prefs.correction = 0; save(); compassSays(); };
+  $("c-reset").onclick = () => { prefs.correction = 0; save(); byCompass(); compassSays(); checks(); };
 
   // ---- the rose ----
   const R = 100;
@@ -321,22 +404,40 @@
   let trace = [];
   const forgetTrace = () => { trace = []; };
   function remember() {
-    const i = Math.round(bearing / GRID) % BINS, t = now(), old = trace[i];
-    const db = old && t - old.t < 1 ? old.db + (cur.level - old.db) * 0.3 : cur.level;
+    if (cur.stale) return;  // measured before the antenna was turned here
+    const i = Math.round(cur.b / GRID) % BINS, t = now(), old = trace[i];
+    const db = !old || t - old.t > 3 ? cur.raw : prefs.signal === "pulsed" ? Math.max(old.db, cur.raw) : old.db + (cur.raw - old.db) * 0.3;
     trace[i] = {db, t, noise: cur.noise};
   }
   const recent = () => { const t = now(); return trace.map((v, i) => v && t - v.t < 60 ? {...v, i} : null).filter(Boolean); };
-  // The middle of the loud ones, once the antenna was swung over at least 30
-  // degrees and past the signal on both sides.
+  // The direction around which the loud ones mirror best (as pointing.py's
+  // _centre), once the antenna was swung past the signal on both sides.
   function loudest() {
     const seen = recent();
     if (seen.length < 7) return null;
-    const best = seen.reduce((a, b) => b.db > a.db ? b : a), top = best.i * GRID;
+    const best = seen.reduce((a, b) => b.db > a.db ? b : a);
     if (best.db - best.noise < 3) return null;
-    const near = seen.map((v) => ({off: diff(v.i * GRID, top), db: v.db})).filter((v) => Math.abs(v.off) <= 90);
-    const quiet = near.filter((v) => v.db < best.db - 3).map((v) => v.off);
-    const left = Math.max(...quiet.filter((x) => x < 0)), right = Math.min(...quiet.filter((x) => x > 0));
-    return Number.isFinite(left) && Number.isFinite(right) ? whole(top + (left + right) / 2) : null;
+    // The signal alone, the noise taken off, straight lines over gaps of up to 15 degrees.
+    const line = new Array(BINS).fill(null), n = 10 ** (best.noise / 10);
+    for (const v of seen) line[v.i] = Math.max(-12, 10 * Math.log10(Math.max(n / 2, 10 ** (v.db / 10) - n)) - best.db);
+    const has = seen.map((v) => v.i);
+    has.forEach((i, k) => {
+      const gap = wrap((has[(k + 1) % has.length] - i) * GRID) / GRID, end = line[(i + gap) % BINS];
+      if (gap <= 3) for (let j = 1; j < gap; j++) line[(i + j) % BINS] = line[i] + (end - line[i]) * j / gap;
+    });
+    const at = (b) => { const x = wrap(b) / GRID, i = Math.floor(x), p = line[i % BINS], q = line[(i + 1) % BINS]; return p === null || q === null ? null : p + (q - p) * (x - i); };
+    let found = null, least = Infinity;
+    for (let off = -30; off <= 30; off++) {
+      let sum = 0, pairs = 0, left = 0, right = 0;
+      for (let d = GRID; d <= 90; d += GRID, pairs++) {
+        const l = at(best.i * GRID + off - d), r = at(best.i * GRID + off + d);
+        if (l === null || r === null) break;
+        sum += (l - r) ** 2; left = Math.min(left, l); right = Math.min(right, r);
+      }
+      // Weaker on both sides, or it was not past the signal.
+      if (pairs >= 3 && left < -3 && right < -3 && (sum / pairs < least || (sum / pairs === least && Math.abs(off) < Math.abs(found)))) { least = sum / pairs; found = off; }
+    }
+    return found === null ? null : whole(best.i * GRID + found);
   }
 
   // A pattern as an outline: gaps in the measured part stay open.
@@ -446,6 +547,7 @@
   // By hand: tap or drag the needle, the buttons, the keys, or a number.
   function byHand(to) {
     if (compass.on) { say("c-info", "The compass turns the needle. Stop it to set the direction by hand.", true); return; }
+    pointed = performance.now();
     point(to);
   }
   let grabbed = null;
@@ -489,7 +591,7 @@
       const s = satAt(now());
       return s ? {label: sat.name, bearing: s.az, el: s.el} : {label: `${sat.name} rises here`, bearing: sat.track[0][1], el: 0};
     }
-    return aim;
+    return mode === "check" ? null : aim;  // a check is fair only when the page does not tell
   }
   // Degrees between the antenna and the aim, or null without one.
   function offAim() {
@@ -503,6 +605,7 @@
   function choices() {
     const out = [["", "Nothing"]];
     if (fox?.estimate?.ok && here()) out.push(["fox", `The crossing of hunt “${fox.hunt}”`]);
+    if (fox?.estimate?.next && here()) out.push(["next", "Where the next bearing helps most"]);
     if (box?.sun && box.sun.el > 0) out.push(["sun", "The sun, to check the compass"]);
     if (aims?.weak && here()?.where === "box") out.push(["weak", "The weak side of the 3D reception map"]);
     out.push(["typed", "A direction or a place…"]);
@@ -521,8 +624,9 @@
     let info = "";
     aim = null;
     if (what === "sun" && box?.sun) { aim = {label: "Sun", bearing: box.sun.az, el: box.sun.el}; info = `The sun is at ${box.sun.az}°, ${box.sun.el}° high. Its shadow falls the other way.`; }
-    else if (what === "weak" && aims?.weak) { aim = {label: "Weak side", bearing: aims.weak.heading}; info = `An antenna with a beam of ${aims.weak.beam}° would gain about ${units.area(aims.weak.km2)} here.`; }
-    else if (what === "fox" && fox?.estimate?.ok) { const [km, b] = toward(fox.estimate.lat, fox.estimate.lon) || []; if (b !== undefined) { aim = {label: "Crossing", bearing: b}; info = `${units.near(km * 1000)} away.`; } }
+    else if (what === "weak" && aims?.weak) { aim = {label: "Weak side", bearing: aims.weak.heading, guess: true}; info = `An antenna with a beam of ${aims.weak.beam}° would gain about ${units.area(aims.weak.km2)} here.`; }
+    else if (what === "fox" && fox?.estimate?.ok) { const [km, b] = toward(fox.estimate.lat, fox.estimate.lon) || []; if (b !== undefined) { aim = {label: "Crossing", bearing: b, guess: true}; info = `${units.near(km * 1000)} away.`; } }
+    else if (what === "next" && fox?.estimate?.next) { const n = fox.estimate.next, [km, b] = toward(n.lat, n.lon) || []; if (b !== undefined) { aim = {label: "Next place", bearing: b, guess: true}; info = `${units.near(km * 1000)} away.`; } }
     else if (what[0] === "s" && aims?.stations[+what.slice(1)]) { const s = aims.stations[+what.slice(1)]; aim = {label: s.name, bearing: s.bearing, freq: s.freq}; info = `${units.dist(s.km, 1)} away at ${Math.round(s.bearing)}°.`; }
     else if (what === "typed") {
       const text = $("a-typed").value.trim(), n = /^-?\d+(\.\d+)?\s*°?$/.test(text) ? parseFloat(text) : NaN;
@@ -535,6 +639,7 @@
     say("a-info", info);
     $("a-tune").hidden = !aim?.freq || Math.abs(aim.freq - prefs.freq * 1e6) < 1;
     if (aim?.freq) $("a-tune").textContent = `Listen to ${(aim.freq / 1e6).toFixed(4)}`;
+    if (mode === "check") checks();
     draw();
   }
   $("a-what").onchange = () => { aimed(); if ($("a-what").value === "typed") $("a-typed").focus(); };
@@ -544,22 +649,28 @@
   // ---- the large button, and what each new level feeds ----
   function actions() {
     let label, off = false, why = "";
+    const loud = mode === "hunt" || mode === "check" ? loudest() : null;
     if (mode === "hunt") {
       const at = here();
       label = `Save ${whole(bearing)}° as a bearing`;
       if (!at) { off = true; why = "Say where you are first (below): a bearing starts at a place."; }
       else if (!fresh()) why = "Without the meter only the direction is saved.";
-      const loud = loudest();
       $("h-loud").hidden = loud === null || !at;
       if (loud !== null) patch($("h-loud"), `<span class="grow small">Strongest in the last minute at <b>${loud}°</b> ${side(loud)}</span><button data-loud="${loud}">Save ${loud}°</button>`);
+    } else if (mode === "check") {
+      const known = aim && !aim.guess;
+      label = known ? `Compare ${whole(bearing)}° with ${aim.label}` : "Compare";
+      if (!known) { off = true; why = aim ? "That is an estimate. Aim at something whose direction is known." : "First choose what you aim at, below."; }
+      $("k-loud").hidden = loud === null || !known;
+      if (loud !== null) patch($("k-loud"), `<span class="grow small">Strongest in the last minute at <b>${loud}°</b> ${side(loud)}</span><button data-loud="${loud}">Compare ${loud}°</button>`);
     } else if (mode === "sweep") {
       if (!sweep) label = compass.on ? "Start, then turn slowly around" : "Start at " + whole(bearing) + "°";
-      else if (sweep.by === "compass") { label = `Turning: ${sweep.seen.size * GRID}° of 360°`; off = true; }
+      else if (sweep.by === "compass") { label = sweep.full && prefs.turns > 1 ? `Now back the other way: ${Math.min(360, Math.round(Math.abs(sweep.far - sweep.turned)))}° of 360°` : `Turning: ${sweep.seen.size * GRID}° of 360°`; off = true; }
       else if (sweep.left) { label = `Measuring at ${whole(bearing)}°…`; off = true; }
       else label = `Measure at ${whole(bearing)}°`;
       if (sweep && !fresh()) why = "Waiting for the meter…";
       else if (sweep?.by === "hand" && !sweep.left) why = `Turn the antenna to ${whole(bearing)}°, hold it, then tap. ${sweep.spots} of ${sweep.of} done.`;
-      else if (sweep) why = "About a minute for the whole circle. Go on past the start.";
+      else if (sweep) why = prefs.signal === "pulsed" ? "About two minutes for the whole circle, so that every direction hears a few pulses." : "About a minute for the whole circle. Go on past the start.";
       $("s-done").hidden = !sweep || sweep.spots < 3 || !!sweep.left;
       $("s-cancel").hidden = !sweep;
     }
@@ -570,15 +681,14 @@
   }
   $("act").onclick = () => {
     if (mode === "hunt") saveBearing(bearing, +$("h-sure").value);
-    else if (mode === "sweep") { if (!sweep) sweepStart(); else if (sweep.by === "hand") { sweep.left = ROWS; actions(); } }
+    else if (mode === "check") compare(bearing);
+    else if (mode === "sweep") { if (!sweep) sweepStart(); else if (sweep.by === "hand") measureHere(); }
   };
 
   function onLevel() {
-    if (mode === "hunt") remember();
+    if (mode === "hunt" || mode === "check") remember();
     if (sweep) sweepRow();
-    if (cur.hot) say("m-info", "Too strong for the radio: less gain, or an attenuator.", true);
-    else if ($("m-info").textContent.startsWith("Too strong")) say("m-info", "");
-    if (mode === "sat") draw(); else if (mode === "hunt") draw(); else actions();
+    if (mode === "sweep") actions(); else draw();
   }
 
   // ---- hunt ----
@@ -594,13 +704,16 @@
     const e = fox.estimate, way = e?.ok ? toward(e.lat, e.lon) : null;
     let html = "";
     if (e?.ok) {
+      const n = e.next && toward(e.next.lat, e.next.lon);
+      const next = n ? `<div class="small">The next bearing helps most from <b>${units.near(n[0] * 1000)} away at ${Math.round(n[1])}°</b> ${side(n[1])}: that area would shrink to about ${units.near(e.next.a_m)} by ${units.near(e.next.b_m)}.</div>` : "";
       const area = e.ellipse ? `, 95\u00a0% sure within ${units.near(e.ellipse.a_m)} by ${units.near(e.ellipse.b_m)} of it` : "";
-      html = `<div class="note">${e.lines} bearings cross ${way ? `<b>${units.near(way[0] * 1000)} from you at ${Math.round(way[1])}°</b> ${side(way[1])}` : `at ${e.lat.toFixed(5)}, ${e.lon.toFixed(5)}`}${area}.${e.why ? `<div class="warn-text">${esc(e.why)}</div>` : ""}</div>`;
+      html = `<div class="note">${e.lines} bearings cross ${way ? `<b>${units.near(way[0] * 1000)} from you at ${Math.round(way[1])}°</b> ${side(way[1])}` : `at ${e.lat.toFixed(5)}, ${e.lon.toFixed(5)}`}${area}.${e.why ? `<div class="warn-text">${esc(e.why)}.</div>` : ""}${next}</div>`;
     } else if (e) html = `<div class="note warn">${esc(e.why)}</div>`;
-    else if (rows.length) html = `<div class="muted small" style="margin-top:8px">One more bearing, from another place, gives a crossing.</div>`;
+    else if (rows.length) { const b = rows[0].bearing; html = `<div class="muted small" style="margin-top:8px">One more bearing, from another place, gives a crossing. Best from the side: go towards ${whole(b + 90)}° ${side(b + 90)} or ${whole(b - 90)}° ${side(b - 90)}.</div>`; }
     patch($("h-found"), html);
-    patch($("h-list"), rows.slice(-8).reverse().map((r) => `<li><span><b>${Math.round(r.bearing)}°</b> ${side(r.bearing)}${r.accuracy ? ` ± ${Math.round(r.accuracy)}°` : ""}
-      <span class="small muted">${sdrboxWhen(r.time)}${r.level !== undefined && r.floor !== undefined ? ` · +${(r.level - r.floor).toFixed(0)} dB` : ""}${r.lat === undefined ? " · no place" : ""}${r.note ? ` · ${esc(r.note)}` : ""}</span></span>
+    const odd = new Set(e?.doubtful || []), waits = outbox.filter((o) => o.url === "/api/fox/reading" && o.json.hunt === fox.hunt);
+    patch($("h-list"), waits.map((o) => `<li><span><b>${Math.round(o.json.bearing)}°</b> ${side(o.json.bearing)} <span class="small muted">waits for the box</span></span></li>`).join("") + rows.slice(-8).reverse().map((r) => `<li><span><b>${Math.round(r.bearing)}°</b> ${side(r.bearing)}${r.accuracy ? ` ± ${Math.round(r.accuracy)}°` : ""}
+      <span class="small muted">${sdrboxWhen(r.time)}${r.level !== undefined && r.floor !== undefined ? ` · +${(r.level - r.floor).toFixed(0)} dB` : ""}${r.lat === undefined ? " · no place" : ""}${odd.has(r.i) ? ` · <span class="warn-text">does not fit the others</span>` : ""}${r.note ? ` · ${esc(r.note)}` : ""}</span></span>
       <button class="small" data-forget="${r.i}" aria-label="Forget the bearing ${Math.round(r.bearing)}°">×</button></li>`).join(""));
     const q = encodeURIComponent(fox.hunt);
     $("h-links").innerHTML = rows.some((r) => r.lat !== undefined) ? `<a href="/map?hunt=${q}">On the map</a> · <a href="/track#p-foxhunt">All readings</a>` : `<a href="/track#p-foxhunt">Fox hunt panel</a>`;
@@ -612,13 +725,16 @@
     const body = {hunt: huntName(), freq: Math.round(prefs.freq * 1e6), bearing: +wrap(b).toFixed(1), accuracy: sure,
       lat: me.lat, lon: me.lon, where: me.where, radio: prefs.radio || undefined, ...extra};
     if (fresh() && !extra.level) Object.assign(body, {level: +cur.level.toFixed(1), floor: +cur.noise.toFixed(1), peak: +peak.toFixed(1), bandwidth_hz: prefs.width});
-    try { fox = await ask("/api/fox/reading", {method: "POST", json: body}); } catch (e) { say("h-info", e.message, true); return; }
-    prefs.hunt = fox.hunt; save();
-    say("h-info", `Saved ${Math.round(body.bearing)}° in hunt “${fox.hunt}”, from ${me.where === "box" ? "the box" : "your position"}.`);
+    let got;
+    try { got = await deliver("/api/fox/reading", body); } catch (e) { say("h-info", e.message, true); return; }
     navigator.vibrate?.(40);
+    if (!got) { say("h-info", `${Math.round(body.bearing)}° is kept on this phone until the box answers.`); if (fox) hunt(); return; }
+    fox = got; prefs.hunt = fox.hunt; save();
+    say("h-info", `Saved ${Math.round(body.bearing)}° in hunt “${fox.hunt}”, from ${me.where === "box" ? "the box" : "your position"}.`);
     hunt();
   }
   $("h-loud").onclick = (e) => { const b = e.target.dataset.loud; if (b) saveBearing(+b, +$("h-sure").value); };
+  $("h-sure").onchange = (e) => { prefs.sure = e.target.value; save(); };
   $("h-name").onchange = () => { prefs.hunt = huntName(); save(); loadHunt(huntName()); };
   $("h-list").onclick = async (e) => {
     const i = e.target.dataset.forget;
@@ -627,22 +743,32 @@
   };
 
   // ---- pattern ----
-  const ROWS = 15;  // levels averaged at each stop of a sweep in steps: 1.5 s
+  // Levels at each stop of a sweep in steps, ten a second; more when the signal has pauses.
+  const stops = () => prefs.signal === "pulsed" ? 40 : 15;
   const MAX_SAMPLES = 6000;  // as pointing.py
-  let sweep = null, shown = null, compared = null;
+  const HALF = "sdrbox.point.sweep";  // a sweep that is not finished, for when the page is loaded again
+  const HALF_S = 1800;
+  let sweep = null, shown = null, compared = null, half = null;
+  const blank = () => ({by: "hand", samples: [], bins: [], seen: new Set(), t0: performance.now(), past: 0, since: performance.now(), spots: 0, left: 0,
+    from: 0, of: 360 / prefs.step + 1, hot: 0, last: null, turned: 0, far: 0, full: null});
   function sweepStart() {
-    sweep = {by: compass.on ? "compass" : "hand", samples: [], bins: [], seen: new Set(), t0: now(), spots: 0, left: 0, from: Math.round(bearing), of: 360 / prefs.step + 1};
-    shown = null;
+    sweep = {...blank(), by: compass.on ? "compass" : "hand", from: Math.round(bearing)};
+    shown = half = null;
     patch($("s-result"), "");
     if (!meter) start();
-    if (sweep.by === "hand") { point(sweep.from); sweep.left = ROWS; }
+    if (sweep.by === "hand") { point(sweep.from); measureHere(); }
     settings(); panes(); draw();
   }
+  function measureHere() { sweep.left = stops(); sweep.since = performance.now(); actions(); }
   function sweepRow() {
     if (sweep.by === "hand" && !sweep.left) return;
-    const i = Math.round(bearing / GRID) % BINS;
-    sweep.samples.push([+bearing.toFixed(1), +cur.level.toFixed(1), +cur.noise.toFixed(1), +(now() - sweep.t0).toFixed(2)]);
-    (sweep.bins[i] ||= []).push(cur.level);
+    if (cur.when < sweep.since) return;  // measured before the tap, and only now here
+    const i = Math.round(cur.b / GRID) % BINS, one = (v) => v === null ? null : +v.toFixed(1);
+    const sample = [one(cur.b), +cur.raw.toFixed(2), one(cur.noise), +(sweep.past + (cur.when - sweep.t0) / 1000).toFixed(2)];
+    if (sweep.by === "compass") sample.push(one(cur.turn), one(cur.mag));
+    sweep.samples.push(sample);
+    if (cur.hot) sweep.hot++;
+    (sweep.bins[i] ||= []).push(cur.raw);
     sweep.seen.add(i);
     if (sweep.by === "hand") {
       if (--sweep.left === 0) {
@@ -651,18 +777,59 @@
         // The last stop is the first one again: it shows whether the signal held.
         if (sweep.spots >= sweep.of) { sweepDone(); return; }
         point(sweep.from + sweep.spots * prefs.step);
+        keepHalf();
       }
     } else {
       sweep.spots = sweep.seen.size;
-      // The whole circle, and 15 degrees more to compare.
-      if (sweep.seen.size === BINS && !sweep.full) sweep.full = {b: bearing, t: now()};
-      if ((sweep.full && (Math.abs(diff(bearing, sweep.full.b)) > 15 || now() - sweep.full.t > 5)) || sweep.samples.length >= MAX_SAMPLES) { sweepDone(); return; }
+      if (sweep.last !== null) sweep.turned += diff(cur.b, sweep.last);
+      sweep.last = cur.b;
+      if (Math.abs(sweep.turned) > Math.abs(sweep.far)) sweep.far = sweep.turned;
+      if (sweep.seen.size === BINS && !sweep.full) { sweep.full = {b: cur.b, t: cur.when}; navigator.vibrate?.(80); }
+      // The whole circle, and 15 degrees more to compare; or there and back.
+      const beyond = sweep.full && (Math.abs(diff(cur.b, sweep.full.b)) > 15 || cur.when - sweep.full.t > 5000);
+      const done = prefs.turns > 1 ? sweep.full && Math.abs(sweep.far - sweep.turned) >= 350 : beyond;
+      if (done || sweep.samples.length >= MAX_SAMPLES) { sweepDone(); return; }
+      if (sweep.samples.length % 20 === 0) keepHalf();
     }
     draw();
   }
+
+  // A page that is loaded again (a phone that was locked, a browser that needed
+  // the memory) goes on where it was.
+  function keepHalf() {
+    try {
+      if (!sweep) sessionStorage.removeItem(HALF);
+      else sessionStorage.setItem(HALF, JSON.stringify({time: now(), by: sweep.by, samples: sweep.samples, spots: sweep.spots, from: sweep.from, of: sweep.of, hot: sweep.hot,
+        name: $("s-name").value, set: Object.fromEntries(["radio", "freq", "width", "gain", "signal", "step"].map((k) => [k, prefs[k]]))}));
+    } catch { /* full, or private mode */ }
+  }
+  function halfSweep() {
+    if (sweep || half === false) { patch($("s-half"), ""); return; }
+    try { half ||= JSON.parse(sessionStorage.getItem(HALF) || "null"); } catch { half = null; }
+    if (!half?.samples?.length || now() - half.time > HALF_S) { half = false; patch($("s-half"), ""); return; }
+    patch($("s-half"), `<div class="note">A sweep was cut short after ${half.by === "hand" ? `${half.spots} of ${half.of} stops` : `${half.spots * GRID}° of 360°`}.
+      <div class="row" style="margin-top:8px">${half.by === "hand" ? `<button data-half="on" class="primary">Go on</button>` : ""}${half.spots > 2 ? `<button data-half="end">Finish with it</button>` : ""}<button data-half="drop">Drop it</button></div></div>`);
+  }
+  $("s-half").onclick = (e) => {
+    const what = e.target.dataset.half, h = half;
+    if (!what) return;
+    half = false;
+    if (what === "drop") { sweep = null; keepHalf(); halfSweep(); return; }
+    Object.assign(prefs, h.set); save();
+    $("s-name").value = h.name; $("s-step").value = prefs.step;
+    sweep = {...blank(), by: h.by, samples: h.samples, spots: h.spots, from: h.from, of: h.of, hot: h.hot,
+      past: h.samples.at(-1)[3] + Math.max(0, now() - h.time)};
+    for (const [b, level] of h.samples) { const i = Math.round(b / GRID) % BINS; (sweep.bins[i] ||= []).push(level); sweep.seen.add(i); }
+    if (what === "end") { sweepDone(); return; }
+    if (compass.on) compassStop("");
+    point(sweep.from + sweep.spots * prefs.step);
+    if (!meter) start();
+    settings(); panes(); draw();
+  };
+
   // The pattern so far, relative to its strongest direction.
   function live() {
-    const db = Array.from({length: BINS}, (_, i) => sweep.bins[i]?.length ? sweep.bins[i].reduce((a, b) => a + b, 0) / sweep.bins[i].length : null);
+    const db = Array.from({length: BINS}, (_, i) => sweep.bins[i]?.length ? (prefs.signal === "pulsed" ? Math.max(...sweep.bins[i]) : sweep.bins[i].reduce((a, b) => a + b, 0) / sweep.bins[i].length) : null);
     const top = Math.max(...db.filter((v) => v !== null));
     const known = db.map((v, i) => i).filter((i) => db[i] !== null);
     const out = db.map((v) => v === null ? null : v - top);
@@ -674,11 +841,12 @@
   }
   async function sweepDone() {
     const me = here(), s = sweep;
-    const body = {samples: s.samples, freq: Math.round(prefs.freq * 1e6), bandwidth_hz: prefs.width, gain: prefs.gain, by: s.by,
+    const body = {samples: s.samples, freq: Math.round(prefs.freq * 1e6), bandwidth_hz: prefs.width, gain: prefs.gain, by: s.by, signal: prefs.signal, hot: s.hot / s.samples.length,
       radio: prefs.radio, name: $("s-name").value.trim() || undefined, ...(me ? {lat: me.lat, lon: me.lon} : {})};
     sweep = null;
-    settings(); panes();
-    try { shown = await ask("/api/point/sweep", {method: "POST", json: body}); } catch (e) { say("act-why", e.message, true); draw(); return; }
+    keepHalf(); settings(); panes();
+    try { shown = await deliver("/api/point/sweep", body); } catch (e) { say("act-why", e.message, true); draw(); return; }
+    if (!shown) { say("act-why", "The sweep is kept on this phone. The box works out its bearing when it answers."); return; }
     if (shown.result.ok && s.by === "hand") point(shown.result.bearing);
     result();
     const {samples: _, ...row} = shown;
@@ -687,7 +855,8 @@
     draw();
   }
   $("s-done").onclick = sweepDone;
-  $("s-cancel").onclick = () => { sweep = null; settings(); panes(); draw(); };
+  $("s-cancel").onclick = () => { sweep = null; keepHalf(); settings(); panes(); draw(); };
+  $("s-turns").onchange = (e) => { prefs.turns = +e.target.value; save(); };
   $("s-step").onchange = (e) => { prefs.step = +e.target.value; save(); };
 
   const known = (v, unit) => (v === undefined || v === null ? "–" : `${v}${unit}`);
@@ -705,6 +874,8 @@
       const same = ["freq", "radio", "gain", "bandwidth_hz"].every((k) => shown[k] === compared[k]) && shown.gain !== "auto", d = r.peak_db - two.peak_db;
       html += `<div class="small">${same ? `Its strongest direction is ${Math.abs(d).toFixed(1)} dB ${d < 0 ? "weaker" : "stronger"} than the other's, with the same radio, gain and frequency.` : "Measured with another radio, gain, width or frequency, so only the shapes compare."}</div>`;
     }
+    if (r.ok && aim && mode === "sweep") { const off = diff(r.bearing, aim.bearing); html += `<div class="small">${esc(aim.label)} is at ${Math.round(aim.bearing)}°: this sweep is ${Math.abs(off) < 0.5 ? "right on it" : `${Math.abs(off).toFixed(0)}° to the ${off > 0 ? "right" : "left"} of it`}.</div>`; }
+    if (r.turns?.length > 1) html += `<div class="small muted">Each turn on its own: ${r.turns.map((b) => `${Math.round(b)}°`).join(", ")}.</div>`;
     html += (r.lobes || []).filter((x) => x.db > -10).map((x) => `<div class="small muted">Also from ${x.bearing}° ${side(x.bearing)}, ${Math.abs(x.db)} dB weaker.</div>`).join("");
     html += (r.notes || []).map((n) => `<div class="note warn">${esc(n)}</div>`).join("");
     html += `<div class="row" style="margin-top:8px">${r.ok ? `<button data-do="bearing" class="primary">Save ${Math.round(r.bearing)}° as a bearing</button>` : ""}<a class="small" href="/api/point/sweep/${esc(shown.id)}.csv" download>CSV</a></div>`;
@@ -737,6 +908,49 @@
       if (compared?.id === drop) compared = null;
     } else return;
     result(); saved(); draw();
+  };
+
+  // ---- check ----
+  const WAYS = {"compass-top": "phone flat on the boom", "compass-camera": "phone upright", hand: "by hand"};
+  const way = () => compass.on ? `compass-${prefs.mount}` : "hand";
+  const apart = (e) => Math.abs(e) < 0.5 ? "right on" : `${Math.abs(e).toFixed(Math.abs(e) < 9.95 ? 1 : 0)}° too far ${e > 0 ? "right" : "left"}`;
+  let judged = {rows: [], ways: {}};
+  async function compare(b) {
+    if (!aim) return;
+    const off = diff(b, aim.bearing), body = {true: +wrap(aim.bearing).toFixed(1), measured: +wrap(b).toFixed(1), correction: compass.on ? prefs.correction : 0, by: way(),
+      label: aim.label, freq: aim.freq && Math.abs(aim.freq - prefs.freq * 1e6) < 1e3 ? Math.round(aim.freq) : undefined};
+    let got;
+    try { got = await deliver("/api/point/check", body); } catch (e) { say("k-info", e.message, true); return; }
+    navigator.vibrate?.(40);
+    say("k-info", `${aim.label.endsWith("°") ? "It" : aim.label} is at ${Math.round(aim.bearing)}°, you read ${Math.round(b)}°: ${apart(off)}.${got ? "" : " Kept on this phone until the box answers."}`);
+    if (got) { judged = got; checks(); }
+  }
+  function checks() {
+    const which = judged.ways[way()] ? way() : compass.on ? null : Object.keys(judged.ways)[0], w = judged.ways[which];
+    let html = "";
+    if (w) {
+      html = `<h2>${which === "hand" ? "Read by hand" : `With the compass, ${WAYS[which]}`}</h2><div class="stats"><div><span>Checks</span><b>${w.checks}</b></div><div><span>On average</span><b>${Math.abs(w.mean) < 0.5 ? "right" : `${Math.abs(w.mean)}° <small>${w.mean > 0 ? "too far right" : "too far left"}</small>`}</b></div><div><span>Varies by</span><b>${w.spread === undefined ? "–" : `± ${w.spread}°`}</b></div></div>`;
+      if (w.spread === undefined) html += `<div class="small muted">Three or more, in different directions, also say how much it varies: metal pulls a compass one way in the north and another in the south.</div>`;
+      const fix = compass.on && w.checks > 1 && Math.abs(w.mean + prefs.correction) >= 1, sure = w.accuracy === undefined ? null : [...$("h-sure").options].find((o) => +o.value >= w.accuracy)?.value;
+      html += `<div class="row">${fix ? `<button data-fix="${-w.mean}">Correct the compass by ${-w.mean > 0 ? "+" : ""}${-w.mean}°</button>` : ""}${sure && sure !== $("h-sure").value ? `<button data-sure="${sure}">Take new bearings as ± ${sure}°</button>` : ""}</div>`;
+    }
+    patch($("k-result"), html);
+    patch($("k-list"), judged.rows.slice(0, 10).map((c) => `<li><span><b>${esc(c.label || `${Math.round(c.true)}°`)}</b> ${apart(c.error)}
+      <span class="small muted">${Math.round(c.true)}°, read ${whole(c.measured - c.correction)}° · ${WAYS[c.by]} · ${sdrboxWhen(c.time)}</span></span>
+      <button class="small" data-drop="${c.id}" aria-label="Forget this check">×</button></li>`).join("") || `<li><span class="empty">None yet.</span></li>`);
+  }
+  $("k-loud").onclick = (e) => { const b = e.target.dataset.loud; if (b) compare(+b); };
+  $("k-result").onclick = (e) => {
+    const {fix, sure} = e.target.dataset;
+    if (fix) { prefs.correction = +fix; save(); byCompass(); compassSays(); say("k-info", `The compass is corrected by ${prefs.correction > 0 ? "+" : ""}${prefs.correction}° from now on.`); }
+    else if (sure) { prefs.sure = $("h-sure").value = sure; save(); say("k-info", `New bearings of a hunt are taken as ± ${sure}°.`); }
+    else return;
+    checks();
+  };
+  $("k-list").onclick = async (e) => {
+    const id = e.target.dataset.drop;
+    if (!id) return;
+    try { judged = await ask(`/api/point/check/${id}`, {method: "DELETE"}); checks(); } catch (err) { say("k-info", err.message, true); }
   };
 
   // ---- satellite ----
@@ -779,6 +993,8 @@
       html += `<div class="stats">${cell("Direction", way(s.az))}${cell("Height", `${Math.round(s.el)}°`)}${cell("Distance", units.dist(s.km, 0))}${cell("Doppler", `${shift < 0 ? "−" : "+"}${(Math.abs(shift) / 1e3).toFixed(2)} kHz`)}</div>
         <div class="small muted">The meter listens at ${(tuned() / 1e6).toFixed(4)} MHz, for ${+prefs.freq.toFixed(4)} MHz sent.${hill !== null && s.el < hill ? ` <span class="warn-text">Behind the terrain, which is ${Math.round(hill)}° high there.</span>` : ""}</div>`;
     } else html += `<div class="stats">${cell("Rises at", way(sat.aos_az))}${cell("Up to", `${Math.round(sat.max_elevation)}°`)}${cell("Highest at", way(sat.max_az))}${cell("Sets at", way(sat.los_az))}</div>`;
+    if (sat.age_days > OLD_DAYS) html += `<div class="note warn">The orbit is ${Math.round(sat.age_days)} days old: the satellite may come some seconds earlier or later than this. The box reads new ones when it is online.</div>`;
+    if (Math.abs(skew) > 3000) html += `<div class="note warn">The clocks of this phone and the box are ${Math.round(Math.abs(skew) / 1000)} s apart. This page goes by the box's: check it when the box has no internet.</div>`;
     patch($("p-now"), html);
   }
 
@@ -816,12 +1032,13 @@
   // ---- modes, and what comes from the box ----
   function panes() {
     for (const p of document.querySelectorAll(".pane")) p.hidden = p.dataset.pane !== mode;
+    $("mode").classList.toggle("check", mode === "check");
     for (const b of document.querySelectorAll("[data-mode]")) b.setAttribute("aria-pressed", String(b.dataset.mode === mode));
-    $("s-how").textContent = compass.on
-      ? "Turn once around in about a minute, with a fixed gain and a signal that stays on: a beacon, a repeater or a broadcast station."
-      : "Stop at each step and tap the large button. A fixed gain and a signal that stays on give a true pattern: a beacon, a repeater or a broadcast station.";
-    $("s-step-l").hidden = compass.on;
-    $("s-step").disabled = $("s-name").disabled = !!sweep;
+    const steady = prefs.signal === "pulsed" ? "with a fixed gain, slowly enough that every direction hears a few pulses." : "with a fixed gain and a signal that stays on: a beacon, a repeater or a broadcast station.";
+    $("s-how").textContent = compass.on ? `Turn once around in ${prefs.signal === "pulsed" ? "two minutes" : "about a minute"}, ${steady}` : `Stop at each step and tap the large button, ${steady}`;
+    $("s-step-l").hidden = compass.on; $("s-turns-l").hidden = !compass.on;
+    $("s-step").disabled = $("s-name").disabled = $("s-turns").disabled = !!sweep;
+    halfSweep();
     for (const id of ["a-what", "a-typed", "a-tune"]) $(id).disabled = mode === "sat";
     if (mode === "sat") say("a-info", "The antenna is guided to the satellite.");
   }
@@ -830,6 +1047,7 @@
     mode = prefs.mode = to; save();
     panes(); draw();
     if (mode === "sat") { follow(); if (!passes) loadPasses(); } else aimed();
+    if (mode === "sweep") result();
   }
   document.querySelector(".tabs").onclick = (e) => { if (e.target.dataset.mode) setMode(e.target.dataset.mode); };
 
@@ -841,7 +1059,8 @@
     units.use(got.units);
     $("demo-tag").hidden = !got.demo;
     if (compared) compared = got.sweeps.find((s) => s.id === compared.id) || null;
-    whereabouts(); saved(); draw();
+    judged = got.checks || judged;  // an older recording of the box has none
+    whereabouts(); saved(); checks(); draw();
   }
 
   // A link can bring the frequency, a satellite, a hunt or a direction with it.
@@ -851,7 +1070,7 @@
     if (f > 0 && f < 7e9) prefs.freq = f > 1e5 ? f / 1e6 : f;
     if (q.get("radio")) prefs.radio = q.get("radio").slice(0, 80);
     if (/^[A-Za-z0-9][\w.-]{0,39}$/.test(q.get("hunt") || "")) { prefs.hunt = q.get("hunt"); mode = "hunt"; }
-    if (["hunt", "sweep", "sat"].includes(q.get("mode"))) mode = q.get("mode");
+    if (["hunt", "sweep", "sat", "check"].includes(q.get("mode"))) mode = q.get("mode");
     if (q.get("sat")) mode = "sat";
     const b = parseFloat(q.get("bearing"));
     if (Number.isFinite(b) && Math.abs(b) <= 360) { $("a-typed").value = whole(b); return {sat: q.get("sat"), aim: true}; }
@@ -861,7 +1080,7 @@
   fetch("/api/auth").then((r) => r.json()).then((a) => { $("logout").hidden = !a.required; }).catch(() => {});
   $("logout").onclick = async () => { stop("Logged out."); try { await api("/api/logout", {method: "POST"}); } catch { /* the form shows */ } $("login").hidden = false; };
 
-  let timers = [];
+  let timers = [], tried = 0;
   async function begin() {
     timers.forEach(clearInterval);
     await Promise.all([refresh(), radios(), loadHunt(prefs.hunt), ask("/api/point/aims").then((a) => { aims = a; }).catch(() => {})]);
@@ -873,20 +1092,23 @@
     timers = [
       setInterval(() => { if (!document.hidden && !sweep) refresh().then(aimed); }, 60000),  // the sun moves
       setInterval(() => {
+        if (outbox.length && Date.now() - tried > 10000) { tried = Date.now(); send(); }
         if (document.hidden) return;
         if (mode === "sat") { follow(); passList(); draw(); if (Date.now() - passAt > 300000) loadPasses(); }
-        else if (mode === "hunt" && trace.length) draw();  // what was heard fades
+        else if (mode !== "sweep" && trace.length) draw();  // what was heard fades
       }, 1000),
     ];
   }
   let link = fromLink();
   $("h-name").value = prefs.hunt || "fox";
   $("c-mount").value = prefs.mount;
-  $("s-step").value = prefs.step;
+  $("s-step").value = prefs.step; $("s-turns").value = prefs.turns;
+  $("h-sure").value = prefs.sure;
+  keepOutbox();
   settings(); panes(); draw();
   bindDashboardLogin(begin);
   begin();
 
   // For the browser tests.
-  window.sdrpoint = {heading, state: () => ({bearing, tilt, mode, cur, sat, aim: target(), place: here(), sweep, shown, trace: recent().length})};
+  window.sdrpoint = {state: () => ({bearing, tilt, mode, cur, sat, aim: target(), place: here(), sweep, shown, trace: recent().length, outbox, prefs: {...prefs}})};
 })();

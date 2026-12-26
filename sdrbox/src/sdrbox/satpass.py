@@ -117,6 +117,12 @@ class Orbit:
             raise SatError(f"{self.name}: propagation error {err} at {when.isoformat()}")
         return pos
 
+    def age_days(self, when: datetime) -> float:
+        """How old the elements are. From one day to the next a low satellite
+        gets some kilometres ahead of them or behind."""
+        jd, fr = _julian(when)
+        return jd - self.satrec.jdsatepoch + fr - self.satrec.jdsatepochF
+
     def elevation(self, loc: Location, when: datetime) -> float:
         return look_angles(self.teme(when), loc, when)[0]
 
