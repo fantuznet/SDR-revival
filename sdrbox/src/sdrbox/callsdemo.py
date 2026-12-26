@@ -1,4 +1,4 @@
-"""Stand-in for `sdrdsp calls` with --simulate demo: made-up calls, nothing is received.
+"""Stand-in for `sdrdsp calls` with --simulate demo: made-up calls and texts, none received.
 
 Test mode shows as running, so that the panel can be tried with everything it says.
 """
@@ -24,21 +24,52 @@ CALLS = (
     ("tetra", 438_900_000, "3", 12, 3_120, 9.36, 0.0031, 0.0, "amateur"),
     ("dmr", 438_712_500, None, 3, 5_400, 14.4, 0.0189, 0.12, "amateur"),
 )
+# system, Hz, slot, colour code, seconds ago, text, allowed
+TEXTS = (
+    (
+        "dmr",
+        438_512_500,
+        "2",
+        1,
+        420,
+        "Radio check at 19:00 on the repeater. Please confirm.",
+        "amateur",
+    ),
+    (
+        "tetra",
+        438_900_000,
+        "1",
+        12,
+        2_950,
+        "Exercise starts at 14:30\nMeet at the club station",
+        "amateur",
+    ),
+    ("dmr", 451_212_500, "1", 7, 1_800, "Test 3 of the new handhelds", "test"),
+)
 WHO = {"amateur": ("", "amateur band"), "test": ("HB9XYZ", "setting up our own repeater")}
+
+
+def _entry(what: str, system: str, hz: int, slot: str | None, colour: int, start: float,
+           kind: str) -> dict:  # fmt: skip
+    day, clock = time.strftime("%Y-%m-%d %H%M%S", time.localtime(start)).split()
+    who, reason = WHO[kind]
+    return {
+        "id": f"{day}/{clock}-{hz / 1e6:.5f}-{slot or 'x'}", "kind": what,
+        "system": system, "frequency_hz": hz, "slot": slot, "colour_code": colour, "start": start,
+        "allowed": {"kind": kind, "who": who, "reason": reason},
+        "until": start + 30 * 24 * HOUR_S, "sound": False,
+    }  # fmt: skip
 
 
 def call(row: tuple, now: float) -> dict:
     system, hz, slot, colour, ago, seconds, errors, missed, kind = row
-    start = now - ago
-    day, clock = time.strftime("%Y-%m-%d %H%M%S", time.localtime(start)).split()
-    who, reason = WHO[kind]
-    return {
-        "id": f"{day}/{clock}-{hz / 1e6:.5f}-{slot or 'x'}",
-        "system": system, "frequency_hz": hz, "slot": slot, "colour_code": colour,
-        "start": start, "seconds": seconds, "missed_s": missed, "error_rate": errors,
-        "allowed": {"kind": kind, "who": who, "reason": reason},
-        "until": start + 30 * 24 * HOUR_S, "sound": False,
-    }  # fmt: skip
+    about = _entry("speech", system, hz, slot, colour, now - ago, kind)
+    return {**about, "seconds": seconds, "missed_s": missed, "error_rate": errors}
+
+
+def text(row: tuple, now: float) -> dict:
+    system, hz, slot, colour, ago, written, kind = row
+    return {**_entry("text", system, hz, slot, colour, now - ago, kind), "text": written}
 
 
 class Box:
@@ -50,7 +81,9 @@ class Box:
         until = clock() + 1.5 * HOUR_S
         self.test: dict | None = {"kind": "test", "who": who, "reason": reason, "keep_days": 3,
                                   "channels": [451_212_500.0], "until": until}  # fmt: skip
-        self.calls = [call(row, clock()) for row in CALLS]
+        now = clock()
+        both = [*(call(row, now) for row in CALLS), *(text(row, now) for row in TEXTS)]
+        self.calls = sorted(both, key=lambda c: -c["start"])
 
     def ask(self, argv: list[str], timeout: float = 0, slot: Any = None) -> dict:
         words = [a for a in argv if not a.startswith("--")]
@@ -90,7 +123,7 @@ def lines(channels: list, now: float, count: int) -> list[dict]:
     channels = parse_channels(channels)
     status = [
         {"system": w.system, "frequency_hz": w.hz, "colour_code": i + 1, "speech_s": round(18.0 * (count + 1) / (i + 1), 1),
-         "encrypted": i, "unconfirmed": 0}
+         "encrypted": i, "unconfirmed": 0, "closed_data": 2 * i}
         for i, w in enumerate(channels)
     ]  # fmt: skip
     row = (channels[0].system, channels[0].hz, "1", 1, 5, 4.32, 0.0006, 0.0, "amateur")

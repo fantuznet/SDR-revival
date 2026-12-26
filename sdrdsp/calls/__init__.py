@@ -1,7 +1,7 @@
-"""Speech of clear DMR and TETRA calls: record it, check it, turn it into sound.
+"""Speech and texts of clear DMR and TETRA calls: record them, check them, make sound.
 
 The network monitors (sdrdsp.dmr, sdrdsp.tetra, sdrdsp.netwatch) never open what
-people say. This package does, for traffic the station may listen to, and keeps
+people say or write. This package does, for traffic the station may listen to, and keeps
 two rules of its own:
 
 - A call is kept only while its own signalling says that it is not encrypted. One

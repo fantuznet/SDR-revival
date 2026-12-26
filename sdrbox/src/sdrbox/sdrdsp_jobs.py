@@ -20,8 +20,8 @@
             (`sdrdsp netwatch`: DMR and TETRA networks on several band slices;
             the dashboard's "Networks across radios" panel plans them)
     calls: {device: rtl, run: sdrdsp, command: calls, channels: [438.5125M, 438.7M]}
-            (`sdrdsp calls live`: keeps the clear DMR and TETRA calls of up to 16 channels in
-            <data dir>/calls, where the box may; docs/clear-traffic.md)
+            (`sdrdsp calls live`: keeps the clear DMR and TETRA calls and texts of up to 16
+            channels in <data dir>/calls, where the box may; docs/clear-traffic.md)
 
 `source: file:<path>.sigmf-meta` replaces the radio with a recording (replay
 and tests); a relative path is taken from the data directory.

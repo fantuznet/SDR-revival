@@ -654,8 +654,13 @@ SAMPLE = os.environ.get("DMR_SAMPLE")
 needs_dsd_fme = pytest.mark.skipif(not DSD_FME, reason="dsd-fme (DSD_FME_VOICE) not built")
 
 
-def _dsd_fme(audio: np.ndarray, folder: Path) -> list[str]:
-    """The 49 bits of every speech frame that dsd-fme reads, in hexadecimal digits."""
+def _dsd_fme_log(iq: np.ndarray, folder: Path) -> str:
+    """What dsd-fme says about a signal, without its colours."""
+    audio = np.angle(iq[1:] * iq[:-1].conj()) * dmr.RATE / (2 * np.pi) * 5
+    return re.sub(r"\x1b\[[0-9;]*m", "", _run_dsd_fme(audio, folder))
+
+
+def _run_dsd_fme(audio: np.ndarray, folder: Path) -> str:
     path = folder / "discriminator.wav"
     with wave.open(str(path), "wb") as out:
         out.setnchannels(1)
@@ -666,8 +671,12 @@ def _dsd_fme(audio: np.ndarray, folder: Path) -> list[str]:
         [DSD_FME, "-fs", "-Z", "-i", str(path), "-o", "null"],
         cwd=folder, stdin=subprocess.DEVNULL, capture_output=True, timeout=120, check=True,
     )  # fmt: skip
-    log = done.stderr.decode(errors="replace")
-    return re.findall(r"AMBE (\w{14}) err = ", log)
+    return done.stderr.decode(errors="replace")
+
+
+def _dsd_fme(audio: np.ndarray, folder: Path) -> list[str]:
+    """The 49 bits of every speech frame that dsd-fme reads, in hexadecimal digits."""
+    return re.findall(r"AMBE (\w{14}) err = ", _run_dsd_fme(audio, folder))
 
 
 def _hex(bits) -> str:
@@ -719,7 +728,7 @@ def test_a_real_call_off_the_air(tmp_path, monkeypatch):
     audio = np.fromfile(SAMPLE, "<i2")
     iq = np.exp(2j * np.pi / dmr.RATE * np.cumsum(audio * (1944 / 13_000)))
     calls, c = _calls(iq)
-    assert c.stats() == {"encrypted": 0, "unconfirmed": 0} and c.colour == 4
+    assert c.stats() == {"encrypted": 0, "unconfirmed": 0, "closed_data": 0} and c.colour == 4
     assert {x.slot for x in calls} == {"2"} and sum(x.seconds for x in calls) > 19
     assert all(x.missed == 0 and x.error_rate < 0.005 for x in calls)
     ours, theirs = _our_frames(calls), _dsd_fme(audio, tmp_path)

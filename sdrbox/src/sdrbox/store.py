@@ -108,7 +108,9 @@ def classify(data: dict, decoder: str | None = None) -> tuple[str, str | None, s
     if data.get("event") == "call" and data.get("system"):  # sdrdsp calls live
         hz = data.get("frequency_hz")
         where = f"{hz / 1e6:.5f} MHz" if isinstance(hz, int | float) else ""
-        return "other", None, f"{_s(data['system'])} call {where}, {data.get('seconds')} s"
+        text = data.get("kind") == "text"
+        what = f"text message {where}" if text else f"call {where}, {data.get('seconds')} s"
+        return "other", None, f"{_s(data['system'])} {what}"
     kind = DECODER_KIND.get(decoder or "")
     if kind is None:
         if "mmsi" in data:

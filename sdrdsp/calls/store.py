@@ -1,11 +1,12 @@
-"""Recorded calls on the disk: one folder per day, two or three files per call.
+"""Recorded calls on the disk: one folder per day, one to three files per call.
 
     calls/2026-12-26/190233-438.51250-1.json   when, where, how long, how clean, why allowed
     calls/2026-12-26/190233-438.51250-1.dmr    the speech as received, piece by piece of 60 ms
     calls/2026-12-26/190233-438.51250-1.wav    the sound, once a voice decoder has made it
 
-A TETRA call has .tetra in place of .dmr. Every call says until when it is kept. `tidy`
-deletes what is past that, and the oldest calls when the folder grows over MAX_BYTES.
+A TETRA call has .tetra in place of .dmr. A text message has only the .json, with the
+text in it. Every call says until when it is kept. `tidy` deletes what is past that, and
+the oldest calls when the folder grows over MAX_BYTES.
 """
 
 from __future__ import annotations
@@ -21,6 +22,7 @@ from pathlib import Path
 from ..boxpaths import native
 from . import dmr, tetra
 from .permit import Grant
+from .texts import Text
 
 FOLDER = "calls"
 PIECE_S = 0.06  # of speech, in both systems
@@ -31,7 +33,7 @@ FORMATS = {  # by system: how its files begin, and the bytes of a piece
 PARTS = (".wav", *(f".{system}" for system in FORMATS), ".json")
 MAX_CALLS = 20_000
 MAX_BYTES = 2 * 1024**3
-MAX_JSON = 4096
+MAX_JSON = 16_384  # a text of the longest length, in the widest characters, fits
 MAX_SPEECH = 1024 * 1024  # about 37 minutes, over the longest piece
 DAY = re.compile(r"\d{4}-\d\d-\d\d")
 NAME = re.compile(r"\d{6}-\d+\.\d{5}-[1-4x](-\d{1,3})?")
@@ -74,37 +76,52 @@ def unpack(data: bytes, system: str = "dmr") -> list[bytes | None]:
     return [body[i + 1 : i + step] if body[i] else None for i in range(0, len(body), step)]
 
 
-def keep(
-    folder: Path, call: dmr.Call | tetra.Call, frequency_hz: float, began: float, grant: Grant
-) -> dict:
-    """Write one call. `began` is the time of its first burst (Unix time)."""
-    day, clock = time.strftime("%Y-%m-%d %H%M%S", time.localtime(began)).split()
-    home = Path(folder) / day
-    home.mkdir(parents=True, exist_ok=True)
-    stem = f"{clock}-{frequency_hz / 1e6:.5f}-{call.slot or 'x'}"
+def _name(home: Path, stem: str) -> str:
+    """A name that is still free on this day."""
     name = stem
     for n in range(2, 1000):
         if not (home / f"{name}.json").exists():
             break
         name = f"{stem}-{n}"
+    return name
+
+
+def keep(
+    folder: Path,
+    call: dmr.Call | tetra.Call | Text,
+    frequency_hz: float,
+    began: float,
+    grant: Grant,
+) -> dict:
+    """Write one call or text. `began` is the time of its first burst (Unix time)."""
+    day, clock = time.strftime("%Y-%m-%d %H%M%S", time.localtime(began)).split()
+    home = Path(folder) / day
+    home.mkdir(parents=True, exist_ok=True)
+    name = _name(home, f"{clock}-{frequency_hz / 1e6:.5f}-{call.slot or 'x'}")
     about = {
         "version": 1,
         "id": f"{day}/{name}",
+        "kind": "text" if isinstance(call, Text) else "speech",
         "system": call.system,
         "frequency_hz": round(frequency_hz),
         "slot": call.slot,
         "colour_code": call.colour_code,
         "start": round(began, 2),
-        "seconds": call.seconds,
-        "missed_s": round(call.missed * PIECE_S, 2),
-        "error_rate": round(call.error_rate, 4),
-        "confirmed_clear": call.confirmed,
-        "thrown_away_s": round(call.unconfirmed * PIECE_S, 2),
-        "goes_on": call.more,
         "allowed": {"kind": grant.kind, "who": grant.who, "reason": grant.reason},
         "until": round(began + grant.keep_s),
     }
-    _write(home / f"{name}.{call.system}", pack(call.bursts, call.system))
+    if isinstance(call, Text):
+        about |= {"form": call.form, "text": call.text}
+    else:
+        about |= {
+            "seconds": call.seconds,
+            "missed_s": round(call.missed * PIECE_S, 2),
+            "error_rate": round(call.error_rate, 4),
+            "confirmed_clear": call.confirmed,
+            "thrown_away_s": round(call.unconfirmed * PIECE_S, 2),
+            "goes_on": call.more,
+        }
+        _write(home / f"{name}.{call.system}", pack(call.bursts, call.system))
     _write(home / f"{name}.json", json.dumps(about, ensure_ascii=False).encode())
     return about
 
