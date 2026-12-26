@@ -244,9 +244,9 @@ DF 17 and 18, which carry the positions:
 
 | | sdrdsp | dump1090x | dump1090x, steady carrier taken out for it |
 | --- | --- | --- | --- |
-| First place of the antenna | 11892 (1891) | 6291 (1262) | 7987 (1715) |
-| Second place | 7444 (1337) | 5069 (1118) | 5621 (1230) |
-| Second place, weaker carrier | 5962 (723) | 3742 (641) | 3880 (658) |
+| First place of the antenna | 12534 (1906) | 6291 (1262) | 7987 (1715) |
+| Second place | 7749 (1350) | 5069 (1118) | 5621 (1230) |
+| Second place, weaker carrier | 6143 (730) | 3742 (641) | 3880 (658) |
 
 - A reference clock near by sent that carrier, with up to 61 % of all the noise, and about
   10 % in the last row.
@@ -254,12 +254,13 @@ DF 17 and 18, which carry the positions:
 - About a third of sdrdsp's messages had a repaired bit. Of the repaired positions, 448
   could be compared with the aircraft's track, and none was off it. Where both decoders read
   a message of DF 17 or 18 or an answer at the same moment, it was always the same.
-- The first three recordings played backwards gave no message that would be counted.
+- Four recordings played backwards, over four minutes, gave no message that would be counted.
 - sdrdsp needs far more computing: dump1090x takes 3 s for a minute of these signals.
 
 The measurements are in [#413](https://github.com/fantuznet/SDR-revival/issues/413) and
 [#336](https://github.com/fantuznet/SDR-revival/issues/336). On Linux readsb stays the
-decoder. By hand, on any system:
+decoder, unless the station asks for [this one](adsb.md#with-the-boxs-own-decoder). By hand, on
+any system:
 
 ```text
 sdrdsp adsb rtlsdr                       what the radio hears, listed on Ctrl-C

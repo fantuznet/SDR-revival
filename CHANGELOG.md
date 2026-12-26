@@ -154,7 +154,7 @@ cut one: [docs/releasing.md](docs/releasing.md).
   of its carrier, takes steady carriers near 1090 MHz out first, and repairs up to four of the
   bits it was least sure of. On made-up signals it reads 397 of 400 messages at 9 dB over the
   noise, where SDR box 0.24.0 reads 8. On nine real recordings of a minute it read
-  25298 messages, dump1090x 15102. A repaired message must fit what is known of the aircraft
+  26426 messages, dump1090x 15102. A repaired message must fit what is known of the aircraft
   ([docs/windows.md](docs/windows.md#aircraft),
   [#413](https://github.com/fantuznet/SDR-revival/issues/413)).
 - **Closing a radio: one thread alone waits for it**, in the live tools and in every
@@ -171,11 +171,15 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 ### Fixed
 
-- **`sdrdsp` commands no longer keep all cores busy.** NumPy's math library had a thread waiting
-  on every core, each with its core at work: `sdrdsp adsb` took 321 % of a core of a server
-  with four where 23 % are enough, `sdrdsp netwatch` 1.7 times what it needs, and neither was
-  faster for it ([#456](https://github.com/fantuznet/SDR-revival/issues/456)). Windows had the
-  setting since #429.
+- **Network watch and band sweeps with an RTL-SDR: the frequency correction stays.** Its driver
+  sets `ppm:` back to 0 whenever it is tuned, so a real stick that is 67 ppm off heard every
+  slice 28 kHz beside its place. The watch also learns such a large error by itself now, from
+  two TETRA cells that are off by the same ppm
+  ([#460](https://github.com/fantuznet/SDR-revival/issues/460)).
+- **`sdrdsp` in a Python environment of one's own no longer keeps all cores busy.** The math
+  library of the NumPy that pip installs has a thread waiting on every core, each with its core
+  at work: 321 % of a core for `sdrdsp adsb` where 23 % are enough. The box's own installations
+  did not have this ([#456](https://github.com/fantuznet/SDR-revival/issues/456)).
 - **Networks across radios: a HackRF no longer hears channels that do not exist.** At 4 MS/s its
   own filter let strong stations beside the slice through, 4 MHz away from their real place. On
   the real box 8 of the 9 channels that the watch sent it to were such ghosts. It now runs at

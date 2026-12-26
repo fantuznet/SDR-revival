@@ -235,7 +235,9 @@ A TETRA main carrier states its own frequency. That gives each radio's clock err
 and the same radio's DMR channels are corrected with it. Results of two radios
 that lie less than 6.25 kHz (TETRA) or 4.5 kHz (DMR) apart are one channel. A radio
 that never hears TETRA needs its `ppm` set (`sdrbox calibrate`), else its DMR
-channels may show up a few kHz off, as rows of their own.
+channels may show up a few kHz off, as rows of their own. A cheap stick can be 28 kHz off at
+420 MHz, more than one channel. It learns that from two cells in one slice that are off by the
+same ppm, and from one cell only when `ppm` is set.
 
 ## The job on one radio
 
