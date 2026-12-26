@@ -134,6 +134,28 @@ class Orbit:
         x, y, z = _ecef(self.teme(when), when)
         return math.hypot(x - ox, y - oy, z - oz)
 
+    def height(self, when: datetime) -> float:
+        """Kilometres above the ground below it (the Earth's flattening counts)."""
+        x, y, z = self.teme(when)
+        r = math.sqrt(x * x + y * y + z * z)
+        ground = _A * (1 - _F * (z / r) ** 2)
+        return r - ground
+
+    def sunlit(self, when: datetime) -> bool:
+        """Is it in the sun, or in the Earth's shadow?"""
+        x, y, z = self.teme(when)
+        sx, sy, sz = sun_direction(when)
+        along = x * sx + y * sy + z * sz
+        return along > 0 or x * x + y * y + z * z - along * along > _A * _A
+
+    @property
+    def period_min(self) -> float:
+        return 2 * math.pi / self.satrec.no_kozai
+
+    @property
+    def inclination(self) -> float:
+        return math.degrees(self.satrec.inclo)
+
     def doppler(self, loc: Location, when: datetime) -> float:
         """The shift as a part of the frequency: positive while it comes nearer."""
         half = timedelta(seconds=0.5)
@@ -165,6 +187,20 @@ def gmst(when: datetime) -> float:
     t = (jd + fr - 2451545.0) / 36525.0
     sec = 67310.54841 + (876600.0 * 3600 + 8640184.812866) * t + 0.093104 * t * t - 6.2e-6 * t**3
     return math.radians((sec % 86400.0) / 240.0)
+
+
+def sun_direction(when: datetime) -> tuple[float, float, float]:
+    """Towards the sun, in the frame of the orbits (Astronomical Almanac, low
+    precision: 0.01 degree)."""
+    n = (when - datetime(2000, 1, 1, 12, tzinfo=UTC)).total_seconds() / 86400
+    g = math.radians(357.528 + 0.9856003 * n)
+    along = math.radians(280.460 + 0.9856474 * n + 1.915 * math.sin(g) + 0.020 * math.sin(2 * g))
+    tilt = math.radians(23.439 - 4e-7 * n)
+    return (
+        math.cos(along),
+        math.cos(tilt) * math.sin(along),
+        math.sin(tilt) * math.sin(along),
+    )
 
 
 _A = 6378.137  # WGS84 equatorial radius, km

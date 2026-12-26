@@ -54,19 +54,24 @@ OTHER_EARLY_S = 4.0  # allowed when the satellite is looked for
 USUAL_S, USUAL_PER_DAY = 2.0, 0.3  # how far off an orbit usually is, by its age
 WIDE_HZ = 350.0  # looks this far off a curve do not belong to it
 SURELY = 15  # so many cannot be chance
+MOMENT_S = 10.0
 FEW = 4  # moments a signal has to be seen at, to be compared at all
 MOVES_HZ = 1000.0  # and its shift must have changed by this much
 GOOD_HZ = 250.0  # scatter of a signal that lies on its curve, at most
+BESIDE = 3.0  # looks so many times their error off a curve are not part of it
+SHARP_HZ = 100.0  # an error below this makes a look count in full
 SPREAD_HZ = 60.0  # by which a clean look is off: a satellite's transmitter wanders too
 CLEAR = 2.0  # the next satellite must fit this much worse
+NEARLY = 3.0  # a satellite that is known to send here may be worse by so much
 SHUFFLES = 6  # how often chance is tried
 OVER_LUCK = 1.0  # and by how many moments a signal has to beat it
 MOST_LOOKS = 90  # compared with every orbit, the strongest
 FEW_SATELLITES = 3  # that show the radio's own error
 STRANGER = 2.5  # by so many moments a satellite without an orbit must fit better
-TRIED = 5  # circles that are made to fit
+TRIED = 8  # signals and circles that are made to fit
 MAX_TRACKS = 6
 MAX_ASKED = 4  # satellites whose frequencies are asked for, for one signal
+MAX_QUESTIONS = 10  # ... and for one recording
 MAX_LOOKS = 3000
 SPEED = 7.59  # km/s, of a satellite 550 km up
 RADIUS, UNKNOWN_KM = 6371.0, 550.0
@@ -230,6 +235,11 @@ class Look:
     db: float
     width: float
 
+    @property
+    def moment(self) -> int:
+        """Looks that follow each other closely say the same thing once."""
+        return int(self.t // MOMENT_S)
+
 
 @dataclass
 class Fit:
@@ -244,10 +254,12 @@ class Fit:
     sent_error: float = math.inf
     early_error: float = math.inf
     others: dict[str, float] = field(default_factory=dict)
+    sender: dict | None = None  # its transmitter that is known to be here
+    only: bool = False  # nobody else who fits sends here
 
     @property
     def moments(self) -> int:
-        return len({round(p.t) for p in self.looks})
+        return len({p.moment for p in self.looks})
 
     def fits(self, much: float = 1.6) -> bool:
         """Is the scatter what the looks' own errors explain?"""
@@ -256,6 +268,8 @@ class Fit:
 
     def sure(self) -> bool:
         """Does it lie on this curve, and on no other one?"""
+        if self.only:
+            return True
         return self.fits(1.25) and all(v > CLEAR * max(self.rms, 30) for v in self.others.values())
 
     def moved(self) -> float:
@@ -275,7 +289,7 @@ def _place(rest: list[tuple[float, Look]], lo: float, hi: float) -> tuple[float,
     for r, p in rest:
         if lo <= r <= hi and p.error < 2 * WIDE_HZ:
             k = math.floor(r / size)
-            bins.setdefault(k, set()).add(round(p.t))
+            bins.setdefault(k, set()).add(p.moment)
     best, where = 0.0, 0.0
     for k in bins:
         some = [bins.get(k + d, set()) for d in (-1, 0, 1)]
@@ -312,18 +326,18 @@ def fit(
         return None
     score, sent, dt = best
     got = Fit(curve, sent, dt, [], score)
-    reach = 1.5 * WIDE_HZ
     for turn in range(12):
         got.looks = [
             p for p in looks
-            if abs(p.hz - got.sent - around * curve.at(p.t + got.early)) < reach + p.error
+            if p.error < WIDE_HZ
+            and abs(p.hz - got.sent - around * curve.at(p.t + got.early))
+            < (1.5 * WIDE_HZ if turn < 3 else BESIDE * math.hypot(p.error, SPREAD_HZ))
         ]  # fmt: skip
         if len(got.looks) < 2:
             return None
         before = got.sent, got.early
         _improve(got, around, early)
-        reach = max(120.0, min(reach, 4 * got.rms))
-        if turn > 2 and abs(before[0] - got.sent) < 0.5 and abs(before[1] - got.early) < 0.01:
+        if turn > 3 and abs(before[0] - got.sent) < 0.5 and abs(before[1] - got.early) < 0.01:
             break
     return got
 
@@ -470,6 +484,72 @@ def every(looks: list[Look]) -> float | None:
     return round(best[1], 1) if best[0] else None
 
 
+# -- who sends where ----------------------------------------------------------------
+
+Lookup = Callable[[int], list[dict]]  # a catalogue number: its transmitters
+
+
+class Senders:
+    """The frequencies of the satellites: from the box's own list, else asked for."""
+
+    def __init__(self, known: dict[str, list[float]] | None = None, lookup: Lookup | None = None):
+        self.links = {name: [{"freq": f} for f in freqs] for name, freqs in (known or {}).items()}
+        self.lookup, self.questions = lookup, MAX_QUESTIONS
+
+    def of(self, curve: Curve) -> list[dict]:
+        if curve.name not in self.links and self.lookup and curve.norad and self.questions:
+            self.questions -= 1
+            self.links[curve.name] = self.lookup(curve.norad)
+        return self.links.get(curve.name, [])
+
+    def near(self, curve: Curve, hz: float) -> dict | None:
+        """The transmitter of this satellite that is meant by a frequency: {freq, what}."""
+        rows = [(float(x["freq"]) + float(x.get("drift_hz") or 0), x) for x in self.of(curve)]
+        rows = [(f, x) for f, x in rows if abs(f - hz) < NEAR_HZ]
+        if not rows:
+            return None
+        freq, best = min(rows, key=lambda r: abs(r[0] - hz))
+        text = " ".join(str(best.get(k) or "") for k in ("description", "mode"))
+        return {"freq": freq, "what": plain(text) if text.strip() else None}
+
+
+def transmitters(pause: Callable[[float], Any] = time.sleep) -> Lookup:
+    """Asks the SatNOGS database, by the satellite's number alone. [] if it is silent."""
+    from . import hamdownlinks
+
+    catalogue = hamdownlinks.Catalogue()
+
+    def lookup(norad: int) -> list[dict]:
+        try:
+            return catalogue.lookup(norad)["downlinks"]
+        except LookupError:
+            return []
+        finally:
+            pause(hamdownlinks.COOLDOWN + 0.1)  # it asks for a break between two questions
+
+    return lookup
+
+
+def _by_frequency(f: Fit, found: list[Curve], middle: float, senders: Senders) -> Fit:
+    """Satellites that were launched together have nearly the same curve. Which of them
+    sends on this frequency? The one that fits best of those is it."""
+    reach = max(CLEAR * f.rms, GOOD_HZ)
+    by_name = {c.name: c for c in found}
+    names = [f.curve.name, *(n for n, v in f.others.items() if v < reach)]
+    heard = [(n, x) for n in names[:MAX_ASKED] if (x := senders.near(by_name[n], f.sent))]
+    if not heard:
+        return f
+    name, sender = heard[0]
+    if name != f.curve.name:
+        again = fit(f.looks, by_name[name], middle, early=OTHER_EARLY_S)
+        if again is None or again.moments < 0.8 * f.moments:
+            return f
+        again.others = {f.curve.name: f.rms, **{n: v for n, v in f.others.items() if n != name}}
+        f = again
+    f.sender, f.only = sender, len(heard) == 1
+    return f
+
+
 # -- a whole recording ----------------------------------------------------------------
 
 
@@ -493,9 +573,9 @@ def circle(shape: Shape, seconds: float) -> Curve:
 def circles(seconds: float) -> list[tuple[Shape, Curve]]:
     """Orbits that nobody knows: they come over at any moment and any distance."""
     shapes = [
-        (k * 15.0, angle, UNKNOWN_KM)
-        for angle in (0.5, 2.0, 4.0, 6.5, 9.5, 13.0, 17.0)
-        for k in range(-20, int(seconds / 15) + 21)
+        (k * 10.0, angle, UNKNOWN_KM)
+        for angle in (0.5, 1.6, 2.8, 4.0, 5.3, 6.7, 8.2, 9.9, 11.8, 14.0, 16.5, 19.5)
+        for k in range(-20, int(seconds / 10) + 21)
     ]
     return [(shape, circle(shape, seconds)) for shape in shapes]
 
@@ -507,12 +587,19 @@ def _stranger(
     looks = sorted(looks, key=lambda p: -p.db)[:MOST_LOOKS]
     first = []
     for shape, curve in some:
-        got = fit(looks, curve, middle, early=8.0)
+        got = fit(looks, curve, middle, early=4.0)
         if got and got.moments >= FEW and got.moved() > MOVES_HZ:
             first.append((_rank(got), shape, got))
     first.sort(key=lambda x: -x[0])
     best: Fit | None = None
-    for rank, start, got in first[:TRIED]:
+    tried: list[set[int]] = []
+    for rank, start, got in first:
+        some = {id(p) for p in got.looks}
+        if some in tried:
+            continue  # the same signal once more
+        if len(tried) == TRIED:
+            break
+        tried.append(some)
         shape = start
         for part in (1.0, 1.0, 0.5, 0.5, 0.25, 0.25, 0.12):
             for k, step in enumerate((8.0, 1.5, 120.0)):
@@ -521,7 +608,7 @@ def _stranger(
                     new[k] += way * part * step
                     if not (0 <= new[1] < 25 and 250 < new[2] < 1500):
                         continue
-                    again = fit(looks, circle(tuple(new), seconds), middle, early=8.0)
+                    again = fit(looks, circle(tuple(new), seconds), middle, early=4.0)
                     if again and _rank(again) > rank:
                         rank, shape, got = _rank(again), tuple(new), again
         if _good(got) and (best is None or rank > _rank(best)):
@@ -535,55 +622,59 @@ def tracks(
     seconds: float,
     found: list[Curve],
     own: str | None = None,
-    sends: dict[str, list[float]] | None = None,
+    senders: Senders | None = None,
 ) -> tuple[list[Fit], list[Look]]:
     """The moving signals of a recording, the expected satellite's first, and what is
-    left over. `sends`: known frequencies of satellites."""
+    left over."""
     left = [Look(float(p[0]), middle + float(p[1]), *map(float, p[2:5])) for p in looks[:MAX_LOOKS]]
-    sends = sends or {}
+    senders = senders or Senders()
     out: list[Fit] = []
     mine = next((c for c in found if c.name == own), None)
-    for freq in sorted(set(sends.get(mine.name) or [])) if mine else []:
+    for freq in sorted({x["freq"] for x in senders.of(mine)}) if mine else []:
         got, left = _expected(left, mine, freq, middle)
         if got:
             got.others = _others(got, left, found)
+            got.sender = {"freq": freq, "what": None}
             out.append(got)
             left = _without(left, got)
     unknown: list[tuple[Shape, Curve]] | None = None
-    luck: dict[bool, float] = {}
     while len(out) < MAX_TRACKS and len(left) >= FEW:
         still = fit(left, STEADY, middle)
-        best = _best(left, found, middle, OTHER_EARLY_S)
-        if still and still.moments >= FEW and (best is None or still.score >= best.score):
+        some = _best(left, found, middle)
+        if still and still.moments >= FEW and (not some or _rank(still) >= _rank(some[0])):
             left = _without(left, still)  # from the ground
             continue
-        if best and _rank(best) <= luck.setdefault(True, _luck(left, found, middle, OTHER_EARLY_S)):
-            best = None
+        luck = _luck(left, found, middle) if some else 0.0
+        best: Fit | None = None
+        # The best one if chance does not do as well, else one that is known to send here.
+        for got in some[:MAX_ASKED]:
+            over = _rank(got) - luck
+            if over <= -NEARLY:
+                break
+            got.others = _others(got, left, found)
+            got = _by_frequency(got, found, middle, senders)
+            if over > 0 or got.sender:
+                best = got
+                break
         # Or is it one that no list has? Only if that explains clearly more.
         unknown = unknown or circles(seconds)
         new = _stranger(left, unknown, middle, seconds)
-        clearly = _rank(best) + STRANGER if best else 0.0
+        clearly = _rank(best) + STRANGER if best else FEW
         if new and _rank(new) > clearly:
-            chance = luck.setdefault(False, _strange_luck(left, unknown, middle, seconds))
+            chance = _strange_luck(left, unknown, middle, seconds)
             best = new if _rank(new) > chance else best
         if best is None:
             break
-        if best.curve.name:
-            best.others = _others(best, left, found)
         out.append(best)
         left = _without(left, best)
     return out, left
 
 
-def _best(looks: list[Look], found: list[Curve], middle: float, early: float) -> Fit | None:
-    """The signal and the curve that go together best."""
-    best: Fit | None = None
+def _best(looks: list[Look], found: list[Curve], middle: float) -> list[Fit]:
+    """The signals and the curves that go together, the best pair first."""
     looks = sorted(looks, key=lambda p: -p.db)[:MOST_LOOKS]
-    for c in found:
-        got = fit(looks, c, middle, early=early)
-        if got and _good(got) and (best is None or _rank(got) > _rank(best)):
-            best = got
-    return best
+    got = [fit(looks, c, middle, early=OTHER_EARLY_S) for c in found]
+    return sorted((g for g in got if g and _good(g)), key=_rank, reverse=True)
 
 
 def _expected(
@@ -599,7 +690,7 @@ def _expected(
     got = best(looks)
     while got:
         still = fit(looks, STEADY, middle, freq - 3 * NEAR_HZ, freq + 3 * NEAR_HZ)
-        if still is None or still.moments < FEW or still.score < got.score:
+        if still is None or still.moments < FEW or _rank(still) < _rank(got):
             break
         looks = _without(looks, still)
         got = best(looks)
@@ -619,11 +710,11 @@ def _mixed(looks: list[Look], times: int) -> Iterable[list[Look]]:
         yield [Look(t, p.hz, p.error, p.db, p.width) for t, p in zip(at, looks, strict=True)]
 
 
-def _luck(looks: list[Look], found: list[Curve], middle: float, early: float) -> float:
+def _luck(looks: list[Look], found: list[Curve], middle: float) -> float:
     """How well a curve is matched by chance alone. With a hundred orbits some always
     pass through a handful of stray looks."""
-    got = [_best(some, found, middle, early) for some in _mixed(looks, 2 * SHUFFLES)]
-    return max((_rank(g) for g in got if g), default=0.0) + OVER_LUCK
+    got = [_best(some, found, middle)[:1] for some in _mixed(looks, 2 * SHUFFLES)]
+    return max((_rank(g[0]) for g in got if g), default=0.0) + OVER_LUCK
 
 
 def _strange_luck(looks: list[Look], some: list, middle: float, seconds: float) -> float:
@@ -637,7 +728,15 @@ def _good(got: Fit) -> bool:
 
 
 def _rank(got: Fit) -> float:
-    return got.moments - 2 * got.rms / GOOD_HZ
+    """How much speaks for it: every moment counts by how close its best look is, and
+    how closely that look says where the signal was."""
+    best: dict[int, float] = {}
+    for p in got.looks:
+        off = p.hz - got.sent * (1 + got.curve.at(p.t + got.early))
+        sigma = math.hypot(p.error, SPREAD_HZ)
+        worth = max(0.0, 1 - (off / (BESIDE * sigma)) ** 2) * min(1.0, SHARP_HZ / sigma)
+        best[p.moment] = max(best.get(p.moment, 0.0), worth)
+    return sum(best.values())
 
 
 def _others(got: Fit, looks: list[Look], found: list[Curve]) -> dict[str, float]:
@@ -676,22 +775,14 @@ def _without(looks: list[Look], got: Fit) -> list[Look]:
 # -- the result ----------------------------------------------------------------------
 
 
-Lookup = Callable[[int], list[dict]]  # a catalogue number: its transmitters
-
-
 def report(got: dict, orbits: dict, lookup: Lookup | None = None) -> dict:
     """signals/doppler.json: `got` is the answer of `sdrdsp doppler`, `lookup` knows
     the frequencies of satellites that are not in the box's own list."""
     middle, seconds = float(got["middle"]), float(got["seconds"])
     found = from_doc(orbits)
-    own, sends = orbits.get("own"), dict(orbits.get("sends") or {})
-    fits, left = tracks(got["looks"], middle, seconds, found, own, sends)
-    heard: dict[str, dict] = {}
-    for k, f in enumerate(fits):
-        if f.curve.name and f.curve.name != own:
-            fits[k], sender = _by_frequency(f, found, middle, sends, lookup)
-            if sender:
-                heard[fits[k].curve.name] = sender
+    own = orbits.get("own")
+    senders = Senders(orbits.get("sends"), lookup)
+    fits, left = tracks(got["looks"], middle, seconds, found, own, senders)
     sky = orbits.get("sky") or []
     out = []
     for f in fits:
@@ -702,20 +793,18 @@ def report(got: dict, orbits: dict, lookup: Lookup | None = None) -> dict:
             "freq": round(f.sent),
             "error_hz": _short(f.sent_error),
             "rms_hz": round(f.rms),
-            "moments": f.moments,
+            "moments": len({round(p.t / 3) for p in f.looks}),
             "first_s": round(min(p.t for p in f.looks), 1),
             "last_s": round(max(p.t for p in f.looks), 1),
             "peak_db": round(max(p.db for p in f.looks), 1),
             "moved_hz": round(f.moved()),
             "every_s": every(f.looks),
             "others": [[n, round(v)] for n, v in f.others.items()],
-            "sure": f.sure() or (name in heard and heard[name]["only"]),
+            "sure": f.sure(),
         }
-        if name in heard:
-            row["sender"] = heard[name]["what"]
-        near = [x for x in sends.get(name or "", []) if abs(x - f.sent) < NEAR_HZ]
-        if near:
-            known = min(near, key=lambda x: abs(x - f.sent))
+        if f.sender:
+            known = f.sender["freq"]
+            row["sender"] = f.sender["what"]
             row["offset_hz"] = round(f.sent - known)
             row["ppm"] = round((f.sent - known) / known * 1e6, 2)
         if name:
@@ -737,8 +826,10 @@ def report(got: dict, orbits: dict, lookup: Lookup | None = None) -> dict:
                 row["nearest_km"], row["nearest_error_km"] = guess
         ends = [k * STEP_S for k in range(int(seconds / STEP_S) + 1)]
         row["curve"] = [[t, round(f.sent * (1 + f.curve.at(t + f.early)) - middle)] for t in ends]
-        if row["expected"]:
-            row["orbit"] = [[t, round(f.sent * f.curve.at(t) + f.sent - middle)] for t in ends]
+        if "offset_hz" in row:  # as the orbit and the known frequency have it
+            listed = f.sent - row["offset_hz"]
+            row["orbit"] = [[t, round(listed * (1 + f.curve.at(t)) - middle)] for t in ends]
+        row["said"] = sentences(row, lambda s: f"{{{s:.0f}}}")  # {seconds}, for a clock
         row["looks"] = [
             [p.t, round(p.hz - middle), round(p.error), p.db]
             for p in sorted(f.looks, key=lambda p: p.t)[:: max(1, len(f.looks) // 400)]
@@ -755,54 +846,6 @@ def report(got: dict, orbits: dict, lookup: Lookup | None = None) -> dict:
         "sky": sky,
         "left": len(left),
     }
-
-
-def _by_frequency(
-    f: Fit, found: list[Curve], middle: float, sends: dict, lookup: Lookup | None
-) -> tuple[Fit, dict | None]:
-    """Satellites that were launched together have nearly the same curve. Which of them
-    sends on this frequency? The best of those is it; `sends` learns their frequencies."""
-    names = [f.curve.name, *(n for n, v in f.others.items() if v < max(CLEAR * f.rms, GOOD_HZ))]
-    by_name = {c.name: c for c in found}
-    fitting: list[tuple[str, dict]] = []
-    for name in names[:MAX_ASKED]:
-        if name not in sends and lookup and by_name[name].norad:
-            links = lookup(by_name[name].norad)
-            sends[name] = [float(x["freq"]) for x in links]
-        else:
-            links = [{"freq": x} for x in sends.get(name, [])]
-        near = [x for x in links if abs(x["freq"] - f.sent) < NEAR_HZ]
-        if near:
-            best = min(near, key=lambda x: abs(x["freq"] - f.sent))
-            text = " ".join(str(best.get(k) or "") for k in ("description", "mode"))
-            fitting.append((name, {"what": plain(text) if text.strip() else ""}))
-    if not fitting:
-        return f, None
-    name, sender = fitting[0]
-    if name != f.curve.name:
-        again = fit(f.looks, by_name[name], middle, early=OTHER_EARLY_S)
-        if again is None or again.moments < 0.8 * f.moments:
-            return f, None
-        again.others = {f.curve.name: f.rms, **{n: v for n, v in f.others.items() if n != name}}
-        f = again
-    return f, {**sender, "only": len(fitting) == 1}
-
-
-def transmitters(pause: Callable[[float], Any] = time.sleep) -> Lookup:
-    """Asks the SatNOGS database, by the satellite's number alone. [] if it is silent."""
-    from . import hamdownlinks
-
-    catalogue = hamdownlinks.Catalogue()
-
-    def lookup(norad: int) -> list[dict]:
-        try:
-            return catalogue.lookup(norad)["downlinks"]
-        except LookupError:
-            return []
-        finally:
-            pause(hamdownlinks.COOLDOWN + 0.1)  # it asks for a break between two questions
-
-    return lookup
 
 
 def _short(x: float) -> float | None:
@@ -904,9 +947,12 @@ def sentences(t: dict, clock: Callable[[float], str] | None = None) -> list[str]
     elif t.get("sure"):
         by = "its curve and its frequency" if "ppm" in t else "its curve"
         out.append(f"{freq}: {t['satellite']}, by {by} ({t['rms_hz']} Hz scatter)")
+    elif also := [n for n, v in t.get("others") or [] if v <= CLEAR * max(t["rms_hz"], 30)]:
+        out.append(f"{freq}: fits {t['satellite']}, but also {', '.join(also)}")
     else:
-        also = ", ".join(n for n, v in t.get("others") or [] if v <= CLEAR * max(t["rms_hz"], 30))
-        out.append(f"{freq}: fits {t['satellite']}, but also {also}")
+        out.append(
+            f"{freq}: probably {t['satellite']}, {t['rms_hz']} Hz beside its curve on average"
+        )
     if (off := t.get("offset_hz")) is not None:
         way = "above" if off >= 0 else "below"
         out.append(f"{_some_hz(abs(off))} {way} its known frequency ({t['ppm']:+.1f} ppm)")
@@ -934,7 +980,8 @@ def sentences(t: dict, clock: Callable[[float], str] | None = None) -> list[str]
 
 def radio_words(r: dict) -> str:
     """What several satellites say about a radio."""
-    text = f"{r['radio']}: {r['passes']} passes of {r['satellites']} satellites"
+    many = ["pass" if r["passes"] == 1 else "passes", "s" if r["satellites"] != 1 else ""]
+    text = f"{r['radio']}: {r['passes']} {many[0]} of {r['satellites']} satellite{many[1]}"
     if "ppm" not in r:
         return f"{text}; from {FEW_SATELLITES} satellites on they give the radio's own error"
     text += f"; the radio reads {r['ppm']:+.1f} ± {r['ppm_error']:.1f} ppm"
@@ -947,7 +994,7 @@ def radio_words(r: dict) -> str:
 
 def plain(name: str) -> str:
     """CelesTrak's name of a satellite, fit for a table."""
-    return re.sub(r"[^\x20-\x7e]", "", name).strip()[:40] or "?"
+    return re.sub(r"[^\x20-\x7a|~]", "", name).strip()[:40] or "?"
 
 
 def dumps(doc: dict) -> str:

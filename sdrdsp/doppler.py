@@ -14,7 +14,8 @@ measures. sdrbox compares the measurements with the orbits (satdoppler.py).
    a Morse line to 14 kHz: a burst of 0.3 s is enough. Lines that stay at one
    frequency for most of the recording are left out: `find`.
 3. The middle of each one from its centre of gravity, with an honest error:
-   30 Hz for a strong line, some 100 Hz for a weak burst at 9600 baud.
+   30 Hz for a strong line, some 100 Hz for a weak burst at 9600 baud. Two lines at
+   the same time may be the two tones of slow data: their middle counts as well.
 
 One look is [seconds, Hz from the recording's middle, its error in Hz, dB over the
 noise in its own width, width in Hz]. numpy only; memory follows the length of the
@@ -47,6 +48,9 @@ STEADY = 0.5  # a line in this part of all rows comes from the ground or the rad
 SMOOTH_HZ = 2500.0  # the noise is as smooth as this
 PICTURE = 1000, 640  # most columns (time) and rows (frequency)
 DARK, STEP_DB = 0.6, 0.1  # of the picture: black up to here, then one grey step each
+LINE_HZ = 550.0  # no wider: a carrier, Morse or one tone of slow data
+TONES_HZ = 800.0, 6000.0  # so far apart are two tones of one signal
+ALIKE_DB = 6.0
 HANN = 1.5  # bins that one bin's noise fills
 
 
@@ -243,8 +247,35 @@ def find(s: Spectrum, sure: float = SURE) -> list[list[float]]:
                 round(c["w"] * s.bin_hz),
             ]
         )
+    looks += _pairs(looks)
     looks.sort()
-    return looks
+    return looks[:MAX_LOOKS]
+
+
+def _pairs(looks: list[list[float]]) -> list[list[float]]:
+    """The middle between two lines that are there at the same time.
+
+    Slow data (1200 baud and less) often comes as two tones that stand apart, some
+    kHz, and stronger than what is between them. The frequency of the transmitter is
+    the middle; the tones alone would be two signals, each with a gap here and there."""
+    lines = sorted((p for p in looks if p[4] <= LINE_HZ), key=lambda p: p[0])
+    out = []
+    for i, a in enumerate(lines):
+        for b in lines[i + 1 :]:
+            if b[0] - a[0] > LOOK_S / 2:
+                break
+            apart = abs(b[1] - a[1])
+            if TONES_HZ[0] <= apart <= TONES_HZ[1] and abs(a[3] - b[3]) <= ALIKE_DB:
+                out.append(
+                    [
+                        round((a[0] + b[0]) / 2, 2),
+                        round((a[1] + b[1]) / 2, 1),
+                        round(math.hypot(a[2], b[2]) / 2 + 0.03 * apart, 1),
+                        max(a[3], b[3]),
+                        round(apart + LINE_HZ),
+                    ]
+                )
+    return out
 
 
 # -- the picture --------------------------------------------------------------------

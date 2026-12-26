@@ -790,7 +790,7 @@ def make_extension(args, config, manager):
                     "schedules": self._schedules(),
                     "active": self.worker.active,
                     "passes": [_brief(n) for n in notes],
-                    "radios": satdoppler.across(notes),
+                    "radios": [satdoppler.radio_words(r) for r in satdoppler.across(notes)],
                 }
 
             @app.get("/api/satpictures/{rid}/doppler")
