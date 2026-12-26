@@ -18,6 +18,7 @@ checks from observations on a named radio and clock.
 | P1 · Images | Start the [Raspberry Pi images](raspberry-pi.md) on a [real Pi 3 and 4](https://github.com/fantuznet/SDR-revival/issues/324). So far they have booted on an emulated Pi 3 only. |
 | P1 · Windows | Receive aircraft, ships and APRS, and try the Airspy, HackRF and bladeRF on [a real Windows PC](https://github.com/fantuznet/SDR-revival/issues/336). One RTL-SDR has been through the setup, sensors and FM. |
 | P1 · Transmit | Run the first [beacon](transmit.md#repeat-it-a-beacon) into a [dummy load](https://github.com/fantuznet/SDR-revival/issues/340), with a second radio that listens. |
+| P1 · Rules by country | Confirm the [open points in the country files](https://github.com/fantuznet/SDR-revival/issues/371), and let a GPS position in another country [stop the transmitter](https://github.com/fantuznet/SDR-revival/issues/372). Try a [receive region](https://github.com/fantuznet/SDR-revival/issues/373) on the air. |
 | P1 · bladeRF reception | Keep the [DC offset off the signal](https://github.com/fantuznet/SDR-revival/issues/268) in OpenWebRX+ bands and recordings, checked on the radio. |
 | P1 · Reliability | Keep the kiosk responsive during a catalogue scan. Cover both worker expiry and delayed responses within the TDOA deadline. |
 | P2 · DMR | Check [the channel scan and the live monitor](dmr.md) on a [known repeater](https://github.com/fantuznet/sdr-revival/issues/235) with the box's own radios. An idle repeater passed on 2026-12-24, recorded and live. A call is still open. |
@@ -52,7 +53,8 @@ checks that remain need field evidence.
 
 ## Baseline in v0.24.0
 
-[SDR box v0.24.0](releases/v0.24.0.md) shows several boxes on one
+[SDR box v0.24.0](releases/v0.24.0.md) holds transmissions to the
+[rules of eight countries](countries.md), shows several boxes on one
 [Fleet page](fleet.md), divides [DMR and TETRA networks](network-watch.md)
 between several radios and adds a [setup program for Windows](windows.md). An
 Airspy uses all its gain stages, checked on an R2 on 2026-12-26. Everything
@@ -157,8 +159,7 @@ dependency updates proceed independently through the same CI gates.
   ([#172](https://github.com/fantuznet/SDR-revival/issues/172)).
 - Guard the planned channel and oscillator before opening the transmitter
   ([#157](https://github.com/fantuznet/SDR-revival/issues/157)). Reject
-  malformed band definitions. Country-specific checks remain separate
-  until the applicable allocations have been verified
+  malformed band definitions and bands outside the licence
   ([#158](https://github.com/fantuznet/SDR-revival/issues/158)).
 
 For field verification, test an upgrade from v0.16.0 with saved settings
@@ -272,12 +273,13 @@ for any restore test.
   (up to 10 minutes). Revisit live additions when an upstream interface
   supports them.
 - **Several boxes.** The [Fleet page](fleet.md) shows the PC and its nodes
-  together. It needs a check with [real Pis](https://github.com/fantuznet/SDR-revival/issues/349);
-  the map, the message log and nodes without a VPN
+  together, and the traffic map what the others hear. It needs a check with
+  [real Pis](https://github.com/fantuznet/SDR-revival/issues/349); one message
+  log for all boxes and nodes without a VPN
   [come later](https://github.com/fantuznet/SDR-revival/issues/351).
-- **Transmit safety.** Country-specific allocation checks and conducted
-  band-edge measurements take priority over automation. A reviewed
-  country table and measured emissions are separate requirements.
+- **Transmit safety.** Conducted band-edge measurements take priority over
+  more automation. The [country tables](countries.md) say what is allowed;
+  measured emissions are a separate requirement.
 
 Future proposals in [Ideas from the community](ideas.md) need explicit
 resource limits and a simulated or recorded test case.
