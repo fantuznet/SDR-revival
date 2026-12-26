@@ -506,6 +506,20 @@ def test_explore_tries_a_neighbour_then_keeps_the_better(box, monkeypatch):
     assert any("kept" in n for n in notes) and restarted == ["ism", "ism"]
 
 
+def test_a_trial_restarts_the_running_station_but_never_a_recording(api):
+    m, ext = api.manager, api.ext
+    first = m.start_station("adsb")
+    ext._restart("adsb")
+    second = m.supervisor.get("adsb")
+    assert second is not first and first.state == "stopped" and second.state != "stopped"
+    quick = m.start_quick(replace(m.config.stations["ism"], name="ism@nesdr"))
+    ext._restart("ism@nesdr")
+    assert m.supervisor.get("ism@nesdr") is not quick
+    recording = m.start_station("meteor-iq")
+    ext._restart("meteor-iq")
+    assert m.supervisor.get("meteor-iq") is recording
+
+
 def test_observe_never_restarts(box, monkeypatch):
     m, ext = box
     gainstore.save_tune(ext.store, "rtlsdr:00000001", "rtlsdr", "ism433", RESULT, "quick", now=0.0)

@@ -683,11 +683,11 @@ class Gain(Extension):
 
     def _restart(self, station: str) -> None:
         m = self.manager
+        st = m.station(station)
+        if st is None or st.run == "recorder" or st.extra.get("command") == "record":
+            return  # a recording is not cut in two: the next one has the new gain
         try:
-            if station in m.config.stations:
-                m.start_station(station)
-            elif station in m.quick:
-                m.start_quick(m.quick[station])
+            m.restart_station(station)
         except Exception as exc:  # the station keeps its old setting
             m.feed.append(
                 {"station": "sdrbox", "received": time.time(), "data": {"error": str(exc)}}
