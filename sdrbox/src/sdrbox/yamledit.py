@@ -210,7 +210,7 @@ class _Editor:
             if k in new:
                 edits += self.value(*nodes[k], old[k], new[k], top)
         for k in gone:
-            edits += self.without(node, list(nodes).index(k))
+            edits += self.without(node, list(nodes).index(k), top)
         if more:
             stay = [i for i, k in enumerate(nodes) if k not in gone]
             edits.append(self.added(node, more, top, stay[-1] if stay else -1))
@@ -247,7 +247,11 @@ class _Editor:
         rest = self.text[at : self.line_end(at)].strip()
         if rest and not rest.startswith("#"):  # an anchor or a tag
             raise _CannotEdit
-        edits = [(at, at, f" {flow(new)}")]
+        return [(at, at, f" {flow(new)}"), *self.lines_of(node)]
+
+    def lines_of(self, node: yaml.CollectionNode) -> list[Edit]:
+        """Take out the entries of a block, and leave the comments between them."""
+        edits = []
         for part in node.value:
             first, last = part if isinstance(part, tuple) else (part, part)
             self.no_alias(first, last)
@@ -300,11 +304,15 @@ class _Editor:
         end = self.line_end(at)
         return "" if self.text[end - 1 : end] == "\n" else "\n"
 
-    def without(self, node: yaml.MappingNode, i: int) -> list[Edit]:
+    def without(self, node: yaml.MappingNode, i: int, top: bool) -> list[Edit]:
         key, value = node.value[i]
         self.no_alias(key, value)
         start, end = key.start_mark.index, self.end(value)
         if not node.flow_style:
+            block = isinstance(value, yaml.CollectionNode) and value.value and not value.flow_style
+            if top and self.by_item and block:  # a section may have entries commented out
+                name = self.line_start(start), self.line_end(self.colon(key)), ""
+                return [name, *self.lines_of(value)]
             return [(self.line_start(start), self.line_end(end), "")]
         last = i + 1 == len(node.value)
         before = self.end(node.value[i - 1][1]) if last else start

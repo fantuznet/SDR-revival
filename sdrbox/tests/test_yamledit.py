@@ -192,6 +192,13 @@ def test_an_entry_of_a_list_with_another_value():
     assert out == text.replace("name: a", "name: c")
 
 
+def test_a_section_goes_without_what_is_commented_out_in_it():
+    """`sdrbox fleet leave` takes the section away with its last box."""
+    text = "a: 1\nremotes:\n  # pi4: {host: pi4.local}\n  attic:\n    host: h  # up\n# end\nb: 2\n"
+    out = change(text, lambda d: d.pop("remotes"))
+    assert out == "a: 1\n  # pi4: {host: pi4.local}\n# end\nb: 2\n"
+
+
 def test_a_byte_order_mark_stays_in_front():
     text = "\ufeffa: 1  # one\nb: 2\n"
     assert change(text, lambda d: d.pop("a")) == "\ufeffb: 2\n"
