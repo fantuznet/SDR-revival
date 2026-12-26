@@ -255,7 +255,8 @@ def find_json(station: str, data_dir: Path) -> Path:
     return data_dir / "decoded" / station / "aircraft.json"
 
 
-def cmd_compare(args, conf: cfg.Config, out) -> int:
+def _sources(args, conf: cfg.Config, out) -> dict[str, Path] | int:
+    """The aircraft.json files to look at, or an exit code."""
     from .commands import Settings
 
     data_dir = Path(args.data_dir) if args.data_dir else Settings().data_dir
@@ -272,9 +273,56 @@ def cmd_compare(args, conf: cfg.Config, out) -> int:
     if not sources:
         out.write("no ADS-B stations in the stations file (or give --source NAME=PATH)\n")
         return 1
-    missing = [f"{n} ({p})" for n, p in sources.items() if not p.exists()]
-    for m in missing:
-        out.write(f"warning: no aircraft.json yet for {m}: is the station running?\n")
+    for name, path in sources.items():
+        if not path.exists():
+            out.write(
+                f"warning: no aircraft.json yet for {name} ({path}): is the station running?\n"
+            )
+    return sources
+
+
+def cmd_online(args, conf: cfg.Config, out) -> int:
+    from . import adsbonline
+
+    sources = _sources(args, conf, out)
+    if isinstance(sources, int):
+        return sources
+    if not any(p.exists() for p in sources.values()):
+        return 1
+    place = location_of(conf.sections)
+    if place is None:
+        out.write("error: no `location:` in the stations file; set it there or on the RF map\n")
+        return 1
+    seconds = 60.0 if args.seconds is None else float(args.seconds)
+    if not args.json:
+        out.write(
+            f"Asking {adsbonline.SERVICE} every {adsbonline.ASK_S:g} s for {seconds:g} s about "
+            f"the air around {place[0]:.1f}, {place[1]:.1f}\n"
+        )
+    comparison = adsbonline.Comparison(place)
+    try:
+        adsbonline.watch(
+            comparison,
+            lambda: [read_json(p) for p in sources.values()],
+            seconds,
+            lambda text: print(f"warning: {text}", file=sys.stderr),
+        )
+    except ValueError as exc:
+        out.write(f"error: {exc}\n")
+        return 1
+    except KeyboardInterrupt:  # what was compared until then still counts
+        pass
+    report = comparison.report()
+    out.write(json.dumps(report, indent=1) + "\n" if args.json else adsbonline.table(report))
+    return 0
+
+
+def cmd_compare(args, conf: cfg.Config, out) -> int:
+    sources = _sources(args, conf, out)
+    if isinstance(sources, int):
+        return sources
+    missing = [p for p in sources.values() if not p.exists()]
+    args.seconds = 60.0 if args.seconds is None else args.seconds
     window = max(float(args.seconds), 60.0)
     comp = Comparison(location_of(conf.sections), window=window)
     end = time.time() + float(args.seconds)
@@ -300,6 +348,8 @@ def cmd_adsb(args, out) -> int:
         conf = cfg.load(args.config)
         if args.action == "compare":
             return cmd_compare(args, conf, out)
+        if args.action == "online":
+            return cmd_online(args, conf, out)
         text, problems = render(conf, args.tz or timezone())
     except cfg.ConfigError as exc:
         out.write(f"error: {exc}\n")
@@ -327,19 +377,23 @@ def cmd_adsb(args, out) -> int:
 
 def add_commands(sub) -> None:
     p = sub.add_parser("adsb", help="ADS-B map settings, and how the ADS-B receivers compare")
-    p.add_argument("action", nargs="?", choices=("check", "env", "compare"), default="check")
+    p.add_argument(
+        "action", nargs="?", choices=("check", "env", "compare", "online"), default="check"
+    )
     p.add_argument("--write", metavar="FILE", help="with env: write the .env file here")
     p.add_argument("--tz", help="time zone for the map (default: the box's)")
     p.add_argument(
-        "--seconds", type=float, default=60.0, help="with compare: how long to watch (default 60)"
+        "--seconds", type=float, help="with compare and online: how long to watch (default 60)"
     )
     p.add_argument("--interval", type=float, default=2.0, help=argparse_hidden())
-    p.add_argument("--json", action="store_true", help="with compare: the report as JSON")
+    p.add_argument(
+        "--json", action="store_true", help="with compare and online: the report as JSON"
+    )
     p.add_argument(
         "--source",
         action="append",
         metavar="NAME=PATH",
-        help="with compare: an aircraft.json (or its folder) to compare instead of the "
+        help="with compare and online: an aircraft.json (or its folder) to compare instead of the "
         "stations, e.g. another box's; repeat for each",
     )
     p.add_argument("--data-dir", help=argparse_hidden())
