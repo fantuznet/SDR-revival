@@ -279,7 +279,7 @@ tests:
     note: It only receives, and one check takes about half a minute.
     with: [rtlsdr, airspy, hackrf]
     page: system
-    panel: p-checkup
+    panel: p-station-check-up
     doc: checkup.md
     checks:
       - {id: stick, line: "sdrbox checkup <stick>", with: [rtlsdr], text: "A check at 1090 MHz runs through on an RTL-SDR, and two checks one after the other give the same noise within about 1 dB."}

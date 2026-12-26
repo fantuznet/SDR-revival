@@ -4,7 +4,6 @@
 (() => {
   const {esc, api} = sdrbox;
   const box = document.createElement("div");
-  box.id = "p-checkup";
   box.innerHTML = `<h2>Station check-up <span class="sub">noise, carriers that never stop, and what to do</span></h2>
     <div class="card">
       <div class="muted small">Listens for about 20 seconds with one radio. Check again after you changed one

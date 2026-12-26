@@ -13,7 +13,7 @@ from test_dashboard import expect, go, log_in, page, server  # noqa: E402, F401
 def test_a_check_from_the_choice_to_the_advice(page):  # noqa: F811
     log_in(page)
     go(page, "system")
-    box = page.locator("#p-checkup")
+    box = page.locator("#p-station-check-up")
     box.scroll_into_view_if_needed()
     expect(box.locator("#cu-radio option").first).to_be_attached(timeout=15000)
     expect(box.locator("#cu-results")).to_contain_text("No check so far")
@@ -71,7 +71,7 @@ def test_what_the_box_answers_is_only_text(page):  # noqa: F811
 
     page.route("**/api/checkup", answer)
     go(page, "system")
-    box = page.locator("#p-checkup")
+    box = page.locator("#p-station-check-up")
     box.scroll_into_view_if_needed()
     expect(box.locator("#cu-results")).to_contain_text(bad, timeout=15000)
     expect(box.locator("#cu-coverage")).to_contain_text(bad)
