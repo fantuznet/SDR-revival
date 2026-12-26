@@ -18,7 +18,7 @@ from collections import deque
 from collections.abc import Callable
 from dataclasses import dataclass, field
 
-from . import flowhealth, oscompat, stationlimits, wintree
+from . import flowhealth, oscompat, stationlimits, streamloss, wintree
 from .leases import DeviceBusy, Lease, LeaseManager
 from .processio import (
     MAX_LINE_BYTES,
@@ -145,6 +145,8 @@ class Supervisor:
         self.backoff = backoff
         self.on_message = on_message
         self.on_line: Callable[[Job, str], None] | None = None  # lines that are not JSON
+        # Overflows the job's radio reported (streamloss.py), as they come.
+        self.on_lost: Callable[[Job, int], None] | None = None
         self._jobs: dict[str, Job] = {}
         self._procs: dict[str, subprocess.Popen] = {}
         self._stops: dict[str, threading.Event] = {}
@@ -400,8 +402,12 @@ class Supervisor:
                 output_error = False
                 try:
                     for line in bounded_output_lines(
-                        proc.stdout, on_poll=progress.check if progress else None
+                        proc.stdout,
+                        on_poll=progress.check if progress else None,
+                        marks=streamloss.MARK_BYTES,
                     ):
+                        if (line := self._without_marks(job, line)) is None:
+                            continue
                         if progress and progress.heartbeat(line):
                             continue
                         self._line(job, line)
@@ -507,6 +513,20 @@ class Supervisor:
         self.leases.release(job.device, job.name, job.lease)
         if notify is not None:
             notify(job)
+
+    def _without_marks(self, job: Job, line: str) -> str | None:
+        """Count the overflow marks a radio's driver left in front of a line;
+        the rest of it, None when nothing else is there."""
+        lost, rest = streamloss.split(line)
+        if not lost:
+            return line
+        if self.on_lost:
+            self.on_lost(job, lost)
+        if rest:
+            return rest
+        if not job.log or not streamloss.split(job.log[-1])[0]:
+            job.log.append(line)  # once: a long run would push everything else out
+        return None
 
     def _line(self, job: Job, line: str) -> None:
         if len(line) > MAX_LOG_LINE_CHARS:

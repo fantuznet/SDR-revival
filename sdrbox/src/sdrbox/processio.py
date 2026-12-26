@@ -124,6 +124,7 @@ def bounded_output_lines(
     chunk_size: int = READ_CHUNK,
     *,
     on_poll: Callable[[], None] | None = None,
+    marks: bytes = b"",
 ) -> Iterator[str]:
     """Yield newline-stripped UTF-8 lines without an unbounded ``readline``.
 
@@ -131,6 +132,8 @@ def bounded_output_lines(
     helper usable with small test doubles and third-party ``Popen`` wrappers.
     A final unterminated line is yielded; invalid UTF-8 is replaced.
     With on_poll the owner can check a deadline even on an idle pipe.
+    With marks (streamloss.py) a line that holds nothing but these bytes, an
+    "O" among them, is passed on once the pipe is empty: nobody ever ends it.
     """
     if maximum < 0 or chunk_size <= 0:
         raise ValueError("output limits must be positive")
@@ -168,6 +171,9 @@ def bounded_output_lines(
             yield decoded(pending)
             pending.clear()
             start = newline + 1
+        if marks and len(chunk) < chunk_size and b"O" in pending and not pending.strip(marks):
+            yield decoded(pending)
+            pending.clear()
     if pending:
         yield decoded(pending)
 

@@ -36,6 +36,7 @@ class Manager:
         self.supervisor = supervisor or Supervisor(self.leases)
         self.supervisor.on_message = self._on_message
         self.supervisor.on_line = self._on_line
+        self.supervisor.on_lost = self._on_lost
         self.feed: deque = deque(maxlen=1000)
         # Functions (station, received, data) -> dict that describe a decode
         # for the live feed (tracks.py: kind, sender, level, n-th time heard).
@@ -72,6 +73,7 @@ class Manager:
     # "started"  (station: str, job: Job)
     # "stopped"  (station: str)
     # "line"     (station: str, received: float, line: str)  non-JSON output
+    # "lost"     (station: str, count: int)  overflows of its radio (streamloss.py)
     # "reloaded" (config: Config)  the stations file changed (reload())
     # "health"   (results: list[dict])  after each health check (web.py)
     # "gains"    (device: str)  a band's gain was pinned, tuned or forgotten (gain.py)
@@ -500,6 +502,9 @@ class Manager:
     def _on_line(self, job: Job, line: str) -> None:
         if self._listeners.get("line"):
             self.emit("line", station=job.name, received=time.time(), line=line)
+
+    def _on_lost(self, job: Job, count: int) -> None:
+        self.emit("lost", station=job.name, count=count)
 
     def snapshot(self) -> dict:
         jobs = self.supervisor.jobs()
