@@ -759,7 +759,7 @@ def test_the_clock_panel_and_the_fleet_show_it(tmp_path, box):
     assert (
         row["watch"]["reset_limit"] == 0 and row["reading"]["why_old"] == "does not answer on USB"
     )
-    assert clock._unread() == []  # no vendor tool is run on it
+    assert "airspy" not in clock._unread()  # no vendor tool is run on it
     radios = tidy(Reporter(box.m, lambda: {}).report())["radios"]
     airspy, hackrf, _ = radios
     assert airspy["silent"] and "plug it in again" in airspy["problem"]

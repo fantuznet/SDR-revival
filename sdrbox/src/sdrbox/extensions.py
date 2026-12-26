@@ -95,6 +95,8 @@ FEATURES: list[str] = [
     "sdrbox.capabilities",
     "sdrbox.components",
     "sdrbox.system",
+    # after survey and adsb: names the directions that they found empty
+    "sdrbox.checkup",
     # reads what the others have kept, so that it can say what was done already
     "sdrbox.guide",
 ]
