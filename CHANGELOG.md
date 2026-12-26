@@ -565,6 +565,10 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 ### Fixed
 
+- **A stopped DMR, TETRA or experiment job leaves no samples behind.** Its last block, 20 to
+  150 MB, stayed in the temporary folder at every stop. On Debian 13 that folder is memory,
+  and old files leave it after 10 days or at a restart. The job now removes the block and
+  closes the radio before it ends ([#403](https://github.com/fantuznet/SDR-revival/issues/403)).
 - The live spectrum read past every overflow without a word and put the samples on both
   sides of a gap into one FFT ([#363](https://github.com/fantuznet/SDR-revival/issues/363)).
 - A radio's overflow marks (`O`) hid what a station printed next: a decode was lost, a

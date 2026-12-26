@@ -392,7 +392,8 @@ def slow(tmp_path):
         "SDRBOX_LOG_DIR": str(tmp_path),
         "MIN_FREE_GB": "0",
     }
-    cmd = [str(SCRIPT), "airspy", "137.9M", "2.5M", "900", "17", "meteor-m2-4"]
+    # Not 900 s, a whole pass: the script refuses that with less than 10 GB free in /tmp.
+    cmd = [str(SCRIPT), "airspy", "137.9M", "2.5M", "60", "17", "meteor-m2-4"]
     return fake, lambda **kw: subprocess.Popen(cmd, env=env, stdout=subprocess.DEVNULL, **kw)
 
 
