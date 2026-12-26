@@ -143,6 +143,15 @@ location: {lat: 47.37, lon: 8.54, alt: 410}
 #   beast_in: 30004      Beast input for feeders elsewhere (a Pi, another box)
 #   window: 900          seconds the receiver comparison looks back
 
+# DMR and TETRA networks heard by several radios together (docs/network-watch.md):
+# some stay on the control channels, the others visit and search. The dashboard's
+# Decoders page starts it too. `sdrbox netwatch bands` lists the bands.
+# netwatch:
+#   radios: [nesdr, hackrf]
+#   bands: [tetra-420, dmr-70cm]
+#   dwell: 10            seconds per slice
+#   autostart: false     true starts it with the box
+
 # Orbital elements for satellite schedules (needs: pip install 'sdrbox[sat]').
 # By default they are fetched from CelesTrak (OMM JSON) and cached for 12 h;
 # set tle_file to use a local TLE or OMM JSON file instead (offline boxes).

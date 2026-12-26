@@ -4,8 +4,8 @@ The receiver finds the slot grid from the training sequences, reads every
 synchronisation burst's BSCH (network identity, no key needed), then uses
 that identity to descramble the rest: SYSINFO, the access-assignment field
 of every slot (control or traffic), the header of each signalling PDU
-(clear or encrypted) and the neighbour cells the network announces to
-everybody (mle.py). Traffic slots are counted and skipped; nothing of a
+(clear or encrypted), the neighbour cells the network announces to
+everybody and the carriers it sends radios to (mle.py). Traffic slots are counted and skipped; nothing of a
 call's content is decoded, and MAC addresses are never read out.
 
 Budgets: at most MAX_SECONDS of a recording are read, in chunks of
@@ -247,7 +247,7 @@ def _signalling(acc: _Slots, keys: list[int], seed: int, report: dict) -> None:
         classes = Counter(json.dumps(sec) for s in sysinfos if (sec := s.security()))
         cell["security"] = json.loads(classes.most_common(1)[0][0]) if classes else None
     report["cell"] = cell
-    report["neighbours"] = _neighbours(read, sysinfos, report["network"])
+    report["neighbours"], report["granted"] = _layout(read, sysinfos, report["network"])
     clear = enc_modes.get(0, 0)
     encrypted = sum(v for m, v in enc_modes.items() if m)
     report["signalling"] = {
@@ -263,8 +263,9 @@ def _signalling(acc: _Slots, keys: list[int], seed: int, report: dict) -> None:
     report["encryption"] = _classify(cell, clear, encrypted)
 
 
-def _neighbours(read: list, sysinfos: list[mac.SysInfo], network: dict) -> list[dict]:
-    """The neighbour cells the network announced, the newest word of each."""
+def _layout(read: list, sysinfos: list[mac.SysInfo], network: dict) -> tuple[list, list]:
+    """The neighbour cells the network announced, the newest word of each, and the
+    carriers the cell sent radios to, with how often."""
     found: dict[tuple, dict] = {}
     messages = mle.Assembler()
     ident = (network["mcc"], network["mnc"])
@@ -273,7 +274,14 @@ def _neighbours(read: list, sysinfos: list[mac.SysInfo], network: dict) -> list[
             for n in message.neighbours:
                 row = n.describe(sysinfos[0] if sysinfos else None, ident)
                 found[row["network"], n.cell_id, n.main_carrier] = row
-    return sorted(found.values(), key=lambda r: (r["main_carrier_hz"] or 0, r["cell_id"]))
+    near = sorted(found.values(), key=lambda r: (r["main_carrier_hz"] or 0, r["cell_id"]))
+    sent: Counter = Counter()
+    for (carrier, band, offset), times in messages.granted.items():
+        if band is None and sysinfos:
+            band, offset = sysinfos[0].band, sysinfos[0].offset
+        if band is not None:
+            sent[mac.downlink_hz(band, carrier, offset)] += times
+    return near, [{"carrier_hz": hz, "times": n} for hz, n in sorted(sent.items())]
 
 
 def decode_recording(meta_path, offset_hz: float | None = None, search_hz: float = 12_000.0):

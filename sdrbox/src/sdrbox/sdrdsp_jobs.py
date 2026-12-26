@@ -13,6 +13,10 @@
             The text ones (aprs, ism-census, pmr446, spectrum-watch,
             coax-light) get their decoder pipe or power sweep from sdrdsp;
             span: LOW:HIGH moves a sweep)
+    netwatch: {device: hackrf, run: sdrdsp, command: netwatch,
+             slices: [tetra:420M, dmr:438.8M], search: [tetra:427M], dwell: 10}
+            (`sdrdsp netwatch`: DMR and TETRA networks on several band slices;
+            the dashboard's "Networks across radios" panel plans them)
 
 `source: file:<path>.sigmf-meta` replaces the radio with a recording (replay
 and tests); a relative path is taken from the data directory.
@@ -31,7 +35,7 @@ from dataclasses import replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from . import biastee, edgeiq, shared
+from . import biastee, edgeiq, netplan, shared
 from .units import parse_hz
 
 if TYPE_CHECKING:  # pragma: no cover
@@ -39,7 +43,7 @@ if TYPE_CHECKING:  # pragma: no cover
     from .config import DeviceSpec, Station
     from .inventory import Device
 
-COMMANDS = ("rx", "record", "multi", "hunt", "invent", "edge-iq")
+COMMANDS = ("rx", "record", "multi", "hunt", "invent", "netwatch", "edge-iq")
 # Inventions that run on live IQ from a radio, with their default frequency
 # (None: the station gives freq), analysis rate and block length. The same
 # table as sdrdsp/inventions/live.py LIVE (kind "iq"); a test keeps them equal.
@@ -169,6 +173,12 @@ def validate(raw: dict[str, Any]) -> None:
             raise ValueError(f"sdrdsp hunt band must be one of {', '.join(HUNT_BANDS)}")
         if raw.get("threshold") is not None:
             float(raw["threshold"])
+    if command == "netwatch":
+        netplan.check_station(raw)
+        if source is not None:
+            raise ValueError("sdrdsp netwatch needs a radio: a recording has one slice only")
+        if raw.get("freq") is not None:
+            raise ValueError("sdrdsp netwatch takes slices: [tetra:420M], not freq")
     if command == "invent":
         name = str(raw.get("name", ""))
         if name in INVENT_NO_RADIO:
@@ -305,6 +315,8 @@ def build(st: Station, dev: Device, spec: DeviceSpec, s: Settings) -> list[str]:
         return assert_receive_only(_hunt_argv(prefix, target, st, spec, s))
     if command == "invent":
         return assert_receive_only(_invent_argv(prefix, target, st, spec))
+    if command == "netwatch":
+        return assert_receive_only(_netwatch_argv(prefix, target, st, spec, dev.driver))
     argv = [*prefix, command, target, str(st.freq)]
     if command == "rx":
         argv.append(x["mode"])
@@ -389,6 +401,17 @@ def _invent_argv(prefix: list[str], target: str, st: Station, spec: DeviceSpec) 
     return argv
 
 
+def _netwatch_argv(
+    prefix: list[str], target: str, st: Station, spec: DeviceSpec, driver: str
+) -> list[str]:
+    argv = [*prefix, "netwatch", target, "--leased"]
+    for key, flag in (("slices", "--slice"), ("search", "--search")):
+        for s in netplan.parse_slices(key, st.extra.get(key)):
+            argv += [flag, str(s)]
+    argv += ["--dwell", f"{netplan.parse_dwell(st.extra.get('dwell')):g}"]
+    return argv + hardware_flags(st, spec, driver)
+
+
 def assert_receive_only(argv: Iterable[str]) -> list[str]:
     """Last check before a command runs: an sdrdsp receive job, nothing that sends."""
     argv = [str(a) for a in argv]
@@ -420,6 +443,9 @@ _DEMO = {
 def demo_code(st: Station, s: Settings) -> str:
     """Stand-in job for --simulate demo: sdrdsp-shaped JSON lines, no GNU Radio."""
     x = st.extra
+    if x.get("command") == "netwatch":
+        given = {**{k: x.get(k) for k in ("slices", "search", "dwell")}, "rate": st.rate}
+        return f"from sdrbox import netdemo; netdemo.run({st.device!r}, {given!r})"
     if x.get("command") == "invent":
         res = {"event": "invent", "name": x.get("name"), "freq": st.freq, "result": {"count": 1}}
         return (

@@ -37,7 +37,9 @@ READSB_MAKE=(RTLSDR=yes HACKRF=yes)
 SRC=/opt/sdr-box/src/readsb
 # airspy_adsb binaries for glibc >= 2.36, from wiedehopf/airspy-conf at a
 # fixed commit, each checked by sha256.
-AIRSPY_URL="https://raw.githubusercontent.com/wiedehopf/airspy-conf/7f07ea95311cceb7eb37cbaf965b65faae5551bd/bookworm"
+AIRSPY_REPO="https://github.com/wiedehopf/airspy-conf"
+AIRSPY_COMMIT="7f07ea95311cceb7eb37cbaf965b65faae5551bd"
+AIRSPY_URL="https://raw.githubusercontent.com/wiedehopf/airspy-conf/$AIRSPY_COMMIT/bookworm"
 declare -A AIRSPY_SHA
 while IFS='=' read -r arch sum; do AIRSPY_SHA[$arch]=$sum; done < <(decoder_pin airspy_adsb commit | tr ',' '\n')
 STATIONS="${SDRBOX_STATIONS:-/etc/sdrbox/stations.yaml}"
@@ -114,6 +116,15 @@ if [[ $airspy == auto ]]; then
   if lsusb 2>/dev/null | grep -i '1d50:60a1' >/dev/null; then airspy=1; else airspy=0; fi
 fi
 if [[ $airspy == 1 ]]; then
+  # FILE TARGET: from GitHub's file server, or from the repository itself when that
+  # server cannot be reached. The caller checks the sha256 either way.
+  airspy_fetch() {
+    curl -fsSL --retry 5 --retry-all-errors -o "$2" "$AIRSPY_URL/$1" && return 0
+    have git || return 1
+    git init -q "$2.git" \
+      && git -C "$2.git" fetch -q --depth 1 "$AIRSPY_REPO" "$AIRSPY_COMMIT" \
+      && git -C "$2.git" show "FETCH_HEAD:bookworm/$1" >"$2"
+  }
   info "airspy_adsb (ADS-B on an Airspy)"
   if ! arch=$(airspy_arch); then
     warn "No airspy_adsb build for $(uname -m); use an RTL-SDR for ADS-B"
@@ -123,7 +134,7 @@ if [[ $airspy == 1 ]]; then
   else
     have curl || { apt-get update -qq; install_each curl ca-certificates; }
     tmp=$(mktemp -d)
-    if curl -fsSL --retry 5 --retry-all-errors -o "$tmp/a.tgz" "$AIRSPY_URL/airspy_adsb-linux-$arch.tgz"; then
+    if airspy_fetch "airspy_adsb-linux-$arch.tgz" "$tmp/a.tgz"; then
       echo "${AIRSPY_SHA[$arch]}  $tmp/a.tgz" | sha256sum -c --quiet || die "airspy_adsb download does not match its checksum; not installing"
       tar xzf "$tmp/a.tgz" -C "$tmp" airspy_adsb
       install -m 0755 "$tmp/airspy_adsb" /usr/local/bin/airspy_adsb

@@ -8,13 +8,14 @@ import re
 import shutil
 import subprocess
 import sys
+from collections import Counter
 from pathlib import Path
 
 import numpy as np
 import pytest
 
 from sdrdsp import sigmf_io
-from sdrdsp.tetra import coding, mac, mle, receiver, scan, synth
+from sdrdsp.tetra import coding, mac, mle, phy, receiver, scan, synth
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -308,3 +309,15 @@ def test_osmo_tetra_reads_our_signal(tmp_path):
         seen = set(re.findall(r"TL-SDU\(MLE\): ([01]+) D-NWRK BROADCAST", out))
         want = [*mac.put(5, 3), *mle.Broadcast(neighbours=near).bits()]
         assert seen == {"".join(str(int(bit)) for bit in want)}
+    # The carriers a control channel hands out, and how often. The bits start with the
+    # synchronisation bursts of frame 18, because tetra-rx reads nothing before one.
+    handing = synth.Cell(dl_hz=420.1125e6, encrypted_share=0.3, assigns=(424.0125e6, 429.98125e6))
+    bits = synth.slot_bits(handing, 4.0, seed=9)[17 * 4 * phy.SLOT_BITS :]
+    bits.tofile(path)
+    out = subprocess.run(
+        [_tetra_rx(), str(path)], capture_output=True, text=True, timeout=120
+    ).stdout
+    theirs = Counter(int(hz) for hz in re.findall(r"ChanAlloc=Replace \(TN15/[^)]*/(\d+)Hz\)", out))
+    ours = receiver.decode_iq(synth.iq(bits, 144e3, 0, 30), 144e3)["granted"]
+    assert set(theirs) == {424_012_500, 429_981_250}
+    assert {g["carrier_hz"]: g["times"] for g in ours} == theirs
