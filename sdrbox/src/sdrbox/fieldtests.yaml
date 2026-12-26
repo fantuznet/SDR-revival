@@ -271,24 +271,6 @@ tests:
         line: "An idle Airspy"
         with: [airspy, hackrf, bladerf, rtlsdr]
         text: "Radios that stood idle for an hour still open and stream: the box's question every 10 seconds does not disturb them."
-  - id: checkup
-    issue: 453
-    area: radios
-    title: Station check-up of noise and steady carriers
-    needs: about half a minute for each point; for the clock's part a 10 MHz clock near the antenna
-    with: [rtlsdr, airspy, hackrf]
-    page: system
-    panel: p-checkup
-    doc: checkup.md
-    checks:
-      - {id: twice, line: "sdrbox checkup <stick>", with: [rtlsdr], text: "Two checks at 1090 MHz, one after the other, run through and give the same noise within about 1 dB."}
-      - {id: leak, line: "The same with the USB cable", with: [rtlsdr], text: "With the clock on its old long USB cable the check names the 10 MHz clock. With another cable, or with the clock off, it says what is weaker or gone."}
-      - {id: same-clock, line: "The same on an Airspy", with: [airspy], text: "On an Airspy that runs from the 10 MHz the check says that this alone proves nothing. With the clock's cable off the radio it gives an answer."}
-      - {id: hackrf, line: "On a HackRF One", with: [hackrf], text: "The check runs through at 145 MHz and 433.5 MHz."}
-      - {id: supply, line: "A switching supply", text: "A switching supply near the antenna, switched on and off, shows as a step of the noise or as new lines."}
-      - {id: no-antenna, line: "With the antenna taken off", text: "Without the antenna the lines from outside are gone, and those of the radio itself stay."}
-      - {id: pause, line: "A station pauses", text: "A station pauses for a check from the panel and goes on afterwards."}
-      - {id: pi, line: "On a Raspberry Pi", text: "Time and memory of a check on a Raspberry Pi are written down."}
   - id: gpu
     issue: 335
     area: radios

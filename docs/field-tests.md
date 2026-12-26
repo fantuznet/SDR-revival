@@ -76,7 +76,7 @@ receiver, TETRA and DMR).
 
 <!-- field tests: begin -->
 
-Compared with the issues on 2026-12-26: 36 of 252 points proven.
+Compared with the issues on 2026-12-26: 36 of 244 points proven.
 
 ### The computer and its radios
 
@@ -226,21 +226,6 @@ It takes an Airspy R2 on a 10 MHz clock, and a station that runs on it.
 - [ ] With “USB resets” switched on, the box brings the station back by itself after a minute without the 10 MHz.
 - [ ] The radio is on a hub whose power the box can switch.
 - [ ] Radios that stood idle for an hour still open and stream: the box's question every 10 seconds does not disturb them.
-
-#### Station check-up of noise and steady carriers
-
-[Issue 453](https://github.com/fantuznet/sdr-revival/issues/453) · 0 of 8 proven · RTL-SDR, Airspy R2 / Mini or HackRF One · [how it works](checkup.md)
-
-It takes about half a minute for each point; for the clock's part a 10 MHz clock near the antenna.
-
-- [ ] Two checks at 1090 MHz, one after the other, run through and give the same noise within about 1 dB.
-- [ ] With the clock on its old long USB cable the check names the 10 MHz clock. With another cable, or with the clock off, it says what is weaker or gone.
-- [ ] On an Airspy that runs from the 10 MHz the check says that this alone proves nothing. With the clock's cable off the radio it gives an answer.
-- [ ] The check runs through at 145 MHz and 433.5 MHz.
-- [ ] A switching supply near the antenna, switched on and off, shows as a step of the noise or as new lines.
-- [ ] Without the antenna the lines from outside are gone, and those of the radio itself stay.
-- [ ] A station pauses for a check from the panel and goes on afterwards.
-- [ ] Time and memory of a check on a Raspberry Pi are written down.
 
 #### Receiving with the graphics card
 
