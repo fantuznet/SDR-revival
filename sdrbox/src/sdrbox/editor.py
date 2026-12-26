@@ -2,8 +2,9 @@
 
 Every change is checked like `sdrbox check` (and against the schedules that
 name stations) before anything is written. The old file is copied to a
-timestamped backup first. Comments in the file are not kept by a dashboard
-edit; the backup still has them.
+timestamped backup first. Only the changed values are written anew, so the
+comments and the layout of the file stay (yamledit.py); a file with YAML
+anchors or the like is written out whole, and then only the backup has them.
 
 Only `stations:` entries change (plus `location:` from the RF map and GPS
 panels, a measured `ppm:`, a device clock expectation or a box of the fleet in
@@ -30,6 +31,7 @@ from typing import Any
 import yaml
 
 from . import config as cfg
+from .yamledit import flow, revise
 
 NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,39}$")
 POLICY_KEYS = ("limits", "stall_timeout")
@@ -46,15 +48,11 @@ class Saved:
     backup: Path | None
 
 
-def _flow(value: Any) -> str:
-    return yaml.safe_dump(value, default_flow_style=True, sort_keys=False, width=10**6).strip()
-
-
-def render(data: dict[str, Any]) -> str:
-    """devices and stations one per line (as `sdrbox setup` writes them), the rest as YAML."""
+def render(data: dict[str, Any], by: str = "from the dashboard") -> str:
+    """The whole file anew: devices and stations one per line, the rest as YAML."""
     stamp = datetime.now().strftime("%Y-%m-%d %H:%M")
     lines = [
-        f"# sdrbox stations file, last changed from the dashboard on {stamp}.",
+        f"# sdrbox stations file, last changed {by} on {stamp}.",
         "# Check it with `sdrbox check`. The file before this change is in the backup",
         "# folder (comments are kept there, not here).",
         "",
@@ -64,46 +62,12 @@ def render(data: dict[str, Any]) -> str:
     for section in ("devices", "stations"):
         entries = data.get(section) or {}
         lines.append(f"{section}:")
-        lines += [f"  {(str(n) + ':').ljust(width)} {_flow(v)}" for n, v in entries.items()]
+        lines += [f"  {(str(n) + ':').ljust(width)} {flow(v)}" for n, v in entries.items()]
         lines.append("")
     rest = {k: v for k, v in data.items() if k not in ("devices", "stations")}
     if rest:
         lines.append(yaml.safe_dump(rest, sort_keys=False, width=100).rstrip())
     return "\n".join(lines).rstrip() + "\n"
-
-
-def _with_remote(text: str, name: str, entry: dict[str, Any] | None) -> str:
-    """`text` with one line under `remotes:` added, changed or removed. A guess
-    from the usual layout: the caller checks that it means the right thing."""
-    lines = text.rstrip().split("\n")
-    new = [] if entry is None else [f"  {_flow({name: entry})[1:-1]}"]
-    head = next((i for i, ln in enumerate(lines) if re.match(r"remotes:\s*(#.*)?$", ln)), None)
-    if head is None:
-        return "\n".join([*lines, "", "remotes:", *new]) + "\n"
-    end = next(
-        (i for i in range(head + 1, len(lines)) if re.match(r"[^\s#]", lines[i])), len(lines)
-    )
-    block = lines[head + 1 : end]
-    indent = next((m[0] for ln in block if (m := re.match(r" +(?=[^\s#])", ln))), "  ")
-    new = [indent + ln.strip() for ln in new]
-    key = rf"{indent}['\"]?{re.escape(name)}['\"]?:"
-    old = re.compile(rf"{key}\s*(\{{.*\}}|[^\s{{#]+)\s*(#.*)?$")
-    at = next((i for i, ln in enumerate(block) if old.match(ln)), None)
-    if at is None:
-        if any(re.match(key, ln) for ln in block):
-            return ""  # spread over several lines: not one to change by hand
-        block = [*new, *block]
-    else:
-        block[at : at + 1] = new
-    kept = lines[head : head + 1] if any(re.match(r" +[^\s#]", ln) for ln in block) else []
-    return "\n".join([*lines[:head], *kept, *block, *lines[end:]]) + "\n"
-
-
-def _means(text: str, data: dict[str, Any]) -> bool:
-    try:
-        return yaml.safe_load(text) == data
-    except yaml.YAMLError:
-        return False
 
 
 # Several extensions can edit the same file through separate StationsFile
@@ -254,8 +218,7 @@ class StationsFile:
     @_serialized
     def set_remote(self, name: str, entry: dict[str, Any] | None) -> Saved:
         """Add, change or (None) remove one box in `remotes:` (sdrbox fleet
-        join / leave). The rest of the file, comments included, stays as
-        written when that is possible."""
+        join / leave)."""
         data = self.raw()
         remotes = dict(data.get("remotes") or {})
         if entry is None and name not in remotes:
@@ -267,7 +230,7 @@ class StationsFile:
         data["remotes"] = remotes
         if not remotes:
             del data["remotes"]
-        return self._save(data, text=_with_remote(self.path.read_text(), name, entry))
+        return self._save(data)
 
     @_serialized
     def set_device_ppm(
@@ -327,10 +290,8 @@ class StationsFile:
         self,
         data: dict[str, Any],
         check: Callable[[cfg.Config], None] | None = None,
-        text: str | None = None,
     ) -> Saved:
-        """`text` is the new file as a small change to the old one; it is used
-        only when it means exactly `data`, else the file is written anew."""
+        """Write `data`: as a small change to the old text where that is possible."""
         conf = self._validate(data)
         if check is not None:
             try:
@@ -340,8 +301,7 @@ class StationsFile:
         reason = self.writable()
         if reason:
             raise EditError(reason)
-        if text is None or not _means(text, data):
-            text = render(data)
+        text = revise(self.path.read_text(), data) or render(data)
         # Written text must load back to the same config.
         if cfg.parse(yaml.safe_load(text)) != conf:
             raise EditError("internal error: the rewritten file does not match the change")

@@ -1102,8 +1102,10 @@ in the Stations panel and on its radio's card.
 - **Delete** asks once more on the button itself (**Delete?**) before it
   removes the station.
 - The old file is copied to the backup folder first
-  (`/var/lib/sdrbox/backups/stations.yaml.<time>.bak`). Comments in the file
-  are not kept by a dashboard edit; the backup has them.
+  (`/var/lib/sdrbox/backups/stations.yaml.<time>.bak`). Only the changed values
+  are written: comments and layout stay. When that is not possible, for
+  example because two stations share one YAML anchor, the file is written out
+  whole and only the backup has its comments.
 - Only the changed station restarts; the others keep running.
 - `args:` (extra command-line arguments) cannot be set from the page; edit
   the file for those. Existing `args` are kept.

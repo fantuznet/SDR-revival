@@ -845,8 +845,10 @@ def test_a_first_box_and_an_unusual_layout(stations):
     stations.set_remote("attic", {"host": "a"})
     assert stations.path.read_text() == "devices: {}  # none\n\nremotes:\n  attic: {host: a}\n"
     stations.path.write_text("remotes:\n  attic:\n    host: a\n  x: b\n# end\ndevices: {}\n")
-    stations.set_remote("attic", {"host": "c"})  # written anew: comments are in the backup
-    assert stations.raw()["remotes"] == {"attic": {"host": "c"}, "x": "b"}
+    stations.set_remote("attic", {"host": "c"})
+    assert stations.path.read_text() == (
+        "remotes:\n  attic:\n    host: c\n  x: b\n# end\ndevices: {}\n"
+    )
     stations.path.write_text("remotes: {x: b}\n")
     stations.set_remote("attic", {"host": "c"})
     assert stations.raw()["remotes"] == {"x": "b", "attic": {"host": "c"}}
