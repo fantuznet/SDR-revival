@@ -77,7 +77,7 @@ def cmd_devices(args, out) -> int:
 
 
 def cmd_check(args, out) -> int:
-    from . import regions, tdoa, tdoa_node
+    from . import regions, store, tdoa, tdoa_node
 
     try:
         conf = cfg.load(args.config)
@@ -85,7 +85,8 @@ def cmd_check(args, out) -> int:
         notes = regions.licence_notes(conf)
         tdoa.parse(conf.sections.get("tdoa"))
         tdoa_node.check(conf)
-    except cfg.ConfigError as exc:
+        store.check_limits(conf)
+    except ValueError as exc:
         out.write(f"error: {exc}\n")
         return 2
     extra = f", regions {' '.join(r.code for r in active)}" if active else ""

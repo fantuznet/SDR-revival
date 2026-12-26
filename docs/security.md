@@ -119,7 +119,7 @@ rerun the edge installer to apply the new policy.
   dashboard token. It opens a report and, if you allow it, start and stop of
   stations, [TDOA recordings](wireguard.md#3-sdrbox-on-the-node) and the
   [message log](fleet.md#one-message-log); nothing
-  else. The message log holds everything the box decoded in `retention_days`,
+  else. The message log holds everything the box still has of its decodes (`retention_days`, at most),
   so also pager and ACARS texts: whoever can log in on the main box can then read
   them there, and they are in its backups. A key made before that right existed
   does not have it. What comes from another box is treated as data: known fields,

@@ -36,7 +36,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from . import aprsparse, safejson
+from . import aprsparse, logroom, safejson
 from .extensions import Extension
 from .fileio import FileBoundaryError, read_json_object
 from .paths import native
@@ -72,6 +72,9 @@ BOX_TRIM_ROWS = 500  # deleted in one go, so that a decoder never waits long to 
 RESUME_BEFORE = 3600.0  # after a new or restored database: looked at again from this long before
 OUT_OF_ORDER = 600.0  # an aircraft is stored up to a minute late: no sign of another database
 MAX_FOLLOWED_DATA = 8 << 10  # longer details of a message are not handed to another box
+ROOM_SAMPLES = 200  # own messages looked at to tell how long they are
+DEAD_WORDS = "dead_words"  # in store_meta: deleted messages whose words are in the index
+DELETED_TO = "deleted_to"  # in store_meta: when the newest deleted own message came in
 MAX_EXAMINED = 5000  # rows looked at for one page, replayed recordings included
 OWN_COLUMNS = "m.id, m.ts, m.station, m.kind, m.ident, m.label, m.data, m.run_id, '' AS box"
 BOX_COLUMNS = "m.id, m.ts, m.station, m.kind, m.ident, m.label, m.data, NULL AS run_id, m.box"
@@ -672,6 +675,8 @@ class Store:
         """Delete messages received before the given epoch time, here or by another box."""
         with self._lock:
             self._db.execute("BEGIN")
+            newest = "SELECT max(ts) FROM messages WHERE ts < ?"
+            self._note_deleted(self._db.execute(newest, (older_than,)).fetchone()[0])
             if self.fts:
                 self._db.execute(
                     "DELETE FROM messages_fts WHERE rowid IN (SELECT id FROM messages WHERE ts < ?)",
@@ -685,6 +690,118 @@ class Store:
     def _counted(self, change: int) -> None:
         if self._count is not None:
             self._count = self._count[0], self._count[1] + change
+
+    # -- room for this box's own messages (logroom.py) ------------------------
+    def own_room(self) -> dict[str, Any]:
+        """What this box's own messages take in the file (`bytes`), how many there are
+        (`count`), when the oldest came in (`first`) and how many deleted ones the search
+        index still holds the words of (`dead`).
+
+        The file is measured, without the pages that deleted messages left free. The
+        messages of other boxes are in it too: it is shared out by the length of the
+        texts, which is counted for theirs and estimated from a sample of the own ones."""
+        count = self.count()
+        with self._reading() as db:
+            pages, free, page = (
+                db.execute(f"PRAGMA {name}").fetchone()[0]
+                for name in ("page_count", "freelist_count", "page_size")
+            )
+            low, high, first = db.execute(
+                "SELECT (SELECT min(id) FROM messages), (SELECT max(id) FROM messages),"
+                " (SELECT min(ts) FROM messages)"
+            ).fetchone()
+            size = (pages - free) * page
+            # Not counted by an older sdrbox: as many as it may be, so it is cleared once.
+            dead = int(self._meta(db, DEAD_WORDS) or count) if self.fts else 0
+            others = db.execute("SELECT sum(bytes) FROM box_log").fetchone()[0] or 0
+            if others > 0:
+                own = 0.0
+                if low is not None:
+                    spread = {low + (high - low) * k // ROOM_SAMPLES for k in range(ROOM_SAMPLES)}
+                    mean = db.execute(
+                        "SELECT avg(length(text) + length(data)) FROM messages"
+                        f" WHERE id IN ({','.join('?' * (len(spread) + 1))})",
+                        (*spread, high),
+                    ).fetchone()[0]
+                    own = count * (mean + BOX_ROW_BYTES)
+                size = int(size * own / (own + others))
+        return {"bytes": size, "count": count, "first": first, "dead": dead}
+
+    def drop_oldest(self, rows: int, before: float | None = None) -> int:
+        """Delete this box's oldest messages in one go, at most `rows` of them, and none
+        received at `before` or later. The last one stored stays: SQLite would give its number
+        to the next one, and whoever follows the log goes by the numbers."""
+        with self._lock:
+            self._db.execute("BEGIN IMMEDIATE")
+            try:
+                oldest = self._db.execute(
+                    "SELECT id, ts FROM messages WHERE ts < ? AND id < (SELECT max(id) FROM messages)"
+                    " ORDER BY ts, id LIMIT ?",
+                    (math.inf if before is None else before, rows),
+                ).fetchall()
+                ids = [(r["id"],) for r in oldest]
+                self._note_deleted(oldest[-1]["ts"] if oldest else None)
+                if self.fts:
+                    self._db.executemany("DELETE FROM messages_fts WHERE rowid = ?", ids)
+                self._db.executemany("DELETE FROM messages WHERE id = ?", ids)
+                if (dead := self._meta(self._db, DEAD_WORDS)) is not None:
+                    self._set_meta(DEAD_WORDS, str(int(dead) + len(ids)))
+                self._db.execute("COMMIT")
+            except BaseException:
+                self._db.execute("ROLLBACK")
+                raise
+            self._counted(-len(ids))
+        return len(ids)
+
+    def tidy_search(self, pages: int, begin: bool = False) -> bool:
+        """One step of about `pages` pages in clearing the search index of the words of
+        deleted messages; False when there is nothing left to do. FTS5 only marks them as
+        deleted, and the index can grow to the size of the messages with them.
+        `begin` starts it, over the whole index."""
+        if not self.fts:
+            return False
+        with self._lock:
+            before = self._db.total_changes
+            self._db.execute("BEGIN IMMEDIATE")
+            try:
+                self._db.execute(
+                    "INSERT INTO messages_fts(messages_fts, rank) VALUES ('merge', ?)",
+                    (-pages if begin else pages,),
+                )
+                worked = self._db.total_changes - before >= 2  # as the FTS5 manual says
+                if begin:
+                    self._set_meta(DEAD_WORDS, "0")
+                self._db.execute("COMMIT")
+            except BaseException:
+                self._db.execute("ROLLBACK")
+                raise
+        return worked
+
+    def _note_deleted(self, newest: float | None) -> None:
+        """The own messages up to `newest` go now: a run from that time is not whole."""
+        if newest is not None and newest > self._deleted_to(self._db):
+            self._set_meta(DELETED_TO, repr(newest))
+
+    def _deleted_to(self, db) -> float:
+        """When the newest message that was deleted came in."""
+        kept = self._meta(db, DELETED_TO)
+        return float(kept) if kept else -math.inf
+
+    @staticmethod
+    def _meta(db, key: str) -> str | None:
+        found = db.execute("SELECT value FROM store_meta WHERE key = ?", (key,)).fetchone()
+        return found[0] if found else None
+
+    def meta(self, key: str) -> str | None:
+        with self._reading() as db:
+            return self._meta(db, key)
+
+    def set_meta(self, key: str, value: str) -> None:
+        with self._lock:
+            self._set_meta(key, value)
+
+    def _set_meta(self, key: str, value: str) -> None:
+        self._db.execute("INSERT OR REPLACE INTO store_meta VALUES (?, ?)", (key, value))
 
     # -- reading ---------------------------------------------------------
     @staticmethod
@@ -1068,7 +1185,16 @@ class Store:
                 (time.time(), *keep),
             ).rowcount
 
-    def _run_row(self, r: sqlite3.Row, counts: dict | None = None) -> dict:
+    def _run_row(
+        self, r: sqlite3.Row, counts: dict | None = None, deleted_to: float = -math.inf
+    ) -> dict:
+        """`deleted_to`: when decodes of this run were deleted already (for their age or
+        for room), the time up to which that is so. A run that is whole has None."""
+        left, stats = (counts or {}).get(r["id"], 0), json.loads(r["stats"] or "{}")
+        # A replay counted what it stored; for others only the time says it.
+        stored = stats.get("kinds") if r["kind"] == "replay" else None
+        known = stored is not None
+        whole = sum(stored.values()) <= left if known else r["started"] > deleted_to
         return {
             "id": r["id"],
             "kind": r["kind"],
@@ -1078,8 +1204,9 @@ class Store:
             "ended": r["ended"],
             "state": r["state"],
             "meta": json.loads(r["meta"]),
-            "stats": json.loads(r["stats"] or "{}"),
-            "messages": (counts or {}).get(r["id"], 0),
+            "stats": stats,
+            "messages": left,
+            "deleted_to": None if whole else max(deleted_to, r["started"]),
         }
 
     def runs(self, station: str | None = None, kind: str | None = None, limit: int = 100) -> list:
@@ -1106,7 +1233,8 @@ class Store:
                         ids,
                     ).fetchall()
                 )
-        return [self._run_row(r, counts) for r in rows]
+            deleted_to = self._deleted_to(db)
+        return [self._run_row(r, counts, deleted_to) for r in rows]
 
     def run(self, run_id: int) -> dict | None:
         with self._reading() as db:
@@ -1116,7 +1244,8 @@ class Store:
             n = db.execute("SELECT count(*) FROM messages WHERE run_id = ?", (run_id,)).fetchone()[
                 0
             ]
-        return self._run_row(r, {run_id: n})
+            deleted_to = self._deleted_to(db)
+        return self._run_row(r, {run_id: n}, deleted_to)
 
     def run_messages(self, run_id: int, limit: int = MAX_MATERIALIZED) -> list[dict]:
         with self._reading() as db:
@@ -1413,6 +1542,13 @@ def _boxes_max_mb(value: Any) -> float:
     return float(value)
 
 
+def check_limits(config: Any) -> None:
+    """Raises ValueError when a size limit of the `store:` section makes no sense."""
+    conf = _store_conf(config)
+    logroom.limit_bytes(conf.get("max_mb"))
+    _boxes_max_mb(conf.get("boxes_max_mb", MAX_BOX_BYTES / 1e6))
+
+
 def default_path(config: Any = None, explicit: str | None = None) -> Path:
     if explicit:
         return Path(explicit)
@@ -1449,8 +1585,10 @@ class StoreExtension(Extension):
         poll_interval: float = 5.0,
         aircraft_interval: float = 60.0,
         boxes_max_mb: float = MAX_BOX_BYTES / 1e6,
+        max_mb: float | None = None,
     ):
         self.store = store
+        self.room = logroom.LogRoom(store, logroom.limit_bytes(max_mb), retention_days)
         store.box_days = float(retention_days or 0)
         store.box_bytes = int(boxes_max_mb * 1e6)
         self.manager = manager
@@ -1460,6 +1598,7 @@ class StoreExtension(Extension):
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
         self._last_purge = 0.0
+        self._too_old_left = False  # the last purge had no time for all of them
         self.errors = 0
         self._parsers: OrderedDict[str, tuple[tuple, Any]] = OrderedDict()
         self._parser_lock = threading.Lock()
@@ -1476,6 +1615,10 @@ class StoreExtension(Extension):
         self.manager = manager
         # Shared with the capture workbench (runs live in the same database).
         manager.message_store = self.store
+        manager.message_room = self.room  # for the System page
+        checks = getattr(manager, "health_checks", None)
+        if checks is not None:
+            checks.append(self.room.health)
         self.poller.on_rows = self._aircraft_decoded
         manager.subscribe("message", self.on_message)
         manager.subscribe("line", self.on_line)
@@ -1538,14 +1681,21 @@ class StoreExtension(Extension):
         self.store.trim_boxes(200)  # the limit may be lower than it was
         if not self.retention_days:
             return 0
-        return self.store.purge(now - float(self.retention_days) * 86400)
+        before = now - float(self.retention_days) * 86400
+        # The own ones in small steps, the decoders store in between; and for a few
+        # seconds only, the next tick goes on.
+        n, all_of_them = self.room.clear(before)
+        self._too_old_left = not all_of_them
+        return n + (self.store.purge(before) if all_of_them else 0)
 
     def tick(self, now: float | None = None) -> None:
         now = time.time() if now is None else now
         try:
             self.poll_aircraft()
-            if now - self._last_purge >= 3600:
+            if now - self._last_purge >= 3600 or self._too_old_left:
                 self.purge(now)
+            else:
+                self.room.turn(now)
         except Exception:
             self.errors += 1
 
@@ -1654,6 +1804,7 @@ def make_extension(args, config, manager) -> StoreExtension | None:
         poll_interval=float(conf.get("poll_interval", 5)),
         aircraft_interval=float(conf.get("aircraft_interval", 60)),
         boxes_max_mb=_boxes_max_mb(conf.get("boxes_max_mb", MAX_BOX_BYTES / 1e6)),
+        max_mb=conf.get("max_mb"),
     )
 
 
@@ -1766,5 +1917,6 @@ def cmd_stats(args, out) -> int:
         for k, v in s["boxes"].items():
             rows.append([k, str(v["count"]), "", _fmt_ts(v["last"])])
     _table(rows, out)
+    out.write(f"{logroom.human(store.own_room()['bytes'])} in {store.path}\n")
     out.write(f"{s['total']} messages\n")
     return 0

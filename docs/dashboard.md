@@ -71,8 +71,9 @@ buttons under it.
 **System** shows the box itself, for the jobs that used to need a shell:
 
 - **Storage**: the data folder, whether the `SDRBOX-DATA` disk is mounted,
-  space used and free against the cleaner's goal, the last `sdrbox clean`
-  run and flash wear ([storage](storage-and-profiles.md)).
+  space used and free against the cleaner's goal, how much of [its
+  limit](../sdrbox/README.md#how-large-it-may-get) the message log takes, the last
+  `sdrbox clean` run and flash wear ([storage](storage-and-profiles.md)).
 - **Backups**: the archives in `--archive-dir` (default
   `/var/backups/sdrbox`, where the weekly timer writes them), with **Back up
   now**, **Verify** and **What restore would write** (a dry run that writes

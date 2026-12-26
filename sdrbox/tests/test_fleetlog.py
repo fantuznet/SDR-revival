@@ -797,6 +797,7 @@ def test_every_reader_of_the_store_sees_the_own_messages_only(mixed):
         "iter_csv", "boxes", "box_cursor",  # the two above are for the Fleet page and fleetlog.py
         "run", "runs", "run_messages", "start_run", "end_run", "close_dangling_runs",  # own runs
         "add", "add_many", "add_from_box", "trim_boxes", "purge", "close",
+        "own_room", "drop_oldest", "tidy_search", "meta", "set_meta",  # own messages (test_logroom.py)
     }  # fmt: skip
     assert {n: k["count"] for n, k in mixed.stats()["boxes"].items()} == {"attic": 42, "garden": 42}
 

@@ -184,7 +184,7 @@ describes what *this* box receives leaves them out:
 - All other boxes together may take 500 MB of the message database (`store: {boxes_max_mb:
   500}`, counted from the length of the messages). Above that the oldest messages
   of the box with the most are deleted, so a loud box never pushes out the others or
-  this box's own messages.
+  this box's own messages. Those have [their own limit](../sdrbox/README.md#how-large-it-may-get).
 - They go after `retention_days` like the own ones. **Stop keeping its messages** and
   `fleet leave` only end the copying.
 - A box that is paired again under another name counts as another box: its last week

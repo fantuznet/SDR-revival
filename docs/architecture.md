@@ -114,7 +114,8 @@ flowchart LR
    `ism`, `other`), ident and label in indexed columns, the full message as
    JSON, and an FTS5 index (LIKE when SQLite lacks FTS5). A poller reads
    readsb/dump1090 `aircraft.json` and stores new or changed aircraft. Old
-   rows go after `retention_days`. Messages of paired boxes (`fleetlog.py`) are in
+   rows go after `retention_days`, or earlier when they take more room than `max_mb`
+   (`logroom.py`). Messages of paired boxes (`fleetlog.py`) are in
    a second table, `box_messages`, with the name of the box; `box_log` holds how far
    each box's log was read. A query sees them only when it names a `box`, so no
    feature counts them as this box's reception. API: `/api/messages`, `/stats`,
