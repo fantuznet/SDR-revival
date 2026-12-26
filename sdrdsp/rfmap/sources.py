@@ -15,7 +15,7 @@ Sources and their terms:
     Official registers           transmitters and base stations of a country, from
                                  its regulator (rfmap.registers)
     OpenCelliD CSV export        mobile cells (CC BY-SA 4.0; download with your token)
-    Transmitter list CSV         name,lat,lon,freq_mhz,erp_kw,kind: your own list
+    Transmitter list CSV         name,lat,lon,freq_mhz,erp_kw,kind,station,pi: your own list
     WiGLE                        WiFi density only. Your own WiGLE export, or the
                                  API with your account (non-commercial). Only counts
                                  per map cell are kept: no MAC addresses, no names
@@ -35,6 +35,7 @@ import urllib.request
 from collections.abc import Callable
 from decimal import Decimal
 
+from .. import broadcastbands
 from . import repeaters, wifi
 
 USER_AGENT = "sdrdsp-rfmap/1 (+https://github.com/fantuznet/sdr-revival)"
@@ -55,22 +56,14 @@ OSM_BEACON = "communication:amateur_radio:beacon"
 MAX_OSM_OUTPUTS = 8
 MAX_OSM_CHANNELS = 32
 MAX_OSM_LISTINGS = 10_000
+MAX_STATION = 64  # characters of a station's name in your own list
 _OUTPUT_UNITS = {"hz": 1, "khz": 1000, "mhz": 1_000_000, "ghz": 1_000_000_000}
+# Where the country does not matter, and what a Swiss or a French mast sends on.
 BANDS = {
-    "fm": [[87.5 * MHZ, 108 * MHZ]],
+    "fm": [list(broadcastbands.fm_band("CH"))],
     "dab": [[174 * MHZ, 240 * MHZ]],
-    "tv": [[470 * MHZ, 694 * MHZ]],
-    # What base stations transmit in Europe. The gaps matter: 2.4 GHz WiFi and
-    # the phones' own uplinks lie between them.
-    "mobile": [
-        [758 * MHZ, 821 * MHZ],
-        [925 * MHZ, 960 * MHZ],
-        [1427 * MHZ, 1517 * MHZ],
-        [1805 * MHZ, 1880 * MHZ],
-        [2110 * MHZ, 2170 * MHZ],
-        [2570 * MHZ, 2690 * MHZ],
-        [3400 * MHZ, 3800 * MHZ],
-    ],
+    "tv": broadcastbands.tv("CH")[0],
+    "mobile": broadcastbands.mobile("CH"),
     "airport": [[108 * MHZ, 137 * MHZ], [960 * MHZ, 1215 * MHZ]],
     "navaid": [[108 * MHZ, 118 * MHZ], [960 * MHZ, 1215 * MHZ]],
     "radar": [[1215 * MHZ, 1400 * MHZ], [2700 * MHZ, 2900 * MHZ], [5600 * MHZ, 5650 * MHZ]],
@@ -78,22 +71,12 @@ BANDS = {
     "wifi": [[2400 * MHZ, 2500 * MHZ], [5150 * MHZ, 5850 * MHZ]],
     "comms": [[30 * MHZ, 1000 * MHZ]],  # unknown communication mast: assume wide
 }
-# The United States and Canada, where TV and base stations use other bands and
-# DAB does not exist. Rectangles: south, west, north, east.
-NORTH_AMERICA = (
-    (24.4, -180.0, 83.2, -52.5),
-    (17.6, -67.4, 18.6, -64.5),
-    (18.8, -160.4, 22.4, -154.7),
-)
-AMERICAN_BANDS = {
-    "tv": [[54 * MHZ, 72 * MHZ], [76 * MHZ, 88 * MHZ], [174 * MHZ, 216 * MHZ], [470 * MHZ, 608 * MHZ]],
-    # What base stations send, without the phones' halves of the bands.
-    "mobile": [
-        [617 * MHZ, 652 * MHZ], [728 * MHZ, 768 * MHZ], [869 * MHZ, 894 * MHZ],
-        [1930 * MHZ, 1995 * MHZ], [2110 * MHZ, 2200 * MHZ], [2350 * MHZ, 2360 * MHZ],
-        [2496 * MHZ, 2690 * MHZ], [3450 * MHZ, 3980 * MHZ],
-    ],
-}  # fmt: skip
+# What imports of older versions say outside Europe: the bands of Europe or of the USA.
+OLD_BANDS = {
+    "tv": (BANDS["tv"], broadcastbands.tv("US")[0]),
+    "mobile": (BANDS["mobile"], broadcastbands.mobile("US")),
+    "fm": (BANDS["fm"],),
+}
 # Typical EIRP (dBm) when the data does not say: big broadcast sites are
 # tens of kW ERP; a mobile sector a few hundred W; an unknown mast ~100 W.
 EIRP_DBM = {
@@ -102,8 +85,9 @@ EIRP_DBM = {
 }  # fmt: skip
 
 
-# Half of what a channel takes, for a broadcaster whose frequency is mapped.
+# Half of what a channel takes, for a broadcaster whose frequency is mapped. TV: by country.
 CHANNEL_HALF_HZ = {"fm": 0.15 * MHZ, "dab": 0.768 * MHZ, "tv": 4 * MHZ}
+UNKNOWN_BANDS = "bands not known here"
 
 MASTS = {"mast", "tower", "antenna", "communications_tower"}
 RAILWAYS = {"rail", "narrow_gauge", "light_rail", "tram", "subway"}
@@ -112,10 +96,28 @@ SWITCHERS = {("generator", "wind"): "wind_turbine", ("plant", "solar"): "solar_p
 
 
 def bands_at(kind: str, lat: float, lon: float) -> list[list[float]]:
-    """The usual bands of a kind of transmitter, where it stands."""
-    if any(s <= lat <= n and w <= lon <= e for s, w, n, e in NORTH_AMERICA):
-        return AMERICAN_BANDS.get(kind, BANDS[kind])
-    return BANDS[kind]
+    """The usual bands of a kind of transmitter, where it stands (sdrdsp.broadcastbands).
+
+    None at all where nobody knows them: better a mast without bands than on wrong ones.
+    """
+    if kind not in ("fm", "tv", "mobile"):
+        return BANDS[kind]
+    country = broadcastbands.here((lat, lon))
+    if kind == "fm":
+        return [list(broadcastbands.fm_band(country))]
+    return broadcastbands.tv(country)[0] if kind == "tv" else broadcastbands.mobile(country)
+
+
+def _usual(kind: str, lat: float, lon: float) -> dict:
+    bands = bands_at(kind, lat, lon)
+    return {"bands": bands} if bands else {"bands": [], "info": UNKNOWN_BANDS}
+
+
+def with_todays_bands(e: dict) -> dict:
+    """An emitter imported by an older version, which took the European bands everywhere."""
+    if e.get("bands") not in OLD_BANDS.get(e.get("kind"), ()):
+        return e
+    return e | _usual(e["kind"], e["lat"], e["lon"])
 
 
 def overpass_query(south: float, west: float, north: float, east: float) -> str:
@@ -198,14 +200,17 @@ def _osm_channels(kind: str, tags: dict, lat: float, lon: float) -> dict:
 
     Its other channels, if they left some out, are then not on the map.
     """
-    usual = bands_at(kind, lat, lon)
+    whole = _usual(kind, lat, lon)
+    usual = whole["bands"]
     if kind not in CHANNEL_HALF_HZ:
-        return {"bands": usual}
+        return whole
     found = _osm_outputs(tags.get("frequency", ""), MAX_OSM_CHANNELS)
     found = sorted(hz for hz in found if any(lo <= hz <= hi for lo, hi in usual))
     if not found:
-        return {"bands": usual}
-    half = 3 * MHZ if usual is AMERICAN_BANDS["tv"] else CHANNEL_HALF_HZ[kind]
+        return whole
+    half = CHANNEL_HALF_HZ[kind]
+    if kind == "tv":
+        half = broadcastbands.tv(broadcastbands.here((lat, lon)))[1] / 2
     return {
         "bands": [[hz - half, hz + half] for hz in found],
         "info": ", ".join(f"{hz / MHZ:g}" for hz in found) + " MHz",
@@ -378,8 +383,36 @@ def parse_overpass(data: dict) -> dict[str, list[dict]]:
     return out
 
 
+def fm_stations(e: dict) -> list[list]:
+    """What an emitter says for the station finder: [[Hz, station, RDS code or None], ...].
+
+    A row of your own list without the column `station` is called by its name.
+    """
+    if "stations" in e or e.get("source") != "list":
+        return e.get("stations", [])
+    bands = e.get("bands") or []
+    if e.get("kind") not in ("fm", "comms") or len(bands) != 1:
+        return []
+    low, high = bands[0]
+    hz = (low + high) / 2
+    exact = abs(high - low - 2 * CHANNEL_HALF_HZ["fm"]) < 1
+    if not exact or not broadcastbands.FM_ANYWHERE[0] <= hz / MHZ <= broadcastbands.FM_ANYWHERE[1]:
+        return []  # a whole band, or another one
+    return [[round(hz), str(e.get("name") or ""), None]]
+
+
+def _own_station(row: dict, hz: float) -> dict:
+    """The columns `station` and `pi`, which only the station finder uses."""
+    name, code = ((row.get(k) or "").strip() for k in ("station", "pi"))
+    code = code.upper() if re.fullmatch(r"[0-9A-Fa-f]{4}", code) else None
+    if not (name or code):
+        return {}
+    return {"stations": [[round(hz), name[:MAX_STATION] or row.get("name", ""), code]]}
+
+
 def parse_transmitters(text: str) -> list[dict]:
-    """CSV with a header: name,lat,lon,freq_mhz,erp_kw,kind (extra columns ignored)."""
+    """CSV with a header: name,lat,lon,freq_mhz,erp_kw,kind, for FM also station,pi
+    (extra columns ignored)."""
     out = []
     for row in csv.DictReader(io.StringIO(text)):
         try:
@@ -388,20 +421,22 @@ def parse_transmitters(text: str) -> list[dict]:
             continue
         kind = (row.get("kind") or "comms").strip().lower()
         kind = kind if kind in BANDS else "comms"
-        bands = bands_at(kind, lat, lon)
         try:
             f = float(row.get("freq_mhz") or "nan") * MHZ
-            if math.isfinite(f):
-                bands = [[f - 0.15 * MHZ, f + 0.15 * MHZ]]
         except ValueError:
-            pass
+            f = math.nan
+        if math.isfinite(f):
+            half = CHANNEL_HALF_HZ["fm"]
+            more = {"bands": [[f - half, f + half]], **_own_station(row, f)}
+        else:
+            more = _usual(kind, lat, lon)
         try:
             # ERP (kW, dipole) to EIRP (dBm): +2.15 dB.
             eirp = 10 * math.log10(float(row["erp_kw"]) * 1e6) + 2.15
         except (KeyError, TypeError, ValueError):
             eirp = EIRP_DBM[kind]
         out.append({"kind": kind, "lat": lat, "lon": lon, "name": row.get("name", ""), "eirp_dbm": eirp,
-                    "bands": bands, "source": "list"})  # fmt: skip
+                    **more, "source": "list"})  # fmt: skip
     return out
 
 
@@ -416,10 +451,11 @@ def parse_opencellid(text: str) -> list[dict]:
         except (IndexError, ValueError):
             continue
         key = (round(lat, 4), round(lon, 4))  # cells of one site share a mast
-        site = sites.setdefault(key, {"kind": "mobile", "lat": lat, "lon": lon, "name": "", "cells": 0,
-                                      "eirp_dbm": EIRP_DBM["mobile"], "bands": bands_at("mobile", lat, lon),
-                                      "source": "opencellid"})  # fmt: skip
-        site["cells"] += 1
+        if key not in sites:
+            sites[key] = {"kind": "mobile", "lat": lat, "lon": lon, "name": "", "cells": 0,
+                          "eirp_dbm": EIRP_DBM["mobile"], **_usual("mobile", lat, lon),
+                          "source": "opencellid"}  # fmt: skip
+        sites[key]["cells"] += 1
     return list(sites.values())
 
 

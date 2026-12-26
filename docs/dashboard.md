@@ -625,8 +625,10 @@ country, distance, transmitter, programme type, code, level and when it was
 last heard. Stations from far away stand first with the mark **distant**,
 because that kind of reception can end within the hour. Distances need the
 box's position. They are exact where a [register](rf-map.md#official-registers)
-on the RF map knows the transmitter, and "at least" where only the country is
-known. How it works and its limits:
+on the RF map or [your own list](rf-map.md#your-own-list) there knows the
+transmitter, and "at least" where only the country is known. The registers used
+are named below the list. The band is that of the country in `regions:` or
+`licence:` (from 76 MHz in Japan and Brazil). How it works and its limits:
 [inventions.md](inventions.md#fm-stations).
 
 `GET /api/fm?hours=24` gives the list, `POST /api/fm/listen`
@@ -888,7 +890,7 @@ as another user lands in that user's folder unless `--dir` points at the
 box's store. `GET /api/rfmap/data?lat=&lon=&radius=`,
 `POST /api/rfmap/fetch` `{"lat", "lon", "radius"}`,
 `POST /api/rfmap/register` `{"id": "ch-broadcast"}`,
-`POST /api/rfmap/import?kind=repeaters|transmitters|opencellid|wigle|overpass|measurements|ofcom|agcom|fcc&replace=0`
+`POST /api/rfmap/import?kind=repeaters|transmitters|opencellid|wigle|overpass|measurements|ofcom|agcom|fcc|acma&replace=0`
 (streamed file body, 2 MiB for repeaters or up to 64 MiB otherwise),
 `DELETE /api/rfmap/data/<area or kind>`,
 `GET /api/rfmap/query?lat=&lon=&radius=`.

@@ -89,6 +89,38 @@ def test_register_wrapped_http_error(offline, monkeypatch, code, expected):
     assert PRIVATE not in offline.read_text()
 
 
+@pytest.mark.parametrize("code,said", [(403, "WARN: unavailable (HTTP 403"), (404, "FAILED")])
+def test_acma_may_refuse_a_runner(offline, monkeypatch, code, said):
+    """Its register can come by hand then. A page that is gone is another matter."""
+    ours = (live.registers.ACMA, live.registers.ACMA_DATA)
+
+    def open_request(request, **kwargs):
+        if getattr(request, "full_url", "") in ours:
+            raise http_error(code)
+        raise ConnectionRefusedError(PRIVATE)
+
+    monkeypatch.setattr(urllib.request, "urlopen", open_request)
+    assert live.main() == (code == 404)
+    row = next(r for r in offline.read_text().splitlines() if "au-broadcast" in r)
+    assert said in row and PRIVATE not in row
+
+
+def test_an_unknown_table_names_its_columns_in_the_log(offline, monkeypatch):
+    """So that who corrects the reader learns them. Letters and digits only."""
+
+    def fetch(folder, ident):
+        if ident == "au-broadcast":
+            raise live.registers.OtherFormat(
+                "Its columns:", ["Call sign", "::error::<b>|x", "Max. ERP"]
+            )
+        raise ConnectionRefusedError(PRIVATE)
+
+    monkeypatch.setattr(live.registers, "fetch", fetch)
+    assert live.main() == 1
+    row = next(r for r in offline.read_text().splitlines() if "au-broadcast" in r)
+    assert row.endswith("| FAILED: OtherFormat. It holds Call sign, error b x, Max ERP |")
+
+
 @pytest.mark.parametrize("site,said", [("Monte", "| 1 |"), ("", "FAILED: ValueError")])
 def test_the_italian_reader_is_checked_on_an_open_extract(offline, monkeypatch, site, said):
     table = (

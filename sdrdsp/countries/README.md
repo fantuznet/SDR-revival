@@ -28,4 +28,7 @@
   [us-atlas](https://github.com/topojson/us-atlas) 3.0.1 (ISC licence,
   © 2013-2019 Michael Bostock). Some hundred metres off.
 
+The FM station finder and the RF map use the outlines as well (`reach.py`), to
+know the country of a mast and how far a country is at least.
+
 How the files are used, and how to add a country: [docs/countries.md](../../docs/countries.md).

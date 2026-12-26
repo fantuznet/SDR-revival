@@ -122,15 +122,16 @@
         <div id="rm-registers"></div>
         <div id="rm-import" class="row" hidden>
           <select id="rm-import-kind" aria-label="What the file is">
-            <option value="transmitters">Transmitter list CSV (name,lat,lon,freq_mhz,erp_kw,kind)</option>
+            <option value="transmitters">Transmitter list CSV (name,lat,lon,freq_mhz,erp_kw,kind,station,pi)</option>
             <option value="repeaters">HAM repeaters CSV (callsign,lat,lon,freq_mhz,mode,shift_mhz,tone,cc,kind)</option>
             <option value="opencellid">OpenCelliD CSV export</option>
             <option value="wigle">WiGLE CSV export (counts only are kept)</option>
             <option value="overpass">Overpass JSON (for a box that is never online)</option>
             <option value="measurements">Measured points CSV (lat,lon,freq_mhz,floor_db)</option>
             <option value="ofcom">UK: Ofcom TxParams CSV (VHF or DAB) or TV spreadsheet</option>
-            <option value="agcom">Italy: AGCOM register export, saved as CSV</option>
+            <option value="agcom">Italy: AGCOM register export, saved as CSV or .xlsx</option>
             <option value="fcc">US: FCC FM or TV Query, saved as text</option>
+            <option value="acma">Australia: ACMA broadcast transmitters, the Excel zip</option>
           </select>
           <input type="file" id="rm-import-file" aria-label="File to import" accept=".csv,.json,.txt,.gz,.xlsx,text/csv,application/json,application/gzip">
           <label><input type="checkbox" id="rm-import-replace"> replace what is there</label>

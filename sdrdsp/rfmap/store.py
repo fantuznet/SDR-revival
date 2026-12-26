@@ -225,6 +225,23 @@ def _emitter_key(r: dict) -> tuple:
     return (round(float(r["lat"]), 5), round(float(r["lon"]), 5), r.get("name", ""), r.get("kind"))
 
 
+def _own_key(r: dict) -> tuple:
+    """One mast has many programmes: the same place and name on another channel is another."""
+    bands = r.get("bands") or [[0, 0]]
+    return (*_emitter_key(r), *(round(hz, -3) for hz in bands[0]))
+
+
+def fm_emitters(folder: Path) -> list[dict]:
+    """Every FM transmitter with its stations, for the station finder: those of the kept
+    registers and of your own list."""
+    own = _read(folder / "transmitters.json", [])
+    out = registers.emitters(folder, lambda e: bool(e.get("stations")))
+    for r in own if isinstance(own, list) else []:
+        if isinstance(r, dict) and (found := sources.fm_stations(r)):
+            out.append({**r, "stations": found})
+    return out
+
+
 def import_file(folder: Path, kind: str, path: Path, replace: bool = False) -> dict:
     """import_text for a file, packed or plain."""
     if kind in registers.BY_HAND:  # not all of them are UTF-8, or text
@@ -284,7 +301,7 @@ def import_text(folder: Path, kind: str, text: str, replace: bool = False) -> di
     if kind == "repeaters":
         recs, name, key = repeaters.parse(text), "repeaters.json", repeaters.key
     elif kind == "transmitters":
-        recs, name, key = sources.parse_transmitters(text), "transmitters.json", _emitter_key
+        recs, name, key = sources.parse_transmitters(text), "transmitters.json", _own_key
     elif kind == "opencellid":
         recs, name, key = sources.parse_opencellid(text), "opencellid.json", _emitter_key
     else:

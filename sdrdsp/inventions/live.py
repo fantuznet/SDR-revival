@@ -119,7 +119,8 @@ LIVE: dict[str, Live] = {
         98e6,
         2.4e6,
         3,
-        hint="a slice of the FM band, 87.5-108 MHz (--rate 10M or 20M sees more of it)",
+        hint="a slice of the FM band, 87.5-108 MHz, in Japan and Brazil from 76 MHz "
+        "(--rate 10M or 20M sees more of it)",
         centred=True,
     ),
     "doppler-pass": Live(
