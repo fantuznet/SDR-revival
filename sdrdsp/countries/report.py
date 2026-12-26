@@ -9,6 +9,8 @@ from __future__ import annotations
 import itertools
 
 from .. import bands as tx
+from .. import site
+from ..units import distance
 from . import (
     Band,
     Channel,
@@ -182,12 +184,21 @@ def _side(limits: tx.Limits | None, low: int, high: int) -> dict | None:
     return out
 
 
+EIRP_PER_ERP = 1.64  # 0 dBd is 2.15 dBi
+
+
+def as_eirp(erp: str) -> str:
+    """ "1 W ERP" -> "1.64 W EIRP": the same transmission, counted from an
+    isotropic antenna instead of a dipole."""
+    return f"{float(f'{watts(erp)[0] * EIRP_PER_ERP:.3g}'):.10g} W EIRP"
+
+
 def _change(a: str, b: str) -> str:
     """From power a to power b: "more there", "less there", "power" when one is
     the transmitter's and the other the antenna's, or "same"."""
     (wa, ka), (wb, kb) = watts(a), watts(b)
-    if {ka, kb} == {"ERP", "EIRP"}:  # 0 dBd is 2.15 dBi
-        wa, wb = (w * 1.64 if k == "ERP" else w for w, k in ((wa, ka), (wb, kb)))
+    if {ka, kb} == {"ERP", "EIRP"}:
+        wa, wb = (w * EIRP_PER_ERP if k == "ERP" else w for w, k in ((wa, ka), (wb, kb)))
     elif ka != kb:
         return "power"
     return "same" if abs(wa - wb) < 0.02 * wa else "more there" if wb > wa else "less there"
@@ -195,7 +206,8 @@ def _change(a: str, b: str) -> str:
 
 def compare(here: tx.Limits | None, there: tx.Limits | None) -> list[dict]:
     """What two places allow this licence, side by side in ascending order. A
-    row's kind is "same" or how the second place differs. None: nothing there."""
+    row's kind is "same" or how the second place differs. None: nothing there.
+    Where one side counts ERP and the other EIRP, `as_eirp` makes them comparable."""
     sides = [x for x in (here, there) if x]
     edges = {e for lim in sides for x in lim.layers for r in x.country.bands
              for e in (r.low, r.high)}  # fmt: skip
@@ -213,6 +225,9 @@ def compare(here: tx.Limits | None, there: tx.Limits | None) -> list[dict]:
             kind = change
         elif {**a, "power": "", "name": ""} == {**b, "power": "", "name": ""}:
             kind = "same"
+        if a and b and {watts(s["power"])[1] for s in (a, b)} == {"ERP", "EIRP"}:
+            erp = a if watts(a["power"])[1] == "ERP" else b
+            erp["as_eirp"] = as_eirp(erp["power"])
         name = (a or b).pop("name")
         if b:
             b.pop("name", None)
@@ -267,6 +282,7 @@ def here_json(lat=None, lon=None, licence=None, to=None, fix=None) -> dict:
     if (lat is None) != (lon is None):
         raise ValueError("give both --lat and --lon, or neither")
     where = tx.here() if lat is None else locate(lat, lon)
+    at = (lat, lon) if lat is not None else site.saved() if where else None
     licence = str(licence or tx.licence_in_use()).upper()
     home, cls = tx.licence_parts(licence)
     out = {
@@ -277,6 +293,10 @@ def here_json(lat=None, lon=None, licence=None, to=None, fix=None) -> dict:
         "licences": tx.licences(),
         "countries": {k: c.name for k, c in sorted(known().items())},
     }
+    if at:
+        from ..inventions.geo_radio import latlon_to_locator
+
+        out["locator"] = latlon_to_locator(*at)
     try:
         limits = tx.limits(licence, where)
         out |= {"allowed": True, "ceiling": [list(s) for s in limits.segments]}
@@ -376,9 +396,19 @@ def _channels_text(doc: dict) -> list[str]:
     return lines
 
 
-def _here_text(doc: dict) -> list[str]:
+def _power(side: dict | None) -> str:
+    if not side:
+        return "-"
+    return side["power"] + (f" ({side['as_eirp']})" if "as_eirp" in side else "")
+
+
+def _here_text(doc: dict, units: str) -> list[str]:
     where = doc["where"]
-    at = f"in {where['name']}" if where else "no position saved, so the rules of home"
+    at = (
+        f"in {where['name']}, {doc['locator']}"
+        if where
+        else "no position saved, so the rules of home"
+    )
     lines = [f"Licence {doc['licence']} ({doc['licence_name']}), {at}"]
     if not doc["allowed"]:
         lines.append(f"No transmitting here: {doc['why']}")
@@ -401,13 +431,14 @@ def _here_text(doc: dict) -> list[str]:
     for x in doc["across"]:
         if x is not doc["across"][0] and x["km"] > FAR_KM:
             continue
-        lines += ["", f"{x['name']}, {x['km']:g} km away:"]
+        far, unit = distance(x["km"], units)
+        lines += ["", f"{x['name']}, {round(far, 1):g} {unit} away:"]
         if not x["allowed"]:
             lines.append(f"  no transmitting there: {x['why']}")
             continue
         changes = [d for d in x["bands"] if d["kind"] != "same"]
         for d in changes:
-            power = " / ".join(s["power"] if s else "-" for s in (d["here"], d["there"]))
+            power = " / ".join(map(_power, (d["here"], d["there"])))
             lines.append(
                 f"  {d['name']:8} {_range(d['low'], d['high']):32} {_KINDS[d['kind']]} ({power})"
             )
@@ -438,6 +469,6 @@ def _country_text(doc: dict) -> list[str]:
     return lines
 
 
-def as_text(doc: dict) -> str:
-    body = _country_text(doc) if "bands" in doc else _here_text(doc)
+def as_text(doc: dict, units: str = "km") -> str:
+    body = _country_text(doc) if "visitors" in doc else _here_text(doc, units)
     return "\n".join([*body, "", "A summary to find the rules, not legal advice."])

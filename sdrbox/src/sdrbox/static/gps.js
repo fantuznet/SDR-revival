@@ -2,7 +2,7 @@
 // against GPS next to the ppm it runs with, and the latest position fix.
 // Snapshots run by themselves on idle radios; the buttons ask for one now.
 (() => {
-  const {esc, api} = sdrbox;
+  const {esc, api, units} = sdrbox;
   const box = document.createElement("div");
   box.innerHTML = `<style>#gps-radios td { vertical-align: middle; }</style>
     <h2>GPS</h2>
@@ -26,6 +26,8 @@
   let locationPolicy = null, generation = 0;
   const fixSeconds = () => Number(view?.settings?.fix_seconds) || 60;
 
+  // Six characters are a square of about 5 km, the eight of the tooltip one of 500 m.
+  const square = ({lat, lon}) => `<abbr title="${sdrboxPlace.locator(lat, lon, 8)}">${sdrboxPlace.locator(lat, lon)}</abbr>`;
   const ago = (t) => {
     if (!t) return "never";
     const s = Date.now() / 1000 - t;
@@ -95,12 +97,12 @@
     const loc = v.location;
     let fix = '<b>Position fix</b> <span class="muted">none yet</span>';
     if (f) {
-      fix = `<b>${v.fix_failure ? "Previous fix" : "Position fix"}</b> ${f.lat.toFixed(6)}, ${f.lon.toFixed(6)}, ${Math.round(f.alt)} m · ${esc(f.device)} · ${ago(f.time)}`;
+      fix = `<b>${v.fix_failure ? "Previous fix" : "Position fix"}</b> ${f.lat.toFixed(6)}, ${f.lon.toFixed(6)}, ${square(f)}, ${units.tall(f.alt)} · ${esc(f.device)} · ${ago(f.time)}`;
       if (f.simulated) fix += ' <span class="tag">simulated</span>';
       const quality = [esc(f.sats) + " satellites"];
       if (f.source === "nmea-gga") quality.push("NMEA GGA");
       if (Number.isFinite(f.fixes)) quality.push(f.fixes === 1 ? "single reading" : `${f.fixes} readings`);
-      if (f.fixes > 1 && Number.isFinite(f.spread_m)) quality.push(`spread ${f.spread_m} m`);
+      if (f.fixes > 1 && Number.isFinite(f.spread_m)) quality.push(`spread ${units.miles ? units.near(f.spread_m) : `${f.spread_m} m`}`);
       if (Number.isFinite(f.hdop)) quality.push(`<abbr title="Horizontal dilution of precision. Lower is better.">HDOP</abbr> ${f.hdop}`);
       fix += `<div>${quality.join(" · ")}</div>`;
       if (locationPolicy?.editable && !v.simulated && !f.simulated && !v.fix_failure)
@@ -112,7 +114,7 @@
     if (failure) fix += `<div><b>Last attempt failed</b> · ${esc(failure.device)} · ${ago(failure.time)} · ${esc(failure.why)}</div>`;
     if (loc) {
       const map = v.location_from_fix ? "" : ` · <a href="${sdrboxNav.href("spectrum")}#p-rf-map">Open RF map</a>`;
-      fix += `<div class="muted">${v.location_from_fix ? "Clock reference only" : "Station location"}: ${loc.lat.toFixed(5)}, ${loc.lon.toFixed(5)}${map}</div>`;
+      fix += `<div class="muted">${v.location_from_fix ? "Clock reference only" : "Station location"}: ${loc.lat.toFixed(5)}, ${loc.lon.toFixed(5)}, ${square(loc)}${map}</div>`;
     }
     sdrbox.patch($("gps-fix"), fix);
     const run = v.running;

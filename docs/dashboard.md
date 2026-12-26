@@ -64,6 +64,32 @@ On a phone the tab row scrolls sideways; a fade at its edge shows that more
 tabs follow. The Stations table turns into one block per station, with its
 buttons under it.
 
+### Kilometres or miles
+
+Distances are in km and heights in m, or in miles and feet. The country of
+your licence decides: miles for the USA and Great Britain with their
+territories, km for all others and without a licence. A line in the stations
+file wins over that:
+
+```yaml
+units: miles        # or km
+```
+
+It takes effect when sdrbox restarts. The **km / miles** switch in the header
+wins over both, in this browser only. The touch screen follows it when it runs
+in the same browser.
+
+Only what you read is converted. The API, the exported files and the stored
+values stay in km and m. These are not converted:
+
+- Aircraft altitude and speed in the decodes and tracks are in ft and kt. On
+  the map they are in m and km/h, or in ft and kt with miles.
+- The height of an antenna, where you type it and in the advice about it, is
+  in m. So is the height of the station.
+- Solar wind is in km/s, the bending of radio waves in N/km, and WiFi networks
+  are counted per km².
+- Sensor readings and temperatures stay as the sensor or the source gives them.
+
 ## System page
 
 ![The System page: storage, backups and the diagnostics report](img/dashboard-system.png)
@@ -735,8 +761,8 @@ Only the **Downlinks** button queries SatNOGS DB for a listed satellite.
 ## Rules where you stand
 
 Below Ham info: the country the box is in, the call it uses on the air there,
-and the amateur bands and power of its licence next to those across the nearest
-borders or in any country with a rule file
+its locator, and the amateur bands and power of its licence next to those
+across the nearest borders or in any country with a rule file
 ([countries.md](countries.md)). It warns when the GPS puts the box in another
 country than the saved position. `GET /api/rules`, and `GET /api/rules?to=IT`
 for one more country; nothing is asked on the internet.
@@ -756,7 +782,8 @@ at `/track#p-gps`. The two panels share the same receiver and results.
 
 The **GPS** panel ([gps.md](gps.md)) shows the satellites heard on 1575.42
 MHz in a sky plot, each radio's clock error measured against GPS next to the
-`ppm:` it runs with, and the latest position fix. Snapshots run by
+`ppm:` it runs with, and the latest position fix with its Maidenhead locator
+(six characters, eight when the pointer rests on it). Snapshots run by
 themselves on idle radios every 30 minutes. **Measure clock** and **Get
 position** request one now. **Apply** needs a recent, reliable result from
 the same radio and `--allow-edit` to write its correction. **Use as station

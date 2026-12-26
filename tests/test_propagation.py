@@ -435,6 +435,43 @@ def test_country_comes_from_the_licence_in_the_stations_file(tmp_path):
         assert site.country(f) == want
 
 
+def test_units_of_the_stations_file(tmp_path):
+    f = tmp_path / "stations.yaml"
+    assert site.units(f) == "km"
+    for text, want in (
+        ("licence: {country: us, callsign: W1XYZ}", "miles"),
+        ("licence: {country: JE}", "miles"),
+        ("licence: {country: FR}", "km"),
+        ("units: miles", "miles"),
+        ("units: km\nlicence: {country: GB}", "km"),
+        ("units: furlongs\nlicence: {country: GB}", "miles"),  # sdrbox check refuses it
+        ("units: [", "km"),
+    ):
+        f.write_text(text)
+        assert site.units(f) == want
+
+
+def test_place_by_locator(capsys):
+    import argparse
+
+    p = argparse.ArgumentParser()
+    site.add_arguments(p)
+    at = p.parse_args(["--locator", "JN37"])
+    assert (at.lat, at.lon) == pytest.approx((47.5, 7.0))
+    at = p.parse_args(["--locator", "jn36bf"])
+    assert (at.lat, at.lon) == pytest.approx((46.2292, 6.125), abs=1e-3)
+    assert p.parse_args([]).lat is None
+    for bad, why in (
+        (["--locator", "JN3"], "bad locator"),
+        (["--locator", "JN36zz"], "bad locator"),
+        (["--locator", "JN37", "--lat", "46"], "not both"),
+        (["--lat", "46", "--lon", "7", "--locator", "JN37"], "not both"),
+    ):
+        with pytest.raises(SystemExit):
+            p.parse_args(bad)
+        assert why in capsys.readouterr().err
+
+
 # ------------------------------------------------------------------ CLI
 
 

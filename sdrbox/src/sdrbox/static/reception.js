@@ -15,7 +15,7 @@
 // Heights are drawn with the Earth's curve (4/3 radius for radio) taken off,
 // so a radio path is a straight line in the picture. Draws only on demand.
 (() => {
-  const {esc, api} = sdrbox;
+  const {esc, api, units} = sdrbox;
   const patch = (el, html) => (sdrbox.patch ? sdrbox.patch(el, html) : (el.innerHTML = html));
   const KR = 8494.67;  // km, 4/3 earth
   const RAD = Math.PI / 180;
@@ -48,7 +48,7 @@
           </div>
           <div class="row small" style="flex-wrap:wrap;align-items:center;gap:10px;margin-top:6px">
             <span role="group" aria-label="Look">Look <button class="small" data-look="tilt">angled</button> <button class="small" data-look="top">from above</button> <button class="small" data-look="side">from the side</button> <button class="small" data-look="near" id="r3-near">at the terrain</button></span>
-            <label id="r3-stretch-box" title="Heights are drawn larger than distances, or 11 km would vanish next to 400 km">Heights ×<output id="r3-stretch-n"></output> <input type="range" id="r3-stretch" min="1" max="30" step="1" style="width:90px" aria-label="Height stretch"></label>
+            <label id="r3-stretch-box" title="Heights are drawn larger than distances, or ${units.dist(11)} would vanish next to ${units.dist(400)}">Heights ×<output id="r3-stretch-n"></output> <input type="range" id="r3-stretch" min="1" max="30" step="1" style="width:90px" aria-label="Height stretch"></label>
             <label id="r3-colour-box">Colour <select id="r3-colour"><option value="path">by path</option><option value="kind">by traffic</option><option value="level">by level</option></select></label>
             <label id="r3-live-box" title="Everything heard in the last minutes, with its way of the last quarter of an hour"><input type="checkbox" id="r3-live"> live now</label>
             <label id="r3-cone-box"><input type="checkbox" id="r3-cone" checked> covered space</label>
@@ -80,7 +80,7 @@
             <div id="r3-planned" class="small" role="status"></div>
             <div class="row small" style="flex-wrap:wrap;align-items:center;gap:8px;margin-top:8px">
               <button type="button" class="small" id="r3-find" title="Searches the hills around for the widest view, with the height above">Find the best places</button>
-              <label>within <select id="r3-within">${[1, 2, 5, 10, 20].map((km) => `<option value="${km}"${km === 5 ? " selected" : ""}>${km} km</option>`).join("")}</select></label>
+              <label>within <select id="r3-within">${[1, 2, 5, 10, 20].map((km) => `<option value="${km}"${km === 5 ? " selected" : ""}>${units.dist(km)}</option>`).join("")}</select></label>
             </div>
             <div id="r3-spots" class="small" role="status"></div>
           </div>
@@ -97,9 +97,15 @@
   document.getElementById("panels-main").appendChild(box);
   const $ = (id) => document.getElementById(id);
   const num = (v, d = 0) => (v == null ? "—" : v.toLocaleString("en-US", {maximumFractionDigits: d, minimumFractionDigits: d}));
+  // Distances and heights in the reader's units; the height of an antenna stays
+  // in m, as it is typed in the forms here and in the survey.
+  const {name: farName, km: farKm} = units.far, {m: shortM} = units.short;
+  const away = (km, d = 0) => (km == null ? "—" : num(km / farKm, units.miles && Math.abs(km / farKm) < 10 ? Math.max(1, d) : d)) + " " + farName;
+  const tall = (m) => (m == null ? "—" : num(m / shortM)) + " " + units.short.name;
+  const areaUnit = `1000 ${farName}²`, areas = (km2) => km2 / 1000 / farKm ** 2, sea = `${units.miles ? "Feet" : "Metres"} above the sea`;
   const COMPASS = ["N", "NNE", "NE", "ENE", "E", "ESE", "SE", "SSE", "S", "SSW", "SW", "WSW", "W", "WNW", "NW", "NNW"];
   const compass = (deg) => COMPASS[Math.floor((((deg % 360) + 360) % 360) / 22.5 + 0.5) % 16];
-  async function detail(r) { try { return (await r.json()).detail || r.statusText; } catch { return r.statusText; } }
+  async function detail(r) { try { return units.words((await r.json()).detail || r.statusText); } catch { return r.statusText; } }
 
   const error = (text) => { $("r3-err").textContent = text; $("r3-err").hidden = !text; };
 
@@ -394,8 +400,8 @@
     dome();
   }
   const ringKm = () => {
-    const step = R > 250 ? 100 : R > 100 ? 50 : 20, out = [];
-    for (let k = step; k <= R; k += step) out.push(k);
+    const r = R / farKm, step = r > 250 ? 100 : r > 100 ? 50 : 20, out = [];
+    for (let k = step; k <= r; k += step) out.push(k * farKm);
     return out;
   };
   const px = () => Math.min(2, window.devicePixelRatio || 1);
@@ -430,7 +436,7 @@
     const from = plan.away_km ? at(plan.azimuth, plan.away_km, 0) : [0, 0], n = plan.then.high_km.length;
     return plan.then.high_km.map((km, i) => { const q = at((i + 0.5) * 360 / n, km, 0); return Math.hypot(q[0] + from[0], q[1] + from[1]); });
   }
-  const plannedName = () => `from ${num(plan.then.height_m, plan.then.height_m % 1 ? 1 : 0)} m${plan.away_km ? ` at the place ${num(plan.away_km, 1)} km ${compass(plan.azimuth)}` : ""}`;
+  const plannedName = () => `from ${num(plan.then.height_m, plan.then.height_m % 1 ? 1 : 0)} m${plan.away_km ? ` at the place ${away(plan.away_km, 1)} ${compass(plan.azimuth)}` : ""}`;
   function liveMesh() {
     const dots = [], lines = [];
     for (const p of live ? live.list : []) {
@@ -546,7 +552,7 @@
     const flat = (deg, km) => at(deg, km, (ground(deg, km) - eye()) / 1000 - drop(km));
     const close = cam.space.zoom >= 4;
     for (const [t, d] of [["N", 0], ["E", 90], ["S", 180], ["W", 270]]) put(t, flat(d, close ? 0.9 * R / cam.space.zoom : R * 1.07), bold, T.text);
-    if (!close) for (const km of ringKm()) put(`${km} km`, flat(cam.space.yaw + 180 - 35, km));
+    if (!close) for (const km of ringKm()) put(away(km), flat(cam.space.yaw + 180 - 35, km));
     (spots ? spots.spots : []).forEach((p, i) => {  // numbered pins of the places found
       const s = project(at(p.azimuth, p.km, (p.ground_m - eye()) / 1000 - drop(p.km)));
       if (!s) return;
@@ -680,7 +686,7 @@
   }
   const signed = (v) => (v > 0 ? "+" : "") + v.toFixed(1);
   const seen = (n) => `${num(n)} ${n === 1 ? "reception" : "receptions"}`;
-  const where = (p) => `${num(p.km, p.km < 20 ? 1 : 0)} km, ${Math.round(p.az)}° ${compass(p.az)}, ${num(p.alt)} m, elevation ${p.el.toFixed(1)}°`;
+  const where = (p) => `${away(p.km, p.km < 20 ? 1 : 0)}, ${Math.round(p.az)}° ${compass(p.az)}, ${tall(p.alt)}, elevation ${p.el.toFixed(1)}°`;
   let hovering = 0;
   function hover(e) {
     if (hovering) return;
@@ -740,8 +746,8 @@
   }
   function verdict(p, r) {
     const bent = r.ways.find((x) => x.way === "bent over the terrain"), refl = r.ways.find((x) => x.way.startsWith("reflected")), best = r.ways[0];
-    if (r.line_of_sight) return `In direct sight: the closest terrain, ${num(r.worst_km, 1)} km away, stays ${num(Math.abs(r.clearance_m))} m below the line${r.fresnel < 0.6 ? ", close enough to cost a little signal" : ""}.`;
-    const text = `Not in direct sight: the terrain ${num(r.worst_km, 1)} km away stands ${num(Math.abs(r.clearance_m))} m above the line. `;
+    if (r.line_of_sight) return `In direct sight: the closest terrain, ${away(r.worst_km, 1)} away, stays ${tall(Math.abs(r.clearance_m))} below the line${r.fresnel < 0.6 ? ", close enough to cost a little signal" : ""}.`;
+    const text = `Not in direct sight: the terrain ${away(r.worst_km, 1)} away stands ${tall(Math.abs(r.clearance_m))} above the line. `;
     const m = p.lost == null ? null : Math.max(0, p.lost);
     if (m == null) return text + (best.way === "bent over the terrain" ? `Bending over it costs about ${num(best.extra_db)} dB more than free space, the cheapest way here.` : `The cheapest way here in the terrain model: ${best.way}, about ${num(best.extra_db)} dB more than free space.`);
     const took = text + `The signal lost about ${num(m)} dB on top of free space. `;
@@ -758,7 +764,7 @@
     if (report.error || !report.profile) { el.innerHTML = head + `<div class="empty">${esc(report.error || "This recorded demo has no profile for it.")}</div>`; return; }
     const r = report;
     const faces = r.faces.length ? `<details><summary>Slopes both ends can see <span class="muted">(${r.faces.length} strongest)</span></summary><table><tr><th>Distance</th><th>Direction</th><th>Height</th><th>Detour</th><th>Loss against direct</th></tr>${r.faces.map((f) =>
-      `<tr><td>${num(f.km, 1)} km</td><td>${Math.round(f.azimuth)}° ${compass(f.azimuth)}</td><td>${num(f.height_m)} m</td><td>${num(f.longer_km, 1)} km</td><td>${num(f.extra_db)} dB</td></tr>`).join("")}</table></details>` : "";
+      `<tr><td>${away(f.km, 1)}</td><td>${Math.round(f.azimuth)}° ${compass(f.azimuth)}</td><td>${tall(f.height_m)}</td><td>${away(f.longer_km, 1)}</td><td>${num(f.extra_db)} dB</td></tr>`).join("")}</table></details>` : "";
     el.innerHTML = head + `<p class="small" style="margin:4px 0" id="r3-verdict">${esc(verdict(p, r))}</p>${profile(p, r)}
       <div class="small"><table style="width:auto"><tr><th>Way here (terrain model)</th><th>Loss over free space</th></tr>${r.ways.map((w) => `<tr><td>${esc(w.way)}</td><td>${w.extra_db <= 0.05 ? "none" : num(w.extra_db) + " dB"}</td></tr>`).join("")}${p.lost == null ? "" : `<tr><td><b>measured</b></td><td><b>${num(Math.max(0, p.lost))} dB</b></td></tr>`}</table>${faces}</div>`;
   }
@@ -780,17 +786,17 @@
       const near = edges.at(-1);
       if (near && e.km - near.km < D * 0.12) near.db += e.db; else edges.push({...e});
     }
-    const ys = nice(hi - lo + pad), xs = nice(D), c = T.path[p.path];
+    const ys = nice((hi - lo + pad) / shortM) * shortM, xs = nice(D / farKm) * farKm, c = T.path[p.path];
     let ticks = "";
-    for (let m = Math.ceil(lo / ys) * ys; m <= hi + pad; m += ys) ticks += `<line x1="${L}" x2="${W - 8}" y1="${Y(m)}" y2="${Y(m)}" stroke="${T.line}"/><text x="${L - 5}" y="${Y(m) + 4}" text-anchor="end">${num(m)}</text>`;
-    for (let k = 0; k <= D; k += xs) ticks += `<text x="${X(k)}" y="${H - 8}" text-anchor="middle">${num(k, xs < 1 ? 1 : 0)}${k + xs > D ? " km" : ""}</text>`;
+    for (let m = Math.ceil(lo / ys) * ys; m <= hi + pad; m += ys) ticks += `<line x1="${L}" x2="${W - 8}" y1="${Y(m)}" y2="${Y(m)}" stroke="${T.line}"/><text x="${L - 5}" y="${Y(m) + 4}" text-anchor="end">${num(m / shortM)}</text>`;
+    for (let k = 0; k <= D; k += xs) ticks += `<text x="${X(k)}" y="${H - 8}" text-anchor="middle">${num(k / farKm, xs < farKm ? 1 : 0)}${k + xs > D ? " " + farName : ""}</text>`;
     return `<svg viewBox="0 0 ${W} ${H}" id="r3-profile" role="img" aria-label="Elevation profile to the point: terrain, line of sight and the first Fresnel zone" style="width:100%;height:auto;font-size:11px;fill:${T.muted}">${ticks}
       <polygon points="${zone}" fill="${c}" opacity=".16"/>
       <polygon points="${X(0)},${H - B} ${g.map(([k, m]) => `${X(k).toFixed(1)},${Y(m).toFixed(1)}`).join(" ")} ${X(D)},${H - B}" fill="${T.high}" opacity=".85"/>
       <line x1="${X(0)}" y1="${Y(r.antenna_m)}" x2="${X(D)}" y2="${Y(r.target_m)}" stroke="${c}" stroke-width="2"/>
       ${edges.map((e) => `<line x1="${X(e.km)}" x2="${X(e.km)}" y1="${top + 12}" y2="${H - B}" stroke="${T.text}" stroke-dasharray="3 3"/><text x="${Math.max(L + 40, Math.min(W - 50, X(e.km)))}" y="${top + 8}" text-anchor="middle" fill="${T.text}">edge ${num(e.db)} dB</text>`).join("")}
       <circle cx="${X(0)}" cy="${Y(r.antenna_m)}" r="4" fill="${T.text}"/><circle cx="${X(D)}" cy="${Y(r.target_m)}" r="5" fill="${c}" stroke="${T.card}" stroke-width="2"/></svg>
-      <div class="muted small">Metres above the sea, with the Earth's curve for radio (4/3) put under the terrain. Shaded: the space a signal needs free (60 % of the first Fresnel zone).</div>`;
+      <div class="muted small">${sea}, with the Earth's curve for radio (4/3) put under the terrain. Shaded: the space a signal needs free (60 % of the first Fresnel zone).</div>`;
   }
 
   // ---- one direction, cut open ----
@@ -802,7 +808,7 @@
     if (!s) { cut = null; pointCard(); return; }
     const mid = s.from_deg + data.az_step / 2, inside = pts.filter((p) => Math.abs(((p.az - mid + 540) % 360) - 180) <= data.az_step / 2 && shownPoint(p));
     const airborne = (live ? live.list : []).filter((p) => Math.abs(((p.az - mid + 540) % 360) - 180) <= data.az_step / 2);
-    const all = Math.max(30, 1.04 * Math.max(s.reach_km || 0, s.ideal_km || 0, ...inside.map((p) => p.km))), D = cutNear ? Math.min(60, all) : all;
+    const all = Math.max(30, 1.04 * Math.max(s.reach_km || 0, s.ideal_km || 0, ...inside.map((p) => p.km))), near = units.miles ? 40 * farKm : 60, D = cutNear ? Math.min(near, all) : all;
     const W = Math.max(300, Math.min(900, el.clientWidth || 640)), H = 280, L = 46, B = 26, top = 10;
     const flat = (alt, km) => alt - eye() - drop(km) * 1000;  // m against the antenna's level
     const X = (km) => L + (W - L - 8) * km / D, steps = [...Array(161).keys()].map((k) => D * k / 160), slope = Math.tan(data.skyline[Math.round(mid) % 360][0] * RAD) * 1000;
@@ -811,15 +817,15 @@
     const hi = 1.06 * Math.max(300, ...dots.map((p) => flat(p.alt, p.km)), ...land.map((q) => q[1])), lo = Math.min(...land.map((q) => q[1]), ...dots.map((p) => flat(p.alt, p.km))) - 0.03 * hi;
     const Y = (m) => top + (H - B - top) * (1 - (m - lo) / (hi - lo)), pt = (km, m) => `${X(km).toFixed(1)},${Math.max(top, Math.min(H - B, Y(m))).toFixed(1)}`;
     const nice = (span, most) => { const e = 10 ** Math.floor(Math.log10(span)); return [1, 2, 5, 10].map((m) => m * e).find((v) => span / v <= most) || 10 * e; };
-    const xs = nice(D, 6), up = nice((hi - lo) / 1000, 6) * 1000;
+    const xs = nice(D / farKm, 6) * farKm, up = nice((hi - lo) / 1000 / shortM, 6) * 1000 * shortM;
     let axes = "";
-    for (let k = 0; k <= D; k += xs) axes += `<text x="${Math.min(X(k), W - 24)}" y="${H - 8}" text-anchor="middle">${num(k)}${k + xs > D ? " km" : ""}</text>`;
+    for (let k = 0; k <= D; k += xs) axes += `<text x="${Math.min(X(k), W - 24)}" y="${H - 8}" text-anchor="middle">${num(k / farKm)}${k + xs > D ? " " + farName : ""}</text>`;
     // Lines of equal height above the sea bend down with the Earth.
     for (let a = 0; a <= hi + eye() + drop(D) * 1000; a += up) {
       const line = steps.filter((km) => { const m = flat(a, km); return m >= lo && m <= hi; });
       if (line.length < 2) continue;
       axes += `<polyline points="${line.map((km) => pt(km, flat(a, km))).join(" ")}" fill="none" stroke="${T.line}"/>`;
-      if (line[0] === 0) axes += `<text x="${L - 5}" y="${Y(flat(a, 0)) + 4}" text-anchor="end">${num(a)}</text>`;
+      if (line[0] === 0) axes += `<text x="${L - 5}" y="${Y(flat(a, 0)) + 4}" text-anchor="end">${num(a / shortM)}</text>`;
     }
     // Two distances, two rows of words, each on its outer side.
     const mark = (km, other, colour, dash, text, y) => {
@@ -831,12 +837,12 @@
     for (const p of inside) n[p.path] += p.n;
     const rest = [["edge", "bent over an edge"], ["beyond", "from beyond the terrain"], ["unknown", "of unknown height"]].filter(([k]) => n[k]).map(([k, t]) => `${num(n[k])} ${t}`).join(", ");
     const words = {
-      even: `As good as this antenna gets: heard to ${num(s.reach_km)} km.`,
-      blocked: `Something close to the antenna is in the way: heard to ${num(s.reach_km)} km, where the terrain allows ${num(s.possible_km)} km.`,
-      terrain: `The terrain rises to ${s.skyline_deg.toFixed(1)}° and limits this direction: heard to ${num(s.reach_km)} km.`,
+      even: `As good as this antenna gets: heard to ${away(s.reach_km)}.`,
+      blocked: `Something close to the antenna is in the way: heard to ${away(s.reach_km)}, where the terrain allows ${away(s.possible_km)}.`,
+      terrain: `The terrain rises to ${s.skyline_deg.toFixed(1)}° and limits this direction: heard to ${away(s.reach_km)}.`,
       quiet: "Too little traffic here to judge the antenna.",
     }[s.limit];
-    el.innerHTML = `<h3>Cut toward ${Math.round(mid)}° ${compass(mid)} <span class="sub">receptions within ${data.az_step / 2}° of it · <button class="link" id="r3-cut-near">${cutNear ? "whole range" : "first 60 km"}</button> · <button class="link" id="r3-cut-close">close</button></span></h3>
+    el.innerHTML = `<h3>Cut toward ${Math.round(mid)}° ${compass(mid)} <span class="sub">receptions within ${data.az_step / 2}° of it · <button class="link" id="r3-cut-near">${cutNear ? "whole range" : `first ${away(near)}`}</button> · <button class="link" id="r3-cut-close">close</button></span></h3>
       <p class="small" style="margin:4px 0" id="r3-cut-words">${words} ${num(n.direct)} receptions came directly${rest ? `, ${rest}` : ""}.</p>
       <svg viewBox="0 0 ${W} ${H}" id="r3-cut" role="img" aria-label="Cut through the land toward ${Math.round(mid)} degrees: terrain, the lowest direct line and the received points" style="width:100%;height:auto;font-size:11px;fill:${T.muted}">
         <polygon points="${pt(0, 0)} ${pt(D, slope * D)} ${steps.slice().reverse().map((km) => pt(km, Math.min(slope * km, flat(ground(mid, km), km)))).join(" ")}" fill="${T.path.unknown}" opacity=".16"/>${axes}
@@ -846,7 +852,7 @@
         ${dots.filter((p) => !p.now).slice(-700).map((p) => `<circle data-p="${pts.indexOf(p)}" cx="${X(p.km).toFixed(1)}" cy="${Y(flat(p.alt, p.km)).toFixed(1)}" r="${p.path === "direct" ? 2.5 : 3.5}" fill="${hex(colour(p))}" opacity="${p.path === "direct" ? 0.6 : 0.95}" style="cursor:pointer"/>`).join("")}
         ${dots.filter((p) => p.now).map((p) => `<circle cx="${X(p.km)}" cy="${Y(flat(p.alt, p.km))}" r="5" fill="${hex(colour(p))}" stroke="${T.card}" stroke-width="2"/><text x="${X(p.km) + 8}" y="${Y(flat(p.alt, p.km)) - 6}" fill="${T.text}">${esc(p.name)}</text>`).join("")}
         <circle cx="${X(0)}" cy="${Y(0)}" r="4" fill="${T.text}"/></svg>
-      <div class="muted small">Blue line: the lowest direct line of sight over the skyline. Below it (shaded) nothing arrives directly. Metres above the sea; the curved lines follow the Earth.${above ? ` ${num(above)} points are higher than the picture.` : ""}${relief() ? ` Terrain is known for ${num(relief().radius_km)} km.` : ""}</div>`;
+      <div class="muted small">Blue line: the lowest direct line of sight over the skyline. Below it (shaded) nothing arrives directly. ${sea}; the curved lines follow the Earth.${above ? ` ${num(above)} points are higher than the picture.` : ""}${relief() ? ` Terrain is known for ${away(relief().radius_km)}.` : ""}</div>`;
   }
   $("r3-point").addEventListener("click", (e) => {
     if (e.target.id === "r3-cut-near") { cutNear = !cutNear; cutCard(); }
@@ -858,35 +864,35 @@
   function compassChart() {
     const el = $("r3-compass");
     if (!data.sectors.length) { el.innerHTML = `<div class="empty">Nothing received here yet.</div>`; return; }
-    const S = 400, C = S / 2, far = Math.max(1, ...data.sectors.map((s) => Math.max(s.reach_km || 0, s.ideal_km || 0)), ...plannedReach()), k = (C - 24) / far;
+    const S = 400, C = S / 2, most = Math.max(1, ...data.sectors.map((s) => Math.max(s.reach_km || 0, s.ideal_km || 0)), ...plannedReach()), k = (C - 24) / most;
     const pt = (deg, km) => `${(C + Math.sin(deg * RAD) * km * k).toFixed(1)},${(C - Math.cos(deg * RAD) * km * k).toFixed(1)}`;
     const arc = (a, b, km) => [0, 1, 2, 3, 4].map((i) => pt(a + (b - a) * i / 4, km)).join(" ");
-    const step = far > 250 ? 100 : far > 100 ? 50 : far > 40 ? 20 : 10;
+    const outer = most / farKm, step = (outer > 250 ? 100 : outer > 100 ? 50 : outer > 40 ? 20 : 10) * farKm;
     let rings = "", marks = "";
-    for (let km = step; km < far * 1.02; km += step) {
+    for (let km = step; km < most * 1.02; km += step) {
       rings += `<circle cx="${C}" cy="${C}" r="${km * k}" fill="none" stroke="${T.line}"/>`;
-      marks += `<text x="${C}" y="${C - km * k + 4}" text-anchor="middle" fill="${T.text}" stroke="${T.card}" stroke-width="3" paint-order="stroke">${km}</text>`;
+      marks += `<text x="${C}" y="${C - km * k + 4}" text-anchor="middle" fill="${T.text}" stroke="${T.card}" stroke-width="3" paint-order="stroke">${num(km / farKm)}</text>`;
     }
     const before = data.change ? `<polygon points="${data.change.reach_before.map((km, i) => arc(i * 10, i * 10 + 10, km || 0)).join(" ")}" fill="none" stroke="${T.muted}" stroke-width="1.5" stroke-dasharray="2 3"/>` : "";
     const from = plan && plan.away_km ? at(plan.azimuth, plan.away_km, 0) : [0, 0];
     const tried = plan ? `<polygon points="${plan.then.high_km.flatMap((km, i) => [0, 1, 2, 3, 4].map((j) => { const q = at((i + j / 4) * 360 / plan.then.high_km.length, km, 0); return `${(C + (q[0] + from[0]) * k).toFixed(1)},${(C - (q[1] + from[1]) * k).toFixed(1)}`; })).join(" ")}" fill="none" stroke="${T.plan}" stroke-width="2"/>` : "";
-    const open = cut === null || !data.sectors[cut] ? "" : `<polygon points="${C},${C} ${arc(data.sectors[cut].from_deg, data.sectors[cut].to_deg, far)}" fill="none" stroke="${T.text}" stroke-width="1.5"/>`;
+    const open = cut === null || !data.sectors[cut] ? "" : `<polygon points="${C},${C} ${arc(data.sectors[cut].from_deg, data.sectors[cut].to_deg, most)}" fill="none" stroke="${T.text}" stroke-width="1.5"/>`;
     el.innerHTML = `<svg viewBox="0 0 ${S} ${S}" role="img" aria-label="Reach in every direction; the table Every direction holds the numbers" style="width:100%;height:auto;font-size:11px;fill:${T.muted}">${rings}
       ${data.sectors.map((s, i) => `<polygon data-i="${i}" points="${C},${C} ${arc(s.from_deg + 0.4, s.to_deg - 0.4, s.reach_km || 0)}" fill="${T.limit[s.limit]}" opacity=".75"/>`).join("")}
       <polygon points="${data.sectors.map((s) => arc(s.from_deg, s.to_deg, s.ideal_km || 0)).join(" ")}" fill="none" stroke="${T.ideal}" stroke-width="1.5" stroke-dasharray="6 4"/>${before}${tried}${marks}
       ${[["N", 0], ["E", 90], ["S", 180], ["W", 270]].map(([t, d]) => `<text x="${C + Math.sin(d * RAD) * (C - 9)}" y="${C - Math.cos(d * RAD) * (C - 9) + 4}" text-anchor="middle" style="font-weight:600;font-size:13px" fill="${T.text}">${t}</text>`).join("")}
-      ${data.sectors.map((s, i) => `<polygon data-i="${i}" points="${C},${C} ${arc(s.from_deg, s.to_deg, far)}" fill="transparent" style="cursor:pointer"/>`).join("")}${open}</svg>
+      ${data.sectors.map((s, i) => `<polygon data-i="${i}" points="${C},${C} ${arc(s.from_deg, s.to_deg, most)}" fill="transparent" style="cursor:pointer"/>`).join("")}${open}</svg>
       <div class="small" id="r3-ctip" hidden style="position:absolute;pointer-events:none;background:var(--card);border:1px solid var(--line);border-radius:6px;padding:6px 8px;max-width:240px;box-shadow:0 2px 6px rgb(0 0 0 / .15);left:8px;top:8px"></div>`;
     const used = new Set(data.sectors.map((s) => s.limit));
     patch($("r3-compass-key"), Object.keys(LIMIT).filter((l) => used.has(l)).map((l) => `<span><span class="dot" style="background:${T.limit[l]}"></span>${LIMIT[l]}</span>`).join("") +
-      `<span>dashed: an even antenna here</span>${data.change ? `<span>dotted: ${esc(data.change.label)}</span>` : ""}${plan ? `<span>green line: ${esc(plannedName())}</span>` : ""}<span>km · click a direction for a cut</span>`);
+      `<span>dashed: an even antenna here</span>${data.change ? `<span>dotted: ${esc(data.change.label)}</span>` : ""}${plan ? `<span>green line: ${esc(plannedName())}</span>` : ""}<span>${farName} · click a direction for a cut</span>`);
   }
   const compassSector = (e) => { const p = e.target.closest?.("polygon[data-i]"); return p ? data.sectors[p.dataset.i] : null; };
   $("r3-compass").addEventListener("pointermove", (e) => {
     const s = data && compassSector(e), tip = $("r3-ctip");
     if (!tip) return;
     tip.hidden = !s;
-    if (s) tip.innerHTML = `<b>${s.from_deg}-${s.to_deg}° ${compass(s.from_deg + 5)}</b>: ${LIMIT[s.limit]}<br>reaches ${num(s.reach_km)} km${s.ideal_km ? `, an even antenna ${num(s.ideal_km)} km` : ""}<br>terrain rises to ${s.skyline_deg.toFixed(1)}°${s.level_db != null ? `<br>${s.level_db > 0 ? "+" : ""}${s.level_db} dB against the usual level` : ""}`;
+    if (s) tip.innerHTML = `<b>${s.from_deg}-${s.to_deg}° ${compass(s.from_deg + 5)}</b>: ${LIMIT[s.limit]}<br>reaches ${away(s.reach_km)}${s.ideal_km ? `, an even antenna ${away(s.ideal_km)}` : ""}<br>terrain rises to ${s.skyline_deg.toFixed(1)}°${s.level_db != null ? `<br>${s.level_db > 0 ? "+" : ""}${s.level_db} dB against the usual level` : ""}`;
   });
   $("r3-compass").addEventListener("pointerleave", () => { const t = $("r3-ctip"); if (t) t.hidden = true; });
   // A click turns the 3D view that way and cuts the land open.
@@ -904,20 +910,20 @@
     const big = h.even_pct == null ? "" : `<div style="display:flex;align-items:baseline;gap:8px"><b style="font-size:26px;line-height:1.1;white-space:nowrap" id="r3-even">${h.even_pct} %</b><span class="small muted">of what an antenna that hears evenly all round would cover here</span></div>`;
     const diff = c && c.even_before != null && c.even_now != null ? `<div class="note small ${c.even_now > c.even_before ? "ok" : c.even_now < c.even_before ? "warn" : ""}" id="r3-change">Since <b>${esc(c.label)}</b>: ${c.even_before} % before, ${c.even_now} % now. ${c.better} directions reach further, ${c.worse} less far.</div>` : "";
     const tips = h.even_pct == null ? h.tips : h.tips.slice(data.judged.antenna.pattern === "omni" ? 1 : 0);  // the first one says the same as the number
-    return `${big}${diff}<ul class="small" style="margin:8px 0;padding-left:18px">${tips.map((t) => `<li style="margin:3px 0">${esc(t)}</li>`).join("")}</ul>`;
+    return `${big}${diff}<ul class="small" style="margin:8px 0;padding-left:18px">${tips.map((t) => `<li style="margin:3px 0">${esc(units.words(t))}</li>`).join("")}</ul>`;
   }
   // ---- another height or place ----
   function planBox() {
     const el = $("r3-planned");
     if (!plan) { el.innerHTML = ""; return; }
-    const p = plan, km2 = (v) => num(v / 1000, v < 20000 ? 1 : 0), pct = (v, was) => (was ? ` <span class="muted">${v >= was ? "+" : "−"}${num(Math.abs(100 * (v - was) / was))} %</span>` : "");
+    const p = plan, km2 = (v) => num(areas(v), v < 20000 ? 1 : 0), pct = (v, was) => (was ? ` <span class="muted">${v >= was ? "+" : "−"}${num(Math.abs(100 * (v - was) / was))} %</span>` : "");
     const row = (v, name, on, same) => `<tr${on ? ' style="font-weight:600"' : ""}><td>${name}</td><td>${km2(v.high_km2)}${same ? "" : pct(v.high_km2, p.now.high_km2)}</td><td>${km2(v.low_km2)}${same ? "" : pct(v.low_km2, p.now.low_km2)}</td><td>${v.ground_pct == null ? "—" : num(v.ground_pct, 1) + " %"}</td></tr>`;
     const here = !p.away_km;
-    const turns = p.directions.map((d) => `${(d.to_deg - d.from_deg + 360) % 360 === 0 ? "all round" : `${d.from_deg}-${d.to_deg % 360 || 360}° (${d.toward})`} ${d.km > 0 ? "+" : "−"}${num(Math.abs(d.km))} km`).join(", ");
-    el.innerHTML = `<p style="margin:8px 0" id="r3-verdict2">${esc(p.verdict)}${turns ? ` Airliners: ${esc(turns)}.` : ""}</p>
-      <div style="overflow:auto"><table><tr><th>Antenna at</th><th>Airliners, ${num(p.high_m / 1000, 1)} km up<br><span class="muted">1000 km²</span></th><th>Low aircraft, ${num(p.low_m)} m<br><span class="muted">1000 km²</span></th><th>Ground in sight<br><span class="muted">within ${num(p.radius_km)} km</span></th></tr>
+    const turns = p.directions.map((d) => `${(d.to_deg - d.from_deg + 360) % 360 === 0 ? "all round" : `${d.from_deg}-${d.to_deg % 360 || 360}° (${d.toward})`} ${d.km > 0 ? "+" : "−"}${away(Math.abs(d.km))}`).join(", ");
+    el.innerHTML = `<p style="margin:8px 0" id="r3-verdict2">${esc(units.words(p.verdict))}${turns ? ` Airliners: ${esc(turns)}.` : ""}</p>
+      <div style="overflow:auto"><table><tr><th>Antenna at</th><th>Airliners, ${units.miles ? tall(p.high_m) : away(p.high_m / 1000, 1)} up<br><span class="muted">${areaUnit}</span></th><th>Low aircraft, ${tall(p.low_m)}<br><span class="muted">${areaUnit}</span></th><th>Ground in sight<br><span class="muted">within ${away(p.radius_km)}</span></th></tr>
       ${here ? "" : row(p.now, `${num(p.now.height_m)} m here, as now`, false, true)}${p.ladder.map((v) => row(v, `${num(v.height_m, v.height_m % 1 ? 1 : 0)} m${here ? (v.height_m === p.now.height_m ? ", as now" : "") : " there"}`, v.height_m === p.then.height_m, here && v.height_m === p.now.height_m)).join("")}</table></div>
-      <p class="muted" style="margin:6px 0">${p.share_pct < 100 ? `Counted with the ${p.share_pct} % of the possible range this antenna reaches. ` : ""}Terrain only, in cells of 30 m: walls, trees and roofs beside the antenna are not in it, and a longer cable costs signal.${p.terrain_note ? " " + esc(p.terrain_note) : ""} <button type="button" class="link" id="r3-unplan">Clear</button></p>`;
+      <p class="muted" style="margin:6px 0">${p.share_pct < 100 ? `Counted with the ${p.share_pct} % of the possible range this antenna reaches. ` : ""}Terrain only, in cells of ${tall(30)}: walls, trees and roofs beside the antenna are not in it, and a longer cable costs signal.${p.terrain_note ? " " + esc(units.words(p.terrain_note)) : ""} <button type="button" class="link" id="r3-unplan">Clear</button></p>`;
   }
   async function tryPlan() {
     const text = $("r3-at").value.trim(), here = !text || /^here$/i.test(text), spot = here ? null : window.sdrboxPlace.parse(text), out = $("r3-planned");
@@ -938,10 +944,10 @@
     const s = spots;
     if (!s) { $("r3-spots").innerHTML = ""; return; }
     const gain = (v) => (v >= 200 ? `${num(1 + v / 100)} times` : `${v >= 0 ? "+" : "−"}${num(Math.abs(v))} %`);
-    $("r3-spots").innerHTML = `<p style="margin:8px 0">The widest views within ${num(s.within_km, s.within_km % 1 ? 1 : 0)} km with the antenna ${num(s.height_m, s.height_m % 1 ? 1 : 0)} m up, against ${num(s.now.height_m, s.now.height_m % 1 ? 1 : 0)} m here. Best for low aircraft first; click a place to compare it.</p>
-      <div style="overflow:auto"><table style="white-space:nowrap"><tr><th></th><th>Place</th><th>Ground m</th><th>Airliners</th><th>Low aircraft</th><th>Ground in sight</th></tr>
-      ${s.spots.map((p, i) => `<tr><td><b>${i + 1}</b></td><td><button type="button" class="link" data-spot="${i}" title="Compare it with the antenna as it stands">${num(p.km, 1)} km ${compass(p.azimuth)}</button></td><td>${num(p.ground_m)}</td><td>${gain(p.high_pct)}</td><td>${gain(p.low_pct)}</td><td>${p.ground_pct == null ? "—" : num(p.ground_pct, 1) + " %"}</td></tr>`).join("")}</table></div>
-      <p class="muted" style="margin:6px 0">Only the terrain is known, not roads, trees, masts or who owns the land.${s.terrain_note ? " " + esc(s.terrain_note) : ""} <button type="button" class="link" id="r3-nospots">Clear</button></p>`;
+    $("r3-spots").innerHTML = `<p style="margin:8px 0">The widest views within ${away(s.within_km, s.within_km % 1 ? 1 : 0)} with the antenna ${num(s.height_m, s.height_m % 1 ? 1 : 0)} m up, against ${num(s.now.height_m, s.now.height_m % 1 ? 1 : 0)} m here. Best for low aircraft first; click a place to compare it.</p>
+      <div style="overflow:auto"><table style="white-space:nowrap"><tr><th></th><th>Place</th><th>Ground ${units.short.name}</th><th>Airliners</th><th>Low aircraft</th><th>Ground in sight</th></tr>
+      ${s.spots.map((p, i) => `<tr><td><b>${i + 1}</b></td><td><button type="button" class="link" data-spot="${i}" title="Compare it with the antenna as it stands">${away(p.km, 1)} ${compass(p.azimuth)}</button></td><td>${num(p.ground_m / shortM)}</td><td>${gain(p.high_pct)}</td><td>${gain(p.low_pct)}</td><td>${p.ground_pct == null ? "—" : num(p.ground_pct, 1) + " %"}</td></tr>`).join("")}</table></div>
+      <p class="muted" style="margin:6px 0">Only the terrain is known, not roads, trees, masts or who owns the land.${s.terrain_note ? " " + esc(units.words(s.terrain_note)) : ""} <button type="button" class="link" id="r3-nospots">Clear</button></p>`;
   }
   $("r3-find").addEventListener("click", async () => {
     if (!$("r3-h").reportValidity()) return;
@@ -949,7 +955,7 @@
     try {
       const r = await api(`/api/reception/spots?${new URLSearchParams({height: $("r3-h").value, within: $("r3-within").value})}`);
       spots = r.ok ? await r.json() : null; spotsBox();
-      if (!r.ok) $("r3-spots").innerHTML = `<div class="err">${esc(window.SDRBOX_REPLAY ? "This recorded demo has one search only: 15 m, within 5 km." : await detail(r))}</div>`;
+      if (!r.ok) $("r3-spots").innerHTML = `<div class="err">${esc(window.SDRBOX_REPLAY ? "This recorded demo has one search only: 15 m, within " + away(5) + "." : await detail(r))}</div>`;
       else {  // the pins are close together: go near
         look("space"); heights(Math.min(4, fitting()));
         Object.assign(cam.space, {pitch: 38, zoom: Math.max(1, R / Math.max(8, 2.5 * spots.within_km))});
@@ -1019,10 +1025,10 @@
         ${some.map((r) => `<circle cx="${mid(r).toFixed(1)}" cy="${Y(get(r)).toFixed(1)}" r="4" fill="${r.open ? T.card : T.path.direct}" stroke="${T.path.direct}" stroke-width="1.5"><title>${day(r.start)}${r.days > 1 ? `, ${r.days} days` : r.open ? ", still running" : ""}: ${text(r)}, ${num(r.receptions)} receptions</title></circle>`).join("")}
         <text x="${L}" y="${H - 5}">${day(from)}</text><text x="${W - 6}" y="${H - 5}" text-anchor="end">${day(to - 1)}</text></svg></figure>`;
     };
-    const deepest = Math.max(3, ...rows.map((r) => Math.abs(r.level_db ?? 0))), widest = Math.max(1, ...rows.map((r) => r.km2 / 1000)), e = 10 ** Math.floor(Math.log10(widest)), roof = [1, 2, 4, 5, 10].map((m) => m * e).find((v) => v >= widest);
-    const text = chart("Level", "dB against the usual one", (r) => r.level_db, -Math.ceil(deepest), Math.ceil(deepest), (r) => `${signed(r.level_db)} dB`) + chart("Area heard", "1000 km²", (r) => r.km2 / 1000, 0, roof, (r) => `${num(r.km2)} km²`);
+    const deepest = Math.max(3, ...rows.map((r) => Math.abs(r.level_db ?? 0))), widest = Math.max(1, ...rows.map((r) => areas(r.km2))), e = 10 ** Math.floor(Math.log10(widest)), roof = [1, 2, 4, 5, 10].map((m) => m * e).find((v) => v >= widest);
+    const text = chart("Level", "dB against the usual one", (r) => r.level_db, -Math.ceil(deepest), Math.ceil(deepest), (r) => `${signed(r.level_db)} dB`) + chart("Area heard", areaUnit, (r) => areas(r.km2), 0, roof, (r) => `${num(areas(r.km2) * 1000)} ${farName}²`);
     el.innerHTML = `<h3>Over time <span class="sub">${esc(KIND[trend.judged.kind][0].toLowerCase())} on ${esc(trend.judged.device)}, per day, older ones per week and per four weeks${trend.setups.length > 1 ? " · dashed: the antenna was changed" : ""}</span></h3>
-      ${trend.warning ? `<div class="note small warn" id="r3-worse">Since ${day(trend.warning.since)}: ${esc(trend.warning.text)}</div>` : ""}<div style="display:flex;flex-wrap:wrap;gap:8px 18px">${text}</div>`;
+      ${trend.warning ? `<div class="note small warn" id="r3-worse">Since ${day(trend.warning.since)}: ${esc(units.words(trend.warning.text))}</div>` : ""}<div style="display:flex;flex-wrap:wrap;gap:8px 18px">${text}</div>`;
   }
   let trended = 0;
   async function loadTrend() {
@@ -1105,14 +1111,14 @@
     const row = (k) => (sums[k] ? `<tr><td><span class="dot" style="background:${T.path[k]}"></span>${PATH_LABEL[k]}</td><td style="text-align:right">${num(sums[k])}</td><td style="text-align:right">${share(sums[k])} %</td></tr>` : "");
     return `<table>${["direct", "edge", "beyond", "unknown"].map(row).join("")}</table>
       ${data.points.strong ? `<p style="margin:6px 0">${num(data.points.strong)} of those beyond the terrain were at least 10 dB stronger than bending over one ridge allows: reflected off a slope or a building, or carried by a layer of warm air. One receiver cannot tell which. <button class="link" id="r3-best">Show the clearest one</button></p>` : ""}
-      ${data.collecting.air ? `<p class="muted" style="margin:6px 0">Aircraft report heights by air pressure, today ${num(Math.abs(data.collecting.air.at_10km_m))} m too ${data.collecting.air.at_10km_m > 0 ? "low" : "high"} at cruise height. Corrected here from ${num(data.collecting.air.samples)} positions that carried a GPS height too.</p>` : ""}
+      ${data.collecting.air ? `<p class="muted" style="margin:6px 0">Aircraft report heights by air pressure, today ${tall(Math.abs(data.collecting.air.at_10km_m))} too ${data.collecting.air.at_10km_m > 0 ? "low" : "high"} at cruise height. Corrected here from ${num(data.collecting.air.samples)} positions that carried a GPS height too.</p>` : ""}
       ${data.terrain ? "" : `<p class="muted" style="margin:6px 0">Without terrain tiles only the smooth Earth counts as an obstacle.</p>`}`;
   }
   function table() {
     if (!data.sectors.length) return `<tr><td class="empty">Nothing received here yet.</td></tr>`;
     const col = data.change;
     return `<tr><th>Direction</th><th>Receptions</th><th>Senders</th><th>Reach</th><th>Direct reach</th><th>Even antenna</th><th>Terrain allows</th><th>Terrain rises to</th><th>Level</th>${col ? "<th>Against the setup before</th>" : ""}<th>What limits it</th></tr>` + data.sectors.map((s, i) =>
-      `<tr><td><button type="button" class="link" data-cut="${i}" title="Cut the land open that way">${s.from_deg}-${s.to_deg}° ${compass(s.from_deg + 5)}</button></td><td>${num(s.n)}</td><td>${s.targets >= 250 ? "250+" : s.targets}</td><td>${num(s.reach_km)} km</td><td>${num(s.direct_km)} km</td><td>${num(s.ideal_km)} km</td><td>${num(s.possible_km)} km</td><td>${s.skyline_deg.toFixed(1)}°</td><td>${s.level_db == null ? "—" : (s.level_db > 0 ? "+" : "") + s.level_db + " dB"}</td>${col ? `<td>${col.by_sector_km[i] == null ? "—" : (col.by_sector_km[i] > 0 ? "+" : "") + num(col.by_sector_km[i]) + " km"}</td>` : ""}<td><span class="dot" style="background:${T.limit[s.limit]}"></span>${LIMIT[s.limit]}</td></tr>`).join("");
+      `<tr><td><button type="button" class="link" data-cut="${i}" title="Cut the land open that way">${s.from_deg}-${s.to_deg}° ${compass(s.from_deg + 5)}</button></td><td>${num(s.n)}</td><td>${s.targets >= 250 ? "250+" : s.targets}</td><td>${away(s.reach_km)}</td><td>${away(s.direct_km)}</td><td>${away(s.ideal_km)}</td><td>${away(s.possible_km)}</td><td>${s.skyline_deg.toFixed(1)}°</td><td>${s.level_db == null ? "—" : (s.level_db > 0 ? "+" : "") + s.level_db + " dB"}</td>${col ? `<td>${col.by_sector_km[i] == null ? "—" : (col.by_sector_km[i] > 0 ? "+" : "") + away(col.by_sector_km[i])}</td>` : ""}<td><span class="dot" style="background:${T.limit[s.limit]}"></span>${LIMIT[s.limit]}</td></tr>`).join("");
   }
   function legend() {
     if (view === "dome") {
@@ -1126,7 +1132,7 @@
     const scale = by !== "level" ? "" : `<span>weaker than usual ${[-12, -6, 0, 6, 12].map((d) => `<span style="display:inline-block;width:18px;height:10px;background:${hex(tint(d))}"></span>`).join("")} stronger (±12 dB, at the same distance)</span><span><span class="dot" style="background:${T.path.unknown}"></span>no level</span>`;
     return Object.keys(PATH_LABEL).filter((k) => n[k]).map((k) => `<label><input type="checkbox" data-path="${k}" ${hidden.has(k) ? "" : "checked"}>${by !== "path" ? "" : `<span class="dot" style="background:${T.path[k]}"></span>`}${PATH_LABEL[k]}</label>`).join("") +
       (byKind ? data.points.kinds.map((k) => `<span><span class="dot" style="background:${KIND[k][1]}"></span>${KIND[k][0]}</span>`).join("") : "") +
-      scale + (lit ? `<span><span class="dot" style="background:${T.lit}"></span>ground in sight${plan ? " " + esc(plannedName()) : ""}</span><span><span class="dot" style="background:${T.half}"></span>in sight from 300 m above it</span><span><span class="dot" style="background:${T.shade}"></span>hidden</span>` : "") +
+      scale + (lit ? `<span><span class="dot" style="background:${T.lit}"></span>ground in sight${plan ? " " + esc(plannedName()) : ""}</span><span><span class="dot" style="background:${T.half}"></span>in sight from ${tall(300)} above it</span><span><span class="dot" style="background:${T.shade}"></span>hidden</span>` : "") +
       (plan ? `<span><span class="dot" style="background:${T.plan}"></span>reach ${esc(plannedName())}</span>` : "") +
       ($("r3-cone").checked && data.sectors.length ? `<span class="muted">shaded: space really covered, by what limits it · dashed: an even antenna</span>` : "");
   }
@@ -1136,8 +1142,8 @@
     const d = data, notes = [];
     if (d.demo) notes.push("Demo mode: made-up receptions in a made-up landscape. The antenna stood behind a chimney, was moved 6 days ago, and a metal roof is still in the way.");
     if (d.survey) notes.push(`Survey <b>${esc(d.survey.name)}</b>: only what it heard. <button class="link" id="r3-leave">Back to the long history</button>`);
-    if (d.collecting.note) notes.push(esc(d.collecting.note));
-    if (d.terrain_note) notes.push(`${esc(d.terrain_note)}${$("rm-terrain-tools") ? ' <a href="#rm-terrain-tools">Terrain tiles</a>' : ""}`);
+    if (d.collecting.note) notes.push(esc(units.words(d.collecting.note)));
+    if (d.terrain_note) notes.push(`${esc(units.words(d.terrain_note))}${$("rm-terrain-tools") ? ' <a href="#rm-terrain-tools">Terrain tiles</a>' : ""}`);
     patch($("r3-notes"), notes.map((n) => `<div class="muted">${n}</div>`).join(""));
     const opts = (el, list, now) => patch($(el), list.map(([v, l]) => `<option value="${esc(String(v))}"${String(v) === String(now) ? " selected" : ""}>${esc(l)}</option>`).join(""));
     if (!asked.includes("kind=") && !asked.includes("device=")) {
