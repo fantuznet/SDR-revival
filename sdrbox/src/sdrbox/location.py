@@ -98,8 +98,8 @@ def _holds(p: Path) -> Any:
         doc = yaml.safe_load(p.read_text(encoding="utf-8"))
     except FileNotFoundError:
         return None
-    except (OSError, UnicodeError, RecursionError, yaml.YAMLError) as exc:
-        why = str(exc).splitlines()[0][:120]
+    except (OSError, ValueError, RecursionError, yaml.YAMLError) as exc:  # also a 45 December
+        why = (str(exc).splitlines() or [type(exc).__name__])[0][:120]
         raise LocationError(f"cannot read the position in {p}: {why}") from None
     _seen[p] = (state, doc)
     return doc

@@ -306,6 +306,43 @@ def test_a_fix_stops_what_is_on_the_air(tmp_path, sdrdsp_env, simulate):  # noqa
     assert stop["client"] == "gps" and "in Italy" in stop["reason"]
 
 
+@pytest.mark.parametrize("then", [COMO, (46.21, 6.15), None, "lat: [", "set: 2026-13-45"])
+def test_another_saved_position_stops_what_is_on_the_air(tmp_path, sdrdsp_env, files, then):  # noqa: F811
+    """sdrdsp gets the position from here and never sees that the file changed."""
+    location.write(*GENEVA)
+    _, guard, c = make(tmp_path, simulate=False, popen=FakeProc)
+    armed = c.arm(GOOD, "x")
+    c.fire({"arm_id": armed["arm_id"], "confirm": "HB9GUS"}, "x")
+    tx = c.current
+    location.write(*GENEVA)  # saved again: the same place
+    time.sleep(0.5)
+    assert c.current is tx and tx.stop_reason is None
+    if isinstance(then, tuple):
+        location.write(*then)
+    elif then:
+        location.path().write_text(then)
+    else:
+        location.clear()
+    assert wait_for(lambda: c.current is None and guard.session is None)
+    assert "saved position has changed" in tx.stop_reason
+    assert "saved position has changed" in audit(tmp_path)[-1]["stopped"]
+
+
+def test_another_saved_position_stops_a_beacon_on_the_air(box, files):  # noqa: F811
+    location.write(*GENEVA)
+    b = box()
+    first = datetime.fromtimestamp(b.ask()["next"], UTC)
+    b.step(first.timestamp())
+    tx = b.c.current
+    time.sleep(0.5)
+    assert b.c.current is tx and tx.stop_reason is None
+    location.write(*COMO)
+    assert wait_for(lambda: b.c.current is None)
+    assert "saved position has changed" in tx.stop_reason
+    b.step(b.c.beacon.next)  # and the next turn is not sent with the old call
+    assert len(b.procs) == 1 and not b.c.beacon.on
+
+
 @pytest.mark.parametrize("fault", ["error", "crash", "busy"])
 def test_a_fix_that_cannot_be_compared_stops_too(tmp_path, sdrdsp_env, monkeypatch, fault):  # noqa: F811
     _, _, c = geneva(tmp_path)
