@@ -140,6 +140,15 @@ class Manager:
         scheduler = getattr(self, "scheduler", None)
         return scheduler.holds(device) if scheduler is not None else None
 
+    def kept(self, device: str) -> str | None:
+        """What a planned run or a booking does with this radio ("records ... until
+        03:14"), or None. A tool that stops a station for a moment leaves it alone then."""
+        run = self.planned(device)
+        if run is None:
+            return None
+        doing = "is kept for" if run.booking else "records" if run.label else "runs"
+        return f"{doing} {run.title} until {self.scheduler.hhmm(run.end)}"
+
     def ask_first(self, device: str, name: str | None = None) -> None:
         """Refuse, once, what would cut somebody else's work short (docs/radio-plan.md).
 
@@ -150,17 +159,13 @@ class Manager:
             return
         run = self.planned(device)
         if run is not None and run.station != name:
-            until = self.scheduler.hhmm(run.end)
             info = {"radio": device, "until": run.end.isoformat(timespec="seconds")}
             if name is not None and asked.radio == "after":
                 run.previous = name
                 self.stopped.discard(name)
-                raise RadioKept(
-                    f"{name} starts at {until}, when {run.title} ends", later=True, **info
-                )
-            doing = "is kept for" if run.booking else "records" if run.label else "runs"
-            text = f"{device} {doing} {run.title} until {until}"
-            raise RadioKept(text, after=name is not None, **info)
+                at = self.scheduler.hhmm(run.end)
+                raise RadioKept(f"{name} starts at {at}, when {run.title} ends", later=True, **info)
+            raise RadioKept(f"{device} {self.kept(device)}", after=name is not None, **info)
         r = self.resolved.get(device)
         jobs = self.supervisor.active_on(r.device.key) if r and r.device else []
         if not jobs or jobs[0].name == name:
@@ -307,6 +312,19 @@ class Manager:
                 raise
         self.emit("started", station=name, job=job)
         return job
+
+    def put_back(self, name: str, by: str) -> Job | None:
+        """Start a station again that a tool stopped for a while. A run or a booking that
+        came to the radio meanwhile keeps it, and starts the station at its end (None)."""
+        with self._lock:
+            st = self.station(name)
+            run = self.planned(st.device) if st is not None else None
+            if run is not None and run.station != name:
+                run.previous = name
+                self.stopped.discard(name)
+                return None
+            with origin.by("back", by):
+                return self.start_station(name)
 
     def restart_station(self, name: str) -> Job:
         """Stop a running station and start it again, e.g. with another gain.
