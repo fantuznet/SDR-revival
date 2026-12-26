@@ -32,6 +32,7 @@ WINDOW = 256  # samples of one spectrum (32 ms) ...
 HOP = 64  # ... every 8 ms
 BLOCK_S = 12.0  # the carrier is looked for in blocks this long
 WPM = (8.0, 40.0)
+HALF_FADE_S = 1.5  # the strength is taken over this long, either side
 MIN_DB = 5.0  # key down over the noise, in one line of the spectrum
 SEARCH_HZ = 3000.0  # either side of the middle
 MIN_LETTERS = 6  # fewer in a row are not taken for a message
@@ -356,7 +357,8 @@ def _message(text: str) -> bool:
 
 def _powers(power: np.ndarray, rate: float) -> tuple[float, np.ndarray]:
     """(noise, strength of key down at every moment): a satellite that turns fades."""
-    step, half = max(1, round(2.0 * rate)), max(8, round(3.0 * rate))
+    half = max(8, round(HALF_FADE_S * rate))
+    step = max(1, half // 2)
     at = np.arange(0, power.size, step)
     parts = [power[max(0, k - half) : k + half] for k in at]
     # Half of the time the key is up, so a quarter is below the middle of the noise.
