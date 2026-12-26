@@ -77,12 +77,12 @@ def cmd_devices(args, out) -> int:
 
 
 def cmd_check(args, out) -> int:
-    from . import regions, store, tdoa, tdoa_node
+    from . import names, regions, store, tdoa, tdoa_node
 
     try:
         conf = cfg.load(args.config)
         active = regions.active(conf)
-        notes = regions.licence_notes(conf)
+        notes = regions.licence_notes(conf) + names.notes(conf)
         tdoa.parse(conf.sections.get("tdoa"))
         tdoa_node.check(conf)
         store.check_limits(conf)

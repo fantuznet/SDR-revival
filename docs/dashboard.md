@@ -1130,6 +1130,8 @@ station; [bias-tee.md](bias-tee.md)), start at boot, and any other keys as
 `key: value` lines. A station with the bias tee on shows a **bias tee** tag
 in the Stations panel and on its radio's card.
 
+- A new name has [letters, digits, `-`, `_` and `.`](../sdrbox/README.md#names). A station with another
+  name in the file needs a new one with its first change here.
 - Each change is checked like `sdrbox check`, and against the schedules (a
   station a schedule uses cannot be deleted). A refused change writes nothing
   and the dialog shows why.

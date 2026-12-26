@@ -81,6 +81,8 @@ def test_the_other_addresses_under_callsigns_still_answer(calls):
     assert len(calls.get("/api/callsigns").json()["calls"]) == 4
 
 
+# Half a day away: at 07:00 this test failed for the five minutes of its own schedule.
+LATER = time.strftime("%H:%M", time.localtime(time.time() + 12 * 3600))
 STATIONS = {
     "devices": {
         "roof/rtl": {
@@ -92,7 +94,7 @@ STATIONS = {
         "roof/watch": {"device": "roof/rtl", "run": "free", "autostart": False},
         "roof/old": {"device": "roof/rtl", "run": "free", "autostart": False},
     },
-    "schedules": {"day/one": {"station": "roof/watch", "at": "07:00", "duration": "5m"}},
+    "schedules": {"day/one": {"station": "roof/watch", "at": LATER, "duration": "5m"}},
 }
 
 
@@ -187,6 +189,9 @@ def test_a_box_with_a_slash_in_its_name(box, slash):
     r = box.post(f"/api/fleet/boxes/attic{slash}2/stations/roof{slash}watch/stop")
     assert r.status_code == 409 and "own dashboard" in r.json()["detail"]
     assert len(Attic.acts) == 1
+    # The button to keep its messages, too: found, and refused because the demo has no file.
+    r = box.post(f"/api/fleet/boxes/attic{slash}2/messages/keep")
+    assert r.status_code == 409, r.text
 
 
 def test_unknown_names_are_still_unknown(box):

@@ -121,6 +121,21 @@ backup has its comments.
 All of this was tested with made-up radios, with a file that uses every section
 of the documentation, and with random files and radios.
 
+### Names
+
+A name that works everywhere has letters, digits, `-`, `_` and `.`, at most 40 characters, the
+first a letter or a digit. The dashboard and `sdrbox fleet join` make no others. A file written
+by hand may hold any name, and it goes on working. `sdrbox check` lists the other names
+with what each one costs, and the ones that cost something are also a warning in the health table:
+
+| A name with | What does not work |
+| --- | --- |
+| Any other character, or more than 40 | A station: the dashboard saves a change only under a new name. A box in `remotes:`: `fleet join` cannot pair it again under this name |
+| A slash, or more than 80 characters | A station: it cannot be started or stopped from [another box's Fleet page](../docs/fleet.md#who-trusts-whom) |
+| A slash | A recorder or `sdrdsp` `record` station: its recordings fail unless a schedule starts them. A radio for OpenWebRX+: its page in the settings there does not open |
+| A vertical bar | A radio for OpenWebRX+: its profiles cannot be chosen |
+| `433:`, `on:`, `no:` without quotes | YAML does not read them as text. The dashboard cannot start the station, no station can use the radio. Put the name in quotes |
+
 ### From a source checkout instead
 
 ```bash
@@ -137,7 +152,7 @@ sudo systemctl edit sdrbox   # [Service] ExecStart= then ExecStart=/opt/sdr-box/
 | Command | What it does |
 | --- | --- |
 | `sdrbox devices` | SDRs on the bus, by driver and serial |
-| `sdrbox check` | Validate the stations file |
+| `sdrbox check` | Validate the stations file; notes about the licence and about [names](#names) |
 | `sdrbox status` | Configured devices, presence, the job each would run |
 | `sdrbox serve` | Run the autostart stations, health checks, schedules and the dashboard |
 | `sdrbox openwebrx render` | Print the OpenWebRX+ device config sdrbox would write (dry run) |
