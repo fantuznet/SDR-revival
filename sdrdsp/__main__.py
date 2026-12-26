@@ -646,6 +646,12 @@ def cmd_tx_bands(args):
     print(json.dumps(out))
 
 
+def cmd_reduce(args):
+    from . import narrow
+
+    narrow.main(args)
+
+
 def cmd_country(args):
     from .bands import TxNotAllowed
     from .countries import CountryError
@@ -780,6 +786,17 @@ def build_parser() -> argparse.ArgumentParser:
         help="extra metadata (station=, antenna=, serial=...), saved as sdrbox:KEY",
     )
     rec.set_defaults(fn=cmd_record)
+
+    small = sub.add_parser("reduce", help="cut a recording down to one channel (smaller file)")
+    small.add_argument("recording", help="a .sigmf-meta file")
+    small.add_argument("out", help="output path without extension")
+    small.add_argument("--width", type=parse_hz, default=120e3, help="default 120k")
+    small.add_argument("--rate", type=parse_hz, default=250e3, help="at least this many S/s")
+    small.add_argument(
+        "--offset", type=parse_hz, default=0.0, help="Hz from the recording's centre"
+    )
+    small.add_argument("--json", action="store_true")
+    small.set_defaults(fn=cmd_reduce)
 
     iq = sub.add_parser("iq", help="stream a slice of the band as ci16_le IQ to a decoder (fd:3)")
     hw(iq)
