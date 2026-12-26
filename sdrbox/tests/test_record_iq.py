@@ -135,6 +135,25 @@ def test_an_airspy_is_opened_by_its_serial_number(tmp_path, serial):
     assert "dB" not in about + res.stdout
 
 
+@pytest.mark.usefixtures("radio")  # its stand-ins
+def test_a_station_with_a_slash_in_its_name_records(tmp_path):
+    env = {
+        **os.environ,
+        "PATH": f"{tmp_path / 'bin'}:{os.environ['PATH']}",
+        "FAKE_DIR": str(tmp_path / "bin"),
+        "SDR_DATA": str(tmp_path / "data"),
+        "SDRBOX_CONF": str(tmp_path / "none.conf"),
+        "SDRBOX_LOG_DIR": str(tmp_path),
+        "MIN_FREE_GB": "0",
+    }
+    cmd = [str(SCRIPT), "airspy", "137.9M", "2.5M", "1", "17", "roof/watch"]
+    res = subprocess.run(cmd, env=env, capture_output=True, text=True, timeout=30, check=False)
+    assert res.returncode == 0, res.stdout + res.stderr
+    (meta,) = (tmp_path / "data").rglob("*.sigmf-meta")
+    assert meta.name.endswith("_137.9000MHz_roof-watch.sigmf-meta")
+    assert "roof/watch" in json.loads(meta.read_text())["global"]["core:description"]
+
+
 # -- lost samples ----------------------------------------------------------------
 
 # In place of the four programs: samples in blocks at the set rate, by the clock.

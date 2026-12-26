@@ -522,7 +522,8 @@ def suggest(
     """The n quietest cells, at least min_spacing_m apart, with why they score as they do.
 
     Each is named by its middle, where a line may pass: the louder of that spot and
-    the average over the cell counts.
+    the average over the cell counts. Among equal scores, as in quiet country, the one
+    with the least noise right beside a line comes first, then the nearest.
     """
     xy = _local(*m.centre)
     px, py = xy(m.lat, m.lon)
@@ -532,7 +533,9 @@ def suggest(
     total = np.minimum(m.score, at_middle(m)[0])
     noise = np.maximum(m.noise_db, m.spot_db)
     score = np.where(mask, total, -1)
-    order = np.argsort(score, axis=None)[::-1]
+    # Scores are shown with two digits: smaller differences do not count.
+    keys = (np.hypot(px, py), np.round(m.lines_high_db), -np.round(score, 2))
+    order = np.lexsort([k.ravel() for k in keys])
     picked: list[tuple[int, int]] = []
     names = {v: k for k, v in CATEGORY_CODE.items()}
     out = []

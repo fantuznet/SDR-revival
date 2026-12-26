@@ -134,7 +134,7 @@ with what each one costs, and the ones that cost something are also a warning in
 | --- | --- |
 | Any other character, or more than 40 | A station: the dashboard saves a change only under a new name. A box in `remotes:`: `fleet join` cannot pair it again under this name |
 | A slash, or more than 80 characters | A station: it cannot be started or stopped from [another box's Fleet page](../docs/fleet.md#who-trusts-whom) |
-| A slash | A recorder or `sdrdsp` `record` station: its recordings fail unless a schedule starts them. A radio for OpenWebRX+: its page in the settings there does not open |
+| A slash | A radio for OpenWebRX+: its page in the settings there does not open |
 | A vertical bar | A radio for OpenWebRX+: its profiles cannot be chosen |
 | `433:`, `on:`, `no:` without quotes | YAML does not read them as text. The dashboard cannot start the station, no station can use the radio. Put the name in quotes |
 

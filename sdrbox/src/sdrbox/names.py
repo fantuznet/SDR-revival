@@ -46,11 +46,7 @@ def _no_address(name: str) -> bool:
     return name in (".", "..") or "\n" in name
 
 
-def _records(st: Station) -> bool:
-    return st.run == "recorder" or (st.run == "sdrdsp" and st.extra.get("command") == "record")
-
-
-def _station(name: Any, st: Station) -> str:
+def _station(name: Any) -> str:
     if not isinstance(name, str):
         return f"the dashboard cannot start, stop or change it. {_not_text(name)}"
     if _no_address(name):
@@ -59,8 +55,6 @@ def _station(name: Any, st: Station) -> str:
     path = f"{fleetnode.REPORT_PATH}/stations/{name}/start"
     if not fleetnode.ACTION_RE.fullmatch(path):
         costs.append("it cannot be started or stopped from another box's Fleet page")
-    if "/" in name and _records(st):
-        costs.append("its recordings fail unless a schedule starts them")
     return ", and ".join(costs)
 
 
@@ -96,9 +90,9 @@ def odd(config: Config) -> Iterator[Odd]:
     def fits(name: Any) -> bool:
         return isinstance(name, str) and NAME_RE.fullmatch(name) is not None
 
-    for name, st in config.stations.items():
+    for name in config.stations:
         if not fits(name):
-            yield Odd("station", name, _station(name, st))
+            yield Odd("station", name, _station(name))
     for name in config.devices:
         if not fits(name):
             yield Odd("radio", name, _radio(name, config.stations_for(name)))

@@ -19,7 +19,7 @@ from sdrbox.supervisor import Supervisor
 from sdrbox.web import create_app
 
 from sdrbox import config as cfg
-from sdrbox import fleet, fleetnode, health, names, remotes, scheduler
+from sdrbox import fleet, fleetnode, health, names, remotes
 
 FINE = ("aprs", "ADS-B", "a.b_c-1", "433", "x" * 40)
 RTL = {"match": {"driver": "rtlsdr", "serial": "00000001"}}
@@ -109,19 +109,6 @@ def test_a_number_in_quotes_is_a_name():
     assert "true or false (on, off, yes and no are)" in said["station", True]
     data["stations"] = {str(k): v for k, v in data["stations"].items()}
     assert costs(data) == {}
-
-
-def test_a_recording_with_a_slash(tmp_path):
-    """record-iq.sh and `sdrdsp record` put the name into the file's name."""
-    recorder = {"run": "recorder", "decoder": None}
-    dsp = {"run": "sdrdsp", "decoder": None, "command": "record"}
-    for more in (recorder, dsp):
-        assert "recordings fail unless" in costs(station("roof/iq", **more))["station", "roof/iq"]
-        assert "recordings" not in costs(station("roof iq", **more))["station", "roof iq"]
-    assert "recordings" not in costs(station("roof/iq"))["station", "roof/iq"]
-    # The name a schedule gives instead has no slash.
-    run = scheduler.Run("day/one", "roof/iq", "rtl", None, None)
-    assert run.file_label() == "day-one"
 
 
 def test_radios():

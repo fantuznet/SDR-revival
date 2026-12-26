@@ -184,6 +184,17 @@ def test_suggest_and_tdoa_layout():
         model.tdoa_layout(m, 3, 1e6)
 
 
+def test_equal_quiet_places_come_the_nearest_first(monkeypatch):
+    monkeypatch.setattr(model, "at_middle", lambda m: (m.score, m.noise_db))
+    m = model.build(scene(), 46.5, 7.0, 1090e6, cells=41)
+    m.score[:], m.lines_high_db[:] = 1.0, 0.0
+    here = np.unravel_index(np.argmin(np.hypot(m.lat - 46.5, (m.lon - 7.0) * 0.69)), m.lat.shape)
+    (first,) = model.suggest(m, 1)
+    assert (first["lat"], first["lon"]) == (m.lat[here], m.lon[here])
+    m.lines_high_db[here] = 30.0  # a line passes there
+    assert model.suggest(m, 1)[0]["lines_high_db"] == 0.0
+
+
 def test_demo_with_and_without_fixtures(monkeypatch):
     assert cli.demo()["ok"]
     monkeypatch.setattr(cli, "DEMO_FIXTURES", Path("/nonexistent"))

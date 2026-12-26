@@ -986,7 +986,8 @@ def _level(m: dict) -> float | None:
     return None
 
 
-def _summary(run: dict, msgs: list[dict]) -> dict:
+def _summary(run: dict, msgs: list[dict], shared_s: float | None = None) -> dict:
+    """shared_s: msgs are only those of that long, the time that another run ran too."""
     end = run["ended"] or time.time()
     dur = max(end - max(run["started"], run.get("deleted_to") or 0), 1e-9)
     if run["kind"] == "replay" and (run.get("stats") or {}).get("capture_s"):
@@ -1004,7 +1005,7 @@ def _summary(run: dict, msgs: list[dict]) -> dict:
         "seconds": round(dur, 1),
         "state": run["state"],
         "messages": len(msgs),
-        "per_minute": round(len(msgs) / dur * 60, 2),
+        "per_minute": round(len(msgs) / (shared_s or dur) * 60, 2),
         "kinds": dict(Counter(m["kind"] for m in msgs)),
         "median_level": round(statistics.median(levels), 1) if levels else None,
         "stats": run.get("stats", {}),
@@ -1124,8 +1125,8 @@ def compare_runs(
         }
 
     return {
-        "a": _summary(a, a_msgs),
-        "b": _summary(b, b_msgs),
+        "a": _summary(a, a_msgs, overlap),
+        "b": _summary(b, b_msgs, overlap),
         "overlap_s": round(overlap, 1) if overlap is not None else None,
         "tolerance_s": tolerance,
         "common": len(common),

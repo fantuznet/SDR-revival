@@ -367,7 +367,7 @@ def cmd_record(args):
     stamp = datetime.now(UTC)
     base = Path(args.out or ".") / f"{stamp:%Y%m%dT%H%M%SZ}_{spec.kind}_{freq / 1e6:.4f}MHz"
     if args.label:
-        base = base.with_name(base.name + "_" + args.label)
+        base = base.with_name(base.name + "_" + re.sub(r"[/\\]", "-", args.label))
     base.parent.mkdir(parents=True, exist_ok=True)
     data, _ = sigmf_io.paths(base)
     chain = [last]

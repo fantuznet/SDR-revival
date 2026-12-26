@@ -625,6 +625,13 @@ cut one: [docs/releasing.md](docs/releasing.md).
 - **Annotations and comparisons of a run whose messages were deleted** were made from the rest
   as if it were whole. They say so now.
 - The editor took a name with a line break at its end.
+- **A station with a slash in its name could not record**: `sdr-record` and `sdrdsp record` looked
+  for a folder of that name. The file's name has a `-` there now, as with a schedule.
+- **Decodes per minute** in the comparison of two live runs that overlap only in part were too
+  low: they count the shared time now, as the decodes do.
+- The antenna survey reads older Mic-E packets again, as the map does.
+- **RF map: quiet places with the same score** come in a useful order: least noise from a line
+  nearby first, then the nearest.
 - An OpenWebRX+ station that names a band which its country does not have lost the whole radio
   ("unknown profile").
 - **RF map: the noise floor on VHF and UHF was up to 4.8 dB too high**, because "no line" and

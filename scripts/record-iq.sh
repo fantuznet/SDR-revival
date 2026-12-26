@@ -71,7 +71,7 @@ need_gb=$(( bytes / 1000000000 + 1 ))
 (( free_gb - need_gb >= MIN_FREE_GB )) || die "Needs ${need_gb} GB; only ${free_gb} GB free (keeping ${MIN_FREE_GB} GB spare)"
 
 stamp=$(date -u +%Y%m%dT%H%M%SZ)
-base="$day/${stamp}_${dev}_$(awk -v f="$freq" 'BEGIN{printf "%.4fMHz", f/1e6}')${label:+_$label}"
+base="$day/${stamp}_${dev}_$(awk -v f="$freq" 'BEGIN{printf "%.4fMHz", f/1e6}')${label:+_${label//\//-}}"
 data="$base.sigmf-data"; meta="$base.sigmf-meta"
 
 blade() { bladeRF-cli ${serial:+-d "*:serial=$serial"} -e "$1" "${@:2}"; }
