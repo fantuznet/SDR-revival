@@ -53,6 +53,9 @@ class Device:
     def setupStream(self, direction, fmt):
         return "stream"
 
+    def getStreamMTU(self, stream):
+        return BUFFER
+
     def activateStream(self, stream):
         self.due = time.monotonic()
 

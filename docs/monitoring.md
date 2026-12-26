@@ -54,8 +54,8 @@ not beside another busy radio), less work for the computer. More under
 | `sdrdsp record` | the `done` event, and `sdrbox:overflows` and `sdrbox:lost_s` in the recording's metadata if something was lost |
 | `sdr-record`, and stations with `run: recorder` | `sdrbox:lost_s` in the metadata, and `sdrbox:overflows` where the program tells it. A warning from 0.1 s on ([below](#recordings-by-sdr-record)) |
 | `sdrdsp autotune` | `overflows` in the result, and a warning |
-| `sdrdsp bench` | `overflows`; the bench fails above 0 |
-| `sdrdsp tdoa` | no result: a recording with a gap has no usable time, so it is an error |
+| `sdrdsp bench` | `overflows`, and `lost_s` if signal is missing; `sdrbox bench` fails on both |
+| `sdrdsp tdoa` | no result: behind a gap every time is wrong, so it is an error |
 
 Every sdrdsp tool that reads a radio also says it on stderr, at most every 10
 seconds, for example `sdrdsp: lost samples: 3 overflows, about 0.8 s of signal
@@ -104,8 +104,22 @@ it".
   second.
 - A radio that always sends more slowly than its set rate looks like steady
   quiet losses.
-- `sdrdsp netwatch`, `autotune`, `tdoa` and `bench` go by the driver's word
-  alone. The bench measures the rate over the whole run as well.
+- `sdrdsp netwatch`, `autotune`, `dabcal` and `noisemap` go by the driver's
+  word alone.
+
+`sdrdsp tdoa` and `bench` need a finer answer for a short time, so
+they look at every read. A gap counts from 5 ms on, plus 0.2 ms for every second
+of the capture because clocks differ. That is less than the shortest buffer
+SoapyAirspy can drop (6.5 ms at 10 MS/s). A capture that ends late is not
+refused at once: they read on for up to a second, and if the samples were only
+waiting, nothing is missing. The time that a radio takes to start does not count.
+
+Drivers that give time stamps (SoapyRTLSDR and SoapyBladeRF, also through
+SoapyRemote) show more: a jump of two samples is a gap, so a single datagram
+lost in the network is found. For an Airspy or HackRF on another computer there
+are no time stamps, and a lost datagram there (0.1 ms or so) goes unseen. A
+stamp of an RTL-SDR counts what the driver dropped, not what USB lost, and
+that only the clock can show.
 
 ### Recordings by `sdr-record`
 

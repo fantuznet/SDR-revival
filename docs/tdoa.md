@@ -103,6 +103,25 @@ measured delays, clock offsets and the expected-error map
 
 Free the radios first (stop sdrbox or the stations using them).
 
+### When samples are missing
+
+A gap shifts everything behind it: one missing sample at 2.4 MS/s is 125 m of
+path. So a recording with a gap is an error, not a file:
+
+- `dropped samples`: the radio's driver said so.
+- `about 6.6 ms of signal missing, which the radio's driver did not report`:
+  the clock or the driver's time stamps say so. An Airspy's driver does not
+  report what the library under it dropped, and nobody reports a datagram lost
+  in the network.
+
+Record again. If it comes back, lower the rate, give that radio a USB port of
+its own, or use wired Ethernet for a radio that streams over the network. A
+node that starts late or stops for a moment and catches up has lost nothing and
+is not refused. What stays unseen is in
+[monitoring.md](monitoring.md#what-the-clock-adds-and-what-it-cannot-see): a gap
+under 5 ms on a radio without time stamps. This was tested with made-up radios
+only.
+
 ## Hunt mode and the live map
 
 To follow a transmitter, let sdrbox locate it again and again and draw the
@@ -337,7 +356,7 @@ longer the way was, and where the aircraft was.
 | Multipath | Reflections shift the correlation peak, worst for narrow signals and low frequencies | Nodes with a clear view; wider signals |
 | Clocks | Radios not on the 10 MHz reference drift during a recording | GPSDO on every radio that takes it; short recordings for the others |
 | Node positions | 3 m of position error is 10 ns | Survey positions properly once |
-| Simultaneity | Recordings must overlap; edge nodes stream over the network, remote nodes start on their own clocks | Wired Ethernet for streamed nodes; agent mode and chrony for remote ones (`sdrbox tdoa nodes`); check that `capture` reports no dropped samples |
+| Simultaneity | Recordings must overlap; edge nodes stream over the network, remote nodes start on their own clocks | Wired Ethernet for streamed nodes; agent mode and chrony for remote ones (`sdrbox tdoa nodes`); `capture` and `record` refuse a recording with missing samples ([below](#when-samples-are-missing)) |
 
 Nodes on one roof, a few metres apart, cannot locate anything this way:
 the time differences are a few nanoseconds (see

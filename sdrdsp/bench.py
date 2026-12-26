@@ -46,6 +46,8 @@ class StreamStats:
     overflows: int = 0
     timeouts: int = 0
     errors: int = 0
+    # Seconds missing by the clock or the driver's time stamps, reported or not.
+    lost_s: float = 0.0
     rate_configured: float | None = (
         None  # actual driver setting, independent of wall-clock throughput
     )
@@ -193,6 +195,7 @@ def stream_soapy(
         rate_configured=configured if configured and math.isfinite(configured) else None,
         gain_stages=gainenv.text(stages),
     )
+    whole = streamloss.Whole(st.rate_configured or rate)
     sdr.activateStream(stream)
     try:
         t_start = time.monotonic()
@@ -212,6 +215,7 @@ def stream_soapy(
                     t0 = time.monotonic()
                     continue  # this block's timing is unknown; count from the next
                 st.samples += ret
+                whole.came(sr, time.monotonic())
                 if have < keep:
                     take = min(ret, keep - have)
                     kept.append(buf[:take].copy())
@@ -226,6 +230,10 @@ def stream_soapy(
             else:
                 st.errors += 1
         st.elapsed = (time.monotonic() - t0) if t0 is not None else 0.0
+        whole.catch_up(
+            lambda: sdr.readStream(stream, [buf], mtu, timeoutUs=1_000_000), time.monotonic
+        )
+        st.lost_s = round(whole.lost_s, 4)
     finally:
         sdr.deactivateStream(stream)
         sdr.closeStream(stream)
@@ -292,6 +300,8 @@ def summarize(
         "carrier_snr_db": None,
         "ppm": None,
     }
+    if not st.lost_s:
+        del out["lost_s"]  # as everywhere: only once something is missing
     out["elapsed"] = round(st.elapsed, 3)
     if carrier is not None and len(data) >= 4096:
         expected = carrier - freq

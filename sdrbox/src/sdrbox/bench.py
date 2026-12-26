@@ -205,9 +205,13 @@ def judge(outcome: Outcome, spec: cfg.DeviceSpec | None, carrier: float | None) 
     if r["samples"] <= 0:
         checks.append(("stream", "FAIL", "no samples arrived"))
         return
-    ov = r.get("overflows", 0)
+    ov, lost = r.get("overflows", 0), r.get("lost_s", 0)
     checks.append(
-        ("dropped samples", "FAIL" if ov else "PASS", f"{ov} overflows in {r['elapsed']:g} s")
+        (
+            "dropped samples",
+            "FAIL" if ov or lost else "PASS",
+            f"{ov} overflows in {r['elapsed']:g} s" + (f", {lost:g} s missing" if lost else ""),
+        )
     )
     err = r.get("rate_error_pct")
     if err is None:
