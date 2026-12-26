@@ -95,7 +95,7 @@ def test_pictures_packets_and_morse_of_one_pass(everything, capsys):
         f"telemetry {i:03d}" for i in range(4)
     ]
     began, first_at = (datetime.fromisoformat(t) for t in (got["began"], rows[0]["at"]))
-    assert 45 < (first_at - began).total_seconds() < 46  # the first frame, sent after 45 s
+    assert 45 < (first_at - began).total_seconds() < 46
     frames = (out / "packets.kss").read_bytes().split(b"\xc0\xc0")
     assert len(frames) == 6 and frames[0].strip(b"\xc0") == b"\x00" + bytes.fromhex(rows[0]["hex"])
     # The cut channel is a file of 20 MB and more for a real pass: gone unless asked for.

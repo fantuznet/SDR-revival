@@ -1084,7 +1084,7 @@
   async function begin() {
     timers.forEach(clearInterval);
     await Promise.all([refresh(), radios(), loadHunt(prefs.hunt), ask("/api/point/aims").then((a) => { aims = a; }).catch(() => {})]);
-    choices();
+    if (fox) hunt(); else choices();  // the hunt may have come before the place it is seen from
     if (link?.aim) { $("a-what").value = "typed"; aimed(); }
     if (link?.sat) await pick(link.sat);
     link = null;
