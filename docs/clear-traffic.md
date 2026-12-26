@@ -1,0 +1,207 @@
+# Recording clear calls
+
+Some digital radio networks are not encrypted: amateur repeaters, many company networks,
+and emergency networks that fall back to clear operation when something breaks. The box
+can record the calls of DMR channels and TETRA carriers, measure how cleanly they came in,
+and turn them into sound. This page says what it keeps, what it never keeps, and who may
+switch it on.
+
+Two uses are meant: checking the quality of a link, and listening on a network whose
+operator agreed, or where an authority asked for it.
+
+> [!WARNING]
+> That a call is not encrypted does not make it lawful to listen to. In Switzerland only
+> public traffic is free to hear (CB, amateur radio and, as an exception, aeronautical
+> radio); listening to company or police radio is an offence, and so is telling others
+> about it. Other countries differ: see
+> [what may be received](regions.md#what-may-be-received). No switch on this page changes
+> the law. It records who decided, and why.
+
+## What is kept, and what never
+
+| | |
+| --- | --- |
+| Kept | The speech of a clear DMR or TETRA call as it was received, its frequency, time slot, colour code, time and length, and the share of wrong bits |
+| Never kept | Anything of an encrypted call. One sign of encryption anywhere in a call throws the whole call away, also what was already read |
+| Not kept | Speech that nothing confirmed as clear, for example when the end of a DMR call was lost, or when the message that set up a TETRA call was not heard |
+| Not read | Radio numbers, talkgroup numbers and talker names. The program steps over them |
+
+There is no decryption in the box and no way to give it a key. The
+[network monitors](network-watch.md) stay as they are: they never open what a network
+carries. Recording is a job of its own.
+
+Data such as text messages is not recorded yet.
+
+### How a clear call is told from an encrypted one
+
+Encrypted speech looks like any other speech bits, so the box reads what the network says
+about it. Without an answer the call is not kept.
+
+| | Says "clear" | Throws the call away |
+| --- | --- | --- |
+| DMR | The link control at the start, in the middle and at the end of a call | An encryption flag or an encryption header anywhere in it |
+| TETRA, on the air | The message that sent the radios to this time slot came in the clear, or the cell offers no encryption at all | An encrypted message to this call |
+| TETRA, from radio to radio | The set-up of the call, or the message that lets somebody talk. It is asked again for everybody who talks | The same messages with the flag set, or the blocks with which encrypting radios keep in step, up to four in a second |
+
+In TETRA the first of these messages comes on the control channel of the cell, which is often
+another carrier. Name that one too when you record a carrier that only carries calls. Its calls
+are otherwise counted as "not confirmed". Radios that talk without a base station (TETRA direct
+mode) are not recorded.
+
+## Three ways to a yes
+
+1. **Amateur bands**: always open, those of the country where the station listens.
+2. **Test mode**: for at most 24 hours, to check that decoding is right while a station is
+   being set up. It ends by itself, and what it kept outside the amateur bands is deleted
+   after 3 days.
+3. **The permanent switch**: a file that only the administrator of the box can write. It is
+   off unless somebody makes it.
+
+The permission is checked when recording starts and again for every call. When test mode
+ends, or the switch is taken away, nothing more is kept.
+
+```bash
+# on the box; test mode is also in the dashboard panel
+sudo -u sdr sdrdsp calls test start --hours 2 --who HB9XYZ --reason "our new repeater" --freq 451.2125M
+sudo -u sdr sdrdsp calls test stop
+sudo sdrdsp calls switch on --who "HB9XYZ, radio officer" --reason "network of our own club" --freq 451.2125M
+sudo sdrdsp calls switch off
+```
+
+`switch on` shows what the law says and asks before it writes
+`/etc/sdrdsp/clear-traffic.toml`. The file can also be written by hand:
+
+```toml
+enabled = true
+who = "HB9XYZ, radio officer"
+reason = "network of our own club, agreed on 2026-12-01"
+channels = ["451.2125M", "451.4M"]   # leave it out to open every channel
+keep_days = 30                       # 1 to 365
+```
+
+A name and a reason are required and are written into every recording. A file with a
+mistake in it opens nothing, and `sdrdsp calls allowed` says what is wrong.
+
+## Recording
+
+```bash
+sdrdsp calls allowed                             # what is open here, and why
+sdrdsp calls live rtlsdr --freq 438.5125M        # record until stopped (Ctrl+C)
+sdrdsp calls live airspy --freq 438.5125M --freq 439.1M
+sdrdsp calls live airspy --freq tetra:438.9M --freq tetra:439.4M   # TETRA carriers
+sdrdsp calls read rec.sigmf-meta --freq 438.5125M   # from an IQ recording
+sdrdsp calls list                                # what is kept, the newest first
+sdrdsp calls sound 2026-12-26/190233-438.51250-1    # make the WAV file of one call
+sdrdsp calls delete 2026-12-26/190233-438.51250-1
+sdrdsp calls demo                                # self-test on made-up channels
+```
+
+One radio stays on one slice of the band and follows up to 16 channels in it without a
+gap. A TETRA carrier has four time slots and counts as two channels. Encrypted calls are
+counted, nothing more.
+
+### From the dashboard
+
+![The Clear calls panel: test mode is on, one radio records two channels, seven kept calls with their quality (made-up calls)](img/clear-traffic.png)
+
+The **Clear calls** panel is on the Decoders page. Choose a radio and the system, name the
+channels and press **Record**. For both systems at once write `dmr:` or `tetra:` before a
+frequency. While test mode or the permanent switch is on, a coloured line at the top
+says so, with who answers for it, why and until when. The list shows how clean each call was,
+and **Play** makes the sound when it is first asked for.
+
+Test mode, and playing calls from outside the amateur bands, need a dashboard with a
+[login](dashboard.md#login-token). The permanent switch is shown and cannot be changed there.
+
+A station in the stations file does the same as **Record**, also after a restart of the box:
+
+```yaml
+calls-repeater: {device: nesdr, run: sdrdsp, command: calls, channels: [438.5125M, "tetra:438.9M"]}
+```
+
+| API | |
+| --- | --- |
+| `GET /api/calls` | what is open, the radios, what records now, and the newest calls |
+| `POST /api/calls/start` with `{"device": "nesdr", "channels": "438.5125M, tetra:438.9M"}` | record |
+| `POST /api/calls/test` with `{"who": "...", "reason": "...", "hours": 2, "channels": "451.2125M"}` | start test mode |
+| `POST /api/calls/test/stop` | end it |
+| `POST /api/calls/sound/DAY/NAME`, then `GET` of the same | make the sound of one call, and get it |
+| `POST /api/calls/delete` with `{"ids": ["DAY/NAME"]}` | delete calls |
+
+The health panel says which switch is on. A recorded call is also a line in the message log:
+its frequency and length, nothing of what was said.
+
+A call becomes two files in `calls/` of the data folder, and a third one with a voice
+decoder:
+
+| File | Content |
+| --- | --- |
+| `.json` | when, where, how long, how clean, and why it was allowed |
+| `.dmr` | the speech code as received, 28 bytes for each 60 ms |
+| `.tetra` | the same for TETRA, 37 bytes for each 60 ms |
+| `.wav` | the sound, 8 kHz |
+
+Calls are deleted when their time is over, and the oldest ones when the folder holds more
+than 2 GB or 20,000 calls. This is a clean-up of its own: `sdrbox recordings` does not list
+or delete them.
+
+### How clean a call was
+
+`error_rate` is the share of wrong bits in the part of the speech that can be checked: 23
+bits of each 20 ms in DMR, 330 of each 60 ms in TETRA. It needs no voice decoder.
+
+| `error_rate` | What it means |
+| --- | --- |
+| 0 to 0.01 | clean |
+| 0.05 | the limit at which makers state the sensitivity of a DMR radio (5 % wrong bits) |
+| about 0.14 (DMR) or 0.12 (TETRA) | bits at random: there was only noise |
+
+In TETRA a checksum covers the bits that matter most. It fits in 96 % of the slots with 5 % wrong bits and in 59 % with 10 % (measured on made-up
+signals). A call where it fits in less than a quarter of them is not kept.
+
+`missed_s` is how much of the call was not heard at all. With a voice decoder, `bad_frames`
+counts the frames that it had to repeat or mute.
+
+## Sound
+
+DMR speaks a code (AMBE+2) that its maker holds patents on. TETRA has a code of its own: ETSI
+publishes a decoder with the standard and keeps the copyright, so nobody may pass it on. The
+box ships neither. If you may use them, build them on the box:
+
+```bash
+sudo scripts/13-voice-codecs.sh dmr      # shows a note about patents and asks
+sudo scripts/13-voice-codecs.sh tetra    # shows a note about the copyright and asks
+sudo scripts/13-voice-codecs.sh remove   # both
+```
+
+On a box installed from packages or from an image the script is
+`/usr/lib/sdr-box/scripts/13-voice-codecs.sh`. There is none for Windows.
+
+For DMR it builds [mbelib](https://github.com/szechyjs/mbelib) from one fixed commit, for TETRA
+the speech decoder of EN 300 395-2 from ETSI's file, whose checksum it compares. On a box
+without internet, name that file with `--zip`. Both go where only `sdrdsp` finds them. They
+read what came over the air, so they run in a process of their own, with limits on time and
+memory. Without them calls are recorded and measured all the same, and `sdrdsp calls sound`
+makes the sound later.
+
+## How far it is proven
+
+| | DMR | TETRA |
+| --- | --- | --- |
+| Made-up signals | Every speech bit of the clear calls comes out as it was sent, with several channels in one slice and with mobile radios that send without a repeater. Nothing of an encrypted call is kept, also when its beginning was not heard. The sound has the pitch that was sent | The same, with calls that another carrier sets up, radios whose clock is 5 kHz off, lost samples and somebody who joins late. Nothing is kept of a call that is encrypted on the air or from end to end, also when the network's messages call it clear, or of one that nobody calls clear |
+| A real signal | The off-air sample in DSDcc's source package (20 seconds of FM audio, turned back into IQ): 19.6 s of speech without a missed burst, 0.1 % wrong bits, 2 of 978 frames without sound | None yet |
+| Other programs | [dsd-fme](https://github.com/lwvmobile/dsd-fme) finds the same 978 frames in that sample, and reads 934 of them bit for bit the same | [osmo-tetra](https://osmocom.org/projects/tetra/wiki) finds the same speech slots in a made-up carrier. A made-up voice through ETSI's own speech and channel coder comes out of the recorder bit for bit, and sounds as if ETSI's decoder had been given the code directly |
+| With the box's own radios | Not done yet: [#441](https://github.com/fantuznet/SDR-revival/issues/441) | Not done yet: [#443](https://github.com/fantuznet/SDR-revival/issues/443) |
+
+CI repeats the first and the third line, and the DMR sample, on Debian and Ubuntu
+(`scripts/ci/voice-codecs.sh`, `scripts/ci/tetra-reference.sh`).
+
+## Compared with other programs
+
+| Program | What it does | Difference |
+| --- | --- | --- |
+| [dsd-fme](https://github.com/lwvmobile/dsd-fme) | Many digital modes from FM audio or one radio, WAV file per call, sound through mbelib | One channel at a time, shows radio and talkgroup numbers, can take keys |
+| [SDRTrunk](https://github.com/DSheirer/sdrtrunk) | Many channels on several radios, DMR and TETRA among them, plays and records calls | A desktop program. Its AMBE decoder (JMBE) is also built by the user, for the same reason as here |
+| [DSDcc](https://github.com/f4exb/dsdcc) | One channel from FM audio, used by SDRangel | Sound through mbelib or an AMBE chip |
+| [OpenWebRX+](openwebrx-devices.md) | One channel, live in the browser | Needs an AMBE chip or a codec server for DMR speech |
+| [osmo-tetra](https://osmocom.org/projects/tetra/wiki), telive | One TETRA carrier per receiver. Speech through ETSI's decoder, built by the user as here | Shows subscriber numbers and messages, recent versions can take keys |

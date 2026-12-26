@@ -22,6 +22,7 @@ need. Experiments of our own, with code you can run today, are in
 | A decoder that follows the noise instead of a fixed level | [rtl_433](https://github.com/merbanan/rtl_433/blob/master/docs/STARTING.md) recommends `-Y autolevel` | Every rtl_433 station, with a narrow slice of a wide radio in front ([architecture.md](architecture.md#which-radio-runs-which-decoder)) |
 | A map that says when it gets no traffic | [docker-tar1090](https://github.com/sdr-enthusiasts/docker-tar1090) checks its own health | The dashboard compares the map's traffic with what the box receives ([adsb.md](adsb.md)) |
 | Names of all FM stations, to notice distant reception | [redsea](https://github.com/windytan/redsea), [FMLIST](https://www.fmlist.org/) | The dashboard's FM stations panel, own RDS decoder ([inventions.md](inventions.md#fm-stations)) |
+| Guides beside the page they explain, with steps that check themselves | Grafana's [interactive guides](https://grafana.com/docs/plugins/grafana-pathfinder-app/latest/getting-started/) | The dashboard's Guide page and its strip ([guide.md](guide.md)) |
 
 ## Open
 

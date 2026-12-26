@@ -20,6 +20,38 @@ cut one: [docs/releasing.md](docs/releasing.md).
   answers. If no position is set, the box works out roughly where the antenna is, from the
   aircraft it hears ([docs/adsb.md](docs/adsb.md#what-the-antenna-misses),
   [#426](https://github.com/fantuznet/SDR-revival/issues/426)).
+- **Clear TETRA calls can be recorded too** (`sdrdsp calls live RADIO --freq tetra:438.9M`,
+  [docs/clear-traffic.md](docs/clear-traffic.md)), in the same job as DMR channels, with the
+  same permissions and in the same panel:
+  - a call is kept only when the network's own messages say that it is clear, on the air and
+    from radio to radio. One sign of encryption throws it away, and so does silence about it
+  - `scripts/13-voice-codecs.sh tetra` builds ETSI's speech decoder on the box, for those who
+    may use it. It is not part of the box
+
+  Tested on made-up signals, against osmo-tetra and against ETSI's own speech and channel
+  coder. No call from the air has been recorded yet:
+  [#443](https://github.com/fantuznet/SDR-revival/issues/443).
+- **Clear DMR calls can be recorded and turned into sound** (`sdrdsp calls`,
+  [docs/clear-traffic.md](docs/clear-traffic.md)). Up to 16 channels in one slice of the
+  band, without a gap, with the share of wrong bits of every call:
+  - calls on the amateur bands need no switch. Elsewhere the box must have been opened, in
+    **test mode** for at most 24 hours, or for good with the **permanent switch**, a file that
+    only its administrator can write. Both name who answers for it and why
+  - an encrypted call is never kept, in any mode, and there is no decryption
+  - the voice decoder is not part of the box. `scripts/13-voice-codecs.sh dmr` builds it for
+    those who may use one. Without it calls are recorded and measured all the same
+  - a **Clear calls** panel on the Decoders page records, plays and deletes calls, and switches
+    test mode on. Test mode, and playing calls from outside the amateur bands, need a dashboard
+    with a login. `command: calls` in the stations file does the same after every start
+
+  Tested on made-up signals and on one public recording of a real repeater, where dsd-fme finds
+  the same frames. The check with the box's own radios is
+  [#441](https://github.com/fantuznet/SDR-revival/issues/441).
+- **A Guide page leads through the box's tools.** Nine goals, such as "Calibrate the radios
+  with a GPS clock" or "Find a transmitter with a Yagi", each with its steps in order. A step
+  opens the right panel, and a strip at the bottom of the screen goes along with what to do.
+  The box sees by itself which steps are done, also from work before the update, and says what
+  is missing for the others ([docs/guide.md](docs/guide.md)).
 - **Point page (`/point`) for a directional antenna held by hand**, a Yagi for example, made
   for a phone outdoors ([docs/pointing.md](docs/pointing.md)):
   - a large signal meter over the noise, with a tone that follows the signal or the aim
@@ -115,8 +147,6 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 ### Fixed
 
-- **A pass that `sdrdsp record` recorded is found and decoded.** The box only looked where
-  the `run: recorder` stations write, so such a schedule for Meteor gave no picture.
 - **Windows: each Python program of the box takes less memory.** OpenBLAS set memory aside
   for every core, though the box's programs use one
   ([#429](https://github.com/fantuznet/SDR-revival/issues/429)).
@@ -137,6 +167,8 @@ cut one: [docs/releasing.md](docs/releasing.md).
 - **Pictures of a satellite on its way north are no longer upside down** on the Decoders
   page. The files stay as SatDump wrote them
   ([issue 406](https://github.com/fantuznet/SDR-revival/issues/406)).
+- **A link to a panel lower on a page now ends there.** Panels above it filled in later and
+  pushed it away: `/spectrum#p-clock-reference` ended at another panel.
 - **Meteor pictures no longer lose parts of a strong pass.** Meteor-M2-4 sends some
   3.5 kHz too low, and SatDump often did not find it again after a fade. The box now
   follows the satellite's signal, moves it to the middle and holds SatDump there. One real

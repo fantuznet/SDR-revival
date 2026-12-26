@@ -2003,8 +2003,10 @@ communications code). So here:
   counts are kept, on the box;
 - professional and trunked radio (DMR, TETRA, TETRAPOL, P25, NXDN, PMR446)
   is only identified from its waveform and counted from control-channel
-  metadata: no voice is decoded or recorded, encrypted traffic stays
-  encrypted, radio IDs are hashed;
+  metadata: no experiment decodes or records voice, encrypted traffic stays
+  encrypted, radio IDs are hashed. Recording clear DMR and TETRA calls is a job of its
+  own, outside the inventions, with its own permission
+  ([clear-traffic.md](clear-traffic.md));
 - nothing is decrypted, jammed, spoofed or retransmitted, and nothing here
   transmits. Where a self-test uses the HackRF as a signal source, it goes
   through attenuators into the other radio, never an antenna, behind the

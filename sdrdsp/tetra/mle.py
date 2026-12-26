@@ -36,11 +36,11 @@ LLC = {  # kind: (PDU type, header bits after it); the FCS kinds end in a 32-bit
     "BL-DATA-FCS": (5, 1),
     "BL-UDATA-FCS": (6, 0),
 }
-_LLC_HEADER = dict(LLC.values())
+LLC_HEADER = dict(LLC.values())
 _MLE, _NWRK_BROADCAST = 5, 2  # protocol discriminator, PDU type
-_ADDRESS_BITS = (0, 24, 10, 24, 24, 34, 30, 34)  # by address type
+ADDRESS_BITS = (0, 24, 10, 24, 24, 34, 30, 34)  # by address type
 _SSI_TYPES = (1, 5, 6)  # those that start with a group or subscriber address
-_START, _HALF = 0x3F, 0x3E  # length: first fragment, or going on in the second half slot
+START, HALF = 0x3F, 0x3E  # length: first fragment, or going on in the second half slot
 
 
 # --- D-NWRK-BROADCAST ------------------------------------------------------
@@ -163,9 +163,9 @@ def read_sdu(bits) -> Broadcast | None:
     try:
         r = Reader(bits)
         kind = r.take(4)
-        if kind not in _LLC_HEADER:
+        if kind not in LLC_HEADER:
             return None
-        r.take(_LLC_HEADER[kind])
+        r.take(LLC_HEADER[kind])
         body = list(bits)[r.pos :]
         if kind >= 4:
             body, check = body[:-32], body[-32:]
@@ -202,7 +202,7 @@ def resource(
     size = len(mac.resource_header(0)) + len(after) + len(body)
     octets = -(-size // 8)
     fill = int(size % 8 > 0 and not start)
-    head = mac.resource_header(encryption, _START if start else octets, fill=fill)
+    head = mac.resource_header(encryption, START if start else octets, fill=fill)
     pdu = head + after + body
     return pdu if start else _padded(_whole_octets(pdu), n)
 
@@ -295,11 +295,11 @@ class Assembler:
             kind = r.take(2)
             if kind == 0:
                 length, body, filled = self._resource(r)
-                if length == _START:
+                if length == START:
                     self.pending.pop(tn, None)
                     if body is not None:
                         self.pending[tn] = _Pending(_without_fill(body, filled), slot)
-                if not 0 < length < _HALF:
+                if not 0 < length < HALF:
                     break
                 if body is not None:
                     keep = len(body) - (len(bits) - pos - length * 8)
@@ -324,7 +324,7 @@ class Assembler:
             return 0, None, 0  # null PDU: nothing follows
         if encryption:
             return length, None, 0
-        after = r.pos + _ADDRESS_BITS[to]
+        after = r.pos + ADDRESS_BITS[to]
         everybody = to in _SSI_TYPES and r.take(24) == EVERYBODY
         r.pos = after
         try:

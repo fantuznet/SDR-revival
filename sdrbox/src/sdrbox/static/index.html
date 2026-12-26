@@ -133,6 +133,26 @@
   #fl-sum { margin-bottom: 10px; }
   .fl-filter { margin: 0 0 6px; align-items: center; flex-wrap: wrap; }
   .fl-filter select { flex: 0 1 220px; }
+  /* Guide: goals as cards, the steps of one goal as a numbered line. */
+  #gu-goals, #gu-steps { list-style: none; margin: 12px 0 0; padding: 0; }
+  #gu-goals { display: grid; gap: 10px; grid-template-columns: repeat(auto-fill, minmax(min(100%, 300px), 1fr)); }
+  .gu-goal { display: flex; flex-direction: column; gap: 6px; height: 100%; padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px; color: var(--text); text-decoration: none; }
+  .gu-goal:hover { border-color: var(--muted); }
+  .gu-goal[aria-current] { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
+  .gu-bar { height: 5px; margin-top: auto; border-radius: 3px; overflow: hidden; background: var(--line); }
+  .gu-bar i { display: block; height: 100%; background: var(--ok); }
+  #gu-steps li { display: grid; grid-template-columns: 26px minmax(0, 1fr); gap: 0 10px; padding-bottom: 14px; position: relative; }
+  #gu-steps li:not(:last-child)::before { content: ""; position: absolute; left: 12px; top: 26px; bottom: 0; width: 2px; background: var(--line); }
+  .gu-n { display: grid; place-items: center; width: 26px; height: 26px; border-radius: 50%; border: 1px solid var(--idle); font-size: 12px; font-weight: 600; }
+  li[data-state="done"] .gu-n { background: var(--ok); border-color: var(--ok); color: var(--card); }
+  li[aria-current] .gu-n { border: 2px solid var(--accent); color: var(--accent); }
+  li[data-state="blocked"] .gu-n { color: var(--muted); border-style: dashed; }
+  #gu-steps summary { padding: 3px 0; }
+  #gu-steps p { margin: 6px 0 0; max-width: 80ch; }
+  .gu-said { display: block; margin-top: 2px; }
+  .gu-go { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 10px; }
+  /* Phones: what a goal is about only at the chosen one, so that the steps are not far down. */
+  @media (max-width: 480px) { .gu-goal:not([aria-current]) .gu-about { display: none; } }
   .fl-steps { margin: 0 0 10px; padding-left: 20px; }
   .fl-steps li { margin-bottom: 6px; }
   /* Stations: the buttons keep their places; a row without a log keeps an
@@ -346,6 +366,16 @@ function showFragment() {
   if (heading.matches("h2")) heading.tabIndex = -1;
   heading.focus({preventScroll: true});
   target.scrollIntoView({block: "start"});
+  holdUntil = performance.now() + 6000;
+}
+// The panels above it fill in after that, and would push the target out of
+// sight. Keep it at the top until they have, or until the reader moves.
+let holdUntil = 0;
+new ResizeObserver(() => {
+  if (performance.now() < holdUntil) fragmentTarget()?.scrollIntoView({block: "start"});
+}).observe($("main-col"));
+for (const moved of ["wheel", "touchstart", "pointerdown", "keydown"]) {
+  addEventListener(moved, () => { holdUntil = 0; }, {capture: true, passive: true});
 }
 window.addEventListener("hashchange", showFragment);
 document.addEventListener("click", (e) => {

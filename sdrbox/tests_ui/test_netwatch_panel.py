@@ -139,5 +139,5 @@ def test_networks_over_days(page, server):  # noqa: F811
     fits(page)
     widths = "e => e.getBoundingClientRect().right <= innerWidth"
     page.wait_for_function(
-        f"innerWidth === 390 && [...document.querySelectorAll('.nw-days svg')].every({widths})"
+        f"() => innerWidth === 390 && [...document.querySelectorAll('.nw-days svg')].every({widths})"
     )

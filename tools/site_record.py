@@ -57,6 +57,7 @@ OWN_FILES = {"/api/reception/land": "reception-land.json"}
 HERE = f"lat={site_day.HOME[0]}&lon={site_day.HOME[1]}"
 ONCE = [
     "/api/auth",
+    "/api/guide",
     "/api/config",
     "/api/kiosk",
     "/api/autopilot",
@@ -75,6 +76,7 @@ ONCE = [
     "/api/dmr/files",
     "/api/netwatch?hours=24",
     "/api/netwatch/history?days=7",
+    "/api/calls",
     "/api/satpictures",
     "/api/satplan",
     "/api/fm?hours=24",

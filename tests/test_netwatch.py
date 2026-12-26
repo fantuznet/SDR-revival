@@ -50,7 +50,7 @@ def test_tetra_allocation_is_read_behind_any_address_but_not_the_address(to):
     seen = []
     for fill in (0, 1):
         pdu = mac.resource_header(0, length_ind=33, address_type=to)
-        pdu += [fill] * mle._ADDRESS_BITS[to] + [0, 0, 1] + mle.allocation(1069, band=4, offset=3)
+        pdu += [fill] * mle.ADDRESS_BITS[to] + [0, 0, 1] + mle.allocation(1069, band=4, offset=3)
         a = mle.Assembler()
         assert a.push(1, 0, pdu + [0] * (bits - len(pdu))) == []
         seen.append(dict(a.granted))

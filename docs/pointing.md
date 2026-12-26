@@ -12,7 +12,8 @@ too.
 | **Satellite** | Shows where to point through a pass, live, with the Doppler shift |
 | **Check** | Compares what you read with directions that are known, and says how far your antenna, phone and hand are off |
 
-You turn the antenna. Nothing here drives a rotor, and nothing transmits.
+You turn the antenna. Nothing here drives a rotor, and nothing transmits. New to
+it? The [Guide page](guide.md) leads through a hunt step by step.
 
 > The page is tested with simulated radios, a made-up antenna and made-up
 > compass readings. It has not been tried with a real Yagi and a real phone yet:
