@@ -62,7 +62,7 @@
   if (nav) {
     nav.setAttribute("aria-label", "Pages");
     nav.innerHTML = PAGES.map(([k, label, title]) =>
-      `<a href="${href(k)}" data-page="${k}" title="${title}"${k === "map" ? ' id="map-link"' : ""}${k === "tx" ? ' id="tx-link"' : ""}${k === current ? ' aria-current="page"' : ""}${k === "tx" && current !== "tx" ? " hidden" : ""}>${label.replace("&", "&amp;")}</a>`).join("");
+      `<a href="${href(k)}" data-page="${k}" title="${title}"${k === "map" ? ' id="map-link"' : ""}${k === "tx" ? ' id="tx-link"' : ""}${k === current ? ' aria-current="page"' : ""}${k === "tx" && current !== "tx" ? " hidden" : ""}>${label.replaceAll("&", "&amp;")}</a>`).join("");
   }
 
   if (nav) shortcuts(nav);

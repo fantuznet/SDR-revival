@@ -31,6 +31,19 @@
           {"context": "CI gate", "integration_id": 15368}
         ]
       }
-    }
+    },
+    {
+      "type": "code_scanning",
+      "parameters": {
+        "code_scanning_tools": [
+          {
+            "tool": "CodeQL",
+            "alerts_threshold": "errors",
+            "security_alerts_threshold": "high_or_higher"
+          }
+        ]
+      }
+    },
+    {"type": "code_quality", "parameters": {"severity": "errors"}}
   ]
 }

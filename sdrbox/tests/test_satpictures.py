@@ -138,6 +138,9 @@ def test_a_pass_becomes_pictures(box):
     for rid, number in ((got["id"], 5), (got["id"], -1), ("../x", 0), ("20261226T000000Z_x", 0)):
         with pytest.raises(PictureError):
             box.decoder.picture(rid, number)
+    for rid in ("", "..", "/etc", "20261226T000000Z_a/..", "20261226T000000Z_a\n"):
+        with pytest.raises(PictureError):
+            box.decoder.folder(rid)
 
 
 @pytest.mark.parametrize("found", [True, False])
