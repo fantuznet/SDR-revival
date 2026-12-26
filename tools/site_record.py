@@ -31,6 +31,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 from collections.abc import Iterator
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import site_day
@@ -63,6 +64,7 @@ ONCE = [
     "/api/kiosk",
     "/api/autopilot",
     "/api/schedule",
+    "/api/radioplan?hours=24",
     "/api/captures",
     "/api/runs?limit=40",
     "/api/perf",
@@ -377,6 +379,9 @@ def first_evening(box: Box, tmp: Path) -> tuple[dict, list[str]]:
     # Back to work: what these radios did before.
     for station in ("wide", "explore"):
         box.ask(f"/api/stations/{station}/start", {})
+    booking = {"radio": "hackrf", "minutes": 90, "note": "antenna test with SDR++"}
+    tonight = datetime.now(UTC) + timedelta(hours=3)
+    box.post("/api/radioplan/book", {**booking, "start": tonight.isoformat()})
     return posts, surveys
 
 

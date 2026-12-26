@@ -35,6 +35,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
 from typing import Any
 
+from . import origin
 from .config import Config, ConfigError, Station
 from .extensions import Extension
 from .leases import DeviceBusy
@@ -300,7 +301,8 @@ class TxGuard(Extension):
                 )
             s = self.session
             try:
-                self._pause(s, running, freq, device, span)
+                with origin.by("tx"):
+                    self._pause(s, running, freq, device, span)
             except Exception:
                 # Only undo a new session. A previous transmitter may still
                 # be on air and needs its receivers to stay paused.
@@ -356,7 +358,8 @@ class TxGuard(Extension):
             if s.console_arm_id != console_arm_id:
                 raise GuardBusy("the TX page is on air, stop it with /api/tx/stop")
             self.session = None
-            return self._resume(s, reason)
+            with origin.by("guard"):
+                return self._resume(s, reason)
 
     def _resume(self, s: Session, reason: str) -> dict:
         resumed, errors = [], {}

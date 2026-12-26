@@ -351,7 +351,7 @@ def test_a_planned_pass_is_named_and_warned_of(box):
 
     at = box.clock.t + 3 * 3600
     runs = [run(box.clock.t + 600, "hackrf"), run(at), run(at + 6000)]
-    box.m.scheduler = SimpleNamespace(upcoming=lambda hours: {"runs": runs}, active={})
+    box.m.scheduler = SimpleNamespace(upcoming=lambda hours: {"runs": runs}, held=list, holds=lambda device: None)
     assert box.w.next_pass("airspy") == ("METEOR-M2 4", at)
     box.lose_10_mhz()
     box.go(20)

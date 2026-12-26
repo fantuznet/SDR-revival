@@ -249,14 +249,70 @@ def test_a_busy_radio_is_only_taken_when_asked_and_goes_on(tmp_path):
 
 def test_what_could_not_go_on_as_it_was_is_not_paused(tmp_path):
     box = make(tmp_path, busy=["rtl"])
-    box.m.scheduler = SimpleNamespace(active={"rtl": SimpleNamespace(schedule="meteor")})
+    plan = {"rtl": SimpleNamespace(title="METEOR-M2-4 (passes)")}
+    box.m.planned = plan.get
     r = run(box, take_over=True)
-    assert r.status_code == 409 and "a planned run is on: meteor" in r.json()["detail"]
-    box.m.scheduler.active.clear()
+    assert r.status_code == 409 and "kept for METEOR-M2-4 (passes)" in r.json()["detail"]
+    # Between two tries of a run nothing runs on its radio, and it is still not free.
+    plan["airspy"] = plan["rtl"]
+    assert "kept for" in run(box, device="airspy").json()["detail"]
+    plan.clear()
     box.m.config.stations = {}  # started by hand, not in the stations file
     r = run(box, take_over=True)
     assert r.status_code == 409 and "busy with aircraft: stop it first" in r.json()["detail"]
     assert box.log == []
+
+
+def busy_check(tmp_path):
+    """A check that listens until the test ends it: (box, runner's gate)."""
+    listens, go = threading.Event(), threading.Event()
+
+    def slow(argv, timeout):
+        listens.set()
+        go.wait(10)
+        return 0, json.dumps(measured())
+
+    box = make(tmp_path, runner=slow, busy=["rtl"], preempt=[], stopped=set())
+    box.ext.attach(box.m)
+    ids = {r["device"]: r["receiver_id"] for r in box.ext.radios()}
+    body = {"device": "rtl", "freq": 1090e6, "receiver_id": ids["rtl"], "take_over": True}
+    assert box.c.post("/api/checkup/run", json=body, headers=CSRF).status_code == 200
+    assert listens.wait(10)
+    return box, go
+
+
+def test_a_pass_that_begins_gets_the_radio_and_gives_it_back_to_the_station(tmp_path):
+    box, go = busy_check(tmp_path)
+    box.m.stopped.add("aircraft")  # as Manager.stop_station leaves it
+    ran = SimpleNamespace(title="METEOR-M2-4", previous=None)
+    box.m.preempt[0]("airspy", "station other started on this radio")
+    assert not box.ext._cancel.is_set()  # another radio
+    box.m.preempt[0]("rtl", "station meteor started on this radio")
+    box.m.planned = {"rtl": ran}.get
+    go.set()
+    box.ext._thread.join(10)
+    assert box.ext.view()["problem"] == "station meteor started on this radio"
+    assert box.log == [("stop", "aircraft")]  # not started against the pass
+    assert ran.previous == "aircraft" and box.m.stopped == set()
+    assert box.m.leases.holder("rtl") is None and box.ext.results.all() == []
+
+
+def test_what_somebody_started_meanwhile_stays(tmp_path, monkeypatch):
+    box, go = busy_check(tmp_path)
+    box.m.preempt[0]("rtl", "the radio was freed")
+    go.set()
+    box.ext._thread.join(10)
+    assert box.log == [("stop", "aircraft")]
+
+
+def test_the_plan_names_who_gave_the_radio_back(tmp_path):
+    from sdrbox import origin
+
+    seen = []
+    box = make(tmp_path, busy=["rtl"])
+    box.m.start_station = lambda name: seen.append(origin.current().text())
+    run(box, take_over=True)
+    assert seen == ["given back after the station check-up"]
 
 
 def test_a_station_goes_on_when_the_measurement_failed(tmp_path):

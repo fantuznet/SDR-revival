@@ -163,6 +163,7 @@ sudo systemctl edit sdrbox   # [Service] ExecStart= then ExecStart=/opt/sdr-box/
 | `sdrbox messages search [words] [--kind --station --box --all-boxes --since --until]` | Search stored decodes (`--json`, `--csv`) |
 | `sdrbox messages stats` | Stored decodes per kind and station |
 | `sdrbox schedule list [--hours 24]` | Upcoming scheduled runs and satellite passes, conflicts resolved |
+| `sdrbox plan [show]`, `sdrbox plan book RADIO --for 30m`, `sdrbox plan with RADIO -- COMMAND`, `sdrbox plan end ID` | Who gets which radio; keep one for a while, or for one program ([docs/radio-plan.md](../docs/radio-plan.md)) |
 | `sdrbox satpictures [list]`, `sdrbox satpictures decode RECORDING` | Decoded satellite passes; decode a recording of a weather satellite with SatDump ([docs/satellite-pictures.md](../docs/satellite-pictures.md)), of an amateur satellite with sdrdsp |
 | `sdrbox satplan [--hours 24] [--all]` | Passes of amateur satellites and the ISS that are worth recording, with the reasons ([docs/amateur-satellites.md](../docs/amateur-satellites.md)) |
 | `sdrbox setup` | Detect the radios and write a stations file, or [add new radios to the one you have](#running-setup-again) |
@@ -356,13 +357,17 @@ schedules:
   12 h while sdrbox runs (the old ones stay in use if that fails); offline
   boxes can point `satellites: {tle_file: ...}` or `--tle-file` at a TLE or
   OMM file.
-- A scheduled run takes the device from whatever runs on it (logged). Two
-  runs on one device that overlap: the higher `priority` wins, then the one
-  that starts first; the other is skipped and shown with the reason.
+- A scheduled run takes the device from whatever runs on it (logged), unless
+  the schedule says `preempt: false`: then it waits until the device is idle
+  or runs its start-at-boot station. Two runs on one device that overlap: the
+  higher `priority` wins, then the one that starts first; the other is skipped
+  and shown with the reason. A booking by a person wins over both. All rules,
+  bookings and `sdrbox plan`: [radio-plan.md](../docs/radio-plan.md).
 - If someone stops the scheduled station by hand, or starts another on its
-  device, sdrbox leaves the device alone at the end of the run.
+  device, sdrbox leaves the device alone and calls the run "cut short".
 - A run that cannot start (its radio is off the bus) is tried again every
-  30 s until its window ends; the Schedule panel shows it as "retrying".
+  30 s until its window ends; the Schedule panel shows it as "retrying". A run
+  whose program breaks off is started again too, at most 20 times.
 
 Failed stations are started again by themselves, and `rules:` react to
 decodes (alerts, timed station starts): see
@@ -388,6 +393,8 @@ listeners are connected. See
 `GET /api/messages?q=&kind=&station=&box=&since=&until=&limit=&offset=`,
 `GET /api/messages/stats`, `GET /api/messages/export.csv` (same filters),
 `GET /api/schedule?hours=24`, `POST /api/schedule/{name}/run-now`,
+`GET /api/radioplan?hours=24`, `POST /api/radioplan/book`,
+`POST|DELETE /api/radioplan/book/{id}`,
 `GET|POST /api/autopilot`, `POST /api/autopilot/rules/{name}`,
 `POST /api/autopilot/recover/{station}`, `POST /api/alerts/test`,
 `GET /api/events` (live updates), `GET /api/stations/{name}/log`,

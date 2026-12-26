@@ -293,6 +293,7 @@
 </div>
 <script src="/static/login.js"></script>
 <script src="/static/dom.js"></script>
+<script src="/static/radioask.js"></script>
 <script src="/static/meter.js"></script>
 <script src="/static/svgtiles.js"></script>
 <script src="/static/landways.js"></script>
@@ -491,6 +492,8 @@ async function api(url, opts = {}) {
   if (opts.json !== undefined) { headers["Content-Type"] = "application/json"; opts.body = JSON.stringify(opts.json); }
   const r = await fetch(url, {method, headers, body: opts.body, signal: opts.signal});
   if (r.status === 401 && !url.startsWith("/api/login")) { showLogin(); throw new Error("login required"); }
+  const answer = await sdrboxAskFirst(r, opts);  // the radio may have work that must not be cut short
+  if (answer) return api(url, {...opts, headers: {...opts.headers, "X-Sdrbox-Radio": answer}});
   return r;
 }
 async function detail(r) { try { return (await r.json()).detail || r.statusText; } catch { return r.statusText; } }

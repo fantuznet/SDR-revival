@@ -24,6 +24,8 @@ FEATURES: list[str] = [
     "sdrbox.spectrum",
     "sdrbox.workbench",
     "sdrbox.scheduler",
+    # after scheduler: hands it the radios that people book
+    "sdrbox.radioplan",
     "sdrbox.wizard",
     "sdrbox.firstrun",
     "sdrbox.doctor",

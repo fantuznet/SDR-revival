@@ -165,6 +165,20 @@ cut one: [docs/releasing.md](docs/releasing.md).
   the antenna. It compares with the check before and says in plain words what to do. Tried on
   made-up signals only: the list for real radios is
   [#453](https://github.com/fantuznet/SDR-revival/issues/453).
+- **Who gets which radio.** A panel on the Overview shows, for every radio, who has it now,
+  what is planned, who gets it back afterwards, and what will go wrong: a run that is left out
+  and why, or a radio that is unplugged or open in another program when a run needs it
+  ([docs/radio-plan.md](docs/radio-plan.md)):
+  - **Book** keeps a radio for a while, for a station or for a program of your own. A booking
+    wins over every planned run, and the form says first which ones it leaves out
+  - `sdrbox plan with airspy --for 15m -- COMMAND` borrows a radio for a recording by hand and
+    gives it back, so that the next pass finds its radio free. `sdrbox plan show`, `book` and
+    `end` do the rest from a shell
+  - a schedule with `preempt: false` waits until the radio is idle or runs its start-at-boot
+    station
+
+  Tested on simulated radios. The real ones are
+  [#451](https://github.com/fantuznet/SDR-revival/issues/451).
 
 ### Changed
 
@@ -200,6 +214,10 @@ cut one: [docs/releasing.md](docs/releasing.md).
   with one alert (`autopilot: {tries: 10}`). Before, it tried every hour for ever. Try now, Start or
   half an hour on the air gives all tries back
   ([docs/maintenance.md](docs/maintenance.md#recovery-stations-come-back-by-themselves)).
+- **A start that would cut something short asks first**, in the dashboard, on the kiosk and
+  from another box's Fleet page: a planned run, a booking, or what somebody at another computer
+  started. Scripts get status 409 with the header `X-Sdrbox-Kept`, and take the radio with
+  `X-Sdrbox-Radio: take` ([docs/radio-plan.md](docs/radio-plan.md#a-question-before-a-start)).
 
 ### Fixed
 
@@ -318,6 +336,10 @@ cut one: [docs/releasing.md](docs/releasing.md).
   When another browser is first, it asks again after a second, where the list stayed empty
   for ten.
 - The panel Clock reference stayed empty when it was opened through a link to it.
+- **A planned run whose program broke off counted as done**, and nobody recorded the rest. It
+  is now started again every 30 seconds while its window is open, at most 20 times. A run that
+  somebody ended says "cut short", by whom and after how long. A radio goes back to the station
+  that had it, also when two runs follow each other, or a rule and a run.
 
 ## [0.24.0] - 2026-12-26
 
