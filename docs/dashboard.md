@@ -724,7 +724,9 @@ R/S/G scales, alerts and the 3-day forecast), a 24-hour band outlook with
 MUF and foF2, sunrise, sunset and grey line, aurora odds, the next satellite
 passes, what the box decoded per band and hour, and a list of references
 (band plans, Swiss rules, propagation services). **Nearby repeaters** matches
-the local RF Map directory with logged callsigns and survey readings.
+the local RF Map directory with logged callsigns and survey readings, shows
+shift and tone, and gives a [scan list](ham-info.md#scan-list-for-chirp) at
+`GET /api/hamwx/repeaters.csv`. **Beacons** says which HF beacon sends now.
 A background thread refreshes the snapshot served by `GET /api/hamwx`.
 `POST /api/hamwx/refresh` requests fresh weather at most once per minute.
 Only the **Downlinks** button queries SatNOGS DB for a listed satellite.
@@ -834,8 +836,9 @@ many areas, how much of this map they cover and how old the data is.
 
 - **HAM repeaters and sites** can
   [download HearHam](rf-map.md#find-nearby-repeaters-without-a-csv) once
-  or update daily on the box. Nearby receive channels appear as diamonds
-  on the map and in a table. This lookup sends no coordinates to HearHam.
+  or update daily on the box, and in and near Austria the ÖVSV's list too.
+  Nearby receive channels appear as diamonds on the map and in a table.
+  This lookup sends no coordinates.
 - **Get open data for this area** asks OpenStreetMap's Overpass service
   once for the masts (with their FM, DAB, TV or mobile tags), airports,
   navaids, radars, power lines, substations, electrified railways and trams,

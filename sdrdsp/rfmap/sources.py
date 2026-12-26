@@ -35,7 +35,7 @@ import urllib.request
 from collections.abc import Callable
 from decimal import Decimal
 
-from . import wifi
+from . import repeaters, wifi
 
 USER_AGENT = "sdrdsp-rfmap/1 (+https://github.com/fantuznet/sdr-revival)"
 # Public servers with the whole planet, asked in turn when one is busy or down.
@@ -51,6 +51,7 @@ WIGLE_BUDGET_S = 240.0
 
 MHZ = 1e6
 OSM_REPEATER = "communication:amateur_radio:repeater"
+OSM_BEACON = "communication:amateur_radio:beacon"
 MAX_OSM_OUTPUTS = 8
 MAX_OSM_CHANNELS = 32
 MAX_OSM_LISTINGS = 10_000
@@ -127,6 +128,7 @@ def overpass_query(south: float, west: float, north: float, east: float) -> str:
   nwr["amateur_radio"="repeater"]{b};
   nwr["{OSM_REPEATER}"]{b};
   nwr["{OSM_REPEATER}:frequency_out"]{b};
+  nwr["{OSM_BEACON}"]{b};
   nwr["aeroway"~"^(aerodrome|heliport)$"]{b};
   nwr["navigationaid"]{b};
   nwr["airmark"="beacon"]{b};
@@ -233,9 +235,35 @@ def _osm_outputs(raw: str, most: int = MAX_OSM_OUTPUTS) -> list[int]:
     return outputs
 
 
+def _osm_shift(raw) -> int | None:
+    """Hz to the repeater's input, e.g. -600000 or "-7.6 MHz"."""
+    if not isinstance(raw, str):
+        return None
+    size = raw.strip().removeprefix("+")
+    down = size.startswith("-")
+    size = size.removeprefix("-").strip()
+    # Below 1 MHz the value has six digits, one less than an output frequency.
+    hz = [int(size)] if re.fullmatch(r"[0-9]{5,6}", size) else _osm_outputs(size)
+    return (-hz[0] if down else hz[0]) if len(hz) == 1 else None
+
+
+def _osm_details(tags: dict, output: int) -> dict:
+    def tag(name):
+        return tags.get(f"{OSM_REPEATER}:{name}")
+
+    dcs = tag("dcs")
+    return repeaters.details(
+        output,
+        shift=_osm_shift(tag("shift")),
+        # The wiki writes DCS as three bare digits, which elsewhere are Hz.
+        tone=tag("ctcss") or (f"D{dcs}" if dcs else tag("toneburst")),
+    )
+
+
 def _osm_amateur_sites(tags: dict, lat: float, lon: float) -> list[dict]:
     amateur = tags.get("communication:amateur_radio")
     repeater = tags.get(OSM_REPEATER)
+    beacon = tags.get(OSM_BEACON, "no") != "no"
     if amateur == "no" or not (-90 <= lat <= 90 and -180 <= lon <= 180):
         return []
     # Generic mast frequencies and repeater input frequencies are unrelated
@@ -246,6 +274,7 @@ def _osm_amateur_sites(tags: dict, lat: float, lon: float) -> list[dict]:
         amateur in ("yes", "repeater")
         or tags.get("amateur_radio") == "repeater"
         or (isinstance(repeater, str) and repeater and repeater != "no")
+        or beacon
         or outputs
     ):
         return []
@@ -266,11 +295,14 @@ def _osm_amateur_sites(tags: dict, lat: float, lon: float) -> list[dict]:
             break
     site = {"name": label, "lat": lat, "lon": lon, "source": "osm"}
     if not outputs:
-        return [site]
+        # OpenStreetMap documents no frequency for a beacon: only its place is sure.
+        return [{**site, "kind": "beacon"} if beacon and not repeater else site]
     mode = tags.get(f"{OSM_REPEATER}:modulation")
     if isinstance(mode, str) and 0 < len(mode) <= 24 and mode.isprintable() and len(outputs) == 1:
         site["mode"] = mode
-    return [{**site, "freq": hz} for hz in outputs]
+    if len(outputs) > 1:  # one set of tags cannot say which output it is about
+        return [{**site, "freq": hz} for hz in outputs]
+    return [{**site, "freq": outputs[0], **_osm_details(tags, outputs[0])}]
 
 
 def parse_overpass(data: dict) -> dict[str, list[dict]]:

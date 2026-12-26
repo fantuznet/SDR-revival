@@ -26,6 +26,7 @@
     python3 -m sdrdsp prop    windows --hours 48         # terrain, ducting, ham band openings
     python3 -m sdrdsp rfmap   sites --freq 145M          # quiet receive sites from open data
     python3 -m sdrdsp spacewx                            # SFI, Kp, flares, band outlook, grey line
+    python3 -m sdrdsp beacons                            # HF beacons sending now, distance, bearing
     python3 -m sdrdsp gps     snap hackrf --out /srv/sdr/gps   # GPS satellites, radio clock (ppm)
     python3 -m sdrdsp dmr     networks rec.sigmf-meta    # DMR channels, slot use, encryption flags
     python3 -m sdrdsp tetra   scan rec.sigmf-meta        # TETRA networks, cells, load, encryption flags
@@ -868,6 +869,10 @@ def build_parser() -> argparse.ArgumentParser:
     from .adsb import add_parser as add_adsb
 
     add_adsb(sub)
+
+    from .beacons import add_parser as add_beacons
+
+    add_beacons(sub)
 
     from .hub.cli import add_parser as add_hub
 

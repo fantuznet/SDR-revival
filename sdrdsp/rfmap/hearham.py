@@ -86,7 +86,11 @@ def _rows(stream, length):
 
 
 def _listing(raw):
-    """Keep public listings marked operational. The output is already in Hz."""
+    """Keep public listings marked operational. The output is already in Hz.
+
+    offset is Hz to the repeater's input. encode is the tone that opens it (for
+    DMR its colour code, "CC1") and decode the tone it sends, both as text.
+    """
     name, mode = raw.get("callsign"), raw.get("mode")
     lat, lon, freq = raw.get("latitude"), raw.get("longitude"), raw.get("frequency")
     access = raw.get("restriction")
@@ -97,10 +101,22 @@ def _listing(raw):
         or access.strip()
     ):
         return None
-    return _channel(name, mode, lat, lon, freq)
+    site = _channel(name, mode, lat, lon, freq)
+    if site:
+        code = raw.get("encode")
+        site.update(
+            repeaters.details(
+                freq,
+                shift=raw.get("offset"),
+                tone=code,
+                tone_out=raw.get("decode"),
+                cc=code if isinstance(code, str) and code.strip()[:2].upper() == "CC" else None,
+            )
+        )
+    return site
 
 
-def _channel(name, mode, lat, lon, freq):
+def _channel(name, mode, lat, lon, freq, beacon=False):
     if (
         not isinstance(name, str)
         or not isinstance(mode, str)
@@ -109,7 +125,7 @@ def _channel(name, mode, lat, lon, freq):
         or not (-90 <= lat <= 90 and -180 <= lon <= 180)
         or (lat == 0 and lon == 0)
         or type(freq) is not int
-        or not 9000 <= freq <= 6_000_000_000
+        or not repeaters.MIN_HZ <= freq <= (repeaters.MAX_BEACON_HZ if beacon else repeaters.MAX_HZ)
     ):
         return None
     name, mode = name.strip(), mode.strip()
@@ -135,6 +151,9 @@ def _parse(stream, length=None) -> list[dict]:
             combined = "/".join(filter(None, modes))
             if len(combined) <= 24:
                 previous["mode"] = combined
+        # One listing gives the FM tone, the other the DMR colour code.
+        for name, value in site.items():
+            previous.setdefault(name, value)
     if not unique:
         raise ValueError("no usable HearHam listings")
     return list(unique.values())
@@ -157,10 +176,11 @@ def _open(request):
     return opener.open(request, timeout=IO_TIMEOUT)
 
 
-def download() -> list[dict]:
+def fetch(url, parse, name, limit=None):
     """Read at most one response body. Never return a partial feed."""
+    limit = limit or MAX_BYTES
     request = urllib.request.Request(
-        ENDPOINT,
+        url,
         headers={
             "User-Agent": "sdrbox",
             "Accept": "application/json",
@@ -175,25 +195,29 @@ def download() -> list[dict]:
                 or headers.get_content_type() != "application/json"
                 or headers.get("Content-Encoding", "identity").lower() != "identity"
             ):
-                raise ValueError("unexpected HearHam response")
+                raise ValueError(f"unexpected {name} response")
             length = headers.get("Content-Length")
             if length is not None:
                 if not length.isascii() or not length.isdecimal() or len(length) > 10:
-                    raise ValueError("invalid HearHam content length")
+                    raise ValueError(f"invalid {name} content length")
                 length = int(length)
-                if not 0 < length <= MAX_BYTES:
-                    raise ValueError("invalid HearHam response size")
-            return _parse(response, length)
+                if not 0 < length <= limit:
+                    raise ValueError(f"invalid {name} response size")
+            return parse(response, length)
     except urllib.error.HTTPError as exc:
         exc.close()
-        raise ValueError(f"HearHam returned HTTP {exc.code}") from None
+        raise ValueError(f"{name} returned HTTP {exc.code}") from None
     except (OSError, http.client.HTTPException) as exc:
-        raise ValueError(DOWNLOAD_ERROR) from exc
+        raise ValueError(f"could not download the {name} directory") from exc
 
 
-def cached(folder: Path):
+def download() -> list[dict]:
+    return fetch(ENDPOINT, _parse, "HearHam")
+
+
+def cached(folder: Path, source: str = "hearham"):
     """Read only a complete regular snapshot. A bad feed never hides CSV or OSM sites."""
-    path = folder / "hearham.json"
+    path = folder / f"{source}.json"
     try:
         if not stat.S_ISREG(path.lstat().st_mode):
             return
@@ -214,7 +238,12 @@ def cached(folder: Path):
         if not isinstance(row, dict):
             continue
         site = _channel(
-            row.get("name"), row.get("mode", ""), row.get("lat"), row.get("lon"), row.get("freq")
+            row.get("name"),
+            row.get("mode", ""),
+            row.get("lat"),
+            row.get("lon"),
+            row.get("freq"),
+            row.get("kind") == "beacon",
         )
         if site:
-            yield {**site, "source": "hearham"}
+            yield {**site, **repeaters.checked(row), "source": source}

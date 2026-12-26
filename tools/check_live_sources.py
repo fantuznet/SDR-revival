@@ -114,11 +114,11 @@ def _quiet_feed(name: str) -> list[dict]:
     return parse(data)
 
 
-def _hearham_count() -> int:
+def _directory(source: str, name: str) -> list[dict]:
     # Keep the dashboard worker's time and pipe limits. Only its fixed failure
     # replies can identify an outage. A crash or output overflow still fails.
     feed = bounded_run(
-        [sys.executable, "-m", "sdrdsp.panel", "rfmap-hearham"],
+        [sys.executable, "-m", "sdrdsp.panel", f"rfmap-{source}"],
         timeout=45,
         stdout_limit=8 << 20,
         stderr_limit=4096,
@@ -130,9 +130,9 @@ def _hearham_count() -> int:
         raise ValueError
     data = json.loads(feed.stdout)
     if feed.returncode == 1 and isinstance(data, dict) and set(data) == {"error"}:
-        if data["error"] == hearham.DOWNLOAD_ERROR:
+        if data["error"] == hearham.DOWNLOAD_ERROR.replace("HearHam", name):
             raise ConnectionError
-        match = re.fullmatch(r"HearHam returned HTTP ([0-9]{3})", str(data["error"]))
+        match = re.fullmatch(name + r" returned HTTP ([0-9]{3})", str(data["error"]))
         if match and _temporary(int(match[1])):
             raise ConnectionError
     if feed.returncode or not isinstance(data, dict) or set(data) != {"sites"}:
@@ -144,7 +144,7 @@ def _hearham_count() -> int:
         or not all(isinstance(site, dict) for site in sites)
     ):
         raise ValueError
-    return len(sites)
+    return sites
 
 
 def _italian_count() -> int:
@@ -293,20 +293,25 @@ def main() -> int:
     except Exception as exc:
         failed += _problem(rows, "SatNOGS ISS", t, exc)
 
-    t = time.monotonic()
-    try:
-        count = _hearham_count()
-        rows.append(
-            (
-                "HearHam",
-                count,
-                f"{time.monotonic() - t:.1f} s",
-                "public outputs" if count else "EMPTY",
+    # A renamed field would only lose shifts and tones, so count them too.
+    for source, name in (("hearham", "HearHam"), ("oevsv", "ÖVSV")):
+        t = time.monotonic()
+        try:
+            sites = _directory(source, name)
+            beacons = sum(site.get("kind") == "beacon" for site in sites)
+            shifts, tones, codes = (
+                sum(key in site for site in sites) for key in ("input", "tone", "cc")
             )
-        )
-        failed += not count
-    except Exception as exc:
-        failed += _problem(rows, "HearHam", t, exc)
+            detail = (
+                f"public outputs: {beacons} beacons, {shifts} with an input,"
+                f" {tones} with a tone, {codes} with a colour code"
+            )
+            rows.append(
+                (name, len(sites), f"{time.monotonic() - t:.1f} s", detail if sites else "EMPTY")
+            )
+            failed += not sites
+        except Exception as exc:
+            failed += _problem(rows, name, t, exc)
 
     # The place search behind the spot picker, with one question.
     t = time.monotonic()

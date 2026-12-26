@@ -268,3 +268,19 @@ def test_directory_snapshot_uses_the_same_recent_wspr_window(tmp_path, monkeypat
     assert client.get("/api/hamwx").json()["nearby"] == snapshot
     ext.moved(None)
     assert client.get("/api/hamwx").json()["nearby"] is None
+
+
+def test_scan_list_download_and_hf_beacons(tmp_path):
+    pytest.importorskip("sdrdsp.beacons")
+    ext, client = _ext(tmp_path, rfmap_dir=str(tmp_path))
+    empty = client.get("/api/hamwx/repeaters.csv")
+    assert empty.status_code == 200 and empty.text.count("\n") == 1
+    site = '{"name":"TEST-1","lat":46.51,"lon":7.01,"freq":145625000,"mode":"FM","input":145025000}'
+    (tmp_path / "repeaters.json").write_text(f"[{site}]")
+    ext.update_stats()
+    got = client.get("/api/hamwx/repeaters.csv")
+    assert got.headers["content-type"].startswith("text/csv")
+    assert got.headers["content-disposition"] == 'attachment; filename="repeaters-chirp.csv"'
+    assert "0,TEST-1,145.625000,-,0.600000," in got.text
+    beacons = client.get("/api/hamwx").json()["beacons"]
+    assert len(beacons["now"]) == 5 and beacons["beacons"][0]["call"] == "4U1UN"

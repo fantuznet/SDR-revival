@@ -17,12 +17,23 @@
     ["Band plans and rules", [
       ["IARU Region 1 band plans (HF, VHF and up)", "https://www.iaru-r1.org/on-the-air/band-plans/"],
       ["USKA: band plans and repeater list (Switzerland)", "https://uska.ch/de/funkamateure/repeater-liste-und-bandplaene/"],
-      ["DARC regional repeater directory", "https://relaislisten.darc.de/"],
       ["OFCOM (BAKOM): amateur radio licence, rules, frequency table", "https://www.bakom.admin.ch/en/amateur-radio"],
       ["Swiss National Frequency Allocation Plan 2026 (PDF)", "https://www.bakom.admin.ch/dam/it/sd-web/Y3GtudExOtP2/Swiss_National_Frequency_Allocation_Plan_2026.pdf"],
       ["OFCOM: notify contest, remote, satellite or special stations", "https://www.egov.swiss/en/amateur-radio/special-frequency-usage"],
       ["CEPT T/R 61-01: operating abroad with the CEPT licence", "https://docdb.cept.org/document/925"],
       ["ITU Radio Regulations (2024 edition)", "https://www.itu.int/pub/R-REG-RR-2024"],
+    ]],
+    // National lists that state no licence for reuse: linked, never copied.
+    ["Repeaters and beacons by country", [
+      ["Austria: ÖVSV repeater database (CC BY 4.0)", "https://repeater.oevsv.at/"],
+      ["France: REF list of repeaters and beacons", "https://www.r-e-f.org/index.php?option=com_content&view=article&id=1279&Itemid=492"],
+      ["Germany: DARC regional lists, with CHIRP and CSV export", "https://relaislisten.darc.de/"],
+      ["Great Britain: RSGB ETCC repeater list", "https://www.ukrepeater.net/"],
+      ["Italy: ARI interactive repeater map", "https://www.ari.it/buono-a-sapersi/4427-mappa-interattiva-dei-ripetitori-radioamatoriali.html"],
+      ["Spain: URE repeaters and beacons", "https://www.ure.es/repetidores/"],
+      ["Switzerland: USKA repeater list", "https://uska.ch/de/funkamateure/repeater-liste-und-bandplaene/"],
+      ["Americas and worldwide: RepeaterBook", "https://www.repeaterbook.com/"],
+      ["IARU Region 1: coordinated VHF and microwave beacons", "https://github.com/IARU-R1-C5/beacons"],
     ]],
     ["Space weather", [
       ["NOAA SWPC radio communications dashboard", "https://www.spaceweather.gov/communities/radio-communications"],
@@ -70,8 +81,9 @@
         #hw-card .hw-list th { position:sticky; top:0; background:var(--bg); }
         #hw-card .hw-list td { overflow-wrap:anywhere; }
         #hw-card .hw-list td a { white-space:nowrap; }
-        #hw-local { padding:8px 10px; margin-bottom:8px; border-radius:8px; background:var(--bg); }
-        #hw-local summary { font-weight:600; }
+        #hw-sites table { min-width:38rem; }  /* on a phone the list scrolls sideways */
+        #hw-local, #hw-beacons { padding:8px 10px; margin-bottom:8px; border-radius:8px; background:var(--bg); }
+        #hw-local summary, #hw-beacons > summary { font-weight:600; }
         #hw-card .cols > div { min-width:0; }
         #hw-card .cols { display:grid; gap:16px; grid-template-columns:repeat(auto-fit,minmax(260px,1fr)); }
         #hw-card details summary { cursor:pointer; }
@@ -110,15 +122,30 @@
       <details id="hw-local">
         <summary>Nearby repeaters <span class="muted small" id="hw-count"></span></summary>
         <div class="row small" style="margin:8px 0;gap:10px;flex-wrap:wrap">
-          <input id="hw-filter" type="search" maxlength="64" placeholder="Call, MHz or mode" aria-label="Filter repeaters">
+          <input id="hw-filter" type="search" maxlength="64" placeholder="Call, MHz, mode or tone" aria-label="Filter repeaters">
           <a id="hw-directory" href="/spectrum#rm-ham">Manage directory in RF Map</a>
+          <a id="hw-csv" href="/api/hamwx/repeaters.csv" download hidden
+            title="CHIRP's CSV format, also for a spreadsheet or a scanner's software">Scan list (CHIRP CSV)</a>
           <span id="hw-local-note" role="status"></span>
         </div>
         <div class="hw-list" id="hw-sites"></div>
         <div class="small muted">Select an output to map its frequency around the box.
           <a href="https://hearham.com/repeaters" target="_blank" rel="noopener noreferrer">HearHam</a>
-          positions are approximate. Callsign matches can be on any band.
+          positions are approximate. Austrian entries marked ÖVSV:
+          <a href="https://repeater.oevsv.at/" target="_blank" rel="noopener noreferrer">ÖVSV repeater database</a>, CC BY 4.0.
+          Check shift and tone with the operator before you transmit. Callsign matches can be on any band.
           A survey measures the noise floor across 1 MHz. Neither confirms repeater activity.</div>
+      </details>
+      <details id="hw-beacons">
+        <summary>Beacons <span class="muted small" id="hw-beacon-count"></span></summary>
+        <h3>HF, sending now</h3>
+        <div class="hw-list" id="hw-hf"></div>
+        <details class="small"><summary>All 18 HF beacons</summary><div class="hw-list" id="hw-hf-all"></div></details>
+        <div class="small muted">The <a href="https://www.ncdxf.org/beacon/" target="_blank" rel="noopener noreferrer">NCDXF/IARU beacons</a>
+          send in turn, ten seconds each, by the clock: this is computed from the box's time, nothing is received here.
+          Hearing one at its moment says the band is open that way.</div>
+        <h3>VHF and up, within 500 km</h3>
+        <div class="hw-list" id="hw-vhf"></div>
       </details>
       <div id="hw-body"></div>
       <h3>References</h3>
@@ -270,28 +297,75 @@
   // to the map, never a callsign, transmitter position or capture command.
   const spectrum = window.SDRBOX_REPLAY ? "spectrum.html" : "/spectrum";
   $("hw-directory").href = spectrum + "#rm-ham";
+  const SOURCES = {hearham: "HearHam", oevsv: "ÖVSV"};
+  const mapLink = (hz) => hz > 6e9 ? `${hz / 1e6} MHz`
+    : `<a href="${spectrum}?rx_hz=${hz}#p-rf-map" title="View frequency in RF Map">${hz / 1e6} MHz</a>`;
+  const toneName = (t) => t === "1750" ? "1750 Hz burst"
+    : t[0] === "D" ? `DCS ${t.slice(1, 4)}${t.endsWith("I") ? " inverted" : ""}` : t + " Hz";
+  // What to set to talk through it, and the tone it sends itself.
+  function access(s) {
+    const shift = s.shift ? `<span title="Input ${s.input / 1e6} MHz">${s.shift > 0 ? "+" : "−"}${Math.abs(s.shift) / 1e6} MHz</span>` : "";
+    const set = [s.tone ? toneName(s.tone) : "", s.cc === undefined ? "" : "CC" + s.cc].filter(Boolean).join(" · ");
+    const own = s.tone_out && s.tone_out !== s.tone ? `<span class="muted">sends ${esc(toneName(s.tone_out))}</span>` : "";
+    return [shift, esc(set), own].filter(Boolean).join("<br>") || "—";
+  }
   function localSites(res) {
     const local = res?.nearby, sites = local?.sites || [];
     const filter = $("hw-filter").value.trim().toLowerCase();
-    const rows = sites.filter(s => [s.name, s.freq / 1e6, s.mode].join(" ").toLowerCase().includes(filter));
+    const rows = sites.filter(s => [s.name, s.freq / 1e6, s.mode, s.tone].join(" ").toLowerCase().includes(filter));
     $("hw-count").textContent = local ? "· " + sites.length + (sites.length < local.total ? " of " + local.total : "") + " within 100 km" : "";
     $("hw-local-note").textContent = local?.note || (local ? "" : "Checking the station directory…");
     $("hw-filter").hidden = !sites.length;
+    $("hw-csv").hidden = !sites.length || !!window.SDRBOX_REPLAY;
     const table = rows.map(s => {
       const output = Number(s.freq);
       const reading = s.survey ? num(s.survey.floor_db, 1) + " dBFS · " + ago(s.survey.time, res.now) : "—";
-      const source = s.source === "hearham" ? "HearHam" : "CSV";
-      return `<tr><td><b>${esc(s.name)}</b><br><span class="muted">${source}</span></td>
-        <td><a href="${spectrum}?rx_hz=${output}#p-rf-map" title="View frequency in RF Map">${output / 1e6} MHz</a></td>
+      return `<tr><td><b>${esc(s.name)}</b><br><span class="muted">${SOURCES[s.source] || "CSV"}</span></td>
+        <td>${mapLink(output)}</td><td>${access(s)}</td>
         <td>${esc(s.mode || "—")}</td><td>${num(s.km, 1)} km · ${num(s.bearing)}°</td>
         <td>${esc(s.heard.join(", ") || "—")}</td><td>${reading}</td></tr>`;
     }).join("");
     sdrbox.patch($("hw-sites"), table
-      ? `<table class="small"><tr><th>Call / site</th><th>Output</th><th>Mode</th><th>Range · true bearing</th>
+      ? `<table class="small"><tr><th>Call / site</th><th>Output</th><th title="From the listing: input shift, access tone or DMR colour code">Shift · tone</th><th>Mode</th><th>Range · true bearing</th>
         <th>Call in logs · 24 h</th><th>Latest local survey</th></tr>${table}</table>`
       : sites.length ? "No matching repeaters. Try a different filter." : "");
   }
   $("hw-filter").addEventListener("input", () => localSites(data));
+
+  // The box's clock, not this device's, says which beacon sends.
+  let dataAt = 0, beaconTimer = null;
+  const way = (b) => b.km === undefined ? "—" : `${b.km} km · ${b.bearing}°`;
+  function hfBeacons() {
+    const b = data?.beacons;
+    if (!b) return sdrbox.patch($("hw-hf"), data ? `<div class="small muted">Install sdrdsp for the beacon schedule.</div>` : "");
+    const now = data.now + (performance.now() - dataAt) / 1000, n = b.beacons.length;
+    const slot = Math.floor(now / b.slot_s), left = Math.ceil(b.slot_s - now % b.slot_s);
+    const off = (x) => x.off ? ` <span class="muted" title="NCDXF status page, ${esc(b.status_date)}">reported off the air</span>` : "";
+    const rows = b.bands.map((hz, band) => {
+      const i = ((slot - band) % n + n) % n, on = b.beacons[i];
+      return `<tr><td>${(hz / 1e6).toFixed(3)} MHz</td><td><b>${esc(on.call)}</b>${off(on)}<br><span class="muted">${esc(on.place)}</span></td>
+        <td>${way(on)}</td><td>${left} s, then ${esc(b.beacons[(i + 1) % n].call)}</td></tr>`;
+    }).join("");
+    sdrbox.patch($("hw-hf"), `<table class="small"><tr><th>Band</th><th>Beacon</th><th>Range · true bearing</th><th>Time left</th></tr>${rows}</table>`);
+    sdrbox.patch($("hw-hf-all"), `<table class="small"><tr><th>14.1 MHz at</th><th>Beacon</th><th>Range · true bearing</th></tr>${b.beacons.map((x, i) =>
+      `<tr><td>${Math.floor(i * b.slot_s / 60)}:${String(i * b.slot_s % 60).padStart(2, "0")}</td><td><b>${esc(x.call)}</b> ${esc(x.place)}${off(x)}</td><td>${way(x)}</td></tr>`).join("")}</table>`);
+  }
+  function beacons(res) {
+    const list = res.nearby?.beacons || [], total = res.nearby?.beacon_total || 0;
+    $("hw-beacon-count").textContent = res.nearby ? `· HF schedule, ${list.length}${list.length < total ? " of " + total : ""} on VHF and up` : "";
+    sdrbox.patch($("hw-vhf"), list.length
+      ? `<table class="small"><tr><th>Beacon</th><th>Frequency</th><th>Mode</th><th>Range · true bearing</th></tr>${list.map(s =>
+        `<tr><td><b>${esc(s.name)}</b><br><span class="muted">${SOURCES[s.source] || "CSV"}</span></td><td>${mapLink(Number(s.freq))}</td>
+        <td>${esc(s.mode || "—")}</td><td>${num(s.km)} km · ${num(s.bearing)}°</td></tr>`).join("")}</table>`
+      : `<div class="small muted">None listed. Only Austria's list has beacons under an open licence. For others import a CSV with <code>kind</code> set to <code>beacon</code>.</div>`);
+    hfBeacons();
+  }
+  $("hw-beacons").addEventListener("toggle", () => {
+    clearInterval(beaconTimer);
+    if (!$("hw-beacons").open) return;
+    hfBeacons();
+    beaconTimer = setInterval(() => { if (!document.hidden) hfBeacons(); }, 1000);
+  });
 
   let lookingUp = false, catalogue = null;
   function passes(res) {
@@ -540,6 +614,7 @@
     const res = data;
     if (!res) return;
     localSites(res);
+    beacons(res);
     const sw = res.spacewx, nowSec = res.now;
     const failed = sw ? Object.values(sw.sources).filter((s) => s.error) : [];
     const cached = failed.filter((s) => s.fetched).length, never = failed.length - cached;
@@ -565,6 +640,7 @@
       const r = await api("/api/hamwx", opts);
       if (!r.ok) { $("hw-err").textContent = `Ham info: ${r.status} ${r.statusText}`; return; }
       data = await r.json();
+      dataAt = performance.now();
       draw();
       if (!where) loadWhere();
     } catch (e) {

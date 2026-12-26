@@ -1,5 +1,7 @@
 """Local HAM matches use real station coordinates and independent evidence."""
 
+import csv
+import io
 import json
 import sys
 from pathlib import Path
@@ -214,3 +216,92 @@ def test_relative_directory_uses_rf_map_worker_cwd(station, tmp_path, monkeypatc
     monkeypatch.setitem(sys.modules, "sdrdsp.context.store", None)
     with pytest.raises(ImportError):
         hamlocal.rfmap_folder(args)
+
+
+def test_shift_tone_and_colour_code_are_checked_again(station, tmp_path):
+    full = dict(SITE, input=145025000, tone="88.5", tone_out="D023N", cc=0)
+    snapshot(tmp_path, [full])
+    (site,) = hamlocal.nearby(*station)["sites"]
+    assert site["input"] == 145025000 and site["shift"] == -600000
+    assert (site["tone"], site["tone_out"], site["cc"]) == ("88.5", "D023N", 0)
+    odd = dict(input=SITE["freq"], tone="<b>", tone_out=88.5, cc=True)
+    snapshot(tmp_path, [dict(SITE, **odd)])
+    (site,) = hamlocal.nearby(*station)["sites"]
+    assert not {"input", "shift", "tone", "tone_out", "cc"} & set(site)
+
+
+def test_beacons_have_their_own_list_and_a_longer_reach(station, tmp_path):
+    beacon = dict(SITE, name="HB9TST/B", kind="beacon", mode="CW", freq=10_368_900_000, lat=49)
+    snapshot(
+        tmp_path, [SITE, beacon, dict(SITE, lat=49), dict(beacon, lat=51), dict(SITE, freq=7e9)]
+    )
+    result = hamlocal.nearby(*station)
+    assert result["total"] == 1 and result["beacon_total"] == 1
+    (found,) = result["beacons"]
+    assert found["name"] == "HB9TST/B" and 330 < found["km"] < 340 and "heard" not in found
+    # Above 6 GHz only a beacon is taken.
+    snapshot(tmp_path, [dict(SITE, freq=10_368_900_000)])
+    assert hamlocal.nearby(*station)["total"] == 0
+
+
+def test_national_list_before_the_world_list(station, tmp_path):
+    own = dict(SITE, name="OE0TST", tone="77.0")
+    snapshot(tmp_path, [own], "oevsv")
+    snapshot(
+        tmp_path,
+        [
+            dict(SITE, name="oe0tst", lat=46.2),  # the same transmitter, 11 km off
+            dict(SITE, name="OE0TST", lat=46.5),
+            dict(SITE, name="OTHER"),
+        ],
+        "hearham",
+    )
+    sites = hamlocal.nearby(*station)["sites"]
+    assert [(s["name"], s["source"]) for s in sites] == [
+        ("OE0TST", "oevsv"),
+        ("OTHER", "hearham"),
+        ("OE0TST", "hearham"),
+    ]
+    assert sites[0]["tone"] == "77.0"
+    (tmp_path / "oevsv.json").write_text("[")
+    assert "ÖVSV" in hamlocal.nearby(*station)["note"]
+
+
+def test_hf_beacons_need_sdrdsp_but_no_position(monkeypatch):
+    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[2]))
+    assert len(hamlocal.hf_beacons(None, NOW)["beacons"]) == 18
+    assert all(b["km"] > 0 for b in hamlocal.hf_beacons((46, 6, 400), NOW)["beacons"])
+    monkeypatch.delitem(sys.modules, "sdrdsp.beacons", raising=False)
+    monkeypatch.setitem(sys.modules, "sdrdsp.beacons", None)
+    if "sdrdsp" in sys.modules:
+        monkeypatch.delattr(sys.modules["sdrdsp"], "beacons", raising=False)
+    assert hamlocal.hf_beacons(None, NOW) is None
+
+
+def test_chirp_file():
+    site = dict(name="HB9ABC", freq=145625000, mode="FM/DMR", km=12.3, bearing=90.0)
+    rows = [
+        dict(site, shift=-600000, tone="88.5", tone_out="123.0", cc=1, source="hearham"),
+        dict(site, name="=1+1", shift=7600000, tone="D023I", mode=""),
+        dict(site, tone="1750", mode="D-STAR", source="oevsv"),
+        dict(site, mode="TETRA"),  # CHIRP has no name for it
+        dict(site, shift=-600000, tone="D024N", mode="C4FM"),  # not among its codes
+    ]
+    text = hamlocal.chirp_csv(rows)
+    a, b, c, d = csv.DictReader(io.StringIO(text))
+    assert (
+        text.startswith("Location,Name,Frequency,Duplex,Offset,Tone,rToneFreq,") and None not in a
+    )
+    assert (a["Frequency"], a["Duplex"], a["Offset"]) == ("145.625000", "-", "0.600000")
+    # The repeater's own tone is a comment: a wrong one would silence the channel.
+    assert (a["Tone"], a["rToneFreq"], a["Mode"]) == ("Tone", "88.5", "FM")
+    assert a["Comment"] == "FM/DMR, CC1, sends 123.0, 12.3 km 90 deg, HearHam"
+    assert b["Name"] == "'=1+1" and b["Duplex"] == "+" and "mode not listed" in b["Comment"]
+    assert (b["Tone"], b["CrossMode"], b["DtcsCode"], b["DtcsPolarity"]) == (
+        "Cross", "DTCS->", "023", "RN",
+    )  # fmt: skip
+    # Without an input the memory cannot transmit.
+    assert c["Duplex"] == "off" and c["Tone"] == "" and "access 1750" in c["Comment"]
+    assert c["Mode"] == "DV" and "CC BY 4.0" in c["Comment"]
+    assert d["Location"] == "3" and d["Tone"] == "" and "access D024N" in d["Comment"]
+    assert hamlocal.chirp_csv([]).count("\r\n") == 1

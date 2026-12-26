@@ -31,10 +31,10 @@ def offline(monkeypatch, tmp_path):
         raise urllib.error.URLError(PRIVATE)
 
     def worker(argv, **kwargs):
-        assert argv[-1] == "rfmap-hearham"
+        name = {"rfmap-hearham": "HearHam", "rfmap-oevsv": "ÖVSV"}[argv[-1]]
         assert kwargs["timeout"] == 45
         assert kwargs["stdout_limit"] == 8 << 20 and kwargs["stderr_limit"] == 4096
-        reply = json.dumps({"error": live.hearham.DOWNLOAD_ERROR})
+        reply = json.dumps({"error": f"could not download the {name} directory"})
         return processio.ProcessOutput(1, reply, PRIVATE)
 
     summary = tmp_path / "summary.md"
@@ -61,6 +61,7 @@ def test_all_sources_offline_warn_and_continue(offline, capsys):
         *("spacewx " + n for n in (*live.spacewx.SOURCES, *live.spacewx.LOCAL_SOURCES)),
         "SatNOGS ISS",
         "HearHam",
+        "ÖVSV",
         "place search",
         "AGCOM extract of Milan",
         *("register " + n for n, r in live.registers.REGISTERS.items() if "url" in r),
@@ -190,18 +191,25 @@ def test_quiet_arrays_are_valid_but_error_objects_fail(offline, monkeypatch, bad
         (0, {"sites": PRIVATE}, {}, "FAILED"),
         (0, None, {}, "FAILED"),
         (0, {"sites": []}, {}, "EMPTY"),
-        (0, {"sites": [{"name": PRIVATE}]}, {}, "public outputs"),
+        (0, {"sites": [{"name": PRIVATE, "input": 1}]}, {}, "0 beacons, 1 with an input"),
     ],
 )
-def test_hearham_worker(offline, monkeypatch, code, reply, options, expected):
+def test_directory_workers(offline, monkeypatch, code, reply, options, expected):
     from sdrbox.processio import ProcessOutput
 
-    result = ProcessOutput(code, json.dumps(reply) if reply else PRIVATE, PRIVATE, **options)
-    monkeypatch.setattr(live, "bounded_run", lambda *a, **kw: result)
+    def worker(argv, **kwargs):
+        # The same reply from the Austrian worker, which names its own source.
+        text = json.dumps(reply, ensure_ascii=False) if reply else PRIVATE
+        if argv[-1] == "rfmap-oevsv":
+            text = text.replace("HearHam", "ÖVSV")
+        return ProcessOutput(code, text, PRIVATE, **options)
+
+    monkeypatch.setattr(live, "bounded_run", worker)
     assert live.main() == int(expected in ("FAILED", "EMPTY"))
     log = offline.read_text()
     assert PRIVATE not in log
-    assert expected in next(line for line in log.splitlines() if line.startswith("| HearHam |"))
+    for name in ("HearHam", "ÖVSV"):
+        assert expected in next(line for line in log.splitlines() if line.startswith(f"| {name} |"))
 
 
 @pytest.mark.parametrize(
