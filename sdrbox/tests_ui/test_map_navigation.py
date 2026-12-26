@@ -106,6 +106,7 @@ def test_terrain_link_opens_folded_map_and_focuses_tools(page, server):
     # The survey shortcut may point to the current fragment after folding.
     expect(page.locator("#rm-terrain-area")).to_be_enabled()
     page.locator("#p-rf-map button.fold").click()
+    page.locator("#sv-wizard > summary").click()  # on a phone the questions wait to be opened
     page.locator("#sv-tiles").click()
     expect(summary).to_be_focused()
     expect(page.locator("#rm-terrain-area")).to_have_value("50k")

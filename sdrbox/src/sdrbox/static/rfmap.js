@@ -399,7 +399,7 @@
       const k = 2 ** up, t = tiles.get(`${z - up}/${Math.floor(x / k)}/${Math.floor(y / k)}`);
       if (t?.state === "ok") {
         const w = t.img.width / k, h = t.img.height / k;
-        return [t.img, (x % k) * w, (y % k) * h, w, h];
+        return [sdrboxTheme.tile(t.img), (x % k) * w, (y % k) * h, w, h];
       }
     }
     return null;
@@ -420,7 +420,7 @@
       const x0 = whole(p.x(tileLon(x, z))), x1 = whole(p.x(tileLon(x + 1, z)));
       const y0 = whole(p.y(tileLat(y, z))), y1 = whole(p.y(tileLat(y + 1, z)));
       if (t.state === "ok") {
-        ctx.drawImage(t.img, x0, y0, x1 - x0, y1 - y0);
+        ctx.drawImage(sdrboxTheme.tile(t.img), x0, y0, x1 - x0, y1 - y0);
         drawn++;
         continue;
       }
@@ -449,6 +449,8 @@
   function colour(t, good, terrain = false) {
     // 0..1 -> green (quiet) .. yellow .. red (noisy); good: high values are quiet.
     t = Math.max(0, Math.min(1, good ? 1 - t : t));
+    // At night everything is red: green and red would look the same, so from dark to bright.
+    if (sdrboxTheme.now === "night" && !terrain) return `rgb(${Array(3).fill(Math.round(50 + 200 * t)).join(",")})`;
     const stops = terrain ? [[27, 82, 91], [211, 176, 111], [250, 251, 244]]
       : [[26, 152, 80], [254, 224, 139], [215, 48, 39]];
     const [a, b, u] = t < 0.5 ? [stops[0], stops[1], t * 2] : [stops[1], stops[2], (t - 0.5) * 2];
@@ -555,10 +557,10 @@
     return ctx;
   }
 
-  function drawFrame(ctx, p, b, colour = "#1d2330") {
+  function drawFrame(ctx, p, b, colour = sdrboxTheme.ink) {
     const x = p.x(b.west), y = p.y(b.north), w = p.x(b.east) - x, h = p.y(b.south) - y;
     ctx.save();
-    ctx.lineWidth = 3; ctx.strokeStyle = "rgba(255,255,255,.8)"; ctx.strokeRect(x, y, w, h);
+    ctx.lineWidth = 3; ctx.strokeStyle = sdrboxTheme.halo; ctx.strokeRect(x, y, w, h);
     ctx.setLineDash([7, 5]); ctx.lineWidth = 1.5; ctx.strokeStyle = colour; ctx.strokeRect(x, y, w, h);
     ctx.restore();
   }
@@ -568,12 +570,12 @@
     const x = 12, y = p.H - 12;
     ctx.save();
     ctx.font = "bold 11px sans-serif"; ctx.textBaseline = "bottom"; ctx.textAlign = "left"; ctx.lineJoin = "round";
-    for (const [width, colour] of [[4, "rgba(255,255,255,.9)"], [1.5, "#1d2330"]]) {
+    for (const [width, colour] of [[4, sdrboxTheme.halo], [1.5, sdrboxTheme.ink]]) {
       ctx.lineWidth = width; ctx.strokeStyle = colour;
       ctx.beginPath(); ctx.moveTo(x, y - 5); ctx.lineTo(x, y); ctx.lineTo(x + w, y); ctx.lineTo(x + w, y - 5); ctx.stroke();
     }
-    ctx.lineWidth = 3; ctx.strokeStyle = "rgba(255,255,255,.9)"; ctx.strokeText(label, x + 5, y - 3);
-    ctx.fillStyle = "#1d2330"; ctx.fillText(label, x + 5, y - 3);
+    ctx.lineWidth = 3; ctx.strokeStyle = sdrboxTheme.halo; ctx.strokeText(label, x + 5, y - 3);
+    ctx.fillStyle = sdrboxTheme.ink; ctx.fillText(label, x + 5, y - 3);
     ctx.restore();
   }
 
@@ -624,7 +626,8 @@
   // The heatmap, one pixel per cell, kept while only the view changes.
   let painted = null;
   function paintCells(key, grid, L, lo, hi) {
-    if (painted?.map === map && painted.key === key) return painted.cells;
+    const night = sdrboxTheme.now === "night";
+    if (painted?.map === map && painted.key === key && painted.night === night) return painted.cells;
     const n = grid.length, cells = document.createElement("canvas");
     cells.width = cells.height = n;
     const c = cells.getContext("2d");
@@ -634,7 +637,7 @@
       c.fillStyle = v == null ? "rgba(128,128,128,.15)" : L.discrete ? CAT_COLOURS[v] : colour(share(L, v, lo, hi), L.good, L.terrain);
       c.fillRect(j, i, 1, 1);
     }
-    painted = {map, key, cells};
+    painted = {map, key, night, cells};
     return cells;
   }
 
@@ -668,12 +671,12 @@
       ctx.imageSmoothingEnabled = false;
       ctx.drawImage(paintCells(key, grid, L, lo, hi), x, y, p.x(all.east) - x, p.y(all.south) - y);
       ctx.restore();
-      if (mode === "over") drawTiles(ctx, p, a, b, "multiply");
+      // Paper: the map's ink darkens the colours under it. In the dark its ink is light.
+      if (mode === "over") drawTiles(ctx, p, a, b, sdrboxTheme.dark ? "screen" : "multiply");
       if (view) drawFrame(ctx, p, all);
     }
     if ($("rm-overlay").checked) {
-      ctx.lineWidth = 2; ctx.strokeStyle = "rgba(60,60,60,.8)";
-      ctx.fillStyle = "rgba(60,60,60,.8)";
+      ctx.lineWidth = 2; ctx.strokeStyle = ctx.fillStyle = sdrboxTheme.dark ? "rgba(215,220,230,.75)" : "rgba(60,60,60,.8)";
       for (const ln of map.lines) {
         if (ln.points.length === 1) {  // a substation, a wind turbine: a square
           const x = p.x(ln.points[0][1]), y = p.y(ln.points[0][0]);
@@ -702,8 +705,8 @@
     // The box itself (or the spot being mapped).
     if (placed || !blank) {
       const cx = p.x(map.centre[1]), cy = p.y(map.centre[0]);
-      ctx.strokeStyle = "#000"; ctx.lineWidth = 2.5;
-      ctx.beginPath(); ctx.moveTo(cx - 8, cy); ctx.lineTo(cx + 8, cy); ctx.moveTo(cx, cy - 8); ctx.lineTo(cx, cy + 8); ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(cx - 8, cy); ctx.lineTo(cx + 8, cy); ctx.moveTo(cx, cy - 8); ctx.lineTo(cx, cy + 8);
+      for (const [width, colour] of [[4.5, sdrboxTheme.halo], [2.5, sdrboxTheme.ink]]) { ctx.lineWidth = width; ctx.strokeStyle = colour; ctx.stroke(); }
     }
     // Real places only: not on the made-up demo town.
     if ($("rm-overlay").checked && map.source !== "demo") drawStations(ctx, p, "box");
@@ -727,7 +730,7 @@
       ? Object.entries(map.categories).map(([c, name]) => `<span class="rm-key" style="background:${CAT_COLOURS[c]}"></span>${esc(name)}`).join("")
       : `<div class="rm-ramp"><span>${esc(fmt(lo))}</span>
           <span style="background:linear-gradient(90deg,${steps})"></span>
-          <span>${esc(fmt(hi))}</span></div><div class="muted">${esc(L.label)}${L.terrain ? " · gaps are transparent" : L.good ? "" : ": green is quieter"} · ${units.tall(map.cell_m)} cells${L.log ? " · colours follow the order of magnitude" : ""}</div>`;
+          <span>${esc(fmt(hi))}</span></div><div class="muted">${esc(L.label)}${L.terrain ? " · gaps are transparent" : sdrboxTheme.now === "night" ? ": brighter is noisier" : L.good ? "" : ": green is quieter"} · ${units.tall(map.cell_m)} cells${L.log ? " · colours follow the order of magnitude" : ""}</div>`;
     if (["score", "noise_db", "lines_db"].includes(key) && map.line_sources?.length) out += `<div class="muted">Each cell shows its average. Right beside a line or a plant it is louder: see the layer with the upper end.</div>`;
     if (key === "lines_high_db") out += `<div class="muted">The loudest spot of each cell, at the upper end of what is known.</div>`;
     const wifi = map.wifi || {};
@@ -1273,13 +1276,13 @@
     for (const m of marks) {
       const k = KIND[m.st.kind] || KIND["edge node"];
       if (m.spread) {
-        ctx.strokeStyle = "rgba(0,0,0,.6)"; ctx.lineWidth = 1;
+        ctx.strokeStyle = sdrboxTheme.ink; ctx.lineWidth = 1;
         ctx.beginPath(); ctx.moveTo(m.at[0], m.at[1]); ctx.lineTo(m.x, m.y); ctx.stroke();
-        ctx.beginPath(); ctx.arc(m.at[0], m.at[1], 2.5, 0, 2 * Math.PI); ctx.fillStyle = "#000"; ctx.fill();
+        ctx.beginPath(); ctx.arc(m.at[0], m.at[1], 2.5, 0, 2 * Math.PI); ctx.fillStyle = sdrboxTheme.ink; ctx.fill();
       }
       if (k.shape === "cross" && fixedKind !== "box") {
         // Not on the RF map's own cross (the picker): draw one.
-        ctx.strokeStyle = "#000"; ctx.lineWidth = 2.5;
+        ctx.strokeStyle = sdrboxTheme.ink; ctx.lineWidth = 2.5;
         ctx.beginPath(); ctx.moveTo(m.x - 7, m.y); ctx.lineTo(m.x + 7, m.y); ctx.moveTo(m.x, m.y - 7); ctx.lineTo(m.x, m.y + 7); ctx.stroke();
       } else if (k.shape !== "cross") {
         ctx.beginPath();
@@ -1289,8 +1292,8 @@
       }
       // Name with a light halo, readable on any colour and on the map.
       const tx = m.x + 10, label = m.st.name;
-      ctx.lineWidth = 3; ctx.strokeStyle = "rgba(255,255,255,.9)"; ctx.strokeText(label, tx, m.y);
-      ctx.fillStyle = "#000"; ctx.fillText(label, tx, m.y);
+      ctx.lineWidth = 3; ctx.strokeStyle = sdrboxTheme.halo; ctx.strokeText(label, tx, m.y);
+      ctx.fillStyle = sdrboxTheme.ink; ctx.fillText(label, tx, m.y);
     }
     ctx.restore();
   }
@@ -1314,15 +1317,16 @@
     else say("rm-map-note", "No map tiles on this box: type the place, or click by the grid.");
     showCredits(tiled);
     // A light grid helps when there are no tiles.
-    ctx.strokeStyle = "rgba(0,0,0,.12)"; ctx.lineWidth = 1;
+    ctx.strokeStyle = sdrboxTheme.ink; ctx.lineWidth = 1; ctx.globalAlpha = 0.14;
     for (let k = 1; k < 4; k++) {
       ctx.beginPath(); ctx.moveTo(k * p.W / 4, 0); ctx.lineTo(k * p.W / 4, p.H);
       ctx.moveTo(0, k * p.H / 4); ctx.lineTo(p.W, k * p.H / 4); ctx.stroke();
     }
     // The middle: where Enter puts the mark.
-    ctx.strokeStyle = "rgba(0,0,0,.5)";
+    ctx.globalAlpha = 0.6;
     ctx.beginPath(); ctx.moveTo(p.W / 2 - 6, p.H / 2); ctx.lineTo(p.W / 2 + 6, p.H / 2);
     ctx.moveTo(p.W / 2, p.H / 2 - 6); ctx.lineTo(p.W / 2, p.H / 2 + 6); ctx.stroke();
+    ctx.globalAlpha = 1;
     // The other stations, for reference (the one being placed is the red dot).
     drawStations(ctx, p, null, pick.who);
     const text = [];
@@ -1555,6 +1559,7 @@
     $("rm-locate").focus({preventScroll: true});
   });
   new ResizeObserver(queueDraw).observe($("rm-canvas"));
+  window.addEventListener("sdrbox-theme", queueDraw);
   $("rm-view-go").addEventListener("click", mapView);
   $("rm-goto").addEventListener("keydown", (ev) => {
     if (ev.key !== "Enter") return;

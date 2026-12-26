@@ -1,6 +1,7 @@
 /* sdrbox: what every page shares (dashboard, map, transmit).
    Colours, type, cards, tables, buttons and fields live here once, so a new
-   panel or page looks like the rest without styles of its own. A page's own
+   panel or page looks like the rest without styles of its own. Which colours
+   count, light, dark or night, says data-theme on <html> (static/theme.js). A page's own
    <style> comes after this file and only adds its layout.
 
    Conventions for panels (static/*.js):
@@ -8,18 +9,40 @@
    - a sub-heading inside a card: <h3>; a count next to it: <span class="sub">
    - nothing to show yet: <div class="empty"> or <tr><td class="empty">
    - an error: class="err"; a note: class="muted small"
-   - colours only from the variables below (they follow light and dark) */
+   - colours only from the variables below (they follow light, dark and night)
+   - filled in a colour (a main button): --fill or --fill-danger with --on-fill */
 :root {
-  color-scheme: light dark;
+  color-scheme: light;
   --bg: #f6f7f9; --card: #fff; --text: #1d2330; --muted: #667085; --line: #e3e6eb;
   --ok: #12805c; --warn: #b54708; --fail: #c4321b; --idle: #98a2b3; --accent: #2457c5;
+  --fill: var(--accent); --fill-danger: var(--fail); --on-fill: #fff;
 }
-@media (prefers-color-scheme: dark) {
-  :root {
-    --bg: #12151b; --card: #1b2029; --text: #e6e9ef; --muted: #98a2b3; --line: #2b313c;
-    --ok: #3ccb8f; --warn: #f5a524; --fail: #f2665a; --idle: #667085; --accent: #7aa2ff;
-  }
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --bg: #12151b; --card: #1b2029; --text: #e6e9ef; --muted: #98a2b3; --line: #2b313c;
+  --ok: #3ccb8f; --warn: #f5a524; --fail: #f2665a; --idle: #667085; --accent: #7aa2ff;
+  --on-fill: #10141c;
 }
+/* Night: red light only, for eyes that are used to the dark. The two layers
+   over the page do that to everything on it, maps, pictures and waterfalls
+   too: the first takes the colours away, the second lets only red through. So
+   the colours here are greys, and what is bright here is bright red. State is
+   told by shape as well (the dots below), because green and red look the same. */
+:root[data-theme="night"] {
+  color-scheme: dark; background: #000; scrollbar-color: #600 #000;
+  --bg: #000; --card: #101010; --text: #f2f2f2; --muted: #bdbdbd; --line: #3a3a3a;
+  --ok: #b4b4b4; --warn: #fff; --fail: #fff; --idle: #5c5c5c; --accent: #e4e4e4;
+  --fill: #4a4a4a; --fill-danger: #6a6a6a; --on-fill: #fff;
+}
+:root[data-theme="night"]::before, :root[data-theme="night"]::after { content: ""; position: fixed; inset: 0; pointer-events: none; z-index: 2147483646; }
+:root[data-theme="night"]::before { -webkit-backdrop-filter: grayscale(1); backdrop-filter: grayscale(1); }
+:root[data-theme="night"]::after { z-index: 2147483647; background: #f00; mix-blend-mode: multiply; }
+/* A dialog lies above those layers: theme.js brings a filter that does the same for it. */
+:root[data-theme="night"] dialog { filter: url("#night-red"); }
+:root[data-theme="night"] :is(canvas, img) { filter: brightness(.7); }
+:root[data-theme="night"] .dot.warn { background: none; border: 2px solid var(--warn); }
+:root[data-theme="night"] .dot.fail { border-radius: 0; rotate: 45deg; }
+:root[data-theme="night"] .err:not(:empty) { font-weight: 600; }
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }
 body { margin: 0; font: 14px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; background: var(--bg); color: var(--text); accent-color: var(--accent); }
@@ -43,16 +66,16 @@ nav.pages a { padding: 8px 10px 7px; color: var(--muted); font-weight: 600; font
 nav.pages a:hover { color: var(--text); }
 nav.pages a[aria-current="page"] { color: var(--text); border-bottom-color: var(--accent); }
 nav.pages a[data-page="map"] { margin-left: auto; }
-nav.pages a.on-air { color: #fff; background: var(--fail); border-radius: 6px 6px 0 0; }
+nav.pages a.on-air { color: var(--on-fill); background: var(--fill-danger); border-radius: 6px 6px 0 0; }
 @media (max-width: 680px) {
   header { padding: 10px 12px; gap: 8px; }
   nav.pages, #jump { padding: 0 4px; }
 }
 /* A strip wider than the screen fades out at the edge it can still scroll
    to (nav.js sets data-more), so a phone shows there are more tabs. */
-nav.pages[data-more="right"] { mask-image: linear-gradient(to right, #000 calc(100% - 36px), transparent); }
-nav.pages[data-more="left"] { mask-image: linear-gradient(to left, #000 calc(100% - 36px), transparent); }
-nav.pages[data-more="both"] { mask-image: linear-gradient(to right, transparent, #000 36px, #000 calc(100% - 36px), transparent); }
+:is(nav.pages, #jump)[data-more="right"] { mask-image: linear-gradient(to right, #000 calc(100% - 36px), transparent); }
+:is(nav.pages, #jump)[data-more="left"] { mask-image: linear-gradient(to left, #000 calc(100% - 36px), transparent); }
+:is(nav.pages, #jump)[data-more="both"] { mask-image: linear-gradient(to right, transparent, #000 36px, #000 calc(100% - 36px), transparent); }
 
 /* Headings: h2 = a panel or section, h3 = a part inside a card. */
 h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .6px; color: var(--muted); margin: 0 0 10px; }
@@ -88,13 +111,13 @@ input::placeholder, textarea::placeholder { color: var(--muted); opacity: .8; }
 :where(input[type=checkbox], input[type=radio]) { vertical-align: -2px; margin: 0 4px 0 0; }
 :where(button) { cursor: pointer; }
 button:hover:not(:disabled) { border-color: var(--muted); }
-button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
-button.danger { background: var(--fail); border-color: var(--fail); color: #fff; font-weight: 600; }
+button.primary { background: var(--fill); border-color: var(--accent); color: var(--on-fill); }
+button.danger { background: var(--fill-danger); border-color: var(--fail); color: var(--on-fill); font-weight: 600; }
 button.small { font-size: 12px; padding: 2px 8px; }
 /* A link that is the next thing to press looks like a button. */
 a.button { display: inline-block; font-size: 13px; padding: 5px 9px; border-radius: 6px; border: 1px solid var(--line); background: var(--card); color: var(--text); text-decoration: none; }
 a.button:hover { border-color: var(--muted); }
-a.button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+a.button.primary { background: var(--fill); border-color: var(--accent); color: var(--on-fill); }
 /* A button that reads as a link (a sender or callsign to click in a table):
    reachable with the keyboard, looks like the text around it. */
 button.link { background: none; border: 0; padding: 0; font: inherit; font-weight: 600; color: var(--accent); text-align: left; overflow-wrap: break-word; }
@@ -141,3 +164,45 @@ body:has(> #guidebar:not([hidden])) > main { flex: none; width: 100%; }
 #guidebar p { margin: 4px 0 0; max-width: 110ch; }
 #guidebar.folded .gb-text { display: none; }
 @media (max-width: 680px) { #guidebar { padding: 6px 12px 10px; } #gb-name { display: none; } }
+
+/* Fingers and phones. What is pressed is at least 40 px high, and a field has
+   16 px letters: an iPhone zooms into the page at anything smaller. As above,
+   :where() lets a page or panel rule win. */
+@media (pointer: coarse), (max-width: 680px) {
+  :where(button, select, textarea, a.button, input:not([type=checkbox], [type=radio], [type=range], [type=color])) { min-height: 40px; }
+  :where(select, textarea, input:not([type=checkbox], [type=radio], [type=range], [type=color])) { font-size: 16px; }
+  :where(button) { font-size: 14px; }
+  a.button { padding: 9px 12px; }
+  button.small { min-height: 34px; font-size: 13px; padding: 4px 10px; }
+  button.link { min-height: 0; padding: 6px 0; margin: -6px 0; font-size: inherit; }
+  :where(input[type=checkbox], input[type=radio]) { width: 20px; height: 20px; vertical-align: -5px; margin-right: 6px; }
+  :where(input[type=range]) { min-height: 34px; }
+  :where(label:has(> :is(input[type=checkbox], input[type=radio]))) { display: inline-block; padding: 6px 0; }
+  :where(details > summary) { padding: 8px 0; }
+}
+
+/* A table wider than a phone's screen: each row becomes a small block, the
+   first cell on top and the others under it, each with the name of its column
+   (dom.js finds these tables and writes the names to --h2, --h3 ... on them). */
+table.stack, table.stack tbody { display: block; white-space: normal; }
+table.stack tr { display: flow-root; border-bottom: 1px solid var(--line); padding: 7px 0; }
+table.stack tr:first-child:has(> th) { display: none; }
+table.stack th { display: block; border: 0; padding: 4px 0; }
+table.stack td { display: inline-block; max-width: 100%; border: 0; padding: 1px 14px 1px 0; overflow-wrap: anywhere; }
+table.stack td:first-child, table.stack td[colspan] { display: block; padding-right: 0; }
+/* A tick box or a small label alone does not take a line. */
+table.stack td:first-child:has(> :is(input, .tag):only-child) { display: inline-block; padding-right: 10px; }
+table.stack td:empty { display: none; }
+table.stack td::before { color: var(--muted); font-size: 12px; font-weight: 400; white-space: pre; }
+table.stack td:nth-child(2)::before { content: var(--h2, ""); }
+table.stack td:nth-child(3)::before { content: var(--h3, ""); }
+table.stack td:nth-child(4)::before { content: var(--h4, ""); }
+table.stack td:nth-child(5)::before { content: var(--h5, ""); }
+table.stack td:nth-child(6)::before { content: var(--h6, ""); }
+table.stack td:nth-child(7)::before { content: var(--h7, ""); }
+table.stack td:nth-child(8)::before { content: var(--h8, ""); }
+table.stack td:nth-child(9)::before { content: var(--h9, ""); }
+table.stack td:nth-child(10)::before { content: var(--h10, ""); }
+table.stack td:nth-child(11)::before { content: var(--h11, ""); }
+table.stack td:nth-child(12)::before { content: var(--h12, ""); }
+table.stack td[colspan]::before { content: none; }

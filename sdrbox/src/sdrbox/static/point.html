@@ -5,6 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>sdrbox · Point</title>
 <link rel="icon" href="data:,">
+<script src="/static/theme.js"></script>
 <link rel="stylesheet" href="/static/base.css">
 <style>
   /* Point page layout: one column on a phone held in one hand, two on a desk.
@@ -16,10 +17,18 @@
     #mode { grid-column: 2; grid-row: 1 / span 3; }
     main > #m-ctl { margin-top: -16px; }
   }
+  /* A phone held sideways: the meter on the left, the rose beside it. */
+  @media (orientation: landscape) and (max-height: 500px) and (min-width: 600px) {
+    main { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); grid-template-rows: auto auto 1fr; max-width: 900px; padding: 8px 12px; align-items: start; }
+    #aimcard { grid-column: 2; grid-row: 1 / span 3; position: sticky; top: 0; padding: 8px 14px; }
+    #mode { grid-column: 1; grid-row: 3; }
+    main > #m-ctl { margin-top: -12px; }
+    main #dial { max-width: clamp(130px, 100svh - 228px, 400px); }
+  }
   .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
   .row > .grow { flex: 1; min-width: 0; }
   button, select, input:not([type=checkbox]) { min-height: 40px; font-size: 15px; }
-  button.small, header button, header select { min-height: 0; font-size: 12px; }
+  select, input:not([type=checkbox]) { font-size: 16px; }  /* smaller, and an iPhone zooms into the page */
   h2 { margin: 16px 0 8px; }
   .card > h2:first-child, .pane > h2:first-child { margin-top: 0; }
 
@@ -51,13 +60,15 @@
   #mode.check #aims h2 { margin-top: 0; }
   .tabs { display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px; margin-bottom: 8px; }
   .tabs button { padding-left: 4px; padding-right: 4px; font-size: 14px; }
-  .tabs button[aria-pressed=true] { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 600; }
+  .tabs button[aria-pressed=true] { background: var(--fill); border-color: var(--accent); color: var(--on-fill); font-weight: 600; }
   #read { display: flex; align-items: baseline; gap: 8px; min-height: 44px; }
   #d-bearing { font-size: 38px; font-weight: 700; line-height: 1.1; font-variant-numeric: tabular-nums; }
   #d-side { font-size: 18px; color: var(--muted); }
   #d-turn { margin-left: auto; text-align: right; font-size: 17px; font-weight: 600; }
   #d-turn .small { font-weight: 400; color: var(--muted); }
-  #dial { display: block; width: 100%; max-width: 400px; margin: 0 auto; touch-action: none; cursor: grab; user-select: none; -webkit-user-select: none; }
+  /* The rose gives way on a small screen, so that the meter, the rose and the
+     large button under it are in sight together. */
+  #dial { display: block; width: 100%; max-width: clamp(190px, 100svh - 330px, 400px); margin: 0 auto; touch-action: none; cursor: grab; user-select: none; -webkit-user-select: none; }
   #dial:focus-visible { border-radius: 50%; }
   #dial text { fill: var(--muted); font-size: 9px; text-anchor: middle; dominant-baseline: central; }
   /* A rim in the colour of the rose keeps numbers readable over what is drawn. */

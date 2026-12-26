@@ -1627,15 +1627,20 @@ LOOK = """() => {
 }"""
 
 
-@pytest.mark.parametrize("scheme", ["light", "dark"])
+@pytest.mark.parametrize("scheme", ["light", "dark", "night"])
 def test_panels_share_one_look(server, scheme):
     """Every panel heading keeps its Hide button and jump link after live
     updates (two panels lost theirs when they rewrote the heading), and fields,
-    links and sub-headings follow base.css in light and dark."""
+    links and sub-headings follow base.css in light, dark and night."""
     with playwright.sync_playwright() as pw:
         browser = pw.chromium.launch(executable_path=os.environ.get("SDRBOX_CHROMIUM") or None)
-        pg = browser.new_page(viewport={"width": 1400, "height": 900}, color_scheme=scheme)
+        pg = browser.new_page(
+            viewport={"width": 1400, "height": 900},
+            color_scheme="light" if scheme == "light" else "dark",
+        )
         pg.add_init_script("window.SDRBOX_EAGER = true")  # every panel draws at once
+        if scheme == "night":  # chosen on the page, the device knows light and dark only
+            pg.add_init_script("localStorage.setItem('sdrbox.theme', 'night')")
         pg.goto(server["url"])
         log_in(pg)
         expect(pg.locator("#live")).to_have_text("live", timeout=15000)
@@ -1650,7 +1655,8 @@ def test_panels_share_one_look(server, scheme):
             )
             wait_for_updates(pg, 3)
             look = pg.evaluate(LOOK)
-            assert look["accent"] == ("#7aa2ff" if scheme == "dark" else "#2457c5")
+            accents = {"light": "#2457c5", "dark": "#7aa2ff", "night": "#e4e4e4"}
+            assert look["accent"] == accents[scheme]
             assert look["fold"] == [], f"{name}: panels without Hide button or jump link"
             assert look["inputs"] == [], f"{name}: fields not styled by base.css: " + "; ".join(
                 look["inputs"]
