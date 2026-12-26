@@ -16,6 +16,7 @@
     python3 -m sdrdsp tx-test hackrf 433.450M nbfm --callsign HB9GUS --dummy-load
     python3 -m sdrdsp calibrate dab rtlsdr:serial=00000001 --scan   # ppm from DAB+
     python3 -m sdrdsp noisemap airspy --bands 144M:146M --gains 0,10,20 --antenna roof
+    python3 -m sdrdsp steady  rtlsdr --freq 1090M      # noise, and carriers that never stop
     python3 -m sdrdsp autotune airspy 144.8M            # best gain for the band (quick)
     python3 -m sdrdsp tdoa locate nodes.toml /srv/sdr/tdoa/run1  # position from 3+ nodes
     python3 -m sdrdsp adsb-sync analyse nodes.toml frames.jsonl  # node clocks from aircraft
@@ -631,8 +632,8 @@ def cmd_tx_test(args):
         if guarded:
             try:
                 back = txguard.end(args.sdrbox)
-                resumed = ", ".join(back.get("resumed") or []) or "none"
-                print(f"TX guard: resumed {resumed}", file=sys.stderr)
+                for line in txguard.told(back):
+                    print(f"TX guard: {line}", file=sys.stderr)
             except txguard.GuardUnavailable as exc:
                 print(f"TX guard: {exc}; stations resume after max_seconds", file=sys.stderr)
 
@@ -953,11 +954,13 @@ def build_parser() -> argparse.ArgumentParser:
     from .listen import add_parser as add_listen
     from .mlat import add_parser as add_adsb_sync
     from .noisemap import add_parser as add_noisemap
+    from .steady import add_parser as add_steady
     from .tdoa import add_parser as add_tdoa
 
     add_calibrate(sub)
     add_listen(sub)
     add_noisemap(sub)
+    add_steady(sub)
     from .autotune import add_parser as add_autotune
 
     add_autotune(sub)

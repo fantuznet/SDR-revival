@@ -204,6 +204,7 @@ def test_invalid_command_releases_watch_and_lease(sup, monkeypatch):
     job = sup.start("bad", "d", py("\x00"), flow_watch=flowhealth.Watch(10), handover=60)
     assert wait_for(lambda: job.state == "failed" and not sup.leases.holder("d"))
     assert job.restarts == 0 and "invalid station command" in job.log[-1]
+    assert job.exit_code == 126
     sup.check_capacity("retry", "e", flow_watch=flowhealth.Watch(10))
 
 

@@ -420,11 +420,11 @@ def _read(path: Path) -> str:
         return ""
 
 
-def usb_devices(sysfs: Path = SYSFS_USB) -> list[dict]:
+def usb_devices(sysfs: Path = SYSFS_USB, ids: dict[tuple[str, str], str] = USB_IDS) -> list[dict]:
     """HackRF, Airspy and bladeRF boards in sysfs: speed, hub depth, serial, bus/dev, age."""
     out = []
     for dev in sorted(sysfs.glob("*")) if sysfs.is_dir() else []:
-        kind = USB_IDS.get((_read(dev / "idVendor"), _read(dev / "idProduct")))
+        kind = ids.get((_read(dev / "idVendor"), _read(dev / "idProduct")))
         if not kind:
             continue
         name = dev.name  # 1-4 is on a root port, 1-4.2 behind one hub, ...

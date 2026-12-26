@@ -143,6 +143,28 @@ cut one: [docs/releasing.md](docs/releasing.md).
     [Troubleshooting](docs/troubleshooting.md#reception-is-weak-silent-or-wrong): a broken HackRF
     amplifier, an Airspy that lost its 10 MHz, a clock's line near 1090 MHz, stations that fold
     in, satellite passes without a picture, a low gain on FM radio.
+- **The box says when a radio stands still, and why** ([docs/clock-reference.md](docs/clock-reference.md#when-the-10-mhz-goes-away)).
+  An Airspy R2 that started on a 10 MHz reference stops when the reference goes away:
+  - its card, the health check and the alerts say since when, what to do, and which satellite pass
+    is planned on it. The box asks each idle radio every 10 seconds whether it still answers
+  - its stations go on by themselves after the radio was plugged in again. That holds for every
+    HackRF, Airspy, bladeRF and RTL-SDR, whatever the reason was
+  - **USB resets** in the Automation panel, `sdrbox usb-reset` and a button in Clock reference reset
+    the USB of a radio that does not answer. By itself the box does it only when switched on,
+    3 times at most
+  - a radio that a station could not open shows which program has it, on the dashboard and the Fleet
+    page
+
+  Tested with a made-up USB bus. The trial on a real Airspy is
+  [#449](https://github.com/fantuznet/SDR-revival/issues/449). Closes
+  [#437](https://github.com/fantuznet/SDR-revival/issues/437).
+- **Station check-up**: how quiet the place of the antenna is, and what disturbs it
+  ([docs/checkup.md](docs/checkup.md)). A panel on the System page, `sdrbox checkup` and
+  `sdrdsp steady`. In about 20 seconds with one radio it measures the noise and every carrier that
+  never stops, tells those on the air from the radio's own, and finds a 10 MHz clock that leaks into
+  the antenna. It compares with the check before and says in plain words what to do. Tried on
+  made-up signals only: the list for real radios is
+  [#453](https://github.com/fantuznet/SDR-revival/issues/453).
 - **Who gets which radio.** A panel on the Overview shows, for every radio, who has it now,
   what is planned, who gets it back afterwards, and what will go wrong: a run that is left out
   and why, or a radio that is unplugged or open in another program when a run needs it
@@ -188,6 +210,10 @@ cut one: [docs/releasing.md](docs/releasing.md).
 - **"In use" in the networks panel is the share of time slots over the time a radio
   listened.** Before it was the mean of the looks at a TETRA channel that found it on the air,
   and DMR channels had none.
+- **A station that keeps failing is started again 10 times, then the box gives up** and says so
+  with one alert (`autopilot: {tries: 10}`). Before, it tried every hour for ever. Try now, Start or
+  half an hour on the air gives all tries back
+  ([docs/maintenance.md](docs/maintenance.md#recovery-stations-come-back-by-themselves)).
 - **A start that would cut something short asks first**, in the dashboard, on the kiosk and
   from another box's Fleet page: a planned run, a booking, or what somebody at another computer
   started. Scripts get status 409 with the header `X-Sdrbox-Kept`, and take the radio with
@@ -313,10 +339,24 @@ cut one: [docs/releasing.md](docs/releasing.md).
   refuses the second look while it is still busy with the first. It asks once at a time now.
   When another browser is first, it asks again after a second, where the list stayed empty
   for ten.
+- The panel Clock reference stayed empty when it was opened through a link to it.
 - **A planned run whose program broke off counted as done**, and nobody recorded the rest. It
   is now started again every 30 seconds while its window is open, at most 20 times. A run that
   somebody ended says "cut short", by whom and after how long. A radio goes back to the station
   that had it, also when two runs follow each other, or a rule and a run.
+- **A station that made room comes back also when its radio was unplugged meanwhile**, after a
+  planned run, a rule, a transmission or a check-up. Before, it stayed off until somebody
+  started it.
+- **A radio that you use yourself during a transmission.** The TX guard pauses the receive
+  radios near a transmission and starts their stations again afterwards. It also took a
+  radio back from a program that you had started on it in the meantime. That program stays
+  now, the paused station stays stopped, and the record of the transmission, the audit log
+  and `sdrdsp tx-test` name both. All other stations come back as before
+  ([docs/transmit.md](docs/transmit.md#the-tx-guard-and-the-radio),
+  [#442](https://github.com/fantuznet/SDR-revival/issues/442)).
+- **`sdrbox backup` says what went wrong.** With a full disk, or a file that got shorter
+  while it was read, the message was about an "unsafe restore parent". It names the file and
+  the reason now ([#442](https://github.com/fantuznet/SDR-revival/issues/442)).
 
 ## [0.24.0] - 2026-12-26
 

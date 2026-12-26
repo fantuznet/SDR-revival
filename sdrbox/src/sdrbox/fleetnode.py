@@ -77,6 +77,7 @@ MAX_STATIONS = 64
 MAX_PROBLEMS = 20
 MAX_DECODES = 20
 MAX_TEXT = 200
+MAX_ADVICE = 600  # what is wrong with a radio, and what to do
 # Several main boxes, or one that asks fast: the report is built this often at most.
 REPORT_TTL = 2.0
 
@@ -465,7 +466,9 @@ class Reporter:
                     "name": clip(d["name"], 80),
                     "driver": clip(d["driver"], 40),
                     "present": bool(d["present"]),
-                    "problem": clip(d["problem"] or ""),
+                    "problem": clip(d["problem"] or "", MAX_ADVICE),
+                    "silent": bool(d.get("silent")),
+                    "trouble": clip(d.get("trouble") or "", MAX_ADVICE),
                     "active": clip(d["active"] or "", 80),
                     "in_use": bool(d.get("in_use")),
                 }

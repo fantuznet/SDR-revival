@@ -1,8 +1,11 @@
+import io
 from dataclasses import replace
+from types import SimpleNamespace
 
 import pytest
 from fastapi.testclient import TestClient
 from helpers import wait_for
+from sdrbox.cli import build_parser
 from sdrbox.commands import Settings
 from sdrbox.inventory import DEMO_DEVICES, SimulatedBackend
 from sdrbox.leases import DeviceBusy, LeaseManager
@@ -273,6 +276,11 @@ def test_resume_errors_are_reported(monkeypatch):
     assert out["resumed"] == [] and out["errors"]["aprs"] == "radio gone"
     ended = [f for f in m.feed if f.get("data", {}).get("event") == "tx-guard"][-1]["data"]
     assert ended["state"] == "end" and ended["errors"]["aprs"] == "radio gone"  # in the feed too
+    # Its radio is there again: recovery may start it, though nobody calls it failed.
+    monkeypatch.undo()
+    device = m.station("aprs").device
+    assert "aprs" in m.owed and m.supervisor.get("aprs").state == "stopped"
+    assert m.recover_station("aprs", device) and "aprs" not in m.owed
     m.shutdown()
 
 
@@ -425,3 +433,308 @@ def test_switching_tx_radio_does_not_restore_a_discarded_pager(action):
         assert m.supervisor.get(pager.name).state == "stopped"
     finally:
         m.shutdown()
+
+
+# -- which stations pause -------------------------------------------------------------
+
+
+def test_a_listed_station_does_not_hide_the_ones_behind_it():
+    """adsb comes first in the file and always pauses; the others are looked at as before."""
+    c = cfg.parse({**RAW, "tx_guard": {"guard": "5M", "pause": ["adsb"]}})
+    g = txguard.parse_section(c.sections["tx_guard"], c.stations)
+    assert next(iter(c.stations)) == "adsb"
+    hit = txguard.affected(c, g, 145_500_000)
+    assert set(hit) == {"adsb", "aprs", "vhf", "multi"}
+    assert hit["aprs"] == "listens 144.788 MHz-144.812 MHz"
+
+
+@pytest.mark.parametrize(("hz", "pauses"), [
+    (139_788_000, True), (139_787_999, False), (149_812_000, True), (149_812_001, False),
+])  # fmt: skip
+def test_the_guard_distance_counts_with_its_end(hz, pauses):
+    c = cfg.parse(RAW)
+    hit = txguard.affected(c, txguard.GuardConfig(guard=5_000_000), hz)
+    assert ("aprs" in hit) == pauses
+
+
+def test_only_the_bands_that_the_radio_gets_count():
+    """`all` and the groups name bands that an RTL-SDR never tunes. A band named by itself
+    counts all the same, and without a radio in the file every band does."""
+    c = cfg.parse(RAW)
+
+    def low_edges(device, *profiles):
+        st = cfg.Station("w", device, "openwebrx", profiles=profiles)
+        return {low for low, _ in txguard.station_ranges(st, c)}
+
+    forty, two, high = 7_000_000, 144_000_000, 2_400_000_000
+    everything = low_edges("rtl", "all")
+    assert two in everything and not any(low > 1_800_000_000 for low in everything)
+    assert any(low >= high for low in low_edges("hackrf", "all"))
+    assert forty not in everything and forty in low_edges("rtl", "40m", "all")
+    unknown = low_edges("gone", "all")
+    assert forty in unknown and any(low >= high for low in unknown)
+
+
+def test_receivers_of_a_file_of_their_own_are_not_known():
+    """`command: multi` listens where its own file says, whatever frequency the station has."""
+    c = cfg.parse(RAW)
+    st = cfg.Station("m", "air", "sdrdsp", freq=7_100_000, rate=2_500_000,
+                     extra={"command": "multi"})  # fmt: skip
+    assert txguard.station_ranges(st, c) is None
+    assert txguard.station_ranges(replace(st, extra={"command": "rx"}), c) == [
+        (5_850_000, 8_350_000)
+    ]
+    # Another program's option of that name says nothing.
+    decoder = replace(st, run="decoder", decoder="readsb")
+    assert txguard.station_ranges(decoder, c) == [(5_850_000, 8_350_000)]
+
+
+def test_an_unknown_experiment_is_not_known():
+    c = cfg.parse(RAW)
+    st = cfg.Station("i", "air", "sdrdsp", extra={"command": "invent", "name": "no-such"})
+    assert txguard.station_ranges(st, c) is None
+
+
+def test_the_transmitting_radio_is_found_by_what_is_plugged_in():
+    """A radio that the stations file knows by its serial number alone."""
+    raw = {**RAW, "devices": {
+        **RAW["devices"],
+        "blade": {"match": {"serial": "b7f3b2c9a1d0e8f6"}},
+        "lost": {"match": {"serial": "not-plugged-in"}},
+    }}  # fmt: skip
+    m = make(raw)
+    g = txguard.TxGuard(m, txguard.GuardConfig())
+    assert g._tx_device("bladerf") == "blade" and g._tx_device("") is None
+    # Named in the file with its driver, but unplugged: nothing to free.
+    m = make({**raw, "devices": {**raw["devices"], "blade": {"match": {"driver": "sdrplay"}}}})
+    assert txguard.TxGuard(m, txguard.GuardConfig())._tx_device("sdrplay") is None
+
+
+def test_defaults_and_the_shortest_time():
+    assert txguard.parse_section({}) == txguard.GuardConfig(20_000_000, (), 900.0)
+    assert txguard.parse_section({"max_seconds": 0.5}).max_seconds == 0.5
+
+
+# -- the session, and what starts again after it --------------------------------------
+
+
+def test_a_session_says_who_paused_and_why():
+    now = [1000.0]
+    m = make()
+    m.autostart()
+    g = txguard.TxGuard(
+        m, txguard.GuardConfig(guard=5_000_000), clock=lambda: now[0], monotonic=lambda: now[0]
+    )
+    out = g.begin(145_500_000, device="hackrf", seconds=30)
+    assert len(bytes.fromhex(out["id"])) == 8
+    assert (out["started"], out["until"], out["device"]) == (1000.0, 1030.0, "hackrf")
+    assert out["paused"]["aprs"] == "listens 144.788 MHz-144.812 MHz"
+    done = g.end("the test is over")
+    assert done["id"] == out["id"] and g.begin(145_500_000)["id"] != out["id"]
+    g.end()
+    events = [(f["station"], f["data"]) for f in m.feed if f["data"].get("event") == "tx-guard"]
+    assert {station for station, _ in events} == {"sdrbox"}
+    begin, end = events[0][1], events[1][1]
+    assert begin["freq"] == 145_500_000 and begin["paused"] == sorted(out["paused"])
+    assert end["reason"] == "the test is over" and set(end["resumed"]) == set(out["paused"])
+    for _ in range(25):
+        g.begin(1_230_000_000)
+        g.end()
+    assert len(g.history) == 20
+    m.shutdown()
+
+
+def test_a_stuck_receiver_is_named(monkeypatch):
+    m = make()
+    g = txguard.TxGuard(m, txguard.GuardConfig())
+    job = m.start_station("vhf")
+    job.state = "stopping"
+    try:
+        with pytest.raises(DeviceBusy) as busy:
+            g.begin(145_000_000)
+        assert (busy.value.device, busy.value.holder) == (job.device, "vhf")
+    finally:
+        job.state = "held"
+        m.shutdown()
+
+
+def test_a_radio_that_somebody_took_over_does_not_keep_the_others_silent():
+    """Two timed runs ended while they were paused. The operator uses the radio of the
+    first by now, so only the station before the second comes back."""
+    raw = {**RAW, "stations": {
+        **RAW["stations"],
+        "pager": {"device": "rtl", "run": "decoder", "decoder": "multimon", "freq": "148M",
+                  "autostart": False},
+        "ism": {"device": "nesdr", "run": "decoder", "decoder": "rtl_433", "freq": "146M",
+                "autostart": False},
+        "mine": {"device": "rtl", "run": "decoder", "decoder": "rtl_433", "freq": "868M",
+                 "autostart": False},
+    }}  # fmt: skip
+    m = make(raw)
+    g = txguard.TxGuard(m, txguard.GuardConfig(guard=5_000_000))
+    try:
+        for name in ("pager", "ism"):
+            m.start_station(name)
+        out = g.begin(147_000_000)
+        assert set(out["paused"]) == {"pager", "ism"}
+        m.finish_timed("pager", "rtl", "adsb")
+        m.finish_timed("ism", "nesdr", "aprs")
+        m.start_station("mine")
+        done = g.end()
+        assert done["resumed"] == ["aprs"] and done["errors"] == {}
+        assert done["left"] == {"adsb": "mine"}
+        assert m.supervisor.get("mine").state in txguard.RUNNING
+        assert m.supervisor.get("adsb") is None
+    finally:
+        m.shutdown()
+
+
+MINE = cfg.Station("mine", "nesdr", "decoder", decoder="rtl_433", freq=868_000_000)
+
+
+def test_a_radio_that_the_operator_uses_meanwhile_stays_with_them():
+    """Someone starts another program on a paused radio during the transmission."""
+    m = make()
+    g = txguard.TxGuard(m, txguard.GuardConfig(guard=5_000_000))
+    try:
+        for name in ("aprs", "vhf"):
+            m.start_station(name)
+        assert set(g.begin(145_500_000)["paused"]) == {"aprs", "vhf"}
+        m.start_quick(MINE)
+        m.start_station("vhf")  # the paused one itself: it is on already
+        done = g.end()
+        assert done["resumed"] == ["vhf"] and done["errors"] == {}
+        assert m.supervisor.get("mine").state in txguard.RUNNING
+        assert m.supervisor.get("aprs").state == "stopped"
+        # The record says why it stays stopped. Next time all is as ever.
+        assert done["left"] == {"aprs": "mine"} and g.history[-1] == done
+        ends = [f["data"] for f in m.feed if f["data"].get("state") == "end"]
+        assert ends[-1]["left"] == {"aprs": "mine"}
+        m.start_station("aprs")
+        g.begin(145_500_000)
+        assert set(g.end()["resumed"]) == {"aprs", "vhf"} and g.history[-1]["left"] == {}
+        assert "left" not in [f["data"] for f in m.feed if f["data"].get("state") == "end"][-1]
+    finally:
+        m.shutdown()
+
+
+def test_the_operators_station_comes_back_when_it_was_paused_too():
+    """They started it near the frequency, and a second transmission joins the first."""
+    m = make()
+    g = txguard.TxGuard(m, txguard.GuardConfig(guard=5_000_000))
+    try:
+        m.start_station("aprs")
+        g.begin(145_500_000)
+        m.start_quick(replace(MINE, freq=146_000_000))
+        assert set(g.begin(145_600_000)["paused"]) == {"aprs", "mine"}
+        done = g.end()
+        assert done["errors"] == done["left"] == {}
+        assert m.supervisor.get("mine").state in txguard.RUNNING
+    finally:
+        m.shutdown()
+
+
+@pytest.mark.parametrize("taken", [False, True])
+def test_a_menu_job_of_the_radio_that_transmitted_first(taken):
+    """The transmission moves from the HackRF to the bladeRF, so the HackRF is free again
+    before the end. Its pager comes back, unless somebody uses the HackRF by then."""
+    from sdrbox import capabilities
+
+    m = make()
+    g = txguard.TxGuard(m, txguard.GuardConfig(guard=5_000_000))
+    pager = capabilities.station_for("hackrf", "pager", m)
+    try:
+        m.start_quick(pager)
+        m.start_station("aprs")
+        g.begin(145_500_000, device="hackrf")
+        g.begin(145_500_000, device="blade")
+        if taken:
+            m.start_quick(capabilities.station_for("hackrf", "ism", m))
+        done = g.end()
+        assert set(done["resumed"]) == ({"aprs"} if taken else {"aprs", pager.name})
+        assert done["left"] == ({pager.name: "ism@hackrf"} if taken else {})
+        assert done["errors"] == {}
+        now = m.supervisor.active_on(m.device_key("hackrf"))
+        assert [job.name for job in now] == ["ism@hackrf" if taken else pager.name]
+    finally:
+        m.shutdown()
+
+
+# -- how it is set up, and `sdrbox tx` ------------------------------------------------
+
+
+def test_the_extension_gets_its_settings():
+    conf = cfg.parse({**RAW, "tx_console": {"max_seconds": 33}})
+    m = make()
+    guard = txguard.make_extension(None, conf, m)
+    assert guard.guard == txguard.GuardConfig(5_000_000, ("hfrx",), 60.0)
+    assert guard.console.guard is guard and guard.console.conf.max_seconds == 33
+    # Nothing transmits unless somebody asked for it.
+    assert guard.console.allow_tx is False and guard.console.token_set is False
+    guard = txguard.make_extension(SimpleNamespace(allow_tx=True, token_set=True), conf, m)
+    assert guard.console.allow_tx is True and guard.console.token_set is True
+    conf.sections["tx_guard"] = {"pause": ["vfh"]}
+    with pytest.raises(cfg.ConfigError, match="unknown station vfh"):
+        txguard.make_extension(None, conf, m)
+    m.shutdown()
+
+
+@pytest.fixture
+def tx(tmp_path):
+    """`sdrbox tx`, with a stations file, a token and the switch in a folder that is not there."""
+    path, token, switch = (tmp_path / n for n in ("stations.yaml", "token", "etc/box/tx-enabled"))
+    path.write_text(cfg.yaml.safe_dump({**RAW, "licence": {"country": "CH", "callsign": "HB9XYZ"}}))
+    token.write_text("secret")
+
+    def run(*words):
+        args = build_parser().parse_args(["--config", str(path), "tx", *words])
+        args.switch, args.token_file = str(switch), str(token)
+        out = io.StringIO()
+        return txguard.cmd_tx(args, out), out.getvalue()
+
+    return SimpleNamespace(run=run, path=path, token=token, switch=switch)
+
+
+def test_the_switch_of_the_command_line(tx):
+    assert tx.run("off")[0] == 0  # was never on
+    for _ in range(2):
+        code, text = tx.run("on")
+        assert code == 0 and tx.switch.is_file()
+        assert "ok  switch" in text and "The TX page can transmit.\n" in text
+    code, text = tx.run("off")
+    assert code == 0 and not tx.switch.exists()
+    assert "NO  switch" in text and "stops within a second" in text
+    assert text.endswith("The TX page is off (switch off; serve --allow-tx also turns it on).\n")
+    tx.switch.parent.rmdir()
+    tx.switch.parent.write_text("a file in the way")
+    code, text = tx.run("on")
+    assert code == 1 and text.startswith("error: cannot change")
+
+
+@pytest.mark.parametrize("lost", ["token", "callsign"])
+def test_the_command_line_wants_every_line_ok(tx, lost):
+    tx.run("on")
+    if lost == "token":
+        tx.token.unlink()
+    else:
+        tx.path.write_text(cfg.yaml.safe_dump(RAW))
+    code, text = tx.run()
+    assert code == 0 and f"NO  {lost}" in text and "can transmit" not in text
+    assert text.endswith("The TX page is off; it also needs every line above marked ok.\n")
+
+
+def test_the_command_line_without_a_stations_file(tx):
+    tx.run("on")
+    tx.path.unlink()
+    code, text = tx.run()
+    assert code == 0 and text.startswith("warning: ") and "NO  callsign" in text
+
+
+def test_the_usual_place_of_the_switch(tx, monkeypatch, tmp_path):
+    from sdrbox import txconsole
+
+    monkeypatch.setattr(txconsole, "TX_SWITCH", tmp_path / "usual")
+    args = build_parser().parse_args(["--config", str(tx.path), "tx", "on"])
+    args.token_file = str(tx.token)
+    assert args.switch is None and txguard.cmd_tx(args, io.StringIO()) == 0
+    assert (tmp_path / "usual").is_file() and not tx.switch.exists()

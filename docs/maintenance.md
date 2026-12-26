@@ -10,7 +10,7 @@ send to, and the rules, which you write.
 | `sdrbox clean` | Frees disk space before it runs out; gives files that `sudo` runs left behind back to sdrbox | `sdrbox-clean.timer`, hourly |
 | Alerts | A message (phone push, chat, e-mail) when a station fails, a radio goes away or the disk fills, and when it is fixed | `alerts:` in the stations file |
 | Watchdogs | sdrbox is restarted when it hangs, not only when it crashes; a Raspberry Pi reboots when its kernel hangs | `sdrbox.service`, Pi images |
-| Recovery | A station that failed is started again (1 min, 5 min, 15 min, then hourly); a radio missing at boot gets its start-at-boot station once it shows up | on by default; `autopilot:` in the stations file, Automation panel |
+| Recovery | A station that failed is started again (1 min, 5 min, 15 min, then hourly, 10 times); a radio missing at boot gets its start-at-boot station once it shows up | on by default; `autopilot:` in the stations file, Automation panel |
 | Rules | React to decodes: an alert when a callsign comes back or an aircraft squawks 7700, a station started for a while when a pager says so | `rules:` in the stations file, Automation panel |
 | Schedules | Orbital elements are fetched again every 12 h; a run that cannot start (radio off the bus) is tried again every 30 s until its window ends | `schedules:` ([sdrbox/README.md](../sdrbox/README.md#schedules-and-satellite-passes)) |
 
@@ -159,7 +159,23 @@ a failed radio; the two work together.
 autopilot:
   recover: true                 # default; false turns recovery off
   retry: [1m, 5m, 15m, 1h]      # waits between tries (the last one repeats)
+  tries: 10                     # default, about 7 hours; then it gives up
+  usb_reset: false              # default; true: 3 USB resets of a radio that does not
+                                # answer, or a number of your own (at most 10)
 ```
+
+**It does not try for ever.** After `tries` starts that did not last, the box gives up, writes a
+FAIL line `recovery`, sends one alert and leaves the station to you. **Try now** or **Start**
+gives all tries back. So does half an hour on the air. A station that fails sooner goes on with
+the tries it had left, so a radio that comes and goes is not started again and again. A radio
+that is plugged in again after the box gave up gets one more try, at most three times.
+
+Only starts count. While a radio is missing, does not answer, or is open in another program, its
+stations wait and keep their tries. The dashboard says which program has it. When the radio is
+back, they start at once and not at the next try.
+
+A radio that is on USB but answers nothing, such as an Airspy that lost its 10 MHz, has a
+[chapter of its own](clock-reference.md#when-the-10-mhz-goes-away), with the switch **USB resets**.
 
 The dashboard switches are kept in `/var/lib/sdrbox/autopilot.json`
 (`--autopilot-state`), so they survive a restart; the stations file gives

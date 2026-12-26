@@ -57,6 +57,9 @@ The panel is drawn on the Overview only. The [kiosk](kiosk.md) and the
 - If somebody stops the run, frees the radio or starts something else on it, the box leaves
   the radio to them. The run then ends as "cut short after 12 min", with the name of who did it.
 - A radio that was freed by hand is free again after a run.
+- When the radio is unplugged at that moment, the station starts when the radio is there again. The
+  same holds after a transmission and after a [station check-up](checkup.md). It stays off when
+  somebody stopped it, freed the radio or started something else there in the meantime.
 - A run whose program breaks off is started again every 30 seconds, at most **20 times**,
   while its window is open. Then it is given up and the radio goes back. Between two tries the
   radio stays with the run, so nothing else is started there. The box does not try during a

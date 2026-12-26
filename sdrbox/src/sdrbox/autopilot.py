@@ -11,6 +11,12 @@ up. It leaves alone what a person did on purpose: a station stopped with
 Stop, a radio freed with Free (for SDR++ or GNU Radio), a program that is not
 installed, and one-shot jobs such as timed recordings.
 
+After `tries` starts that did not last (10, about seven hours) it gives up, says so
+and leaves the station to a person: Try now, or Start, begins the count again. So
+does a run of half an hour, but nothing shorter, or a radio that comes and goes
+would be started for ever. A look at a radio that is not there, does not answer, or
+is open in another program (refwatch.py) starts nothing and is not counted.
+
 **Rules.** A `rules:` section in the stations file reacts to decodes, the way
 rtl_433 users wire Home Assistant automations::
 
@@ -43,6 +49,9 @@ Automation panel) or in the stations file::
     autopilot:
       recover: true                 # default
       retry: [1m, 5m, 15m, 1h]      # waits between recovery tries (last repeats)
+      tries: 10                     # then it gives up
+      usb_reset: false              # reset the USB of a radio that does not answer:
+                                    # a number of tries, or true for 3 (refwatch.py)
 """
 
 from __future__ import annotations
@@ -69,6 +78,16 @@ STATE_FILE = "/var/lib/sdrbox/autopilot.json"
 RETRY = (60.0, 300.0, 900.0, 3600.0)
 # A restarted station that has run this long counts as recovered.
 RECOVERED_AFTER = 300.0
+# One that fails again sooner than this goes on with the tries it had left.
+WELL_AFTER = 1800.0
+TRIES = 10
+MAX_TRIES = 100
+# After it gave up, a radio plugged in again gets one more try, this often.
+EXTRA_TRIES = 3
+# A radio that comes back starts its station at once, but not at every return.
+BACK_EVERY = 900.0
+USB_RESETS = 3  # `usb_reset: true`
+MAX_USB_RESETS = 10
 TICK = 5.0
 
 MAX_RULES = 50
@@ -240,6 +259,14 @@ def parse_rules(raw: Any, stations: dict | None = None) -> list[Rule]:
 class Settings:
     recover: bool = True
     retry: tuple[float, ...] = RETRY
+    tries: int = TRIES
+    usb_reset: int = 0  # tries, 0 = off
+
+
+def _count(value: Any, where: str, least: int, most: int) -> int:
+    if isinstance(value, bool) or not isinstance(value, int) or not least <= value <= most:
+        raise RuleError(f"{where}: a number from {least} to {most}")
+    return value
 
 
 def parse_settings(raw: Any) -> Settings:
@@ -248,7 +275,7 @@ def parse_settings(raw: Any) -> Settings:
         return s
     if not isinstance(raw, dict):
         raise RuleError("autopilot: a mapping")
-    unknown = sorted(set(raw) - {"recover", "retry"})
+    unknown = sorted(set(raw) - {"recover", "retry", "tries", "usb_reset"})
     if unknown:
         raise RuleError(f"autopilot: unknown key(s) {', '.join(unknown)}")
     s.recover = bool(raw.get("recover", True))
@@ -257,6 +284,13 @@ def parse_settings(raw: Any) -> Settings:
         if not items or len(items) > 10:
             raise RuleError("autopilot.retry: one to ten waits, e.g. [1m, 5m, 15m, 1h]")
         s.retry = tuple(max(10.0, _duration(x, "autopilot.retry")) for x in items)
+    if raw.get("tries") is not None:
+        s.tries = _count(raw["tries"], "autopilot.tries", 1, MAX_TRIES)
+    resets = raw.get("usb_reset")
+    if isinstance(resets, bool):
+        s.usb_reset = USB_RESETS if resets else 0
+    elif resets is not None:
+        s.usb_reset = _count(resets, "autopilot.usb_reset", 0, MAX_USB_RESETS)
     return s
 
 
@@ -319,6 +353,9 @@ class Recovery:
     next_at: float = 0.0
     last_error: str | None = None
     restarted_at: float | None = None
+    starts: int = 0  # attempts that found the radio: these are limited
+    extra: int = 0
+    gave_up: bool = False
 
     def to_dict(self) -> dict:
         return {
@@ -326,7 +363,8 @@ class Recovery:
             "device": self.device,
             "reason": self.reason,
             "attempts": self.attempts,
-            "next_at": self.next_at if self.restarted_at is None else None,
+            "next_at": None if self.restarted_at or self.gave_up else self.next_at,
+            "gave_up": self.gave_up,
             "last_error": self.last_error,
             "restarted_at": self.restarted_at,
         }
@@ -367,7 +405,10 @@ class Autopilot:
         self.sender = sender
         self.recover_on = self.settings.recover
         self.rules_on = True
+        self.usb_reset_on: bool | None = None  # None: as the stations file says
         self.recovering: dict[str, Recovery] = {}
+        self._spent: dict[str, Recovery] = {}  # recovered, but not for long yet
+        self._back: dict[str, float] = {}  # device -> when its return was last used
         self.runs: dict[str, RuleRun] = {}  # device -> rule run
         self.fires: dict[str, dict] = {r: {"count": 0, "last": None, "result": None}
                                        for r in self.rules}  # fmt: skip
@@ -397,6 +438,8 @@ class Autopilot:
             self.recover_on = saved["recover"]
         if isinstance(saved.get("rules"), bool):
             self.rules_on = saved["rules"]
+        if isinstance(saved.get("usb_reset"), bool):
+            self.usb_reset_on = saved["usb_reset"]
         for name in saved.get("off") or []:
             if name in self.rules:
                 self.rules[name].enabled = False
@@ -409,6 +452,8 @@ class Autopilot:
             "rules": self.rules_on,
             "off": sorted(n for n, r in self.rules.items() if not r.enabled),
         }
+        if self.usb_reset_on is not None:
+            state["usb_reset"] = self.usb_reset_on
         with contextlib.suppress(OSError):
             self.state_file.parent.mkdir(parents=True, exist_ok=True)
             tmp = self.state_file.with_suffix(".tmp")
@@ -419,13 +464,29 @@ class Autopilot:
         self.log.append({"time": self.clock(), "event": text, **extra})
 
     # -- controls ------------------------------------------------------------
-    def set(self, recover: bool | None = None, rules: bool | None = None) -> None:
+    @property
+    def usb_resets(self) -> int:
+        """How often a radio's USB may be reset without a person, 0 = never."""
+        if self.usb_reset_on is None:
+            return self.settings.usb_reset
+        return (self.settings.usb_reset or USB_RESETS) if self.usb_reset_on else 0
+
+    def set(
+        self,
+        recover: bool | None = None,
+        rules: bool | None = None,
+        usb_reset: bool | None = None,
+    ) -> None:
         with self._lock:
+            if usb_reset is not None and usb_reset != bool(self.usb_resets):
+                self.usb_reset_on = usb_reset
+                self._note(f"USB resets switched {'on' if usb_reset else 'off'}")
             if recover is not None and recover != self.recover_on:
                 self.recover_on = recover
                 self._note(f"recovery switched {'on' if recover else 'off'}")
                 if not recover:
                     self.recovering.clear()
+                    self._spent.clear()
             if rules is not None and rules != self.rules_on:
                 self.rules_on = rules
                 self._note(f"rules switched {'on' if rules else 'off'}")
@@ -444,6 +505,28 @@ class Autopilot:
         with self._lock:
             rec = self.recovering[station]  # KeyError: not recovering
             rec.next_at = 0.0
+            rec.starts = rec.extra = 0  # a person acted: all tries again
+            rec.gave_up = False
+        self._wake.set()
+
+    def radio_back(self, device: str) -> None:
+        """A radio was plugged in again, or answers again: do not wait for the next try."""
+        now = self.clock()
+        with self._lock:
+            waiting = [
+                r for r in self.recovering.values() if r.device == device and r.restarted_at is None
+            ]
+            last = self._back.get(device)
+            if not waiting or (last is not None and now - last < BACK_EVERY):
+                return  # it comes and goes: the growing waits stand
+            self._back[device] = now
+            for rec in waiting:
+                if rec.gave_up:
+                    if rec.extra >= EXTRA_TRIES:
+                        continue
+                    rec.extra += 1
+                    rec.gave_up = False
+                rec.next_at = now
         self._wake.set()
 
     # -- recovery ------------------------------------------------------------
@@ -480,16 +563,22 @@ class Autopilot:
             tail = list(job.log)[-1:] or ["no output"]
             out[name] = (st.device, f"failed: {tail[0]}")
         claimed = {d for d, _ in out.values()} | set(self.runs) | scheduled
+
+        def free(name: str, dev: str) -> bool:
+            r = m.resolved.get(dev)
+            runs = r is not None and r.device is not None and r.device.key in busy
+            return not (name in stopped or dev in freed or dev in claimed or runs)
+
+        for name in sorted(getattr(m, "owed", ())):
+            st = m.station(name)
+            if st is not None and not st.manual_only and free(name, st.device):
+                out[name] = (st.device, "made room, and its radio was away afterwards")
+                claimed.add(st.device)
         for dev in m.config.devices:
             st = m.config.autostart_station(dev)
             if st is None or st.name not in m.boot_stations:
                 continue
-            if st.name in jobs or st.name in stopped or dev in freed:
-                continue
-            if dev in claimed:
-                continue
-            r = m.resolved.get(dev)
-            if r is not None and r.device is not None and r.device.key in busy:
+            if st.name in jobs or not free(st.name, dev):
                 continue
             out[st.name] = (dev, "start at boot: not running (radio missing at boot?)")
         return out
@@ -507,7 +596,8 @@ class Autopilot:
                 if name in cands:
                     if rec.restarted_at is not None:  # it failed again
                         rec.restarted_at = None
-                        rec.next_at = now + self._wait(rec.attempts)
+                        rec.reason = cands[name][1]
+                        self._next(rec)
                     continue
                 job = self.manager.supervisor.get(name)
                 ok = job is not None and job.state in ("running", "held")
@@ -515,18 +605,29 @@ class Autopilot:
                     continue
                 del self.recovering[name]
                 if ok:
+                    if rec.restarted_at is not None:
+                        self._spent[name] = rec
                     self._note(f"{name} recovered after {rec.attempts} tries", station=name)
                     self.manager.publish(
                         "sdrbox", {"event": "recovered", "station": name, "tries": rec.attempts}
                     )
             for name, (dev, why) in cands.items():
-                if name not in self.recovering:
-                    self.recovering[name] = Recovery(
-                        name, dev, why, next_at=now + self.settings.retry[0]
-                    )
-                    self._note(f"{name} {why}; first try in {self.settings.retry[0]:g} s")
+                if name in self.recovering:
+                    continue
+                rec = Recovery(name, dev, why, next_at=now + self.settings.retry[0])
+                self.recovering[name] = rec
+                before = self._spent.pop(name, None)
+                if before and now - (before.restarted_at or 0) < WELL_AFTER:
+                    rec.attempts, rec.starts = before.attempts, before.starts
+                    rec.extra = before.extra
+                    self._note(f"{name} {why}; it ran for less than {WELL_AFTER / 60:g} min")
+                    self._next(rec)
+                    continue
+                self._note(f"{name} {why}; first try in {self.settings.retry[0]:g} s")
+            closed = self._closed()  # a try would be wasted there
             due = [r for r in self.recovering.values()
-                   if r.restarted_at is None and r.next_at <= now]  # fmt: skip
+                   if r.restarted_at is None and not r.gave_up and r.next_at <= now
+                   and r.device not in closed]  # fmt: skip
         if not due:
             return []
         with automation_session(self.manager) as tx:
@@ -555,17 +656,39 @@ class Autopilot:
                             del self.recovering[rec.station]
                     continue
             except Exception as exc:
+                self._note(f"{rec.station}: try {rec.attempts} failed: {exc}", station=rec.station)
+                there = self.manager.resolved.get(rec.device)
                 with self._lock:
                     rec.last_error = str(exc)
-                    rec.next_at = self.clock() + self._wait(rec.attempts)
-                self._note(f"{rec.station}: try {rec.attempts} failed: {exc}", station=rec.station)
+                    if there is not None and there.device is not None:
+                        rec.starts += 1
+                    self._next(rec)
                 continue
             with self._lock:
+                rec.starts += 1
                 rec.restarted_at = self.clock()
                 rec.last_error = None
             started.append(rec.station)
             self._note(f"{rec.station} started again (try {rec.attempts})", station=rec.station)
         return started
+
+    def _closed(self) -> set[str]:
+        """Radios that do not answer, or that another program has open (refwatch.py)."""
+        return {*getattr(self.manager, "silent", ()), *getattr(self.manager, "holders", ())}
+
+    def _next(self, rec: Recovery) -> None:
+        """After a try that did not last: when the next one is, or that there is none."""
+        if rec.starts < self.settings.tries + rec.extra:
+            rec.next_at = self.clock() + self._wait(rec.attempts)
+            return
+        rec.gave_up = True
+        self._note(f"{rec.station}: gave up after {rec.starts} tries", station=rec.station)
+        self.manager.publish(
+            "sdrbox", {"event": "recovery-gave-up", "station": rec.station, "tries": rec.starts}
+        )
+        due = getattr(self.manager, "health_due", None)
+        if due is not None:
+            due.set()  # one alert, now
 
     def _wait(self, attempts: int) -> float:
         retry = self.settings.retry
@@ -574,17 +697,27 @@ class Autopilot:
     def health(self) -> list:
         from .health import Result
 
+        closed = self._closed()  # their own row says what is wrong
         with self._lock:
-            recs = [r for r in self.recovering.values() if r.attempts and r.restarted_at is None]
+            recs = [
+                r
+                for r in self.recovering.values()
+                if r.attempts and r.restarted_at is None and (r.gave_up or r.device not in closed)
+            ]
         out = []
         for r in recs:
+            why = r.last_error or r.reason
+            if r.gave_up:
+                text = f"{r.station}: gave up after {r.starts} tries, Try now or Start begins again"
+                out.append(Result(r.device, "recovery", "FAIL", f"{text}: {why}"))
+                continue
             wait = max(0, round(r.next_at - self.clock()))
             out.append(
                 Result(
                     r.device,
                     "recovery",
                     "WARN",
-                    f"{r.station}: {r.attempts} tries failed, next in {wait} s: {r.last_error}",
+                    f"{r.station}: {r.attempts} tries failed, next in {wait} s: {why}",
                 )
             )
         return out
@@ -791,11 +924,16 @@ class Autopilot:
 
     # -- views -----------------------------------------------------------------
     def status(self) -> dict:
+        closed = self._closed()
         with self._lock:
             return {
                 "recover": self.recover_on,
+                "tries": self.settings.tries,
+                "usb_reset": self.usb_resets,
                 "rules_on": self.rules_on,
-                "recovering": [r.to_dict() for r in self.recovering.values()],
+                "recovering": [
+                    {**r.to_dict(), "waits": r.device in closed} for r in self.recovering.values()
+                ],
                 "runs": [r.to_dict() for r in self.runs.values()],
                 "rules": [
                     {
@@ -825,6 +963,7 @@ class AutopilotExtension(Extension):
         self.pilot = pilot
 
     def attach(self, manager: Any) -> None:
+        manager.autopilot = self.pilot
         manager.subscribe("decoded", self.pilot.on_decoded)
         manager.subscribe("reloaded", self._reloaded)
         checks = getattr(manager, "health_checks", None)
@@ -878,7 +1017,11 @@ class AutopilotExtension(Extension):
 
         @app.post("/api/autopilot")
         def switch(data: Any = Body(default=None)):  # noqa: B008
-            p.set(recover=flag(data, "recover"), rules=flag(data, "rules"))
+            p.set(
+                recover=flag(data, "recover"),
+                rules=flag(data, "rules"),
+                usb_reset=flag(data, "usb_reset"),
+            )
             return p.status()
 
         @app.post("/api/autopilot/rules/{name}")

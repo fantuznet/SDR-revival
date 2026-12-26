@@ -898,7 +898,7 @@ class Scheduler:
                 tx.expired[run.station] = run.previous
                 return
             try:
-                m.start_station(run.previous)
+                m.give_back(run.previous)
             except Exception as exc:
                 self._note(f"{run.schedule}: could not start {run.previous} again: {exc}")
 
