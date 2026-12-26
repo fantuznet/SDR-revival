@@ -187,6 +187,12 @@ flowchart LR
     serves Beast on 30005 ([adsb.md](adsb.md)). Devices may be marked
     `clock: external` (10 MHz reference); `bench` then checks the lock.
 
+17. **Field tests** (`fieldtests.py`, list in `fieldtests.yaml`). What was tried on real
+    radios, one test for each GitHub issue, in a panel of the Guide page and as `sdrbox
+    fieldtests`. Results of the box are kept in `fieldtests.json` and sent nowhere.
+    `scripts/ci/field_tests.py` compares the list with the issues, outside of the box
+    ([field-tests.md](field-tests.md#how-the-list-stays-true)).
+
 ### Which radio runs which decoder
 
 | Decoder | RTL-SDR | Airspy | HackRF | bladeRF | Radio on an edge node |

@@ -3,6 +3,7 @@
 Use one copy per run. Steps labelled **0.20** need SDR box 0.20.0 or later.
 Record the exact build tested. Mark each result **pass**, **fail**, **inconclusive** or
 **not run**. Label simulated results separately. See [evidence levels](support-levels.md).
+What is still open on real radios, for every part of the box, is in [Field tests](field-tests.md).
 
 **Clock writes are on hold.** Keep output settings, firmware, antenna,
 bias power and cabling unchanged. Do not interrupt an in-service reference.
