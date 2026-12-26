@@ -589,6 +589,8 @@ class Scheduler:
     def _finish(self, run: Run, status: str = "done") -> None:
         self.active.pop(run.device, None)
         run.status = status
+        if (failure := self.manager.timed_failure(run.station)) is not None:
+            run.status, run.reason = "failed", failure
         self.finished[run.id] = run
         result = self.manager.finish_timed(run.station, run.device, run.previous)
         self._note(f"{run.schedule}: {result}")

@@ -8,7 +8,8 @@
 #   frequency    Hz, or with suffix: 1090M, 137.9M, 7.074M, 2.4G
 #   sample-rate  S/s, or with suffix: 2.4M, 10M, 20M
 #   seconds      length of the recording
-#   gain         device gain in dB (default: a middle value per device)
+#   gain         device gain in dB, on an Airspy a step from 0 to 21
+#                (default: a middle value per device)
 #   label        short free text stored in the file name and metadata
 #   bias         the word bias: power the antenna port (bias tee) for an LNA or
 #                active antenna. Off otherwise (airspy_rx switches it off).
@@ -22,7 +23,8 @@
 # Receive only. Output goes to $SDR_DATA/iq/<date>/ and is removed after
 # IQ_RETENTION_DAYS (see /etc/sdr-box.conf); move keepers to $SDR_DATA/projects.
 set -euo pipefail
-cd "$(dirname "$(readlink -f "$0")")" || exit 1
+self="$(readlink -f "$0")"
+cd "$(dirname "$self")" || exit 1
 # shellcheck source=lib.sh
 source ./lib.sh
 CONF="${SDRBOX_CONF:-/etc/sdr-box.conf}"
@@ -30,7 +32,7 @@ load_sdr_box_conf "$CONF"
 # Not $HOME: under sudo that is /root, out of sight of sdrbox and retention.
 SDR_DATA="${SDR_DATA:-$SDR_DATA_DEFAULT}"; MIN_FREE_GB="${MIN_FREE_GB:-20}"
 
-[[ $# -ge 4 ]] || { sed -n '2,26p' "$0"; exit 1; }
+[[ $# -ge 4 ]] || { sed -n '2,/^set /{/^#/p}' "$self"; exit 1; }
 dev="$1"; label="${6:-}"; bias=0; [[ "${7:-}" == bias ]] && bias=1
 
 num() { # "137.9M" -> 137900000
@@ -55,6 +57,7 @@ case "$dev" in
   *) die "Unknown device '$dev' (rtlsdr, airspy, hackrf, bladerf)" ;;
 esac
 
+shown="$gain dB"; [[ "$dev" == airspy ]] && shown="step $gain"
 bytes=$((samples * bps))
 day="$SDR_DATA/iq/$(date -u +%Y-%m-%d)"; mkdir -p "$day"
 free_gb=$(df -P --block-size=1G "$day" | awk 'NR==2{print $4}')
@@ -85,14 +88,15 @@ remove_dc_offset() {
   fi
 }
 
-info "Recording $dev at $(awk -v f="$freq" 'BEGIN{print f/1e6}') MHz, $rate S/s, ${secs}s, gain $gain dB"
+info "Recording $dev at $(awk -v f="$freq" 'BEGIN{print f/1e6}') MHz, $rate S/s, ${secs}s, gain $shown"
 info "About $(awk -v b="$bytes" 'BEGIN{printf "%.0f", b/1e6}') MB to $data"
 
 case "$dev" in
   rtlsdr)  rtl_sdr ${serial:+-d "$serial"} -f "$freq" -s "$rate" -g "$gain" -n "$samples" "$data" ;;
   hackrf)  hackrf_transfer ${serial:+-d "$serial"} -r "$data" -f "$freq" -s "$rate" -n "$samples" -l "$gain" -g 20 \
              -p "$bias" ;;
-  airspy)  airspy_rx ${serial:+-s "$serial"} -r "$data" -f "$(awk -v f="$freq" 'BEGIN{printf "%.6f", f/1e6}')" \
+  # airspy_rx takes a serial number without 0x for a decimal one and refuses it.
+  airspy)  airspy_rx ${serial:+-s "0x${serial#0x}"} -r "$data" -f "$(awk -v f="$freq" 'BEGIN{printf "%.6f", f/1e6}')" \
              -a "$rate" -t 2 -g "$gain" -n "$samples" -b "$bias" ;;
   bladerf) tuned="set frequency rx $freq; set samplerate rx $rate; set gain rx $gain"
            remove_dc_offset
@@ -100,7 +104,7 @@ case "$dev" in
 esac
 
 got=$(stat -c %s "$data" 2>/dev/null || echo 0)
-python3 -I - "$meta" "$dtype" "$rate" "$freq" "$iso" "$hw" "$gain" "$label" "$dev" "$serial" "$note" <<'PY'
+python3 -I - "$meta" "$dtype" "$rate" "$freq" "$iso" "$hw" "$shown" "$label" "$dev" "$serial" "$note" <<'PY'
 import json, sys
 meta, dtype, rate, freq, iso, hw, gain, label, dev, serial, note = sys.argv[1:]
 doc = {
@@ -110,7 +114,7 @@ doc = {
     "core:version": "1.2.0",
     "core:hw": hw + (f" serial {serial}" if serial else ""),
     "core:recorder": "sdr-box record-iq.sh",
-    "core:description": f"{label or dev + ' capture'} (gain {gain} dB{note})",
+    "core:description": f"{label or dev + ' capture'} (gain {gain}{note})",
   },
   "captures": [{"core:sample_start": 0, "core:frequency": float(freq), "core:datetime": iso}],
   "annotations": [],

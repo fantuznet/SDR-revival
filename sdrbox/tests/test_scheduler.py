@@ -418,6 +418,21 @@ def test_restore_when_previous_idle_and_after_manual_stop(manager):
     assert active(manager, "rtl") is None and "by hand" in sch2.log[-1]["event"]
 
 
+def test_a_run_whose_program_failed_is_not_called_done(manager):
+    clock = Clock(T0)
+    sch = runner(manager, {"p": {"station": "pagers", "at": "06:00", "duration": "5m"}}, clock)
+    sch.tick()
+    manager.supervisor.stop("pagers")  # leaves job state 'stopped' ...
+    job = manager.supervisor.get("pagers")
+    job.state, job.exit_code = "failed", 1  # ... pretend its program refused to run
+    sch.tick(clock.advance(minutes=5))
+    run = sch.finished["p@20261210T060000Z"]
+    assert run.status == "failed" and "exit code 1" in run.reason
+    assert "exit code 1" in sch.log[-1]["event"] and "restored watch" in sch.log[-1]["event"]
+    assert "done" not in sch.log[-1]["event"]
+    assert active(manager, "rtl") == "watch"
+
+
 def test_device_taken_over_is_left_alone(manager):
     clock = Clock(T0)
     sch = runner(manager, {"p": {"station": "pagers", "at": "06:00", "duration": "5m"}}, clock)

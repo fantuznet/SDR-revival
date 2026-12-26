@@ -296,8 +296,16 @@ class Manager:
             self.emit("stopped", station=name)
         return job
 
+    def timed_failure(self, name: str) -> str | None:
+        """Why a run that is about to end did not do its work."""
+        job = self.supervisor.get(name)
+        if job is None or job.state != "failed":
+            return None
+        return f"{name} failed with exit code {job.exit_code} (see its log)"
+
     def finish_timed(self, name: str, device: str, previous: str | None) -> str:
         """End a scheduled or rule-triggered run without undoing a TX pause."""
+        end = self.timed_failure(name) or "done"  # stop_station acknowledges a failure
         with automation_session(self) as tx:
             try:
                 # An already paused job must expire even if the device was
@@ -313,13 +321,13 @@ class Manager:
                 if tx is not None:
                     tx.expired[name] = previous
                     if previous:
-                        return f"done, waiting for the TX guard to restore {previous}"
+                        return f"{end}, waiting for the TX guard to restore {previous}"
                 elif previous:
                     self.start_station(previous)
-                    return f"done, restored {previous} on {device}"
+                    return f"{end}, restored {previous} on {device}"
             except Exception as exc:
                 return f"could not finish {name} on {device}: {exc}"
-            return f"done, {device} idle"
+            return f"{end}, {device} idle"
 
     def free_device(self, device_name: str) -> list[str]:
         """Stop everything on a device so SDR++ or GNU Radio can open it."""

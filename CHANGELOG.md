@@ -247,6 +247,10 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 ### Fixed
 
+- **Recordings from an Airspy never started** when sdrbox gave the radio's serial number:
+  `airspy_rx` wants `0x` in front of it. Satellite passes on an Airspy recorded nothing.
+  The schedule called such a run "done"; it now says "failed", with the exit code
+  ([#365](https://github.com/fantuznet/SDR-revival/issues/365)).
 - **3D reception map, from the first look at a real box.** `sdrbox reception --height`,
   `--at` and `--spots` without `sudo` said that the terrain tiles were missing, although
   the box had them; they ask for `sudo` now. A direction with weak signals from far enough
