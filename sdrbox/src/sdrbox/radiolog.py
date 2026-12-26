@@ -17,7 +17,7 @@ import time
 from pathlib import Path
 from typing import Any
 
-from .fileio import FileBoundaryError, read_tail_lines
+from .fileio import FileBoundaryError, read_tail
 from .paths import native
 
 WSPR_LOG = native("/var/lib/sdrbox/wspr/ALL_WSPR.TXT")
@@ -27,11 +27,16 @@ TAIL_RECORDS = 20_000
 
 
 def tail_lines(path: Path, limit: int = TAIL_BYTES) -> list[str]:
+    return tail_from(path, limit)[1]
+
+
+def tail_from(path: Path, limit: int = TAIL_BYTES) -> tuple[int, list[str]]:
+    """The newest lines of a log, and where in the file the first of them begins."""
     try:
-        raw = read_tail_lines(path, max(0, min(int(limit), TAIL_BYTES)), TAIL_RECORDS)
+        start, raw = read_tail(path, max(0, min(int(limit), TAIL_BYTES)), TAIL_RECORDS)
     except (FileBoundaryError, OSError, ValueError):
-        return []
-    return [line.decode("utf-8", "replace") for line in raw]
+        return 0, []
+    return start, [line.decode("utf-8", "replace") for line in raw]
 
 
 def _modules():

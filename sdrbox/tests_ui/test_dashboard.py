@@ -1528,6 +1528,31 @@ def test_map_shows_who_was_heard_on_ft8(page, server):
     expect(tip).to_be_hidden()
 
 
+def test_map_says_when_the_band_of_an_ft8_station_is_unknown(page, server):
+    """JTDX notes the frequency on a line of its own, which can be out of reach."""
+
+    def without_band(route):
+        answer = route.fetch()
+        traffic = answer.json()
+        for spot in traffic["layers"].get("ft8", []):
+            spot["band"] = spot["mhz"] = None
+        traffic["notes"] = ["The band of 7 FT8 spots is unknown: <b>202612_ALL.TXT</b>"]
+        route.fulfill(response=answer, json=traffic)
+
+    page.route("**/api/map/traffic?*", without_band)
+    log_in(page)
+    page.goto(server["url"] + "/map#45.5,9.0,7")
+    page.wait_for_function("() => window.sdrmap?.state().counts.ft8 > 0")
+    expect(page.locator("#notes")).to_contain_text("is unknown: <b>202612_ALL.TXT</b>")  # as text
+    area = page.locator("#map").bounding_box()
+    page.mouse.move(area["x"] + area["width"] / 2 + 50, area["y"] + area["height"] / 2 + 30)
+    expect(page.locator("#tip")).to_contain_text("FT8 band unknown")
+    page.fill("#filter", "band unknown")
+    page.wait_for_function("() => window.sdrmap.state().counts.ft8 > 0")
+    page.fill("#filter", "null")
+    page.wait_for_function("() => window.sdrmap.state().counts.ft8 === 0")
+
+
 # What every page and panel shares (static/base.css). These catch the drift
 # that crept in while panels were added one by one by different hands.
 LOOK = """() => {

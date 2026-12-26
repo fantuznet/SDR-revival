@@ -416,7 +416,7 @@
         <td><a href="#" data-show="${x.id}" style="color:var(--accent)">${x.id}</a></td><td><span class="tag">${esc(x.kind)}</span></td>
         <td>${esc(x.station)}</td><td class="small">${esc(x.kind === "replay" ? x.source.split("/").pop() : x.source)}</td>
         <td class="small">${fmtTime(x.started)}</td><td>${(((x.ended || Date.now() / 1000) - x.started)).toFixed(0)} s</td>
-        <td>${x.messages}</td><td>${esc(x.state)}${x.stats?.realtime_x ? ` <span class="muted small">${x.stats.realtime_x}×</span>` : ""}
+        <td${x.deleted_to ? ` title="${esc(gone(x))}"` : ""}>${x.messages}${x.deleted_to ? " left" : ""}</td><td>${esc(x.state)}${x.stats?.realtime_x ? ` <span class="muted small">${x.stats.realtime_x}×</span>` : ""}
           ${x.kind === "replay" && x.state === "running" ? `<button class="small" data-stop="${x.id}" title="Stop this replay">Stop</button>` : ""}</td></tr>`).join(""));
     for (const cb of $("wb-runs").querySelectorAll("input[data-run]")) cb.onchange = () => {
       const id = Number(cb.dataset.run);
@@ -449,6 +449,8 @@
     if (d.ok) { const fresh = await d.json(); if (current && fresh.id === current.id) { current.meta = fresh.meta; drawOverlay(); loadCaptures(); } }
   }
 
+  // Decodes go when they are too old or the message log is full: the run stays.
+  const gone = (run) => `Decodes up to ${sdrbox.when(run.deleted_to)} are no longer in the message log.`;
   let showTimer = null;
 
   async function showRun(id) {
@@ -464,8 +466,9 @@
     $("wb-out").innerHTML = `<b>Run ${run.id}</b> <span class="muted">${esc(run.kind)} of ${esc(run.station)} · ${esc(run.state)}
       · ${run.messages} decodes${run.meta?.host ? ` · ${esc(run.meta.host.os)} ${esc(run.meta.host.arch)}` : ""}</span>
       ${actions} <span class="muted small" id="wb-ann-msg"></span>
+      ${run.deleted_to ? `<div class="muted small">${esc(gone(run))}</div>` : ""}
       <div style="max-height:220px;overflow:auto;margin-top:6px"><table>
-      <tr><th>Time</th><th>Kind</th><th>Ident</th><th>Decode</th></tr>${run.items.length ? "" : `<tr><td colspan="4" class="empty">${run.state === "running" ? "No decodes yet." : "This run decoded nothing."}</td></tr>`}${run.items.map((m) =>
+      <tr><th>Time</th><th>Kind</th><th>Ident</th><th>Decode</th></tr>${run.items.length ? "" : `<tr><td colspan="4" class="empty">${run.deleted_to ? "No decodes left." : run.state === "running" ? "No decodes yet." : "This run decoded nothing."}</td></tr>`}${run.items.map((m) =>
         `<tr title="${esc(JSON.stringify(m.data))}"><td class="small">${typeof m.data.t === "number" ? m.data.t.toFixed(2) + " s" : esc(sdrbox.when(m.time, {seconds: true}))}</td>
         <td><span class="tag">${esc(m.kind)}</span></td><td><b>${esc(m.ident)}</b></td><td>${esc(label(m))}</td></tr>`).join("")}</table></div>`;
     if (replaying) $("wb-run-stop").onclick = async (e) => { await stopRun(run.id, e.target); setTimeout(() => showRun(run.id), 800); };
@@ -493,7 +496,8 @@
       ${c.a.kind === "replay" || c.b.kind === "replay" ? `<tr><td class="muted">Replay speed</td><td>${c.a.kind === "replay" ? (c.a.stats?.realtime_x ?? "-") + "×" : "live"}</td><td>${c.b.kind === "replay" ? (c.b.stats?.realtime_x ?? "-") + "×" : "live"}</td></tr>` : ""}
       <tr><td class="muted">Only here</td><td>${c.only_a}</td><td>${c.only_b}</td></tr>
       <tr><td class="muted"></td><td>${list(c.only_a_items)}</td><td>${list(c.only_b_items)}</td></tr></table>
-      <div class="muted" style="margin-top:6px">${c.common} decodes in both${c.overlap_s != null ? `, over the ${c.overlap_s} s both ran` : ""}${c.level_delta_db != null ? `; run ${c.a.id} hears common signals ${c.level_delta_db > 0 ? "+" : ""}${c.level_delta_db} dB vs run ${c.b.id}` : ""}.</div>`;
+      <div class="muted" style="margin-top:6px">${c.common} decodes in both${c.overlap_s != null ? `, over the ${c.overlap_s} s both ran` : ""}${c.level_delta_db != null ? `; run ${c.a.id} hears common signals ${c.level_delta_db > 0 ? "+" : ""}${c.level_delta_db} dB vs run ${c.b.id}` : ""}.</div>
+      ${[c.a, c.b].filter((s) => s.deleted_to).map((s) => `<div class="muted small">Run ${s.id}: ${esc(gone(s))} Only later ones are compared.</div>`).join("")}`;
   };
 
   $("wb-filter").onchange = () => loadRuns();

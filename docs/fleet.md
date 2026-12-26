@@ -81,7 +81,8 @@ pairing gives it much less:
   stations, health, the last decodes, load and temperature, and where the
   senders are that it heard in the last hour) and, with
   `--control`, start and stop of the stations already set up there. A station
-  with a slash in its name is started on the node's own dashboard only. With
+  with a slash or more than 80 characters in its name is started on the node's own dashboard
+  only (`sdrbox check` there [says so](../sdrbox/README.md#names)). With
   `--record` or `--record-only` it also has the radio of the node's
   `tdoa_node:` section record a few seconds and fetches that file. With
   `--messages` it reads everything the node received and still stores, so also
@@ -184,7 +185,7 @@ describes what *this* box receives leaves them out:
 - All other boxes together may take 500 MB of the message database (`store: {boxes_max_mb:
   500}`, estimated from the length of the messages with their search index). Above that the oldest messages
   of the box with the most are deleted, so a loud box never pushes out the others or
-  this box's own messages.
+  this box's own messages. Those have [their own limit](../sdrbox/README.md#how-large-it-may-get).
 - They go after `retention_days` like the own ones. **Stop keeping its messages** and
   `fleet leave` only end the copying.
 - A box that is paired again under another name counts as another box: its last week

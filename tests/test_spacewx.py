@@ -142,8 +142,8 @@ def test_build_from_fixtures_then_offline(tmp_path):
     assert rows["2 m"]["edges"] == "144-148 MHz" and rows["33 cm"]["kind"] == "vhf"
     assert rows["60 m"]["edges"].startswith("5.3306-5.3334, ")
     assert us["bands"]["country"] == "US" and "Bands as in United States" in sw.text_report(us)
-    ca = sw.build(LAT, LON, tmp_path, offline=True, now=NOW, country="CA")
-    assert "No band data for CA" in sw.text_report(ca)
+    mx = sw.build(LAT, LON, tmp_path, offline=True, now=NOW, country="MX")
+    assert "No band data for MX" in sw.text_report(mx)
 
     # The network goes away: every source keeps its cached copy and says so.
     def down(url):

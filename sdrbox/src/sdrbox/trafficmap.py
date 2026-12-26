@@ -11,8 +11,8 @@ The dashboard's Map page (/map) draws one layer per kind of traffic:
     other      any other decode with lat/lon (radiosondes, ACARS position
                reports, future decoders)
     wspr       WSPR spots from the WSPR log, drawn as their locator square
-    ft8        stations heard on FT8 and FT4 by WSJT-X (its ALL.TXT), drawn
-               the same way
+    ft8        stations heard on FT8 and FT4 by WSJT-X or JTDX (their
+               ALL.TXT), drawn the same way
     sats       satellites the box schedules, plus `map: satellites:`:
                where they are now, their footprint and ground track
 
@@ -41,13 +41,15 @@ import math
 import re
 import threading
 import time
+from collections.abc import Iterable, Iterator
 from datetime import UTC, datetime, timedelta
 from functools import lru_cache
 from pathlib import Path
-from typing import Any
+from typing import Any, NamedTuple
 
 from . import landing
 from .adsb import read_json
+from .fileio import FileBoundaryError, find_line_back
 from .paths import native
 from .positions import bearing_deg, distance_km, maidenhead, position_ident, position_of
 
@@ -314,6 +316,24 @@ _FT8_LINE = re.compile(
     r"(?P<snr>[+-]?\d{1,2})\s+-?\d{1,2}\.\d\s+\d{1,5}\s+(?P<message>\S.*)"
 )
 _WSJTX_LINE = re.compile(r"\d{6}_\d{4,6}\s*\d{1,6}\.\d{1,6} [A-Z][a-z] ")  # any mode
+
+# JTDX 2.2: UTC, SNR (dB), time offset (s), audio frequency (Hz), ~ for FT8 or : for FT4,
+# 26 characters of message and one that says how it was decoded. The frequency and the
+# mode have a line of their own when JTDX starts, when they change and after midnight.
+#   20261226_120000  14.074 MHz  FT8 JTDX v2.2.159
+#   20261226_120000 -12  0.3 1234 ~ CQ K1ABC FN42
+_JTDX_LINE = re.compile(
+    r"(?P<time>\d{8}_\d{6})\s*(?P<snr>[+-]?\d{1,3})\s*-?\d{1,3}\.\d\s*\d{1,5} (?P<mode>[~:]) "
+    r"(?P<message>\S.{0,25})"
+)
+_JTDX_DIAL = re.compile(r"\d{8}_\d{6}  (?P<mhz>\d{1,6}(?:\.\d{1,6})?) MHz  \S")
+_JTDX_DIAL_BYTES = re.compile(_JTDX_DIAL.pattern.encode())
+_JTDX_ANY = re.compile(r"\d{8}_\d{4}(?:\d\d)?[ .]")  # any line, in any mode
+_JTDX_NAME = re.compile(r"\d{6}_ALL\.TXT")
+_JTDX_MODES = {"~": "FT8", ":": "FT4"}
+# Before the part of a log that is read, for the last line with the frequency: more than
+# a day of messages on the busiest band, and JTDX writes one each day.
+DIAL_BYTES = 20_000_000
 _FT8_CALL = re.compile(r"(?=.*\d)(?=.*[A-Z])[A-Z0-9/]{3,11}")
 _FT8_SQUARE = re.compile(r"[A-R]{2}\d{2}")
 _FT8_SUBSQUARE = re.compile(r"[A-R]{2}\d{2}[A-X]{2}")
@@ -322,10 +342,31 @@ _FT8_REMARK = re.compile(r"\?|a\d{1,2}|q\d")  # how sure WSJT-X is, after the me
 FT8_REPEAT_S = 900  # a station calling for an hour is a few spots, not a hundred
 
 
-def ft8_time(line: str) -> float | None:
-    """When the message on this line was received, or None for any other line."""
-    m = _FT8_LINE.match(line)
-    return _ft8_utc(m["time"]) if m else None
+class Heard(NamedTuple):
+    """One message of an FT8 log. The band is unknown while `mhz` is None."""
+
+    time: float
+    mode: str
+    mhz: float | None
+    snr: int
+    message: str
+
+
+def ft8_heard(lines: Iterable[str], mhz: float | None = None) -> Iterator[Heard]:
+    """The FT8 and FT4 messages of a log of WSJT-X or JTDX, in its order.
+
+    `mhz` is the frequency of a JTDX log at its first line."""
+    for line in lines:
+        if m := _FT8_LINE.match(line):
+            when, mode, dial = _ft8_utc(m["time"]), m["mode"], float(m["mhz"])
+        elif m := _JTDX_LINE.match(line):
+            when, mode, dial = _ft8_utc(m["time"][2:]), _JTDX_MODES[m["mode"]], mhz
+        else:
+            if m := _JTDX_DIAL.match(line):
+                mhz = float(m["mhz"])
+            continue
+        if when is not None:
+            yield Heard(when, mode, dial, int(m["snr"]), m["message"])
 
 
 @lru_cache(maxsize=4096)  # up to 60 messages share a time
@@ -361,47 +402,82 @@ def ft8_sender(message: str) -> tuple[str, str] | None:
     return (call, locator) if _FT8_CALL.fullmatch(call) else None
 
 
-def ft8_spots(lines: list[str], since: float, until: float) -> list[dict]:
+def _right_days(heard: list[Heard]) -> list[Heard]:
+    """JTDX puts the day on which it writes a message before the time at which that was
+    sent: one of 23:59:45, written after midnight, is a day late. The next ones tell."""
+    out, after = [], None
+    for h in reversed(heard):
+        if h.time % 86400 < 86340:
+            after = h.time
+        elif after is not None and h.time > after:
+            h = h._replace(time=h.time - 86400)
+        out.append(h)
+    return out[::-1]
+
+
+def ft8_spots(
+    lines: Iterable[str], since: float, until: float, mhz: float | None = None
+) -> list[dict]:
     """Stations heard with a locator: the newest message of each in a quarter of an hour."""
     out: dict[tuple, dict] = {}
-    for ln in lines:
-        m = _FT8_LINE.match(ln)
-        sender = m and ft8_sender(m["message"])
-        when = _ft8_utc(m["time"]) if sender else None
-        if when is None or not since <= when < until:
+    for h in _right_days(list(ft8_heard(lines, mhz))):
+        sender = ft8_sender(h.message) if since <= h.time < until else None
+        if sender is None:
             continue
         call, locator = sender
-        mhz = float(m["mhz"])
-        band = WsprLite.band(mhz)
+        band = None if h.mhz is None else WsprLite.band(h.mhz)
         sq = maidenhead(locator)
-        out[call, locator, m["mode"], band, when // FT8_REPEAT_S] = {
-            "time": when,
+        out[call, locator, h.mode, band, h.time // FT8_REPEAT_S] = {
+            "time": h.time,
             "call": call,
             "locator": locator,
             "lat": sq["lat"],
             "lon": sq["lon"],
             "width_deg": sq["width_deg"],
             "height_deg": sq["height_deg"],
-            "snr": int(m["snr"]),
-            "mhz": mhz,
+            "snr": h.snr,
+            "mhz": h.mhz,
             "band": band,
-            "mode": m["mode"],
+            "mode": h.mode,
         }
     return list(out.values())
 
 
-def ft8_files(path: Path) -> list[Path]:
-    """The logs to read, newest first: `path`, or the ...ALL.TXT files of a folder.
+def of_jtdx(log: Path) -> bool:
+    return _JTDX_NAME.fullmatch(log.name) is not None
 
-    WSJT-X can start a new file every month or year. The one before it still
-    holds the last hours when that happens, so there are up to two."""
+
+def ft8_files(path: Path) -> list[Path]:
+    """The logs to read, each program's newest first: `path`, or the ...ALL.TXT files of a
+    folder.
+
+    WSJT-X can start a new file every month or year, and JTDX does so every month. The one
+    before it still holds the last hours when that happens, so there are up to two."""
     if not path.is_dir():
         return [path]
     logs = []
     for p in path.glob("*ALL.TXT"):
         with contextlib.suppress(OSError):
             logs.append((p.stat().st_mtime, p))
-    return [p for _, p in sorted(logs, reverse=True)[:2]]
+    newest = [p for _, p in sorted(logs, reverse=True)]
+    return [p for jtdx in (False, True) for p in [q for q in newest if of_jtdx(q) == jtdx][:2]]
+
+
+def dial_before(logs: list[Path], start: int) -> float | None:
+    """The frequency (MHz) that JTDX noted last before byte `start` of the first log, or
+    else at the end of the next, which is older. None when DIAL_BYTES do not reach it."""
+    before: int | None = start
+    for log in logs:
+        try:
+            m = find_line_back(log, b" MHz  ", _JTDX_DIAL_BYTES, DIAL_BYTES, before)
+        except (FileBoundaryError, OSError):
+            return None
+        if m:
+            return float(m["mhz"])
+        if before is None or before > DIAL_BYTES:
+            return None  # it may be in the part that was not read
+        before = None
+    return None
 
 
 # -- satellites -----------------------------------------------------------
@@ -629,7 +705,7 @@ def _parse_layers(raw: str | None) -> set[str]:
 
 def make_extension(args, config, manager):
     from .extensions import Extension
-    from .radiolog import TAIL_BYTES, TAIL_RECORDS, WSPR_LOG, tail_lines
+    from .radiolog import TAIL_BYTES, TAIL_RECORDS, WSPR_LOG, tail_from, tail_lines
 
     wspr_log = Path(getattr(args, "wspr_log", None) or WSPR_LOG)
     ft8_log = Path(getattr(args, "ft8_log", None) or FT8_LOG)
@@ -767,16 +843,25 @@ def make_extension(args, config, manager):
         def _ft8(self, since: float, until: float, notes: list[str]) -> list[dict]:
             if demo():
                 return ft8_spots(_demo_ft8(until), since, until)
+            logs, spots = ft8_files(ft8_log), []
+            for jtdx in (False, True):
+                older = [log for log in logs if of_jtdx(log) == jtdx]
+                spots += self._ft8_log(older, since, until, notes) if older else []
+            return spots
+
+        def _ft8_log(self, older: list[Path], since: float, until: float, notes) -> list[dict]:
+            """The spots of one program: from its newest log and, if needed, the one before."""
             lines: list[str] = []
-            for log in ft8_files(ft8_log):
-                newest = tail_lines(log)
-                lines = (newest + lines)[-TAIL_RECORDS:]
-                if newest and not any(map(_WSJTX_LINE.match, newest)):
+            while older:
+                log = older.pop(0)
+                start, newest = tail_from(log)
+                lines = newest + lines
+                if newest and not any(_WSJTX_LINE.match(x) or _JTDX_ANY.match(x) for x in newest):
                     notes.append(
-                        f"{log.name} is not written as WSJT-X 2.1 or newer does, so the FT8 "
-                        "spots in it are not on the map."
+                        f"{log.name} is not written as WSJT-X 2.1, JTDX 2.2 or newer do, so the "
+                        "FT8 spots in it are not on the map."
                     )
-                first = next(filter(None, map(ft8_time, lines)), None)
+                first = next((h.time for h in ft8_heard(lines)), None)
                 if first and first <= since:
                     break  # the file before this one is older still
                 with contextlib.suppress(OSError):
@@ -787,7 +872,15 @@ def make_extension(args, config, manager):
                                 f"the map, from {datetime.fromtimestamp(first, UTC):%H:%M} UTC on."
                             )
                         break
-            return ft8_spots(lines, since, until)
+            told = next((x for x in lines if _JTDX_LINE.match(x) or _JTDX_DIAL.match(x)), "")
+            mhz = dial_before([log, *older], start) if _JTDX_LINE.match(told) else None
+            spots = ft8_spots(lines, since, until, mhz)
+            if lost := sum(s["band"] is None for s in spots):
+                notes.append(
+                    f"The band of {lost:,} FT8 spots is unknown: {log.name} has no line with the "
+                    f"frequency in the {DIAL_BYTES // 1_000_000} MB before them."
+                )
+            return spots
 
         def _wspr(self, since: float, until: float) -> list[dict]:
             try:
@@ -894,5 +987,5 @@ def add_serve_args(parser) -> None:
     parser.add_argument(
         "--ft8-log",
         default=str(FT8_LOG),
-        help="WSJT-X's ALL.TXT, or its folder: FT8 and FT4 spots on the Map page",
+        help="ALL.TXT of WSJT-X or JTDX, or its folder: FT8 and FT4 spots on the Map page",
     )

@@ -10,6 +10,8 @@ measures, where it shows up and how to act on it.
 | [Dropped samples](#lost-samples) | job output such as `O`, `overflow`, `lost N samples`, `async read failed`, and the rows of the live spectrum (as `spectrum view`) | WARN for each station with new drops | `sdrbox_stream_overflows_total{station}` |
 | USB errors | the kernel log (`journalctl -k -f`): resets, disconnects, xHCI errors, over-current. libbladeRF resets a bladeRF each time a program opens it, so those resets do not count | WARN with the last kernel line | `sdrbox_usb_errors_total` |
 | Free disk | the data folder (`SDR_DATA`, `/srv/sdr` by default) | WARN below what `sdrbox clean` keeps free (`MIN_FREE_GB`, 20 GB, at most 15 % of a small disk) or below `--min-free-gb` when given, FAIL below a quarter of it | `sdrbox_disk_free_bytes` |
+| Names | the stations file | WARN `name` for a [name that something cannot use](../sdrbox/README.md#names) | |
+| Message log size | the message database, once a minute | WARN `message log size` from 60 % of [its limit](../sdrbox/README.md#how-large-it-may-get), when it will be reached | |
 | Job CPU and memory | `/proc`, the job's whole process group | | `sdrbox_job_cpu_seconds_total`, `sdrbox_job_memory_bytes` |
 | Temperature | hottest sensor in `/sys/class/thermal` and `hwmon` | | `sdrbox_temperature_celsius` |
 | NVIDIA GPU | `nvidia-smi` every 15 s, when NVIDIA's driver is installed ([nvidia.md](nvidia.md)) | WARN from 83 °C, FAIL from 92 °C; WARN when 95% of its memory is used | `sdrbox_gpu_info{model,driver}`, `sdrbox_gpu_temperature_celsius`, `sdrbox_gpu_utilization_ratio`, `sdrbox_gpu_memory_used_bytes`, `sdrbox_gpu_memory_total_bytes`, `sdrbox_gpu_clock_hertz`, `sdrbox_gpu_pstate`, power and fan where the card reports them |

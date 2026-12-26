@@ -35,6 +35,9 @@ from . import config as cfg
 from .yamledit import flow, newline_of, revise
 
 NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,39}$")
+NAME_RULE = (
+    "letters, digits, '-', '_' and '.', at most 40 characters, the first a letter or a digit"
+)
 POLICY_KEYS = ("limits", "stall_timeout")
 REFUSED_KEYS = ("args", *POLICY_KEYS)
 
@@ -135,10 +138,8 @@ class StationsFile:
         """Add or change a station. check(config, name) may refuse it (raise
         ValueError) before anything is written, e.g. a decoder that cannot
         run on the radio the station names."""
-        if not NAME_RE.match(name or ""):
-            raise EditError(
-                "station name: letters, digits, '-', '_' and '.', at most 40 characters"
-            )
+        if not NAME_RE.fullmatch(name or ""):
+            raise EditError(f"station name: {NAME_RULE}")
         if not isinstance(fields, dict):
             raise EditError("station must be a mapping of keys to values")
         if cfg.edge_iq(fields):

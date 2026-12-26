@@ -71,8 +71,9 @@ buttons under it.
 **System** shows the box itself, for the jobs that used to need a shell:
 
 - **Storage**: the data folder, whether the `SDRBOX-DATA` disk is mounted,
-  space used and free against the cleaner's goal, the last `sdrbox clean`
-  run and flash wear ([storage](storage-and-profiles.md)).
+  space used and free against the cleaner's goal, how much of [its
+  limit](../sdrbox/README.md#how-large-it-may-get) the message log takes, the last
+  `sdrbox clean` run and flash wear ([storage](storage-and-profiles.md)).
 - **Backups**: the archives in `--archive-dir` (default
   `/var/backups/sdrbox`, where the weekly timer writes them), with **Back up
   now**, **Verify** and **What restore would write** (a dry run that writes
@@ -475,7 +476,8 @@ the message log (Dire Wolf stations) and WSPR spots from the radio log's
 the prefix, for every country the ITU gives call signs to: `HB9` Switzerland,
 `JA` Japan; a visitor such as `F/HB9XYZ` shows as France with a licence from
 `CH`), when it was last and first heard, how often, by which station, how far away its
-last position was (with `sdrbox serve --radio-home lat:lon`), its last
+last position was (with `sdrbox serve --radio-home lat:lon`; the place of an
+APRS object it sent does not count as its own), its last
 message and the digipeater it came through, or for WSPR its locator, best
 SNR and bands. APRS objects and tactical names (`WIDE1`, `RELAY`, `BEACON`)
 are counted but only listed when **APRS objects and tactical names** is
@@ -1137,6 +1139,8 @@ station; [bias-tee.md](bias-tee.md)), start at boot, and any other keys as
 `key: value` lines. A station with the bias tee on shows a **bias tee** tag
 in the Stations panel and on its radio's card.
 
+- A new name has [letters, digits, `-`, `_` and `.`](../sdrbox/README.md#names). A station with another
+  name in the file needs a new one with its first change here.
 - Each change is checked like `sdrbox check`, and against the schedules (a
   station a schedule uses cannot be deleted). A refused change writes nothing
   and the dialog shows why.

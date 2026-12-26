@@ -123,6 +123,21 @@ backup has its comments.
 All of this was tested with made-up radios, with a file that uses every section
 of the documentation, and with random files and radios.
 
+### Names
+
+A name that works everywhere has letters, digits, `-`, `_` and `.`, at most 40 characters, the
+first a letter or a digit. The dashboard and `sdrbox fleet join` make no others. A file written
+by hand may hold any name, and it goes on working. `sdrbox check` lists the other names
+with what each one costs, and the ones that cost something are also a warning in the health table:
+
+| A name with | What does not work |
+| --- | --- |
+| Any other character, or more than 40 | A station: the dashboard saves a change only under a new name. A box in `remotes:`: `fleet join` cannot pair it again under this name |
+| A slash, or more than 80 characters | A station: it cannot be started or stopped from [another box's Fleet page](../docs/fleet.md#who-trusts-whom) |
+| A slash | A recorder or `sdrdsp` `record` station: its recordings fail unless a schedule starts them. A radio for OpenWebRX+: its page in the settings there does not open |
+| A vertical bar | A radio for OpenWebRX+: its profiles cannot be chosen |
+| `433:`, `on:`, `no:` without quotes | YAML does not read them as text. The dashboard cannot start the station, no station can use the radio. Put the name in quotes |
+
 ### From a source checkout instead
 
 ```bash
@@ -139,7 +154,7 @@ sudo systemctl edit sdrbox   # [Service] ExecStart= then ExecStart=/opt/sdr-box/
 | Command | What it does |
 | --- | --- |
 | `sdrbox devices` | SDRs on the bus, by driver and serial |
-| `sdrbox check` | Validate the stations file |
+| `sdrbox check` | Validate the stations file; notes about the licence and about [names](#names) |
 | `sdrbox status` | Configured devices, presence, the job each would run |
 | `sdrbox serve` | Run the autostart stations, health checks, schedules and the dashboard |
 | `sdrbox openwebrx render` | Print the OpenWebRX+ device config sdrbox would write (dry run) |
@@ -260,9 +275,31 @@ flight or squawk changes, and at most once a minute otherwise.
 ```yaml
 store:
   retention_days: 30      # older messages are deleted hourly
+  max_mb: 2000            # room for this box's own messages, see below
   aircraft_interval: 60   # seconds between repeats of an unchanged aircraft
   boxes_max_mb: 500       # room for the messages of paired boxes
 ```
+
+### How large it may get
+
+This box's own messages may take `max_mb` megabytes, from 10. Without it the limit is a
+tenth of the disk that holds the database, at most 4 GB: 1.6 GB on a 16 GB card, 4 GB on
+a PC. At the limit the oldest messages are deleted, whatever their age. That happens in
+small steps, so decoders go on storing. A change of the setting counts when sdrbox starts again.
+
+- The health check and **Storage** on the [System page](../docs/dashboard.md#system-page) warn
+  from 60 % of the limit, but only when the log will reach it before `retention_days` is
+  over. They say how many days are left. At the limit they say how far back the log goes.
+- After an update, a database that is over the default limit already is left alone for a
+  week, with a warning that names the day. `max_mb` in the file counts at once.
+- What counts is the room in the file. Of a file that also holds [messages of paired
+  boxes](../docs/fleet.md#its-limits), this box's part is estimated from the length of the messages.
+- SQLite uses the room of deleted messages again, but the file does not get smaller.
+- Runs and recordings stay when their messages go. A run then says up to when its decodes
+  are gone, a comparison leaves that time out, and annotations in a recording are not
+  written again from half a run.
+
+An older sdrbox ignores `max_mb`. All of this was tested with made-up messages, up to a file of 570 MB.
 
 The messages of [paired boxes](../docs/fleet.md#one-message-log) can be kept here
 too, in a table of their own (`box_messages`). Every search, count and panel means
