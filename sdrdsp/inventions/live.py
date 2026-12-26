@@ -23,8 +23,10 @@ skipped, never captured.
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
+import signal
 import sys
 import tempfile
 import threading
@@ -630,6 +632,31 @@ def station_lines(url: str, station: str, poll: float = 5.0, opener=None):
 # -- the loops ---------------------------------------------------------------
 
 
+@contextlib.contextmanager
+def cleans_up() -> Iterator[None]:
+    """A job that is stopped removes its files and closes its radio.
+
+    sdrbox stops a job with SIGTERM, on Windows with Ctrl-Break. Python then ends
+    without any of that, and the last block of samples, up to 150 MB, stays in the
+    temporary folder. On Debian 13 that folder is memory.
+    """
+    names = [n for n in ("SIGTERM", "SIGBREAK") if hasattr(signal, n)]
+    if threading.current_thread() is not threading.main_thread():
+        names = []  # only the main thread may choose what a signal does
+
+    def stop(*_) -> None:
+        for name in names:  # a second one must not cut the cleaning short
+            signal.signal(getattr(signal, name), signal.SIG_IGN)
+        raise SystemExit(143)
+
+    before = {name: signal.signal(getattr(signal, name), stop) for name in names}
+    try:
+        yield
+    finally:
+        for name, handler in before.items():
+            signal.signal(getattr(signal, name), handler)
+
+
 def _emit(obj: dict) -> None:
     print(json.dumps(rounded(obj), ensure_ascii=False), flush=True)
 
@@ -980,7 +1007,8 @@ def cmd_live(args, reg: dict, opts: dict) -> int:
                 file=sys.stderr,
             )
         try:
-            run_lines(name, module, lines, opts, args.every, lv, args.updates, emit=emit)
+            with cleans_up():
+                run_lines(name, module, lines, opts, args.every, lv, args.updates, emit=emit)
         finally:
             if pipe is not None:
                 pipe.stop()
@@ -1042,7 +1070,8 @@ def cmd_live(args, reg: dict, opts: dict) -> int:
     elif verbose:
         print(f"{name}: {seconds:g} s blocks; one line per block below", file=sys.stderr)
     try:
-        n = run_iq(name, module, blocks, opts, args.blocks, tx_check, emit=emit, lost=lost)
+        with cleans_up():
+            n = run_iq(name, module, blocks, opts, args.blocks, tx_check, emit=emit, lost=lost)
     except ImportError as exc:  # pragma: no cover - depends on the machine
         print(
             f"cannot open the radio: {exc}. Live radio input needs GNU Radio and SoapySDR "

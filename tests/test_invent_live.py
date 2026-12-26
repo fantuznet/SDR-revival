@@ -2,6 +2,9 @@
 
 import io
 import json
+import os
+import subprocess
+import sys
 from types import SimpleNamespace
 
 import numpy as np
@@ -168,6 +171,22 @@ def test_cli_live_replays_a_recording(tmp_path, capsys):
     rc = cmd_invent(_args(input=f"file:{meta}", seconds=30.0))
     lines = [json.loads(ln) for ln in capsys.readouterr().out.splitlines()]
     assert rc == 0 and [ln["block"] for ln in lines] == [0, 1]
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows stops a job with Ctrl-Break")
+def test_a_stopped_experiment_leaves_no_samples_behind(tmp_path):
+    x, _ = meteors.simulate(1, seconds=60)
+    meta = sigmf_io.write_samples(tmp_path / "m", x, 8000.0, 143.049e6)
+    cmd = [sys.executable, "-m", "sdrdsp", "invent", "live", "meteors", f"file:{meta}"]
+    cmd += ["--seconds", "2", "--realtime"]
+    env = {**os.environ, "TMPDIR": str(tmp_path)}
+    with subprocess.Popen(cmd, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE) as job:
+        assert b"invent" in job.stdout.readline()
+        assert list(tmp_path.glob("invent-live-*/block*"))
+        job.terminate()
+        assert job.wait(20) == 143
+        assert b"Traceback" not in job.stderr.read()
+    assert not list(tmp_path.glob("invent-live-*"))
 
 
 def test_cli_live_says_why_an_experiment_cannot_run_live(capsys):
