@@ -2,6 +2,7 @@
 
 import json
 import re
+import shutil
 import struct
 import zlib
 
@@ -30,6 +31,7 @@ def png(width, height, seed):
 @pytest.fixture
 def passes(server):  # noqa: F811
     root = server["stations"].parent / "data" / "satellites"
+    shutil.rmtree(root, ignore_errors=True)  # the server is shared: what a test before left
 
     def add(rid, satellite, state, count, pictures=(), **more):
         folder = root / rid
@@ -123,5 +125,5 @@ def test_on_a_phone(server, passes):  # noqa: F811
         log_in(pg)
         go(pg, "decode")
         show(pg, "#sp-card")
-        expect(pg.locator("#sp-list tr")).to_have_count(5, timeout=15000)
+        expect(pg.locator("#sp-list tr")).to_have_count(4, timeout=15000)
         no_sideways_scroll(pg)
