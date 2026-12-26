@@ -24,10 +24,18 @@ STREAM = """
       stream.url = url;
       stream.close = () => { stream.readyState = ES.CLOSED; };
       stream.say = (type, data) => stream.dispatchEvent(new MessageEvent(type, {data: JSON.stringify(data)}));
+      // As `sdrdsp spectrum --near` sends them: 1 kHz steps around the wanted
+      // frequency, a signal `off` Hz beside it, measured `ago` ms before now.
+      stream.near = ({level = -50, off = 0, full = 0, ago, noise = -90, peak = level} = {}) => {
+        const [hz, span] = q.get('near').split(':').map(Number), step = 1000, n = 2 * Math.round(span / 2 / step) + 1;
+        const at = (db) => Array.from({length: n}, (_, i) => Math.round(100 * (Math.abs((i - (n - 1) / 2) * step - off) <= 7000 ? db : noise)));
+        stream.say('row', {near: {hz: hz - step * (n - 1) / 2, step, mean: at(level), peak: at(peak)}, noise, noise_peak: noise + 3,
+          full_scale: full, peak_dbfs: -20, at: ago === undefined ? undefined : (performance.timeOrigin + performance.now() - ago) / 1000, t: 0});
+      };
       stream.row = () => stream.say('row', {data: btoa('U'.repeat(2048)), min_db: -120, max_db: -20, peak_dbfs: -40});
       setTimeout(() => {
         stream.readyState = ES.OPEN;
-        stream.say('start', {source: 'simulated', frequency: +q.get('freq'), sample_rate: 2400000, bins: 2048});
+        stream.say('start', {source: window.source || 'simulated', frequency: +q.get('freq'), sample_rate: 2400000, bins: 2048});
       }, 0);
       return stream;
     }
@@ -243,7 +251,7 @@ def test_compass_of_a_phone(point, server):
     # (alpha, beta, gamma): east, north, up.
     ways = page.evaluate(
         """[[0, 0, 0, 'top'], [270, 0, 0, 'top'], [270, 30, 0, 'top'], [0, 90, 0, 'camera'],
-            [270, 90, 0, 'camera'], [90, 120, 0, 'camera']].map((a) => sdrpoint.heading(...a))"""
+            [270, 90, 0, 'camera'], [90, 120, 0, 'camera']].map((a) => sdrboxCompass.heading(...a))"""
     )
     for got, want in zip(
         ways,
@@ -373,3 +381,233 @@ def test_box_that_does_not_know_where_it_is(point, page, server):
     page.fill("#w-typed", "JN36")
     page.press("#w-typed", "Enter")
     expect(page.locator("#act")).to_be_enabled()
+
+
+def test_a_bearing_that_does_not_fit_and_where_the_next_one_helps(point, server, page):
+    point("?hunt=ui-odd")
+    # Four from the south that agree on 46.5, 7.0, and a reflection.
+    page.evaluate(
+        """async () => {
+          for (const [lat, lon, bearing] of [[46.48, 7.0, 0], [46.48, 7.003, 354], [46.48, 6.997, 6], [46.475, 7.0, 0], [46.48, 7.001, 260]])
+            await fetch('/api/fox/reading', {method: 'POST', headers: {'X-Sdrbox': '1', 'Content-Type': 'application/json'},
+              body: JSON.stringify({hunt: 'ui-odd', freq: 145.5e6, lat, lon, bearing, accuracy: 5})});
+        }"""
+    )
+    page.reload()
+    found = page.locator("#h-found")
+    expect(found).to_contain_text("4 bearings cross")
+    expect(found).to_contain_text("1 of the bearings does not fit")
+    expect(found).to_contain_text("The next bearing helps most from")
+    expect(page.locator("#h-list li", has_text="does not fit")).to_contain_text("260°")
+    page.select_option("#a-what", "next")
+    expect(page.locator("#d-turn")).to_contain_text("Next place")
+    page.click("[data-mode=check]")  # an estimate is nothing to check against
+    expect(page.locator("#act-why")).to_contain_text("That is an estimate")
+    expect(page.locator("#act")).to_be_disabled()
+    page.click("[data-mode=hunt]")
+    no_sideways_scroll(page)
+    page.goto(server["url"] + "/map?hunt=ui-odd")
+    page.wait_for_function("() => window.sdrmap && sdrmap.state().fox")
+    assert page.evaluate("sdrmap.state().fox.estimate.doubtful") == [4]
+    page.goto(server["url"] + "/track")
+    show(page, "#fx-hunt")
+    page.fill("#fx-hunt", "ui-odd")
+    page.press("#fx-hunt", "Enter")
+    expect(page.locator("#fx-est")).to_contain_text("dashed circle", timeout=15000)
+    expect(page.locator("#fx-plot line[stroke-dasharray]")).to_have_count(1)
+    expect(page.locator("#fx-readings")).to_contain_text("does not fit the others")
+
+
+RADIO = "window.source = 'device:rtl-3'"  # a real radio: the levels are what the test says
+
+
+def test_every_level_belongs_to_the_direction_it_was_measured_in(point, page):
+    """Wi-Fi brings the rows in bunches, a second late, while the antenna turns on."""
+    page.add_init_script(RADIO)
+    point("?radio=rtl-3")
+    compass_on(page)
+    listen_near(page)
+    page.evaluate(
+        """async () => {
+          // 30 degrees a second for 3 s; the signal is at magnetic 45.
+          const real = performance.now.bind(performance), t0 = real();
+          let t = t0;
+          performance.now = () => t;
+          const wait = [];
+          for (let i = 0; i <= 150; i++) {
+            t = t0 + i * 20;
+            const b = 0.03 * (t - t0);
+            held(500 - b, 0, 0, {absolute: false}, 'deviceorientation');
+            held(360 - b, 0, 0);
+            if (i % 5 === 0) wait.push({t, level: -40 - 0.3 * Math.abs(b - 45)});
+            // The first one comes at once: from it the page learns how the clocks go.
+            if (i === 0 || i === 60 || i === 110 || i === 150) for (const w of wait.splice(0)) meter.near({level: w.level, ago: t - w.t});
+          }
+          performance.now = real;
+        }"""
+    )
+    loud = page.locator("#h-loud button")
+    expect(loud).to_be_visible()
+    declination = page.evaluate("fetch('/api/point').then(r => r.json())")["declination"]
+    # One second late at 30 degrees a second would be 30 degrees off.
+    assert abs(int(loud.get_attribute("data-loud")) - 45 - declination) <= 4
+
+
+def listen_near(page):
+    page.click("#m-go")
+    page.wait_for_function("() => window.meter && meter.readyState === 1")
+    page.evaluate("meter.near()")
+    expect(page.locator("#m-level")).to_have_text("+40")
+
+
+def test_a_signal_beside_the_channel_and_one_that_is_too_strong(point, page):
+    page.add_init_script(RADIO)
+    point("?radio=rtl-3&freq=145.5")
+    listen_near(page)
+    page.evaluate("for (let i = 0; i < 10; i++) meter.near({off: 9000})")
+    expect(page.locator("#m-near")).to_contain_text("9.0 kHz higher")
+    page.click("#m-near button")
+    expect(page.locator("#m-freq")).to_have_value("145.509")
+    page.wait_for_function("() => meter.url.includes('near=145509000')")
+    # Half a second of samples at the converter's limit: less gain, and it says so.
+    before = page.evaluate("sdrpoint.state().prefs.gain")
+    page.wait_for_function("() => meter.readyState === 1")
+    page.evaluate("for (let i = 0; i < 6; i++) meter.near({full: 0.01})")
+    expect(page.locator("#m-info")).to_contain_text(f"went down to {before - 10} dB")
+    page.wait_for_function(f"() => meter.url.includes('gain={before - 10}') && meter.readyState === 1")
+    page.evaluate("for (let i = 0; i < 3; i++) meter.near()")  # and it stays to be read
+    expect(page.locator("#m-info")).to_contain_text("went down")
+
+
+def test_a_signal_that_comes_and_goes(point, page):
+    page.add_init_script(RADIO)
+    point("?radio=rtl-3")
+    listen_near(page)
+    page.evaluate("document.getElementById('m-set').open = true")
+    page.select_option("#m-signal", "pulsed")
+    # A pulse of 15 ms in a row of 100: the strongest moment counts, and is held.
+    page.evaluate("meter.near({level: -80, peak: -50})")
+    expect(page.locator("#m-level")).to_have_text("+37")
+    page.evaluate("for (let i = 0; i < 5; i++) meter.near({level: -90, peak: -87})")
+    expect(page.locator("#m-level")).to_have_text("+37")
+    page.wait_for_timeout(1600)
+    page.evaluate("meter.near({level: -90, peak: -87})")
+    expect(page.locator("#m-level")).to_have_text("0")
+
+
+def test_what_is_saved_while_the_box_is_out_of_reach_arrives_later(point, server, page):
+    point("?hunt=ui-late&radio=rtl-3")
+    turn_to(page, 77)
+    # A lost Wi-Fi, as fetch() tells it.
+    page.evaluate(
+        """window.real = window.fetch;
+           window.fetch = (url, o) => String(url).includes('/api/fox/reading')
+             ? Promise.reject(new TypeError('Failed to fetch')) : window.real(url, o); 0"""
+    )
+    page.click("#act")
+    expect(page.locator("#h-info")).to_contain_text("kept on this phone")
+    expect(page.locator("#o-info")).to_contain_text("1 bearing kept")
+    expect(page.locator("#h-list")).to_contain_text("waits for the box")
+    no_sideways_scroll(page)
+    # The page may be closed meanwhile; an answer that was lost brings no second copy.
+    kept = page.evaluate("sdrpoint.state().outbox[0]")
+    assert page.evaluate(
+        """(k) => window.real(k.url, {method: 'POST', headers: {'X-Sdrbox': '1', 'Content-Type': 'application/json'},
+              body: JSON.stringify(k.json)}).then((r) => r.ok)""",
+        kept,
+    )
+    page.reload()
+    expect(page.locator("#o-info")).to_be_hidden(timeout=15000)
+    readings = api(server, "/api/fox?hunt=ui-late")["readings"]
+    assert [r["bearing"] for r in readings] == [77]
+    assert readings[0]["time"] == pytest.approx(kept["json"]["time"], abs=0.01)
+    expect(page.locator("#h-list li")).to_have_count(1)
+
+
+def test_a_sweep_goes_on_after_the_page_was_loaded_again(point, server, page):
+    point("?mode=sweep&radio=rtl-3")
+    page.select_option("#s-step", "45")
+    page.fill("#s-name", "Twice")
+    turn_to(page, 0)
+    page.click("#act")
+    page.wait_for_function("() => window.meter && meter.readyState === 1")
+    for stop in range(9):
+        if stop == 4:
+            page.reload()
+            expect(page.locator("#s-half")).to_contain_text("4 of 9 stops")
+            page.click("[data-half=on]")
+            page.wait_for_function("() => window.meter && meter.readyState === 1")
+            expect(page.locator("#s-name")).to_have_value("Twice")
+        if stop:
+            expect(page.locator("#act")).to_have_text(f"Measure at {stop * 45 % 360}°")
+            page.click("#act")
+        page.evaluate("for (let i = 0; i < 15; i++) meter.row()")
+    expect(page.locator("#s-result")).to_contain_text("Twice")
+    done = page.evaluate("sdrpoint.state().shown")
+    assert done["result"]["directions"] == 8 and len(done["samples"]) == 9 * 15
+    assert abs(done["result"]["bearing"] - DEMO_BEARING) < 8
+    page.reload()
+    expect(page.locator("#s-list")).to_contain_text("Twice")
+    expect(page.locator("#s-half")).to_be_empty()
+
+
+def test_a_turn_with_gyroscope_takes_out_the_metal(point, server, page):
+    point("?mode=sweep&radio=rtl-3")
+    compass_on(page)
+    page.evaluate("held(0, 0, 0)")
+    page.evaluate(
+        """async () => {
+          // 6 degrees a second. The gyroscope counts from anywhere; the mast's
+          // metal pulls the compass by up to 15 degrees.
+          let t = performance.now();
+          performance.now = () => t;
+          document.getElementById('act').click();
+          await new Promise((r) => setTimeout(r, 200));
+          for (let i = 0; sdrpoint.state().sweep && i < 900; i++) {
+            const b = i * 0.6, rad = Math.PI / 180;
+            t += 100;
+            held(720 + 111 - b, 0, 0, {absolute: false}, 'deviceorientation');
+            held(720 - b - 15 * Math.sin((b - 20) * rad), 0, 0);
+            meter.row();
+          }
+        }"""
+    )
+    expect(page.locator("#s-result")).to_contain_text("Something pulled the compass")
+    found = page.evaluate("sdrpoint.state().shown.result")
+    # The made-up signal follows the needle, which the metal has turned: what is
+    # tested here is that both columns arrive and are used.
+    assert found["ok"] and found["pulled_deg"] == pytest.approx(15, abs=3)
+    page.click("#c-go")
+
+
+def test_checks_against_known_directions(point, server, page):
+    point("?mode=check&radio=rtl-3")
+    act = page.locator("#act")
+    expect(act).to_be_disabled()
+    page.select_option("#a-what", "typed")
+    page.fill("#a-typed", "120")
+    # The page does not say where it is, or everybody would find it there.
+    expect(page.locator("#d-turn")).to_be_empty()
+    compass_on(page)
+    for read in (127, 129, 131):
+        declination = api(server, "/api/point")["declination"]
+        page.evaluate(
+            """async (b) => {
+              for (let i = 0; i < 60; i++) { held(360 - b, 0, 0); await new Promise((r) => setTimeout(r, 20)); }
+            }""",
+            read - declination,
+        )
+        expect(act).to_have_text(f"Compare {read}° with 120°")
+        act.click()
+        expect(page.locator("#k-info")).to_contain_text(f"you read {read}°")
+    expect(page.locator("#k-result")).to_contain_text("9° too far right")
+    no_sideways_scroll(page)
+    page.locator("#k-result [data-fix]").click()
+    expect(page.locator("#d-bearing")).not_to_have_text("131°")
+    page.evaluate("held(270, 0, 0)")
+    assert page.evaluate("sdrpoint.state().prefs.correction") == pytest.approx(-9, abs=0.2)
+    expect(page.locator("#k-result [data-fix]")).to_have_count(0)  # it is corrected now
+    page.locator("#k-result [data-sure]").click()
+    page.click("[data-mode=hunt]")
+    expect(page.locator("#h-sure")).to_have_value("5")
+    page.click("#c-go")

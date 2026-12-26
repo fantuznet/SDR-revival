@@ -14,8 +14,9 @@ place it was taken (typed, the phone's position, or the box's own) go into
     estimate   where the bearing lines cross (least squares over the angles,
                two or more bearings from different places; one taken nearby or
                known better counts for more), with the area it lies in 95 % of
-               the time, the spread of the lines around it and a warning when
-               the crossing lies behind the antennas
+               the time, the spread of the lines around it, a warning when
+               the crossing lies behind the antennas, the bearings that do not
+               fit the others (left out) and where the next one would help most
     strongest  the reading with the highest level over its floor
 
 and it puts next to them what the rest of the box saw near that frequency:
@@ -24,7 +25,7 @@ signal-hunter catches, decoded senders (tracks.py) and TDOA fixes.
     GET  /api/fox?hunt=NAME                       readings, estimate, related
     GET  /api/fox/layer?hunt=NAME                 bearings and estimate for the map (204: none)
     POST /api/fox/reading {hunt, freq, radio, bandwidth_hz, level, floor, peak, bearing, accuracy,
-                           lat, lon, note}
+                           lat, lon, note, id, time}   a known id is not saved twice
     POST /api/fox/forget  {hunt, index}           drop one reading (index) or the hunt
     POST /api/fox/bearing {hunt, freq}            a reading from the direction finder
     POST /api/fox/auto    {hunt, freq, on}        ... one every few seconds (dirfinder.py)
@@ -37,6 +38,7 @@ from __future__ import annotations
 
 import csv
 import io
+import itertools
 import json
 import math
 import re
@@ -55,6 +57,10 @@ NEAR_HZ = 100e3  # "near the fox's frequency" for catches, decodes, fixes
 HAND_DEG = 8.0
 NEAR_M = 30.0  # closer than this a bearing's line counts as if taken from here
 CONFIDENCE_95 = 5.991  # chi-square, two dimensions
+ODD = 3.0  # a bearing off by more than so many times its accuracy does not fit
+MAX_PAIRS = 400  # crossings of two lines tried as a start
+READING_ID = re.compile(r"^[A-Za-z0-9-]{8,40}$")
+KEPT_S = 30 * 86400  # a phone may bring a reading this much later
 EARTH_M = 6371008.8
 
 
@@ -80,7 +86,14 @@ def _num(v: Any, lo: float | None = None, hi: float | None = None) -> float | No
 
 def clean(r: dict, now: float | None = None) -> dict:
     """A reading as stored: known keys only, numbers checked."""
-    out: dict[str, Any] = {"time": _num(r.get("time")) or (time.time() if now is None else now)}
+    now = time.time() if now is None else now
+    out: dict[str, Any] = {"time": _num(r.get("time")) or now}
+    if r.get("id"):  # from a phone, which may send it again when an answer was lost
+        if not READING_ID.match(str(r["id"])):
+            raise FoxError("id: 8 to 40 letters, digits or -")
+        out["id"] = str(r["id"])
+        if not now - KEPT_S < out["time"] <= now + 60:
+            out["time"] = now
     freq = _num(r.get("freq"), 1e3, 7e9)
     if freq is None:
         raise FoxError("a reading needs the fox's frequency (Hz)")
@@ -163,35 +176,22 @@ def _ellipse(normal: tuple, scale: float) -> dict:
     }
 
 
-def estimate(readings: list[dict]) -> dict | None:
-    """Where the bearing lines cross, or None with fewer than two usable lines.
+def _off(pt: tuple, x: float, y: float) -> float:
+    """How far a bearing is from pointing at (x, y), in units of its accuracy."""
+    px, py, dx, dy, off = pt
+    rx, ry = x - px, y - py
+    if math.hypot(rx, ry) < NEAR_M:
+        return 0.0
+    return abs(math.atan2(rx * dy - ry * dx, rx * dx + ry * dy)) / off
 
-    Each reading with a place and a bearing is a line. A bearing is off by an
-    angle, so its line is off by more the further it goes: the estimate has the
-    least squared angles to all lines, each against the reading's `accuracy`.
-    Nearly parallel lines give no crossing.
-    """
-    lines = [r for r in readings if "bearing" in r and "lat" in r][-200:]
-    if len(lines) < 2:
-        return None
-    lat0 = sum(r["lat"] for r in lines) / len(lines)
-    lon0 = sum(r["lon"] for r in lines) / len(lines)
-    pts = []
-    for r in lines:
-        x, y = _enu(lat0, lon0, r["lat"], r["lon"])
-        b = math.radians(r["bearing"])
-        off = math.radians(r.get("accuracy", HAND_DEG))
-        pts.append((x, y, math.sin(b), math.cos(b), off))
-    spread_dirs = max(
-        abs(dx1 * dy2 - dy1 * dx2) for _, _, dx1, dy1, _ in pts for _, _, dx2, dy2, _ in pts
-    )
+
+def _solve(pts: list[tuple]) -> tuple[float, float, tuple | None, list[float]] | None:
+    """The crossing with the least squared angles to all lines: x, y, the normal
+    matrix and the weights."""
     found = _crossing(pts, [1.0] * len(pts))
-    if found is None or spread_dirs < math.sin(math.radians(5)):
-        return {
-            "ok": False,
-            "why": "the bearings are (nearly) parallel: take one from another side",
-        }
-    normal = None
+    if found is None:
+        return None
+    normal, weights = None, [1.0] * len(pts)
     for _ in range(20):  # the weights need the distances, which need the crossing
         ex, ey, _m = found
         weights = [
@@ -203,9 +203,105 @@ def estimate(readings: list[dict]) -> dict | None:
         found, normal = better, better[2]
         if math.hypot(found[0] - ex, found[1] - ey) < 0.1:
             break
-    ex, ey, _m = found
+    return found[0], found[1], normal, weights
+
+
+def _fitting(pts: list[tuple]) -> list[int]:
+    """The lines that agree with each other, by position in pts.
+
+    One bearing taken from a reflection would pull the least squares away from all
+    the others. So every crossing of two lines is tried, and the one kept to which
+    most lines point: a line that is far off costs no more than one that is just
+    out (the truncated squares of robust statistics). All lines, when no clear
+    majority fits: then nobody can say which one is wrong."""
+    everyone = list(range(len(pts)))
+    if len(pts) < 4:
+        return everyone
+    pairs = list(itertools.combinations(everyone, 2))
+    pairs = pairs[:: math.ceil(len(pairs) / MAX_PAIRS)]
+    best, fit = math.inf, everyone
+    for i, j in pairs:
+        (xi, yi, ui, vi, _), (xj, yj, uj, vj, _) = pts[i], pts[j]
+        cross = ui * vj - vi * uj
+        if abs(cross) < math.sin(math.radians(5)):
+            continue
+        along = ((xj - xi) * vj - (yj - yi) * uj) / cross
+        x, y = xi + along * ui, yi + along * vi
+        off = [_off(p, x, y) for p in pts]
+        cost = sum(min(o, ODD) ** 2 for o in off)
+        if cost < best:
+            best, fit = cost, [k for k, o in enumerate(off) if o < ODD]
+    for _ in range(5):  # with all that fit the place is better known, and may fit more
+        got = _solve([pts[k] for k in fit])
+        if got is None:
+            return everyone
+        now = [k for k in everyone if _off(pts[k], got[0], got[1]) < ODD]
+        if now == fit:
+            break
+        fit = now
+    return fit if len(fit) >= 3 and len(fit) > len(pts) / 2 else everyone
+
+
+def _next_place(
+    pts: list[tuple], x: float, y: float, normal: tuple, scale: float
+) -> tuple[float, float, dict] | None:
+    """Where one more bearing makes the area smallest: beside its long side, on the
+    side of the last place and half as far from the crossing. None when little is
+    to be won."""
+    px, py, *_rest = pts[-1]
+    now = _ellipse(normal, scale)
+    far = max(4 * NEAR_M, math.hypot(px - x, py - y) / 2)
+    across = math.radians(now["bearing"] + 90)
+    dx, dy = math.sin(across), math.cos(across)
+    if (px - x) * dx + (py - y) * dy < 0:
+        dx, dy = -dx, -dy
+    w = (math.radians(HAND_DEG) * far) ** -2
+    a11, a12, a22, _det = normal
+    a11, a12, a22 = a11 + w * (1 - dx * dx), a12 - w * dx * dy, a22 + w * (1 - dy * dy)
+    then = _ellipse((a11, a12, a22, a11 * a22 - a12 * a12), scale)
+    if now["a_m"] < 2 * NEAR_M or then["a_m"] > 0.7 * now["a_m"]:
+        return None
+    return x + far * dx, y + far * dy, then
+
+
+def estimate(readings: list[dict]) -> dict | None:
+    """Where the bearing lines cross, or None with fewer than two usable lines.
+
+    Each reading with a place and a bearing is a line. A bearing is off by an
+    angle, so its line is off by more the further it goes: the estimate has the
+    least squared angles to all lines, each against the reading's `accuracy`.
+    Lines that do not fit the majority are left out and listed as `doubtful`.
+    Nearly parallel lines give no crossing.
+    """
+    lines = [
+        (r.get("index", i), r) for i, r in enumerate(readings) if "bearing" in r and "lat" in r
+    ]
+    lines = lines[-200:]
+    if len(lines) < 2:
+        return None
+    lat0 = sum(r["lat"] for _, r in lines) / len(lines)
+    lon0 = sum(r["lon"] for _, r in lines) / len(lines)
+    pts = []
+    for _, r in lines:
+        x, y = _enu(lat0, lon0, r["lat"], r["lon"])
+        b = math.radians(r["bearing"])
+        off = math.radians(r.get("accuracy", HAND_DEG))
+        pts.append((x, y, math.sin(b), math.cos(b), off))
+    fit = _fitting(pts)
+    doubtful = [lines[k][0] for k in range(len(pts)) if k not in set(fit)]
+    pts = [pts[k] for k in fit]
+    spread_dirs = max(
+        abs(dx1 * dy2 - dy1 * dx2) for _, _, dx1, dy1, _ in pts for _, _, dx2, dy2, _ in pts
+    )
+    solved = _solve(pts)
+    if solved is None or spread_dirs < math.sin(math.radians(5)):
+        return {
+            "ok": False,
+            "why": "the bearings are (nearly) parallel: take one from another side",
+        }
+    ex, ey, normal, weights = solved
     resid, behind = [], 0
-    for x, y, dx, dy, _off in pts:
+    for x, y, dx, dy, _ in pts:
         rx, ry = ex - x, ey - y
         along = rx * dx + ry * dy
         resid.append(abs(rx * dy - ry * dx))
@@ -220,15 +316,36 @@ def estimate(readings: list[dict]) -> dict | None:
         "lines": len(pts),
         "spread_m": round(spread),
         "behind": behind,
+        "doubtful": doubtful,
     }
     if normal is not None:
         # Lines that disagree by more than they claim make the area larger.
         misfit = sum(w * r * r for w, r in zip(weights, resid, strict=True))
-        out["ellipse"] = _ellipse(normal, max(1.0, misfit / max(1, len(pts) - 2)))
+        scale = max(1.0, misfit / max(1, len(pts) - 2))
+        out["ellipse"] = _ellipse(normal, scale)
+        if not behind and (place := _next_place(pts, ex, ey, normal, scale)):
+            to = _ll(lat0, lon0, place[0], place[1])
+            out["next"] = {
+                "lat": round(to[0], 6),
+                "lon": round(to[1], 6),
+                "a_m": place[2]["a_m"],
+                "b_m": place[2]["b_m"],
+            }
     if behind:
         out["why"] = (
             f"{behind} of the bearings point away from the crossing: check them"
             " (a reflection, or the back lobe of the antenna)"
+        )
+    elif doubtful:
+        n = len(doubtful)
+        out["why"] = (
+            f"{n} of the bearings {'does' if n == 1 else 'do'} not fit the others and"
+            f" {'was' if n == 1 else 'were'} left out: a reflection, or a side of the antenna"
+        )
+    elif len(pts) > 2 and any(_off(p, ex, ey) > ODD for p in pts):
+        out["why"] = (
+            "the bearings disagree by more than they claim, and nothing says which is wrong:"
+            " take one more"
         )
     return out
 
@@ -313,6 +430,10 @@ class Hunts:
         p = self._path(hunt)
         r = clean(reading)
         with self._lock:
+            if "id" in r:
+                again = next((x for x in self.read(hunt)[-200:] if x.get("id") == r["id"]), None)
+                if again is not None:
+                    return again
             p.parent.mkdir(parents=True, exist_ok=True)
             with p.open("a") as fh:
                 fh.write(json.dumps(r, sort_keys=True) + "\n")

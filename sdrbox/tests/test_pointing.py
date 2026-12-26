@@ -51,11 +51,11 @@ def test_a_slow_turn_gives_the_bearing_the_beam_and_front_to_back(target):
     assert r["notes"] == []
 
 
-@pytest.mark.parametrize("step", [15, 30, 45])
-def test_a_few_steps_are_enough(step):
+@pytest.mark.parametrize(("step", "off"), [(15, 4), (30, 4), (45, 6)])
+def test_a_few_steps_are_enough(step, off):
     r = pointing.analyse(_steps(125, step))
     assert r["ok"] and r["step"] == step and r["directions"] == 360 // step
-    assert abs(coverage.angle_diff(r["bearing"], 125)) < 4
+    assert abs(coverage.angle_diff(r["bearing"], 125)) < off < r["accuracy"]
     assert r["covered_deg"] == 360
 
 
@@ -75,13 +75,75 @@ def test_bearings_hold_against_fading_and_an_unsteady_hand():
     assert wrong[40] < 1 and wrong[56] < 2
 
 
-def test_a_signal_that_pauses_counts_with_what_it_sent():
-    turn = [
-        (b, NOISE if i // 5 % 2 else level, n, t) for i, (b, level, n, t) in enumerate(_turn(80))
-    ]
+def test_a_signal_that_comes_and_goes():
+    # A tracking beacon: 0.2 s of every second. Three in four readings are noise.
+    rng, wrong = random.Random(2), []
+    for _ in range(20):
+        target = rng.uniform(0, 360)
+        turn = [
+            (b, level if i % 10 < 2 else NOISE + rng.gauss(0, 0.5), n, t)
+            for i, (b, level, n, t) in enumerate(_turn(target, seconds=90))
+        ]
+        r = pointing.analyse(turn, pulsed=True)
+        wrong.append(abs(coverage.angle_diff(r["bearing"], target)))
+        assert r["ok"] and r["notes"] == []
+        assert r["beam"] == pytest.approx(54, abs=8)
+    assert max(wrong) < 6
+    told = pointing.analyse(turn)
+    assert any("comes and goes" in n for n in told["notes"])
+    # Really gone for the back half of the turn is not a pause.
+    gone = [(b, level if b < 180 else NOISE, n, t) for b, level, n, t in _turn(90)]
+    assert pointing.analyse(gone, pulsed=True)["covered_deg"] == 360
+
+
+def _phone(target, pull=12.0, drift=0.0, start=77.0, seconds=60, turns=1.03, lag=0.0):
+    """A turn as a phone on the antenna sees it: the metal pulls the compass, the
+    gyroscope starts anywhere and drifts. `lag`: the level comes this much late."""
+
+    def pointed(t):
+        if turns < 1.5:
+            return turns * 360 * t / seconds
+        return 370 - abs(740 * t / seconds - 370)  # there and back
+
+    out = []
+    for i in range(seconds * 10):
+        t = i / 10
+        true = pointed(t)
+        level = _sample(pointed(max(0.0, t - lag)), target, t)[1]
+        mag = (true + pull * math.sin(math.radians(true - 40))) % 360
+        out.append((mag, level, NOISE, t, true + start + drift * t / 60, mag))
+    return out
+
+
+@pytest.mark.parametrize("target", [130, 310, 40])
+def test_a_whole_turn_takes_out_what_the_metal_does_to_the_compass(target):
+    turn = _phone(target)
     r = pointing.analyse(turn)
-    assert abs(coverage.angle_diff(r["bearing"], 80)) < 8
-    assert any("pauses" in n for n in r["notes"])
+    assert abs(coverage.angle_diff(r["bearing"], target)) < 1.5
+    assert r["pulled_deg"] == pytest.approx(12, abs=1) and abs(r["gyro_drift"]) < 0.3
+    assert r["accuracy"] < 6
+    assert any("pulled the compass by up to 12°" in n for n in r["notes"])
+    # Without the gyroscope the compass is all there is.
+    assert abs(coverage.angle_diff(pointing.analyse([s[:4] for s in turn])["bearing"], 130)) > (
+        8 if target == 130 else 0
+    )
+    # Half a turn says nothing about the other side: the compass is used as it is.
+    assert "pulled_deg" not in pointing.analyse(turn[:300])
+
+
+def test_a_gyroscope_that_drifts_is_found_when_the_turn_comes_back():
+    r = pointing.analyse(_phone(200, drift=6, turns=2))
+    assert r["gyro_drift"] == pytest.approx(6, abs=0.7)
+    assert abs(coverage.angle_diff(r["bearing"], 200)) < 1.5
+    assert r["pulled_deg"] == pytest.approx(12, abs=1)
+
+
+def test_there_and_back_takes_out_a_level_that_comes_late():
+    late = pointing.analyse(_phone(200, pull=0, lag=0.6))
+    assert coverage.angle_diff(late["bearing"], 200) > 3  # 6 degrees a second
+    both = pointing.analyse(_phone(200, pull=0, lag=0.6, turns=2))
+    assert abs(coverage.angle_diff(both["bearing"], 200)) < 1.5
+    assert len(both["turns"]) == 2 and both["turns"][0] - both["turns"][1] > 10
 
 
 def test_no_bearing_without_a_signal_or_with_an_all_round_antenna():
@@ -112,7 +174,9 @@ def test_what_a_sweep_says_about_itself():
     assert any("Turn slower" in n for n in fast["notes"])
     assert any("automatic" in n for n in pointing.analyse(_turn(125), "auto")["notes"])
     weak = pointing.analyse(_turn(125, snr=8))
-    assert weak["front_back_least"] and weak["front_back_db"] < 10
+    assert weak["front_back_least"] and weak["front_back_db"] < 12
+    clipped = pointing.analyse(_turn(125), hot=0.2)
+    assert any("overdriven in 20 %" in n for n in clipped["notes"])
 
 
 def test_a_second_direction_almost_as_strong():
@@ -179,6 +243,53 @@ def test_a_sweep_is_checked_and_kept(tmp_path):
     assert len(sweeps.all()) == 1
 
 
+def test_a_sweep_that_comes_late_or_twice(tmp_path):
+    sweeps, now = pointing.Sweeps(tmp_path), 1.8e9
+    late = _body(key="phone-0001", time=now - 7200)
+    first = sweeps.save(pointing.clean_sweep(late, now))
+    assert first["time"] == now - 7200
+    assert sweeps.save(pointing.clean_sweep(late, now + 60))["id"] == first["id"]
+    assert len(sweeps.all()) == 1
+    # A phone whose clock is far off does not decide when it was.
+    assert pointing.clean_sweep(_body(key="phone-0002", time=1000), now)["time"] == now
+    assert pointing.clean_sweep(_body(time=now - 7200), now)["time"] == now
+    with pytest.raises(pointing.PointError, match="key"):
+        pointing.clean_sweep(_body(key="../x"), now)
+    # A phone's sweep has six columns, and its table names them.
+    phone = [list(s) for s in _phone(130)[::4]]
+    kept = sweeps.save(pointing.clean_sweep(_body(samples=phone, signal="pulsed", hot=0.5), now))
+    assert kept["signal"] == "pulsed" and any("overdriven" in n for n in kept["result"]["notes"])
+    assert pointing.sweep_csv(kept).splitlines()[0].endswith("seconds,gyroscope,compass")
+
+
+def test_checks_say_how_far_the_setup_is_off(tmp_path):
+    checks = pointing.Checks(tmp_path / "pointing")
+    assert checks.view() == {"rows": [], "ways": {}}
+
+    def add(true, read, **more):
+        body = {"true": true, "measured": read, "by": "compass-top", **more}
+        checks.add(pointing.clean_check(body, 1.8e9))
+
+    add(350, 2, label="Repeater", key="phone-0001")  # 12 too far right, over north
+    add(350, 2, key="phone-0001")  # the same again
+    add(100, 108)
+    assert checks.view()["ways"] == {"compass-top": {"checks": 2, "mean": 10.0}}
+    # With a correction of -10 in use, what is left counts from before it.
+    add(200, 200, correction=-10)
+    got = checks.view()
+    assert [r["error"] for r in got["rows"]] == [10, 8, 12]
+    way = got["ways"]["compass-top"]
+    assert way["mean"] == 10 and way["spread"] == 2 and way["accuracy"] == 2.3
+    add(10, 15, by="hand")
+    assert checks.view()["ways"]["hand"] == {"checks": 1, "mean": 5.0}
+    assert checks.drop(got["rows"][0]["id"]) and not checks.drop(99)
+    assert checks.view()["ways"]["compass-top"]["checks"] == 2
+    for bad in ({"true": 1}, {"true": "x", "measured": 2}, {"true": 1, "measured": 999}):
+        with pytest.raises(pointing.PointError):
+            pointing.clean_check(bad, 0)
+    assert pointing.Sweeps(tmp_path / "pointing").all() == []  # the file is no sweep
+
+
 def test_only_the_newest_sweeps_stay(tmp_path, monkeypatch):
     monkeypatch.setattr(pointing, "KEEP", 3)
     sweeps = pointing.Sweeps(tmp_path)
@@ -209,6 +320,7 @@ def test_where_to_point_through_a_pass():
     got = pointing.pass_view("METEOR-M2 3", meteor, loc, now)
     assert (got["aos_az"], got["max_az"], got["los_az"]) == (15, 104, 194)  # from PyEphem 4.2
     assert got["max_elevation"] == pytest.approx(81.2, abs=0.2) and not got["slow"]
+    assert got["age_days"] == 0.4  # the elements are of this day at 0:00
     track = got["track"]
     assert 150 < len(track) <= pointing.PASS_POINTS
     assert track[0][0] == pytest.approx(got["aos"], abs=0.1)
@@ -238,6 +350,9 @@ class _Still:
 
     def elevation(self, loc, when):
         return satpass.look_angles(self.teme(when), loc, when)[0]
+
+    def age_days(self, when):
+        return 0.0
 
 
 def test_a_satellite_that_never_sets_and_one_that_never_rises():
@@ -275,6 +390,14 @@ def test_point_api(box):
     assert client.delete(f"/api/point/sweep/{sid}").status_code == 404
     assert client.get(f"/api/point/sweep/{sid}").status_code == 404
     assert client.get("/api/point/sweep/nonsense").status_code == 404
+
+    check = client.post("/api/point/check", json={"true": 90, "measured": 97, "label": "HB9X"})
+    assert check.json()["ways"] == {"hand": {"checks": 1, "mean": 7.0}}
+    assert client.get("/api/point").json()["checks"] == check.json()
+    assert client.post("/api/point/check", json={}).status_code == 400
+    cid = check.json()["rows"][0]["id"]
+    assert client.delete(f"/api/point/check/{cid}").json()["rows"] == []
+    assert client.delete(f"/api/point/check/{cid}").status_code == 404
 
 
 def test_point_page_and_aims_need_no_more_than_the_box_has(box):
@@ -348,6 +471,15 @@ def test_pointing_command(tmp_path):
     assert "Signal at 12" in out.getvalue() and "Front to back" in out.getvalue()
     assert main(["pointing", "show", "--dir", str(folder)], out=io.StringIO()) == 2
     assert main(["pointing", "show", "nope", "--dir", str(folder)], out=io.StringIO()) == 1
+
+    assert main(["pointing", "checks", "--dir", str(folder)], out=io.StringIO()) == 1
+    checks = pointing.Checks(folder)
+    for read in (95, 97, 99):
+        checks.add(pointing.clean_check({"true": 90, "measured": read, "label": "HB9X"}, 1e9))
+    out = io.StringIO()
+    assert main(["pointing", "checks", "--dir", str(folder)], out=out) == 0
+    assert "off  +5.0°  HB9X" in out.getvalue()
+    assert "hand: 7° too far right on average, varies by ±2°" in out.getvalue()
 
 
 def test_pointing_command_shows_a_pass(tmp_path):

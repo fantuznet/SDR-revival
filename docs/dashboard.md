@@ -399,6 +399,7 @@ for a radio), which also works on its own:
 python3 -m sdrdsp spectrum --simulate --freq 144.8M --rate 2.4M --frames 20
 python3 -m sdrdsp spectrum --source rtlsdr:serial=00000001 --freq 433.92M --gain 30
 python3 -m sdrdsp spectrum --source file:/srv/sdr/recordings/aprs.sigmf-meta --loop
+python3 -m sdrdsp spectrum --source rtlsdr:serial=00000001 --freq 145.25M --near 145.5M:100k
 ```
 
 The JSON stream opens with `start` (frequency, sample rate, bins, target
@@ -416,6 +417,10 @@ reported lost samples since the start, and after a loss `lost_s`,
 `lost_first_t` and `lost_last_t`: how many seconds of signal are missing, and
 when the first and the last loss came, on the clock of the row's `t`. No FFT
 goes across a gap.
+
+With `--near FREQ:SPAN` a row has no picture but the exact levels around one
+signal, from all samples (up to 3 million a second), for a level meter: the
+[Point page](pointing.md) and the Fox hunt panel use it.
 
 ### Comparing noise measurements
 
@@ -1355,7 +1360,7 @@ behind a proxy that decodes `%2F`. A call has at most 20 characters.
 | `DELETE /api/stations/{name}` | delete a station |
 | `GET /api/auth`, `POST /api/login`, `POST /api/logout` | login state, log in with `{"token": ...}`, log out |
 | `GET /api/spectrum/sources` | radios (free or why not, default tuning, their stations and bands) and recordings for the live spectrum |
-| `GET /api/spectrum/stream?source=device:{name}&freq=&rate=&bins=&fps=&gain=&average=` | server-sent events `start`, `row`, `end`, `error` ([live spectrum](#live-spectrum)); `source=capture:{id}` plays a recording. `bins` is a power of two up to 16384; `gain` is `auto` or -20 to 130 dB; `average` is 1 to 32 FFTs per row (default 4). `start` carries `units` (`dBFS`), `enbw_bins`, `gain` and `average`. A radio's `row` carries `overflows` and what was [lost](#lost-samples) |
+| `GET /api/spectrum/stream?source=device:{name}&freq=&rate=&bins=&fps=&gain=&average=&near=` | server-sent events `start`, `row`, `end`, `error` ([live spectrum](#live-spectrum)); `source=capture:{id}` plays a recording. `bins` is a power of two up to 16384; `gain` is `auto` or -20 to 130 dB; `average` is 1 to 32 FFTs per row (default 4). `near=FREQ:SPAN` (Hz, a span of 10 kHz to 1 MHz) asks for the levels around one signal instead of a picture, from all samples up to 3 million a second: a `row` then has `near: {hz, step, mean, peak}` in 1/100 dB (`peak`: the strongest 8 ms), `noise`, `noise_peak`, `full_scale` (the share of overdriven samples) and `at`, the time in the middle of its samples. `start` carries `units` (`dBFS`), `enbw_bins`, `gain` and `average`. A radio's `row` carries `overflows` and what was [lost](#lost-samples) |
 | `GET /api/spectrum` | the views running now, their pages and rows, and for a radio `overflows`, `lost_s`, `lost_since` and `lost_last` ([lost samples](monitoring.md#lost-samples)) |
 | `GET /api/gain`; `POST /api/gain/tune`, `/pin`, `/unpin`, `/forget`, `/policy`, `/cancel` | gain stages, stored settings per radio and band, tuning, pins and the auto-tune policy ([gain](gain.md)) |
 | `GET /api/calibration` | clock history and drift per radio, antenna ranking ([calibration](calibration.md)) |

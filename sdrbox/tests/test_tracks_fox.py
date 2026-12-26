@@ -339,6 +339,77 @@ def test_bearings_parallel_behind_and_too_few():
     assert est["ok"] and est["behind"] == 1 and "point away" in est["why"]
 
 
+def _toward(fox, start, dist, wrong=0.0, **more):
+    from sdrbox import positions
+
+    lat, lon = _dest(*fox, start, dist)
+    b = (positions.bearing_deg((lat, lon), fox) + wrong) % 360
+    return {"lat": lat, "lon": lon, "bearing": b, "freq": 145e6, **more}
+
+
+def test_a_bearing_from_a_reflection_is_left_out():
+    import random
+
+    from sdrbox import positions
+
+    rng, fox, off, found = random.Random(5), (47.0, 8.0), [], 0
+    for _ in range(100):
+        readings = [
+            _toward(fox, rng.uniform(0, 200), rng.uniform(400, 3000), rng.gauss(0, 8))
+            for _ in range(6)
+        ]
+        bad = rng.randrange(6)
+        readings[bad]["bearing"] = (readings[bad]["bearing"] + rng.choice((-90, 70, 180))) % 360
+        est = foxhunt.estimate(readings)
+        found += est["doubtful"] == [bad]
+        off.append(1000 * positions.distance_km((est["lat"], est["lon"]), fox))
+    assert found >= 90 and sorted(off)[90] < 600
+    assert "1 of the bearings does not fit" in est["why"]
+    # The map and the panel mark it by its number in the hunt.
+    assert foxhunt.estimate([{"index": 10 + i, **r} for i, r in enumerate(readings)])[
+        "doubtful"
+    ] == [10 + bad]
+    # Two pairs that contradict each other: no majority, so nothing is left out.
+    lines = [_toward(fox, b, 1000) for b in (0, 90)]
+    lines += [_toward(_dest(*fox, 45, 3000), b, 500) for b in (0, 90)]
+    split = foxhunt.estimate(lines)
+    assert split["doubtful"] == [] and split["lines"] == 4 and split["why"]
+
+
+def test_where_the_next_bearing_helps_most():
+    fox = (47.0, 8.0)
+    # Two bearings from the south: well known from east to west, badly from north to south.
+    lines = [_toward(fox, 170, 2000), _toward(fox, 190, 2000)]
+    est = foxhunt.estimate(lines)
+    to = est["next"]
+    assert to["a_m"] < 0.7 * est["ellipse"]["a_m"]
+    # So it sends the hunter to the east or to the west of the crossing.
+    assert abs(to["lat"] - fox[0]) < 0.001 and 0.008 < abs(to["lon"] - fox[1]) < 0.018
+    from sdrbox import positions
+
+    b = positions.bearing_deg((to["lat"], to["lon"]), fox)
+    better = foxhunt.estimate([*lines, {"lat": to["lat"], "lon": to["lon"], "bearing": b}])
+    assert better["ellipse"]["a_m"] == pytest.approx(to["a_m"], rel=0.05)
+    # Bearings from all around leave little to win.
+    around = [_toward(fox, b, 300) for b in range(0, 360, 45)]
+    assert "next" not in foxhunt.estimate(around)
+
+
+def test_a_reading_sent_twice_is_kept_once(tmp_path):
+    hunts = foxhunt.Hunts(tmp_path)
+    mine = {"freq": 145e6, "bearing": 10, "id": "phone-0001", "time": time.time() - 3600}
+    first = hunts.add("fox", mine)
+    assert hunts.add("fox", {**mine, "bearing": 99}) == first
+    assert len(hunts.read("fox")) == 1 and first["time"] == mine["time"]
+    hunts.add("fox", {**mine, "id": "phone-0002"})
+    assert len(hunts.read("fox")) == 2
+    # A phone whose clock is years off does not decide when it was.
+    old = hunts.add("fox", {**mine, "id": "phone-0003", "time": 1000.0})
+    assert abs(old["time"] - time.time()) < 60
+    with pytest.raises(foxhunt.FoxError, match="id"):
+        foxhunt.clean({**mine, "id": "../x"})
+
+
 def test_clean_reading_checks_input():
     r = foxhunt.clean(
         {

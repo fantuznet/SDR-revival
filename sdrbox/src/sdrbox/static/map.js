@@ -655,15 +655,17 @@
   // where they cross with the area the fox is in 95 % of the time.
   function drawFox() {
     if (!fox || !layerOn("fox")) return;
-    const e = fox.estimate?.ok ? fox.estimate : null;
+    const e = fox.estimate?.ok ? fox.estimate : null, odd = new Set(e?.doubtful || []);
     ctx.save();
     ctx.strokeStyle = ctx.fillStyle = LAYERS.fox.colour;
     for (const b of fox.bearings) {
       // Past the crossing, or 20 km into the unknown.
       const km = e ? Math.max(0.2, 1.3 * distKm([b.lat, b.lon], [e.lat, e.lon])) : 20, off = b.accuracy ?? fox.hand_deg;
       const tip = (d) => dest(b.lat, b.lon, km, b.bearing + d);
-      ctx.globalAlpha = 0.1; pathLatLon([[b.lat, b.lon], tip(-off), tip(-off / 2), tip(0), tip(off / 2), tip(off)], true); ctx.fill();
+      if (!odd.has(b.index)) { ctx.globalAlpha = 0.1; pathLatLon([[b.lat, b.lon], tip(-off), tip(-off / 2), tip(0), tip(off / 2), tip(off)], true); ctx.fill(); }
+      ctx.setLineDash(odd.has(b.index) ? [3, 6] : []);  // it does not fit the others
       ctx.globalAlpha = 0.9; ctx.lineWidth = 1.6; pathLatLon([[b.lat, b.lon], tip(0)], false); ctx.stroke();
+      ctx.setLineDash([]);
       const x = sx(b.lon), y = sy(b.lat);
       ctx.beginPath(); ctx.arc(x, y, 4.5, 0, 2 * Math.PI); ctx.fill();
       hits.push([x, y, {kind: "fox", b}]);
@@ -683,6 +685,13 @@
       ctx.beginPath(); ctx.moveTo(x - 7, y - 7); ctx.lineTo(x + 7, y + 7); ctx.moveTo(x + 7, y - 7); ctx.lineTo(x - 7, y + 7); ctx.stroke();
       if (over.labels) label(x + 4, y, `${fox.hunt}?`);
       hits.push([x, y, {kind: "fox", e}]);
+      if (e.next) {
+        const nx = sx(e.next.lon), ny = sy(e.next.lat);
+        ctx.lineWidth = 2; ctx.setLineDash([4, 3]);
+        ctx.beginPath(); ctx.arc(nx, ny, 8, 0, 2 * Math.PI); ctx.stroke(); ctx.setLineDash([]);
+        if (over.labels) label(nx + 6, ny, "next bearing");
+        hits.push([nx, ny, {kind: "fox", next: e.next}]);
+      }
     }
     ctx.restore();
   }
@@ -1007,7 +1016,8 @@
       return `<b>${esc(p.kind)}</b> <span class="muted">on ${esc(p.device)}, received earlier</span><br>${PATHS[p.path][0]}${p.lost != null ? `, ${Math.max(0, Math.round(p.lost))} dB lost on the way` : ""}<br>${u.tall(p.alt, whole)} above the sea<br><span class="muted">${p.n.toLocaleString()} reception${p.n === 1 ? "" : "s"}, last ${ago(Date.now() / 1000 - p.ts)}</span>`;
     }
     if (h.kind === "fox" && h.e) return `<b>Where the bearings cross</b> <span class="muted">hunt ${esc(fox.hunt)}, ${h.e.lines} bearings</span><br>${h.e.lat.toFixed(5)}, ${h.e.lon.toFixed(5)}${h.e.ellipse ? `<br>95 % sure within ${u.near(h.e.ellipse.a_m)} by ${u.near(h.e.ellipse.b_m)} of it` : ""}${h.e.why ? `<br>${esc(h.e.why)}` : ""}`;
-    if (h.kind === "fox") return `<b>Bearing ${Math.round(h.b.bearing)}°</b> <span class="muted">± ${Math.round(h.b.accuracy ?? fox.hand_deg)}°, #${h.b.index + 1} of hunt ${esc(fox.hunt)}</span><br>${(h.b.freq / 1e6).toFixed(4)} MHz${h.b.level !== undefined ? `, ${h.b.level} dB` : ""}${h.b.note ? `<br>${esc(h.b.note)}` : ""}<br><span class="muted">${ago(Date.now() / 1000 - h.b.time)}</span>`;
+    if (h.kind === "fox" && h.next) return `<b>The next bearing helps most from here</b><br>The area would shrink to ${u.near(h.next.a_m)} by ${u.near(h.next.b_m)}.`;
+    if (h.kind === "fox") return `<b>Bearing ${Math.round(h.b.bearing)}°</b> <span class="muted">± ${Math.round(h.b.accuracy ?? fox.hand_deg)}°, #${h.b.index + 1} of hunt ${esc(fox.hunt)}</span><br>${(h.b.freq / 1e6).toFixed(4)} MHz${h.b.level !== undefined ? `, ${h.b.level} dB` : ""}${h.b.note ? `<br>${esc(h.b.note)}` : ""}${fox.estimate?.doubtful?.includes(h.b.index) ? "<br>It does not fit the others and is left out." : ""}<br><span class="muted">${ago(Date.now() / 1000 - h.b.time)}</span>`;
     if (h.kind === "node") return `<b>${esc(h.n.name)}</b><br><span class="muted">${esc(h.n.kind)}</span>`;
     return "";
   }

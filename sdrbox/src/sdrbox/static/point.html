@@ -45,7 +45,12 @@
   #m-set select, #m-set input:not([type=checkbox]) { display: block; width: 100%; margin-top: 2px; color: var(--text); }
   .wide { grid-column: 1 / -1; }
 
-  .tabs { display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px; margin-bottom: 8px; }
+  /* A check begins with the choice of what to aim at. */
+  #mode.check { display: flex; flex-direction: column; }
+  #mode.check #aims { order: -1; margin-bottom: 8px; }
+  #mode.check #aims h2 { margin-top: 0; }
+  .tabs { display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px; margin-bottom: 8px; }
+  .tabs button { padding-left: 4px; padding-right: 4px; font-size: 14px; }
   .tabs button[aria-pressed=true] { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 600; }
   #read { display: flex; align-items: baseline; gap: 8px; min-height: 44px; }
   #d-bearing { font-size: 38px; font-weight: 700; line-height: 1.1; font-variant-numeric: tabular-nums; }
@@ -124,10 +129,14 @@
           <option value="50000">50 kHz</option><option value="100000">100 kHz</option><option value="200000">200 kHz</option></select></label>
         <label>Scale of bar and tone <select id="m-span">
           <option value="40">40 dB, wide</option><option value="20">20 dB</option><option value="10">10 dB, fine</option></select></label>
+        <label>The signal <select id="m-signal">
+          <option value="steady">stays on</option><option value="pulsed">comes and goes</option></select></label>
         <label>Automatic gain <span style="display:block;padding:10px 0"><input type="checkbox" id="g-auto"> levels move with it</span></label>
       </div>
     </details>
     <div id="m-info" class="small muted" role="status"></div>
+    <div id="m-near" class="row" hidden></div>
+    <div id="o-info" class="note row small" role="status" hidden></div>
   </section>
 
   <section class="card" id="aimcard" aria-label="Direction of the antenna">
@@ -135,6 +144,7 @@
       <button data-mode="hunt">Hunt</button>
       <button data-mode="sweep">Pattern</button>
       <button data-mode="sat">Satellite</button>
+      <button data-mode="check">Check</button>
     </div>
     <div id="read">
       <span id="d-bearing">0°</span><span id="d-side"></span>
@@ -187,9 +197,11 @@
 
     <div class="pane" data-pane="sweep" hidden>
       <h2>Antenna pattern <span class="sub">the level all around, for a steady signal</span></h2>
+      <div id="s-half"></div>
       <div id="s-how" class="small muted"></div>
       <div class="row" style="margin-top:8px">
         <label class="small muted" id="s-step-l">Step <select id="s-step"><option value="10">10°</option><option value="15">15°</option><option value="30">30°</option><option value="45">45°</option></select></label>
+        <label class="small muted" id="s-turns-l" hidden>Turn <select id="s-turns"><option value="1">once around</option><option value="2">there and back</option></select></label>
         <label class="grow small muted">Name <input id="s-name" maxlength="80" placeholder="the antenna, for example" style="width:100%"></label>
       </div>
       <div class="row" style="margin-top:8px"><button id="s-done" hidden>Finish</button><button id="s-cancel" hidden>Cancel</button></div>
@@ -207,6 +219,18 @@
         <code>ham: satellites:</code>, and those of the schedules in the stations file.</p>
     </div>
 
+    <div class="pane" data-pane="check" hidden>
+      <h2>Check your setup <span class="sub">against directions that are known</span></h2>
+      <div class="small muted">Choose above what to aim at: a repeater or a beacon that you receive, or the sun. Find it with the antenna by its signal, or by eye.
+        The rose does not show where it is, so that the check is fair. Then tap the large button.</div>
+      <div id="k-loud" class="row" style="margin-top:8px" hidden></div>
+      <div id="k-info" class="small" role="status" style="margin-top:8px"></div>
+      <div id="k-result"></div>
+      <h2>Checks</h2>
+      <ul class="list" id="k-list"></ul>
+    </div>
+
+    <div id="aims">
     <h2>Aim at</h2>
     <div class="row">
       <select id="a-what" class="grow" aria-label="Aim at"></select>
@@ -216,6 +240,7 @@
       <input id="a-typed" class="grow" placeholder="degrees, a locator or coordinates" aria-label="Direction or place to aim at" autocapitalize="off" autocorrect="off" spellcheck="false">
     </div>
     <div id="a-info" class="small muted" role="status"></div>
+    </div>
 
     <h2>Where you are</h2>
     <div class="row">
@@ -238,6 +263,7 @@
 <script src="/static/login.js"></script>
 <script src="/static/dom.js"></script>
 <script src="/static/meter.js"></script>
+<script src="/static/compass.js"></script>
 <script src="/static/point.js"></script>
 </body>
 </html>
