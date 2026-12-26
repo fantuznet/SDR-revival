@@ -16,7 +16,7 @@ from __future__ import annotations
 import time
 from collections.abc import Iterator
 
-from . import callprefixes, location, monitors, regions
+from . import callprefixes, monitors, regions
 from .units import parse_freq
 
 NAME = "fm-stations"  # the experiment
@@ -124,13 +124,11 @@ def band_text(config) -> str:
     return f"The FM band runs from {low:g} to {high:g} MHz here ({country})."
 
 
-def _told(config, country: str | None) -> dict | None:
-    """The position tells sdrdsp the country. Without one it hears it from here."""
-    try:
-        known = location.standing(config) is not None
-    except ValueError:  # a position that cannot be read helps sdrdsp no more than none
-        known = False
-    return {"country": country} if country and not known else None
+def _told(config) -> dict | None:
+    """The country for sdrdsp. Alone it would take the settings as they are now, which can
+    be others than those this sdrbox started with (regions.plan)."""
+    country = country_of(config)
+    return {"country": country} if country else None
 
 
 def _centre(value, config) -> int:
@@ -182,11 +180,10 @@ def make_extension(args, config, manager):
             @app.post("/api/fm/listen")
             def listen(body: dict):
                 try:
-                    country = country_of(manager.config)
                     hz = _centre(body.get("freq"), manager.config)
                 except ValueError as exc:
                     raise HTTPException(422, str(exc)) from None
-                options = _told(manager.config, country)
+                options = _told(manager.config)
                 return monitors.listen_or_refuse(manager, NAME, body.get("device"), hz, options)
 
         def status(self):

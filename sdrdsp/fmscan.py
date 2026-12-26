@@ -24,6 +24,7 @@ from . import broadcastbands, iqscan, rds
 from .broadcastbands import FM_ANYWHERE, fm_band
 from .countries.reach import at_least_km, country_at, whole
 from .inventions._common import bearing_deg, haversine_m
+from .localbands import ITU
 from .rfmap.registers import REGISTERS
 
 RASTER_HZ = 50_000
@@ -241,12 +242,14 @@ def survey(
 ) -> dict:
     """Scan a bounded prefix of one regular SigMF I/Q recording of the FM band.
 
-    `country` (ISO code) is where the receiver stands, if `home` does not tell it.
+    `country` says whose stations are there, if it is not the country of `home`: an
+    ISO code, or ITU1 to ITU3, which tells the band only.
     """
     if not 1 <= max_stations <= MAX_STATIONS:
         raise ValueError(f"Choose 1 to {MAX_STATIONS} stations")
     here = country or broadcastbands.here(home)
     band = fm_band(here)
+    here = None if here in ITU else here  # its countries number their stations in other ways
     try:
         with iqscan.open_pair(path) as (mf, data, size):
             datatype, rate, centre = iqscan.read_metadata(mf)

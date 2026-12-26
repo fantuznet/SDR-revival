@@ -13,6 +13,7 @@ Radio), as it runs every sdrdsp job, and reads one JSON document from stdout:
     python3 -m sdrdsp.panel rfmap-import transmitters sites.csv            add a file
     python3 -m sdrdsp.panel hamwx --lat 46.5 --lon 7.0       space weather, bands, sun
     python3 -m sdrdsp.panel country --lat 46.5 --lon 7.0     amateur rules here and next door
+    python3 -m sdrdsp.panel country --where --lat 46.5 --lon 7.0    only which country it is
     python3 -m sdrdsp.panel pocsag /srv/sdr/x.sigmf-meta --freq 439.9875M   pager pages
     python3 -m sdrdsp.panel pocsag-demo                      made-up pages, decoded back
     python3 -m sdrdsp.panel reception-site --lat 46.5 --lon 7.0 --agl 5      sight lines, relief
@@ -858,6 +859,7 @@ def main(argv: list[str] | None = None) -> int:
     c.add_argument("--licence", help="e.g. CH-HB9 (default: the TX band file's)")
     c.add_argument("--to", help="ISO code of a country to compare with")
     c.add_argument("--gps", action="store_true", help="compare --lat/--lon with the last GPS fix")
+    c.add_argument("--where", action="store_true", help="only the country at --lat/--lon")
     g = sub.add_parser("pocsag")
     g.add_argument("input")
     g.add_argument("--freq", help="pager channel, if not the recording's centre")
@@ -975,10 +977,15 @@ def _answer(a) -> dict:
         out = reception(a)
     elif a.what == "country":
         from .bands import TxNotAllowed
-        from .countries.report import here_json
+        from .countries.report import here_json, where_json
 
         try:
-            out = here_json(a.lat, a.lon, a.licence, a.to, a.gps)
+            if a.where and None in (a.lat, a.lon):
+                raise ValueError("--where needs --lat and --lon")
+            if a.where:
+                out = where_json(a.lat, a.lon)
+            else:
+                out = here_json(a.lat, a.lon, a.licence, a.to, a.gps)
         except (TxNotAllowed, ValueError) as exc:
             raise PanelError(str(exc)) from None
     elif a.what == "hamwx":

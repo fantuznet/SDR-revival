@@ -539,12 +539,18 @@ class BridgeConfig:
     debounce: float = 2.0
     request_file: Path = REQUEST_FILE
     profiles: dict[str, Profile] = field(default_factory=lambda: dict(CATALOGUE))
+    # Built-in profiles that the country does not have: only for a station that names one.
+    elsewhere: dict[str, Profile] = field(default_factory=dict)
     url: str = DEFAULT_URL
     hold: float = DEFAULT_HOLD
     login_user: str | None = None
     login_password_file: Path | None = None
     deemphasis_us: int = OWRX_DEEMPHASIS_US  # of broadcast FM, by country
     rbds: bool = False  # the American programme types of RDS, by country
+
+    def profile(self, pid: str) -> Profile | None:
+        """What a station means that names this band."""
+        return self.profiles.get(pid) or self.elsewhere.get(pid)
 
     @property
     def restart_text(self) -> str | None:
@@ -647,7 +653,8 @@ def parse_section(raw: Any, extra_profiles: dict[str, Any] | None = None) -> Bri
     profiles = dict(base)
     for pid, praw in (raw.get("profiles") or {}).items():
         pid = str(pid)
-        profiles[pid] = _profile(pid, praw, profiles.get(pid))
+        # One that the country does not have is still a built-in one: the owner wants it.
+        profiles[pid] = _profile(pid, praw, profiles.get(pid) or CATALOGUE.get(pid))
     try:
         debounce = float(raw.get("debounce", 2.0))
         if not 0 <= debounce <= threading.TIMEOUT_MAX:
@@ -844,7 +851,12 @@ def render_device(
     profiles: dict[str, Any] = {}
     skipped: list[str] = []
     for pid, named in expand(st.profiles, bridge.profiles):
-        prof = bridge.profiles.get(pid)
+        prof = bridge.profile(pid)
+        if prof is not None and pid not in bridge.profiles:
+            warnings.append(
+                f"{st.name}: this country has no {prof.name} (docs/regions.md); the profile "
+                f"{pid!r} is kept as the station names it"
+            )
         if prof is None:
             raise RenderError(
                 f"station {st.name!r}: unknown profile {pid!r} "
@@ -927,7 +939,7 @@ def render_device(
 def reachable(st: Station, spec: DeviceSpec, bridge: BridgeConfig) -> list[Profile]:
     """The profiles of an openwebrx station that its radio really gets (raises RenderError)."""
     entry, _ = render_device(st, spec, None, bridge)
-    return [bridge.profiles[pid] for pid in entry["profiles"]]
+    return [prof for pid in entry["profiles"] if (prof := bridge.profile(pid))]
 
 
 def render(
@@ -1346,7 +1358,14 @@ class Bridge(Extension):
         section = section_for(config)
         with self._lock:
             self.config = config
-            self.bridge = replace(self.bridge, profiles=section.profiles, hold=section.hold)
+            self.bridge = replace(
+                self.bridge,
+                profiles=section.profiles,
+                elsewhere=section.elsewhere,
+                hold=section.hold,
+                deemphasis_us=section.deemphasis_us,
+                rbds=section.rbds,
+            )
             if self._active:
                 self._arm(self.bridge.debounce, "sync")
 
@@ -1772,8 +1791,12 @@ def section_for(config) -> BridgeConfig:
     from . import regions
 
     bridge = parse_section(config.sections.get("openwebrx"), regions.profiles(config))
-    us = regions.receiving(config)["deemphasis_us"]
-    return replace(bridge, deemphasis_us=us, rbds=regions.rbds(config))
+    return replace(
+        bridge,
+        elsewhere={pid: p for pid, p in CATALOGUE.items() if pid not in bridge.profiles},
+        deemphasis_us=regions.receiving(config)["deemphasis_us"],
+        rbds=regions.rbds(config),
+    )
 
 
 def _bridge_config(args, config) -> BridgeConfig:

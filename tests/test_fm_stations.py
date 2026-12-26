@@ -280,6 +280,21 @@ def test_the_experiment(band, tmp_path):
             fm_stations.run(str(band), opts)
 
 
+def test_the_settings_say_which_band_it_is(low_band, monkeypatch):
+    """`regions: [JP]` counts before the position, as for everything else by hand."""
+    from sdrdsp import site
+
+    monkeypatch.setattr(site, "resolve", lambda: HOME)
+    for said, there in (("JP", True), ("ITU2", False), ("CH", False), (None, False)):
+        monkeypatch.setattr(site, "listening", lambda said=said: said)
+        for opts in ({}, {"country": "BR"}, {"home": "35.68:139.69"}):
+            if there or opts:
+                assert fm_stations.run(str(low_band), opts)["count"] == 2, (said, opts)
+            else:
+                with pytest.raises(ValueError, match=r"87\.5 and 108 MHz"):
+                    fm_stations.run(str(low_band), opts)
+
+
 def test_the_self_test():
     res = fm_stations.demo()
     assert res["ok"], res["checks"]

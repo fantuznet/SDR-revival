@@ -53,6 +53,7 @@ def _where(where: Where | None) -> dict | None:
     return {
         "country": where.code,
         "name": where.name,
+        "listening": site.country_there(where),  # whose frequencies count there, at sea as well
         "area": where.area,
         "area_name": part_name(where.area),
         "also": list(where.also),
@@ -216,6 +217,12 @@ def visit_json(licence: str, here: tx.Limits | None, iso: str, name: str) -> dic
         "unattended": c.unattended.get("rule", ""),
         "bands": compare(here, there),
     }
+
+
+def where_json(lat: float, lon: float) -> dict:
+    """Only which country a place is in and whose frequencies count there. Unlike here_json
+    it needs no licence and no band file, so a mistake in those does not matter."""
+    return {"where": _where(locate(lat, lon))}
 
 
 def here_json(lat=None, lon=None, licence=None, to=None, gps=False) -> dict:

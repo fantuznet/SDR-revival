@@ -9,8 +9,8 @@ beside it. For looking and estimating, never for transmitting.
 
 from __future__ import annotations
 
-from .countries import region_of
 from .countries.reach import country_at, in_square, whole
+from .localbands import region
 
 MHZ = 1e6
 Bands = tuple[tuple[float, float], ...]
@@ -44,9 +44,9 @@ FM_ANYWHERE = (min(low for low, _ in FM.values()), 108.0)
 
 
 def fm_band(country: str | None) -> tuple[float, float]:
-    """The FM band of a country in Hz. Without one Region 1's."""
+    """The FM band of a country in Hz, or of a region (ITU2). Without one Region 1's."""
     here = country or ""  # Guam is in Region 3, the rest of the USA in Region 2
-    low, high = FM.get(whole(here) or "") or FM_REGION[region_of(here)]
+    low, high = FM.get(whole(here) or "") or FM_REGION[region(here)]
     return low * MHZ, high * MHZ
 
 
@@ -134,14 +134,14 @@ def tv(country: str | None) -> tuple[list[list[float]], float]:
     code = whole(country)
     if code is None:
         return [], 8 * MHZ
-    bands, width = TV.get(code) or TV_REGION[region_of(code)]
+    bands, width = TV.get(code) or TV_REGION[region(code)]
     return _hz(bands), width * MHZ
 
 
 def mobile(country: str | None) -> list[list[float]]:
     """What base stations send on in a country, in Hz. None: no bands."""
     code = whole(country)
-    return _hz(MOBILE.get(code) or MOBILE_REGION[region_of(code)]) if code else []
+    return _hz(MOBILE.get(code) or MOBILE_REGION[region(code)]) if code else []
 
 
 def here(position: tuple[float, float] | None) -> str | None:

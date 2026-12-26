@@ -44,7 +44,8 @@ def _on(e, mhz):
     "country, low, high",
     [("CH", 87.5, 108), (None, 87.5, 108), ("US", 87.5, 108), ("JP", 76, 99), ("BR", 76, 108),
      ("AU", 87, 108), ("NZ", 87, 108), ("IC", 87.5, 108), ("RE", 87.5, 108),
-     ("GU", 87, 108), ("NC", 87, 108), ("PR", 87.5, 108)],  # Guam and New Caledonia: Region 3
+     ("GU", 87, 108), ("NC", 87, 108), ("PR", 87.5, 108),  # Guam and New Caledonia: Region 3
+     ("ITU2", 87.5, 108), ("ITU3", 87, 108)],
 )  # fmt: skip
 def test_the_fm_band_of_a_country(country, low, high):
     assert bb.fm_band(country) == (low * 1e6, high * 1e6)

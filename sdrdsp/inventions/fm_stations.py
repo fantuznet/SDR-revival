@@ -4,8 +4,9 @@ FM stations send their name and a country code beside the sound (RDS). This
 reads all of them in a band slice at once. With the station's position set it
 says how far each one is: from the official transmitter registers where one was
 fetched for the RF map, or your own list of transmitters imported there, else at
-least how far its country is away. The position also tells which band to search
-(from 76 MHz in Japan and Brazil) and what the codes mean; `country` says it instead.
+least how far its country is away. The country whose frequencies count tells which band
+to search (from 76 MHz in Japan and Brazil) and what the codes mean: that of the box's
+settings (docs/regions.md), of `home` or of `country`, if given.
 
 Left running it is a watch on propagation. FM normally ends at 100 to 200 km. When a
 Spanish or a Romanian name shows up in the Alps, the band is open: warm air
@@ -83,7 +84,7 @@ def demo(seed: int = 1) -> dict:
 
 
 def run(path: str, opts: dict) -> dict:
-    from .. import fmscan
+    from .. import fmscan, localbands
 
     try:
         most = int(opts.get("max", fmscan.DEFAULT_STATIONS))
@@ -95,6 +96,8 @@ def run(path: str, opts: dict) -> dict:
     country = str(opts.get("country") or "").upper() or None
     if country and not re.fullmatch("[A-Z]{2}", country):
         raise ValueError("country is a code of two letters, such as JP")
+    if not country and opts.get("home") is None:  # the box's own settings say it
+        country = localbands.here()
     # The reader refuses links. The folder may be one (a linked /tmp or data disk).
     p = Path(path)
     res = fmscan.survey(

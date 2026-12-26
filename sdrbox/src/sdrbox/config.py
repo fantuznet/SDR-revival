@@ -116,6 +116,12 @@ class Config:
     # The file it was read from, for a look at what stands there now.
     source: Path | None = field(default=None, compare=False, repr=False)
 
+    # Where the box stood when this sdrbox started, as (place or None,); () when it is not
+    # running yet. The country follows it, not a position saved later (regions.settled).
+    started_at: tuple[tuple[float, float] | None, ...] = field(
+        default=(), compare=False, repr=False
+    )
+
     def stations_for(self, device_name: str) -> list[Station]:
         return [s for s in self.stations.values() if s.device == device_name]
 

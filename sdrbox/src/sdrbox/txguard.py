@@ -97,7 +97,7 @@ def station_ranges(st: Station, config: Config) -> list[tuple[int, int]] | None:
             reach = None
         got = []
         for pid, named in openwebrx.expand(st.profiles, bridge.profiles):
-            prof = bridge.profiles.get(pid)
+            prof = bridge.profile(pid)
             if prof is None:
                 return None
             # A band named on purpose counts even when the radio cannot tune

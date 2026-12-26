@@ -464,7 +464,9 @@ def test_extension_and_api():
         health.check = orig
     assert [r["code"] for r in data["active"]] == ["CH", "FR"]
     assert data["active"][1]["links"][0]["name"] == "ANFR"
-    assert data["plan"] == {"country": "CH", "itu_region": 1}
+    plan = data["plan"]
+    assert (plan["country"], plan["itu_region"], plan["origin"]) == ("CH", 1, "regions")
+    assert "Switzerland (CH)" in plan["now"] and not plan["after_restart"]
 
 
 def test_cli(tmp_path, example_config_path):

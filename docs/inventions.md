@@ -82,10 +82,11 @@ python3 -m sdrdsp invent live-list                                 # what each o
 The frequencies in this page are those of Europe. An experiment reads the
 country where the box listens and uses the ones there: the first entry of
 `regions:` in the stations file, or else the country the position of the box is
-in, or else the country of `licence:`. `--country US` sets it by hand, and
-`--freq` or `--span` always wins. Without a country, and in the rest of ITU
-Region 1, nothing changes. The dashboard goes by `regions:` and `licence:`
-alone and passes the country on, so its menu, the TX guard and the radio agree.
+in, or else the country of `licence:`
+([regions.md](regions.md#whose-frequencies-count)). `--country US` sets it by
+hand, and `--freq` or `--span` always wins. Without a country, and in the rest of
+ITU Region 1, nothing changes. The dashboard has the same rule and passes the
+country on, so its menu, the TX guard and the radio agree.
 
 | Experiment | Europe | Elsewhere |
 | --- | --- | --- |
@@ -1201,13 +1202,14 @@ countries of Europe and around it.
 Germany, Spain and France have no register that names stations. Write the
 transmitters that you know into [your own list](rf-map.md#your-own-list).
 
-With a position in the United States, Canada or Mexico, codes and programme
+In the United States, Canada and Mexico, codes and programme
 types are read by the North American rules (NRSC-4): there the first digit
 names the country, and the code of an American or a Canadian station follows
 from its call sign.
 
-**The band.** The position also tells which band to search. `--set country=JP`
-says it without a position.
+**The band.** The country [whose frequencies
+count](regions.md#whose-frequencies-count) tells which band to search.
+`--set country=JP` says it by hand.
 
 | Where | FM band | Source |
 | --- | --- | --- |

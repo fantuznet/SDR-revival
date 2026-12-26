@@ -12,10 +12,12 @@ stands in (docs/transmit.md), never this list.
                                # class: HB3 for the band advice (docs/propagation.md)
 
 The built-in band plan is that of ITU Region 1 (Europe, Africa, the Middle
-East, northern Asia). The first region named, or else the licence country,
-decides which plan the receive side uses: in the Americas itu2.yaml comes
+East, northern Asia). The first region named, else the country the box stands
+in, else that of the licence decides which plan the receive side uses (plan();
+sdrdsp's site.listening() has the same rule): in the Americas itu2.yaml comes
 first, in the rest of Asia and Oceania itu3.yaml (2 m up to 148 MHz, APRS on
-144.390 MHz, no PMR446...), and the regions named are laid on top.
+144.390 MHz, no PMR446...), and the regions named are laid on top. A running
+sdrbox keeps the country of its start when the position changes.
 
 Built-in regions live in sdrbox/regions/<code>.yaml. Add or override one
 with a file of the same shape in /etc/sdrbox/regions/ (or the folder in
@@ -28,7 +30,8 @@ $SDRBOX_REGIONS_DIR), e.g. be.yaml with `code: BE`.
 from __future__ import annotations
 
 import os
-from dataclasses import dataclass, field
+import threading
+from dataclasses import dataclass, field, replace
 from functools import lru_cache
 from pathlib import Path
 from typing import Any
@@ -49,6 +52,7 @@ DEEMPHASIS = (50, 75)  # microseconds; the first wherever no file says otherwise
 NEAR_KM = 50.0
 MOST_NEAR = 3
 WHERE_TIMEOUT_S = 30.0
+MOST_PLACES = 64  # positions whose country is remembered
 
 
 @dataclass(frozen=True)
@@ -241,6 +245,61 @@ def licence(config: Config) -> dict[str, str] | None:
     return out
 
 
+Place = tuple[float, float]
+_countries: dict[Place, tuple[str | None, str]] = {}  # place -> its country, or why not known
+_asking = threading.Lock()
+
+
+def _ask(place: Place) -> str | None:
+    """Whose frequencies count at a place: the country it is in, at sea the nearest within
+    300 km. sdrdsp has the outlines, so this starts a process and asks nothing on the
+    internet. PanelError when it does not answer."""
+    from .invent import PanelError, sdrdsp_json
+
+    argv = ["country", "--where", f"--lat={place[0]}", f"--lon={place[1]}"]
+    try:
+        code = sdrdsp_json(argv, timeout=WHERE_TIMEOUT_S)["where"]["listening"]
+    except (KeyError, TypeError):
+        raise PanelError("sdrdsp gave an answer without a country") from None
+    return code if code in callprefixes.KNOWN else None
+
+
+def country_at(place: Place) -> tuple[str | None, str]:
+    """(the country whose frequencies count there, why it could not be found out).
+
+    Asked once: a failure stays as well, so that a running box does not change its
+    country because sdrdsp answers later.
+    """
+    from .invent import PanelError
+
+    if (found := _countries.get(place)) is None:
+        with _asking:
+            if (found := _countries.get(place)) is None:
+                try:
+                    found = _ask(place), ""
+                except (PanelError, OSError) as exc:
+                    found = None, str(exc)
+                while len(_countries) >= MOST_PLACES:
+                    del _countries[next(iter(_countries))]
+                _countries[place] = found
+    return found
+
+
+def _place(config: Config, moved: bool = False) -> Place | None:
+    """Where the box stood when this sdrbox started (Config.started_at); moved, or with a
+    config that no sdrbox runs on: where it stands now."""
+    from .commands import location_of
+
+    kept = getattr(config, "started_at", ())
+    return kept[0] if kept and not moved else location_of(config.sections)
+
+
+def settled(config: Config, before: Config | None = None) -> Config:
+    """The config for a running sdrbox: its position may change, the country that this makes
+    counts from the next start. before: the config that it replaces."""
+    return replace(config, started_at=(_place(before or config),))
+
+
 @dataclass(frozen=True)
 class Plan:
     """Which country's band plan the receive side uses, and the regions that make it up."""
@@ -248,19 +307,70 @@ class Plan:
     country: str | None
     itu_region: int
     layers: tuple[Region, ...]
+    origin: str | None = None  # "regions", "position" or "licence": who said so
+    trouble: str = ""  # why nobody knows which country the position is in
 
 
-def plan(config: Config, dirs: list[Path] | None = None) -> Plan:
-    """The first active region decides, or without any the licence country."""
+def plan(config: Config, dirs: list[Path] | None = None, moved: bool = False) -> Plan:
+    """Whose frequencies count: those of the first active region, which is the owner's
+    word; else of the country the box stands in; else of the licence's.
+
+    A whole region (ITU2) leaves the country open: then the position or the licence says
+    it, if it names one in that region. sdrdsp.site.listening() is the same rule for
+    sdrdsp by hand. moved: as after the next start, with the position saved now.
+    """
     on = active(config, dirs)
     lic = config.sections.get("licence")
-    country = country_code(lic.get("country")) if isinstance(lic, dict) else ""
+    own = country_code(lic.get("country")) if isinstance(lic, dict) else ""
+    country, origin, trouble = None, None, ""
     if on and on[0].code in callprefixes.KNOWN:
-        country = on[0].code
-    itu = (on[0].itu_region if on else callprefixes.itu_region(country)) or 1
+        country, origin = on[0].code, "regions"
+    else:
+        there = None
+        if place := _place(config, moved):
+            there, trouble = country_at(place)
+        within = on[0].itu_region if on else None
+        for code, who in ((own, "licence"), (there, "position")):  # the last one wins
+            if code and within in (None, callprefixes.itu_region(code)):
+                country, origin = code, who
+        origin = "regions" if on else origin
+    itu = (on[0].itu_region if on else callprefixes.itu_region(country or "")) or 1
     base = known(dirs).get(f"ITU{itu}") if itu != 1 else None
     layers = [base] if base is not None and base not in on else []
-    return Plan(country or None, itu, (*layers, *on))
+    return Plan(country, itu, (*layers, *on), origin, trouble)
+
+
+def _whose(p: Plan) -> str:
+    if p.country:
+        return f"{callprefixes.NAMES.get(p.country, p.country)} ({p.country})"
+    return f"ITU Region {p.itu_region}" + (" (Europe, Africa)" if p.itu_region == 1 else "")
+
+
+def said(config: Any) -> dict[str, str]:
+    """Whose frequencies count, for the dashboard: `now` with who says so, and
+    `after_restart` when the position saved meanwhile makes it another country."""
+    out = {"now": "", "after_restart": ""}
+    try:
+        now, then = plan(config), plan(config, moved=True)
+    except (AttributeError, ConfigError):  # no config, or `sdrbox check` says what is wrong
+        return out
+    why = {
+        "regions": "`regions:` in the stations file says so",
+        "position": "the position is there",
+        "licence": "the licence is from there",
+        None: "nothing in the settings names a country",
+    }
+    out["now"] = f"Receiving on the frequencies of {_whose(now)}: {why[now.origin]}."
+    if now.trouble:
+        out["now"] += f" The country of the position is not known: {now.trouble}."
+    if (then.country, then.itu_region) != (now.country, now.itu_region):
+        out["after_restart"] = (
+            f"The receivers stay on the frequencies of {_whose(now)} until sdrbox restarts. "
+            f"Then those of {_whose(then)} count."
+        )
+    elif then.trouble and then.trouble != now.trouble:
+        out["after_restart"] = f"The country of the new position is not known: {then.trouble}."
+    return out
 
 
 def profiles(config: Config, dirs: list[Path] | None = None) -> dict[str, dict[str, Any] | None]:
@@ -550,19 +660,27 @@ def describe(r: Region) -> str:
 class RegionsExtension(Extension):
     name = "regions"
 
-    def __init__(self, config: Config):
+    def __init__(self, config: Config, manager: Any = None):
+        self.manager = manager
         self.config = config
         self.regions = active(config)
         self.lic = licence(config)
-        self.plan = plan(config)
+        plan(config)  # a mistake in the files is said at the start
 
     def routes(self, app) -> None:
         @app.get("/api/regions")
         def get_regions():
+            config = getattr(self.manager, "config", None) or self.config
+            p = plan(config)
             return {
-                "active": [r.view() for r in self.regions],
-                "licence": self.lic,
-                "plan": {"country": self.plan.country, "itu_region": self.plan.itu_region},
+                "active": [r.view() for r in active(config)],
+                "licence": licence(config),
+                "plan": {
+                    "country": p.country,
+                    "itu_region": p.itu_region,
+                    "origin": p.origin,
+                    **said(config),
+                },
                 "known": sorted(known()),
             }
 
@@ -571,9 +689,9 @@ class RegionsExtension(Extension):
 
 
 def make_extension(args, config: Config, manager) -> RegionsExtension | None:
-    if "regions" not in config.sections and "licence" not in config.sections:
+    if not {"regions", "licence", "location"} & config.sections.keys():
         return None
-    return RegionsExtension(config)
+    return RegionsExtension(config, manager)
 
 
 def cmd_regions(args, out) -> int:
@@ -584,6 +702,7 @@ def cmd_regions(args, out) -> int:
     except ConfigError as exc:
         out.write(f"error: {exc}\n")
         return 2
+    conf = None
     try:
         conf = cfg.load(args.config)
         on = [r.code for r in active(conf)]
@@ -599,6 +718,8 @@ def cmd_regions(args, out) -> int:
         out.write("* active in the stations file (regions: [...])\n")
         if lic:
             out.write(f"Licence: {lic.get('callsign', '')} {lic['country']}".rstrip() + "\n")
+        if conf is not None and (now := said(conf)["now"]):
+            out.write(now + "\n")
         return 0
     missing = [c for c in args.codes if c.upper() not in all_regions]
     if missing:

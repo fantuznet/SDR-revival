@@ -3,7 +3,6 @@
 import ast
 import sys
 import time
-from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -142,20 +141,17 @@ def test_the_band_follows_the_country(box):
         fmstations._centre("80M", config)
 
 
-def test_a_box_without_a_position_tells_the_finder_its_country(box, tmp_path, monkeypatch):
+def test_the_finder_is_told_whose_band_it_is(box, places):
+    """Alone it would read the settings as they are now, and take the position's country."""
     config = box.manager.config
     config.sections.pop("regions", None)
+    config.sections["location"] = {"lat": 46.5, "lon": 7.0}
+    assert fmstations._told(config) is None  # nobody knows
     config.sections["licence"] = {"country": "JP"}
-    config.sections.pop("location", None)
-    config = box.manager.config = replace(config, source=None)
-    monkeypatch.setenv("SDRBOX_LOCATION_FILE", str(tmp_path / "none.yaml"))
-    assert fmstations._told(config, "JP") == {"country": "JP"}
+    assert fmstations._told(config) == {"country": "JP"}
     ok = box.post("/api/fm/listen", json={"device": "hackrf", "freq": "81M"})
     assert ok.status_code == 200, ok.text
     assert box.manager.quick[NAME].extra["set"] == {"country": "JP"}
-    # The position says it more exactly.
-    config.sections["location"] = {"lat": 46.5, "lon": 7.0}
-    assert fmstations._told(config, "JP") is None
 
 
 def test_the_bands_are_those_of_sdrdsp():

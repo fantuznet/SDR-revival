@@ -397,6 +397,22 @@ def test_aprs_that_stays_on_the_old_frequency_is_told(tmp_path):
     assert cfg.load(path).stations["aprs"].freq == 144_390_000
 
 
+def test_decoders_are_tuned_where_the_position_is(tmp_path, monkeypatch, places):
+    """The country is that of the saved position, not of the licence (regions.plan)."""
+    own = tmp_path / "location.yaml"
+    own.write_text("lat: 35.68\nlon: 139.69\n")
+    monkeypatch.setenv("SDRBOX_LOCATION_FILE", str(own))
+    places[35.68, 139.69] = "JP"
+    path = tmp_path / "stations.yaml"
+    setup(path, [MAST, NESDR, THIRD], callsign="HB9XYZ", country="CH")
+    assert cfg.load(path).stations["aprs"].freq == 144_800_000  # a call that sits in CH: [CH]
+    path.unlink()
+    monkeypatch.setattr(regions, "near", lambda *_at: [("ITU3", "Japan, where the position is")])
+    setup(path, [MAST, NESDR, THIRD], callsign="HB9XYZ")
+    assert cfg.load(path).sections["regions"] == ["ITU3"]
+    assert cfg.load(path).stations["aprs"].freq == 144_660_000
+
+
 HERE = "location: {lat: 47.56, lon: 7.59}\n"
 BASEL = [("CH", "Switzerland, where the position is"), ("DE", "Germany, 2 km away")]
 

@@ -1,0 +1,28 @@
+# Whose frequencies count for receiving (docs/regions.md). sdrdsp by hand and the dashboard
+# have the same rule in two places, because neither package imports the other:
+# tests/test_localbands.py (sdrdsp/site.py) and sdrbox/tests/test_region_place.py
+# (sdrbox/regions.py) both read this. `there`: what the outlines say of the position.
+- {file: "", want: null}
+- {file: "licence: {country: CH}", want: CH}
+- {file: "licence: {country: NO}", want: "NO"}    # YAML reads a bare NO as false
+- {file: "regions: US", want: US}
+- {file: "regions: [US, FR]\nlicence: {country: CH}", want: US}
+# A whole region: a country in it says more, first that of the position.
+- {file: "regions: [ITU2]", want: ITU2}
+- {file: "regions: [ITU2]\nlicence: {country: CH}", want: ITU2}
+- {file: "regions: [ITU2]\nlicence: {country: AR}", want: AR}
+- {file: "location: {lat: 35.68, lon: 139.69}\nregions: [ITU3]\nlicence: {country: CH}", there: JP, want: JP}
+- {file: "location: {lat: 35.68, lon: 139.69}\nregions: [ITU3]\nlicence: {country: KR}", there: JP, want: JP}
+- {file: "location: {lat: 46.95, lon: 7.45}\nregions: [ITU3]\nlicence: {country: KR}", there: CH, want: KR}
+- {file: "location: {lat: 46.95, lon: 7.45}\nregions: [ITU2]", there: CH, want: ITU2}
+# Tokyo and Bern: the place counts for listening, not the licence. What the owner wrote wins.
+- {file: "location: {lat: 35.68, lon: 139.69}", there: JP, want: JP}
+- {file: "location: {lat: 35.68, lon: 139.69}\nlicence: {country: CH}", there: JP, want: JP}
+- {file: "location: {lat: 46.95, lon: 7.45}\nlicence: {country: DE}", there: CH, want: CH}
+- {file: "location: {lat: 35.68, lon: 139.69}\nregions: [CH]", there: JP, want: CH}
+# At sea the nearest country, up to 300 km away: off Genoa, and in the middle of the Atlantic.
+- {file: "location: {lat: 43.9, lon: 8.9}\nlicence: {country: CH}", there: IT, want: IT}
+- {file: "location: {lat: 30, lon: -40}\nlicence: {country: CH}", there: null, want: CH}
+# Tenerife, which ISO 3166 counts to Spain, and McMurdo, where no country's bands count.
+- {file: "location: {lat: 28.47, lon: -16.25}\nlicence: {country: CH}", there: ES, want: ES}
+- {file: "location: {lat: -77.85, lon: 166.67}\nlicence: {country: US}", there: null, want: US}
