@@ -299,7 +299,8 @@ and bladeRF their TX stages and the TX page's caps.
 - **Tune now**: a quick tune or full sweep at a frequency, with a chart of
   noise floor and SNR per step (red: overload or intermodulation). A radio
   in use is only tuned with *pause the station*: the station stops for the
-  run and starts again with the new setting.
+  run and starts again with the new setting. A
+  [planned run or a booking](radio-plan.md#borrow-and-give-back) is never paused.
 - **Calibrate now** (bladeRF 1): removes the radio's DC offset at the frequency
   in the same row, with the band's pinned or tuned gain. The dashboard
   reserves the radio while calibrating. *Pause the station* can temporarily

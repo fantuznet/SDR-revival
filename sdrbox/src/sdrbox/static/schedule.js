@@ -38,7 +38,7 @@
       (s.runs.length ? "" : "<div>Nothing scheduled in the next 24 h.</div>"));
     sdrbox.patch($("sch-table"), !s.runs.length ? "" : "<tr><th>When</th><th>Run</th><th>State</th></tr>" + s.runs.map((r) => `<tr>
       <td class="small">${day(r.start)} ${t(r.start)}–${t(r.end)}</td>
-      <td><b>${esc(r.station)}</b> <span class="muted small">${esc(r.device)}</span>
+      <td><b>${esc(r.booking ? `booked${r.note ? `: ${r.note}` : ""}` : r.station)}</b> <span class="muted small">${esc(r.device)}</span>
         ${r.satellite ? `<br><span class="small">${esc(r.satellite)} · max ${esc(r.max_elevation)}°</span>` : ""}</td>
       <td class="small"><span class="dot ${r.status === "running" ? "ok" : r.status === "skipped" ? "warn" : ""}" style="display:inline-block"></span>
         ${esc(r.status)}${r.reason ? `<br><span class="muted">${esc(r.reason)}</span>` : ""}</td></tr>`).join(""));

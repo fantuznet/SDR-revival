@@ -185,8 +185,11 @@ class Measurer:
                 and biastee.controllable(driver, dev, r.spec, getattr(self.manager, "config", None))
             )
             # A station can pause for a reading; another tool's lease cannot.
-            takeable = bool(stations and not why)
-            if busy and not why:
+            kept = self.manager.kept(name)
+            takeable = bool(stations and not why and not kept)
+            if kept and not why:  # a recording is not cut in two for a reading
+                why = f"it {kept}, wait for that"
+            elif busy and not why:
                 why = f"busy with {busy}" + ("" if takeable else ": wait for it")
             out.append(
                 {
@@ -353,7 +356,7 @@ class Measurer:
                 self.manager.leases.release(key, OWNER, lease)
             for name in stopped:
                 try:
-                    self.manager.start_station(name)
+                    self.manager.put_back(name, "a noise measurement")
                 except Exception as exc:  # said in the answer; the station panel shows it too
                     point.setdefault("restart_errors", []).append(f"{name}: {exc}")
         point.update(_result(code, out))

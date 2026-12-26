@@ -43,7 +43,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-from . import __version__, oscompat
+from . import __version__, origin, oscompat
 from .paths import native
 from .units import format_hz
 
@@ -495,9 +495,10 @@ class Reporter:
 
 def add_routes(app: Any, reporter: Reporter, grant: Grant) -> None:
     from fastapi import HTTPException, Query, Request
+    from fastapi.responses import JSONResponse
 
     from .leases import DeviceBusy
-    from .manager import StationError
+    from .manager import RadioKept, StationError
 
     def may(request: Request, what: str) -> bool:
         # Whoever got this far holds the dashboard's login or a key (web.py says
@@ -545,7 +546,7 @@ def add_routes(app: Any, reporter: Reporter, grant: Grant) -> None:
         except TimeoutError as exc:
             raise HTTPException(503, str(exc)) from None
 
-    def act(name: str, verb: str, request: Request):
+    def act(name: str, verb: str, request: Request, radio: str = ""):
         if verb not in ("start", "stop"):
             raise HTTPException(404, "start or stop")
         if not may(request, "look"):
@@ -557,11 +558,15 @@ def add_routes(app: Any, reporter: Reporter, grant: Grant) -> None:
                 "allow it there with `sudo sdrbox fleet share --control`",
             )
         manager = reporter.manager
+        if radio in origin.CHOICES:  # what the person over there answered
+            origin.current().radio = radio
         try:
             if verb == "start":
                 manager.start_station(name, manual=True)
             else:
                 manager.stop_station(name)
+        except RadioKept as kept:
+            return JSONResponse({"detail": kept.text, "kept": kept.info}, status_code=409)
         except StationError as exc:
             raise HTTPException(404 if "unknown" in str(exc) else 409, str(exc)) from None
         except DeviceBusy as exc:

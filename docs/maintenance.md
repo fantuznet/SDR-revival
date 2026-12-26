@@ -144,8 +144,8 @@ Recovery also skips the following jobs and radios.
   until a station is started on it;
 - a program that is not installed (the job says which: `sdrbox extras`);
 - one-shot jobs such as timed recordings;
-- a radio a schedule is using at the moment (the schedule tries again on
-  its own, see below).
+- a radio that a schedule or a [booking](radio-plan.md) is using at the moment
+  (a schedule tries again on its own, see below).
 
 While a station waits, the health check shows a WARN line `recovery` with
 the number of tries and the last error, so alerts at `level: WARN` report
@@ -234,8 +234,8 @@ once a minute).
 Limits that keep a chatty decoder from flooding anything: at most 50 rules,
 30 alert messages an hour from rules in all (more are counted as dropped),
 20 alerts waiting to be sent, 16 station starts waiting, and a rule's
-`start` never takes a radio a schedule is using, nor (without `preempt`) a
-radio someone started a station on. Stations only receive: no rule can
+`start` never takes a radio a schedule or a booking is using, nor (without
+`preempt`) a radio someone started a station on. Stations only receive: no rule can
 make the box transmit. A bad rule is refused when the stations file is
 loaded, like any other mistake in it (`sdrbox check`).
 
@@ -245,7 +245,9 @@ rule and one for all of them, and the recent automation events.
 
 ## Schedules on a box left alone
 
-Two things made long unattended runs go wrong, both fixed:
+Which run gets a radio that two of them want, and what happens to the station that had it:
+[Who gets which radio](radio-plan.md). Three things made long unattended runs go wrong, all
+fixed:
 
 - **Orbital elements.** They were fetched once when sdrbox started and kept
   until it restarted, so after weeks a satellite pass started minutes off.
@@ -258,6 +260,9 @@ Two things made long unattended runs go wrong, both fixed:
   time, the run was marked failed and lost. It is now tried again every
   30 seconds until its window ends (the Schedule panel shows "retrying" and
   why; the health check WARNs `schedule`), and only marked failed then.
+- **A run whose program broke off.** It counted as done although it had stopped
+  recording. It is now started again every 30 seconds while its window is open, at
+  most 20 times, and a run that somebody ended is called "cut short" with the reason.
 
 ## Transmitting unattended
 

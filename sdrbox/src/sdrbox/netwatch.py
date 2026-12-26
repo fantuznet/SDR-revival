@@ -42,7 +42,7 @@ from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 from typing import Any
 
-from . import capabilities, dmr_heard, monitors, nethistory, netplan, networks, tetra
+from . import capabilities, dmr_heard, monitors, nethistory, netplan, networks, origin, tetra
 from .config import Station
 from .extensions import Extension
 from .leases import DeviceBusy
@@ -122,6 +122,7 @@ class Watch:
     planned: float = 0.0
     left: dict[str, str] = field(default_factory=dict)  # radio -> why it is not with us
     gone: set[str] = field(default_factory=set)  # refused or taken away: not asked again
+    later: set[str] = field(default_factory=set)  # of `gone`: joins when a planned run ends
 
 
 class Coordinator:
@@ -234,7 +235,7 @@ class Coordinator:
             self.waiting = set()
             self.watch = Watch(asked, chosen, seconds, self.clock(), follow is not False)
             self._apply(plan)
-            if not self.watch.plan or not self.watch.plan.looks:
+            if not (self.watch.plan and self.watch.plan.looks) and not self.watch.later:
                 reasons = "; ".join(f"{n}: {why}" for n, why in self.watch.left.items())
                 self.watch = None
                 raise NotNow(f"no radio started. {reasons}")
@@ -270,9 +271,10 @@ class Coordinator:
 
     def _apply(self, plan: netplan.Plan) -> None:
         """Start or restart the jobs whose part changed. A refused radio leaves the watch."""
-        from .manager import StationError
+        from .manager import RadioKept, StationError
 
         watch = self.watch
+        watch.later = set()
         looks = {}
         for name, mine in plan.looks.items():
             if not mine:
@@ -284,7 +286,13 @@ class Coordinator:
                 job = self.manager.supervisor.get(st.name)
                 same = self.manager.quick.get(st.name) == st and job is not None
                 if not (same and job.state in LIVE):
-                    self.manager.start_quick(st)
+                    self._start_job(st)
+            except RadioKept as kept:
+                watch.left[name] = str(kept)
+                watch.gone.add(name)
+                if kept.info["later"]:
+                    watch.later.add(name)
+                continue
             except (StationError, DeviceBusy, ValueError) as exc:
                 watch.left[name] = str(exc)
                 watch.gone.add(name)
@@ -293,6 +301,16 @@ class Coordinator:
             watch.left.pop(name, None)
         watch.plan = netplan.Plan(looks, plan.missed)
         watch.planned = self.clock()
+
+    def _start_job(self, st: Station) -> None:
+        """A radio with a planned run joins when that is over (docs/radio-plan.md): a
+        recording is not worth less than a look at the networks."""
+        run, who = self.manager.planned(st.device), origin.current()
+        if run is None or run.station == st.name or who.radio == "take":
+            self.manager.start_quick(st)
+            return
+        with origin.by(who.kind or "program", who.name, where=who.where, radio="after"):
+            self.manager.start_quick(st)
 
     # -- while it runs --------------------------------------------------------------------
 

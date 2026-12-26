@@ -12,8 +12,8 @@ sdrbox checkup --last                  # the last result again, nothing is measu
 
 It only receives, and it never starts by itself. In the panel, a radio whose station runs can be
 used too: with your yes the station pauses and goes on afterwards. A planned run, such as a satellite
-pass, is never interrupted. On the command line, stop the station first. The last 200 results are
-kept in `checkups.json` in the data folder.
+pass, is never interrupted, and one that begins during a check gets the radio. On the command line,
+stop the station first. The last 200 results are kept in `checkups.json` in the data folder.
 
 **The first check says little, the second says a lot.** Change one thing, such as a cable, a power
 supply or the place of the antenna, and check again: the box sets both results side by side.

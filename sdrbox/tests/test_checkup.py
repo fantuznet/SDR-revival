@@ -3,6 +3,7 @@
 import argparse
 import io
 import json
+import sys
 import threading
 import time
 from types import SimpleNamespace
@@ -11,11 +12,17 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from sdrbox.checkup import Checkup, CheckupError, Results, advise, changes, read_row
+from sdrbox.commands import Settings
 from sdrbox.config import DeviceSpec
-from sdrbox.inventory import Device
+from sdrbox.inventory import DEMO_DEVICES, Device, SimulatedBackend
 from sdrbox.leases import LeaseManager
+from sdrbox.manager import Manager
+from sdrbox.supervisor import Supervisor
+from test_radioplan import BASE as PLANNED
+from test_radioplan import MORNING, T0, Clock, on, planner
 
-from sdrbox import checkup
+from sdrbox import checkup, origin
+from sdrbox import config as cfg
 
 CSRF = {"X-SDRBox": "1"}
 COMB_NO = {"reference": 10e6, "looked_at": [1.08e9, 1.1e9], "found": [], "ppm": None,
@@ -183,7 +190,9 @@ def make(tmp_path, monkeypatch=None, runner=None, *, busy=(), demo=False, bias=F
 
     manager = SimpleNamespace(
         log=log, resolved=resolved, stop_station=stop,
-        start_station=lambda name: log.append(("start", name)),
+        kept=lambda name: None,
+        planned=lambda name: None,
+        put_back=lambda name, by: log.append(("start", name)),
         settings=SimpleNamespace(demo=demo, data_dir=tmp_path),
         config=SimpleNamespace(
             stations_for=lambda name: [SimpleNamespace(name="aircraft", freq=1090e6, extra={}, settings={})], devices={}, stations={"aircraft": 1}
@@ -247,16 +256,82 @@ def test_a_busy_radio_is_only_taken_when_asked_and_goes_on(tmp_path):
     assert box.log == [("stop", "aircraft"), ("run", "station check-up"), ("start", "aircraft")]
 
 
-def test_what_could_not_go_on_as_it_was_is_not_paused(tmp_path):
+def test_what_was_started_by_hand_only_is_not_paused(tmp_path):
     box = make(tmp_path, busy=["rtl"])
-    box.m.scheduler = SimpleNamespace(active={"rtl": SimpleNamespace(schedule="meteor")})
-    r = run(box, take_over=True)
-    assert r.status_code == 409 and "a planned run is on: meteor" in r.json()["detail"]
-    box.m.scheduler.active.clear()
     box.m.config.stations = {}  # started by hand, not in the stations file
     r = run(box, take_over=True)
     assert r.status_code == 409 and "busy with aircraft: stop it first" in r.json()["detail"]
     assert box.log == []
+
+
+# With the real manager and its schedule: who has the radio during and after a check.
+
+
+@pytest.fixture
+def real(tmp_path):
+    """A box with the station "watch" on its radio, and a check that listens until `go`."""
+    m = Manager(
+        cfg.parse(PLANNED), SimulatedBackend(DEMO_DEVICES), Settings(demo=True),
+        supervisor=Supervisor(LeaseManager(), backoff=(0.05,)),
+    )  # fmt: skip
+    m.autostart()
+    clock = Clock(T0)
+    listens, go = threading.Event(), threading.Event()
+
+    def slow(argv, timeout):
+        listens.set()
+        go.wait(10)
+        return 0, json.dumps(measured())
+
+    ext = Checkup(m, Results(tmp_path / "checkups.json"), tmp_path, runner=slow)
+    ext.attach(m)
+
+    def begin():
+        ext.begin({"device": "rtl", "freq": 1090e6, "take_over": True})
+        assert listens.wait(10) and on(m) is None
+
+    def end():
+        go.set()
+        ext._thread.join(15)
+        assert not ext._thread.is_alive()
+
+    yield SimpleNamespace(m=m, ext=ext, clock=clock, begin=begin, end=end)
+    go.set()
+    m.shutdown()
+
+
+def test_the_station_is_back_after_a_check(real):
+    planner(real.m, real.clock)
+    real.begin()
+    real.end()
+    assert on(real.m) == "watch" and real.ext.problem == ""
+    assert real.m.started_by["watch"].kind == "boot"  # it only came back
+    assert len(real.ext.results.all()) == 1
+
+
+def test_a_run_that_begins_during_a_check_gets_the_radio_and_gives_it_back(real):
+    p = planner(real.m, real.clock, MORNING)  # pagers from 07:00 to 07:30
+    real.begin()
+    p.scheduler.tick(real.clock.advance(minutes=60))
+    assert on(real.m) == "pagers"
+    real.end()
+    assert on(real.m) == "pagers" and "station pagers started" in real.ext.problem
+    assert real.ext.results.all() == []
+    with pytest.raises(CheckupError, match="it runs the schedule morning until 07:30"):
+        real.ext.begin({"device": "rtl", "freq": 1090e6, "take_over": True})
+    p.scheduler.tick(real.clock.advance(minutes=30))
+    assert on(real.m) == "watch"
+
+
+@pytest.mark.parametrize("what", ["start", "free"])
+def test_what_a_person_does_meanwhile_stays(real, what):
+    planner(real.m, real.clock)
+    real.begin()
+    with origin.by("person"):
+        real.m.start_station("aprs") if what == "start" else real.m.free_device("rtl")
+    real.end()
+    assert on(real.m) == ("aprs" if what == "start" else None)
+    assert real.ext.results.all() == []
 
 
 def test_a_station_goes_on_when_the_measurement_failed(tmp_path):
@@ -323,8 +398,6 @@ def test_one_at_a_time_and_cancel(tmp_path):
 
 
 def test_cancel_ends_the_program(tmp_path):
-    import sys
-
     box = make(tmp_path)
     got = []
     argv = [sys.executable, "-c", "import time; time.sleep(60)"]
@@ -340,7 +413,9 @@ def test_cancel_ends_the_program(tmp_path):
         box.ext._run(argv, 60)
 
 
-def test_the_demo_measures_a_made_up_radio(tmp_path):
+def test_the_demo_measures_a_made_up_radio(tmp_path, monkeypatch):
+    # sdrdsp runs with the interpreter of the tests, which has numpy.
+    monkeypatch.setenv("SDRBOX_SDRDSP_PYTHON", sys.executable)
     box = make(tmp_path, demo=True)
     box.ext.runner = box.ext._run
     assert run(box).status_code == 200
