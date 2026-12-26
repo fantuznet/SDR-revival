@@ -22,7 +22,7 @@ the demo website is this page fed a recording of
 | Tab | Address | Panels |
 | --- | --- | --- |
 | **Overview** | `/` | Receivers (each radio's card and menu), Stations, Health, Decoded (newest decodes), [GNSS-SDR](gps.md#one-run-from-overview), Schedule, Automation ([recovery, rules, alerts](maintenance.md#recovery-stations-come-back-by-themselves)), OpenWebRX+ bridge |
-| **Decoders** | `/decode` | Message log, Pagers, [TETRA networks](tetra.md#dashboard), [DMR networks](dmr.md#dashboard), [Networks across radios](network-watch.md), Sensors |
+| **Decoders** | `/decode` | Message log, Pagers, [TETRA networks](tetra.md#dashboard), [DMR networks](dmr.md#dashboard), [Networks across radios](network-watch.md), [Satellite pictures](#satellite-pictures-panel), Sensors |
 | **Tracking** | `/track` | ADS-B receivers, GPS, TDOA (direction finding and hunting), Gadgets (signal hunter, bestiary), Tracks (senders over time and their links), Fox hunt ([tracks.md](tracks.md)), [GPS interference](#gps-interference-panel) |
 | **Spectrum & RF** | `/spectrum` | Live spectrum, RF map, Antenna survey, [3D reception map](reception-3d.md), [FM stations](#fm-stations-panel), Gain & sensitivity, Calibration, [Clock reference](clock-reference.md) |
 | **Ham radio** | `/ham` | Ham info (space weather, bands), WSPR and APRS, Callsign log |
@@ -639,6 +639,15 @@ card per network with its cells or sites, control and traffic channels, who hear
 each one, and which announced channels no radio covers yet. How the radios are
 divided, the bands, the commands and the limits:
 [network-watch.md](network-watch.md).
+
+## Satellite pictures panel
+
+The **Satellite pictures** panel (Decoders page) lists the weather satellite passes
+that were recorded and decoded afterwards, with the highest elevation, the frames
+SatDump recovered and the result. **Show** opens a pass; the menu above the picture
+holds all of its pictures, and a click on it opens the full size. **Decode again**
+repeats a pass that gave no picture. What is needed, the settings and the files:
+[satellite-pictures.md](satellite-pictures.md).
 
 ## FM stations panel
 
@@ -1306,6 +1315,7 @@ pages open in a LAN browser cannot drive the dashboard.
 | `POST /api/invent/{name}/demo` / `run` | an invention's demo `{"seed": 1}`, or a run on a data-folder file `{"path": ..., "set": {...}}` |
 | `GET /api/pagers`, `GET /api/pagers/files` | latest POCSAG pages, most-paged RICs, radios that can listen; recordings to decode ([Pagers panel](#pagers-panel)) |
 | `POST /api/pagers/start` / `decode` / `demo` | listen on a radio `{"device", "freq", "modes"}`, decode a data-folder recording `{"path", "freq", "baud", "decoders"}`, the self-test |
+| `GET /api/satpictures`, `GET /api/satpictures/{id}/{number}`, `POST /api/satpictures/{id}/decode` | decoded satellite passes and what is being decoded now; one picture (PNG); decode a pass again ([Satellite pictures panel](#satellite-pictures-panel)) |
 | `GET /api/adsb/compare`, `POST /api/adsb/compare/reset` | ADS-B receivers compared, state of the merged readsb and the map, ports; start the comparison again ([ADS-B receivers panel](#ads-b-receivers-panel)) |
 | `POST /api/hamwx/downlinks/{norad}` | [SatNOGS downlinks](ham-info.md#satellite-downlinks) for a satellite on the current pass list |
 | `GET /api/hamwx` | space weather, band outlook, sun, passes and box statistics ([Ham info panel](#ham-info-panel)) |

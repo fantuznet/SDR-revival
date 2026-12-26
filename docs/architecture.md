@@ -31,7 +31,7 @@ watches health, and shows it all in one dashboard.
 | Pagers, misc | multimon-ng (fed the same way) |
 | Ships (AIS) | AIS-catcher ([ais-acars.md](ais-acars.md)) |
 | Aircraft messages (ACARS) | acarsdec with libacars |
-| Satellites | SatDump (on recordings sdrbox schedules per pass) |
+| Satellites | SatDump (sdrbox records each pass and runs it afterwards) |
 | Raw capture | `scripts/record-iq.sh` (SigMF) |
 | Own receive chains, many channels per radio, slices of IQ | `sdrdsp` (GNU Radio, this repository) |
 | Exploration, TX | SDR++, GNU Radio, PortaPack (device marked "free") |
@@ -129,6 +129,12 @@ flowchart LR
     the device meanwhile. The clock is injected, so tests step through
     time without waiting. API: `/api/schedule`,
     `/api/schedule/{name}/run-now`; CLI: `sdrbox schedule list`.
+    The manager's `run_finished` event tells the **satellite pictures**
+    (`satpictures.py`) that a pass is recorded. One worker thread reduces the
+    recording (`sdrdsp reduce`) and runs SatDump on it, both at the lowest
+    priority, and keeps `pass.json` and the pictures in
+    `SDR_DATA/satellites/`. API: `/api/satpictures`; CLI: `sdrbox satpictures`
+    ([satellite-pictures.md](satellite-pictures.md)).
 11. **Metrics** (`metrics.py`). Subscribes to `line` and `message` events,
     counts dropped-sample lines per station, follows the kernel log for USB
     errors, and adds health checks (new drops, USB errors, low disk) through

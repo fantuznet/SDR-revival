@@ -13,6 +13,34 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 ### Added
 
+- **Pictures from weather satellites by themselves.** After a recorded pass of
+  Meteor-M2-3 or M2-4 the box cuts the recording down to the satellite's channel, runs
+  SatDump on it at the lowest priority and shows the pictures and the number of frames
+  on the Decoders page. The full recording stays unless you ask for the small one
+  (`decode: {keep: reduced}`). By hand: `sdrbox satpictures decode`
+  ([docs/satellite-pictures.md](docs/satellite-pictures.md),
+  [#367](https://github.com/fantuznet/SDR-revival/issues/367)).
+- **`sdrdsp reduce`** cuts one channel out of a SigMF recording into a smaller one
+  ([docs/satellite-pictures.md](docs/satellite-pictures.md#by-hand)).
+- **Calling and emergency frequencies** for eight countries and the three ITU regions,
+  each with its source, in the panel **Rules where you stand** and in `sdrdsp country`.
+  Your own country file can name them too. The Transmit page warns before a single
+  transmission on an emergency frequency
+  ([docs/countries.md](docs/countries.md)).
+- **Miles and feet.** Distances and heights follow the country of the licence (miles in
+  the USA and Great Britain), `units: miles` or `units: km` in the stations file, or a
+  switch in the header for one browser. `sdrdsp country` and `sdrdsp beacons` take
+  `--units` ([docs/dashboard.md](docs/dashboard.md#kilometres-or-miles)).
+- **Maidenhead locator** in the GPS, GNSS-SDR and rules panels, in the location form and in
+  `sdrdsp country`. Commands that take a position from the stations file also take
+  `--locator`.
+- **ERP next to EIRP.** Where one country counts ERP and the other EIRP, the rules show
+  both: `1 W ERP (1.64 W EIRP)`.
+- **`one_rate: true` on an OpenWebRX+ station** gives all its bands the same sample rate.
+  An Airspy then does not stop for 6 seconds at a change between a narrow and a wide
+  band. Not yet run on a real Airspy
+  ([docs/openwebrx-devices.md](docs/openwebrx-devices.md#an-airspy-that-stops-for-6-seconds-between-bands),
+  [#115](https://github.com/fantuznet/SDR-revival/issues/115)).
 - **Transmitting abroad.** Limits now depend on the licence and on the country the
   box stands in, for Austria, France, Germany, Great Britain, Italy, Spain,
   Switzerland and the USA. Abroad only what the home licence and the visited country
@@ -264,6 +292,10 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 ### Changed
 
+- **Beacons stay off calling and emergency frequencies** of the country the box is in.
+  This is checked when a beacon is armed and before each transmission. It needs an sdrdsp
+  of the same version: with an older one every beacon is refused
+  ([docs/transmit.md](docs/transmit.md#repeat-it-a-beacon)).
 - **Transmit checks are stricter.** The callsign must fit the licence whose limits are
   used (HB3XYZ needs `licence = "CH-HB3"` in the TX band file), the Transmit page asks to
   arm again after the position changed, and a position that is saved but cannot be read
@@ -329,6 +361,10 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 ### Fixed
 
+- **A recording that was stopped early lost its description file** (`.sigmf-meta`), and
+  other programs could then not open it. A satellite pass that the scheduler ended a
+  second too soon was enough. `record-iq.sh` now writes it first.
+- **`sdrdsp country` without a saved position** stopped with a Python error.
 - **The GNU Radio transmit flowgraphs and gadgets** identify as a visitor abroad too.
 - **APRS on an Airspy, HackRF, bladeRF or edge node was far too loud for Dire Wolf.** A
   normal packet read 150 to 200 on its scale (about 50 is ideal), louder ones were clipped,
