@@ -817,3 +817,19 @@ def test_classify_acars():
     assert classify(msg, "acarsdec") == ("acars", "HB-JXA", "HELLO")
     assert classify(msg) == ("acars", "HB-JXA", "HELLO")
     assert classify({"label": "_d", "flight": "SWR12"}, "acarsdec") == ("acars", "SWR12", "SWR12")
+
+
+def test_a_deletion_that_had_to_give_up_leaves_the_store_working(tmp_path):
+    """`sdrbox messages` and the service may have the file open at the same time."""
+    store = Store(tmp_path / "m.db")
+    store.add("ism", {"n": 1}, received=1.0)
+    store._db.execute("PRAGMA busy_timeout = 20")
+    other = sqlite3.connect(store.path, isolation_level=None)
+    other.execute("BEGIN IMMEDIATE")
+    with pytest.raises(sqlite3.OperationalError, match="locked"):
+        store.purge(2.0)
+    other.execute("COMMIT")
+    other.close()
+    store.add("ism", {"n": 2}, received=3.0)
+    assert store.purge(2.0) == 1 and store.count() == 1
+    store.close()

@@ -5,6 +5,7 @@ import csv
 import io
 import json
 import math
+import random
 import shutil
 import sqlite3
 import threading
@@ -523,6 +524,55 @@ def test_the_other_boxes_have_a_share_and_the_loudest_loses_first(boxes):
     main_box.store_ext.purge(NOW + 60)
     assert sum(k["bytes"] for k in main_box.store.boxes().values()) <= 5000
     assert index_matches(main_box.store)
+
+
+def stored(n, data):
+    return {"time": NOW + n, "station": "s", "kind": "ism", "ident": None, "label": None,
+            "data": data}  # fmt: skip
+
+
+def test_the_limit_holds_on_the_disk_too(tmp_path):
+    """Long messages full of words are the dearest: each word goes into the search index."""
+    rnd, store, n = random.Random(1), Store(tmp_path / "m.db"), 0
+    store.box_bytes = limit = 3_000_000
+    for _ in range(40):
+        words = [" ".join(f"{rnd.getrandbits(24):x}" for _ in range(1000)) for _ in range(20)]
+        rows = [stored(n := n + 1, {"text": text}) for text in words]
+        store.add_from_box("attic", rows, "db", n, NOW)
+        store.trim_boxes()
+    assert store.boxes()["attic"]["count"] > 50 and index_matches(store)
+    store._db.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+    assert (tmp_path / "m.db").stat().st_size < 2.5 * limit  # it was five times as much
+    store.close()
+
+
+def test_a_deletion_while_another_process_writes(tmp_path):
+    store, other = Store(tmp_path / "m.db"), Store(tmp_path / "m.db")
+    store.add_from_box("attic", [stored(n, {"n": n}) for n in range(20)], "db", 20, NOW)
+    writer = threading.Thread(target=other.add, args=("ism", {"n": 1}))
+
+    class Between:
+        """The database, with the other process at work after the first look into it."""
+
+        def __init__(self, db):
+            self.db = db
+
+        def execute(self, sql, *values):
+            out = self.db.execute(sql, *values)
+            if sql.startswith("SELECT box, count"):
+                writer.start()
+                writer.join(0.3)
+            return out
+
+        def __getattr__(self, name):
+            return getattr(self.db, name)
+
+    store._db = Between(store._db)
+    assert store.purge(NOW + 100) == 20
+    writer.join()
+    assert store.boxes() == {} and store.count() == 1
+    store.close()
+    other.close()
 
 
 def index_matches(store):

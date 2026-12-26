@@ -67,7 +67,11 @@ AIRCRAFT_JSON_MAX_BYTES = 8 << 20
 # Messages of other boxes (fleetlog.py), beside this box's own.
 ALL_BOXES = "*"  # `box` of a search: this box and every other one
 MAX_BOX_BYTES = 500_000_000  # all of them together; the oldest of the fullest box go first
-BOX_ROW_BYTES = 250  # what a row takes besides its text: columns, indexes, search index
+# What a message takes on disk, measured: its details once, its text up to four times
+# (the row, the copy in the search index and the words there), columns and indexes.
+BOX_ROW_BYTES = 100
+BOX_TEXT_TIMES = 4
+BOX_MERGE_PAGES = 1000  # of the search index put in order after a deletion, at most
 BOX_TRIM_ROWS = 500  # deleted in one go, so that a decoder never waits long to store
 RESUME_BEFORE = 3600.0  # after a new or restored database: looked at again from this long before
 OUT_OF_ORDER = 600.0  # an aircraft is stored up to a minute late: no sign of another database
@@ -672,13 +676,18 @@ class Store:
         """Delete messages received before the given epoch time, here or by another box."""
         with self._lock:
             self._db.execute("BEGIN")
-            if self.fts:
-                self._db.execute(
-                    "DELETE FROM messages_fts WHERE rowid IN (SELECT id FROM messages WHERE ts < ?)",
-                    (older_than,),
-                )
-            n = self._db.execute("DELETE FROM messages WHERE ts < ?", (older_than,)).rowcount
-            self._db.execute("COMMIT")
+            try:
+                if self.fts:
+                    self._db.execute(
+                        "DELETE FROM messages_fts WHERE rowid IN"
+                        " (SELECT id FROM messages WHERE ts < ?)",
+                        (older_than,),
+                    )
+                n = self._db.execute("DELETE FROM messages WHERE ts < ?", (older_than,)).rowcount
+                self._db.execute("COMMIT")
+            except BaseException:  # left open, it would refuse every message from then on
+                self._db.execute("ROLLBACK")
+                raise
             self._counted(-n)
         return n + self._drop_of_boxes("ts < ?", (older_than,))
 
@@ -946,7 +955,7 @@ class Store:
                     station, kind, data = r["station"], r["kind"], r["data"]
                     text = f"{box} {_search_text(station, kind, data)}"
                     saved = json.dumps(data)
-                    room = len(text) + len(saved) + BOX_ROW_BYTES
+                    room = BOX_TEXT_TIMES * len(text.encode()) + len(saved) + BOX_ROW_BYTES
                     said = json.dumps([station, kind, r["ident"], r["label"], data], sort_keys=True)
                     cur = self._db.execute(
                         "INSERT OR IGNORE INTO box_messages"
@@ -982,7 +991,7 @@ class Store:
             any_ = f"SELECT 1 FROM box_messages WHERE {which} LIMIT 1"
             if self._db.execute(any_, params).fetchone() is None:
                 return 0
-            self._db.execute("BEGIN")
+            self._db.execute("BEGIN IMMEDIATE")  # it reads first, and another process may write
             try:
                 counts = self._db.execute(
                     f"SELECT box, count(*), sum(size) FROM box_messages WHERE {which} GROUP BY box",
@@ -993,6 +1002,12 @@ class Store:
                         "DELETE FROM box_messages_fts WHERE rowid IN"
                         f" (SELECT id FROM box_messages WHERE {which})",
                         params,
+                    )
+                    # Deleted words leave the index only when it is merged. Without this
+                    # it grows to several times the limit; the work goes with the size.
+                    self._db.execute(
+                        "INSERT INTO box_messages_fts(box_messages_fts, rank) VALUES ('merge', ?)",
+                        (-min(1 + sum(size for *_, size in counts) // 8192, BOX_MERGE_PAGES),),
                     )
                 if counts:
                     self._db.execute(f"DELETE FROM box_messages WHERE {which}", params)

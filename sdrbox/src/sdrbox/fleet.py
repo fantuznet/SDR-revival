@@ -1351,7 +1351,7 @@ class FleetExtension(Extension):
                 raise HTTPException(status, problem)
             return {"ok": True}
 
-        @app.post("/api/fleet/boxes/{name}/messages/{choice}")
+        @app.post("/api/fleet/boxes/{name:path}/messages/{choice}")
         def messages(name: str, choice: str):
             if choice not in ("keep", "stop"):
                 raise HTTPException(404, "keep or stop")

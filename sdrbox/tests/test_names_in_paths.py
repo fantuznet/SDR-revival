@@ -187,6 +187,8 @@ def test_a_box_with_a_slash_in_its_name(box, slash):
     r = box.post(f"/api/fleet/boxes/attic{slash}2/stations/roof{slash}watch/stop")
     assert r.status_code == 409 and "own dashboard" in r.json()["detail"]
     assert len(Attic.acts) == 1
+    r = box.post(f"/api/fleet/boxes/attic{slash}2/messages/keep")
+    assert r.status_code == 409 and "--allow-edit" in r.json()["detail"]
 
 
 def test_unknown_names_are_still_unknown(box):

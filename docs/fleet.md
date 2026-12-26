@@ -182,7 +182,7 @@ describes what *this* box receives leaves them out:
 
 - 3000 messages a minute from one box. Up to 1 MB for one answer, and 6 seconds to give it.
 - All other boxes together may take 500 MB of the message database (`store: {boxes_max_mb:
-  500}`, counted from the length of the messages). Above that the oldest messages
+  500}`, estimated from the length of the messages with their search index). Above that the oldest messages
   of the box with the most are deleted, so a loud box never pushes out the others or
   this box's own messages.
 - They go after `retention_days` like the own ones. **Stop keeping its messages** and
