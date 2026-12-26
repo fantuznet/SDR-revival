@@ -397,6 +397,10 @@ cut one: [docs/releasing.md](docs/releasing.md).
   over as well. A watch that you stop during the pass now stays stopped
   ([docs/network-watch.md](docs/network-watch.md#start-it),
   [#397](https://github.com/fantuznet/SDR-revival/issues/397)).
+- **The search of Networks across radios has no gaps between its slices.** With an RTL-SDR
+  strips of 2.5 or 5 kHz between two slices belonged to neither. They lie where the radio's
+  filter falls off, so a channel there was heard less well rather than missed
+  ([#399](https://github.com/fantuznet/SDR-revival/issues/399)).
 - **TETRA traffic is the share of all looks in the period**, no longer of the last 2.5
   seconds: a channel that was busy in three looks out of four read 0 % between two calls
   ([#380](https://github.com/fantuznet/SDR-revival/issues/380)).

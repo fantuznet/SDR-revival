@@ -50,7 +50,8 @@ How the box shares out the work:
 * The bands you choose decide where the radios go. What was heard in other bands before
   is left alone, except a traffic channel that a control channel inside the bands
   hands out.
-* The search takes the slice first that was not looked at for the longest time.
+* The search covers the bands without a gap, and takes the slice first that was not
+  looked at for the longest time.
 * A radio with nothing else to do listens to a control channel as a second ear.
 
 What the radios find changes the plan. The box looks every 20 seconds and moves

@@ -115,6 +115,37 @@ def test_the_part_not_seen_for_longest_is_searched_first():
     assert [x.hz for x in again[:3]] == [first[3].hz, first[0].hz, first[1].hz]
 
 
+def gaps(got, bands, system):
+    """The parts of the bands that no slice holds. Less than 1 Hz is rounding."""
+    slices = sorted((x.low, x.high) for xs in got.looks.values() for x in xs if system in x.systems)
+    out = []
+    for b in bands:
+        at = b.low
+        for low, high in slices if system in b.systems else ():
+            if at < low < b.high:
+                out.append((at, low))
+            at = max(at, high)
+        if at < b.high and system in b.systems:
+            out.append((at, b.high))
+    return [(low, high) for low, high in out if high - low >= 1]
+
+
+def test_slices_of_a_search_leave_nothing_out_between_them():
+    # The usable part of an RTL-SDR, 1.92 MHz, is no multiple of the 12.5 kHz raster.
+    bands = [parse_band("dmr-vhf")]
+    got = plan([radio()], [control(161.044, "dmr")], bands)
+    assert any(x.holds(channel(169.725, "dmr")) for x in got.looks["rtl"])
+    assert gaps(got, bands, "dmr") == []
+
+
+def test_a_strip_between_two_followed_slices_is_searched():
+    bands = [parse_band("dmr:150M-153M")]
+    got = plan([radio()], [control(151.0, "dmr"), control(152.925, "dmr")], bands)
+    low, high = got.of("rtl", "follow")
+    assert 0 < high.low - low.high < 12_500  # a channel fits in there
+    assert gaps(got, bands, "dmr") == []
+
+
 def test_a_radio_with_nothing_left_listens_along():
     got = plan([radio("a"), radio("b"), radio("c")], [], [parse_band("dmr-446")])
     centres = {x.hz for looks in got.looks.values() for x in looks}
@@ -160,13 +191,7 @@ def test_every_target_is_visited_and_every_band_searched(radios, targets, bands)
     staying = [name for name, looks in got.looks.items() if any(x.role == "stay" for x in looks)]
     assert len(staying) < len(radios)  # one radio is always left to roam
     assert all(len(got.looks[name]) == 1 for name in staying)
-    every = [x for looks in got.looks.values() for x in looks]
-    for b in bands:
-        for system in b.systems:
-            hz = b.low + 25e3
-            while hz < b.high - 25e3:
-                assert any(x.holds(Target(system, hz, "channel")) for x in every), (b.id, hz)
-                hz += 100e3
+    assert gaps(got, bands, "tetra") == gaps(got, bands, "dmr") == []
     for looks in got.looks.values():
         assert sum(x.role != "search" for x in looks) <= MAX_SLICES
         assert sum(x.role == "search" for x in looks) <= MAX_SLICES
