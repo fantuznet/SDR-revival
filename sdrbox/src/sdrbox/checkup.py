@@ -37,7 +37,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-from . import biastee, origin, oscompat, rfmeasure
+from . import biastee, oscompat, rfmeasure
 from .extensions import Extension
 from .leases import DeviceBusy
 from .processio import run_control
@@ -461,7 +461,6 @@ class Checkup(Extension):
     def radios(self, freq: float | None = None) -> list[dict]:
         keep = ("device", "driver", "gain", "bias", "busy", "ok", "take_over", "why", "receiver_id")
         silent = getattr(self.manager, "silent", {})
-        planned = getattr(self.manager, "planned", lambda name: None)
         known = getattr(self.manager.config, "stations", {})
         out = []
         for r in self.radios_of.radios(freq):
@@ -469,8 +468,6 @@ class Checkup(Extension):
             row = {k: r[k] for k in keep}
             if name in silent:
                 row.update(ok=False, take_over=False, why="does not answer on USB")
-            elif (run := planned(name)) is not None:
-                row.update(ok=False, take_over=False, why=f"kept for {run.title}")
             elif row["take_over"]:
                 # Only what can go on afterwards as it was may pause.
                 once = [j.name for j in self._jobs(name) if j.name not in known]
@@ -589,17 +586,10 @@ class Checkup(Extension):
                 self.running = None
 
     def _go_on(self, name: str, station: str) -> None:
-        """Start the paused station again, unless the radio went to somebody else."""
-        planned = getattr(self.manager, "planned", lambda name: None)
-        until = time.monotonic() + (3.0 if self._taken else 0.0)
-        while (run := planned(name)) is None and time.monotonic() < until:
-            time.sleep(0.05)  # a run that has just begun is noted a moment later
-        if run is not None:  # it gives the radio back to the station that had it
-            run.previous = run.previous or station
-            self.manager.stopped.discard(station)
-        elif not self._taken and not self._jobs(name):
-            with origin.by("back", "the station check-up"):
-                self.manager.give_back(station)
+        """Start the paused station again, now or at the end of a run that came meanwhile."""
+        if self.manager.planned(name) is None and (self._taken or self._jobs(name)):
+            return  # somebody chose what happens with this radio now
+        self.manager.put_back(station, "the station check-up")
 
     def cancel(self) -> None:
         with self._lock:

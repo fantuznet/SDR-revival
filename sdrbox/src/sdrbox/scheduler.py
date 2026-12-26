@@ -760,7 +760,9 @@ class Scheduler:
     # -- running ---------------------------------------------------------
     def held(self) -> list[Run]:
         """Runs that have a radio: on the air, or between two tries."""
-        return [*self.active.values(), *(r for r, _ in self.retrying.values() if r.began)]
+        # Copied in one step: `holds` comes here from other threads, without the lock.
+        again = list(self.retrying.values())
+        return [*list(self.active.values()), *(r for r, _ in again if r.began)]
 
     def holds(self, device: str) -> Run | None:
         """The run that has this radio now. Takes no lock: the manager asks under its own."""
