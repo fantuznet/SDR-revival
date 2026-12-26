@@ -82,6 +82,12 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 ### Changed
 
+- **The HackRF's transmit amplifier stays off below 100 MHz**, whatever the settings say: its
+  chip is made for 100 MHz and up and breaks easily below. `sdrdsp tx-test` refuses it, and the
+  Transmit page greys it out. New in the docs:
+  [how not to break a HackRF](docs/transmit.md#do-not-break-the-hackrf), after the Mayhem wiki, and
+  [how to notice a broken amplifier](docs/gain.md#is-the-hackrfs-amplifier-broken)
+  ([#431](https://github.com/fantuznet/SDR-revival/issues/431)).
 - **The fox hunt finds a better crossing.** A bearing is off by an angle, so the box now gives one
   taken nearby more weight than one from far away, and heeds how sure each one is (`accuracy`,
   new in readings and exports). It also gives the area that holds the fox 95 % of the time.
@@ -89,13 +95,13 @@ cut one: [docs/releasing.md](docs/releasing.md).
   and it says where the next bearing would help most.
 - **Live spectrum streams can carry the exact levels around one signal** (`near=FREQ:SPAN`,
   `sdrdsp spectrum --near`), measured from all samples. The Fox hunt panel's meter uses them too.
-- **Windows: aircraft from weaker signals.** `sdrdsp adsb` repairs up to three wrong bits,
-  chosen among those it was least sure of, and reads each message at three moments. On
-  made-up signals it reads 314 of 400 messages at 11 dB over the noise, where it read 129
-  and dump1090-mutability reads 193. On three real recordings it read 546 messages with
-  aircraft data, SDR box 0.24.0 383 and the bundle's dump1090 421. It also reads weaker
-  answers to radars: 1399, where that dump1090 read 1180. A repaired message must fit what
-  is known of the aircraft ([docs/windows.md](docs/windows.md#aircraft)).
+- **Windows: aircraft from much weaker signals.** `sdrdsp adsb` reads a message along the phase
+  of its carrier, takes steady carriers near 1090 MHz out first, and repairs up to four of the
+  bits it was least sure of. On made-up signals it reads 397 of 400 messages at 9 dB over the
+  noise, where SDR box 0.24.0 reads 8. On nine real recordings of a minute it read
+  25298 messages, dump1090x 15102. A repaired message must fit what is known of the aircraft
+  ([docs/windows.md](docs/windows.md#aircraft),
+  [#413](https://github.com/fantuznet/SDR-revival/issues/413)).
 - **Closing a radio: one thread alone waits for it**, in the live tools and in every
   `sdrdsp` command that runs for some seconds. Two did before, which is a possible reason
   why one run of `sdrdsp adsb` on Windows did not end and kept the radio. The hang did not
@@ -109,6 +115,23 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 - **A pass that `sdrdsp record` recorded is found and decoded.** The box only looked where
   the `run: recorder` stations write, so such a schedule for Meteor gave no picture.
+- **Windows: each Python program of the box takes less memory.** OpenBLAS set memory aside
+  for every core, though the box's programs use one
+  ([#429](https://github.com/fantuznet/SDR-revival/issues/429)).
+- **Windows:** decoding a Meteor pass could break off, or the pass be missing in the list for a
+  moment, when the page asked for it just while its note was written.
+- **Automatic gain no longer takes music for overload.** On FM broadcast an Airspy got far too
+  little gain in about half of the tries, step 4 of 21 for example. The tuner now adds up the
+  power of the strong signals and measures a suspected overload two more times. It also sees an
+  overload that lifts the whole noise floor ([docs/gain.md](docs/gain.md#how-the-tuner-picks-a-step)).
+- `sdrbox clock` ended in a `TypeError` when it was started without `--config`, also inside
+  `sdrbox doctor`. It now also takes the file of `sdrbox --config FILE clock`.
+- The log of a program that was started from a radio's menu, or by the network watch, could not
+  be opened: "unknown station". It is there now, also after the program ended.
+- **Fleet and Benchmarks pages on Windows.** The Fleet page shows its commands without `sudo` for a
+  Windows PC, and no longer counts the start and end of a recording as decodes (on Linux too).
+  Benchmarks shows the PC's memory
+  ([#430](https://github.com/fantuznet/SDR-revival/issues/430)).
 - **Pictures of a satellite on its way north are no longer upside down** on the Decoders
   page. The files stay as SatDump wrote them
   ([issue 406](https://github.com/fantuznet/SDR-revival/issues/406)).
@@ -185,6 +208,10 @@ cut one: [docs/releasing.md](docs/releasing.md).
   `run: sdrdsp`, `command: record` station recorded the pass, but the box looked for the
   recording in another folder and made no pictures
   ([docs/satellite-pictures.md](docs/satellite-pictures.md)).
+- **Lab page: the list of recordings.** The page asked for it twice at once, and the box
+  refuses the second look while it is still busy with the first. It asks once at a time now.
+  When another browser is first, it asks again after a second, where the list stayed empty
+  for ten.
 
 ## [0.24.0] - 2026-12-26
 

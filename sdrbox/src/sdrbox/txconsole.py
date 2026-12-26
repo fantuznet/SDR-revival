@@ -858,6 +858,8 @@ class TxConsole:
             if recording is None:
                 raise ConsoleError("pick one of your recordings for playback", 422)
             argv += ["--file", recording["path"]]
+        if amp:  # part of what sdrdsp checks when arming
+            argv.append("--allow-amp")
         request = {
             "device": name,
             "driver": driver,
@@ -878,8 +880,6 @@ class TxConsole:
             return [sys.executable, "-c", SIMULATED, f"{seconds:g}"]
         base, _ = self._sdrdsp()
         out = [*base, *argv, "--dummy-load", "--gain", f"{request['gain']:g}", "--no-guard"]
-        if request["amp"]:
-            out.append("--allow-amp")
         for k, v in r.spec.options.items():  # e.g. xb200=auto for the bladeRF on 2 m
             if k in TX_OPTIONS:
                 out += ["--setting", f"{k}={v}"]

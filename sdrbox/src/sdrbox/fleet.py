@@ -132,6 +132,7 @@ def tidy(raw: Any) -> dict:
     report = {
         "host": clip(raw.get("host"), 80),
         "version": clip(raw.get("version"), 40),
+        "windows": raw.get("windows") is True,
         "time": _number(raw.get("time")),
         "started": _number(raw.get("started")),
         "control": raw.get("control") is True,

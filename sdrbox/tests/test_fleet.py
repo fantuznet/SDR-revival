@@ -324,6 +324,8 @@ def test_report_of_a_box(example_config_path, tmp_path):
     r = fleetnode.Reporter(m, host=lambda: {"temp_c": 40.0})
     r.attach(m)
     m.emit("message", station="ism", received=5.0, data={"model": "Acurite", "id": 7})
+    for state in ("start", "done"):  # nothing was decoded
+        m.emit("message", station="ism", received=6.0, data={"event": "recording", "state": state})
     m.emit(
         "health",
         results=[

@@ -55,7 +55,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from . import __version__
+from . import __version__, kiosk
 from .extensions import Extension
 from .paths import native
 from .processio import run_control
@@ -171,11 +171,9 @@ def volk_profile(state: Path = Path("/var/lib/sdrdsp/volk/current")) -> str | No
     return info.get("date") or "yes"
 
 
-def mem_total_gb(path: Path = Path("/proc/meminfo")) -> float | None:
-    for line in _read(path).splitlines():
-        if line.startswith("MemTotal:"):
-            return round(int(line.split()[1]) / 1024 / 1024, 1)
-    return None
+def mem_total_gb(proc: Path = kiosk.PROC) -> float | None:
+    memory = kiosk.meminfo(proc)
+    return round(memory["total"] / 1024**3, 1) if memory else None
 
 
 def _git_commit() -> str | None:

@@ -195,6 +195,67 @@ def test_a_recheck_leaves_an_old_best_that_is_far_too_low():
     assert 15 <= res["best_index"] <= 19, res["reason"]
 
 
+class AirspyOnFm(AirspyR2):
+    """An Airspy R2 on FM broadcast, after 98.5 MHz on 2026-12-26.
+
+    The stations keep their power, but music moves it: a bin of the spectrum is
+    10 to 20 dB up or down from one capture to the next. From step 19 on the
+    radio is overloaded, and the floor rises by 14 dB where the gain adds 4.
+    """
+
+    rate = 2.5e6
+    OFFSETS, LEVELS = (-0.8e6, -0.3e6, 0.2e6, 0.7e6), (-115, -102, -108, -118)
+
+    def __init__(self, seed, overload=True):
+        super().__init__()
+        self.rng, self.overload = np.random.default_rng(seed), overload
+        # One second on the air. In a pause a station is a carrier, in loud music
+        # 150 kHz wide. The loudness and the notes change 40 times a second.
+        t = np.arange(int(self.rate)) / self.rate
+        part = np.arange(len(t)) * 40 // len(t)
+        self.air = np.zeros(len(t), np.complex64)
+        for off, level in zip(self.OFFSETS, self.LEVELS, strict=True):
+            loud = self.rng.choice([0.0, 0.05, 0.3, 1.0], 40)[part] * 75e3
+            notes = self.rng.uniform(100, 5000, (3, 40))
+            music = sum(np.cos(2 * np.pi * f[part] * t) for f in notes) / 3
+            phase = 2 * np.pi * (off * t + np.cumsum(loud * music) / self.rate)
+            self.air += (10 ** (level / 20) * np.exp(1j * phase)).astype(np.complex64)
+
+    def gain(self):
+        lna, mix, vga = (self.stages[k] for k in ("LNA", "MIX", "VGA"))
+        return 34 + 2.2 * lna + mix + 3.4 * (vga - 10)
+
+    def grab(self, seconds):
+        x = super().grab(seconds)
+        n = len(x)
+        start = self.rng.integers(len(self.air) - n)
+        x += self.air[start : start + n] * np.float32(10 ** (self.gain() / 20))
+        if self.overload and self.stages["LNA"] and self.gain() > 76:
+            z = self.rng.normal(0, 1, n) + 1j * self.rng.normal(0, 1, n)
+            x += (z * 10 ** ((1.3 * self.gain() - 141) / 20)).astype(np.complex64)
+        return x * np.minimum(1, 0.6 / np.abs(x))  # it stays under full scale
+
+
+def _fm(seed, **kw):
+    radio = AirspyOnFm(seed, **kw)
+    ladder, own = autotune.default_ladder("airspy"), autotune.own_noise_step("airspy")
+    return autotune.run(radio, ladder, [98.5e6], dwell=0.1, own=own)
+
+
+def test_music_on_fm_is_no_overload():
+    """The box picked step 4 of 21 in one run and 16 in the next."""
+    picks = [_fm(seed, overload=False)["best_index"] for seed in range(6)]
+    assert min(picks) >= 14, picks
+
+
+def test_a_floor_that_outruns_the_signals_is_overload():
+    for seed in range(6):
+        res = _fm(seed)
+        steps = {s["index"]: s for s in res["steps"]}
+        assert 14 <= res["best_index"] <= 18, (seed, res["best_index"], res["reason"])
+        assert steps[21]["why"] == "intermodulation"
+
+
 def test_the_stored_airspy_sweep_of_issue_358():
     # floor_db of steps 0, 4, 5, 6, 7, 8, 9, 10, 14, 18, 21 at 433.92 MHz
     floors = {0: -99.97, 4: -98.86, 5: -96.73, 6: -94.19, 7: -94.35, 8: -94.42, 9: -94.11,
