@@ -111,11 +111,13 @@ id = "HAREC"
 name = "Amateur authorisation (HAREC), the only class"
 cept = "full"
 calls = "EA, EB, EC"
+match = 'E[ABCD][0-9]'
 
 [[visitor]]
 cept = "full"
 as = "HAREC"
 prefix = "EA"
+may_digit = true        # EA5/HB9XYZ, but not the digit of another part
 areas = {ES-IB = "EA6", IC = "EA8", EA = "EA9"}   # islands, Ceuta and Melilla
 note = "For a temporary stay by people who do not live in Spain; the rules give no number of days. The district digit after EA is optional."
 

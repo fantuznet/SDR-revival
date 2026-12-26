@@ -7,6 +7,8 @@
 # The four 60 m channels are outside the ITU allocation (5351.5-5366.5 kHz); footnote US23 grants them. Not a mistake here.
 #   Edges here: centre frequency plus and minus 1.4 kHz (2.8 kHz is the widest signal allowed).
 # Every station is also held to 1500 W PEP at most and to no more power than the contact needs.
+# Below 29 MHz a frequency-modulated signal may not have a modulation index above 1 (97.307(f)(1)), which rules out the usual
+#   narrow-band FM. The voice rows there have a width of 6 kHz, that of an AM signal; the rule itself names no figure.
 # Hawaii and Alaska are states and in ITU Region 2. Guam, American Samoa and the Northern Mariana Islands are in Region 3, with other
 #   bands: not covered.
 code = "US"
@@ -126,26 +128,31 @@ reuse = "facts only, own words"
 id = "NOVICE"
 name = "Novice (no longer issued)"
 cept = "none"
+match = '(?!N0CALL)([KNW]|A[A-L])'
 
 [[licence]]
 id = "TECHNICIAN"
 name = "Technician"
 cept = "none"
+match = '(?!N0CALL)([KNW]|A[A-L])'
 
 [[licence]]
 id = "GENERAL"
 name = "General"
 cept = "novice"
+match = '(?!N0CALL)([KNW]|A[A-L])'
 
 [[licence]]
 id = "ADVANCED"
 name = "Advanced (no longer issued)"
 cept = "full"
+match = '(?!N0CALL)([KNW]|A[A-L])'
 
 [[licence]]
 id = "EXTRA"
 name = "Amateur Extra"
 cept = "full"
+match = '(?!N0CALL)([KNW]|A[A-L])'
 
 [[visitor]]
 cept = "full"
@@ -202,6 +209,7 @@ low = "1800k"
 high = "2000k"
 status = "primary"
 power = {GENERAL = "1500 W PEP", ADVANCED = "1500 W PEP", EXTRA = "1500 W PEP"}
+width = "6k"
 
 [[band]]
 name = "80 m"
@@ -227,6 +235,7 @@ high = "3700k"
 status = "primary"
 power = {EXTRA = "1500 W PEP"}
 modes = ["cw", "voice"]
+width = "6k"
 
 [[band]]
 name = "75 m"
@@ -235,6 +244,7 @@ high = "3800k"
 status = "primary"
 power = {ADVANCED = "1500 W PEP", EXTRA = "1500 W PEP"}
 modes = ["cw", "voice"]
+width = "6k"
 
 [[band]]
 name = "75 m"
@@ -243,6 +253,7 @@ high = "4000k"
 status = "primary"
 power = {GENERAL = "1500 W PEP", ADVANCED = "1500 W PEP", EXTRA = "1500 W PEP"}
 modes = ["cw", "voice"]
+width = "6k"
 
 [[band]]
 name = "60 m"
@@ -314,6 +325,7 @@ high = "7175k"
 status = "primary"
 power = {ADVANCED = "1500 W PEP", EXTRA = "1500 W PEP"}
 modes = ["cw", "voice"]
+width = "6k"
 
 [[band]]
 name = "40 m"
@@ -322,6 +334,7 @@ high = "7300k"
 status = "primary"
 power = {GENERAL = "1500 W PEP", ADVANCED = "1500 W PEP", EXTRA = "1500 W PEP"}
 modes = ["cw", "voice"]
+width = "6k"
 
 [[band]]
 name = "30 m"
@@ -355,6 +368,7 @@ high = "14175k"
 status = "primary"
 power = {EXTRA = "1500 W PEP"}
 modes = ["cw", "voice"]
+width = "6k"
 
 [[band]]
 name = "20 m"
@@ -363,6 +377,7 @@ high = "14225k"
 status = "primary"
 power = {ADVANCED = "1500 W PEP", EXTRA = "1500 W PEP"}
 modes = ["cw", "voice"]
+width = "6k"
 
 [[band]]
 name = "20 m"
@@ -371,6 +386,7 @@ high = "14350k"
 status = "primary"
 power = {GENERAL = "1500 W PEP", ADVANCED = "1500 W PEP", EXTRA = "1500 W PEP"}
 modes = ["cw", "voice"]
+width = "6k"
 
 [[band]]
 name = "17 m"
@@ -387,6 +403,7 @@ high = "18168k"
 status = "primary"
 power = {GENERAL = "1500 W PEP", ADVANCED = "1500 W PEP", EXTRA = "1500 W PEP"}
 modes = ["cw", "voice"]
+width = "6k"
 
 [[band]]
 name = "15 m"
@@ -412,6 +429,7 @@ high = "21225k"
 status = "primary"
 power = {EXTRA = "1500 W PEP"}
 modes = ["cw", "voice"]
+width = "6k"
 
 [[band]]
 name = "15 m"
@@ -420,6 +438,7 @@ high = "21275k"
 status = "primary"
 power = {ADVANCED = "1500 W PEP", EXTRA = "1500 W PEP"}
 modes = ["cw", "voice"]
+width = "6k"
 
 [[band]]
 name = "15 m"
@@ -428,6 +447,7 @@ high = "21450k"
 status = "primary"
 power = {GENERAL = "1500 W PEP", ADVANCED = "1500 W PEP", EXTRA = "1500 W PEP"}
 modes = ["cw", "voice"]
+width = "6k"
 
 [[band]]
 name = "12 m"
@@ -444,6 +464,7 @@ high = "24990k"
 status = "primary"
 power = {GENERAL = "1500 W PEP", ADVANCED = "1500 W PEP", EXTRA = "1500 W PEP"}
 modes = ["cw", "voice"]
+width = "6k"
 
 [[band]]
 name = "10 m"
@@ -460,11 +481,21 @@ high = "28.5M"
 status = "primary"
 power = {NOVICE = "200 W PEP", TECHNICIAN = "200 W PEP", GENERAL = "1500 W PEP", ADVANCED = "1500 W PEP", EXTRA = "1500 W PEP"}
 modes = ["cw", "voice"]
-note = "Novice and Technician: CW and single sideband voice only."
+width = "3k"
+note = "Novice and Technician: CW and single sideband voice only, so 3 kHz is the limit taken here for all."
 
 [[band]]
 name = "10 m"
 low = "28.5M"
+high = "29M"
+status = "primary"
+power = {GENERAL = "1500 W PEP", ADVANCED = "1500 W PEP", EXTRA = "1500 W PEP"}
+modes = ["cw", "voice"]
+width = "6k"
+
+[[band]]
+name = "10 m"
+low = "29M"
 high = "29.7M"
 status = "primary"
 power = {GENERAL = "1500 W PEP", ADVANCED = "1500 W PEP", EXTRA = "1500 W PEP"}

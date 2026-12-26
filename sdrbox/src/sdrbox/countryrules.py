@@ -29,6 +29,7 @@ _ISO = re.compile(r"[A-Z]{2}")
 
 def make_extension(args: Any, config: Any, manager: Any):
     from .extensions import Extension
+    from .location import LocationError, standing
     from .regions import licence
 
     class CountryRules(Extension):
@@ -41,8 +42,7 @@ def make_extension(args: Any, config: Any, manager: Any):
             self.kept: dict[tuple, tuple[float, dict]] = {}
 
         def position(self) -> tuple[float, float] | None:
-            loc = getattr(getattr(manager, "settings", None), "location", None)
-            return (float(loc[0]), float(loc[1])) if loc else None
+            return standing(getattr(manager, "config", None) or config)
 
         def fix(self) -> tuple[float, float] | None:
             """The last GPS position, to notice a box that has moved to another country."""
@@ -84,12 +84,12 @@ def make_extension(args: Any, config: Any, manager: Any):
                 "callsign": (own.get("callsign") or "").upper() or None,
                 "licence_country": own.get("country"),
                 "abroad_as": (own.get("abroad_as") or "").upper() or None,
-                "has_location": self.position() is not None,
             }
             try:
+                out["has_location"] = self.position() is not None
                 return {**out, "rules": self.answer(to), "error": None}
-            except PanelError as exc:
-                return {**out, "rules": None, "error": str(exc)}
+            except (PanelError, LocationError) as exc:
+                return {"has_location": True, **out, "rules": None, "error": str(exc)}
 
         def routes(self, app: Any) -> None:
             from fastapi import HTTPException

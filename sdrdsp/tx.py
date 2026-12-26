@@ -18,6 +18,7 @@ import numpy as np
 
 from gnuradio import analog, blocks, filter, gr
 
+from .bands import load_tx_bands  # noqa: F401  (re-exported like the names below)
 from .txplan import (  # noqa: F401  (re-exported: flowgraphs import sdrdsp.tx)
     APRS_DEVIATION,
     AUDIO_RATE,
@@ -29,6 +30,7 @@ from .txplan import (  # noqa: F401  (re-exported: flowgraphs import sdrdsp.tx)
     baseband_message,
     id_envelope,
     occupied_bw,
+    on_air,
     plan,
 )
 

@@ -55,7 +55,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from . import callprefixes, fileio, oscompat, txbeacon, units
+from . import callprefixes, fileio, location, oscompat, txbeacon, units
 from .config import ConfigError
 from .leases import DeviceBusy, Lease
 from .paths import native
@@ -290,6 +290,7 @@ class Armed:
     expires: float
     preview: dict | None = None  # asked for once, then kept with the request
     beacon: txbeacon.Plan | None = None  # repeat it instead of sending it once
+    place: tuple[float, float] | None = None  # whose country's rules it was checked with
 
 
 @dataclass
@@ -588,7 +589,13 @@ class TxConsole:
         A new position asks again: the limits are those of the country the
         station stands in.
         """
-        place = self._place()
+        try:
+            place = self._place()
+        except location.LocationError as exc:
+            self._bands = self._bands_file = self._bands_shape = self._bands_licence = None
+            self._bands_rules, self._bands_place = None, exc
+            self._bands_error = f"cannot tell which country the station is in: {exc}"
+            return []
         if place != self._bands_place:
             self._bands_place, self._bands_retry, refresh = place, 0.0, True
         if (self._bands is not None and not refresh) or time.monotonic() < self._bands_retry:
@@ -623,9 +630,9 @@ class TxConsole:
         return self._bands or []
 
     def _place(self) -> tuple[float, float] | None:
-        """The station's position as the dashboard has it now, or None."""
-        loc = getattr(self.manager.settings, "location", None)
-        return (float(loc[0]), float(loc[1])) if loc else None
+        """The station's position as it is saved now, None when none is.
+        LocationError when one is there that cannot be read."""
+        return location.standing(self.manager.config)
 
     def _direct(self, argv: list[str]) -> tuple[list[str], dict[str, str]]:
         """A command and its environment, with the position whose country's rules
@@ -633,7 +640,11 @@ class TxConsole:
         itself and refuses when it cannot read it."""
         command, env = oscompat.direct(argv)
         env = dict(os.environ if env is None else env)
-        if place := self._place():
+        try:
+            place = self._place()
+        except location.LocationError as exc:
+            raise OSError(str(exc)) from None  # as if it could not be started
+        if place:
             env["SDRBOX_LAT"], env["SDRBOX_LON"] = map(str, place)
         return command, env
 
@@ -846,6 +857,7 @@ class TxConsole:
 
     def arm(self, body: Any, client: str) -> dict:
         try:
+            place = self._place()
             request, argv, r = self._validate(body)
             plan = self._check(argv)
             repeat = first = None
@@ -853,12 +865,8 @@ class TxConsole:
                 seconds = float(plan.get("seconds") or self.conf.max_seconds)
                 try:
                     repeat = txbeacon.parse_plan(body["beacon"], self.conf.beacon, request, seconds)
-                    if repeat.unattended and (self._bands_rules or {}).get("visiting"):
-                        raise txbeacon.Refused(
-                            "a visitor's licence does not cover an unattended station: "
-                            "stay with the beacon, or run it at home",
-                            403,
-                        )
+                    if repeat.unattended:
+                        self._unattended_at_home(plan)
                     # What it identifies with is part of what is confirmed.
                     request["on_air"] = plan.get("on_air") or request["callsign"]
                 except txbeacon.Refused as exc:
@@ -868,9 +876,11 @@ class TxConsole:
                     # Now rather than at the first turn. A busy channel is no reason to refuse.
                     with contextlib.suppress(ChannelBusy):
                         self._listen(repeat.listen, request, failed=422)
-        except ConsoleError as exc:
+        except (ConsoleError, location.LocationError) as exc:
             self._audit_refusal("refused", client, body, str(exc))
-            raise
+            if isinstance(exc, ConsoleError):
+                raise
+            raise ConsoleError(f"cannot tell which country the station is in: {exc}", 403) from None
         armed = Armed(
             id=secrets.token_hex(8),
             request=request,
@@ -881,6 +891,7 @@ class TxConsole:
             client=client,
             expires=self.clock() + self.conf.arm_seconds,
             beacon=repeat,
+            place=place,
         )
         asked = {"every": repeat.every} if repeat else {}
         self.audit("armed", client=client, arm_id=armed.id, **request, **asked, plan=plan)
@@ -897,6 +908,16 @@ class TxConsole:
             "will_pause": pause,
             "beacon": first,
         }
+
+    @staticmethod
+    def _unattended_at_home(plan: dict) -> None:
+        """Refuse unless the plan itself says that the station is at home."""
+        if plan.get("visiting") is not False:
+            raise txbeacon.Refused(
+                "a visitor's licence does not cover an unattended station: "
+                "stay with the beacon, or run it at home",
+                403,
+            )
 
     def preview(self, body: Any) -> dict:
         """What the armed request would send, measured on its samples. Opens no radio."""
@@ -982,12 +1003,21 @@ class TxConsole:
                 raise ConsoleError("type your callsign exactly to confirm", 422)
             if reasons := self.reasons():
                 raise ConsoleError("; ".join(reasons), 403)
+            if self._moved(armed):
+                raise ConsoleError("the station's position has changed: arm again", 409)
             if self.current is not None:
                 raise ConsoleError("a transmission is already on air; stop it first", 409)
             if self.guard.session is not None:
                 raise ConsoleError("another transmission (sdrdsp tx-test) holds the TX guard", 409)
             del self.armed[armed.id]
             return armed
+
+    def _moved(self, armed: Armed) -> bool:
+        """Whether the rules may be other ones than when it was armed."""
+        try:
+            return self._place() != armed.place
+        except location.LocationError:
+            return True
 
     # -- beacon (txbeacon.py) ------------------------------------------------------
     def _beacon(self, request: dict, plan: txbeacon.Plan) -> txbeacon.Beacon:
@@ -1039,6 +1069,11 @@ class TxConsole:
                 f"the callsign is now {request['callsign']}, which nobody confirmed", 403
             )
         plan = self._check(argv)
+        if beacon.plan.unattended:
+            try:
+                self._unattended_at_home(plan)
+            except txbeacon.Refused as exc:
+                raise ConsoleError(str(exc), exc.status) from None
         air = plan.get("on_air") or request["callsign"]
         if air != beacon.request.get("on_air", air):
             raise ConsoleError(f"the call on the air is now {air}, which nobody confirmed", 403)

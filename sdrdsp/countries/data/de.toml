@@ -67,18 +67,21 @@ id = "A"
 name = "Class A, and the old classes 1 and 2"
 cept = "full"
 calls = "DB to DM, but not DN9"
+match = 'D[A-M][0-9]'
 
 [[licence]]
 id = "E"
 name = "Class E"
 cept = "novice"
 calls = "DO"
+match = 'DO'
 
 [[licence]]
 id = "N"
 name = "Class N, valid in Germany only"
 cept = "none"
 calls = "DN9"
+match = 'DN9'
 
 [[visitor]]
 cept = "full"

@@ -78,7 +78,8 @@ def _replay(popen, _monkeypatch):
 
 def _tx_control(popen, _monkeypatch):
     slots = SimpleNamespace(acquire=lambda **_: True, release=lambda: None)
-    console = SimpleNamespace(control_popen=popen, _control_slots=slots)
+    console = SimpleNamespace(control_popen=popen, _control_slots=slots, _place=lambda: None)
+    console._direct = lambda argv: txconsole.TxConsole._direct(console, argv)
     txconsole.TxConsole._control(console, WRAPPED, None, 5)
 
 

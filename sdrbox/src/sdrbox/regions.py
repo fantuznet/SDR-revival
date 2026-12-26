@@ -314,6 +314,9 @@ def licence_notes(config: Config) -> list[str]:
     if lic is None:
         return []
     code, call = lic["country"], lic.get("callsign", "")
+    abroad = str(lic.get("abroad_as", "")).strip().upper()
+    if abroad and not (abroad.isascii() and abroad.isalnum() and len(abroad) <= 4):
+        return [f"licence: abroad_as is a prefix such as W6, without the slash (got {abroad!r})"]
     if code not in callprefixes.KNOWN:
         return [
             f"licence: {code!r} is not an ISO country code (CH, FR, US...), so the bands "

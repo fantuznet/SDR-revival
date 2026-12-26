@@ -143,7 +143,7 @@ def test_prefixes_agree_with_the_country_files(path):
 
 @pytest.mark.checkout
 def test_sdrdsp_has_the_same_itu_regions():
-    text = (REPO / "sdrdsp/propagation/countrybands.py").read_text(encoding="utf-8")
+    text = (REPO / "sdrdsp/countries/__init__.py").read_text(encoding="utf-8")
     for name in ("REGION_2", "REGION_3"):
         codes = re.search(rf'^_{name} = """(.*?)"""', text, re.S | re.M).group(1).split()
         assert len(codes) == len(set(codes)) and set(codes) == getattr(callprefixes, name)

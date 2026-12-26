@@ -5,18 +5,23 @@ Positions are towns and well-known places, never a real station's.
 
 import datetime
 import json
+from pathlib import Path
 
 import pytest
 
 from sdrdsp import bands, countries, site, txplan
 from sdrdsp.countries import report
-from sdrdsp.countries.where import locate
+from sdrdsp.countries.where import Where, locate
+
+ROOT = Path(__file__).resolve().parents[1]
 
 K, M, G = 10**3, 10**6, 10**9
 GENEVA = (46.204, 6.143)
 ANNEMASSE = (46.194, 6.235)  # France, a kilometre from Geneva
 COMO = (45.808, 9.085)
 SAN_FRANCISCO = (37.77, -122.42)
+COLDSTREAM = (55.652, -2.25)  # Scotland, on the river that is the border
+CARHAM = (55.639, -2.323)  # England, on its other bank
 
 # OFCOM, "Art. 6 VVNF Frequency bands allocated to the radio amateur service",
 # 27.10.2025, as it was typed into sdrdsp/bands.py before the country files.
@@ -160,6 +165,9 @@ def test_a_country_of_ones_own(own, stand):
         ("[[source]]", "[[other]]", "at least one"),
         ("checked = 2026-12-26", 'checked = "today"', "checked must be"),
         ("400 W PEP", "lots", "want e.g."),
+        ("itu_region = 1", "itu_region = 2", "NL lies in ITU Region 1"),
+        ("itu_region = 1", 'itu_region = 1\ncovers = ["NL", "BE"]', "speaks for NL alone"),
+        ('as = "F"', 'as = ["F"]', "visitor"),
         ('as = "F"', 'as = "X"', "visitor"),
         ("{F =", "{G =", "declared licence classes"),
         ("itu_region = 1", "itu_region = 9", "itu_region"),
@@ -196,6 +204,8 @@ def test_own_file_too_large(own):
         ((41.92, 8.74), "FR", "FR-20R"),  # Ajaccio
         ((39.57, 2.65), "ES", "ES-IB"),  # Palma
         ((28.46, -16.25), "IC", None),  # Tenerife
+        ((49.43, -2.36), "GG", None),  # Sark, with an outline of its own
+        ((54.3932, -4.899), "IM", None),  # off the Isle of Man, nearer than Great Britain
         ((21.31, -157.86), "US", "US-HI"),
         ((18.46, -66.10), "PR", None),
         ((35.68, 139.69), "JP", None),
@@ -306,7 +316,7 @@ def test_a_position_that_cannot_be_read_stops_transmitting(tmp_path):
     with pytest.raises(bands.TxNotAllowed, match="cannot tell which country"):
         bands.load_tx_bands()
     (tmp_path / "location.yaml").write_text("lat: 146\nlon: 6\n", encoding="utf-8")
-    with pytest.raises(bands.TxNotAllowed, match="not a latitude"):
+    with pytest.raises(bands.TxNotAllowed, match="is not `lat` and `lon`"):
         bands.load_tx_bands()
     (tmp_path / "location.yaml").unlink()
     (tmp_path / "stations.yaml").write_text("location: {lat: 45.808, lon: 9.085}\n")
@@ -317,6 +327,40 @@ def test_a_position_that_cannot_be_read_stops_transmitting(tmp_path):
     (tmp_path / "location.yaml").write_text("lat: .nan\nlon: 6\n", encoding="utf-8")
     with pytest.raises(bands.TxNotAllowed):
         bands.load_tx_bands()
+
+
+@pytest.mark.parametrize(
+    ("file", "text"),
+    [
+        ("location.yaml", "latitude: 48.85\nlongitude: 2.35\n"),
+        ("location.yaml", "position: {lat: 48.85, lon: 2.35}\n"),
+        ("location.yaml", "lat: 48.85\n"),
+        ("location.yaml", "48.85, 2.35\n"),
+        ("stations.yaml", "location: {latitude: 48.85, longitude: 2.35}\n"),
+        ("stations.yaml", "location: 48.85 2.35\n"),
+        ("stations.yaml", "Location: {lat: 48.85, lon: 2.35}\n"),
+        ("stations.yaml", "devices: {}\nlat: 48.85\nlon: 2.35\n"),
+    ],
+)
+def test_a_position_written_another_way_is_not_taken_for_none(tmp_path, file, text):
+    (tmp_path / file).write_text(text, encoding="utf-8")
+    with pytest.raises(bands.TxNotAllowed, match="cannot tell which country"):
+        bands.load_tx_bands()
+
+
+@pytest.mark.parametrize(
+    ("file", "text"),
+    [
+        ("location.yaml", ""),
+        ("location.yaml", "lat: null\nlon: null\n"),
+        ("stations.yaml", "devices: {}\n"),
+        ("stations.yaml", "location: {alt: 400}\n"),
+        ("stations.yaml", "location:\n"),
+    ],
+)
+def test_no_position_means_the_rules_of_home(tmp_path, file, text):
+    (tmp_path / file).write_text(text, encoding="utf-8")
+    assert bands.load_tx_bands().limits.where is None
 
 
 def test_band_file_with_only_a_licence(tmp_path):
@@ -378,7 +422,11 @@ def test_kinds_and_width_of_signals(tmp_path, monkeypatch):
         (ANNEMASSE, "F/HB9XYZ", None, "F/HB9XYZ"),
         ((41.92, 8.74), "HB9XYZ", None, "TK/HB9XYZ"),
         (COMO, "HB9XYZ", None, "I/HB9XYZ"),
-        (COMO, "I2/HB9XYZ", None, "I2/HB9XYZ"),
+        ((40.42, -3.7), "HB9XYZ", None, "EA/HB9XYZ"),
+        ((40.42, -3.7), "HB9XYZ", "EA4", "EA4/HB9XYZ"),
+        ((40.42, -3.7), "HB9XYZ", "EA8", "EA/HB9XYZ"),  # a setting left over from the islands
+        (COLDSTREAM, "HB9XYZ", "MM", "MM/HB9XYZ"),  # the outline puts it in England
+        (CARHAM, "M/HB9XYZ", None, "M/HB9XYZ"),  # and this one in Scotland
         ((55.95, -3.19), "HB9XYZ", None, "MM/HB9XYZ"),
         ((49.19, -2.11), "HB9XYZ", None, "MJ/HB9XYZ"),  # Jersey
         ((21.31, -157.86), "HB9XYZ", None, "KH6/HB9XYZ"),
@@ -398,7 +446,13 @@ def test_call_on_the_air(position, given, abroad_as, air):
         (GENEVA, "F/HB9XYZ", "at home in Switzerland"),
         (ANNEMASSE, "I/HB9XYZ", "in France the call is F/HB9XYZ"),
         (SAN_FRANCISCO, "HB9XYZ", "W6/HB9XYZ"),
+        (SAN_FRANCISCO, "W/HB9XYZ", "W6/HB9XYZ"),
+        (SAN_FRANCISCO, "W\u00b2/HB9XYZ", "W6/HB9XYZ"),
         ((21.31, -157.86), "W6/HB9XYZ", "KH6/HB9XYZ"),
+        ((40.42, -3.7), "EA8/HB9XYZ", "the call is EA/HB9XYZ"),
+        ((51.5, -0.12), "M6/HB9XYZ", "the call is M/HB9XYZ"),  # M6 is a Foundation call
+        (COLDSTREAM, "MW/HB9XYZ", "M/HB9XYZ or MM/HB9XYZ"),
+        (COMO, "I2/HB9XYZ", "the call is I/HB9XYZ"),
         (ANNEMASSE, "F/HB9XYZ/P", "not a callsign|the call is"),
         (ANNEMASSE, "", "not a callsign"),
     ],
@@ -407,6 +461,80 @@ def test_call_that_does_not_fit_the_place(position, given, why):
     held = bands.limits("CH-HB9", locate(*position) if position else None)
     with pytest.raises(txplan.PlanError, match=why):
         txplan.on_air(given, held)
+
+
+@pytest.mark.parametrize(
+    ("licence", "call", "whose"),
+    [
+        ("CH-HB9", "HB3XYZ", "CH-HB3"),
+        ("CH-HB9", "HB3XYZ-7", "CH-HB3"),
+        ("CH-HB3", "HB9XYZ", "CH-HB9"),
+        ("CH-HB9", "DL1XYZ", "DE-A"),
+        ("DE-A", "DO1XYZ", "DE-E"),
+        ("DE-E", "DN9XYZ", "DE-N"),
+        ("FR-HAREC", "F0XYZ", "FR-3"),
+        ("GB-FULL", "MM7XYZ", "GB-FOUNDATION"),
+        ("GB-FULL", "2E0XYZ", "GB-INTERMEDIATE"),
+        ("US-EXTRA", "HB9XYZ", "CH-HB9"),
+        ("CH-HB9", "K6XYZ", "US"),  # the call does not show the class
+    ],
+)
+def test_call_of_another_licence(licence, call, whose):
+    with pytest.raises(txplan.PlanError, match=f"is a {whose} call"):
+        txplan.on_air(call, bands.limits(licence, None))
+
+
+@pytest.mark.parametrize(
+    ("licence", "call"),
+    [
+        ("DE-A", "DL1XYZ"),
+        ("DE-E", "DO1XYZ"),
+        ("FR-HAREC", "TK5XYZ"),
+        ("GB-FULL", "GM4XYZ"),
+        ("GB-FOUNDATION", "MW7XYZ"),
+        ("AT-4", "OE1XYZ"),
+        ("US-TECHNICIAN", "KJ6XYZ"),
+        ("CH-HB9", "HB4XYZ"),  # in no file: nothing to compare with
+    ],
+)
+def test_call_of_the_licence(licence, call):
+    assert txplan.on_air(call, bands.limits(licence, None)) == call
+
+
+def test_the_flowgraphs_send_the_visitors_call():
+    """They plan with GNU Radio's own variables, not with txplan.summary()."""
+    for name in ("tx_bladerf_cw_test", "tx_hackrf_nbfm_test"):
+        text = (ROOT / "gnuradio" / "flowgraphs" / f"{name}.grc").read_text(encoding="utf-8")
+        assert "sdrdsp_tx.on_air(callsign, tx_bands.limits)" in text
+        assert "samp_rate, tx_bands)" in text and ", on_air, carrier_s)" in text
+
+
+def test_fm_on_the_american_short_wave_bands():
+    """97.307(f): below 29 MHz no usual FM, and Technicians have SSB alone."""
+    held = bands.TxBands(
+        bands.default_bands("US-GENERAL"), "US-GENERAL", bands.limits("US-GENERAL", None)
+    )
+    wide = bands.TxBands((bands.Band("HF", 14.225e6, 14.35e6), bands.Band("10 m", 28.3e6, 29.7e6)),
+                         "US-GENERAL", held.limits)  # fmt: skip
+    for freq in (14.3e6, 28.4e6, 28.7e6):
+        with pytest.raises(bands.SignalNotAllowed, match="wide"):
+            bands.check_tx(freq, freq, 9e3, wide, ("voice",))
+        assert bands.check_tx(freq, freq, 2.8e3, wide, ("voice",))
+    assert bands.check_tx(29.6e6, 29.6e6, 9e3, wide, ("voice",))
+
+
+def test_at_the_border_the_power_shown_is_that_of_the_country(stand):
+    kehl = Where("FR", "France", None, ("DE",), ())  # both tables count
+    held = bands.limits("FR-HAREC", kehl)
+    assert [x.country.code for x in held.layers] == [
+        "FR",
+        "DE",
+    ] and held.stands.country.code == "FR"
+    doc = report.limits_json(held)
+    assert doc["layers"][doc["stands"]]["country"] == "FR"
+    assert doc["unattended"] == countries.load("FR").unattended
+    two = next(r for r in report.compare(held, None) if r["name"] == "2 m")
+    assert two["here"]["power"] == "120 W PEP"
 
 
 def test_visitor_identifies_with_the_prefix(stand):

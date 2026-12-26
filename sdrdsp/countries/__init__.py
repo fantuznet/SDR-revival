@@ -6,8 +6,9 @@ country outlines (see README.md here for where they come from).
 
 A country without a built-in file can be added on the box, in
 /etc/sdrdsp/countries/<cc>.toml ($SDRDSP_COUNTRIES_DIR). Such a file is held to
-the amateur bands of its ITU region, must name a source, and can never replace
-a built-in one: the transmit check (sdrdsp.bands) relies on these tables.
+the amateur bands of the ITU region the country lies in, speaks for that
+country alone, must name a source, and can never replace a built-in one: the
+transmit check (sdrdsp.bands) relies on these tables.
 """
 
 from __future__ import annotations
@@ -41,6 +42,24 @@ _POWER = re.compile(r"(\d+(?:\.\d+)?) W (PEP|ERP|EIRP|unstated)")
 
 Segment = tuple[int, int]  # low and high edge in whole Hz
 
+# ITU regions by ISO code; everything else is in Region 1. sdrbox has the same
+# lists in callprefixes.py, because neither package imports the other.
+_REGION_2 = """
+AG AI AR AW BB BL BM BO BQ BR BS BZ CA CL CO CR CU CW DM DO EC FK GD GF GL GP GS GT GY HN
+HT JM KN KY LC MF MQ MS MX NI PA PE PM PR PY SR SV SX TC TT UM US UY VC VE VG VI
+"""
+_REGION_3 = """
+AF AS AU BD BN BT CC CK CN CX FJ FM GU HK HM ID IN IO IR JP KH KI KP KR LA LK MH MM MO MP
+MV MY NC NF NP NR NU NZ PF PG PH PK PN PW SB SG TF TH TK TL TO TV TW VN VU WF WS
+"""
+REGION_2 = frozenset(_REGION_2.split())
+REGION_3 = frozenset(_REGION_3.split())
+
+
+def region_of(iso: str) -> int:
+    """The ITU region a country lies in."""
+    return 2 if iso in REGION_2 else 3 if iso in REGION_3 else 1
+
 
 class CountryError(ValueError):
     """A country file is missing or cannot be used."""
@@ -68,7 +87,8 @@ class Licence:
     id: str
     name: str
     cept: str  # full, novice or none: what it counts as abroad
-    calls: str = ""
+    calls: str = ""  # the call signs of this class, in words
+    match: re.Pattern | None = None  # and how they begin
 
 
 @dataclass(frozen=True)
@@ -79,7 +99,8 @@ class Visitor:
     cls: str
     prefix: str
     areas: dict[str, str]  # part of the country (ISO code) -> its own prefix
-    needs_digit: bool = False
+    needs_digit: bool = False  # the prefix is not complete without its district
+    may_digit: bool = False  # a district digit may follow it
     note: str = ""
 
 
@@ -233,7 +254,13 @@ def parse(doc: dict, *, builtin: bool = True) -> Country:
                 f"licence {cls!r}: needs its own short id, and cept {'/'.join(CEPT)}"
             )
         licences.append(
-            Licence(cls, _text(raw, "name", 200), cept, _text(raw, "calls", default=""))
+            Licence(
+                cls,
+                _text(raw, "name", 200),
+                cept,
+                _text(raw, "calls", default=""),
+                re.compile(_text(raw, "match", 80)) if "match" in raw else None,
+            )
         )
     if not licences:
         raise CountryError("at least one [[licence]] is needed")
@@ -245,15 +272,15 @@ def parse(doc: dict, *, builtin: bool = True) -> Country:
         if (
             cept not in ("full", "novice")
             or cept in {v.cept for v in visitors}
-            or cls not in classes
+            or str(cls) not in classes
             or not isinstance(areas, dict)
             or any(not _PREFIX.fullmatch(str(p)) for p in (prefix, *areas.values()))
         ):
             raise CountryError("[[visitor]] needs cept, as (a licence id), prefix and areas")
         note = _text(raw, "note", default="")
-        visitors.append(
-            Visitor(cept, cls, prefix, dict(areas), raw.get("needs_digit") is True, note)
-        )
+        needs = raw.get("needs_digit") is True
+        may = needs or raw.get("may_digit") is True
+        visitors.append(Visitor(cept, str(cls), prefix, dict(areas), needs, may, note))
     rows = _tables(doc, "band", MAX_ROWS)
     if not rows:
         raise CountryError("at least one [[band]] is needed")
@@ -331,6 +358,10 @@ def _local(folder: Path) -> tuple[dict[str, Country], dict[str, str]]:
             c = parse(_read(path), builtin=False)
             if clash := taken & set(c.covers):
                 raise CountryError(f"{', '.join(sorted(clash))} already has a file, which stays")
+            if c.covers != (c.code,):
+                raise CountryError(f"covers: an own file speaks for {c.code} alone")
+            if c.itu_region != region_of(c.code):
+                raise CountryError(f"{c.code} lies in ITU Region {region_of(c.code)}")
             fence = itu_bands(c.itu_region)
             for b in c.bands:
                 if not any(a <= b.low and b.high <= z for a, z in fence):
@@ -340,8 +371,8 @@ def _local(folder: Path) -> tuple[dict[str, Country], dict[str, str]]:
                     )
             good[c.code] = c
             taken |= set(c.covers)
-        except (OSError, ValueError, KeyError, RecursionError) as exc:
-            bad[path.name] = str(exc)[:200]
+        except Exception as exc:  # whatever is wrong with it, the others still count
+            bad[path.name] = (str(exc) or type(exc).__name__)[:200]
     return good, bad
 
 
@@ -358,6 +389,17 @@ def problems() -> dict[str, str]:
 def covering(iso: str) -> Country | None:
     """The country whose rules hold in a place: GB for JE, US for PR."""
     return next((c for c in known().values() if iso in c.covers), None)
+
+
+def licences_of(call: str) -> tuple[str, ...]:
+    """The licences whose holders have a call like this: ("CH-HB3",) for HB3XYZ,
+    every class where the call does not show it, none when no file knows it."""
+    return tuple(
+        f"{c.code}-{x.id}"
+        for _code, c in sorted(known().items())
+        for x in c.licences
+        if x.match and x.match.match(call)
+    )
 
 
 def load(code: str) -> Country:

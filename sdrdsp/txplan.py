@@ -23,8 +23,18 @@ import re
 import numpy as np
 
 from . import morse
-from .bands import Limits, SignalNotAllowed, TxNotAllowed, check_tx, load_tx_bands, occupied_span
+from .bands import (
+    SYSTEM_BANDS_FILE,
+    Limits,
+    SignalNotAllowed,
+    TxNotAllowed,
+    bands_file,
+    check_tx,
+    load_tx_bands,
+    occupied_span,
+)
 from .countries import MODES as KINDS
+from .countries import licences_of
 
 AUDIO_RATE = 48000
 MCW_TONE = 800.0
@@ -73,6 +83,13 @@ def on_air(call, limits: Limits, abroad_as=None):
     """
     given, slash, own = str(call or "").strip().upper().rpartition("/")
     own = callsign(own)
+    if (classes := licences_of(own)) and limits.licence not in classes:
+        whose = classes[0] if len(classes) == 1 else classes[0][:2]
+        file = path if (path := bands_file()).is_file() else SYSTEM_BANDS_FILE
+        raise PlanError(
+            f"{own} is a {whose} call, but the TX band list is for the licence "
+            f'{limits.licence}: write your own as `licence = ".."` in {file}'
+        )
     visitor, where = limits.visitor, limits.where
     if visitor is None:
         if slash:
@@ -85,20 +102,26 @@ def on_air(call, limits: Limits, abroad_as=None):
                 )
             )
         return own
-    part = visitor.areas.get(where.area) or visitor.areas.get(where.code)
-    prefix = part or visitor.prefix
+    prefix = limits.prefixes[0]
     wanted = given if slash else str(abroad_as or "").strip().upper()
-    if wanted and (
-        wanted == prefix or (not part and wanted[:-1] == visitor.prefix and wanted[-1].isdigit())
+    if wanted in limits.prefixes and not (visitor.needs_digit and wanted == visitor.prefix):
+        return f"{wanted}/{own}"
+    if (
+        visitor.may_digit
+        and visitor.prefix in limits.prefixes
+        and wanted[:-1] == visitor.prefix
+        and wanted[-1] in "0123456789"
+        and wanted not in visitor.areas.values()  # EA8 is the Canary Islands
     ):
-        prefix = wanted
-    elif slash:
-        raise PlanError(f"in {where.name} the call is {prefix}/{own}, not {given}/{own}")
-    elif visitor.needs_digit and not part:
+        return f"{wanted}/{own}"
+    if visitor.needs_digit and prefix == visitor.prefix:
         raise PlanError(
             f"in {where.name} the district belongs in the call, e.g. {prefix}6/{own}: give it "
             f"with the callsign, or as `abroad_as: {prefix}6` under `licence:` in the stations file"
         )
+    if slash:
+        calls = " or ".join(f"{p}/{own}" for p in limits.prefixes)
+        raise PlanError(f"in {where.name} the call is {calls}, not {given}/{own}")
     return f"{prefix}/{own}"
 
 
@@ -353,6 +376,7 @@ def summary(
         "seconds": round(seconds, 2),
         "callsign": call,
         "on_air": air,
+        "visiting": bands.limits.visitor is not None,
         "limits": bands.limits.text,
         # What the tables say about power here: shown, not measured.
         "power": bands.limits.power(low, high),

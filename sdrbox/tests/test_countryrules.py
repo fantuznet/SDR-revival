@@ -26,15 +26,16 @@ def panel(location=GENEVA, fix=None, **licence):
     config = SimpleNamespace(
         sections={"licence": {"country": "CH", "callsign": "HB9XYZ", **licence}}
     )
-    manager = SimpleNamespace(
-        settings=SimpleNamespace(location=location),
-        config=config,
-        gps=SimpleNamespace(last_fix=fix),
-    )
+    manager = SimpleNamespace(config=config, gps=SimpleNamespace(last_fix=fix))
+    move(manager, location)
     ext = countryrules.make_extension(None, config, manager)
     app = FastAPI()
     ext.routes(app)
     return manager, ext, TestClient(app)
+
+
+def move(manager, where):
+    manager.config.sections["location"] = where and {"lat": where[0], "lon": where[1]}
 
 
 def test_here_and_across_the_border():
@@ -67,13 +68,13 @@ def test_answers_are_kept_and_asked_again_after_a_move(monkeypatch):
     )
     manager, ext, _ = panel()
     assert ext.snapshot()["rules"] == ext.snapshot()["rules"] == {"n": 1}
-    manager.settings.location = (45.8, 9.08)
+    move(manager, (45.8, 9.08))
     assert ext.snapshot()["rules"] == {"n": 2} and "--lat=45.8" in runs[1]
-    manager.settings.location = None
+    move(manager, None)
     ext.snapshot()
     assert runs[2] == ["country"]  # sdrdsp then takes the rules of home
     for n in range(40):
-        manager.settings.location = (n, n)
+        move(manager, (n, n))
         ext.snapshot()
     assert len(ext.kept) == countryrules.MOST
 
@@ -86,3 +87,6 @@ def test_a_failure_is_shown_and_not_kept(monkeypatch):
     _, ext, c = panel()
     got = c.get("/api/rules").json()
     assert got["rules"] is None and got["error"] == "no such file" and not ext.kept
+    _, _, c = panel(location=("x", 1))
+    got = c.get("/api/rules").json()
+    assert got["has_location"] and "`lat` and `lon`" in got["error"]

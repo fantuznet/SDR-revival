@@ -77,6 +77,7 @@ id = "A"
 name = "Class A (the only class issued so far)"
 cept = "full"
 calls = "I, and IA to IZ"
+match = 'I'
 
 [[visitor]]
 cept = "full"

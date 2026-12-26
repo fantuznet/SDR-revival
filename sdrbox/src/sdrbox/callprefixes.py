@@ -533,7 +533,7 @@ def _codes(text: str) -> frozenset[str]:
 
 
 # ITU regions 2 and 3 by ISO code (Radio Regulations 5.2 to 5.9); every other
-# country is in Region 1. sdrdsp/propagation/countrybands.py has the same two
+# country is in Region 1. sdrdsp/countries/__init__.py has the same two
 # lists, because neither package imports the other: a test compares them.
 REGION_2 = _codes(
     "AG AI AR AW BB BL BM BO BQ BR BS BZ CA CL CO CR CU CW DM DO EC FK GD GF GL GP GS GT GY HN "

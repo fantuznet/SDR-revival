@@ -63,18 +63,21 @@ id = "FOUNDATION"
 name = "Foundation"
 cept = "none"
 calls = "M3, M6, M7"
+match = 'M[A-Z]?[367]'
 
 [[licence]]
 id = "INTERMEDIATE"
 name = "Intermediate"
 cept = "none"
 calls = "2 followed by a letter and 0 or 1 (2E0), M8, M9"
+match = '2[A-Z][01]|M[A-Z]?[89]'
 
 [[licence]]
 id = "FULL"
 name = "Full"
 cept = "full"
 calls = "G, and M0, M1, M5"
+match = 'G|M[A-Z]?[015]'
 
 [[visitor]]
 cept = "full"

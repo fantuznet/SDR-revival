@@ -140,6 +140,26 @@ class Limits:
         how = " as a visitor" if self.visitor else ""
         return f"{self.licence}{how} in {self.where.name}{near}"
 
+    @property
+    def stands(self) -> Layer:
+        """The layer of the country the station is in, not of one across the border."""
+        if self.where:
+            for layer in self.layers:
+                if self.where.code in layer.country.covers:
+                    return layer
+        return self.layers[0]
+
+    @property
+    def prefixes(self) -> tuple[str, ...]:
+        """What may stand in front of a visitor's call here, the likely one first.
+        More than one near the edge of a part with its own, such as Scotland."""
+        v, where = self.visitor, self.where
+        if v is None or where is None:
+            return ()
+        parts = (where.area, *where.areas)
+        found = (v.areas.get(p) or v.areas.get(where.code) or v.prefix for p in parts)
+        return tuple(dict.fromkeys(found))
+
     def outside(self, low, high) -> str | None:
         """Why a span (signal and LO) may not go out: the first country that says no."""
         return next((p for x in self.layers if (p := x.outside(low, high))), None)

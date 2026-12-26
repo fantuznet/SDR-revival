@@ -19,7 +19,9 @@ FINE_MARGIN_KM = 0.1
 COARSE_MARGIN_KM = 5.0
 SEARCH_KM = 300.0
 MAX_BORDERS = 8
+AREA_MARGIN_KM = 5.0  # the outlines of Scotland and Wales are coarse as well
 KM_PER_DEG = 111.195
+SAME = {"CQ": "GG"}  # Sark has an outline of its own, and the rules of Guernsey
 
 Ring = tuple[tuple[float, float, float, float], tuple[tuple[float, float], ...]]
 
@@ -39,6 +41,9 @@ class Where:
     area: str | None  # a part with its own prefix: GB-SCT, FR-20R, US-HI
     also: tuple[str, ...]  # other countries too near to tell apart
     borders: tuple[Border, ...]  # other countries within SEARCH_KM, nearest first
+    areas: tuple[
+        str | None, ...
+    ] = ()  # parts next to `area`, too near to tell apart; None: the rest
 
     @property
     def codes(self) -> tuple[str, ...]:
@@ -64,7 +69,8 @@ def _borders() -> dict:
         "names": doc["names"],
         **{
             layer: [
-                (place["code"], [_ring(r, scale) for r in place["rings"]]) for place in doc[layer]
+                (SAME.get(place["code"], place["code"]), [_ring(r, scale) for r in place["rings"]])
+                for place in doc[layer]
             ]
             for layer in ("fine", "coarse", "areas")
         },
@@ -124,6 +130,30 @@ def _nearest(lon: float, lat: float, rings: list[Ring], best: float) -> tuple[fl
     return found
 
 
+def _part(code: str | None, lon: float, lat: float) -> str | None:
+    """The part of a country with its own prefix. England is one here, as GB-ENG."""
+    area = _containing("areas", lon, lat)
+    return area if code and area and area.startswith(f"{code}-") else None
+
+
+def _parts_near(code: str, own: str | None, lat: float, lon: float) -> tuple[str | None, ...]:
+    """The other parts of the same country within AREA_MARGIN_KM over land."""
+    outlines = [r for c, rings in _borders()["areas"] if c.startswith(f"{code}-") for r in rings]
+    if not _nearest(lon, lat, outlines, AREA_MARGIN_KM * 1.5):
+        return ()
+    layer = "fine" if any(c == code for c, _rings in _borders()["fine"]) else "coarse"
+    found = set()
+    for step in range(16):
+        turn = math.radians(step * 22.5)
+        y = lat + AREA_MARGIN_KM * math.cos(turn) / KM_PER_DEG
+        x = lon + AREA_MARGIN_KM * math.sin(turn) / (KM_PER_DEG * math.cos(math.radians(lat)))
+        if _containing(layer, x, y) == code:
+            found.add(_part(code, x, y))
+    if own and any(found):  # the outlines leave slits between two parts, and the sea
+        found.discard(None)
+    return tuple(sorted(found - {own}, key=str))
+
+
 def locate(lat: float, lon: float) -> Where:
     """Where a position is. ValueError for one that is no position."""
     if not is_finite_position(lat, lon):
@@ -136,8 +166,12 @@ def locate(lat: float, lon: float) -> Where:
     if code is None:
         code, margin = _containing("coarse", lon, lat), COARSE_MARGIN_KM
         if code in fine:  # inside a coarse outline only: at sea, or in a gap of the fine one
-            own = _nearest(lon, lat, fine[code], COARSE_MARGIN_KM)
-            code = code if own else None
+            shores = [
+                (hit[0], c)
+                for c, rings in b["fine"]
+                if (hit := _nearest(lon, lat, rings, COARSE_MARGIN_KM))
+            ]
+            code = min(shores)[1] if shores else None
     own_rings = fine.get(code) or dict(b["coarse"]).get(code, [])
     near: list[tuple[float, float, str]] = []
     # Neighbours: the fine outline where there is one, else the coarse one.
@@ -159,15 +193,16 @@ def locate(lat: float, lon: float) -> Where:
         if code is None and also:
             code, also = also[0], also[1:]
     names = b["names"]
-    area = _containing("areas", lon, lat)
+    area = _part(code, lon, lat)
     return Where(
         code=code,
         name=names.get(code, code) if code else "at sea",
-        area=area if code and area and area.startswith(f"{code}-") else None,
+        area=area,
         also=also,
         borders=tuple(
             Border(c, names.get(c, c), round(km, 2), round(brg) % 360)
             for km, brg, c in near[:MAX_BORDERS]
             if c != code
         ),
+        areas=_parts_near(code, area, lat, lon) if code else (),
     )

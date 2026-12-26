@@ -69,6 +69,25 @@ def country(path=STATIONS) -> str | None:
     return "NO" if code is False else str(code or "").strip().upper() or None  # NO is YAML's false
 
 
+_NAMES = ("location", "position", "lat", "latitude", "lon", "lng", "longitude")
+
+
+def strict(raw, where) -> tuple[float, float] | None:
+    """A position as somebody wrote it: None when there is none, ValueError
+    when something is there that is not `lat` and `lon`."""
+    if raw is None or raw == {}:
+        return None
+    if isinstance(raw, dict):
+        if not set(raw) - {"alt", "set"}:
+            return None
+        if {"lat", "lon"} <= set(raw) and raw["lat"] is None and raw["lon"] is None:
+            return None
+    found = _latlon(raw) if isinstance(raw, dict) else None
+    if found is None or not all(map(math.isfinite, found)):
+        raise ValueError(f"the position in {where} is not `lat` and `lon` in degrees")
+    return found
+
+
 def saved(stations=None) -> tuple[float, float] | None:
     """The position the box is set to, or None when none is set.
 
@@ -91,16 +110,19 @@ def saved(stations=None) -> tuple[float, float] | None:
         try:
             import yaml
 
-            doc = yaml.safe_load(text)
-            raw = doc.get(key) if key and isinstance(doc, dict) else doc
+            raw = yaml.safe_load(text)
         except Exception as exc:  # no PyYAML, broken YAML
             raise ValueError(f"cannot read the position in {path}: {str(exc)[:120]}") from None
-        if not raw or (isinstance(raw, dict) and raw.get("lat") is None and raw.get("lon") is None):
-            continue
-        found = _latlon(raw)
-        if found is None or not all(map(math.isfinite, found)):
-            raise ValueError(f"the position in {path} is not a latitude and longitude")
-        return found
+        if key and isinstance(raw, dict):
+            if odd := [k for k in raw if k != key and str(k).lower() in _NAMES]:
+                raise ValueError(
+                    f"{path}: {odd[0]!r} must be written `{key}: {{lat: .., lon: ..}}`"
+                )
+            raw = raw.get(key)
+        elif key and raw is not None:
+            raise ValueError(f"cannot read the position in {path}: no mapping")
+        if found := strict(raw, path):
+            return found
     return None
 
 

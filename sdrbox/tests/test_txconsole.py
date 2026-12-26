@@ -10,7 +10,6 @@ import subprocess
 import sys
 import threading
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import replace
 
 import pytest
 from fastapi.testclient import TestClient
@@ -140,7 +139,8 @@ def test_real_arm_requires_matching_licence_and_ceiling(tmp_path, sdrdsp_env, mo
     path = tmp_path / "limits.toml"
     path.write_text(f'licence = "{licence}"\n[[band]]\nname="70 cm"\nlow="430M"\nhigh="440M"\n')
     monkeypatch.setenv("SDRDSP_TX_BANDS", str(path))
-    _, guard, c = make(tmp_path, simulate=False, popen=FakeProc)
+    raw = {**RAW, "licence": {"country": "CH", "callsign": f"{licence[3:]}XYZ"}}
+    _, guard, c = make(tmp_path, raw, simulate=False, popen=FakeProc)
     armed = c.arm(GOOD, "x")
     assert armed["plan"]["band"] == "70 cm"
     assert c.state()["bands_licence"] == licence and guard.session is None
@@ -186,13 +186,16 @@ SAN_FRANCISCO = (37.77, -122.42)
 
 
 def abroad(tmp_path, where, raw=RAW, **kw):
-    m, guard, c = make(tmp_path, raw, **kw)
-    move(m, where)
-    return m, guard, c
+    return make(tmp_path, at(where, raw), **kw)
+
+
+def at(where, raw=RAW):
+    return {**raw, "location": {"lat": where[0], "lon": where[1]}} if where else raw
 
 
 def move(manager, where):
-    manager.settings = replace(manager.settings, location=where)
+    """As when `location:` in the stations file is edited."""
+    manager.reload(cfg.parse(at(where)))
 
 
 def test_a_visitor_identifies_with_the_prefix(tmp_path, sdrdsp_env):
@@ -242,6 +245,54 @@ def test_a_new_position_asks_for_the_limits_again(tmp_path, sdrdsp_env):
     assert not c.state()["rules"]["visiting"]
     move(m, ANNEMASSE)
     assert c.state()["rules"]["visiting"]
+
+
+def test_a_move_after_arming_asks_to_arm_again(tmp_path, sdrdsp_env):
+    m, _, c = abroad(tmp_path, (46.204, 6.143), simulate=False, popen=FakeProc)
+    armed = c.arm(GOOD, "x")
+    assert armed["confirm"] == "HB9GUS"
+    move(m, ANNEMASSE)
+    assert m.settings.location == ANNEMASSE
+    with pytest.raises(txconsole.ConsoleError, match="position has changed"):
+        c.fire({"arm_id": armed["arm_id"], "confirm": "HB9GUS"}, "x")
+    assert c.arm(GOOD, "x")["confirm"] == "F/HB9GUS"
+
+
+@pytest.mark.parametrize(
+    "file", ["lat: 45.8\nlon: [9.0", "latitude: 45.8\nlongitude: 9.0\n", "lat: 45.8N\nlon: 9E\n"]
+)
+def test_a_position_that_cannot_be_read_stops_the_page(tmp_path, sdrdsp_env, monkeypatch, file):
+    saved = tmp_path / "location.yaml"
+    saved.write_text(file)
+    monkeypatch.setenv("SDRBOX_LOCATION_FILE", str(saved))
+    _, _, c = abroad(tmp_path, (46.204, 6.143), simulate=False, popen=FakeProc)
+    # The dashboard goes by the stations file, transmitting goes by neither.
+    with pytest.raises(txconsole.ConsoleError, match="which country"):
+        c.arm(GOOD, "x")
+    assert "which country" in c.state()["bands_error"]
+    saved.write_text("lat: 45.808\nlon: 9.085\n")
+    assert c.arm(GOOD, "x")["confirm"] == "I/HB9GUS"
+
+
+def test_an_edited_stations_file_counts_before_the_restart(tmp_path, sdrdsp_env):
+    path = tmp_path / "stations.yaml"
+    path.write_text(cfg.yaml.safe_dump(at((46.204, 6.143))))
+    m, _, c = make(tmp_path, simulate=False, popen=FakeProc)
+    m.reload(cfg.load(path))
+    assert not c.state()["rules"]["visiting"]
+    path.write_text(cfg.yaml.safe_dump(at(ANNEMASSE)))
+    assert c.arm(GOOD, "x")["confirm"] == "F/HB9GUS"
+    path.write_text(cfg.yaml.safe_dump({**RAW, "Location": {"lat": 1, "lon": 2}}))
+    with pytest.raises(txconsole.ConsoleError, match="which country"):
+        c.arm(GOOD, "x")
+    assert "'Location' must be written" in c.state()["bands_error"]
+
+
+def test_a_novice_call_needs_the_novice_limits(tmp_path, sdrdsp_env):
+    raw = {**RAW, "licence": {"country": "CH", "callsign": "HB3XYZ"}}
+    _, _, c = make(tmp_path, raw, simulate=False, popen=FakeProc)
+    with pytest.raises(txconsole.ConsoleError, match="CH-HB3"):
+        c.arm(GOOD, "x")
 
 
 def test_licence_of_another_country(tmp_path, sdrdsp_env, monkeypatch):

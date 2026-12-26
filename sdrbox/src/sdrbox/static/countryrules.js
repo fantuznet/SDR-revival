@@ -29,9 +29,12 @@
   let last = 0, state = null, asked = 0;
 
   const strong = (text) => { const b = document.createElement("b"); b.textContent = text; return b; };
-  function call(prefix, district) {
-    const own = state.callsign || "<your call>";
-    return prefix ? `${district ? state.abroad_as || prefix + "?" : prefix}/${own}` : own;
+  // `abroad_as` of the stations file counts where it fits: W6 in the USA, MM near Scotland.
+  function call(prefix, district, prefixes = []) {
+    const own = state.callsign || "<your call>", as = state.abroad_as || "";
+    if (prefixes.includes(as) || (district && as.slice(0, -1) === prefix)) prefix = as;
+    else if (district) prefix += "?";
+    return prefix ? `${prefix}/${own}` : own;
   }
   function range(low, high) {
     const [unit, name] = low >= 1e10 ? [1e9, "GHz"] : low >= 6e6 ? [1e6, "MHz"] : [1e3, "kHz"];
@@ -86,7 +89,7 @@
     if (!r) return;
     const place = r.where?.country ? r.where.name : r.where ? "At sea" : `${r.home_name} (home)`;
     here.append(strong(place), ` · licence ${r.licence} (${r.licence_name})`);
-    if (r.allowed) here.append(" · on the air as ", strong(call(r.prefix, r.needs_district)));
+    if (r.allowed) here.append(" · on the air as ", strong(call(r.prefix, r.needs_district, r.prefixes)));
     if (r.visitor_note) warn.append(`${r.visitor_note} Only what your licence at home and ${place} both allow can be sent.`);
     const notes = [];
     if (!r.allowed) notes.push(`No transmitting here: ${r.why}.`);

@@ -60,12 +60,14 @@ id = "HB9"
 name = "Full licence (CEPT)"
 cept = "full"
 calls = "HB9"
+match = 'HB9'
 
 [[licence]]
 id = "HB3"
 name = "Novice licence, factory-built transmitters only"
 cept = "novice"
 calls = "HB3"
+match = 'HB3'
 
 [[visitor]]
 cept = "full"

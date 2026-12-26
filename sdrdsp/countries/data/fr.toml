@@ -41,6 +41,13 @@ date = 2008-07-24
 reuse = "public legal act"
 
 [[source]]
+about = "note F53b: lower limits on 23 cm from 27 June 2028"
+title = "ANFR: changes to the national frequency table (TNRBF) of 26 May 2026"
+url = "https://www.anfr.fr/fileadmin/TNRBF/2026/Modifications-TNRBF_2026-05-26__Mod2_.pdf"
+date = 2026-05-26
+reuse = "public legal act"
+
+[[source]]
 about = "stays of foreign amateurs, novice licences not recognised"
 title = "ANFR form for foreign amateurs, edition of February 2023"
 url = "https://anfr.fr/fileadmin/Radioamateurs/FORM_INDIC_ETRANGER_Version_FR_Fev23.pdf"
@@ -73,12 +80,14 @@ id = "HAREC"
 name = "HAREC certificate, and the old classes 1 and 2"
 cept = "full"
 calls = "F1, F2, F3, F4, F5, F6, F8, F9 and TK with the same digits"
+match = '(F|TK)[1-689]'
 
 [[licence]]
 id = "3"
 name = "Old class 3 (no longer issued)"
 cept = "none"
 calls = "F0, TK0"
+match = '(F|TK)0'
 
 [[visitor]]
 cept = "full"
@@ -227,7 +236,7 @@ low = "1240M"
 high = "1300M"
 status = "secondary"
 power = {HAREC = "120 W PEP"}
-note = "Must not disturb satellite navigation receivers such as Galileo (ITU footnote 5.332A)."
+note = "Must not disturb satellite navigation receivers such as Galileo (ITU footnote 5.332A). From 27 June 2028 on, 1258 to 1300 MHz only within the lower limits of ECC Decision (25)01, for example 0.02 W EIRP between 1258 and 1296 MHz."
 
 [[band]]
 name = "13 cm"

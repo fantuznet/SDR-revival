@@ -59,25 +59,23 @@ def _where(where: Where | None) -> dict | None:
 
 def prefix(limits: tx.Limits) -> str | None:
     """What goes in front of the call where the station stands; None at home."""
-    v, where = limits.visitor, limits.where
-    if v is None or where is None:
-        return None
-    return v.areas.get(where.area) or v.areas.get(where.code) or v.prefix
+    return limits.prefixes[0] if limits.prefixes else None
 
 
 def limits_json(limits: tx.Limits) -> dict:
     v = limits.visitor
-    stands = limits.layers[-1].country if v is None else covering(limits.where.code)
     return {
         "limits": limits.text,
         "where": _where(limits.where),
         "visiting": v is not None,
         "prefix": prefix(limits),
+        "prefixes": list(limits.prefixes),
         "needs_district": bool(v and v.needs_digit and prefix(limits) == v.prefix),
         "visitor_note": v.note if v else "",
-        "unattended": (stands or limits.layers[0].country).unattended,
+        "unattended": limits.stands.country.unattended,
         "licences": tx.licences(),
         "layers": [_layer(x) for x in limits.layers],
+        "stands": limits.layers.index(limits.stands),  # the layer of the country it is in
     }
 
 
@@ -121,20 +119,13 @@ def country_json(code: str) -> dict:
     }
 
 
-def _allowed(limits: tx.Limits, low: int, high: int) -> list[Band] | None:
-    """The rows that hold between two edges, one per country, or None."""
-    if not any(a <= low and high <= b for a, b in limits.segments):
-        return None
-    return [row for layer in limits.layers for row in layer.rows(low, high)]
-
-
 def _side(limits: tx.Limits | None, low: int, high: int) -> dict | None:
     """What a side allows in a range: the power of the country the station is in."""
-    rows = _allowed(limits, low, high) if limits else None
-    if rows is None:
+    if not limits or not any(a <= low and high <= b for a, b in limits.segments):
         return None
-    layer, row = limits.layers[-1], rows[-1]
-    out = {"power": row.power[layer.cls], "modes": list(row.modes_for(layer.cls))}
+    layer = limits.stands
+    row = layer.rows(low, high)[0]
+    out = {"name": row.name, "power": row.power[layer.cls], "modes": list(row.modes_for(layer.cls))}
     if row.width:
         out["width"] = row.width
     return out
@@ -169,11 +160,12 @@ def compare(here: tx.Limits | None, there: tx.Limits | None) -> list[dict]:
             kind = "only there" if a is None else "only here"
         elif (change := _change(a["power"], b["power"])) != "same":
             kind = change
-        elif {**a, "power": ""} == {**b, "power": ""}:
+        elif {**a, "power": "", "name": ""} == {**b, "power": "", "name": ""}:
             kind = "same"
-        rows = _allowed(here if a else there, low, high)
-        item = {"name": rows[-1].name, "low": low, "high": high, "kind": kind}
-        item |= {"here": a, "there": b}
+        name = (a or b).pop("name")
+        if b:
+            b.pop("name", None)
+        item = {"name": name, "low": low, "high": high, "kind": kind, "here": a, "there": b}
         last = out[-1] if out else None
         if (
             last
@@ -206,7 +198,7 @@ def visit_json(licence: str, here: tx.Limits | None, iso: str, name: str) -> dic
         "allowed": True,
         "known": True,
         "prefix": prefix(there),
-        "class": there.layers[-1].cls,
+        "class": there.stands.cls,
         "note": v.note if v else "",
         "needs_district": bool(v and v.needs_digit and prefix(there) == v.prefix),
         "unattended": c.unattended.get("rule", ""),
@@ -310,7 +302,7 @@ def _here_text(doc: dict) -> list[str]:
             digit = " and the digit of the district" if doc["needs_district"] else ""
             lines.append(f"As a visitor: {doc['prefix']}{digit}/<your call>. {doc['visitor_note']}")
             lines.append("Only what the home licence and this country both allow:")
-        layer = doc["layers"][-1]
+        layer = doc["layers"][doc["stands"]]
         for r in layer["rows"]:
             for low, high in doc["ceiling"]:
                 a, b = max(low, r["low"]), min(high, r["high"])
