@@ -21,6 +21,7 @@
   const size = (n) => n >= 1e12 ? (n / 1e12).toFixed(1) + " TB" : n >= 1e9 ? Math.round(n / 1e9) + " GB" : Math.round(n / 1e6) + " MB";
   const span = (s) => s < 90 ? `${Math.round(s)} s` : s < 5400 ? `${Math.round(s / 60)} min` : s < 172800 ? `${Math.round(s / 3600)} h` : `${Math.round(s / 86400)} days`;
   const plural = (n, one, many) => `${n} ${n === 1 ? one : many || one + "s"}`;
+  const sudo = (box) => box.report?.windows ? "" : "sudo ";
   const busyOf = (box) => (box.report?.stations || []).filter((s) => ["running", "held"].includes(s.state)).length;
 
   // One box per panel, registered right after it is added (index.html).
@@ -88,7 +89,7 @@
     const m = b.messages, may = b.report?.messages;
     if (!m || (!b.report && !m.keep)) return "";
     if (!m.keep && may !== true) {
-      return may === false ? '<span class="tag" title="Allow it there: sudo sdrbox fleet share --messages">message log not shared</span>'
+      return may === false ? `<span class="tag" title="Allow it there: ${sudo(b)}sdrbox fleet share --messages">message log not shared</span>`
         : '<span class="tag" title="Its sdrbox is too old for this: update it there">cannot hand out its message log</span>';
     }
     const key = JSON.stringify([b.name, m.keep ? "stop" : "keep"]);
@@ -128,7 +129,7 @@
     else {
       foot.push(`<a href="${esc(b.url)}" target="_blank" rel="noopener noreferrer" title="Its own dashboard, with its own login">Open ↗</a>`);
       if (r) foot.push(r.control ? '<span class="tag" title="This box may start and stop its stations">may start and stop</span>'
-        : '<span class="tag" title="Allow more there: sudo sdrbox fleet share --control">look only</span>');
+        : `<span class="tag" title="Allow more there: ${sudo(b)}sdrbox fleet share --control">look only</span>`);
       if (r && r.record) foot.push('<span class="tag" title="This box may have it record for a direction-finding run">records for TDOA</span>');
       if (b.lends) foot.push('<span class="tag" title="This box may use its radios over the network (SoapyRemote)">lends its radios</span>');
       foot.push(logButton(b));
@@ -206,7 +207,7 @@
     const up = b.state === "up", verb = BUSY.includes(s.state) ? "stop" : "start";
     const may = b.report.control;
     const key = JSON.stringify([b.here, b.name, s.name, verb]);
-    const why = !up ? "The box does not answer" : !may ? "This box may only look. Allow it there: sudo sdrbox fleet share --control" : "";
+    const why = !up ? "The box does not answer" : !may ? `This box may only look. Allow it there: ${sudo(b)}sdrbox fleet share --control` : "";
     const wait = acting === key ? "…" : "";
     return `<tr class="${up ? "" : "muted"}"><td class="fl-on">${esc(b.name)}</td>
       <td class="st-name"><b>${esc(s.name)}</b><br><span class="small muted">${esc(s.device)}</span></td>
@@ -241,13 +242,16 @@
        <li>On the other box (over SSH): <code>sudo sdrbox fleet share</code><br><span class="small muted">It prints a pairing code.
          Add <code>--control</code> to let this box start and stop its stations, <code>--record</code> to use it for direction finding (TDOA),
          <code>--messages</code> to keep a copy of its message log here.</span></li>
-       <li>On this box: <code>sudo sdrbox fleet join</code> and paste the code.<br><span class="small muted">It shows up here in a few seconds.</span></li>
+       <li>On this box: <code><span class="fl-sudo">sudo </span>sdrbox fleet join</code> and paste the code.<br><span class="small muted">It shows up here in a few seconds.</span></li>
      </ol>
      <div class="small muted">The code carries the other box's address, its fingerprint and a key that opens its report and the places it heard
        (and Start and Stop or its message log, if allowed), never its settings, files or transmitter. This box sends the key only to the machine with that fingerprint.
-       To end it: <code>sudo sdrbox fleet leave NAME</code> here, <code>sudo sdrbox fleet share --off</code> there.
+       To end it: <code><span class="fl-sudo">sudo </span>sdrbox fleet leave NAME</code> here, <code>sudo sdrbox fleet share --off</code> there. On Windows leave <code>sudo</code> out.
        Boxes at other sites need a VPN between them: docs/fleet.md.</div></div>`,
-    () => {});
+    () => {
+      const here = data?.boxes.find((b) => b.here);
+      for (const word of document.querySelectorAll(".fl-sudo")) word.hidden = !!here && !sudo(here);
+    });
 
   // -- Heard lately ------------------------------------------------------------------
   panel(true, "p-fleet-heard", "Heard on all boxes", "newest first",

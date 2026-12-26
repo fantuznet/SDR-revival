@@ -704,6 +704,12 @@ def cmd_reduce(args):
     narrow.main(args)
 
 
+def cmd_downlink(args):
+    from . import downlink
+
+    downlink.main(args)
+
+
 def cmd_country(args):
     from .bands import TxNotAllowed
     from .countries import CountryError
@@ -863,6 +869,26 @@ def build_parser() -> argparse.ArgumentParser:
     )
     small.add_argument("--json", action="store_true")
     small.set_defaults(fn=cmd_reduce)
+
+    sat = sub.add_parser(
+        "downlink",
+        help="pictures, packets and Morse beacons of an amateur satellite in a recorded pass",
+    )
+    sat.add_argument("recording", help="a .sigmf-meta file")
+    sat.add_argument("out", help="folder for the pictures and packets")
+    sat.add_argument("--freq", type=parse_hz, help="the transmitter, e.g. 437.625M")
+    sat.add_argument(
+        "--mode", metavar="LIST", help="sstv, afsk, fsk, cw, separated by commas (default: all)"
+    )
+    sat.add_argument("--baud", type=parse_hz, default=9600, help="of fsk packets (default 9600)")
+    sat.add_argument(
+        "--plan", metavar="FILE", help="transmitters and Doppler shift, as sdrbox writes them"
+    )
+    sat.add_argument(
+        "--keep-channel", action="store_true", help="keep the 48 kS/s recording of the channel"
+    )
+    sat.add_argument("--json", action="store_true")
+    sat.set_defaults(fn=cmd_downlink)
 
     iq = sub.add_parser("iq", help="stream a slice of the band as ci16_le IQ to a decoder (fd:3)")
     hw(iq)

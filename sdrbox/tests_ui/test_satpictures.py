@@ -2,6 +2,7 @@
 
 import json
 import re
+import shutil
 import struct
 import zlib
 
@@ -30,6 +31,7 @@ def png(width, height, seed):
 @pytest.fixture
 def passes(server):  # noqa: F811
     root = server["stations"].parent / "data" / "satellites"
+    shutil.rmtree(root, ignore_errors=True)  # the server is shared: what a test before left
 
     def add(rid, satellite, state, count, pictures=(), **more):
         folder = root / rid

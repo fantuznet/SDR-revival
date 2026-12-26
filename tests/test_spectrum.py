@@ -455,3 +455,93 @@ def test_missing_airspy_rates_fail_before_settings(monkeypatch):
     with pytest.raises(sp.SpectrumError, match="did not advertise"):
         next(sp.radio("airspy", 100e6, 2.5e6, None, 1024, 10, [("biastee", "true")]))
     assert FakeSoapy.log == [("open", "driver=airspy")]
+
+
+# -- the rows of a signal meter (--near) ------------------------------------------
+
+
+def _noise(rng, n, power=1e-8):
+    return np.sqrt(power / 2) * (rng.standard_normal(n) + 1j * rng.standard_normal(n))
+
+
+def test_near_measures_all_samples_and_finds_a_short_pulse():
+    rate, bins = 2.4e6, 2048
+    frames = sp.Near.frames(rate, 10, bins)
+    assert frames == 117 and sp.Near.frames(20e6, 10, bins) == int(sp.NEAR_RATE / 10) // bins
+    near = sp.Near(145.75e6, rate, bins, 145.5e6, 100e3)
+    n = frames * bins
+    rng = np.random.default_rng(3)
+    k = np.arange(n)
+    tone = 0.1 * np.exp(2j * np.pi * (-250e3 / rate) * k)
+    steady = near.row((tone + _noise(rng, n)).astype(np.complex64))
+    freqs = steady["near"]["hz"] + steady["near"]["step"] * np.arange(len(steady["near"]["mean"]))
+    top = int(np.argmax(steady["near"]["mean"]))
+    assert freqs[0] == pytest.approx(145.45e6, abs=1200)
+    assert freqs[-1] == pytest.approx(145.55e6, abs=1200)
+    assert freqs[top] == pytest.approx(145.5e6, abs=600)
+    # -20 dBFS, less what a Hann window loses between two bins (at most 1.4 dB).
+    assert -21.5 < steady["near"]["mean"][top] / 100 <= -19.9
+    assert steady["near"]["peak"][top] == pytest.approx(steady["near"]["mean"][top], abs=5)
+    assert steady["full_scale"] == 0
+    # The noise is that of one bin: its density times the window's bandwidth.
+    per_bin = 10 * np.log10(1e-8 / bins * 1.5)
+    assert steady["noise"] == pytest.approx(per_bin, abs=0.3)
+    assert steady["noise"] < steady["noise_peak"] < steady["noise"] + 4
+    # 10 ms of the tone in 100 ms: a tenth of the power, but the peak has it all.
+    where = (k > 0.043 * rate) & (k < 0.053 * rate)
+    pulse = near.row((tone * where + _noise(rng, n)).astype(np.complex64))
+    assert pulse["near"]["mean"][top] == pytest.approx(steady["near"]["mean"][top] - 1000, abs=60)
+    assert pulse["near"]["peak"][top] > steady["near"]["mean"][top] - 300
+    # Overdriven: the converter's ends show up in the samples.
+    loud = 20 * tone
+    loud = np.clip(loud.real, -0.99, 0.99) + 1j * np.clip(loud.imag, -0.99, 0.99)
+    assert near.row(loud.astype(np.complex64))["full_scale"] > 0.5
+
+
+def test_near_refuses_what_it_cannot_measure():
+    for freq, span, why in (
+        (146.9e6, 200e3, "beyond"),
+        (145.5e6, 1e3, "below"),
+        (145.75e6, 2.2e6, "too little"),
+    ):
+        with pytest.raises(sp.SpectrumError, match=why):
+            sp.Near(145.75e6, 2.4e6, 2048, freq, span)
+    for text in ("145.5M", "145.5M:", "x:100k", "145.5M:-5", "nan:1k"):
+        with pytest.raises(sp.SpectrumError, match="near"):
+            sp.parse_near(text)
+    assert sp.parse_near("145.5M:100k") == (145.5e6, 100e3)
+
+
+def test_near_rows_on_the_command_line(tmp_path):
+    done = run("--simulate", "--freq", "145.75M", "--near", "145.5M:100k", "--bins", "2048",
+               "--frames", "3")  # fmt: skip
+    msgs = [json.loads(x) for x in done.stdout.splitlines()]
+    assert [m["type"] for m in msgs] == ["start", "row", "row", "row", "end"], done.stderr
+    row = msgs[1]
+    assert "data" not in row and len(row["near"]["mean"]) == len(row["near"]["peak"]) == 86
+    # The middle of the samples: a made-up row starts at its time.
+    assert row["at"] - row["t"] == pytest.approx(msgs[0]["average"] * 2048 / 2.4e6 / 2, abs=1e-3)
+    assert len(done.stdout.splitlines()[1]) < 1600  # half of a picture's row
+    bad = run("--simulate", "--freq", "145.75M", "--near", "150M:100k")
+    assert bad.returncode and "beyond" in bad.stderr
+
+
+def test_near_reads_every_sample_of_a_radio(monkeypatch, capsys):
+    import types
+
+    mod = types.SimpleNamespace(Device=FakeSoapy, SOAPY_SDR_RX=0, SOAPY_SDR_CF32="CF32")
+    monkeypatch.setitem(sys.modules, "SoapySDR", mod)
+    FakeSoapy.log = []
+    args = types.SimpleNamespace(
+        simulate=False, source="rtlsdr", freq="144.8M", rate="1M", gain=20, setting=[],
+        upconverter=None, ppm=0.0, bins=1024, fps=10.0, average=4, loop=False, frames=2,
+        near="144.9M:50k",
+    )  # fmt: skip
+    sp.cmd_spectrum(args)
+    head, row, *_ = [json.loads(x) for x in capsys.readouterr().out.splitlines()]
+    assert head["average"] == 97  # of the 100 000 samples of a row all but the last few
+    top = int(np.argmax(row["near"]["mean"]))
+    assert row["near"]["hz"] + top * row["near"]["step"] == pytest.approx(144.9e6, abs=1000)
+    # Read before its time was taken: the middle is half a row earlier.
+    assert row["at"] - row["t"] == pytest.approx(-0.05, abs=0.002)
+    assert row["overflows"] == 0

@@ -129,13 +129,14 @@ class Manager:
         *,
         label: str | None = None,
         extra: dict | None = None,
+        freq: int | None = None,
         manual: bool = False,
     ) -> Job:
         """Start a station, first stopping whatever else runs on its device.
 
-        label replaces the station name in output file names and extra is
-        merged into the station's extra keys, for this run only (the
-        scheduler uses both for timed recordings). Only the explicit station
+        label replaces the station name in output file names, extra is
+        merged into the station's extra keys and freq tunes elsewhere, for
+        this run only (the scheduler uses them for timed recordings). Only the explicit station
         Start endpoint sets manual. Resumes, schedules and rules leave it off.
         """
         # Only an edge offer needs this additional lock. Acquire the TX
@@ -153,12 +154,17 @@ class Manager:
             if st.manual_only and tx is not None:
                 raise StationError("Wait for the TX guard to end before starting edge-iq")
             run_as = st
-            if label or extra:
+            if label or extra or freq:
                 if st.manual_only or (
                     extra and (edge_iq(extra) or {"limits", "stall_timeout"} & extra.keys())
                 ):
                     raise StationError("Per-run overrides cannot change station policy or edge IQ")
-                run_as = replace(st, name=label or st.name, extra={**st.extra, **(extra or {})})
+                run_as = replace(
+                    st,
+                    name=label or st.name,
+                    freq=freq or st.freq,
+                    extra={**st.extra, **(extra or {})},
+                )
             job = self._start(st, run_as)
         self.emit("started", station=name, job=job)
         return job

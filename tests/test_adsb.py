@@ -20,8 +20,11 @@ from sdrdsp import adsb, modes
 ROOT = Path(__file__).resolve().parents[1]
 
 
-def signal(frames, rate=2_400_000, seconds=1.0, snr_db=25.0, seed=1, full_scale=0.05):
-    """Noise with one frame every so often, each at its own fraction of a sample."""
+def signal(
+    frames, rate=2_400_000, seconds=1.0, snr_db=25.0, seed=1, full_scale=0.05, drift=0, start=0
+):
+    """Noise with one frame every so often, each at its own fraction of a sample.
+    `drift`: of the carrier in a frame, Hz. `start`: the preamble's phase against the data."""
     rng = np.random.default_rng(seed)
     n, fine = int(rate * seconds), 20  # slices of a sample
     pulse = rate * adsb.PULSE * fine
@@ -39,6 +42,8 @@ def signal(frames, rate=2_400_000, seconds=1.0, snr_db=25.0, seed=1, full_scale=
             shape[shift + round(p * pulse) : shift + round((p + 1) * pulse)] = 1
         level = shape.reshape(-1, fine).mean(1)
         turn = 2 * np.pi * rng.uniform(-3e4, 3e4) / rate * np.arange(len(level))
+        turn += np.pi * drift / len(level) / rate * (np.arange(len(level)) - len(level) / 2) ** 2
+        turn[: round(adsb.DATA * pulse / fine)] += start
         x[at : at + len(level)] += peak * level * np.exp(1j * (turn + rng.uniform(0, 6)))
     return (x * full_scale / peak).astype(np.complex64)
 
@@ -62,6 +67,27 @@ POSITIONS = [
 ]
 
 
+def test_weak_frames_whose_preamble_has_another_phase_than_the_data():
+    # Three of eight aircraft heard on one evening sent like that, about -140 degrees.
+    for start in (-2.5, 1.5, 3.1):
+        heard = 0
+        for seed in (1, 2, 3):
+            got = {f.msg for _, f in receive(signal(POSITIONS, snr_db=8, seed=seed, start=start))}
+            assert not got - set(POSITIONS)
+            heard += len(got)
+        assert heard > 60  # of 120; 5 when the preamble must have the data's phase
+
+
+@pytest.mark.parametrize("drift", [-60_000, 60_000])
+def test_weak_frames_whose_carrier_drifts_while_they_last(drift):
+    heard = 0
+    for seed in (1, 2, 3):
+        got = {f.msg for _, f in receive(signal(POSITIONS, snr_db=9, seed=seed, drift=drift))}
+        assert not got - set(POSITIONS)
+        heard += len(got)
+    assert heard > 70  # of 120; 44 and 48 without a look at the drift, 108 without drift
+
+
 @pytest.mark.parametrize("rate", [2_400_000, 2_500_000, 3_000_000, 4_000_000, 10_000_000])
 def test_strong_frames_are_all_heard_once_and_in_order(rate):
     got = receive(signal(POSITIONS, rate), rate)
@@ -81,13 +107,66 @@ def test_frames_across_two_blocks_are_not_lost():
         assert set(got) == whole and len(got) == len(whole)
 
 
-@pytest.mark.parametrize(("snr_db", "share"), [(13, 0.93), (11, 0.7)])
+@pytest.mark.parametrize(("snr_db", "share"), [(13, 0.98), (11, 0.97), (9, 0.85)])
 def test_weak_frames(snr_db, share):
-    # A peak 13 dB over the noise of 2.4 MHz: dump1090 (mutability 1.15, --fix) hears
-    # 4 of 5 of these. Without the repair of unsure bits it was 0.78 and 0.32 here.
+    # A peak so far over the noise of 2.4 MHz. FlightAware's dump1090 11.1 reads 0.94,
+    # 0.58 and 0.07 of these. Without the phase it was 0.99, 0.86 and 0.17 here.
     frames = [modes.encode_position(0x400000 + i, 47, 8, 30000, i % 2) for i in range(200)]
     got = {f.msg for _, f in receive(signal(frames, seconds=2, snr_db=snr_db))}
     assert got <= set(frames) and len(got) > share * len(frames)
+
+
+def test_an_aircraft_that_is_known_is_heard_when_weaker():
+    # Its type and address are given then: 29 bits that need no repair, and up to four
+    # wrong ones among the others. dump1090x reads 0.76 of such frames.
+    known = list(range(0x400000, 0x400014))
+    frames = [
+        modes.encode_position(known[i % 20], 47 + i / 500, 8, 30000, i % 2) for i in range(200)
+    ]
+    x = signal(frames, seconds=2, snr_db=8)
+    first = {f.msg for _, f in receive(x)}
+    got = {f.msg for _, f in receive(x, known=known)}
+    assert got <= set(frames) and len(got) > 0.75 * len(frames) > 1.2 * len(first)
+    calls = [all_call(a) for a in known] * 5
+    x = signal(calls, seconds=1, snr_db=7)
+    got = [f.msg for _, f in receive(x, known=known)]
+    assert {m[1:4] for m in got} <= {c[1:4] for c in calls}  # the radar's number may be wrong
+    assert len(got) > 0.6 * len(calls)
+
+
+def test_frames_that_overlap():
+    # Each has two weaker ones on top. None may come out wrong.
+    known = [0x4B1800 + i for i in range(20)]
+    frames = [
+        modes.encode_position(known[i % 20], 47 + i / 700, 8, 30000, i % 2) for i in range(300)
+    ]
+    x = signal(frames, seconds=1, snr_db=20)
+    for seed, level in ((2, 0.4), (3, 0.15)):
+        moved = np.roll(signal(frames[::-1], seconds=1, snr_db=20, seed=seed), 40 * seed)
+        x = x + level * moved
+    got = [f for _, f in receive(x, known=known)]
+    assert {f.msg for f in got} <= set(frames) and len(got) > 290
+
+
+def test_a_steady_carrier_near_by_hides_nothing():
+    # Electronics near the antenna sent one in every real recording, 74 kHz below the
+    # middle. One as strong as all the noise: dump1090x reads 0.27 of these then.
+    frames = [
+        modes.encode_position(0x400000 + i % 20, 47 + i / 500, 8, 30000, i % 2) for i in range(200)
+    ]
+    x = signal(frames, seconds=2, snr_db=10)
+    noise = np.median(np.abs(x)) / 0.8326
+    t = np.arange(len(x)) / 2.4e6
+    carriers = np.exp(-2j * np.pi * (74e3 * t + 25 * t * t)) + 0.3 * np.exp(2e6j * t)
+    y = (x + noise * carriers).astype(np.complex64)
+    quiet = adsb.Steady(2_400_000).remove(y)
+    assert np.abs(y).std() > 1.1 * np.abs(x).std()
+    assert np.abs(quiet - x).mean() < 0.1 * noise
+    alone, beside = ({f.msg for _, f in receive(s)} for s in (x, y))
+    assert beside <= set(frames) and len(beside) > 0.97 * len(alone) > 0.8 * len(frames)
+    # Nothing is taken where there is none, not even from a strong frame.
+    x = signal(frames[:20], seconds=0.2, snr_db=40)
+    assert np.array_equal(adsb.Steady(2_400_000).remove(x), x)
 
 
 def test_noise_is_no_aircraft():
@@ -105,7 +184,7 @@ def test_one_wrong_bit_is_repaired_but_starts_no_aircraft():
     assert not sky.aircraft
     sky.add(t, adsb.Frame(0, good, 0.1, 0x4B1800))
     sky.add(t, frame)
-    assert sky.aircraft[0x4B1800].messages == 2
+    assert sky.aircraft[0x4B1800].messages == 3
 
 
 def test_two_repaired_frames_with_one_address_start_an_aircraft():
@@ -118,6 +197,25 @@ def test_two_repaired_frames_with_one_address_start_an_aircraft():
     assert not sky.aircraft  # another address each time, or too long ago
     sky.add(100, frame(0x4B1802))
     assert list(sky.aircraft) == [0x4B1802]
+    assert sky.aircraft[0x4B1802].messages == 2
+
+
+def test_the_first_repaired_frame_counts_once_the_aircraft_is_sure():
+    def frame(feet, odd, repaired):
+        msg = modes.encode_position(0x4B1800, 47.0, 8.0, feet, odd)
+        return adsb.Frame(0, msg, 0.1, 0x4B1800, repaired)
+
+    sky = adsb.Sky()
+    sky.add(0.0, frame(30000, 0, 2))
+    assert not sky.aircraft
+    sky.add(4.0, frame(30100, 1, 0))
+    [row] = sky.report(4.0, 4.0)["aircraft"]
+    assert row["messages"] == 2 and row["lat"] == pytest.approx(47.0, abs=1e-3)
+    assert row["alt_baro"] == 30100
+    sky = adsb.Sky()
+    sky.add(0.0, frame(8000, 0, 2))  # a wrong repair: no aircraft climbs like that
+    sky.add(4.0, frame(30100, 1, 0))
+    assert sky.aircraft[0x4B1800].messages == 1
 
 
 def test_a_wrong_repair_moves_no_aircraft():
@@ -146,9 +244,14 @@ def test_answers_to_radars_need_a_known_address():
     assert frame.address == 0x4B1800 and modes.df(frame.msg) == 5
 
 
-def test_weak_answers_to_radars():
-    # Without a limit on the preamble of their own. With it 0.53 were read here, and on
-    # real recordings 837 where dump1090 read 1180.
+@pytest.mark.parametrize("phase", [True, False])
+def test_weak_answers_to_radars(phase, monkeypatch):
+    # No bit of theirs can be repaired. What helps them: no limit on the preamble of
+    # their own (with it 0.53 were read), and no part of a neighbour's pulse in a bit
+    # (0.65 before that). It must work without the phase too: newer transponders may
+    # send data in the phase of their pulses (DO-260C).
+    if not phase:
+        monkeypatch.setattr(adsb, "_by_phase", lambda *_: [])
     known = [0x4B1800, 0x3C6444, 0xA0B1C2]
     kinds = ((4, 7), (5, 7), (20, 14))
     answers = [
@@ -156,7 +259,16 @@ def test_weak_answers_to_radars():
         for i in range(60)
     ]
     got = [f.msg for _, f in receive(signal(answers * 4, seconds=2.4, snr_db=13), known=known)]
-    assert set(got) <= set(answers) and len(got) > 0.65 * 4 * len(answers)
+    assert set(got) <= set(answers) and len(got) > (0.95 if phase else 0.85) * 4 * len(answers)
+
+
+def test_the_carrier_may_be_far_off():
+    # The stick's clock and the transponder's: up to 1 MHz each way is allowed.
+    x = signal(POSITIONS, snr_db=11)
+    for offset in (-900e3, -300e3, 250e3, 700e3):
+        shifted = x * np.exp(2j * np.pi * offset / 2.4e6 * np.arange(len(x))).astype(np.complex64)
+        got = {f.msg for _, f in receive(shifted)}
+        assert got <= set(POSITIONS) and len(got) >= 36
 
 
 def test_noise_that_fits_an_address_changes_no_aircraft():
@@ -210,6 +322,58 @@ def test_an_aircraft_heard_once_is_not_shown_yet():
     assert sky.report(1.0, 1.0)["aircraft"] == [] and sky.known(1.0) == [0x4B1800]
     sky.add(1.5, adsb.Frame(0, all_call(0x4B1800), 0.1, 0x4B1800))
     assert [p["messages"] for p in sky.report(2.0, 2.0)["aircraft"]] == [2]
+
+
+def test_a_repaired_answer_must_say_what_the_aircraft_said_before():
+    def answer(kind, code, repaired):
+        return adsb.Frame(0, masked(kind, code, 0x4B1800), 0.1, 0x4B1800, repaired)
+
+    def row(t):
+        return sky.report(t, t)["aircraft"][0]
+
+    sky = adsb.Sky()
+    sky.add(0.0, adsb.Frame(0, all_call(0x4B1800), 0.1, 0x4B1800))
+    sky.add(0.1, adsb.Frame(0, all_call(0x4B1800), 0.1, 0x4B1800))
+    sky.add(0.5, answer(4, 0x1838, 1))
+    sky.add(0.6, answer(5, 0x0808, 2))
+    assert row(0.6)["messages"] == 2 and "alt_baro" not in row(0.6) and "squawk" not in row(0.6)
+    sky.add(1.0, answer(4, 0x1838, 0))  # 38000 ft
+    sky.add(1.1, answer(5, 0x0808, 0))
+    sky.add(1.5, answer(4, 0x1839, 2))  # 38025 ft
+    sky.add(1.6, answer(5, 0x0808, 1))
+    assert row(1.6)["messages"] == 6 and row(1.6)["alt_baro"] == 38025
+    for t in (2.0, 2.1, 2.2):  # not even when it comes again: the same noise may fit
+        sky.add(t, answer(4, 0x1938, 1))
+        sky.add(t, answer(5, 0x0809, 1))
+    assert row(2.2)["messages"] == 6 and row(2.2)["alt_baro"] == 38025
+
+
+def test_a_busy_computer_leaves_the_weakest_out():
+    told, receiver = [], adsb.Receiver(2_400_000)
+    pace = adsb.Pace(receiver, told.append)
+    for _ in range(100):
+        pace.add(0.05, 0.1)
+    assert receiver.phase and not told
+    for _ in range(60):
+        pace.add(0.12, 0.1)
+    assert not receiver.phase and len(told) == 1
+    assert receiver.feed(signal(POSITIONS)[:240_000])  # the others still come
+    for _ in range(500):
+        pace.add(0.02, 0.1)
+    assert not receiver.phase
+    for _ in range(200):
+        pace.add(0.02, 0.1)
+    assert receiver.phase and len(told) == 1
+    # Still too busy: the next try comes later. After a good minute it starts anew.
+    for _ in range(60):
+        pace.add(0.12, 0.1)
+    assert not receiver.phase and "again in 2 minutes" in told[1]
+    for _ in range(1900):
+        pace.add(0.02, 0.1)
+    assert receiver.phase
+    for _ in range(60):
+        pace.add(0.12, 0.1)
+    assert not receiver.phase and "again in a minute" in told[2]
 
 
 def test_two_masked_lengths():

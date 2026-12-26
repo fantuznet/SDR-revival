@@ -66,6 +66,28 @@ def rfft(x: np.ndarray, axis: int = -1) -> np.ndarray:
     return _run("rfft", x, axis)
 
 
+def irfft(x: np.ndarray, n: int, axis: int = -1) -> np.ndarray:
+    """Back to n real samples: complex64 in, float32 out."""
+    module, keywords = _chosen()
+    y = module.irfft(x, n, axis=axis, **keywords)
+    return y.astype(np.float32) if x.dtype == np.complex64 else y
+
+
+def good_size(n: int) -> int:
+    """The next length that transforms fast (2^a 3^b 5^c). One with a large prime
+    factor takes ten times as long, or more."""
+    best = 1 << max(0, n - 1).bit_length()
+    five = 1
+    while five < best:
+        three = five
+        while three < best:
+            two = three << max(0, -(-n // three) - 1).bit_length()
+            best = min(best, two)
+            three *= 3
+        five *= 5
+    return best
+
+
 def power(x: np.ndarray, axis: int = -1) -> np.ndarray:
     """|FFT|^2 along an axis, without the square root np.abs would take."""
     y = fft(x, axis)

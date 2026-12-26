@@ -20,6 +20,8 @@ set "SDRBOX_PRISTINE=%SDRBOX_HOME%app\examples\stations.yaml"
 set "PYTHONPATH=%SDRBOX_HOME%app"
 set "PYTHONUTF8=1"
 set "PYTHONNOUSERSITE=1"
+@rem numpy sets 0.9 GB aside in every program otherwise, more with more cores (#429).
+if not defined OPENBLAS_NUM_THREADS set "OPENBLAS_NUM_THREADS=1"
 if not exist "%SDRBOX_PY%\.unpacked" (
   echo First start: fixing paths of the bundled Python, this takes a minute...
   "%SDRBOX_PY%\Scripts\conda-unpack.exe" || exit /b 1

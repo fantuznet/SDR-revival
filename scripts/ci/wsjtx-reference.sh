@@ -16,7 +16,7 @@ fi
 wsjtx_app_version --version 2>/dev/null || true
 
 export PYTHONPATH=sdrbox/src:.
-# A program with windows can miss a key on a busy runner: a second run settles it.
+# A program with windows can be late on a busy runner: a second run settles it.
 python3 scripts/ci/wsjtx_log.py || {
   echo "Once more:"
   python3 scripts/ci/wsjtx_log.py

@@ -413,6 +413,16 @@ def sweeps() -> list[dict]:
     return out
 
 
+def pointing_checks(now: float) -> list[dict]:
+    """The phone on that Yagi's boom, against directions that are known."""
+    read = (("The sun", 151.4, 157), ("Repeater, north", 12.0, 16), ("Beacon, west", 262.5, 271))
+    return [
+        {"label": label, "true": true, "measured": got, "by": "compass-top",
+         "key": f"demo-check-{i}", "time": now - 3600 + 300 * i}
+        for i, (label, true, got) in enumerate(read)
+    ]  # fmt: skip
+
+
 def seed(folder: Path, data_dir: Path, now: float | None = None) -> dict:
     """Fill `folder`/messages.db and the decoders' logs; returns the serve options for them."""
     from sdrbox.sensors import sensor_key
