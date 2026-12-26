@@ -314,6 +314,9 @@ def test_register_offers_come_with_the_data(tmp_path):
         "at-broadcast": False,
         "gb-radio": False,
         "fr-transmitters": True,
+        "it-broadcast": False,
+        "us-broadcast": False,
+        "ca-broadcast": False,
     }
 
 

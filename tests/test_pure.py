@@ -481,7 +481,7 @@ def test_check_tx_holds_ceiling_for_any_list():
 
 
 def test_ceiling_tables_are_ordered_and_hold_defaults():
-    for table in bands.LICENCE_CEILINGS.values():
+    for table in map(bands.ceiling, bands.licences()):
         assert all(0 < a < b for a, b in table)
         assert all(table[i][1] < table[i + 1][0] for i in range(len(table) - 1))
     for b in bands.DEFAULT_TX_BANDS:

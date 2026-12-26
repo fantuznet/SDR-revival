@@ -103,7 +103,7 @@ def test_live_results_fold_into_carriers_and_networks(box):
     }
     week = box.get("/api/tetra?hours=168").json()
     assert {n["network"] for n in week["networks"]} == {"228-12", "208-2"}
-    assert any("secrecy" in n for n in res["notes"])
+    assert any("public-service radio" in n for n in res["notes"])  # the Swiss region's
 
 
 def test_a_day_lists_what_was_heard_hours_ago_while_the_monitor_runs(box, monkeypatch):

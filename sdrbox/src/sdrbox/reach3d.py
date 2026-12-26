@@ -26,7 +26,7 @@ KINDS = ("adsb", "ais", "aprs", "ism", "acars", "other")
 LABELS = {
     "adsb": "Aircraft (ADS-B 1090 MHz)",
     "ais": "Ships (AIS 162 MHz)",
-    "aprs": "APRS (144.8 MHz)",
+    "aprs": "APRS (2 m)",
     "ism": "Sensors with a position (ISM)",
     "acars": "ACARS position reports",
     "other": "Radiosondes and other",

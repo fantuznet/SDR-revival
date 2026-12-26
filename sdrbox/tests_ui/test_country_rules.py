@@ -1,0 +1,69 @@
+"""The rules of the country the box stands in: the Ham radio page and the TX page."""
+
+import contextlib
+
+import yaml
+from test_dashboard import expect, go, log_in, page, server  # noqa: F401
+from test_dashboard_polish import PHONE, browser_page, no_sideways_scroll
+
+ANNEMASSE = {"lat": 46.194, "lon": 6.235}  # France, a kilometre from Geneva
+
+
+@contextlib.contextmanager
+def standing(server, where):  # noqa: F811
+    """The box in another place, as after an edit of its stations file."""
+    before = server["stations"].read_text()
+    try:
+        data = yaml.safe_load(before)
+        server["stations"].write_text(yaml.safe_dump({**data, "location": where}, sort_keys=False))
+        yield
+    finally:
+        server["stations"].write_text(before)
+
+
+def test_the_rules_here_and_across_the_border(page, server):  # noqa: F811
+    log_in(page)
+    with standing(server, {"lat": 46.204, "lon": 6.143}):
+        page.goto(server["url"] + "/ham")
+        here = page.locator("#cr-here")
+        expect(here).to_contain_text("Switzerland · licence CH-HB9", timeout=20000)
+        expect(here).to_contain_text("on the air as HB9GUS")
+        expect(page.locator("#cr-there")).to_contain_text("France starts")
+        expect(page.locator("#cr-there")).to_contain_text("There you are F/HB9GUS")
+        rows = page.locator("#cr-table tr")
+        for only_here in ("1850–2000 kHz", "70–70.0375 MHz"):
+            expect(rows.filter(has_text=only_here)).to_contain_text("not allowed")
+        page.select_option("#cr-to", "GB")
+        expect(page.locator("#cr-there")).to_contain_text("M/HB9GUS", timeout=20000)
+        few = rows.count()
+        page.uncheck("#cr-diff")  # 30 m and others are the same in both
+        assert rows.count() > few
+        page.select_option("#cr-to", "US")
+        expect(page.locator("#cr-there")).to_contain_text("W?/HB9GUS", timeout=20000)
+        expect(page.locator("#cr-table")).to_contain_text("United States")
+        page.get_by_text("Unattended stations, sources").click()
+        expect(page.locator("#cr-unattended")).to_contain_text("OFCOM")
+        assert page.locator("#cr-sources a[href^=https]").count() > 2
+
+
+def test_abroad_on_a_phone_and_on_the_transmit_page(server):  # noqa: F811
+    with standing(server, ANNEMASSE), browser_page(server, PHONE) as pg:
+        log_in(pg)
+        go(pg, "ham")
+        expect(pg.locator("#cr-here")).to_contain_text("on the air as F/HB9GUS", timeout=20000)
+        expect(pg.locator("#cr-warn")).to_contain_text("both allow")
+        pg.locator("#cr-card").scroll_into_view_if_needed()
+        no_sideways_scroll(pg)
+        pg.goto(server["url"] + "/tx")
+        pg.select_option("#t-mode", "cw")
+        pg.fill("#t-freq", "432.5")
+        pg.check("#t-dummy")
+        pg.click("#arm")
+        expect(pg.locator("#plan")).to_contain_text("F/HB9GUS", timeout=30000)
+        expect(pg.locator("#plan")).to_contain_text("France")
+        expect(pg.locator("body")).to_contain_text("not unattended abroad")
+        no_sideways_scroll(pg)
+        pg.fill("#t-confirm", "I/HB9GUS")
+        expect(pg.locator("#fire")).to_be_disabled()
+        pg.fill("#t-confirm", "f/hb9gus")
+        expect(pg.locator("#fire")).to_be_enabled()

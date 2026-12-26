@@ -1,0 +1,45 @@
+# Italy. Receive presets, extra OpenWebRX+ profiles and notes for sdrbox.
+# Notes are a summary to point you to the rules, not legal advice; the
+# regulator's pages and the law are what count.
+# Sources: Codice delle comunicazioni elettroniche (D.lgs. 259/2003) article 134(4):
+# listening to the amateur bands is free
+# (https://www.brocardi.it/codice-delle-comunicazioni-elettroniche/); Codice penale
+# articles 617 and 623-bis. Radiosondes: https://www.meteoam.it/it/autosonda
+# Visitors: sdrdsp/countries/data/it.toml.
+code: IT
+name: Italy
+itu_region: 1
+iaru_region: 1
+links:
+  - [MIMIT, ministry for radio and amateur licences, "https://www.mimit.gov.it"]
+  - [ARI, Italian amateur radio association and band plans, "https://www.ari.it"]
+notes:
+  - >-
+    Anyone may listen to the amateur bands: the Codice delle comunicazioni
+    elettroniche says so in article 134.
+  - >-
+    The Codice penale protects the correspondence and conversations of others,
+    by radio too (articles 617 and 623-bis): do not decode or pass on the
+    content of private, company, public-service, pager or phone traffic.
+    Whether a receiver for other services needs a permit is not something this
+    file can tell you: ask the ministry.
+tx: >-
+  Visitors with a CEPT licence (T/R 61-01) put I/ in front of their call, for a
+  temporary stay and with a portable or mobile station; the law names citizens
+  of CEPT states, others should ask the ministry first. Foreign novice
+  licences are not accepted. The software allows only what your home licence
+  and Italy both allow (docs/transmit.md).
+profiles:
+  radiosonde: {name: "Radiosondes 400-406 MHz (Aeronautica Militare)", low: 400M, high: 406M,
+               start_freq: 403M, start_mod: nfm, tuning_step: 10000, group: utility}
+  dcf77:      {name: "DCF77 time signal 77.5 kHz (Germany)", low: 70k, high: 85k,
+               start_freq: 77.5k, start_mod: am, tuning_step: 100, group: utility}
+presets:
+  - {name: ADS-B aircraft, freq: 1090M, how: "decoder readsb"}
+  - {name: Radiosondes, freq: 400M-406M,
+     how: "experiment radiosonde (reads the RS41), profile radiosonde",
+     note: "the air force launches from Pratica di Mare, Lecce, Trapani, Decimomannu, Cameri and Udine at 11:00 and 23:00 UTC"}
+  - {name: Weather satellites (Meteor-M LRPT), freq: 137.9M, how: "recorder on a satellite schedule"}
+  - {name: Sensors on 433 and 868 MHz, freq: 433.92M, how: "decoder rtl_433"}
+  - {name: APRS, freq: 144.8M, how: "decoder direwolf"}
+  - {name: FM and DAB+ broadcast, freq: 87.5M-108M, how: "profile fm"}

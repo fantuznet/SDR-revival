@@ -19,6 +19,7 @@ import numpy as np
 
 from . import iqscan, rds
 from .inventions._common import bearing_deg, haversine_m
+from .rfmap.sources import NORTH_AMERICA
 
 BAND = (87.5e6, 108.0e6)
 RASTER_HZ = 50_000
@@ -31,6 +32,8 @@ DEFAULT_STATIONS, MAX_STATIONS = 48, 128
 BATCH = 8  # stations cut out at once
 LEVEL_DB = 8.0
 FAR_KM = 250.0
+# Where a code means another country than in Europe: Mexico has the same rules.
+AMERICAN_CODES = (*NORTH_AMERICA, (14.5, -118.5, 24.5, -86.7))
 TROPO_KM = 800.0  # further than this it is the ionosphere
 SAME_NAME = 0.6
 NOTHING = (
@@ -132,6 +135,14 @@ def origin(
     return {**out, "km": near, "at_least": True, "distant": near >= far_km}
 
 
+def _read_locally(said: dict, home: tuple[float, float] | None) -> tuple[list[str], str]:
+    """(countries, programme type) of a code: North America has its own tables."""
+    if home and any(s <= home[0] <= n and w <= home[1] <= e for s, w, n, e in AMERICAN_CODES):
+        kind = rds.AMERICAN_TYPES[rds.TYPES.index(said["type"])]
+        return rds.american_country(said["pi"]) if said["pi"] else [], kind
+    return rds.country(said["pi"], said["ecc"]) if said["pi"] else [], said["type"]
+
+
 def _candidates(power: np.ndarray, bin_hz: float, centre: float) -> list[tuple[float, float]]:
     """[(Hz, dB over the noise)] of the places on the 50 kHz raster that look like a station."""
     n = len(power)
@@ -172,11 +183,13 @@ def _survey(f, count, bps, datatype, rate, centre, most, home, emitters, far_km)
             said = rds.station(_demodulate(x, out_rate), out_rate)
             if not said["stereo"] and said["pi"] is None:
                 continue  # noise, the edge of a strong station, or one we cannot tell from them
+            countries, kind = _read_locally(said, home)
             row = {
                 "frequency_hz": round(hz),
                 "level_db": round(level, 1),
-                **{k: said[k] for k in ("stereo", "pi", "name", "type", "blocks_good")},
-                "countries": rds.country(said["pi"], said["ecc"]) if said["pi"] else [],
+                **{k: said[k] for k in ("stereo", "pi", "name", "blocks_good")},
+                "type": kind,
+                "countries": countries,
             }
             stations.append({**row, **origin(row, home, emitters, far_km)})
     distant = [

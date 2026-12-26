@@ -126,6 +126,48 @@ ONE_FREQ_HZ = 200e3  # a single frequency is checked +-100 kHz
 _RANGE = re.compile(r"\s*(?::|\.\.|\bto\b|(?<=[0-9a-zA-Z])\s*[-–]\s*)\s*")
 
 
+def local_bands(config: Any, table: dict = NOISE_BANDS) -> dict[str, tuple[str, str, float, float]]:
+    """`table` with the bands of the station's country (regions.py): other edges,
+    without the ones it does not have, and for NOISE_BANDS with those only it has."""
+    from . import openwebrx, regions
+
+    changed = regions.bands(config)
+    if not changed:
+        return table
+
+    def row(name: str, group: str, low: float, high: float) -> tuple[str, str, float, float]:
+        name = re.sub(r" [0-9.]+-[0-9.]+( MHz)?$", "", name)  # the edges follow
+        group = {"ham": "Amateur", "broadcast": "Broadcast"}.get(group, "Utility and ISM")
+        if not re.search(r"[0-9]-[0-9.]+ MHz", name):  # "Radiosondes 400-406 MHz (AEMET)"
+            name += f" {low / 1e6:g}-{high / 1e6:g} MHz"
+        return group, name, float(low), float(high)
+
+    out = {k: row(*changed[k]) if changed.get(k) else b for k, b in table.items()}
+    out = {k: b for k, b in out.items() if changed.get(k, b) is not None}
+    if table is NOISE_BANDS:
+        new = (k for k, b in changed.items() if b and k not in openwebrx.CATALOGUE)
+        # 33 cm is ism915 under another name; below 24 MHz the check needs a converter.
+        out |= {k: row(*changed[k]) for k in new if k != "33cm" and changed[k][2] >= 24e6}
+    return out
+
+
+def job_labels(config: Any) -> dict[str, str]:
+    return {**JOB_LABELS, "aprs": f"APRS ({_aprs_hz(config) / 1e6:.3f} MHz)"}
+
+
+def job_band(job: str, config: Any) -> tuple[float, float] | None:
+    if job == "aprs":
+        hz = _aprs_hz(config)
+        return hz - 100e3, hz + 100e3
+    return JOB_BAND.get(job)
+
+
+def _aprs_hz(config: Any) -> int:
+    from . import regions
+
+    return regions.aprs_hz(config)
+
+
 def _freq(text: str, unit_hint: str = "") -> float:
     """A frequency as people type it: 144M, 144 MHz, 144.5m, 1.09G, 433920k,
     or a plain number, which here means MHz (nobody checks noise at 144 Hz).
@@ -137,7 +179,7 @@ def _freq(text: str, unit_hint: str = "") -> float:
     return float(parse_freq(text, unit_hint))
 
 
-def parse_bands(text: str) -> list[tuple[float, float]]:
+def parse_bands(text: str, known: dict = NOISE_BANDS) -> list[tuple[float, float]]:
     """Extra bands for the noise check: '144:146', '144-146 MHz', '430M..440M',
     '1090' (one frequency), or a name from NOISE_BANDS ('2m', 'gps').
     Separate several with commas or semicolons."""
@@ -145,8 +187,8 @@ def parse_bands(text: str) -> list[tuple[float, float]]:
     parts = [p.strip() for p in re.split(r"[,;\n]", str(text or "")) if p.strip()]
     for part in parts:
         key = part.lower().replace(" ", "")
-        if key in NOISE_BANDS:
-            out.append(NOISE_BANDS[key][2:])
+        if key in known:
+            out.append(known[key][2:])
             continue
         pieces = _RANGE.split(part, maxsplit=1)
         # The unit written after the stop frequency applies to the start too: 144-146 MHz.
@@ -162,7 +204,7 @@ def parse_bands(text: str) -> list[tuple[float, float]]:
             raise SurveyError(
                 f"band {part!r}: not a frequency range. Write start:stop like 144:146 "
                 f"(MHz), 430M-440M, one frequency like 1090, or a band name "
-                f"({', '.join(list(NOISE_BANDS)[:6])}, ...)"
+                f"({', '.join(list(known)[:6])}, ...)"
             ) from None
         if hi <= lo:
             raise SurveyError(f"band {part!r}: the stop frequency must be above the start")
@@ -239,16 +281,16 @@ def _skipped(bands: list[tuple[float, float]]) -> dict:
     return {"error": f"not checked, outside what this radio reaches: {names}"}
 
 
-def band_names(ids: Any) -> list[str]:
+def band_names(ids: Any, known: dict = NOISE_BANDS) -> list[str]:
     if ids in (None, ""):
         return []
-    if not isinstance(ids, list) or any(i not in NOISE_BANDS for i in ids):
-        bad = [i for i in (ids if isinstance(ids, list) else [ids]) if i not in NOISE_BANDS]
+    if not isinstance(ids, list) or any(i not in known for i in ids):
+        bad = [i for i in (ids if isinstance(ids, list) else [ids]) if i not in known]
         raise SurveyError(f"unknown band {bad[0]!r}" if bad else "noise_presets must be a list")
     return list(dict.fromkeys(ids))
 
 
-def parse_setup(raw: Any, devices: list[str]) -> dict:
+def parse_setup(raw: Any, devices: list[str], bands: dict = NOISE_BANDS) -> dict:
     """The wizard's answers, checked. SurveyError says what is wrong."""
     if not isinstance(raw, dict):
         raise SurveyError("the survey answers must be a JSON object")
@@ -281,8 +323,8 @@ def parse_setup(raw: Any, devices: list[str]) -> dict:
         receivers.append(
             {"device": dev, "job": job, "antenna": ant, "take_over": bool(row.get("take_over"))}
         )
-    parse_bands(raw.get("noise_bands", ""))
-    presets = band_names(raw.get("noise_presets"))
+    parse_bands(raw.get("noise_bands", ""), bands)
+    presets = band_names(raw.get("noise_presets"), bands)
     compare = str(raw.get("compare") or "auto")
     if compare not in ("auto", "none") and not ID_RE.match(compare):
         raise SurveyError("compare: auto, none or a survey id")
@@ -505,7 +547,7 @@ class Survey:
 
     # -- start ----------------------------------------------------------------
     def start(self, raw: Any) -> dict:
-        setup = parse_setup(raw, list(self.manager.resolved))
+        setup = parse_setup(raw, list(self.manager.resolved), local_bands(self.manager.config))
         home = self.home()
         if home is None:
             raise SurveyError(
@@ -626,7 +668,9 @@ class Survey:
                 st = station_for(dev, job, self.manager)
                 self.manager.start_quick(st)
             except Exception as exc:
-                run["notes"].append(f"{dev}: could not start {JOB_LABELS[job]}: {exc}")
+                run["notes"].append(
+                    f"{dev}: could not start {job_labels(self.manager.config)[job]}: {exc}"
+                )
                 continue
             run["replaced"] += [
                 j["station"] for j in running if self.manager.config.stations.get(j["station"])
@@ -768,11 +812,13 @@ class Survey:
         from .calibration import _prefix, _radio_settings
         from .capabilities import ranges
 
-        extra = [NOISE_BANDS[k][2:] for k in run["setup"].get("noise_presets", [])]
-        extra += parse_bands(run["setup"]["noise_bands"])
+        known = local_bands(self.manager.config)
+        extra = [known[k][2:] for k in run["setup"].get("noise_presets", [])]
+        extra += parse_bands(run["setup"]["noise_bands"], known)
         for rx in rows:
             dev = rx["device"]
-            wanted = ([JOB_BAND[rx["job"]]] if rx["job"] in JOB_BAND else []) + extra
+            own = job_band(rx["job"], self.manager.config)
+            wanted = ([own] if own else []) + extra
             wanted = list(dict.fromkeys(wanted))
             r = self.manager.resolved.get(dev)
             driver = r.device.driver if r and r.device else ""
@@ -1142,7 +1188,7 @@ def make_extension(args, config, manager):
                 "last_setup": folder.last_setup(),
                 "current": eng.current(),
                 "surveys": [summary(r) for r in folder.all()],
-                "jobs": JOB_LABELS,
+                "jobs": job_labels(eng.manager.config),
                 "antenna_types": {
                     k: {"pattern": v[0], "beamwidth": v[1], "label": v[2]}
                     for k, v in coverage.ANTENNA_TYPES.items()
@@ -1151,7 +1197,7 @@ def make_extension(args, config, manager):
                 "durations": DURATIONS,
                 "noise_bands": {
                     k: {"group": v[0], "label": v[1], "start": v[2], "stop": v[3]}
-                    for k, v in NOISE_BANDS.items()
+                    for k, v in local_bands(eng.manager.config).items()
                 },
                 "status_colours": coverage.STATUS_COLOURS,
             }

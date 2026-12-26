@@ -22,8 +22,11 @@ def render():
     from sdrbox import openwebrx as ow
     from sdrbox import regions
 
-    everywhere = Config({}, {}, sections={"regions": ["CH", "FR"]})
-    bridge = ow.parse_section({"login": False}, regions.profiles(everywhere))
+    # The band plan follows the first region, so one bridge per ITU region.
+    plans = {1: [], 2: ["ITU2"], 3: ["ITU3"]}
+    for region in regions.known([regions.BUILTIN_DIR]).values():
+        if region.code not in plans[region.itu_region]:
+            plans[region.itu_region].append(region.code)
     kinds = {
         **{driver: ({}, {}) for driver in ow.DEVICE_TYPES},
         "rtlsdr-hf": ({"options": {"direct_sampling": "2"}, "ppm": 1.4, "bias_tee": True}, {}),
@@ -47,11 +50,16 @@ def render():
         driver = config.devices[name].match["driver"]
         extra = (("remote", "tcp://192.0.2.7:55132"),) if name.startswith("remote-") else ()
         assigned.append((station, config.devices[name], Device(driver, "1234", extra=extra)))
-    sdrs, errors, warnings = ow.render(assigned, bridge)
-    if errors or len(sdrs) != len(kinds):
-        raise SystemExit(f"cannot render every radio: {errors}")
-    for warning in warnings:
-        print(f"note: {warning}", file=sys.stderr)
+    sdrs = {}
+    for itu, codes in plans.items():
+        here = regions.profiles(Config({}, {}, sections={"regions": codes}))
+        bridge = ow.parse_section({"login": False}, here)
+        got, errors, warnings = ow.render(assigned, bridge)
+        if errors or len(got) != len(kinds):
+            raise SystemExit(f"cannot render every radio: {errors}")
+        for warning in warnings if itu == 1 else ():
+            print(f"note: {warning}", file=sys.stderr)
+        sdrs |= {f"{radio}-region{itu}": entry for radio, entry in got.items()}
     json.dump(sdrs, sys.stdout)
 
 

@@ -1,0 +1,151 @@
+# Terrestrial amateur allocations of the three ITU Regions (Article 5 of the Radio Regulations), up to 250 GHz.
+# Written in own words from the sources below.
+# This is only the outer fence for country files that users write themselves. It gives nobody a right to transmit:
+# each country decides what it opens, and many open less.
+# Rows that touch are joined, with a comment where a part of the row rests on a footnote (valid in the countries it names only).
+# Left out on purpose:
+#   National grants outside the table (article 4.4), such as most UK 5 MHz segments, 1300-1325 MHz and 75.5-76 GHz in the UK,
+#     the four US channels at 5332, 5348, 5373 and 5405 kHz, and 40 MHz in some countries.
+#   Amateur-satellite only allocations.
+checked = 2026-12-26
+
+[[source]]
+about = "bands, regions and status (tables of the amateur service)"
+title = "ITU-R Handbook on the amateur and amateur-satellite services, edition of 2026"
+url = "https://www.itu.int/dms_pub/itu-r/opb/hdb/R-HDB-52-2026-PDF-E.pdf"
+date = 2026-01-01       # only the year is known
+reuse = "facts only, own words"
+
+[[source]]
+about = "footnotes 5.67A to 5.332A, Radio Regulations as in force on 1 January 2025 (after WRC-23)"
+title = "BAKOM, footnotes of article 5 of the Radio Regulations"
+url = "https://www.bakom.admin.ch/bakom/en/home/frequencies-and-antennas/national-frequency-allocation-plan/fussnoten-rr.html"
+date = 2025-01-01
+reuse = "facts only, own words"
+
+[[source]]
+about = "Region 1 column up to 118 MHz, and the CEPT footnote for 70 MHz"
+title = "ERC Report 25, European table of frequency allocations, update of 28 November 2025"
+url = "https://testapi.cept.org/reports/ReportDownloader?reportid=1"
+date = 2025-11-28
+reuse = "facts only, own words"
+
+[[source]]
+about = "allocation table as an amateur society reads it, with 5.169, 5.270, 5.561A (edition before WRC-23)"
+title = "IARU, Amateur services spectrum"
+url = "https://iaru.org/wp-content/uploads/2020/01/Amateur-Services-Spectrum-2020_.pdf"
+date = 2020-01-01       # only the year is known
+reuse = "facts only, own words"
+
+[[source]]
+about = "second reading of all three region columns"
+title = "Wikipedia, Amateur radio frequency allocations"
+url = "https://en.wikipedia.org/wiki/Amateur_band"
+date = 2026-12-14
+reuse = "facts only, own words (text is CC BY-SA)"
+
+[[source]]
+about = "footnotes 5.431 and EU17 for 3.4 GHz in Region 1"
+title = "Wikipedia, 9-centimeter band"
+url = "https://en.wikipedia.org/wiki/9-centimeter_band"
+date = 2026-09-04
+reuse = "facts only, own words (text is CC BY-SA)"
+
+[region.1]
+name = "ITU Region 1"
+area = "Europe, Africa, the Middle East without Iran, the former Soviet Union and Mongolia."
+bands = [
+  ["135.7k", "137.8k"],
+  ["472k", "479k"],
+  ["1810k", "2000k"],       # 1850-2000 kHz: footnote 5.96, some thirty countries, 10 W mean power
+  ["3500k", "3800k"],
+  ["5351.5k", "5366.5k"],
+  ["7000k", "7200k"],
+  ["10100k", "10150k"],
+  ["14000k", "14350k"],
+  ["18068k", "18168k"],
+  ["21000k", "21450k"],
+  ["24890k", "24990k"],
+  ["28M", "29.7M"],
+  ["50M", "54M"],           # 52-54 MHz: footnote 5.169, some countries in southern and central Africa
+  ["69.9M", "70.5M"],       # not in the ITU table: CEPT footnote ECA9, several European countries
+  ["144M", "146M"],
+  ["430M", "440M"],
+  ["1240M", "1300M"],
+  ["2300M", "2450M"],
+  ["3400M", "3475M"],       # footnote 5.431 (Germany, Israel); 3400-3410 MHz also CEPT footnote EU17, several European countries
+  ["5650M", "5850M"],
+  ["10G", "10.5G"],
+  ["24G", "24.25G"],
+  ["47G", "47.2G"],
+  ["76G", "81.5G"],         # 81-81.5 GHz: footnote 5.561A, all countries
+  ["122.25G", "123G"],
+  ["134G", "141G"],
+  ["241G", "250G"],
+]
+
+[region.2]
+name = "ITU Region 2"
+area = "The Americas, Greenland and the islands of the eastern Pacific such as Hawaii."
+bands = [
+  ["135.7k", "137.8k"],
+  ["472k", "479k"],
+  ["1800k", "2000k"],
+  ["3500k", "4000k"],
+  ["5351.5k", "5366.5k"],
+  ["7000k", "7300k"],
+  ["10100k", "10150k"],
+  ["14000k", "14350k"],
+  ["18068k", "18168k"],
+  ["21000k", "21450k"],
+  ["24890k", "24990k"],
+  ["28M", "29.7M"],
+  ["50M", "54M"],
+  ["144M", "148M"],
+  ["220M", "225M"],
+  ["420M", "450M"],         # 420-430 and 440-450 MHz: footnotes 5.270 (United States, Jamaica) and 5.284 (Canada, 440-450 only)
+  ["902M", "928M"],
+  ["1240M", "1300M"],
+  ["2300M", "2450M"],
+  ["3300M", "3500M"],
+  ["5650M", "5925M"],
+  ["10G", "10.5G"],
+  ["24G", "24.25G"],
+  ["47G", "47.2G"],
+  ["76G", "81.5G"],         # 81-81.5 GHz: footnote 5.561A, all countries
+  ["122.25G", "123G"],
+  ["134G", "141G"],
+  ["241G", "250G"],
+]
+
+[region.3]
+name = "ITU Region 3"
+area = "Asia from Iran eastward without the former Soviet Union and Mongolia, Australia, New Zealand and the rest of Oceania."
+bands = [
+  ["135.7k", "137.8k"],
+  ["472k", "479k"],
+  ["1800k", "2000k"],
+  ["3500k", "3900k"],
+  ["5351.5k", "5366.5k"],
+  ["7000k", "7200k"],
+  ["10100k", "10150k"],
+  ["14000k", "14350k"],
+  ["18068k", "18168k"],
+  ["21000k", "21450k"],
+  ["24890k", "24990k"],
+  ["28M", "29.7M"],
+  ["50M", "54M"],
+  ["144M", "148M"],
+  ["420M", "450M"],         # 420-430 and 440-450 MHz: footnote 5.270 (Australia, Philippines)
+  ["1240M", "1300M"],
+  ["2300M", "2450M"],
+  ["3300M", "3500M"],
+  ["5650M", "5850M"],
+  ["10G", "10.5G"],
+  ["24G", "24.25G"],
+  ["47G", "47.2G"],
+  ["76G", "81.5G"],         # 81-81.5 GHz: footnote 5.561A, all countries
+  ["122.25G", "123G"],
+  ["134G", "141G"],
+  ["241G", "250G"],
+]

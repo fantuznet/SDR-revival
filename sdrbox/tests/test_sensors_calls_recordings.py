@@ -184,7 +184,8 @@ def test_callsign_shapes_and_countries():
     assert callsigns.country("DL1XY") == "Germany"
     assert callsigns.country("DS1ABC") == "South Korea"
     assert callsigns.country("K1ABC") == "USA"
-    assert callsigns.country("ZZ9ZZ") is None
+    assert callsigns.country("ZZ9ZZ") == "Brazil"  # ZV to ZZ in the ITU table
+    assert callsigns.country("QQ9ZZ") is None  # no country has a Q
     assert callsigns.base_call("hb9xyz-9") == "HB9XYZ"
 
 

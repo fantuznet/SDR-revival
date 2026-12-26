@@ -261,7 +261,9 @@ def cmd_pocsag(args) -> None:
     iq = pocsag.page_iq(args.ric, args.text, args.kind, args.baud)
     args.freq_hz = parse_hz(args.freq)
     bw = 2 * (pocsag.DEVIATION + args.baud) + 2e3
-    print(txpath.send(args, iq, bw, fm=True, what=f"POCSAG page to RIC {args.ric}"))
+    print(
+        txpath.send(args, iq, bw, fm=True, what=f"POCSAG page to RIC {args.ric}", needs=("data",))
+    )
 
 
 def _repairs(page: dict) -> str:
@@ -315,9 +317,11 @@ def cmd_chat(args) -> None:
         return
     from . import txpath
 
-    iq = chat.message_iq(args.callsign, args.text)
+    # A packet's address has no room for a visitor's prefix; the Morse ID carries it.
+    iq = chat.message_iq(args.callsign.rpartition("/")[2], args.text)
     args.freq_hz = parse_hz(args.freq)
-    print(txpath.send(args, iq, 2 * (chat.DEVIATION + 2200) + 2e3, fm=True, what="chat message"))
+    bw = 2 * (chat.DEVIATION + 2200) + 2e3
+    print(txpath.send(args, iq, bw, fm=True, what="chat message", needs=("data",)))
 
 
 def cmd_flex(args) -> None:

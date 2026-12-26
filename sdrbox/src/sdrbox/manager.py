@@ -9,7 +9,7 @@ from collections import deque
 from collections.abc import Callable
 from dataclasses import replace
 
-from . import biastee, commands, flowhealth
+from . import biastee, commands, flowhealth, location
 from .config import Config, Resolved, Station, edge_iq, resolve, unconfigured
 from .inventory import Backend, discover_radios, not_in_use
 from .leases import DeviceBusy, LeaseManager
@@ -414,6 +414,7 @@ class Manager:
         results: dict[str, str] = {}
         restart: list[str] = []
         stopped: list[str] = []
+        moved = False
         with self._lock:
             old = self.config
             if config.edit_order and config.edit_order < old.edit_order:
@@ -442,7 +443,12 @@ class Manager:
                     results[name] = "stopped"
                 else:
                     restart.append(name)
+            if config.source is None and old.source:
+                config = replace(config, source=old.source)
             self.config = config
+            here = commands.location_of(config.sections)
+            if here != self.settings.location:
+                self.settings, moved = replace(self.settings, location=here), True
             for n, q in list(self.quick.items()):
                 if n in config.stations or q.device not in config.devices:
                     job = self.supervisor.get(n)
@@ -466,6 +472,9 @@ class Manager:
                 results[name] = "restarted"
             except Exception as exc:
                 results[name] = f"error: {exc}"
+        if moved:
+            for listener in location.listeners(self):
+                listener(here)
         self.emit("reloaded", config=config)
         return results
 

@@ -64,6 +64,7 @@ FEATURES: list[str] = [
     "sdrbox.sensors",
     "sdrbox.location",
     "sdrbox.hamwx",
+    "sdrbox.countryrules",
     "sdrbox.invent",
     "sdrbox.rfmap",
     "sdrbox.survey",
