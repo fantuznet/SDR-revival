@@ -12,6 +12,7 @@ Radio), as it runs every sdrdsp job, and reads one JSON document from stdout:
     python3 -m sdrdsp.panel rfmap-fetch --lat 46.5 --lon 7.0 --radius 15k   get an area once
     python3 -m sdrdsp.panel rfmap-import transmitters sites.csv            add a file
     python3 -m sdrdsp.panel hamwx --lat 46.5 --lon 7.0       space weather, bands, sun
+    python3 -m sdrdsp.panel country --lat 46.5 --lon 7.0     amateur rules here and next door
     python3 -m sdrdsp.panel pocsag /srv/sdr/x.sigmf-meta --freq 439.9875M   pager pages
     python3 -m sdrdsp.panel pocsag-demo                      made-up pages, decoded back
     python3 -m sdrdsp.panel reception-site --lat 46.5 --lon 7.0 --agl 5      sight lines, relief
@@ -838,6 +839,17 @@ def main(argv: list[str] | None = None) -> int:
     h.add_argument("--from-dir", help="saved responses instead of the network")
     h.add_argument("--observatory", help="magnetic observatory code (default: nearest)")
     h.add_argument("--country", help="ISO code whose amateur bands the outlook covers")
+    h.add_argument(
+        "--stands-here",
+        action="store_true",
+        help="the station is at --lat/--lon: abroad, only what both countries allow",
+    )
+    c = sub.add_parser("country")
+    c.add_argument("--lat", type=float)
+    c.add_argument("--lon", type=float)
+    c.add_argument("--licence", help="e.g. CH-HB9 (default: the TX band file's)")
+    c.add_argument("--to", help="ISO code of a country to compare with")
+    c.add_argument("--fix", type=float, nargs=2, metavar=("LAT", "LON"), help="a GPS position")
     g = sub.add_parser("pocsag")
     g.add_argument("input")
     g.add_argument("--freq", help="pager channel, if not the recording's centre")
@@ -948,10 +960,20 @@ def _answer(a) -> dict:
         out = horizon(a.lat, a.lon, agls, a.step, a.dem)
     elif a.what.startswith("reception-"):
         out = reception(a)
+    elif a.what == "country":
+        from .bands import TxNotAllowed
+        from .countries.report import here_json
+
+        try:
+            out = here_json(a.lat, a.lon, a.licence, a.to, a.fix)
+        except (TxNotAllowed, ValueError) as exc:
+            raise PanelError(str(exc)) from None
     elif a.what == "hamwx":
         from . import spacewx
-        from .propagation import windows
+        from .propagation import countrybands, windows
 
+        if a.stands_here:
+            a.country = countrybands.planning(a.country, a.lat, a.lon)
         try:
             windows.country_bands(a.country)
         except ValueError as exc:

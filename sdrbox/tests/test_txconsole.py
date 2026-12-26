@@ -10,6 +10,7 @@ import subprocess
 import sys
 import threading
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import replace
 
 import pytest
 from fastapi.testclient import TestClient
@@ -178,6 +179,86 @@ def test_real_arm_refuses_unverified_limits_even_after_good_poll(tmp_path, monke
     assert exc.value.status == 403
     assert not c.armed and guard.session is None and not c.state()["enabled"]
     assert audit(tmp_path)[-1]["event"] == "refused"
+
+
+ANNEMASSE = (46.194, 6.235)  # France, a kilometre from Geneva
+SAN_FRANCISCO = (37.77, -122.42)
+
+
+def abroad(tmp_path, where, raw=RAW, **kw):
+    m, guard, c = make(tmp_path, raw, **kw)
+    move(m, where)
+    return m, guard, c
+
+
+def move(manager, where):
+    manager.settings = replace(manager.settings, location=where)
+
+
+def test_a_visitor_identifies_with_the_prefix(tmp_path, sdrdsp_env):
+    _, _, c = abroad(tmp_path, ANNEMASSE, simulate=False, popen=FakeProc)
+    st = c.state()
+    assert st["enabled"] and st["rules"]["visiting"] and st["rules"]["prefix"] == "F"
+    assert st["rules"]["country"] == "France"
+    armed = c.arm(GOOD, "x")
+    assert armed["confirm"] == "F/HB9GUS" and "ID F/HB9GUS" in armed["plan"]["what"]
+    # Shown, never enforced: the box cannot measure its power.
+    assert [p["country"] for p in armed["plan"]["power"]] == ["Switzerland", "France"]
+    with pytest.raises(txconsole.ConsoleError, match="type your callsign"):
+        c.fire({"arm_id": armed["arm_id"], "confirm": "I/HB9GUS"}, "x")
+    # 1.85 to 2 MHz is Swiss only, 7.05 MHz is on neither list.
+    with pytest.raises(txconsole.ConsoleError, match="visitor in France"):
+        c.arm({**GOOD, "freq": "7.05M"}, "x")
+
+
+@pytest.mark.parametrize("typed", ["hb9gus", "f/hb9gus"])
+def test_either_form_of_the_call_confirms(tmp_path, sdrdsp_env, typed):
+    _, guard, c = abroad(tmp_path, ANNEMASSE)
+    armed = c.arm(GOOD, "x")
+    assert c.fire({"arm_id": armed["arm_id"], "confirm": typed}, "x")["on_air"]
+    c.stop("x")
+    wait_for(lambda: c.current is None and guard.session is None)
+
+
+def test_the_district_comes_from_the_stations_file(tmp_path, sdrdsp_env):
+    _, _, c = abroad(tmp_path, SAN_FRANCISCO, simulate=False, popen=FakeProc)
+    with pytest.raises(txconsole.ConsoleError, match="abroad_as: W6"):
+        c.arm(GOOD, "x")
+    raw = {**RAW, "licence": {**RAW["licence"], "abroad_as": "w6"}}
+    _, _, c = abroad(tmp_path, SAN_FRANCISCO, raw, simulate=False, popen=FakeProc)
+    assert c.arm(GOOD, "x")["confirm"] == "W6/HB9GUS"
+
+
+def test_a_country_without_rules_stops_the_page(tmp_path, sdrdsp_env):
+    _, _, c = abroad(tmp_path, (35.68, 139.69), simulate=False, popen=FakeProc)
+    with pytest.raises(txconsole.ConsoleError, match="licence limits"):
+        c.arm(GOOD, "x")
+    st = c.state()
+    assert not st["enabled"] and "in or next to JP" in st["bands_error"]
+
+
+def test_a_new_position_asks_for_the_limits_again(tmp_path, sdrdsp_env):
+    m, _, c = abroad(tmp_path, (46.204, 6.143), simulate=False, popen=FakeProc)
+    assert not c.state()["rules"]["visiting"]
+    move(m, ANNEMASSE)
+    assert c.state()["rules"]["visiting"]
+
+
+def test_licence_of_another_country(tmp_path, sdrdsp_env, monkeypatch):
+    path = tmp_path / "fr.toml"
+    path.write_text('licence = "FR-HAREC"\n')
+    monkeypatch.setenv("SDRDSP_TX_BANDS", str(path))
+    raw = {**RAW, "licence": {"country": "FR", "callsign": "F4XYZ"}}
+    _, _, c = abroad(tmp_path, ANNEMASSE, raw, simulate=False, popen=FakeProc)
+    assert c.arm(GOOD, "x")["confirm"] == "F4XYZ"
+    monkeypatch.delenv("SDRDSP_TX_BANDS")
+    _, _, c = abroad(tmp_path, None, raw, simulate=False, popen=FakeProc)
+    c.state()
+    assert "FR-HAREC, FR-3" in c.licence_mismatch()
+    raw = {**RAW, "licence": {"country": "NZ", "callsign": "ZL1XYZ"}}
+    _, _, c = abroad(tmp_path, None, raw, simulate=False, popen=FakeProc)
+    c.state()
+    assert "no rules for NZ yet" in c.licence_mismatch()
 
 
 def test_devices_are_only_the_transmitters(tmp_path):

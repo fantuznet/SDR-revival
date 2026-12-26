@@ -1,18 +1,22 @@
 """Amateur bands this box may transmit on, and the check every TX path runs.
 
-Two layers:
+Three layers, each of which can only take away:
 
+- The licence: what the class in the band file (`licence = "CH-HB9"`, the
+  default) may use at home, from the country files (sdrdsp/countries/data).
+- Where the station stands: with a saved position in another country, only what
+  the home licence and the visited country both allow, and nothing at all where
+  that country does not accept the licence (CEPT T/R 61-01 and
+  ECC/REC/(05)06). Within the error of the outlines at a border, both sides
+  count. Without a saved position the rules of home apply.
 - The allowlist: a deliberately short list of bands the HackRF and the
   bladeRF reach cleanly (2 m, 70 cm, 23 cm built in). A band file
   ($SDRDSP_TX_BANDS, /etc/sdrdsp/tx-bands.toml, config/tx-bands.toml)
-  replaces it.
-- The licence ceiling: the amateur allocations of the licence that the band
-  file names (`licence = "CH-HB9"`, the default). A band file can narrow the
-  ceiling but never widen it: a band that does not sit inside one allocation
-  refuses the whole file, and check_tx tests the ceiling again on every
-  transmission. The ceiling comes from OFCOM/BAKOM's table "Art. 6 VVNF
-  Frequency bands allocated to the radio amateur service" (27.10.2025):
-  https://www.bakom.admin.ch/en/amateur-radio
+  replaces it. A band in it that does not sit inside one allocation of the
+  licence refuses the whole file.
+
+check_tx tests all of it again on every transmission. Power is not checked:
+the radios have no calibrated output, so the limits are shown, not enforced.
 """
 
 import math
@@ -21,7 +25,10 @@ import tomllib
 from dataclasses import dataclass
 from pathlib import Path
 
+from . import site
 from .boxpaths import native
+from .countries import MODES, Country, CountryError, Segment, Visitor, common, covering, known, load
+from .countries.where import Where, locate
 from .units import fmt_hz, parse_hz
 
 
@@ -32,73 +39,9 @@ class Band:
     high: float
 
 
-DEFAULT_TX_BANDS = (
-    Band("2 m", 144.0e6, 146.0e6),
-    Band("70 cm", 430.0e6, 440.0e6),
-    Band("23 cm", 1240.0e6, 1300.0e6),
-)
-
-# OFCOM, "Art. 6 VVNF Frequency bands allocated to the radio amateur service",
-# 27.10.2025. Adjacent rows of the table are joined (the split there is
-# primary/secondary status or satellite use, not a gap). Power limits and
-# conditions (1240-1260 MHz only after reporting to OFCOM; 13 cm above 20 W
-# only after notifying OFCOM) are the operator's to keep.
-_K, _M, _G = 1e3, 1e6, 1e9
-LICENCE_CEILINGS = {
-    "CH-HB9": (
-        (135.7 * _K, 137.8 * _K),
-        (472 * _K, 479 * _K),
-        (1810 * _K, 2000 * _K),
-        (3500 * _K, 3800 * _K),
-        (5351.5 * _K, 5366.5 * _K),
-        (7000 * _K, 7200 * _K),
-        (10100 * _K, 10150 * _K),
-        (14000 * _K, 14350 * _K),
-        (18068 * _K, 18168 * _K),
-        (21000 * _K, 21450 * _K),
-        (24890 * _K, 24990 * _K),
-        (28000 * _K, 29700 * _K),
-        (50 * _M, 52 * _M),
-        (70.0 * _M, 70.0375 * _M),
-        (70.1125 * _M, 70.5 * _M),
-        (144 * _M, 146 * _M),
-        (430 * _M, 440 * _M),
-        (1240 * _M, 1300 * _M),
-        (2300 * _M, 2450 * _M),
-        (5650 * _M, 5850 * _M),
-        (10000 * _M, 10500 * _M),
-        (24000 * _M, 24250 * _M),
-        (47.0 * _G, 47.2 * _G),
-        (76.0 * _G, 81.5 * _G),
-        (122.25 * _G, 123.0 * _G),
-        (134 * _G, 141 * _G),
-        (241 * _G, 250 * _G),
-    ),
-    "CH-HB3": (
-        (1810 * _K, 2000 * _K),
-        (3500 * _K, 3800 * _K),
-        (21000 * _K, 21450 * _K),
-        (28000 * _K, 29700 * _K),
-        (144 * _M, 146 * _M),
-        (430 * _M, 440 * _M),
-    ),
-}
-# Whole hertz, so a band file's edges compare exactly.
-LICENCE_CEILINGS = {
-    k: tuple((round(a), round(b)) for a, b in v) for k, v in LICENCE_CEILINGS.items()
-}
 DEFAULT_LICENCE = "CH-HB9"
-
-
-class TxBands(tuple):
-    """Allowed bands plus the licence whose ceiling they were checked against."""
-
-    licence = DEFAULT_LICENCE
-
-    def __new__(cls, bands, licence=DEFAULT_LICENCE):
-        self = super().__new__(cls, bands)
-        self.licence = licence
-        return self
+# Built in when no band file is there: what the licence may use of these.
+DEFAULT_NAMES = ("2 m", "70 cm", "23 cm")
 
 
 REPO_BANDS_FILE = Path(__file__).resolve().parent.parent / "config" / "tx-bands.toml"
@@ -115,20 +58,189 @@ class TxNotAllowed(ValueError):
     pass
 
 
-def ceiling(licence=DEFAULT_LICENCE):
-    """The amateur allocations of a licence ("CH-HB9"), lowest first."""
-    try:
-        return LICENCE_CEILINGS[licence]
-    except KeyError:
+class SignalNotAllowed(TxNotAllowed):
+    """The frequency is open, but not to this kind or width of signal."""
+
+
+def licences() -> list[str]:
+    """Every licence with a table: CH-HB9, FR-HAREC, US-GENERAL, ..."""
+    return [f"{c.code}-{x.id}" for _code, c in sorted(known().items()) for x in c.licences]
+
+
+def licence_parts(licence: str) -> tuple[Country, str]:
+    code, _dash, cls = str(licence).partition("-")
+    country = known().get(code)
+    if country is None or country.licence(cls) is None:
         raise TxNotAllowed(
-            f"no built-in amateur allocation table for licence {licence!r} "
-            f"(known: {', '.join(LICENCE_CEILINGS)})"
-        ) from None
+            f"no amateur allocation table for licence {licence!r} (known: {', '.join(licences())})"
+        )
+    return country, cls
+
+
+def ceiling(licence=DEFAULT_LICENCE) -> tuple[Segment, ...]:
+    """The amateur allocations of a licence at home ("CH-HB9"), lowest first."""
+    country, cls = licence_parts(licence)
+    return country.ranges(cls)
 
 
 def within_ceiling(low, high, licence=DEFAULT_LICENCE):
-    """True when low..high sits inside one allocation of the licence."""
+    """True when low..high sits inside one allocation of the licence at home."""
     return any(a <= low and high <= b for a, b in ceiling(licence))
+
+
+@dataclass(frozen=True)
+class Layer:
+    """One country's table with the class whose rights the station has there."""
+
+    country: Country
+    cls: str
+
+    def rows(self, low: float, high: float):
+        return [b for b in self.country.rows(self.cls) if b.low < high and low < b.high]
+
+    def outside(self, low, high) -> str | None:
+        """Why the span (signal and LO) does not fit, or None."""
+        if any(a <= low and high <= b for a, b in self.country.ranges(self.cls)):
+            return None
+        who = f"{self.country.code}-{self.cls}"
+        return f"{fmt_hz(low)} to {fmt_hz(high)} is outside the {who} amateur allocations"
+
+    def unsuited(self, center, bw, needs) -> str | None:
+        """Why this kind or width of signal is not allowed there, or None."""
+        who = f"{self.country.code}-{self.cls}"
+        for row in self.rows(center - bw / 2, center + bw / 2):
+            if missing := [m for m in needs if m not in row.modes_for(self.cls)]:
+                return (
+                    f"{row.name} {fmt_hz(row.low)}-{fmt_hz(row.high)} is not open to "
+                    f"{' or '.join(missing)} for {who} (only {', '.join(row.modes_for(self.cls))})"
+                )
+            if row.width and bw > row.width:
+                return (
+                    f"{row.name} {fmt_hz(row.low)}-{fmt_hz(row.high)}: {who} allows signals up to "
+                    f"{fmt_hz(row.width)} wide, this one is {fmt_hz(bw)}"
+                )
+        return None
+
+
+@dataclass(frozen=True)
+class Limits:
+    """What a licence allows where the station stands: every layer must agree."""
+
+    licence: str
+    layers: tuple[Layer, ...]  # the home country first, then where the station is
+    segments: tuple[Segment, ...]  # what all layers share
+    where: Where | None  # None: no position saved
+    visitor: Visitor | None  # how the country the station stands in takes it, if not home
+
+    @property
+    def text(self) -> str:
+        if not self.where:
+            return f"{self.licence} at home (no position saved)"
+        near = f", at the border of {', '.join(self.where.also)}" if self.where.also else ""
+        how = " as a visitor" if self.visitor else ""
+        return f"{self.licence}{how} in {self.where.name}{near}"
+
+    def outside(self, low, high) -> str | None:
+        """Why a span (signal and LO) may not go out: the first country that says no."""
+        return next((p for x in self.layers if (p := x.outside(low, high))), None)
+
+    def unsuited(self, center, bw, needs=MODES) -> str | None:
+        """Why a signal of this kind and width may not, where the span fits."""
+        return next((p for x in self.layers if (p := x.unsuited(center, bw, needs))), None)
+
+    def power(self, low: float, high: float) -> list[dict]:
+        """The power each country's table allows in a range, with its remarks."""
+        return [
+            {
+                "country": layer.country.name,
+                "licence": f"{layer.country.code}-{layer.cls}",
+                "power": row.power[layer.cls],
+                "status": row.status,
+                "note": row.note,
+            }
+            for layer in self.layers
+            for row in layer.rows(low, high)
+        ]
+
+
+HERE = object()  # "where the box's settings say"
+
+
+def here() -> Where | None:
+    """Where the station stands, from the box's saved position; None when not set."""
+    try:
+        position = site.saved()
+        return None if position is None else locate(*position)
+    except ValueError as exc:
+        raise TxNotAllowed(f"cannot tell which country the station is in: {exc}") from None
+
+
+def limits(licence=DEFAULT_LICENCE, where=HERE) -> Limits:
+    """The limits of a licence in a place, TxNotAllowed where it may not transmit."""
+    if where is HERE:
+        where = here()
+    home, cls = licence_parts(licence)
+    layers = [Layer(home, cls)]
+    visitor = None
+    if where is not None:
+        if not where.codes:
+            raise TxNotAllowed(
+                "the saved position is at sea, and no country's rules are known there: "
+                "set the box's position"
+            )
+        for iso in where.codes:
+            country = covering(iso)
+            if country is None:
+                try:
+                    load(iso)
+                except CountryError as exc:
+                    raise TxNotAllowed(f"the station is in or next to {iso}: {exc}") from None
+            if any(x.country.code == country.code for x in layers):
+                continue
+            guest = country.visitor(home.licence(cls).cept)
+            if guest is None:
+                raise TxNotAllowed(
+                    f"{country.name} does not accept the licence {licence} for visits"
+                    + ("" if iso == where.code else f", and the station is at its border ({iso})")
+                )
+            layers.append(Layer(country, guest.cls))
+            if iso == where.code:
+                visitor = guest
+    segments = home.ranges(cls)
+    for layer in layers[1:]:
+        segments = common(segments, layer.country.ranges(layer.cls))
+    return Limits(licence, tuple(layers), segments, where, visitor)
+
+
+class TxBands(tuple):
+    """Allowed bands plus the licence and the limits they were cut to."""
+
+    licence = DEFAULT_LICENCE
+
+    def __new__(cls, bands, licence=DEFAULT_LICENCE, held=None):
+        self = super().__new__(cls, bands)
+        self.licence = licence
+        self._held = held
+        return self
+
+    @property
+    def limits(self) -> Limits:
+        if self._held is None:
+            self._held = limits(self.licence)
+        return self._held
+
+
+def default_bands(licence=DEFAULT_LICENCE) -> tuple[Band, ...]:
+    """The built-in list: 2 m, 70 cm and 23 cm as far as the licence has them at home."""
+    country, cls = licence_parts(licence)
+    out = []
+    for name in DEFAULT_NAMES:
+        rows = [(b.low, b.high) for b in country.rows(cls) if b.name == name]
+        out += [Band(name, float(a), float(b)) for a, b in common(rows, country.ranges(cls))]
+    return tuple(out)
+
+
+DEFAULT_TX_BANDS = default_bands()
 
 
 def _present(path):
@@ -150,12 +262,39 @@ def bands_file():
     return SYSTEM_BANDS_FILE if _present(SYSTEM_BANDS_FILE) else REPO_BANDS_FILE
 
 
-def load_tx_bands(path=None):
-    """Use built-ins only when no file has been selected or installed."""
+def _cut(bands, held: Limits, path) -> TxBands:
+    """The bands as far as the station may use them where it stands."""
+    out = []
+    for band in bands:
+        for low, high in held.segments:
+            a, b = max(band.low, float(low)), min(band.high, float(high))
+            if a < b:
+                out.append(Band(band.name, a, b))
+    if not out:
+        raise TxNotAllowed(f"no band of {path or 'the built-in list'} is open to {held.text}")
+    return TxBands(out, held.licence, held)
+
+
+def load_tx_bands(path=None, where=HERE):
+    """The bands this station may use now. Built-ins only when no file has been
+    selected or installed."""
     if path is None:
         path = bands_file()
         if not os.environ.get("SDRDSP_TX_BANDS") and path == REPO_BANDS_FILE and not _present(path):
-            return TxBands(DEFAULT_TX_BANDS)
+            return _cut(DEFAULT_TX_BANDS, limits(DEFAULT_LICENCE, where), None)
+    licence, bands = _read_bands(path)
+    return _cut(bands, limits(licence, where), path)
+
+
+def licence_in_use() -> str:
+    """The licence of the band file in use (CH-HB9 without one)."""
+    path = bands_file()
+    if not os.environ.get("SDRDSP_TX_BANDS") and path == REPO_BANDS_FILE and not _present(path):
+        return DEFAULT_LICENCE
+    return _read_bands(path)[0]
+
+
+def _read_bands(path) -> tuple[str, list[Band]]:
     path = Path(path)
     try:
         if not path.is_file():
@@ -169,11 +308,11 @@ def load_tx_bands(path=None):
         if unknown:
             raise ValueError(f"unknown key {sorted(unknown)[0]!r} (expected licence and [[band]])")
         licence = doc.get("licence", DEFAULT_LICENCE)
-        if not isinstance(licence, str) or licence.upper() not in LICENCE_CEILINGS:
-            raise ValueError(
-                f"licence must be one of {', '.join(LICENCE_CEILINGS)} (got {licence!r})"
-            )
+        if not isinstance(licence, str) or licence.upper() not in licences():
+            raise ValueError(f"licence must be one of {', '.join(licences())} (got {licence!r})")
         licence = licence.upper()
+        if "licence" in doc and "band" not in doc:  # just the licence: its share of the built-ins
+            return licence, list(default_bands(licence))
         entries = doc.get("band")
         if not isinstance(entries, list) or not 1 <= len(entries) <= MAX_BANDS:
             raise ValueError(f"expected 1 to {MAX_BANDS} [[band]] entries")
@@ -201,8 +340,8 @@ def load_tx_bands(path=None):
                 )
             bands.append(Band(name.strip(), low, high))
     except (OSError, ValueError, OverflowError, RecursionError) as exc:
-        raise TxNotAllowed(f"invalid TX bands in {path}: {str(exc)[:200]}") from None
-    return TxBands(bands, licence)
+        raise TxNotAllowed(f"invalid TX bands in {path}: {str(exc)[:400]}") from None
+    return licence, bands
 
 
 def band_for(low: float, high: float, bands=None):
@@ -223,28 +362,31 @@ def occupied_span(center, lo, occupied_bw):
     return min(center - half, lo), max(center + half, lo)
 
 
-def check_tx(center: float, lo: float, occupied_bw: float, bands=None) -> Band:
+def check_tx(center: float, lo: float, occupied_bw: float, bands=None, needs=MODES) -> Band:
     """Refuse unless the signal and the LO (which leaks) both sit inside one band.
 
-    The span must also sit inside one allocation of the bands' licence
-    (CH-HB9 for a plain tuple), whatever list was passed in.
+    The span must also sit inside one allocation of the bands' licence (CH-HB9
+    for a plain tuple) and of the country the station stands in, whatever list
+    was passed in, and the signal must be of a kind and width allowed there.
 
     center       frequency of the wanted signal
     lo           frequency the radio is tuned to (LO leakage shows up here)
     occupied_bw  width of the wanted signal
+    needs        what the signal is: of cw, data, voice. All, when not known
     """
     if bands is None:
         bands = load_tx_bands()
     low, high = occupied_span(center, lo, occupied_bw)
+    held = bands.limits if isinstance(bands, TxBands) else limits(DEFAULT_LICENCE)
     band = band_for(low, high, bands)
     if band is None:
         allowed = ", ".join(f"{b.name} {fmt_hz(b.low)}-{fmt_hz(b.high)}" for b in bands)
         raise TxNotAllowed(
-            f"{fmt_hz(low)} to {fmt_hz(high)} is not inside one allowed band ({allowed})"
+            f"{fmt_hz(low)} to {fmt_hz(high)} is not inside one allowed band for {held.text} "
+            f"({allowed})"
         )
-    licence = getattr(bands, "licence", DEFAULT_LICENCE)
-    if not within_ceiling(low, high, licence):
-        raise TxNotAllowed(
-            f"{fmt_hz(low)} to {fmt_hz(high)} is outside the {licence} amateur allocations"
-        )
+    if problem := held.outside(low, high):
+        raise TxNotAllowed(problem)
+    if problem := held.unsuited(center, occupied_bw, needs):
+        raise SignalNotAllowed(problem)
     return band

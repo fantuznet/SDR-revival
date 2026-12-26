@@ -4,13 +4,15 @@
 refuse a request (and show what would go on air) without opening a radio.
 The same plan() runs again right before the radio opens.
 
-Modes (all identify with the licence callsign):
+Modes (all identify with the licence callsign, abroad with the prefix of the
+country in front, F/HB9XYZ, see on_air()):
 
     cw        CW beacon: "<text or VVV> DE <CALL>", a steady carrier, "DE <CALL> K"
     nbfm      test tone: the same message as MCW (800 Hz keyed tone, FM),
               a 1 kHz tone, then the ID again
     aprs      APRS packets (AX.25 UI frames, AFSK1200 over NBFM); the
-              callsign is the packet's source address
+              callsign is the packet's source address, which has no room for
+              a prefix: abroad the text ends with the full call
     playback  one of your own IQ recordings (SigMF), with a CW ID before and
               after it; the whole recording bandwidth must fit in one band
 """
@@ -21,7 +23,8 @@ import re
 import numpy as np
 
 from . import morse
-from .bands import TxNotAllowed, check_tx, load_tx_bands, occupied_span
+from .bands import Limits, SignalNotAllowed, TxNotAllowed, check_tx, load_tx_bands, occupied_span
+from .countries import MODES as KINDS
 
 AUDIO_RATE = 48000
 MCW_TONE = 800.0
@@ -30,7 +33,11 @@ FM_DEVIATION = 2.5e3  # 12.5 kHz channel spacing
 APRS_DEVIATION = 3.0e3
 APRS_TOCALL = "APZSDR"  # APZxxx: experimental software
 ID_OFFSET = 25e3  # playback: the CW ID sits this far above the recording centre
+APRS_TEXT_MAX = 200
 MODES = ("cw", "nbfm", "aprs", "playback")
+# What each mode counts as where a country opens a segment to some signals only.
+# A recording can hold anything, so it needs a segment that is open to everything.
+NEEDS = {"cw": ("cw",), "nbfm": ("voice",), "aprs": ("data",), "playback": KINDS}
 DEFAULT_MAX_SECONDS = 300.0
 # Sample rates each radio can send (playback goes out at the recording's rate).
 TX_RATES = {"hackrf": (2e6, 20e6), "bladerf": (0.16e6, 40e6)}
@@ -54,6 +61,59 @@ def callsign(text):
     if not CALL_RE.match(call):
         raise PlanError(f"{text!r} is not a callsign (e.g. HB9GUS or HB9GUS-7)")
     return call
+
+
+def on_air(call, limits: Limits, abroad_as=None):
+    """The call to identify with: HB9XYZ at home, F/HB9XYZ as a visitor in France.
+
+    The prefix comes from the country's own rules (CEPT T/R 61-01). A prefix
+    typed in front of the call, or `abroad_as` from the settings, picks the
+    district where the country asks for one (W6 in California); any other one
+    is refused, so that the box never names a country it is not in.
+    """
+    given, slash, own = str(call or "").strip().upper().rpartition("/")
+    own = callsign(own)
+    visitor, where = limits.visitor, limits.where
+    if visitor is None:
+        if slash:
+            raise PlanError(
+                f"{given}/{own}: a prefix is for visits, and "
+                + (
+                    f"the station is at home in {where.name}"
+                    if where
+                    else "no position is saved that says the station is abroad"
+                )
+            )
+        return own
+    part = visitor.areas.get(where.area) or visitor.areas.get(where.code)
+    prefix = part or visitor.prefix
+    wanted = given if slash else str(abroad_as or "").strip().upper()
+    if wanted and (
+        wanted == prefix or (not part and wanted[:-1] == visitor.prefix and wanted[-1].isdigit())
+    ):
+        prefix = wanted
+    elif slash:
+        raise PlanError(f"in {where.name} the call is {prefix}/{own}, not {given}/{own}")
+    elif visitor.needs_digit and not part:
+        raise PlanError(
+            f"in {where.name} the district belongs in the call, e.g. {prefix}6/{own}: give it "
+            f"with the callsign, or as `abroad_as: {prefix}6` under `licence:` in the stations file"
+        )
+    return f"{prefix}/{own}"
+
+
+def aprs_info(text, call, air):
+    """The packet's text; abroad with the full call at the end."""
+    info = str(text or "").strip() or ">sdrbox TX test"
+    if air != call:
+        air = air.partition("-")[0]
+        info = f"{info} {air}"
+    if not info.isascii() or len(info) > APRS_TEXT_MAX:
+        raise PlanError(
+            f"APRS text must be plain ASCII, at most {APRS_TEXT_MAX} characters"
+            + (f" with {air} after it" if air != call else "")
+        )
+    return info
 
 
 def morse_text(text):
@@ -109,8 +169,8 @@ def aprs_message(call, info, packets=1, spacing_s=2.0):
     from .afsk import afsk1200, ax25_frame
 
     info = str(info or "").strip() or ">sdrbox TX test"
-    if not info.isascii() or len(info) > 200:
-        raise PlanError("APRS text must be plain ASCII, at most 200 characters")
+    if not info.isascii() or len(info) > APRS_TEXT_MAX:
+        raise PlanError(f"APRS text must be plain ASCII, at most {APRS_TEXT_MAX} characters")
     if not 1 <= int(packets) <= 5:
         raise PlanError("APRS packets: 1 to 5")
     gap = np.zeros(int(spacing_s * AUDIO_RATE), np.float32)
@@ -162,7 +222,7 @@ def _check_offset(freq, lo, bw, tx_rate):
         )
 
 
-def plan(freq, mode, lo_offset, rate=None, tx_rate=None):
+def plan(freq, mode, lo_offset, rate=None, tx_rate=None, bands=None):
     """Validate and return (lo frequency, band). Playback: LO at the centre.
 
     The LO goes lo_offset below the signal; when that would leave the band
@@ -171,21 +231,24 @@ def plan(freq, mode, lo_offset, rate=None, tx_rate=None):
     """
     bw = occupied_bw(mode, rate)
     if mode == "playback":
-        return freq, check_tx(freq, freq, bw)
-    return plan_offset(freq, bw, lo_offset, tx_rate)
+        return freq, check_tx(freq, freq, bw, bands)
+    return plan_offset(freq, bw, lo_offset, tx_rate, bands, NEEDS[mode])
 
 
-def plan_offset(freq, bw, lo_offset, tx_rate):
+def plan_offset(freq, bw, lo_offset, tx_rate, bands=None, needs=KINDS):
     """Use one allowlist snapshot for both candidate LOs, including gadgets."""
-    bands = load_tx_bands()
+    bands = load_tx_bands() if bands is None else bands
     sides = [freq - lo_offset] if lo_offset == 0 else [freq - lo_offset, freq + lo_offset]
     refused = None
     for lo in sides:
         _check_offset(freq, lo, bw, tx_rate)
         try:
-            return lo, check_tx(freq, lo, bw, bands)
+            return lo, check_tx(freq, lo, bw, bands, needs)
         except TxNotAllowed as exc:
-            refused = refused or exc
+            # The more telling reason: the LO above the signal may fit the band
+            # where the signal itself is of a kind not allowed there.
+            if refused is None or isinstance(exc, SignalNotAllowed):
+                refused = exc
     raise refused
 
 
@@ -225,12 +288,15 @@ def summary(
     packets=1,
     recording=None,
     max_seconds=DEFAULT_MAX_SECONDS,
+    abroad_as=None,
 ):
     """Everything --check reports: band, LO, how long, what is sent.
 
     Raises PlanError or bands.TxNotAllowed when the transmission is refused.
     """
-    call = callsign(call)
+    bands = load_tx_bands()
+    air = on_air(call, bands.limits, abroad_as)
+    call = callsign(str(call).rpartition("/")[2])
     if not (isinstance(wpm, (int, float)) and math.isfinite(wpm) and 5 <= wpm <= 60):
         raise PlanError("--wpm must be between 5 and 60")
     if not (isinstance(carrier_s, (int, float)) and math.isfinite(carrier_s) and carrier_s >= 0):
@@ -253,17 +319,19 @@ def summary(
                 f"the recording is {rate / 1e6:g} MS/s; {kind} sends "
                 f"{lo_rate / 1e6:g}-{hi_rate / 1e6:g} MS/s"
             )
-    lo, band = plan(freq, mode, lo_offset, rate, None if mode == "playback" else tx_rate)
+    lo, band = plan(freq, mode, lo_offset, rate, None if mode == "playback" else tx_rate, bands)
+    info = None
     if mode in ("cw", "nbfm"):
-        seconds = baseband_message(mode, call, carrier_s, wpm, text).size / AUDIO_RATE
-        what = f"{'CW beacon' if mode == 'cw' else 'NBFM test tone'} with ID {call}"
+        seconds = baseband_message(mode, air, carrier_s, wpm, text).size / AUDIO_RATE
+        what = f"{'CW beacon' if mode == 'cw' else 'NBFM test tone'} with ID {air}"
     elif mode == "aprs":
-        seconds = aprs_message(call, aprs_text, packets).size / AUDIO_RATE
+        info = aprs_info(aprs_text, call, air)
+        seconds = aprs_message(call, info, packets).size / AUDIO_RATE
         what = f"{packets} APRS packet(s) {call}>{APRS_TOCALL}"
     else:
-        ident = 2 * id_envelope(call, wpm).size / AUDIO_RATE
+        ident = 2 * id_envelope(air, wpm).size / AUDIO_RATE
         seconds = rec["seconds"] + ident
-        what = f"IQ playback {rec['seconds']:.1f} s at {rate / 1e6:g} MS/s, CW ID {call}"
+        what = f"IQ playback {rec['seconds']:.1f} s at {rate / 1e6:g} MS/s, CW ID {air}"
     if seconds > max_seconds:
         raise PlanError(f"{seconds:.0f} s is longer than the {max_seconds:.0f} s limit")
     bw = occupied_bw(mode, rate)
@@ -284,8 +352,14 @@ def summary(
         "tx_rate": rate if mode == "playback" else tx_rate,
         "seconds": round(seconds, 2),
         "callsign": call,
+        "on_air": air,
+        "limits": bands.limits.text,
+        # What the tables say about power here: shown, not measured.
+        "power": bands.limits.power(low, high),
         "what": what,
     }
+    if info is not None:
+        out["aprs_info"] = info
     if rec:
         out["recording"] = {k: rec[k] for k in ("datatype", "sample_rate", "seconds")}
     return out

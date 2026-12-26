@@ -368,3 +368,12 @@ def test_cli_reports_broken_region_files(tmp_path, monkeypatch, example_config_p
     out = io.StringIO()
     args = SimpleNamespace(config=str(example_config_path), codes=[])
     assert regions.cmd_regions(args, out) == 2
+
+
+@pytest.mark.parametrize("code", sorted(regions.known([])))
+def test_every_region_has_a_note_for_the_pager_and_network_panels(code):
+    """They pick the notes about private traffic by their words."""
+    from sdrbox import pagers, tetra
+
+    config = SimpleNamespace(sections={"regions": [code]})
+    assert pagers.region_notes(config) and tetra.region_notes(config)

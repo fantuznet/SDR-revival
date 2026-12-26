@@ -55,7 +55,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from . import fileio, oscompat, txbeacon, units
+from . import callprefixes, fileio, oscompat, txbeacon, units
 from .config import ConfigError
 from .leases import DeviceBusy, Lease
 from .paths import native
@@ -75,7 +75,7 @@ DEFAULT_AUDIT = native("/var/lib/sdrbox/tx-audit.jsonl")
 TX_SWITCH = native("/etc/sdrbox/tx-enabled")
 # Radio options that matter for TX; RX-only ones (biastee, amp, ...) stay out.
 TX_OPTIONS = ("xb200",)
-TX_BANDS_MAX = 128  # sdrdsp.bands.MAX_BANDS, also bound the ceiling rows
+TX_BANDS_MAX = 512  # sdrdsp.bands.MAX_BANDS cut at the rows of two countries
 BANDS_RETRY = 60.0  # seconds before asking sdrdsp for the bands again after a failure
 MODES = {
     "cw": "CW beacon",
@@ -106,7 +106,7 @@ AUDIT_EVENTS = (
     "beacon", "beacon-skipped", "beacon-ended",
 )  # fmt: skip
 TX_OUTPUT_DRAIN_GRACE = 0.5
-TX_CONTROL_STDOUT_BYTES = 64 * 1024
+TX_CONTROL_STDOUT_BYTES = 256 * 1024
 TX_CONTROL_STDERR_BYTES = 16 * 1024
 TX_CONTROL_ERROR_BYTES = 4 * 1024
 TX_BANDS_TIMEOUT = 30.0
@@ -332,6 +332,38 @@ class Transmission:
         }
 
 
+LICENCE = re.compile(r"[A-Z]{2}-[A-Z0-9]{1,16}")  # sdrdsp: CH-HB9, FR-HAREC, US-GENERAL
+PREFIX = re.compile(r"[A-Z0-9]{1,4}")
+
+
+def _rules(data: dict) -> dict:
+    """What `sdrdsp tx-bands` says about the place, for the page and the reasons."""
+    where = data.get("where")
+    unattended = data.get("unattended")
+    prefix = data.get("prefix")
+    return {
+        "text": str(data.get("limits") or "")[:200],
+        "country": str(where.get("name") or "")[:80] if isinstance(where, dict) else None,
+        "also": [str(x)[:2] for x in where.get("also") or []][:8]
+        if isinstance(where, dict)
+        else [],
+        "visiting": data.get("visiting") is True,
+        "prefix": prefix if isinstance(prefix, str) and PREFIX.fullmatch(prefix) else None,
+        "needs_district": data.get("needs_district") is True,
+        "note": str(data.get("visitor_note") or "")[:1000],
+        "unattended": str(unattended.get("rule") or "")[:1000]
+        if isinstance(unattended, dict)
+        else "",
+        "licences": [str(x)[:20] for x in data.get("licences") or []][:200],
+    }
+
+
+def _calls(armed: Any) -> tuple[str, str]:
+    """What may be typed to confirm: the own call, or as it goes on the air."""
+    own = armed.request["callsign"]
+    return own, str(armed.plan.get("on_air") or own)
+
+
 def _valid_limits(data: dict) -> bool:
     """Check the tx-bands protocol before relying on its licence.
 
@@ -340,7 +372,7 @@ def _valid_limits(data: dict) -> bool:
     """
     ceiling = data.get("ceiling")
     bands = data["bands"]
-    if data.get("licence") not in ("CH-HB9", "CH-HB3"):
+    if not isinstance(data.get("licence"), str) or not LICENCE.fullmatch(data["licence"]):
         return False
     if (
         not isinstance(ceiling, list)
@@ -409,6 +441,8 @@ class TxConsole:
         self._bands_file: str | None = None
         self._bands_shape: dict | None = None
         self._bands_licence: str | None = None
+        self._bands_rules: dict | None = None
+        self._bands_place: Any = None
         self._bands_error: str | None = None
         self._bands_retry = 0.0
         self._control_slots = threading.BoundedSemaphore(TX_CONTROL_JOBS)
@@ -437,6 +471,11 @@ class TxConsole:
         lic = self.licence() or {}
         return str(lic.get("callsign") or "").upper() or None
 
+    def abroad_as(self) -> str | None:
+        """`licence: abroad_as: W6`, the prefix with its district where one is needed."""
+        prefix = str((self.licence() or {}).get("abroad_as") or "").strip().upper()
+        return prefix if PREFIX.fullmatch(prefix) else None
+
     def switched_on(self) -> str | None:
         """How TX was turned on: the serve flag or the switch file (checked live)."""
         if self.allow_tx:
@@ -454,7 +493,8 @@ class TxConsole:
             out.append("no dashboard token: create one with `sudo sdrbox token` first")
         if not self.callsign():
             out.append(
-                "no callsign: add licence: {country: CH, callsign: <yours>} to the stations file"
+                "no callsign: add licence: {country: <CH, FR, US...>, callsign: <yours>} to the "
+                "stations file"
             )
         if mismatch := self.licence_mismatch():
             out.append(mismatch)
@@ -472,13 +512,19 @@ class TxConsole:
             if self.simulated:
                 return None
             return "cannot verify TX licence limits: check sdrdsp tx-bands and upgrade sdrdsp if needed"
-        if limits.split("-")[0] == country:
+        if limits.split("-")[0] == callprefixes.LICENSED_BY.get(country, country):
             return None
         where = self._bands_file or "the built-in band list"
+        known = [x for x in (self._bands_rules or {}).get("licences", ()) if x[:2] == country]
+        how = (
+            f'set licence = "{country}-<class>" in the band file'
+            + (f" ({', '.join(known)})" if known else "")
+            if known or not self._bands_rules or not self._bands_rules["licences"]
+            else f"sdrdsp has no rules for {country} yet (docs/countries.md says how to add them)"
+        )
         return (
             f"TX band limits are those of licence {limits} ({where}) but the stations "
-            f'file says licence country {country}: set licence = "{country}-<class>" '
-            "in the band file, or correct the stations file"
+            f"file says licence country {country}: {how}, or correct the stations file"
         )
 
     def _driver(self, r: Any) -> str:
@@ -537,7 +583,14 @@ class TxConsole:
         return prefix, None
 
     def bands(self, *, refresh: bool = False) -> list[dict]:
-        """Cache page polls, but verify current limits before a real arm."""
+        """Cache page polls, but verify current limits before a real arm.
+
+        A new position asks again: the limits are those of the country the
+        station stands in.
+        """
+        place = self._place()
+        if place != self._bands_place:
+            self._bands_place, self._bands_retry, refresh = place, 0.0, True
         if (self._bands is not None and not refresh) or time.monotonic() < self._bands_retry:
             return self._bands or []
         base, cwd = self._sdrdsp()
@@ -549,16 +602,18 @@ class TxConsole:
             if not isinstance(data, dict) or not isinstance(data.get("bands"), list):
                 raise ValueError("tx-bands did not return a bands object")
             if not self.simulated and not _valid_limits(data):
-                raise ValueError("missing or invalid Swiss licence and ceiling in tx-bands")
+                raise ValueError("missing or invalid licence and ceiling in tx-bands")
             self._bands, self._bands_file = data["bands"], data.get("file")
             shape = data.get("shape")
             self._bands_shape = shape if isinstance(shape, dict) else None
             lic = data.get("licence")
             self._bands_licence = lic if isinstance(lic, str) else None
+            self._bands_rules = _rules(data)
             self._bands_error = None
             self._bands_retry = 0.0
         except (OSError, RuntimeError, ValueError, RecursionError) as exc:
             self._bands = self._bands_file = self._bands_shape = self._bands_licence = None
+            self._bands_rules = None
             # Capacity is transient; an actual command/format failure is held
             # briefly because the dashboard polls this method.
             if not isinstance(exc, _ControlBusy):
@@ -567,6 +622,21 @@ class TxConsole:
             self._bands_error = f"cannot run sdrdsp ({' '.join(base)} tx-bands): {detail}"
         return self._bands or []
 
+    def _place(self) -> tuple[float, float] | None:
+        """The station's position as the dashboard has it now, or None."""
+        loc = getattr(self.manager.settings, "location", None)
+        return (float(loc[0]), float(loc[1])) if loc else None
+
+    def _direct(self, argv: list[str]) -> tuple[list[str], dict[str, str]]:
+        """A command and its environment, with the position whose country's rules
+        hold (sdrdsp.bands). Without one here sdrdsp looks for the saved one
+        itself and refuses when it cannot read it."""
+        command, env = oscompat.direct(argv)
+        env = dict(os.environ if env is None else env)
+        if place := self._place():
+            env["SDRBOX_LAT"], env["SDRBOX_LON"] = map(str, place)
+        return command, env
+
     def _control(self, argv: list[str], cwd: Path | None, timeout: float) -> ProcessOutput:
         """Run a short sdrdsp query with bounded pipes and an absolute lifetime."""
         if not self._control_slots.acquire(blocking=False):
@@ -574,7 +644,7 @@ class TxConsole:
                 f"{TX_CONTROL_JOBS} TX preflight commands are already running; retry shortly"
             )
         try:
-            command, env = oscompat.direct(argv)
+            command, env = self._direct(argv)
             proc = self.control_popen(
                 command,
                 env=env,
@@ -680,6 +750,8 @@ class TxConsole:
             )
         spec = f"{driver}:serial={r.device.serial}" if r.device.serial else driver
         argv = ["tx-test", spec, str(freq), mode, "--callsign", call, "--max-seconds", f"{max_s:g}"]
+        if prefix := self.abroad_as():
+            argv += ["--abroad-as", prefix]
         if mode in ("cw", "nbfm") and text:
             argv += ["--text", text]
         if mode == "aprs":
@@ -781,6 +853,14 @@ class TxConsole:
                 seconds = float(plan.get("seconds") or self.conf.max_seconds)
                 try:
                     repeat = txbeacon.parse_plan(body["beacon"], self.conf.beacon, request, seconds)
+                    if repeat.unattended and (self._bands_rules or {}).get("visiting"):
+                        raise txbeacon.Refused(
+                            "a visitor's licence does not cover an unattended station: "
+                            "stay with the beacon, or run it at home",
+                            403,
+                        )
+                    # What it identifies with is part of what is confirmed.
+                    request["on_air"] = plan.get("on_air") or request["callsign"]
                 except txbeacon.Refused as exc:
                     raise ConsoleError(str(exc), exc.status) from None
                 first = self._beacon(request, repeat).view()
@@ -811,7 +891,7 @@ class TxConsole:
         return {
             "arm_id": armed.id,
             "expires_in": self.conf.arm_seconds,
-            "confirm": request["callsign"],
+            "confirm": plan.get("on_air") or request["callsign"],
             "plan": plan,
             "request": request,
             "will_pause": pause,
@@ -897,7 +977,7 @@ class TxConsole:
             if armed is None:
                 self._audit_refusal("refused", client, {}, "not armed, or the arm expired")
                 raise ConsoleError("not armed, or the arm expired: arm again", 409)
-            if str(body.get("confirm", "")).strip().upper() != armed.request["callsign"]:
+            if str(body.get("confirm", "")).strip().upper() not in _calls(armed):
                 self._audit_refusal("refused", client, armed.request, "confirmation mismatch")
                 raise ConsoleError("type your callsign exactly to confirm", 422)
             if reasons := self.reasons():
@@ -959,6 +1039,9 @@ class TxConsole:
                 f"the callsign is now {request['callsign']}, which nobody confirmed", 403
             )
         plan = self._check(argv)
+        air = plan.get("on_air") or request["callsign"]
+        if air != beacon.request.get("on_air", air):
+            raise ConsoleError(f"the call on the air is now {air}, which nobody confirmed", 403)
         first = self._goes_first(request, plan)
         if first:
             raise ConsoleError(f"{first} goes first", 409)
@@ -1139,7 +1222,7 @@ class TxConsole:
                 guard_view = self._guard(armed, seconds + START_SLACK + 30)
             if not self.simulated:
                 leased = self.manager.leases.acquire(armed.device_key, OWNER)
-            command, env = oscompat.direct(argv)
+            command, env = self._direct(argv)
             proc = self.popen(
                 command,
                 env=env,
@@ -1405,6 +1488,7 @@ class TxConsole:
             "bands_file": self._bands_file,
             "band_shape": self._bands_shape,
             "bands_licence": self._bands_licence,
+            "rules": self._bands_rules,
             "bands_error": self._bands_error,
             "recordings": self.recordings() if "playback" in self.conf.modes else [],
             "armed": (

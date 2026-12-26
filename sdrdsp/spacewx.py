@@ -1122,11 +1122,11 @@ def default_observatory(explicit: str | None = None) -> str | None:
 
 def run_cli(args) -> int:
     from . import site
-    from .propagation import windows
+    from .propagation import countrybands, windows
 
     lat, lon = site.resolve(args.lat, args.lon)
     get = fixture_getter(args.from_dir) if args.from_dir else None
-    country = args.country or site.country()
+    country = args.country or countrybands.planning(site.country(), lat, lon)
     try:
         windows.country_bands(country)
     except ValueError as exc:

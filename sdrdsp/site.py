@@ -8,6 +8,7 @@ and tests use made-up coordinates.
 
 from __future__ import annotations
 
+import math
 import os
 from pathlib import Path
 
@@ -66,6 +67,41 @@ def country(path=STATIONS) -> str | None:
     except Exception:  # missing file, no PyYAML, broken YAML, no licence: not set
         return None
     return "NO" if code is False else str(code or "").strip().upper() or None  # NO is YAML's false
+
+
+def saved(stations=None) -> tuple[float, float] | None:
+    """The position the box is set to, or None when none is set.
+
+    For the transmit check, which must not take a broken file for "not set":
+    ValueError when a position is there and cannot be read.
+    """
+    env = os.environ.get("SDRBOX_LAT"), os.environ.get("SDRBOX_LON")
+    if any(env):
+        found = _latlon({"lat": env[0], "lon": env[1]})
+        if found is None:
+            raise ValueError("$SDRBOX_LAT and $SDRBOX_LON are not a position")
+        return found
+    for path, key in ((dashboard_file(), None), (Path(stations or STATIONS), "location")):
+        try:
+            text = path.read_text(encoding="utf-8")
+        except FileNotFoundError:
+            continue
+        except (OSError, UnicodeError) as exc:
+            raise ValueError(f"cannot read the position in {path}: {exc}") from None
+        try:
+            import yaml
+
+            doc = yaml.safe_load(text)
+            raw = doc.get(key) if key and isinstance(doc, dict) else doc
+        except Exception as exc:  # no PyYAML, broken YAML
+            raise ValueError(f"cannot read the position in {path}: {str(exc)[:120]}") from None
+        if not raw or (isinstance(raw, dict) and raw.get("lat") is None and raw.get("lon") is None):
+            continue
+        found = _latlon(raw)
+        if found is None or not all(map(math.isfinite, found)):
+            raise ValueError(f"the position in {path} is not a latitude and longitude")
+        return found
+    return None
 
 
 def resolve(lat=None, lon=None, stations=STATIONS) -> tuple[float, float]:

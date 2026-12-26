@@ -17,8 +17,8 @@ channel first, and the beacon waits for a free one. The beacon ends when its tim
 sdrbox stops, when a check refuses it, or after GIVE_UP failures in a row. It
 is never started again by itself, not after a restart either.
 
-An unattended station must be notified to OFCOM in Switzerland before it goes
-on air. sdrbox cannot know whether that was done, so `unattended:` holds what
+An unattended station needs a notification or a permit in most countries, in
+Switzerland a notification to OFCOM, before it goes on air. sdrbox cannot know whether that was done, so `unattended:` holds what
 the owner writes about it, and it goes into the audit log with each such run.
 Only then may a beacon run without `present`, for days and with daily hours.
 """
@@ -173,8 +173,9 @@ def parse_plan(body: Any, conf: BeaconConfig | None, request: dict, seconds: flo
     if body.get("unattended") is True:
         if not conf.unattended:
             raise Refused(
-                "unattended: notify your station to OFCOM first, then write the reference into "
-                "tx_console: beacon: unattended (docs/transmit.md)",
+                "unattended: do what your regulator asks for first (in Switzerland a notification "
+                "to OFCOM), then write the reference into tx_console: beacon: unattended "
+                "(docs/transmit.md)",
                 403,
             )
         days = _number(body.get("days", 1))

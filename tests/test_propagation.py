@@ -532,12 +532,32 @@ def test_cli_windows_by_country(tmp_path, capsys, monkeypatch):
     assert rc == 0 and us["country"] == "US" and us["rules"] == "United States" and not err
     assert us["bands_mhz"]["60 m"][0] == [5.3306, 5.3334] and us["advice_only"]
     monkeypatch.setattr(site, "country", lambda: "CA")
-    rc, ca, err = run(country=None)
+    rc, ca, err = run(country="CA")
     assert rc == 0 and ca["rules"] == "ITU Region 2" and "note: No band data for CA" in err
+    # Not told which: the licence's country, and the one the station stands in.
+    rc, ca, err = run(country=None)
+    assert rc == 0 and ca["country"] == "CA,CH" and "note: No band data for CA" in err
     monkeypatch.setattr(site, "country", lambda: None)
     rc, none, _ = run(country=None)
     assert rc == 0 and "country" not in none and none["bands_mhz"]["2 m"] == [[144.0, 146.0]]
     assert run(country="XYZ")[0] == 2
+
+
+@pytest.mark.parametrize(
+    "licence,place,want",
+    [
+        (None, (46.2, 6.14), None),
+        ("CH", None, "CH"),
+        ("CH", (46.2, 6.14), "CH"),
+        ("CH", (46.194, 6.235), "CH,FR"),
+        ("GB", (49.19, -2.11), "GB"),  # Jersey has the British rules
+        ("CH", (40.0, -40.0), "CH"),  # at sea
+        ("CH,FR", (45.8, 9.08), "CH,FR"),
+        ("BR", (-15.8, -47.9), "BR"),
+    ],
+)
+def test_whose_bands_the_planner_takes(licence, place, want):
+    assert countrybands.planning(licence, *(place or ())) == want
 
 
 @pytest.mark.parametrize(

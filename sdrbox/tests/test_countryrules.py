@@ -1,0 +1,88 @@
+"""The rules panel: the station's country, the next borders, and one country to compare."""
+
+import sys
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+from sdrbox.invent import PanelError
+
+from sdrbox import countryrules
+
+ROOT = Path(__file__).resolve().parents[2]
+pytestmark = pytest.mark.checkout  # runs sdrdsp from the repository
+GENEVA = (46.204, 6.143)
+
+
+@pytest.fixture(autouse=True)
+def sdrdsp_here(monkeypatch):
+    monkeypatch.setenv("SDRBOX_SDRDSP_PYTHON", sys.executable)
+    monkeypatch.setenv("SDRBOX_SDRDSP_DIR", str(ROOT))
+
+
+def panel(location=GENEVA, fix=None, **licence):
+    config = SimpleNamespace(
+        sections={"licence": {"country": "CH", "callsign": "HB9XYZ", **licence}}
+    )
+    manager = SimpleNamespace(
+        settings=SimpleNamespace(location=location),
+        config=config,
+        gps=SimpleNamespace(last_fix=fix),
+    )
+    ext = countryrules.make_extension(None, config, manager)
+    app = FastAPI()
+    ext.routes(app)
+    return manager, ext, TestClient(app)
+
+
+def test_here_and_across_the_border():
+    _, _, c = panel()
+    got = c.get("/api/rules").json()
+    assert got["callsign"] == "HB9XYZ" and got["has_location"] and got["error"] is None
+    rules = got["rules"]
+    assert rules["where"]["country"] == "CH" and rules["allowed"] and not rules["visiting"]
+    france = rules["across"][0]
+    assert france["country"] == "FR" and france["prefix"] == "F" and france["km"] < 6
+    assert any(b["kind"] == "only here" for b in france["bands"])
+    italy = c.get("/api/rules?to=it").json()["rules"]["to"]
+    assert italy["country"] == "IT" and italy["allowed"]
+    assert c.get("/api/rules?to=Italy").status_code == 400
+    assert "JP" in c.get("/api/rules?to=JP").json()["error"]
+
+
+def test_a_box_that_moved_says_so():
+    fix = {"lat": 45.8081, "lon": 9.0852, "alt": 200.0}
+    _, _, c = panel(fix=fix)
+    assert c.get("/api/rules").json()["rules"]["fix"]["elsewhere"]
+    _, _, c = panel(fix={**fix, "simulated": True})
+    assert "fix" not in c.get("/api/rules").json()["rules"]
+
+
+def test_answers_are_kept_and_asked_again_after_a_move(monkeypatch):
+    runs = []
+    monkeypatch.setattr(
+        countryrules, "sdrdsp_json", lambda argv, timeout: runs.append(argv) or {"n": len(runs)}
+    )
+    manager, ext, _ = panel()
+    assert ext.snapshot()["rules"] == ext.snapshot()["rules"] == {"n": 1}
+    manager.settings.location = (45.8, 9.08)
+    assert ext.snapshot()["rules"] == {"n": 2} and "--lat=45.8" in runs[1]
+    manager.settings.location = None
+    ext.snapshot()
+    assert runs[2] == ["country"]  # sdrdsp then takes the rules of home
+    for n in range(40):
+        manager.settings.location = (n, n)
+        ext.snapshot()
+    assert len(ext.kept) == countryrules.MOST
+
+
+def test_a_failure_is_shown_and_not_kept(monkeypatch):
+    def broken(argv, timeout):
+        raise PanelError("no such file")
+
+    monkeypatch.setattr(countryrules, "sdrdsp_json", broken)
+    _, ext, c = panel()
+    got = c.get("/api/rules").json()
+    assert got["rules"] is None and got["error"] == "no such file" and not ext.kept

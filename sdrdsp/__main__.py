@@ -488,6 +488,7 @@ def _tx_summary(args, freq):
             packets=args.packets,
             recording=args.file,
             max_seconds=args.max_seconds,
+            abroad_as=args.abroad_as,
         )
     except (PlanError, TxNotAllowed) as exc:
         if args.check:
@@ -510,7 +511,7 @@ def cmd_tx_test(args):
     from .tx import APRS_DEVIATION, TxBaseband, aprs_message, baseband_message
 
     lo = plan["lo"]
-    call = plan["callsign"]
+    call = plan["on_air"]
     if args.mode == "playback":
         from .tx import PlaybackSource
 
@@ -519,7 +520,7 @@ def cmd_tx_test(args):
     else:
         tx_rate = plan["tx_rate"]
         if args.mode == "aprs":
-            msg = aprs_message(call, args.aprs_text, args.packets)
+            msg = aprs_message(plan["callsign"], plan["aprs_info"], args.packets)
             bb = TxBaseband("aprs", msg, tx_rate, freq - lo, deviation=APRS_DEVIATION)
         else:
             msg = baseband_message(args.mode, call, args.carrier_seconds, args.wpm, args.text)
@@ -615,7 +616,8 @@ def _transmit(args, spec, tb, bb, tx_rate, lo, gain, secs, soapy):
 
 
 def cmd_tx_bands(args):
-    from .bands import bands_file, ceiling, load_tx_bands
+    from .bands import bands_file, load_tx_bands
+    from .countries.report import limits_json
     from .txplan import DEFAULT_LO_OFFSET, OFFSET_FRACTION, occupied_bw
 
     loaded = load_tx_bands()
@@ -632,11 +634,26 @@ def cmd_tx_bands(args):
         "bands": bands,
         "file": str(path) if path.is_file() else None,
         "shape": shape,
-        # The allocations a band file may narrow but never widen.
+        # The allocations a band file may narrow but never widen: of the
+        # licence, and abroad of what the country allows its visitors too.
         "licence": loaded.licence,
-        "ceiling": [[a, b] for a, b in ceiling(loaded.licence)],
+        "ceiling": [[a, b] for a, b in loaded.limits.segments],
+        **limits_json(loaded.limits),
     }
     print(json.dumps(out))
+
+
+def cmd_country(args):
+    from .bands import TxNotAllowed
+    from .countries import CountryError
+    from .countries.report import as_text, country_json, here_json
+
+    try:
+        code, at = args.code, (args.lat, args.lon, args.licence)
+        doc = country_json(code) if code else here_json(*at)
+    except (CountryError, TxNotAllowed, ValueError) as exc:
+        raise SystemExit(str(exc)) from None
+    print(json.dumps(doc) if args.json else as_text(doc))
 
 
 # ------------------------------------------------------------------ parser
@@ -888,7 +905,12 @@ def build_parser() -> argparse.ArgumentParser:
     tx.add_argument("device", help="hackrf or bladerf, optionally hackrf:serial=...")
     tx.add_argument("freq")
     tx.add_argument("mode", choices=["cw", "nbfm", "aprs", "playback"])
-    tx.add_argument("--callsign", required=True)
+    tx.add_argument(
+        "--callsign", required=True, help="yours; in another country its prefix is put in front"
+    )
+    tx.add_argument(
+        "--abroad-as", metavar="PREFIX", help="the prefix with its district, e.g. W6 in California"
+    )
     tx.add_argument(
         "--dummy-load", action="store_true", help="confirm a dummy load or filtered antenna"
     )
@@ -948,6 +970,16 @@ def build_parser() -> argparse.ArgumentParser:
     tx.set_defaults(fn=cmd_tx_test)
 
     sub.add_parser("tx-bands", help="the TX band allowlist as JSON").set_defaults(fn=cmd_tx_bands)
+
+    country = sub.add_parser(
+        "country", help="amateur bands, power and visitors' rules here, or of a country"
+    )
+    country.add_argument("code", nargs="?", help="e.g. FR; left out: where the station stands")
+    country.add_argument("--lat", type=float, help="another position than the saved one")
+    country.add_argument("--lon", type=float)
+    country.add_argument("--licence", help="e.g. CH-HB9 (default: the TX band file's)")
+    country.add_argument("--json", action="store_true")
+    country.set_defaults(fn=cmd_country)
     return p
 
 

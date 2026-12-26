@@ -66,11 +66,21 @@ def test_snapshot_before_and_after_the_background_work(tmp_path):
 
 
 def test_outlook_covers_the_bands_of_the_licence_country(tmp_path):
-    ext, c = _ext(tmp_path, sections={"licence": {"country": "us"}, "regions": ["CH"]})
+    sections = {"licence": {"country": "us"}, "regions": ["CH"]}
+    ext, c = _ext(tmp_path, sections=sections, location=(40.71, -74.0))
     ext.update_spacewx()
     bands = c.get("/api/hamwx").json()["spacewx"]["bands"]
     assert bands["rules"] == "United States"
     assert next(r for r in bands["rows"] if r["band"] == "40 m")["edges"] == "7-7.3 MHz"
+    # In another country only what both allow; without a position the licence alone.
+    ext, c = _ext(tmp_path, sections=sections)
+    ext.update_spacewx()
+    bands = c.get("/api/hamwx").json()["spacewx"]["bands"]
+    assert bands["rules"] == "United States and Switzerland"
+    assert next(r for r in bands["rows"] if r["band"] == "40 m")["edges"] == "7-7.2 MHz"
+    ext, c = _ext(tmp_path, sections=sections, location=None)
+    ext.update_spacewx()
+    assert c.get("/api/hamwx").json()["spacewx"]["bands"]["rules"] == "United States"
 
 
 @pytest.mark.parametrize(

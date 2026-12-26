@@ -299,6 +299,8 @@ def make_extension(args, config, manager):
                 argv += ["--observatory", observatory]
             if country := planner_country(getattr(manager, "config", None)):
                 argv += ["--country", country]
+                if self.location():  # abroad: what both countries allow
+                    argv.append("--stands-here")
             if offline or offline_now:
                 argv.append("--offline")
             if force:

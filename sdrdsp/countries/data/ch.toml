@@ -1,5 +1,5 @@
 # Switzerland: amateur bands and visitors. Written in own words from the sources below.
-# The band edges equal LICENCE_CEILINGS in sdrdsp/bands.py once touching rows are joined.
+# The band edges are those of OFCOM's table; touching rows are joined when they are read.
 # Rows that OFCOM splits only for the satellite service are joined here: status and
 # power of the terrestrial service are the same on both sides.
 # Not here: 70.0375 to 70.1125 MHz (a gap in the Swiss 4 m band) and all uplink-only

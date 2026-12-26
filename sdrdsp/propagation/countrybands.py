@@ -1,22 +1,19 @@
 """Which amateur bands a country opens, for the TX-window planner's advice.
 
-`rules()` is the one place here that reads the country files
-(sdrdsp/countries/data/<code>.toml, and itu.toml for a country without one).
-Nothing in this file allows or refuses a transmission.
+From the country files (sdrdsp.countries), and the ITU region's bands for a
+country without one. Nothing in this file allows or refuses a transmission.
 """
 
 from __future__ import annotations
 
-import tomllib
-from collections.abc import Iterable
 from dataclasses import dataclass
-from functools import lru_cache
-from pathlib import Path
 
-from ..units import parse_hz
+from .. import countries
+from ..countries import HERE as COUNTRIES
+from ..countries import Segment, common, joined
+from ..countries.where import locate
 
-COUNTRIES = Path(__file__).resolve().parent.parent / "countries"
-Segment = tuple[float, float]  # low and high edge in Hz
+__all__ = ["COUNTRIES", "REGION_2", "REGION_3", "Rules", "common", "joined", "planning", "rules"]
 
 # ITU regions by ISO code; everything else is in Region 1. sdrbox has the same
 # lists in callprefixes.py, because neither package imports the other.
@@ -39,38 +36,32 @@ class Rules:
     known: bool = True  # False: no file for the country, these are its ITU region's bands
 
 
-def joined(rows: Iterable[Segment]) -> tuple[Segment, ...]:
-    out: list[Segment] = []
-    for low, high in sorted(rows):
-        if out and low <= out[-1][1]:
-            out[-1] = (out[-1][0], max(out[-1][1], high))
-        else:
-            out.append((low, high))
-    return tuple(out)
-
-
-@lru_cache(maxsize=32)
 def rules(code: str) -> Rules:
     """The bands of a country by ISO code, of PR, JE and the like by the country
     whose rules cover them, or of a whole region with ITU1, ITU2 or ITU3."""
-    for path in sorted((COUNTRIES / "data").glob("*.toml")):
-        data = tomllib.loads(path.read_text(encoding="utf-8"))
-        if code == data["code"] or code in data["covers"]:
-            rows = ((parse_hz(b["low"]), parse_hz(b["high"])) for b in data["band"])
-            return Rules(data["name"], joined(rows))
+    if c := countries.covering(code):
+        return Rules(c.name, joined((b.low, b.high) for b in c.bands))
     if code in ("ITU1", "ITU2", "ITU3"):
-        region = code[3]
+        region = int(code[3])
     elif len(code) == 2 and code.isascii() and code.isalpha():
-        region = "2" if code in REGION_2 else "3" if code in REGION_3 else "1"
+        region = 2 if code in REGION_2 else 3 if code in REGION_3 else 1
     else:
         raise ValueError(f"country {code!r}: want an ISO code such as CH or US")
-    data = tomllib.loads((COUNTRIES / "itu.toml").read_text(encoding="utf-8"))["region"][region]
-    rows = ((parse_hz(low), parse_hz(high)) for low, high in data["bands"])
-    return Rules(data["name"], joined(rows), known=code.startswith("ITU"))
+    return Rules(countries.itu_name(region), countries.itu_bands(region), known=code[:3] == "ITU")
 
 
-def common(a: Iterable[Segment], b: Iterable[Segment]) -> tuple[Segment, ...]:
-    """What two lists of segments share."""
-    b = tuple(b)
-    both = ((max(x[0], y[0]), min(x[1], y[1])) for x in a for y in b)
-    return joined(s for s in both if s[0] < s[1])
+def planning(licence: str | None, lat: float | None = None, lon: float | None = None) -> str | None:
+    """Whose bands to advise on: the licence's country, and with a position in
+    another one what both allow ("CH,FR"). None when nothing is known."""
+    if not licence or "," in licence or lat is None or lon is None:
+        return licence or None
+    try:
+        here = locate(lat, lon).code
+    except ValueError:
+        return licence
+    if here is None:
+        return licence
+    home, stands = countries.covering(licence.upper()), countries.covering(here)
+    if here == licence.upper() or (home and stands and home.code == stands.code):
+        return licence
+    return f"{licence},{here}"

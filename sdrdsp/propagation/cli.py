@@ -28,8 +28,8 @@ from .. import site
 from ..boxpaths import native
 from ..inventions._common import rounded
 from ..units import parse_hz
+from . import countrybands, loss, terrain, tropo, windows
 from . import dem as demmod
-from . import loss, terrain, tropo, windows
 
 
 def _print(obj) -> None:
@@ -317,7 +317,8 @@ def cmd_prop(args) -> int:
     lat, lon = site.resolve(args.lat, args.lon)
     start = windows._parse_time(args.start) if args.start else datetime.now(UTC)
     try:
-        here = windows.country_bands(getattr(args, "country", None) or site.country())
+        chosen = getattr(args, "country", None)
+        here = windows.country_bands(chosen or countrybands.planning(site.country(), lat, lon))
     except ValueError as exc:
         print(f"--country: {exc}", file=sys.stderr)
         return 2
