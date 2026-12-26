@@ -18,7 +18,7 @@
     </div>`;
   document.getElementById("panels-main").appendChild(box);
   const $ = (id) => document.getElementById("pl-" + id);
-  const MIN = 60000, HEIGHT = 112, TOP = 16, BOTTOM = 18;
+  const MIN = 60000, HEIGHT = 112, TOP = 16, BOTTOM = 18, LEFT = 24;
   let last = 0, seen = "", state = null;
 
   const taken = (p) => ["planned", "retrying", "running", "done", "best"].includes(p.status);
@@ -50,24 +50,24 @@
   function draw() {
     const wide = Math.max(280, Math.floor($("sky").clientWidth || 0));
     const from = new Date(state.now).getTime() - 30 * MIN, to = from + (state.hours + 0.5) * 60 * MIN;
-    const x = (t) => ((t - from) / (to - from)) * wide, y = (up) => TOP + (1 - up / 90) * (HEIGHT - TOP - BOTTOM);
+    const x = (t) => LEFT + ((t - from) / (to - from)) * (wide - LEFT), y = (up) => TOP + (1 - up / 90) * (HEIGHT - TOP - BOTTOM);
     const root = svg("svg", {width: wide, height: HEIGHT, viewBox: `0 0 ${wide} ${HEIGHT}`, role: "img", style: "display:block",
       "aria-label": "Height above the horizon of each pass; the table below lists them"});
     for (const up of [0, 45, 90]) {
-      root.append(svg("line", {x1: 0, x2: wide, y1: y(up), y2: y(up), style: "stroke:var(--line)"}));
-      if (up) root.append(svg("text", {x: 2, y: y(up) - 2, "font-size": 10, style: "fill:var(--muted)"}, `${up}°`));
+      root.append(svg("line", {x1: LEFT, x2: wide, y1: y(up), y2: y(up), style: "stroke:var(--line)"}),
+        svg("text", {x: LEFT - 4, y: y(up) + 3, "font-size": 10, "text-anchor": "end", style: "fill:var(--muted)"}, `${up}°`));
     }
     const every = wide < 500 ? 6 : 3, first = new Date(from);
     first.setMinutes(0, 0, 0);
     for (let t = first.getTime(); t < to; t += 60 * MIN) {
       if (t < from || new Date(t).getHours() % every) continue;
-      const at = Math.min(wide - 16, Math.max(16, x(t)));
+      const at = Math.min(wide - 24, Math.max(LEFT + 8, x(t)));
       root.append(svg("line", {x1: x(t), x2: x(t), y1: y(0), y2: y(0) + 4, style: "stroke:var(--muted)"}),
         svg("text", {x: at, y: HEIGHT - 3, "font-size": 10, "text-anchor": "middle", style: "fill:var(--muted)"}, hour(t)));
     }
     const now = x(new Date(state.now).getTime());
     root.append(svg("line", {x1: now, x2: now, y1: TOP, y2: y(0), "stroke-dasharray": "2 3", style: "stroke:var(--muted)"}));
-    let free = 30;  // the names of the chosen passes, where there is room
+    let free = LEFT - 6;  // the names of the chosen passes, where there is room
     const passes = [...state.passes].sort((a, b) => taken(a) - taken(b) || new Date(a.start) - new Date(b.start));
     for (const p of passes) {
       const a = new Date(p.start).getTime(), on = taken(p);
@@ -110,7 +110,7 @@
 
   function row(p) {
     const label = `${p.satellite}, ${when(p.start)}`, coming = new Date(p.start) > new Date(state.now);
-    const name = [el("b", p.satellite)];
+    const name = [el("b", p.satellite), el("div", `${Math.round(p.max_elevation)}° high`, "small")];
     if (p.about) name.push(el("div", p.about, "muted small"));
     const sends = p.downlinks.map((d) => {
       const line = el("div", `${d.what}, ${mhz(d.freq)}`);
@@ -131,13 +131,13 @@
       a.href = `/point?sat=${encodeURIComponent(p.satellite)}${p.downlinks[0] ? `&freq=${p.downlinks[0].freq}` : ""}`;
       does.push(" ", a);
     }
-    return [[when(p.start), el("div", `${mins(p)} min`, "muted small")], name, `${Math.round(p.max_elevation)}°`, sends,
-      [stars, el("div", p.reasons.join("; "), "muted small")], does];
+    return [[when(p.start), el("div", `${mins(p)} min`, "muted small")], name, does, sends,
+      [stars, el("div", p.reasons.join("; "), "muted small")]];
   }
 
   function table() {
     const all = $("all").checked, ahead = state.passes.filter((p) => all || taken(p) || p.picked || p.why === "left out by hand");
-    sdrbox.table($("list"), ["Pass", "Satellite", "Highest", "Sends", "Worth", "Plan"], ahead.map(row));
+    sdrbox.table($("list"), ["Pass", "Satellite", "Plan", "Sends", "Worth"], ahead.map(row));
   }
 
   function render(res) {

@@ -7,6 +7,7 @@ within one second).
 """
 
 import json
+import urllib.error
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
@@ -198,3 +199,98 @@ def test_http_element_response_read_has_an_exact_cap(monkeypatch):
     monkeypatch.setattr(satpass.urllib.request, "urlopen", lambda *_a, **_kw: Response())
     with pytest.raises(satpass.SatError, match="exceeds"):
         satpass._http_get("https://example.test/gp")
+
+
+# -- many satellites, and the Doppler shift ---------------------------------------------
+
+
+def made_up(k, epoch, **more):
+    from helpers import orbit_elements
+
+    return satpass.Orbit.from_omm({**orbit_elements(f"SAT-{k}", 70000 + k, k, epoch), **more})
+
+
+def test_the_search_misses_no_pass():
+    """It skips the time a satellite is far away. Compared with a look every 20 seconds."""
+    epoch = datetime(2026, 12, 27, tzinfo=UTC)
+    here = satpass.Location(46.5, 7.0, 400)
+    shapes = [
+        {}, {"MEAN_MOTION": 15.8, "INCLINATION": 51.6}, {"MEAN_MOTION": 12.8, "INCLINATION": 82.5},
+        {"MEAN_MOTION": 13.7, "ECCENTRICITY": 0.05}, {"INCLINATION": 35.0},
+        {"MEAN_MOTION": 2.3, "ECCENTRICITY": 0.7, "INCLINATION": 63.4},
+    ]  # fmt: skip
+    for k, shape in enumerate(shapes):
+        orbit = made_up(k, epoch, **shape)
+        found = satpass.passes(orbit, here, epoch, epoch + timedelta(hours=18), 3, 0)
+        up = [
+            epoch + timedelta(seconds=20 * i)
+            for i in range(18 * 180)
+            if orbit.elevation(here, epoch + timedelta(seconds=20 * i)) > 3
+        ]
+        assert up or not found, shape
+        for t in up:
+            assert any(p.aos <= t <= p.los for p in found), (shape, t)
+
+
+def test_the_doppler_shift():
+    epoch = datetime(2026, 12, 27, tzinfo=UTC)
+    here = satpass.Location(46.5, 7.0, 0)
+    orbit = made_up(3, epoch)
+    p = max(
+        satpass.passes(orbit, here, epoch, epoch + timedelta(days=1), 20),
+        key=lambda p: p.max_elevation,
+    )
+    first, middle, last = (orbit.doppler(here, t) for t in (p.aos, p.max_at, p.los))
+    assert 1.8e-5 < first < 2.6e-5 and -2.6e-5 < last < -1.8e-5  # 8 to 11 kHz at 437 MHz
+    assert abs(middle) < 1.5e-6
+    assert orbit.distance(here, p.max_at) < 1000 < orbit.distance(here, p.aos)
+    # The shift adds up to the way that it went.
+    steps = int(p.duration.total_seconds())
+    way = sum(orbit.doppler(here, p.aos + timedelta(seconds=k + 0.5)) for k in range(steps))
+    end = p.aos + timedelta(seconds=steps)
+    assert way * satpass.LIGHT_KM_S == pytest.approx(
+        orbit.distance(here, p.aos) - orbit.distance(here, end), abs=0.5
+    )
+
+
+def group_answer(epoch, count=8):
+    from helpers import orbit_elements
+
+    return json.dumps([orbit_elements(f"SAT-{k}", 70000 + k, k, epoch) for k in range(count)])
+
+
+def test_one_query_for_many_amateur_satellites(tmp_path):
+    epoch = datetime(2026, 12, 27, tzinfo=UTC)
+    net = FakeNet(group_answer(epoch))
+    numbers = {f"NAME {k}": 70000 + k for k in range(9)}
+    src = satpass.ElementSource(cache_dir=tmp_path, fetch=net, numbers=numbers)
+    got = src.orbits(numbers)
+    assert "GROUP=amateur" in net.urls[0]
+    # The one that is not in the list is asked for by its number.
+    assert len(net.urls) == 2 and "CATNR=70008" in net.urls[1]
+    assert set(got) == {f"NAME {k}" for k in range(8)} and got["NAME 3"].catnr == 70003
+    assert src.number("name 3") == 70003 and src.number("ISS") == 25544
+    # Few satellites: one query each, as before.
+    net.urls.clear()
+    few = satpass.ElementSource(cache_dir=tmp_path / "x", fetch=net, numbers=numbers)
+    few.orbits(["NAME 1", "NAME 2"])
+    assert len(net.urls) == 2 and not any("GROUP" in u for u in net.urls)
+
+
+@pytest.mark.parametrize(
+    "error, asked",
+    [
+        (OSError("timed out"), 2),
+        (urllib.error.HTTPError("u", 403, "Forbidden", None, None), 1),
+        (urllib.error.HTTPError("u", 429, "Too many", None, None), 1),
+        (urllib.error.HTTPError("u", 404, "Not found", None, None), 10),
+    ],
+)
+def test_a_server_that_does_not_answer_is_left_alone(tmp_path, error, asked):
+    net = FakeNet(error)
+    numbers = {f"NAME {k}": 70000 + k for k in range(9)}
+    src = satpass.ElementSource(cache_dir=tmp_path, fetch=net, numbers=numbers)
+    assert src.orbits(numbers) == {}
+    assert len(net.urls) == asked
+    src.orbits(numbers)
+    assert len(net.urls) == 2 * asked  # the next time it is asked again
