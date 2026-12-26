@@ -157,6 +157,7 @@ def test_a_clock_set_after_the_fix_does_not_make_it_old(setup, files, monkeypatc
     from sdrdsp.countries.where import locate
 
     _, ext, fake, _ = setup
+    monkeypatch.setattr(ext, "_due", lambda _now: None)  # three weeks later it is
     real = time.time
     monkeypatch.setattr(time, "time", lambda: real() - 21 * 86400)
     files.rmdir()  # and it is kept at the second try only
