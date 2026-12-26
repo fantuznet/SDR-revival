@@ -200,8 +200,10 @@ of the band from `sdrdsp iq` ([ais-acars.md](ais-acars.md)).
 rtl_433 looks for pulses in the level of everything it is given. All 2 to
 2.5 MHz of an Airspy or a HackRF hold ten times the noise of the 250 kHz it gets
 from an RTL-SDR, so these radios give it a 250 kHz slice too. On made-up
-sensors it then decoded signals 12 dB weaker, for about the same CPU time. Two
-cases keep the wide view: a station with `rate:` (`rate: 2.5M` hears sensors
+sensors it then decoded signals 12 dB weaker, for about the same CPU time. On
+real radios the slice heard 155 messages in six minutes on an Airspy R2 where
+the whole band gave 72, and 87 in 12 minutes on a HackRF One where it gave 10 in
+six. Two cases keep the wide view: a station with `rate:` (`rate: 2.5M` hears sensors
 spread over the whole band), and a computer without GNU Radio, where rtl_433
 opens the radio itself and the log says so. On Windows the
 samples reach rtl_433 and AIS-catcher through a named pipe

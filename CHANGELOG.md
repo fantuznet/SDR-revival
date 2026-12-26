@@ -117,7 +117,8 @@ cut one: [docs/releasing.md](docs/releasing.md).
   the channels those hand out and the neighbour cells and sites, and search the
   rest of the bands. The plan follows what the radios find, and there is one view
   per network that says who hears each channel. A `netwatch:` section starts it with
-  the box. Tested on made-up networks
+  the box. Tested on made-up networks,
+  and with two real radios on TETRA
   ([docs/network-watch.md](docs/network-watch.md)).
 - **The TETRA and DMR monitors count the channels a control channel hands out.** Only
   the channel is read, never who is called. CI jobs compare them with osmo-tetra and
@@ -472,12 +473,14 @@ cut one: [docs/releasing.md](docs/releasing.md).
   the fuzzer experiment says that the two bugs it finds are planted.
 - **Weak signals on an Airspy.** With the default gain in sdrdsp, OpenWebRX+
   and rtl_433 its last amplifier stage stayed at zero, so weak signals were
-  lost. All three stages are set now. Not yet confirmed on the radio.
+  lost. All three stages are set now. On an Airspy R2 weak DAB+ signals came in
+  clearly better ([#329](https://github.com/fantuznet/SDR-revival/issues/329)).
 - **Weak sensors on 433 and 868 MHz.** rtl_433 ignored every sensor below 6 % of
   full scale; it now follows the noise level on every radio, not only on a
   bladeRF. On an Airspy or a HackRF it also gets a 250 kHz slice instead of the
   whole band, and decodes signals about 12 dB weaker (measured on made-up
-  sensors). `rate:` on the station brings the whole band back
+  sensors). On real radios it heard twice as many messages on an Airspy R2 and
+  four times as many on a HackRF One. `rate:` on the station brings the whole band back
   ([docs/architecture.md](docs/architecture.md#which-radio-runs-which-decoder)).
 - **Sensors and ships on Windows, on every radio.** rtl_433 and AIS-catcher read samples
   from another program as text there and stopped at once. They now get them

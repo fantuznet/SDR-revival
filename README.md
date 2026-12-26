@@ -324,7 +324,7 @@ Detailed reference:
 | [Field checklist](docs/field-checklist.md) | Verify GPSDO identity and lock flags, OpenWebRX+ listener continuity, TETRA frequency measurements and the DMR channel scan. |
 | [docs/dmr.md](docs/dmr.md) | **DMR networks** (`sdrdsp dmr`, dashboard Decoders page): every DMR channel in a band slice, live or in a recording, with colour code, Tier III network, site and announced neighbour sites, vendor systems by name, use of both time slots and encryption flags; no voice, no addresses, no decryption; tested on synthetic signals and against DSDcc, including one public off-air sample, and on one idle amateur repeater received by the box |
 | [docs/tetra.md](docs/tetra.md) | **TETRA network monitor** (`sdrdsp tetra`, dashboard Decoders page): which TETRA networks and cells are on the air, location areas, neighbour cells, load, security class and encryption flags from the broadcast signalling only; no voice, no addresses, no decryption; tested on synthetic signals, against osmo-tetra and on real networks received with a bladeRF |
-| [docs/network-watch.md](docs/network-watch.md) | **DMR and TETRA networks across several radios** (`sdrbox netwatch`, dashboard Decoders page): some radios stay on the control channels, the others visit the channels those hand out and search the bands; one view per network with who hears what; the plan follows what is found. Tested on made-up networks, not yet on several real radios |
+| [docs/network-watch.md](docs/network-watch.md) | **DMR and TETRA networks across several radios** (`sdrbox netwatch`, dashboard Decoders page): some radios stay on the control channels, the others visit the channels those hand out and search the bands; one view per network with who hears what; the plan follows what is found. Tested on made-up networks and with two real radios on TETRA |
 | [docs/inventions.md](docs/inventions.md) | **Inventions**: 40 receive-only experiments (one is a fuzzer for the box's own parsers) with ratings, diagrams, references and runnable code (`sdrdsp invent`): winds aloft from airliners, drone Remote ID, WSPR and APRS panels, meteor counting, ISM census, hydrogen line, speed of light from a coax stub, Inmarsat wobble, DMR/TETRA/PMR446 identification, TETRA and DMR network monitors, weather balloons on the map, FM stations by name with distant reception, GPS interference seen through aircraft, trunked-radio traffic, sidereal day, atmospheric refraction, presence, solar flares, passive radar and more |
 | [docs/data-sharing.md](docs/data-sharing.md) | **Data hub** (`sdrdsp hub`): fetch space weather, WSPR, OpenSky, SatNOGS, SondeHub, aprs.fi and APRS-IS data; export your decodes as JSON lines, GeoJSON or CSV; share with WSPRnet and APRS-IS (opt-in, off by default) |
 | [docs/tracks.md](docs/tracks.md) | **Tracking**: every sender over time across radios and decoders, links (aircraft and its ACARS, several radios, hunter bursts decoded, senders heard together), the live feed's details, and a **fox hunt** panel with a level meter, bearings and where they cross |
@@ -388,8 +388,9 @@ The controller, packages, Windows version and images have broad automated
 coverage against simulated radios, recordings and containers. Initial Debian
 13 runs with an RTL-SDR, an Airspy R2, a HackRF One and a bladeRF x115 have
 produced useful evidence and fixes; that does not yet qualify every operation
-on those devices. Transmitting, all-radio endurance, physical Windows use, and
-boots on a real Pi or arm64 machine still need recorded results.
+on those devices. On Windows 11 there is a first record with one RTL-SDR.
+Transmitting, all-radio endurance, the other radios on Windows, and boots on a
+real Pi or arm64 machine still need recorded results.
 
 The current evidence and the exact meaning of each status are in
 [Support and qualification levels](docs/support-levels.md). The

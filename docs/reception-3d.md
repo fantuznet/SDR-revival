@@ -270,8 +270,10 @@ the compass, the helper and the table still work.
   aircraft and ships open the USB radio themselves, so they run on the node
   anyway.
 - Short wave is not covered: positions over 800 km away are dropped.
-- Checked with made-up receptions and stored decodes in tests, not yet with
-  an antenna that was moved on a real roof.
+- Checked with made-up receptions and stored decodes in tests. On a real box
+  the map read the stored messages, and another height took four seconds and
+  the best places nearby six (2026-12-26). An antenna that was really moved
+  has not been compared yet ([#274](https://github.com/fantuznet/SDR-revival/issues/274)).
 
 ## Other projects
 

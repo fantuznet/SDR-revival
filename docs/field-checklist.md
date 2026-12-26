@@ -145,7 +145,9 @@ serial in place of `SERIAL`. Keep simulation off for physical checks.
 
 ## 3. Keep an OpenWebRX+ listener connected
 
-[Listener hold #204](https://github.com/fantuznet/SDR-revival/issues/204)
+Passed on one box on 2026-12-26
+([#204](https://github.com/fantuznet/SDR-revival/issues/204)). Repeat it after a
+change of OpenWebRX+ or of the radios.
 
 - [ ] Reserve two radios, A and B. Confirm **Live removal** is on and
   [listener hold](openwebrx-devices.md#fewer-restarts) is enabled.

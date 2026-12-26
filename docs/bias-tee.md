@@ -130,6 +130,12 @@ Check the actual voltage each time before reconnecting any accessories.
 Never short the centre pin or use a meter's current range across the port.
 Check the receiver manufacturer's limits before testing under load.
 
+Measured that way on one box, without a load, on 2026-12-26: 3.25 V on a HackRF
+One and 4.58 V on an Airspy R2 when on, 0 V when off. A program started with it
+off also took away the power that the one before had left on. The RTL-SDR
+Blog sticks, OpenWebRX+ and a hand-over between two stations are still to do
+([#124](https://github.com/fantuznet/SDR-revival/issues/124)).
+
 ## What sdrbox does with it
 
 A program can leave the antenna port powered after closing a radio.
