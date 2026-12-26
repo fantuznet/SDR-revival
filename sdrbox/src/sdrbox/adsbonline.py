@@ -27,7 +27,6 @@ import urllib.request
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 
-from . import __version__
 from .adsbcompare import distance_bearing
 
 SERVICE = "adsb.fi"
@@ -124,8 +123,7 @@ def read_answer(doc: object, asked: float) -> list[Plane]:
 def ask(place: tuple[float, float], nm: int = REACH_NM, opener=urllib.request.urlopen) -> dict:
     """One question to the service. ValueError with a sentence for the user if it fails."""
     url = ASK.format(lat=place[0], lon=place[1], nm=max(1, min(250, int(nm))))
-    agent = f"sdrbox/{__version__} (+https://github.com/fantuznet/sdr-revival)"
-    request = urllib.request.Request(url, headers={"User-Agent": agent})
+    request = urllib.request.Request(url, headers={"User-Agent": "sdrbox"})
     try:
         with opener(request, timeout=TIMEOUT_S) as answer:
             data = answer.read(MOST_BYTES + 1)

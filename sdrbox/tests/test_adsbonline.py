@@ -151,7 +151,7 @@ def test_the_question_names_the_place_to_a_tenth_of_a_degree():
 
     assert adsbonline.ask((46.51234, 7.04999), 900, opener) == ANSWER
     assert asked[0].full_url.endswith("/lat/46.5/lon/7.0/dist/250")
-    assert asked[0].get_header("User-agent").startswith("sdrbox/")
+    assert asked[0].get_header("User-agent") == "sdrbox"
 
 
 @pytest.mark.parametrize(
