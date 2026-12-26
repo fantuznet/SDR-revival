@@ -401,7 +401,8 @@ $("kinds").addEventListener("click", (e) => { const b = e.target.closest("button
 // stands on its own, so it works without internet.
 const MAP_LAYERS = ["aprs", "adsb", "ais", "ism", "other"], RINGS = [2, 5, 10, 25, 50, 100, 200, 400, 800];
 const streets = sdrboxSvgTiles(api);
-let mapRing = null, mapPick = null; // the outer ring in km (null: far enough for everything), the tapped marker
+// The outer ring, in km or miles as the reader has them (null: far enough for everything), and the tapped marker.
+let mapRing = null, mapPick = null;
 
 const mapTracks = () => MAP_LAYERS.flatMap((layer) => (S.traffic && S.traffic.layers[layer]) || []).filter((tr) => tr.points.length);
 const heard = (tr) => tr.points[tr.points.length - 1];
@@ -416,9 +417,9 @@ function mapScale(svg, tracks, home) {
   const c = home || {lat: mean("lat"), lon: mean("lon")};
   const cos = Math.max(0.05, Math.cos(c.lat * Math.PI / 180)), deg = 111.32;
   const km = (p) => [(p.lon - c.lon) * deg * cos, (p.lat - c.lat) * deg];
-  const far = Math.max(0, ...places.map((p) => Math.hypot(...km(p))));
+  const unit = sdrboxUnits.far.km, far = Math.max(0, ...places.map((p) => Math.hypot(...km(p)))) / unit;
   const fit = RINGS.find((r) => r >= Math.max(5, far)) || RINGS[RINGS.length - 1];
-  const ring = mapRing || fit, scale = (Math.min(W, H) / 2 - 24) / ring;
+  const ring = mapRing || fit, scale = (Math.min(W, H) / 2 - 24) / ring / unit;
   const lon = (x) => c.lon + (x - W / 2) / scale / (deg * cos), lat = (y) => c.lat - (y - H / 2) / scale / deg;
   return {
     W, H, ring, fit, scale, width: W,
@@ -454,9 +455,10 @@ function drawMap(svg, tiles, page) {
   const now = Date.now() / 1000, out = [], f = (v) => v.toFixed(1);
   svg.setAttribute("viewBox", `0 0 ${W} ${H}`);
   tiles.setAttribute("viewBox", `0 0 ${W} ${H}`);
-  for (const r of [ring / 4, ring / 2, ring]) {
+  for (const n of [ring / 4, ring / 2, ring]) {
+    const r = n * sdrboxUnits.far.km;
     out.push(`<circle cx="${W / 2}" cy="${H / 2}" r="${f(r * scale)}" fill="none" stroke="#5d6778" stroke-width="1"/>`);
-    out.push(`<text x="${f(W / 2 + r * scale * 0.71 + 4)}" y="${f(H / 2 - r * scale * 0.71)}" fill="#8e99ab" font-size="13">${r} km</text>`);
+    out.push(`<text x="${f(W / 2 + r * scale * 0.71 + 4)}" y="${f(H / 2 - r * scale * 0.71)}" fill="#8e99ab" font-size="13">${n} ${sdrboxUnits.far.name}</text>`);
   }
   if (home) out.push(`<rect x="${W / 2 - 6}" y="${H / 2 - 6}" width="12" height="12" fill="#e8ebf1" transform="rotate(45 ${W / 2} ${H / 2})"><title>antenna</title></rect>`);
   const names = [];
@@ -501,8 +503,9 @@ function mapInfo(tr) {
   $("map-info").hidden = !tr;
   if (!tr) return;
   const p = heard(tr), min = Math.round((Date.now() / 1000 - p[0]) / 60);
-  const facts = [p[3] != null ? `${Math.round(p[3])} m` : "", tr.speed_kmh != null ? `${Math.round(tr.speed_kmh)} km/h` : "",
-    tr.km != null ? `${tr.km} km away, ${tr.bearing}°` : "", min < 1 ? "just now" : `${min} min ago`].filter(Boolean);
+  const u = sdrboxUnits, knots = tr.kind === "adsb" || tr.kind === "ais";
+  const facts = [p[3] != null ? u.tall(p[3]) : "", tr.speed_kmh != null ? u.speed(tr.speed_kmh, knots) : "",
+    tr.km != null ? `${u.dist(tr.km)} away, ${tr.bearing}°` : "", min < 1 ? "just now" : `${min} min ago`].filter(Boolean);
   sdrboxPatch($("map-info"), `<b>${esc(mapName(tr))}</b> <span class="muted">${esc([tr.kind, mapName(tr) === tr.ident ? "" : tr.ident].filter(Boolean).join(" "))}</span><br>${esc(facts.join(" · "))}`);
 }
 const drawMapTab = () => drawMap($("map"), $("map-tiles"), true);
@@ -881,6 +884,7 @@ if (OPT.mode === "ui-only") $("saver-btn").hidden = true;
 
 // ---------------------------------------------------------------- loading
 function render() {
+  if (S.status) sdrboxUnits.use(S.status.units);
   configureOpenWebRX();
   if (S.kiosk) $("host").textContent = S.kiosk.host;
   // The waterfall and the map are redrawn only when they have something new.

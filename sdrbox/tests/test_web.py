@@ -19,6 +19,7 @@ from sdrbox import config as cfg
 def test_status_after_autostart(client):
     s = client.get("/api/status").json()
     assert s["openwebrx_url"] == "http://box:8073"
+    assert s["units"] == "km"  # no licence in the example file
     # No GPS extension in this fixture. Neither of its controls should load.
     assert "/static/gnss.js" not in s["panels"]
     assert "/static/gps.js" not in s["panel_pages"]

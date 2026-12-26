@@ -110,6 +110,14 @@ url = "https://docdb.cept.org/download/4413"
 date = 2024-02-16
 reuse = "public CEPT document, facts only"
 
+[[source]]
+id = "iaru-emergency"
+about = "emergency frequencies by country"
+title = "IARU Region 1, Emergency communications frequencies"
+url = "https://www.iaru-r1.org/index.php/emergency-communications/emergency-communications-frequencies"
+date = 2026-06-05
+reuse = "facts only, own words"
+
 [[licence]]
 id = "HAREC"
 name = "Amateur authorisation (HAREC), the only class"
@@ -371,3 +379,11 @@ low = "78G"
 high = "81G"
 status = "secondary"
 power = {HAREC = "500 W EIRP"}
+
+# Calling and emergency frequencies of this country. Those of all of its ITU region are in ../itu.toml.
+[[channel]]
+freq = ["145.55M", "433.55M"]
+name = "National emergency traffic"
+mode = "fm"
+kind = "emergency"
+source = "iaru-emergency"

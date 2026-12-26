@@ -21,7 +21,7 @@ checks from observations on a named radio and clock.
 | P2 · DMR | Check [the channel scan and the live monitor](dmr.md) on a [known repeater](https://github.com/fantuznet/sdr-revival/issues/235) with the box's own radios. An idle repeater passed on 2026-12-24, recorded and live. A call is still open. |
 | P2 · Networks across radios | Run the [network watch](network-watch.md) on [two or more of the box's radios](https://github.com/fantuznet/SDR-revival/issues/354) and compare the cells, sites and channels handed out with a known network. |
 | P2 · New decoders | Receive a [weather balloon, distant FM stations and the GPS interference watch](https://github.com/fantuznet/SDR-revival/issues/294) on the box's own antennas. Compare [TETRA neighbour cells and DMR neighbour sites](https://github.com/fantuznet/SDR-revival/issues/296) with real networks. |
-| P2 · 3D reception map | Compare the picture with [what the real antenna hears](https://github.com/fantuznet/SDR-revival/issues/274). |
+| P2 · 3D reception map | Compare the picture with [what the real antenna hears](https://github.com/fantuznet/SDR-revival/issues/274), and its land colours with [stations on the air](https://github.com/fantuznet/SDR-revival/issues/382). |
 
 ## v0.19.0 hardware reliability and precision timing
 

@@ -62,6 +62,10 @@ A band that a station names stays, also where the country does not have it.
 With `profiles: [pmr446]` in Tokyo OpenWebRX+ still gets that profile, and
 sdrbox warns. Groups such as `pmr` and `all` have only what is there.
 
+The country of `licence:` also decides whether the dashboard says km or miles.
+`units: km` or `units: miles` in the same file changes that, see
+[dashboard.md](dashboard.md#kilometres-or-miles).
+
 ## What a region changes
 
 | Part | Effect |

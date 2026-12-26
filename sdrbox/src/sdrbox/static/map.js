@@ -14,7 +14,10 @@
   const $ = (id) => document.getElementById(id);
   const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"}[c]));
   const R = 6371.0088;
+  const u = window.sdrboxUnits;
   const rad = (d) => d * Math.PI / 180, deg = (r) => r * 180 / Math.PI;
+
+  const whole = (v) => Math.round(v).toLocaleString("en-US");
 
   const LAYERS = {
     aprs: {label: "APRS stations", colour: "#e8590c", stale: 3600},
@@ -271,6 +274,7 @@
         }
       }
       traffic = res;
+      u.use(res.units);
       if (focusPending) {
         const it = items().find((x) => x.tr.id === selected);
         if (it) {
@@ -470,18 +474,19 @@
 
   function drawRings() {
     if (!home) return;
-    const span = kmPerPx() * Math.min(W, H) / 2;
+    const {name, km: unit} = u.far;  // round numbers of what the reader uses
+    const span = kmPerPx() * Math.min(W, H) / 2 / unit;
     const nice = [1, 2, 5, 10, 20, 25, 50, 100, 200, 250, 500, 1000, 2000, 5000];
-    const stepKm = nice.find((s) => span / s <= 5) || 5000;
+    const step = nice.find((s) => span / s <= 5) || 5000;
     ctx.save();
     ctx.strokeStyle = "rgba(52,58,64,.55)"; ctx.setLineDash([4, 4]); ctx.lineWidth = 1;
     ctx.fillStyle = "rgba(52,58,64,.9)"; ctx.font = "11px system-ui, sans-serif";
     for (let k = 1; k <= 6; k++) {
-      const km = k * stepKm;
+      const km = k * step * unit;
       if (km > 15000) break;
       pathLatLon(circle(home[0], home[1], km), true); ctx.stroke();
       const [la, lo] = dest(home[0], home[1], km, 45);
-      ctx.fillText(`${km} km`, sx(lo) + 2, sy(la) - 2);
+      ctx.fillText(`${k * step} ${name}`, sx(lo) + 2, sy(la) - 2);
     }
     ctx.restore();
   }
@@ -522,7 +527,7 @@
       ctx.strokeStyle = palette[i % palette.length];
       pathLatLon(pts, true); ctx.stroke();
       const far = pts.reduce((a, p) => (distKm(home, p) > distKm(home, a) ? p : a), pts[0]);
-      label(sx(far[1]), sy(far[0]), `${r.name} ${r.max_km} km`);
+      label(sx(far[1]), sy(far[0]), `${r.name} ${u.dist(r.max_km)}`);
     });
     ctx.restore();
   }
@@ -552,7 +557,7 @@
       const n = polygon.length, first = Math.round(n * (0.56 + 0.06 * i));
       for (let k = 0; k < n; k++) {
         const [lat, lon] = polygon[(first + k) % n], x = sx(lon), y = sy(lat);
-        if (x > 20 && x < W - 110 && y > 20 && y < H - 20) { label(x, y, `${alt_m.toLocaleString("en-US")} m`); break; }
+        if (x > 20 && x < W - 110 && y > 20 && y < H - 20) { label(x, y, u.tall(alt_m, whole)); break; }
       }
     });
     ctx.restore();
@@ -731,10 +736,11 @@
     $("list-n").textContent = list.length ? `(${list.length})` : "";
     $("list-body").innerHTML = list.slice(0, 300).map((it) => {
       const tr = it.tr, name = tr.layer === "adsb" && tr.label ? `${esc(tr.label)} <span class="muted">${esc(tr.ident)}</span>` : esc(tr.ident);
-      const far = (Number.isFinite(tr.km) ? ` · ${tr.km} km` : "") + (tr.boxes ? ` · ${esc(tr.boxes.join(", "))}` : "");
+      const far = (Number.isFinite(tr.km) ? ` · ${u.dist(tr.km)}` : "") + (tr.boxes ? ` · ${esc(tr.boxes.join(", "))}` : "");
       return `<tr data-id="${esc(tr.id)}" tabindex="0" role="button" class="${tr.id === selected ? "sel" : ""}"><td><span class="dot" style="background:${LAYERS[it.layer].colour}"></span>${name}<div class="muted small">${ago(it.age)}${far}</div></td></tr>`;
     }).join("") || `<tr><td class="empty">${traffic ? "Nothing with a position in this window." : "Loading…"}</td></tr>`;
   }
+  const speed = (tr) => u.speed(tr.speed_kmh, tr.layer === "adsb" || tr.layer === "ais");
   function field(k, v) { return v == null || v === "" ? "" : `<dt>${esc(k)}</dt><dd>${v}</dd>`; }
   function renderDetail() {
     const box = $("detail");
@@ -752,14 +758,14 @@
     note.hidden = !message;
     if (!it || message) { box.hidden = true; return; }
     const tr = it.tr, p = it.p;
-    const from = home ? `${distKm(home, [p[1], p[2]]).toFixed(1)} km, ${Math.round(bearing(home, [p[1], p[2]]))}°` : null;
+    const from = home ? `${u.dist(distKm(home, [p[1], p[2]]), 1)}, ${Math.round(bearing(home, [p[1], p[2]]))}°` : null;
     box.hidden = false;
     box.innerHTML = `<b>${esc(tr.ident)}</b> <span class="muted small">${esc(LAYERS[tr.layer].label)}</span>
       <dl>${field("Name / text", esc(tr.label))}${field("Reported by", esc(tr.sender))}
       ${field("Last position", ago(it.age) + (it.age > LAYERS[it.layer].stale ? ' <strong class="warn-text">stale</strong>' : ""))}${field("Position", `${p[1].toFixed(5)}, ${p[2].toFixed(5)} (${locator(p[1], p[2])})`)}
-      ${field("From the box", from)}${field("Altitude", p[3] != null ? `${Math.round(p[3])} m` : tr.ground ? "on the ground" : null)}
-      ${landingOf(it) ? field("Expected landing", `${tr.landing.lat.toFixed(4)}, ${tr.landing.lon.toFixed(4)}, within ${tr.landing.radius_km} km, about ${clock(tr.landing.time)}${Number.isFinite(tr.landing.km) ? `<br>${tr.landing.km} km, ${tr.landing.bearing}° from the box` : ""}${tr.landing.burst_m ? `<br>if it bursts at ${Math.round(tr.landing.burst_m / 1000)} km` : ""}`) : ""}
-      ${field("Speed", tr.speed_kmh != null ? `${Math.round(tr.speed_kmh)} km/h` : null)}${field("Course", Number.isFinite(tr.course) ? `${tr.course}°` : null)}
+      ${field("From the box", from)}${field("Altitude", p[3] != null ? u.tall(p[3]) : tr.ground ? "on the ground" : null)}
+      ${landingOf(it) ? field("Expected landing", `${tr.landing.lat.toFixed(4)}, ${tr.landing.lon.toFixed(4)}, within ${u.dist(tr.landing.radius_km)}, about ${clock(tr.landing.time)}${Number.isFinite(tr.landing.km) ? `<br>${u.dist(tr.landing.km)}, ${tr.landing.bearing}° from the box` : ""}${tr.landing.burst_m ? `<br>if it bursts at ${u.miles ? u.tall(tr.landing.burst_m, (ft) => whole(ft / 1000) + ",000") : `${Math.round(tr.landing.burst_m / 1000)} km`}` : ""}`) : ""}
+      ${field("Speed", tr.speed_kmh != null ? speed(tr) : null)}${field("Course", Number.isFinite(tr.course) ? `${tr.course}°` : null)}
       ${field("Heard", tr.layer === "aprs" ? (tr.digipeated ? "through a digipeater" : "direct") : null)}
       ${field("Squawk", esc(tr.squawk))}${field("Ship type", esc(tr.shiptype_text))}${field("Destination", esc(tr.destination))}
       ${field("APRS symbol", esc(tr.symbol))}${field("Decodes", esc(tr.count))}${field("Receivers", esc(tr.stations.join(", ")))}</dl>
@@ -924,29 +930,29 @@
   function describe(h) {
     if (h.kind === "track") {
       const tr = h.it.tr, p = h.it.p;
-      const bits = [p[3] != null ? `${Math.round(p[3])} m` : "", tr.speed_kmh != null ? `${Math.round(tr.speed_kmh)} km/h` : "", tr.course != null ? `${tr.course}°` : ""].filter(Boolean).join(" · ");
-      return `<b>${esc(tr.layer === "adsb" && tr.label ? tr.label : tr.ident)}</b> <span class="muted">${esc(LAYERS[tr.layer].label)}</span><br>${esc(tr.layer === "adsb" ? tr.ident : tr.label || "")}${bits ? `<br>${bits}` : ""}<br><span class="muted">${ago(now() - p[0])}${Number.isFinite(tr.km) ? ` · ${tr.km} km ${tr.bearing}°` : ""}</span>`;
+      const bits = [p[3] != null ? u.tall(p[3]) : "", tr.speed_kmh != null ? speed(tr) : "", tr.course != null ? `${tr.course}°` : ""].filter(Boolean).join(" · ");
+      return `<b>${esc(tr.layer === "adsb" && tr.label ? tr.label : tr.ident)}</b> <span class="muted">${esc(LAYERS[tr.layer].label)}</span><br>${esc(tr.layer === "adsb" ? tr.ident : tr.label || "")}${bits ? `<br>${bits}` : ""}<br><span class="muted">${ago(now() - p[0])}${Number.isFinite(tr.km) ? ` · ${u.dist(tr.km)} ${tr.bearing}°` : ""}</span>`;
     }
     if (h.kind === "square") {
       const {layer, s, spots: all} = h.sq;
       const others = [...new Set(all.map((o) => o.call))].filter((call) => call !== s.call);
       const more = others.length ? `<br>also here: ${others.slice(0, 6).map(esc).join(", ")}${others.length > 6 ? ` and ${others.length - 6} more` : ""}` : "";
-      return `<b>${esc(s.call)}</b> <span class="muted">${esc(layer === "wspr" ? "WSPR" : s.mode)} ${esc(bandOf(s))}</span><br>${esc(s.locator)} · ${s.snr} dB SNR${s.dbm != null ? ` · ${s.dbm} dBm` : ""}${more}<br><span class="muted">${ago(now() - s.time)}${s.km != null ? ` · ${s.km} km ${s.bearing}°` : ""}</span>`;
+      return `<b>${esc(s.call)}</b> <span class="muted">${esc(layer === "wspr" ? "WSPR" : s.mode)} ${esc(bandOf(s))}</span><br>${esc(s.locator)} · ${s.snr} dB SNR${s.dbm != null ? ` · ${s.dbm} dBm` : ""}${more}<br><span class="muted">${ago(now() - s.time)}${s.km != null ? ` · ${u.dist(s.km)} ${s.bearing}°` : ""}</span>`;
     }
     if (h.kind === "sat") {
       const s = h.s;
-      return `<b>${esc(s.name)}</b> <span class="muted">satellite</span><br>${Math.round(s.alt_km)} km up · footprint ${s.footprint_km} km${s.visible != null ? `<br>${s.visible ? "above the box's horizon now" : "below the horizon"}` : ""}`;
+      return `<b>${esc(s.name)}</b> <span class="muted">satellite</span><br>${u.dist(s.alt_km, 0)} up · footprint ${u.dist(s.footprint_km)}${s.visible != null ? `<br>${s.visible ? "above the box's horizon now" : "below the horizon"}` : ""}`;
     }
     if (h.kind === "heard") {
       const p = h.p;
-      return `<b>${esc(p.kind)}</b> <span class="muted">on ${esc(p.device)}, received earlier</span><br>${PATHS[p.path][0]}${p.lost != null ? `, ${Math.max(0, Math.round(p.lost))} dB lost on the way` : ""}<br>${p.alt.toLocaleString()} m above the sea<br><span class="muted">${p.n.toLocaleString()} reception${p.n === 1 ? "" : "s"}, last ${ago(Date.now() / 1000 - p.ts)}</span>`;
+      return `<b>${esc(p.kind)}</b> <span class="muted">on ${esc(p.device)}, received earlier</span><br>${PATHS[p.path][0]}${p.lost != null ? `, ${Math.max(0, Math.round(p.lost))} dB lost on the way` : ""}<br>${u.tall(p.alt, whole)} above the sea<br><span class="muted">${p.n.toLocaleString()} reception${p.n === 1 ? "" : "s"}, last ${ago(Date.now() / 1000 - p.ts)}</span>`;
     }
     if (h.kind === "node") return `<b>${esc(h.n.name)}</b><br><span class="muted">${esc(h.n.kind)}</span>`;
     return "";
   }
   function hover(x, y) {
     const ll = unproject(x, y);
-    const from = home ? ` · ${distKm(home, [ll.lat, ll.lon]).toFixed(1)} km ${Math.round(bearing(home, [ll.lat, ll.lon]))}° from the box` : "";
+    const from = home ? ` · ${u.dist(distKm(home, [ll.lat, ll.lon]), 1)} ${Math.round(bearing(home, [ll.lat, ll.lon]))}° from the box` : "";
     $("where").textContent = `${ll.lat.toFixed(4)}, ${ll.lon.toFixed(4)} · ${locator(ll.lat, ll.lon)}${from}`;
     const h = nearest(x, y), tip = $("tip");
     if (!h) { tip.hidden = true; return; }

@@ -73,7 +73,6 @@ need_gb=$(( bytes / 1000000000 + 1 ))
 stamp=$(date -u +%Y%m%dT%H%M%SZ)
 base="$day/${stamp}_${dev}_$(awk -v f="$freq" 'BEGIN{printf "%.4fMHz", f/1e6}')${label:+_$label}"
 data="$base.sigmf-data"; meta="$base.sigmf-meta"
-iso=$(date -u +%Y-%m-%dT%H:%M:%SZ)
 
 blade() { bladeRF-cli ${serial:+-d "*:serial=$serial"} -e "$1" "${@:2}"; }
 
@@ -198,33 +197,16 @@ PY
 info "Recording $dev at $(awk -v f="$freq" 'BEGIN{print f/1e6}') MHz, $rate S/s, ${secs}s, gain $shown"
 info "About $(awk -v b="$bytes" 'BEGIN{printf "%.0f", b/1e6}') MB to $data"
 
-found=$(mktemp); trap 'rm -f "$found"' EXIT
-exec {told}> >(exec python3 -I -c "$WATCH" "$data" "$bps" "$rate" "$secs" > "$found")
-watch=$!
-code=0
-case "$dev" in
-  # rtl_sdr never stops when the last sample fills one of its buffers.
-  rtlsdr)  rtl_sdr ${serial:+-d "$serial"} -f "$freq" -s "$rate" -g "$gain" \
-             -n "$((samples % 131072 ? samples : samples - 1))" "$data" ;;
-  hackrf)  stats=(); [[ "$(hackrf_transfer -h 2>&1)" != *"[-B]"* ]] || stats=(-B)
-           hackrf_transfer ${serial:+-d "$serial"} -r "$data" -f "$freq" -s "$rate" -n "$samples" -l "$gain" -g 20 \
-             -p "$bias" "${stats[@]}" ;;
-  # airspy_rx takes a serial number without 0x for a decimal one and refuses it.
-  airspy)  airspy_rx ${serial:+-s "0x${serial#0x}"} -r "$data" -f "$(awk -v f="$freq" 'BEGIN{printf "%.6f", f/1e6}')" \
-             -a "$rate" -t 2 -g "$gain" -n "$samples" -b "$bias" ;;
-  bladerf) tuned="set frequency rx $freq; set samplerate rx $rate; set gain rx $gain"
-           remove_dc_offset
-           blade "$tuned; rx config file=$data format=bin n=$samples; rx start; rx wait" -v debug ;;
-esac 2>&"$told" || code=$?
-exec {told}>&-  # the last words of the program, and what the watcher found
-wait "$watch" || true
-(( code == 0 )) || exit "$code"
-lost_s=0 overruns=0
-read -r lost_s overruns < "$found" || true
+if [[ "$dev" == bladerf ]]; then
+  tuned="set frequency rx $freq; set samplerate rx $rate; set gain rx $gain"
+  remove_dc_offset
+fi
 
-got=$(stat -c %s "$data" 2>/dev/null || echo 0)
-python3 -I - "$meta" "$dtype" "$rate" "$freq" "$iso" "$hw" "$shown" "$label" "$dev" "$serial" "$note" "$lost_s" "$overruns" <<'PY'
-import json, sys
+lost_s=0 overruns=0
+iso=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+describe() {
+  python3 -I - "$meta" "$dtype" "$rate" "$freq" "$iso" "$hw" "$shown" "$label" "$dev" "$serial" "$note" "$lost_s" "$overruns" <<'PY'
+import json, os, sys
 meta, dtype, rate, freq, iso, hw, gain, label, dev, serial, note, lost_s, overruns = sys.argv[1:]
 doc = {
   "global": {
@@ -243,10 +225,55 @@ lost = {"sdrbox:overflows": int(overruns), "sdrbox:lost_s": float(lost_s)}
 if lost := {k: v for k, v in lost.items() if v}:
     extension = {"name": "sdrbox", "version": "1.0.0", "optional": True}
     doc["global"] |= {**lost, "core:extensions": [extension]}
-with open(meta, "w") as f:
+with open(meta + ".new", "w") as f:
     json.dump(doc, f, indent=2)
+os.replace(meta + ".new", meta)
 PY
+}
 
+# The description comes first: a recording that is stopped early, at the end of a
+# satellite pass for example, must not lose it. What was lost is added at the end,
+# then too. Without samples the description goes again.
+finish() {
+  trap - EXIT
+  # The last words of the program, and what the watcher found. A signal can end the
+  # recording with its stderr still in place: then the watcher would never see an end.
+  exec {told}>&- 2>&"$stderr"
+  wait "$watch" || true
+  [[ ! -s "$found" ]] || read -r lost_s overruns < "$found"
+  rm -f -- "$found"
+  if [[ ! -s "$data" ]]; then
+    rm -f -- "$meta"
+  elif [[ "$overruns" != 0 || "$lost_s" != 0.00 ]]; then
+    describe
+  fi
+}
+describe
+found=$(mktemp)
+exec {stderr}>&2
+exec {told}> >(exec python3 -I -c "$WATCH" "$data" "$bps" "$rate" "$secs" > "$found")
+watch=$!
+trap finish EXIT
+# Killed without these, bash can no longer wait for anything in finish(). Ctrl-C ends
+# the program, which writes the rest of its samples; then it goes on here.
+trap 'exit 143' TERM; trap 'exit 129' HUP; trap : INT
+code=0
+case "$dev" in
+  # rtl_sdr never stops when the last sample fills one of its buffers.
+  rtlsdr)  rtl_sdr ${serial:+-d "$serial"} -f "$freq" -s "$rate" -g "$gain" \
+             -n "$((samples % 131072 ? samples : samples - 1))" "$data" ;;
+  hackrf)  stats=(); [[ "$(hackrf_transfer -h 2>&1)" != *"[-B]"* ]] || stats=(-B)
+           hackrf_transfer ${serial:+-d "$serial"} -r "$data" -f "$freq" -s "$rate" -n "$samples" -l "$gain" -g 20 \
+             -p "$bias" "${stats[@]}" ;;
+  # airspy_rx takes a serial number without 0x for a decimal one and refuses it.
+  airspy)  airspy_rx ${serial:+-s "0x${serial#0x}"} -r "$data" -f "$(awk -v f="$freq" 'BEGIN{printf "%.6f", f/1e6}')" \
+             -a "$rate" -t 2 -g "$gain" -n "$samples" -b "$bias" ;;
+  bladerf) blade "$tuned; rx config file=$data format=bin n=$samples; rx start; rx wait" -v debug ;;
+esac 2>&"$told" || code=$?
+finish
+(( code == 0 )) || exit "$code"
+
+got=$(stat -c %s "$data" 2>/dev/null || echo 0)
 # From a tenth of a second on, a loss is worth a warning. That is about the shortest
 # message people record for: a frame of a Meteor weather satellite takes 0.11 s, a
 # packet longer. So a gap of that length can have swallowed a whole one. It is not a

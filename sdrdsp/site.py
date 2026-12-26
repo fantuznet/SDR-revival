@@ -1,4 +1,4 @@
-"""Where the antennas are: --lat/--lon, $SDRBOX_LAT/$SDRBOX_LON, or the box's settings.
+"""Where the antennas are: --lat/--lon or --locator, $SDRBOX_LAT/$SDRBOX_LON, or the box's settings.
 
 The real position lives only on the box: set from the sdrbox dashboard in
 /var/lib/sdrbox/location.yaml ($SDRBOX_LOCATION_FILE), which wins, or in the
@@ -8,6 +8,7 @@ and tests use made-up coordinates.
 
 from __future__ import annotations
 
+import argparse
 import math
 import os
 from pathlib import Path
@@ -15,6 +16,7 @@ from pathlib import Path
 from .boxpaths import native
 
 STATIONS = native("/etc/sdrbox/stations.yaml")
+UNITS = ("km", "miles")
 DASHBOARD = native("/var/lib/sdrbox/location.yaml")
 
 
@@ -135,6 +137,24 @@ def _standing(stations: Path) -> str | None:
         return None
 
 
+def units(path=STATIONS) -> str:
+    """What the people here read distances in, "km" or "miles": `units:` of the
+    stations file, else the licence country. sdrbox decides the same way
+    (sdrbox.regions.units)."""
+    try:
+        import yaml
+
+        said = (yaml.safe_load(Path(path).read_text(encoding="utf-8")) or {}).get("units")
+    except Exception:  # missing file, no PyYAML, broken YAML: not set
+        said = None
+    if (said := str(said or "").lower()) in UNITS:
+        return said
+    from .countries import covering
+
+    where = covering(country(path) or "")
+    return "miles" if where and where.code in ("US", "GB") else "km"
+
+
 _NAMES = ("location", "position", "lat", "latitude", "lon", "lng", "longitude")
 
 
@@ -204,14 +224,45 @@ def resolve(lat=None, lon=None, stations=STATIONS) -> tuple[float, float]:
     if found:
         return found
     raise SystemExit(
-        "no position: pass --lat and --lon, set SDRBOX_LAT/SDRBOX_LON, set it in the "
+        "no position: pass --lat and --lon or --locator, set SDRBOX_LAT/SDRBOX_LON, set it in the "
         f"sdrbox dashboard, or add `location: {{lat, lon}}` to {stations}"
     )
 
 
+class _Place(argparse.Action):
+    """--locator fills in --lat and --lon, and a place given both ways is refused."""
+
+    def __call__(self, parser, ns, value, option_string=None):
+        square = self.dest == "locator"
+        if ns.locator or (square and not (ns.lat is None and ns.lon is None)):
+            parser.error("give --lat and --lon, or --locator, not both")
+        setattr(ns, self.dest, value)
+        if square:
+            from .inventions.geo_radio import locator_to_latlon
+
+            try:
+                ns.lat, ns.lon = locator_to_latlon(value)
+            except ValueError as exc:
+                parser.error(str(exc))
+
+
 def add_arguments(p) -> None:
-    p.add_argument("--lat", type=float, help="site latitude (default: stations file)")
-    p.add_argument("--lon", type=float, help="site longitude")
+    p.add_argument(
+        "--lat", type=float, action=_Place, help="latitude (default: the saved position)"
+    )
+    p.add_argument("--lon", type=float, action=_Place, help="longitude")
+    p.add_argument(
+        "--locator", action=_Place, help="instead: the middle of a square, e.g. JN37 or JN36be"
+    )
+
+
+def add_units(p) -> None:
+    p.add_argument(
+        "--units",
+        choices=UNITS,
+        help="distances in the text (default: units: in the stations file, else as in the "
+        "country of the licence); JSON stays in km",
+    )
 
 
 COUNTRY_HELP = (

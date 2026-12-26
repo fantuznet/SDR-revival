@@ -48,6 +48,8 @@ line, for HF).
   which receivers heard it); **follow** keeps it in the middle.
 - Hovering the map shows the place under the pointer, its locator, and its
   distance and bearing from the box.
+- The **km / miles** switch in the header changes the distances, heights and
+  speeds ([dashboard.md](dashboard.md#kilometres-or-miles)).
 - Layer and overlay choices are kept in the browser.
 
 The base map comes from sdrbox's tile proxy (`/api/basemap`, see

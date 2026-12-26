@@ -4,8 +4,10 @@ import json
 import os
 import random
 import re
+import signal
 import subprocess
 import sys
+import time
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -256,9 +258,10 @@ def test_a_recording_that_ended_early_says_by_how_much(radio):
     assert "[WARN] The recording ended 0.10 s early" in out and "sdrbox:lost_s" not in about
 
 
-def test_a_program_that_fails_is_heard_and_leaves_no_metadata(radio):
-    about, out, err, _ = radio("rtlsdr", "2.4M", 1, code=3, STOP="1", SAY="No supported devices\n")
-    assert not about and err == "No supported devices\n" and "Saved" not in out
+def test_a_program_that_fails_is_heard(radio):
+    about, out, err, _ = radio("rtlsdr", "2.4M", 1, code=3, STOP="1", SAY="Device is gone\n")
+    assert err == "Device is gone\n" and "Saved" not in out
+    assert about["core:sample_rate"] == 2.4e6  # what came before can still be read
 
 
 def test_rtl_sdr_gets_a_number_of_samples_it_can_stop_at(radio):
@@ -342,3 +345,82 @@ def test_every_loss_is_measured(seconds, gaps, lost):
 def test_a_slow_rate_with_large_buffers_is_no_loss():
     assert watched(60, rate=250e3) == 0
     assert watched(60, rate=250e3, gaps=[(20, 2.0)]) == pytest.approx(2.0, abs=0.1)
+
+
+# Records until it is told to stop, as airspy_rx does with a long pass.
+SLOW = r"""#!/usr/bin/env bash
+while getopts s:r:f:a:t:g:n:b: o; do case $o in r) out=$OPTARG ;; *) ;; esac; done
+[[ -e "$FAKE_DIR/broken" ]] && { echo "AIRSPY_ERROR_NOT_FOUND"; exit 1; }
+trap 'exit 1' TERM
+head -c 4000 /dev/zero > "$out"
+touch "$FAKE_DIR/started"
+while :; do sleep 0.05; done
+"""
+
+
+@pytest.fixture
+def slow(tmp_path):
+    fake = tmp_path / "bin"
+    fake.mkdir()
+    (fake / "airspy_rx").write_text(SLOW)
+    (fake / "airspy_rx").chmod(0o755)
+    env = {
+        **os.environ,
+        "PATH": f"{fake}:{os.environ['PATH']}",
+        "FAKE_DIR": str(fake),
+        "SDR_DATA": str(tmp_path / "data"),
+        "SDRBOX_CONF": str(tmp_path / "none.conf"),
+        "SDRBOX_LOG_DIR": str(tmp_path),
+        "MIN_FREE_GB": "0",
+    }
+    cmd = [str(SCRIPT), "airspy", "137.9M", "2.5M", "900", "17", "meteor-m2-4"]
+    return fake, lambda **kw: subprocess.Popen(cmd, env=env, stdout=subprocess.DEVNULL, **kw)
+
+
+def test_a_recording_stopped_early_keeps_its_description(slow, tmp_path):
+    """The scheduler stops the recorder when the satellite sets, often before
+    the last second of the recording."""
+    fake, start = slow
+    proc = start(start_new_session=True)
+    until = time.monotonic() + 20
+    while not (fake / "started").exists() and time.monotonic() < until:
+        time.sleep(0.02)
+    os.killpg(proc.pid, signal.SIGTERM)
+    proc.wait(20)
+    (meta,) = (tmp_path / "data").rglob("*.sigmf-meta")
+    doc = json.loads(meta.read_text())
+    assert doc["global"]["core:sample_rate"] == 2.5e6
+    assert doc["captures"][0]["core:frequency"] == 137.9e6
+    assert meta.with_suffix(".sigmf-data").stat().st_size == 4000
+
+
+@pytest.mark.usefixtures("radio")  # its stand-ins
+def test_a_recording_stopped_early_still_says_what_was_lost(tmp_path):
+    """Half a second goes missing, and the recorder is stopped before its time."""
+    env = {
+        **os.environ,
+        "PATH": f"{tmp_path / 'bin'}:{os.environ['PATH']}",
+        "FAKE_DIR": str(tmp_path / "bin"),
+        "SDR_DATA": str(tmp_path / "data"),
+        "SDRBOX_CONF": str(tmp_path / "none.conf"),
+        "SDRBOX_LOG_DIR": str(tmp_path),
+        "TMPDIR": str(tmp_path),
+        "MIN_FREE_GB": "0",
+        "LOSE": "100:20",
+    }
+    cmd = [str(SCRIPT), "airspy", "137.9M", "2.5M", "8"]
+    proc = subprocess.Popen(cmd, env=env, stdout=subprocess.DEVNULL, start_new_session=True)
+    time.sleep(6)
+    os.killpg(proc.pid, signal.SIGTERM)
+    proc.wait(20)
+    (meta,) = (tmp_path / "data").rglob("*.sigmf-meta")
+    lost = json.loads(meta.read_text())["global"]["sdrbox:lost_s"]
+    assert lost == pytest.approx(20 * 65536 / 2.5e6, abs=0.15)
+    assert not list(tmp_path.glob("tmp.*"))
+
+
+def test_a_radio_that_does_not_open_leaves_no_description(slow, tmp_path):
+    fake, start = slow
+    (fake / "broken").touch()
+    assert start().wait(20) != 0
+    assert not list((tmp_path / "data").rglob("*.sigmf-*"))

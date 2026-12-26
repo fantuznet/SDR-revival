@@ -80,6 +80,22 @@ url = "https://docdb.cept.org/download/4541"
 date = 2024-10-18
 reuse = "facts only, own words"
 
+[[source]]
+id = "ari"
+about = "digital calling frequencies"
+title = "ARI, Bandplan italiano V-U-S-EHF, after the IARU conference of 2017"
+url = "https://www.ari.it/bandplan/5118-bandplan-italiano-v-u-s-ehf.html"
+date = 2017-01-01       # only the year is known
+reuse = "facts only, own words"
+
+[[source]]
+id = "vda"
+about = "mountain emergency channel of the Aosta Valley"
+title = "Regione Valle d'Aosta, Canal E, the emergency channel shared with the Valais and Haute-Savoie"
+url = "https://regione.vda.it/internaz/politica/interreg3/valle_aosta/progetti/pdf/ambiente8_f.pdf"
+date = 2001-01-01       # no date in it: the channel began in this year
+reuse = "facts only, own words"
+
 [[licence]]
 id = "A"
 name = "Class A (the only class issued so far)"
@@ -333,3 +349,25 @@ low = "248G"
 high = "250G"
 status = "primary"
 power = {A = "500 W PEP"}
+
+# Calling and emergency frequencies of this country. Those of all of its ITU region are in ../itu.toml.
+[[channel]]
+freq = ["432.088M", "1296.138M"]
+name = "PSK31 centre of activity"
+mode = "data"
+kind = "calling"
+source = "ari"
+
+[[channel]]
+freq = ["432.37M", "1296.37M"]
+name = "FSK441 calling"
+mode = "data"
+kind = "calling"
+source = "ari"
+
+[[channel]]
+freq = "161.3M"
+name = "Mountain emergency radio, Aosta Valley only"
+mode = "fm"
+kind = "distress"
+source = "vda"

@@ -521,6 +521,7 @@ function render(s) {
       $("look").hidden = true;
       $("fire").textContent = armed.beacon ? "Start beacon" : "Transmit";
       $("plan").innerHTML = `
+        ${armed.warning ? `<dt>Warning</dt><dd id="plan-warning" style="color:var(--warn)"><b>${esc(armed.warning)}.</b></dd>` : ""}
         <dt>Radio</dt><dd>${esc(r.device)} · gain ${r.gain} dB${r.amp ? " + amp" : ""}</dd>
         <dt>Signal</dt><dd>${mhz(p.freq)} · ${esc(p.what)}</dd>
         ${p.visiting ? `<dt>On the air as</dt><dd>${esc(p.on_air)}${p.on_air_also?.length ? ` <span class="muted">(${esc(p.on_air_also.join(" or "))} fits too: a border inside the country is less than 5 km away)</span>` : ""}</dd>` : ""}

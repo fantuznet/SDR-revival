@@ -71,6 +71,7 @@ def test_location_permission_and_fix_quality(dashboard_page, mode):  # noqa: F81
     show(page, "#gps-radios")
     fix = page.locator("#gps-fix")
     expect(fix).to_contain_text("NMEA GGA")
+    expect(fix.locator("abbr", has_text="GF05sg").first).to_have_attribute("title", "GF05sg00")
     expect(fix).to_contain_text("HDOP 1.3")
     expect(fix).to_contain_text("Clock reference only")
     expect(page.locator("#gps-radios")).to_contain_text("lock unknown")

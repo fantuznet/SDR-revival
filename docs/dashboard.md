@@ -22,7 +22,7 @@ the demo website is this page fed a recording of
 | Tab | Address | Panels |
 | --- | --- | --- |
 | **Overview** | `/` | Receivers (each radio's card and menu), Stations, Health, Decoded (newest decodes), [GNSS-SDR](gps.md#one-run-from-overview), Schedule, Automation ([recovery, rules, alerts](maintenance.md#recovery-stations-come-back-by-themselves)), OpenWebRX+ bridge |
-| **Decoders** | `/decode` | Message log, Pagers, [TETRA networks](tetra.md#dashboard), [DMR networks](dmr.md#dashboard), [Networks across radios](network-watch.md), Sensors |
+| **Decoders** | `/decode` | Message log, Pagers, [TETRA networks](tetra.md#dashboard), [DMR networks](dmr.md#dashboard), [Networks across radios](network-watch.md), [Satellite pictures](#satellite-pictures-panel), Sensors |
 | **Tracking** | `/track` | ADS-B receivers, GPS, TDOA (direction finding and hunting), Gadgets (signal hunter, bestiary), Tracks (senders over time and their links), Fox hunt ([tracks.md](tracks.md)), [GPS interference](#gps-interference-panel) |
 | **Spectrum & RF** | `/spectrum` | Live spectrum, RF map, Antenna survey, [3D reception map](reception-3d.md), [FM stations](#fm-stations-panel), Gain & sensitivity, Calibration, [Clock reference](clock-reference.md) |
 | **Ham radio** | `/ham` | Ham info (space weather, bands), WSPR and APRS, Callsign log |
@@ -63,6 +63,32 @@ test checks the two agree.
 On a phone the tab row scrolls sideways; a fade at its edge shows that more
 tabs follow. The Stations table turns into one block per station, with its
 buttons under it.
+
+### Kilometres or miles
+
+Distances are in km and heights in m, or in miles and feet. The country of
+your licence decides: miles for the USA and Great Britain with their
+territories, km for all others and without a licence. A line in the stations
+file wins over that:
+
+```yaml
+units: miles        # or km
+```
+
+It takes effect when sdrbox restarts. The **km / miles** switch in the header
+wins over both, in this browser only. The touch screen follows it when it runs
+in the same browser.
+
+Only what you read is converted. The API, the exported files and the stored
+values stay in km and m. These are not converted:
+
+- Aircraft altitude and speed in the decodes and tracks are in ft and kt. On
+  the map they are in m and km/h, or in ft and kt with miles.
+- The height of an antenna, where you type it and in the advice about it, is
+  in m. So is the height of the station.
+- Solar wind is in km/s, the bending of radio waves in N/km, and WiFi networks
+  are counted per km².
+- Sensor readings and temperatures stay as the sensor or the source gives them.
 
 ## System page
 
@@ -644,6 +670,15 @@ each one, and which announced channels no radio covers yet. How the radios are
 divided, the bands, the commands and the limits:
 [network-watch.md](network-watch.md).
 
+## Satellite pictures panel
+
+The **Satellite pictures** panel (Decoders page) lists the weather satellite passes
+that were recorded and decoded afterwards, with the highest elevation, the frames
+SatDump recovered and the result. **Show** opens a pass; the menu above the picture
+holds all of its pictures, and a click on it opens the full size. **Decode again**
+repeats a pass that gave no picture. What is needed, the settings and the files:
+[satellite-pictures.md](satellite-pictures.md).
+
 ## FM stations panel
 
 The **FM stations** panel (Spectrum & RF page) names the stations on the FM
@@ -774,11 +809,17 @@ Only the **Downlinks** button queries SatNOGS DB for a listed satellite.
 ## Rules where you stand
 
 Below Ham info: the country the box is in, the call it uses on the air there,
-and the amateur bands and power of its licence next to those across the nearest
-borders or in any country with a rule file
+its locator, and the amateur bands and power of its licence next to those
+across the nearest borders or in any country with a rule file
 ([countries.md](countries.md)). It warns when the GPS puts the box in another
 country than the saved position. `GET /api/rules`, and `GET /api/rules?to=IT`
 for one more country; nothing is asked on the internet.
+
+**Calling and emergency frequencies** below the bands are those of the country
+the box is in, and what the country under **Compare with** has besides. A click
+opens the RF map at that frequency. Those of other services are marked "listen
+only, never transmit". A beacon
+[keeps off](transmit.md#calling-and-emergency-frequencies) the amateur ones.
 
 ## GPS panel
 
@@ -789,7 +830,8 @@ at `/track#p-gps`. The two panels share the same receiver and results.
 
 The **GPS** panel ([gps.md](gps.md)) shows the satellites heard on 1575.42
 MHz in a sky plot, each radio's clock error measured against GPS next to the
-`ppm:` it runs with, and the latest position fix. Snapshots run by
+`ppm:` it runs with, and the latest position fix with its Maidenhead locator
+(six characters, eight when the pointer rests on it). Snapshots run by
 themselves on idle radios every 30 minutes. **Measure clock** and **Get
 position** request one now. **Apply** needs a recent, reliable result from
 the same radio and `--allow-edit` to write its correction. **Use as station
@@ -1120,8 +1162,10 @@ longer than the message store does, and tells a direct line of sight from a
 signal that bent over a ridge or was reflected. The antenna positioning
 helper compares every direction with an antenna that hears evenly and says
 what to change; the planner works out what another height or place would
-bring and finds the best places nearby. Live traffic, a cut through any direction and the level over time are
-there too. Details: [reception-3d.md](reception-3d.md).
+bring and finds the best places nearby. The land up to 200 km around can show
+how a signal gets here from every place, direct, bent, reflected or scattered,
+and which bands should be open from there. Live traffic, a cut through any
+direction and the level over time are there too. Details: [reception-3d.md](reception-3d.md).
 
 ## Job logs
 
@@ -1326,11 +1370,12 @@ behind a proxy that decodes `%2F`. A call has at most 20 characters.
 | `POST /api/invent/{name}/demo` / `run` | an invention's demo `{"seed": 1}`, or a run on a data-folder file `{"path": ..., "set": {...}}` |
 | `GET /api/pagers`, `GET /api/pagers/files` | latest POCSAG pages, most-paged RICs, radios that can listen; recordings to decode ([Pagers panel](#pagers-panel)) |
 | `POST /api/pagers/start` / `decode` / `demo` | listen on a radio `{"device", "freq", "modes"}`, decode a data-folder recording `{"path", "freq", "baud", "decoders"}`, the self-test |
+| `GET /api/satpictures`, `GET /api/satpictures/{id}/{number}`, `POST /api/satpictures/{id}/decode` | decoded satellite passes and what is being decoded now; one picture (PNG); decode a pass again ([Satellite pictures panel](#satellite-pictures-panel)) |
 | `GET /api/adsb/compare`, `POST /api/adsb/compare/reset` | ADS-B receivers compared, state of the merged readsb and the map, ports; start the comparison again ([ADS-B receivers panel](#ads-b-receivers-panel)) |
 | `POST /api/hamwx/downlinks/{norad}` | [SatNOGS downlinks](ham-info.md#satellite-downlinks) for a satellite on the current pass list |
 | `GET /api/hamwx` | space weather, band outlook, sun, passes and box statistics ([Ham info panel](#ham-info-panel)) |
 | `POST /api/hamwx/refresh` | fetch every space-weather source now (at most once a minute) |
-| `GET /api/rules` (`?to=IT`) | bands, power and visitor's call here and across the next borders ([Rules where you stand](#rules-where-you-stand)) |
+| `GET /api/rules` (`?to=IT`) | bands, power, visitor's call, calling and emergency frequencies here and across the next borders ([Rules where you stand](#rules-where-you-stand)) |
 | `GET /api/gps` | GPS radios, sky, clocks, latest fix, history ([GPS panel](#gps-panel)) |
 | `POST /api/gps/capture` | request a snapshot or fix. Overview sends e.g. `{"device":"bladerf","fix":true,"immediate":true,"fix_seconds":45}`. Omit `fix_seconds` for the configured duration. Omit `immediate` to allow queuing |
 | `POST /api/gps/cancel` | send `{"id":"…"}` from `running.id` to stop that run only. A stale ID returns 409 |

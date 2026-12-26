@@ -3,7 +3,7 @@
 // sees interference far beyond its own street. The box counts aircraft per area
 // and hour (the `gps-watch` experiment on the stored decodes) and names none.
 (() => {
-  const {api, when} = sdrbox;
+  const {api, when, units} = sdrbox;
   const box = document.createElement("div");
   box.innerHTML = `<h2>GPS interference <span class="sub">jamming seen through the aircraft overhead</span></h2>
     <div class="card" id="gw-card" style="overflow-wrap:anywhere">
@@ -26,12 +26,12 @@
   let last = 0, wanted = 0;
 
   function where(a) {
-    return a.km == null ? `${a.lat.toFixed(1)}, ${a.lon.toFixed(1)}` : `${a.km} km ${a.direction}`;
+    return a.km == null ? `${a.lat.toFixed(1)}, ${a.lon.toFixed(1)}` : `${units.dist(a.km)} ${a.direction}`;
   }
 
   function render(res) {
     $("dot").className = "dot " + (DOT[res.state] || "");
-    $("verdict").textContent = res.verdict;
+    $("verdict").textContent = units.words(res.verdict);
     $("detail").textContent = [res.aircraft ? `${res.aircraft} aircraft, ${res.low} with a poor report` : "",
       res.jumped ? `${res.jumped} with a position that jumped, as a false GPS signal can cause` : "",
       res.capped ? "only the newest reports were used" : "",

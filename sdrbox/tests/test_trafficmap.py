@@ -398,6 +398,7 @@ def test_page_and_traffic(box):
     st.add("pager", {"address": 1, "message": "x"}, now - 10, "multimon")
     res = box.get("/api/map/traffic", params={"window": 3600}).json()
     assert res["home"] == {"lat": 47.0, "lon": 8.0} and res["demo"] is False
+    assert res["units"] == "km"  # what a browser shows; every number stays in km
     (car,) = res["layers"]["aprs"]
     assert car["ident"] == "HB9XYZ-9" and len(car["points"]) == 2
     assert [s["ident"] for s in res["layers"]["ais"]] == ["269000001"]

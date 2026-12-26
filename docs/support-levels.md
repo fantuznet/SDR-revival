@@ -58,10 +58,11 @@ qualification records: antenna, gain and firmware were not noted.
 | Sensors on 433 MHz | rtl_433 | RTL-SDR | 17 readings from six temperature sensors in a minute and a half |
 | FM station names (RDS) | `fm-stations` | HackRF One, Airspy R2 | three stations by name on six frequencies; none matched to a transmitter |
 | Digital radio networks | `tetra`, `dmr` | bladeRF x115 | see [TETRA](tetra.md) and [DMR](dmr.md) |
+| Weather satellite pictures (Meteor-M2-4) | SatDump | Airspy R2 | 1,680 frames and 19 pictures from one pass, highest 29° ([satellite-pictures.md](satellite-pictures.md)) |
 
 These experiments ran on the radios and found nothing yet: `gps-tof`,
-`faraday` and `meteors`. Ships (AIS), WSPR, weather balloons and decoded
-weather satellite pictures have no real reception on record.
+`faraday` and `meteors`. Ships (AIS), WSPR and weather balloons have no
+real reception on record.
 
 ## Hardware snapshot
 

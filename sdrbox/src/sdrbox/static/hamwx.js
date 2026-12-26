@@ -10,7 +10,7 @@
 // service. The page asks again every minute (with a timeout) and shows how
 // old each part is; with no network it keeps showing the cached copy.
 (() => {
-  const {esc, api} = sdrbox;
+  const {esc, api, units} = sdrbox;
   const REFRESH_MS = 60000, TIMEOUT_MS = 15000;
   // Every link checked by hand (Dec 2026); docs/ham-info.md lists the same.
   const REFS = [
@@ -145,7 +145,7 @@
         <div class="small muted">The <a href="https://www.ncdxf.org/beacon/" target="_blank" rel="noopener noreferrer">NCDXF/IARU beacons</a>
           send in turn, ten seconds each, by the clock: this is computed from the box's time, nothing is received here.
           Hearing one at its moment says the band is open that way.</div>
-        <h3>VHF and up, within 500 km</h3>
+        <h3>VHF and up, within ${units.dist(500)}</h3>
         <div class="hw-list" id="hw-vhf"></div>
       </details>
       <div id="hw-body"></div>
@@ -161,6 +161,7 @@
 
   // -- formatting --------------------------------------------------------
   const num = (v, d = 0) => (v === null || v === undefined || Number.isNaN(+v) ? "—" : (+v).toFixed(d));
+  const far = (km, d = 0) => (km === null || km === undefined || Number.isNaN(+km) ? "—" : units.dist(+km, d));
   const t = (iso) => (iso ? new Date(iso) : null);
   const local = (iso) => { const d = t(iso); return d ? d.toLocaleTimeString([], {hour: "2-digit", minute: "2-digit"}) : "—"; };
   const utc = (iso) => { const d = t(iso); return d ? d.toISOString().slice(11, 16) + "Z" : ""; };
@@ -240,17 +241,17 @@
     const sun = `<tr><th class="age">sun</th>${(b.sun || []).map((e) => `<td title="Sun ${e}°" style="background:${e > 6 ? "#f5d76e" : e > -6 ? "#c58b4e" : "#2b3a55"}"></td>`).join("")}</tr>`;
     const rows = b.rows.map((r) => {
       const now = (b.now || {})[r.band] || {};
-      return `<tr><th class="small" title="${esc([r.edges, ...(now.why || [])].filter(Boolean).join("; "))}">${esc(r.band)}</th>${r.scores.map((s, k) =>
+      return `<tr><th class="small" title="${esc(units.words([r.edges, ...(now.why || [])].filter(Boolean).join("; ")))}">${esc(r.band)}</th>${r.scores.map((s, k) =>
         `<td title="${esc(r.band)} ${hrs[k].toLocaleTimeString([], {hour: "2-digit", minute: "2-digit"})}: ${s === null ? "?" : s.toFixed(2)}" style="background:${scoreColour(s)}"></td>`).join("")}</tr>`;
     }).join("");
-    const muf = (b.muf || []).map((m) => `${m.km} km <b>${m.muf_mhz}</b> MHz (LUF ${m.luf_mhz})`).join(" · ");
+    const muf = (b.muf || []).map((m) => `${far(m.km)} <b>${m.muf_mhz}</b> MHz (LUF ${m.luf_mhz})`).join(" · ");
     const seen = new Set();
-    const best = (b.best || []).filter((x) => !seen.has(x.band) && seen.add(x.band)).slice(0, 6).map((x) => `<li><b>${esc(x.band)}</b> ${local(x.from)}–${local(x.to)} ${esc((x.modes || []).join(", "))} <span class="muted">${esc((x.why || [])[0] || "")}</span></li>`).join("");
+    const best = (b.best || []).filter((x) => !seen.has(x.band) && seen.add(x.band)).slice(0, 6).map((x) => `<li><b>${esc(x.band)}</b> ${local(x.from)}–${local(x.to)} ${esc((x.modes || []).join(", "))} <span class="muted">${esc(units.words((x.why || [])[0] || ""))}</span></li>`).join("");
     const iono = (sw.ionosonde || [])[0];
     return `<h3>Band outlook, next 24 h <span class="age">(local hours; green = open, from the planning model)</span></h3>
       <div style="overflow:auto"><table class="grid" style="width:auto;border-collapse:separate;border-spacing:1px">${head}${sun}${rows}</table></div>
-      ${b.rules ? `<div class="small muted" style="margin-top:4px">Amateur bands of ${esc(b.rules)}, ${esc(b.classes || "all licence classes")}. ${esc((b.notes || []).join(" "))}</div>` : ""}
-      <div class="small" style="margin-top:6px">MUF now: ${muf} · foF2 <b>${num(b.fof2_mhz, 1)}</b> MHz (${esc(b.fof2_source)})${iono ? ` · nearest ionosonde ${esc(iono.station)} ${iono.distance_km} km: foF2 ${iono.fof2} MHz, MUF(3000) ${num(iono.mufd, 1)} MHz at ${utc(iono.t)}` : ""}</div>
+      ${b.rules ? `<div class="small muted" style="margin-top:4px">Amateur bands of ${esc(b.rules)}, ${esc(b.classes || "all licence classes")}. ${esc(units.words((b.notes || []).join(" ")))}</div>` : ""}
+      <div class="small" style="margin-top:6px">MUF now: ${muf} · foF2 <b>${num(b.fof2_mhz, 1)}</b> MHz (${esc(b.fof2_source)})${iono ? ` · nearest ionosonde ${esc(iono.station)} ${far(iono.distance_km)}: foF2 ${iono.fof2} MHz, MUF(3000) ${num(iono.mufd, 1)} MHz at ${utc(iono.t)}` : ""}</div>
       ${best ? `<div class="small" style="margin-top:4px">Best openings:<ul style="margin:2px 0;padding-left:18px">${best}</ul></div>` : ""}`;
   }
 
@@ -315,8 +316,8 @@
     const local = res?.nearby, sites = local?.sites || [];
     const filter = $("hw-filter").value.trim().toLowerCase();
     const rows = sites.filter(s => [s.name, s.freq / 1e6, s.mode, s.tone].join(" ").toLowerCase().includes(filter));
-    $("hw-count").textContent = local ? "· " + sites.length + (sites.length < local.total ? " of " + local.total : "") + " within 100 km" : "";
-    $("hw-local-note").textContent = local?.note || (local ? "" : "Checking the station directory…");
+    $("hw-count").textContent = local ? "· " + sites.length + (sites.length < local.total ? " of " + local.total : "") + ` within ${units.dist(100)}` : "";
+    $("hw-local-note").textContent = units.words(local?.note || "") || (local ? "" : "Checking the station directory…");
     $("hw-filter").hidden = !sites.length;
     $("hw-csv").hidden = !sites.length || !!window.SDRBOX_REPLAY;
     const table = rows.map(s => {
@@ -324,7 +325,7 @@
       const reading = s.survey ? num(s.survey.floor_db, 1) + " dBFS · " + ago(s.survey.time, res.now) : "—";
       return `<tr><td><b>${esc(s.name)}</b><br><span class="muted">${SOURCES[s.source] || "CSV"}</span></td>
         <td>${mapLink(output)}</td><td>${access(s)}</td>
-        <td>${esc(s.mode || "—")}</td><td>${num(s.km, 1)} km · ${num(s.bearing)}°</td>
+        <td>${esc(s.mode || "—")}</td><td>${far(s.km, 1)} · ${num(s.bearing)}°</td>
         <td>${esc(s.heard.join(", ") || "—")}</td><td>${reading}</td></tr>`;
     }).join("");
     sdrbox.patch($("hw-sites"), table
@@ -336,7 +337,7 @@
 
   // The box's clock, not this device's, says which beacon sends.
   let dataAt = 0, beaconTimer = null;
-  const way = (b) => b.km === undefined ? "—" : `${b.km} km · ${b.bearing}°`;
+  const way = (b) => b.km === undefined ? "—" : `${far(b.km)} · ${b.bearing}°`;
   function hfBeacons() {
     const b = data?.beacons;
     if (!b) return sdrbox.patch($("hw-hf"), data ? `<div class="small muted">Install sdrdsp for the beacon schedule.</div>` : "");
@@ -358,7 +359,7 @@
     sdrbox.patch($("hw-vhf"), list.length
       ? `<table class="small"><tr><th>Beacon</th><th>Frequency</th><th>Mode</th><th>Range · true bearing</th></tr>${list.map(s =>
         `<tr><td><b>${esc(s.name)}</b><br><span class="muted">${SOURCES[s.source] || "CSV"}</span></td><td>${mapLink(Number(s.freq))}</td>
-        <td>${esc(s.mode || "—")}</td><td>${num(s.km)} km · ${num(s.bearing)}°</td></tr>`).join("")}</table>`
+        <td>${esc(s.mode || "—")}</td><td>${far(s.km)} · ${num(s.bearing)}°</td></tr>`).join("")}</table>`
       : `<div class="small muted">None listed. Only Austria's list has beacons under an open licence. For others import a CSV with <code>kind</code> set to <code>beacon</code>.</div>`);
     hfBeacons();
   }
@@ -461,7 +462,7 @@
       const hgt = Math.max(2, b.k / 9 * 40), col = b.k >= 5 ? "var(--fail)" : b.k >= 4 ? "var(--warn)" : "var(--ok)";
       return `<rect x="${i * 22 + 1}" y="${42 - hgt}" width="20" height="${hgt}" fill="${col}" opacity="${b.complete ? 1 : 0.5}"><title>${utc(b.t)} K ${b.k} (${num(b.range_nt)} nT${b.complete ? "" : ", block still running"})</title></rect><text x="${i * 22 + 11}" y="${40 - hgt}" font-size="9" text-anchor="middle" fill="var(--muted)">${b.k}</text>`;
     }).join("") + `</svg>` : "";
-    const obsHtml = ob.code ? `<div><h3>Observatory ${esc(ob.code)} <span class="age">${esc(ob.name || "")}, ${num(ob.distance_km)} km away · ${age(src.magobs, nowSec)}</span></h3>` +
+    const obsHtml = ob.code ? `<div><h3>Observatory ${esc(ob.code)} <span class="age">${esc(ob.name || "")}, ${far(ob.distance_km)} away · ${age(src.magobs, nowSec)}</span></h3>` +
       (ob.error ? `<div class="small muted">${esc(ob.error)}</div>` :
         `<div class="tiles">` +
         tile("Local K (est.)", num(ob.k_now), kCls(ob.k_now), `24 h max ${num(ob.k_max_24h)} · K9 ${num(ob.k9_nt)} nT`) +
@@ -496,20 +497,21 @@
     if (!w || !w.now) return ws && ws.error ? `<h3>Weather</h3><div class="small muted" title="${esc(ws.error)}">Open-Meteo${host(ws.url)} not reachable yet.</div>` : "";
     const n = w.now, hrs = w.hours || [];
     const tend = n.tendency_hpa_3h;
+    const wind = (v) => (v === null || v === undefined ? "— " : units.speed(v)).split(" ")[0], perHour = units.speed(0).split(" ")[1];
     const tiles = `<div class="tiles">` +
       tile(esc(n.text || "Weather"), num(n.temp_c, 1) + " °C", "", n.feels_c !== null && n.feels_c !== undefined ? `feels ${num(n.feels_c, 1)} °C` : "") +
       tile("Dew point", num(n.dew_c, 1) + " °C", "", `humidity ${num(n.rh_pct)} %`) +
       tile("Pressure", num(n.pressure_hpa, 1), Math.abs(tend || 0) > 3.5 ? "warn" : "", `hPa · ${esc(n.tendency)}${tend !== null && tend !== undefined ? ` ${signed(tend, 1)}/3 h` : ""}`) +
-      tile("Wind", `${esc(n.wind_from)} ${num(n.wind_kmh)}`, (n.gust_kmh || 0) >= 50 ? "warn" : "", `km/h · gusts ${num(n.gust_kmh)}`) +
+      tile("Wind", `${esc(n.wind_from)} ${wind(n.wind_kmh)}`, (n.gust_kmh || 0) >= 50 ? "warn" : "", `${perHour} · gusts ${wind(n.gust_kmh)}`) +
       tile("Cloud", num(n.cloud_pct) + " %", "", n.rain_mm ? `rain ${num(n.rain_mm, 1)} mm` : "no rain now") +
-      (n.visibility_m !== null && n.visibility_m !== undefined ? tile("Visibility", n.visibility_m >= 10000 ? num(n.visibility_m / 1000) + " km" : num(n.visibility_m) + " m", n.visibility_m < 1000 ? "warn" : "", "") : "") +
+      (n.visibility_m !== null && n.visibility_m !== undefined ? tile("Visibility", units.miles ? units.near(n.visibility_m) : n.visibility_m >= 10000 ? num(n.visibility_m / 1000) + " km" : num(n.visibility_m) + " m", n.visibility_m < 1000 ? "warn" : "", "") : "") +
       `</div>`;
-    const hints = (w.hints || []).map((x) => `<div class="banner ${esc(x.level)}">${esc(x.text)}</div>`).join("");
-    const days = (w.days || []).map((d) => `<tr><td>${day(d.date + "T12:00:00Z")}</td><td>${esc(d.text)}</td><td>${num(d.t_min)}…${num(d.t_max)} °C</td><td>${num(d.rain_mm, 1)} mm${d.rain_pct !== null && d.rain_pct !== undefined ? ` (${num(d.rain_pct)} %)` : ""}</td><td>gusts ${num(d.gust_max)} km/h</td></tr>`).join("");
+    const hints = (w.hints || []).map((x) => `<div class="banner ${esc(x.level)}">${esc(units.words(x.text))}</div>`).join("");
+    const days = (w.days || []).map((d) => `<tr><td>${day(d.date + "T12:00:00Z")}</td><td>${esc(d.text)}</td><td>${num(d.t_min)}…${num(d.t_max)} °C</td><td>${num(d.rain_mm, 1)} mm${d.rain_pct !== null && d.rain_pct !== undefined ? ` (${num(d.rain_pct)} %)` : ""}</td><td>gusts ${wind(d.gust_max)} ${perHour}</td></tr>`).join("");
     const tr = (w.tropo || {}).best;
     const trHours = (w.tropo || {}).hours || [];
     const trStrip = trHours.length ? `<div style="display:flex;gap:1px;margin-top:2px">${trHours.map((x) => `<span title="${local(x.t + "Z")}: ${esc(x.state)} (${num(x.gradient)} N/km)" style="width:8px;height:12px;background:${x.state === "ducting" ? "var(--ok)" : x.state === "super-refractive" ? "color-mix(in srgb, var(--ok) 50%, transparent)" : "color-mix(in srgb, var(--idle) 25%, transparent)"}"></span>`).join("")}</div>` : "";
-    return `<h3>Weather here <span class="age">${age(sw.sources.weather, nowSec)} · grid ${num((w.grid || {}).lat, 2)}, ${num((w.grid || {}).lon, 2)} at ${num(w.elevation_m)} m</span></h3>
+    return `<h3>Weather here <span class="age">${age(sw.sources.weather, nowSec)} · grid ${num((w.grid || {}).lat, 2)}, ${num((w.grid || {}).lon, 2)} at ${w.elevation_m == null ? "—" : units.tall(w.elevation_m)}</span></h3>
       ${tiles}${hints}
       <div class="cols" style="margin-top:6px">
         <div><div class="age">Temperature, next 24 h (°C)</div>${line(hrs.map((h) => [h.t, h.temp_c]), "Temperature, next 24 hours", {zero: true})}
@@ -528,7 +530,7 @@
     const w = where;
     if (!w) return;
     const loc = w.location;
-    $("hw-pos").textContent = loc ? `${loc.lat.toFixed(4)}, ${loc.lon.toFixed(4)} (${sdrboxPlace.locator(loc.lat, loc.lon)})${w.alt !== null && w.alt !== undefined ? `, ${w.alt} m` : ""}` : "not set (example point)";
+    $("hw-pos").textContent = loc ? `${loc.lat.toFixed(4)}, ${loc.lon.toFixed(4)} (${sdrboxPlace.locator(loc.lat, loc.lon)})${w.alt !== null && w.alt !== undefined ? `, ${units.miles ? units.tall(w.alt) : `${w.alt} m`}` : ""}` : "not set (example point)";
     $("hw-pos-src").textContent = w.source === "dashboard" ? "· set here" : w.source ? "· from the stations file" : "";
     $("hw-forget").hidden = w.source !== "dashboard";
     $("hw-save").disabled = !w.editable;
@@ -553,6 +555,12 @@
     const ll = sdrboxPlace.centre($("hw-loc").value);
     if (ll) { $("hw-lat").value = ll[0]; $("hw-lon").value = ll[1]; }
   });
+  // The square of what stands in the two fields; saved is the exact position.
+  function drawSquare() {
+    const [lat, lon] = ["hw-lat", "hw-lon"].map((id) => parseFloat($(id).value.replace(",", ".")));
+    $("hw-loc").value = Math.abs(lat) <= 90 && Math.abs(lon) <= 180 ? sdrboxPlace.locator(lat, lon) : "";
+  }
+  for (const id of ["hw-lat", "hw-lon"]) $(id).addEventListener("input", drawSquare);
   let positionRequest = 0;
   $("hw-form").addEventListener("input", () => { positionRequest++; });
   $("hw-gps").addEventListener("click", async () => {
@@ -565,7 +573,7 @@
       $("hw-lat").value = coords.latitude.toFixed(5);
       $("hw-lon").value = coords.longitude.toFixed(5);
       $("hw-alt").value = Number.isFinite(coords.altitude) ? Math.round(coords.altitude) : "";
-      $("hw-loc").value = "";
+      drawSquare();
       say("Check the browser position before saving.");
     } catch (e) {
       if (request === positionRequest) say(e.message + " You can enter coordinates or a grid locator here.", "err");

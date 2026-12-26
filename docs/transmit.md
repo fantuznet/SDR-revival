@@ -216,7 +216,8 @@ and whatever is on air.
   not exact enough for WSPR or FT8 periods.
 - **Checked every time.** Before each transmission sdrbox checks the whole
   request again: the TX switch, the token, the callsign, the band and licence
-  limits, the GPS, the gain and the radio. If one says no, the beacon ends.
+  limits, the GPS, the [calling and emergency frequencies](#calling-and-emergency-frequencies),
+  the gain and the radio. If one says no, the beacon ends.
 - **Receivers go first.** A recording or a [scheduled run](maintenance.md#schedules-on-a-box-left-alone) that
   the TX guard would pause is not interrupted, and neither is another
   transmission. That turn is left out, not made up. Other receivers near the
@@ -241,6 +242,31 @@ and whatever is on air.
   it again.
 
 It was tested with simulated radios and stand-ins, not yet on the air.
+
+### Calling and emergency frequencies
+
+A beacon would block a frequency on which others call or need help. So sdrbox
+refuses one whose signal touches a calling or an emergency frequency of
+amateur radio in the country the box is in, such as 145.500 MHz, and near a
+border also in the country on the other side. The message names the frequency.
+
+- It looks when you press **Arm** and again before each transmission. If the box
+  has moved or the list has changed, the beacon ends.
+- The width of the signal counts: 12.5 kHz for APRS, 1 kHz for CW. So does the
+  radio's own carrier (LO), which leaks 100 kHz below the signal.
+- The list comes from `sdrdsp tx-bands`. If sdrdsp is too old to give one, or it
+  is damaged, every beacon is refused until you update sdrdsp.
+- **A single transmission by hand** may use a calling frequency: that is what it is
+  for. On an emergency frequency the armed card shows a warning. Listen first,
+  and send nothing while emergency traffic is on it.
+- Distress frequencies of other services, such as 121.500 MHz or marine channel
+  16, are outside the amateur bands. Every transmission there is refused.
+
+[countries.md](countries.md#calling-and-emergency-frequencies) says where the
+list comes from. `sdrdsp country` shows it.
+
+`sdrdsp tx-test` on the command line sends once and gives no such warning. Do
+not start it from a timer or a script.
 
 ### While nobody is at the station
 
@@ -275,7 +301,8 @@ Where to send: the
 keeps 144.400 to 144.490 MHz and 432.400 to 432.490 MHz for beacons only, and
 wants no unattended station in the all-mode part of 2 m. Agree on a frequency
 with the coordinator of your national society (in Switzerland the USKA) before
-you use one of these. sdrbox checks the licence limits, not the band plan.
+you use one of these. sdrbox checks the licence limits and keeps beacons off
+calling and emergency frequencies. It does not check the rest of the band plan.
 
 ## The TX guard and the radio
 

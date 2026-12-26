@@ -226,24 +226,48 @@ def extract(
     n = 1 << max(9, math.ceil(math.log2(rate / 16)))
     m = min(n, 8 * round(out_hz / 8 * n / rate))
     out_rate = rate * m / n
-    f_bins = np.abs(np.fft.fftfreq(m, 1 / out_rate))
-    stop = min(stop_hz, out_rate / 2)
-    fall = np.clip((stop - f_bins) / (stop - min(keep_hz, 0.7 * stop)), 0, 1)
-    mask = (np.sin(np.pi / 2 * fall) ** 2 * (m / n)).astype(np.float32)
     shifts = [round(offset * n / rate) for offset in offsets]
+    stop = min(stop_hz, out_rate / 2)
+    keep = min(keep_hz, 0.7 * stop)
+    out = np.zeros((len(shifts), blocks(count, n) * (3 * m // 4)), np.complex64)
+    done = 0
+    for y in cuts(f, start, count, datatype, rate, shifts, (n, m), (keep, stop), constant):
+        out[:, done : done + y.shape[1]] = y
+        done += y.shape[1]
+    length = min(out.shape[1], int(count * m / n))
+    return out[:, :length], out_rate, [k * rate / n for k in shifts]
+
+
+def blocks(count: int, n: int) -> int:
+    return math.ceil(count / (n - n // 4))
+
+
+def cuts(f, start, count, datatype, rate, shifts, sizes, edges, constant=0):
+    """The channels in pieces, one after the other: arrays of channel x samples.
+
+    `shifts` are the centres in FFT bins, `sizes` the FFT lengths before and
+    after (their ratio is the decimation, both multiples of 8), `edges` where
+    the filter begins to fall and where it reaches zero, in Hz beside the
+    centre. The last piece runs over the end with silence.
+    """
+    n, m = sizes
+    keep_hz, stop = edges
+    f_bins = np.abs(np.fft.fftfreq(m, n / rate / m))
+    fall = np.clip((stop - f_bins) / (stop - keep_hz), 0, 1)
+    mask = (np.sin(np.pi / 2 * fall) ** 2 * (m / n)).astype(np.float32)
     bins = np.fft.ifftshift(np.arange(m) - m // 2)
     picks = [(bins + k) % n for k in shifts]
     edge, hop = n // 8, n - n // 4
-    blocks = math.ceil(count / hop)
+    total = blocks(count, n)
     keep = 3 * m // 4
-    out = np.zeros((len(shifts), blocks * keep), np.complex64)
     # Several blocks at once give the FFT's threads something to share.
-    stack = min(blocks, max(1, MAX_STACK // n))
+    stack = min(total, max(1, MAX_STACK // n))
     x = np.zeros((stack, n), np.complex64)
     f.seek(start)
     left = count
-    for first in range(0, blocks, stack):
-        used = min(stack, blocks - first)
+    for first in range(0, total, stack):
+        used = min(stack, total - first)
+        out = np.empty((len(shifts), used * keep), np.complex64)
         for i in range(used):
             # Row i covers samples b * hop - edge onwards; the first edge is silence.
             b = first + i
@@ -259,6 +283,5 @@ def extract(
         for c, (k, pick) in enumerate(zip(shifts, picks, strict=True)):
             turn = np.exp(-2j * np.pi * (k * at % n) / n).astype(np.complex64)
             y = fastfft.ifft(whole[:, pick] * mask)[:, m // 8 : m // 8 + keep]
-            out[c, first * keep : (first + used) * keep] = (y * turn[:, None]).ravel()
-    length = min(out.shape[1], int(count * m / n))
-    return out[:, :length], out_rate, [k * rate / n for k in shifts]
+            out[c] = (y * turn[:, None]).ravel()
+        yield out

@@ -1092,8 +1092,7 @@ def add_parser(sub) -> None:
         description=__doc__,
         formatter_class=__import__("argparse").RawDescriptionHelpFormatter,
     )
-    p.add_argument("--lat", type=float, help="latitude (default: station location)")
-    p.add_argument("--lon", type=float, help="longitude (default: station location)")
+    site.add_arguments(p)
     p.add_argument("--cache", help=f"cache folder (default {DEFAULT_CACHE} or $SDRDSP_SPACEWX)")
     p.add_argument("--offline", action="store_true", help="use the cache only, fetch nothing")
     p.add_argument("--force", action="store_true", help="fetch every source now")

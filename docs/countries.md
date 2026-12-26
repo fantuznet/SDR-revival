@@ -3,7 +3,8 @@
 Amateur radio rules change at the border. sdrdsp has them for 14 countries
 as data, knows from the box's position which country it is in, and lets it
 transmit only what is allowed there. The **Ham radio** page shows them under
-**Rules where you stand**.
+**Rules where you stand**, with the
+[calling and emergency frequencies](#calling-and-emergency-frequencies).
 
 | Country | Licences | Visitors |
 | --- | --- | --- |
@@ -29,8 +30,29 @@ regulator's pages are what count.
 python3 -m sdrdsp country                 # here, and what changes across the next border
 python3 -m sdrdsp country FR              # everything known about France, with its sources
 python3 -m sdrdsp country --lat 45.81 --lon 9.09     # the rules in Como
+python3 -m sdrdsp country --locator JN45nt           # the same, by locator
+python3 -m sdrdsp country --units miles              # the way to the border in miles
 python3 -m sdrdsp country --licence CH-HB3 --json
 ```
+
+The panel and the command name the locator of the position too:
+"Switzerland, JN36be". Distances are in km or miles, as
+[the dashboard](dashboard.md#kilometres-or-miles) shows them.
+
+## Power: PEP, ERP and EIRP
+
+Regulators count power in three ways:
+
+- **PEP** is what the transmitter gives. The antenna does not matter.
+- **ERP** is what leaves the antenna, compared with a dipole.
+- **EIRP** is the same compared with an antenna that sends evenly in all
+  directions. 1 W ERP is 1.64 W EIRP.
+
+Where one country says ERP and the other EIRP, the panel shows the
+regulator's own value first and the converted one after it:
+`1 W ERP (1.64 W EIRP)` next to `1 W EIRP`. "Less power there" is worked out
+the same way. PEP is never converted, because that needs the gain of your
+antenna.
 
 ## At home and abroad
 
@@ -174,6 +196,33 @@ date somewhere on Earth. This touches only ranges with a date in the file; for
 all others the clock does not matter. A clock that a time source has set wrong
 cannot be noticed.
 
+## Calling and emergency frequencies
+
+`sdrdsp country` and the panel list them for the country the box is in, and
+what the compared country has besides. There are three kinds:
+
+| Kind | What it is | Transmitting |
+| --- | --- | --- |
+| `calling` | Amateur calling frequencies and centres of activity, from 160 m to 23 cm | By hand: yes. A beacon: refused |
+| `emergency` | Amateur frequencies that the IARU or a national society names for emergency traffic | By hand: with a warning on the Transmit page. A beacon: refused |
+| `distress` | Other services: aircraft, ships, rescue radio, CB channel 9 | Never. They lie outside the amateur bands, so every transmission is refused |
+
+[A beacon keeps off them](transmit.md#calling-and-emergency-frequencies) in the
+country the box is in, near a border also in those of the other side. In the
+panel a click on a frequency opens the RF map there. It tunes no radio.
+
+- **Each country has those of its ITU region** and its own. A country without
+  a file has those of the region alone.
+- **An emergency frequency is not reserved.** It is a place to listen first and
+  to keep free while somebody has emergency traffic there.
+- **Do not count on them for help.** If a telephone works, call the emergency
+  number: 112 in Europe, 911 in the USA.
+- **Listening** to the other services is not allowed everywhere. The list says
+  so only where the [receive notes](regions.md) of the country do (CH, GB, US).
+- APRS channels, repeaters, and centres for pictures and moonbounce are not in
+  the list. FT8 frequencies are there for Region 3 only, whose band plan is the
+  only one of the three that names them.
+
 ## Which licence
 
 The transmit band file names it, see [transmit.md](transmit.md#limits). For a
@@ -236,6 +285,34 @@ power = {A = "100 W PEP"}       # PEP, ERP or EIRP, one entry per class
 # from = 2027-07-01             # that follows it the first one
 ```
 
+Calling and emergency frequencies are optional. Those of the ITU region are
+there without them:
+
+```toml
+[[source]]
+id = "plan"                     # a name for [[channel]] to point to
+title = "Band plan of the national society"
+url = "https://www.example.org/bandplan"
+
+[[channel]]
+freq = ["145.5M", "433.5M"]     # one text or a list
+name = "FM calling"
+mode = "fm"                     # cw, ssb, am, fm, dv (digital voice), data or any
+kind = "calling"                # calling, emergency or distress
+source = "plan"                 # needed: no frequency without a source
+```
+
+- `calling` and `emergency` must lie in a `[[band]]` of the file, `distress`
+  outside the amateur bands. A frequency can be there once for each kind.
+- The mode sets how much room the channel takes on each side: 250 Hz for `cw`,
+  2.7 kHz for `ssb`, 3 kHz for `am` and `data`, 6.25 kHz for `fm` and `dv`, 5 kHz
+  for `any`. A beacon must stay outside.
+- `listening = "..."` at the top of the file is one sentence on which of the
+  `distress` ones may be listened to.
+
+A file with a mistake is refused as a whole, and `sdrdsp country NL` says what
+is wrong with it.
+
 Such a file speaks for one country, is held to the amateur bands of the ITU
 region that country lies in, and can never replace a country that comes with
 sdrdsp. A file you wrote for a country that comes along now is left aside: the
@@ -258,6 +335,14 @@ two.
   26 December 2026, as extracted text. The files say in their head what was
   left out and why, and where a text could not be read the narrower limit
   stands. [What is still open](#what-is-still-open) lists the weak points.
+- **Calling and emergency frequencies:** the band plans of the three IARU
+  regions, the IARU Region 1 list of emergency frequencies by country, the
+  national societies' band plans, and for the other services the Radio
+  Regulations and the regulators' pages. Read on 26 December 2026, as extracted
+  text; each frequency names its source. Band plans change, so check yours
+  before you rely on one. Left out because no official source could be read: the
+  mountain rescue channel in France, amateur emergency frequencies in Italy, and
+  CB channel 9 outside Great Britain and the USA.
 - **Borders:** [OpenStreetMap](https://www.openstreetmap.org/copyright)
   contributors (ODbL) for Western and Central Europe, the Azores and Madeira, and
   [country-coder](https://github.com/rapideditor/country-coder) (ISC) for the

@@ -367,20 +367,22 @@ def _rates(st: Station, driver: str, dtype: DeviceType, warnings: list[str]) -> 
     """dtype with the station's `rate:` as its widest view.
 
     On an Airspy 3M or 6M also says it is a Mini, which cannot be told from an
-    R2 while another program holds it.
+    R2 while another program holds it. `one_rate: true` gives every band that
+    widest view: OpenWebRX+ loses an Airspy for 6 seconds at each change of
+    rate (issue 115, docs/airspy-report.md).
     """
-    if not st.rate:
-        return dtype
     known = dtype.rates
     if driver == "airspy" and st.rate in AIRSPY_MINI_RATES:
         known = AIRSPY_MINI_RATES
-    rates = tuple(r for r in known if r <= st.rate)
+    rates = tuple(r for r in known if not st.rate or r <= st.rate)
     if not rates:
         rates = known[:1]
         warnings.append(
             f"{st.name}: rate {format_hz(st.rate)} is below what OpenWebRX+ can use here, "
             f"taking {format_hz(rates[0])}"
         )
+    if _truthy(st.extra.get("one_rate")):
+        rates = rates[-1:]
     return replace(dtype, rates=rates)
 
 

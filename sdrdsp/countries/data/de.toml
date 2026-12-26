@@ -71,6 +71,38 @@ url = "https://docdb.cept.org/download/4413"
 date = 2024-02-16
 reuse = "public CEPT document, facts only"
 
+[[source]]
+id = "iaru-emergency"
+about = "emergency frequencies by country"
+title = "IARU Region 1, Emergency communications frequencies"
+url = "https://www.iaru-r1.org/index.php/emergency-communications/emergency-communications-frequencies"
+date = 2026-06-05
+reuse = "facts only, own words"
+
+[[source]]
+id = "darc-emergency"
+about = "emergency frequencies"
+title = "DARC, Notfunk-Frequenzen IARU Region 1"
+url = "https://www.darc.de/fileadmin/filemounts/distrikte/i/Notfunk/Notfunkfrequenzen.pdf"
+date = 2022-09-13
+reuse = "facts only, own words"
+
+[[source]]
+id = "darc-2m"
+about = "digital calling frequencies on 2 m"
+title = "DARC, 2 m band plan of August 2017"
+url = "https://www.darc.de/fileadmin/filemounts/distrikte/h/ortsverbaende/02/Nuetzliches/Bandplan_2_m_August_2017.pdf"
+date = 2017-08-13
+reuse = "facts only, own words"
+
+[[source]]
+id = "darc-70cm"
+about = "digital calling frequencies on 70 cm"
+title = "DARC, 70 cm band plan of May 2025"
+url = "https://www.darc.de/fileadmin/filemounts/referate/vus/bandplaene/UHF_Bandplan_70_cm_Mai_2025.pdf"
+date = 2025-05-07
+reuse = "facts only, own words"
+
 [[licence]]
 id = "A"
 name = "Class A, and the old classes 1 and 2"
@@ -403,3 +435,39 @@ low = "248G"
 high = "250G"
 status = "primary"
 power = {A = "75 W PEP", E = "5 W PEP"}
+
+# Calling and emergency frequencies of this country. Those of all of its ITU region are in ../itu.toml.
+[[channel]]
+freq = "3643k"
+name = "National emergency traffic"
+mode = "any"
+kind = "emergency"
+source = "iaru-emergency"
+
+[[channel]]
+freq = "144.26M"
+name = "National emergency traffic"
+mode = "ssb"
+kind = "emergency"
+source = "darc-emergency"
+
+[[channel]]
+freq = ["145.5M", "433.5M"]
+name = "National emergency traffic"
+mode = "fm"
+kind = "emergency"
+source = "darc-emergency"
+
+[[channel]]
+freq = ["144.138M", "144.17M", "144.37M"]
+name = "Digital calling"
+mode = "data"
+kind = "calling"
+source = "darc-2m"
+
+[[channel]]
+freq = ["432.088M", "432.37M"]
+name = "Digital calling"
+mode = "data"
+kind = "calling"
+source = "darc-70cm"

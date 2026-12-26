@@ -38,7 +38,7 @@ REQUEST_UNIT = Path("/usr/lib/systemd/system/sdrbox-find-radios.path")
 SETUP_S = 120.0  # one setup at a time; it looks for radios again, which takes a while
 
 # What a stations file says about the place, not about radios.
-KEEP = ("location", "regions", "licence")
+KEEP = ("location", "regions", "licence", "units")
 
 NOTHING = (
     "No radio answered. Check the cable and the power (several radios need a powered "

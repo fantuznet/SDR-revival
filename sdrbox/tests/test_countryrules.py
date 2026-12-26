@@ -54,6 +54,21 @@ def test_here_and_across_the_border():
     assert "JP" in c.get("/api/rules?to=JP").json()["error"]
 
 
+def test_calling_and_emergency_frequencies_here_and_there():
+    _, _, c = panel()
+    rules = c.get("/api/rules?to=US").json()["rules"]
+    here = rules["channels"]
+    assert here["name"] == "Switzerland" and here["listening"]
+    kinds = {r["kind"] for r in here["rows"]}
+    assert kinds == {"calling", "emergency", "distress"}
+    assert any(r["freq"] == 161_300_000 for r in here["rows"])
+    france = rules["across"][0]["channels"]
+    assert france["country"] == "FR" and any(r["freq"] == 145_450_000 for r in france["rows"])
+    us = rules["to"]["channels"]
+    assert any(r["freq"] == 146_520_000 and r["kind"] == "calling" for r in us["rows"])
+    assert all(us["sources"][r["source"]]["url"].startswith("https://") for r in us["rows"])
+
+
 def test_a_box_that_moved_says_so(tmp_path, monkeypatch):
     monkeypatch.setenv("SDRBOX_LOCATION_FILE", str(tmp_path / "location.yaml"))
     como = {"lat": 45.8081, "lon": 9.0852, "alt": 200.0, "time": time.time()}

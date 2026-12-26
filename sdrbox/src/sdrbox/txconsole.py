@@ -18,7 +18,8 @@ gain, length); sdrbox checks the power limits below and asks `sdrdsp tx-test
 --check` whether the signal and the LO sit inside one band of the TX
 allowlist (config/tx-bands.toml or /etc/sdrdsp/tx-bands.toml). Fire, within
 `arm_seconds`, needs the callsign typed again. A request armed with a `beacon`
-is then repeated instead of sent once (txbeacon.py). In between, Preview runs
+is then repeated instead of sent once (txbeacon.py); it is refused on calling and
+emergency frequencies, on which a single transmission only warns. In between, Preview runs
 `sdrdsp tx-test --preview`: the same samples into a meter, no radio. The TX
 guard then pauses the
 receive stations near the frequency and the radio's own station, sdrbox
@@ -118,7 +119,7 @@ TX_CONTROL_ERROR_BYTES = 4 * 1024
 TX_BANDS_TIMEOUT = 30.0
 TX_CHECK_TIMEOUT = 60.0
 LISTEN_TIMEOUT = 20.0  # opening the radio and one second of listening
-CHANNEL = {"cw": 1_000, "aprs": 12_500}  # Hz a beacon's mode needs free
+CHANNEL = {"cw": 1_000, "aprs": 12_500, "nbfm": 12_500}  # Hz a mode needs free
 TX_CONTROL_JOBS = 2
 
 # Stand-in for sdrdsp under --simulate: says what it would do, sends nothing.
@@ -296,6 +297,7 @@ class Armed:
     expires: float
     preview: dict | None = None  # asked for once, then kept with the request
     beacon: txbeacon.Plan | None = None  # repeat it instead of sending it once
+    warning: str | None = None  # it falls on an emergency frequency
     place: tuple[float, float] | None = None  # whose country's rules it was checked with
     gps: tuple | None = None  # gpsplace.stamp() at that time
 
@@ -475,6 +477,7 @@ class TxConsole:
         self._bands_shape: dict | None = None
         self._bands_licence: str | None = None
         self._bands_rules: dict | None = None
+        self._channels: list[dict] | None = None  # None: sdrdsp did not name them
         self._bands_asked: Any = None  # the position and the GPS files the answer is for
         self._gps: dict | None = None  # what sdrdsp says about the last fix
         self._bands_busy = False  # no answer because other queries were running
@@ -638,7 +641,7 @@ class TxConsole:
             place = self._place()
         except location.LocationError as exc:
             self._bands = self._bands_file = self._bands_shape = self._bands_licence = None
-            self._bands_rules = self._gps = None
+            self._bands_rules = self._channels = self._gps = None
             self._bands_asked = exc
             self._bands_error = f"cannot tell which country the station is in: {exc}"
             return []
@@ -682,6 +685,7 @@ class TxConsole:
             lic = data.get("licence")
             self._bands_licence = lic if isinstance(lic, str) else None
             self._bands_rules = _rules(data)
+            self._channels = txbeacon.parse_channels(data.get("channels"))
             self._bands_at = time.monotonic()
             self._bands_error = None
             self._bands_busy = False
@@ -701,7 +705,7 @@ class TxConsole:
 
     def _forget_bands(self, gps: dict | None) -> None:
         self._bands = self._bands_file = self._bands_shape = self._bands_licence = None
-        self._bands_rules = self._bands_error = None
+        self._bands_rules = self._channels = self._bands_error = None
         self._bands_busy = False
         self._gps = gps
 
@@ -936,7 +940,7 @@ class TxConsole:
             place, gps = self._place(), gpsplace.stamp()
             request, argv, r = self._validate(body)
             plan = self._check(argv)
-            repeat = first = None
+            repeat = first = warning = None
             if body.get("beacon") is not None:
                 seconds = float(plan.get("seconds") or self.conf.max_seconds)
                 try:
@@ -947,11 +951,14 @@ class TxConsole:
                     request["on_air"] = plan.get("on_air") or request["callsign"]
                 except txbeacon.Refused as exc:
                     raise ConsoleError(str(exc), exc.status) from None
+                self._keep_clear(request, plan)
                 first = self._beacon(request, repeat).view()
                 if repeat.listen and self._ears_free(repeat.listen, request, plan):
                     # Now rather than at the first turn. A busy channel is no reason to refuse.
                     with contextlib.suppress(ChannelBusy):
                         self._listen(repeat.listen, request, failed=422)
+            else:
+                warning = self._emergency(request, plan)
         except (ConsoleError, location.LocationError) as exc:
             self._audit_refusal("refused", client, body, str(exc))
             if isinstance(exc, ConsoleError):
@@ -967,10 +974,11 @@ class TxConsole:
             client=client,
             expires=self.clock() + self.conf.arm_seconds,
             beacon=repeat,
+            warning=warning,
             place=place,
             gps=gps,
         )
-        asked = {"every": repeat.every} if repeat else {}
+        asked = {"every": repeat.every} if repeat else {"warning": warning} if warning else {}
         self.audit("armed", client=client, arm_id=armed.id, **request, **asked, plan=plan)
         with self._lock:
             self._expire()
@@ -984,6 +992,7 @@ class TxConsole:
             "request": request,
             "will_pause": pause,
             "beacon": first,
+            "warning": warning,
         }
 
     @staticmethod
@@ -995,6 +1004,34 @@ class TxConsole:
                 "stay with the beacon, or run it at home",
                 403,
             )
+
+    def _on_channel(self, request: dict, plan: dict, *kinds: str) -> str | None:
+        width = max(CHANNEL.get(request["mode"], 0), plan.get("occupied_bw") or 0)
+        return txbeacon.on_channel(
+            self._channels or [], kinds, request["freq"], width, plan.get("lo")
+        )
+
+    def _keep_clear(self, request: dict, plan: dict) -> None:
+        """A beacon keeps off the calling and emergency frequencies of the place.
+        Called right after _validate(), which has asked sdrdsp for them."""
+        if self._channels is None:
+            raise ConsoleError(
+                "sdrdsp does not name the calling and emergency frequencies here, and a beacon "
+                "must keep off them: update sdrdsp",
+                422,
+            )
+        if met := self._on_channel(request, plan, "emergency", "calling"):
+            raise ConsoleError(f"{met}. A beacon keeps off it: choose another frequency", 422)
+
+    def _emergency(self, request: dict, plan: dict) -> str | None:
+        """What to tell a person who sends once on an emergency frequency."""
+        if self._channels is None:
+            return (
+                "sdrdsp does not name the emergency frequencies here: check it yourself, and "
+                "update sdrdsp"
+            )
+        met = self._on_channel(request, plan, "emergency")
+        return met and f"{met}. Listen first, and send nothing while emergency traffic is on it"
 
     def preview(self, body: Any) -> dict:
         """What the armed request would send, measured on its samples. Opens no radio."""
@@ -1215,6 +1252,7 @@ class TxConsole:
                 f"the callsign is now {request['callsign']}, which nobody confirmed", 403
             )
         plan = self._check(argv)
+        self._keep_clear(request, plan)
         if beacon.plan.unattended:
             try:
                 self._unattended_at_home(plan)
@@ -1685,6 +1723,7 @@ class TxConsole:
                     "request": armed.request,
                     "plan": armed.plan,
                     "beacon": self._armed_beacon(armed),
+                    "warning": armed.warning,
                     "will_pause": self._will_pause(
                         armed.request["freq"], armed.device, plan_span(armed.plan)
                     ),

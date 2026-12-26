@@ -212,6 +212,148 @@ def test_the_amplifier_stays_off(tmp_path, monkeypatch, sdrdsp_env):  # noqa: F8
         b.ask({**GOOD, "amp": True})
 
 
+# -- calling and emergency frequencies -------------------------------------------
+
+
+@pytest.mark.parametrize("who", [{}, {"present": False, "unattended": True}])
+@pytest.mark.parametrize(
+    "freq,mode,why",
+    [
+        ("432.2M", "cw", r"432\.2 MHz is a calling frequency in Switzerland \(SSB centre"),
+        ("432.0505M", "cw", r"432\.05 MHz is a calling"),  # half of it on the CW centre
+        ("432.298M", "cw", r"LO\) at 432\.198 MHz .* 432\.2 MHz is a calling"),
+        ("145.5M", "cw", r"145\.5 MHz is an emergency"),  # and a calling one
+        ("145.51M", "aprs", r"145\.5 MHz is an emerg"),  # beside it, too near for FM
+        ("433.45M", "aprs", r"433\.45 MHz is a calling"),
+        ("1297.5M", "cw", r"1297\.5 MHz is a calling"),
+    ],
+)
+def test_a_beacon_keeps_off_calling_and_emergency_frequencies(box, freq, mode, why, who):
+    b = box({"unattended": NOTICE})
+    with pytest.raises(txconsole.ConsoleError, match=why) as exc:
+        b.ask({**GOOD, "freq": freq, "mode": mode}, **who)
+    assert exc.value.status == 422 and not b.c.armed and b.c.beacon is None
+    assert "keeps off" in b.events("refused")[0]["reason"]
+
+
+def test_an_emergency_frequency_of_the_country_alone(box):
+    # 145.450 MHz is one in France and none in Switzerland.
+    quiet = {**GOOD, "freq": "145.45M"}
+    assert box().ask(quiet)["on"]
+    raw = {**RAW, "location": {"lat": 46.194, "lon": 6.235}}  # Annemasse
+    b = box(raw=raw)
+    with pytest.raises(
+        txconsole.ConsoleError, match=r"145\.45 MHz is an emergency frequency in Fra"
+    ):
+        b.ask(quiet)
+
+
+@pytest.mark.parametrize(
+    "freq,mode", [("144.8M", "aprs"), ("145.4875M", "aprs"), ("144.41M", "cw")]
+)
+def test_a_beacon_may_use_the_rest(box, freq, mode):
+    """APRS on its own channel, the FM channel next to the calling one, a beacon segment."""
+    assert box().ask({**GOOD, "freq": freq, "mode": mode})["on"]
+
+
+def altered(b, change):
+    """sdrdsp tx-bands with another list of channels from now on."""
+    real = b.c._control
+
+    def control(argv, *rest):
+        res = real(argv, *rest)
+        if argv[-1] != "tx-bands":
+            return res
+        data = json.loads(res.stdout)
+        change(data)
+        return txconsole.ProcessOutput(0, json.dumps(data), "")
+
+    b.c._control = control
+
+
+def test_a_frequency_that_becomes_a_calling_one_ends_the_beacon(box):
+    b = box()
+    b.ask()
+    b.step(at("12:10"))
+    b.finish()
+    row = {"freq": 432_500_000, "low": 432_493_750, "high": 432_506_250, "name": "New channel",
+           "mode": "fm", "kind": "emergency", "country": "Switzerland"}  # fmt: skip
+    altered(b, lambda data: data["channels"].append(row))
+    b.step(at("12:20"))
+    st = b.c.state()["beacon"]
+    assert len(b.procs) == 1 and not st["on"] and st["sent"] == 1
+    assert "432.5 MHz is an emergency frequency in Switzerland (New channel)" in st["ended_why"]
+    assert [r.status for check in b.m.health_checks for r in check()] == ["WARN"]
+
+
+GOOD_ROW = {"freq": 145_500_000, "low": 145_493_750, "high": 145_506_250, "name": "FM calling",
+            "mode": "fm", "kind": "calling", "country": "Switzerland"}  # fmt: skip
+
+
+@pytest.mark.parametrize(
+    "channels",
+    [
+        None,  # an older sdrdsp says nothing
+        [],
+        {},
+        "145.5M",
+        [GOOD_ROW, None],
+        [{**GOOD_ROW, "freq": "145.5M"}],
+        [{**GOOD_ROW, "freq": True}],
+        [{**GOOD_ROW, "low": 145_600_000}],
+        [{**GOOD_ROW, "high": 145_400_000}],
+        [{**GOOD_ROW, "kind": "chat"}],
+        [{**GOOD_ROW, "kind": ["calling"]}],
+        [{**GOOD_ROW, "name": ""}],
+        [{**GOOD_ROW, "name": "x" * 1000}],
+        [{**GOOD_ROW, "country": None}],
+        [GOOD_ROW] * (txbeacon.CHANNELS_MAX + 1),
+    ],
+)
+def test_without_a_sound_list_no_beacon(box, channels):
+    def change(data):
+        data.pop("channels") if channels is None else data.update(channels=channels)
+
+    b = box({"unattended": NOTICE})
+    running = b.ask()
+    assert running["on"]
+    altered(b, change)
+    b.step(at("12:10"))  # before a firing
+    assert not b.procs and "update sdrdsp" in b.c.state()["beacon"]["ended_why"]
+    for who in ({}, {"present": False, "unattended": True}):  # and when arming
+        with pytest.raises(txconsole.ConsoleError, match="update sdrdsp"):
+            b.ask(**who)
+    # A person at the radio may still send once, and is told what cannot be checked.
+    armed = b.c.arm(GOOD, "x")
+    assert armed["beacon"] is None and "check it yourself" in armed["warning"]
+
+
+def test_a_person_may_call_on_a_calling_frequency(box):
+    b = box()
+    assert b.c.arm({**GOOD, "freq": "432.2M"}, "x")["warning"] is None
+    assert b.c.state()["armed"]["warning"] is None
+
+
+def test_a_person_is_warned_on_an_emergency_frequency(box):
+    b = box()
+    armed = b.c.arm({**GOOD, "freq": "145.5M", "mode": "nbfm"}, "x")
+    assert "145.5 MHz is an emergency frequency in Switzerland" in armed["warning"]
+    assert b.c.state()["armed"]["warning"] == armed["warning"]
+    assert b.events("armed")[0]["warning"] == armed["warning"]
+    b.c.fire({"arm_id": armed["arm_id"], "confirm": armed["confirm"]}, "x")
+    assert len(b.procs) == 1
+
+
+@pytest.mark.parametrize("freq", ["121.5M", "156.8M", "161.3M", "243M", "406M", "2182k"])
+def test_frequencies_of_other_services_are_refused_to_everybody(box, freq):
+    b = box()
+    with pytest.raises(txconsole.ConsoleError, match="not inside one allowed band") as exc:
+        b.c.arm({**GOOD, "freq": freq}, "x")
+    assert exc.value.status == 422 and not b.c.armed
+    with pytest.raises(txconsole.ConsoleError, match="not inside one allowed band"):
+        b.ask({**GOOD, "freq": freq})
+
+
 # -- a run ---------------------------------------------------------------------
 
 
