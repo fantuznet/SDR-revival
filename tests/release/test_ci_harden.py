@@ -1,5 +1,7 @@
 """The CI hardening: apt retries outages but never real errors (no root, no network)."""
 
+import importlib.util
+import json
 import os
 import shutil
 import subprocess
@@ -337,6 +339,95 @@ class Retry(unittest.TestCase):
             )
             self.assertEqual(bad.returncode, 1)
             self.assertIn("failed 2 times", bad.stderr)
+
+
+class GpsFix(unittest.TestCase):
+    """scripts/ci/gps_fix.py: a run without a position explains itself and is repeated once."""
+
+    ROOF = (41.27485, 1.98770)
+
+    def setUp(self):
+        spec = importlib.util.spec_from_file_location("gps_fix", ROOT / "scripts/ci/gps_fix.py")
+        self.gps_fix = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(self.gps_fix)
+        self.dir = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.dir)
+
+    def check(self, *results):
+        """Run the check with these answers of the receiver, one per run."""
+        runs, lines = [], []
+
+        def fix(meta, workdir):
+            self.assertFalse(workdir.exists())  # nothing of an earlier run counts
+            workdir.mkdir()
+            (workdir / "gnss-sdr.out").write_text(
+                "Current receiver time: 16 s\nLoss of lock in channel 0!\n"
+            )
+            runs.append(meta)
+            return results[len(runs) - 1]
+
+        code = self.gps_fix.check("rec", self.dir / "fix", *self.ROOF, fix=fix, out=lines.append)
+        return code, len(runs), "\n".join(lines)
+
+    @staticmethod
+    def found(lat=41.27483, lon=1.98771, nav=("x.26N",)):
+        position = {"lat": lat, "lon": lon, "fixes": 56, "spread_m": 1.0}
+        return {"ok": True, "position": position, "nav_files": list(nav), "returncode": 0}
+
+    @staticmethod
+    def nothing(returncode=0):
+        why = "satellites tracked but no fix yet: a longer recording may help"
+        return {
+            "ok": False,
+            "position": None,
+            "why": why,
+            "returncode": returncode,
+            "log_tail": ["Stopping GNSS-SDR", "Total GNSS-SDR run time: 9 [seconds]"],
+        }
+
+    def test_a_position_needs_one_run(self):
+        code, runs, text = self.check(self.found())
+        self.assertEqual((code, runs), (0, 1), text)
+        self.assertNotIn("::warning::", text)
+
+    def test_no_position_is_explained_and_tried_once_more(self):
+        code, runs, text = self.check(self.nothing(), self.found())
+        self.assertEqual((code, runs), (0, 2), text)
+        self.assertIn("Stopping GNSS-SDR", text)  # log_tail
+        self.assertIn("Loss of lock in channel 0!", text)  # gnss-sdr.out
+        self.assertNotIn("Current receiver time", text)
+        self.assertIn("::warning::no GPS position in run 1", text)
+        self.assertIn("::warning::GNSS-SDR found the position only in run 2 of 2", text)
+
+    def test_no_position_twice_fails(self):
+        code, runs, text = self.check(self.nothing(), self.nothing())
+        self.assertEqual((code, runs), (1, 2), text)
+        self.assertIn("FAIL: no position in 2 runs", text)
+        self.assertEqual(text.count("Loss of lock in channel 0!"), 2)
+
+    def test_wrong_results_are_not_tried_again(self):
+        for bad in (
+            self.nothing(returncode=-11),
+            self.found(lat=41.2760),
+            self.found(nav=()),
+            {"error": "gnss-sdr took longer than 420 s and was stopped"},
+        ):
+            code, runs, text = self.check(bad, self.found())
+            self.assertEqual((code, runs), (1, 1), text)
+            self.assertIn("FAIL: ", text)
+
+    def test_the_answer_of_sdrdsp_is_read_with_and_without_a_fix(self):
+        out = json.dumps(self.nothing())
+        real = subprocess.run
+        self.addCleanup(setattr, self.gps_fix.subprocess, "run", real)
+        self.gps_fix.subprocess.run = lambda argv, **kw: subprocess.CompletedProcess(argv, 1, out)
+        self.assertFalse(self.gps_fix.run_fix("rec", self.dir / "fix")["ok"])
+        self.gps_fix.subprocess.run = lambda argv, **kw: subprocess.CompletedProcess(argv, 1, "")
+        with self.assertRaisesRegex(SystemExit, "FAIL: sdrdsp gps fix ended with status 1"):
+            self.gps_fix.run_fix("rec", self.dir / "fix")
+
+    def test_the_whole_recording_is_used(self):
+        self.assertIn("\nSECONDS_USED=100\n", GPS_FIX.read_text(encoding="utf-8"))
 
 
 class Workflows(unittest.TestCase):

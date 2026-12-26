@@ -163,7 +163,13 @@ failures, so every Linux job starts with the
 - **Pinned downloads** use `curl --retry 5 --retry-all-errors` and are still
   checked by SHA-256.
 
-Retries are only for fetching. Tests are never retried (see below).
+Retries are only for fetching. Tests are never retried (see below), with one
+exception that says so in its log: when GNSS-SDR ends well but finds no
+position in the public GPS recording, `scripts/ci/gps_fix.py` prints
+GNSS-SDR's own last lines and runs it once more, with a warning on the job.
+GNSS-SDR is not repeatable from run to run: in one run in five it loses one
+of the only four usable satellites once and starts on it again. A crash, a
+wrong position or a missing navigation file still fails at once.
 
 ### Live data sources
 
