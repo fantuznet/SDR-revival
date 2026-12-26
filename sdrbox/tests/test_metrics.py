@@ -219,7 +219,7 @@ def test_endpoint_status_and_auth(client, tmp_path):
         assert st["metrics"]["usb_errors"] == 0
 
 
-def test_make_extension_options(client):
+def test_make_extension_options(client, monkeypatch):
     import argparse
 
     p = argparse.ArgumentParser()
@@ -230,6 +230,7 @@ def test_make_extension_options(client):
     assert e.kernel_cmd is None
     e = mx.make_extension(p.parse_args(["--kernel-log-cmd", "cat /x"]), m.config, m)
     assert e.kernel_cmd == ["cat", "/x"]
-    e = mx.make_extension(p.parse_args([]), m.config, m)
-    assert e.kernel_cmd == list(mx.KERNEL_CMD)
+    for windows, usual in ((False, list(mx.KERNEL_CMD)), (True, None)):  # Windows has none
+        monkeypatch.setattr(mx.oscompat, "WINDOWS", windows)
+        assert mx.make_extension(p.parse_args([]), m.config, m).kernel_cmd == usual
     assert mx.make_extension(p.parse_args(["--no-metrics"]), m.config, m) is None
