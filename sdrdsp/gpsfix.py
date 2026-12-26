@@ -45,6 +45,7 @@ MOST_MARGIN_KM = 5.0
 SHORE_KM = 5.0  # a fix off the coast still agrees with the country behind it
 MAX_BYTES = 4096
 WATCH_S = 1.0
+LAST_TIME = 253402300799  # the end of the year 9999, the last that can be written out
 BOOT_ID = Path("/proc/sys/kernel/random/boot_id")
 
 
@@ -73,13 +74,15 @@ def km_between(a: tuple[float, float], b: tuple[float, float]) -> float:
     return 2 * math.degrees(math.asin(min(1.0, math.sqrt(h)))) * KM_PER_DEG
 
 
-def _number(value) -> bool:
-    return type(value) in (int, float) and math.isfinite(value)
+def _number(value, most: float = 1e15) -> bool:
+    return type(value) in (int, float) and -most <= value <= most
 
 
 def _fix(raw) -> Fix:
     lat, lon, at, spread = (raw.get(k) for k in ("lat", "lon", "time", "spread_m"))
-    if not (is_finite_position(lat, lon) and _number(at)):
+    if not (_number(lat, 90) and _number(lon, 360) and is_finite_position(lat, lon)) or not (
+        _number(at, LAST_TIME) and at >= 0
+    ):
         raise ValueError("no lat, lon and time in it")
     boot, up = raw.get("boot"), raw.get("up")
     run = (boot, up) if isinstance(boot, str) and _number(up) else ("", 0.0)

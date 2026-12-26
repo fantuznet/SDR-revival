@@ -232,7 +232,11 @@ def test_a_clock_that_jumps_does_not_make_a_fix_old(monkeypatch):
     assert refused() is None  # a week of running later it is old by both
 
 
-@pytest.mark.parametrize("run", [{"boot": 3, "up": 1}, {"boot": "x"}, {"up": "y"}, {"up": None}])
+@pytest.mark.parametrize(
+    "run",
+    [{"boot": 3, "up": 1}, {"boot": "x"}, {"up": "y"}, {"up": None}, {"boot": "x", "up": 10**400},
+     {"spread_m": 10**400}],
+)  # fmt: skip
 def test_without_the_time_since_the_start_the_clock_decides(run):
     stand(GENEVA)
     fix(COMO, **run)
@@ -247,6 +251,9 @@ def test_without_the_time_since_the_start_the_clock_decides(run):
         "", "{", "[]", "null", "{}", '{"lat": 45.8, "lon": 9.0}', '{"lat": "45", "lon": 9, "time": 1}',
         '{"lat": 95, "lon": 9, "time": 1}', '{"lat": NaN, "lon": 9, "time": 1}',
         '{"lat": 45, "lon": 9, "time": true}', '{"lat": 45, "lon": 9, "time": Infinity}',
+        '{"lat": 45.8, "lon": 9, "time": 1e300}', '{"lat": 45.8, "lon": 9, "time": -1e300}',
+        '{"lat": 45.8, "lon": 9, "time": 1' + "0" * 400 + "}",
+        '{"lat": 1' + "0" * 400 + ', "lon": 9, "time": 1}',
         '{"lat": 45, "lon": 9, "time": 1, "x": "' + "y" * gpsfix.MAX_BYTES + '"}',
     ],
 )  # fmt: skip
@@ -330,9 +337,18 @@ def test_a_dismissal_without_a_saved_position():
 
 @pytest.mark.parametrize(
     "text",
-    ["", "{", "[]", "{}", "null", '{"time": 1}', '{"fix": 3, "time": 1, "saved": [1, 2]}'],
+    [
+        "",
+        "{",
+        "[]",
+        "{}",
+        "null",
+        '{"time": 1}',
+        '{"fix": 3, "time": 1, "saved": [1, 2]}',
+        '{"fix": {"lat": 45.8, "lon": 9, "time": 1' + "0" * 400 + '}, "time": 1, "saved": [1, 2]}',
+    ],
 )
-def test_a_dismissal_that_cannot_be_read_dismisses_nothing(text):
+def test_a_dismissal_that_cannot_be_read_dismisses_nothing(text):  # fmt: skip
     stand(GENEVA)
     fix(COMO)
     gpsfix.dismissed_file().write_text(text)
