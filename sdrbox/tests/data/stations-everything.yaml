@@ -63,7 +63,12 @@ tx_console:
   beacon: {hours: 2}
 
 adsb: {merge: true, beast_port: 30005, beast_in: 30004, window: 900}
-netwatch: {radios: [nesdr], bands: [tetra-420], dwell: 10}
+netwatch:
+  radios: [nesdr]
+  bands: [tetra-420]
+  dwell: 10
+  follow: true
+  plans: {31 (small): {206: 438.2125M}}
 tdoa: {nodes: /etc/sdrbox/tdoa-nodes.toml, freq: 227.0M, rate: 2.4M, seconds: 1}
 tdoa_node: {device: nesdr, name: attic, max_seconds: 10, format: ci16}
 direction_finder: {kraken: 192.168.1.30}

@@ -132,25 +132,26 @@ def test_attach_copies_the_database_and_moves_the_journal(tmp_path):
         assert db.execute("SELECT count(*) FROM m").fetchone() == (1,)
 
 
-def test_attach_takes_the_reception_history_along_once(tmp_path):
+@pytest.mark.parametrize("kept", ["reception.db", "networks.db"])
+def test_attach_takes_the_histories_along_once(tmp_path, kept):
     target, conf, proc = disk(tmp_path)
-    for name in ("messages.db", "reception.db"):
+    for name in ("messages.db", kept):
         with sqlite3.connect(tmp_path / name) as db:
             db.execute("CREATE TABLE m (x)")
             db.execute("INSERT INTO m VALUES (1)")
     link, run_dir = tmp_path / "journal", tmp_path / "run-journal"
-    old, new = tmp_path / "messages.db", target / "state" / "pi" / "reception.db"
+    old, new = tmp_path / "messages.db", target / "state" / "pi" / kept
     wear.attach(target, "ext4", recorder(), proc, old, conf, link, run_dir)
-    with sqlite3.connect(tmp_path / "reception.db") as db:
+    with sqlite3.connect(tmp_path / kept) as db:
         db.execute("INSERT INTO m VALUES (2)")
     wear.attach(target, "ext4", recorder(), proc, old, conf, link, run_dir)
     with sqlite3.connect(new) as db:  # the disk's copy wins
         assert db.execute("SELECT count(*) FROM m").fetchone() == (1,)
     # A file that is no database never stops the offload.
     new.unlink()
-    (tmp_path / "reception.db").write_text("not a database")
+    (tmp_path / kept).write_text("not a database")
     notes = wear.attach(target, "ext4", recorder(), proc, old, conf, link, run_dir)
-    assert any("reception.db" in n and "read again" in n for n in notes)
+    assert any(kept in n and "read again" in n for n in notes)
     assert any("decoded messages kept" in n for n in notes)
 
 

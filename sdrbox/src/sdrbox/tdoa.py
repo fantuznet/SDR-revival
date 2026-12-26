@@ -99,6 +99,7 @@ MAX_TDOA_NODES = 64
 MAX_TDOA_REFERENCES = 64
 PLACE_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
 AGENT_WORKERS = 8
+CLOCK_TRIES = 3  # questions to a node before its clock counts as wrong
 AGENT_CONTROL_TIMEOUT = 2.0
 AGENT_FANOUT_DEADLINE = 5.0
 AGENT_CLEANUP_DEADLINE = 3.0
@@ -1324,42 +1325,21 @@ class Hunter:
             token = _token(node)
         except RuntimeError as exc:
             return {"ok": False, "error": str(exc)}
-        timing: dict = {}
-        t0 = self.clock()
-        m0 = time.perf_counter()
-        status, raw = self._node_http(
-            "GET", f"{node['agent']}/api/tdoa-node", node, token, None, 5, timing
-        )
-        # Connecting and TLS take several round trips (and on Windows the
-        # certificate store is read first): they would look like a wrong clock.
-        sent, answered = timing.get("sent", m0), timing.get("answered", time.perf_counter())
-        rtt = answered - sent
-        if status != 200:
-            return {"ok": False, "error": _refusal(status, raw), "agent": node["agent"]}
-        try:
-            st = json.loads(raw)
-        except (TypeError, ValueError):
-            return {"ok": False, "error": "invalid node status JSON", "agent": node["agent"]}
-        if not isinstance(st, dict):
-            return {"ok": False, "error": "invalid node status object", "agent": node["agent"]}
-        node_time = st.get("time")
-        if (
-            isinstance(node_time, bool)
-            or not isinstance(node_time, int | float)
-            or not math.isfinite(node_time)
-        ):
-            return {"ok": False, "error": "invalid node clock value", "agent": node["agent"]}
-        clock = st.get("clock")
-        if clock is None:
-            clock = {}
-        elif not isinstance(clock, dict):
-            return {"ok": False, "error": "invalid node clock status", "agent": node["agent"]}
-        # NTP-style: the node read its clock halfway through the time on the way,
-        # and `took` after the question reached it (0 from an older node).
-        took = st.get("took")
-        if isinstance(took, bool) or not isinstance(took, int | float) or not 0 <= took <= rtt:
-            took = 0.0
-        offset = float(node_time) - (t0 + (sent - m0) + (rtt + took) / 2)
+        best = None
+        for _ in range(CLOCK_TRIES):
+            answer = self._ask_status(node, token)
+            if "error" in answer:
+                # A node that answered a moment ago is there: keep that answer.
+                if best is None:
+                    return {"ok": False, "error": answer["error"], "agent": node["agent"]}
+                break
+            if best is None or answer["rtt"] < best["rtt"]:
+                best = answer
+            # A busy computer can lose time in the middle of a question, which looks
+            # like a wrong clock. The quickest of three answers tells the two apart.
+            if abs(best["offset"]) <= self.hc.max_offset / 2:
+                break
+        st, offset, clock = best["status"], best["offset"], best["clock"]
         problems = []
         if st.get("problem"):
             problems.append(st["problem"])
@@ -1372,12 +1352,53 @@ class Hunter:
         return {
             "ok": not problems,
             "agent": node["agent"],
-            "rtt_ms": round(rtt * 1000, 1),
+            "rtt_ms": round(best["rtt"] * 1000, 1),
             "clock_offset_ms": round(offset * 1000, 1),
             "chrony": clock,
             "radio": st.get("radio"),
             "error": "; ".join(problems) or None,
         }
+
+    def _ask_status(self, node: dict, token: str | None) -> dict:
+        """One question to the agent: its `status`, `clock`, the round trip `rtt` and the
+        `offset` of its clock from this one in seconds, or an `error`."""
+        timing: dict = {}
+        t0 = self.clock()
+        m0 = time.perf_counter()
+        status, raw = self._node_http(
+            "GET", f"{node['agent']}/api/tdoa-node", node, token, None, 5, timing
+        )
+        # Connecting and TLS take several round trips (and on Windows the
+        # certificate store is read first): they would look like a wrong clock.
+        sent, answered = timing.get("sent", m0), timing.get("answered", time.perf_counter())
+        rtt = answered - sent
+        if status != 200:
+            return {"error": _refusal(status, raw)}
+        try:
+            st = json.loads(raw)
+        except (TypeError, ValueError):
+            return {"error": "invalid node status JSON"}
+        if not isinstance(st, dict):
+            return {"error": "invalid node status object"}
+        node_time = st.get("time")
+        if (
+            isinstance(node_time, bool)
+            or not isinstance(node_time, int | float)
+            or not math.isfinite(node_time)
+        ):
+            return {"error": "invalid node clock value"}
+        clock = st.get("clock")
+        if clock is None:
+            clock = {}
+        elif not isinstance(clock, dict):
+            return {"error": "invalid node clock status"}
+        # NTP-style: the node read its clock halfway through the time on the way,
+        # and `took` after the question reached it (0 from an older node).
+        took = st.get("took")
+        if isinstance(took, bool) or not isinstance(took, int | float) or not 0 <= took <= rtt:
+            took = 0.0
+        offset = float(node_time) - (t0 + (sent - m0) + (rtt + took) / 2)
+        return {"status": st, "clock": clock, "rtt": rtt, "offset": offset}
 
     def _fail(self, why: str) -> dict:
         self.last_error = why

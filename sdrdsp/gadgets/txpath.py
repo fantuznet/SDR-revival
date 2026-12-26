@@ -19,6 +19,7 @@ to the radio rate and applies the signed shift from the LO.
 from __future__ import annotations
 
 import sys
+from collections.abc import Callable
 from dataclasses import dataclass
 
 import numpy as np
@@ -26,6 +27,7 @@ import numpy as np
 from .. import gpsfix, morse, sigmf_io, txplan
 from ..bands import TxNotAllowed, load_tx_bands, occupied_span
 from ..countries import MODES
+from ..devices import CLOCK_PPM_HELP
 from ..units import fmt_hz
 from .common import GadgetError
 
@@ -42,6 +44,7 @@ class Plan:
     band: str
     seconds: float
     span: tuple[float, float]
+    still_allowed: Callable[[], object]  # asked again while it is on the air
 
 
 def with_id(iq: np.ndarray, callsign: str, fm: bool, wpm: float = 20.0) -> np.ndarray:
@@ -66,12 +69,15 @@ def plan(
     lo_offset: float = txplan.DEFAULT_LO_OFFSET,
     needs: tuple[str, ...] = MODES,
     bands=None,
+    ppm: float | None = None,
 ) -> Plan:
+    ppm = txplan.tx_ppm() if ppm is None else ppm
     try:
-        lo, band = txplan.plan_offset(freq, bw, lo_offset, TX_RATE, bands, needs)
+        lo, band = txplan.plan_offset(freq, bw, lo_offset, TX_RATE, bands, needs, ppm)
     except (TxNotAllowed, txplan.PlanError) as exc:
         raise GadgetError(f"refused: {exc}") from None
-    return Plan(freq, lo, band.name, seconds, occupied_span(freq, lo, bw))
+    ok = txplan.allowed_now(freq, lo, bw, needs, ppm)
+    return Plan(freq, lo, band.name, seconds, occupied_span(freq, lo, bw), ok)
 
 
 def dry_run(base: str, iq: np.ndarray, p: Plan, what: str) -> str:
@@ -160,7 +166,7 @@ def transmit(args, iq: np.ndarray, p: Plan, began) -> None:  # pragma: no cover 
         else:
             sink.set_gain(0, float(gain))
         tb.connect(tx_baseband(iq, TX_RATE, p.freq - p.lo), sink)
-        with gpsfix.watched(tb.stop, load_tx_bands, began=began) as moved:
+        with gpsfix.watched(tb.stop, p.still_allowed, began=began) as moved:
             if not moved:
                 print(
                     f"transmitting {p.seconds:.1f} s on {fmt_hz(p.freq)} ({p.band})",
@@ -189,8 +195,12 @@ def send(args, iq: np.ndarray, bw: float, fm: bool, what: str, needs=MODES) -> s
     except (TxNotAllowed, txplan.PlanError) as exc:
         raise GadgetError(f"refused: {exc}") from None
     full = with_id(iq, call, fm)
-    p = plan(args.freq_hz, bw, full.size / RATE, needs=needs, bands=bands)
-    if not getattr(args, "tx", None):
+    radio = getattr(args, "tx", None)
+    ppm = getattr(args, "clock_ppm", None)
+    if ppm is None:  # a file is for any radio, so the best of them judges it
+        ppm = txplan.tx_ppm(radio or "bladerf")
+    p = plan(args.freq_hz, bw, full.size / RATE, needs=needs, bands=bands, ppm=ppm)
+    if not radio:
         return dry_run(args.out, full, p, what)
     transmit(args, full, p, began)
     return f"sent {p.seconds:.1f} s on {fmt_hz(p.freq)} ({p.band})"
@@ -212,6 +222,7 @@ def add_tx_args(p, default_out: str) -> None:
         "--dummy-load", action="store_true", help="confirm a dummy load or filtered antenna"
     )
     p.add_argument("--gain", type=float, help="TX gain (default: the radio's lowest useful)")
+    p.add_argument("--clock-ppm", type=float, metavar="PPM", help=CLOCK_PPM_HELP)
     import os
 
     p.add_argument(

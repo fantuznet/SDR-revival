@@ -26,6 +26,33 @@ local run completed 1,362 tests (3 skipped hardware/platform cases) at 89.99%
 line coverage; the pull request CI remains the authority for clean Debian,
 Ubuntu, browser, package, image, CodeQL and dependency-review jobs.
 
+## Code scanning alerts
+
+CodeQL reads the Python, JavaScript and C code on every pull request and on
+`main` ([security.yml](../.github/workflows/security.yml)). A new alert of high
+severity stops the merge. Fix what is right. Dismiss an alert only when the code
+shows that it is wrong, and write the reason into the dismissal; only the owner
+of the repository can do that.
+
+All 16 open alerts were checked against the code on 2026-12-26
+([#395](https://github.com/fantuznet/SDR-revival/issues/395)):
+
+| Alerts | What CodeQL says | Result |
+| --- | --- | --- |
+| 26 to 34, `satpictures.py` | a path made from the address of a request | False: the name of a pass must match a fixed pattern before it names a folder, and a picture must lie inside that folder |
+| 12 and 13, `survey.py` | a path made from the address of a request | False: the survey's id must match a fixed pattern of digits before it names a file |
+| 15 and 16, `spacewx.py` | private data printed | False: `ssn` is the sunspot number, not a social security number |
+| 14, `basemap.py` | an incomplete check of an address | False: it only picks the credit line for map tiles the operator chose |
+| 17, `tdoa_node.py` | a stack trace sent to a visitor | False: it is one line that says why `chronyc` could not start |
+| 10, `nav.js` | only the first `&` of a label is escaped | Right, without effect: the labels are fixed text. Now every `&` is escaped |
+
+From 300 changed files on, GitHub seems unable to tell old alerts from new ones,
+and an open alert on `main` then stops the pull request.
+
+CodeQL leaves out a file it cannot read, and its check stays green. The
+[status page](https://github.com/fantuznet/SDR-revival/security/code-scanning/tools/CodeQL/status)
+says so; `tests/test_code_scanning.py` guards against the two causes found so far.
+
 ## Follow-up register
 
 These are qualification or defence-in-depth tasks, not known open P0/P1

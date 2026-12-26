@@ -46,6 +46,7 @@ def test_the_rules_here_and_across_the_border(page, server):  # noqa: F811
         assert rows.count() > few
         page.select_option("#cr-to", "US")
         expect(page.locator("#cr-there")).to_contain_text("W?/HB9GUS", timeout=20000)
+        expect(rows.filter(has_text="144.1–146 MHz")).to_contain_text("digital up to 20 kHz wide")
         expect(page.locator("#cr-table")).to_contain_text("United States")
         page.get_by_text("Unattended stations, sources").click()
         expect(page.locator("#cr-unattended")).to_contain_text("OFCOM")

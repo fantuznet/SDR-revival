@@ -276,6 +276,59 @@ def test_bearings_cross_at_the_fox():
     assert est["spread_m"] < 30
 
 
+def test_a_near_or_better_bearing_counts_for_more():
+    from sdrbox import positions
+
+    fox = (47.0, 8.0)
+
+    def metres(est):
+        return positions.distance_km((est["lat"], est["lon"]), fox) * 1000
+
+    # Two good bearings from 300 m, and one from 5 km that is 10 degrees off.
+    readings = []
+    for start, dist, wrong in ((0, 300, 0), (90, 300, 0), (225, 5000, 10)):
+        lat, lon = _dest(*fox, start, dist)
+        b = positions.bearing_deg((lat, lon), fox) + wrong
+        readings.append({"lat": lat, "lon": lon, "bearing": b, "freq": 145e6})
+    est = foxhunt.estimate(readings)
+    assert metres(est) < 15  # the same weight for each line would be 400 m off
+    readings[2]["lat"], readings[2]["lon"] = _dest(*fox, 225, 300)
+    even = metres(foxhunt.estimate(readings))
+    readings[2]["accuracy"] = 30
+    assert metres(foxhunt.estimate(readings)) < even / 3
+
+
+def test_the_area_the_fox_is_in():
+    """The 95 % area holds the fox about that often, for bearings as wrong as they say."""
+    import random
+
+    from sdrbox import positions
+
+    rng, fox, inside = random.Random(3), (47.0, 8.0), 0
+    for _ in range(300):
+        readings = []
+        for start in (10, 80, 150, 200):
+            lat, lon = _dest(*fox, start, rng.uniform(400, 2000))
+            b = positions.bearing_deg((lat, lon), fox) + rng.gauss(0, 5)
+            readings.append({"lat": lat, "lon": lon, "bearing": b, "accuracy": 5})
+        est = foxhunt.estimate(readings)
+        e = est["ellipse"]
+        assert e["a_m"] >= e["b_m"] > 0
+        dist = 1000 * positions.distance_km((est["lat"], est["lon"]), fox)
+        off = math.radians(positions.bearing_deg((est["lat"], est["lon"]), fox) - e["bearing"])
+        inside += math.hypot(dist * math.cos(off) / e["a_m"], dist * math.sin(off) / e["b_m"]) <= 1
+    assert 270 <= inside <= 297
+
+    # Two bearings from the south, 20 degrees apart: a long area, north to south.
+    lines = [
+        {"lat": lat, "lon": lon, "bearing": b}
+        for b in (-10, 10)
+        for lat, lon in [_dest(*fox, 180 + b, 1000)]
+    ]
+    e = foxhunt.estimate(lines)["ellipse"]
+    assert e["a_m"] > 3 * e["b_m"] and min(e["bearing"], 180 - e["bearing"]) < 5
+
+
 def test_bearings_parallel_behind_and_too_few():
     assert foxhunt.estimate([{"lat": 47, "lon": 8, "bearing": 0}]) is None
     par = [{"lat": 47, "lon": 8, "bearing": 0}, {"lat": 47, "lon": 8.01, "bearing": 1}]
@@ -325,6 +378,14 @@ def test_clean_reading_checks_input():
     assert foxhunt.clean({"freq": 1e6, "note": "behind the shed"}, now=1)["note"]
 
 
+def test_a_reading_keeps_how_sure_its_bearing_is():
+    r = foxhunt.clean({"freq": 145e6, "bearing": 359.97, "accuracy": 7.26})
+    assert r["bearing"] == 0 and r["accuracy"] == 7.3
+    assert "accuracy" not in foxhunt.clean({"freq": 145e6, "level": -50, "accuracy": 7})
+    with pytest.raises(foxhunt.FoxError):
+        foxhunt.clean({"freq": 145e6, "bearing": 10, "accuracy": 0})
+
+
 def test_strongest_reading():
     rs = [
         {"level": -70, "floor": -90},
@@ -352,6 +413,7 @@ def test_fox_api_readings_estimate_related_export(tmp_path, monkeypatch):
     ]
     client, _m, _ = _app(tmp_path, monkeypatch, store, catches, fixes)
     assert client.get("/api/fox").json()["readings"] == []
+    assert client.get("/api/fox/layer").status_code == 204  # nothing for the map
     fox = (47.0, 8.0)
     for b0 in (0, 120):
         lat, lon = _dest(*fox, b0, 700)
@@ -368,6 +430,7 @@ def test_fox_api_readings_estimate_related_export(tmp_path, monkeypatch):
                 "lat": lat,
                 "lon": lon,
                 "bearing": positions.bearing_deg((lat, lon), fox),
+                "accuracy": 6,
                 "note": "=cmd()",
             },
         )
@@ -383,12 +446,21 @@ def test_fox_api_readings_estimate_related_export(tmp_path, monkeypatch):
     empty = client.post("/api/fox/reading", json={"hunt": "park", "freq": 1e6, "radio": "rtl"})
     assert empty.status_code == 422 and "nothing to mark" in empty.json()["detail"]
     assert len(client.get("/api/fox?hunt=park").json()["readings"]) == 2
+    client.post("/api/fox/reading", json={"hunt": "park", "freq": 433.92e6, "level": -60})
+    for q in ("", "?hunt=park"):  # the map draws the bearings only, and knows the newest hunt
+        layer = client.get("/api/fox/layer" + q).json()
+        assert layer["hunt"] == "park" and layer["hunts"] == ["park"]
+        assert [b["index"] for b in layer["bearings"]] == [0, 1]
+        assert layer["estimate"]["ok"] and layer["bearings"][0]["accuracy"] == 6
+    assert client.get("/api/fox/layer?hunt=other").status_code == 204
+    assert client.get("/api/fox/layer?hunt=../x").status_code == 400
+    client.post("/api/fox/forget", json={"hunt": "park", "index": 2})
     gj = client.get("/api/fox/export?hunt=park").json()
     assert len(gj["features"]) == 3 and gj["features"][-1]["properties"]["estimate"]
     assert gj["features"][0]["properties"]["bandwidth_hz"] == 12500
     csv_text = client.get("/api/fox/export?hunt=park&format=csv").text
-    assert csv_text.splitlines()[0].endswith(",bandwidth_hz")
-    assert csv_text.splitlines()[1].endswith(",12500")
+    assert csv_text.splitlines()[0].endswith(",bandwidth_hz,accuracy")
+    assert csv_text.splitlines()[1].endswith(",12500,6.0")
     assert "'=cmd()" in csv_text
     assert client.get("/api/fox/export?hunt=park&format=kml").status_code == 400
     assert (

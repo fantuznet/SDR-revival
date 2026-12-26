@@ -291,6 +291,7 @@ class RFMap:
     score: np.ndarray  # 0 (bad) .. 1 (quiet)
     cell_m: float
     centre: tuple[float, float]
+    around: np.ndarray  # man-made and galactic noise as a power over thermal: all but the lines
 
 
 def _local(lat0: float, lon0: float):
@@ -441,8 +442,21 @@ def build(scene: Scene, lat0: float, lon0: float, freq: float, radius: float = 1
     return RFMap(
         LA, LO, freq, cat, np.maximum(manmade, 0), _above_thermal(lines.average),
         _above_thermal(lines.upper), noise, spot, inband, overload, wifi, counted, score, cell,
-        (lat0, lon0),
+        (lat0, lon0), around,
     )  # fmt: skip
+
+
+def noise_at(m: RFMap, scene: Scene, lat, lon) -> np.ndarray:
+    """The estimate at places of the map: as noise_db, but with the lines and plants as
+    loud as they are there, not their average over the cell."""
+    n = m.lat.shape[0]
+    lat, lon = np.atleast_1d(np.asarray(lat, float)), np.atleast_1d(np.asarray(lon, float))
+    xy = _local(*m.centre)
+    x, y = xy(lat, lon)
+    at = lambda v, first: np.clip(np.rint((v - first) / m.cell_m), 0, n - 1).astype(int)  # noqa: E731
+    half = (n - 1) / 2 * m.cell_m
+    around = m.around[at(-y, -half), at(x, -half)]
+    return _total_db(around, cellnoise.at_places(scene.lines, xy, x, y, m.freq))
 
 
 def _wifi_band(freq: float) -> bool:

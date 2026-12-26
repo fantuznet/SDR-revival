@@ -77,7 +77,9 @@ position is saved, setup also suggests the
 [regions to receive in](../docs/regions.md#suggested-by-setup). With no
 radios it writes nothing ([what the dashboard shows then](../docs/dashboard.md#no-radios-found-yet)).
 Try it without hardware:
-`sdrbox --config /tmp/s.yaml setup --simulate demo`.
+`sdrbox --config /tmp/s.yaml setup --simulate demo`. With `--config FILE`,
+jobs that sdrbox starts take the position and the licence from that file too
+(`SDRBOX_STATIONS` names it to them).
 
 ### Running setup again
 
@@ -217,7 +219,8 @@ power an LNA or active antenna. Keep it off until you have verified the
 load. Edge IQ stations require antenna power off. See
 [docs/bias-tee.md](../docs/bias-tee.md).
 
-`run: recorder` uses `scripts/record-iq.sh` (SigMF). Extra flags in
+`run: recorder` uses `scripts/record-iq.sh` (SigMF); on Windows it runs
+`sdrdsp record`, and the files go to `srv\sdr\recordings\<station>`. Extra flags in
 `args: [...]` are unavailable on shared captures, edge IQ stations and
 jobs using progress checks. Decoders that print JSON lines (rtl_433,
 AIS-catcher) feed the dashboard's Decoded panel (Overview page); Direwolf and multimon-ng
@@ -298,7 +301,8 @@ small steps, so decoders go on storing. A change of the setting counts when sdrb
 - SQLite uses the room of deleted messages again, but the file does not get smaller.
 - Runs and recordings stay when their messages go. A run then says up to when its decodes
   are gone, a comparison leaves that time out, and annotations in a recording are not
-  written again from half a run.
+  written again from half a run. A run without any message left is deleted a year after it
+  ended, or later where messages are kept longer.
 
 An older sdrbox ignores `max_mb`. All of this was tested with made-up messages, up to a file of 570 MB.
 

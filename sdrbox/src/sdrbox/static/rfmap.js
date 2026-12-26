@@ -1456,9 +1456,12 @@
     if (!r.ok) { $("rm-pick-err").textContent = (r.json ? (await r.json().catch(() => ({}))).detail : "") || r.statusText; return; }
     const said = await r.json().catch(() => ({}));
     stations = said.stations || stations;
-    if (who === "this box") countryNote = (said.receiving || {}).after_restart || "";
+    if (who === "this box") countryNote = [(said.receiving || {}).after_restart, said.note].filter(Boolean).join(" ");
     endPick(who === "this box");
-    if (who !== "this box") return;  // the RF map is around the box: unchanged
+    if (who !== "this box") {  // the RF map is around the box: unchanged
+      if (said.note) $("rm-note").textContent = said.note;
+      return;
+    }
     $("rm-demo").checked = false;
     spot = null; showSpot();
     load();  // the map around the new place

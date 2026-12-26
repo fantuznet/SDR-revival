@@ -280,6 +280,7 @@ high = "1296M"
 from = 2028-06-27
 status = "secondary"
 power = {HAREC = "0.0199 W EIRP"}
+wide = {over = "150k", power = "0.0199 W EIRP"}
 note = "ECC Decision (25)01: 20 mW EIRP, and for signals wider than 150 kHz 20 mW EIRP in each MHz. Amateur satellites may be called with more between 1260 and 1262 MHz."
 
 [[band]]
@@ -289,6 +290,7 @@ high = "1298M"
 from = 2028-06-27
 status = "secondary"
 power = {HAREC = "50 W PEP"}
+wide = {over = "150k", power = "0.0199 W EIRP"}
 note = "ECC Decision (25)01: for signals up to 150 kHz wide. Wider ones only 20 mW EIRP in each MHz."
 
 [[band]]
@@ -298,6 +300,7 @@ high = "1300M"
 from = 2028-06-27
 status = "secondary"
 power = {HAREC = "120 W PEP"}
+wide = {over = "150k", power = "0.0199 W EIRP"}
 note = "ECC Decision (25)01: for signals up to 150 kHz wide. Wider ones only 20 mW EIRP in each MHz."
 
 [[band]]

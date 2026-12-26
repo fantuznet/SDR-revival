@@ -1,4 +1,5 @@
 import io
+import os
 
 from sdrbox.cli import main
 
@@ -41,3 +42,13 @@ def test_status_missing_and_unnamed(example_config_path, tmp_path):
     assert code == 1
     assert "not plugged in" in text
     assert "rtlsdr:99" in text and "not in stations file" in text
+
+
+def test_jobs_are_told_the_stations_file(example_config_path, tmp_path, monkeypatch):
+    """What sdrdsp reads there (position, licence) must be that of this sdrbox."""
+    before = os.environ["SDRBOX_STATIONS"]
+    run("--simulate", "demo", "devices")
+    assert os.environ["SDRBOX_STATIONS"] == before
+    monkeypatch.chdir(example_config_path.parent)
+    run("--config", example_config_path.name, "check")
+    assert os.environ["SDRBOX_STATIONS"] == str(example_config_path)

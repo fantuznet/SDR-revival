@@ -164,7 +164,7 @@ def items(
             # Startup relaxations (TX, open-network, trusted hosts and disk
             # auto-import) are per-machine root choices, not portable settings.
             continue
-        if item.name in ("messages", "reception") and not with_data:
+        if item.name in ("messages", "reception", "networks") and not with_data:
             continue
         if item.name == "openwebrx" and not with_secrets:
             continue  # users.json holds password hashes
@@ -193,6 +193,7 @@ def automatic_items() -> list[backup.Item]:
         backup.Item("tx-bands", Path("/etc/sdrdsp/tx-bands.toml"), "file"),
         backup.Item("messages", Path("/var/lib/sdrbox/messages.db"), "sqlite"),
         backup.Item("reception", Path("/var/lib/sdrbox/reception.db"), "sqlite"),
+        backup.Item("networks", Path("/var/lib/sdrbox/networks.db"), "sqlite"),
         backup.Item("calibration", Path("/var/lib/sdrbox/calibration"), "dir"),
         backup.Item("tdoa-fixes", Path("/var/lib/sdrbox/tdoa"), "dir"),
         backup.Item("tx-audit", Path("/var/lib/sdrbox/tx-audit.jsonl"), "file"),

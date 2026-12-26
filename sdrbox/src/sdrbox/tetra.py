@@ -69,6 +69,14 @@ def _raster(hz: float) -> int:
     return round(float(hz) / RASTER_HZ) * RASTER_HZ
 
 
+def _shares(c: dict) -> tuple[float, int]:
+    """Traffic shares added up, and of how many looks. A line of `sdrdsp netwatch` speaks
+    for the looks before it too."""
+    looks = c.get("looks") or {"traffic_share": c.get("traffic_share"), "blocks": 1}
+    share, n = looks["traffic_share"], int(looks["blocks"])
+    return (0.0, 0) if share is None else (share * n, n)
+
+
 def _sightings(result: dict, when: float, station: str) -> Iterator[dict]:
     """The TETRA carriers of one scan, in the shape of a row."""
     for c in result["carriers"]:
@@ -83,7 +91,7 @@ def _sightings(result: dict, when: float, station: str) -> Iterator[dict]:
                 "security": c.get("security"),
                 "neighbours": {n["main_carrier_hz"]: n for n in c.get("neighbours") or []},
                 "granted": {g["carrier_hz"]: g["times"] for g in c.get("granted") or []},
-                "shares": (0.0, 0) if (x := c.get("traffic_share")) is None else (x, 1),
+                "shares": _shares(c),
                 "radios": {
                     station: {"last": when, "level_db": c.get("level_db"), "heard": 1},
                 },

@@ -10,7 +10,7 @@ from pathlib import Path
 import pytest
 
 from sdrdsp import bands, countries, site, txplan
-from sdrdsp.countries import report
+from sdrdsp.countries import dates, report
 from sdrdsp.countries.where import Where, locate
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -55,7 +55,7 @@ def no_settings(monkeypatch, tmp_path):
         monkeypatch.delenv(name, raising=False)
     monkeypatch.setenv("SDRBOX_LOCATION_FILE", str(tmp_path / "location.yaml"))
     monkeypatch.setenv("SDRDSP_COUNTRIES_DIR", str(tmp_path / "countries"))
-    monkeypatch.setattr(site, "STATIONS", tmp_path / "stations.yaml")
+    monkeypatch.setenv("SDRBOX_STATIONS", str(tmp_path / "stations.yaml"))
     monkeypatch.setattr(bands, "SYSTEM_BANDS_FILE", tmp_path / "none.toml")
     monkeypatch.setattr(bands, "REPO_BANDS_FILE", tmp_path / "none.toml")
 
@@ -665,7 +665,7 @@ def test_the_flowgraphs_send_the_visitors_call():
     for name in ("tx_bladerf_cw_test", "tx_hackrf_nbfm_test"):
         text = (ROOT / "gnuradio" / "flowgraphs" / f"{name}.grc").read_text(encoding="utf-8")
         assert "sdrdsp_tx.on_air(callsign, tx_bands.limits)" in text
-        assert "samp_rate, tx_bands)" in text and ", on_air, carrier_s)" in text
+        assert "samp_rate, tx_bands, " in text and ", on_air, carrier_s)" in text
 
 
 def test_fm_on_the_american_short_wave_bands():
@@ -691,6 +691,54 @@ def test_american_data_on_short_wave_is_no_wider_than_the_rule(freq):
         bands.check_tx(freq, freq, 10.4e3, allowed, ("data",))
     assert bands.check_tx(freq, freq, 2.8e3, allowed, ("data",))
     assert bands.check_tx(freq, freq, 200, allowed, ("cw",))
+
+
+def test_american_data_has_a_width_of_its_own_where_voice_may_be_wider(monkeypatch):
+    """97.307(f)(3), (5) and (6): 2.8 kHz on 160 m, 20 kHz on 6 m and 2 m, 100 kHz on
+    1.25 m and 70 cm. Voice keeps its width, and data above that has no figure."""
+    held = bands.limits("US-EXTRA", None)
+    allowed = bands.TxBands((bands.Band("all", 1e6, 1300e6),), "US-EXTRA", held)
+    for freq, most in (
+        (1.9e6, 2.8e3),
+        (52e6, 20e3),
+        (145e6, 20e3),
+        (223.5e6, 100e3),
+        (440e6, 100e3),
+    ):
+        assert bands.check_tx(freq, freq, most, allowed, ("data",))
+        with pytest.raises(bands.SignalNotAllowed, match=r"allows data signals up to .* wide"):
+            bands.check_tx(freq, freq, most * 1.1, allowed, ("data",))
+        voice = min(most * 1.1, 6e3) if freq < 2e6 else most * 1.1
+        assert bands.check_tx(freq, freq, voice, allowed, ("voice",))
+        # A recording can be any of them: held to the widest, and to what is in it by its owner.
+        assert bands.check_tx(freq, freq, voice, allowed)
+    assert bands.check_tx(1280e6, 1280e6, 2e6, allowed, ("data",))
+    with pytest.raises(bands.SignalNotAllowed, match="allows signals up to 6"):
+        bands.check_tx(1.9e6, 1.9e6, 6.5e3, allowed, ("voice",))
+
+
+@pytest.mark.parametrize(
+    ("licence", "day", "narrow"),
+    [
+        ("BE-A", None, "50 W PEP"),
+        ("ES-HAREC", None, "50 W PEP"),
+        ("FR-HAREC", datetime.date(2028, 7, 1), "50 W PEP"),
+        ("FR-HAREC", datetime.date(2028, 6, 1), None),
+        ("CH-HB9", None, None),
+    ],
+)
+def test_a_wide_signal_on_23_cm_is_shown_its_own_power(monkeypatch, licence, day, narrow):
+    """ECC Decision (25)01: 20 mW EIRP in each MHz for signals wider than 150 kHz."""
+    if day:
+        monkeypatch.setattr(dates, "window", lambda _floor: dates.Window(day, day))
+    held = bands.limits(licence, None)
+    small, large = (held.power(1296.5e6, 1297e6, bw)[0]["power"] for bw in (150e3, 151e3))
+    if narrow:
+        assert (small, large) == (narrow, "0.0199 W EIRP in each MHz")
+        # A signal that reaches into the next row says both, the lower limit included.
+        assert len(held.power(1295e6, 1297e6, 2e6)) == 2
+    else:
+        assert small == large
 
 
 def test_the_widths_of_the_spanish_radio_interfaces():
@@ -725,6 +773,20 @@ def test_at_the_border_the_power_shown_is_that_of_the_country(stand):
     assert doc["unattended"] == countries.load("FR").unattended
     two = next(r for r in report.compare(held, None) if r["name"] == "2 m")
     assert two["here"]["power"] == "120 W PEP"
+
+
+def test_an_emergency_frequency_is_named_before_a_transmission(stand):
+    stand(GENEVA)
+    said = {
+        khz: txplan.summary("hackrf", khz * 1e3, "nbfm", "HB9XYZ")["emergency"]
+        for khz in (433_500, 433_510, 433_525, 433_600)
+    }
+    assert said[433_500].startswith("433.500 MHz is an emergency frequency in Switzerland (")
+    assert "Listen first" in said[433_500]
+    assert said[433_510] == said[433_500]  # its edge reaches in
+    assert said[433_525] is None
+    # The radio's own carrier, 100 kHz below, leaks.
+    assert said[433_600].startswith("the radio's own carrier (LO) goes out at 433.500 MHz, and 4")
 
 
 def test_visitor_identifies_with_the_prefix(stand):

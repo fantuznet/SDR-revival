@@ -15,6 +15,7 @@ from sdrbox.store import Store
 
 from sdrbox import dmr_heard, netdemo, netplan, networks, tetra
 from sdrdsp import netwatch, netwatch_sim
+from sdrdsp.dmr import link, synth
 from sdrdsp.inventions.live import pick_rate
 
 MAIN, TRAFFIC, FAR, NEXT = (int(hz) for hz in (
@@ -94,6 +95,42 @@ def test_radios_find_a_network_from_its_control_channel(tmp_path):
     stays = [x for looks in plan.looks.values() for x in looks if x.role == "stay"]
     assert len(stays) == 2 and {x.systems for x in stays} == {("tetra",), ("dmr",)}
     store.close()
+
+
+def test_the_radios_find_which_carrier_a_channel_number_is(tmp_path):
+    """The site sends no frequency for its channels. Calls begin where it sends radios:
+    from made-up signals through the real decoder to a number with a frequency."""
+    rate, center, seconds = 200e3, 456_200_000, 30.0
+    five = link.SystemCode(1, 31, 5)
+    # (second, number, slot): 301 is on 456.15 MHz, 302 on 456.2375 MHz, 303 out of reach.
+    calls = [(1.2 + 2.9 * k, (301, 302, 303)[k % 3], 1 + k % 2) for k in range(10)]
+    calls += [(2.6 + 2.9 * k, (302, 301)[k % 2], 2 - k % 2) for k in range(9)]
+    used = {n: tuple((s, t + 0.3, t + 1.4) for t, c, s in calls if c == n) for n in (301, 302)}
+    channels = [
+        synth.Channel(456_187_500, 3, ("control", "idle"), system=five,
+                      grants_at=tuple(sorted(calls))),
+        synth.Channel(456_150_000, 3, ("idle", "idle"), system=five, calls_at=used[301]),
+        synth.Channel(456_237_500, 3, ("idle", "idle"), system=five, calls_at=used[302]),
+    ]  # fmt: skip
+    air = synth.scene(channels, center, rate, seconds)
+    n, begin = int(netwatch.BLOCK_S * rate), time.time() - 60
+    blocks = [
+        (netwatch.Slice(("dmr",), center), False, air[k : k + n], begin + (k + n) / rate)
+        for k in range(0, len(air), n)
+    ]
+    store = Store(tmp_path / "messages.db")
+    netwatch.watch(blocks, rate, emit=lambda line: store.add("netwatch@one", line, line["t"]))
+    raw = dmr_heard.Heard().raw(store, 1, time.time())
+    store.close()
+    (net,) = networks.build(None, raw, lambda st: st.rpartition("@")[2])[0]["networks"]
+    by_number = {c["number"]: c for c in net["channels"] if "number" in c}
+    for number, hz in ((301, 456_150_000), (302, 456_237_500)):
+        ch = by_number[number]
+        assert abs(ch["frequency_hz"] - hz) < 1500 and ch["number_by"] == ["timing"], number
+        explained, all_calls = ch["number_calls"]
+        assert 5 <= explained <= all_calls <= 9
+    assert by_number[303]["frequency_hz"] is None and by_number[303]["state"] == "no frequency"
+    assert net["numbers"]["named"] == 3 and net["numbers"]["placed"] == 2
 
 
 def test_the_demo_job_speaks_like_the_real_one():

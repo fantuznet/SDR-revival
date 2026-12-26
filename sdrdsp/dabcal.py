@@ -34,10 +34,13 @@ from __future__ import annotations
 import argparse
 import json
 import math
+import sys
 import time
 from dataclasses import asdict, dataclass
 
 import numpy as np
+
+from .streamloss import ms
 
 RATE = 2.048e6
 AIRSPY_MAX_SECONDS = 10  # at most 30 million native complex samples
@@ -440,6 +443,7 @@ def cmd_dab(args) -> int:
     capture_rate = RATE
     gains: tuple = (None,)
     stages: dict[float, str] = {}  # what a gain meant on this radio, stage by stage
+    lost = {"s": 0.0}  # what the last capture missed without a word of the driver
     if args.device == "simulate":
 
         def grab(freq, secs, gain):
@@ -484,6 +488,7 @@ def cmd_dab(args) -> int:
                 stages[gain] = stats.gain_stages
             if stats.errors or stats.overflows or stats.timeouts:
                 raise SystemExit("error: discontinuous DAB capture, check USB load and sample rate")
+            lost["s"] = stats.lost_s
             if stats.rate_configured is None or not math.isclose(
                 stats.rate_configured, capture_rate, abs_tol=1
             ):
@@ -504,7 +509,20 @@ def cmd_dab(args) -> int:
     def capture(ch):
         # Weak signals need the highest gain, strong ones overload the radio there.
         gain = gains[0] if len(gains) == 1 else max(gains, key=lambda g: score(ch, g))
-        return ch, gain, measure(grab(channel_hz(ch), seconds, gain), channel_hz(ch))
+        # A gap that the driver keeps quiet about moves the frames behind it. They are
+        # left out, or the result is too poor to be used: then once more.
+        for again in (True, False):
+            lost["s"] = 0.0
+            result = measure(grab(channel_hz(ch), seconds, gain), channel_hz(ch))
+            if not lost["s"] or result.usable:
+                break
+            print(
+                f"sdrdsp: about {ms(lost['s'])} of signal missing in the DAB capture, which the "
+                "radio's driver did not report: "
+                + ("measuring again" if again else "a lower load or another USB port helps"),
+                file=sys.stderr,
+            )
+        return ch, gain, result, lost["s"]
 
     def rank(taken):
         r = taken[2]
@@ -531,7 +549,7 @@ def cmd_dab(args) -> int:
         taken.append(capture(ch))
         if taken[-1][2].usable:
             break
-    channel, gain, result = max(taken, key=rank)
+    channel, gain, result, missing = max(taken, key=rank)
     out = {
         **result.to_dict(),
         "device": args.device,
@@ -542,9 +560,11 @@ def cmd_dab(args) -> int:
         out["gain"] = gain
         if gain in stages:
             out["gain_stages"] = stages[gain]
+    if missing:
+        out["lost_s"] = missing
     if scores:
         out["scan"] = scores
-    if passed := [ch.upper() for ch, _, _ in taken if ch != channel]:
+    if passed := [ch.upper() for ch, *_ in taken if ch != channel]:
         out["passed_over"] = passed
     print(json.dumps(out))
     return 0 if result.ppm is not None else 1

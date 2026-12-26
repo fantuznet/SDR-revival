@@ -7,7 +7,9 @@
 // its edge/TDOA nodes, and, when those features exist, measured antenna
 // coverage (/api/survey/layer), ADS-B range per receiver
 // (/api/adsb/compare) and every place heard in the last 30 days, coloured by
-// how the signal came past the terrain (/api/reception/layer, off at first). Overlays: range rings, Maidenhead grid, day/night.
+// how the signal came past the terrain (/api/reception/layer, off at first),
+// and the bearings of a fox hunt with the place where they cross
+// (/api/fox/layer; /map?hunt=NAME opens on one). Overlays: range rings, Maidenhead grid, day/night.
 // Time: a window back from now, trails, and a slider to replay the window.
 // The base map comes from sdrbox (/api/basemap, cached on the box).
 (() => {
@@ -32,6 +34,7 @@
     survey: {label: "Measured antenna coverage", colour: "#1a9850", optional: true},
     adsbrange: {label: "ADS-B range per receiver", colour: "#1864ab", optional: true},
     reception: {label: "Received points (30 days)", colour: "#2a78d6", optional: true, off: true},
+    fox: {label: "Fox hunt bearings", colour: "#a61e4d", optional: true},
   };
   const SQUARES = ["wspr", "ft8"]; // locator squares from a log, not tracks
   // The same names and colours as the 3D reception map (reception.js).
@@ -67,6 +70,9 @@
   let selected = invalidFocus ? null : key;
   let savedWindow = $("window").value, revealed = null;
   const layerOn = (layer) => on[layer] || layer === revealed;
+  // A link can open one hunt: it shows even when its layer was switched off.
+  let hunt = params.get("hunt")?.slice(0, 40) || "", toHunt = !!hunt;
+  if (hunt) revealed = "fox";
   if (selected) {
     $("focus-note").after($("detail"));
     const w = params.get("window");
@@ -249,8 +255,8 @@
   }
 
   // ---- data ----
-  let traffic = null, sats = null, nodes = [], home = null, survey = null, adsbcmp = null, heard = null;
-  const avail = {survey: false, adsbrange: false, reception: false};
+  let traffic = null, sats = null, nodes = [], home = null, survey = null, adsbcmp = null, heard = null, fox = null;
+  const avail = {survey: false, adsbrange: false, reception: false, fox: false};
   let replay = null; // null = live, else unix time
   let playing = false, follow = false, fullPath = true;
   let focusPending = !!selected;
@@ -297,13 +303,14 @@
     queue();
   }
   async function loadExtras() {
-    const [loc, s, sv, ac, rc] = await Promise.all([
+    const [loc, s, sv, ac, rc, fx] = await Promise.all([
       getJSON("/api/location").catch(() => null),
       on.sats ? getJSON("/api/map/satellites").catch(() => null) : null,
       // Other features' layers: asked only when the box has them (traffic.extras).
       traffic?.extras?.survey ? optional("/api/survey/layer") : null,
       traffic?.extras?.adsbrange ? optional("/api/adsb/compare") : null,
       traffic?.extras?.reception && on.reception ? optional("/api/reception/layer?days=30") : null,
+      traffic?.extras?.fox ? optional("/api/fox/layer" + (hunt ? "?hunt=" + encodeURIComponent(hunt) : "")) : null,
     ]);
     if (loc) {
       nodes = (loc.stations || []).filter((n) => Number.isFinite(n.lat) && Number.isFinite(n.lon));
@@ -315,6 +322,8 @@
     avail.survey = !!survey; avail.adsbrange = !!adsbcmp;
     if (traffic?.extras?.reception && on.reception) heard = heardPoints(rc);
     avail.reception = !!traffic?.extras?.reception;
+    fox = fx?.bearings?.length ? fx : null;
+    avail.fox = !!fox;
     renderSide();
     queue();
   }
@@ -642,6 +651,47 @@
     }
   }
 
+  // Bearings of a fox hunt: a line from each place, as wide as it is unsure, and
+  // where they cross with the area the fox is in 95 % of the time.
+  function drawFox() {
+    if (!fox || !layerOn("fox")) return;
+    const e = fox.estimate?.ok ? fox.estimate : null;
+    ctx.save();
+    ctx.strokeStyle = ctx.fillStyle = LAYERS.fox.colour;
+    for (const b of fox.bearings) {
+      // Past the crossing, or 20 km into the unknown.
+      const km = e ? Math.max(0.2, 1.3 * distKm([b.lat, b.lon], [e.lat, e.lon])) : 20, off = b.accuracy ?? fox.hand_deg;
+      const tip = (d) => dest(b.lat, b.lon, km, b.bearing + d);
+      ctx.globalAlpha = 0.1; pathLatLon([[b.lat, b.lon], tip(-off), tip(-off / 2), tip(0), tip(off / 2), tip(off)], true); ctx.fill();
+      ctx.globalAlpha = 0.9; ctx.lineWidth = 1.6; pathLatLon([[b.lat, b.lon], tip(0)], false); ctx.stroke();
+      const x = sx(b.lon), y = sy(b.lat);
+      ctx.beginPath(); ctx.arc(x, y, 4.5, 0, 2 * Math.PI); ctx.fill();
+      hits.push([x, y, {kind: "fox", b}]);
+    }
+    if (e) {
+      const x = sx(e.lon), y = sy(e.lat);
+      if (e.ellipse) {
+        const {a_m, b_m, bearing: along} = e.ellipse, edge = [];
+        for (let i = 0; i <= 72; i++) {
+          const t = rad(i * 5), n = a_m * Math.cos(t), w = b_m * Math.sin(t);
+          edge.push(dest(e.lat, e.lon, Math.hypot(n, w) / 1000, along + deg(Math.atan2(w, n))));
+        }
+        ctx.globalAlpha = 0.16; pathLatLon(edge, true); ctx.fill();
+        ctx.globalAlpha = 0.9; ctx.lineWidth = 1.5; ctx.stroke();
+      }
+      ctx.globalAlpha = 1; ctx.lineWidth = 3;
+      ctx.beginPath(); ctx.moveTo(x - 7, y - 7); ctx.lineTo(x + 7, y + 7); ctx.moveTo(x + 7, y - 7); ctx.lineTo(x - 7, y + 7); ctx.stroke();
+      if (over.labels) label(x + 4, y, `${fox.hunt}?`);
+      hits.push([x, y, {kind: "fox", e}]);
+    }
+    ctx.restore();
+  }
+  function fitFox() {
+    const pts = fox.bearings.map((b) => [b.lat, b.lon]);
+    if (fox.estimate?.ok) pts.push([fox.estimate.lat, fox.estimate.lon]);
+    fitTo(pts);
+  }
+
   function drawNodes() {
     if (!on.nodes) return;
     const list = nodes.length ? nodes : home ? [{name: "this box", kind: "box", lat: home[0], lon: home[1]}] : [];
@@ -678,6 +728,7 @@
     for (const layer of SQUARES) drawSquares(layer);
     drawTracks(list);
     drawLandings(list);
+    drawFox();
     const span = +(traffic?.window || 3600);
     for (const it of list.sort((a, b) => b.age - a.age)) {
       const x = sx(it.p[2]), y = sy(it.p[1]);
@@ -709,7 +760,14 @@
     c.sats = (sats?.satellites || []).filter((s) => s.track).length;
     c.nodes = nodes.length || (home ? 1 : 0);
     if (heard && on.reception) c.reception = heard.rows.length;
+    if (fox) c.fox = fox.bearings.length;
     return c;
+  }
+  function foxKey() {
+    const e = fox.estimate, names = fox.hunts.length > 1
+      ? `<select data-hunt aria-label="Fox hunt">${fox.hunts.map((n) => `<option ${n === fox.hunt ? "selected" : ""}>${esc(n)}</option>`).join("")}</select>` : `Hunt “${esc(fox.hunt)}”`;
+    const found = !e ? "one bearing so far" : !e.ok ? esc(e.why) : e.ellipse ? `crossing within ${u.near(e.ellipse.a_m)} by ${u.near(e.ellipse.b_m)}` : "crossing";
+    return `<div class="muted small" id="fox-key">${names} · ${found} · <a href="/point?hunt=${encodeURIComponent(fox.hunt)}">point at it</a></div>`;
   }
   function heardKey() {
     const used = new Set((heard?.rows || []).map((p) => p.path));
@@ -719,10 +777,10 @@
   function renderSide() {
     const c = counts();
     sdrboxPatch($("layers"), Object.entries(LAYERS).filter(([k, l]) => !l.optional || avail[k]).map(([k, l]) =>
-      `<label class="lyr"><input type="checkbox" data-layer="${k}" ${layerOn(k) ? "checked" : ""}><span class="sw" style="background:${l.colour}"></span>${esc(l.label)}<span class="n">${c[k] ?? ""}</span></label>${k === "reception" && on[k] ? heardKey() : ""}`).join(""));
+      `<label class="lyr"><input type="checkbox" data-layer="${k}" ${layerOn(k) ? "checked" : ""}><span class="sw" style="background:${l.colour}"></span>${esc(l.label)}<span class="n">${c[k] ?? ""}</span></label>${k === "reception" && on[k] ? heardKey() : k === "fox" && layerOn(k) ? foxKey() : ""}`).join(""));
     sdrboxPatch($("overlays"), Object.entries(OVERLAYS).filter(([k]) => k !== "boxes" || traffic?.extras?.fleet).map(([k, l]) =>
       `<label class="lyr"><input type="checkbox" data-overlay="${k}" ${over[k] ? "checked" : ""}>${esc(l)}</label>`).join(""));
-    const total = Object.entries(c).filter(([k]) => !["nodes", "sats", "reception"].includes(k)).reduce((a, [, v]) => a + v, 0);
+    const total = Object.entries(c).filter(([k]) => !["nodes", "sats", "reception", "fox"].includes(k)).reduce((a, [, v]) => a + v, 0);
     $("summary").textContent = traffic ? `${total} positioned in the ${$("window").selectedOptions[0].text}` : "loading…";
     renderList();
     renderDetail();
@@ -794,6 +852,7 @@
   }
 
   $("layers").addEventListener("change", (e) => {
+    if ("hunt" in e.target.dataset) { hunt = e.target.value; e.target.blur(); loadExtras().then(() => { if (fox) fitFox(); }); return; }
     const k = e.target.dataset.layer;
     if (!k) return;
     if (k === revealed) revealed = null;
@@ -947,6 +1006,8 @@
       const p = h.p;
       return `<b>${esc(p.kind)}</b> <span class="muted">on ${esc(p.device)}, received earlier</span><br>${PATHS[p.path][0]}${p.lost != null ? `, ${Math.max(0, Math.round(p.lost))} dB lost on the way` : ""}<br>${u.tall(p.alt, whole)} above the sea<br><span class="muted">${p.n.toLocaleString()} reception${p.n === 1 ? "" : "s"}, last ${ago(Date.now() / 1000 - p.ts)}</span>`;
     }
+    if (h.kind === "fox" && h.e) return `<b>Where the bearings cross</b> <span class="muted">hunt ${esc(fox.hunt)}, ${h.e.lines} bearings</span><br>${h.e.lat.toFixed(5)}, ${h.e.lon.toFixed(5)}${h.e.ellipse ? `<br>95 % sure within ${u.near(h.e.ellipse.a_m)} by ${u.near(h.e.ellipse.b_m)} of it` : ""}${h.e.why ? `<br>${esc(h.e.why)}` : ""}`;
+    if (h.kind === "fox") return `<b>Bearing ${Math.round(h.b.bearing)}°</b> <span class="muted">± ${Math.round(h.b.accuracy ?? fox.hand_deg)}°, #${h.b.index + 1} of hunt ${esc(fox.hunt)}</span><br>${(h.b.freq / 1e6).toFixed(4)} MHz${h.b.level !== undefined ? `, ${h.b.level} dB` : ""}${h.b.note ? `<br>${esc(h.b.note)}` : ""}<br><span class="muted">${ago(Date.now() / 1000 - h.b.time)}</span>`;
     if (h.kind === "node") return `<b>${esc(h.n.name)}</b><br><span class="muted">${esc(h.n.kind)}</span>`;
     return "";
   }
@@ -973,13 +1034,16 @@
     for (const n of nodes) pts.push([n.lat, n.lon]);
     if (!pts.length) return;
     if (!force && hashed) return;
+    fitTo(pts);
+    if (!force) moved = false;
+  }
+  function fitTo(pts) {
     const la = pts.map((p) => p[0]), lo = pts.map((p) => p[1]);
     const n = Math.max(...la), s = Math.min(...la), e = Math.max(...lo), w = Math.min(...lo);
     let z = 14;
     while (z > 2 && (worldX(e, z) - worldX(w, z) > W * 0.85 || worldY(s, z) - worldY(n, z) > H * 0.85)) z -= 0.5;
     view.z = z;
     pan((n + s) / 2, (e + w) / 2);
-    if (!force) moved = false;
   }
 
   // Header: whether the map is getting updates, and Log out as on the other pages.
@@ -999,7 +1063,7 @@
 
   bindDashboardLogin(start);
   window.sdrmap = {
-    state: () => ({view: {...view}, traffic, sats, home, survey: !!survey, adsbrange: !!adsbcmp, reception: heard ? heard.rows.length : 0, counts: counts(), replay}),
+    state: () => ({view: {...view}, traffic, sats, home, survey: !!survey, adsbrange: !!adsbcmp, reception: heard ? heard.rows.length : 0, fox, counts: counts(), replay}),
   };
 
   let timers = [];
@@ -1013,6 +1077,8 @@
       if (home) { view.lat = home[0]; view.lon = home[1]; }
       fit(false);
     }
+    if (toHunt && fox && !hashed) { fitFox(); moved = false; }
+    toHunt = false;
     timers.forEach(clearInterval);
     timers = [
       setInterval(() => { if (replay == null && !document.hidden) loadTraffic(); }, 10000),

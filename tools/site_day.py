@@ -258,6 +258,13 @@ def networks(now: float) -> list[tuple]:
         for k in range(8 * len(slices)):
             t = now - 900 - k * 600
             rows.append((f"netwatch@{device}", {**next(heard), "t": t}, t, None))
+    # One stayed on the DMR site for five minutes: long enough to see on which
+    # frequency the calls begin that the site hands out.
+    at = now - 600
+    stayed = netdemo.lines("nesdr", {"slices": ["dmr:438.8M"], "dwell": 2.5}, clock=lambda: at)
+    while at < now - 300:
+        at += netdemo.BLOCK_S
+        rows += [("netwatch@nesdr", line, at, None) for line in iter(stayed.__next__, {})]
     return rows
 
 
@@ -382,6 +389,26 @@ def fox_readings(now: float) -> list[dict]:
             "bandwidth_hz": 12_500, "radio": "nesdr", "level": round(level, 1), "floor": -104.0,
             "peak": round(level + 2.5, 1), "bearing": round(math.degrees(math.atan2(de, dn)) + error),
             "lat": lat, "lon": lon, "where": "map",
+        })  # fmt: skip
+    return out
+
+
+def sweeps() -> list[dict]:
+    """The same made-up Yagi in two places: the wall behind the first one reflects."""
+    from sdrbox.pointing import DEMO_BEARING, demo_yagi
+
+    r = random.Random(7)
+    out = []
+    for name, top, wall in (("Yagi on the balcony", -71.0, 0.16), ("Yagi on the mast", -66.0, 0.0)):
+        samples = []
+        for k in range(361):  # once around in 72 s
+            off = k - DEMO_BEARING
+            power = 10 ** (demo_yagi(off) / 10) + wall * 10 ** (demo_yagi(off - 118) / 10)
+            level = top + 10 * math.log10(power) + r.gauss(0, 0.25)
+            samples.append([k % 360, round(level, 1), -104.0, round(k * 0.2, 1)])
+        out.append({
+            "name": name, "samples": samples, "freq": 145_500_000, "bandwidth_hz": 12_500,
+            "gain": 30, "by": "compass", "radio": "nesdr", "lat": HOME[0], "lon": HOME[1],
         })  # fmt: skip
     return out
 

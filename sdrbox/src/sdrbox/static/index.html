@@ -272,6 +272,7 @@
 </div>
 <script src="/static/login.js"></script>
 <script src="/static/dom.js"></script>
+<script src="/static/meter.js"></script>
 <script src="/static/svgtiles.js"></script>
 <script src="/static/landways.js"></script>
 <script>
@@ -808,8 +809,16 @@ async function saveStation() {
   if (editing && editing !== name) body.rename_from = editing;
   const r = await api(`/api/stations/${encodeURIComponent(name)}`, {method: "PUT", json: body});
   if (!r.ok) { $("edit-err").textContent = await detail(r); return; }
-  const kept = Object.entries((await r.json().catch(() => ({}))).results || {}).filter(([, v]) => v.startsWith("keeps"));
-  if (kept.length) notice(kept.map(([n, v]) => `${n} ${v}`).join(" · "), 20000);
+  await changed(r);
+}
+// The file is written, so the dialog closes. What did not follow is said on the page.
+async function changed(r) {
+  const answer = await r.json().catch(() => ({}));
+  const rows = Object.entries(answer.results || {});
+  const failed = rows.filter(([, v]) => v.startsWith("error")).map(([n, v]) => `Saved, but ${n} did not take it · ${v.replace(/^error: /, "")}`);
+  const kept = rows.filter(([, v]) => v.startsWith("keeps")).map(([n, v]) => `${n} ${v}`);
+  const said = [...failed, answer.note, ...kept].filter(Boolean);
+  if (said.length) notice(said.join(" · "), failed.length || answer.note ? 60000 : 20000);
   $("edit-dlg").close(); if (!live) load();
 }
 // Delete asks once more on the button itself (a browser dialog would stop
@@ -831,7 +840,7 @@ async function deleteStation() {
   disarmDelete();
   const r = await api(`/api/stations/${encodeURIComponent(editing)}`, {method: "DELETE"});
   if (!r.ok) { $("edit-err").textContent = await detail(r); return; }
-  $("edit-dlg").close(); if (!live) load();
+  await changed(r);
 }
 
 (async () => {

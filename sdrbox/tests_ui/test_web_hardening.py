@@ -166,7 +166,7 @@ def test_https_kiosk_never_embeds_http_auxiliary_service(dashboard_server):
         browser.close()
 
 
-@pytest.mark.parametrize("path", ["/", "/map", "/tx", "/kiosk"])
+@pytest.mark.parametrize("path", ["/", "/map", "/point", "/tx", "/kiosk"])
 def test_first_login_on_small_screen(dashboard_server, path):
     with playwright.sync_playwright() as pw:
         browser, page = launch(pw, viewport={"width": 360, "height": 400})

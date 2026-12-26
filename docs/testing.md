@@ -59,7 +59,7 @@ error (`--strict-markers`), so a typo cannot silently hide a test.
 | `consistency` | docs, help, examples and code agree | yes |
 | `soak` | long run under churn | no: `pytest -m soak` |
 | `xdist_group` | tests sharing a slow fixture (the demo site) stay on one worker | yes |
-| `checkout` | needs the repository around sdrbox (`scripts/`, `sdrdsp/`), not only the installed package | yes; skipped by mutation testing |
+| `checkout` | needs the repository around sdrbox (`scripts/`, `sdrdsp/`), not only the installed package | yes |
 
 Run one group: `pytest -m integrity`; everything but one: `pytest -m "not fault"`.
 
@@ -97,7 +97,13 @@ list, `gain: high`, an empty recording, a southern polar latitude.
 | Full suites | both suites on Debian 13 and Ubuntu 26.04 on x86-64 **and ARM64**, random test order (seed = run id), 3000 property examples, Vulkan on lavapipe so CPU and GPU outputs are compared on both architectures | red; the log has the seed: `pytest -p randomly --randomly-seed=N` replays the order |
 | Flake hunt | 10 separate browser jobs and 5 controller test orders, at most 5 jobs in parallel | each job keeps a log and replay command, failed browsers also keep screenshots |
 | Soak | `sdrbox serve --simulate demo` for 30 minutes under start/stop churn, status polls, event streams, searches and metrics; memory, threads, open files and child processes must level off | red; `soak-samples.csv` kept |
-| Mutation | [mutmut](https://github.com/boxed/mutmut) on `units`, `leases`, `config`, `txguard`, `backup`, `supervisor`, one job each | report only: the score and the surviving mutants are in the run summary |
+| Mutation | [mutmut](https://github.com/boxed/mutmut) on `units`, `leases`, `config`, `txguard`, `backup`, `supervisor`, one job each, at most 100 minutes; the changed copy stands beside `sdrbox/`, so its tests find the repository | red when nothing was tested or the tests fail on the unchanged code; surviving mutants never fail it: score, survivors and functions no test runs are in the run summary |
+
+Mutation testing first runs the suite once to learn which test runs which
+function, then repeats only those tests for each change, the cheapest changes
+first. A large module does not get through in 100 minutes; the summary then
+says how many changes were not reached, and the score counts the tested ones
+only.
 
 Each browser pass starts its own simulator and data directories. This keeps
 backups, surveys and saved settings from an earlier pass out of the next one.
@@ -111,12 +117,13 @@ Run it by hand from the Actions tab (Nightly tests, Run workflow) with a
 shorter soak or more examples. Locally:
 
 ```sh
-pip install -e './sdrbox[web,test,sat]' -r .github/nightly-requirements.txt
+pip install -e './sdrbox[web,test,sat]' -r .github/ui-requirements.txt -r .github/nightly-requirements.txt
 cd sdrbox
 HYPOTHESIS_PROFILE=nightly pytest -m property          # thousands of examples
 pytest -p randomly --randomly-seed=1234                 # one random order
 SDRBOX_SOAK_SECONDS=120 pytest -m soak -s               # a two-minute soak
-python ../scripts/ci/mutation.py src/sdrbox/units.py    # one module, ~10 s
+python ../scripts/ci/mutation.py src/sdrbox/units.py    # one module, here about 9 minutes on 4 cores
+python ../scripts/ci/mutation.py src/sdrbox/config.py --max-minutes 30   # stop there and report
 mutmut show sdrbox.units.x_parse_hz__mutmut_4           # what a survivor changed
 ```
 

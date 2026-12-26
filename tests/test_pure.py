@@ -470,6 +470,50 @@ def test_band_file_may_narrow_licence(tmp_path):
     assert bands.load_tx_bands(hb3).licence == "CH-HB3"
 
 
+def test_the_band_edge_stays_clear_by_the_error_of_the_radio():
+    """20 ppm of a HackRF are 8.8 kHz on 70 cm: its signal may be that far from the dial."""
+    edge = 440e6
+    signal = lambda ppm, freq: bands.check_tx(freq, freq - 100e3, 500, ppm=ppm)  # noqa: E731
+    assert signal(0, edge - 251) and signal(20, edge - 251 - 8800) and signal(2, edge - 251 - 880)
+    for ppm, freq in ((20, edge - 251 - 8700), (2, edge - 251 - 800)):
+        with pytest.raises(bands.TxNotAllowed, match=f"for the radio's {ppm} ppm"):
+            signal(ppm, freq)
+    for wrong in (-1, float("nan"), float("inf")):
+        with pytest.raises(bands.TxNotAllowed, match="frequency error"):
+            signal(wrong, 435e6)
+    # The lower edge, where the LO is the outer one, too.
+    with pytest.raises(bands.TxNotAllowed):
+        bands.check_tx(430.108e6, 430.008e6, 500, ppm=20)
+    assert bands.check_tx(430.109e6, 430.009e6, 500, ppm=20)
+
+
+def test_the_plan_knows_the_error_of_each_radio():
+    from sdrdsp import txplan
+
+    freq = 439.995e6  # 5 kHz below the edge
+    plan = lambda radio, **kw: txplan.summary(radio, freq, "cw", "HB9GUS", **kw)  # noqa: E731
+    assert plan("bladerf:serial=1")["ppm"] == 2
+    for radio in ("hackrf", "hackrf:serial=2", "unknown"):
+        with pytest.raises(bands.TxNotAllowed, match=r"8\.800 kHz on both sides"):
+            plan(radio)
+    assert plan("hackrf", clock_ppm=1.0)["ppm"] == 1  # a TCXO, or a reference at CLKIN
+    with pytest.raises(bands.TxNotAllowed):  # a flowgraph that names no radio
+        txplan.plan(freq, "cw", 100e3)
+
+
+def test_a_carrier_has_an_end():
+    """Before it is made: a million seconds of it would not fit into the memory."""
+    from sdrdsp import txplan
+
+    with pytest.raises(txplan.PlanError, match="longer than the 300 s limit"):
+        txplan.baseband_message("cw", "HB9GUS", 1e6)
+    with pytest.raises(txplan.PlanError, match="longer than the 60 s limit"):
+        txplan.summary("hackrf", 433e6, "nbfm", "HB9GUS", carrier_s=61, max_seconds=60)
+    for wrong in (float("nan"), float("inf"), -1):
+        with pytest.raises(txplan.PlanError, match="0 or more"):
+            txplan.baseband_message("cw", "HB9GUS", wrong)
+
+
 def test_check_tx_holds_ceiling_for_any_list():
     # A list handed straight to check_tx (no file) still meets the licence.
     wide = (bands.Band("bad", 88e6, 108e6),)

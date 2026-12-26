@@ -208,7 +208,8 @@ body shields the antenna and listen for the dip.
 
 The **Fox hunt** panel on the dashboard's Tracking page does the same in the browser on any
 free radio, and keeps readings with bearings and places to work out where
-the bearings cross: [tracks.md](tracks.md#fox-hunt).
+the bearings cross: [tracks.md](tracks.md#fox-hunt). The [Point page](pointing.md) does it on
+a phone, with a compass rose.
 
 ## Waterfall painter
 

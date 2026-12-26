@@ -86,9 +86,8 @@ robocopy "$Repo\sdrdsp" "$App\sdrdsp" /E /XD __pycache__ /XF *.pyc /NFL /NDL /NJ
 robocopy "$Repo\gnuradio\flowgraphs" "$App\flowgraphs" /E /NFL /NDL /NJH /NJS | Out-Null
 robocopy "$Repo\config" "$App\config" /E /NFL /NDL /NJH /NJS | Out-Null
 New-Item -ItemType Directory -Force "$App\examples", "$App\scripts" | Out-Null
-# Helpers that stations call (SDRBOX_SCRIPTS_DIR): Dire Wolf's receive-only
-# config and the IQ recorder (bash, run through the bundled sh).
-Copy-Item "$Repo\scripts\record-iq.sh" "$App\scripts\"
+# What stations read (SDRBOX_SCRIPTS_DIR): Dire Wolf's receive-only config. Recorder
+# stations run sdrdsp here, so record-iq.sh is not needed.
 # Dire Wolf for Windows has no "null" output device: name the first sound
 # card (it only receives; nothing is ever played or keyed).
 (Get-Content -Raw "$Repo\scripts\direwolf-rx.conf") -replace '(?m)^ADEVICE stdin null', 'ADEVICE stdin 0' |
