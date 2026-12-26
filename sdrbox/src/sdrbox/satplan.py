@@ -417,7 +417,9 @@ class Planner:
         rows = []
         for r in sorted(runs, key=lambda r: r.start):
             s = tuned.get(r.schedule)
-            p = satpass.Pass(r.satellite, r.start, r.end, r.max_elevation or 0.0, r.start)
+            p = satpass.Pass(
+                r.satellite, r.start, r.end, r.max_elevation or 0.0, r.start, bool(r.northbound)
+            )
             sat, links = self.links(p, s.span if s else None)
             rating = self.rating(p, s.span if s else None)
             rows.append(

@@ -40,7 +40,7 @@ import re
 import threading
 from collections import Counter, deque
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, date, datetime, timedelta, tzinfo
 from typing import Any
 
@@ -328,6 +328,7 @@ class Run:
     priority: int = 0
     satellite: str | None = None
     max_elevation: float | None = None
+    northbound: bool | None = None  # of the satellite, where the orbit is known
     manual: bool = False
     status: str = "planned"  # planned retrying skipped running done failed
     reason: str | None = None
@@ -551,7 +552,7 @@ class Scheduler:
                     continue
                 try:
                     for p in satpass.passes(orbit, s.location, c0, c1, s.min_elevation, s.horizon):
-                        found.append(satpass.Pass(sat, p.aos, p.los, p.max_elevation, p.max_at))
+                        found.append(replace(p, satellite=sat))
                 except satpass.SatError as exc:
                     self.errors.append(str(exc))
             cached = (c0, c1, found)
@@ -567,6 +568,7 @@ class Scheduler:
                 s.priority,
                 satellite=p.satellite,
                 max_elevation=p.max_elevation,
+                northbound=p.northbound,
             )
             for p in found
         ]

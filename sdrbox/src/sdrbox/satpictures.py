@@ -630,7 +630,8 @@ class Worker:
                 return
             more = {"schedule": run.schedule, "max_elevation": run.max_elevation}
             if isinstance(how, Decode):
-                note = self.decoder.add(meta, how, run.satellite, **more)
+                north = run.northbound
+                note = self.decoder.add(meta, how, run.satellite, northbound=north, **more)
             else:
                 from . import satsignals
 

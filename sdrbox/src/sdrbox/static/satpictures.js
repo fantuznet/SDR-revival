@@ -24,7 +24,7 @@
   document.getElementById("panels-main").appendChild(box);
   const $ = (id) => document.getElementById("sp-" + id);
   const STEP = {waiting: "waiting", reducing: "cutting out the channel", decoding: "SatDump at work"};
-  let last = 0, seen = "", state = null, shown = "";
+  let last = 0, seen = "", state = null, shown = "", asked = 0;
 
   const name = (p) => p.satellite || p.how.pipeline;
   const url = (p, i) => `/api/satpictures/${p.id}/${i}`;
@@ -72,11 +72,32 @@
     sdrbox.table($("texts"), ["Time", "Kind", "Text"], rows.map(([at, kind, text]) => [at ? when(at, {seconds: true}) : "", kind, text]));
     if (p.pictures.length) pick();
   }
-  function pick() {
+  // SatDump's first line is the first one received. A satellite on its way north
+  // sends the south first, so its picture is turned to have the north on top.
+  async function northUp(src) {
+    const r = await api(src);
+    if (!r.ok) throw new Error(r.statusText);
+    const b = await createImageBitmap(await r.blob());
+    const c = document.createElement("canvas");
+    c.width = b.width; c.height = b.height;
+    const g = c.getContext("2d");
+    g.translate(b.width, b.height);
+    g.rotate(Math.PI);
+    g.drawImage(b, 0, 0);
+    const turned = await new Promise((done) => c.toBlob(done, "image/png"));
+    if (!turned) throw new Error("too large to turn");
+    return URL.createObjectURL(turned);
+  }
+  async function pick() {
     const p = state.passes.find((x) => x.id === shown), i = +$("pick").value;
     if (!p || !p.pictures[i]) return;
+    const mine = ++asked;
+    let src = url(p, i);
+    if (p.northbound) src = await northUp(src).catch(() => src);  // then as SatDump wrote it
+    if (mine !== asked) { URL.revokeObjectURL(src); return; }
+    URL.revokeObjectURL($("img").src);
     $("img").alt = `${name(p)}, ${when(p.time)}: ${p.pictures[i].title}`;
-    $("img").src = $("link").href = $("full").href = url(p, i);
+    $("img").src = $("link").href = $("full").href = src;
   }
 
   async function again(p, b) {

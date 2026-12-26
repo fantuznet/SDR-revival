@@ -81,6 +81,7 @@ class Pass:
     los: datetime
     max_elevation: float
     max_at: datetime
+    northbound: bool
 
     @property
     def duration(self) -> timedelta:
@@ -300,7 +301,8 @@ def _find_los(f: Callable[[datetime], float], t: datetime, dt: timedelta) -> dat
 
 def _make(orbit, loc, aos, los, f, horizon) -> Pass:
     at, el = _peak(f, aos, los)
-    return Pass(orbit.name, aos, los, round(el + horizon, 1), at)
+    northbound = orbit.teme(los)[2] > orbit.teme(aos)[2]  # the axis points north
+    return Pass(orbit.name, aos, los, round(el + horizon, 1), at, northbound)
 
 
 # -- element sets ---------------------------------------------------------

@@ -1,6 +1,7 @@
 """Pictures of recorded satellite passes on the Decoders page (made-up passes)."""
 
 import json
+import re
 import struct
 import zlib
 
@@ -78,6 +79,36 @@ def test_pictures_of_the_last_passes(page, server, passes):  # noqa: F811
     )
 
 
+def test_a_pass_towards_the_north_is_turned(page, server, passes):  # noqa: F811
+    """SatDump's first line is the first one received, in the south then."""
+    passes("20261227T134010Z_meteor-m2-4", "METEOR-M2-4", "done", 900, ["MCIR"], northbound=True)
+    log_in(page)
+    go(page, "decode")
+    show(page, "#sp-card")
+    img = page.locator("#sp-img")
+    expect(img).to_have_attribute("src", re.compile("^blob:"), timeout=15000)
+    # The first dot shown is the last one of the file, and the other way round.
+    corners = """async () => {
+      const dots = (b, w, h) => {
+        const c = Object.assign(document.createElement("canvas"), {width: w, height: h});
+        const g = c.getContext("2d");
+        g.drawImage(b, 0, 0);
+        const at = (x, y) => g.getImageData(x, y, 1, 1).data[0];
+        return [w, h, at(0, 0), at(w - 1, h - 1)];
+      };
+      const r = await fetch("/api/satpictures/20261227T134010Z_meteor-m2-4/0");
+      const file = await createImageBitmap(await r.blob()), img = document.getElementById("sp-img");
+      await img.decode();
+      return [dots(file, file.width, file.height), dots(img, img.naturalWidth, img.naturalHeight)];
+    }"""
+    (w, h, first, last), shown = page.evaluate(corners)
+    assert first != last and shown == [w, h, last, first]
+    assert page.locator("#sp-full").get_attribute("href") == img.get_attribute("src")
+    # A pass towards the south, or of unknown direction, stays as it is.
+    page.get_by_role("button", name="Show the pictures of METEOR-M2-3").click()
+    expect(img).to_have_attribute("src", "/api/satpictures/20261224T034010Z_meteor-m2-3/0")
+
+
 def test_decoding_again_says_why_it_cannot(server, passes):  # noqa: F811
     with browser_page(server, allowed=("status of 409",)) as pg:
         log_in(pg)
@@ -92,5 +123,5 @@ def test_on_a_phone(server, passes):  # noqa: F811
         log_in(pg)
         go(pg, "decode")
         show(pg, "#sp-card")
-        expect(pg.locator("#sp-list tr")).to_have_count(4, timeout=15000)
+        expect(pg.locator("#sp-list tr")).to_have_count(5, timeout=15000)
         no_sideways_scroll(pg)

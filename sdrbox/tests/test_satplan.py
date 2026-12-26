@@ -439,7 +439,9 @@ def test_command_line(sky, tmp_path, capsys, monkeypatch):
 
 def test_satellites_that_only_gr_satellites_reads(sky, monkeypatch):
     plan = planner(config(sky))
-    ao73 = satpass.Pass("AO-73", T0, T0 + timedelta(minutes=10), 60.0, T0 + timedelta(minutes=5))
+    ao73 = satpass.Pass(
+        "AO-73", T0, T0 + timedelta(minutes=10), 60.0, T0 + timedelta(minutes=5), True
+    )
     monkeypatch.setattr(satpictures, "gr_satellites", lambda: None)
     assert plan.rating(ao73).worth == 0 and "not installed" in plan.rating(ao73).reasons[0]
     monkeypatch.setattr(satpictures, "gr_satellites", lambda: "/usr/bin/gr_satellites")

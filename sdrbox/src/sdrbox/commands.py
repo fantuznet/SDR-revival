@@ -495,7 +495,8 @@ def _rtl_433_slice(st: Station, dev: Device, spec: DeviceSpec, s: Settings) -> l
     it is given. All 2 to 2.5 MHz these radios sample hold ten times the noise of
     a 250 kHz slice, which hides sensors up to 12 dB above what the slice needs.
     A bladeRF adds a constant about ten times its noise at the tuned frequency,
-    a HackRF a smaller one: so tune beside the sensors, as for AIS and ACARS."""
+    a HackRF one of 3 to 50 times, depending on the gain (issue 268): so tune
+    beside the sensors, as for AIS and ACARS."""
     width = st.rate or RTL433_SLICE  # what rtl_433 reads (only a bladeRF sets it here)
     if width > RTL433_SLICE_MAX:
         raise CommandError(
