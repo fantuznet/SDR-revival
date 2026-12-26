@@ -30,7 +30,8 @@ The positions come from the message store (store.py, kept 30 days by
 default) through positions.position_of. The base map tiles come from
 /api/basemap (basemap.py); receivers, edge and TDOA nodes from
 /api/location (rfmap.py); measured antenna coverage from /api/survey/layer,
-ADS-B range per receiver from /api/adsb/compare and the received points of
+ADS-B range per receiver from /api/adsb/compare, the aircraft it misses from
+/api/adsb/online and the received points of
 the last 30 days from /api/reception/layer, the bearings of a fox hunt from
 /api/fox/layer, when those exist.
 """
@@ -927,6 +928,7 @@ def make_extension(args, config, manager):
                     "fleet": fleet is not None and fleet.others(),
                     "survey": "/api/survey/layer" in paths,
                     "adsbrange": "/api/adsb/compare" in paths,
+                    "online": "/api/adsb/online" in paths,
                     "reception": "/api/reception/layer" in paths,
                     "fox": "/api/fox/layer" in paths,
                 }

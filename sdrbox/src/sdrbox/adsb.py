@@ -255,7 +255,8 @@ def find_json(station: str, data_dir: Path) -> Path:
     return data_dir / "decoded" / station / "aircraft.json"
 
 
-def cmd_compare(args, conf: cfg.Config, out) -> int:
+def _sources(args, conf: cfg.Config, out) -> dict[str, Path] | int:
+    """The aircraft.json files to look at, or an exit code."""
     from .commands import Settings
 
     data_dir = Path(args.data_dir) if args.data_dir else Settings().data_dir
@@ -272,9 +273,84 @@ def cmd_compare(args, conf: cfg.Config, out) -> int:
     if not sources:
         out.write("no ADS-B stations in the stations file (or give --source NAME=PATH)\n")
         return 1
-    missing = [f"{n} ({p})" for n, p in sources.items() if not p.exists()]
-    for m in missing:
-        out.write(f"warning: no aircraft.json yet for {m}: is the station running?\n")
+    for name, path in sources.items():
+        if not path.exists():
+            out.write(
+                f"warning: no aircraft.json yet for {name} ({path}): is the station running?\n"
+            )
+    return sources
+
+
+def cmd_online(args, conf: cfg.Config, out) -> int:
+    from . import adsbonline
+
+    sources = _sources(args, conf, out)
+    if isinstance(sources, int):
+        return sources
+    if not any(p.exists() for p in sources.values()):
+        return 1
+    place = location_of(conf.sections)
+    if place is None:
+        out.write(
+            "error: the antenna's position is not known: set `location:` in the stations file, or "
+            "the position on the RF map\n"
+        )
+        return 1
+    seconds = 60.0 if args.seconds is None else float(args.seconds)
+    if not args.json:
+        out.write(
+            f"Asking {adsbonline.SERVICE} every {adsbonline.ASK_S:g} s for {seconds:g} s about "
+            f"the air around {place[0]:.1f}, {place[1]:.1f}\n"
+        )
+    comparison = adsbonline.Comparison(place)
+    try:
+        adsbonline.watch(
+            comparison,
+            lambda: [read_json(p) for p in sources.values()],
+            seconds,
+            lambda text: print(f"warning: {text}", file=sys.stderr),
+        )
+    except ValueError as exc:
+        out.write(f"error: {exc}\n")
+        return 1
+    except KeyboardInterrupt:  # what was compared until then still counts
+        pass
+    report = comparison.report()
+    out.write(json.dumps(report, indent=1) + "\n" if args.json else adsbonline.table(report))
+    return 0
+
+
+def cmd_meter(args, conf: cfg.Config, out) -> int:
+    from . import adsbmeter
+
+    sources = _sources(args, conf, out)
+    if isinstance(sources, int):
+        return sources
+    if not any(p.exists() for p in sources.values()):
+        return 1
+    seconds = 600.0 if args.seconds is None else float(args.seconds)
+    out.write("Zero is the first moment with a steady sender. Move the antenna, then wait 10 s.\n")
+    found = False
+    try:
+        found = adsbmeter.watch(
+            adsbmeter.Meter(),
+            lambda: [(name, read_json(p)) for name, p in sources.items()],
+            seconds,
+            lambda text: print(text, file=out, flush=True),
+        )
+    except KeyboardInterrupt:
+        return 0
+    if not found:
+        out.write("No ground station, vehicle or parked aircraft is heard here.\n")
+    return 0 if found else 1
+
+
+def cmd_compare(args, conf: cfg.Config, out) -> int:
+    sources = _sources(args, conf, out)
+    if isinstance(sources, int):
+        return sources
+    missing = [p for p in sources.values() if not p.exists()]
+    args.seconds = 60.0 if args.seconds is None else args.seconds
     window = max(float(args.seconds), 60.0)
     comp = Comparison(location_of(conf.sections), window=window)
     end = time.time() + float(args.seconds)
@@ -300,6 +376,10 @@ def cmd_adsb(args, out) -> int:
         conf = cfg.load(args.config)
         if args.action == "compare":
             return cmd_compare(args, conf, out)
+        if args.action == "online":
+            return cmd_online(args, conf, out)
+        if args.action == "meter":
+            return cmd_meter(args, conf, out)
         text, problems = render(conf, args.tz or timezone())
     except cfg.ConfigError as exc:
         out.write(f"error: {exc}\n")
@@ -327,19 +407,28 @@ def cmd_adsb(args, out) -> int:
 
 def add_commands(sub) -> None:
     p = sub.add_parser("adsb", help="ADS-B map settings, and how the ADS-B receivers compare")
-    p.add_argument("action", nargs="?", choices=("check", "env", "compare"), default="check")
+    p.add_argument(
+        "action",
+        nargs="?",
+        choices=("check", "env", "compare", "online", "meter"),
+        default="check",
+    )
     p.add_argument("--write", metavar="FILE", help="with env: write the .env file here")
     p.add_argument("--tz", help="time zone for the map (default: the box's)")
     p.add_argument(
-        "--seconds", type=float, default=60.0, help="with compare: how long to watch (default 60)"
+        "--seconds",
+        type=float,
+        help="how long to watch: compare and online (default 60), meter (default 600)",
     )
     p.add_argument("--interval", type=float, default=2.0, help=argparse_hidden())
-    p.add_argument("--json", action="store_true", help="with compare: the report as JSON")
+    p.add_argument(
+        "--json", action="store_true", help="with compare and online: the report as JSON"
+    )
     p.add_argument(
         "--source",
         action="append",
         metavar="NAME=PATH",
-        help="with compare: an aircraft.json (or its folder) to compare instead of the "
+        help="with compare, online and meter: an aircraft.json (or its folder) to compare instead of the "
         "stations, e.g. another box's; repeat for each",
     )
     p.add_argument("--data-dir", help=argparse_hidden())
@@ -494,6 +583,23 @@ class DemoSky:
         h = sum((i + 1) * ord(c) for i, c in enumerate(name))
         return 160 + h % 140, float(h * 47 % 360), (h % 9) - 4.0
 
+    def _row(self, p: dict) -> dict:
+        import math
+
+        turn, (lat, lon) = math.radians(p["brg"]), self.centre
+        east = 111.2 * math.cos(math.radians(lat))
+        return {
+            "hex": p["hex"],
+            "flight": p["flight"],
+            "alt_baro": p["alt"],
+            "lat": round(lat + p["dist"] * math.cos(turn) / 111.2, 5),
+            "lon": round(lon + p["dist"] * math.sin(turn) / east, 5),
+        }
+
+    def all(self) -> list[dict]:
+        """Every aircraft, heard or not."""
+        return [self._row(p) for p in self.planes]
+
     def docs(self, names: list[str], now: float) -> dict[str, dict]:
         import math
 
@@ -505,7 +611,6 @@ class DemoSky:
             if not 5 <= p["dist"] <= 400:
                 p["drift"] = -p["drift"]
                 p["dist"] = min(400, max(5, p["dist"]))
-        lat0, lon0 = self.centre
         out = {}
         for name in names:
             reach, best, offset = self._profile(name)
@@ -515,20 +620,10 @@ class DemoSky:
                 limit = reach * (0.45 + 0.55 * (1 + math.cos(off)) / 2)
                 if p["dist"] > limit or self.rng.random() < 0.08:
                     continue
-                dlat = p["dist"] * math.cos(math.radians(p["brg"])) / 111.2
-                dlon = (
-                    p["dist"]
-                    * math.sin(math.radians(p["brg"]))
-                    / (111.2 * math.cos(math.radians(lat0)))
-                )
                 rssi = -4 - 20 * math.log10(max(p["dist"], 1) / 5) * 0.75 + offset
                 aircraft.append(
                     {
-                        "hex": p["hex"],
-                        "flight": p["flight"],
-                        "alt_baro": p["alt"],
-                        "lat": round(lat0 + dlat, 5),
-                        "lon": round(lon0 + dlon, 5),
+                        **self._row(p),
                         "seen": round(self.rng.uniform(0, 1.5), 1),
                         "seen_pos": round(self.rng.uniform(0, 4), 1),
                         "rssi": round(max(-49.0, rssi + self.rng.gauss(0, 1.2)), 1),
