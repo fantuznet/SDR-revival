@@ -21,9 +21,11 @@ control channels and its neighbours. On
 repeater**: listed at its frequency with the published colour code,
 10.5 dB over the noise, 131 syncs in 4 s, readable share 1.0. Both slots
 were idle. The live monitor on the same radio (5 MS/s) listed that
-repeater in two blocks in a row, also without a call. **A call and its
-time slot are still unchecked**
-([#235](https://github.com/fantuznet/sdr-revival/issues/235)).
+repeater in two blocks in a row, also without a call. On 2026-12-26 the
+live monitor on an Airspy R2 heard a **call** on an amateur repeater: 3.5 s
+of speech time in slot 1, not encrypted, with the published colour code. A
+comparison with a DMR radio is still open
+([#235](https://github.com/fantuznet/SDR-revival/issues/235)).
 Neighbour sites and vendor names are checked against one Tier III and two
 Capacity Plus blocks received off the air, published with the tests of
 ok-dmrlib and SDRTrunk. Channel plans, channels handed out, Connect Plus and
