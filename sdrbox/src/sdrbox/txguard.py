@@ -359,36 +359,45 @@ class TxGuard(Extension):
             return self._resume(s, reason)
 
     def _resume(self, s: Session, reason: str) -> dict:
-        resumed, errors = [], {}
+        resumed, errors, left = [], {}, {}
         # Keep the original pause list in the audit record. Timed jobs
         # that ended during TX yield their place to the previous station.
         targets = {st: False for st in s.paused if st not in s.expired}
         for previous in s.expired.values():
             if previous:
                 targets[previous] = True
+        jobs = self.manager.supervisor.jobs().values()
+        busy = {job.device: job.name for job in jobs if job.state in RUNNING}
         for st, deferred in targets.items():
             if self.stopping:
                 break  # a late TX exit must not restart jobs during service shutdown
             try:
                 station = self.manager.station(st)
-                if station is not None:
-                    if deferred:
-                        key = self.manager.device_key(station.device)
-                        if self.manager.supervisor.active_on(key):
-                            continue  # the operator has taken over
-                    self.manager.start_station(st)
-                elif st in s.quick:  # freed with the radio: started again as it was
-                    self.manager.start_quick(s.quick[st])
-                else:
+                known = station or s.quick.get(st)
+                if known is None:
                     continue
+                key = self.manager.device_key(known.device)
+                if busy.get(key, st) != st:
+                    left[st] = busy[key]  # the operator uses this radio for something else by now
+                    continue
+                if deferred and (now := self.manager.supervisor.active_on(key)):
+                    if now[0].name != st:
+                        left[st] = now[0].name
+                    continue
+                if station is not None:
+                    self.manager.start_station(st)
+                else:  # freed with the radio: started again as it was
+                    self.manager.start_quick(known)
                 resumed.append(st)
             except Exception as exc:  # reported; the dashboard can start it by hand
                 errors[st] = str(exc)
-        done = {"resumed": resumed, "errors": errors, "reason": reason, **s.view()}
+        done = {"resumed": resumed, "errors": errors, "left": left, "reason": reason, **s.view()}
         self.history = [*self.history[-19:], done]
         event = {"event": "tx-guard", "state": "end", "reason": reason, "resumed": resumed}
         if errors:
             event["errors"] = errors  # a station left stopped must not go unnoticed
+        if left:
+            event["left"] = left  # station -> what runs on its radio instead
         self.manager.publish("sdrbox", event)
         return done
 
