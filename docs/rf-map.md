@@ -612,12 +612,29 @@ All layers are for one receive frequency (`--freq`):
 | `manmade_db` | ITU-R P.372 man-made noise for the environment category (city, residential, rural, quiet rural) derived from land use around each cell, in dB above thermal noise |
 | `lines_db` | Power lines, electrified railways, trams, substations, wind turbines and solar plants ([what the levels rest on](#power-lines-railways-and-plants)) |
 | `lines_high_db` | The same at the upper end of what is known. Not part of `noise_db` |
-| `noise_db` | Power sum of man-made, `lines_db` and galactic noise |
+| `noise_db` | Power sum of thermal, man-made, `lines_db` and galactic noise ([the floor](#the-noise-floor)) |
 | `inband_dbm` | Strongest transmitter whose band covers the frequency, at an isotropic antenna; with `--terrain` the DEM shadows it |
 | `overload_dbm` | Total power of strong transmitters in any band a wideband SDR sees (FM, DAB, TV, mobile): above about -30 dBm an RTL-SDR or HackRF starts making intermodulation products |
 | `wifi_per_km2` | WiFi networks per km², counted or typical of the land use ([WiFi networks](#wifi-networks)) |
 | `wifi_counted` | The same, only where somebody counted |
 | `score` | 0 (bad) to 1 (quiet), from the noise above the quietest possible at this frequency, overload and in-band occupancy |
+
+### The noise floor
+
+All levels are above thermal noise at 290 K (`kT0b`). `noise_db` starts with thermal noise
+once, because a receiver with a noise figure of 3 dB adds that much
+([ITU-R P.372-18](https://www.itu.int/dms_pubrec/itu-r/rec/p/R-REC-P.372-18-202609-I!!PDF-E.pdf),
+equation 1, without loss in antenna and cable). What is not there adds nothing. So a quiet
+place has 0 dB on 23 cm and at 1090 MHz.
+
+- **Man-made noise** is `c - d log f` of its table 1. The curves are valid up to 250 MHz,
+  the one for quiet places not that far. Above that the map draws them on. They fall below
+  thermal noise at 75 MHz (quiet rural), 270 (rural), 410 (residential) and 590 MHz (city).
+- **Galactic noise** is `52 - 23 log f`. P.372 says that it does not reach the ground below
+  the critical frequency of the ionosphere (foF2), and stays below the formula up to three
+  times foF2. The map assumes 7 MHz for foF2: nothing below that, the whole formula from
+  21 MHz on, and part of it between them. In truth foF2 changes from some 3 to 12 MHz with
+  the hour, the season and the sun. At night the 40 m band can have more galactic noise than the map says.
 
 ### Power lines, railways and plants
 

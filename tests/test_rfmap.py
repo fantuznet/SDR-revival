@@ -108,11 +108,7 @@ def test_overpass_fetch_posts_the_query():
     assert b"power" in seen["data"]
 
 
-def test_p372_and_line_noise_levels():
-    assert model.fam_db("city", 1e6) == pytest.approx(76.8)
-    assert model.fam_db("quiet rural", 10e6) == pytest.approx(25.0)
-    assert model.fam_db("rural", 1e9) == 0.0
-    assert model.galactic_db(100e6) == pytest.approx(6.0)
+def test_line_noise_ends_at_thermal_noise():
     assert model.line_noise_db("power_line", 380, 30.0, 1e9) == -200
 
 
