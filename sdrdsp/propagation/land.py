@@ -14,7 +14,7 @@ and with nothing else, so the ridges on a path are the same for every band.
 That is why the answer has no band in it: it holds v / sqrt(f) of each ridge,
 the scatter angle, the ground clearance and the echo, and whoever draws it
 works out the loss for a frequency with one line per cell (loss_db() here,
-the same sum in sdrbox/static/reception.js).
+the same sum in sdrbox/static/landways.js).
 
 A signal along the ground also loses to its own reflection from the ground in
 front of the antennas: 40 log d instead of 20 log d (plane earth). It is
@@ -30,6 +30,7 @@ likely and which bands to try, not the level of a signal.
 from __future__ import annotations
 
 import base64
+import itertools
 import math
 from dataclasses import dataclass
 
@@ -75,9 +76,7 @@ def heights(dem, lat: float, lon: float, dist: np.ndarray, azimuths: int = AZIMU
     edge = np.concatenate([[0.0], (dist[1:] + dist[:-1]) / 2, dist[-1:]])
     for k in range(0, len(dist), 8):  # keeps the arrays at some megabytes
         part = range(k, min(k + 8, len(dist)))
-        d = np.concatenate(
-            [np.linspace(edge[i], edge[i + 1], OVER + 2)[1:-1] for i in part]
-        )
+        d = np.concatenate([np.linspace(edge[i], edge[i + 1], OVER + 2)[1:-1] for i in part])
         la, lo = destination(lat, lon, az[None, :], d[:, None])
         try:
             h = np.asarray(dem.height(la, lo, missing=np.nan), float)
@@ -85,6 +84,7 @@ def heights(dem, lat: float, lon: float, dist: np.ndarray, azimuths: int = AZIMU
             h = np.asarray(dem.height(la, lo), float)
         cell = h.reshape(len(part), OVER, azimuths, OVER)
         out[part.start : part.stop] = (cell.mean(axis=(1, 3)) + cell.max(axis=(1, 3))) / 2
+    out[0] = np.asarray(dem.height(lat, lon), float).reshape(-1)[0]  # one place, not a ring
     return out
 
 
@@ -141,7 +141,10 @@ def ways(dem, site, dist: np.ndarray, other: float, azimuths: int = WAYS, k: flo
     # Straight line through the ground so far (least squares), for the height
     # of both antennas above the land they stand in.
     run = np.concatenate([[STEP_M], np.diff(fine)])
-    sums = [np.cumsum(run * w, axis=-1) for w in (np.ones_like(y), fine + 0 * y, fine**2 + 0 * y, y, y * fine)]
+    sums = [
+        np.cumsum(run * w, axis=-1)
+        for w in (np.ones_like(y), fine + 0 * y, fine**2 + 0 * y, y, y * fine)
+    ]
 
     out = Ways(dist, *(np.full(shape, -np.inf) for _ in range(3)), np.zeros(shape),
                np.zeros(shape), np.full(shape, agl * other), own)  # fmt: skip
@@ -207,6 +210,12 @@ class Faces:
     area: np.ndarray  # m2 of land in sight
 
 
+def _patches(a: np.ndarray) -> np.ndarray:
+    """A square grid as (patches, cells of one patch, ...)."""
+    p, n = FACE_PATCH, len(a) // FACE_PATCH
+    return a.reshape(n, p, n, p, *a.shape[2:]).swapaxes(1, 2).reshape(n * n, p * p, *a.shape[2:])
+
+
 def faces(dem, site, seen, radius: float = FACE_RINGS_M[-1]) -> Faces:
     """The slopes the antenna sees best, some from every distance: a near one
     is strong, a far one may be the only one that also sees behind a ridge.
@@ -214,7 +223,7 @@ def faces(dem, site, seen, radius: float = FACE_RINGS_M[-1]) -> Faces:
     seen(bearing deg, distance m) -> bool array: in direct sight."""
     lat, lon, agl = site
     picked = []
-    for inner, outer in zip(FACE_RINGS_M, FACE_RINGS_M[1:], strict=False):
+    for inner, outer in itertools.pairwise(FACE_RINGS_M):
         if inner >= radius:
             break
         cell = min(FACE_CELL_M, outer / 40)
@@ -226,25 +235,24 @@ def faces(dem, site, seen, radius: float = FACE_RINGS_M[-1]) -> Faces:
         normal = np.stack([-dz_de, -dz_dn, np.ones_like(h)], -1)
         normal /= np.linalg.norm(normal, axis=-1, keepdims=True)
         d = distance_m(lat, lon, LA, LO)
-        to = _toward(LA, LO, h, lat, lon, float(np.asarray(dem.height(lat, lon)).reshape(-1)[0]) + agl)
+        to = _toward(
+            LA, LO, h, lat, lon, float(np.asarray(dem.height(lat, lon)).reshape(-1)[0]) + agl
+        )
         facing = np.clip((normal * to).sum(-1), 0, 1)
         inside = (d >= inner) & (d < outer)
         lit = np.zeros(h.shape, bool)
         lit[inside] = seen(_bearing(lat, lon, LA[inside], LO[inside]), d[inside])
         weight = np.where(lit & (facing > 0.05), cell * cell * facing**2, 0.0)
-        patch = lambda a: a.reshape(  # noqa: E731
-            side // FACE_PATCH, FACE_PATCH, side // FACE_PATCH, FACE_PATCH, *a.shape[2:]
-        ).swapaxes(1, 2).reshape((side // FACE_PATCH) ** 2, FACE_PATCH**2, *a.shape[2:])
-        w = patch(weight)
+        w = _patches(weight)
         total = w.sum(axis=1)
         best = np.argsort(-total)[:FACES_PER_RING]
         best = best[total[best] > 0]
         if not len(best):
             continue
         rows, one = np.arange(len(best)), w[best].argmax(axis=1)
-        mean = (patch(normal)[best] * w[best][..., None]).sum(axis=1)
+        mean = (_patches(normal)[best] * w[best][..., None]).sum(axis=1)
         picked.append((
-            patch(LA)[best][rows, one], patch(LO)[best][rows, one], patch(h)[best][rows, one],
+            _patches(LA)[best][rows, one], _patches(LO)[best][rows, one], _patches(h)[best][rows, one],
             mean / np.linalg.norm(mean, axis=-1, keepdims=True),
             (w[best] > 0).sum(axis=1) * cell * cell,
         ))  # fmt: skip
@@ -272,14 +280,16 @@ def echoes(dem, site, f: Faces, dist: np.ndarray, ground: np.ndarray, other: flo
     """For every (azimuth, ring): the loss of all echoes together over free
     space on the direct way, and which slope sends the strongest (-1: none)."""
     lat, lon, agl = site
-    azimuths, n = ground.shape
+    azimuths = len(ground)
     az = np.arange(azimuths) * 360 / azimuths
     LA, LO = destination(lat, lon, az[:, None], dist[None, :])
     total = np.zeros(ground.shape)
     best, which = np.zeros(ground.shape), np.full(ground.shape, -1, np.int16)
     kr = k * R_EARTH
     h0 = float(np.asarray(dem.height(lat, lon)).reshape(-1)[0]) + agl
-    steps = np.concatenate([np.arange(200.0, 12_000, 200), np.arange(12_000.0, FACE_REACH_M + 1, 500)])
+    steps = np.concatenate(
+        [np.arange(200.0, 12_000, 200), np.arange(12_000.0, FACE_REACH_M + 1, 500)]
+    )
     turn = np.arange(FACE_AZIMUTHS) * 360 / FACE_AZIMUTHS
     direct = np.maximum(dist, 1.0)[None, :]
     for i in range(len(f.lat)):
@@ -291,7 +301,10 @@ def echoes(dem, site, f: Faces, dist: np.ndarray, ground: np.ndarray, other: flo
         y, x = destination(la, lo, turn[:, None], steps[None, :])
         rise = np.asarray(dem.height(y, x), float).reshape(y.shape) - steps**2 / (2 * kr)
         slope = np.maximum.accumulate((rise - z - 2.0) / steps, axis=1)
-        a = np.rint(_bearing(la, lo, LA[near], LO[near]) * FACE_AZIMUTHS / 360).astype(int) % FACE_AZIMUTHS
+        a = (
+            np.rint(_bearing(la, lo, LA[near], LO[near]) * FACE_AZIMUTHS / 360).astype(int)
+            % FACE_AZIMUTHS
+        )
         before = np.searchsorted(steps, r2[near] - SKIP_M, side="right") - 1
         limit = np.where(before < 0, -9.0, slope[a, np.maximum(before, 0)])
         own = (ground[near] + other - r2[near] ** 2 / (2 * kr) - z - 2.0) / r2[near]
@@ -362,12 +375,16 @@ def around(dem, site, radius: float, other: float, relief: bool = True) -> dict:
             "agl_m": agl,
             # v of each ridge at 1 GHz in 1/20, the scatter angle in 1/10
             # mrad, metres, and 20 log10 of the antenna heights in 1/10 dB.
-            **{name: _short(v * math.sqrt(1e9), 20) for name, v in
-               (("v1", w.v1), ("v2", w.v2), ("v3", w.v3))},
+            **{
+                name: _short(v * math.sqrt(1e9), 20)
+                for name, v in (("v1", w.v1), ("v2", w.v2), ("v3", w.v3))
+            },
             "theta": _short(w.theta * 1000, 10),
             "need": _short(w.need, 1),
             "low": _short(20 * np.log10(np.maximum(w.low, 0.25)), 10),
-            "echo": _pack(np.where(np.isfinite(echo), np.clip(np.round(echo), 0, 254), ECHO_NONE), "u1"),
+            "echo": _pack(
+                np.where(np.isfinite(echo), np.clip(np.round(echo), 0, 254), ECHO_NONE), "u1"
+            ),
             "face": _pack(np.where(which < 0, 255, which), "u1"),
         },
         "faces": [

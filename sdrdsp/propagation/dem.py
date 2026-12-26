@@ -498,7 +498,9 @@ def demo_landscape() -> SyntheticDEM:
         # Two folds, 45 and 58 km out, open in the middle.
         across = -0.72 * dx + 0.69 * dy + 4 * np.sin((dx + dy) / 19)
         along = 0.69 * dx + 0.72 * dy
-        folds = 620 * np.exp(-(((across - 45) / 3.5) ** 2)) + 780 * np.exp(-(((across - 58) / 4) ** 2))
+        folds = 620 * np.exp(-(((across - 45) / 3.5) ** 2)) + 780 * np.exp(
+            -(((across - 58) / 4) ** 2)
+        )
         folds = folds * np.exp(-((along / 75) ** 4)) * (0.8 + 0.2 * np.sin(along / 7))
         # A chain of summits with valleys through it.
         chain = np.exp(-(((km - 125 - 9 * np.sin(toward / 11)) / 34) ** 4))

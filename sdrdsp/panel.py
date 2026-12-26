@@ -923,7 +923,9 @@ def main(argv: list[str] | None = None) -> int:
             q.add_argument("--to-alt", type=float, help="metres above sea level (default: ground)")
             q.add_argument("--to-agl", type=float, default=2.0, help="without --to-alt (m)")
             q.add_argument("--freq", required=True)
-            q.add_argument("--bands", help="also the loss along the ground at these, e.g. 145M,435M")
+            q.add_argument(
+                "--bands", help="also the loss along the ground at these, e.g. 145M,435M"
+            )
     a = p.parse_args(argv)
     try:
         out = _answer(a)

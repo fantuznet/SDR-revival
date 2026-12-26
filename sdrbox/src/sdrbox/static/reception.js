@@ -12,11 +12,17 @@
 // land open that way. "Live now" adds what is in the air at this moment, "Try
 // another height or place" asks the terrain before anyone climbs the roof.
 //
+// The land reaches 200 km out when its tiles are there. "Land" colours it by
+// what it means for radio: seen from the antenna, or how a signal from there
+// gets here on one band (landways.js). A click on the land asks for the bands
+// that should work from that place.
+//
 // Heights are drawn with the Earth's curve (4/3 radius for radio) taken off,
 // so a radio path is a straight line in the picture. Draws only on demand.
 (() => {
   const {esc, api} = sdrbox;
   const patch = (el, html) => (sdrbox.patch ? sdrbox.patch(el, html) : (el.innerHTML = html));
+  const LAND = window.sdrboxLand;
   const KR = 8494.67;  // km, 4/3 earth
   const RAD = Math.PI / 180;
   const KIND = {adsb: ["Aircraft", "#1c7ed6"], ais: ["Ships", "#0b7285"], aprs: ["APRS", "#e8590c"], ism: ["Sensors", "#2f9e44"], acars: ["ACARS", "#9c36b5"], other: ["Sondes, other", "#9c36b5"]};
@@ -47,17 +53,25 @@
             <div style="position:absolute;right:8px;top:8px;display:grid;gap:4px"><button class="small" id="r3-in" aria-label="Zoom in" title="Zoom in (or click the view and use the wheel)">+</button><button class="small" id="r3-out" aria-label="Zoom out">−</button><button class="small" id="r3-full" aria-label="Full screen" title="Full screen">⛶</button><button class="small" id="r3-save" aria-label="Save the picture" title="Save the picture (PNG)">⤓</button></div>
           </div>
           <div class="row small" style="flex-wrap:wrap;align-items:center;gap:10px;margin-top:6px">
-            <span role="group" aria-label="Look">Look <button class="small" data-look="tilt">angled</button> <button class="small" data-look="top">from above</button> <button class="small" data-look="side">from the side</button> <button class="small" data-look="near" id="r3-near">at the terrain</button></span>
+            <span role="group" aria-label="Look">Look <button class="small" data-look="tilt">angled</button> <button class="small" data-look="top">from above</button> <button class="small" data-look="side">from the side</button> <button class="small" data-look="near" id="r3-near">at the terrain</button> <button class="small" data-look="out" id="r3-inside" title="Stand at the antenna and look around: what is above the skyline is in direct sight">from the antenna</button></span>
             <label id="r3-stretch-box" title="Heights are drawn larger than distances, or 11 km would vanish next to 400 km">Heights ×<output id="r3-stretch-n"></output> <input type="range" id="r3-stretch" min="1" max="30" step="1" style="width:90px" aria-label="Height stretch"></label>
             <label id="r3-colour-box">Colour <select id="r3-colour"><option value="path">by path</option><option value="kind">by traffic</option><option value="level">by level</option></select></label>
             <label id="r3-live-box" title="Everything heard in the last minutes, with its way of the last quarter of an hour"><input type="checkbox" id="r3-live"> live now</label>
+            <label id="r3-points-box"><input type="checkbox" id="r3-points" checked> receptions</label>
             <label id="r3-cone-box"><input type="checkbox" id="r3-cone" checked> covered space</label>
-            <label id="r3-seen-box" title="Lit: the antenna looks straight at the ground there"><input type="checkbox" id="r3-seen"> ground in sight</label>
+            <label id="r3-land-box" title="What the colour of the land says">Land <select id="r3-land"><option value="height">by height</option><option value="seen">ground in sight</option><option value="ways">how a signal gets here</option><option value="bands">open bands</option><option value="echo">reflections</option></select></label>
             <label id="r3-map-box"><input type="checkbox" id="r3-map" checked> street map</label>
+          </div>
+          <div class="row small" id="r3-link" hidden style="flex-wrap:wrap;align-items:center;gap:10px;margin-top:6px">
+            <label id="r3-band-box">Band <select id="r3-band">${LAND.BANDS.map(([mhz, name]) => `<option value="${mhz}"${mhz === 145 ? " selected" : ""}>${name} (${mhz} MHz)</option>`).join("")}</select></label>
+            <label>From <select id="r3-station">${Object.entries(LAND.STATIONS).map(([k, [name]]) => `<option value="${k}">${name}</option>`).join("")}</select></label>
+            <label>Sending <select id="r3-mode">${Object.entries(LAND.MODES).map(([k, [name]]) => `<option value="${k}">${name}</option>`).join("")}</select></label>
           </div>
           <div id="r3-now" class="small" style="margin-top:6px" role="status"></div>
           <div id="r3-legend" class="small" style="margin-top:6px;display:flex;flex-wrap:wrap;gap:4px 14px"></div>
-          <div class="muted small" style="display:flex;flex-wrap:wrap;justify-content:space-between;gap:4px 14px"><a id="r3-kml" download hidden title="Points, covered space and terrain limits (KML). The file holds the exact position of the antenna.">File for Google Earth</a><span id="r3-attrib"></span></div>
+          <div class="muted small" style="display:flex;flex-wrap:wrap;justify-content:space-between;gap:4px 14px"><a id="r3-kml" download hidden title="Points, covered space and terrain limits (KML). The file holds the exact position of the antenna.">File for Google Earth</a><span><span id="r3-attrib"></span> <span id="r3-credit" hidden title="Produced using Copernicus WorldDEM-30 and WorldDEM-90 © DLR e.V. 2010-2014 and © Airbus Defence and Space GmbH 2014-2018 provided under COPERNICUS by the European Union and ESA; all rights reserved">Terrain © DLR, Airbus, Copernicus (EU, ESA)</span></span></div>
+          <div id="r3-ground" class="small" style="margin-top:6px"></div>
+          <div id="r3-open" class="small"></div>
           <div id="r3-point"></div>
           <h3>How signals arrive <span class="sub">against the terrain skyline</span></h3>
           <div id="r3-paths" class="small" style="max-width:560px"></div>
@@ -105,6 +119,7 @@
 
   let data = null, site = null, pts = [], survey = null, view = "space", chosen = null, report = null, last = 0, asked = "";
   let live = null, plan = null, spots = null, cut = null, trend = null, picking = false;
+  let land = null, picked = null, inside = false;  // the wide terrain; a spot on it that was clicked; the view from the antenna
   const hidden = new Set();  // paths switched off in the legend
 
   // ---- colours: from the page, so the view follows light and dark ----
@@ -118,8 +133,11 @@
       dark: d, bg: css("--bg"), text: css("--text"), muted: css("--muted"), line: css("--line"), card: css("--card"),
       path: d ? {direct: "#5b9cf0", edge: "#cc870f", beyond: "#e05a9c", unknown: "#8b93a1"} : {direct: "#2a78d6", edge: "#d98200", beyond: "#c4287a", unknown: "#7d8594"},
       limit: d ? {even: "#5b9cf0", blocked: "#f2665a", terrain: "#98a2b3", quiet: "#4a5160"} : {even: "#2a78d6", blocked: "#c4321b", terrain: "#7b8494", quiet: "#c3c8d1"},
-      low: d ? "#2f3640" : "#e9ebe4", high: d ? "#8c8f8e" : "#a69f8f", sea: d ? "#20262f" : "#eef1f4",
+      low: d ? "#2f3640" : "#e9ebe4", high: d ? "#8c8f8e" : "#a69f8f", mid2: d ? "#565c5e" : "#cfc9b6", sea: d ? "#20262f" : "#eef1f4",
       ideal: d ? "#e6e9ef" : "#1d2330", weak: d ? "#f2665a" : "#c4321b", strong: d ? "#5b9cf0" : "#2a78d6", mid: d ? "#5a6170" : "#d5d8de",
+      way: d ? {direct: "#5b9cf0", bent: "#cc870f", reflected: "#e05a9c", scattered: "#35a97c"} : {direct: "#2a78d6", bent: "#d98200", reflected: "#c4287a", scattered: "#2aa574"},
+      bands: d ? ["#23405f", "#2f5f95", "#4682ca", "#8fbcf7"] : ["#cfe0f4", "#93bbe9", "#4c8edb", "#1b559f"],
+      echo: d ? ["#e05a9c", "#97446d", "#553246"] : ["#c4287a", "#dd86b3", "#f0cfdf"], shut: d ? "#363c46" : "#aeb3bc",
       plan: d ? "#3fc28c" : "#0f8a5f", lit: d ? "#d9b45b" : "#ffd980", half: d ? "#6b6350" : "#d9d2c0", shade: d ? "#23272e" : "#8b909a",
     };
   }
@@ -139,24 +157,29 @@
   const eye = () => (data ? data.ground_m + data.antenna_m : 0);  // antenna above the sea, m
   const relief = () => (site && site.relief && data && site.home.lat === data.home.lat && site.home.lon === data.home.lon ? site.relief : null);
   let floor = 0;  // the plain drawn where no terrain is known, m above the sea
+  const rim = () => (land ? land.km : relief() ? relief().radius_km : 50);  // how far terrain is drawn, km
   function lowest() {
     const r = relief(), known = r ? r.heights.filter((h) => h !== null).sort((a, b) => a - b) : [];
     if (!known.length) return data ? data.ground_m : 0;
-    return pts.reduce((m, p) => (p.km > r.radius_km * 0.85 ? Math.min(m, p.alt) : m), known[Math.floor(known.length / 10)]);
+    const far = land ? 0.95 : 0.85;
+    return pts.reduce((m, p) => (p.km > rim() * far ? Math.min(m, p.alt) : m), known[Math.floor(known.length / 10)]);
   }
   // How much of the relief shows: all of it, then fading to the plain at its rim.
-  const known = (km) => { const r = relief(); return r ? Math.max(0, Math.min(1, (r.radius_km - km) / (0.15 * r.radius_km))) : 0; };
+  const known = (km) => (relief() ? Math.max(0, Math.min(1, (rim() - km) / ((land ? 0.05 : 0.15) * rim()))) : 0);
   function ground(deg, km) {  // metres above the sea
     const r = relief(), w = known(km);
     if (!w) return floor;
+    if (land) { const h = land.at(deg, km); return h === null ? floor : floor * (1 - w) + w * h; }
     const n = r.cells, [x, y] = at(deg, km, 0);
     const u = (x / r.radius_km + 1) / 2 * (n - 1), v = (1 - y / r.radius_km) / 2 * (n - 1);
     const i = Math.min(n - 2, Math.floor(u)), j = Math.min(n - 2, Math.floor(v)), fu = u - i, fv = v - j;
     const h = (a, b) => r.heights[b * n + a] ?? floor;
     return floor * (1 - w) + w * ((h(i, j) * (1 - fu) + h(i + 1, j) * fu) * (1 - fv) + (h(i, j + 1) * (1 - fu) + h(i + 1, j + 1) * fu) * fv);
   }
+  const zOf = (deg, km) => (ground(deg, km) - eye()) / 1000 - drop(km);  // the ground there, in the picture
   // From how high above the ground something there is in direct sight, m.
   function hidden_m(deg, km) {
+    if (land && !plan) { const i = land.cell(deg, km); return i < 0 ? null : land.need[i]; }
     const far = plan && plan.cover, need = far ? plan.cover : site && site.cover && data ? site.cover[String(data.antenna_m)] : null;
     if (!need || !relief()) return null;
     const n = far ? plan.cells : relief().cells, r = far ? plan.radius_km : relief().radius_km, from = far && plan.away_km ? at(plan.azimuth, plan.away_km, 0) : [0, 0];
@@ -164,7 +187,7 @@
     return i < 0 || j < 0 || i >= n || j >= n ? null : need[j * n + i];
   }
   const scale = () => {  // the furthest thing to show, km, a round number
-    let far = 60;
+    let far = land ? 1.02 * land.km : 60;
     for (const s of data ? data.sectors : []) far = Math.max(far, s.reach_km || 0, s.ideal_km || 0);
     for (const p of pts) far = Math.max(far, p.km);
     far = Math.max(far, ...plannedReach());
@@ -178,8 +201,9 @@
 
   // ---- WebGL ----
   const cv = $("r3-gl"), over = $("r3-over");
-  let gl = null, prog = null, lost = false, meshes = {}, R = 400, stretch = null, need = true;
-  const cam = {space: {yaw: 335, pitch: 24, zoom: 1}, dome: {yaw: 335, pitch: 18, zoom: 1}};
+  let gl = null, prog = null, wide = false, lost = false, meshes = {}, R = 400, stretch = null, need = true;
+  const cam = {space: {yaw: 335, pitch: 24, zoom: 1, x: 0, y: 0}, dome: {yaw: 335, pitch: 18, zoom: 1}, inside: {yaw: 0, pitch: -4, zoom: 1}};
+  const camera = () => cam[view === "space" && inside ? "inside" : view];
   const VERT = `attribute vec3 p; attribute vec4 c; attribute vec2 t; attribute float s;
     uniform mat4 m; uniform float zs; varying vec4 vc; varying vec2 vt;
     void main() { gl_Position = m * vec4(p.xy, p.z * zs, 1.0); gl_PointSize = s; vc = c; vt = t; }`;
@@ -199,6 +223,7 @@
     }
     ["p", "c", "t", "s"].forEach((n, i) => gl.bindAttribLocation(prog, i, n));
     gl.linkProgram(prog);
+    wide = !!gl.getExtension("OES_element_index_uint");
     if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) { gl = null; return false; }
     prog.u = Object.fromEntries(["m", "zs", "mode", "tex"].map((n) => [n, gl.getUniformLocation(prog, n)]));
     return true;
@@ -207,13 +232,18 @@
   const STRIDE = 10;
   function upload(name, kind, rows, extra = {}) {
     const old = meshes[name];
-    if (old) gl.deleteBuffer(old.buf);
+    if (old) { gl.deleteBuffer(old.buf); if (old.index) gl.deleteBuffer(old.index); }
     delete meshes[name];
     if (!rows.length) return;
     const buf = gl.createBuffer();
     gl.bindBuffer(gl.ARRAY_BUFFER, buf);
-    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(rows), gl.STATIC_DRAW);
-    meshes[name] = {kind, buf, n: rows.length / STRIDE, ...extra};
+    gl.bufferData(gl.ARRAY_BUFFER, rows instanceof Float32Array ? rows : new Float32Array(rows), gl.STATIC_DRAW);
+    if (extra.corners) {
+      extra.index = gl.createBuffer(); extra.size = extra.corners.BYTES_PER_ELEMENT === 4 ? gl.UNSIGNED_INT : gl.UNSIGNED_SHORT;
+      gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, extra.index);
+      gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, extra.corners, gl.STATIC_DRAW);
+    }
+    meshes[name] = {kind, buf, n: extra.corners ? extra.corners.length : rows.length / STRIDE, ...extra, corners: null};
   }
   const vert = (out, p, c, a = 1, uv = [0, 0], size = 1) => out.push(p[0], p[1], p[2], c[0], c[1], c[2], a, uv[0], uv[1], size);
   function quad(out, a, b, c, d, ca, cb, cc, cd, al = 1, ua, ub, uc, ud) {
@@ -227,19 +257,21 @@
     for (let c = 0; c < 4; c++) for (let r = 0; r < 4; r++) for (let k = 0; k < 4; k++) o[c * 4 + r] += a[k * 4 + r] * b[c * 4 + k];
     return o;
   }
+  let eyeAt = null;  // where the camera stands and how it looks, for the place under the pointer
   function matrix() {
-    const w = cv.width || 1, h = cv.height || 1, c = cam[view], pitch0 = c.pitch * RAD, unit = view === "dome" ? 1.25 : R;
+    const w = cv.width || 1, h = cv.height || 1, c = camera(), within = view === "space" && inside, pitch0 = c.pitch * RAD, unit = view === "dome" ? 1.25 : R;
     // From above the whole circle has to fit the height of the view.
-    const dist = (view === "dome" ? 2.75 : 2.3 + 0.95 * Math.sin(pitch0) ** 4) * unit * Math.max(1, 1.45 * h / w) / c.zoom, f = 1 / Math.tan(20 * RAD);
-    const near = dist * 0.02, far = dist + unit * 8, yaw = c.yaw * RAD, pitch = pitch0;
+    const dist = within ? 0 : (view === "dome" ? 2.75 : 2.3 + 0.95 * Math.sin(pitch0) ** 4) * unit * Math.max(1, 1.45 * h / w) / c.zoom, f = 1 / Math.tan((within ? 27 / c.zoom : 20) * RAD);
+    const near = within ? Math.min(0.005, data.antenna_m / 2000) : dist * 0.02, far = dist + unit * 8, yaw = c.yaw * RAD, pitch = pitch0;
     const proj = [f * h / w, 0, 0, 0, 0, f, 0, 0, 0, 0, (far + near) / (near - far), -1, 0, 0, 2 * far * near / (near - far), 0];
     // Looking toward `yaw` (a compass heading), `pitch` degrees down.
     const right = [Math.cos(yaw), -Math.sin(yaw), 0];
     const fwd = [Math.sin(yaw) * Math.cos(pitch), Math.cos(yaw) * Math.cos(pitch), -Math.sin(pitch)];
     const up = [Math.sin(yaw) * Math.sin(pitch), Math.cos(yaw) * Math.sin(pitch), Math.cos(pitch)];
-    const aim = view === "dome" ? [0, 0, 0.32] : [0, 0, 0.02 * unit / c.zoom];
+    const aim = view === "dome" ? [0, 0, 0.32] : within ? [0, 0, 0] : [c.x, c.y, 0.02 * unit / c.zoom + (c.x || c.y ? stretch * zOf(Math.atan2(c.x, c.y) / RAD, Math.hypot(c.x, c.y)) : 0)];
     const dot = (a) => -(a[0] * aim[0] + a[1] * aim[1] + a[2] * aim[2]);
     const look = [right[0], up[0], -fwd[0], 0, right[1], up[1], -fwd[1], 0, right[2], up[2], -fwd[2], 0, dot(right), dot(up), -dot(fwd) - dist, 1];
+    eyeAt = {from: aim.map((v, i) => v - dist * fwd[i]), right, fwd, up, x: w / h / f, y: 1 / f, dist};
     return mul(proj, look);
   }
   let M = null;
@@ -304,30 +336,101 @@
 
   // ---- what stands in the scene ----
   const SEEN_M = 2;  // a car or a hand-held on the ground
-  function groundMesh(name, radii, map, seen) {
-    const n = seen ? 360 : 180, asl = eye(), low = rgb(T.low), high = rgb(T.high), sea = rgb(T.sea), out = [], rows = [];
-    let top = 1;
-    if (relief()) for (const h of site.relief.heights) top = Math.max(top, h || 0);
-    for (const km of radii) {
-      const row = [];
-      for (let i = 0; i <= n; i++) {
-        const deg = i * 360 / n, h = ground(deg, km);
-        // Light from the north-west, as on a paper map.
-        const slope = (ground(deg, km) - (km < 1 ? h : ground(deg + 57 * Math.cos((315 - deg) * RAD + Math.PI / 2) / km, km + Math.cos((315 - deg) * RAD)))) / 1000;
-        let c = h < 1 && relief() ? sea : mix(sea, mix(low, high, Math.min(1, h / top)), known(km));
-        const need = seen ? hidden_m(deg, km) : null;
-        if (need !== null) c = mix(c, rgb(need <= SEEN_M ? T.lit : need <= 300 ? T.half : T.shade), 0.85 * known(km));
-        const shade = 1 + Math.max(-0.35, Math.min(0.3, 1.6 * slope));
-        const [la, lo] = map ? dest(data.home, deg, km) : [0, 0];
-        row.push([at(deg, km, (h - asl) / 1000 - drop(km)), c.map((v) => Math.min(1, v * shade)), uvOf(map, la, lo)]);
+  const mode = () => (relief() && (land || $("r3-land").value === "seen") ? $("r3-land").value : "height");
+  const budgetOf = (mhz) => LAND.budget($("r3-station").value, $("r3-mode").value, mhz);
+  const amateur = LAND.BANDS.filter((b) => b[2]);
+  // What the colour of every cell of the ways says: a colour, and how much
+  // of it (0: the land as it is).
+  function paint() {
+    const what = mode(), n = land.v1.length, out = {rgb: new Float32Array(3 * n), share: new Float32Array(n)};
+    const put = (i, c, share) => { out.rgb.set(c, 3 * i); out.share[i] = share; };
+    const shut = rgb(T.shut), way = Object.fromEntries(LAND.WAYS.map((k) => [k, rgb(T.way[k])])), mhz = Number($("r3-band").value);
+    if (what === "ways") {
+      const allowed = budgetOf(mhz);
+      for (let i = 0; i < n; i++) {
+        const q = LAND.link(land, i, mhz, allowed), s = LAND.state(q.margin);
+        put(i, s === "closed" ? shut : way[q.way], s === "weak" ? 0.4 : 0.8);
       }
-      rows.push(row);
+    } else if (what === "bands") {
+      const allowed = amateur.map(([f]) => budgetOf(f)), steps = T.bands.map(rgb);
+      for (let i = 0; i < n; i++) {
+        let open = 0;
+        amateur.forEach(([f], k) => { if (LAND.link(land, i, f, allowed[k]).margin >= LAND.OPEN_DB) open++; });
+        put(i, open ? steps[open - 1] : shut, 0.8);
+      }
+    } else if (what === "echo") {
+      const steps = T.echo.map(rgb);
+      for (let i = 0; i < n; i++) {
+        const e = land.echo[i], k = e <= 35 ? 0 : e <= 50 ? 1 : e <= 70 ? 2 : -1;
+        if (land.v1[i] <= 0) put(i, shut, 0); else put(i, k < 0 ? shut : steps[k], 0.8);
+      }
     }
-    for (let k = 1; k < rows.length; k++) for (let i = 0; i < n; i++) {
-      const [a, b, c, d] = [rows[k - 1][i], rows[k][i], rows[k][i + 1], rows[k - 1][i + 1]];
-      quad(out, a[0], b[0], c[0], d[0], a[1], b[1], c[1], d[1], 1, a[2], b[2], c[2], d[2]);
+    return out;
+  }
+  // The land as rings of `n` points: heights first, then slopes for the light
+  // from the west-north-west (near the north-west of a paper map, but it also
+  // reaches the slopes one sees when looking north), then colours.
+  const painted = {};  // mesh -> what it was made from
+  function groundMesh(name, radii, map, n) {
+    const what = mode(), wash = land && ["ways", "bands", "echo"].includes(what) ? paint() : null, asl = eye(), m = n + 1, rows = radii.length;
+    const low = rgb(T.low), half = rgb(T.mid2), high = rgb(T.high), sea = rgb(T.sea), lit = rgb(T.lit), some = rgb(T.half), shade = rgb(T.shade);
+    const top = land ? land.top : relief() ? Math.max(1, ...site.relief.heights.map((h) => h || 0)) : 1;
+    const H = new Float32Array(rows * m), out = new Float32Array(rows * m * STRIDE), sin = new Float64Array(m), cos = new Float64Array(m);
+    for (let i = 0; i < m; i++) { sin[i] = Math.sin(i * 360 / n * RAD); cos[i] = Math.cos(i * 360 / n * RAD); }
+    for (let k = 0; k < rows; k++) for (let i = 0; i < m; i++) H[k * m + i] = ground((i % n) * 360 / n, radii[k]);
+    const c = [0, 0, 0], away = map ? dest(data.home, 0, radii[rows - 1]) : null;
+    for (let k = 0; k < rows; k++) {
+      const km = radii[k], w = known(km), a = Math.max(0, k - 1), b = Math.min(rows - 1, k + 1), dr = Math.max(1e-6, radii[b] - radii[a]), arc = Math.max(0.05, km * 2 * 360 / n * RAD);
+      const steep = 1.5 * Math.max(1, dr / 0.2) ** 0.3, curve = drop(km);  // small cells are steeper than large ones
+      for (let i = 0; i < m; i++) {
+        const j = k * m + i, h = H[j], o = j * STRIDE, deg = i * 360 / n;
+        const out1 = (H[b * m + i] - H[a * m + i]) / 1000 / dr, side = (H[k * m + (i + 1) % n] - H[k * m + (i + n - 1) % n]) / 1000 / arc;
+        const east = steep * (out1 * sin[i] + side * cos[i]), north = steep * (out1 * cos[i] - side * sin[i]);
+        const light = 0.45 + 0.55 * Math.max(0.25, Math.min(1.45, (0.8 * (0.94 * east - 0.34 * north) + 0.75) / Math.sqrt(1 + east * east + north * north) / 0.75));
+        const t = Math.min(1, Math.max(0, h / top));
+        for (let q = 0; q < 3; q++) {
+          const tone = t < 0.45 ? low[q] + (half[q] - low[q]) * t / 0.45 : half[q] + (high[q] - half[q]) * (t - 0.45) / 0.55;
+          c[q] = h < 1 && relief() ? sea[q] : sea[q] + (tone - sea[q]) * w;
+        }
+        if (wash && w) {
+          const cell = land.cell(deg, km), s = cell < 0 ? 0 : wash.share[cell] * w;
+          if (s) for (let q = 0; q < 3; q++) c[q] += (wash.rgb[3 * cell + q] - c[q]) * s;
+        } else if (what === "seen" && w) {
+          const need = hidden_m(deg, km), to = need === null ? null : need <= SEEN_M ? lit : need <= 300 ? some : shade;
+          if (to) for (let q = 0; q < 3; q++) c[q] += (to[q] - c[q]) * 0.85 * w;
+        }
+        out[o] = sin[i] * km; out[o + 1] = cos[i] * km; out[o + 2] = (h - asl) / 1000 - curve;
+        for (let q = 0; q < 3; q++) out[o + 3 + q] = Math.min(1, c[q] * light);
+        out[o + 6] = 1; out[o + 9] = 1;
+        if (away) { const [la, lo] = dest(data.home, deg, km), uv = uvOf(map, la, lo); out[o + 7] = uv[0]; out[o + 8] = uv[1]; }
+      }
     }
-    upload(name, "tri", out, {map});
+    const corners = new (rows * m > 65535 ? Uint32Array : Uint16Array)((rows - 1) * n * 6);
+    for (let k = 1, q = 0; k < rows; k++) for (let i = 0; i < n; i++) {
+      const a = (k - 1) * m + i, b = k * m + i;
+      corners[q++] = a; corners[q++] = b; corners[q++] = b + 1; corners[q++] = a; corners[q++] = b + 1; corners[q++] = a + 1;
+    }
+    upload(name, "tri", out, {map, corners});
+  }
+  function groundMeshes() {
+    const edge = rim(), what = mode(), draped = what === "height", near = [], mid = [], far = [];
+    const split = Math.min(50, edge);  // the street map is finer near the antenna
+    if (land) {
+      const step = wide ? 1 : 2;
+      for (let k = 0; k < land.rings; k += step) (land.ring(k) <= split ? near : mid).push(land.ring(k));
+      if (mid.length) mid.unshift(near.at(-1));
+      if (mid.at(-1) < edge) mid.push(edge);
+    } else for (let k = 0; k <= 72; k++) near.push(edge * (k / 72) ** 1.25);
+    for (let k = 0; k <= 26; k++) far.push(edge * 1.0001 + (Math.max(R * 1.02, edge * 1.02) - edge) * (k / 26));
+    const around = land ? (wide ? land.azimuths : land.azimuths / 2) : 360;
+    const streets = {near: draped ? street("near", split * 1.02) : null, mid: draped && mid.length ? street("mid", edge * 1.01) : null, far: street("far", R * 1.04)};
+    const same = [data.home.lat, data.home.lon, eye(), floor, R, T.dark, what, land && land.id, !!relief(), $("r3-band").value, $("r3-station").value, $("r3-mode").value, plan && what === "seen" ? JSON.stringify([plan.lat, plan.lon, plan.then.height_m]) : ""].join();
+    for (const [name, radii, n] of [["near", near, around], ["mid", mid, around], ["far", far, 180]]) {
+      const from = `${same}|${streets[name] ? streets[name].key + streets[name].z : ""}`;
+      if (painted[name] === from && meshes[name]) continue;
+      if (radii.length) groundMesh(name, radii, streets[name], n); else upload(name, "tri", []);
+      painted[name] = from;
+    }
   }
   const sectorAt = (deg) => data.sectors[Math.floor((((deg % 360) + 360) % 360) / data.az_step) % data.sectors.length];
   // The height of the ceiling over a place, in the picture's straight-ray km.
@@ -340,11 +443,7 @@
     R = scale(); floor = lowest();
     const top = ceiling();
     if (stretch === null) heights(fitting());
-    const rim = relief() ? relief().radius_km : 50, near = [], far = [], seen = $("r3-seen").checked && !!relief(), rings = seen ? 72 : 44;
-    for (let k = 0; k <= rings; k++) near.push(rim * (k / rings) ** 1.25);
-    for (let k = 0; k <= 26; k++) far.push(rim * 1.0001 + (R * 1.02 - rim) * (k / 26));
-    groundMesh("near", near, seen ? null : street("near", rim * 1.02), seen);
-    groundMesh("far", far, street("far", R * 1.04));
+    groundMeshes();
 
     // The covered space: a bowl along the skyline, out to where this antenna
     // really reached, closed by a wall up to the height of the traffic.
@@ -384,7 +483,7 @@
 
     const grid = [], gc = rgb(T.muted);
     for (const km of ringKm()) for (let d = 0; d < 360; d += 2) {
-      const z = (deg) => (ground(deg, km) - eye()) / 1000 - drop(km) + 0.004 * R / stretch;
+      const z = (deg) => zOf(deg, km) + 0.004 * R / stretch;
       vert(grid, at(d, km, z(d)), gc, 0.55); vert(grid, at(d + 2, km, z(d + 2)), gc, 0.55);
     }
     vert(grid, [0, 0, 0], rgb(T.text)); vert(grid, [0, 0, 0.09 * R / stretch], rgb(T.text));
@@ -399,7 +498,7 @@
     return out;
   };
   const px = () => Math.min(2, window.devicePixelRatio || 1);
-  const shownPoint = (p) => !hidden.has(p.path);
+  const shownPoint = (p) => (p.now || $("r3-points").checked) && !hidden.has(p.path);
   function colour(p) {
     const by = $("r3-colour").value;
     if (by === "level") return p.against == null ? rgb(T.path.unknown) : tint(p.against);
@@ -461,7 +560,21 @@
         vert(ray, [0, 0, 0], b); vert(ray, p, b); vert(ray, p, b); vert(ray, chosen.pos, b);
       }
     }
+    if (picked) {
+      const t = rgb(T.text), end = picked.pos, r = picked.report;
+      vert(ray, [end[0], end[1], end[2]], t); vert(ray, [end[0], end[1], end[2] + 0.05 * R / stretch / Math.max(1, cam.space.zoom / 2)], t);
+      const c = rgb(r && r.line_of_sight ? T.way.direct : T.way.bent);
+      vert(ray, [0, 0, 0], c, r ? 1 : 0.5); vert(ray, end, c, r ? 1 : 0.5);
+      for (const f of r && r.faces ? r.faces : []) {
+        const p = at(f.azimuth, f.km, (f.height_m - eye()) / 1000 - drop(f.km)), b = rgb(T.way.reflected);
+        vert(ray, [0, 0, 0], b, 0.8); vert(ray, p, b, 0.8); vert(ray, p, b, 0.8); vert(ray, end, b, 0.8);
+      }
+    }
     upload("ray", "line", ray);
+    // The slopes that send most of the reflections on.
+    const mirrors = [];
+    if (land && mode() === "echo") for (const f of land.faces) if (f.cells) vert(mirrors, at(f.azimuth, f.km, (f.height_m + 30 - eye()) / 1000 - drop(f.km)), rgb(T.ideal), 1, undefined, dpr * (3 + Math.min(6, Math.sqrt(f.cells) / 6)));
+    upload("mirrors", "point", mirrors);
     liveMesh();
   }
 
@@ -499,7 +612,7 @@
     upload("d-tri", "solid", tri); upload("d-wire", "line", wire); upload("d-land", "blend", land); upload("d-dots", "point", dots);
   }
 
-  const SCENES = {space: ["near", "far", "grid", "points", "stems", "ray", "plan", "reach", "ideal", "skin", "live"], dome: ["d-tri", "d-wire", "d-dots", "d-land"]};
+  const SCENES = {space: ["near", "mid", "far", "grid", "points", "stems", "mirrors", "ray", "plan", "reach", "ideal", "skin", "live"], dome: ["d-tri", "d-wire", "d-dots", "d-land"]};
   function render3d() {
     const w = Math.round(cv.clientWidth * px()), h = Math.round(cv.clientHeight * px());
     if (!w || !h) return;
@@ -516,14 +629,15 @@
     const cone = $("r3-cone").checked;
     for (const name of SCENES[view]) {
       const m = meshes[name];
-      if (!m || (!cone && ["skin", "reach", "ideal"].includes(name))) continue;
+      if (!m || ((!cone || inside) && ["skin", "reach", "ideal"].includes(name))) continue;
       if (name === "skin" && $("r3-colour").value === "level") continue;  // its red and blue mean something else
       gl.bindBuffer(gl.ARRAY_BUFFER, m.buf);
       [[3, 0], [4, 3], [2, 7], [1, 9]].forEach(([size, off], i) => { gl.enableVertexAttribArray(i); gl.vertexAttribPointer(i, size, gl.FLOAT, false, STRIDE * 4, off * 4); });
       gl.depthMask(m.kind !== "blend");
       if (name === "live") gl.disable(gl.DEPTH_TEST); else gl.enable(gl.DEPTH_TEST);
       gl.uniform1f(prog.u.mode, m.kind === "point" ? 2 : m.map && $("r3-map").checked && texture(m.map) ? 1 : 0);
-      gl.drawArrays(m.kind === "point" ? gl.POINTS : m.kind === "line" ? gl.LINES : gl.TRIANGLES, 0, m.n);
+      if (m.index) { gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, m.index); gl.drawElements(gl.TRIANGLES, m.n, m.size, 0); }
+      else gl.drawArrays(m.kind === "point" ? gl.POINTS : m.kind === "line" ? gl.LINES : gl.TRIANGLES, 0, m.n);
     }
     labels();
   }
@@ -543,10 +657,16 @@
       for (const e of [5, 15, 45]) put(`${e}°`, ball(cam.dome.yaw + 180 + 12, e, 1.03));
       return;
     }
-    const flat = (deg, km) => at(deg, km, (ground(deg, km) - eye()) / 1000 - drop(km));
+    const flat = (deg, km) => at(deg, km, zOf(deg, km));
     const close = cam.space.zoom >= 4;
-    for (const [t, d] of [["N", 0], ["E", 90], ["S", 180], ["W", 270]]) put(t, flat(d, close ? 0.9 * R / cam.space.zoom : R * 1.07), bold, T.text);
-    if (!close) for (const km of ringKm()) put(`${km} km`, flat(cam.space.yaw + 180 - 35, km));
+    if (inside) {  // a scale of directions under the skyline
+      for (let d = 0; d < 360; d += 10) put(d % 90 ? `${d}°` : COMPASS[d / 22.5], at(d, 40, -40 * Math.tan(5 * RAD) / stretch), d % 90 ? undefined : bold, d % 90 ? T.muted : T.text);
+    } else {
+      const here = !(cam.space.x || cam.space.y);
+      if (here || !close) for (const [t, d] of [["N", 0], ["E", 90], ["S", 180], ["W", 270]]) put(t, flat(d, close ? 0.9 * R / cam.space.zoom : R * 1.07), bold, T.text);
+      if (!close) for (const km of ringKm()) put(`${km} km`, flat(cam.space.yaw + 180 - 35, km));
+    }
+    if (picked) put(`${num(picked.km, picked.km < 20 ? 1 : 0)} km`, [picked.pos[0], picked.pos[1], picked.pos[2] + 0.06 * R / stretch / Math.max(1, cam.space.zoom / 2)], "600 12px system-ui, sans-serif", T.text);
     (spots ? spots.spots : []).forEach((p, i) => {  // numbered pins of the places found
       const s = project(at(p.azimuth, p.km, (p.ground_m - eye()) / 1000 - drop(p.km)));
       if (!s) return;
@@ -616,12 +736,22 @@
   const fingers = new Map();
   let moved = 0, spread = 0;
   function turn(dx, dy) {
-    const c = cam[view];
-    c.yaw = (c.yaw - dx * 0.35 + 720) % 360;
-    c.pitch = Math.max(view === "dome" ? -10 : 1, Math.min(90, c.pitch + dy * 0.3));
+    const c = camera(), slow = view === "space" && inside ? 0.5 / c.zoom : 1;
+    c.yaw = (c.yaw - dx * 0.35 * slow + 720) % 360;
+    if (view === "space" && inside) c.pitch = Math.max(-80, Math.min(60, c.pitch - dy * 0.3 * slow));
+    else c.pitch = Math.max(view === "dome" ? -10 : 1, Math.min(90, c.pitch + dy * 0.3));
     draw();
   }
-  function zoom(f) { const c = cam[view]; c.zoom = Math.max(0.5, Math.min(view === "dome" ? 4 : 60, c.zoom * f)); draw(); }
+  // Move over the land instead of around the antenna.
+  function shift(dx, dy) {
+    if (view !== "space" || inside) return;
+    const c = cam.space, unit = 2 * eyeAt.dist * eyeAt.y / Math.max(1, cv.clientHeight), yaw = c.yaw * RAD, ahead = dy * unit / Math.max(0.25, Math.sin(c.pitch * RAD));
+    c.x += -dx * unit * Math.cos(yaw) + ahead * Math.sin(yaw); c.y += dx * unit * Math.sin(yaw) + ahead * Math.cos(yaw);
+    const far = Math.hypot(c.x, c.y), most = Math.max(rim(), 50);
+    if (far > most) { c.x *= most / far; c.y *= most / far; }
+    draw();
+  }
+  function zoom(f) { const c = camera(); c.zoom = Math.max(view === "space" && inside ? 0.6 : 0.5, Math.min(view === "dome" ? 4 : inside ? 12 : 60, c.zoom * f)); draw(); }
   cv.addEventListener("pointerdown", (e) => { fingers.set(e.pointerId, [e.clientX, e.clientY]); moved = 0; spread = 0; cv.setPointerCapture?.(e.pointerId); cv.style.cursor = "grabbing"; $("r3-tip").hidden = true; });
   cv.addEventListener("pointermove", (e) => {
     const from = fingers.get(e.pointerId);
@@ -632,12 +762,13 @@
     if (fingers.size === 2) {
       const [a, b] = [...fingers.values()], d = Math.hypot(a[0] - b[0], a[1] - b[1]);
       if (spread) zoom(d / spread);
-      spread = d;
-    } else if (moved > 3) turn(dx, dy);
+      spread = d; shift(dx / 2, dy / 2);
+    } else if (moved > 3) { if (e.shiftKey || e.buttons === 2) shift(dx, dy); else turn(dx, dy); }
   });
   const up = (e) => { fingers.delete(e.pointerId); spread = 0; if (!fingers.size) cv.style.cursor = "grab"; };
-  cv.addEventListener("pointerup", (e) => { const click = fingers.size === 1 && moved <= 3; up(e); if (click) pick(e); });
+  cv.addEventListener("pointerup", (e) => { const click = fingers.size === 1 && moved <= 3 && e.button !== 2; up(e); if (click) pick(e); });
   cv.addEventListener("pointercancel", up);
+  cv.addEventListener("contextmenu", (e) => e.preventDefault());  // the right button moves over the land
   cv.addEventListener("pointerleave", () => { $("r3-tip").hidden = true; });
   // The wheel scrolls the page until the view is clicked, so nobody gets stuck.
   cv.addEventListener("wheel", (e) => {
@@ -646,7 +777,8 @@
   }, {passive: false});
   cv.addEventListener("keydown", (e) => {
     const k = {ArrowLeft: [-20, 0], ArrowRight: [20, 0], ArrowUp: [0, 15], ArrowDown: [0, -15]}[e.key];
-    if (k) turn(...k);
+    if (k && e.shiftKey) shift(-3 * k[0], 3 * k[1]);
+    else if (k) turn(...k);
     else if (e.key === "+" || e.key === "=") zoom(1.25);
     else if (e.key === "-") zoom(0.8);
     else return;
@@ -657,10 +789,15 @@
   box.addEventListener("click", (e) => {
     const b = e.target.closest("[data-look]");
     if (!b) return;
-    const c = cam[view];
-    if (view === "space") heights(b.dataset.look === "near" ? Math.min(4, fitting()) : fitting());
-    if (b.dataset.look === "near") Object.assign(c, {pitch: 22, zoom: Math.max(1, R / 62)});
-    else Object.assign(c, {pitch: {tilt: view === "dome" ? 18 : 24, top: 90, side: view === "dome" ? 0 : 3}[b.dataset.look], zoom: 1, yaw: b.dataset.look === "top" ? 0 : c.yaw});
+    inside = view === "space" && b.dataset.look === "out";
+    const c = camera();
+    // True to scale from the antenna: a skyline of 5 degrees looks like one.
+    if (view === "space") heights(inside ? 1 : b.dataset.look === "near" ? Math.min(4, fitting()) : fitting());
+    if (inside) Object.assign(c, {pitch: -4, zoom: 1, yaw: cam.space.yaw});
+    else if (view === "space") Object.assign(c, {x: 0, y: 0});
+    if (inside) ;
+    else if (b.dataset.look === "near") Object.assign(c, {pitch: 22, zoom: Math.max(1, R / 62)});
+    else Object.assign(c, {pitch: {tilt: view === "dome" ? 18 : 24, top: 90, side: view === "dome" ? 0 : 3}[b.dataset.look], zoom: view === "space" && washed() ? landZoom() * (b.dataset.look === "top" ? 1.25 : 1) : 1, yaw: b.dataset.look === "top" ? 0 : c.yaw});
     draw(true);
   });
 
@@ -688,14 +825,29 @@
       hovering = 0;
       const p = nearest(e), tip = $("r3-tip"), r = cv.getBoundingClientRect();
       if (view === "dome") return domeTip(e, r);
-      tip.hidden = !p;
-      if (!p) return;
+      if (!p) return landTip(e, r);
+      tip.hidden = false;
       const level = p.against == null ? "" : `<br>${signed(p.against)} dB against the usual level there`;
       tip.innerHTML = `<b>${esc(p.now ? p.name : KIND[p.kind][0])}</b> on ${esc(p.device)}<br>${where(p)}<br><span class="dot" style="background:${T.path[p.path]}"></span>${PATH_LABEL[p.path]}${level}<br><span class="muted">${p.now ? "now" : seen(p.n) + " in this cell"} · click for the profile</span>`;
-      place(tip, e.clientX - r.left, e.clientY - r.top);
+      placeTip(tip, e.clientX - r.left, e.clientY - r.top);
     });
   }
-  function place(tip, x, y) {
+  // What the colour under the pointer says.
+  function landTip(e, r) {
+    const tip = $("r3-tip"), what = mode(), q = land && what !== "height" && !picking ? landAt(e) : null, i = q ? land.cell(q[1], q[0]) : -1;
+    tip.hidden = i < 0;
+    if (i < 0) return;
+    const mhz = Number($("r3-band").value), side = `<b>${num(q[0], q[0] < 20 ? 1 : 0)} km ${compass(q[1])}</b>, ground ${num(ground(q[1], q[0]))} m`;
+    const words = {
+      seen: () => (hidden_m(q[1], q[0]) <= SEEN_M ? "in direct sight" : `in sight from ${num(hidden_m(q[1], q[0]))} m above the ground`),
+      ways: () => { const l = LAND.link(land, i, mhz, budgetOf(mhz)); return `${wayWords[l.way]}, ${num(l.extra)} dB over free space<br>${LAND.state(l.margin)}: ${l.margin >= 0 ? `${num(l.margin)} dB to spare` : `${num(-l.margin)} dB too weak`}`; },
+      bands: () => amateur.map(([f, name]) => `${name}: ${LAND.state(LAND.link(land, i, f, budgetOf(f)).margin)}`).join("<br>"),
+      echo: () => (land.v1[i] <= 0 ? "in direct sight" : land.echo[i] === 255 ? "no slope reflects to here" : `echoes ${land.echo[i]} dB under a direct signal${land.face[i] === 255 ? "" : `<br>most from the slope ${num(land.faces[land.face[i]].km)} km ${compass(land.faces[land.face[i]].azimuth)}`}`),
+    }[what]();
+    tip.innerHTML = `${side}<br>${words}<br><span class="muted">click for the way from there</span>`;
+    placeTip(tip, e.clientX - r.left, e.clientY - r.top);
+  }
+  function placeTip(tip, x, y) {
     tip.style.left = Math.max(0, Math.min(x + 14, cv.clientWidth - tip.offsetWidth - 4)) + "px";
     tip.style.top = Math.max(0, Math.min(y + 14, cv.clientHeight - tip.offsetHeight - 4)) + "px";
   }
@@ -714,17 +866,61 @@
     if (!best) return;
     const [i, k, db] = best, step = 360 / n;
     tip.innerHTML = `<b>${i * step}-${(i + 1) * step}° ${compass((i + 0.5) * step)}</b>, elevation ${edges[k] < 0 ? "below" : `${edges[k]}° to`} ${edges[k + 1]}°<br>${db > 0 ? "+" : ""}${db.toFixed(1)} dB against the usual level`;
-    place(tip, x, y);
+    placeTip(tip, x, y);
   }
   let ticket = 0;
-  function choosing(p) { ticket++; chosen = p; report = null; pointCard(); }
+  function choosing(p) { ticket++; chosen = p; report = picked = null; pointCard(); }
   function pick(e) {
     cv.focus({preventScroll: true});
     if (picking) return pickPlace(e);
-    choose(nearest(e));
+    const p = nearest(e), q = p || !data.terrain || survey ? null : landAt(e);
+    if (q && q[0] >= 0.1 && q[0] <= rim()) pickLand(...q); else choose(p);
+  }
+  // A spot on the land: what a station there would need to be heard here.
+  async function pickLand(km, deg) {
+    const [lat, lon] = dest(data.home, deg, km), up = LAND.STATIONS[$("r3-station").value][3], mhz = Number($("r3-band").value);
+    const mine = ++ticket;
+    chosen = report = null; cut = null;
+    picked = {lat, lon, km, az: deg, up, ground: ground(deg, km), pos: at(deg, km, zOf(deg, km) + up / 1000), report: null};
+    if (gl) points();
+    draw(); pointCard();
+    const list = [...new Set([...amateur.map(([f]) => f), mhz])];
+    try {
+      const r = await api(`/api/reception/path?${new URLSearchParams({lat: lat.toFixed(5), lon: lon.toFixed(5), agl: up, device: data.judged ? data.judged.device : "", freq: mhz * 1e6, bands: list.map((f) => f * 1e6).join()})}`);
+      const got = r.ok ? await r.json() : {error: window.SDRBOX_REPLAY ? "This recorded demo has no profile for that spot." : await detail(r)};
+      if (mine === ticket && picked) picked.report = got;
+    } catch { if (mine === ticket && picked) picked.report = {error: "The box did not answer."}; }
+    if (mine !== ticket) return;
+    if (gl) { points(); draw(); }
+    pointCard();
+  }
+  const wayWords = {direct: "direct", bent: "bent over the terrain", reflected: "reflected off a slope", scattered: "scattered in the troposphere"};
+  const swatch = (c) => `<span class="dot" style="background:${c}"></span>`;
+  function landCard() {
+    const el = $("r3-point"), p = picked, r = p.report;
+    const head = `<h3>${p.lat.toFixed(4)}, ${p.lon.toFixed(4)} <span class="sub">${num(p.km, p.km < 20 ? 1 : 0)} km, ${Math.round(p.az)}° ${compass(p.az)}, ground ${num(p.ground)} m · <button class="link" id="r3-centre">turn around it</button> · <button class="link" id="r3-try-it" title="Compare the antenna with one that stands there">an antenna there</button> · <button class="link" id="r3-land-close">close</button></span></h3>`;
+    if (!r) { el.innerHTML = head + `<div class="empty">Reading the terrain on the way…</div>`; return; }
+    if (r.error || !r.profile) { el.innerHTML = head + `<div class="empty">${esc(r.error || "This recorded demo has no profile for that spot.")}</div>`; return; }
+    const echo = (r.ways.find((w) => w.way.startsWith("reflected")) || {}).extra_db, st = $("r3-station").value, modes = ["fm", "ssb", "ft8"], own = $("r3-mode").value;
+    if (!modes.includes(own)) modes.push(own);
+    const direct = r.line_of_sight && r.fresnel >= 0.6;
+    const rows = (r.bands || []).map((b) => {
+      const mhz = b.freq / 1e6, ways = [[direct ? "direct" : "bent", b.bent_db], ...(echo == null ? [] : [["reflected", echo]]), ...(r.line_of_sight ? [] : [["scattered", b.scatter_db]])];
+      const [way, extra] = ways.reduce((x, y) => (y[1] < x[1] ? y : x)), name = (LAND.BANDS.find(([f]) => Math.abs(f - mhz) < 0.01) || [0, ""])[1];
+      return {mhz, name, way, extra, margin: Object.fromEntries(modes.map((m) => [m, LAND.budget(st, m, mhz) - b.free_db - extra]))};
+    });
+    const cell = (m) => { const s = LAND.state(m); return `<td style="text-align:right;white-space:nowrap${s === "closed" ? `;color:${T.muted}` : s === "open" ? ";font-weight:600" : ""}">${s} <span class="muted" style="font-weight:400">${m >= 0 ? "+" : "−"}${num(Math.abs(m))} dB</span></td>`; };
+    const open = modes.map((m) => [LAND.MODES[m][0], rows.filter((q) => q.margin[m] >= LAND.OPEN_DB).map((q) => q.name)]).filter((q) => q[1].length).map(([m, on]) => `${m} on ${on.join(", ")}`);
+    const drawn = rows.find((q) => Math.abs(q.mhz - r.freq / 1e6) < 0.01) || rows[0];
+    const sight = r.line_of_sight ? `In direct sight: the closest terrain stays ${num(Math.abs(r.clearance_m))} m below the line.` : `Not in direct sight: the terrain ${num(r.worst_km, 1)} km away stands ${num(Math.abs(r.clearance_m))} m above the line.`;
+    el.innerHTML = head + `<p class="small" style="margin:4px 0" id="r3-land-words">${sight} ${open.length ? `Should work from ${esc(LAND.STATIONS[st][0])}: ${esc(open.join("; "))}.` : `No band should work from ${esc(LAND.STATIONS[st][0])}.`}</p>
+      ${profile({ink: T.way[drawn.way], on: drawn.name}, r)}
+      <div class="small" style="overflow:auto"><table id="r3-land-bands" style="width:auto"><tr><th>Band</th><th>Best way</th><th>Loss over free space</th>${modes.map((m) => `<th style="text-align:right">${LAND.MODES[m][0]}</th>`).join("")}</tr>
+      ${rows.map((q) => `<tr><td>${esc(q.name)} <span class="muted">${num(q.mhz, q.mhz < 100 ? 1 : 0)} MHz</span></td><td>${swatch(T.way[q.way])}${wayWords[q.way]}</td><td>${q.extra <= 0.5 ? "none" : num(q.extra) + " dB"}</td>${modes.map((m) => cell(q.margin[m])).join("")}</tr>`).join("")}</table></div>
+      <div class="muted small" style="margin-top:4px">Both antennas ${num(p.up)} m and ${num(data.antenna_m)} m above their ground. Open: at least ${LAND.OPEN_DB} dB to spare. An estimate from the shape of the land in normal air; trees, houses and the weather are not in it.</div>${slopes(r)}`;
   }
   async function choose(p) {
-    chosen = p; report = null; cut = null;
+    chosen = p; report = picked = null; cut = null;
     const mine = ++ticket;
     points(); draw(); pointCard();
     if (!p) return;
@@ -751,17 +947,18 @@
   }
   function pointCard() {
     const el = $("r3-point"), p = chosen;
+    if (picked) return landCard();
     if (!p && cut !== null) return cutCard();
-    if (!p) { el.innerHTML = `<div class="empty">Click a point for the terrain on its way here: direct, bent over a ridge, or reflected. Click a direction in the compass chart to cut the land open that way.</div>`; return; }
+    if (!p) { el.innerHTML = `<div class="empty">Click a point for the terrain on its way here: direct, bent over a ridge, or reflected. Click the land for the bands that should work from there, or a direction in the compass chart to cut the land open that way.</div>`; return; }
     const head = `<h3>${esc(p.now ? p.name : KIND[p.kind][0])} on ${esc(p.device)} <span class="sub">${where(p)} · ${p.now ? "heard" : `${seen(p.n)}, last`} ${sdrbox.when(p.ts)}</span></h3>`;
     if (!report) { el.innerHTML = head + `<div class="empty">Reading the terrain on the way…</div>`; return; }
     if (report.error || !report.profile) { el.innerHTML = head + `<div class="empty">${esc(report.error || "This recorded demo has no profile for it.")}</div>`; return; }
     const r = report;
-    const faces = r.faces.length ? `<details><summary>Slopes both ends can see <span class="muted">(${r.faces.length} strongest)</span></summary><table><tr><th>Distance</th><th>Direction</th><th>Height</th><th>Detour</th><th>Loss against direct</th></tr>${r.faces.map((f) =>
-      `<tr><td>${num(f.km, 1)} km</td><td>${Math.round(f.azimuth)}° ${compass(f.azimuth)}</td><td>${num(f.height_m)} m</td><td>${num(f.longer_km, 1)} km</td><td>${num(f.extra_db)} dB</td></tr>`).join("")}</table></details>` : "";
     el.innerHTML = head + `<p class="small" style="margin:4px 0" id="r3-verdict">${esc(verdict(p, r))}</p>${profile(p, r)}
-      <div class="small"><table style="width:auto"><tr><th>Way here (terrain model)</th><th>Loss over free space</th></tr>${r.ways.map((w) => `<tr><td>${esc(w.way)}</td><td>${w.extra_db <= 0.05 ? "none" : num(w.extra_db) + " dB"}</td></tr>`).join("")}${p.lost == null ? "" : `<tr><td><b>measured</b></td><td><b>${num(Math.max(0, p.lost))} dB</b></td></tr>`}</table>${faces}</div>`;
+      <div class="small"><table style="width:auto"><tr><th>Way here (terrain model)</th><th>Loss over free space</th></tr>${r.ways.map((w) => `<tr><td>${esc(w.way)}</td><td>${w.extra_db <= 0.05 ? "none" : num(w.extra_db) + " dB"}</td></tr>`).join("")}${p.lost == null ? "" : `<tr><td><b>measured</b></td><td><b>${num(Math.max(0, p.lost))} dB</b></td></tr>`}</table>${slopes(r)}</div>`;
   }
+  const slopes = (r) => (r.faces.length ? `<details class="small"><summary>Slopes both ends can see <span class="muted">(${r.faces.length} strongest)</span></summary><table><tr><th>Distance</th><th>Direction</th><th>Height</th><th>Detour</th><th>Loss against direct</th></tr>${r.faces.map((f) =>
+    `<tr><td>${num(f.km, 1)} km</td><td>${Math.round(f.azimuth)}° ${compass(f.azimuth)}</td><td>${num(f.height_m)} m</td><td>${num(f.longer_km, 1)} km</td><td>${num(f.extra_db)} dB</td></tr>`).join("")}</table></details>` : "");
   // Heights along the way, the Earth's curve put under them, so the line of
   // sight is straight.
   function profile(p, r) {
@@ -780,7 +977,7 @@
       const near = edges.at(-1);
       if (near && e.km - near.km < D * 0.12) near.db += e.db; else edges.push({...e});
     }
-    const ys = nice(hi - lo + pad), xs = nice(D), c = T.path[p.path];
+    const ys = nice(hi - lo + pad), xs = nice(D), c = p.ink || T.path[p.path];
     let ticks = "";
     for (let m = Math.ceil(lo / ys) * ys; m <= hi + pad; m += ys) ticks += `<line x1="${L}" x2="${W - 8}" y1="${Y(m)}" y2="${Y(m)}" stroke="${T.line}"/><text x="${L - 5}" y="${Y(m) + 4}" text-anchor="end">${num(m)}</text>`;
     for (let k = 0; k <= D; k += xs) ticks += `<text x="${X(k)}" y="${H - 8}" text-anchor="middle">${num(k, xs < 1 ? 1 : 0)}${k + xs > D ? " km" : ""}</text>`;
@@ -790,7 +987,7 @@
       <line x1="${X(0)}" y1="${Y(r.antenna_m)}" x2="${X(D)}" y2="${Y(r.target_m)}" stroke="${c}" stroke-width="2"/>
       ${edges.map((e) => `<line x1="${X(e.km)}" x2="${X(e.km)}" y1="${top + 12}" y2="${H - B}" stroke="${T.text}" stroke-dasharray="3 3"/><text x="${Math.max(L + 40, Math.min(W - 50, X(e.km)))}" y="${top + 8}" text-anchor="middle" fill="${T.text}">edge ${num(e.db)} dB</text>`).join("")}
       <circle cx="${X(0)}" cy="${Y(r.antenna_m)}" r="4" fill="${T.text}"/><circle cx="${X(D)}" cy="${Y(r.target_m)}" r="5" fill="${c}" stroke="${T.card}" stroke-width="2"/></svg>
-      <div class="muted small">Metres above the sea, with the Earth's curve for radio (4/3) put under the terrain. Shaded: the space a signal needs free (60 % of the first Fresnel zone).</div>`;
+      <div class="muted small">Metres above the sea, with the Earth's curve for radio (4/3) put under the terrain. Shaded: the space a signal needs free (60 % of the first Fresnel zone${p.on ? `, on ${esc(p.on)}` : ""}).</div>`;
   }
 
   // ---- one direction, cut open ----
@@ -851,6 +1048,9 @@
   $("r3-point").addEventListener("click", (e) => {
     if (e.target.id === "r3-cut-near") { cutNear = !cutNear; cutCard(); }
     if (e.target.id === "r3-cut-close") { cut = null; pointCard(); compassChart(); }
+    if (e.target.id === "r3-land-close") { choosing(null); if (gl) points(); draw(); }
+    if (e.target.id === "r3-centre" && picked) { inside = false; Object.assign(cam.space, {x: picked.pos[0], y: picked.pos[1], zoom: Math.max(cam.space.zoom, Math.min(20, R / 40))}); draw(); }
+    if (e.target.id === "r3-try-it" && picked) { $("r3-at").value = `${picked.lat.toFixed(5)}, ${picked.lon.toFixed(5)}`; tryPlan(); $("r3-plan").scrollIntoView({block: "nearest"}); }
     if (e.target.dataset.p) choose(pts[e.target.dataset.p]);
   });
 
@@ -892,7 +1092,7 @@
   // A click turns the 3D view that way and cuts the land open.
   function openCut(i) {
     const s = data.sectors[i];
-    cut = i; cam[view].yaw = (s.from_deg + 5) % 360; if (cam[view].pitch > 60) cam[view].pitch = 24;
+    cut = i; camera().yaw = (s.from_deg + 5) % 360; if (camera().pitch > 60) camera().pitch = 24;
     choosing(null); compassChart(); draw(true);
   }
   $("r3-compass").addEventListener("click", (e) => { const s = data && compassSector(e); if (s) openCut(data.sectors.indexOf(s)); });
@@ -951,8 +1151,8 @@
       spots = r.ok ? await r.json() : null; spotsBox();
       if (!r.ok) $("r3-spots").innerHTML = `<div class="err">${esc(window.SDRBOX_REPLAY ? "This recorded demo has one search only: 15 m, within 5 km." : await detail(r))}</div>`;
       else {  // the pins are close together: go near
-        look("space"); heights(Math.min(4, fitting()));
-        Object.assign(cam.space, {pitch: 38, zoom: Math.max(1, R / Math.max(8, 2.5 * spots.within_km))});
+        look("space"); inside = false; heights(Math.min(4, fitting()));
+        Object.assign(cam.space, {x: 0, y: 0, pitch: 38, zoom: Math.max(1, R / Math.max(8, 2.5 * spots.within_km))});
       }
       draw(true);
     } catch (e) { fail(e); } finally { done(); }
@@ -971,26 +1171,29 @@
     cv.style.cursor = on ? "crosshair" : "grab";
   }
   $("r3-pick").addEventListener("click", () => { if (!picking) look("space"); pickMode(!picking); if (picking) $("r3-stage").scrollIntoView({block: "nearest"}); });
-  // The place on the land under the pointer: the closest of many, then refined.
+  // The place on the land under the pointer: along the line of view until it
+  // goes under the ground, so a slope hides what lies behind it.
   function landAt(e) {
-    const r = cv.getBoundingClientRect(), x = e.clientX - r.left, y = e.clientY - r.top;
-    const spot = (a, b) => { const km = Math.hypot(a, b), deg = Math.atan2(a, b) / RAD; return [a, b, (ground((deg + 360) % 360, km) - eye()) / 1000 - drop(km)]; };
-    const off = (a, b) => { const q = project(spot(a, b)); return q && [q[0] - x, q[1] - y, q[2]]; };
-    let best = null;
-    for (let km = 0.5; km < Math.min(300, 1.05 * R); km *= 1.12) for (let deg = 0; deg < 360; deg += 4) {
-      const a = Math.sin(deg * RAD) * km, b = Math.cos(deg * RAD) * km, q = off(a, b), d = q && Math.hypot(q[0], q[1]);
-      if (q && (!best || d < best.d)) best = {a, b, d};
+    if (!eyeAt || view !== "space") return null;
+    const r = cv.getBoundingClientRect(), x = 2 * (e.clientX - r.left) / r.width - 1, y = 1 - 2 * (e.clientY - r.top) / r.height, {from, right, fwd, up} = eyeAt;
+    const way = [0, 1, 2].map((i) => fwd[i] + right[i] * x * eyeAt.x + up[i] * y * eyeAt.y), most = Math.min(300, 1.05 * Math.max(R, rim()));
+    const over = (t) => {  // how high the line is over the ground there
+      const a = from[0] + t * way[0], b = from[1] + t * way[1], km = Math.hypot(a, b);
+      return [from[2] + t * way[2] - stretch * zOf((Math.atan2(a, b) / RAD + 360) % 360, km), km, a, b];
+    };
+    const end = eyeAt.dist + 2 * R + 600;
+    let last = inside ? 0.05 : 0.02 * eyeAt.dist, t = last;
+    for (let i = 0; i < 4000 && t < end; i++) {
+      const [high, km] = over(t);
+      if (high <= 0) {
+        for (let a = last, b = t, k = 0; k < 24; k++) { t = (a + b) / 2; if (over(t)[0] > 0) a = t; else b = t; }
+        const [, d, p, q] = over(t);
+        return d <= most ? [d, (Math.atan2(p, q) / RAD + 360) % 360] : null;
+      }
+      last = t;
+      t += Math.max(0.02, 0.002 * t, 0.3 * Math.min(high, Math.max(1, km * 0.2)));
     }
-    for (let i = 0; best && i < 12; i++) {  // Newton on the two screen distances
-      const {a, b} = best, h = 0.01 + 0.002 * Math.hypot(a, b), q = off(a, b), u = off(a + h, b), v = off(a, b + h);
-      if (!q || !u || !v) break;
-      const m = [(u[0] - q[0]) / h, (v[0] - q[0]) / h, (u[1] - q[1]) / h, (v[1] - q[1]) / h], det = m[0] * m[3] - m[1] * m[2];
-      if (Math.abs(det) < 1e-9) break;
-      const na = a - (m[3] * q[0] - m[1] * q[1]) / det, nb = b - (m[0] * q[1] - m[2] * q[0]) / det, nq = off(na, nb), d = nq && Math.hypot(nq[0], nq[1]);
-      if (!nq || d >= best.d) break;
-      best = {a: na, b: nb, d};
-    }
-    return best && best.d < 25 ? [Math.hypot(best.a, best.b), (Math.atan2(best.a, best.b) / RAD + 360) % 360] : null;
+    return null;
   }
   function pickPlace(e) {
     const p = landAt(e);
@@ -1122,14 +1325,115 @@
     }
     const n = {};
     for (const p of pts) n[p.path] = (n[p.path] || 0) + 1;
-    const by = $("r3-colour").value, byKind = by === "kind", lit = $("r3-seen").checked && relief();
+    const by = $("r3-colour").value, byKind = by === "kind", what = mode();
+    const colours = what === "height" ? "" : `<span style="flex-basis:100%;height:0"></span><span>Land:</span>` + ({
+      seen: [[T.lit, `ground in sight${plan ? " " + esc(plannedName()) : ""}`], [T.half, "in sight from 300 m above it"], [T.shade, "hidden"]],
+      ways: [...LAND.WAYS.map((k) => [T.way[k], wayWords[k]]), [T.shut, "too weak"]],
+      bands: [...T.bands.map((c, k) => [c, `${k + 1} band${k ? "s" : ""}`]), [T.shut, "none"]],
+      echo: [[T.echo[0], "strong echoes (under 35 dB lost)"], [T.echo[1], "35 to 50 dB"], [T.echo[2], "50 to 70 dB"], [T.shut, "none"], [T.ideal, "slopes that reflect most"]],
+    })[what].map(([c, words]) => `<span>${swatch(c)}${words}</span>`).join("") + (what === "ways" ? `<span class="muted">pale: under ${LAND.OPEN_DB} dB to spare</span>` : what === "bands" ? `<span class="muted">of ${amateur.map((b) => b[1]).join(", ")}</span>` : what === "echo" ? `<span class="muted">plain: in direct sight</span>` : "");
     const scale = by !== "level" ? "" : `<span>weaker than usual ${[-12, -6, 0, 6, 12].map((d) => `<span style="display:inline-block;width:18px;height:10px;background:${hex(tint(d))}"></span>`).join("")} stronger (±12 dB, at the same distance)</span><span><span class="dot" style="background:${T.path.unknown}"></span>no level</span>`;
-    return Object.keys(PATH_LABEL).filter((k) => n[k]).map((k) => `<label><input type="checkbox" data-path="${k}" ${hidden.has(k) ? "" : "checked"}>${by !== "path" ? "" : `<span class="dot" style="background:${T.path[k]}"></span>`}${PATH_LABEL[k]}</label>`).join("") +
+    return Object.keys(PATH_LABEL).filter((k) => n[k] && ($("r3-points").checked || $("r3-live").checked)).map((k) => `<label><input type="checkbox" data-path="${k}" ${hidden.has(k) ? "" : "checked"}>${by !== "path" ? "" : `<span class="dot" style="background:${T.path[k]}"></span>`}${PATH_LABEL[k]}</label>`).join("") +
       (byKind ? data.points.kinds.map((k) => `<span><span class="dot" style="background:${KIND[k][1]}"></span>${KIND[k][0]}</span>`).join("") : "") +
-      scale + (lit ? `<span><span class="dot" style="background:${T.lit}"></span>ground in sight${plan ? " " + esc(plannedName()) : ""}</span><span><span class="dot" style="background:${T.half}"></span>in sight from 300 m above it</span><span><span class="dot" style="background:${T.shade}"></span>hidden</span>` : "") +
-      (plan ? `<span><span class="dot" style="background:${T.plan}"></span>reach ${esc(plannedName())}</span>` : "") +
-      ($("r3-cone").checked && data.sectors.length ? `<span class="muted">shaded: space really covered, by what limits it · dashed: an even antenna</span>` : "");
+      scale + (plan ? `<span><span class="dot" style="background:${T.plan}"></span>reach ${esc(plannedName())}</span>` : "") +
+      ($("r3-cone").checked && data.sectors.length ? `<span class="muted">shaded: space really covered, by what limits it · dashed: an even antenna</span>` : "") + colours;
   }
+
+  // ---- how much of the land is open, in numbers ----
+  const RINGS_KM = [0, 10, 25, 50, 100, 200];
+  function openBox() {
+    const el = $("r3-open"), what = mode();
+    if (view !== "space" || !land || !["ways", "bands"].includes(what)) { el.innerHTML = ""; return; }
+    const mhz = Number($("r3-band").value), bands = LAND.BANDS.filter((b) => b[2] || b[0] === mhz), edges = RINGS_KM.filter((v) => v < land.km).concat(land.km);
+    const open = bands.map(() => new Float64Array(edges.length)), all = new Float64Array(edges.length), ways = {}, allowed = bands.map(([f]) => budgetOf(f));
+    for (let k = 1; k < land.rings; k++) {
+      const km = land.ring(k), area = km * (land.ring(Math.min(land.rings - 1, k + 1)) - land.ring(k - 1)), g = Math.max(1, edges.findIndex((v) => km <= v + 1e-6));
+      for (let a = 0; a < land.turns; a++) {
+        const i = a * land.rings + k;
+        all[g] += area;
+        bands.forEach(([f], b) => {
+          const q = LAND.link(land, i, f, allowed[b]);
+          if (q.margin < LAND.OPEN_DB) return;
+          open[b][g] += area;
+          if (f === mhz) ways[q.way] = (ways[q.way] || 0) + area;
+        });
+      }
+    }
+    const total = all.reduce((a, b) => a + b, 0), pct = (v) => (v > 0 && v < 0.01 ? "< 1" : num(100 * v)) + " %", now = bands.findIndex(([f]) => f === mhz), reached = open[now].reduce((a, b) => a + b, 0);
+    const from = `from ${esc(LAND.STATIONS[$("r3-station").value][0])}`, sent = LAND.MODES[$("r3-mode").value][0], sum = (o) => pct(o.reduce((a, b) => a + b, 0) / total);
+    const how = LAND.WAYS.filter((k) => ways[k]).map((k) => `${pct(ways[k] / total)} ${{direct: "directly", bent: "bent over the terrain", reflected: "reflected", scattered: "scattered"}[k]}`).join(", ");
+    el.innerHTML = `<p style="margin:6px 0" id="r3-open-words">${what === "bands" ? `${sent} ${from} should reach this antenna from this much of the land within ${num(land.km)} km: ${amateur.map(([f, name]) => `${name} ${sum(open[bands.findIndex((b) => b[0] === f)])}`).join(", ")}.` : `${esc(bands[now][1])}, ${sent}, ${from}: should reach this antenna from ${pct(reached / total)} of the land within ${num(land.km)} km${how ? ` (${how})` : ""}.`}</p>
+      <details${wasOpen ? " open" : ""} id="r3-open-table"><summary>Open land by distance and band</summary><div style="overflow:auto"><table style="width:auto"><tr><th>Distance</th>${bands.map(([, name]) => `<th style="text-align:right">${esc(name)}</th>`).join("")}</tr>${edges.slice(1).map((v, g) => `<tr><td>${edges[g]} to ${num(v)} km</td>${open.map((o) => `<td style="text-align:right">${pct(o[g + 1] / all[g + 1])}</td>`).join("")}</tr>`).join("")}</table></div>
+      <p class="muted" style="margin:4px 0">Estimated from the shape of the land in normal air, with an antenna of ${LAND.HERE_DBI} dBi here and the noise of a residential area. Trees, houses, reflections from aircraft and warm layers of air are not in it.</p></details>`;
+  }
+  let wasOpen = false;
+  $("r3-open").addEventListener("toggle", (e) => { if (e.target.id === "r3-open-table") wasOpen = e.target.open; }, true);
+
+  // ---- the wide terrain and its tiles ----
+  let landAsked = "", tiles = null, fetching = false;
+  const landKey = () => (data && relief() && !survey ? [data.home.lat, data.home.lon, data.antenna_m, LAND.STATIONS[$("r3-station").value][3], site.ground_m, site.sight_km].join() : "");
+  async function loadLand() {
+    const key = landKey();
+    if (!key) { if (land) { land = null; unpack(); draw(true); } landAsked = ""; return; }
+    if (key === landAsked) return;
+    landAsked = key;
+    const old = land && land.place === key.split(",").slice(0, 2).join() ? land : null, up = LAND.STATIONS[$("r3-station").value][3];
+    groundBox("Reading the terrain around the antenna…");
+    let note = "";
+    try {
+      const r = await api(`/api/reception/land?${new URLSearchParams({height: data.antenna_m, other: up})}`);
+      if (landAsked !== key) return;
+      if (r.ok) {
+        const got = await r.json();
+        if (landAsked !== key) return;
+        land = Object.assign(LAND.unpack(got, old && old.heights), {id: key, place: key.split(",").slice(0, 2).join(), gaps: got.far_missing});
+      } else { note = window.SDRBOX_REPLAY ? "" : await detail(r); land = null; }
+    } catch { note = "The box did not answer."; landAsked = ""; }
+    unpack(); show(); draw(true); groundBox(note); openBox();
+  }
+  // What terrain there is, and the one click that gets more.
+  function groundBox(note = "") {
+    const el = $("r3-ground"), far = site && site.sight_km > 50;
+    if (view !== "space" || !data || survey) { el.innerHTML = ""; return; }
+    const want = tiles && tiles.missing && !fetching ? tiles : null, mb = want ? want.missing * want.tile_mb : 0;
+    const words = note || (data.terrain ? `Terrain ${num(far ? site.sight_km : 50)} km around the antenna.` : "");
+    const why = !data.terrain ? "Get the terrain around the antenna" : far ? `Get the ${want ? want.missing : 0} missing tiles` : "Get the terrain to 200 km";
+    el.innerHTML = `${esc(words)} ${want && !(far && tiles.tried) ? `<button class="small${far ? "" : " primary"}" id="r3-get">${why}</button> <span class="muted">${want.missing} tiles, up to ${num(mb)} MB, from the public Copernicus store on AWS. It learns which squares of one degree you ask for. Open sea has no tiles.</span>` : ""}`;
+  }
+  const tileQuery = (km) => `/api/rfmap/terrain?${new URLSearchParams({lat: data.home.lat, lon: data.home.lon, radius: `${km}k`})}`;
+  async function checkTiles() {
+    if (window.SDRBOX_REPLAY || !data || data.demo || survey || tiles) return;
+    tiles = {missing: 0};
+    try {
+      const r = await api(tileQuery(data.terrain ? 200 : 50));
+      if (r.ok) { tiles = {...await r.json(), step: data.terrain ? 200 : 50}; groundBox(); }
+    } catch { tiles = null; }
+  }
+  $("r3-ground").addEventListener("click", async (e) => {
+    if (e.target.id !== "r3-get" || fetching) return;
+    fetching = true;
+    const problems = [];
+    try {
+      for (const km of tiles.step === 50 ? [50, 200] : [200]) {
+        for (let round = 0, left = Infinity; round < 6; round++) {  // the box stops a download after some minutes
+          groundBox(`Downloading the terrain within ${km} km${round ? `, ${left} tiles to go` : ""}. This can take some minutes…`);
+          const r = await api(tileQuery(km), {method: "POST"});
+          if (!r.ok) { problems.push(await detail(r)); break; }
+          const got = await r.json();
+          tiles = {...got, step: km, tried: true};
+          if (!got.missing || !got.downloaded || got.missing >= left) { problems.push(...got.errors.filter((t) => !t.includes("possibly ocean"))); break; }
+          left = got.missing;
+        }
+      }
+      groundBox("Reading the new terrain. The history is judged again with it…");
+      const s = await api("/api/reception/site?fresh=true");
+      if (s.ok) { site = await s.json(); landAsked = ""; }
+      await load();
+    } catch (err) { problems.push(err.message); }
+    fetching = false;
+    groundBox(problems.slice(0, 2).join(" "));
+    loadLand().catch(fail);
+  });
 
   // ---- all of it ----
   function show() {
@@ -1155,12 +1459,18 @@
     patch($("r3-table"), table());
     patch($("r3-legend"), legend());
     $("r3-near").hidden = view === "dome" || !d.terrain;
-    for (const id of ["r3-stretch-box", "r3-colour-box", "r3-live-box", "r3-cone-box", "r3-seen-box", "r3-map-box"]) $(id).hidden = view === "dome";
+    for (const id of ["r3-stretch-box", "r3-colour-box", "r3-live-box", "r3-points-box", "r3-cone-box", "r3-land-box", "r3-map-box"]) $(id).hidden = view === "dome";
     if (!(basemap && basemap.enabled)) $("r3-map-box").hidden = true;
-    if (!d.terrain) $("r3-seen-box").hidden = true;
+    if (!d.terrain) $("r3-land-box").hidden = true;
+    $("r3-inside").hidden = $("r3-near").hidden;
+    for (const o of $("r3-land").options) o.disabled = !land && !["height", "seen"].includes(o.value);
+    $("r3-link").hidden = view === "dome" || !["ways", "bands"].includes(mode());
+    $("r3-band-box").hidden = mode() === "bands";
+    openBox();
     $("r3-plan").hidden = !d.terrain || !!survey;
     $("r3-kml").hidden = !!survey || !!window.SDRBOX_REPLAY || !pts.length; $("r3-kml").href = `/api/reception/kml?${asked}`;
     patch($("r3-attrib"), view === "space" && basemap && basemap.enabled && $("r3-map").checked && basemap.attribution ? "Map " + basemap.attribution : "");
+    $("r3-credit").hidden = view === "dome" || d.demo || !d.terrain;
     $("r3-space").setAttribute("aria-pressed", view === "space"); $("r3-dome").setAttribute("aria-pressed", view === "dome");
     for (const id of ["r3-space", "r3-dome"]) $(id).classList.toggle("primary", $(id).getAttribute("aria-pressed") === "true");
     $("r3-new").disabled = $("r3-restart").disabled = !!window.SDRBOX_REPLAY;
@@ -1197,13 +1507,14 @@
     asked = q.toString(); data = next;
     unpack();
     if (chosen && !chosen.now) chosen = pts.find((p) => p.lat === chosen.lat && p.lon === chosen.lon && p.kind === chosen.kind && p.device === chosen.device) || null;
-    if (moved3) { plan = spots = null; planBox(); spotsBox(); }
+    if (moved3) { plan = spots = picked = tiles = null; planBox(); spotsBox(); }
     if (!chosen) { report = null; pointCard(); }
     show(); draw(true);
     if (moved3 || !site || (!site.terrain && data.terrain)) {
       const s = await api("/api/reception/site");
       if (s.ok) { site = await s.json(); unpack(); draw(true); }
     }
+    loadLand().catch(fail); checkTiles(); groundBox();
     trendBox(); loadTrend().catch(() => {}); loadLive();
     if (basemap === null) {
       try { basemap = await (await api("/api/basemap")).json(); } catch { basemap = {enabled: false}; }
@@ -1215,16 +1526,34 @@
   const reload = () => load().catch(fail);
   for (const id of ["r3-days", "r3-kind", "r3-device"]) $(id).addEventListener("change", reload);
   $("r3-setup").addEventListener("change", () => { if ($("r3-setup").value !== "survey") survey = null; reload(); });
-  function look(v) { view = v; $("r3-tip").hidden = true; if (data) show(); draw(); }
+  function look(v) { view = v; $("r3-tip").hidden = true; if (data) { show(); groundBox(); } draw(); }
   $("r3-space").addEventListener("click", () => look("space"));
   $("r3-dome").addEventListener("click", () => look("dome"));
   $("r3-stretch").addEventListener("input", () => { heights(Number($("r3-stretch").value)); draw(true); });
   $("r3-colour").addEventListener("change", () => { show(); if (gl) points(); draw(); });
   $("r3-cone").addEventListener("change", () => { show(); draw(); });
   $("r3-map").addEventListener("change", () => { show(); draw(true); });
-  $("r3-seen").addEventListener("change", () => {
-    if ($("r3-seen").checked && cam.space.zoom < 2) $("r3-near").click();  // the land is 50 km of 400
+  $("r3-points").addEventListener("change", () => { show(); if (gl) points(); draw(); });
+  // Colours on the land mean something else than those of the receptions, so
+  // these step aside until asked for, and come back with the plain land.
+  const washed = () => ["ways", "bands", "echo"].includes(mode());
+  const landZoom = () => (land && land.km < 0.6 * R ? Math.min(8, 0.9 * R / land.km) : 1);
+  let aside = null, wasWashed = false;
+  $("r3-land").addEventListener("change", () => {
+    const now = washed();
+    if (now && !wasWashed) {
+      aside = ["r3-points", "r3-cone"].filter((id) => $(id).checked);
+      for (const id of aside) $(id).checked = false;
+      if (!inside && cam.space.zoom < 1.5) cam.space.zoom = landZoom();
+    } else if (!now && wasWashed) for (const id of aside) $(id).checked = true;
+    wasWashed = now;
     show(); draw(true);
+  });
+  for (const id of ["r3-band", "r3-station", "r3-mode"]) $(id).addEventListener("change", () => {
+    if (id === "r3-station") loadLand().catch(fail);
+    show(); draw(true);
+    if (!picked) return;
+    if (picked.report && id === "r3-mode") pointCard(); else pickLand(picked.km, picked.az);
   });
   $("r3-legend").addEventListener("change", (e) => {
     const k = e.target.dataset.path;
@@ -1238,7 +1567,8 @@
     if (e.target.id === "r3-best") {
       const p = pts.filter((q) => q.path === "beyond" && q.better != null).reduce((a, b) => (a && a.better >= b.better ? a : b), null);
       if (!p) return;
-      Object.assign(cam.space, {yaw: (p.az + 40) % 360, pitch: 20, zoom: Math.max(1, Math.min(20, R / (1.5 * p.km)))});  // the ray from its side
+      inside = false; $("r3-points").checked = true; heights(fitting());
+      Object.assign(cam.space, {x: 0, y: 0, yaw: (p.az + 40) % 360, pitch: 20, zoom: Math.max(1, Math.min(20, R / (1.5 * p.km)))});  // the ray from its side
       look("space"); choose(p); $("r3-stage").scrollIntoView({block: "nearest"});
     }
   });
