@@ -550,18 +550,86 @@ def _once(found: list[Frame], near: int) -> list[Frame]:
     return out
 
 
+class Steady:
+    """Takes steady carriers out of the samples: what electronics near the antenna, or
+    the receiver itself, send all the time near 1090 MHz. They add to the noise, and look
+    like the carrier of a frame everywhere. A frame lasts a tenth of a millisecond and
+    fills the band, so a gap of some hundred hertz takes nothing from it."""
+
+    SIZE = 1 << 16  # samples a spectrum: 37 Hz at 2.4 MS/s
+    OVER, NARROW = 100.0, 20.0  # a line over the noise, and over what is beside it
+    MOST = 8
+
+    def __init__(self, rate: int):
+        self.rate, self.chunk = rate, rate // 1000
+        self.lines: list[float] = []  # turns a sample
+        self.wait = 0.0  # seconds until the next look for them
+
+    def _find(self, quiet: np.ndarray) -> list[float]:
+        fft, keywords = backend()
+        size = self.SIZE
+        parts = quiet[: len(quiet) // size * size].reshape(-1, size)[:3]
+        window = np.hanning(size).astype(np.float32)
+        power = np.abs(fft.fft(parts * window, axis=1, **keywords)) ** 2
+        power = power.mean(0)
+        floor = np.median(power.reshape(32, -1), axis=1).repeat(size // 32)
+        around = sum(np.roll(power, k) for k in (-30, -20, -12, 12, 20, 30)) / 6
+        out: list[float] = []
+        high = np.flatnonzero((power > self.OVER * floor) & (power > self.NARROW * around))
+        for k in high[np.argsort(-power[high])].tolist():
+            low, top, up = np.log(power[[k - 1, k, (k + 1) % size]])
+            line = (k + 0.5 * (low - up) / min(low - 2 * top + up, -1e-9)) / size
+            if all(abs((line - other + 0.5) % 1 - 0.5) > 12 / size for other in out):
+                out.append(line)
+            if len(out) == self.MOST:
+                break
+        return out
+
+    def remove(self, iq: np.ndarray) -> np.ndarray:
+        level = np.abs(iq)
+        quiet = iq * (level < 3.5 * np.median(level[::16]))  # without the frames near by
+        self.wait -= len(iq) / self.rate
+        if self.wait <= 0 and len(iq) >= self.SIZE:
+            self.lines, self.wait = self._find(quiet), 1.0
+        whole = len(iq) // self.chunk
+        if not self.lines or not whole:
+            return iq
+        iq = iq.copy()
+        middle = (np.arange(whole) + 0.5) * self.chunk
+        used = (quiet[: whole * self.chunk] != 0).reshape(whole, -1).sum(1)
+        for k, line in enumerate(self.lines):
+            turn = _turns(line, len(iq))
+            mixed = quiet[: whole * self.chunk] * turn[: whole * self.chunk].conj()
+            part = mixed.reshape(whole, -1).sum(1) / np.maximum(used, 1)
+            there = np.interp(np.arange(len(iq)), middle, part)
+            iq -= there.astype(np.complex64) * turn
+            # Where the line goes by the next block:
+            step = np.angle(np.vdot(part[:-1], part[1:])) if whole > 1 else 0.0
+            self.lines[k] = line + step / (2 * np.pi * self.chunk)
+        return iq
+
+
+def _turns(line: float, count: int) -> np.ndarray:
+    """A carrier of `line` turns a sample."""
+    few = 1024
+    small = np.exp(2j * np.pi * line * np.arange(few))
+    large = np.exp(2j * np.pi * (line * few % 1) * np.arange(-(-count // few)))
+    return (large[:, None] * small).reshape(-1)[:count].astype(np.complex64)
+
+
 class Receiver:
     """Feed blocks of complex samples; get the frames, each once, with its time."""
 
     def __init__(self, rate: int):
         self.rate, self.step = int(rate), grid_step(int(rate))
         self.phase = True
+        self._steady = Steady(self.rate)
         self._keep = math.ceil(FRAME * PULSE * rate) + 8  # a frame may start in the last samples
         self._rest = np.empty(0, np.complex64)
         self._taken = 0  # samples before self._rest
 
     def feed(self, iq: np.ndarray, known: Iterable[int] = ()) -> list[tuple[float, Frame]]:
-        iq = np.concatenate([self._rest, iq])
+        iq = np.concatenate([self._rest, self._steady.remove(iq)])
         done = len(iq) - self._keep
         if done <= 0:
             self._rest = iq
