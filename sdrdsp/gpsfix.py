@@ -214,38 +214,58 @@ def _stat(path: Path) -> tuple | str:
         return type(exc).__name__
 
 
+def place() -> tuple[float, float] | None:
+    """The saved position, to be read before the check and handed to `watched`. One
+    that cannot be read is refused by the check itself."""
+    try:
+        return site.saved()
+    except ValueError:
+        return None
+
+
+NOW = object()  # "the position that is saved when the watch begins"
+
+
 @contextlib.contextmanager
 def watched(
-    stop: Callable[[], object], check: Callable[[], object], every: float = WATCH_S
+    stop: Callable[[], object],
+    check: Callable[[], object],
+    every: float = WATCH_S,
+    *,
+    began=NOW,
 ) -> Iterator[list[str]]:
     """While something is on the air: `stop` it when a new fix or dismissal has come
-    in and `check` raises, or when the saved position is another one than at the start:
-    the call and the limits were made for that. Yields the list that then holds the reason."""
+    in and `check` raises, or when the saved position is another one than `began`, the
+    one that the call and the limits were made for. Yields the list that then holds the
+    reason. It looks for the first time before that: with a reason in the list already,
+    the caller must not transmit."""
     done, why = threading.Event(), []
-    began = site.saved()
+    began = site.saved() if began is NOW else began
+    seen = None
 
     def look() -> None:
-        seen = None
-        while True:
-            if (now := (stamp(), _stat(site.dashboard_file()), _stat(site.STATIONS))) != seen:
-                seen = now
-                try:
-                    if site.saved() != began:
-                        raise ValueError(
-                            "the saved position has changed: start again for the new one"
-                        )
-                    check()
-                except Exception as exc:  # whatever it is, what cannot be checked stops
-                    stop()
-                    why.append(str(exc) or type(exc).__name__)
-                    print(f"stopping: {why[0]}", file=sys.stderr, flush=True)
-                    break
-            if done.wait(every):
-                return
-        while not done.wait(every):
-            stop()  # again: the first may have come before the flowgraph ran
+        nonlocal seen
+        if (now := (stamp(), _stat(site.dashboard_file()), _stat(site.STATIONS))) == seen:
+            return
+        seen = now
+        try:
+            if site.saved() != began:
+                raise ValueError("the saved position has changed: start again for the new one")
+            check()
+        except Exception as exc:  # whatever it is, what cannot be checked stops
+            stop()
+            why.append(str(exc) or type(exc).__name__)
+            print(f"stopping: {why[0]}", file=sys.stderr, flush=True)
 
-    thread = threading.Thread(target=look, name="gps-watch", daemon=True)
+    def watch() -> None:
+        while not done.wait(every):
+            if why:
+                stop()  # again: the first may have come before the flowgraph ran
+            else:
+                look()
+
+    look()
+    thread = threading.Thread(target=watch, name="gps-watch", daemon=True)
     thread.start()
     try:
         yield why

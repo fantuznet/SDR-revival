@@ -114,8 +114,9 @@ def tx_baseband(iq: np.ndarray, tx_rate: float, offset: float):
     return hb
 
 
-def transmit(args, iq: np.ndarray, p: Plan) -> None:  # pragma: no cover - needs a radio
-    """Send iq (48 kS/s, centred on p.freq) with the radio in args.tx."""
+def transmit(args, iq: np.ndarray, p: Plan, began) -> None:  # pragma: no cover - needs a radio
+    """Send iq (48 kS/s, centred on p.freq) with the radio in args.tx. began: the saved
+    position that the plan is for (gpsfix.place)."""
     from gnuradio import gr, soapy
 
     from .. import txguard
@@ -159,9 +160,13 @@ def transmit(args, iq: np.ndarray, p: Plan) -> None:  # pragma: no cover - needs
         else:
             sink.set_gain(0, float(gain))
         tb.connect(tx_baseband(iq, TX_RATE, p.freq - p.lo), sink)
-        print(f"transmitting {p.seconds:.1f} s on {fmt_hz(p.freq)} ({p.band})", file=sys.stderr)
-        with gpsfix.watched(tb.stop, load_tx_bands) as moved:
-            tb.run()
+        with gpsfix.watched(tb.stop, load_tx_bands, began=began) as moved:
+            if not moved:
+                print(
+                    f"transmitting {p.seconds:.1f} s on {fmt_hz(p.freq)} ({p.band})",
+                    file=sys.stderr,
+                )
+                tb.run()
         if moved:
             raise GadgetError(f"stopped: {moved[0]}")
     finally:
@@ -177,6 +182,7 @@ def send(args, iq: np.ndarray, bw: float, fm: bool, what: str, needs=MODES) -> s
 
     `needs` is what the signal counts as (sdrdsp.bands.check_tx): cw, data, voice.
     """
+    began = gpsfix.place()
     try:
         bands = load_tx_bands()
         call = txplan.on_air(args.callsign, bands.limits, getattr(args, "abroad_as", None))
@@ -186,7 +192,7 @@ def send(args, iq: np.ndarray, bw: float, fm: bool, what: str, needs=MODES) -> s
     p = plan(args.freq_hz, bw, full.size / RATE, needs=needs, bands=bands)
     if not getattr(args, "tx", None):
         return dry_run(args.out, full, p, what)
-    transmit(args, full, p)
+    transmit(args, full, p, began)
     return f"sent {p.seconds:.1f} s on {fmt_hz(p.freq)} ({p.band})"
 
 

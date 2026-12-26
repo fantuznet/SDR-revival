@@ -808,7 +808,7 @@ def test_gadget_guard_precedes_device_and_covers_lo(monkeypatch, refuse):
     with pytest.raises(
         GadgetError if refuse else OSError, match="busy" if refuse else "cannot open"
     ):
-        txpath.transmit(args, np.zeros(1), p)
+        txpath.transmit(args, np.zeros(1), p, None)
     assert events == [("begin", p.freq, "hackrf", (144.045e6, 144.15e6))] + (
         [] if refuse else ["open", "end"]
     )

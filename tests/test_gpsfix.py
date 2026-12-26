@@ -501,7 +501,7 @@ def test_tx_test_stops_in_the_middle(monkeypatch):
     soapy = SimpleNamespace(sink=lambda *_args: Sink())
     threading.Timer(0.3, lambda: fix(COMO)).start()
     with pytest.raises(SystemExit, match="stopped: the GPS puts the box in Italy"):
-        cli._transmit(args, spec, radio, None, 2e6, 432.4e6, 0, 20.0, soapy)
+        cli._transmit(args, spec, radio, None, 2e6, 432.4e6, 0, 20.0, soapy, GENEVA)
     assert radio.stops
 
 
@@ -527,5 +527,59 @@ def test_a_gadget_stops_in_the_middle_and_ends_the_guard(monkeypatch):
     plan = txpath.Plan(433.4e6, 433.3e6, "70 cm", 20.0, (433.3e6, 433.41e6))
     threading.Timer(0.3, lambda: fix(COMO)).start()
     with pytest.raises(txpath.GadgetError, match="stopped: the GPS puts the box in Italy"):
-        txpath.transmit(args, None, plan)
+        txpath.transmit(args, None, plan, GENEVA)
     assert radio.stops and ended == ["x"]
+
+
+def test_a_move_between_the_check_and_the_start_sends_nothing(monkeypatch):
+    """The guard can take a while to pause the receivers. What was checked in Geneva must
+    not go out in Italy, where 439 MHz is closed and the call needs a prefix."""
+    gnuradio = pytest.importorskip("gnuradio")
+    from gnuradio import blocks, gr
+
+    from sdrdsp import __main__ as cli
+    from sdrdsp import txguard
+
+    class Hackrf(gr.hier_block2):
+        def __init__(self, *_args):
+            one = gr.io_signature(1, 1, gr.sizeof_gr_complex)
+            super().__init__("hackrf", one, gr.io_signature(0, 0, 0))
+            self.connect(self, blocks.null_sink(gr.sizeof_gr_complex))
+            self.set_sample_rate = self.set_frequency = self.set_gain = lambda *_args: None
+
+    def begin(*_args, **_kw):
+        stand(COMO)
+        return {}
+
+    stand(GENEVA)
+    sent, ended = [], []
+    monkeypatch.setattr(gnuradio, "soapy", SimpleNamespace(sink=Hackrf), raising=False)
+    monkeypatch.setattr(txguard, "begin", begin)
+    monkeypatch.setattr(txguard, "end", lambda url: ended.append(url) or {})
+    monkeypatch.setattr(cli, "_run", lambda *_args, **_kw: sent.append("on the air"))
+    argv = ["tx-test", "hackrf", "439M", "cw", "--callsign", "HB9XYZ", "--dummy-load"]
+    with pytest.raises(SystemExit, match="the saved position has changed"):
+        cli.main(argv)
+    assert not sent and ended
+
+
+def test_a_gadget_does_not_start_after_a_move_either(monkeypatch, tmp_path):
+    numpy = pytest.importorskip("numpy")
+    from sdrdsp.gadgets import txpath
+
+    seen = []
+    monkeypatch.setattr(txpath, "transmit", lambda _args, _iq, _plan, began: seen.append(began))
+    monkeypatch.setattr(txpath, "with_id", lambda iq, *_args: stand(COMO) or iq)
+    stand(GENEVA)
+    args = SimpleNamespace(callsign="HB9XYZ", freq_hz=433.4e6, tx="hackrf", out=str(tmp_path))
+    txpath.send(args, numpy.zeros(480, numpy.complex64), 12.5e3, True, "test")
+    assert seen == [GENEVA]
+
+
+def test_nothing_starts_when_the_first_look_says_no():
+    stand(GENEVA)
+    fix(COMO)
+    with gpsfix.watched(lambda: None, bands.load_tx_bands, began=GENEVA) as moved:
+        assert "in Italy" in moved[0]  # before the caller has sent anything
+    with gpsfix.watched(lambda: None, lambda: None, began=COMO) as moved:
+        assert "has changed" in moved[0]
