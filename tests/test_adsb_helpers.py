@@ -95,7 +95,7 @@ def test_without_helpers_it_reads_alone(monkeypatch, capsys):
 @pytest.mark.skipif(not sys.platform.startswith("linux"), reason="counts threads in /proc")
 def test_no_command_keeps_the_other_cores_busy():
     # NumPy's math library had a thread on every core, and each waited with its core busy.
-    code = "import sdrdsp.__main__, numpy, os; print(len(os.listdir('/proc/self/task')))"
+    code = "import sdrdsp.panel, numpy, os; print(len(os.listdir('/proc/self/task')))"
     env = {k: v for k, v in helpers.os.environ.items() if k != "OPENBLAS_NUM_THREADS"}
     root = helpers.Path(helpers.__file__).parents[1]
     out = subprocess.run([sys.executable, "-c", code], cwd=root, env=env, capture_output=True)

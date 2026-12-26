@@ -50,11 +50,6 @@ import time
 from datetime import UTC, datetime
 from pathlib import Path
 
-# NumPy's math library wakes a thread on every core for each small product, and they wait
-# there for the next one with the core busy: aircraft on one core took all four. It reads
-# this once, when NumPy is loaded.
-os.environ.setdefault("OPENBLAS_NUM_THREADS", "1")
-
 from . import site
 from .devices import CLOCK_PPM_HELP, DEVICES, parse_spec
 from .units import fmt_hz, parse_hz

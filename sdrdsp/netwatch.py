@@ -181,9 +181,8 @@ class SoapyRadio:
         if spec.kind == "hackrf":
             narrow = HACKRF_FILTER_HZ if self.times > 1 else NARROW_FILTER * rate
             dev.setBandwidth(rx, 0, narrow)
+        self.ppm = float(hw.get("ppm") or 0) if dev.hasFrequencyCorrection(rx, 0) else 0.0
         self.tune(first_hz)
-        if hw.get("ppm") and dev.hasFrequencyCorrection(rx, 0):
-            dev.setFrequencyCorrection(rx, 0, float(hw["ppm"]))
         if dev.hasGainMode(rx, 0):
             dev.setGainMode(rx, 0, False)
         gain = DEVICES[spec.kind].default_gain if hw.get("gain") is None else float(hw["gain"])
@@ -204,6 +203,8 @@ class SoapyRadio:
         check_tuning(self.kind, hz + self.up, self.rate, self.settings)
         bypass_unused_xb200(self.dev, self.kind, hz + self.up, self.settings)
         self.dev.setFrequency(self.rx, 0, hz + self.up)
+        if self.ppm:  # an RTL-SDR's driver sets it back to 0 each time
+            self.dev.setFrequencyCorrection(self.rx, 0, self.ppm)
 
     def _fill(self, out: np.ndarray, wanted: bool = True) -> None:
         got, last = 0, time.monotonic()

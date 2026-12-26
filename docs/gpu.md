@@ -149,6 +149,9 @@ Other settings, all environment variables:
 - `SDRDSP_FFT_THREADS=N`: threads for the FFTs of the CPU channelizer and of
   the FM, DMR and TETRA scans (default: up to 4). They use scipy's FFT
   (single precision) when python3-scipy is installed, else numpy's.
+- `OPENBLAS_NUM_THREADS=N`: threads of NumPy's math library. `sdrdsp` sets 1 unless the
+  variable is set already: more of them only wait, each with a core busy
+  ([#456](https://github.com/fantuznet/SDR-revival/issues/456)).
 
 ## When the GPU fails
 

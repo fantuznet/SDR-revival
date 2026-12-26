@@ -171,6 +171,11 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 ### Fixed
 
+- **`sdrdsp` commands no longer keep all cores busy.** NumPy's math library had a thread waiting
+  on every core, each with its core at work: `sdrdsp adsb` took 321 % of a core of a server
+  with four where 23 % are enough, `sdrdsp netwatch` 1.7 times what it needs, and neither was
+  faster for it ([#456](https://github.com/fantuznet/SDR-revival/issues/456)). Windows had the
+  setting since #429.
 - **Networks across radios: a HackRF no longer hears channels that do not exist.** At 4 MS/s its
   own filter let strong stations beside the slice through, 4 MHz away from their real place. On
   the real box 8 of the 9 channels that the watch sent it to were such ghosts. It now runs at

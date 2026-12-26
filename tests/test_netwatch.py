@@ -358,6 +358,25 @@ def test_radio_rate_tuning_and_reading(kind, offered, rate):
     assert soapy.log[-1][0] == "closeStream"
 
 
+def test_an_rtl_sdr_keeps_its_correction_when_it_is_tuned_again():
+    """SoapySDR's driver takes the correction for a part of the frequency: `setFrequency` alone
+    sets it to 0. On a real stick every slice was 28 kHz off."""
+    soapy, now = FakeSoapy(), {}
+
+    class Device(soapy.Device):
+        def setFrequency(self, d, c, hz):
+            now.update(hz=hz, ppm=0.0)
+
+        def setFrequencyCorrection(self, d, c, ppm):
+            now["ppm"] = ppm
+
+    soapy.Device = Device
+    radio = netwatch.SoapyRadio(_spec("rtlsdr"), 438.8e6, {**HF, "ppm": 67.0}, soapy=soapy)
+    assert now == {"hz": 438.8e6, "ppm": 67.0}
+    radio.tune(425e6)
+    assert now == {"hz": 425e6, "ppm": 67.0}
+
+
 def _carriers(soapy, *offsets):
     """A fake radio that hears steady carriers this far from the middle, and counts its samples."""
     count = [0]

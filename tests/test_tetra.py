@@ -163,6 +163,42 @@ def test_scan_finds_neighbouring_carriers_and_networks():
     assert ppm and all(abs(p - 1700 / 420e6 * 1e6) < 0.2 for p in ppm)
 
 
+@pytest.mark.parametrize("ppm", [67.3, -41.0])
+def test_a_stick_that_is_far_off_is_noticed_from_two_cells(ppm):
+    # A real RTL-SDR: 28 kHz at 420 MHz, more than a channel, so no carrier was where its
+    # cell said, and the watch never knew.
+    cells = [
+        (_cell(la=7), 0.0),
+        (synth.Cell(mcc=228, mnc=12, colour=7, dl_hz=420.3375e6, la=7), -3.0),
+    ]
+    x = synth.scene(cells, 420e6, rate=2.048e6, seconds=2.5, snr_db=30)
+    x = x * np.exp(2j * np.pi * ppm * 420 * np.arange(len(x)) / 2.048e6)
+    res = scan.scan_iq(x, 2.048e6, 420e6)
+    assert res["radio_error_ppm"] == pytest.approx(ppm, abs=0.3)
+    assert [c["cell"]["is_main_carrier"] for c in res["carriers"] if c.get("cell")] == [True] * 2
+
+
+def _told(*rows):
+    return [
+        {"frequency_hz": hz, "cell": {"main_carrier_hz": main, "is_main_carrier": False}}
+        for hz, main in rows
+    ]
+
+
+def test_traffic_carriers_are_no_error_of_the_radio():
+    # One cell alone, two cells with different distances, and two that are both one channel
+    # away, as their traffic carriers may be.
+    a, b = 420_112_500, 421_237_500
+    assert scan.far_off([]) is None and scan.far_off(_told((a + 28_000, a))) is None
+    assert scan.far_off(_told((a + 28_000, a), (a + 53_000, a))) is None
+    assert scan.far_off(_told((a + 28_000, a), (b - 50_000, b))) is None
+    assert scan.far_off(_told((a + 25_000, a), (b + 25_000, b))) is None
+    c = 422_012_500
+    three = _told((a + 25_000, a), (b + 25_000, b), (c + 25_000, c), (c + 75_000, c))
+    assert scan.far_off(three) == pytest.approx(59.4, abs=0.2)
+    assert [t["cell"]["is_main_carrier"] for t in three] == [True, True, True, False]
+
+
 def test_carrier_under_the_spike_of_a_zero_if_radio():
     """The live monitor tunes the middle of the slice, where such a radio adds a constant."""
     cells = [(synth.Cell(mcc=228, dl_hz=420e6), 0.0), (synth.Cell(mcc=208, dl_hz=420.05e6), 0.0)]
