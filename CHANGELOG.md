@@ -154,6 +154,8 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 ### Fixed
 
+- `sdrbox satpictures decode` with a data folder given from the current folder (`--data mine`)
+  ended in "No such file or directory".
 - **Networks across radios: a HackRF no longer hears channels that do not exist.** At 4 MS/s its
   own filter let strong stations beside the slice through, 4 MHz away from their real place. On
   the real box 8 of the 9 channels that the watch sent it to were such ghosts. It now runs at
