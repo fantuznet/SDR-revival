@@ -128,9 +128,11 @@
             <option value="wigle">WiGLE CSV export (counts only are kept)</option>
             <option value="overpass">Overpass JSON (for a box that is never online)</option>
             <option value="measurements">Measured points CSV (lat,lon,freq_mhz,floor_db)</option>
-            <option value="ofcom">Ofcom TxParams CSV (VHF or DAB)</option>
+            <option value="ofcom">UK: Ofcom TxParams CSV (VHF or DAB) or TV spreadsheet</option>
+            <option value="agcom">Italy: AGCOM register export, saved as CSV</option>
+            <option value="fcc">US: FCC FM or TV Query, saved as text</option>
           </select>
-          <input type="file" id="rm-import-file" aria-label="File to import" accept=".csv,.json,.txt,.gz,text/csv,application/json,application/gzip">
+          <input type="file" id="rm-import-file" aria-label="File to import" accept=".csv,.json,.txt,.gz,.xlsx,text/csv,application/json,application/gzip">
           <label><input type="checkbox" id="rm-import-replace"> replace what is there</label>
           <button class="primary small" id="rm-import-go">Import</button>
           <a id="rm-query" download="rfmap-area.overpassql" title="Run it at overpass-turbo.eu on any computer, export the result as raw JSON, import it here">Overpass query for this area</a>
@@ -1733,7 +1735,7 @@
     const rows = window.SDRBOX_REPLAY || $("rm-demo").checked ? [] : (data?.registers || []).filter((r) => r.here || r.kept);
     say("rm-registers", rows.map((r) => `<div class="row"><span>${esc(r.title)} <a href="${esc(r.link)}" target="_blank" rel="noopener noreferrer">${esc(r.credit.split(": ").pop())}</a>
       <span class="${r.stale ? "warn-text" : "muted"}">${r.kept ? `${esc(r.sites)} site${r.sites === 1 ? "" : "s"}, got ${esc(ago(r.age_days))}` : "not on the box"}</span></span>
-      ${r.by_hand ? `<button class="small" data-by-hand="${esc(r.by_hand)}" title="Its site answers browsers only: open the link, download the files there and import them here">Import a file…</button>`
+      ${r.by_hand ? `<button class="small" data-by-hand="${esc(r.by_hand)}" title="No program can download it: open the link, get the files there and import them here">Import a file…</button>`
         : `<button class="small" data-register="${esc(r.id)}" title="Download the whole register once; nothing about this place is sent">${r.kept ? "Refresh" : "Get"}</button>`}
       ${r.kept ? `<button class="small" data-forget="${esc(r.id)}">Forget</button>` : ""}</div>`).join(""), true);
   }

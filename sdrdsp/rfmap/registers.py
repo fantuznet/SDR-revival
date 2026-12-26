@@ -12,16 +12,30 @@ so a download tells the server nothing about where the box is.
                    channel and power of every programme, RDS code
     fr-transmitters  radio, TV and mobile sites in France (ANFR): the bands of
                    every site, no power and no radio or TV channels
-    gb-radio       FM and DAB+ transmitters in the United Kingdom (Ofcom):
-                   frequency, power, station name and RDS code
+    gb-radio       FM, DAB+ and TV transmitters in the United Kingdom (Ofcom):
+                   frequency or channel, power, station name and RDS code
+    it-broadcast   radio and TV transmitters in Italy (AGCOM): frequency or
+                   channel, power, station name
+    us-broadcast   radio and TV transmitters in the United States (FCC): the
+                   same, and the RDS code that goes with the call sign
+    ca-broadcast   radio and TV transmitters in Canada (ISED): the same
 
 The Swiss ones are GeoJSON in the Swiss grid (LV95) on data.geo.admin.ch, open
 use with the source named (opendata.swiss). The Austrian one is a table of
 RTR's open data interface, free to reuse with the source named (www.rtr.at).
 The French one is a new zip of tables every month on data.gouv.fr (Licence
-Ouverte 2.0), so its address is looked up first. The British one is two CSV
-files, free to reproduce with Ofcom named. Ofcom's site turns programs away, so
-a person downloads them and `rfmap import ofcom` reads them.
+Ouverte 2.0), so its address is looked up first. The American one is the FCC's
+own search with the whole country as the question, a work of the US government
+and so in the public domain. The Canadian one is a zip with a table (Open
+Government Licence - Canada, open.canada.ca).
+
+Two come by hand (BY_HAND, `rfmap import`). The British one is two CSV files and
+a spreadsheet, free to reproduce with Ofcom named, on a site that turns programs
+away. The Italian one is what a person exports from AGCOM's public register,
+which has no file of the whole country. Italian law counts public data without
+a licence as open (Codice dell'amministrazione digitale, art. 52).
+
+Germany and Spain have no register that a program may read: docs/rf-map.md.
 What is kept is the map's own compact form:
 
     <folder>/register_<id>.json    {"id", "time", "sites", "emitters": [...]}
@@ -52,11 +66,23 @@ from collections.abc import Callable, Iterator
 from pathlib import Path
 
 from ..dabcal import CHANNELS as DAB
-from . import sources
+from ..rds import call_code
+from . import grids, sources, xlsx
 
 BASE = "https://data.geo.admin.ch"
 OPENDATA = "https://opendata.swiss/en/organization/bundesamt-fur-kommunikation-bakom"
 ANFR = "https://www.data.gouv.fr/api/1/datasets/551d4ff3c751df55da0cd89f/"
+FCC = "https://transition.fcc.gov/fcc-bin/"
+# The licensed stations of the whole country as text (list=4), a part of the
+# band at a time: the FCC looks them up while the box waits.
+FCC_PARTS = tuple(
+    f"{query}&list=4&size=9"
+    for query in (
+        "fmq?vac=3&freq=87.9&fre2=91.9", "fmq?vac=3&freq=92.1&fre2=97.1",
+        "fmq?vac=3&freq=97.3&fre2=102.7", "fmq?vac=3&freq=102.9&fre2=107.9",
+        "tvq?type=3&chan=2&cha2=20", "tvq?type=3&chan=21&cha2=36",
+    )
+)  # fmt: skip
 # Rectangles that a country lies in: south, west, north, east.
 SWISS = ((45.7, 5.8, 47.9, 10.6),)
 AUSTRIA = ((46.3, 9.5, 49.1, 17.2),)
@@ -65,6 +91,23 @@ FRANCE = (
     (47.4, -5.2, 51.1, 8.3), (45.8, -5.2, 47.4, 7.2), (42.3, -2.0, 45.8, 7.8),
     (41.3, 8.5, 43.1, 9.7),
 )  # fmt: skip
+ITALY = (
+    (43.7, 6.6, 45.95, 8.6), (45.9, 7.9, 46.47, 8.6), (43.4, 8.5, 46.7, 13.9),
+    (46.4, 10.3, 47.2, 12.6), (41.2, 10.0, 43.6, 14.9), (37.9, 12.9, 42.1, 18.6),
+    (35.4, 11.9, 38.9, 15.7), (38.8, 8.1, 41.4, 9.9),
+)  # fmt: skip
+USA = (
+    (24.4, -124.9, 49.1, -95.1), (24.4, -95.2, 49.4, -89.0), (24.4, -89.1, 47.6, -82.4),
+    (24.4, -82.5, 43.3, -79.0), (24.4, -79.1, 45.1, -71.4), (41.0, -71.5, 47.5, -66.9),
+    (51.2, -180.0, 71.5, -140.9), (54.6, -141.0, 60.4, -129.9), (51.2, 172.0, 53.1, 180.0),
+    (18.8, -160.4, 22.4, -154.7), (17.6, -67.4, 18.6, -64.5), (13.2, 144.6, 20.6, 146.1),
+    (-14.6, -171.1, -11.0, -168.1),
+)  # fmt: skip
+CANADA = (
+    (48.2, -141.1, 70.1, -95.1), (47.9, -95.2, 70.1, -79.0), (41.6, -83.2, 48.0, -74.3),
+    (44.9, -79.5, 62.7, -57.0), (43.3, -66.5, 47.2, -59.6), (46.5, -59.7, 60.5, -52.5),
+    (60.0, -141.1, 83.2, -61.0),
+)  # fmt: skip
 
 MAX_BYTES = 160 << 20  # of a download; JSON and CSV unpacked
 MAX_TABLE = 800 << 20  # of one table in the French zip, read line by line
@@ -72,6 +115,7 @@ MAX_INDEX = 4 << 20
 MAX_FEATURE = 256 << 10  # one record or line
 MAX_EMITTERS = 120_000
 MAX_CHANNELS = 5_000  # different ones in the French register
+MAX_HEAD = 40  # rows above the table in a spreadsheet
 CHUNK = 1 << 16
 TIMEOUT_S = 60
 STALE_DAYS = 180
@@ -87,6 +131,8 @@ CLASS_WATTS = ((5000, 7500.0), (500, 2500.0), (6, 250.0), (0, 3.0))
 # An official site speaks for the masts mapped this close to it.
 SAME_SITE_M = {"mobile": 150.0, "broadcast": 500.0}
 BROADCAST = ("fm", "dab", "tv")
+# TV in the Americas: 6 MHz each, from the lower edge of the first channel of a row.
+AMERICAN_TV = ((2, 4, 54), (5, 6, 76), (7, 13, 174), (14, 36, 470))
 # What base stations send on in Europe. The French register also lists what they hear.
 MOBILE_MHZ = {
     700: (758, 788), 800: (791, 821), 900: (925, 960), 1500: (1452, 1492), 1800: (1805, 1880),
@@ -195,6 +241,19 @@ def _degrees(value) -> float | None:
     return _number(value)
 
 
+def _named(label: str, mhz: float | None) -> tuple[str, tuple[str, list[float]] | None]:
+    """What to call a channel, and _channel() of it. Without a known one its frequency counts."""
+    found = _channel(label)
+    if not found and mhz:
+        label = f"{mhz:g} MHz"
+        hz = round(mhz * 1e6)
+        found = _channel(label)
+        for kind, low, high, half in (("dab", 174, 240, DAB_HALF_HZ), ("tv", 470, 790, 4e6)):
+            if low <= mhz <= high:
+                found = kind, [hz - half, hz + half]
+    return label, found
+
+
 def _inside(boxes: tuple, lat: float, lon: float) -> bool:
     return any(s <= lat <= n and w <= lon <= e for s, w, n, e in boxes)
 
@@ -207,15 +266,7 @@ def austria(row: dict) -> list[dict]:
         return []
     if not _inside(AUSTRIA, lat, lon):
         return []
-    label = _text(row.get("funkst_channel"), 8)
-    found = _channel(label)
-    if not found and mhz:
-        label = f"{mhz:g} MHz"
-        hz = round(mhz * 1e6)
-        found = _channel(label)
-        for kind, low, high, half in (("dab", 174, 240, DAB_HALF_HZ), ("tv", 470, 790, 4e6)):
-            if low <= mhz <= high:
-                found = kind, [hz - half, hz + half]
+    label, found = _named(_text(row.get("funkst_channel"), 8), mhz)
     if not found:
         return []
     programme = _text(row.get("programm_liste"), INFO).split("|")[0].strip()[:NAME]
@@ -260,28 +311,37 @@ def mobile(props: dict, lat: float, lon: float) -> list[dict]:
     ]  # fmt: skip
 
 
+def _lines(stream) -> Iterator[str]:
+    """The lines of a text file of a sane size."""
+    total = 0
+    buffered = io.BufferedReader(stream, CHUNK)
+    while line := buffered.readline(MAX_FEATURE):
+        total += len(line)
+        if len(line) == MAX_FEATURE:
+            raise ValueError("a record in the register is too large")
+        if total > MAX_TABLE:
+            raise ValueError(f"the register is larger than {MAX_TABLE >> 20} MiB")
+        try:
+            yield line.decode()
+        except UnicodeDecodeError:
+            yield line.decode("cp1252", "replace")
+
+
+def _plain(name: str) -> str:
+    """A column's name without case, spaces and signs."""
+    return re.sub("[^a-z0-9]", "", name.lower())
+
+
 def _table(stream, separator: str, *names: str) -> Iterator[list[str]]:
-    """The named columns of a CSV file, line by line. Names count without case and signs."""
+    """The named columns of a CSV file, line by line. Names count without case and signs.
 
-    def lines() -> Iterator[str]:
-        total = 0
-        buffered = io.BufferedReader(stream, CHUNK)
-        while line := buffered.readline(MAX_FEATURE):
-            total += len(line)
-            if len(line) == MAX_FEATURE:
-                raise ValueError("a record in the register is too large")
-            if total > MAX_TABLE:
-                raise ValueError(f"the register is larger than {MAX_TABLE >> 20} MiB")
-            try:
-                yield line.decode()
-            except UnicodeDecodeError:
-                yield line.decode("cp1252", "replace")
-
-    rows = csv.reader(lines(), delimiter=separator)
-    head = [re.sub("[^a-z0-9]", "", name.lower()) for name in next(rows, [])]
-    if not all(name in head for name in names):
+    A column that goes by one of several names is given as "one|other".
+    """
+    rows = csv.reader(_lines(stream), delimiter=separator)
+    head = [_plain(name) for name in next(rows, [])]
+    at = [next((head.index(n) for n in name.split("|") if n in head), -1) for name in names]
+    if -1 in at:
         raise ValueError("this is not the register's file")
-    at = [head.index(name) for name in names]
     for row in rows:
         if len(row) > max(at):
             yield [row[i] for i in at]
@@ -328,26 +388,234 @@ BRITISH_TABLES = {
 }
 
 
-def import_ofcom(folder: Path, data: bytes, now: float | None = None) -> dict:
-    """Read TxParamsVHF.csv or TxParamsDAB.csv; the other half that is kept stays."""
-    from .store import _write
+def _british_tv(sheets: Iterator[list[list[str]]]) -> list[dict]:
+    """TV sites in Ofcom's spreadsheet of the digital TV network.
 
-    tables = {}
+    A site has a channel and an ERP (kW) per multiplex, side by side, under names
+    that can take two rows. So a channel's column goes with the next ERP column.
+    """
+    sites: dict[tuple[float, float], tuple[str, dict[int, float]]] = {}
+    for rows in sheets:
+        head = next(
+            (i for i, row in enumerate(rows[:MAX_HEAD]) if "gbngrx" in map(_plain, row)), None
+        )
+        if head is None:
+            continue  # notes
+        names = [_plain(name) for name in rows[head]]
+        around = rows[max(0, head - 1) : head + 2]
+        wide = ["".join(map(_plain, c)) for c in itertools.zip_longest(*around, fillvalue="")]
+        channels = [i for i, name in enumerate(wide) if "channel" in name]
+        powers = [i for i, name in enumerate(wide) if "erp" in name]
+        pairs = []
+        for i, following in itertools.pairwise((*channels, len(wide))):
+            pairs += [(i, j) for j in powers if i < j < following][:1]
+        for row in rows[head + 1 :]:
+            site = dict(zip(names, row, strict=False))
+            place = _british_place(site)
+            if not place:
+                continue
+            _, used = sites.setdefault(place, (_text(site.get("sitename"), NAME), {}))
+            for i, j in pairs:
+                number = re.match(r"[0-9]{2}(?![0-9.])", row[i].strip()) if j < len(row) else None
+                watts = 1000 * (_number(row[j]) or 0) if number else 0
+                if 0 < watts <= 1e7 and _channel(number[0]):
+                    used[int(number[0])] = watts
+    return [
+        {"kind": "tv", "lat": lat, "lon": lon, "name": name, "eirp_dbm": _eirp(max(used.values())),
+         "bands": [_channel(str(n))[1] for n in sorted(used)],
+         "info": ", ".join(f"channel {n}" for n in sorted(used))[:INFO]}
+        for (lat, lon), (name, used) in sites.items() if used
+    ]  # fmt: skip
+
+
+def _british_place(site: dict) -> tuple[float, float] | None:
+    """Northern Ireland has a grid of its own."""
+    for grid, x, y in (
+        (grids.BRITISH, "gbngrx", "gbngry"),
+        (grids.IRISH, "irishgrx", "irishgry"),
+    ):
+        east, north = _number(site.get(x)), _number(site.get(y))
+        if east and north and east < 1e6 and north < 1.3e6:
+            lat, lon = grids.degrees(grid, east, north)
+            if _inside(BRITAIN, lat, lon):
+                return round(lat, 5), round(lon, 5)
+    return None
+
+
+def _ofcom(data: bytes) -> list[dict]:
+    """TxParamsVHF.csv, TxParamsDAB.csv or the spreadsheet of the TV transmitters."""
+    if data[:4] == b"PK\x03\x04":
+        return _british_tv(xlsx.sheets(data))
     for kind, columns in BRITISH_TABLES.items():
         with contextlib.suppress(ValueError):  # not this one
-            tables[kind] = list(_table(io.BytesIO(data), ",", *columns))
-    if not tables:
-        raise ValueError("this is neither TxParamsVHF.csv nor TxParamsDAB.csv from Ofcom")
-    ((kind, rows), *_) = tables.items()
-    added = [e for row in rows for e in _british(kind, row)]
-    if not added:
-        raise ValueError("no usable transmitters in this file")
-    keep = emitters(folder, lambda e: e["kind"] != kind, only="gb-radio")
-    both = [{k: v for k, v in e.items() if k != "source"} for e in keep] + added
-    t = now if now is not None else time.time()
-    path = _path(folder, "gb-radio")
-    _write(path, {"id": "gb-radio", "time": t, "sites": len(both), "emitters": both})
-    return {"kind": "ofcom", "added": len(added), "total": len(both), "file": path.name}
+            rows = list(_table(io.BytesIO(data), ",", *columns))
+            return [e for row in rows for e in _british(kind, row)]
+    raise ValueError(
+        "this is neither TxParamsVHF.csv nor TxParamsDAB.csv nor the TV spreadsheet from Ofcom"
+    )
+
+
+# As in the city of Milan's extract of the register (CC BY 4.0, dati.comune.milano.it).
+ITALIAN_COLUMNS = (
+    "tipo", "ubicazione", "canale", "bouquet", "erpmaxh", "erpmaxv",
+    "freqcentraleportante|frequenza", "laty4326|lat|latitudine", "longx4326|long|longitudine",
+)  # fmt: skip
+ITALIAN_KINDS = {"FM": "fm", "RD": "dab", "TD": "tv"}
+
+
+def _italian(row: list[str]) -> list[dict]:
+    """One programme (FM) or multiplex (DAB+, TV) at one site. Its power is in dBW."""
+    kind, site, channel, programme, across, upright, mhz, lat, lon = row
+    lat, lon = _degrees(lat), _degrees(lon)
+    powers = [p for p in map(_signed, (across, upright)) if p is not None and p <= 70]
+    if lat is None or lon is None or not powers or not _inside(ITALY, lat, lon):
+        return []
+    label, found = _named(_text(channel, 8).upper(), _number(mhz))
+    if not found or found[0] != ITALIAN_KINDS.get(kind.strip()[:2].upper()):
+        return []
+    programme = _text(programme, NAME)
+    label = f"channel {label}" if label.isdecimal() else label
+    out = {
+        "kind": found[0], "lat": round(lat, 5), "lon": round(lon, 5), "name": _text(site, NAME),
+        "eirp_dbm": _eirp(sum(10 ** (p / 10) for p in powers)), "bands": [found[1]],
+        "info": f"{programme}, {label}".lstrip(", "),
+    }  # fmt: skip
+    if found[0] == "fm" and programme:
+        out["stations"] = [[round(sum(found[1]) / 2), programme, None]]
+    return [out]
+
+
+def _agcom(data: bytes) -> list[dict]:
+    head = data[: data.find(b"\n")]
+    separator = max(";,\t", key=lambda sign: head.count(sign.encode()))
+    try:
+        rows = list(_table(io.BytesIO(data), separator, *ITALIAN_COLUMNS))
+    except ValueError:
+        raise ValueError(
+            "this is not a table from AGCOM's register: save its export as CSV, with the first "
+            "row that names the columns (TIPO, UBICAZIONE, CANALE, BOUQUET, ERP MAX H, ERP MAX V, ...)"
+        ) from None
+    return [e for row in rows for e in _italian(row)]
+
+
+def _american_channel(number: int) -> list[float] | None:
+    for first, last, mhz in AMERICAN_TV:
+        if first <= number <= last:
+            low = (mhz + 6 * (number - first)) * 1e6
+            return [low, low + 6e6]
+    return None
+
+
+def _american(line: str) -> list[dict]:
+    """One licensed station in the FCC's text list: call, MHz, service, channel, ... LIC,
+    city, state, country, file, ERP ..., N, 40, 42, 46.0, W, 74, 0, 47.0, licensee, ...
+
+    The columns in between differ for radio and TV, so they are found by what they hold.
+    """
+    cells = [_text(c, NAME) for c in line.split("|")]
+    cells = cells[1:] if not cells[0] else cells  # each line starts with the separator
+    at = next(
+        (i for i in range(6, len(cells) - 7)
+         if cells[i] in ("N", "S") and cells[i + 4] in ("E", "W")), None,
+    )  # fmt: skip
+    if at is None or "LIC" not in cells[4:at] or "US" not in cells[6:at]:
+        return []
+    call, mhz, service, channel = cells[:4]
+    angles = [_loose(cells[at + i]) for i in (1, 2, 3, 5, 6, 7)]
+    powers = [_loose(c[:-2]) or 0 for c in cells[6:at] if c.endswith("kW")]
+    if None in angles or not 0 < sum(powers) <= 1e4 or service == "FS":  # FS: a standby
+        return []
+    lat, lon = (round(d + m / 60 + s / 3600, 5) for d, m, s in (angles[:3], angles[3:]))
+    lat, lon = -lat if cells[at] == "S" else lat, -lon if cells[at + 4] == "W" else lon
+    if not _inside(USA, lat, lon):
+        return []
+    town = cells.index("US", 6)
+    out = {
+        "kind": "fm", "lat": lat, "lon": lon, "name": f"{cells[town - 2].title()}, {cells[town - 1]}",
+        "eirp_dbm": _eirp(1000 * sum(powers)),
+    }  # fmt: skip
+    found = _channel(f"{_loose(mhz.removesuffix('MHz')) or 0:g} MHz")
+    if found:
+        # The RDS code follows from the call sign. A relay sends the code of its main station.
+        station = [round(sum(found[1]) / 2), call, call_code(call) if service == "FM" else None]
+        return [out | {"bands": [found[1]], "info": f"{call}, {sum(found[1]) / 2e6:g} MHz",
+                       "stations": [station]}]  # fmt: skip
+    band = _american_channel(int(channel)) if re.fullmatch("[0-9]{1,2}", channel) else None
+    return (
+        [out | {"kind": "tv", "bands": [band], "info": f"{call}, channel {channel}"}]
+        if band
+        else []
+    )
+
+
+def _loose(text: str) -> float | None:
+    """A number as the FCC writes it: 6. or 0.25 or 40."""
+    return _number(text.strip().rstrip("."))
+
+
+def america(get: Callable, url: str, folder: Path) -> Iterator[list[dict]]:
+    for part in FCC_PARTS:
+        with get(url + part) as stream:
+            for line in _lines(_Limited(stream, MAX_BYTES)):
+                yield _american(line)
+
+
+def _fcc(data: bytes) -> list[dict]:
+    """The same list, saved with a browser."""
+    return [e for line in _lines(io.BytesIO(data)) for e in _american(line)]
+
+
+# Columns of the Canadian table, which has no line with names, counted from 1 as in
+# ISED's description (tafl_description_ltaf.pdf).
+CANADIAN_COLUMNS = {
+    "way": 1, "mhz": 2, "erp_dbw": 15, "site": 32, "call": 34, "lat": 41, "lon": 42,
+    "state": 57, "across": 59, "upright": 60,
+}  # fmt: skip
+# Allotments, plans, applications, refusals and standby transmitters (ISED's Broadcast
+# Database Extract Manual). Anything else may be on the air.
+CANADIAN_SILENT = {"AL", "AX", "CP", "IC", "PC", "RE", "TD", "TP", "UC", "UN", "UX"}
+
+
+def _canadian(row: list[str]) -> list[dict]:
+    if len(row) < max(CANADIAN_COLUMNS.values()):
+        return []
+    r = {k: row[n - 1].strip() for k, n in CANADIAN_COLUMNS.items()}
+    mhz, lat, lon = _number(r["mhz"]), _number(r["lat"]), _signed(r["lon"])
+    if not mhz or lat is None or lon is None or r["way"].upper() == "RX":
+        return []
+    lon = -abs(lon)
+    watts = (_number(r["across"]) or 0) + (_number(r["upright"]) or 0)
+    if not watts and (dbw := _signed(r["erp_dbw"])):  # 0 stands for unknown
+        watts = 10 ** (min(dbw, 100) / 10)
+    if not 0 < watts <= 1e7 or r["state"].upper() in CANADIAN_SILENT:
+        return []
+    if not _inside(CANADA, lat, lon):
+        return []
+    call = _text(r["call"], NAME)
+    out = {
+        "kind": "fm", "lat": round(lat, 5), "lon": round(lon, 5), "name": _text(r["site"], NAME),
+        "eirp_dbm": _eirp(watts),
+    }  # fmt: skip
+    if mhz >= 87.8 and (found := _channel(f"{mhz:g} MHz")):
+        named = {"stations": [[round(mhz * 1e6), call, None]]} if call else {}
+        info = f"{call}, {mhz:g} MHz".lstrip(", ")
+        return [out | {"bands": [found[1]], "info": info} | named]
+    for number in range(2, 37):
+        low, high = _american_channel(number)
+        if low <= mhz * 1e6 < high:
+            info = f"{call}, channel {number}".lstrip(", ")
+            return [out | {"kind": "tv", "bands": [[low, high]], "info": info}]
+    return []
+
+
+def canada(get: Callable, url: str, folder: Path) -> Iterator[list[dict]]:
+    with _archive(get, url, folder) as archive:
+        inside = next((i for i in archive.infolist() if i.filename.lower().endswith(".csv")), None)
+        if inside is None:
+            raise ValueError("this is not the register's file")
+        with archive.open(inside) as stream:
+            for row in csv.reader(_lines(stream)):
+                yield _canadian(row)
 
 
 def _signed(text: str) -> float | None:
@@ -416,6 +684,21 @@ def _newest_french(stream) -> str:
     return max(dated)[1]
 
 
+@contextlib.contextmanager
+def _archive(get: Callable, url: str, folder: Path) -> Iterator[zipfile.ZipFile]:
+    """A zip, downloaded to a file that is gone afterwards."""
+    folder.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryFile(dir=folder) as copy:
+        with get(url) as stream:
+            shutil.copyfileobj(_Limited(stream, MAX_BYTES), copy, CHUNK)
+        try:
+            archive = zipfile.ZipFile(copy)
+        except zipfile.BadZipFile:
+            raise ValueError("this is not the register's file") from None
+        with archive:
+            yield archive
+
+
 def france(get: Callable, url: str, folder: Path) -> Iterator[list[dict]]:
     """Sites from two tables: which bands an installation uses, and where it stands.
 
@@ -423,30 +706,22 @@ def france(get: Callable, url: str, folder: Path) -> Iterator[list[dict]]:
     """
     with get(url) as stream:
         newest = _newest_french(stream)
-    folder.mkdir(parents=True, exist_ok=True)
-    with tempfile.TemporaryFile(dir=folder) as copy:
-        with get(newest) as stream:
-            shutil.copyfileobj(_Limited(stream, MAX_BYTES), copy, CHUNK)
-        try:
-            archive = zipfile.ZipFile(copy)
-        except zipfile.BadZipFile:
-            raise ValueError("this is not the register's file") from None
-        with archive:
-            bits: dict[tuple, int] = {}
-            sends: dict[str, int] = {}
-            lines: dict[tuple[str, str], int] = {}  # transmitters of a broadcast station
-            columns = "stanmanfr", "bannbfdeb", "bannbffin", "banfgunite"
-            for station, *band in _french_table(archive, "SUP_BANDE.txt", *columns):
-                if (known := _french_band(*band)) is None:
-                    continue
-                bit = bits.setdefault(known, len(bits))
-                if bit > MAX_CHANNELS:
-                    raise ValueError(f"the register holds more than {MAX_CHANNELS} channels")
-                sends[station] = sends.get(station, 0) | 1 << bit
-                if known[0] != "mobile":
-                    at = station, known[0]
-                    lines[at] = lines.get(at, 0) + 1
-            yield from _french_sites(archive, list(bits), sends, lines)
+    with _archive(get, newest, folder) as archive:
+        bits: dict[tuple, int] = {}
+        sends: dict[str, int] = {}
+        lines: dict[tuple[str, str], int] = {}  # transmitters of a broadcast station
+        columns = "stanmanfr", "bannbfdeb", "bannbffin", "banfgunite"
+        for station, *band in _french_table(archive, "SUP_BANDE.txt", *columns):
+            if (known := _french_band(*band)) is None:
+                continue
+            bit = bits.setdefault(known, len(bits))
+            if bit > MAX_CHANNELS:
+                raise ValueError(f"the register holds more than {MAX_CHANNELS} channels")
+            sends[station] = sends.get(station, 0) | 1 << bit
+            if known[0] != "mobile":
+                at = station, known[0]
+                lines[at] = lines.get(at, 0) + 1
+        yield from _french_sites(archive, list(bits), sends, lines)
 
 
 def _french_table(archive: zipfile.ZipFile, name: str, *columns: str) -> Iterator[list[str]]:
@@ -507,7 +782,7 @@ def _set_bits(mask: int) -> Iterator[int]:
         mask ^= low
 
 
-class _Limited:
+class _Limited(io.RawIOBase):
     """A stream that ends with an error once it has given `most` bytes."""
 
     def __init__(self, stream, most: int):
@@ -519,6 +794,14 @@ class _Limited:
         if self.total > self.most:
             raise ValueError(f"the register is larger than {self.most >> 20} MiB")
         return data
+
+    def readable(self) -> bool:
+        return True
+
+    def readinto(self, into) -> int:
+        data = self.read(len(into))
+        into[: len(data)] = data
+        return len(data)
 
 
 REGISTERS = {
@@ -555,13 +838,77 @@ REGISTERS = {
         "sites": france,
     },
     "gb-radio": {
-        "title": "British FM and DAB+ transmitters",
-        "credit": "Technical parameters for broadcast radio transmitters: © Ofcom",
+        "title": "British radio and TV transmitters",
+        "credit": "Technical parameters for broadcast radio and TV transmitters: © Ofcom",
         "link": "https://www.ofcom.org.uk/tv-radio-and-on-demand/coverage-and-transmitters/radio-tech-parameters",
         "boxes": BRITAIN,
         "by_hand": "ofcom",  # the import type: its site answers browsers only
     },
+    "it-broadcast": {
+        "title": "Italian radio and TV transmitters",
+        "credit": "Radio and TV transmitters: AGCOM, Catasto nazionale delle frequenze",
+        "link": "https://catastofrequenze.agcom.it/",
+        "boxes": ITALY,
+        "by_hand": "agcom",
+    },
+    "us-broadcast": {
+        "title": "US radio and TV transmitters",
+        "url": FCC,
+        "credit": "Radio and TV transmitters: FCC, FM Query and TV Query",
+        "link": "https://www.fcc.gov/media/radio/fm-query",
+        "boxes": USA,
+        "sites": america,
+        "timeout": 180,  # each question is a search through all stations
+        "by_hand": "fcc",  # if its site does not answer the box
+    },
+    "ca-broadcast": {
+        "title": "Canadian radio and TV transmitters",
+        "url": "https://www.ic.gc.ca/engineering/SMS_TAFL_Files/TAFL_Broadcast-LTAF_RadioDiff.zip",
+        "credit": "Radio and TV transmitters: ISED, Open Government Licence - Canada",
+        "link": "https://open.canada.ca/data/en/dataset/508040d7-6fa9-46e4-afbc-aa61f3ca317e",
+        "boxes": CANADA,
+        "sites": canada,
+    },
 }
+# What `rfmap import` takes for a register: its reader, and whether a file holds
+# all there is of its services. Otherwise it adds to what is kept.
+BY_HAND = {
+    "ofcom": ("gb-radio", _ofcom, True),
+    "agcom": ("it-broadcast", _agcom, False),
+    "fcc": ("us-broadcast", _fcc, False),
+}
+
+
+def import_file(
+    folder: Path, kind: str, data: bytes, replace: bool = False, now: float | None = None
+) -> dict:
+    """Read a file that a person downloaded from a register's site."""
+    from .store import _write
+
+    ident, read, whole = BY_HAND[kind]
+    added = read(data)
+    if not added:
+        raise ValueError("no usable transmitters in this file")
+    if whole:
+        services = {e["kind"] for e in added}
+        keep = emitters(folder, lambda e: e["kind"] not in services, only=ident)
+    elif replace:
+        keep = []
+    else:
+        new = set(map(_same, added))
+        keep = emitters(folder, lambda e: _same(e) not in new, only=ident)
+    both = [{k: v for k, v in e.items() if k != "source"} for e in keep] + added
+    if len(both) > MAX_EMITTERS:
+        raise ValueError(f"the register holds more than {MAX_EMITTERS} transmitters")
+    t = now if now is not None else time.time()
+    path = _path(folder, ident)
+    _write(path, {"id": ident, "time": t, "sites": len(both), "emitters": both})
+    return {"kind": kind, "added": len(added), "total": len(both), "file": path.name}
+
+
+def _same(e: dict) -> tuple:
+    """What makes two records the same transmitter."""
+    return e["kind"], e["lat"], e["lon"], tuple(map(tuple, e["bands"]))
 
 
 def features(stream, rows: str = "features") -> Iterator[dict]:
@@ -628,18 +975,22 @@ def fetch(
     from .store import _write
 
     path, register = _path(folder, ident), REGISTERS[ident]
-    if "by_hand" in register:
-        raise ValueError(
-            f"this register's site answers browsers only: download its files from "
-            f"{register['link']}, then `rfmap import {register['by_hand']} FILE`"
-        )
+    by_hand = (
+        f"get its files from {register['link']} with a browser, "
+        f"then `rfmap import {register['by_hand']} FILE`"
+        if "by_hand" in register
+        else ""
+    )
+    if "url" not in register:
+        raise ValueError(f"no program can download this register: {by_hand}")
 
     @contextlib.contextmanager
     def get(url: str):
         request = urllib.request.Request(
             url, headers={"User-Agent": sources.USER_AGENT, "Accept-Encoding": "gzip"}
         )
-        with (opener or urllib.request.urlopen)(request, timeout=TIMEOUT_S) as reply:
+        wait = register.get("timeout", TIMEOUT_S)
+        with (opener or urllib.request.urlopen)(request, timeout=wait) as reply:
             packed = (reply.headers.get("Content-Encoding") or "").lower() == "gzip"
             yield gzip.GzipFile(fileobj=reply) if packed else reply
 
@@ -653,7 +1004,8 @@ def fetch(
                 raise ValueError(f"the register holds more than {MAX_EMITTERS} transmitters")
     except urllib.error.HTTPError as exc:
         exc.close()
-        raise ValueError(f"the register's server answered HTTP {exc.code}") from None
+        hint = f". Or {by_hand}" if by_hand else ""
+        raise ValueError(f"the register's server answered HTTP {exc.code}{hint}") from None
     except (EOFError, zlib.error, zipfile.BadZipFile, http.client.HTTPException):
         raise ValueError("the download is incomplete") from None
     if not emitters:
@@ -695,7 +1047,7 @@ def status(
             **{k: r[k] for k in ("title", "credit", "link")},
             "here": None if lat is None or lon is None else _inside(r["boxes"], lat, lon),
             "kept": data is not None,
-            "by_hand": r.get("by_hand"),
+            "by_hand": None if "url" in r else r["by_hand"],
         }
         if data is not None:
             age = (t - float(data.get("time") or 0)) / 86400

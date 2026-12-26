@@ -6,7 +6,8 @@ python3 -m sdrdsp rfmap query --lat 46.5 --lon 7 > area.overpassql   # offline b
 python3 -m sdrdsp rfmap import overpass area.json              # ... and import the answer
 python3 -m sdrdsp rfmap data                                   # what is kept; rfmap forget AREA
 python3 -m sdrdsp rfmap register ch-broadcast                  # Swiss radio and TV transmitters (OFCOM)
-python3 -m sdrdsp rfmap register fr-transmitters               # or ch-mobile, at-broadcast, gb-radio
+python3 -m sdrdsp rfmap register us-broadcast                  # or at-, ca-broadcast, fr-transmitters, ch-mobile
+python3 -m sdrdsp rfmap import ofcom TxParamsVHF.csv           # downloaded by you: ofcom (UK), agcom (Italy), fcc
 python3 -m sdrdsp rfmap import transmitters sites.csv          # name,lat,lon,freq_mhz,erp_kw,kind
 python3 -m sdrdsp rfmap import opencellid cells.csv
 python3 -m sdrdsp rfmap import wigle WigleWifi_....csv.gz      # counts only are kept
@@ -226,7 +227,7 @@ def cmd_rfmap(args) -> int:
     if a == "import":
         if len(args.inputs) != 2:
             print(
-                "import needs a type (repeaters, transmitters, opencellid, wigle, overpass, measurements) and a file",
+                f"import needs a type ({', '.join(store.IMPORT_KINDS)}) and a file",
                 file=sys.stderr,
             )
             return 2
