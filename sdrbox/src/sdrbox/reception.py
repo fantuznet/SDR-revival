@@ -114,6 +114,7 @@ MAX_PLAN_KM = 300.0
 MAX_SPOTS_KM = 20.0
 MAX_SPOTS = 6
 SPOT_FACTS = ("ground_m", "high_km2", "low_km2", "ground_pct")
+LADDER_FACTS = ("height_m", "high_km2", "low_km2", "ground_pct", "same_pct", "free_pct")
 TREND_S = 1800.0  # an answer over all kept blocks is good for this long
 HEALTH_S = 6 * 3600.0
 # How old the last position of a sender may be to count as live.
@@ -1384,22 +1385,32 @@ class Reception:
             at, away = home, 0.0
         got = self.answer(30)
         height_now, high, low, share = self._yardstick(got)
-        key = (at, round(height, 1), height_now, self._places, json.dumps(got["judged"]))
+        hour = int(self.clock() // 3600)  # what was heard goes into it
+        key = (at, round(height, 1), height_now, self._places, hour, json.dumps(got["judged"]))
         with self._open:
             if key in self._plans:
                 return self._plans[key]
+        heard, unsure = self._heard(got, away)
         heights = reachplan.ladder(height, height_now)
         site = self._plan_run(
             self._terrain_args("reception-site", at, "--agl", ",".join(f"{h:g}" for h in heights))
         )
 
         def view(site: dict, h: float) -> dict:
-            name = f"{h:g}"
-            return reachplan.view(site["sight"][name], (site.get("cover") or {}).get(name),
-                                  float(site["ground_m"]), h, high, low, share)  # fmt: skip
+            name, ground = f"{h:g}", float(site["ground_m"])
+            out = reachplan.view(site["sight"][name], (site.get("cover") or {}).get(name),
+                                 ground, h, high, low, share)  # fmt: skip
+            if heard:
+                out |= heard.share(at, ground + h, Sight(site["sight"][name], h))
+            return out
 
-        then = view(site, round(height, 1))
-        now = view(site, round(height_now, 1)) if not away else self._view_now(got)
+        height = round(height, 1)
+        name, base = f"{height:g}", float(site["ground_m"]) + height
+        ladder = {h: view(site, h) for h in heights}
+        then = ladder[height]
+        now = ladder[round(height_now, 1)] if not away else self._view_now(got)
+        if heard and away:
+            now |= heard.share(*heard.here)
         blocked = (got["helper"] or {}).get("blocked") or []
         shadow = next((r for r in blocked if (r.get("up_to_deg") or 90) < 60), None)
         out = {
@@ -1412,17 +1423,42 @@ class Reception:
             "share_pct": round(100 * share),
             "now": now,
             "then": then,
-            "ladder": [
-                {k: v[k] for k in ("height_m", "high_km2", "low_km2", "ground_pct")}
-                for v in (view(site, h) for h in heights)
-            ],
+            "ladder": [{k: v[k] for k in LADDER_FACTS if k in v} for v in ladder.values()],
+            "heard": heard.report(at, base, Sight(site["sight"][name], height), high)
+            if heard
+            else None,
+            "unsure": unsure,  # why nobody can say how often
             "cells": site["relief"]["cells"],
             "radius_km": site["relief"]["radius_km"],
-            "cover": (site.get("cover") or {}).get(f"{round(height, 1):g}"),
+            "cover": (site.get("cover") or {}).get(name),
             "terrain_note": _tiles_note(site),
             **reachplan.compare(now, then, away, shadow),
         }
         return self._keep_plan(key, out)
+
+    def _heard(self, got: dict, away: float) -> tuple[reachplan.Heard | None, str | None]:
+        """What says how often aircraft would be heard at a place `away` km from here,
+        or why nobody can say."""
+        judged, setup = got["judged"], got.get("setup")
+        if away > reachplan.AROUND_KM:
+            return None, (
+                f"How often aircraft would be heard there cannot be said: the place is {away:.0f} km "
+                "away, and other aircraft fly around it than the ones watched from here."
+            )
+        if not judged or judged["kind"] != "adsb" or setup is None:
+            return None, "How often aircraft would be heard is not known: none were heard yet."
+        hist = self.history()
+        _, place, since = self._period(self.home(), hist.setups(), setup, got["days"])
+        cells = hist.cells(setup, since, "adsb", judged["device"], table="watched")
+        if not reachmiss.enough(cells):
+            n = sum(v[N] for v in cells.values())
+            return None, (
+                f"How often aircraft would be heard cannot be said yet: {n} minutes of aircraft were "
+                f"watched, and it takes {reachmiss.ENOUGH_MIN} from {reachmiss.ENOUGH_AIRCRAFT} "
+                "aircraft. Until then only the terrain counts."
+            )
+        one_way = judged["antenna"]["pattern"] == "directional"
+        return reachplan.Heard(cells, place, judged["device"], one_way), None
 
     def _yardstick(self, got: dict) -> tuple[float, float, float, float]:
         """What places are compared with: the antenna's height above the ground
@@ -1475,11 +1511,20 @@ class Reception:
         got = self.answer(30)
         height, within_km = round(height, 1), round(within_km, 1)
         height_now, high, low, share = self._yardstick(got)
-        key = ("spots", height, within_km, height_now, self._places, json.dumps(got["judged"]))
+        hour = int(self.clock() // 3600)
+        key = (
+            "spots",
+            height,
+            within_km,
+            height_now,
+            self._places,
+            hour,
+            json.dumps(got["judged"]),
+        )
         with self._open:
             if key in self._plans:
                 return self._plans[key]
-        now = self._view_now(got)
+        now, (heard, unsure) = self._view_now(got), self._heard(got, within_km)
         found = self._plan_run(
             self._terrain_args(
                 "reception-spots",
@@ -1495,8 +1540,10 @@ class Reception:
         rows = []
         for s in found["spots"]:
             v = reachplan.view(s["sight"], s["cover"], s["ground_m"], height, high, low, share)
+            at, base = (s["lat"], s["lon"]), float(s["ground_m"]) + height
             rows.append(
                 {k: v[k] for k in SPOT_FACTS}
+                | (heard.share(at, base, Sight(s["sight"], height)) if heard else {})
                 | {
                     "lat": s["lat"],
                     "lon": s["lon"],
@@ -1516,6 +1563,8 @@ class Reception:
                 "low_m": round(low),
                 "now": {k: now[k] for k in SPOT_FACTS} | {"height_m": now["height_m"]},
                 "spots": rows[:MAX_SPOTS],
+                "heard_pct": round(heard.now_pct, 1) if heard else None,  # as it stands
+                "unsure": unsure,
                 "terrain_note": _tiles_note(found),
             },
         )
@@ -1934,18 +1983,34 @@ def _print(res: dict, out) -> None:
         out.write(f"- {tip}\n")
 
 
+HEARD_NOTE = (
+    "* of the aircraft minutes: with the weak sides the antenna has now / with nothing beside it\n"
+)
+
+
 def _more(pct: float) -> str:
     return f"{1 + pct / 100:.0f} times" if pct >= 200 else f"{pct:+.0f} %"
 
 
+def _would_hear(v: dict) -> str:
+    """How often aircraft would be heard: with the weak sides of now, and without."""
+    both = (v.get("same_pct"), v.get("free_pct"))
+    return " / ".join(f"{p:.0f} %" for p in both if p is not None) or "-"
+
+
 def _print_plan(plan: dict, out) -> None:
-    out.write(plan["verdict"] + "\n\n")
-    out.write(f"{'antenna':>9} {'airliners':>13} {'low aircraft':>13} {'ground in sight':>16}\n")
+    words = plan["heard"]["words"] if plan["heard"] else plan["unsure"]
+    out.write(f"{words}\n{plan['verdict']}\n\n")
+    out.write(
+        f"{'antenna':>9} {'heard*':>13} {'airliners':>13} {'low aircraft':>13} {'ground in sight':>16}\n"
+    )
     for v in plan["ladder"]:
         seen = "-" if v["ground_pct"] is None else f"{v['ground_pct']:.1f} %"
         out.write(
-            f"{v['height_m']:>7g} m {v['high_km2']:>9,.0f} km² {v['low_km2']:>9,.0f} km² {seen:>16}\n"
+            f"{v['height_m']:>7g} m {_would_hear(v):>13} {v['high_km2']:>9,.0f} km² "
+            f"{v['low_km2']:>9,.0f} km² {seen:>16}\n"
         )
+    out.write(HEARD_NOTE)
 
 
 def _print_spots(found: dict, out) -> None:
@@ -1953,13 +2018,18 @@ def _print_spots(found: dict, out) -> None:
         f"Widest views within {found['within_km']:g} km, antenna {found['height_m']:g} m up, "
         f"against {found['now']['height_m']:g} m at the box. By terrain only.\n\n"
     )
-    out.write(f"{'place':<20} {'away':>12} {'ground':>8} {'airliners':>10} {'low aircraft':>13}\n")
+    out.write(
+        f"{'place':<20} {'away':>12} {'ground':>8} {'airliners':>10} {'low aircraft':>13} "
+        f"{'heard*':>13}\n"
+    )
     for s in found["spots"]:
         away = f"{s['km']:.1f} km {coverage.compass(s['azimuth'])}"
         out.write(
             f"{s['lat']:.5f}, {s['lon']:<9.5f} {away:>12} {s['ground_m']:>6.0f} m "
-            f"{_more(s['high_pct']):>10} {_more(s['low_pct']):>13}\n"
+            f"{_more(s['high_pct']):>10} {_more(s['low_pct']):>13} {_would_hear(s):>13}\n"
         )
+    now = found["heard_pct"]
+    out.write(HEARD_NOTE + (f"  Heard as it stands: {now:.0f} %.\n" if now is not None else ""))
 
 
 def _parse_place(text: str) -> tuple[float, float]:

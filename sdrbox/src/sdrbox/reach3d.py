@@ -104,7 +104,7 @@ class Sight:
     or a smooth earth around the antenna when there is no terrain."""
 
     def __init__(self, lines: list | None, agl: float):
-        self.terrain = bool(lines)
+        self.terrain, self.agl = bool(lines), agl
         if not lines:
             far = math.sqrt(2 * KR_KM * max(agl, 0.5) / 1000)
             steps = [far * k / 12 for k in range(1, 13)]

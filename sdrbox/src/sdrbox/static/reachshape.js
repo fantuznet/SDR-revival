@@ -115,5 +115,43 @@ window.sdrboxShape = (() => {
       <text x="${W - 2}" y="${R + 14}" text-anchor="end" style="font-weight:600" fill="${T.text}">${compass(way)}</text><text x="2" y="${R + 14}" style="font-weight:600" fill="${T.text}">${compass(way + 180)}</text></svg>`;
     return {above, beside};
   }
-  return {REASONS, SHAPES, smooth, body, tidy, shares, swatch, patterns};
+
+  // Two reaches in one compass: `a` with a solid edge, `b` with a dashed one, km in
+  // 36 directions. What only one of them covers is full or striped, so that it reads
+  // at night too, when all colours are red. shift: b stands that far [east, north] of
+  // a, km, and there are only the edges. o: {T, away, farKm, ink: [a, b], only: [a, b], title,
+  // third: one more reach from where b stands, dotted}
+  let hatched = 0;
+  function duel(a, b, o) {
+    const {T, away, farKm, ink, only, shift, third} = o, S = 400, C = S / 2, n = a.length, step = 360 / n, id = `r3-duel-${++hatched}`, [dx, dy] = shift || [0, 0];
+    const most = Math.max(1, ...a, ...[...b, ...(third || [])].map((km, i) => Math.hypot(Math.sin((i % n + 0.5) * step * RAD) * km + dx, Math.cos((i % n + 0.5) * step * RAD) * km + dy))), k = (C - 24) / most;
+    const pt = (deg, km, x = 0, y = 0) => `${(C + (Math.sin(deg * RAD) * km + x) * k).toFixed(1)},${(C - (Math.cos(deg * RAD) * km + y) * k).toFixed(1)}`;
+    const arc = (i, km, back = false, x = 0, y = 0) => [0, 0.25, 0.5, 0.75, 1].map((t) => pt((i + (back ? 1 - t : t)) * step, km, x, y)).join(" ");
+    const every = tidy(most / farKm, 5) * farKm;
+    let rings = "", marks = "";
+    for (let km = every; km < most * 1.02; km += every) {
+      rings += `<circle cx="${C}" cy="${C}" r="${(km * k).toFixed(1)}" fill="none" stroke="${T.line}"/>`;
+      marks += `<text x="${C}" y="${(C - km * k + 4).toFixed(1)}" text-anchor="middle" stroke="${T.card}" stroke-width="3" paint-order="stroke">${away(km)}</text>`;
+    }
+    const parts = shift ? "" : a.map((km, i) => {
+      const lo = Math.min(km, b[i]), hi = Math.max(km, b[i]), one = km > b[i] ? 0 : 1;
+      return `<polygon points="${C},${C} ${arc(i, lo)}" fill="${T.muted}" opacity=".18"/>` + (hi - lo < 0.5 ? "" : `<polygon points="${arc(i, lo)} ${arc(i, hi, true)}" fill="${one ? `url(#${id})` : ink[0]}" opacity="${one ? 1 : 0.6}"/>`);
+    }).join("");
+    const line = (row, x = 0, y = 0) => row.map((km, i) => arc(i, km, false, x, y)).join(" ");
+    // The words stand where the most land is that only one of them covers, off the marks in the north.
+    const words = shift ? "" : [[a, b, only[0]], [b, a, only[1]]].map(([p, q, text]) => {
+      const land = p.map((km, i) => Math.max(0, km * km - q[i] * q[i])), near = land.map((v, i) => (v + land[mod(i - 1, n)] + land[mod(i + 1, n)]) * (mod(i + 2, n) < 4 ? 0.5 : 1)), i = near.indexOf(Math.max(...near));
+      if (near[i] < 0.02 * p.reduce((s, km) => s + km * km, 1)) return "";
+      const [x, y] = pt((i + 0.5) * step, Math.max(0.5 * (p[i] + q[i]), 0.3 * most)).split(",");
+      return `<text x="${Math.max(30, Math.min(S - 30, x))}" y="${+y + 4}" text-anchor="middle" style="font-weight:600;font-size:12px" fill="${T.text}" stroke="${T.card}" stroke-width="4" paint-order="stroke">${text}</text>`;
+    }).join("");
+    return `<svg viewBox="0 0 ${S} ${S}" role="img" aria-label="${o.title}" style="width:100%;max-width:420px;height:auto;font-size:11px;fill:${T.text}">
+      <defs><pattern id="${id}" width="7" height="7" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width="7" height="7" fill="${ink[1]}" opacity=".12"/><path d="M0 1.5H7" stroke="${ink[1]}" stroke-width="2.4"/></pattern></defs>${rings}${parts}
+      <polygon points="${line(a)}" fill="${shift ? T.muted : "none"}" fill-opacity=".18" stroke="${ink[0]}" stroke-width="2"/><polygon points="${line(b, dx, dy)}" fill="none" stroke="${ink[1]}" stroke-width="2.5" stroke-dasharray="7 4"/>${third ? `<polygon points="${line(third, dx, dy)}" fill="none" stroke="${T.text}" stroke-width="2" stroke-linecap="round" stroke-dasharray="0.1 5"/>` : ""}${marks}
+      ${["N", "E", "S", "W"].map((t, i) => `<text x="${C + Math.sin(i * 90 * RAD) * (C - 9)}" y="${C - Math.cos(i * 90 * RAD) * (C - 9) + 4}" text-anchor="middle" style="font-weight:600;font-size:13px">${t}</text>`).join("")}${words}</svg>`;
+  }
+  // The edges of that chart for the words under it: solid, dashed or dotted.
+  const DASH = {solid: "", dashed: ' stroke-dasharray="7 4"', dotted: ' stroke-dasharray="0.1 5" stroke-linecap="round"'};
+  const edge = (ink, how = "solid") => `<svg width="26" height="8" aria-hidden="true" style="margin-right:5px;vertical-align:1px"><path d="M1 4H26" stroke="${ink}" stroke-width="2.5"${DASH[how]}/></svg>`;
+  return {REASONS, SHAPES, smooth, body, tidy, shares, swatch, patterns, duel, edge};
 })();

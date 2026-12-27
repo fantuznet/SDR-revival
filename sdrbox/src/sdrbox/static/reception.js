@@ -594,15 +594,20 @@
     return rgb(by === "path" ? T.path[p.path] : KIND[p.kind][1]);
   }
   // Where the antenna would reach from the height or place that was tried.
+  let heardRim = null;
   function planned() {
     const out = [], c = rgb(T.plan);
+    heardRim = null;
     if (plan) {
       const from = plan.away_km ? at(plan.azimuth, plan.away_km, 0) : [0, 0, 0], step = 360 / plan.then.high_km.length;
       const p = (deg, km) => {
         const q = at(deg, km, 0), x = q[0] + from[0], y = q[1] + from[1];
         return [x, y, (plan.high_m - eye()) / 1000 - drop(Math.hypot(x, y))];
       };
-      plan.then.high_km.forEach((km, i) => {
+      // How far airliners are in sight; or, once that is known, how far half of them are
+      // heard, dashed beside the measured body (labels() draws it, thicker than WebGL can).
+      heardRim = plan.heard ? [...Array(181).keys()].map((i) => p(i * 2, SHAPE.smooth(plan.heard.half_km, i * 2))) : null;
+      if (!heardRim) plan.then.high_km.forEach((km, i) => {
         for (let k = 0; k < 4; k++) { vert(out, p((i + k / 4) * step, km), c); vert(out, p((i + (k + 1) / 4) * step, km), c); }
         const next = plan.then.high_km[(i + 1) % plan.then.high_km.length];
         vert(out, p((i + 1) * step, km), c); vert(out, p((i + 1) * step, next), c);
@@ -747,6 +752,13 @@
     }
     labels();
   }
+  // A line through places in the picture, over it: as thick and dashed as wanted.
+  function trace(g, points, ink, dash = [], wide = 2.5) {
+    g.save(); g.lineWidth = wide; g.strokeStyle = ink; g.setLineDash(dash); g.beginPath();
+    let on = false;
+    for (const s of points.map((p) => project(p))) { if (s) { if (on) g.lineTo(s[0], s[1]); else g.moveTo(s[0], s[1]); } on = !!s; }
+    g.stroke(); g.restore();
+  }
   function labels() {
     const dpr = px(), w = cv.clientWidth, h = cv.clientHeight, g = over.getContext("2d");
     over.width = Math.round(w * dpr); over.height = Math.round(h * dpr);
@@ -783,6 +795,7 @@
         }
       }
     }
+    if (heardRim && !inside) trace(g, heardRim, T.plan, [8, 5]);
     tell("label", put, g);
     if (picked) put(away(picked.km, picked.km < 20 ? 1 : 0), [picked.pos[0], picked.pos[1], picked.pos[2] + 0.06 * R / stretch / Math.max(1, cam.space.zoom / 2)], "600 12px system-ui, sans-serif", T.text);
     (spots ? spots.spots : []).forEach((p, i) => {  // numbered pins of the places found
@@ -1275,16 +1288,32 @@
     return `${big}${diff}<ul class="small" style="margin:8px 0;padding-left:18px">${tips.map((t) => `<li style="margin:3px 0">${esc(units.words(t))}</li>`).join("")}</ul>`;
   }
   // ---- another height or place ----
+  // How often aircraft would be heard from there (reachplan.Heard): with the weak
+  // sides this antenna has now, and with nothing beside it.
+  const often2 = (v) => (v.same_pct == null ? "—" : `${num(v.same_pct)}${v.free_pct != null && Math.round(v.free_pct) !== Math.round(v.same_pct) ? ` to ${num(v.free_pct)}` : ""} %`);
+  const heardWords = (p) => (!p.heard ? (p.unsure ? `<p class="muted" style="margin:8px 0" id="r3-heard-words">${esc(units.words(p.unsure))}</p>` : "") : `<p style="margin:8px 0 2px;font-weight:600" id="r3-heard-words">${esc(p.heard.words)}</p>
+    <p class="muted" style="margin:0 0 8px">${p.heard.free_pct == null ? "Counted with the directions this antenna hears in now." : `The first number moves the weak sides of this antenna along, as if the same walls and masts stood around it there. The second gives it its good directions all round${p.heard.now_free_pct - p.heard.now_pct >= 3 ? `; where it stands now that would be ${num(p.heard.now_free_pct)} %` : ""}.`}</p>`);
+  function heardParts(p) {
+    const h = p.heard, pct = (v) => (v == null ? "too few" : `${v} %`), ends = h.ring_km, name = p.away_km ? "from there" : plannedName(), then = p.away_km ? "From there" : "At that height", free = h.free_pct != null, from = p.away_km ? at(p.azimuth, p.away_km, 0).slice(0, 2) : null;
+    const ways = h.directions.map((d, i) => ({...d, to: compass(i * 10 + 5)})).filter((d) => d.now != null && Math.abs(d.same - d.now) >= 3).sort((a, b) => Math.abs(b.same - b.now) * b.there - Math.abs(a.same - a.now) * a.there)
+      .filter((d, i, all) => all.findIndex((x) => x.to === d.to) === i).slice(0, 3);
+    return `<details id="r3-heard" style="margin:6px 0"><summary>Aircraft heard by distance and direction</summary>
+      <div style="overflow:auto"><table><tr style="overflow-wrap:normal"><th>Distance from here</th><th>Aircraft there, <span class="muted">minutes</span></th><th>Heard now, <span class="muted">measured</span></th><th>${then}, <span class="muted">same weak sides</span></th>${free ? `<th>${then}, <span class="muted">nothing beside it</span></th>` : ""}</tr>${h.rings.map((r, i) => `<tr><td>${i === ends.length - 1 ? `over ${away(ends[i])}` : `${num(ends[i] / farKm)} to ${away(ends[i + 1])}`}</td><td>${num(r.there)}</td><td>${pct(r.now)}</td><td>${pct(r.same)}</td>${free ? `<td>${pct(r.free)}</td>` : ""}</tr>`).join("")}</table></div>
+      <p style="margin:8px 0 4px">${ways.length ? `Changes most toward ${ways.map((d) => `${d.to} (${d.now} % now, ${d.same} % ${esc(name)})`).join(", ")}.` : "No direction changes by 3 points or more."} How far half of the airliners are heard, at ${tall(p.high_m)}:</p>
+      ${SHAPE.duel(h.half_now_km, h.half_km, {T, away, farKm, ink: [T.path.direct, T.plan], only: ["only now", "only from there"], shift: from, third: h.half_free_km, title: `How far half of the airliners are heard in every direction, now and ${esc(name)}`})}
+      <div class="muted" style="display:flex;flex-wrap:wrap;gap:2px 12px"><span>${SHAPE.edge(T.path.direct)}now, measured</span><span>${SHAPE.edge(T.plan, "dashed")}${esc(name)}, same weak sides</span>${free ? `<span>${SHAPE.edge(T.text, "dotted")}${esc(name)}, nothing beside it</span>` : ""}</div>
+      <p class="muted" style="margin:6px 0">Worked out from ${num(h.minutes)} minutes of aircraft at the places they really flew, the terrain on their way to the antenna, and how far this antenna hears in each direction. Check: for the antenna as it stands the same sum gives ${num(h.check_pct)} %, and ${num(h.now_pct)} % were measured. Aircraft that were never heard here are not in it, so a place that opens a dark side brings more than this says.</p></details>`;
+  }
   function planBox() {
     const el = $("r3-planned");
     if (!plan) { el.innerHTML = ""; return; }
     const p = plan, km2 = (v) => num(areas(v), v < 20000 ? 1 : 0), pct = (v, was) => (was ? ` <span class="muted">${v >= was ? "+" : "−"}${num(Math.abs(100 * (v - was) / was))} %</span>` : "");
-    const row = (v, name, on, same) => `<tr${on ? ' style="font-weight:600"' : ""}><td>${name}</td><td>${km2(v.high_km2)}${same ? "" : pct(v.high_km2, p.now.high_km2)}</td><td>${km2(v.low_km2)}${same ? "" : pct(v.low_km2, p.now.low_km2)}</td><td>${v.ground_pct == null ? "—" : num(v.ground_pct, 1) + " %"}</td></tr>`;
+    const row = (v, name, on, same) => `<tr${on ? ' style="font-weight:600"' : ""}><td>${name}</td>${p.heard ? `<td>${often2(v)}</td>` : ""}<td>${km2(v.high_km2)}${same ? "" : pct(v.high_km2, p.now.high_km2)}</td><td>${km2(v.low_km2)}${same ? "" : pct(v.low_km2, p.now.low_km2)}</td><td>${v.ground_pct == null ? "—" : num(v.ground_pct, 1) + " %"}</td></tr>`;
     const here = !p.away_km;
     const turns = p.directions.map((d) => `${(d.to_deg - d.from_deg + 360) % 360 === 0 ? "all round" : `${d.from_deg}-${d.to_deg % 360 || 360}° (${d.toward})`} ${d.km > 0 ? "+" : "−"}${away(Math.abs(d.km))}`).join(", ");
-    el.innerHTML = `<p style="margin:8px 0" id="r3-verdict2">${esc(units.words(p.verdict))}${turns ? ` Airliners: ${esc(turns)}.` : ""}</p>
-      <div style="overflow:auto"><table><tr><th>Antenna at</th><th>Airliners, ${units.miles ? tall(p.high_m) : away(p.high_m / 1000, 1)} up<br><span class="muted">${areaUnit}</span></th><th>Low aircraft, ${tall(p.low_m)}<br><span class="muted">${areaUnit}</span></th><th>Ground in sight<br><span class="muted">within ${away(p.radius_km)}</span></th></tr>
-      ${here ? "" : row(p.now, `${num(p.now.height_m)} m here, as now`, false, true)}${p.ladder.map((v) => row(v, `${num(v.height_m, v.height_m % 1 ? 1 : 0)} m${here ? (v.height_m === p.now.height_m ? ", as now" : "") : " there"}`, v.height_m === p.then.height_m, here && v.height_m === p.now.height_m)).join("")}</table></div>
+    el.innerHTML = `${heardWords(p)}<p style="margin:8px 0" id="r3-verdict2">${esc(units.words(p.verdict))}${turns ? ` Airliners: ${esc(turns)}.` : ""}</p>
+      <div style="overflow:auto"><table><tr style="overflow-wrap:normal"><th>Antenna at</th>${p.heard ? `<th>Aircraft heard <span class="muted">of those that flew here</span></th>` : ""}<th>Airliners, ${units.miles ? tall(p.high_m) : away(p.high_m / 1000, 1)} up <br><span class="muted">${areaUnit}</span></th><th>Low aircraft, ${tall(p.low_m)} <br><span class="muted">${areaUnit}</span></th><th>Ground in sight <br><span class="muted">within ${away(p.radius_km)}</span></th></tr>
+      ${here ? "" : row(p.now, `${num(p.now.height_m)} m here, as now`, false, true)}${p.ladder.map((v) => row(v, `${num(v.height_m, v.height_m % 1 ? 1 : 0)} m${here ? (v.height_m === p.now.height_m ? ", as now" : "") : " there"}`, v.height_m === p.then.height_m, here && v.height_m === p.now.height_m)).join("")}</table></div>${p.heard ? heardParts(p) : ""}
       <p class="muted" style="margin:6px 0">${p.share_pct < 100 ? `Counted with the ${p.share_pct} % of the possible range this antenna reaches. ` : ""}Terrain only, in cells of ${tall(30)}: walls, trees and roofs beside the antenna are not in it, and a longer cable costs signal.${p.terrain_note ? " " + esc(units.words(p.terrain_note)) : ""} <button type="button" class="link" id="r3-unplan">Clear</button></p>`;
   }
   async function tryPlan() {
@@ -1307,9 +1336,9 @@
     if (!s) { $("r3-spots").innerHTML = ""; return; }
     const gain = (v) => (v >= 200 ? `${num(1 + v / 100)} times` : `${v >= 0 ? "+" : "−"}${num(Math.abs(v))} %`);
     $("r3-spots").innerHTML = `<p style="margin:8px 0">The widest views within ${away(s.within_km, s.within_km % 1 ? 1 : 0)} with the antenna ${num(s.height_m, s.height_m % 1 ? 1 : 0)} m up, against ${num(s.now.height_m, s.now.height_m % 1 ? 1 : 0)} m here. Best for low aircraft first; click a place to compare it.</p>
-      <div style="overflow:auto"><table style="white-space:nowrap"><tr><th></th><th>Place</th><th>Ground ${units.short.name}</th><th>Airliners</th><th>Low aircraft</th><th>Ground in sight</th></tr>
-      ${s.spots.map((p, i) => `<tr><td><b>${i + 1}</b></td><td><button type="button" class="link" data-spot="${i}" title="Compare it with the antenna as it stands">${away(p.km, 1)} ${compass(p.azimuth)}</button></td><td>${num(p.ground_m / shortM)}</td><td>${gain(p.high_pct)}</td><td>${gain(p.low_pct)}</td><td>${p.ground_pct == null ? "—" : num(p.ground_pct, 1) + " %"}</td></tr>`).join("")}</table></div>
-      <p class="muted" style="margin:6px 0">Only the terrain is known, not roads, trees, masts or who owns the land.${s.terrain_note ? " " + esc(units.words(s.terrain_note)) : ""} <button type="button" class="link" id="r3-nospots">Clear</button></p>`;
+      <div style="overflow:auto"><table style="white-space:nowrap"><tr style="white-space:normal;overflow-wrap:normal"><th></th><th>Place</th><th>Ground ${units.short.name}</th>${s.heard_pct == null ? "" : "<th>Aircraft heard</th>"}<th>Airliners</th><th>Low aircraft</th><th>Ground in sight</th></tr>
+      ${s.spots.map((p, i) => `<tr><td><b>${i + 1}</b></td><td><button type="button" class="link" data-spot="${i}" title="Compare it with the antenna as it stands">${away(p.km, 1)} ${compass(p.azimuth)}</button></td><td>${num(p.ground_m / shortM)}</td>${s.heard_pct == null ? "" : `<td>${often2(p)}</td>`}<td>${gain(p.high_pct)}</td><td>${gain(p.low_pct)}</td><td>${p.ground_pct == null ? "—" : num(p.ground_pct, 1) + " %"}</td></tr>`).join("")}</table></div>
+      <p class="muted" style="margin:6px 0">${s.heard_pct == null ? "" : `Aircraft heard: of those that flew around here, with the weak sides the antenna has now, and with nothing beside it. As it stands: ${num(s.heard_pct)} %. `}Only the terrain is known, not roads, trees, masts or who owns the land.${s.terrain_note ? " " + esc(units.words(s.terrain_note)) : ""} <button type="button" class="link" id="r3-nospots">Clear</button></p>`;
   }
   $("r3-find").addEventListener("click", async () => {
     if (!$("r3-h").reportValidity()) return;
@@ -1552,7 +1581,7 @@
     const scale = by !== "level" ? "" : `<span>weaker than usual ${[-12, -6, 0, 6, 12].map((d) => `<span style="display:inline-block;width:18px;height:10px;background:${hex(tint(d))}"></span>`).join("")} stronger (±12 dB, at the same distance)</span><span><span class="dot" style="background:${T.path.unknown}"></span>no level</span>`;
     return Object.keys(PATH_LABEL).filter((k) => n[k] && ($("r3-points").checked || $("r3-live").checked)).map((k) => `<label><input type="checkbox" data-path="${k}" ${hidden.has(k) ? "" : "checked"}>${by !== "path" ? "" : `<span class="dot" style="background:${T.path[k]}"></span>`}${PATH_LABEL[k]}</label>`).join("") +
       (byKind ? data.points.kinds.map((k) => `<span><span class="dot" style="background:${KIND[k][1]}"></span>${KIND[k][0]}</span>`).join("") : "") +
-      scale + (plan ? `<span><span class="dot" style="background:${T.plan}"></span>reach ${esc(plannedName())}</span>` : "") +
+      scale + (plan ? `<span><span class="dot" style="background:${T.plan}"></span>${plan.heard ? `dashed: half of the airliners heard ${esc(plannedName())}` : `reach ${esc(plannedName())}`}</span>` : "") +
       ($("r3-miss").checked ? `<span style="flex-basis:100%;height:0"></span><span>Not heard:</span>` + Object.keys(SHAPE.REASONS).filter((k) => miss.some((p) => p.why === k)).map((k) => `<label><input type="checkbox" data-why="${k}" ${hiddenWhy.has(k) ? "" : "checked"}>${ring(T.why[k])}${SHAPE.REASONS[k][0]}</label>`).join("") : "") +
       ($("r3-bands").checked && shape ? shape.outlines.map((o) => `<span>${swatch(KIND[o.kind][1])}${KIND[o.kind][0]} on ${esc(o.device)}</span>`).join("") : "") + keys.map((f) => f() || "").join("") +
       ($("r3-cone").checked && !away3d.has("skin") && data.sectors.length ? `<span class="muted">${bodyWords()} · dashed: an even antenna</span>` : "") + colours;
@@ -1850,7 +1879,7 @@
   const r3 = {
     $, esc, api, units, patch, detail, fail, num, away, tall, areas, areaUnit, sea, compass, signed, where, swatch, ring, halo, across,
     RAD, KR, KIND, PATH_LABEL, SHAPE, LAND, hex, rgb, mix, cam,
-    at, drop, dest, eye, ground, zOf, sky, lid, ceiling, project, px, upload, vert, quad, draw, choose, look, reload,
+    at, drop, dest, eye, ground, zOf, sky, lid, ceiling, project, trace, px, upload, vert, quad, draw, choose, look, reload,
     get data() { return data; }, get site() { return site; }, get pts() { return pts; }, get shape() { return shape; }, get land() { return land; },
     get live() { return live; }, get view() { return view; }, get inside() { return inside; }, get survey() { return survey; },
     get T() { return T; }, get R() { return R; }, get stretch() { return stretch; }, get gl() { return gl; },
