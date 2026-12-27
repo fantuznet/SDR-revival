@@ -312,6 +312,57 @@ def test_music_on_a_hackrf_is_no_overload():
     assert picks == [40] * len(picks)  # the next step fills the converter
 
 
+class R820tStick:
+    """An RTL-SDR whose steps give what they gave on a real one on 2026-12-27, not what
+    its table says: 1.3 dB from 8.7 to 12.5, and 45.9 dB over all. full_at: where the
+    tuner is full (dBFS), however far the gain goes up."""
+
+    rate = 2.4e6
+    TABLE = (0, 0.9, 1.4, 2.7, 3.7, 7.7, 8.7, 12.5, 14.4, 15.7, 16.6, 19.7, 20.7, 22.9, 25.4,
+             28.0, 29.7, 32.8, 33.8, 36.4, 37.2, 38.6, 40.2, 42.1, 43.4, 43.9, 44.5, 48.0, 49.6)  # fmt: skip
+    GIVES = (0, 0.3, 0.9, 2.7, 4.4, 7.2, 8.6, 9.9, 11.5, 13.0, 14.3, 17.3, 18.8, 21.9, 23.2,
+             26.6, 28.1, 31.5, 32.9, 35.1, 36.7, 38.1, 39.5, 39.8, 41.0, 41.0, 43.1, 45.3, 45.9)  # fmt: skip
+    LADDER = tuple({"gain": g, "total": g, "gain_db": g, "label": f"{g} dB"} for g in TABLE)
+
+    def __init__(self, full_at=None):
+        self.rng, self.full_at, self.gain = np.random.default_rng(1), full_at, 0.0
+
+    def set(self, cand):
+        self.gain = self.GIVES[self.TABLE.index(cand["total"])]
+
+    def noise(self, n, level):
+        z = self.rng.normal(0, 1, n) + 1j * self.rng.normal(0, 1, n)
+        return z * 10 ** (level / 20) / np.sqrt(2)
+
+    def grab(self, seconds):
+        n = int(self.rate * seconds)
+        x = self.noise(n, -104) + 10 ** (-57 / 20) * np.exp(2j * np.pi * 0.13 * np.arange(n))
+        x *= 10 ** (self.gain / 20)
+        if self.full_at is not None:
+            full, size = 10 ** (self.full_at / 20), np.abs(x)
+            x *= full * np.tanh(size / full) / size
+        x += self.noise(n, -46)
+        return (np.round(x * 128) / 128).astype(np.complex64)
+
+
+@pytest.mark.parametrize("mode", ["quick", "full"])
+def test_a_small_step_of_the_table_is_no_compression(mode):
+    """The full search stopped at 8.7 dB, 37 dB below the best signal to noise."""
+    stick = R820tStick()
+    res = autotune.run(stick, stick.LADDER, [100e6], mode=mode, dwell=0.05)
+    assert res["best"]["total"] == 49.6, res["reason"]
+
+
+@pytest.mark.parametrize("mode", ["quick", "full"])
+@pytest.mark.parametrize("full_at, most", [(-25, 38.6), (-35, 28.0)])
+def test_a_full_tuner_is_still_compression(mode, full_at, most):
+    stick = R820tStick(full_at)
+    res = autotune.run(stick, stick.LADDER, [100e6], mode=mode, dwell=0.05)
+    assert most - 11 <= res["best"]["total"] <= most, res["reason"]
+    above = next(s for s in res["steps"] if not s["usable"])
+    assert above["why"] == "compression" and above["top_dbfs"] < -15
+
+
 def test_the_stored_airspy_sweep_of_issue_358():
     # floor_db of steps 0, 4, 5, 6, 7, 8, 9, 10, 14, 18, 21 at 433.92 MHz
     floors = {0: -99.97, 4: -98.86, 5: -96.73, 6: -94.19, 7: -94.35, 8: -94.42, 9: -94.11,

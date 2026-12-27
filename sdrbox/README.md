@@ -349,9 +349,15 @@ Measured with 1,000,000 made-up messages (890 MB) on a server processor:
 | The longest a decoder waited meanwhile | 0.05 s, or 0.17 s on a fifth of one core |
 | Within 5, 50 and 300 km, over the whole log | 0.04, 0.13 and 0.25 s |
 
-A real log and a Raspberry Pi are still to be tried
+On a real log, one night of two boxes with 29,934 messages (67 MB) on a Windows laptop with a
+Ryzen 5 3500U, the index took 2.8 s in one go and a search 0.2 to 0.4 s, besides 1.3 s for the
+start of the command. The searches within 5, 50, 300 and 2,000 km found exactly the messages that
+a second count without the index finds. A Raspberry Pi and a log of some weeks are still to be tried
 ([#481](https://github.com/fantuznet/SDR-revival/issues/481)). An older sdrbox can go on with
 the file: it takes no notice of the index, and the next newer one adds what is missing.
+
+Not found by place are ACARS messages that carry the aircraft's position inside a report (ADS-C),
+and aircraft of which only an old position is known (`lastPosition`).
 
 ## Schedules and satellite passes
 

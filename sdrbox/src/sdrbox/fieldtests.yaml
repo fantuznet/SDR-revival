@@ -957,9 +957,15 @@ tests:
     doc: dashboard.md#search-by-place
     checks:
       - {id: update, line: "The update itself", text: "After the update the dashboard is there as fast as before, and the stations go on receiving."}
-      - {id: duration, line: "How long it takes", text: "How long the index took is written down, with the number of messages and the computer."}
+      - id: duration
+        line: "How long it takes"
+        text: "How long the index took is written down, with the number of messages and the computer."
+        proven: {date: 2026-12-27, with: a Windows laptop, said: "29,934 messages of one night, 67 MB, on a Ryzen 5 3500U: 2.8 s in one go"}
       - {id: restart, line: "A restart in the middle", text: "After a restart in the middle it goes on where it was."}
-      - {id: search, line: "A search near the box", text: "How long a search around the box over the whole log takes is written down."}
+      - id: search
+        line: "A search near the box"
+        text: "How long a search around the box over the whole log takes is written down."
+        proven: {date: 2026-12-27, with: a Windows laptop, said: "0.2 to 0.4 s in the same log, and the 2,827 messages found are the ones a second count finds"}
       - {id: map, line: "The Map over 7 days", text: "The Map over 7 days says “in view”, and moving it brings the aircraft of that part."}
   - id: windows
     issue: 336

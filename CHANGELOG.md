@@ -11,7 +11,22 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 ## [Unreleased]
 
-- Nothing yet.
+### Fixed
+
+- **The gain search no longer stops at a step that is smaller than the radio's table says.** On a
+  real RTL-SDR it took one such step for compression and chose 8.7 dB in one band and 33.8 dB for
+  aircraft, where 49.6 dB had shown 42 aircraft instead of 18. A step now counts as compression only
+  if the signals do not grow on above it. Results that the old rule may have limited are measured
+  again at the next start of a station; a pinned gain stays, so tune and pin such a band again
+  ([docs/gain.md](docs/gain.md#how-the-tuner-picks-a-step),
+  [#501](https://github.com/fantuznet/SDR-revival/issues/501)).
+- The dashboard's system data name the commit of a Windows download too.
+
+### Changed
+
+- The search by place was tried on a real message log, 29,934 messages of one night: it found
+  exactly what a second count found, in 0.2 to 0.4 s ([README](sdrbox/README.md#search-by-place),
+  [#481](https://github.com/fantuznet/SDR-revival/issues/481)).
 
 ## [0.25.1] - 2026-12-27
 

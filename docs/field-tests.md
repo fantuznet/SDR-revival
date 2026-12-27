@@ -76,7 +76,7 @@ receiver, TETRA and DMR).
 
 <!-- field tests: begin -->
 
-Compared with the issues on 2026-12-27: 45 of 307 points proven.
+Compared with the issues on 2026-12-27: 47 of 307 points proven.
 
 ### The computer and its radios
 
@@ -720,14 +720,14 @@ It takes a Raspberry Pi 4 with an antenna for 1090 MHz.
 
 #### The index by place on a real message log
 
-[Issue 481](https://github.com/fantuznet/sdr-revival/issues/481) · 0 of 5 proven · [how it works](dashboard.md#search-by-place)
+[Issue 481](https://github.com/fantuznet/sdr-revival/issues/481) · 2 of 5 proven · [how it works](dashboard.md#search-by-place)
 
 It takes a box with some weeks of messages, best a Raspberry Pi 3 or 4.
 
 - [ ] After the update the dashboard is there as fast as before, and the stations go on receiving.
-- [ ] How long the index took is written down, with the number of messages and the computer.
+- [x] How long the index took is written down, with the number of messages and the computer. *2026-12-27, a Windows laptop: 29,934 messages of one night, 67 MB, on a Ryzen 5 3500U: 2.8 s in one go*
 - [ ] After a restart in the middle it goes on where it was.
-- [ ] How long a search around the box over the whole log takes is written down.
+- [x] How long a search around the box over the whole log takes is written down. *2026-12-27, a Windows laptop: 0.2 to 0.4 s in the same log, and the 2,827 messages found are the ones a second count finds*
 - [ ] The Map over 7 days says “in view”, and moving it brings the aircraft of that part.
 
 #### Windows with real radios

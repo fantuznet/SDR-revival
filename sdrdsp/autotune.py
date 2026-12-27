@@ -21,7 +21,8 @@ step a short capture gives:
                floor that grows faster than the strong signals: third-order
                intermodulation, the receiver overloading on strong signals
                without clipping yet
-    compressed strong signals growing much less than the gain
+    compressed strong signals growing much less than the gain, and no more in the
+               steps above
 
 The steps between which an overload starts are measured CONFIRM more times. A
 signal that changes by itself, like FM broadcast, looks the same in one capture,
@@ -80,6 +81,7 @@ SHARE_DB = 0.46  # own noise = a tenth of the floor costs this much sensitivity
 OWN_DB = 10.0  # the same tenth, where the own noise is measured by itself
 OUTRUN_DB = 3.0  # a floor that grows this much more than the signals is overload
 CONFIRM = 5  # more captures of two steps before an overload between them counts
+GROWS_DB = 3.0  # a full receiver has less than this left, however far the gain goes up
 
 
 # -- measuring ----------------------------------------------------------------
@@ -208,6 +210,28 @@ def compare(prev: dict, cur: dict, step_db: float | None, in_db: bool = True) ->
         and _signal_rise(prev, cur) < 0.5 * step_db
     )
     return {"signal_rise_db": rise, "im_spurs": im, "compressed": compressed}
+
+
+def grows_on(here: dict, later: list[tuple[dict, float]]) -> bool:
+    """Whether the steady signals of a step that looked compressed grow on above it.
+
+    A gain table is not exact: an RTL-SDR's step from 8.7 to 12.5 dB gave 1.3 dB in
+    one band, and the steps above it 36 of 37 dB. A receiver that is full gives
+    hardly anything any more, whatever the gain. later: (capture, dB of gain by the
+    table over this step) of the steps above. Two of them must show it.
+    """
+    a, shown = here["psd"], 0
+    for cur, more_db in later:
+        b = cur["psd"]
+        with np.errstate(invalid="ignore"):
+            strong = (a > here["floor_db"] + STRONG_DB) & (b > cur["floor_db"] + STRONG_DB)
+        if np.any(strong):
+            # The median spectrum: a louder burst does not count as growth.
+            rise = 10 * math.log10(
+                float(np.sum(10 ** (b[strong] / 10))) / float(np.sum(10 ** (a[strong] / 10)))
+            )
+            shown += rise >= max(GROWS_DB, more_db / 4)
+    return shown >= 2
 
 
 # -- deciding -------------------------------------------------------------------
@@ -591,7 +615,12 @@ def run(radio, ladder: list[dict], centres: list[float], *, mode: str = "quick",
             in_db = ladder[i].get("gain_db") is not None
             cmp = [compare(a, b, step_db, in_db) for a, b in zip(raw[j], raw[i], strict=True)]
             row["im_spurs"] = max(c["im_spurs"] for c in cmp)
-            row["compressed"] = any(c["compressed"] for c in cmp)
+            above = [m for m in order[k + 1 :] if ti is not None and total(m) is not None]
+            row["compressed"] = any(
+                c["compressed"]
+                and not grows_on(raw[i][n], [(raw[m][n], total(m) - ti) for m in above])
+                for n, c in enumerate(cmp)
+            )
             rises = [c["signal_rise_db"] for c in cmp if c["signal_rise_db"] is not None]
             row["signal_rise_db"] = round(float(np.mean(rises)), 2) if rises else None
         return [dict(done[i]) for i in order]

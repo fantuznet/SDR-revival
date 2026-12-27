@@ -61,8 +61,9 @@ PRELAUNCH = ("quick", "stored", "off")
 REFINE = ("off", "observe", "explore")
 HISTORY = 10
 # How the tuner chose. 2: an Airspy's own noise is measured (issue 358); before,
-# it often stopped far too low.
-RULE = 2
+# it often stopped far too low. 3: one gain step that gives less than the radio's table
+# says no longer passes for compression.
+RULE = 3
 RETRY_AFTER_FAIL_S = 3600.0
 
 
@@ -310,12 +311,12 @@ def set_applied(store: Store, station: str, info: dict | None) -> None:
 def outdated(driver: str, rec: dict) -> bool:
     """The band's best comes from a tuner that often chose far too little gain.
     One that decoded more than another setting has proved itself."""
-    return (
-        driver == "airspy"
-        and bool(rec.get("best"))
-        and rec.get("method") != "traffic"
-        and rec.get("rule", 1) < RULE
-    )
+    if not rec.get("best") or rec.get("method") == "traffic":
+        return False
+    rule = rec.get("rule", 1)
+    if driver == "airspy" and rule < 2:
+        return True
+    return rule < 3 and any("compression" in (s.get("why") or "") for s in rec.get("steps") or [])
 
 
 def decide(store: Store, policy: dict, radio: str, driver: str, bkey: str, *, station_gain,
