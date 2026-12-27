@@ -22,11 +22,31 @@ def test_each_mode_is_named_from_its_sync(mode, seed):
 
 def test_the_right_sync_word_wins_by_a_clear_margin():
     iq, rate = sw.simulate("P25 Phase 1", seed=4)
-    scores = {m: s["score"] for m, s in sw.classify(iq, rate)["scores"].items()}
-    best = max(scores, key=scores.get)
+    ranks = {m: s["rank"] for m, s in sw.classify(iq, rate)["scores"].items()}
+    best = max(ranks, key=ranks.get)
     assert best == "P25 Phase 1"
-    runner_up = sorted(scores.values())[-2]
-    assert scores[best] >= sw.MARGIN * runner_up
+    runner_up = sorted(ranks.values())[-2]
+    assert ranks[best] >= sw.MARGIN * runner_up
+
+
+@pytest.mark.parametrize("mode", MODES)
+@pytest.mark.parametrize("cut", [137, 601, 1511])
+def test_named_even_when_the_recording_starts_off_sync(mode, cut):
+    # A real recording never begins exactly on a frame sync. Dropping the first
+    # samples shifts the sync off the sample-0 grid; the labeller must still find it.
+    iq, rate = sw.simulate(mode, seed=2, seconds=0.6, snr_db=18.0)
+    got = sw.classify(iq[cut:], rate)
+    assert got["system"] == mode, (cut, got["scores"])
+
+
+@pytest.mark.parametrize("mode", ["P25 Phase 1", "DMR", "YSF", "M17"])
+def test_a_slow_clock_error_still_names_the_mode(mode):
+    # 25 ppm between the sender's and the receiver's clocks: the frame period drifts
+    # by a fraction of a symbol over the recording, which the windowed comb tolerates.
+    iq, rate = sw.simulate(mode, seed=3, seconds=0.6, snr_db=18.0)
+    idx = np.round(np.arange(0, len(iq), 1 + 25e-6)).astype(int)
+    idx = idx[idx < len(iq)]
+    assert sw.classify(iq[idx], rate)["system"] == mode
 
 
 def test_no_false_positive_on_noise_or_other_signals():

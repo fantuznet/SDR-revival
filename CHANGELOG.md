@@ -29,8 +29,10 @@ cut one: [docs/releasing.md](docs/releasing.md).
 - **`sync-id` experiment.** Names a digital-voice mode from its frame sync pattern — P25, NXDN,
   dPMR, D-STAR, System Fusion (YSF), M17 and DMR — telling apart signals of the same modulation
   that the signal identifier lumps together. It correlates each mode's public sync word against
-  the demodulated channel and checks that it recurs every frame. Reads only the sync word, never
-  voice or data, so it works the same on encrypted traffic. `sdrdsp invent run sync-id`.
+  the demodulated channel and checks that it recurs every frame, anchoring on the strongest match
+  so it works wherever in the frame the recording begins. Reads only the sync word, never voice or
+  data, so it works the same on encrypted traffic. Tried on made-up signals only so far.
+  `sdrdsp invent run sync-id`.
 - **Digital decoders overview.** A summary panel at the top of the Decoders page: for each network
   system, how many networks are known and channels are heard now, which radios are on them and when
   one was last heard, plus how many watched stations are on the air or gone quiet. It reads the same

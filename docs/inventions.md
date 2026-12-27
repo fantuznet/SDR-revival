@@ -1049,11 +1049,19 @@ a matched filter. The normalised correlation is taken in both polarities (FM
 can invert). A real frame sync does two things a chance match of a short pattern
 does not: it correlates strongly *and* it recurs every frame. So the period at
 which the match repeats is found from the autocorrelation of the match signal,
-and the score is the peak match weighted by how well it recurs along that grid.
-The best, most-repeated match names the mode; if none stands out, the channel is
-called none. On made-up signals the demo names all seven correctly, and across
-seeds and noise down to about 14 dB SNR none are confused; noise, analogue FM
-and TETRAPOL (not a voice mode) are correctly left unnamed. Only the sync word
+and a grid at that period is laid down — **anchored on the strongest match, not
+on the first sample**, because a real recording never begins exactly on a sync
+word. Each grid point takes the best match within a small window, so a rounded
+period or a slow clock drift still lands on the sync. The recurrence score is
+the lower part (40th percentile) of the grid, which stays high for a sync that
+lands on almost every frame but collapses for a chance peak that lands only once;
+it is multiplied by the sync word's length so a long, distinctive word (24
+symbols for P25) wins a near-tie over a short one (8 for M17) that noise can
+match. The best, most-repeated match names the mode; if none stands out, the
+channel is called none. On made-up signals the demo names all seven correctly,
+including recordings cut at an arbitrary point and with a slow clock error, and
+across seeds and noise down to about 14 dB SNR none are confused; noise, analogue
+FM and TETRAPOL (not a voice mode) are correctly left unnamed. Only the sync word
 is read — a fixed, public preamble — never the voice or data, so it works the
 same on encrypted traffic and keeps only a label, a confidence and the scores.
 Tried on made-up signals only so far.

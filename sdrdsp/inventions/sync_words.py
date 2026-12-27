@@ -113,6 +113,7 @@ MODES: dict[str, dict] = {
 
 TARGET_RATE = 48000.0  # decimate a wideband recording down to about this before correlating
 MAX_PERIOD_SYMBOLS = 400  # the longest frame period to look for a sync to recur over
+REF_SYNC_SYMBOLS = 24.0  # a sync of this length scores at full weight; shorter ones less
 MIN_SCORE = 0.33  # below this best score, no mode is called
 MARGIN = 1.6  # the best must beat the next by this much to be called with confidence
 
@@ -146,13 +147,19 @@ def _sliding_corr(f: np.ndarray, template: np.ndarray) -> np.ndarray:
     return np.abs(numerator / denom)
 
 
-def _recurrence(corr: np.ndarray, min_lag: int, max_lag: int) -> tuple[float, int]:
+def _recurrence(corr: np.ndarray, min_lag: int, max_lag: int, window: int) -> tuple[float, int]:
     """Find the period at which the match recurs, and the average match along that grid.
 
     A real frame sync correlates strongly AND repeats every frame; a chance match
     of a short pattern correlates strongly in one place but does not repeat. The
     period is found from the autocorrelation of the match signal, so it need not be
     known in advance.
+
+    The grid is anchored at the strongest peak, not at sample 0, so it does not
+    matter where in the frame the recording happens to begin (a real one never
+    starts exactly on a sync). Each grid point takes the best match within a small
+    window, so a rounded period or a slow clock drift between sender and receiver
+    still lands on the sync.
     """
     n = len(corr)
     max_lag = min(max_lag, n - 1)
@@ -162,43 +169,68 @@ def _recurrence(corr: np.ndarray, min_lag: int, max_lag: int) -> tuple[float, in
     spectrum = np.fft.rfft(c, 2 * n)
     auto = np.fft.irfft(spectrum * np.conj(spectrum))[: max_lag + 1]
     period = int(np.argmax(auto[min_lag : max_lag + 1])) + min_lag
-    grid = np.arange(0, n, period)
-    comb = float(np.mean(corr[grid])) if grid.size > 1 else 0.0
-    return comb, period
+    anchor = int(np.argmax(corr))
+    window = max(1, window)
+    positions = list(range(anchor, n, period)) + list(range(anchor - period, -1, -period))
+    if len(positions) < 2:
+        return 0.0, period
+    vals = [corr[max(0, p - window) : min(n, p + window + 1)].max() for p in positions]
+    # The 40th percentile of the grid, not the mean: a real sync lands on almost
+    # every frame, so its lower percentile stays high, while a chance match lands
+    # only at its one anchor peak and collapses, which keeps a short frame of
+    # random symbols from scoring as if it recurred.
+    return float(np.percentile(vals, 40)), period
 
 
 def _score_template(f: np.ndarray, sync: np.ndarray, sps: float) -> tuple[float, int]:
-    """One sync word's score (peak match, weighted by how well it recurs) and its period."""
-    wave = np.repeat(sync, max(1, round(sps)))
+    """One sync word's raw match quality (peak match, weighted by how well it recurs)
+    and its frame period in symbols. The raw quality says how good the match itself is,
+    regardless of the word's length."""
+    step = max(1, round(sps))
+    wave = np.repeat(sync, step)
     corr = _sliding_corr(f, wave)
     if corr.size == 0:
         return 0.0, 0
-    comb, period = _recurrence(corr, int(len(wave) * 1.2), int(MAX_PERIOD_SYMBOLS * sps))
+    comb, period = _recurrence(corr, int(len(wave) * 1.2), int(MAX_PERIOD_SYMBOLS * sps), step)
     return float(corr.max()) * comb, round(period / sps)
 
 
 def classify(iq: np.ndarray, rate: float) -> dict:
-    """Name the mode on a channel from its frame sync, or say none was found."""
+    """Name the mode on a channel from its frame sync, or say none was found.
+
+    Each mode keeps two numbers: the raw match quality of its best sync word, and a
+    ranking score that multiplies that quality by the square root of the word's length.
+    The ranking score lets a long, distinctive word win a near-tie against a short one
+    that matched by chance; the raw quality is what the floor and the demo report, so a
+    short word (M17) is not punished when it really is the signal present.
+    """
     f, used = _prepare(iq, rate)
     scores: dict[str, dict] = {}
     for mode, spec in MODES.items():
-        best, period, at_rate = 0.0, 0, None
+        best_rank, best_raw, period, at_rate = 0.0, 0.0, 0, None
         for symrate in spec["rates"]:
             sps = used / symrate
             if sps < 2:
                 continue
             for sync in spec["syncs"]:
-                s, p = _score_template(f, sync, sps)
-                if s > best:
-                    best, period, at_rate = s, p, symrate
-        scores[mode] = {"score": round(best, 3), "frame_symbols": period, "symbol_rate": at_rate}
-    ranked = sorted(scores, key=lambda m: scores[m]["score"], reverse=True)
+                raw, p = _score_template(f, sync, sps)
+                rank = raw * np.sqrt(len(sync) / REF_SYNC_SYMBOLS)
+                if rank > best_rank:
+                    best_rank, best_raw, period, at_rate = rank, raw, p, symrate
+        scores[mode] = {
+            "score": round(best_raw, 3),
+            "rank": round(best_rank, 3),
+            "frame_symbols": period,
+            "symbol_rate": at_rate,
+        }
+    ranked = sorted(scores, key=lambda m: scores[m]["rank"], reverse=True)
     best_mode = ranked[0]
-    top = scores[best_mode]["score"]
-    second = scores[ranked[1]]["score"] if len(ranked) > 1 else 0.0
-    if top < MIN_SCORE or top < MARGIN * max(second, 1e-9):
+    top_raw = scores[best_mode]["score"]
+    top_rank = scores[best_mode]["rank"]
+    second_rank = scores[ranked[1]]["rank"] if len(ranked) > 1 else 0.0
+    if top_raw < MIN_SCORE or top_rank < MARGIN * max(second_rank, 1e-9):
         return {"system": None, "confidence": "none", "scores": scores}
-    confidence = "high" if top >= 0.5 and top >= 2 * second else "medium"
+    confidence = "high" if top_raw >= 0.5 and top_rank >= 2 * second_rank else "medium"
     return {
         "system": best_mode,
         "confidence": confidence,
@@ -224,7 +256,10 @@ def simulate(mode: str, seed: int = 1, seconds: float = 0.4, snr_db: float = 18.
     nsym = int(seconds * symrate)
     levels = [-1.0, 1.0] if spec.get("level") == "GMSK" else [-3.0, -1.0, 1.0, 3.0]
     syms = r.choice(levels, nsym).astype(float)
-    for start in range(0, nsym - len(sync), period):
+    # Start the first sync at a random place in the frame: a real recording never
+    # begins exactly on a sync word, so the labeller must not rely on it.
+    offset = int(r.integers(0, period))
+    for start in range(offset, nsym - len(sync), period):
         syms[start : start + len(sync)] = sync
     dev = np.repeat(syms, sps)
     n = len(dev)
