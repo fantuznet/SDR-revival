@@ -38,14 +38,10 @@ programs that tests start too. A test needs no `sys.path` line of its own.
 Test files are named after the module they test (`test_store.py` for
 `store.py`). Cross-cutting suites are named after the quality they check:
 
-A new page or form of the dashboard needs no test for odd input of its own:
-`sdrbox/tests/test_odd_input.py` finds every address of the box and sends it numbers
-that are none, texts cut in the middle of an emoji and lists where a mapping belongs.
-Each must be answered with a sentence, never with "Internal Server Error".
-
 | File | Quality | Examples |
 | --- | --- | --- |
 | `test_properties.py`, `tests/test_properties_dsp.py` | correctness for any input | any stations file is accepted or refused with a message, never a traceback; frequencies round-trip; captures read back what was written |
+| `test_odd_input.py` | stability | every address of the dashboard answers odd input with a sentence: numbers that are none, a text cut in the middle of an emoji, a list where a mapping belongs. New pages and forms are found by themselves |
 | `test_faults.py` | stability | decoders that crash, hang, flood, print raw bytes, ignore SIGTERM or fork; start/stop churn leaks no threads, processes or files |
 | `test_integrity.py` | integrity | the message database after a killed writer, two processes on one file, an old schema; backups that are edited, truncated, bit-flipped or full of symlinks |
 | `test_backup_sources.py` | integrity | what a backup leaves out, refuses and names: links, pipes, files and databases that change or are replaced while they are read, a full disk, every size limit |
