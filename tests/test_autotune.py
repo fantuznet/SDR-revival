@@ -424,3 +424,64 @@ def test_cli_rejects_empty_ladder_with_failure_status():
     )
     assert result.returncode == 2
     assert "non-empty" in result.stderr
+
+
+class LateSoapy:
+    """A radio on a clock of its own. Like SoapyHackRF it hands out whole transfers, keeps those
+    that nobody fetched, and a gain change shows only in samples taken after it."""
+
+    MTU = 20_000  # 20 ms at 1 MS/s, as 55 ms of a HackRF at 2.4 MS/s
+    now = 0.0
+
+    def __init__(self, args):
+        self.gains = [(0.0, 0.0)]  # (since when, dB)
+        self.fetched, self.rate = 0, 0.0
+        LateSoapy.now = 0.0
+
+    def __getattr__(self, name):
+        return lambda *a: None
+
+    def hasGainMode(self, d, c):
+        return False
+
+    def listGains(self, d, c):
+        return ["LNA"]
+
+    def setSampleRate(self, d, c, rate):
+        self.rate = rate
+
+    def getSampleRate(self, d, c):
+        return self.rate
+
+    def getStreamMTU(self, stream):
+        return self.MTU
+
+    def setGain(self, d, c, name, db):
+        self.gains.append((LateSoapy.now, db))
+
+    def readStream(self, stream, buffs, n, timeoutUs=0):
+        transfer = self.fetched // self.MTU
+        LateSoapy.now = max(LateSoapy.now, (transfer + 1) * self.MTU / self.rate)
+        n = min(n, (transfer + 1) * self.MTU - self.fetched)
+        at = (self.fetched + np.arange(n)) / self.rate
+        since, db = np.array(self.gains).T
+        buffs[0][:n] = 10 ** (db[np.searchsorted(since, at, side="right") - 1] / 20)
+        self.fetched += n
+        return SimpleNamespace(ret=n, flags=0)
+
+
+@pytest.mark.parametrize("kind", ["rtlsdr", "hackrf"])  # the second one runs faster (hackrf.py)
+@pytest.mark.parametrize("busy_s", [0.0, 0.013, 0.2])
+def test_a_capture_holds_nothing_from_before_the_gain_change(monkeypatch, busy_s, kind):
+    """On a real HackRF the search chose 24, 40, 52 and 68 dB for one station: the loud end of
+    the step before was still in the capture, and the new gain seemed to overload."""
+    monkeypatch.setattr(autotune.time, "monotonic", lambda: LateSoapy.now)
+    soapy = SimpleNamespace(Device=LateSoapy, SOAPY_SDR_RX=1, SOAPY_SDR_CF32="CF32")
+    radio = autotune.SoapyCapture(kind, 98.5e6, 1e6, {}, soapy=soapy)
+    for db in (-3.0, -40.0, -10.0, -60.0):
+        want = pytest.approx(10 ** (db / 20), rel=1e-3)
+        LateSoapy.now += busy_s  # the last capture is looked at, and samples go on coming
+        radio.set({"elements": {"LNA": db}})
+        x = radio.grab(0.05)
+        assert len(x) == 50_000
+        assert np.abs(x).max() == want and np.abs(x).min() == want, db
