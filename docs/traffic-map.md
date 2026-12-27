@@ -191,17 +191,19 @@ on; without it only live aircraft are shown.
 
 ### A busy window
 
-The map reads at most 25,000 decodes at once. When the time window holds more (many
-aircraft over 24 hours or more), it reads those in the part you see and a little around it,
-and reads again when you move or zoom. The line below the controls says so, with the numbers.
+The map reads only the decodes that say where they came from, and at most 25,000 at once.
+What has no place, such as the looks of the [network watch](network-watch.md), takes neither
+time nor room. When the time window holds more (many aircraft over 24 hours or more), it
+reads those in the part you see and a little around it, and reads again when you move or
+zoom. The line below the controls says so, with the numbers.
 
 - Lists, counts and trails are then those of that part. A trail ends where the part ends, and a
   selected sender that is outside it is not found until you go there.
 - When even the part in view holds more, the newest 25,000 of it are shown. Zoom in, or pick a
   shorter time.
 - For some minutes after an update, until the
-  [index by place](../sdrbox/README.md#search-by-place) is made, such a window shows the newest
-  25,000 decodes from everywhere, as before.
+  [index by place](../sdrbox/README.md#search-by-place) is made, the map reads the newest
+  25,000 decodes of the window from everywhere, with a place or without.
 
 Satellites, optional, in the stations file:
 

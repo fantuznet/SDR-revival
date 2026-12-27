@@ -64,6 +64,13 @@ cut one: [docs/releasing.md](docs/releasing.md).
   ago", says whether a radio has listened there since, and says when no network watch is running
   ([#504](https://github.com/fantuznet/SDR-revival/issues/504),
   [the layer](docs/traffic-map.md)).
+- **The Map over 24 hours is fast again on a box with a network watch.** The watch stores thousands
+  of looks a day, none of them with a place. The map read them all every 10 seconds (2.4 s on a
+  real box), and over 7 days they took the room of the aircraft. It now reads only messages that
+  have a place, from the index by place, and its line for a busy window counts only those. What a
+  paired box hands over for the map does the same
+  ([#505](https://github.com/fantuznet/SDR-revival/issues/505),
+  [a busy window](docs/traffic-map.md#a-busy-window)).
 
 ## [0.25.1] - 2026-12-27
 

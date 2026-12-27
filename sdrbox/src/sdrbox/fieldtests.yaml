@@ -971,7 +971,7 @@ tests:
         proven: {date: 2026-12-27, with: a PC from 2012, said: "0.2 seconds over 46,637 messages, up to 0.4 over twenty times as many"}
       - id: map
         line: "The Map over 7 days"
-        text: "The Map over 7 days says “in view”, and moving it brings the aircraft of that part."
+        text: "The Map over 7 days shows the aircraft of all of it, or says “in view” and brings those of each part when it is moved."
         proven: {date: 2026-12-27, with: a PC from 2012, said: "250 aircraft instead of the 73 of the newest 25,000 messages, in 0.2 seconds"}
   - id: windows
     issue: 336

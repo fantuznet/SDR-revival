@@ -728,7 +728,7 @@ It takes a box with some weeks of messages, best a Raspberry Pi 3 or 4.
 - [x] How long the index took is written down, with the number of messages and the computer. *2026-12-27, a PC from 2012: 33 seconds for 46,637 messages, 9.5 minutes for a copy with twenty times as many*
 - [x] After a restart in the middle it goes on where it was. *2026-12-27, a PC from 2012: on a copy of a real log it went on where it was, and every place was there*
 - [x] How long a search around the box over the whole log takes is written down. *2026-12-27, a PC from 2012: 0.2 seconds over 46,637 messages, up to 0.4 over twenty times as many*
-- [x] The Map over 7 days says “in view”, and moving it brings the aircraft of that part. *2026-12-27, a PC from 2012: 250 aircraft instead of the 73 of the newest 25,000 messages, in 0.2 seconds*
+- [x] The Map over 7 days shows the aircraft of all of it, or says “in view” and brings those of each part when it is moved. *2026-12-27, a PC from 2012: 250 aircraft instead of the 73 of the newest 25,000 messages, in 0.2 seconds*
 
 #### Windows with real radios
 
