@@ -351,6 +351,11 @@ class SoapyCapture:
         self.stream = self.dev.setupStream(self.rx, soapy.SOAPY_SDR_CF32)
         self.mtu = int(self.dev.getStreamMTU(self.stream))
         self.dev.activateStream(self.stream)
+        # Wait for samples before anything is changed. With a gain set right after the start, a
+        # HackRF goes deaf in 1 of 10 to 50 starts, and the next program on it starts deaf too.
+        self.dev.readStream(
+            self.stream, [np.empty(self.mtu, np.complex64)], self.mtu, timeoutUs=500_000
+        )
         self.loss = streamloss.Loss()  # in the captures that are measured
 
     def tune(self, freq: float) -> None:

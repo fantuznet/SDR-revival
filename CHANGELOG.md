@@ -95,8 +95,12 @@ cut one: [docs/releasing.md](docs/releasing.md).
   stopped 8 to 16 dB too low; it now measures five more times instead of two.
 - **The gain search measures each step by itself.** A capture still held samples from the step
   before, which a radio hands out up to 64 ms late. On a real HackRF seven searches for the same
-  FM station chose anything from 24 to 92 dB. With this and the entry above, seven of eight chose
-  the same 56 dB.
+  FM station chose anything from 24 to 92 dB. With this and the two entries beside it, fourteen
+  of fourteen chose 52 or 56 dB.
+- **The gain search no longer leaves a HackRF deaf.** It set the gain right after it had started
+  the radio. On a real HackRF 1 of 10 to 50 such starts gave no signal at all, and so did the
+  decoder that was started next. The search now waits for the first samples: none of 231 starts
+  was deaf ([#491](https://github.com/fantuznet/SDR-revival/issues/491)).
 - **A HackRF below 8 MS/s no longer shows strong stations that are not there.** Its own filter
   is nearly as wide as the sample rate, so what is just beside the band folds into it. After the
   network watch in 0.25.0, the receivers, the recorder, the spectrum, the gadgets, the aircraft
