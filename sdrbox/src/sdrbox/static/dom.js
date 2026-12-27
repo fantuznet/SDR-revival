@@ -307,7 +307,7 @@ window.sdrboxResized = (work) => {
     if (!phone.matches) { table.classList.remove("stack"); return; }
     const head = table.rows[0], cells = head ? [...head.cells] : [];
     if (!table.classList.contains("stack")) {
-      const tall = cells.length > 3 && [...table.rows].slice(1, 6).some((r) => r.offsetHeight > 96);
+      const tall = [...table.rows].slice(1, 6).some((r) => r.offsetHeight > 96);
       const fits = !table.offsetWidth || (table.offsetWidth <= table.parentElement.clientWidth + 1 && !tall);
       if (fits || cells.length < 3 || cells.length > MOST || table.classList.contains("wide")) return;
       if (table.rows.length < 2 || getComputedStyle(table.rows[1]).display !== "table-row") return;

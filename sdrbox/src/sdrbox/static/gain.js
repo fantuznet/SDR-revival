@@ -199,14 +199,14 @@
     const ys = (v) => h - 16 - (v - slo) / (shi - slo) * (h - 50);
     const fl = floors.map((floor, i) => `${x(i).toFixed(1)},${y(floor).toFixed(1)}`).join(" ");
     const sn = steps.map((s, i) => (s.snr_db === null ? null : `${x(i).toFixed(1)},${ys(s.snr_db).toFixed(1)}`)).filter(Boolean).join(" ");
-    const dots = steps.map((s, i) => `<circle cx="${x(i).toFixed(1)}" cy="${y(floors[i]).toFixed(1)}" r="${s.label === chosen ? 5 : 2.5}"
-      fill="${s.usable ? (s.label === chosen ? "var(--ok,#2a7)" : "currentColor") : "var(--fail,#c33)"}"><title>${esc(s.label)} · floor ${esc(floors[i])} ${units}, SNR ${esc(s.snr_db ?? "-")} dB${s.why ? " · " + esc(s.why) : ""}</title></circle>`).join("");
+    const dots = steps.map((s, i) => `<circle cx="${x(i).toFixed(1)}" cy="${y(floors[i]).toFixed(1)}" r="${s.label === chosen ? 5 : s.usable ? 2.5 : 3.5}"
+      ${s.usable ? `fill="${s.label === chosen ? "var(--ok)" : "currentColor"}"` : 'fill="var(--card)" stroke="var(--fail)" stroke-width="1.5"'}><title>${esc(s.label)} · floor ${esc(floors[i])} ${units}, SNR ${esc(s.snr_db ?? "-")} dB${s.why ? " · " + esc(s.why) : ""}</title></circle>`).join("");
     return `<svg width="${w}" height="${h}" role="img" aria-label="Noise floor and SNR per gain step" style="max-width:100%">
       <polyline fill="none" stroke="currentColor" stroke-width="1.5" points="${fl}"/>
       ${sn ? `<polyline fill="none" stroke="#38c" stroke-dasharray="4,2" stroke-width="1.5" points="${sn}"/>` : ""}${dots}
       <text x="${pad}" y="${h - 2}" font-size="10" fill="currentColor">${esc(steps[0].label)}</text>
       <text x="${w - pad}" y="${h - 2}" font-size="10" text-anchor="end" fill="currentColor">${esc(steps[steps.length - 1].label)}</text>
-      <text x="2" y="10" font-size="10" fill="currentColor">solid: noise floor, ${lo.toFixed(1)} to ${hi.toFixed(1)} ${units} · red: unusable</text>
+      <text x="2" y="10" font-size="10" fill="currentColor">solid: noise floor, ${lo.toFixed(1)} to ${hi.toFixed(1)} ${units} · rings: unusable</text>
       ${snrs.length ? `<text x="2" y="23" font-size="10" fill="currentColor">dashed: SNR, ${slo.toFixed(1)} to ${shi.toFixed(1)} dB</text>` : ""}</svg>`;
   }
 
