@@ -28,6 +28,7 @@ who is talking.
 
 from __future__ import annotations
 
+import math
 import time
 from typing import Any
 
@@ -144,9 +145,18 @@ def state_of(
             ),
             radios=[r["device"] for r in ch["radios"]],
         )
+    # "Quiet" is an alert: a station that was heard before and now is not, though a
+    # radio is listening. It needs a look taken at least quiet_after AFTER the last
+    # time it was heard -- otherwise a station heard at the most recent look would
+    # turn quiet quiet_after later even though no radio has listened to it since
+    # (which happens when a network-watch round is longer than quiet_after, or a
+    # schedule has borrowed the radio away).
+    listened_past_last = (
+        row["last"] is not None and look_last is not None and look_last - row["last"] >= quiet_after
+    )
     if heard and row["last"] and now - row["last"] <= quiet_after:
         row["state"] = ON_AIR
-    elif listening:
+    elif listening and listened_past_last:
         row["state"] = QUIET
     else:
         row["state"] = NOT_LISTENING
@@ -260,6 +270,8 @@ class StationWatch(Extension):
         try:
             value = float((section or {}).get("quiet_after", DEFAULT_QUIET_AFTER_S))
         except (TypeError, ValueError):
+            return DEFAULT_QUIET_AFTER_S
+        if not math.isfinite(value):  # NaN or inf would make every station quiet for ever
             return DEFAULT_QUIET_AFTER_S
         lo, hi = QUIET_AFTER_RANGE
         return min(max(value, lo), hi)
