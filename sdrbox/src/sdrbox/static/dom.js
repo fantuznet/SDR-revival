@@ -410,6 +410,11 @@ window.sdrboxMonitor = (() => {
   return {show, stop};
 })();
 
+// What a station's state is called on the Overview, the Fleet page and the kiosk.
+// "held": the job keeps the radio for a page or a program, but has not opened it.
+window.sdrboxState = (state) => (state === "held" ? "ready" : state);
+window.sdrboxStateHint = (state) => (state === "held" ? "The radio is kept for it. It opens when somebody uses it." : "");
+
 // One date format for the panels: "Dec 19, 15:41" (the year only when it is not
 // this one, seconds on request). t is Unix seconds or an ISO string; none gives
 // "-". index.html exposes it as sdrbox.when.
