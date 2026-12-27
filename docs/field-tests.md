@@ -409,7 +409,7 @@ It takes an antenna for 435 to 438 MHz outdoors, with a view of the sky.
 
 It takes an antenna for 435 to 438 MHz outdoors, with a view of the sky.
 
-- [x] Satellites of recorded passes are found by the curve of their frequency, also when the decoder reads nothing. *2026-12-26, Airspy R2: four satellites named in three recordings, within 0.4 ppm of their listed frequencies*
+- [x] Satellites of recorded passes are found by the curve of their frequency, also when the decoder reads nothing. *2026-12-27, Airspy R2: nine satellites named, seven of them within 0.7 ppm of their listed frequencies*
 - [ ] In a pass with packets or a picture, the curve and the decoder give the same frequency within 500 Hz.
 - [ ] After passes of three satellites the panel says how far off the radio is, and its calibration or the GPS clock says the same.
 - [ ] A pass on a radio with its own crystal shows the error that its calibration has.
