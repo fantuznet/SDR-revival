@@ -482,6 +482,7 @@ class Survey:
         self._thread: threading.Thread | None = None
         self._live: tuple[float, dict] | None = None
         self._rotas: list[surveyturns.Rota] = []  # radios that take turns in this run
+        self.adding: set[str] = set()  # finished surveys whose bands are still worked out
 
     # -- facts ----------------------------------------------------------------
     @property
@@ -831,6 +832,8 @@ class Survey:
             with self._lock:
                 # The panel fetches a saved result immediately on seeing "done".
                 # Only publish that state after the file is atomically replaced.
+                if state == "done":
+                    self.adding.add(run["id"])
                 try:
                     self.folder.save({**run, "state": state})
                 except OSError:
@@ -839,6 +842,22 @@ class Survey:
                 run["state"] = state
                 with contextlib.suppress(OSError):
                     self.folder.prune()
+        if state == "done":
+            self.add_bands(run)
+
+    def add_bands(self, run: dict) -> None:
+        """What every source says about the antennas, added to a survey that is already there:
+        the sums take seconds, on a small computer longer, and neither the coverage nor the
+        radios nor the next survey wait for them."""
+        self.adding.add(run["id"])
+        try:
+            res = run["result"]
+            res["bands"] = self._bands(run, run["listened_until"], res["compare"])
+            with self._lock, contextlib.suppress(SurveyError, OSError):
+                self.folder.load(run["id"])  # deleted meanwhile: it stays away
+                self.folder.save(run)
+        finally:
+            self.adding.discard(run["id"])
 
     def _take_turns(self, run: dict) -> None:
         for rota in self._rotas:
@@ -1161,7 +1180,7 @@ class Survey:
         res["noise_advice"] = coverage.noise_advice(run.get("noise") or {})
         res["terrain_status"] = run["terrain_status"]
         res["compare"] = self._comparison(run, res)
-        res["bands"] = self._bands(run, until, res["compare"])
+        res["bands"] = None  # add_bands
         res["id"], res["name"], res["finished"] = run["id"], run["name"], self.clock()
         return res
 
@@ -1277,6 +1296,8 @@ class Survey:
                 run["notes"].append(f"survey failed: {exc}")
             run["finished"] = self.clock()
             self.folder.save(run)
+            if run["state"] == "done":
+                self.add_bands(run)
 
 
 # ---------------------------------------------------------------- dashboard
@@ -1410,8 +1431,9 @@ def make_extension(args, config, manager):
 
             @app.get("/api/survey/{sid}")
             def one(sid: str):
+                due = sid in eng.adding  # asked first: true once too often does no harm
                 try:
-                    return folder.load(sid)
+                    return folder.load(sid) | {"bands_due": due}
                 except SurveyError as exc:
                     raise HTTPException(404, str(exc)) from None
 
@@ -1424,7 +1446,8 @@ def make_extension(args, config, manager):
                 ):
                     raise HTTPException(409, "that survey is running: abandon it first")
                 try:
-                    gone = folder.delete(sid)
+                    with eng._lock:  # not between two steps of add_bands
+                        gone = folder.delete(sid)
                 except SurveyError as exc:
                     raise HTTPException(404, str(exc)) from None
                 if not gone:

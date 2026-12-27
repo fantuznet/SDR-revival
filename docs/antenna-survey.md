@@ -99,8 +99,8 @@ table; the result names them.
 While it runs, the panel says which source has its turn and how long each one had so far.
 
 The map and the verdict of such a radio use one kind of traffic only, the one with the most
-senders, which is nearly always aircraft. The rest is in **Band by band** below the map: a card
-for every band with a small compass, as in [**Every band**](reception-3d.md#every-band) of the
+senders, which is nearly always aircraft. The rest is in **Band by band** below the map, a few
+seconds later: a card for every band with a small compass, as in [**Every band**](reception-3d.md#every-band) of the
 3D map, only from what this survey heard. An earlier survey with turns at the same place is compared
 too: transmitters, repeaters and cells that both heard are steady senders, so their
 level shows what another antenna or cable changed.
@@ -309,7 +309,7 @@ last survey's antenna answers (an all-round antenna at 5 m otherwise).
 | `POST /api/survey/finish` | stop listening now and analyse |
 | `POST /api/survey/abandon` | stop without a result |
 | `GET /api/survey/layer[?id=]` | coverage from the latest positioned traffic at this site in this mode, or the requested saved survey by ID. Returns 204 when the default view has no coverage |
-| `GET /api/survey/{id}` | one survey in full |
+| `GET /api/survey/{id}` | one survey in full. `"bands_due": true`: the list band by band is still being worked out |
 | `DELETE /api/survey/{id}` | delete one |
 
 Surveys are kept in `/var/lib/sdrbox/survey` (`sdrbox serve --survey-dir`),

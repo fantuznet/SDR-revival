@@ -501,7 +501,7 @@ def test_done_is_not_advertised_until_result_is_saved(box, monkeypatch):
     run = eng.start({"receivers": [{"device": "airspy", "job": "adsb"}], "noise": False})
     eng.finish()
     _wait(eng)
-    assert seen == ["analysing"]
+    assert seen == ["analysing", "done"]  # the second time its bands are added
     assert eng.folder.load(run["id"])["result"]["id"] == run["id"]
 
 

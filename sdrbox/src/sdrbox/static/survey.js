@@ -496,7 +496,7 @@
     shownNoise = run.noise || {};
     const res = run.result || run.preview;
     const sameRun = shown?.runId === run.id;
-    shown = res && !res.error ? {...res, demo: run.demo, runId: run.id} : null;
+    shown = res && !res.error ? {...res, demo: run.demo, runId: run.id, due: !!run.bands_due} : null;
     $("sv-view").hidden = !shown;
     if (!shown) return;
     $("sv-title").textContent = `${run.name}${run.result ? "" : " (so far)"}`;
@@ -547,11 +547,12 @@
     (shown.sky || []).forEach((v, k) => drawSky($(`sv-sky-${k}`), v));
   }
 
-  // Every source on every band, for the time of this survey.
+  // Every source on every band, for the time of this survey. It comes a little later.
   function showBands() {
-    const d = shown?.bands, el = $("sv-each");
-    el.hidden = !d;
-    if (d) patch(el, `<h3>Band by band <span class="sub">everything this survey heard, by source and direction</span></h3>${d.demo ? `<div class="muted">Made up, and of another antenna than the picture above: these are the bands of the demo of the 3D reception map.</div>` : ""}${window.sdrboxBands.html(d)}`);
+    const d = shown?.bands, el = $("sv-each"), due = !d && !!shown?.due;
+    el.hidden = !d && !due;
+    if (due) patch(el, `<h3>Band by band</h3><div class="muted" role="status">Working out what each source says about the antenna…</div>`);
+    else if (d) patch(el, `<h3>Band by band <span class="sub">everything this survey heard, by source and direction</span></h3>${d.demo ? `<div class="muted">Made up, and of another antenna than the picture above: these are the bands of the demo of the 3D reception map.</div>` : ""}${window.sdrboxBands.html(d)}`);
   }
   window.addEventListener("sdrbox-theme", showBands);
 
@@ -669,6 +670,7 @@
         if (current.state === "failed") $("sv-err").textContent = units.words(current.notes.join(" "));
       }
     }
+    if (shown?.due && shown.runId === shownId) await open(shownId, false);
     // The demo website opens on a result, not on the questions.
     if (window.SDRBOX_REPLAY && shownId === null) {
       const done = ov.surveys.find((s) => s.state === "done");
@@ -728,9 +730,10 @@
     }
   });
 
-  // Once, then every 30 s; every 3 s while a survey listens (the map fills in).
+  // Once, then every 30 s; every 3 s while a survey listens (the map fills in) or its
+  // bands are still to come.
   sdrbox.panels.push({ render() {
-    const active = ov && ov.current && ["listening", "analysing"].includes(ov.current.state);
+    const active = ov && ov.current && ["listening", "analysing"].includes(ov.current.state) || shown?.due;
     if (Date.now() - last > (active ? 3000 : 30000)) return load();
   } });
 })();

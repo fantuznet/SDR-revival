@@ -5,11 +5,14 @@ import io
 import math
 import re
 import sys
+import threading
 import time
 from itertools import pairwise
 from types import SimpleNamespace
 
 import pytest
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
 from sdrbox.invent import PanelError
 from sdrbox.reception import Reception
 from test_survey import HOME, _wait, box  # noqa: F401
@@ -329,13 +332,82 @@ def test_an_analysed_survey_carries_its_bands_and_a_fault_there_costs_only_them(
 ):
     _m, eng = box(demo=False, panel=_panel)
     run = _finished(eng, time.time() - 4000)
-    res = eng.analyse(run)
+    res = _analysed(eng, run)
     assert [r["band"] for r in res["bands"]["rows"]] == ["1090", "70cm", "uhf"]
     assert res["receivers"][0]["decodes"] == 240
     monkeypatch.setattr(surveybands, "result", lambda *a: 1 / 0)
-    res = eng.analyse(run)
+    res = _analysed(eng, run)
     assert res["bands"] is None and res["receivers"][0]["decodes"] == 240
     assert any("No result band by band" in n for n in run["notes"])
+
+
+def _analysed(eng, run):
+    run["result"], run["state"] = eng.analyse(run), "done"
+    eng.folder.save(run)
+    eng.add_bands(run)
+    return eng.folder.load(run["id"])["result"]
+
+
+def test_a_survey_does_not_wait_for_its_bands(box, monkeypatch):  # noqa: F811
+    """The sums for them take seconds, on a small computer many: the coverage is there before,
+    the radios are back at their stations and the next survey can start."""
+    m, eng = box()
+    m.reception = None
+    go, begun = threading.Event(), threading.Event()
+
+    def slow(*a):
+        begun.set()
+        assert go.wait(20)
+        return {"rows": []}
+
+    monkeypatch.setattr(surveybands, "result", slow)
+    app = FastAPI()
+    ext = survey.make_extension(SimpleNamespace(survey_dir=eng.folder.path), None, m)
+    ext.engine = eng
+    ext.routes(app)
+    with TestClient(app) as c:
+        eng.start(ALL)
+        first = eng.run["id"]
+        eng.finish()
+        assert begun.wait(20)
+        assert eng.run["state"] == "done"
+        assert not eng._running_on("airspy")  # the radio is free
+        now = c.get(f"/api/survey/{first}").json()
+        assert now["state"] == "done" and now["bands_due"] is True
+        assert now["result"]["receivers"] and now["result"]["bands"] is None
+        worker = eng._thread
+        eng.start({**ALL, "name": "the next one"})
+        go.set()
+        worker.join(20)
+        then = c.get(f"/api/survey/{first}").json()
+        assert then["bands_due"] is False and then["result"]["bands"] == {"rows": []}
+        eng.finish()
+        _wait(eng)
+
+
+def test_a_survey_deleted_meanwhile_stays_away(box, monkeypatch):  # noqa: F811
+    _m, eng = box(demo=False, panel=_panel)
+    run = _finished(eng, time.time() - 4000)
+    run["result"], run["state"] = eng.analyse(run), "done"
+    eng.folder.save(run)
+
+    def deleted(*a):
+        eng.folder.delete(run["id"])
+        return {"rows": []}
+
+    monkeypatch.setattr(surveybands, "result", deleted)
+    eng.add_bands(run)
+    assert eng.folder.all() == [] and not eng.adding
+
+
+def test_after_a_restart_the_bands_are_worked_out_too(box):  # noqa: F811
+    _m, eng = box(demo=False, panel=_panel)
+    run = _finished(eng, time.time() - 4000)
+    run["state"] = "listening"
+    eng.folder.save(run)
+    eng.recover()
+    run = eng.folder.load(run["id"])
+    assert run["state"] == "done" and run["result"]["bands"]["rows"]
 
 
 def test_a_survey_from_before_the_turns_still_opens(box):  # noqa: F811
@@ -343,7 +415,7 @@ def test_a_survey_from_before_the_turns_still_opens(box):  # noqa: F811
     run = _finished(eng, time.time() - 4000)
     del run["turns"], run["rota"], run["gps"]
     run["setup"]["receivers"][0].pop("sources")
-    assert eng.analyse(run)["bands"] is None
+    assert _analysed(eng, run)["bands"] is None
 
 
 def test_nothing_of_380_to_400_mhz_but_a_count_and_a_level(box):  # noqa: F811
