@@ -36,7 +36,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from . import aprsparse, logroom, safejson
+from . import aprsparse, logroom, places, safejson
 from .extensions import Extension
 from .fileio import FileBoundaryError, read_json_object
 from .paths import native
@@ -491,6 +491,7 @@ class Store:
         self._closed = False
         self._db = sqlite3.connect(self.path, check_same_thread=False, isolation_level=None)
         self._db.row_factory = sqlite3.Row
+        places.functions(self._db)
         with self._lock:
             # Two processes opening a new database at once (the service and a
             # `sdrbox messages` export) race to switch it to WAL, and SQLite
@@ -584,6 +585,7 @@ class Store:
                 if "duplicate column" not in str(exc):
                     raise
         self._db.execute("CREATE INDEX IF NOT EXISTS messages_run ON messages(run_id, ts)")
+        places.setup(self._db)
         self.fts = self._setup_fts() if self._want_fts is not False else False
 
     def _setup_fts(self) -> bool:
@@ -620,6 +622,7 @@ class Store:
             if db is None:
                 db = sqlite3.connect(self.path, check_same_thread=False, isolation_level=None)
                 db.row_factory = sqlite3.Row
+                places.functions(db)
                 db.execute("PRAGMA query_only=ON")
             keep = False
             try:
@@ -797,6 +800,24 @@ class Store:
                 raise
         return worked
 
+    def index_places(self, table: str, rows: int | None = None, new: int = 1) -> int:
+        """One step in filling the index by place (places.py): how many messages it looked
+        at, 0 when there is nothing left to do. They are read beside the decoders, which
+        wait only while the places are written."""
+        with self._reading() as db:
+            step = places.look(db, table, rows, new)
+        if step is None:
+            return 0
+        with self._lock:
+            self._db.execute("BEGIN IMMEDIATE")  # it reads first, and another process may write
+            try:
+                places.keep(self._db, step)
+                self._db.execute("COMMIT")
+            except BaseException:
+                self._db.execute("ROLLBACK")
+                raise
+        return step.looked
+
     def _note_deleted(self, newest: float | None) -> None:
         """The own messages up to `newest` go now: a run from that time is not whole."""
         if newest is not None and newest > self._deleted_to(self._db):
@@ -828,7 +849,7 @@ class Store:
     def _tokens(q: str | None) -> list[str]:
         return re.findall(r"[\w.:/-]+", q or "")
 
-    def _where(self, q, kind, station, since, until, box=None) -> tuple[str, list]:
+    def _where(self, q, kind, station, since, until, area=None, box=None) -> tuple[str, list]:
         """The filters on this box's own messages, or on those of another box
         (its name, or ALL_BOXES for every other one)."""
         clauses, params = [], []
@@ -857,6 +878,12 @@ class Store:
             for t in tokens:
                 clauses.append("m.text LIKE ? ESCAPE '\\'")
                 params.append("%" + re.sub(r"([%_\\])", r"\\\1", t) + "%")
+        if area:
+            # "+": go through the messages by time and ask of each whether it is one of
+            # these. The other way round SQLite reads all of them to put them in order.
+            found, values = places.within(area, "box_messages" if box else "messages", since, until)
+            clauses.append(f"+m.id IN ({found})")
+            params += values
         return (" WHERE " + " AND ".join(clauses)) if clauses else "", params
 
     @staticmethod
@@ -874,23 +901,32 @@ class Store:
         limit: int = 100,
         offset: int = 0,
         box: str | None = None,
+        area: places.Area | None = None,
     ) -> dict:
         """The newest messages that match. Without `box` only what this box received
-        itself; the name of another box, or ALL_BOXES for this one and all others."""
+        itself; the name of another box, or ALL_BOXES for this one and all others.
+
+        With an `area` only those that say they came from there. While the index by place
+        does not know the older messages yet, `complete_since` is the time from which on
+        none is missing."""
         limit = max(0, min(int(limit), MAX_MATERIALIZED))
         offset = max(0, int(offset))
         if box:
-            return self._search_boxes(box, (q, kind, station, since, until), limit, offset)
-        where, params = self._where(q, kind, station, since, until)
+            filters = (q, kind, station, since, until, area)
+            return self._search_boxes(box, filters, limit, offset)
+        where, params = self._where(q, kind, station, since, until, area)
         tokens = self._tokens(q) if self.fts else []
         with self._reading() as db:
             rows = None
             if tokens and 0 < limit <= MAX_LIMIT:
-                others, values = self._where(None, kind, station, since, until)
+                others, values = self._where(None, kind, station, since, until, area)
                 rows = self._newest(db, self._match(tokens), others, values, limit, offset)
-            if tokens and not (kind or station) and since is None and until is None:
+            if tokens and not (kind or station or area) and since is None and until is None:
                 # The index alone knows how many: ten times faster than row by row.
                 sql, values = "messages_fts WHERE messages_fts MATCH ?", [self._match(tokens)]
+            elif area and not (kind or station or self._tokens(q)):
+                found, values = places.within(area, "messages", since, until)
+                sql = f"({found})"
             else:
                 sql, values = f"messages m{where}", params
             total = db.execute(f"SELECT count(*) FROM {sql}", values).fetchone()[0]
@@ -900,7 +936,18 @@ class Store:
                     " ORDER BY m.ts DESC, m.id DESC LIMIT ? OFFSET ?",
                     [*params, limit, offset],
                 ).fetchall()
-        return {"total": total, "items": [self._row(r) for r in rows]}
+            missing = self._missing(db, area, since, ["messages"])
+        return {"total": total, "items": [self._row(r) for r in rows], **missing}
+
+    @staticmethod
+    def _missing(db, area, since: float | None, tables: Iterable[str]) -> dict:
+        """`complete_since`, when a search by place that begins at `since` needs it."""
+        if not area:
+            return {}
+        known = max((t for name in tables if (t := places.complete_since(db, name))), default=None)
+        if known is None or (since is not None and since > known):
+            return {}
+        return {"complete_since": known}
 
     def _parts(self, box: str, filters: tuple) -> list[tuple[str, str, str, list]]:
         """(table, its columns, WHERE, values) of each table a search over boxes reads."""
@@ -915,6 +962,7 @@ class Store:
                 db.execute(f"SELECT count(*) FROM {table} m{where}", params).fetchone()[0]
                 for table, _, where, params in parts
             )
+            missing = self._missing(db, filters[-1], filters[3], [table for table, *_ in parts])
             if tokens and 0 < offset + limit <= MAX_LIMIT:
                 found = [
                     self._newest(db, self._match(tokens), *rest[2:], offset + limit, 0, table=table)
@@ -929,13 +977,14 @@ class Store:
                     return {
                         "total": total,
                         "items": [self._box_row(r) for r in rows[offset : offset + limit]],
+                        **missing,
                     }
             rows = db.execute(
                 " UNION ALL ".join(f"SELECT {cols} FROM {t} m{w}" for t, cols, w, _ in parts)
                 + " ORDER BY ts DESC, id DESC LIMIT ? OFFSET ?",
                 [*(v for *_, params in parts for v in params), limit, offset],
             ).fetchall()
-        return {"total": total, "items": [self._box_row(r) for r in rows]}
+        return {"total": total, "items": [self._box_row(r) for r in rows], **missing}
 
     @staticmethod
     def _newest(
@@ -1437,7 +1486,7 @@ class Store:
         """
         limit = max(0, min(int(filters.pop("limit", MAX_EXPORT)), MAX_EXPORT))
         box = filters.get("box")
-        names = ("q", "kind", "station", "since", "until")
+        names = ("q", "kind", "station", "since", "until", "area")
         wanted = tuple(filters.get(name) for name in names)
         parts = (
             self._parts(box, wanted) if box else [("messages", OWN_COLUMNS, *self._where(*wanted))]
