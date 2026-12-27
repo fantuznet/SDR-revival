@@ -58,6 +58,7 @@ HAND_DEG = 8.0
 NEAR_M = 30.0  # closer than this a bearing's line counts as if taken from here
 CONFIDENCE_95 = 5.991  # chi-square, two dimensions
 ODD = 3.0  # a bearing off by more than so many times its accuracy does not fit
+MIN_BASELINE_M = 1.0  # ignore repeated locations, including rounding jitter
 MAX_PAIRS = 400  # crossings of two lines tried as a start
 READING_ID = re.compile(r"^[A-Za-z0-9-]{8,40}$")
 KEPT_S = 30 * 86400  # a phone may bring a reading this much later
@@ -222,6 +223,8 @@ def _fitting(pts: list[tuple]) -> list[int]:
     best, fit = math.inf, everyone
     for i, j in pairs:
         (xi, yi, ui, vi, _), (xj, yj, uj, vj, _) = pts[i], pts[j]
+        if math.hypot(xj - xi, yj - yi) < MIN_BASELINE_M:
+            continue
         cross = ui * vj - vi * uj
         if abs(cross) < math.sin(math.radians(5)):
             continue
@@ -279,6 +282,8 @@ def estimate(readings: list[dict]) -> dict | None:
     lines = lines[-200:]
     if len(lines) < 2:
         return None
+    if len({r["freq"] for _, r in lines if "freq" in r}) > 1:
+        return {"ok": False, "why": "different frequencies: use a separate hunt for each channel"}
     lat0 = sum(r["lat"] for _, r in lines) / len(lines)
     lon0 = sum(r["lon"] for _, r in lines) / len(lines)
     pts = []
@@ -291,8 +296,15 @@ def estimate(readings: list[dict]) -> dict | None:
     doubtful = [lines[k][0] for k in range(len(pts)) if k not in set(fit)]
     pts = [pts[k] for k in fit]
     spread_dirs = max(
-        abs(dx1 * dy2 - dy1 * dx2) for _, _, dx1, dy1, _ in pts for _, _, dx2, dy2, _ in pts
+        (
+            abs(dx1 * dy2 - dy1 * dx2)
+            for (x1, y1, dx1, dy1, _), (x2, y2, dx2, dy2, _) in itertools.combinations(pts, 2)
+            if math.hypot(x1 - x2, y1 - y2) >= MIN_BASELINE_M
+        ),
+        default=None,
     )
+    if spread_dirs is None:
+        return {"ok": False, "why": "one site: take another bearing from a different place"}
     solved = _solve(pts)
     if solved is None or spread_dirs < math.sin(math.radians(5)):
         return {

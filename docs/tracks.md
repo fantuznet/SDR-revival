@@ -118,7 +118,10 @@ phone or laptop:
    or **Box position**. The level, floor and peak go with it. A reading
    needs a level, a bearing, a position or a note: an empty **Mark** is
    refused (the API answers 422).
-4. After two bearings from different places the panel draws the lines and
+4. Use a separate hunt for each transmitter and keep its tuned frequency fixed.
+   Bearings from mixed channels or all within one metre of each other give no
+   position. Move sideways until the directions cross at a clear angle.
+   After two bearings from different places the panel draws the lines and
    **where they cross**, with how far the lines miss the crossing and the
    area the fox is in 95 % of the time. A bearing is off by an angle, so one
    taken nearby counts for more than one from far away, and one that you call

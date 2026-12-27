@@ -30,6 +30,8 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 ### Fixed
 
+- Fox hunts refuse a map fix from repeated bearings at the same site or from
+  different tuned channels in one hunt.
 - **The GPS sky view no longer reports a wall in the north that is not there.** In Europe the
   GPS satellites in the north stand low or nearly overhead, and every antenna hears low ones worse. In a
   calculated day of satellite positions an antenna in the open was told that its view to the
