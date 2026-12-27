@@ -160,5 +160,9 @@ class Heard(monitors.Heard):
         return {**found, "channels": channels, "networks": networks(rows, plans)}
 
 
+def new_reader() -> Heard:
+    return Heard()
+
+
 def reader(manager: Any) -> Heard:
-    return monitors.shared(manager, "dmr", Heard)
+    return monitors.shared(manager, "dmr", new_reader)

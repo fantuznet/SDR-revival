@@ -22,7 +22,6 @@ issues, once a week and before a release.
 from __future__ import annotations
 
 import json
-import os
 import re
 import threading
 import time
@@ -35,7 +34,7 @@ from typing import Any
 
 import yaml
 
-from . import __version__, userdata
+from . import __version__, fileio, userdata
 from .extensions import Extension
 
 FILE = Path(__file__).with_name("fieldtests.yaml")
@@ -238,7 +237,7 @@ class Results:
             self.path.parent.mkdir(parents=True, exist_ok=True)
             text = json.dumps({"version": 1, "results": rows}, indent=1, ensure_ascii=False)
             tmp.write_text(text + "\n", encoding="utf-8")
-            os.replace(tmp, self.path)
+            fileio.replace(tmp, self.path)
         except OSError as exc:
             raise ResultError(f"cannot write {self.path}: {exc.strerror or exc}") from None
         self._stamp = None

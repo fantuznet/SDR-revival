@@ -3,11 +3,13 @@
 Prints the lines the real job prints, for the same made-up scene that
 `sdrdsp netwatch sim` transmits to itself (sdrdsp/netwatch_sim.py), so the
 dashboard can be tried without radios. Every radio hears it a little
-differently. 901 is the shared country code that no country uses.
+differently. 901 is the shared country code that no country uses, and the
+TETRAPOL network has a number that was made up too.
 
 The DMR site never sends the frequency of channel 207. Calls begin there right
 after it was handed out, so the dashboard finds it by itself. `fill_history`
-makes up a month of load for the history.
+makes up a month of load for the history. The TETRAPOL cell names channels by
+number only, and the dashboard finds the frequencies the same way.
 """
 
 from __future__ import annotations
@@ -29,6 +31,7 @@ MAIN = 420_112_500
 SITE_5 = {"model": "small", "net": 31, "site": 5}
 SITE_6 = {**SITE_5, "site": 6}
 CONTROL_5, CONTROL_6, BY_TIMING = 439_100_000, 438_900_000, 438_500_000
+POL_NET, POL_CODE = "99-1", 21
 CALL_EVERY_S = 5.0
 HISTORY_DAYS = 45
 
@@ -54,6 +57,40 @@ CARRIERS = (
     _cell(424_012_500, 424_012_500, 8, 0.2),
     _cell(428_400_000, 428_400_000, 70, 0.4, network=CLOSED_NET, colour_code=9,
           air_encryption=True, encryption=CLOSED, security="class 3 (changing keys)"),
+)  # fmt: skip
+
+
+def _pol(hz: int, code: int, site: str | None, share: float | None, **more) -> dict:
+    """A row as sdrdsp/tetrapol/monitor.py writes it."""
+    cell = {"network": POL_NET, "site": site, "connected": True, "simulcast": False}
+    return {
+        "frequency_hz": hz, "kind": "control" if site else "traffic", "scrambling_code": code,
+        **(cell if site else {}), **({} if share is None else {"traffic_share": share}), **more,
+    }  # fmt: skip
+
+
+def _pol_number(hz: int) -> int:
+    return (hz - 360_005_000) // 10_000
+
+
+def _pol_grant(hz: int, code: int, times: int) -> list[int]:
+    return [_pol_number(hz), code, times, times, 0]
+
+
+POL_CELL, POL_NEXT, POL_SILENT = 391_055_000, 393_455_000, 394_655_000
+POL_DATA = 391_655_000
+POL_CARRIERS = (
+    _pol(POL_CELL, POL_CODE, "3-2-5", 0.55, location_area=7,
+         neighbours=[_pol_number(POL_NEXT), _pol_number(POL_SILENT)],
+         granted=[_pol_grant(391_355_000, 41, 2), _pol_grant(390_705_000, 42, 1),
+                  _pol_grant(393_855_000, 43, 1)],
+         own=[[_pol_number(POL_DATA), 44, "data"]]),
+    _pol(POL_NEXT, POL_CODE, "3-2-6", 0.2, location_area=8,
+         neighbours=[_pol_number(POL_CELL)]),
+    _pol(391_355_000, 41, None, 0.5),
+    _pol(390_705_000, 42, None, 0.25),
+    _pol(393_855_000, 43, None, 0.1),
+    _pol(POL_DATA, 44, None, None, kind="data"),
 )  # fmt: skip
 
 
@@ -83,6 +120,9 @@ CHANNELS = (
     _channel(438_212_500, 30, type="tier3", colour_code=3, system=SITE_5, makers=["Motorola"],
              encryption="encrypted"),
 )  # fmt: skip
+
+
+SCENE = {"tetra": CARRIERS, "dmr": CHANNELS, "tetrapol": POL_CARRIERS}
 
 
 def _calls(start: float, end: float) -> list[tuple[float, float]]:
@@ -118,13 +158,13 @@ def result(
     rng = random.Random(zlib.crc32(f"{device}:{seed}".encode()))
     antenna = 14 + zlib.crc32(device.encode()) % 12
     rows = []
-    for place, row in enumerate(CARRIERS if system == "tetra" else CHANNELS):
+    for place, row in enumerate(SCENE[system]):
         if abs(row["frequency_hz"] - hz) < rate / 2 - 20_000:
             level = antenna + 3 * (place % 3) + rng.uniform(-1, 1)
-            if system == "tetra":
+            if row.get("traffic_share") is not None:
                 row = {**row, "looks": {"blocks": 1, "traffic_share": row["traffic_share"]}}
             rows.append({**_in_time(row, start), "level_db": round(level, 1)})
-    kind = "carriers" if system == "tetra" else "channels"
+    kind = "channels" if system == "dmr" else "carriers"
     return {kind: rows, "networks": [], "candidates": len(rows), "capped": False}
 
 
@@ -181,6 +221,9 @@ def fill_history(history, now: float) -> None:
         ("dmr", BY_TIMING, "31 (small)", 5, "traffic", 18.0, 0.35, (99, 0)),
         ("dmr", CONTROL_6, "31 (small)", 6, "control", 12.0, 0.1, (1.5, 0)),
         ("dmr", 438_700_000, "", "", "traffic", 25.0, 0.12, (99, 0)),
+        ("tetrapol", POL_CELL, POL_NET, "3-2-5", "control", 20.0, 0.8, (99, 0)),
+        ("tetrapol", 391_355_000, POL_NET, "3-2-5", "traffic", 18.0, 0.6, (99, 0)),
+        ("tetrapol", POL_NEXT, POL_NET, "3-2-6", "control", 14.0, 0.4, (99, 0)),
     ]
     idle = time.localtime(now - 9 * 86400)[:3]
     for hour in range(first, until):
@@ -201,5 +244,6 @@ def fill_history(history, now: float) -> None:
         slices = [
             ("tetra", 419_000_000, 431_000_000, 3600.0),
             ("dmr", 438_000_000, 440_000_000, 3600.0),
+            ("tetrapol", 390_000_000, 395_000_000, 3600.0),
         ]
         history.add(hour, rows, slices)

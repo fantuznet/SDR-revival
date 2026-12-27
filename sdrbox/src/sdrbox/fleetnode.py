@@ -250,7 +250,7 @@ def _experiment(data: dict) -> str:
         found = {k: len(v) for k, v in result.items() if k in FOUND and isinstance(v, list)}
         said = ", ".join(f"{n} {k.removesuffix('s') if n == 1 else k}" for k, n in found.items())
     name = str(data.get("name"))
-    name = name.upper() if name in ("dmr", "tetra") else name
+    name = name.upper() if name in ("dmr", "tetra", "tetrapol") else name
     return f"{name} at {format_hz(data['freq'])}: {said}" if said else ""
 
 

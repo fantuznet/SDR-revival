@@ -1,4 +1,4 @@
-// Networks across radios: several radios watch DMR and TETRA networks together
+// Networks across radios: several radios watch DMR, TETRA and TETRAPOL networks together
 // (sdrbox/netwatch.py). Pick radios and bands, see which radio stays on a control
 // channel and which one follows or searches, and read one view per network: its
 // cells or sites, the channels, who hears each of them, and what nobody hears.
@@ -7,11 +7,11 @@
 (() => {
   const {api} = sdrbox;
   const box = document.createElement("div");
-  box.innerHTML = `<h2>Networks across radios <span class="sub">DMR and TETRA, several radios share the work, receive only</span></h2>
+  box.innerHTML = `<h2>Networks across radios <span class="sub">DMR, TETRA and TETRAPOL, several radios share the work, receive only</span></h2>
     <div class="card" id="nw-card" style="overflow-wrap:anywhere">
       <div class="muted small">Some radios stay on the control channels. The others follow the channels those hand out,
         visit neighbour cells and sites, and search the rest of the bands. The plan changes as the networks show more.
-        Channel numbers of DMR get their frequencies by themselves where the box can work them out.</div>
+        Channel numbers of DMR and TETRAPOL get their frequencies by themselves where the box can work them out.</div>
       <div class="muted small" id="nw-notes"></div>
       <div style="display:grid;gap:8px;grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr));margin:8px 0">
         <fieldset class="job" style="margin:0;border:1px solid var(--line)"><legend class="small"><b>Radios</b></legend><div id="nw-radios" class="small"></div></fieldset>
@@ -243,6 +243,13 @@
     return [dot, text.replace(/:.*/, "")];
   }
 
+  // What a site of each system is called. A TETRAPOL cell that only a neighbour named has no
+  // number of its own yet, just that of its channel.
+  const unit = (net) => (net.system === "dmr" ? "site" : "cell");
+  const numbered = (net) => net.system !== "tetra";
+  const siteId = (net, id) => (net.system === "tetra" ? mhz(id) : String(id));
+  const siteWord = (net, id) => `${unit(net)} ${/^channel/.test(id) ? "on " : ""}${siteId(net, id)}`;
+
   const percent = (x) => (x == null ? "" : x > 0 && x < 0.01 ? "under 1 %" : `${Math.round(x * 100)} %`);
 
   function use(c) {
@@ -253,7 +260,7 @@
       ...Object.entries(total).map(([kind, s]) => `${kind} ${span(Math.max(1, s))}`)].filter(Boolean).join(", ");
   }
 
-  // How the frequency of a DMR channel number is known (sdrbox/dmr_numbers.py).
+  // How the frequency of a channel number is known (sdrbox/dmr_numbers.py, sdrbox/tetrapol.py).
   const KNOWN = {
     plan: ["sent by the site", "the site sends its frequency"], given: ["from your list", "your list in the stations file has it"],
     neighbour: ["from a neighbour", "a neighbour site names it as the control channel here"], own: ["sent by the site", "the site names it as its own control channel"],
@@ -273,30 +280,29 @@
 
   // Each site, its control channel, and which sites announce each other.
   function siteTable(net) {
-    const dmr = net.system === "dmr", id = (x) => (dmr ? String(x) : mhz(x));
+    const id = (x) => siteId(net, x), own = numbered(net), Unit = unit(net) === "site" ? "Site" : "Cell";
     const list = (ids) => (ids.length > 8 ? `${ids.slice(0, 8).map(id).join(", ")} and ${ids.length - 8} more` : ids.map(id).join(", "));
     const heard = (s) => {
       if (s.heard) return [el("span", null, "dot ok"), s.last ? `heard, ${sdrbox.when(s.last)}` : "its traffic is heard"];
       const c = net.channels.find((x) => x.site === s.id && x.role === "control");
       return [el("span", null, "dot"), c ? who(c) : "announced only"];
     };
-    return channelTable([dmr ? "Site" : "Cell", ...(dmr ? ["Control channel"] : []), "Heard", "Announced by", "Announces"],
+    return channelTable([Unit, ...(own ? ["Control channel"] : []), "Heard", "Announced by", "Announces"],
       net.sites.map((s) => [siteName(net, s.id),
-        ...(dmr ? [s.frequency_hz ? `${mhz(s.frequency_hz, 5)}${s.number ? ` (${s.number})` : ""}` : s.number ? `channel ${s.number}` : ""] : []),
+        ...(own ? [s.frequency_hz ? `${mhz(s.frequency_hz, 5)}${s.number ? ` (${s.number})` : ""}` : s.number ? `channel ${s.number}` : ""] : []),
         heard(s), list(s.named_by), list(s.names)]),
-      `${dmr ? "Sites" : "Cells"} of ${net.system.toUpperCase()} ${net.id}`);
+      `${Unit}s of ${net.system.toUpperCase()} ${net.id}`);
   }
 
   function siteName(net, id) {
     if (id == null) return "";
     const site = net.sites.find((s) => s.id === id) || {};
-    if (net.system === "dmr") return `site ${id}` + (site.online === false ? ", offline" : "");
-    return `cell ${mhz(id)}` + (site.location_area == null ? "" : `, area ${site.location_area}`);
+    return siteWord(net, id) + (site.online === false ? ", offline" : "") + (site.location_area == null ? "" : `, area ${site.location_area}`);
   }
 
   function role(c) {
-    const text = (c.role === "control" ? "control" : "traffic") + (c.neighbour ? ", neighbour" : "");
-    return text + (c.handed_out ? `, handed out ${c.handed_out} times` : "");
+    const text = (c.use || (c.role === "control" ? "control" : "traffic")) + (c.neighbour ? ", neighbour" : "");
+    return text + (c.handed_out ? `, handed out ${c.handed_out === 1 ? "once" : `${c.handed_out} times`}` : "");
   }
 
   function channelTable(heads, rows, label) {
@@ -311,9 +317,9 @@
 
   function network(net) {
     const part = el("div", null, "job", "margin:0 0 8px"), head = el("div");
-    const heard = net.sites.filter((s) => s.heard).length, unit = net.system === "dmr" ? "site" : "cell";
+    const heard = net.sites.filter((s) => s.heard).length;
     head.append(el("b", `${net.system.toUpperCase()} ${net.id}`), " ", el("span", [net.country,
-      `${heard} of ${net.sites.length} known ${unit}${net.sites.length === 1 ? "" : "s"} heard`,
+      `${heard} of ${net.sites.length} known ${unit(net)}${net.sites.length === 1 ? "" : "s"} heard`,
       `${net.heard} channel${net.heard === 1 ? "" : "s"}`,
       net.radios.length ? `by ${net.radios.join(", ")}` : "", ...(net.security || [])].filter(Boolean).join(" · "), "muted small"));
     part.append(head);
@@ -323,9 +329,9 @@
     }
     if (net.numbers?.named) part.append(el("div", numbersLine(net.numbers), "muted small"));
     if (net.sites.length > 1) part.append(siteTable(net));
-    const dmr = net.system === "dmr";
-    part.append(channelTable(["MHz", ...(dmr ? ["Number"] : []), "Role", dmr ? "Site" : "Cell", "Heard by", "Use", "Encryption", "Last"],
-      net.channels.map((c) => [place(c), ...(dmr ? [number(c)] : []), role(c), siteName(net, c.site), who(c), use(c), encryption(c.encryption), c.state === "heard" ? sdrbox.when(c.last) : ""]),
+    const own = numbered(net);
+    part.append(channelTable(["MHz", ...(own ? ["Number"] : []), "Role", unit(net) === "site" ? "Site" : "Cell", "Heard by", "Use", "Encryption", "Last"],
+      net.channels.map((c) => [place(c), ...(own ? [number(c)] : []), role(c), siteName(net, c.site), who(c), use(c), encryption(c.encryption), c.state === "heard" ? sdrbox.when(c.last) : ""]),
       `Channels of ${net.system.toUpperCase()} ${net.id}`));
     return part;
   }
@@ -357,7 +363,7 @@
   };
   const date = (t, options) => new Date(t * 1000).toLocaleDateString(undefined, options || {day: "numeric", month: "short"});
   const mean = (list) => { const x = list.filter((v) => v != null); return x.length ? x.reduce((a, b) => a + b, 0) / x.length : null; };
-  const pastName = (net, s) => (s.id == null ? `${mhz(s.frequency_hz)} MHz` : net.system === "dmr" ? `site ${s.id}` : `cell ${mhz(s.id)}`);
+  const pastName = (net, s) => (s.id == null ? `${mhz(s.frequency_hz)} MHz` : siteWord(net, s.id));
   const netName = (net) => `${net.system.toUpperCase()} ${net.id || "channels that name no network"}`;
 
   // A time box in words. A day is named by its middle: the box may live in another time zone.
@@ -546,7 +552,7 @@
   $("hours").onchange = load;
   $("days").onchange = loadPast;
   $("follow").onchange = () => { touched = true; };
-  new ResizeObserver(() => { if ($("past").clientWidth !== pastWidth) drawPast(); }).observe($("past"));
+  sdrboxResized(() => { if ($("past").clientWidth !== pastWidth) drawPast(); }).observe($("past"));
   sdrbox.panels.push({render() {
     const asks = [];
     if (Date.now() - last > 15000) asks.push(load());

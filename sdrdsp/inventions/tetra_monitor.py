@@ -43,12 +43,13 @@ def _near(rows: list[dict]) -> list[dict]:
 def _compact(scan: dict) -> dict:
     """What a live block keeps: one line per carrier, the networks, no raw details."""
     rows = []
+    off = 1 + (scan["radio_error_ppm"] or 0) * 1e-6  # the radio's error is not the carrier's
     for c in scan["carriers"]:
         net = c.get("network") or {}
         cell = c.get("cell") or {}
         rows.append(
             {
-                "frequency_hz": round(c["frequency_hz"]),
+                "frequency_hz": round(c["frequency_hz"] / off),
                 "level_db": c.get("level_db"),
                 "tetra": c.get("tetra", False),
                 "network": f"{net['mcc']}-{net['mnc']}" if net else None,
@@ -67,6 +68,7 @@ def _compact(scan: dict) -> dict:
             }
         )
     return {
+        "radio_error_ppm": scan["radio_error_ppm"],
         "carriers": rows,
         "networks": [
             {

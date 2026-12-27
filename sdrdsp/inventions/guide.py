@@ -39,7 +39,7 @@ FREQS: dict[str, list[tuple[float, str]]] = {
     "tetra": [
         (420e6, "410-430 MHz: civil TETRA (transport, airports, utilities)"),
         (460e6, "450-470 MHz: civil TETRA and PMR"),
-        (392.5e6, "390-395 MHz: public-safety downlinks (TETRAPOL in CH/FR, TETRA elsewhere)"),
+        (392.5e6, "390-395 MHz: public-safety downlinks (TETRA; in CH and FR they are TETRAPOL)"),
     ],
     "dmr": [
         (438.8e6, "438.2-439.425 MHz: amateur 70 cm repeater outputs (IARU Region 1 plan)"),
@@ -183,8 +183,8 @@ TIPS: dict[str, str] = {
     "ism-census": "Only device type, counts and levels are kept; IDs are hashed with a daily salt.",
     "trunk-id": "Identification only: no voice, no decryption.",
     "tetra": "Broadcast signalling only: no voice, no messages, no addresses, no decryption. "
-    "In CH and FR the 380-400 MHz public-safety networks are TETRAPOL (Polycom), which this "
-    "does not read; trunk-id names them.",
+    "In CH and FR the 380-400 MHz public-safety networks are TETRAPOL (Polycom, INPT): not "
+    "read here, but by the network watch (docs/tetrapol.md).",
     "dmr": "Never content: no voice, no messages, no radio or talkgroup numbers, no decryption. "
     "Many repeaters transmit only while somebody talks: let it run for a while, or record "
     "during a conversation.",
