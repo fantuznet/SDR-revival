@@ -22,10 +22,10 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 ### Changed
 
-- **Stored results are read four to five times as fast.** The networks of a week on a busy box
-  took 15 s at the first look and take 3 s. TETRA, DMR and TETRAPOL no longer read the same
-  results one after another, and the check for numbers and depths that a browser cannot take
-  no longer costs ten times as much as reading itself
+- **Stored results are read five times as fast.** The networks of a week with 17,000 made-up
+  results took 15 s at the first look and take 3 s. TETRA, DMR and TETRAPOL no longer read
+  the same results one after another, and the check for numbers and depths that a browser
+  cannot take no longer costs ten times as much as reading itself
   ([#470](https://github.com/fantuznet/SDR-revival/issues/470)).
 
 ### Fixed
