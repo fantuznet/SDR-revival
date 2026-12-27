@@ -206,7 +206,17 @@ receivers work as usual.
   may be 2.4M to 12M; without it each radio uses a rate that suits it.
 - Several stations do not merge into one Beast stream for tar1090 or a feeder.
   The box's own map shows them together.
-- It leaves out what readsb also does: Mode A/C, MLAT, TIS-B details.
+- It leaves out what readsb also does: Mode A/C, MLAT, and coarse TIS-B positions. What a ground
+  station repeats (TIS-B, ADS-R) is marked as such and never counts for the antenna.
+- **A place from one message.** A position comes in two halves, and a weak aircraft often gets only
+  one of them through. One is enough near the aircraft's own last place, or for an aircraft up to
+  5000 ft, which cannot be far away. Of an aircraft whose speed is known, two different halves
+  may be up to a minute apart, when both agree within 3 km. On made-up traffic of which one message
+  in a hundred came through, aircraft had a place in 81 % of their minutes instead of 15 %, and
+  none of 90,000 places was wrong. On a real antenna this has not been counted yet
+  ([#464](https://github.com/fantuznet/SDR-revival/issues/464)).
+- **Aircraft on the ground** get a place, speed and heading too, and the GPS height is reported
+  beside the pressure altitude.
 - **Weak messages** are read along the phase of their carrier, where only half of the noise
   counts. The preamble is looked for against the noise of all samples, whatever phase it
   has: some aircraft send it with another one than the data.

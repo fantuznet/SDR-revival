@@ -1,11 +1,11 @@
 # 3D reception map
 
-Where the antenna really hears, in space: a shaded cone around it for the
-space it covers, a point for every place a signal came from, and the terrain
-under both. It uses every decode with a position the box stores anyway, from
-any band. It tunes no radio and only receives.
+Where the antenna really hears, in space: the body of air it covers, how often
+aircraft are heard in it, which ones it misses and why, a point for every place
+a signal came from, and the terrain under all of it. It uses every decode with a
+position the box stores anyway, from any band. It tunes no radio and only receives.
 
-![3D reception map, demo traffic: covered space over 200 km of terrain, reach by direction and antenna advice](img/reception-3d.png)
+![3D reception map, demo traffic: three shells of covered space over 200 km of terrain, reach by direction and antenna advice](img/reception-3d.png)
 
 Open **Spectrum & RF → 3D reception map**. It stands next to the
 [antenna survey](antenna-survey.md) because both answer the same question:
@@ -15,12 +15,17 @@ height as well as direction.
 
 ## What you see
 
-- **In space**: north, east, height. The blue, red and grey shape is the
-  space this antenna covers: it starts at the skyline, ends at the furthest
-  reception in each direction and closes at the height of the traffic. Its
-  colour says what limits it: blue as far as an even antenna, red blocked
-  near the antenna, grey limited by the terrain. The dashed line is how far
-  an antenna that hears evenly all round would reach here.
+- **In space**: north, east, height. The **covered space** is a body that starts at
+  the skyline and closes at the height of the traffic, with lines of equal height
+  on it. Its outer shell ends at the furthest reception in each direction and
+  height. Inside it lie the space where [half of the
+  aircraft](#how-often-what-is-missed-and-why) are heard, and in the darkest blue the
+  one where 9 of 10 are. The outer shell's colour says what limits it: blue as far as an
+  even antenna, red blocked near the antenna, grey limited by the terrain. The dashed
+  line is how far an antenna that hears evenly all round would reach here.
+- **Missed aircraft**: a ring for every place where one flew and was not heard,
+  coloured by the reason. **Every band** draws the reach of each kind of traffic at once,
+  from sensors to aircraft.
 - **Points**: one per place, at its furthest reception, coloured by how the
   signal came (below), by kind of traffic, or by level. Blue is stronger and
   red weaker than this antenna's usual level at that distance, so a weak
@@ -34,9 +39,15 @@ height as well as direction.
   blue, weaker ones red, holes where nothing was heard, the terrain as a grey
   rim. With [GPS](gps.md) results, the satellites heard and missed since the
   last antenna change are drawn too: they send from every direction at a
-  known place, so they show the sky above the traffic.
+  known place, so they show the sky above the traffic. The ways of recorded
+  [satellite passes](amateur-satellites.md#the-doppler-shift) are drawn on it as well. Under it stands the pattern **as a data
+  sheet shows it**: gain in dB from above and from the side, to compare with the one
+  the antenna was sold with.
 - **Reach by direction**: the same as a compass, one bar per 10°, and dotted
-  the reach before the last antenna change.
+  the reach before the last antenna change. **For aircraft at** shows one height
+  instead, such as 1000 m, where half of them and 9 of 10 are heard.
+- **Lowest aircraft heard**, a colour of the **Land**: how low an aircraft was still heard over
+  each place, in metres above the ground there.
 
 Drag to turn, use the wheel or **+ / −** to zoom, and the arrow keys when the
 picture has the focus. Drag with the right button, with Shift held down or with two
@@ -45,7 +56,8 @@ the antenna** stands at the antenna and looks around, true to scale: what is
 above the skyline is in direct sight. **Heights** stretches the vertical, since 12 km of
 height is nothing next to 400 km of distance. **Every direction** holds all
 numbers in a table. **Period**, **Traffic**, **Radio** and **Antenna setup**
-choose what counts. The two buttons under the zoom show the picture on the
+choose what counts. Every scale carries its unit, in kilometres and metres or in
+miles and feet, as the [dashboard's switch](dashboard.md#kilometres-or-miles) says. The two buttons under the zoom show the picture on the
 full screen and save it as a PNG file. The file names no position, but a
 street map under it does show the place: switch it off first if that matters.
 
@@ -140,6 +152,46 @@ transmit power by several dB, which is why the limit is 10 dB. Two receivers
 can prove one, by the arrival time
 ([tdoa.md](tdoa.md#prove-a-reflection)).
 
+## How often, what is missed, and why
+
+The furthest reception is one lucky aircraft. How good an antenna is shows in how
+many of the aircraft that fly past are heard. The box counts that by itself: an
+airliner that was heard at 10 km height, is silent for four minutes and is heard
+again flew on in between. Every such minute counts as missed, every minute with a
+position as heard.
+
+![Share of aircraft heard by distance, the reasons for the missed ones, and what 3, 6 and 10 dB more signal would bring](img/reception-3d-missed.png)
+
+| Why it was missed | What it means |
+| --- | --- |
+| behind the terrain | A hill or the curve of the Earth is in the way. Only a higher or another place helps |
+| weak side of the antenna | Its good directions hear aircraft at this distance, this one does not: look for a wall, a mast or a roof |
+| overhead | Steeper than 45°, where an upright antenna hears least |
+| too far away | Further than this antenna hears half of them, in every direction |
+| usually heard there | Nothing in the way: weak transmitters, aircraft that turn their antenna away, two messages at once, interference |
+
+**What more signal would bring** says how far half of the airliners would be heard
+with 3, 6 or 10 dB more, and in how many directions the terrain ends the reach before
+that. When the numbers hardly rise, no amplifier helps, only another place. For
+scale, at 1090 MHz:
+
+- 10 m of RG-58 cable lose 5 to 8 dB, after the data sheets of Belden
+  [8240](https://www.tme.eu/Document/a23947d648c26b89571748cbca95b20d/8240.pdf) and
+  [8259](https://www.tme.eu/Document/bb6573b142b7387ea2a6004c64d8ec45/8259.pdf).
+- 10 m of LMR-400 lose some 1.4 dB
+  ([data sheet](https://www.qsl.net/o/ok1mkq/technika/draty_koaxy/koaxy/tms/lmr400.pdf)).
+- An amplifier makes up only for what comes after it, so it belongs at the antenna.
+
+The cut through one direction has the same two limits as thick lines, and a ring for
+each missed aircraft.
+
+It takes 120 minutes of aircraft from 10 of them before it says anything. What
+it cannot know are aircraft that were never heard at all, so the true share is lower,
+most of all far out. In one hour at a real antenna it counted 92 % heard up to 20 km where
+[adsb.fi](adsb.md#what-the-antenna-misses) had 78 %, 67 % against 55 % up to 50 km, and
+19 % against 12 % up to 100 km. Use it to compare directions, heights and antennas, and the
+online comparison for the plain share.
+
 ## Cut through one direction
 
 Click a direction in the compass chart, or in **Every direction**. The land is
@@ -218,8 +270,9 @@ who minds.
 
 **File for Google Earth**, under the picture, is the same map as a KML file:
 the covered space in each direction, the received points at their true height
-in folders per path, and the lines behind which the terrain hides aircraft
-(switched off at first). It follows the period, traffic, radio and setup chosen
+in folders per path, the lines behind which the terrain hides aircraft, and the
+spaces where aircraft are heard half of the time and 9 times of 10 (the last three
+switched off at first). It follows the period, traffic, radio and setup chosen
 in the panel. Other globe and map programs that read KML can open it too.
 
 The file holds the **exact position of the antenna**. sdrbox makes it only on
@@ -248,6 +301,7 @@ is part of the box's health checks as `antenna`, a WARN, so
 - The [message store](../sdrbox/README.md#message-store) and a station whose
   decodes carry positions: aircraft, ships, APRS, radiosondes, or sensors
   with a GPS.
+  [What counts as a position](#what-counts-as-a-position) lists more.
 - [Terrain tiles](#get-the-terrain) for hills, relief and paths. Without them only
   the Earth's curve counts, and the path of senders on the ground stays unknown.
 - Each antenna's type, height and heading, answered once in the antenna
@@ -260,7 +314,7 @@ not empty on a box that already ran.
 ## Command line
 
 ```text
-sdrbox reception                  reach and advice, per band and radio
+sdrbox reception                  reach, advice, the share heard and why the rest is missed
 sdrbox reception --days 0 --json  everything kept, as the panel gets it
 sdrbox reception --height 15      what a mast of 15 m would bring here
 sdrbox reception --height 15 --at 46.6,7.1     the same at another place
@@ -312,10 +366,46 @@ grid) is right to a few metres. No weather service is asked. The panel says
 how large today's correction is.
 
 A direction counts from two different senders on, so one wrong position does
-not stretch the map. Positions that did not come from their sender by radio
-are left out: TIS-B, ADS-R, ADS-C and MLAT aircraft, APRS objects and
-packets that came through a digipeater, and repeated AIS messages. Replayed
-recordings and radios on edge nodes are left out as well.
+not stretch the map.
+
+### What counts as a position
+
+Many decodes say where their sender is. Some do not, and the box knows it all the same:
+
+- **APRS through a digipeater** counts at the digipeater, since that is what the antenna
+  heard. Its place comes from its own beacon of the last 24 hours.
+- **APRS without a position** (messages, telemetry, status) counts where the same station
+  was up to 30 minutes before.
+- **ACARS** texts count where the same aircraft was by its ADS-B position up to two
+  minutes before, moved on with its speed. That shows the reach on the air band.
+- **Aircraft on the ground** are a kind of traffic of their own, **On the ground at
+  airports**: they show whether the antenna sees the runway, and would spoil the numbers
+  of the sky.
+
+With the box's own decoder aircraft also need fewer messages for a place
+([windows.md](windows.md#aircraft)).
+
+Positions that did not come from their sender by radio are left out: TIS-B, ADS-R, ADS-C
+and MLAT aircraft, APRS objects and packets that a gateway passed on, and repeated
+AIS messages. Replayed recordings and radios on edge nodes are left out as well.
+
+### How often an aircraft is heard
+
+An aircraft counts as there between two receptions up to 15 minutes apart when the way
+between them fits its speed, so not when it turned or landed. Above 3000 m it is
+carried on for three minutes after its last reception, and back for three before its
+first, as long as the same radio heard another aircraft in that minute: a radio that was off misses
+nothing. Aircraft that send no speed are counted neither as heard nor as missed. The
+minutes go into the same cells as the receptions.
+
+From them follows, for every 10° of direction and eight bands of elevation, the
+distance at which half of the aircraft are heard: a logistic curve over the distance in dB,
+in which a direction with few aircraft leans on its neighbours. How often counts and not how
+loud, because near the limit of a receiver the reported level hardly changes with the distance. On
+made-up antennas the limits came out right to 1 to 2 dB. The Delft University of Technology models
+the [reception probability of
+ADS-B](https://journals.open.tudelft.nl/joas/article/download/7895/6437?inline=1) in a
+similar way from the data of the OpenSky network.
 
 The picture is WebGL without a library, so it works offline. Without WebGL
 the compass, the helper and the table still work.
@@ -346,6 +436,13 @@ the compass, the helper and the table still work.
   aircraft and ships open the USB radio themselves, so they run on the node
   anyway.
 - Short wave is not covered: positions over 800 km away are dropped.
+- The share heard, the reasons and what more signal would bring were checked against
+  made-up antennas and one hour of a real one, which stood partly hidden near an airport.
+  No antenna or cable has been changed yet to see whether the promised gain comes
+  ([#464](https://github.com/fantuznet/SDR-revival/issues/464)).
+- An aircraft that is missed because two messages came at once looks like one that is
+  usually heard there. Above busy airspace that share grows. Ideas for telling them apart,
+  and for more pictures, are in [#465](https://github.com/fantuznet/SDR-revival/issues/465).
 - Checked with made-up receptions and stored decodes in tests. On a real box
   the map read the stored messages, and another height took four seconds and
   the best places nearby six (2026-12-26). An antenna that was really moved
@@ -358,7 +455,9 @@ draws the furthest aircraft per direction and height band from tar1090 data,
 and [adsb-3d](https://github.com/hook-365/adsb-3d) shows live traffic in 3D.
 tar1090 can overlay a horizon computed by HeyWhatsThat for some heights, and
 [ADS-B Heatmaps](https://github.com/AD-Wright/ADS-B_heatmaps) plots signal
-strength by angle, distance and altitude. For the land,
+strength by angle, distance and altitude.
+[adsbcompare](https://github.com/ogadsb/adsbcompare) compares two receivers that run side by
+side. For the land,
 [SPLAT!](https://www.qsl.net/k/kd2bd/splat.html) and the [Meshtastic Site
 Planner](https://github.com/meshtastic/meshtastic-site-planner) built on it draw
 coverage maps with the full Longley-Rice model, one frequency per run; use them
@@ -371,6 +470,7 @@ setups, the planner and the advice, without an outside service.
 | Request | What |
 | --- | --- |
 | `GET /api/reception?days=30&kind=&device=&setup=&survey=` | points, directions, sky pattern, helper, change. `days=0`: everything kept |
+| `GET /api/reception/space?days=30&kind=&device=&setup=` | aircraft heard and missed: by distance, reason and direction, the distance at which half and 9 of 10 are heard at 13 heights, the gain pattern, and what 3, 6 and 10 dB more would bring |
 | `GET /api/reception/site` | terrain relief within 50 km, and per antenna height how high above the ground something has to be to be in direct sight. `fresh=true`: look for new tiles first |
 | `GET /api/reception/land?height=&other=10&relief=true` | the land up to 200 km around for an antenna `height` metres up and a station `other` metres above the ground: heights, ridges, scatter angle and echoes per place, packed as base64 (`sdrdsp/propagation/land.py` says how). `relief=false`: without the heights |
 | `GET /api/reception/path?lat=&lon=&alt=&kind=&device=` | one place: terrain cut, ridges, ways and their loss, reflecting slopes. For a station on the ground `agl=` (its antenna in metres) in place of `alt=`, `freq=` in Hz, and `bands=` for the loss on up to 12 frequencies |
