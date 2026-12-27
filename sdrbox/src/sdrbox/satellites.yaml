@@ -8,6 +8,7 @@
 #   https://www.amsat.org and https://www.ariss.org.
 # modes: sstv, afsk (1200 baud packets, APRS), fsk (G3RUH packets, `baud`, else 9600, and
 #   `deviation`, else a quarter of it), cw (Morse), gr (only gr-satellites reads it).
+#   All that may come on the channel: many send their name in Morse beside the packets.
 # amsat: the name in AMSAT's reports, https://status.amsat.org, up to the "_[".
 # from, until: a transmitter that is on during an event only (UTC).
 # To add or leave out satellites use the stations file, not this file:
@@ -33,7 +34,7 @@ satellites:
     amsat: RS40S
     heard: [822, 845]
     downlinks:
-      - {freq: 437.625M, modes: [sstv], note: "Robot 36, a picture every 200 s; telemetry in USP between them"}
+      - {freq: 437.625M, modes: [sstv, cw], note: "Robot 36, a picture every 200 s; telemetry in USP between them"}
   - name: HC1PX
     norad: 67279
     also: [GALAPAGOS-UTE-SWSU]
@@ -95,17 +96,17 @@ satellites:
     also: [TITA]
     heard: [105, 279]
     downlinks: [{freq: 437.445M, modes: [afsk, fsk]}]
-  - {name: KOSEN-1, norad: 49402, heard: [271, 285], downlinks: [{freq: 435.525M, modes: [afsk]}]}
-  - {name: ORIGAMISAT-2, norad: 68795, heard: [243, 259], downlinks: [{freq: 437.505M, modes: [afsk]}]}
+  - {name: KOSEN-1, norad: 49402, heard: [271, 285], downlinks: [{freq: 435.525M, modes: [afsk, cw]}]}
+  - {name: ORIGAMISAT-2, norad: 68795, heard: [243, 259], downlinks: [{freq: 437.505M, modes: [afsk, cw]}]}
   # -- packets at 9600 baud --------------------------------------------------------
   - name: LASARSAT
     norad: 62391
     heard: [1113, 1134]
     downlinks: [{freq: 436.925M, modes: [fsk, cw]}]
   - {name: CUBEBEL-2, norad: 57175, heard: [1314, 1335], downlinks: [{freq: 436.99M, modes: [fsk]}]}
-  - {name: GRBBETA, norad: 60237, heard: [1057, 1152], downlinks: [{freq: 436.785M, modes: [fsk]}]}
-  - {name: KOSTKA, norad: 69935, heard: [740, 769], downlinks: [{freq: 436.87M, modes: [fsk]}]}
-  - {name: MARINA, norad: 69920, heard: [631, 654], downlinks: [{freq: 436.68M, modes: [fsk]}]}
+  - {name: GRBBETA, norad: 60237, heard: [1057, 1152], downlinks: [{freq: 436.785M, modes: [fsk, cw]}]}
+  - {name: KOSTKA, norad: 69935, heard: [740, 769], downlinks: [{freq: 436.87M, modes: [fsk, cw]}]}
+  - {name: MARINA, norad: 69920, heard: [631, 654], downlinks: [{freq: 436.68M, modes: [fsk, cw]}]}
   - {name: UWE-4, norad: 43880, heard: [731, 740], downlinks: [{freq: 435.6M, modes: [fsk], deviation: 5400}]}
   - {name: CROCUBE, norad: 62394, heard: [529, 604], downlinks: [{freq: 436.775M, modes: [fsk, cw]}]}
   # -- Morse beacons -----------------------------------------------------------------
