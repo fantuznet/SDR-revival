@@ -228,6 +228,21 @@ GOALS: tuple[Goal, ...] = (
                 doc="calibration.md#measure-and-save-in-the-dashboard",
             ),
             Step(
+                "leak",
+                "See that the clock does not disturb the antenna",
+                "In Station check-up choose a radio that does not run from the clock, and the "
+                "frequency that you listen on. Press “Check”. After a change, such as another "
+                "supply for the clock or shorter cables, check again.",
+                "It finds no sign of a 10 MHz reference at its multiples. If it finds one, it says "
+                "what helps.",
+                "system",
+                "p-station-check-up",
+                "checkup",
+                needs="An antenna on that radio",
+                check=see.disturbed,
+                doc="checkup.md#does-a-reference-clock-leak",
+            ),
+            Step(
                 "follow",
                 "Follow it over days",
                 "Measure the same radio again on other days, warm and cold.",
@@ -319,7 +334,8 @@ GOALS: tuple[Goal, ...] = (
                 "Move it and compare",
                 "First ask “Try another height or place” what a change would bring. Then move the "
                 "antenna, open “I moved or changed the antenna” and press “Start a new setup now”.",
-                "After some traffic the map says which directions gained.",
+                "After some traffic the map says which directions gained. “Antenna meter” in the map's "
+                "layer “Missed aircraft (online data)” counts the dB while you move it.",
                 "spectrum",
                 "p-3d-reception-map",
                 "reception",
@@ -643,6 +659,19 @@ GOALS: tuple[Goal, ...] = (
                 check=see.scheduled,
                 makes=True,
                 doc="maintenance.md#schedules-on-a-box-left-alone",
+            ),
+            Step(
+                "plan",
+                "See who gets which radio",
+                "Who gets which radio shows a line per radio: who has it now, and what is planned. "
+                "Do you need one for yourself? Press “Book” beside it, and its station comes back "
+                "afterwards.",
+                "Every planned run stands on its radio's line. A warning says beforehand which run "
+                "would be left out, and why.",
+                "home",
+                "p-who-gets-which-radio",
+                "radioplan",
+                doc="radio-plan.md#what-the-panel-shows",
             ),
             Step(
                 "recover",
