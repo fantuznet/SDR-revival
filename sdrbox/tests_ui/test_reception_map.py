@@ -558,3 +558,33 @@ def test_a_part_in_a_file_of_its_own(page):
     expect(page.locator("#r3-legend")).not_to_contain_text("an even antenna")
     page.evaluate("testPart().hide(false); testPart().quiet(true)")
     expect(page.locator("#r3-legend")).to_contain_text("an even antenna")
+
+
+def test_a_weather_balloon_from_the_ground_to_its_burst(page):
+    """reachballoon.js: the share of its signal by elevation, and one flight in the picture."""
+    faults = []
+    page.on("pageerror", lambda e: faults.append(str(e)))
+    opened(page)
+    page.locator("#r3-balloons > summary").click()
+    words = page.locator("#r3-balloon-words")
+    expect(words).to_contain_text(re.compile(r"this antenna hears 400 MHz surely: 9\d(\.\d)? %"))
+    expect(words).to_contain_text("Overhead it loses them")
+    expect(page.locator("#r3-balloon-shares")).to_have_attribute(
+        "aria-label", re.compile(r"Surely heard from \d+ to \d+ degrees")
+    )
+    flights = page.locator("#r3-balloon-list > div [data-balloon]")
+    expect(flights).to_have_count(6)
+    # The newest one is drawn, with its height over the time.
+    bar, one = page.locator("#r3-balloon-bar"), page.locator("#r3-balloon-one")
+    expect(bar).to_contain_text("RS1312")
+    expect(page.locator("#r3-legend")).to_contain_text("balloon heard")
+    expect(page.locator("#r3-balloon-profile")).to_contain_text(re.compile(r"burst [23]\d,\d{3} m"))
+    flights.nth(2).click()
+    expect(one).to_contain_text("RS1212")
+    expect(bar).to_contain_text("RS1212")
+    expect(flights.nth(2)).to_have_attribute("aria-pressed", "true")
+    page.click("#r3-balloon-hide")
+    expect(bar).to_be_hidden()
+    expect(page.locator("#r3-legend")).not_to_contain_text("balloon heard")
+    expect(page.locator("#r3-err")).to_be_hidden()
+    assert faults == []

@@ -32,6 +32,8 @@ class Demo:
         self.rng = random.Random(seed)
         # Every minute of every aircraft: (setup, aircraft, time, reception, heard)
         self.minutes: dict[tuple[int, str], list[tuple[float, dict, bool]]] = {}
+        # (serial number, start, direction, drift) of each balloon, for reachballoon.py
+        self.balloons: list[tuple[str, float, float, float]] = []
 
     @staticmethod
     def pattern(setup: int, az: float, deg: float) -> float:
@@ -117,6 +119,7 @@ class Demo:
             for hour in (0, 12):
                 t0 = first + day * 86400 + hour * 3600
                 az, km, drift = 231 + rng.uniform(-3, 3), 38.0, rng.uniform(0.2, 1.1)
+                self.balloons.append((f"RS{day:02d}{hour:02d}", t0, az, drift))
                 for minute in range(0, 95, 3):
                     alt = 600 + minute * 310
                     az2 = az - drift * minute * 0.8
