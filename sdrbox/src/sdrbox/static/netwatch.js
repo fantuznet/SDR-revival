@@ -35,7 +35,9 @@
       <h3>Networks <span class="sub" id="nw-count"></span></h3>
       <div class="row small" style="margin:0 0 6px">
         <select id="nw-hours" aria-label="How far back" style="flex:none"><option value="1">last hour</option><option value="24" selected>last day</option><option value="168">last 7 days</option></select>
+        <select id="nw-box" aria-label="Heard by which box" style="flex:none;min-width:7em" hidden></select>
       </div>
+      <div class="muted small" id="nw-from" style="margin:0 0 6px" hidden></div>
       <div class="empty" id="nw-empty"></div>
       <div id="nw-nets"></div>
       <h3>Over days <span class="sub">how full each cell or site was, by the hour, for up to a year</span></h3>
@@ -340,11 +342,28 @@
     return part;
   }
 
+  // Paired boxes whose messages are kept here (the Fleet page): their radios beside ours.
+  function boxChoice(res) {
+    const pick = $("box"), names = res.boxes, had = [...pick.options].slice(2).map((o) => o.value);
+    if (names.join() !== had.join()) {
+      const before = pick.value;
+      pick.replaceChildren(...[["", "This box"], ["*", "All boxes"], ...names.map((n) => [n, n])].map(([value, text]) => new Option(text, value)));
+      pick.value = before === "*" || names.includes(before) ? before : "";
+    }
+    pick.hidden = !names.length;
+    const lost = res.without_details, text = [];
+    if (res.box) text.push(res.box === "*" ? "The name of the box stands before its radio." : `What ${res.box} heard.`, "The radios above are planned from what this box heard.");
+    if (lost) text.push(`${lost} result${lost === 1 ? "" : "s"} came without details, too long to hand over, so something may be missing here. From version 0.25.0 on a box hands over four times as much.`);
+    $("from").textContent = text.join(" ");
+    $("from").hidden = !text.length;
+  }
+
   function drawNetworks(res) {
+    boxChoice(res);
     const all = res.networks.length + res.others.length;
     $("count").textContent = res.networks.length ? `${res.networks.length} heard or announced${res.capped ? ", not everything is shown" : ""}` : "";
     $("empty").textContent = !res.store ? "The message store is off (--no-store): results are not kept."
-      : all ? "" : res.watch ? "Nothing found yet. The radios are searching." : "Nothing heard in this period. Pick radios and bands and start watching.";
+      : all ? "" : res.box ? "Nothing heard in this period." : res.watch ? "Nothing found yet. The radios are searching." : "Nothing heard in this period. Pick radios and bands and start watching.";
     $("empty").hidden = !$("empty").textContent;
     const parts = res.networks.map(network);
     if (res.others.length) {
@@ -506,11 +525,29 @@
 
   // -- load and act -------------------------------------------------------------------------
 
+  const asked = () => new URLSearchParams({hours: $("hours").value, ...($("box").value ? {box: $("box").value} : {})}).toString();
+
+  // The box has left the fleet, or what it sent cannot be read: say so, and show our own.
+  async function refused(r) {
+    const why = (await r.json().catch(() => ({}))).detail || `error ${r.status}`;
+    $("box").value = "";
+    $("err").textContent = `${why[0].toUpperCase()}${why.slice(1)}. Shown is what this box heard.`;
+    $("err").hidden = false;
+    await load();
+  }
+
   async function load() {
     last = Date.now();
-    const r = await api("/api/netwatch?" + new URLSearchParams({hours: $("hours").value}));
-    if (!r.ok) return;
-    state = await r.json();
+    const ask = asked(), r = await api("/api/netwatch?" + ask);
+    if (ask !== asked()) return;  // another choice meanwhile: its answer is on the way
+    if (!r.ok) {
+      if ($("box").value) await refused(r);
+      return;
+    }
+    const res = await r.json();
+    if (ask !== asked()) return;
+    state = res;
+    $("nets").removeAttribute("aria-busy");
     $("notes").textContent = state.notes.join(" ");
     choices(state);
     controls();
@@ -553,7 +590,13 @@
     if (await act("stop", "Stopping", "stop")) { preview = null; touched = chosen.radios.length > 0; }
     await load();
   };
-  $("hours").onchange = load;
+  // The first look at another box reads its whole day, which takes a small computer some seconds.
+  $("hours").onchange = $("box").onchange = () => {
+    $("nets").setAttribute("aria-busy", "true");
+    $("count").textContent = "reading…";
+    $("err").hidden = true;
+    return load();
+  };
   $("days").onchange = loadPast;
   $("follow").onchange = () => { touched = true; };
   sdrboxResized(() => { if ($("past").clientWidth !== pastWidth) drawPast(); }).observe($("past"));

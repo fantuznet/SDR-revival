@@ -154,6 +154,22 @@ For each network:
 
 Channels that name no network are listed on their own.
 
+### What another box heard
+
+When this box [keeps the messages of a paired one](fleet.md#one-message-log), the networks
+have a choice of box beside the period: this one, another, or **All boxes** together. A
+network or a channel that several boxes hear is one row then, and the name of a box stands
+before its radio (`attic airspy 24 dB`). So a box with a small antenna shows what the one
+in the attic adds. At the command line: `sdrbox netwatch show --box attic` or
+`--all-boxes`, and the same for `summary`.
+
+It is for looking only: which radio listens where is always planned from what this box
+heard. The [history](#history-over-days) and the TETRA and DMR panels stay with this box too.
+
+The first look at another box reads its whole period: 13,000 results of two days took a fast
+laptop 4 seconds. A box up to version 0.24.0 hands over no more than 8 kB of a result. Busy TETRA
+slices are longer, so the panel says how many came without details.
+
 ### DMR channel numbers
 
 A Tier III control channel names channels by number: "go to 206". The frequency
@@ -297,7 +313,7 @@ be missing ([monitoring.md](monitoring.md#lost-samples)).
 
 | Request | Result |
 | --- | --- |
-| `GET /api/netwatch?hours=24` | networks, radios, bands and the running watch |
+| `GET /api/netwatch?hours=24` | networks, radios, bands and the running watch. With `box=attic` or `box=*` the networks as [another box](#what-another-box-heard), or all, heard them; `boxes` lists the names |
 | `GET /api/netwatch/history?days=7` | load and presence per site over time, 1 to 400 days |
 | `POST /api/netwatch/plan` with `{"radios": ["nesdr", "hackrf"], "bands": ["tetra-420"], "dwell": 10, "follow": true}` | what each radio would do; starts nothing |
 | `POST /api/netwatch/start`, same body | starts, or changes the running watch; empty lists mean the `netwatch:` section |
@@ -351,6 +367,12 @@ Bad input gets a 422, a start while the box transmits a 409.
 * DMR channel numbers, 100 minutes in the same evening: the network with now six sites sends
   no plan, but [call timing](#dmr-channel-numbers) gave 10 of its 12 numbers a frequency. No
   number was contradicted. None could be compared with a source that is certain.
+
+* Two boxes in one place on 27 December, a Windows laptop with a small antenna for an hour and
+  the Debian one for two days, put together from the messages of both: every network and every
+  channel heard was there once. For TETRA their frequencies were a few hertz apart in the
+  middle and 382 Hz at most. For DMR it was up to 723 Hz, because the laptop's version did not
+  yet [correct its stick](#radios-agree-on-a-frequency) there.
 
 TETRAPOL ran for an hour on one radio:
 [tetrapol.md](tetrapol.md#how-far-it-is-proven).

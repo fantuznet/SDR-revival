@@ -243,6 +243,12 @@ cut one: [docs/releasing.md](docs/releasing.md).
   [#464](https://github.com/fantuznet/SDR-revival/issues/464).
 - **Networks across radios: which bands are worth a radio.** Beside each band stands how many
   channels were heard there in the period shown.
+- **Networks across radios: also what a paired box heard.** When this box keeps the messages of
+  another one, the panel has a choice of box: this one, another, or all together, with each
+  network and each channel once and the name of the box before its radio. At the command line
+  `sdrbox netwatch show --box attic` or `--all-boxes`. The radios are still planned from what
+  this box heard ([docs/network-watch.md](docs/network-watch.md#what-another-box-heard),
+  [#470](https://github.com/fantuznet/SDR-revival/issues/470)).
 
 ### Changed
 

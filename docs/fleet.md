@@ -181,7 +181,8 @@ describes what *this* box receives leaves them out:
 | --- | --- |
 | Message log, search, CSV, `sdrbox messages` | yes, with the name of the box. The API gives them only when `box=` asks for them |
 | [3D reception map](reception-3d.md), antenna survey | no: they show this box's antennas |
-| [Tracks](tracks.md), fox hunt, sensors, pagers, callsigns, GPS watch, TETRA, DMR and network watch, touch screen | no |
+| [Networks across radios](network-watch.md#what-another-box-heard) | only when asked for, for looking: the choice of box in the panel, `sdrbox netwatch show --box attic`, `box=` in the API. Never for the plan of this box's radios |
+| [Tracks](tracks.md), fox hunt, sensors, pagers, callsigns, GPS watch, TETRA and DMR panels, touch screen | no |
 | Decodes per hour, counts per station and kind, metrics | no. `sdrbox messages stats` lists the other boxes apart |
 | [Map](traffic-map.md) | not from the log. It has [places of its own](#other-boxes-on-the-map) for the last hour |
 | [Rules and alerts](maintenance.md#rules-react-to-what-the-box-hears), live feed | no: a week of old messages after an absence would set them all off. Give the other box its own rules |

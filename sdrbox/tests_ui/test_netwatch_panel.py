@@ -102,6 +102,55 @@ def test_several_radios_share_the_networks(page, server):  # noqa: F811
     fits(page)
 
 
+def test_what_a_paired_box_heard(page, server):  # noqa: F811
+    """The attic's radio hears a cell that ours do not, and one that both hear."""
+    _heard_before(server["data"].parent)
+    store, now = Store(server["data"].parent / "messages.db"), time.time()
+    bare = {"left_out": "10002 bytes, too long to hand over"}
+    far = {**netdemo.CARRIERS[0], "frequency_hz": 422_012_500, "cell_hz": 422_012_500}
+    cells = [{**netdemo.CARRIERS[0], "level_db": 24.0}, {**far, "level_db": 8.0, "neighbours": []}]
+    line = {"event": "invent", "name": "tetra", "freq": 420.9e6, "rate": 2.4e6}
+    rows = [
+        {"time": now - 30 + k, "station": "netwatch@airspy", "kind": "other", "ident": None,
+         "label": None, "data": data}
+        for k, data in enumerate(({**line, "result": {"carriers": cells}}, bare))
+    ]  # fmt: skip
+    store.add_from_box("attic", rows, "its log", 2, now)
+    store.close()
+    log_in(page)
+    go(page, "decode")
+    show(page, "#nw-card")
+    pick, nets, said = page.locator("#nw-box"), page.locator("#nw-nets"), page.locator("#nw-from")
+    expect(nets).to_contain_text("420.11250")
+    expect(pick).to_have_value("")  # what this box heard, unless asked
+    expect(nets).not_to_contain_text("attic")
+    expect(said).to_be_hidden()
+    expect(pick.locator("option", has_text="attic")).to_have_count(1)
+
+    pick.select_option("attic")
+    expect(nets).to_contain_text("422.01250")
+    expect(nets).not_to_contain_text("hackrf")
+    expect(said).to_contain_text("What attic heard.")
+    expect(said).to_contain_text("1 result came without details")
+    pick.select_option("All boxes")
+    both = nets.locator("tr", has_text="420.11250").filter(has_text="control")
+    expect(both.last).to_contain_text(re.compile(r"attic airspy 24 dB.*(nesdr|hackrf) \d+ dB"))
+    expect(nets.get_by_text("TETRA 901-9999", exact=True)).to_have_count(1)
+    expect(page.locator("#nw-radios")).not_to_contain_text(
+        "attic"
+    )  # its radios are not ours to start
+    page.set_viewport_size({"width": 390, "height": 840})
+    fits(page)
+
+    # The box leaves while its networks are shown (a 404, which the browser would log as an error).
+    page.route("**/api/netwatch?*box=*", lambda r: r.fulfill(
+        status=422, json={"detail": "no messages of a box named attic are kept here"}))  # fmt: skip
+    pick.select_option("attic")
+    expect(page.locator("#nw-err")).to_contain_text("No messages of a box named attic")
+    expect(pick).to_have_value("")
+    expect(nets).to_contain_text("hackrf")
+
+
 def test_networks_over_days(page, server):  # noqa: F811
     """The demo has a month and a half of made-up load."""
     log_in(page)
