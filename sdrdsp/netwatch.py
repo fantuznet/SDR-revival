@@ -443,8 +443,10 @@ class RadioError:
         slice itself: the steps of a tuner differ by up to 0.3 ppm from slice to slice."""
         if system == "dmr":
             at = [c["frequency_hz"] for c in result["channels"] if c["system"]]
-        else:  # TETRAPOL radios send too, and only the base stations are exact
-            at = [c["frequency_hz"] for c in result["carriers"] if not c.get("direction")]
+        else:  # TETRAPOL radios send too, and only the base stations are exact. One that only
+            # repeats a frame nobody can read may be another system, on steps of its own.
+            read = (c for c in result["carriers"] if not c.get("repeats"))
+            at = [c["frequency_hz"] for c in read if not c.get("direction")]
         step = GRID_HZ[system]
         off = [(hz - round(hz / step) * step) / hz * 1e6 for hz in at]
         if not off:

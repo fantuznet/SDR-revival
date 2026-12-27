@@ -320,6 +320,10 @@ def test_tetrapol_carriers_tell_it_as_well():
     other = {"carriers": [{"frequency_hz": 392_012_500 + k * 12_500} for k in (0, 1, 3, 5)]}
     e.learn_grid("tetrapol", other)
     assert e.ppm in (None, 0.0)
+    # Nor do carriers that nobody can read: they may be another system.
+    e = RadioError(lambda: 0.0)
+    unread = [{"frequency_hz": round(hz * (1 + 2e-6)), "repeats": True} for hz in places]
+    assert e.learn_grid("tetrapol", {"carriers": unread}) is None and e.ppm is None
 
 
 def test_the_slice_itself_knows_its_error_best():
