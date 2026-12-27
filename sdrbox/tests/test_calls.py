@@ -279,6 +279,33 @@ def test_a_call_past_its_time_is_not_played(box):
         assert r.status_code == 404 and r.json()["detail"] == "no such call"
 
 
+def test_the_list_is_read_again_when_something_in_it_ends(box, monkeypatch):
+    """A call, or test mode, may end within the seconds for which the list is remembered."""
+    now, asked = [1000.0], []
+    clock = SimpleNamespace(time=lambda: now[0], monotonic=lambda: now[0], strftime=time.strftime)
+    monkeypatch.setattr(calls, "time", clock)
+    keep = [{**callsdemo.call(row, 0), "until": until} for row, until in
+            zip(callsdemo.CALLS, (1001.0, 1e9), strict=False)]  # fmt: skip
+    test = {"kind": "test", "who": "HB9XYZ", "reason": "test", "channels": [], "until": 1003.0}
+
+    def ask(argv, *_):
+        asked.append(now[0])
+        left = [c for c in keep if c["until"] > now[0]]
+        allowed = {"permanent": None, "test": test if test["until"] > now[0] else None}
+        return {"total": len(left), "bytes": 1, "calls": left, "allowed": allowed}
+
+    monkeypatch.setattr(box.ext, "ask", ask)
+    seen = []
+    for now[0] in (1000.0, 1000.9, 1001.0, 1002.9, 1003.0, 1012.9, 1013.0):
+        got = box.get("/api/calls").json()
+        seen.append((now[0], len(got["calls"]), bool(got["allowed"]["test"])))
+    assert seen == [
+        (1000.0, 2, True), (1000.9, 2, True), (1001.0, 1, True), (1002.9, 1, True),
+        (1003.0, 1, False), (1012.9, 1, False), (1013.0, 1, False),
+    ]  # fmt: skip
+    assert asked == [1000.0, 1001.0, 1003.0, 1013.0]  # in between, no program is started
+
+
 def test_calls_past_their_time_go_without_a_recorder_or_an_open_page(box, monkeypatch):
     past, fresh = _keep(box), _keep(box, name="120001-438.51250-2")
     path = _past(box, past)
