@@ -990,7 +990,7 @@ def demo_sky(ant: dict, start: float, seconds: float, seed: int = 11) -> list[di
         for i in range(11)
     ]
     for k in range(count):
-        sky = []
+        sky, levels = [], []
         for prn, (az, el, drift) in enumerate(sats, start=1):
             az2, el2 = (az + drift * k * 3) % 360, max(1.0, min(89.0, el + drift * k * 2))
             blocked = (az2 >= 300 or az2 < 60) and el2 < 40
@@ -1000,7 +1000,10 @@ def demo_sky(ant: dict, start: float, seconds: float, seed: int = 11) -> list[di
             sky.append(
                 {"prn": prn, "azimuth": round(az2, 1), "elevation": round(el2, 1), "heard": heard}
             )
-        out.append({"time": start + k * 90, "device": "demo", "sky": sky})
+            if heard:
+                cn0 = 34 + 0.16 * min(el2, 60) - (7 if blocked else 0) + 4 * drift
+                levels.append({"prn": prn, "cn0_dbhz": round(cn0, 1)})
+        out.append({"time": start + k * 90, "device": "demo", "sky": sky, "satellites": levels})
     return out
 
 

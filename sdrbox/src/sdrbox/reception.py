@@ -987,7 +987,20 @@ class Reception:
             self.note = "Decodes are not stored (sdrbox serve --no-store), so there is no history."
             return
         self.catch_up(home, pause=0.02)
+        self.parts_tick()
         self.note = None
+
+    def parts_tick(self) -> None:
+        """What the parts note about now; kept in the history like the rest."""
+        now, hist = self.clock(), self.history()
+
+        def tick(part: Any) -> None:
+            if type(part).tick is not reachparts.Part.tick:
+                part.tick(now)
+                hist.save(part.write)
+
+        with self._work:
+            self.parts.each(tick)
 
     def _loop(self) -> None:
         self._stop.wait(5.0)  # let the stations start first
@@ -1692,13 +1705,16 @@ class Reception:
 
     def _sky(self, since: float, setups: list[dict]) -> dict | None:
         """The GPS panel's snapshots since the antenna was last changed."""
-        since = max(since, setups[-1]["started"] if setups else 0.0)
+        entries = self._sky_entries(max(since, setups[-1]["started"] if setups else 0.0))
+        return sky_dots(entries)
+
+    def _sky_entries(self, since: float) -> list[dict]:
         if self.demo:
             ant = coverage.antenna({"type": "collinear", "height_m": 9})
-            return sky_dots(coverage.demo_sky(ant, self.clock() - 7200, 7200))
+            return coverage.demo_sky(ant, self.clock() - 7200, 7200)
         path = getattr(getattr(self.manager, "gps", None), "results", None)
         if path is None:
-            return None
+            return []
         from .gps import _result_tail
 
         entries = []
@@ -1711,7 +1727,7 @@ class Reception:
                     and (coverage._num(e.get("time")) or 0) >= since
                 ):
                     entries.append(e)
-        return sky_dots(entries)
+        return entries
 
     def _limits(self, got: dict) -> list[dict]:
         """How far the terrain lets aircraft at some heights be seen."""
@@ -1783,6 +1799,7 @@ def _tiles_note(site: dict) -> str | None:
 
 def make_extension(args, config, manager):
     from .extensions import Extension
+    from .trafficmap import log_paths
 
     class ReceptionPanel(Extension):
         name = "reception"
@@ -1792,12 +1809,21 @@ def make_extension(args, config, manager):
         def __init__(self):
             self.engine = Reception(manager)
             self.engine.rfmap_dir = getattr(args, "rfmap_dir", None)
+            self.bands = next(p for p in self.engine.parts if p.name == "bands")
+            self.bands.logs = log_paths(args)
 
         def attach(self, manager) -> None:
             manager.reception = self.engine
+            manager.subscribe("stopped", self._stopped)
             checks = getattr(manager, "health_checks", None)
             if checks is not None:
                 checks.append(self.engine.health)
+
+        def _stopped(self, station: str) -> None:
+            """The time of a job that ends between two looks at what is running."""
+            if self.engine.note is None and not self.engine.demo:
+                with contextlib.suppress(Exception):  # stopping it must not fail here
+                    self.bands.count(station, stopped=True)
 
         def start(self) -> None:
             self.engine.start()
