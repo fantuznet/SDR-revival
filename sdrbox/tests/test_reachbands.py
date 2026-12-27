@@ -3,12 +3,15 @@ and logs around a made-up place, counted by hand."""
 
 import itertools
 import json
+import sys
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from sdrbox.config import Station
+from sdrbox.invent import PanelError
 from sdrbox.reachbands import (
     RISE,
     SOURCES,
@@ -249,7 +252,7 @@ def test_the_panel_counts_a_station_that_stops(monkeypatch):
                               subscribe=lambda event, fn: heard.setdefault(event, fn))  # fmt: skip
     ext = reception.make_extension(SimpleNamespace(wspr_log="/x/w.txt"), None, manager)
     ext.attach(manager)
-    assert [str(p) for p in ext.bands.logs] == ["/x/w.txt", str(trafficmap.FT8_LOG)]
+    assert [Path(p) for p in ext.bands.logs] == [Path("/x/w.txt"), Path(trafficmap.FT8_LOG)]
     seen = []
     monkeypatch.setattr(ext.bands, "count", lambda name, **k: seen.append((name, k)))
     heard["stopped"]("adsb")
@@ -634,8 +637,38 @@ def demo():
     eng.close()
 
 
-def test_the_demo_shows_every_kind_of_answer(demo):
+def test_the_demo_without_the_program_that_does_the_sums(demo, monkeypatch):
+    """Everything else is told, and what is missing and why. It is asked again next time."""
+    monkeypatch.setenv("SDRBOX_SDRDSP_PYTHON", "no-such-python")
+    out = demo.get("/api/reception/bands?days=30").json()
+    assert "no-such-python not found" in out["without"]
+    heard = {s["id"] for r in out["rows"] for s in r["sources"] if s["n"]}
+    assert {"aircraft", "gps", "aprs", "sonde"} <= heard and not {"fm", "dmr"} & heard
+    assert not {"fm", "dmr", "tetra", "digi", "base"} & set(idle(out))
+    text = list(reachbands.lines(out))
+    assert any("are not judged this time: no-such-python not found" in line for line in text)
+
+
+def test_the_list_without_the_senders_that_never_move():
+    free = Panel([listed("One", 98.1e6)])
+
+    def busy(args, timeout=0):
+        if args[0] == "reception-fixed":
+            raise PanelError("too many experiments still running, try again in a moment")
+        return free(args, timeout)
+
+    eng = engine([(SEEN, JOB, scan("fm-stations", 98e6, [fm(98.1e6)]))], panel=busy)
+    out = told(eng)
+    assert "too many experiments" in out["without"] and "fm" not in idle(out)
+    eng.panel = free
+    out = told(eng)  # asked again, not remembered
+    assert out["without"] is None and source(out, "fm")["who"] == 1
+    eng.close()
+
+
+def test_the_demo_shows_every_kind_of_answer(demo, monkeypatch):
     pytest.importorskip("numpy")
+    monkeypatch.setenv("SDRBOX_SDRDSP_PYTHON", sys.executable)
     r = demo.get("/api/reception/bands?days=30")
     assert r.status_code == 200 and len(r.content) < 60_000
     out = r.json()

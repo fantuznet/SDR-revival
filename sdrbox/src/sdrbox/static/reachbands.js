@@ -99,6 +99,7 @@ window.sdrboxBands = {
       if (!d.rows.length) return `<div class="empty">Nothing yet for this antenna and time.</div>${nothing(d.idle)}`;
       return `<p style="margin:4px 0"><b>${count(heard.size, "kind")} of senders</b> on ${count(new Set(d.rows.filter((r) => r.sources.length).map((r) => r.band)).size, "band")}. Every band stands for itself: what an antenna does at 1090 MHz says nothing about 70 cm.</p>
         ${d.findings.length ? `<ul data-findings style="margin:4px 0 6px 18px;padding:0">${d.findings.map((f) => `<li data-kind="${f.kind}">${esc(units.words(f.text))}</li>`).join("")}</ul>` : ""}
+        ${d.without ? `<p class="muted" data-without style="margin:4px 0">FM transmitters, repeaters and coast stations are not judged this time: ${esc(d.without)}</p>` : ""}
         ${key(d, T)}<div style="columns:300px;column-gap:10px">${d.rows.map((r) => card(r, d, T)).join("")}</div>
         ${nothing(d.idle)}`;
     }

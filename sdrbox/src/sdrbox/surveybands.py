@@ -197,7 +197,7 @@ def _demo(manager: Any, run: dict, until: float) -> dict | None:
                 })  # fmt: skip
     return {
         "demo": True, "rise": made["rise"], "way_deg": made["way_deg"], "rows": rows,
-        "idle": [], "findings": reachbands.findings(rows),
+        "idle": [], "findings": reachbands.findings(rows), "without": made["without"],
     }  # fmt: skip
 
 

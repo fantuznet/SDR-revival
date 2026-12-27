@@ -664,6 +664,9 @@ in turn](antenna-survey.md#every-source-in-turn) in the antenna survey.
 
 Levels are those of each decoder and not calibrated: compare them within one band.
 
+What FM transmitters, repeaters and coast stations should sound like is worked out by
+`sdrdsp`. When that is busy or fails, the rest of the list stands and a line says what is missing and why.
+
 **What stays out.** Between 380 and 400 MHz the box counts how many cells it heard and how strong,
 and nothing else: no place, frequency or name. No single radio of a network is counted, nothing
 encrypted is opened, and this list asks no online service. The sources that could still be added are in

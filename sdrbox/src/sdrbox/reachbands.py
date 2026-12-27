@@ -34,6 +34,7 @@ from pathlib import Path
 from typing import Any, NamedTuple
 
 from . import coverage
+from .invent import PanelError
 from .reach3d import DEG, KM, LEVEL, LEVELS, TS, N, Place, sectors_of, who_bit, who_count
 from .reach3d import WHO as MASK
 from .reachparts import Decode, Part, day_of
@@ -51,6 +52,7 @@ SAME_DB = 1.5  # a change of the level below this is none
 SPREAD_DB = 6.0  # between the senders of one band: a change of direction, not of strength alone
 OVERHEAD = ("gps", "sat")  # heard over a wall that hides everything low
 HIGHER = 2.0  # times the frequency: a wall may stop this band and let the other pass
+WITHOUT = "FM transmitters, repeaters and coast stations are not judged this time"
 STEADY = 4  # senders heard before and after a change, to say something
 LIMIT_DB = -6.0  # a direction this much below the rest is weak
 QUIET_S = 1800.0  # of listening before a source counts as silent
@@ -524,8 +526,12 @@ class Bands(Part):
     def answer(self, days: int = 30, setup: int | None = None) -> dict:
         home, hist = self.engine._ready()
         fixed = next((p for p in self.engine.parts if p.name == "fixed"), None)
+        without = None  # why the senders that never move are not in it
         if fixed is not None and fixed._made:
-            fixed._fill_demo(hist)
+            try:
+                fixed._fill_demo(hist)
+            except PanelError as exc:
+                without = str(exc)
         setups = hist.setups()
         index, place, first = self.engine._period(home, setups, setup, days)
         since = max(setups[index]["started"] if index >= 0 else 0.0,
@@ -536,20 +542,26 @@ class Bands(Part):
             if index < 0:
                 return self._empty()
             book = Book(self, hist, setups[index], place, first or 0, since, until)
+            book.without = without
             book.fill(fixed, days)
             return {
                 "setup": setups[index]["id"], "days": days, "demo": self.engine.demo,
                 "rise": list(RISE), "way_deg": WAY_DEG,
                 "rows": book.rows(self._steady(hist, setups, index)), "idle": book.idle(),
+                "without": book.without,
             }  # fmt: skip
 
         lists = fixed._lists()[1] if fixed is not None and not self.engine.demo else None
         out = self.cached(hist, ("bands", days, setup, lists, self._stamp()), work)
+        if out["without"]:
+            with self._lock:  # the next one who asks may have more luck
+                self._kept.clear()
         return out | {"findings": findings(out["rows"])}
 
     def _empty(self) -> dict:
         return {"setup": None, "days": 0, "demo": self.engine.demo, "rise": list(RISE),
-                "way_deg": WAY_DEG, "rows": [], "idle": Book.nothing()}  # fmt: skip
+                "way_deg": WAY_DEG, "rows": [], "idle": Book.nothing(),
+                "without": None}  # fmt: skip
 
     def _stamp(self) -> Any:
         """Changes with the GPS results and the antenna answers, which are not in the
@@ -665,6 +677,7 @@ class Book:
         # (band, radio): seconds, times and gains, and the seconds of each source there
         self.on: dict[tuple[str, str], dict] = {}
         self.listened: dict[str, float] = defaultdict(float)
+        self.without: str | None = None  # why the senders that never move are missing
 
     def tally(self, source: str, hz: float, device: str) -> Tally | None:
         band = band_of(hz)
@@ -683,7 +696,10 @@ class Book:
         self._time()
         self._cells()
         if fixed is not None:
-            self._fixed(fixed)
+            try:
+                self._fixed(fixed)
+            except PanelError as exc:  # its sums were refused: the rest is worth showing
+                self.without = str(exc)
         self._cells_without_place()
         self._logs()
         self._gps()
@@ -946,8 +962,10 @@ class Book:
     def idle(self) -> list[dict]:
         """The sources that brought nothing: nobody listened, for too short, or although
         somebody did."""
-        heard = {t.source for by in self.tallies.values() for t in by.values() if t.n}
-        out = self.nothing([k for k in SOURCES if k not in heard])
+        told = {t.source for by in self.tallies.values() for t in by.values() if t.n}
+        if self.without:  # whether those were heard is not known
+            told |= set(OF_FIXED.values())
+        out = self.nothing([k for k in SOURCES if k not in told])
         for s in out:
             # Digipeaters and base stations are on the channel of APRS and of the ships.
             same = {"digi": "aprs", "base": "ships"}.get(s["id"], s["id"])
@@ -1103,6 +1121,8 @@ def lines(d: dict) -> Iterator[str]:
             yield f"  {s['label']}: {', '.join(said)}"
     for f in d["findings"]:
         yield f"- {f['text']}"
+    if d.get("without"):
+        yield f"{WITHOUT}: {d['without']}"
     for state, words in (("silent", "Listened, and heard none"), ("never", "Nobody listened")):
         if left := [s["label"] for s in d["idle"] if s["state"] == state]:
             yield f"{words}: {', '.join(left)}"

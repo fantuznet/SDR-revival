@@ -4,6 +4,7 @@ and the result band by band (surveybands.py)."""
 import io
 import math
 import re
+import sys
 import time
 from itertools import pairwise
 from types import SimpleNamespace
@@ -375,7 +376,9 @@ def test_the_command_line_tells_the_bands_too(box):  # noqa: F811
     assert "Listened, and heard none" not in text  # five minutes are too short to say so
 
 
-def test_the_demo_shows_made_up_bands(box):  # noqa: F811
+def test_the_demo_shows_made_up_bands(box, monkeypatch):  # noqa: F811
+    pytest.importorskip("numpy")
+    monkeypatch.setenv("SDRBOX_SDRDSP_PYTHON", sys.executable)
     m, eng = box()
     m.reception = Reception(m, panel=_demo_panel())
     _run(eng)
