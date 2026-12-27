@@ -34,7 +34,7 @@ def test_the_right_sync_word_wins_by_a_clear_margin():
 def test_named_even_when_the_recording_starts_off_sync(mode, cut):
     # A real recording never begins exactly on a frame sync. Dropping the first
     # samples shifts the sync off the sample-0 grid; the labeller must still find it.
-    iq, rate = sw.simulate(mode, seed=2, seconds=0.6, snr_db=18.0)
+    iq, rate = sw.simulate(mode, seed=2, snr_db=18.0)
     got = sw.classify(iq[cut:], rate)
     assert got["system"] == mode, (cut, got["scores"])
 
@@ -43,7 +43,7 @@ def test_named_even_when_the_recording_starts_off_sync(mode, cut):
 def test_a_slow_clock_error_still_names_the_mode(mode):
     # 25 ppm between the sender's and the receiver's clocks: the frame period drifts
     # by a fraction of a symbol over the recording, which the windowed comb tolerates.
-    iq, rate = sw.simulate(mode, seed=3, seconds=0.6, snr_db=18.0)
+    iq, rate = sw.simulate(mode, seed=3, snr_db=18.0)
     idx = np.round(np.arange(0, len(iq), 1 + 25e-6)).astype(int)
     idx = idx[idx < len(iq)]
     assert sw.classify(iq[idx], rate)["system"] == mode
@@ -70,10 +70,51 @@ def test_a_foreign_frame_length_is_not_called_m17(seed):
     assert sw.classify(iq, rate)["system"] != "M17"
 
 
-def test_m17_is_still_named_when_it_recurs_at_its_own_frame():
-    # The guard must not refuse a real M17: its sync at the true 192-symbol frame.
-    iq, rate = sw.simulate("M17", seed=2, seconds=0.6, snr_db=18.0)
+@pytest.mark.parametrize("seed", [2, 4, 34])
+def test_m17_is_still_named_when_it_recurs_at_its_own_frame(seed):
+    # The guard must not refuse a real M17: its sync at the true 192-symbol frame. Nine such
+    # frames are as long as DMR's 1728 symbols, so with seeds 4 and 34 parts of the signal
+    # resemble a DMR sync at that distance.
+    iq, rate = sw.simulate("M17", seed=seed, seconds=4.0 if seed == 4 else 2.0, snr_db=18.0)
     assert sw.classify(iq, rate)["system"] == "M17"
+
+
+def test_the_frames_are_as_long_as_the_specifications_say():
+    # Made-up signals once had a sync every 130 symbols or so, and the search ended at 400:
+    # P25, YSF, D-STAR and DMR voice were named in the tests and never on the air.
+    ms = {m: 1000 * f[0] / sw.MODES[m]["rates"][0] for m, f in sw.FRAMES.items()}
+    assert ms == {
+        "P25 Phase 1": 180, "DMR": 360, "NXDN": 40, "dPMR": 160, "YSF": 100, "M17": 40,
+        "D-STAR": 420,
+    }  # fmt: skip
+
+
+@pytest.mark.parametrize("period", [360, 700])
+def test_a_long_sync_counts_at_a_control_channels_distance_too(period):
+    iq, rate = sw.simulate("P25 Phase 1", seed=5, period=period)
+    assert (sw.classify(iq, rate)["system"] == "P25 Phase 1") is (period == 360)
+
+
+@pytest.mark.parametrize("rate", [48e3, 72e3, 250e3])
+@pytest.mark.parametrize("use", ["call", "short calls", "idle"])
+def test_dmr_as_its_own_decoder_knows_it(use, rate):
+    """Calls with header and end between the voice syncs, 15 dB over the noise in 12.5 kHz.
+    At 72 kS/s a symbol has 7.5 samples."""
+    from sdrdsp.dmr import synth
+
+    ch = synth.Channel(slots=("voice", "voice") if use == "short calls" else ("idle", "idle"))
+    if use == "call":
+        ch.calls_at = ((1, 0.0, 2.0), (2, 0.0, 2.0))
+    iq = synth.scene([ch], ch.freq_hz + 1500, rate, 2.0, snr_db=15.0, seed=3)
+    assert sw.classify(iq, rate)["system"] == "DMR"
+
+
+@pytest.mark.parametrize("traffic", [0.0, 0.9])
+def test_a_tetra_channel_has_no_name_here(traffic):
+    from sdrdsp.tetra import synth
+
+    iq = synth.iq(synth.slot_bits(synth.Cell(traffic_share=traffic), 2.0, seed=4), 72e3)
+    assert sw.classify(iq, 72e3)["system"] is None
 
 
 def test_sync_templates_match_the_published_values():
