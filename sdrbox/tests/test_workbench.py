@@ -1,5 +1,6 @@
 import io
 import json
+import sqlite3
 import stat
 import sys
 import threading
@@ -270,6 +271,45 @@ def test_replay_runs_and_stores(tmp_path, conf, monkeypatch):
     with pytest.raises(wb.WorkbenchError, match="unknown station"):
         replays.start(FakeManager(conf), "nope", cap)
     assert replays.stop(run_id) is False
+
+
+def test_replay_ends_its_run_when_the_database_is_held(tmp_path, conf, monkeypatch):
+    """Another program writes for longer than the replay is ready to wait: the run fails
+    and says why, its program is stopped, and no replay stays behind as running."""
+    store = Store(tmp_path / "db.sqlite")
+    store._db.execute("PRAGMA busy_timeout = 10")
+    monkeypatch.setattr(wb, "STORE_PATIENCE_S", 0.05)
+    cap = wb.describe(write_capture(tmp_path / "rec", seconds=0.1))
+    many = [f"N0CALL-9>APRS:>packet {n}" for n in range(450)]
+    endless = "import time\ntime.sleep(60)\n"
+    plan = fake_plan(many)
+
+    def slow_end(*args, **kwargs):
+        (python, c, script), decoder = plan(*args, **kwargs)
+        return [python, c, script.replace("sys.exit(0)", "sys.stdout.flush()\n" + endless)], decoder
+
+    monkeypatch.setattr(wb, "replay_plan", slow_end)
+    replays = wb.Replays(store, SETTINGS)
+    add_many = store.add_many
+
+    def hold_then_add(*args, **kwargs):
+        if not other.in_transaction:
+            other.execute("BEGIN IMMEDIATE")
+        try:
+            return add_many(*args, **kwargs)
+        finally:
+            other.execute("ROLLBACK")
+
+    monkeypatch.setattr(store, "add_many", hold_then_add)
+    other = sqlite3.connect(store.path, isolation_level=None, check_same_thread=False)
+    run_id = replays.start(FakeManager(conf), "aprs", cap)
+    assert wait_for(lambda: not replays.active(), timeout=10)
+    run = store.run(run_id)
+    assert run["state"] == "failed" and run["messages"] == 0
+    assert any("cannot store the messages" in line for line in run["stats"]["log_tail"])
+    assert not replays._procs and not replays._threads
+    other.close()
+    store.close()
 
 
 def test_replay_limits_and_stop(tmp_path, conf, monkeypatch):

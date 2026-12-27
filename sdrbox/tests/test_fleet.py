@@ -1155,6 +1155,21 @@ def test_what_share_allows(tmp_path, monkeypatch, asked, role):
     assert ("--messages" in first) is (role == "view")  # what else there is
 
 
+def test_a_new_code_says_who_is_shut_out(tmp_path, monkeypatch):
+    monkeypatch.setattr(fleet, "pin_of_file", lambda path: PIN)
+    monkeypatch.setattr(fleet, "share_addresses", lambda host: ["192.0.2.1"])
+    share = ("fleet", "share", "--key-file", tmp_path / "fleet.key")
+    first = run(*share, "--new")[1]  # nobody was paired before
+    assert "shut out" not in first
+    code_of = fleet.CODE_PREFIX
+    kept = run(*share, "--control")[1]
+    assert "shut out" not in kept
+    changed = run(*share, "--control", "--messages", "--new")[1]
+    assert "paired before are shut out now" in changed and "leave --new out" in changed
+    codes = [next(w for w in t.split() if w.startswith(code_of)) for t in (first, kept, changed)]
+    assert codes[0] == codes[1] != codes[2]
+
+
 NODES = """
 [nodes.attic]
 lat = 47.0

@@ -1037,6 +1037,12 @@ def cmd_share(args, out) -> int:
         f"{pairing.code()}\n\n"
         "On the main box run `sudo sdrbox fleet join` and paste it there.\n"
     )
+    if now and args.new:
+        out.write(
+            "\nBoxes that were paired before are shut out now: run `sudo sdrbox fleet join` on\n"
+            "each of them with this code. To change only what they may do, leave --new out:\n"
+            "then the code stays, and nobody has to pair again.\n"
+        )
     if "record" in fleetnode.ROLES[role] and not _records(args.config):
         out.write(
             "Its stations file has no tdoa_node: section yet, so it cannot record "
@@ -1293,7 +1299,11 @@ def add_commands(sub) -> None:
         action="store_true",
         help="also hand out this box's message log (docs/fleet.md)",
     )
-    p.add_argument("--new", action="store_true", help="a new key: boxes paired before are shut out")
+    p.add_argument(
+        "--new",
+        action="store_true",
+        help="a new code: boxes paired before are shut out until they join with it",
+    )
     p.add_argument("--off", action="store_true", help="stop sharing this box")
     p.add_argument("--host", help="address the main box should try first, e.g. a WireGuard one")
     p.add_argument("--port", type=int, default=remotes.DASHBOARD_PORT, help="dashboard port")
