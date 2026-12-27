@@ -119,6 +119,7 @@ TELL_S = 10
 # The rate and gain a radio starts at here; its other defaults are in devices.py.
 RADIO_RATE = {"rtlsdr": 2_400_000, "hackrf": 4_000_000, "bladerf": 4_000_000}
 RADIO_GAIN = {"rtlsdr": 49.6, "airspy": 18}
+BAND_USED = 2e6  # Hz around 1090 MHz: a HackRF's filter keeps the rest out (hackrf.py)
 FORGET_S = 300.0
 UNSURE, REPAIRS = 12, 3  # look for so many wrong bits among so many that were unsure
 WIDER = 20  # the same for an aircraft known already, with up to 4 wrong bits
@@ -1383,6 +1384,7 @@ def radio_blocks(args) -> tuple[Iterator[np.ndarray], int]:
         settings=settings,
         upconverter=parse_hz(args.upconverter),
         ppm=args.ppm,
+        used=BAND_USED,
     )
     live = spec.kind != "file"
     held = max(4, int(WAITING / (8 * BLOCK_S * source.sample_rate)))

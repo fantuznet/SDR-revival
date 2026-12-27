@@ -63,7 +63,7 @@ from collections.abc import Callable, Iterator
 
 import numpy as np
 
-from . import sigmf_io, streamloss
+from . import hackrf, sigmf_io, streamloss
 from .units import parse_hz as parse_freq
 
 MAX_BINS = 16384
@@ -223,8 +223,11 @@ def radio(
     for key, value in settings.items():
         dev.writeSetting(key, value)
     bypass_unused_xb200(dev, spec.kind, freq, dict(settings))
-    dev.setSampleRate(SOAPY_SDR_RX, 0, rate)
-    confirm_rate(dev, SOAPY_SDR_RX, rate)
+    times, width = hackrf.plan(rate) if spec.kind == "hackrf" else (1, 0.0)
+    dev.setSampleRate(SOAPY_SDR_RX, 0, rate * times)
+    confirm_rate(dev, SOAPY_SDR_RX, rate * times)
+    if width:
+        dev.setBandwidth(SOAPY_SDR_RX, 0, width)
     dev.setFrequency(SOAPY_SDR_RX, 0, freq)
     if ppm and dev.hasFrequencyCorrection(SOAPY_SDR_RX, 0):
         dev.setFrequencyCorrection(SOAPY_SDR_RX, 0, ppm)
@@ -246,6 +249,7 @@ def radio(
         )
     stream = dev.setupStream(SOAPY_SDR_RX, SOAPY_SDR_CF32)
     dev.activateStream(stream)
+    reader = hackrf.reader(dev, times)
     per_row = max(n, int(rate / fps))
     chunk = 1 << 16
     buf = np.empty(chunk, dtype=np.complex64)
@@ -258,7 +262,9 @@ def radio(
         while True:
             got = 0
             while got < per_row:
-                sr = dev.readStream(stream, [buf], min(chunk, per_row - got), timeoutUs=1_000_000)
+                sr = reader.readStream(
+                    stream, [buf], min(chunk, per_row - got), timeoutUs=1_000_000
+                )
                 ret = sr.ret
                 if ret > 0:
                     if got < n:

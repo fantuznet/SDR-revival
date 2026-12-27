@@ -456,7 +456,8 @@ def radio_blocks(
     off = 0.0
     if spec.kind != "airspy" and not lv.centred:
         off = hw["rate"] / 4 if wide else DC_OFFSET_HZ
-    src = open_source(spec, freq=freq + off, **hw)
+    used = None if wide else 2 * abs(off) + rate
+    src = open_source(spec, freq=freq + off, used=used, **hw)
     yield from iq_blocks(src, freq, rate, seconds, lv.max_samples, lv.align, lost=lost)
 
 

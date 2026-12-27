@@ -419,7 +419,8 @@ cover 87.5-108 MHz (in Brazil `fm-ext` adds the part from 76 MHz), and
 
 On a bladeRF and a HackRF, sdrbox tunes beside the frequency a band opens on.
 These radios add a constant (a DC offset) at their centre, which hides weak
-signals there.
+signals there. Below 8 MS/s a HackRF also shows strong stations from beside the band
+([why, and what helps](troubleshooting.md#the-same-station-twice-on-a-hackrf)).
 Where the band is narrow enough, the centre sits outside it, else 250 kHz away.
 `ism433` samples at 4 MS/s for this. `adsb` needs 2.4 MHz around 1090 MHz, so it
 samples at 10 MS/s on a bladeRF and 8 MS/s on a HackRF. That costs processor

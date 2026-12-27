@@ -224,6 +224,7 @@ def cmd_rx(args):
         settings=_settings(args.setting),
         upconverter=parse_hz(args.upconverter),
         ppm=args.ppm,
+        used=2 * (abs(freq - (center or freq)) + MODES[args.mode][1]),
         throttle=args.realtime or args.out.startswith("audio") or args.out.startswith("udp"),
     )
     offset = freq - src.center
@@ -321,6 +322,7 @@ def cmd_iq(args):
         settings=_settings(args.setting),
         upconverter=parse_hz(args.upconverter),
         ppm=args.ppm,
+        used=2 * abs(freq - (center or freq)) + out_rate,
         throttle=args.realtime,
     )
     tb = gr.top_block("sdrdsp iq")
@@ -359,6 +361,7 @@ def cmd_record(args):
         settings=_settings(args.setting),
         upconverter=parse_hz(args.upconverter),
         ppm=args.ppm,
+        used=parse_hz(args.channel) if args.channel else None,
     )
     rate = src.sample_rate
     tb = gr.top_block("sdrdsp record")

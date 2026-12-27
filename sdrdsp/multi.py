@@ -210,6 +210,18 @@ def _fft_plan(rate, specs, managed):
         return None
 
 
+def _used(center: float | None, channels: list) -> float | None:
+    """How wide a part of the band around `center` the channels take, Hz."""
+    from .chains import MODES
+
+    if center is None:
+        return None
+    return 2 * max(
+        (abs(parse_hz(c["freq"]) - center) + MODES.get(c.get("mode"), (0, 0))[1] for c in channels),
+        default=0,
+    )
+
+
 def _fastconv(src, chans, mode, managed):
     """One shared channelizer for these channels: (block, plan, engine)."""
     from . import accel
@@ -267,6 +279,7 @@ def build(cfg, events=None, accel_mode=None, *, managed=False):
         settings = {k: str(v) for k, v in r.get("settings", {}).items()}
         src = open_source(
             spec,
+            used=_used(center, r.get("channel") or []),
             freq=center,
             rate=parse_hz(r["rate"]) if "rate" in r else None,
             gain=r.get("gain"),

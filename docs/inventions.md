@@ -147,7 +147,7 @@ Airspy R2 and the HackRF One, with no converter fitted:
 | crystal-tempco, sidereal, refraction, johnson-noise, gain-linearity, fuzz | no | no | not live: logs, scans or measurement steps collected first (fuzz makes its own inputs) |
 
 Each radio runs at a rate it supports: one narrow channel at the slowest
-it does well (Airspy R2 2.5 MS/s, HackRF 2 MS/s), wideband ones (hydrogen)
+it does well (Airspy R2 2.5 MS/s, HackRF 2 MS/s, read at 4 and halved), wideband ones (hydrogen)
 at the next supported rate (the Airspy R2 cannot do 2.4 MS/s). A wideband
 block keeps a bounded number of samples spread over the block, so a minute
 of IQ never fills the memory. CI plays recordings at those rates and sample

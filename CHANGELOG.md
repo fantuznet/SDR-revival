@@ -13,6 +13,11 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 ### Fixed
 
+- **A HackRF below 8 MS/s no longer shows strong stations that are not there.** Its own filter
+  is nearly as wide as the sample rate, so what is just beside the band folds into it. After the
+  network watch in 0.25.0, the receivers, the recorder, the spectrum, the gadgets, the aircraft
+  decoder and the live experiments now set the filter that fits, and read the radio faster where
+  that is not enough ([#444](https://github.com/fantuznet/SDR-revival/issues/444)).
 - **Decodes are no longer lost when another program holds the message log.** `sdrbox` waited
   5 seconds for its turn to write and then threw the message away. Now it keeps up to 20,000 of
   them in memory, in their order, stores them as soon as it can, and the health check says so.
