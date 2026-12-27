@@ -210,9 +210,9 @@ at a place where nothing is: exactly one sample rate, 4 MHz, away from the real 
 - To tell them apart, change the sample rate. A real station stays at its frequency.
 - Use 8 MS/s or more where the program has a setting for it. The HackRF's makers advise
   the same.
-- The [network watch](network-watch.md#the-job-on-one-radio) reads a HackRF at 8 MS/s since
-  0.25.0. Before, 8 of 9 channels that it followed on one box were such ghosts. They go away
-  after a day without being heard.
+- The [network watch](network-watch.md#the-job-on-one-radio) uses a narrower filter on a
+  HackRF since 0.25.0. Before, 8 of 9 channels that it followed on one box were such ghosts.
+  They go away after a day without being heard.
 - Other tools that run a HackRF at 2 or 4 MS/s still have this
   ([#444](https://github.com/fantuznet/sdr-revival/issues/444)).
 

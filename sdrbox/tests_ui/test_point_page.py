@@ -599,6 +599,8 @@ def test_a_sweep_goes_on_after_the_page_was_loaded_again(point, server, page):
     for stop in range(9):
         if stop == 4:
             page.reload()
+            # Only the box's answer says where the made-up transmitter is.
+            expect(page.locator("#demo-tag")).to_be_visible()
             expect(page.locator("#s-half")).to_contain_text("4 of 9 stops")
             page.click("[data-half=on]")
             page.wait_for_function("() => window.meter && meter.readyState === 1")
