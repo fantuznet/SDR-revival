@@ -187,7 +187,7 @@ each missed aircraft.
 
 It takes 120 minutes of aircraft from 10 of them before it says anything. What
 it cannot know are aircraft that were never heard at all, so the true share is lower.
-How much shows one hour at a real antenna, partly hidden and near an airport, against
+How much shows one hour at a real antenna, which stands partly hidden, against
 [adsb.fi](adsb.md#what-the-antenna-misses):
 
 | Distance | Counted by the box alone | Of the aircraft adsb.fi knew |
@@ -444,7 +444,7 @@ the compass, the helper and the table still work.
   anyway.
 - Short wave is not covered: positions over 800 km away are dropped.
 - The share heard, the reasons and what more signal would bring were checked against
-  made-up antennas and one hour of a real one, which stood partly hidden near an airport.
+  made-up antennas and one hour of a real one, which stood partly hidden.
   No antenna or cable has been changed yet to see whether the promised gain comes
   ([#464](https://github.com/fantuznet/SDR-revival/issues/464)).
 - An aircraft that is missed because two messages came at once looks like one that is

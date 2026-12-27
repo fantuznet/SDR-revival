@@ -1376,7 +1376,7 @@
   const words = {num, away, whole: (km) => num(km / farKm)};
   function missedBox() {
     const el = $("r3-missed"), m = shape && shape.missed;
-    if (!shape || !shape.judged || shape.judged.kind !== "adsb" || survey) { el.innerHTML = ""; return; }
+    if (!shape || !shape.judged || shape.judged.kind !== "adsb" || !shape.watched || survey) { el.innerHTML = ""; return; }
     const head = `<h3>What is missed, and why <span class="sub">aircraft that were there and not heard</span></h3>`;
     if (!m) {
       el.innerHTML = `${head}<div class="empty">${num(shape.watched ? shape.watched.minutes : 0)} minutes of aircraft followed so far. From ${num(shape.watched ? shape.watched.enough : 0)} minutes and ten aircraft on, this shows how many are heard at every distance, and why the others are not.</div>`;
