@@ -479,6 +479,7 @@ class Gain(Extension):
         return self.manager.settings.demo or isinstance(self.manager.backend, SimulatedBackend)
 
     def attach(self, manager) -> None:
+        manager.gain_store = self.store  # for the TX guard (rxamp.py)
         manager.launch_hooks.append(self.hook)
         manager.subscribe("message", self._message)
         manager.subscribe("stopped", lambda station: self._account(station, stopped=True))

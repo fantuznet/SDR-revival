@@ -6,7 +6,8 @@
 
 One open radio walks a *ladder* of gain settings, from
 least to most gain (sdrbox passes each radio's real stages with
---candidates; without it the overall gain goes up in 3 dB steps). At every
+--candidates; without it the overall gain goes up in 3 dB steps, an Airspy's
+linearity preset step by step, a HackRF's stages with its amplifier off). At every
 step a short capture gives:
 
     floor_dbfs_hz   estimated noise density for comparison with a live row
@@ -412,6 +413,19 @@ def default_ladder(kind: str) -> list[dict]:
         stages = [(n, gainenv.airspy_stages(n)) for n in range(gainenv.AIRSPY_TOP + 1)]
         return [
             {"elements": s, "total": sum(s.values()), "label": f"linearity {n}"} for n, s in stages
+        ]
+    elif kind == "hackrf":  # its stages one by one: an overall gain from 52 dB on takes the
+        # amplifier too, which overloads first and breaks easily. The same as sdrbox/gainmodel.py.
+        steps = [(lna, 16) for lna in (0, 8, 16, 24, 32)] + [(32, v) for v in range(20, 41, 4)]
+        steps += [(40, v) for v in range(40, 63, 4)] + [(40, 62)]
+        return [
+            {
+                "elements": {"AMP": 0, "LNA": lna, "VGA": vga},
+                "gain_db": lna + vga,
+                "total": lna + vga,
+                "label": f"AMP 0 LNA {lna} VGA {vga}",
+            }
+            for lna, vga in steps
         ]
     else:
         from .devices import DEVICES

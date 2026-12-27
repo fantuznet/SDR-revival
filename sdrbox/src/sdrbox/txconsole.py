@@ -1064,13 +1064,13 @@ class TxConsole:
         self, freq: int, device: str | None = None, span: tuple[int, int] | None = None
     ) -> dict[str, str]:
         """Running stations the guard will pause, the radio's own one too."""
-        from .txguard import RUNNING, affected
+        from .txguard import RUNNING, at_risk
 
         jobs = self.manager.supervisor.jobs()
         running = {n for n, j in jobs.items() if j.state in RUNNING}
         out = {
             n: why
-            for n, why in affected(self.manager.config, self.guard.guard, freq, span).items()
+            for n, why in at_risk(self.manager, self.guard.guard, freq, span).items()
             if n in running
         }
         r = self.manager.resolved.get(device) if device else None

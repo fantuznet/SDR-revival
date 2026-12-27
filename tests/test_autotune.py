@@ -99,6 +99,21 @@ class BladeRf1:
         return ((np.round(x.real) + 1j * np.round(x.imag)) / 2048).astype(np.complex64)
 
 
+def test_a_hackrf_is_tuned_with_its_amplifier_off():
+    """Issue 428: over 51 dB SoapyHackRF switches it on, and the tuner took that on ten of
+    eleven bands of a radio whose amplifier was broken."""
+    ladder = autotune.default_ladder("hackrf")
+    assert all(step["elements"]["AMP"] == 0 and "gain" not in step for step in ladder)
+    totals = [step["total"] for step in ladder]
+    assert totals == sorted(set(totals)) and (totals[0], totals[-1]) == (16, 102)
+
+
+def test_the_hackrf_ladder_is_the_dashboards():
+    gainmodel = pytest.importorskip("sdrbox.gainmodel")
+    ours = [step["elements"] for step in autotune.default_ladder("hackrf")]
+    assert ours == [step["stages"] for step in gainmodel.ladder("hackrf")]
+
+
 @pytest.mark.parametrize("mode", ["quick", "full"])
 @pytest.mark.parametrize("at_lowest", [2.16, 1.5])
 def test_a_bladerf1_gets_enough_gain_for_ads_b(mode, at_lowest):
