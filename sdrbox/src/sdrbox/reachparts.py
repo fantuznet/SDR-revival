@@ -119,7 +119,9 @@ def parts(engine: Reception) -> list[Part]:
     from .reachsolid import Solid
     from .reachtwo import Two
 
-    return [part(engine) for part in (MessageCount, Hours, Two, Balloons, Fixed, Never, Solid, Bands)]
+    return [
+        part(engine) for part in (MessageCount, Hours, Two, Balloons, Fixed, Never, Solid, Bands)
+    ]
 
 
 class Clockwork:

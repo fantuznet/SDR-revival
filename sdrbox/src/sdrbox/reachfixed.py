@@ -312,6 +312,10 @@ class Fixed(Part):
         folder = getattr(self.engine, "rfmap_dir", None)
         return str(folder) if folder else "default", input_stamp(folder, terrain=False)
 
+    def known(self, home: tuple[float, float]) -> list[dict]:
+        """The senders of the registers and repeater lists around the box."""
+        return self._around((home[0], home[1]), 10.0, [], True)["senders"]
+
     def _around(self, home: tuple[float, float], agl: float, points: list[tuple],
                 lists: bool) -> dict:  # fmt: skip
         """Known senders and the cost of every way (sdrdsp.rfmap.fixed), kept until the

@@ -580,7 +580,9 @@ def passes_seen(notes: Iterable[dict], doppler: Callable[[str], dict], since: fl
             near = min(((abs(looks[j] - t), j) for j in (i - 1, i) if 0 <= j < len(looks)),
                        default=(1e9, -1))  # fmt: skip
             heard = near[0] <= hold
-            dots.append([round(az, 1), round(el, 1), int(heard), seen[near[1]][1] if heard else None])
+            dots.append(
+                [round(az, 1), round(el, 1), int(heard), seen[near[1]][1] if heard else None]
+            )
         radio = RADIO.search(str(note.get("recording") or ""))
         if dots:
             out.append({"satellite": own["satellite"], "freq": own["freq"], "time": began,

@@ -2097,6 +2097,19 @@ def _other_place(eng: Reception, args, out) -> int:
     return 0
 
 
+def _bands(eng: Reception, args, out) -> int:
+    """Every source on every band (reachbands.py)."""
+    from .reachbands import lines
+
+    part = next(p for p in eng.parts if p.name == "bands")
+    found = part.answer(args.days)
+    if args.json:
+        out.write(json.dumps(found) + "\n")
+    else:
+        out.writelines(f"{line}\n" for line in lines(found))
+    return 0 if found["rows"] else 1
+
+
 def cmd_reception(args, out) -> int:
     """What the running service has collected; reads only."""
     from types import SimpleNamespace
@@ -2135,6 +2148,8 @@ def cmd_reception(args, out) -> int:
             Path(args.kml).write_text(text, encoding="utf-8")
             out.write(f"Wrote {args.kml}. It holds the exact position of the antenna.\n")
             return 0
+        if args.bands:
+            return _bands(eng, args, out)
         res = eng.answer(args.days)
         missed = eng.space(args.days)["missed"]
     except sqlite3.OperationalError as exc:
@@ -2163,6 +2178,8 @@ def add_commands(sub) -> None:
     )
     p.add_argument("--days", type=int, default=30, help="how far back (0: everything kept)")
     p.add_argument("--json", action="store_true", help="the numbers, as the 3D panel gets them")
+    p.add_argument("--bands", action="store_true",
+                   help="every band and source: heard, missed, time listened, gain")  # fmt: skip
     p.add_argument("--height", type=float, metavar="M",
                    help="what the antenna would see from M metres above the ground")  # fmt: skip
     p.add_argument("--at", metavar="PLACE",

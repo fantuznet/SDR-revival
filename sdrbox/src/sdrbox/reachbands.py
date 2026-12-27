@@ -1060,6 +1060,40 @@ def findings(rows: list[dict]) -> list[dict]:
     return out
 
 
+def _span(seconds: float) -> str:
+    if seconds >= 7200:
+        return f"{seconds / 3600:.1f} h"
+    return f"{seconds / 60:.0f} min" if seconds >= 120 else f"{seconds:.0f} s"
+
+
+def lines(d: dict) -> Iterator[str]:
+    """The same answer for the command line."""
+    for r in d["rows"]:
+        what = [f"listened {_span(r['seconds'])}"] if r["seconds"] else []
+        what += [f"gain {g['gain']}" for g in r["gains"][:1]]
+        if (a := r["antenna"]) and a["answered"]:
+            what.insert(0, f"{a['label']}, {a['height_m']:g} m")
+        yield f"{r['name']} on {r['device']}: {', '.join(what) or 'from its log'}"
+        for s in r["sources"]:
+            said = [f"{s['heard']:,} of {s['due']:,} heard ({100 * s['heard'] / s['due']:.0f} %)"
+                    if s["due"] else f"{s['n']:,} {s['counts']}"]  # fmt: skip
+            if s["who"]:
+                said.append(f"{s['who']} {s['whom']}"
+                            + (f", {s['unplaced']} of them somewhere" if s["unplaced"] else ""))  # fmt: skip
+            if s["km"] is not None:
+                said.append(f"up to {s['km']:.0f} km")
+            if s["level"] is not None:
+                said.append(f"typically {s['level']:.0f} {s['unit']}")
+            if s["weak"]:
+                said.append(f"weak {span_words(s['weak'])[0].lower()}{span_words(s['weak'])[1:]}")
+            yield f"  {s['label']}: {', '.join(said)}"
+    for f in d["findings"]:
+        yield f"- {f['text']}"
+    for state, words in (("silent", "Listened, and heard none"), ("never", "Nobody listened")):
+        if left := [s["label"] for s in d["idle"] if s["state"] == state]:
+            yield f"{words}: {', '.join(left)}"
+
+
 # ---------------------------------------------------------------- the demo
 
 

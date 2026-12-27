@@ -12,6 +12,7 @@ window.sdrboxBands = {
     const compass = (deg) => COMPASS[Math.round((((deg % 360) + 360) % 360) / 22.5) % 16];
     const num = (v, d = 0) => v.toLocaleString("en-US", {maximumFractionDigits: d, minimumFractionDigits: d});
     const away = (km) => units.dist(km, (v) => num(v, v < 10 ? 1 : 0));
+    const count = (n, what) => `${num(n)} ${what}${n === 1 ? "" : "s"}`;
     const pct = (a, b) => `${num(100 * a / b)} %`;
     // What the share heard is a share of.
     const OF = {
@@ -96,7 +97,7 @@ window.sdrboxBands = {
     function html(d) {
       const T = theme(), heard = new Set(d.rows.flatMap((r) => r.sources.filter((s) => s.n).map((s) => s.id)));
       if (!d.rows.length) return `<div class="empty">Nothing yet for this antenna and time.</div>${nothing(d.idle)}`;
-      return `<p style="margin:4px 0"><b>${num(heard.size)} kinds of senders</b> on ${num(new Set(d.rows.filter((r) => r.sources.length).map((r) => r.band)).size)} bands. Every band stands for itself: what an antenna does at 1090 MHz says nothing about 70 cm.</p>
+      return `<p style="margin:4px 0"><b>${count(heard.size, "kind")} of senders</b> on ${count(new Set(d.rows.filter((r) => r.sources.length).map((r) => r.band)).size, "band")}. Every band stands for itself: what an antenna does at 1090 MHz says nothing about 70 cm.</p>
         ${d.findings.length ? `<ul data-findings style="margin:4px 0 6px 18px;padding:0">${d.findings.map((f) => `<li data-kind="${f.kind}">${esc(units.words(f.text))}</li>`).join("")}</ul>` : ""}
         ${key(d, T)}<div style="columns:300px;column-gap:10px">${d.rows.map((r) => card(r, d, T)).join("")}</div>
         ${nothing(d.idle)}`;
