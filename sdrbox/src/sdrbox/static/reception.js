@@ -159,6 +159,14 @@
       onbar: d ? "#10141b" : "#ffffff", half2: d ? "#7fb2f5" : "#2a78d6", most: d ? "#cfe2fb" : "#154a8c",
       plan: d ? "#3fc28c" : "#0f8a5f", lit: d ? "#d9b45b" : "#ffd980", half: d ? "#6b6350" : "#d9d2c0", shade: d ? "#23272e" : "#8b909a",
     };
+    // In red light only brightness tells colours apart.
+    if (sdrboxTheme.now === "night") Object.assign(T, {
+      path: {direct: "#8a8a8a", edge: "#c4c4c4", beyond: "#ffffff", unknown: "#5c5c5c"},
+      limit: {even: "#8a8a8a", blocked: "#ffffff", terrain: "#505050", quiet: "#303030"},
+      weak: "#444444", mid: "#8a8a8a", strong: "#ffffff",
+      way: {direct: "#707070", bent: "#a0a0a0", reflected: "#d0d0d0", scattered: "#ffffff"},
+      why: {terrain: "#606060", far: "#484848", weak: "#ffffff", overhead: "#a0a0a0", chance: "#c4c4c4"},
+    });
   }
   theme();
   const hex = (c) => "#" + c.map((v) => Math.round(255 * Math.max(0, Math.min(1, v))).toString(16).padStart(2, "0")).join("");
@@ -827,7 +835,7 @@
     for (const m of Object.values(maps)) m.tex = null;
     if (setup()) draw(true);
   });
-  window.addEventListener("sdrbox-theme", () => { theme(); for (const k of Object.keys(maps)) delete maps[k]; if (data) { show(); draw(true); } });
+  window.addEventListener("sdrbox-theme", () => { theme(); for (const k of Object.keys(maps)) delete maps[k]; if (data) { show(); groundBox(); pointCard(); trendBox(); draw(true); } });
   if (window.ResizeObserver) new ResizeObserver(() => draw()).observe($("r3-stage"));
 
   // ---- turning it ----
@@ -1219,7 +1227,7 @@
       return;
     }
     patch($("r3-compass-key"), Object.keys(LIMIT).filter((l) => used.has(l)).map((l) => `<span><span class="dot" style="background:${T.limit[l]}"></span>${LIMIT[l]}</span>`).join("") +
-      `<span>dashed: an even antenna here</span>${data.change ? `<span>dotted: ${esc(data.change.label)}</span>` : ""}${plan ? `<span>green line: ${esc(plannedName())}</span>` : ""}<span>click a direction for a cut</span>`);
+      `<span>dashed: an even antenna here</span>${data.change ? `<span>dotted: ${esc(data.change.label)}</span>` : ""}${plan ? `<span>solid line: ${esc(plannedName())}</span>` : ""}<span>click a direction for a cut</span>`);
   }
   const compassSector = (e) => { const p = e.target.closest?.("polygon[data-i]"); return p ? data.sectors[p.dataset.i] : null; };
   $("r3-compass").addEventListener("pointermove", (e) => {
