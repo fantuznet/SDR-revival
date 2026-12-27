@@ -24,6 +24,7 @@ MAX_CARRIERS = 16
 DECODE_SECONDS = 4.0  # frame 18 (sync bursts) comes every 1.02 s
 THRESHOLD_DB = 8.0
 EDGE_HZ = 20_000.0
+AGREE_PPM, WORST_PPM = 1.0, 150.0  # of a radio's error, told by cells that agree on it
 
 # Bands where European TETRA lives (downlink and uplink halves both listed).
 BANDS = [
@@ -78,6 +79,31 @@ def candidates(x: np.ndarray, rate: float, centre_hz: float) -> list[tuple[float
     return kept
 
 
+def far_off(carriers: list[dict]) -> float | None:
+    """The error (ppm) of a radio so far off that no carrier is where its cell says, such as
+    a cheap stick at 420 MHz. A cell's traffic carriers are elsewhere too, but only the radio
+    itself moves several cells by the same ppm. Marks their main carriers."""
+    told = []  # carrier, the main carrier its cell announces, how far they are apart
+    for c in carriers:
+        if c.get("cell"):
+            main = c["cell"]["main_carrier_hz"]
+            told.append((c, main, (c["frequency_hz"] / main - 1) * 1e6))
+    alike = [[t for t in told if abs(t[2] - ppm) < AGREE_PPM] for _, _, ppm in told]
+    best = max(alike, key=lambda some: len({main for _, main, _ in some}), default=[])
+    if not best:
+        return None
+    cells = {main for _, main, _ in best}
+    ppm = float(np.median([off for _, _, off in best]))
+    # Whole channels away they could be traffic carriers after all: ask for one cell more.
+    apart = min(cells) * ppm * 1e-6
+    whole = abs(apart - 25_000 * round(apart / 25_000)) < 1_500
+    if len(cells) < 2 + whole or abs(ppm) > WORST_PPM:
+        return None
+    for c, _, off in best:
+        c["cell"]["is_main_carrier"], c["radio_error_ppm"] = True, round(off, 2)
+    return ppm
+
+
 def scan_iq(x: np.ndarray, rate: float, centre_hz: float, max_carriers: int = MAX_CARRIERS):
     x = np.asarray(x)
     if len(x):  # zero-IF radios add a constant: a spike on the carrier in the middle
@@ -104,6 +130,8 @@ def scan_iq(x: np.ndarray, rate: float, centre_hz: float, max_carriers: int = MA
             if ppm is None:
                 ppm = err / cell["main_carrier_hz"] * 1e6
         carriers.append(res)
+    if ppm is None:
+        ppm = far_off(carriers)
     networks: dict[str, dict] = {}
     for c in carriers:
         net = c.get("network")

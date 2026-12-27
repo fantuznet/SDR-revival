@@ -302,8 +302,7 @@ def soapy_sweep_lines(
         lambda name, db: sdr.setGain(rx, 0, name, db),
         known=lambda: sdr.listGains(rx, 0),
     )
-    if hw.get("ppm") and sdr.hasFrequencyCorrection(rx, 0):
-        sdr.setFrequencyCorrection(rx, 0, float(hw["ppm"]))
+    ppm = float(hw.get("ppm") or 0) if sdr.hasFrequencyCorrection(rx, 0) else 0.0
     stream = sdr.setupStream(rx, soapy.SOAPY_SDR_CF32)
     mtu = int(sdr.getStreamMTU(stream))
     buf = np.empty(mtu, np.complex64)
@@ -319,6 +318,8 @@ def soapy_sweep_lines(
         while not passes or done < passes:
             for c in centres:
                 sdr.setFrequency(rx, 0, c + up)
+                if ppm:  # an RTL-SDR's driver sets it back to 0 each time
+                    sdr.setFrequencyCorrection(rx, 0, ppm)
                 got: list[np.ndarray] = []
                 have, thrown, tries = 0, 0, 0
                 while have < want and tries < 200:

@@ -174,6 +174,17 @@ def test_noise_is_no_aircraft():
     assert receive(signal([], seconds=2)) == []
 
 
+def test_noise_of_one_step_is_no_work():
+    # An RTL-SDR on a quiet antenna: noise of one or two steps of its 8 bits. Its median is
+    # far below its mean, and 15,000 places a second looked like a frame.
+    rng = np.random.default_rng(1)
+    x = rng.normal(0, 0.0095 * 0.5**0.5, (240_000, 2))
+    x = ((np.floor(x * 127.5) + 0.5) / 127.5).astype(np.float32).view(np.complex64)[:, 0]
+    levels = adsb._Levels(x.copy(), 6, 5)
+    at, _ = adsb._candidates(levels, len(x) * 5)
+    assert len(at) < 30
+
+
 def test_one_wrong_bit_is_repaired_but_starts_no_aircraft():
     good = POSITIONS[0]
     wrong = bytearray(good)

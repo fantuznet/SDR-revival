@@ -13,9 +13,12 @@ import errno
 import functools
 import hashlib
 import json
+import logging
 import os
 import re
 import stat
+import time
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -24,6 +27,8 @@ READ_CHUNK = 64 * 1024
 TAIL_TRIES = 5  # a log can grow between two looks at it
 LINE_HEAD = 512  # of a line, when only its start tells what it is
 _IS_WINDOWS = os.name == "nt"
+WAIT_S = 1.0  # for a file that another program has open, on Windows
+log = logging.getLogger(__name__)
 # Windows metadata version fields are not consistent across all filesystems
 # and virtualization layers. Small files receive an exact bounded digest;
 # large files require an NTFS/ReFS USN and fail closed when none is available.
@@ -41,6 +46,52 @@ def is_link_or_junction(path: Path) -> bool:
 
     path = Path(path)
     return path.is_symlink() or bool(getattr(path, "is_junction", lambda: False)())
+
+
+def _patiently(do: Callable[[], Any]) -> Any:
+    """`do()`, on Windows again for up to a second while another program has the file.
+
+    There a file cannot be replaced while somebody reads it, nor read at the moment it is
+    replaced. Elsewhere the same error means that it is not allowed, so it comes at once."""
+    end = time.monotonic() + WAIT_S
+    while True:
+        try:
+            return do()
+        except PermissionError:
+            if not _IS_WINDOWS or time.monotonic() > end:
+                raise
+            time.sleep(0.01)
+
+
+def replace(new: str | os.PathLike, path: str | os.PathLike) -> None:
+    """`os.replace` for a file that others may read just now."""
+    _patiently(lambda: os.replace(new, path))
+
+
+def read_json(path: Path) -> Any:
+    """What is in a file of the box's own. FileNotFoundError when there is none, another
+    OSError when it cannot be read, ValueError when it is no JSON."""
+    try:
+        return json.loads(_patiently(lambda: Path(path).read_text(encoding="utf-8")))
+    except RecursionError as exc:
+        raise ValueError(f"{path} is nested too deeply") from exc
+
+
+def json_to_change(path: Path) -> Any:
+    """The same for somebody who changes it and writes it back. None when there is none.
+
+    A file that cannot be read raises OSError: taken for an empty one, it would be written
+    back without all that is in it. A damaged one is kept as `<name>.broken`, so that a
+    person can repair it."""
+    try:
+        return read_json(path)
+    except FileNotFoundError:
+        return None
+    except ValueError as exc:
+        aside = Path(path).with_name(Path(path).name + ".broken")
+        replace(path, aside)
+        log.warning("%s is damaged (%s). It is kept as %s", path, exc, aside.name)
+        return None
 
 
 @dataclass(frozen=True)

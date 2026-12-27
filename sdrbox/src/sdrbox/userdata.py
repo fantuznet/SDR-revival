@@ -14,6 +14,7 @@ import threading
 from pathlib import Path
 from typing import Any
 
+from . import fileio
 from .paths import native
 
 STATE = native("/var/lib/sdrbox")
@@ -50,8 +51,10 @@ class JsonFile:
                 return dict(self._data)
             if mtime != self._mtime:
                 try:
-                    data = json.loads(self.path.read_text())
-                except (OSError, ValueError):
+                    data = fileio.read_json(self.path)
+                except OSError:  # it is there, so ask again the next time
+                    return dict(self._data)
+                except ValueError:
                     data = {}
                 self._data = data if isinstance(data, dict) else {}
                 self._mtime = mtime
@@ -59,8 +62,9 @@ class JsonFile:
 
     def update(self, key: str, value: dict | None) -> dict[str, Any]:
         """Set (or with None / an empty dict, remove) one entry and save."""
-        data = self.load()
         with self._lock:
+            data = fileio.json_to_change(self.path)
+            data = data if isinstance(data, dict) else {}
             if value:
                 data[key] = value
             else:
@@ -70,7 +74,7 @@ class JsonFile:
             try:
                 with os.fdopen(fd, "w") as f:
                     json.dump(data, f, indent=1, sort_keys=True)
-                os.replace(tmp, self.path)
+                fileio.replace(tmp, self.path)
             except BaseException:
                 Path(tmp).unlink(missing_ok=True)
                 raise

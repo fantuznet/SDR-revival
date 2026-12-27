@@ -14,7 +14,7 @@ pytest.importorskip("yaml")
 
 from sdrbox.store import Store
 
-from sdrbox import dmr_heard, netdemo, netplan, networks, tetra
+from sdrbox import dmr_heard, netdemo, netplan, networks, tetra, tetrapol
 from sdrdsp import netwatch, netwatch_sim
 from sdrdsp.dmr import link, synth
 from sdrdsp.inventions.live import pick_rate
@@ -24,7 +24,7 @@ MAIN, TRAFFIC, FAR, NEXT = (int(hz) for hz in (
 
 
 def test_both_sides_write_slices_the_same_way():
-    for text in ("tetra:420M", "dmr:438.8M", "tetra+dmr:460.0125M"):
+    for text in ("tetra:420M", "dmr:438.8M", "tetra+dmr:460.0125M", "tetrapol:391M"):
         assert str(netplan.parse_slice(text)) == str(netwatch.Slice.parse(text)) == text
     assert netplan.MAX_SLICES == netwatch.MAX_SLICES and netplan.DWELL_S == netwatch.DWELL_S
     assert netplan.SYSTEMS == netwatch.SYSTEMS
@@ -136,22 +136,60 @@ def test_the_radios_find_which_carrier_a_channel_number_is(tmp_path):
     assert net["numbers"]["named"] == 3 and net["numbers"]["placed"] == 2
 
 
+def test_a_tetrapol_network_from_signal_to_view(tmp_path):
+    """One radio at the cell. What it hears places the numbers, and the plan takes in the
+    cell next door, which lies outside the band that was asked for."""
+    store = Store(tmp_path / "messages.db")
+    planned = [netplan.Radio("one", ((24e6, 1.7e9),), 2.4e6)]
+    radios = {"one": netwatch_sim.Radio(ppm=0.8)}
+    bands = netplan.parse_bands(["tetrapol:390.4M-392M"])
+    plan = netplan.plan(planned, [], bands)
+
+    def view():
+        raw = tetrapol.new_reader().raw(store, 1, time.time() + 1)
+        return networks.build(None, None, lambda st: st.rpartition("@")[2], None, raw)
+
+    _listen(store, plan, radios, blocks=2)
+    (net,) = view()[0]["networks"]
+    assert net["id"] == "99-1" and net["numbers"]["named"] == 5
+    assert net["numbers"]["placed"] == 5  # three channels heard are enough for a rule
+    assert {c["state"] for c in net["channels"]} == {"heard", "not covered"}
+    _listen(store, netplan.plan(planned, [], netplan.parse_bands(["tetrapol:393M-394.5M"])), radios)
+    found, looks = view()
+    (net,) = found["networks"]
+    assert net["numbers"]["placed"] == 5 and net["numbers"]["rule"]["step_hz"] == 10_000
+    assert found["others"] == [] and all(c["state"] == "heard" for c in net["channels"])
+    cell, near = int(netwatch_sim.POL_CELL), int(netwatch_sim.POL_NEXT)
+    assert {c["frequency_hz"] for c in net["channels"]} == {
+        cell, near, int(netwatch_sim.POL_DATA[0]), *(int(hz) for hz in netwatch_sim.POL_TRAFFIC)
+    }  # fmt: skip
+    follows = netplan.plan(planned, networks.targets(found, looks), bands, looks.last())
+    assert any(x.low <= near <= x.high for x in follows.looks["one"])
+    store.close()
+
+
 def test_the_demo_job_speaks_like_the_real_one():
     """The dashboard's demo must not show fields that a radio never sends."""
     lines = []
-    for hz, system in ((420.4e6, "tetra"), (456.2e6, "dmr")):
+    for hz, system in ((420.4e6, "tetra"), (456.2e6, "dmr"), (391e6, "tetrapol")):
         radio = netwatch_sim.Radio()
         radio.tune(hz)
         x = radio.read(int(netwatch.BLOCK_S * radio.rate))
         s = netwatch.Slice((system,), hz)
         netwatch.watch([(s, False, x, 1.0)], radio.rate, emit=lines.append)
-    given = {"slices": ["tetra:420.4M", "dmr:438.8M"], "dwell": 2.5}
-    made = [line for line, _ in zip(netdemo.lines("a", given), range(4), strict=False) if line]
-    for real, demo, rows in zip(lines, made, ("carriers", "channels"), strict=True):
+    given = {"slices": ["tetra:420.4M", "dmr:438.8M", "tetrapol:391M"], "dwell": 2.5}
+    made = [line for line, _ in zip(netdemo.lines("a", given), range(6), strict=False) if line]
+    for real, demo, rows in zip(lines, made, ("carriers", "channels", "carriers"), strict=True):
         assert real.keys() == demo.keys() and real["watch"].keys() == demo["watch"].keys()
         fields = set().union(*(r.keys() for r in real["result"][rows]))
         assert set().union(*(r.keys() for r in demo["result"][rows])) == fields
         near = [r["neighbours"][0] for r in real["result"][rows] if r.get("neighbours")]
         ours = [r["neighbours"][0] for r in demo["result"][rows] if r.get("neighbours")]
-        assert near[0].keys() == ours[0].keys()
+        if isinstance(near[0], dict):
+            assert near[0].keys() == ours[0].keys()
+        else:  # TETRAPOL: the number of a channel, the handed out ones come with their code
+            assert type(near[0]) is type(ours[0]) is int
+            told = [next(r["granted"][0] for r in x["result"][rows] if r.get("granted"))
+                    for x in (real, demo)]  # fmt: skip
+            assert [type(v) for v in told[0]] == [type(v) for v in told[1]] == [int] * 5
         assert real["result"].keys() >= {k for k in demo["result"] if k != "candidates"}

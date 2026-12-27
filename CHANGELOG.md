@@ -194,6 +194,10 @@ cut one: [docs/releasing.md](docs/releasing.md).
   first three real passes it found four satellites, two of them in recordings in which the
   decoder found no signal ([docs/amateur-satellites.md](docs/amateur-satellites.md#the-doppler-shift),
   [#454](https://github.com/fantuznet/SDR-revival/issues/454)).
+- **The box's own aircraft decoder on every system**, not only on Windows: `own_decoder: true` on
+  an aircraft station reads weaker messages along the phase of their carrier. It serves no Beast
+  data for tar1090 and feeders. Not yet measured on a Raspberry Pi
+  ([docs/adsb.md](docs/adsb.md#with-the-boxs-own-decoder), [#448](https://github.com/fantuznet/SDR-revival/issues/448)).
 - **A choice of colours on every page: Auto, Light, Dark and Night**, at the right of the
   header. Night is for eyes that are used to the dark, on a hunt or a satellite pass: the page
   gives off red light only, maps, pictures and waterfalls included. Auto follows the device, as
@@ -201,6 +205,19 @@ cut one: [docs/releasing.md](docs/releasing.md).
   ([docs/dashboard.md](docs/dashboard.md#light-dark-and-night)). Tested in browsers on a
   computer. The check with phones outside is
   [#450](https://github.com/fantuznet/SDR-revival/issues/450).
+- **TETRAPOL networks (Polycom, INPT) in the network watch** ([docs/tetrapol.md](docs/tetrapol.md)).
+  The box's own reader tells which cells are on the air, their channels and neighbours, how full
+  they are, and whether calls are marked as encrypted. It reads only what a cell tells every
+  radio: no speech, no messages, no numbers of radios or groups, no decryption, also where
+  something is sent in clear.
+  - The panel "Networks across radios" shows TETRAPOL beside TETRA and DMR. The band
+    `tetrapol-390` is off until somebody picks it
+  - Channel numbers get their frequency from the even grid of a network
+  - `sdrdsp tetrapol` does the same for a recording
+
+  TETRAPOL-kit reads the same made-up signal in CI. On real networks the reader read four of five
+  carriers and ran live for some minutes. Hours of listening and the planner are still to be tried
+  ([#461](https://github.com/fantuznet/SDR-revival/issues/461)).
 - **The antenna's coverage as a body in space, with what it misses and why**
   ([docs/reception-3d.md](docs/reception-3d.md#how-often-what-is-missed-and-why)). The 3D
   reception map counts how often aircraft are heard, without asking anyone:
@@ -237,7 +254,10 @@ cut one: [docs/releasing.md](docs/releasing.md).
   of its carrier, takes steady carriers near 1090 MHz out first, and repairs up to four of the
   bits it was least sure of. On made-up signals it reads 397 of 400 messages at 9 dB over the
   noise, where SDR box 0.24.0 reads 8. On nine real recordings of a minute it read
-  25298 messages, dump1090x 15102. A repaired message must fit what is known of the aircraft
+  26426 messages, dump1090x 15102. On a Ryzen 5 3500U it takes as much computing for
+  a real recording as 0.24.0, 27 % of a core, and reads 381 messages in 30 s instead of 50; with
+  made-up traffic on a server processor 27 % instead of 19 %. It needs 80 MB instead of 52 MB. Two
+  more processes start above half a core. A repaired message must fit what is known of the aircraft
   ([docs/windows.md](docs/windows.md#aircraft),
   [#413](https://github.com/fantuznet/SDR-revival/issues/413)).
 - **Closing a radio: one thread alone waits for it**, in the live tools and in every
@@ -299,7 +319,8 @@ cut one: [docs/releasing.md](docs/releasing.md).
   ([#430](https://github.com/fantuznet/SDR-revival/issues/430)).
 - **Fleet page, after the first test with two real boxes.** A block of the network watch is a
   short line such as "DMR at 461.675 MHz: 2 channels" instead of raw data, and an answer that
-  takes long no longer looks like a clock that is off
+  takes long no longer looks like a clock that is off. A start names the jobs it ended on the
+  other box, and a station that waits for a user is "ready", not "held"
   ([#349](https://github.com/fantuznet/SDR-revival/issues/349)).
 - **Pictures of a satellite on its way north are no longer upside down** on the Decoders
   page. The files stay as SatDump wrote them
@@ -399,6 +420,22 @@ cut one: [docs/releasing.md](docs/releasing.md).
 - **`sdrbox backup` says what went wrong.** With a full disk, or a file that got shorter
   while it was read, the message was about an "unsafe restore parent". It names the file and
   the reason now ([#442](https://github.com/fantuznet/SDR-revival/issues/442)).
+- **Network watch and band sweeps with an RTL-SDR: the frequency correction stays.** Its driver
+  sets `ppm:` back to 0 whenever it is tuned, so a real stick that is 67 ppm off heard every
+  slice 28 kHz beside its place. The watch also learns such a large error by itself now, from
+  two TETRA cells that are off by the same ppm, and the dashboard shows where a carrier really
+  is. The first two were tried on that stick, the last one on made-up signals
+  ([#460](https://github.com/fantuznet/SDR-revival/issues/460)).
+- **`sdrdsp` in a Python environment of one's own no longer keeps all cores busy.** The math
+  library of the NumPy that pip installs has a thread waiting on every core, each with its core
+  at work: 321 % of a core for `sdrdsp adsb` where 23 % are enough. The box's own installations
+  did not have this ([#456](https://github.com/fantuznet/SDR-revival/issues/456)).
+- **Your own entries no longer get lost when their file cannot be read for a moment.** Sensor
+  names, call sign notes, measured gains, the checks of the pointing page, chosen satellite
+  passes and the measurements of the RF map took such a file for an empty one, and wrote it
+  back with the newest entry alone. Now the change is refused, or tried again for a second on
+  Windows, where a file cannot be replaced while a program reads it. A damaged file is kept as
+  `<name>.broken` ([#436](https://github.com/fantuznet/SDR-revival/issues/436)).
 
 ## [0.24.0] - 2026-12-26
 

@@ -138,7 +138,34 @@ def test_this_box_starts_and_stops_its_own(open_fleet):
     row.get_by_role("button", name="Stop").click()
     expect(row.locator(".st-state")).to_contain_text("stopped", timeout=10000)
     row.get_by_role("button", name="Start").click()
-    expect(row.locator(".st-state")).to_contain_text("held", timeout=10000)
+    expect(row.locator(".st-state")).to_contain_text("ready", timeout=10000)
+
+
+def test_a_start_says_what_it_ended(open_fleet, fleet_server):
+    """Seen between two real boxes: a network watch ended, and the page kept quiet about it."""
+    page = open_fleet()
+    expect(page.locator(".fl-box")).to_have_count(4, timeout=15000)
+    answer = answer_of(fleet_server)
+    attic = next(b for b in answer["boxes"] if b["name"] == "attic")["report"]["stations"]
+    watch = {**attic[0], "name": "netwatch@airspy", "device": "airspy", "state": "running"}
+    shared = next(s for s in attic if s["name"] == "airspy-shared")
+    attic.append(watch)
+
+    def start(route):
+        shared["state"], watch["state"] = "held", "stopped"
+        route.fulfill(json={})
+
+    page.route("**/api/fleet", lambda r: r.fulfill(json=answer))
+    page.route("**/api/fleet/boxes/attic/stations/airspy-shared/start", start)
+    page.select_option("#fl-pick", label="attic")
+    page.check("#fl-all")
+    row = page.locator("#fl-stations tr", has=page.locator("b", has_text="airspy-shared"))
+    expect(page.locator("#fl-stations")).to_contain_text("netwatch@airspy", timeout=10000)
+    row.get_by_role("button", name="Start").click()
+    expect(row.locator(".st-state")).to_have_text("ready")
+    expect(page.locator("#fl-act-note")).to_contain_text(
+        "netwatch@airspy ended, because airspy-shared needs airspy"
+    )
 
 
 def test_a_box_that_records_for_tdoa(open_fleet, fleet_server):

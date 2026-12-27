@@ -141,3 +141,40 @@ def test_networks_over_days(page, server):  # noqa: F811
     page.wait_for_function(
         f"() => innerWidth === 390 && [...document.querySelectorAll('.nw-days svg')].every({widths})"
     )
+
+
+def test_a_tetrapol_network_with_its_channel_numbers(page, server):  # noqa: F811
+    """Cells are named by their number in the network, channels by theirs, with a frequency."""
+    store = Store(server["data"].parent / "messages.db")
+    lines = netdemo.lines("hackrf", {"slices": ["tetrapol:391M", "tetrapol:393.7M"], "dwell": 2.5})
+    for _ in range(4):
+        if line := next(lines):
+            store.add("netwatch@hackrf", line, time.time() - 30)
+    store.close()
+    log_in(page)
+    go(page, "decode")
+    show(page, "#nw-card")
+    expect(page.locator("#nw-bands")).to_contain_text("TETRAPOL 390-395 MHz")
+    nets = page.locator("#nw-nets")
+    expect(nets).to_contain_text("TETRAPOL 99-1")
+    expect(nets).to_contain_text(re.compile(r"2 of 3 known cells heard"))
+    expect(nets).to_contain_text("7 channel numbers seen, 7 with a frequency, 6 of them on one")
+    channels = page.get_by_role("table", name="Channels of TETRAPOL 99-1")
+    cell = channels.locator("tr", has_text="391.05500")
+    expect(cell).to_contain_text("cell 3-2-5, area 7")
+    expect(cell).to_contain_text("% in use")
+    told = channels.locator("tr", has_text="391.35500")
+    expect(told).to_contain_text("3135, guessed from the grid")
+    expect(told).to_contain_text("handed out 2 times")
+    expect(told).to_contain_text("encrypted")
+    expect(channels.locator("tr", has_text="391.65500")).to_contain_text("data")
+    expect(channels.locator("tr", has_text="394.65500")).to_contain_text("cell on channel 3465")
+    cells = page.get_by_role("table", name="Cells of TETRAPOL 99-1")
+    expect(cells.locator("tr", has_text="cell 3-2-5").first).to_contain_text("3-2-6, channel 3465")
+    # Its days before stand below, like those of the others.
+    past = page.locator("#nw-past-rows")
+    expect(past).to_contain_text("TETRAPOL 99-1", timeout=15000)
+    expect(past.locator(".nw-days > div", has_text="cell 3-2-6")).to_contain_text("in use")
+
+    page.set_viewport_size({"width": 390, "height": 840})
+    fits(page)

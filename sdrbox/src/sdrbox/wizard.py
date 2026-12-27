@@ -49,7 +49,7 @@ from typing import Any
 import yaml
 
 from . import board as boards
-from . import commands, regions
+from . import commands, fileio, regions
 from . import config as cfg
 from .inventory import (
     LOCAL_DRIVERS,
@@ -940,7 +940,7 @@ def write_with_backup(path: Path, text: str, out) -> Path | None:
             with contextlib.suppress(PermissionError):
                 os.chown(tmp, was.st_uid, was.st_gid)
         os.chmod(tmp, stat.S_IMODE(was.st_mode) if was else 0o644)
-        os.replace(tmp, real)
+        fileio.replace(tmp, real)
     except BaseException:
         Path(tmp).unlink(missing_ok=True)
         raise

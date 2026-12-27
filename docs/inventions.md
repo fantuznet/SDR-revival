@@ -961,7 +961,7 @@ bandwidth, modulation, symbol rate and timing.
 | P25 Phase 1 | rare in Europe | C4FM, 4800 symbols/s, continuous |
 | NXDN48, dPMR | hire radios, dPMR446 | 4FSK at 2400 symbols/s, 6.25 kHz |
 | TETRA | airports, public transport, French and other national networks | pi/4-DQPSK, 25 kHz, envelope not constant, 14.17 ms slots |
-| TETRAPOL | Swiss Polycom, French police and gendarmerie | GMSK 8000 bit/s, 12.5 kHz |
+| TETRAPOL | Swiss Polycom, French police and gendarmerie | GMSK 8000 bit/s, 10 or 12.5 kHz |
 | MPT1327 | old trunked systems' control channels | FFSK data, 1200 baud, tones 1200 and 1800 Hz |
 
 ```mermaid
@@ -1032,8 +1032,9 @@ flowchart LR
 
 It never decodes voice or messages, never reads who is talking (addresses
 are skipped) and contains no decryption. In Switzerland and France the
-380-400 MHz public-safety networks are TETRAPOL (Polycom), not TETRA:
-`trunk-id` names them, this monitor does not read them.
+380-400 MHz public-safety networks are TETRAPOL (Polycom, INPT), not TETRA:
+`trunk-id` names the waveform, and the box has [a reader](tetrapol.md) for what their
+cells announce.
 
 ```sh
 python3 -m sdrdsp invent demo tetra
@@ -1042,8 +1043,8 @@ python3 -m sdrdsp invent run tetra /srv/sdr/tetra.sigmf-meta
 python3 -m sdrdsp invent live tetra hackrf --freq 420M     # one scan per 2.5 s block
 ```
 
-With two radios or more, the box can divide a network between them, DMR and
-TETRA together: [network-watch.md](network-watch.md).
+With two radios or more, the box can divide a network between them, DMR, TETRA
+and TETRAPOL together: [network-watch.md](network-watch.md).
 
 **References.** [ETSI EN 300 392-2 (TETRA air interface)](https://www.etsi.org/technologies/tetra) · [osmo-tetra (reference decoder used in CI)](https://osmocom.org/projects/tetra/wiki)
 

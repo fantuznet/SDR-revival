@@ -20,13 +20,14 @@ from __future__ import annotations
 
 import json
 import math
-import os
 import time
 import urllib.error
 import urllib.request
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
+from typing import Any
 
+from . import fileio
 from .adsbcompare import distance_bearing
 from .adsbmeter import Meter, demo_doc
 
@@ -460,9 +461,12 @@ def make_extension(args, config, manager):
 
         def _load(self) -> list[dict]:
             try:
-                runs = json.loads(self._file().read_text(encoding="utf-8"))
+                return self._runs(fileio.read_json(self._file()))
             except (OSError, ValueError):
                 return []
+
+        @staticmethod
+        def _runs(runs: Any) -> list[dict]:
             return [r for r in runs if isinstance(r, dict)] if isinstance(runs, list) else []
 
         def place(self) -> tuple[float, float] | None:
@@ -523,10 +527,11 @@ def make_extension(args, config, manager):
             run = {"from": round(self.started), "to": round(time.time()), **summary(report)}
             self.runs = [*self.runs, run][-KEEP_RUNS:]
             try:
+                self.runs = [*self._runs(fileio.json_to_change(self._file())), run][-KEEP_RUNS:]
                 part = self._file().with_suffix(".tmp")
                 part.parent.mkdir(parents=True, exist_ok=True)
                 part.write_text(json.dumps(self.runs), encoding="utf-8")
-                os.replace(part, self._file())
+                fileio.replace(part, self._file())
             except OSError as exc:
                 self.problem = f"could not keep the result: {exc}"
 
