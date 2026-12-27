@@ -39,6 +39,12 @@ cut one: [docs/releasing.md](docs/releasing.md).
   system, how many networks are known and channels are heard now, which radios are on them and when
   one was last heard, plus how many watched stations are on the air or gone quiet. It reads the same
   views as the panels below (receive only) and links into each.
+- **Digital stations on the map.** A new layer on the traffic map: the fixed DMR and TETRA stations a
+  public repeater register places near the box, each coloured by how the box hears it now — heard
+  (with level, read share and load), listened for but silent, or never listened to. A channel heard
+  now that no register names is listed as "place unknown" rather than drawn at a guessed spot, and
+  the 380–400 MHz band is never placed or listed. Receive only, from public registers and the
+  network watch; it places and classifies, decoding no voice, message or number (`/api/map/digital`).
 
 ## [0.25.0] - 2026-12-27
 

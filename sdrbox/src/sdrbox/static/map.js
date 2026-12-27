@@ -9,8 +9,11 @@
 // (/api/adsb/compare), the aircraft it misses (/api/adsb/online: asks an
 // online service while somebody wants it, off at first) and every place heard in the last 30 days, coloured by
 // how the signal came past the terrain (/api/reception/layer, off at first),
-// and the bearings of a fox hunt with the place where they cross
-// (/api/fox/layer; /map?hunt=NAME opens on one). Overlays: range rings, Maidenhead grid, day/night.
+// the bearings of a fox hunt with the place where they cross
+// (/api/fox/layer; /map?hunt=NAME opens on one), and the fixed DMR/TETRA stations
+// the public registers place, coloured by how well each is heard now, with the
+// heard channels no register names listed as place unknown (/api/map/digital).
+// Overlays: range rings, Maidenhead grid, day/night.
 // Time: a window back from now, trails, and a slider to replay the window.
 // The base map comes from sdrbox (/api/basemap, cached on the box).
 (() => {
@@ -37,6 +40,7 @@
     online: {label: "Missed aircraft (online data)", colour: "#c92a2a", optional: true, off: true},
     reception: {label: "Received points (30 days)", colour: "#2a78d6", optional: true, off: true},
     fox: {label: "Fox hunt bearings", colour: "#a61e4d", optional: true},
+    digital: {label: "Digital stations (register)", colour: "#0c8599", optional: true},
   };
   const SQUARES = ["wspr", "ft8"]; // locator squares from a log, not tracks
   // The same names and colours as the 3D reception map (reception.js).
@@ -262,8 +266,8 @@
   }
 
   // ---- data ----
-  let traffic = null, sats = null, nodes = [], home = null, survey = null, adsbcmp = null, heard = null, fox = null, online = null, meter = null;
-  const avail = {survey: false, adsbrange: false, reception: false, fox: false, online: false};
+  let traffic = null, sats = null, nodes = [], home = null, survey = null, adsbcmp = null, heard = null, fox = null, online = null, meter = null, digital = null;
+  const avail = {survey: false, adsbrange: false, reception: false, fox: false, online: false, digital: false};
   let replay = null; // null = live, else unix time
   let playing = false, follow = false, fullPath = true;
   let focusPending = !!selected;
@@ -310,7 +314,7 @@
     queue();
   }
   async function loadExtras() {
-    const [loc, s, sv, ac, rc, fx, ol] = await Promise.all([
+    const [loc, s, sv, ac, rc, fx, ol, dg] = await Promise.all([
       getJSON("/api/location").catch(() => null),
       on.sats ? getJSON("/api/map/satellites").catch(() => null) : null,
       // Other features' layers: asked only when the box has them (traffic.extras).
@@ -319,6 +323,7 @@
       traffic?.extras?.reception && on.reception ? optional("/api/reception/layer?days=30") : null,
       traffic?.extras?.fox ? optional("/api/fox/layer" + (hunt ? "?hunt=" + encodeURIComponent(hunt) : "")) : null,
       traffic?.extras?.online && on.online ? optional("/api/adsb/online") : null,
+      traffic?.extras?.digital ? optional("/api/map/digital") : null,
     ]);
     if (loc) {
       nodes = (loc.stations || []).filter((n) => Number.isFinite(n.lat) && Number.isFinite(n.lon));
@@ -334,6 +339,8 @@
     avail.online = !!traffic?.extras?.online;
     fox = fx?.bearings?.length ? fx : null;
     avail.fox = !!fox;
+    if (traffic?.extras?.digital) digital = dg || null;
+    avail.digital = !!traffic?.extras?.digital;
     renderSide();
     queue();
   }
@@ -738,6 +745,30 @@
     fitTo(pts);
   }
 
+  // Fixed DMR/TETRA stations the registers place, coloured by how well the box hears
+  // each now. Unplaced heard channels are listed in the side key, never drawn here.
+  function drawDigital() {
+    if (!digital || !on.digital) return;
+    ctx.save();
+    for (const s of digital.placed || []) {
+      const x = sx(s.lon), y = sy(s.lat);
+      if (x < -8 || y < -8 || x > W + 8 || y > H + 8) continue;
+      const st = s.reception.state;
+      const col = st === "heard" ? LAYERS.digital.colour : "#868e96";
+      ctx.globalAlpha = st === "heard" ? 0.95 : st === "not heard" ? 0.8 : 0.5;
+      ctx.strokeStyle = col; ctx.fillStyle = col; ctx.lineWidth = 2; ctx.setLineDash([]);
+      ctx.beginPath(); ctx.arc(x, y, 5, 0, 2 * Math.PI);
+      if (st === "heard") { ctx.fill(); ctx.strokeStyle = "#fff"; ctx.lineWidth = 1; ctx.stroke(); }
+      else { if (st === "not listened") ctx.setLineDash([2, 2]); ctx.stroke(); ctx.setLineDash([]); }
+      // A short mast so a fixed station reads apart from a vehicle or an aircraft.
+      ctx.strokeStyle = col; ctx.lineWidth = 2;
+      ctx.beginPath(); ctx.moveTo(x, y - 5); ctx.lineTo(x, y - 11); ctx.stroke();
+      hits.push([x, y, {kind: "digital", s}]);
+      if (over.labels && s.name) label(x + 7, y, s.name, ctx.globalAlpha);
+    }
+    ctx.restore();
+  }
+
   function drawNodes() {
     if (!on.nodes) return;
     const list = nodes.length ? nodes : home ? [{name: "this box", kind: "box", lat: home[0], lon: home[1]}] : [];
@@ -771,6 +802,7 @@
     drawAdsbRange();
     drawOnline();
     drawHeard();
+    drawDigital();
     drawSats();
     for (const layer of SQUARES) drawSquares(layer);
     drawTracks(list);
@@ -809,7 +841,20 @@
     if (heard && on.reception) c.reception = heard.rows.length;
     if (online?.running && on.online) c.online = (online.report?.now || []).filter((p) => !p.heard).length;
     if (fox) c.fox = fox.bearings.length;
+    if (digital && on.digital) c.digital = digital.counts.placed;
     return c;
+  }
+  function digitalKey() {
+    if (!digital) return '<div class="muted small" id="digital-key">loading…</div>';
+    const states = [["heard", LAYERS.digital.colour], ["not heard", "#868e96"], ["not listened", "#adb5bd"]];
+    const seen = new Set((digital.placed || []).map((s) => s.reception.state));
+    const sw = states.filter(([k]) => seen.has(k)).map(([k, c]) =>
+      `<span style="white-space:nowrap"><span class="dot" style="background:${c}"></span>${k}</span>`).join(" ");
+    const un = digital.unplaced || [];
+    const unplaced = un.length
+      ? `<br><b>place unknown</b> (heard, no register entry): ${un.slice(0, 8).map((x) => `${x.system.toUpperCase()} ${(x.hz / 1e6).toFixed(4)}`).join(", ")}${un.length > 8 ? ` and ${un.length - 8} more` : ""}`
+      : "";
+    return `<div class="muted small" id="digital-key">${sw || "no register stations near the box"}${unplaced}<br>Places from public repeater registers; 380–400 MHz left out.</div>`;
   }
   function foxKey() {
     const e = fox.estimate, names = fox.hunts.length > 1
@@ -866,10 +911,10 @@
   function renderSide() {
     const c = counts();
     sdrboxPatch($("layers"), Object.entries(LAYERS).filter(([k, l]) => !l.optional || avail[k]).map(([k, l]) =>
-      `<label class="lyr"><input type="checkbox" data-layer="${k}" ${layerOn(k) ? "checked" : ""}><span class="sw" style="background:${l.colour}"></span>${esc(l.label)}<span class="n">${c[k] ?? ""}</span></label>${k === "reception" && on[k] ? heardKey() : k === "fox" && layerOn(k) ? foxKey() : k === "online" && on[k] ? onlineKey() : ""}`).join(""));
+      `<label class="lyr"><input type="checkbox" data-layer="${k}" ${layerOn(k) ? "checked" : ""}><span class="sw" style="background:${l.colour}"></span>${esc(l.label)}<span class="n">${c[k] ?? ""}</span></label>${k === "reception" && on[k] ? heardKey() : k === "fox" && layerOn(k) ? foxKey() : k === "online" && on[k] ? onlineKey() : k === "digital" && on[k] ? digitalKey() : ""}`).join(""));
     sdrboxPatch($("overlays"), Object.entries(OVERLAYS).filter(([k]) => k !== "boxes" || traffic?.extras?.fleet).map(([k, l]) =>
       `<label class="lyr"><input type="checkbox" data-overlay="${k}" ${over[k] ? "checked" : ""}>${esc(l)}</label>`).join(""));
-    const total = Object.entries(c).filter(([k]) => !["nodes", "sats", "reception", "fox", "online"].includes(k)).reduce((a, [, v]) => a + v, 0);
+    const total = Object.entries(c).filter(([k]) => !["nodes", "sats", "reception", "fox", "online", "digital"].includes(k)).reduce((a, [, v]) => a + v, 0);
     $("summary").textContent = traffic ? `${total} positioned in the ${$("window").selectedOptions[0].text}` : "loading…";
     renderList();
     renderDetail();
@@ -947,7 +992,7 @@
     if (k === revealed) revealed = null;
     on[k] = e.target.checked;
     save();
-    if ((k === "sats" && on.sats && !sats) || (k === "reception" && on.reception && !heard) || (k === "online" && on.online)) loadExtras();
+    if ((k === "sats" && on.sats && !sats) || (k === "reception" && on.reception && !heard) || (k === "online" && on.online) || (k === "digital" && on.digital && !digital)) loadExtras();
     renderSide(); queue();
   });
   $("layers").addEventListener("click", (e) => { const b = e.target.closest("[data-online]"); if (b) { b.disabled = true; setOnline(b.dataset.online).catch(() => { b.disabled = false; }); } });
@@ -1102,6 +1147,13 @@
     if (h.kind === "fox" && h.next) return `<b>The next bearing helps most from here</b><br>The area would shrink to ${u.near(h.next.a_m)} by ${u.near(h.next.b_m)}.`;
     if (h.kind === "fox") return `<b>Bearing ${Math.round(h.b.bearing)}°</b> <span class="muted">± ${Math.round(h.b.accuracy ?? fox.hand_deg)}°, #${h.b.index + 1} of hunt ${esc(fox.hunt)}</span><br>${(h.b.freq / 1e6).toFixed(4)} MHz${h.b.level !== undefined ? `, ${h.b.level} dB` : ""}${h.b.note ? `<br>${esc(h.b.note)}` : ""}${fox.estimate?.doubtful?.includes(h.b.index) ? "<br>It does not fit the others and is left out." : ""}<br><span class="muted">${ago(Date.now() / 1000 - h.b.time)}</span>`;
     if (h.kind === "node") return `<b>${esc(h.n.name)}</b><br><span class="muted">${esc(h.n.kind)}</span>`;
+    if (h.kind === "digital") {
+      const s = h.s, r = s.reception, mhz = (s.hz / 1e6).toFixed(4);
+      const how = r.state === "heard"
+        ? `heard now${r.level_db != null ? `, ${r.level_db} dBFS` : ""}${r.read_share != null ? `, ${Math.round(r.read_share * 100)} % read` : ""}${r.load != null ? `, ${Math.round(r.load * 100)} % busy` : ""}`
+        : r.state === "not heard" ? "a radio listened, heard nothing" : "no radio is listening there";
+      return `<b>${esc(s.name || "DMR/TETRA station")}</b> <span class="muted">${esc(s.system.toUpperCase())} ${mhz} MHz${s.code != null ? ` · CC ${esc(String(s.code))}` : ""}</span><br>${how}${r.last ? `<br><span class="muted">last heard ${ago(now() - r.last)}</span>` : ""}${s.credit ? `<br><span class="muted">${esc(s.credit)}</span>` : ""}`;
+    }
     return "";
   }
   function hover(x, y) {

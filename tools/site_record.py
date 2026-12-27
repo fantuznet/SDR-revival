@@ -99,6 +99,7 @@ ONCE = [
     "/api/location",
     "/api/map/satellites",
     "/api/fox/layer",
+    "/api/map/digital",
     # Point: passes from the saved elements, sweeps of a made-up Yagi
     "/api/point",
     "/api/point/aims",

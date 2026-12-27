@@ -20,6 +20,14 @@ traffic:
 | Missed aircraft (online data) | [adsb.fi](https://adsb.fi/), only after **Compare** is pressed (`/api/adsb/online`); off at first | circles with a cross: in the air, but not heard; wedges from red to green: share heard by direction and distance ([what counts](adsb.md#what-the-antenna-misses)) |
 | Received points (30 days) | the [3D reception map](reception-3d.md) (`/api/reception/layer`), for the antenna as it is now; off at first | small dots: blue direct, orange bent over a ridge, pink from beyond the terrain; dotted outline of the reach; thin purple outlines: beyond them an aircraft at 1500, 3000 or 10,000 m is behind the terrain |
 | Fox hunt bearings | the readings of a [fox hunt](tracks.md#fox-hunt) that have a bearing and a place (`/api/fox/layer`); the newest hunt, or another from the list | a line from each place, as wide as it is unsure, a cross where they meet and the area the fox is in 95 % of the time |
+| Digital stations (register) | the fixed DMR and TETRA stations a public repeater register places near the box, joined to the [network watch](network-watch.md) (`/api/map/digital`) | a circle with a short mast, coloured by how it comes in now: filled teal heard (with level, read share and load), grey outline listened for but silent, faint dotted never listened to |
+
+The digital-stations layer draws only stations a register gives a place to. A
+channel heard now that no register names is **not** guessed onto the map; it is
+listed under the layer as "place unknown", with its system and frequency. The
+380–400 MHz band (the authorities' networks) is never placed or listed. This
+layer only classifies and places public, receive-only information; it decodes no
+voice, message or radio number.
 
 With a [fleet](fleet.md#other-boxes-on-the-map), the traffic layers also show
 what the paired boxes heard in the last hour.
@@ -201,7 +209,16 @@ GET /api/map/traffic              tracks per layer
     &layers=aprs,adsb,ais,ism,other,wspr,ft8
     &boxes=1                      also what paired boxes heard (only without `until`)
 GET /api/map/satellites           position, footprint and ground track of each satellite
+GET /api/map/digital              fixed DMR/TETRA stations the registers place, with reception
+    ?hours=24                     how far back the network view reaches
 ```
+
+`/api/map/digital` answers `{placed: [{system, hz, name, site, code, credit, lat,
+lon, reception}], unplaced: [{system, hz, site, reception, reason}], counts,
+within_km, home, netwatch}`. `reception` is `{state, level_db, read_share, load,
+last, radios}` with `state` one of `heard`, `not heard` (a radio listened) or
+`not listened`. `placed` are the register stations; `unplaced` are channels heard
+now that no register names. Nothing in 380–400 MHz appears in either.
 
 Live requests include stored decodes up to and including the current clock
 tick. An explicit `until` is exclusive so adjacent history windows can
