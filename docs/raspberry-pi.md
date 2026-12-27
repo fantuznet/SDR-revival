@@ -349,9 +349,15 @@ without radios. An emulator says nothing about the Pi's own firmware, power,
 USB ports, Wi-Fi, touch screens or speed. It is so slow that Ubuntu's
 `netplan-configure.service` ran into a limit of 60 s there, in Ubuntu's own
 image as well, so the test gives that step 10 minutes. The image itself is
-unchanged. If the unit fails on your Pi, please add its lines from
-`journalctl -b -u netplan-configure` to
-[#343](https://github.com/fantuznet/sdr-revival/issues/343).
+unchanged.
+
+On a physical Pi running the Ubuntu image, run
+`systemctl status --no-pager netplan-configure.service` after the first
+boot and again after the second boot. Record both results and the Pi model
+in [#343](https://github.com/fantuznet/sdr-revival/issues/343). If it fails,
+check `journalctl -b -u netplan-configure.service` before rebooting. Remove
+credentials and private network details from any excerpts you share.
+
 **No image has been booted on a real Pi yet.**
 The first boot on your Pi 3 and Pi 4 is part of the hardware bring-up
 ([bringup.md](bringup.md)), and the rates above become measured values then.

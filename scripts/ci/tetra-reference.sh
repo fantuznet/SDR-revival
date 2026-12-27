@@ -15,6 +15,8 @@
 # Run as root in a debian:trixie or ubuntu:26.04 container.
 set -euo pipefail
 cd "$(dirname "$(readlink -f "$0")")/../.." || exit 1
+# shellcheck source=scripts/lib.sh
+source scripts/lib.sh
 
 OSMO_TETRA_URL="https://github.com/osmocom/osmo-tetra"
 OSMO_TETRA_COMMIT="e0f1dc95be43e7531f029a636d76e7e6eabca4fc"  # 2026-12-13
@@ -31,7 +33,7 @@ src=$(mktemp -d)
 trap 'rm -rf "$src"' EXIT
 mkdir "$src/osmo"
 git init -q "$src/osmo"
-git -C "$src/osmo" fetch -q --depth 1 "$OSMO_TETRA_URL" "$OSMO_TETRA_COMMIT"
+git_download "Fetching osmo-tetra" -C "$src/osmo" fetch -q --depth 1 "$OSMO_TETRA_URL" "$OSMO_TETRA_COMMIT"
 git -C "$src/osmo" checkout -q FETCH_HEAD
 make -s -C "$src/osmo/src" -j"$(nproc)" tetra-rx
 export TETRA_RX="$src/osmo/src/tetra-rx"

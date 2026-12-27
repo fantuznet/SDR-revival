@@ -883,6 +883,28 @@ selftest_limit() {
     systemctl --no-block poweroff
   ) &
 }
+# Decide and report from the same list, even if a unit restarts during the
+# check. Keep space for SDR box and SSH failures independently of other units.
+selftest_units() {
+  local units unit
+  local -a failed=()
+  units=$(timeout -k 5 30 systemctl --failed --no-legend --plain --no-pager |
+    awk '$1 ~ /^(sdr|ssh)/ { if (++ours <= 16) print $1; next }
+         NF && ++others <= 16 { print $1 }') || {
+    echo "  FAIL could not list failed units"
+    return 1
+  }
+  while read -r unit; do
+    [[ -n "$unit" ]] || continue
+    echo "  failed unit: $unit"
+    if [[ $unit == sdr* || $unit == ssh* ]]; then failed+=("$unit"); fi
+  done <<< "$units"
+  (( ${#failed[@]} )) || return 0
+  # Show the exit reason even when this is a helper, not the dashboard.
+  timeout -k 5 30 systemctl show --no-pager -p Id -p Result -p ExecMainCode -p ExecMainStatus \
+    -- "${failed[@]}" | sed '/^$/d; s/^/  unit result: /' || true
+  return 1
+}
 cmd_selftest() {
   local step out=/dev/console rc=0 msg=""
   step="$(boot_arg selftest /proc/cmdline)"
@@ -942,8 +964,7 @@ cmd_selftest() {
       check "dashboard answers (simulated radios)" test "$ok" = 0
       check "dashboard runs without radios and offers to find some" wait_for 60 dashboard_without_radios
       systemctl is-active --quiet sdrbox.service || systemctl status --no-pager -n 20 sdrbox.service | sed 's/^/  sdrbox: /' | tee "$out" || true
-      systemctl --failed --no-legend --plain | sed 's/^/  failed unit: /' | tee "$out" || true
-      if systemctl --failed --no-legend --plain | grep -E '^(sdr|ssh)' >/dev/null; then rc=1; msg+="SDR box or SSH unit failed; "; fi
+      if ! selftest_units | tee "$out"; then rc=1; msg+="SDR box or SSH unit check failed; "; fi
       ;;
     toram)
       # Booted with toram: the whole root filesystem was copied to RAM, so the

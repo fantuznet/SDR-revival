@@ -65,8 +65,8 @@ need_root
 fetch() {
   local dir="$SRC/$1"
   install -d -m 2775 -g plugdev "$SRC"
-  [[ -d "$dir/.git" ]] || git clone -q "$2" "$dir"
-  git -C "$dir" fetch -q --tags origin
+  [[ -d "$dir/.git" ]] || git_download "Cloning $1" clone -q "$2" "$dir"
+  git_download "Fetching $1 tags" -C "$dir" fetch -q --tags origin
   git -C "$dir" checkout -q "$3"
   local got; got=$(git -C "$dir" rev-parse HEAD)
   [[ $got == "$4" ]] || die "$1 $3 is $got, expected $4; not building"
@@ -74,6 +74,7 @@ fetch() {
 
 # cmake_install NAME ARGS...: out-of-tree build and install to /usr/local.
 cmake_install() {
+  info "Building $1"
   local dir="$SRC/$1"; shift
   rm -rf "$dir/build"
   cmake -S "$dir" -B "$dir/build" -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/usr/local "$@" >/dev/null

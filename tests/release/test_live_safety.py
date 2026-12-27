@@ -221,6 +221,58 @@ class LiveSafety(unittest.TestCase):
             ok=True,
         )
 
+    def test_failed_unit_snapshot_and_reason_survive_shutdown_noise(self):
+        script = (ROOT / "scripts/ci/live-boot-test.sh").read_text(encoding="utf-8")
+        start = script.index("selftest() {")
+        report = script[start : script.index("\n}\n", start) + 3]
+        logs = self.shell(
+            report
+            + """
+            W=. SLOW=3 CONSOLE=ttyAMA0
+            timeout() { shift 3; "$@"; }
+            systemctl() {
+                if [[ $1 == --failed ]]; then
+                    echo called >> snapshots
+                    for n in {1..30}; do echo "other-$n.service failed"; done
+                    echo '  sdr-firstboot.service failed'
+                    echo 'ssh.socket failed'
+                elif [[ $1 == show && $* == *'-- sdr-firstboot.service ssh.socket' ]]; then
+                    echo Id=sdr-firstboot.service
+                    echo Result=timeout
+                else echo UNSAFE; fi
+            }
+            vm() {
+                {
+                    echo '  sdrbox: status'
+                    echo '  ssh: status'
+                    if selftest_units; then echo UNSAFE; fi
+                    echo 'SDRBOX-SELFTEST boot: FAIL'
+                    for n in {1..80}; do echo 'shutdown'; done
+                } > "$W/$1.log"
+            }
+            ok() { echo UNSAFE; }
+            bad() { echo "failed $*"; }
+            selftest boot ""
+            [[ $(wc -l <snapshots) == 1 ]]
+            """,
+            ok=True,
+        )
+        self.assertEqual(logs.count("failed unit: other-"), 16)
+        for line in (
+            "failed unit: sdr-firstboot.service",
+            "failed unit: ssh.socket",
+            "unit result: Result=timeout",
+            "sdrbox: status",
+            "ssh: status",
+            "failed boot",
+        ):
+            self.assertIn(line, logs)
+
+    def test_unrelated_unit_does_not_fail_boot_but_query_error_does(self):
+        self.shell('timeout() { echo "other.service failed"; }; selftest_units', ok=True)
+        logs = self.shell("timeout() { return 124; }; selftest_units")
+        self.assertIn("FAIL could not list failed units", logs)
+
     def test_the_boot_test_sets_the_only_limit(self):
         unit = (ROOT / "image/live/files/sdr-live-selftest.service").read_text(encoding="utf-8")
         script = (ROOT / "scripts/ci/live-boot-test.sh").read_text(encoding="utf-8")

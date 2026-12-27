@@ -246,6 +246,14 @@ Airspy is about 9 GB.
 Make, and installs to `/usr/local`. Re-run it to update. Examples are in the
 script header (libacars, dumpvdl2, dumphfdl, acarsdec, newer rtl-sdr).
 
+The decoder installers and `sdr-build` print the project and attempt number
+for each Git clone or fetch. By default Git stops an HTTP transfer that stays
+below 1,000 bytes per second for 60 seconds. Each attempt has a five-minute
+limit, with up to two retries. If the download still fails, check your
+connection and run the same command again. An update of a tracking branch
+uses a fast-forward merge of the fetched revision. A detached checkout
+stays at its current revision unless you specify another one.
+
 ## Ports
 
 Run `lsusb -t` after plugging in. bladeRF goes on a rear USB 3 port; HackRF and

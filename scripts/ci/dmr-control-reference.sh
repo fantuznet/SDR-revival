@@ -11,6 +11,8 @@
 # Run as root in a debian:trixie or ubuntu:26.04 container.
 set -euo pipefail
 cd "$(dirname "$(readlink -f "$0")")/../.." || exit 1
+# shellcheck source=scripts/lib.sh
+source scripts/lib.sh
 
 DSD_FME_URL="https://github.com/lwvmobile/dsd-fme"
 DSD_FME_COMMIT="45fd696ef3b888fb9dcc707152f520317abbf125"  # 2026-12-24
@@ -25,7 +27,7 @@ fi
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 git init -q "$tmp/src"
-git -C "$tmp/src" fetch -q --depth 1 "$DSD_FME_URL" "$DSD_FME_COMMIT"
+git_download "Fetching dsd-fme" -C "$tmp/src" fetch -q --depth 1 "$DSD_FME_URL" "$DSD_FME_COMMIT"
 git -C "$tmp/src" checkout -q FETCH_HEAD
 
 mkdir "$tmp/no-codec"

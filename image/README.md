@@ -395,6 +395,11 @@ booted to its login prompt. GitHub's arm64 runners have no KVM, so the arm64
 images run in plain emulation, with the short list only: the GRUB menu under
 UEFI and Secure Boot, and the live session.
 
+If an SDR box or SSH unit fails, the job log includes its name and the
+result reported by systemd. The check lists up to 16 such failures and
+up to 16 other failed units. A failure to read the unit list also fails
+the boot check.
+
 Each run also writes a performance report to the job summary
 ([`live-perf-report.sh`](../scripts/ci/live-perf-report.sh)): ISO, root
 filesystem and initramfs sizes, the largest directories and the initramfs
