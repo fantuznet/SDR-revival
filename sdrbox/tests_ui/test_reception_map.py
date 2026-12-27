@@ -558,3 +558,99 @@ def test_a_part_in_a_file_of_its_own(page):
     expect(page.locator("#r3-legend")).not_to_contain_text("an even antenna")
     page.evaluate("testPart().hide(false); testPart().quiet(true)")
     expect(page.locator("#r3-legend")).to_contain_text("an even antenna")
+
+
+def test_the_aircraft_that_are_never_heard(page):
+    """The demo's made-up comparison beside the box's own count, and every number of it."""
+    shaped(page)
+    words = page.locator("#r3-never-words")
+    expect(words).to_contain_text("The count above is too high", timeout=30000)
+    expect(words).to_contain_text(re.compile(r"\d+ %, corrected by adsb\.fi"))
+    expect(page.locator("#r3-never")).to_contain_text("made up in this demo")
+    chart = page.locator("#r3-never-chart")
+    expect(chart).to_have_attribute("role", "img")
+    expect(chart).to_have_attribute("aria-label", re.compile(r"20 to 50 km: \d+ % by the count"))
+    texts = chart.locator("text").all_text_contents()
+    over = [t for t in texts if re.fullmatch(r"\d+ points", t)]
+    assert len(over) == 5 and not [t for t in texts if re.fullmatch(r"[\d.,]+", t)], texts
+    # The box's own share of the chapter above stays the same number.
+    own = re.search(r"(\d+) % of", page.locator("#r3-missed-words").inner_text())[1]
+    said = re.search(r"its (\d+) % would be about (\d+) %", words.inner_text())
+    assert said[1] == own and int(said[2]) < int(own)
+    page.click("#r3-never-more summary")
+    expect(page.locator("#r3-never-runs tr:has(td)")).to_have_count(2)
+    expect(page.locator("#r3-never-runs")).to_contain_text("20 hours")
+    expect(page.locator("#r3-never-more")).to_contain_text("the same, corrected by adsb.fi")
+    # Nothing for a kind of signal that the service does not know.
+    page.select_option("#r3-kind", "aprs")
+    expect(page.locator("#r3-never")).to_be_empty()
+
+
+def test_what_the_never_heard_say_without_a_comparison(page):
+    """No comparison, one of the antenna before, and one that is too short."""
+    kept = {}
+
+    def answer(route):
+        got = route.fetch().json()
+        kept["change"](got)
+        route.fulfill(json=got)
+
+    page.route("**/api/reception/never*", answer)
+    kept["change"] = lambda d: d.update(runs=[])
+    shaped(page)
+    how = page.locator("#r3-never-how")
+    expect(how).to_contain_text("tick Missed aircraft (online data)", timeout=30000)
+    expect(how).to_contain_text("Compare 10 min")
+    expect(page.locator("#r3-never-chart")).to_have_count(0)
+    # The names in that sentence are those of the Map page.
+    source = page.evaluate("async () => (await fetch(document.querySelector('#r3-never-how a[href=\"/map\"]').href)).text()")  # fmt: skip
+    scripts = re.findall(r'src="(/static/[\w./-]+\.js)', source)
+    source += "".join(page.evaluate("async (u) => (await fetch(u)).text()", u) for u in scripts)
+    for name in ("Missed aircraft (online data)", "Compare 10 min", "1 hour"):
+        assert name in source, (name, scripts)
+
+    kept["change"] = lambda d: d.update(before=True, label="On the balcony")
+    page.select_option("#r3-days", "7")
+    expect(page.locator("#r3-never-before")).to_contain_text("“On the balcony”", timeout=15000)
+
+    def short(d):
+        d["total"]["over"] = None
+
+    kept["change"] = short
+    page.select_option("#r3-days", "30")
+    expect(page.locator("#r3-never-words")).to_contain_text("too little to say", timeout=15000)
+    expect(page.locator("#r3-never-chart")).to_have_count(0)
+
+
+def test_the_covered_space_as_a_file_to_print_or_to_open_in_blender(page):
+    shaped(page)
+    row = page.locator("#r3-solid")
+    expect(row).to_be_hidden()
+    page.click("#r3-solid-open")
+    expect(row).to_be_visible()
+    expect(page.locator("#r3-solid-words")).to_contain_text("notch in the foot points north")
+    page.select_option("#r3-solid-shape", "far")
+    page.select_option("#r3-solid-size", "80")
+    get = page.locator("#r3-solid-get")
+    with page.expect_download(timeout=60000) as got:
+        get.click()
+    assert re.fullmatch(r"reception-3d-far-80mm-[\d-]+\.stl", got.value.suggested_filename)
+    raw = got.value.path().read_bytes()
+    assert raw.startswith(b"sdrbox: 1 mm = ") and len(raw) == 84 + 50 * int.from_bytes(raw[80:84], "little")  # fmt: skip
+
+    page.select_option("#r3-solid-format", "glb")
+    expect(page.locator("#r3-solid-size")).to_be_hidden()
+    expect(page.locator("#r3-solid-words")).to_contain_text("no position, name or address")
+    with page.expect_download(timeout=60000) as got:
+        get.click()
+    assert re.fullmatch(r"reception-3d-space-[\d-]+\.glb", got.value.suggested_filename)
+    raw = got.value.path().read_bytes()
+    assert raw[:4] == b"glTF" and int.from_bytes(raw[8:12], "little") == len(raw)
+    # With the land around: said before the file is there.
+    page.check("#r3-solid-land")
+    expect(page.locator("#r3-solid-words")).to_contain_text("can find the antenna with it")
+    expect(get).to_have_attribute("href", re.compile("terrain=true"))
+    # The antenna pattern has no body to print.
+    page.click("#r3-dome")
+    expect(page.locator("#r3-solid-open")).to_be_hidden()
+    expect(row).to_be_hidden()

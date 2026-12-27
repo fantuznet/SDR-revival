@@ -105,7 +105,10 @@ class Part:
 
 def parts(engine: Reception) -> list[Part]:
     """Every part, made for one reception map."""
-    return []
+    from .reachnever import Never
+    from .reachsolid import Solid
+
+    return [Never(engine), Solid(engine)]
 
 
 class Clockwork:
