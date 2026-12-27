@@ -261,6 +261,7 @@ def _run(args, person: bool = False) -> dict:
             "rate": rate,
             "rate_provisional": "rate" not in hw,
             "seconds": args.seconds,
+            "gain": args.gain,
             "no_sound": args.no_sound,
         }
     if args.calls_cmd == "demo":

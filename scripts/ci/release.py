@@ -190,6 +190,12 @@ def check(tag: str, root: Path = ROOT) -> Section:
     pyver = project_version(root / "sdrbox" / "pyproject.toml")
     if pyver != version:
         raise ReleaseError(f"tag {tag} does not match sdrbox/pyproject.toml version {pyver}")
+    if (root / "VERSION").read_text(encoding="utf-8").strip() != version:
+        raise ReleaseError(f"tag {tag} does not match VERSION")
+    for path in ("sdrbox/src/sdrbox/__init__.py", "sdrdsp/__init__.py"):
+        text = (root / path).read_text(encoding="utf-8")
+        if re.findall(r'(?m)^__version__\s*=\s*"([^"]+)"', text) != [version]:
+            raise ReleaseError(f"tag {tag} does not match {path}")
     sections = lint((root / "CHANGELOG.md").read_text(encoding="utf-8"))
     for s in sections:
         if s.name == version:

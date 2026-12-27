@@ -331,7 +331,7 @@
     const desc = [info.demo ? "Simulation" : "Checked", ...tuned,
       info.centre_hz && "centre " + mhz(info.centre_hz) + " MHz",
       info.rate && info.rate / 1e6 + " MS/s", info.rate_provisional && "provisional until the Airspy opens",
-      info.seconds ? info.seconds + " s" : "until stopped", info.no_sound && "audio deferred"];
+      json.gain != null && "gain " + json.gain, info.seconds ? info.seconds + " s" : "until stopped", info.no_sound && "audio deferred"];
     $("preview").textContent = desc.filter(Boolean).join(" · ");
   });
   $("start").onclick = () => act($("start"), "Starting", () =>

@@ -98,8 +98,9 @@ no more than two jobs from one release compete for the publication lock.
 2. On a branch, pick the version: patch for fixes only, minor for new
    features, major for changes that break existing configs (while the version
    is 0.x, minor may break).
-3. Update the version in `sdrbox/pyproject.toml`, `sdrbox/src/sdrbox/__init__.py`
-   and `sdrdsp/__init__.py`. The package builder reads the project version.
+3. Set `VERSION` to the release number without the `v`. Update `sdrbox/pyproject.toml`,
+   `sdrbox/src/sdrbox/__init__.py` and `sdrdsp/__init__.py` to match. The package and
+   image builders read the project version. The tag check verifies all four files.
 4. In `CHANGELOG.md`, rename `## [Unreleased]` to `## [X.Y.Z] - YYYY-MM-DD`
    (today's date), tidy the entries, and add a new empty `## [Unreleased]`
    above it with a placeholder line such as `- Nothing yet.`

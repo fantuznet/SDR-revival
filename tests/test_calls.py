@@ -1285,3 +1285,62 @@ def test_replay_closes_the_capture_on_interruption(tmp_path, monkeypatch):
     with pytest.raises(KeyboardInterrupt):
         cli.answer(["read", str(meta), "--freq", str(HZ)])
     assert files[0].closed
+
+
+def test_audio_shutdown_with_a_full_queue_keeps_the_speech(tmp_path, monkeypatch):
+    working = threading.Event()
+    lines = []
+
+    def wait_for_stop(folder, call_id, *, cancel):
+        working.set()
+        assert cancel.wait(5)
+        raise sound.NoDecoder("audio deferred")
+
+    monkeypatch.setattr(sound, "make", wait_for_stop)
+    monkeypatch.setattr(live.SoundMaker, "WAITING", 1)
+    worker = live.SoundMaker(tmp_path, lines.append)
+    worker.add({"id": "one"})
+    assert working.wait(5)
+    worker.add({"id": "two"})
+    worker.close(timeout=0.01)
+    assert not worker.thread.is_alive()
+    assert [line["id"] for line in lines] == ["one", "two"]
+    assert lines[0]["sound_error"] == "audio deferred"
+
+
+def test_stop_handlers_restore_the_previous_signal_and_bound_the_drain(monkeypatch):
+    import signal
+
+    radio = _Radio(np.zeros(100, np.complex64))
+    pieces = live.Pieces(radio, 100)
+    before = signal.getsignal(signal.SIGTERM)
+    with pieces.handle_stop():
+        signal.getsignal(signal.SIGTERM)(signal.SIGTERM, None)
+        end = pieces.deadline
+        signal.getsignal(signal.SIGINT)(signal.SIGINT, None)
+        assert pieces.stopping.is_set() and pieces.deadline == end
+        pieces.ready.put_nowait((radio.x, time.time(), False))
+        monkeypatch.setattr(live.time, "monotonic", lambda: end + 1)
+        assert not list(pieces)
+    assert signal.getsignal(signal.SIGTERM) == before
+    assert pieces.dropped_samples == 100 and pieces.left_out == 1
+    assert not pieces.thread.is_alive() and radio.closed
+
+
+def test_overflow_and_cpu_overload_are_distinct(tmp_path):
+    radio = _Radio(_short_call())
+    lines = []
+    job = live.Recorder(tmp_path, dmr.RATE, HZ, [live.Wanted(HZ)], lines.append)
+    read = radio.read
+
+    def losing(n):
+        radio.lost += radio.at == job.cutter.hop
+        return read(n)
+
+    radio.read = losing
+    job.run(live.Pieces(radio, job.cutter.hop, 1.2))
+    status = lines[-1]
+    assert status["gaps"] == status["overflows"] == 1
+    assert status["left_out"] == status["dropped_s"] == 0
+    assert status["processing_s"] > 0 and status["rate"] == dmr.RATE
+    assert status["peak_queue"] <= status["queue_limit"] and status["final"]

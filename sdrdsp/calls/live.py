@@ -254,6 +254,7 @@ class SoundMaker:
         self.folder, self.emit = folder, emit
         self.todo: queue.Queue = queue.Queue(maxsize=self.WAITING)
         self.cancel = threading.Event()
+        self.closing = threading.Event()
         self.thread = threading.Thread(target=self._run, name="calls sound", daemon=True)
         self.thread.start()
 
@@ -264,11 +265,14 @@ class SoundMaker:
             self.emit(line)
 
     def _run(self) -> None:
-        while (line := self.todo.get()) is not None:
+        while not self.closing.is_set() or not self.todo.empty():
+            line = self.todo.get()
+            if line is None:
+                break
+            if self.cancel.is_set():
+                self.emit(line)
+                continue
             try:
-                if self.cancel.is_set():
-                    self.emit(line)
-                    continue
                 made = sound.make(self.folder, line["id"], cancel=self.cancel)
                 line |= {"frames": made["frames"], "bad_frames": made["bad_frames"]}
             except Exception as exc:  # the call is on the disk, only its sound is missing
@@ -276,11 +280,10 @@ class SoundMaker:
             self.emit(line)
 
     def close(self, timeout: float = 30.0) -> None:
-        try:
-            self.todo.put(None, timeout=min(timeout, 0.2))
-        except queue.Full:
-            self.cancel.set()
-            self.todo.put(None, timeout=1)
+        # No more producers. Wake a waiting worker without ever blocking on a full queue.
+        self.closing.set()
+        with contextlib.suppress(queue.Full):
+            self.todo.put_nowait(None)
         self.thread.join(timeout)
         if self.thread.is_alive():
             self.cancel.set()
