@@ -81,8 +81,9 @@ A cell names channels by number, and the published interface says that the frequ
 behind a number depends on the network. TETRAPOL networks space their channels
 evenly, so the box looks for the first channel and the step (10 or 12.5 kHz) with which most of
 the numbers fall on a carrier that it hears. A channel handed out has to have the right
-scrambling code too, and a cell next door has to belong to the same network. The rule counts when at least three numbers fit and no other rule
-fits half as many. The view marks such a frequency as "guessed from the grid".
+scrambling code too, and a cell next door has to belong to the same network. The rule counts
+when at least three numbers fit and no other rule fits more than half as many. The view marks
+such a frequency as "guessed from the grid".
 
 In 40 made-up bands with 15 carriers of others, the rule came out wrong in none.
 In most of them it was found. Without a rule a channel keeps its number and gets no frequency.
@@ -107,7 +108,7 @@ flowchart LR
   three signals of other systems that repeat 160 bits was taken for TETRAPOL.
 * On made-up signals every frame is right down to 4 dB (energy per bit over noise), and
   95 of 100 at 3 dB.
-* Only the UHF form of TETRAPOL is read. The one for 70 to 150 MHz scrambles in another way.
+* Only the UHF form of TETRAPOL is read. The one for 70 to 150 MHz is coded in another way.
 * Budgets: 120 s of a recording for one carrier, 24 carriers per scan from 4 s, strongest
   first.
 
@@ -123,14 +124,14 @@ data channels: those were compared with the source of sdrtrunk by hand.
 4 seconds the reader read four of five carriers that the scan found, control channels with
 network and cell among them. The rest were weak, or have a form that is not known yet. Then
 `sdrdsp netwatch` ran live, twice for two minutes on two slices of 2.5 MHz. No samples were
-lost, at the load of one core of a PC from 2012. From the output of each run the box worked out the
-same rule for the channel numbers, for every network it heard. The best proof is this: cells announced six channels that they
-keep for data, and on each of the six frequencies stood a carrier with the announced
-scrambling code. No second decoder has read these signals.
+lost, at the load of one core of a PC from 2012. From the output of each run the box worked
+out the same rule for the channel numbers, for every network it heard. The best proof is this:
+cells announced six channels that they keep for data, and on each of the six frequencies stood
+a carrier with the announced scrambling code. No second decoder has read these signals.
 
 Not tried yet: the dashboard's planner with a live TETRAPOL network, hours and days of
-listening, a known list of cells to compare with, and radios that talk directly to each other. What to
-check is in [#461](https://github.com/fantuznet/SDR-revival/issues/461).
+listening, a known list of cells to compare with, and radios that talk directly to each
+other. What to check is in [#461](https://github.com/fantuznet/SDR-revival/issues/461).
 
 ## Compared with other open-source projects
 
