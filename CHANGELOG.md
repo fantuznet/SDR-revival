@@ -36,6 +36,11 @@ cut one: [docs/releasing.md](docs/releasing.md).
 - **The touch kiosk and the TDOA panel ask for the street map once.** Until the first answer
   each redraw asked again, and on a slow box the questions piled up. A refusal is no longer
   kept as the answer: the next redraw asks again.
+- **A slow upload no longer stops a release.** GitHub took 16 minutes for one file of 0.25.1, and
+  the job had less than 3 minutes left. A job stopped there would have left half a file that no later run
+  got past. Each file now has a time limit and three tries, and what a broken upload left is
+  deleted from the private draft first ([#500](https://github.com/fantuznet/SDR-revival/issues/500),
+  [docs/releasing.md](docs/releasing.md#what-a-release-contains)).
 
 ## [0.25.1] - 2026-12-27
 
