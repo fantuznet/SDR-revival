@@ -141,6 +141,7 @@ class SoapyRadio:
         if soapy is None:  # pragma: no cover - needs a radio
             import SoapySDR as soapy
 
+            hackrf.restore_for(spec)  # another program can have left it beside every frequency
         from . import gainenv
         from .devices import DEVICES, airspy_native_rate, check_tuning, driver_settings
         from .inventions.live import pick_rate

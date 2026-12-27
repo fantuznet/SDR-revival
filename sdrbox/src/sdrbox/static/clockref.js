@@ -202,7 +202,7 @@
         json: {device: name, method: "dab", channel, seconds: 5}});
       const data = await r.json();
       if (!r.ok) throw new Error(typeof data.detail === "string" ? data.detail : r.statusText);
-      done = `${name} measured.`;
+      done = `${name} measured. ${data.note || ""}`.trim();
       const fresh = await api("/api/clock");
       if (fresh.ok) show(await fresh.json());
     } catch (e) {

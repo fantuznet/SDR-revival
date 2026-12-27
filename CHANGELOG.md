@@ -104,6 +104,13 @@ a slow box the Transmit page and the login no longer ignore you.
   The panels **Networks across radios** and **Station watch** now say "Polycom" too, and the
   **TETRA networks** panel and the guide say where it is read
   ([docs/tetrapol.md](docs/tetrapol.md#watch-it)).
+- **A HackRF that tunes 850 Hz beside every frequency is put right without unplugging it.** A
+  gain that a program sets in the moment after it starts the radio can spoil one setting of the
+  mixer chip, and the radio kept that until it lost power. The DAB+ clock check now sees it,
+  writes the setting again, measures once more and says so. The network watch writes it before
+  each start ([#508](https://github.com/fantuznet/SDR-revival/issues/508)).
+- A refused DAB+ clock check names the channel and what timing and carrier gave. When the clock is
+  right and only the tuning is not, it says that instead of blaming the reception.
 
 ## [0.25.1] - 2026-12-27
 
