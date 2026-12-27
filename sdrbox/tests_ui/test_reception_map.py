@@ -3,6 +3,7 @@
 # Imported pytest fixtures intentionally share names with test parameters.
 # ruff: noqa: F811
 
+import itertools
 import re
 
 from test_dashboard import expect, go, log_in, page, server, show  # noqa: F401
@@ -107,7 +108,7 @@ def test_another_height_and_another_place(page):
     expect(verdict).to_contain_text("30 m covers", timeout=30000)
     expect(page.locator("#r3-planned tr", has_text="30 m")).to_contain_text("+")
     expect(page.locator("#r3-planned tr", has_text="as now")).to_have_count(1)
-    expect(page.locator("#r3-compass-key")).to_contain_text("green line: from 30 m")
+    expect(page.locator("#r3-compass-key")).to_contain_text("solid line: from 30 m")
     page.click("#r3-unplan")
     expect(verdict).to_have_count(0)
 
@@ -268,6 +269,26 @@ def test_the_pattern_as_a_data_sheet_shows_it(page):
     assert charts.first.inner_html() != before
     page.click("#r3-space")
     expect(charts).to_have_count(0)
+
+
+def test_a_change_of_colours_reaches_every_chart(page):
+    shaped(page)
+    page.locator('#r3-compass polygon[data-i="20"][fill="transparent"]').click()
+    expect(page.locator("#r3-cut")).to_be_visible()
+    expect(page.locator("#r3-trend svg").first).to_be_visible(timeout=30000)
+    for choice in ("dark", "night", "light"):
+        page.select_option("#theme", choice)
+        text = page.evaluate(
+            "getComputedStyle(document.documentElement).getPropertyValue('--text')"
+        )
+        for chart in ("#r3-cut", "#r3-trend", "#r3-compass"):
+            assert text.strip() in page.locator(chart).inner_html(), (choice, chart)
+        if choice == "night":  # all is red then: the ways of a signal differ in brightness
+            seen = page.locator("#r3-paths td .dot").evaluate_all(
+                "(all) => all.map((e) => +getComputedStyle(e).backgroundColor.match(/\\d+/)[0])"
+            )
+            assert len(seen) > 1
+            assert all(b - a > 40 for a, b in itertools.pairwise(sorted(seen))), seen
 
 
 def test_live_traffic_flies_through_the_picture(page):
