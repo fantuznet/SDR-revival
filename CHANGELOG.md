@@ -11,7 +11,11 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 ## [Unreleased]
 
-- Nothing yet.
+### Fixed
+
+- The recording of the demo website no longer fails when one of its satellites passes just then.
+  It stopped the release of 0.25.2 for an hour
+  ([#526](https://github.com/fantuznet/SDR-revival/issues/526)).
 
 ## [0.25.2] - 2026-12-27
 
