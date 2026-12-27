@@ -94,6 +94,8 @@ FEATURES: list[str] = [
     "sdrbox.stationwatch",
     # after netwatch: runs every reader on one recording and compares later
     "sdrbox.decodertest",
+    # after netwatch: places the fixed DMR/TETRA stations it hears on the map
+    "sdrbox.digistations",
     "sdrbox.calls",
     # after scheduler: rates its passes, then decodes the ones it recorded
     "sdrbox.satplan",

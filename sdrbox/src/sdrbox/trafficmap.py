@@ -931,6 +931,7 @@ def make_extension(args, config, manager):
                     "online": "/api/adsb/online" in paths,
                     "reception": "/api/reception/layer" in paths,
                     "fox": "/api/fox/layer" in paths,
+                    "digital": "/api/map/digital" in paths,
                 }
 
             @app.get("/api/map/traffic")
