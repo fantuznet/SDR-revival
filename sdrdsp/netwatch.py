@@ -331,7 +331,8 @@ def facts(system: str, result: dict) -> set[tuple]:
     if system == "tetrapol":
         for c in result["carriers"]:
             at = round(c["frequency_hz"] / 5000)
-            out.add((at, c["kind"], c.get("network"), c.get("site"), c["scrambling_code"]))
+            code = c.get("scrambling_code")  # none: it repeats a frame that nobody can read
+            out.add((at, c.get("kind"), c.get("network"), c.get("site"), code))
             out |= {(at, "near", n) for n in c.get("neighbours", ())}
             out |= {(at, "own", number) for number, *_ in c.get("own", ())}
             out |= {
@@ -442,8 +443,10 @@ class RadioError:
         slice itself: the steps of a tuner differ by up to 0.3 ppm from slice to slice."""
         if system == "dmr":
             at = [c["frequency_hz"] for c in result["channels"] if c["system"]]
-        else:  # TETRAPOL radios send too, and only the base stations are exact
-            at = [c["frequency_hz"] for c in result["carriers"] if not c.get("direction")]
+        else:  # TETRAPOL radios send too, and only the base stations are exact. One that only
+            # repeats a frame nobody can read may be another system, on steps of its own.
+            read = (c for c in result["carriers"] if not c.get("repeats"))
+            at = [c["frequency_hz"] for c in read if not c.get("direction")]
         step = GRID_HZ[system]
         off = [(hz - round(hz / step) * step) / hz * 1e6 for hz in at]
         if not off:

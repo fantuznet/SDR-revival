@@ -11,6 +11,9 @@ row leaves out what does not apply, and names channels in short lists: `granted`
 scrambling code, times, times marked as encrypted, times marked as clear], `own` has [number,
 scrambling code, use]. A carrier without `direction` is that of a base station. One with
 `blocks` was looked at in turns with others: this look stands for so many blocks.
+
+One real channel repeats a frame at rest that fits no code, as other systems may. Such a carrier
+gets a row with `repeats` and nothing read. It counts only when a cell hands out its channel.
 """
 
 from __future__ import annotations
@@ -30,6 +33,10 @@ def _site(cell: dict | None) -> str | None:
 
 
 def row(c: dict) -> dict:
+    if c.get("repeats"):
+        turns = {k: c[k] for k in ("blocks",) if k in c}
+        at = {"frequency_hz": round(c["frequency_hz"]), "level_db": c.get("level_db")}
+        return {**at, "repeats": True, "traffic_share": 0.0, **turns}
     net, cell = c.get("network"), c.get("cell")
     control = c["kind"] == receiver.CONTROL
     granted = sorted(c.get("granted", []), key=lambda g: -g["times"])[:MAX_GRANTED]
@@ -57,7 +64,7 @@ def run(path: str, opts: dict) -> dict:
     found = scan.scan_recording(path, int(opts.get("max", scan.MAX_CARRIERS)), opts.get("turn"))
     return {
         "frequency_hz": found["centre_hz"],
-        "carriers": [row(c) for c in found["carriers"] if c["tetrapol"]],
+        "carriers": [row(c) for c in found["carriers"] if c["tetrapol"] or c.get("repeats")],
         "networks": [
             {
                 "network": f"{n['country_code']}-{n['network']}",

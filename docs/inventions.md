@@ -968,7 +968,7 @@ bandwidth, modulation, symbol rate and timing.
 flowchart TD
     iq["IQ around one channel"] --> p{"power has a line<br/>at 18 000 Hz?"}
     p -->|yes| tetra["TETRA"]
-    p -->|no| sq{"square has two lines<br/>8000 Hz apart?"}
+    p -->|no| sq{"square steady when seen<br/>8000 times a second?"}
     sq -->|yes| tp["TETRAPOL"]
     sq -->|no| fm["FM demodulator"]
     fm --> ffsk{"1200/1800 Hz tones?"}
@@ -979,18 +979,19 @@ flowchart TD
     burst -->|no| p25["P25 (or a DMR repeater, both slots)"]
     sr -->|"2400"| nx["NXDN / dPMR"]
     sr -->|"none"| noisy{"steady envelope,<br/>or a CTCSS tone?"}
-    noisy -->|yes| ana["analogue FM + CTCSS"]
+    noisy -->|yes| ana["analogue FM + CTCSS,<br/>or a carrier alone"]
     noisy -->|no| unclear["unclear"]
 ```
 
 **Analysis.** Each system is asked for its own clock. The power of a TETRA
-signal has a spectral line at its symbol rate of 18 000 Hz, and the square of
-a TETRAPOL signal has two lines 8000 Hz apart. Both show on made-up signals
+signal has a spectral line at its symbol rate of 18 000 Hz. A TETRAPOL signal turns by a
+quarter with each bit, so its square, seen 8000 times a second at the right moment, is a
+steady tone, and between the bits it is not. Both show on made-up signals
 that are only 5 dB (TETRA) or 8 dB (TETRAPOL, in 8 kHz) stronger than the noise. After an
 FM demodulator, the size of the derivative shows a line at the symbol rate of
 the 4FSK systems, whose levels at the symbol centres cluster in 4 groups; the
 power envelope shows DMR's 60 ms burst rhythm. MPT1327's FFSK puts its energy
-on two audio tones, and an analogue channel's CTCSS tone is read to the
+on two audio tones and passes the same test at 1200 bit/s, and an analogue channel's CTCSS tone is read to the
 nearest standard value. An idle digital channel repeats itself, which gives lines at
 every multiple of how often it does. So a line counts only if it stands above those beside
 it, and a CTCSS tone only if it is alone.
@@ -998,6 +999,8 @@ The demo simulates all seven kinds at 20 dB SNR and names each correctly. The te
 go down to -5 dB in 25 kHz: a channel is named right or called `unclear`, and so is noise.
 A continuous DMR repeater and P25 look alike here: `dmr` tells them apart. Mobitex sends
 at the same rate as TETRAPOL and would get its name.
+On 2026-12-27 it named 38 of 45 real TETRAPOL carriers right with an RTL-SDR and called the 7
+others, all weak, `unclear`. The other systems have only been tried on made-up signals.
 
 **Use cases.** Map who uses what around the house ("that 460 MHz channel
 is a DMR repeater, that one a TETRA base"), find the right decoder before
