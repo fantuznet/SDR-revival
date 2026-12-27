@@ -857,7 +857,7 @@ def test_every_reader_of_the_store_sees_the_own_messages_only(mixed):
         ).fetchone()[0],
     }
     assert {name: read() for name, read in own.items()} == dict.fromkeys(own, 3)
-    ids = [m["id"] for m in mixed.scan(0, 10_000, store_mod.KINDS)[0]]
+    ids = [m[0] for m in mixed.scan(0, 10_000, store_mod.KINDS)[0]]
     assert mixed.ids_between(0, NOW + 1e9) == (min(ids), max(ids))
     readers = {n for n in dir(Store) if not n.startswith("_")}
     assert readers == {
