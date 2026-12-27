@@ -132,6 +132,9 @@ The folder can move, for example on a USB stick that gets another letter: `sdrbo
 also writes the key of a paired box the Linux way (up to 0.25.0 with its drive letter, so
 change that `key_file` or pair again after a move).
 
+For a backup stop the dashboard and copy that folder: stations, settings, keys, messages and
+recordings are all in it. `sdrbox backup` is for Linux.
+
 Up to 0.23.0 the message and reception databases were in `C:\var\lib\sdrbox`
 instead. The dashboard moves them here at its next start, unless this folder has
 its own already.

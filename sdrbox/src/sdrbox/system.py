@@ -42,7 +42,7 @@ from typing import Any
 
 from . import archive_bridge, qualification
 from .extensions import Extension
-from .paths import native
+from .paths import native, root
 
 # Where the weekly timer writes archives (systemd/sdrbox-backup.service).
 DEFAULT_ARCHIVES = native("/var/backups/sdrbox")
@@ -583,7 +583,10 @@ class SystemExtension(Extension):
         def system_backups():
             if WINDOWS:
                 res = {"dir": str(self.archives), "archives": [], "unsupported": True}
-                res["problem"] = LINUX_ONLY.format("sdrbox backup")
+                res["problem"] = (
+                    "Not on Windows. Stations, settings, keys, messages and recordings are all "
+                    f"in {root()}: stop the dashboard and copy that folder."
+                )
             elif self.private_service():
                 res = {"dir": str(self.archives), "archives": [], "private": True}
                 try:

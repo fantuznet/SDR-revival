@@ -22,17 +22,18 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 ### Changed
 
-- **Stored results are read five times as fast.** The networks of a week with 17,000 made-up
-  results took 15 s at the first look and take 3 s. TETRA, DMR and TETRAPOL no longer read
-  the same results one after another, and the check for numbers and depths that a browser
-  cannot take no longer costs ten times as much as reading itself
+- **Stored results are read three times as fast.** The networks of a real week took 22 s at the
+  first look on a Windows laptop and take 9 s, and 0.1 s after that. TETRA, DMR and TETRAPOL
+  no longer read the same results one after another, and the check for numbers and depths that
+  a browser cannot take no longer costs ten times as much as reading itself
   ([#470](https://github.com/fantuznet/SDR-revival/issues/470)).
 
 ### Fixed
 
 - **Windows: the report button on the System page works**, not only `sdrbox doctor` on the
   command line. The report says which commit a download was built from, and the page no longer
-  offers steps that exist on Linux only
+  offers steps that exist on Linux only. In place of the backup button it says which folder to
+  copy
   ([#430](https://github.com/fantuznet/SDR-revival/issues/430)).
 - **Windows: a paired box stays paired when the folder moves**, for example with a USB stick
   that gets another drive letter. `sdrbox fleet join` wrote the place of the key with its drive

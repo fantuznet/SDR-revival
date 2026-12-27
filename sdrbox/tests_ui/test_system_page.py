@@ -138,6 +138,7 @@ def test_windows_is_not_told_to_use_sudo(page):  # noqa: F811
     expect(page.locator("#p-sys-backups")).to_contain_text("backups need Linux")
     expect(page.locator("#p-sys-backups")).not_to_contain_text("weekly timer")
     expect(page.locator("#sy-bk-cli")).to_be_empty()
+    expect(page.locator("#sy-bk-now")).to_be_hidden()
     page.locator("#p-sys-bias").scroll_into_view_if_needed()
     expect(page.locator("#sy-bt-cli")).to_contain_text("sdrbox bias-tee set RADIO on|off")
     expect(page.locator("#sy-bt-cli")).not_to_contain_text("sudo")

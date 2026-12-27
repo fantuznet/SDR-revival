@@ -121,6 +121,7 @@
     bk = d;
     const j = d.job || {};
     $("sy-bk-now").disabled = !d.editable || !!j.running || !!d.unsupported;
+    $("sy-bk-now").hidden = $("sy-bk-info").hidden = !d.commands.backup;  // on Windows
     $("sy-bk-now").title = d.editable ? "Write an archive into " + d.dir : "Needs sdrbox serve --allow-edit";
     $("sy-bk-info").innerHTML = `Folder <code>${esc(d.dir)}</code>${d.editable ? "" : " · buttons need <code>sdrbox serve --allow-edit</code>"}${d.simulate ? " · simulation: only its stations file and message database" : ""}`;
     if (d.private) $("sy-bk-info").append(" · Private service · Back up now replaces the last dashboard snapshot. Restore previews show only file counts.");

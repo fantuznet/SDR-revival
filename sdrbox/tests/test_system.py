@@ -190,11 +190,13 @@ def test_diagnostics_report_in_simulation(client, monkeypatch):
 
 def test_windows_says_linux_only(client, tmp_path, monkeypatch):
     monkeypatch.setattr(system, "WINDOWS", True)
+    monkeypatch.setenv("SDRBOX_ROOT", str(tmp_path / "data"))
     d = client.get("/api/system/storage").json()
     assert d["windows"] is True and d["wear"] is None and d["clean"] is None
     assert d["usage"]["total"] > 0  # free space works everywhere
     d = client.get("/api/system/backups").json()
     assert d["unsupported"] is True and "Not on Windows" in d["problem"]
+    assert f"in {tmp_path / 'data'}: stop the dashboard" in d["problem"]
     assert d["archives"] == [] and d["commands"] == {}
     d = client.get("/api/system/biastee").json()
     assert "sdrbox bias-tee set RADIO on|off" in d["commands"]  # there is no sudo there
