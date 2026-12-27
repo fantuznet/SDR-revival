@@ -119,7 +119,7 @@
       <details style="margin-top:10px" id="r3-every"><summary class="small">Every direction <span class="muted">reach, terrain and level in a table</span></summary>
         <div style="overflow:auto;max-height:340px"><table class="small" id="r3-table"></table></div></details>
       <details style="margin-top:6px" id="r3-manage"><summary class="small">I moved or changed the antenna</summary>
-        <div class="small" style="margin-top:6px">From now on receptions count for a new setup, and the panel compares it with the one before.
+        <div class="small" style="margin-top:6px">From now on receptions count for a new setup, and the panel compares it with the one before. Another gain, cable or amplifier is a change too: without a new setup, both end up in the same numbers.
           <div class="row" style="flex-wrap:wrap;align-items:center;gap:8px;margin:6px 0"><label>What changed <input id="r3-label" maxlength="80" placeholder="e.g. 2 m higher, clear of the chimney" style="width:280px"></label>
           <button class="primary small" id="r3-new">Start a new setup now</button></div>
           <div class="row" style="flex-wrap:wrap;align-items:center;gap:8px"><button class="small" id="r3-restart">Read the stored decodes again</button><span class="muted">forgets every setup and older receptions than the message store keeps</span></div></div></details>

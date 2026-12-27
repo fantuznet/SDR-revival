@@ -80,6 +80,11 @@ cut one: [docs/releasing.md](docs/releasing.md).
 - **Commands start faster.** `sdrbox netwatch show` or `sdrbox --version` loads what that
   command needs, no longer the parts of all fifty commands: 0.1 s instead of 0.3 s on a PC
   with Linux. `sdrdsp` does the same, so a decoder or recording opens its radio sooner.
+- **3D reception map: how to compare two gains or antennas by "Messages received".** Tried on a real
+  antenna, 16 dB less gain lost more than half of the aircraft, but the share of all messages fell from
+  23 to 20 % only, because what is never heard is not in it. The chapter and
+  [docs/reception-3d.md](docs/reception-3d.md#how-many-of-the-messages-arrive) say now what to
+  compare instead ([#473](https://github.com/fantuznet/SDR-revival/issues/473)).
 
 ### Fixed
 

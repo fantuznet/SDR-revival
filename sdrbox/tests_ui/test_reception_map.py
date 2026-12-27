@@ -871,6 +871,7 @@ def test_how_many_of_the_messages_arrive(page):
         re.compile(r"\d+ % of the messages from .* aircraft arrived"), timeout=30000
     )
     expect(words).to_contain_text("are lost")
+    expect(page.locator("#rc-compare")).to_contain_text("loses whole aircraft")
     expect(page.locator("#rc-rings")).to_have_attribute(
         "aria-label", re.compile(r"by distance: .*%")
     )
