@@ -62,7 +62,7 @@ python3 -m sdrdsp tetrapol demo                  # self-test, no radio
 python3 -m sdrdsp tetrapol bands                 # where to look
 python3 -m sdrdsp record airspy 392.5M --rate 2.5M --seconds 5 --out /srv/sdr/tetrapol
 python3 -m sdrdsp tetrapol scan /srv/sdr/tetrapol.sigmf-meta
-python3 -m sdrdsp tetrapol decode /srv/sdr/tetrapol.sigmf-meta --freq 392.055M
+python3 -m sdrdsp tetrapol decode /srv/sdr/tetrapol.sigmf-meta --freq 392.05M
 ```
 
 Record at least 2.2 seconds, so that every cell names itself once. `sdrdsp tetrapol synth OUT`
