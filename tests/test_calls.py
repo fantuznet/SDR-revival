@@ -337,10 +337,10 @@ def test_a_call_on_the_disk(tmp_path):
     path = store.find(tmp_path, a["id"])
     assert store.speech(path) == [SPEECH[0], None, SPEECH[2]]
     assert a["missed_s"] == 0.06 and a["until"] == began + 30 * 86400
-    assert {c["id"] for c in store.listing(tmp_path)} == {a["id"], b["id"]}
-    assert not any(c["sound"] for c in store.listing(tmp_path))
+    assert {c["id"] for c in store.listing(tmp_path, now=began)} == {a["id"], b["id"]}
+    assert not any(c["sound"] for c in store.listing(tmp_path, now=began))
     store.delete(path)
-    assert [c["id"] for c in store.listing(tmp_path)] == [b["id"]]
+    assert [c["id"] for c in store.listing(tmp_path, now=began)] == [b["id"]]
 
 
 @pytest.mark.parametrize("bad", ["", "x", "../a/b", "2026-12-26/../../x", "2026-12-26/x", 5, None])
@@ -360,9 +360,58 @@ def test_tidy_deletes_by_time_and_by_size(tmp_path):
         store.find(tmp_path, old["id"])
     one = store._size(store.find(tmp_path, ids[-1]))
     assert store.tidy(tmp_path, began + 60, most=2 * one + 5) == 1
-    assert [c["id"] for c in store.listing(tmp_path)] == ids[:0:-1]  # the oldest went
+    assert [c["id"] for c in store.listing(tmp_path, now=began)] == ids[:0:-1]  # the oldest went
     assert store.tidy(tmp_path, began + 40 * 86400) == 2
     assert not list(tmp_path.iterdir())
+
+
+def _past_and_fresh(folder):
+    """A test call whose 3 days were over a minute ago, and one of a minute ago."""
+    grant = permit.Grant("test", keep_s=permit.TEST_KEEP_S)
+    began = time.time() - 60
+    past = store.keep(folder, _call(), HZ, began - permit.TEST_KEEP_S, grant)
+    return past["id"], store.keep(folder, _call(), HZ, began, grant)["id"]
+
+
+def test_the_list_deletes_what_is_past_its_time(tmp_path):
+    """The recorder may have stopped days ago: nobody else would do it."""
+    past, fresh = _past_and_fresh(tmp_path)
+    got = cli.answer(["list", f"--folder={tmp_path}"])
+    assert [c["id"] for c in got["calls"]] == [fresh] and got["total"] == 1
+    assert [d.name for d in tmp_path.iterdir()] == [fresh.split("/")[0]] and past not in str(got)
+
+
+def test_a_call_past_its_time_is_not_shown_where_it_can_not_be_deleted(tmp_path, monkeypatch):
+    past, fresh = _past_and_fresh(tmp_path)
+
+    def refused(path):
+        raise PermissionError(path)
+
+    monkeypatch.setattr(store, "delete", refused)
+    assert [c["id"] for c in cli.answer(["list", f"--folder={tmp_path}"])["calls"]] == [fresh]
+    assert store.find(tmp_path, past).exists()
+
+
+def test_a_call_past_its_time_is_not_played(tmp_path):
+    past, fresh = _past_and_fresh(tmp_path)
+    with pytest.raises(store.StoreError, match="no such call"):
+        sound.make(tmp_path, past)
+    with pytest.raises(sound.NoDecoder):  # this one could be, with a voice decoder
+        sound.make(tmp_path, fresh)
+
+
+def test_beside_the_recorder_only_what_is_past_its_time_is_deleted(tmp_path, monkeypatch):
+    """`tidy` belongs to the recorder. What it alone judges stays: files that can not be
+    read, calls over the limits, an empty folder that the next call goes to."""
+    past, fresh = _past_and_fresh(tmp_path)
+    broken = tmp_path / fresh.split("/")[0] / "000000-438.51250-1.json"
+    broken.write_text("{")
+    (tmp_path / "2020-01-01").mkdir()
+    monkeypatch.setattr(store, "MAX_CALLS", 1)
+    assert store.expire(tmp_path) == 1 and store.expire(tmp_path) == 0
+    assert broken.exists() and store.find(tmp_path, fresh) and (tmp_path / "2020-01-01").is_dir()
+    with pytest.raises(store.StoreError):
+        store.find(tmp_path, past)
 
 
 def test_other_files_in_the_folder_are_left_alone(tmp_path):
@@ -479,7 +528,7 @@ def test_recording_ends_with_test_mode(tmp_path, wide, monkeypatch):
     kept = [x for x in lines if x["event"] == "call"]
     assert kept and all(c["allowed"] == "test" and c["start"] < 1_800_000_010 for c in kept)
     assert any(x.get("state") == "ended" for x in lines)
-    assert total["kept"] == len(kept) == len(store.listing(tmp_path))
+    assert total["kept"] == len(kept) == len(store.listing(tmp_path, now=clock[0]))
 
 
 class _Radio:
@@ -560,7 +609,7 @@ def test_a_radio_that_breaks_ends_the_job(wide):
 
 
 def test_without_a_voice_decoder_the_call_is_still_kept(tmp_path):
-    about = store.keep(tmp_path, _call(), HZ, 1_800_000_000.0, AMATEUR)
+    about = store.keep(tmp_path, _call(), HZ, time.time(), AMATEUR)
     says = "for Windows yet" if sound.WINDOWS else "13-voice-codecs"
     with pytest.raises(sound.NoDecoder, match=says):
         sound.make(tmp_path, about["id"])
@@ -638,7 +687,7 @@ def test_from_the_antenna_to_a_wav_file(tmp_path, monkeypatch):
     x = synth.scene([ch], HZ + 1e5, 250e3, 5, 20, 5)
     lines = []
     job = live.Recorder(tmp_path, 250e3, HZ + 1e5, [live.Wanted(HZ)], lines.append)
-    job.run(live.pieces_of(x, job.cutter.hop, 1_800_000_000.0))
+    job.run(live.pieces_of(x, job.cutter.hop, time.time()))
     calls = [c for c in lines if c["event"] == "call"]
     assert len(calls) >= 2 and all(c["bad_frames"] == 0 for c in calls)
     whole = next(c for c in calls if c["frames"] == 72)
@@ -984,7 +1033,7 @@ def test_no_voice_decoder_for_windows(monkeypatch):
 def test_the_dashboard_asks_through_the_panel(tmp_path, capsys):
     from sdrdsp import panel
 
-    about = store.keep(tmp_path, _call(), HZ, 1_800_000_000.0, AMATEUR)
+    about = store.keep(tmp_path, _call(), HZ, time.time(), AMATEUR)
     assert panel.main(["calls", "list", "--folder", str(tmp_path)]) == 0
     got = json.loads(capsys.readouterr().out)
     assert got["total"] == 1 and got["bytes"] > 600 and got["calls"][0]["id"] == about["id"]

@@ -16,11 +16,16 @@ cut one: [docs/releasing.md](docs/releasing.md).
 - The guide for clear calls describes the
   [exception for skilled, licensed operators](docs/clear-traffic.md#the-exception-for-skilled-licensed-operators):
   what they can identify and save beyond the amateur bands, who opens it, and that it is an
-  exception in the program and not in the law. It also says now that recordings past their time are
-  deleted only while the recorder runs ([#499](https://github.com/fantuznet/SDR-revival/issues/499)).
+  exception in the program and not in the law.
 
 ### Fixed
 
+- **Recordings of clear calls are deleted in time, also when nothing records any more.** Those of
+  test mode are kept for 3 days, but only a running recorder deleted them. After the last test
+  they stayed on the disk and in the list. Now the dashboard deletes them too, without an open
+  page, and so does the list. A call past its time is no longer shown or played
+  ([#499](https://github.com/fantuznet/SDR-revival/issues/499),
+  [when they are deleted](docs/clear-traffic.md#when-they-are-deleted)).
 - **A press on Arm is no longer ignored.** On a slow box the Transmit page could offer **Arm**
   again while it still took the old request back, after the form was changed. That press did
   nothing and said nothing. Nothing was sent

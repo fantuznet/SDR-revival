@@ -4,6 +4,7 @@ import json
 import os
 import re
 import subprocess
+import time
 from types import SimpleNamespace
 
 import numpy as np
@@ -361,7 +362,7 @@ def _record(folder, hz, **more):
     x = synth.scene([ch], hz + 1e5, 250e3, 2.4, 20, 5)
     lines = []
     job = live.Recorder(folder, 250e3, hz + 1e5, [live.Wanted(hz)], lines.append, **more)
-    job.run(live.pieces_of(x, job.cutter.hop, 1_800_000_000.0))
+    job.run(live.pieces_of(x, job.cutter.hop, time.time()))
     return lines
 
 
@@ -385,7 +386,7 @@ def test_a_text_is_kept_and_does_not_leave_the_folder(tmp_path):
 def test_the_longest_text_fits(tmp_path):
     text = texts.Text(0.0, "1", 1, "repeater", "\U00020000" * texts.MAX_TEXT, "ETSI")
     grant = SimpleNamespace(kind="permanent", who="é" * 200, reason="é" * 200, keep_s=60)
-    about = store.keep(tmp_path, text, HZ, 1_800_000_000.0, grant)
+    about = store.keep(tmp_path, text, HZ, time.time(), grant)
     assert store.listing(tmp_path)[0]["text"] == about["text"]
 
 

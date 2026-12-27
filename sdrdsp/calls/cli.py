@@ -62,7 +62,9 @@ def add_parser(sub) -> None:
             help="a DMR channel, or tetra:420.1125M for a TETRA carrier; up to 16, TETRA counts double",
         )
         q.add_argument("--no-sound", action="store_true", help="keep the speech code, make no WAV")
-    ls = actions.add_parser("list", help="the calls and texts that are kept, the newest first")
+    ls = actions.add_parser(
+        "list", help="delete calls past their time, list the others, newest first"
+    )
     ls.add_argument("--limit", type=int, default=200)
     ls.add_argument("--allowed", action="store_true", help="and what `calls allowed` says")
     sd = actions.add_parser("sound", help="make the WAV file of a call")
@@ -177,6 +179,7 @@ def _run(args, person: bool = False) -> dict:
         return _read(args, folder)
     if args.calls_cmd == "list":
         more = {"allowed": allowed} if args.allowed else {}
+        store.expire(folder)
         kept = store.listing(folder, min(args.limit, 1000))
         return {**store.totals(folder), **more, "calls": kept}
     if args.calls_cmd == "sound":

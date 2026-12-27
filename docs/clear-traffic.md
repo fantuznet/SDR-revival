@@ -51,7 +51,7 @@ licence. This is an exception in the program, **not in the law**:
 
 **What you get.** The speech code of each call as it was received, how clean it was, and the
 text of each message, as files in `calls/` of the data folder (`/srv/sdr/calls` on Linux).
-They are meant to stay for 30 days, for the `keep_days` in the file of the permanent switch, or
+They stay for 30 days, for the `keep_days` in the file of the permanent switch, or
 for 3 days where only test mode allowed them. [Files](#from-the-dashboard), [when they are deleted](#when-they-are-deleted).
 
 ```bash
@@ -115,7 +115,7 @@ is kept once, for radios repeat a message that nobody confirms.
 
 1. **Amateur bands**: always open, those of the country where the station listens.
 2. **Test mode**: for at most 24 hours, to check that decoding is right while a station is
-   being set up. It ends by itself, and what it kept outside the amateur bands is kept for
+   being set up. It ends by itself, and what it kept outside the amateur bands is deleted after
    3 days ([when it is deleted](#when-they-are-deleted)).
 3. **The permanent switch**: a file that only the administrator of the box can write (on
    Windows the owner of the data folder, [see below](#on-windows)). It is off unless somebody
@@ -247,12 +247,20 @@ decoder. A text message is the `.json` file alone:
 
 ### When they are deleted
 
-Calls and texts are deleted when their time is over, and the oldest ones when the folder
-holds more than 2 GB or 20,000 of them. **The recorder does this while it runs**, when it
-starts and then again and again. If nothing records any more, for example after the last test,
-they stay on the disk and in the list past their time ([#499](https://github.com/fantuznet/SDR-revival/issues/499)).
-Then delete them in the panel or with `sdrdsp calls delete`. `sdrbox recordings` does not list
-or delete them.
+Calls and texts are deleted when their time is over. It does not matter whether something
+still records:
+
+| Who deletes them | When |
+| --- | --- |
+| the recorder | when it starts, then every 10 minutes |
+| the dashboard, without an open page | a minute after its start, then every hour |
+| the list, in the panel or with `sdrdsp calls list` | each time it is read |
+
+A call past its time is not listed or played any more, even if it is still on the disk. On a
+box without the dashboard, where nothing records, it stays there until somebody asks for the
+list. The recorder also deletes the oldest ones when the folder holds more than 2 GB or 20,000
+of them. To delete one earlier, use the panel or `sdrdsp calls delete`. `sdrbox recordings`
+does not list or delete them. A copy that you made elsewhere is yours to delete.
 
 ### How clean a call was
 
