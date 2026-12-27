@@ -37,6 +37,8 @@ a channel preview and recorder load reports. It includes the fixes listed under 
   without restarting (#515).
 - Read SigMF recordings in bounded blocks, choose a later time window and report
   the exact interval covered and the original capture clock (#516).
+- Keep a scheduled satellite pass from interrupting the simulated Airspy checkup
+  while building the dashboard demo and running the browser tests.
 
 ## [0.25.2] - 2026-12-27
 

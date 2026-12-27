@@ -27,6 +27,10 @@ coverage viewer also links to GitHub beside **Back to the measurements**.
 | [Waterfall](https://fantuznet.github.io/SDR-revival/signals.html) | A 2 m band scene (CW beacon, APRS, 1750 Hz tone, weak carrier, wideband FM burst) scrolling as a waterfall, and a tuner over three simple signals: steady, pulsed and drifting. | `testsignal.make_iq` + `waterfall.compute`; the tuner is drawn by `site/assets/signals.js` |
 | [Experiments](https://fantuznet.github.io/SDR-revival/inventions.html) | Every `sdrdsp invent demo`, with charts; the ISM census (estimated and true positions) and drone Remote ID on a map. New experiments appear by themselves. | `sdrdsp.inventions` |
 
+For the dashboard replay, the recorder keeps the example schedules visible but
+disabled in its temporary configuration. A satellite pass starting during the
+build would otherwise take the simulated Airspy away from the receiver checkup.
+
 Maps use OpenStreetMap tiles when the browser can reach them and a plain
 grid otherwise (Leaflet 1.9.4 is in `site/vendor/`, no CDN).
 
