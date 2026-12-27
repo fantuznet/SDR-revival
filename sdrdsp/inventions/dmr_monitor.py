@@ -72,6 +72,7 @@ def _compact(survey: dict) -> dict:
         "channels": [
             {
                 **{key: ch[key] for key in KEPT},
+                **({} if ch["readable_share"] is None else {"read_share": ch["readable_share"]}),
                 **_layout(ch),
                 "slots": [
                     {

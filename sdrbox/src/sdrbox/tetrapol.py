@@ -40,6 +40,7 @@ FACTS = (
     "simulcast",
     "level_db",
     "traffic_share",
+    "read_share",
 )
 
 
