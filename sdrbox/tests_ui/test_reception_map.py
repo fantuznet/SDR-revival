@@ -598,7 +598,7 @@ def test_land_colours_chosen_before_the_land_is_there(page):
     for route in first:
         route.continue_()
     expect(page.locator("#r3-compass svg")).to_be_visible(timeout=30000)
-    # Not to_be_disabled(): inside a label, Playwright answers for the whole list.
+    # Not to_be_disabled(): for a list in a label, older versions of Playwright answer for the list.
     expect(page.locator('#r3-land option[value="ways"]')).to_have_js_property("disabled", True)
     for _ in range(100):
         if waiting:
