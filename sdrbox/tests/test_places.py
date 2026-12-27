@@ -456,3 +456,15 @@ def test_new_messages_do_not_keep_the_filler_from_the_old_ones(store, monkeypatc
 
     PlaceFiller(store, wait, clock).turn()
     assert store.places_known_from() is None
+
+
+def test_a_search_reads_no_message_that_is_in_the_index(store, monkeypatch):
+    """Only those on its page. SQLite may ask the conditions of a search in any order."""
+    store.add_many(list(wander(2, 300)))
+    fill(store)
+    monkeypatch.setattr(places, "_spot_of", lambda *_: 1 / 0)
+    area = Area.near(*HERE, 80)
+    assert store.search(area=area)["total"] > 50
+    assert store.search(area=area, kind="adsb,aprs", since=T0 + 500)["total"] > 30
+    assert store.search(area=area, station="aprs")["total"] > 10
+    assert store.search(area=area, box=ALL_BOXES)["total"] > 50

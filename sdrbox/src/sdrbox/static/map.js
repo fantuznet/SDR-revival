@@ -269,12 +269,38 @@
   let focusPending = !!selected;
   const hits = []; // [x, y, item] of drawn markers, for hover and click
 
+  // A busy window has more decodes than one answer may read. The box then reads those
+  // in view (`area`), so a move asks again. The first answer is always without a view:
+  // it says where there is something at all.
+  const read = {view: "", area: null};
+  let moveTimer = null;
+  const busy = () => !!(traffic?.area || traffic?.truncated);
+  function inView() {
+    const a = unproject(0, 0), b = unproject(W, H);
+    return {south: b.lat, west: a.lon, north: a.lat, east: b.lon};
+  }
+  const viewKey = () => Object.values(inView()).map((v) => v.toFixed(4)).join();
+  function readView() {
+    const v = inView(), a = read.area, key = viewKey();
+    const has = traffic?.area && !traffic.truncated && a && v.south >= a.south && v.west >= a.west && v.north <= a.north && v.east <= a.east;
+    if (!busy() || key === read.view || has) return;
+    clearTimeout(moveTimer);
+    moveTimer = setTimeout(() => { if (viewKey() === key) loadTraffic(); else readView(); }, 300);
+  }
+
   async function loadTraffic() {
     const w = $("window").value;
+    let area = null, seen = "";
+    if (busy()) {
+      const v = inView(), y = (v.north - v.south) / 4, x = (v.east - v.west) / 4;  // room for a small move
+      area = {south: v.south - y, west: v.west - x, north: v.north + y, east: v.east + x};
+      seen = read.view = viewKey();
+    }
     try {
-      const boxes = over.boxes;
-      const res = await getJSON(`/api/map/traffic?window=${w}${boxes ? "&boxes=1" : ""}`);
-      if (w !== $("window").value || boxes !== over.boxes) return;
+      const boxes = over.boxes, place = area ? "&area=" + Object.values(area).map((v) => v.toFixed(3)).join() : "";
+      const res = await getJSON(`/api/map/traffic?window=${w}${boxes ? "&boxes=1" : ""}${place}`);
+      if (w !== $("window").value || boxes !== over.boxes || (area && seen !== read.view)) return;
+      read.area = area;
       if (!res) throw new Error("no answer");
       // Match trafficmap.MAX_POINTS_PER_TRACK. Never centre or draw a
       // path through a decoder's no-fix sentinel or an invalid coordinate.
@@ -788,6 +814,7 @@
     }
     drawNodes();
     $("attrib").innerHTML = $("basemap").value !== "off" && basemap?.enabled ? (basemap.attribution || "") : "";
+    readView();
     // Avoid writing history on every frame while dragging or replaying.
     if ((!hashed || moved) && !saveView && location.hash !== bookmark()) {
       saveView = setTimeout(() => {
@@ -899,6 +926,7 @@
     else if (selected && traffic && !it) {
       message = $("filter").value.trim() ? `Clear the filter to look for ${selected}.`
         : replay != null ? `No position for ${selected} at this replay time.`
+        : traffic.area ? `${selected} is not in the part in view, and more is not read in a busy time window.`
         : `No position for ${selected} in the ${$("window").selectedOptions[0].text}. Try another time window.`;
     } else if (it && !layerOn(it.layer)) message = `Enable ${LAYERS[it.layer].label} to see ${it.tr.ident}.`;
     if (note.textContent !== message) note.textContent = message;
@@ -917,7 +945,8 @@
       ${field("Squawk", esc(tr.squawk))}${field("Ship type", esc(tr.shiptype_text))}${field("Destination", esc(tr.destination))}
       ${field("APRS symbol", esc(tr.symbol))}${field("Decodes", esc(tr.count))}${field("Receivers", esc(tr.stations.join(", ")))}</dl>
       ${it.i ? `<label class="small"><input type="checkbox" id="d-path" ${fullPath ? "checked" : ""}> Show full path (${it.i + 1} positions)</label>` : '<span class="muted small">One position so far. No path yet.</span>'}
-      <div class="row"><button id="d-center">Center</button><label class="small"><input type="checkbox" id="d-follow" ${follow ? "checked" : ""}> follow</label><button id="d-close">Close</button></div>`;
+      <div class="row"><button id="d-center">Center</button><label class="small"><input type="checkbox" id="d-follow" ${follow ? "checked" : ""}> follow</label><button id="d-close">Close</button></div>
+      <a class="small" href="/decode?near=${encodeURIComponent(`${p[1].toFixed(4)}, ${p[2].toFixed(4)}`)}&km=5#p-message-log">Messages from around here</a>`;
     $("d-center").onclick = () => { view.lat = p[1]; view.lon = p[2]; view.z = Math.max(view.z, 11); moved = true; queue(); };
     $("d-follow").onchange = (e) => { follow = e.target.checked; queue(); };
     if ($("d-path")) $("d-path").onchange = (e) => { fullPath = e.target.checked; queue(); };

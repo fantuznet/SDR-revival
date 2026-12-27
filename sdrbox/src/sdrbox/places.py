@@ -290,12 +290,13 @@ def among(area: Area, table: str, kinds: list[str]) -> tuple[str, list]:
     that reads the messages by time ends as soon as its page is full, and reads only those
     that are on it."""
     edge, limits = _edge(area)
+    # CASE: of "a AND b" SQLite may ask b first, and that reads the message.
     sql = (
         f"(EXISTS (SELECT 1 FROM {TABLES[table]} WHERE id = m.id{_of(kinds)}{edge})"
-        f" OR (m.id > (SELECT high FROM placed WHERE source = '{table}'){_of(kinds, 'm.kind')}"
-        " AND place_in(m.kind, m.data, ?)))"
+        f" OR CASE WHEN m.id > (SELECT high FROM placed WHERE source = '{table}')"
+        f" THEN place_in(m.kind, m.data, ?){_of(kinds, 'm.kind')} ELSE 0 END)"
     )
-    return sql, [*kinds, *limits, *kinds, json.dumps(astuple(area))]
+    return sql, [*kinds, *limits, json.dumps(astuple(area)), *kinds]
 
 
 def count(
