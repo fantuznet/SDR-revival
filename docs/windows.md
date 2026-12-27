@@ -32,8 +32,8 @@ both, each with a `.sha256` file:
    **Find radios**: it writes a first station for each radio and starts them.
 
 With the zip, double-click `radio-drivers.cmd`, then `sdrbox-dashboard.cmd`. The
-first start takes a minute, because it fixes the paths of the bundled Python
-for the folder it is in (`conda-unpack`). Moving the folder later is fine; delete
+first start takes half a minute to a minute, because it fixes the paths of the
+bundled Python for the folder it is in (`conda-unpack`). Moving the folder later is fine; delete
 `python\.unpacked` to have it fixed again.
 
 To try it without radios: `sdrbox-dashboard.cmd --simulate demo`.

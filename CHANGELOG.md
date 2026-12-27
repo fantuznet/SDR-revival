@@ -47,7 +47,7 @@ cut one: [docs/releasing.md](docs/releasing.md).
   the start of a station to the first sample, and the scheduler looked every 5 s only. A
   station that records now starts 8 s before its time, and a run starts and ends on the second
   ([#430](https://github.com/fantuznet/SDR-revival/issues/430)).
-- **Windows: the first start is as fast as the next ones**, 6 s instead of 22 s on a laptop. The
+- **Windows: the first start takes 14 s instead of 22 s** on a laptop (the next ones 7 s). The
   package brought most of its Python code compiled, but unpacking changes the times of the
   files, so Python compiled it again. It is compiled by content now, `sdrbox` and `sdrdsp`
   included ([#430](https://github.com/fantuznet/SDR-revival/issues/430)).
