@@ -19,7 +19,7 @@ import time
 from collections.abc import Callable
 from typing import Any
 
-from . import firmware_bladerf, gainmodel
+from . import gainmodel
 from .config import DeviceSpec, Station, xb200_filter
 from .inventory import Device
 from .processio import run_control
@@ -73,11 +73,15 @@ def argv(dev: Device, spec: DeviceSpec, freq: float, setting: Any) -> list[str]:
         f"set rxvga2 {stages['rxvga2']:g}",
         "cal dc rx",
     ]
+    from . import firmware_bladerf  # large, and most stations start without it
+
     return [firmware_bladerf.CLI, "-d", f"*:serial={dev.serial}", "-e", "; ".join(steps)]
 
 
 def _verify(dev: Device, text: str, xb: bool) -> None:
     """Check the reported identity before any tuning, gain or expansion commands."""
+    from . import firmware_bladerf
+
     if [s.lower() for s in firmware_bladerf.parse_probe(text)] != [dev.serial.lower()]:
         raise CalError("cannot verify the selected bladeRF serial")
     board = firmware_bladerf.parse_info(dev.serial, text)

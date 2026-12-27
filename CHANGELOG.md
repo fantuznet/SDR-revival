@@ -242,6 +242,10 @@ cut one: [docs/releasing.md](docs/releasing.md).
   from another box's Fleet page: a planned run, a booking, or what somebody at another computer
   started. Scripts get status 409 with the header `X-Sdrbox-Kept`, and take the radio with
   `X-Sdrbox-Radio: take` ([docs/radio-plan.md](docs/radio-plan.md#a-question-before-a-start)).
+- **Stations start sooner.** What sets the bias tee and the gain before a station starts no
+  longer loads all of sdrbox: 0.13 s instead of 0.6 s on a server, more on a small computer.
+  On Windows, where both wait until the station ends, that is also 45 MB less memory for each
+  station ([#430](https://github.com/fantuznet/SDR-revival/issues/430)).
 
 ### Fixed
 
