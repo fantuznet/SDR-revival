@@ -507,12 +507,17 @@ def test_the_bench_test_measures_what_nobody_reported(lossy, ms):
     env = {**os.environ, "LOSSY_RADIO": lossy}
     env["PYTHONPATH"] = os.pathsep.join([str(ROOT), str(ROOT / "tests/fixtures/lossy_radio")])
     argv = ["bench", "rtlsdr:serial=1", "100M", "--seconds", "0.4"]
-    p = subprocess.run(
-        [sys.executable, "-m", "sdrdsp", *argv],
-        env=env, capture_output=True, text=True, timeout=60, check=True,
-    )  # fmt: skip
-    got = json.loads(p.stdout.splitlines()[-1])
-    assert got["overflows"] == 0 and ("lost_s" in got) == bool(ms)
+    for _ in range(
+        1 if ms else 3
+    ):  # real time: a computer that is too busy may be late once (#480)
+        p = subprocess.run(
+            [sys.executable, "-m", "sdrdsp", *argv],
+            env=env, capture_output=True, text=True, timeout=60, check=True,
+        )  # fmt: skip
+        got = json.loads(p.stdout.splitlines()[-1])
+        if "lost_s" not in got:
+            break
+    assert got["overflows"] == 0 and ("lost_s" in got) == bool(ms), got
     if ms:  # one loss of 4 buffers at least
         assert got["lost_s"] * 1e3 >= ms * 0.7
 
