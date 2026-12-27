@@ -203,19 +203,19 @@
        <span class="muted small">Uses existing readings. No new probes. Review before sharing.</span>
      </div>
      <div id="sy-dr-out"><div class="empty">Read-only: versions, USB, what each radio's tool sees, recent logs and the stations file check. It can take a minute.</div></div>
-     <div class="err" id="sy-dr-err"></div>${cli("sudo sdrbox doctor")}`,
+     <div class="err" id="sy-dr-err"></div><div id="sy-dr-cli"></div>`,
     (s) => reports.due(s));
   const reports = every(3600000, async () => {
     const d = await load("/api/system/report", "sy-dr-err");
     if (!d) return;
-    $("sy-dr-go").disabled = !!d.running || !!d.unsupported;
-    if (d.unsupported) $("sy-dr-info").textContent = "Not on Windows: sdrbox doctor is a Linux tool of the SDR box.";
+    $("sy-dr-go").disabled = !!d.running;
+    sdrbox.patch($("sy-dr-cli"), cli(d.command));
     if (d.running) {
       $("sy-dr-info").textContent = `Writing the report… ${Math.round(Date.now() / 1000 - d.started)} s`;
       setTimeout(() => reports(), 1500);
       return;
     }
-    if (!d.unsupported) $("sy-dr-info").textContent = d.finished ? `Written ${when(d.finished)}${d.simulate ? " (simulated radios: radio, USB and log probes left out)" : ""}.` : "";
+    $("sy-dr-info").textContent = d.finished ? `Written ${when(d.finished)}${d.simulate ? " (simulated radios: radio, USB and log probes left out)" : ""}.` : "";
     if (d.ok === false) $("sy-dr-err").textContent = "The report failed: " + d.error;
     if (d.ok && d.result !== report) {
       report = d.result;
@@ -358,6 +358,6 @@
       }).join("") + "</table></div>";
     }
     sdrbox.patch($("sy-ho"), html);
-    sdrbox.patch($("sy-ho-cli"), cli(c.tune, c.apply, c.revert, c.board, c.gpu));
+    sdrbox.patch($("sy-ho-cli"), cli(...Object.values(c)));
   });
 })();

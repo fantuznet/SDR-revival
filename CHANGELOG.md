@@ -476,6 +476,10 @@ cut one: [docs/releasing.md](docs/releasing.md).
   confidence "high", and idle TETRAPOL channels "analogue FM with CTCSS 100 Hz". Each system is
   now known by its own clock, also in noise, and what fits nothing is called `unclear`
   ([#468](https://github.com/fantuznet/SDR-revival/issues/468)).
+- **Windows: the report button on the System page works**, not only `sdrbox doctor` on the
+  command line. The report says which commit a download was built from, and the page no longer
+  offers steps that exist on Linux only
+  ([#430](https://github.com/fantuznet/SDR-revival/issues/430)).
 
 ## [0.24.0] - 2026-12-26
 

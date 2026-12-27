@@ -96,6 +96,11 @@ Copy-Item "$Repo\sdrbox\examples\*" "$App\examples\"
 Copy-Item "$Repo\LICENSE" "$Stage\LICENSE.txt"
 Copy-Item "$Here\README-Windows.txt" "$Stage\README-Windows.txt"
 Copy-Item "$Here\launchers\*.cmd" "$Stage\"
+# Which source this is, for `sdrbox doctor`. For a pull request CI names its own commit,
+# since what is checked out there is a merge that nobody can look up later.
+$Commit = if ($env:SDRBOX_COMMIT) { $env:SDRBOX_COMMIT } else { git -C $Repo rev-parse HEAD }
+if ($Commit -match '^[0-9a-f]{40}$') { "commit $Commit" | Out-File -Encoding ascii "$Stage\build.txt" }
+else { Write-Warning 'not a git checkout: the build does not say its commit' }
 
 $Pins = Get-Content -Raw "$Here\decoders.json" | ConvertFrom-Json
 

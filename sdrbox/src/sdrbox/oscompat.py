@@ -24,6 +24,21 @@ import sys
 from collections.abc import Callable, Mapping, Sequence
 
 WINDOWS = sys.platform == "win32"
+
+
+def build_commit() -> str:
+    """The commit that a Windows download was built from (packaging/windows/build.ps1
+    writes it into build.txt beside the launchers), or an empty text."""
+    try:
+        path = os.path.join(os.environ["SDRBOX_HOME"], "build.txt")
+        with open(path, encoding="utf-8-sig") as f:
+            word, _, commit = f.readline().strip().partition(" ")
+    except (KeyError, OSError, UnicodeError):
+        return ""
+    known = word == "commit" and 7 <= len(commit) <= 64 and commit.isalnum()
+    return commit[:8] if known else ""
+
+
 SIGKILL = getattr(signal, "SIGKILL", 9)
 SIGTERM = signal.SIGTERM
 SIGINT = signal.SIGINT

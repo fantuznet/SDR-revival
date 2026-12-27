@@ -333,10 +333,10 @@ def report(
     who = "a normal user" if windows else "a normal user (run with sudo for more)"
     if hasattr(os, "geteuid") and os.geteuid() == 0:
         who = "root"
-    started = time.strftime("%Y-%m-%d %H:%M:%S %z")
+    started, commit = time.strftime("%Y-%m-%d %H:%M:%S %z"), oscompat.build_commit()
     out = [
         f"# sdrbox doctor report, {platform.node()}, {started}\n",
-        f"sdrbox {__version__}, Python {platform.python_version()}, running as {who}\n",
+        f"sdrbox {__version__}{f' (commit {commit})' if commit else ''}, Python {platform.python_version()}, running as {who}\n",
         "Nothing was changed, started, stopped, flashed or transmitted; the tools of the radios\n"
         "open each free one for a moment. A radio that a station uses cannot be opened: the tools\n"
         "then find none, or ask for permissions, and nothing is wrong.\n",

@@ -43,6 +43,16 @@ def test_on_windows_it_asks_what_windows_has(monkeypatch, tmp_path):
     assert "Local installer overrides" not in text
 
 
+def test_a_windows_download_says_its_commit(monkeypatch, tmp_path):
+    first = lambda: doctor.report(runner=fake_runner([]), probes=(), files=())  # noqa: E731
+    monkeypatch.setenv("SDRBOX_HOME", str(tmp_path))
+    assert "commit" not in first().splitlines()[2]
+    (tmp_path / "build.txt").write_text("commit " + "0123456789" * 4 + "\r\n", encoding="ascii")
+    assert f"sdrbox {doctor.__version__} (commit 01234567), Python" in first()
+    (tmp_path / "build.txt").write_text("commit <script>alert(1)</script>\n", encoding="ascii")
+    assert "script" not in first()
+
+
 def test_a_report_can_be_pasted_into_a_public_issue(monkeypatch, tmp_path):
     monkeypatch.setattr(doctor.platform, "node", lambda: "LAPTOP-7Q")
     monkeypatch.setattr(doctor, "native", lambda path: tmp_path / Path(path).name)

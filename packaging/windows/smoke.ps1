@@ -79,6 +79,7 @@ Check 'sdrbox status with simulated radios' { cmd /d /c "`"$Home_\sdrbox.cmd`" -
 Check 'sdrbox doctor writes its report' {
   $report = cmd /d /c "`"$Home_\sdrbox.cmd`" doctor --stdout" | Out-String
   if ($report -notmatch 'Radios and their drivers' -or $report -notmatch 'Stations file check') { throw $report }
+  if ($report -notmatch '(?m)^sdrbox \S+ \(commit [0-9a-f]{8}\)') { throw "the report does not say the commit: $($report.Substring(0, 300))" }
 }
 Check 'sdrbox stores its files under data\' {
   if (-not (Test-Path "$Home_\data\etc\sdrbox\stations.yaml")) { throw 'no data\etc\sdrbox\stations.yaml' }
