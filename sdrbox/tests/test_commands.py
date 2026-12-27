@@ -40,7 +40,7 @@ def test_an_aircraft_station_may_use_the_boxs_own_decoder():
     st, spec = station(run="decoder", decoder="readsb", freq="1090M", own_decoder=True)
     argv = commands.build(st, RTL, spec, S)
     assert argv[argv.index("-m") + 1 : argv.index("-m") + 3] == ["sdrdsp", "adsb"]
-    assert argv[argv.index("--json-dir") + 1] == "/srv/sdr/decoded/s"
+    assert Path(argv[argv.index("--json-dir") + 1]) == Path("/srv/sdr/decoded/s")
     st, spec = station(run="decoder", decoder="readsb", freq="1090M", own_decoder=False)
     assert commands.build(st, RTL, spec, S)[0] == "readsb"
     st, spec = station(run="decoder", decoder="readsb", freq="1090M", own_decoder="yes please")
