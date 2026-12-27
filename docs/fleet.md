@@ -199,7 +199,8 @@ describes what *this* box receives leaves them out:
 - A box that is paired again under another name counts as another box: its last week
   comes once more, under the new name.
 - The details of a message longer than 32 kB stay on the other box. Its time, station and
-  sender still come.
+  sender still come. Up to version 0.24.0 the limit was 8 kB, and a main box of that age
+  leaves out a longer message of a newer box altogether. So update the main box first.
 - Recordings replayed on the other box are not handed out.
 - A message that is not readable, or dated more than 5 minutes in the future, is
   left out and counted on the card. When the clocks of both boxes are more than a
