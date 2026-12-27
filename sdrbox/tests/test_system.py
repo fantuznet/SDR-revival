@@ -374,7 +374,8 @@ def test_bad_alerts_section(example_config_path, tmp_path):
         assert d["configured"] is False and "alerts" in d["error"]
 
 
-def test_host_in_simulation(client):
+def test_host_in_simulation(client, monkeypatch):
+    monkeypatch.setattr(system, "WINDOWS", False)  # test_windows_says_linux_only has the other
     d = client.get("/api/system/host").json()
     assert d["simulate"] is True and d["gpus"] == [] and d["throttled"] is None
     assert d["updates"] == []
