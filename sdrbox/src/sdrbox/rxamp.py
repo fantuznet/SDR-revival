@@ -16,7 +16,7 @@ import time
 from collections.abc import Callable, Iterable, Iterator
 from typing import Any
 
-from . import biastee, openwebrx
+from . import biastee
 from .config import ConfigError, Station
 
 # SoapyHackRF spreads an overall gain over the stages and switches the amplifier on
@@ -50,6 +50,8 @@ def switched_on(st: Station, store: dict, profiles: Iterable[Any] = ()) -> bool:
         return False  # nobody knows, and there is nothing to pause
     stages = st.extra.get("gain_stages")
     if st.run == "openwebrx":
+        from . import openwebrx  # here: `sdrbox gain launch` starts each station, and stays small
+
         bands = (store.get("openwebrx") or {}).get(openwebrx.device_id(st.device)) or {}
         written = [values[-1] for values in (bands.get("ours") or {}).values() if values]
         gains = [stages, st.gain, *written, *(bands.get("hand") or {}).values()]
@@ -174,6 +176,8 @@ def _bands(config: Any, st: Station) -> list[Any]:
     if st.run != "openwebrx":
         return []
     try:
+        from . import openwebrx
+
         bridge = openwebrx.section_for(config)
     except ConfigError:
         return []
