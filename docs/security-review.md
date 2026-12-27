@@ -52,7 +52,7 @@ Two more came up on 2026-12-27, before 0.25.0
 | Place | What CodeQL says | Result |
 | --- | --- | --- |
 | `satpictures.py`, "decode again" | a path made from the address of a request | Right in one case: a link in the folder of the passes was followed. Now the name is taken from the folders that are there |
-| `satplan.py`, the list of passes | the text of an exception sent to a visitor | Right for errors that nobody expected: their text now goes to the log only. Since 0.25.1 the page gets sentences that were written for it, and the one that named the operator's file with the orbits no longer does ([#475](https://github.com/fantuznet/SDR-revival/issues/475)) |
+| `satplan.py`, the list of passes | the text of an exception sent to a visitor | Right: such a text can name files of the box. The page now gets fixed sentences, and the text goes to the log. Since 0.25.1 the page of one pass and the schedules do the same for the operator's file with the orbits ([#475](https://github.com/fantuznet/SDR-revival/issues/475)) |
 
 From 300 changed files on, GitHub seems unable to tell old alerts from new ones,
 and an open alert on `main` then stops the pull request.
