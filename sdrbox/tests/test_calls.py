@@ -123,6 +123,9 @@ def test_a_radio_records(demo):
     assert demo.post("/api/calls/start", json=same).status_code == 200
     assert demo.ext.latest["calls@rtl-3"]["channels"] == said
     assert demo.manager.supervisor.jobs()["calls@rtl-3"].summary()["pid"] == pid
+    duplicate = {**same, "channels": "438.5M, tetra:438500000"}
+    assert demo.post("/api/calls/start", json=duplicate).status_code == 422
+    assert demo.manager.supervisor.jobs()["calls@rtl-3"].summary()["pid"] == pid
     # Other channels are another job, of which nothing is known yet.
     demo.manager.start_quick, start = (
         lambda st: SimpleNamespace(summary=dict),
@@ -443,3 +446,93 @@ def test_the_message_log_names_a_call():
     note = {"event": "call", "kind": "text", "system": "tetra", "frequency_hz": 438_900_000}
     assert classify(note)[2] == "tetra text message 438.90000 MHz"
     assert classify(status)[2] is None
+
+
+@pytest.mark.parametrize(
+    "channels",
+    [
+        ["438.5M", "tetra:438500000"],
+        ["tetra:438.5M", "dmr:438500000"],
+        ["438.5M", "438500000"],
+    ],
+)
+def test_duplicate_channels_rejected_before_start(channels):
+    with pytest.raises(callchannels.CallsError, match="twice"):
+        validate({"command": "calls", "channels": channels})
+    with pytest.raises(callchannels.CallsError, match="twice"):
+        callchannels.parse_channels(channels)
+    assert len(callchannels.parse_channels(["438.5M", "tetra:438.7M"])) == 2
+
+
+def test_duration_and_deferred_sound_on_a_station(example_config_path):
+    from sdrbox.commands import restarts
+
+    conf = cfg.load(example_config_path)
+    dev = Device.from_kwargs(next(d for d in DEMO_DEVICES if d["driver"] == "rtlsdr"))
+    limits = {"channels": ["438.5M"], "seconds": 60, "no_sound": True}
+    st = _station(**limits)
+    argv = build(st, dev, conf.devices["rtl-3"], Settings())
+    assert float(argv[argv.index("--seconds") + 1]) == 60
+    assert "--no-sound" in argv
+    assert not restarts(st)
+    assert restarts(_station(channels=["438.5M"]))
+    for bad in (
+        {"seconds": 0},
+        {"seconds": -1},
+        {"seconds": True},
+        {"seconds": float("nan")},
+        {"seconds": float("inf")},
+        {"seconds": "60"},
+        {"no_sound": "false"},
+        {"args": ["--seconds", "30"]},
+    ):
+        with pytest.raises(ValueError):
+            validate({"command": "calls", **limits, **bad})
+
+
+def test_preview_never_takes_a_radio_and_start_rechecks_the_plan(box):
+    options = {
+        "device": "rtl-3",
+        "channels": "438.5M, tetra:438.7M",
+        "seconds": 60,
+        "no_sound": True,
+        "rate": "1.024M",
+        "gain": 12.5,
+    }
+    res = box.post("/api/calls/check", json=options)
+    assert res.status_code == 200, res.text
+    plan = res.json()
+    assert plan["channels"] == ["dmr:438500000", "tetra:438700000"]
+    assert plan["rate"] == 1024000 and not plan["rate_provisional"]
+    assert plan["seconds"] == 60 and plan["no_sound"]
+    assert not box.manager.quick
+    for wrong in ({"rate": "4M"}, {"gain": 51}, {"channels": "451.5M"}):
+        res = box.post("/api/calls/start", json={**options, **wrong})
+        assert res.status_code == 422 and not box.manager.quick
+
+
+def test_simulated_job_receives_only_checked_options(demo):
+    options = {
+        "device": "rtl-3",
+        "channels": "438.5M",
+        "seconds": 60,
+        "no_sound": True,
+        "rate": "1.024M",
+        "gain": 12.5,
+    }
+    assert demo.post("/api/calls/check", json=options).json()["demo"]
+    assert not demo.manager.quick
+    assert demo.post("/api/calls/start", json=options).status_code == 200
+    st = demo.manager.quick["calls@rtl-3"]
+    assert st.rate == 1024000 and st.gain == 12.5
+    assert st.extra["seconds"] == 60 and st.extra["no_sound"] is True
+    for wrong in (
+        {"gain": True},
+        {"rate": False},
+        {"rate": "0"},
+        {"seconds": 0},
+        {"no_sound": "no"},
+        {"args": ["--anything"]},
+    ):
+        res = demo.post("/api/calls/start", json={**options, **wrong})
+        assert res.status_code == 422 and demo.manager.quick["calls@rtl-3"] == st

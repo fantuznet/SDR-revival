@@ -126,10 +126,19 @@
   const kind = (c) => (c.trunking || TYPES[c.type] || c.type) + (c.control_channel ? ", control channel" : "") + (c.iq_swapped ? ", I/Q swapped" : "");
   const level = (c) => (c.level_db == null ? "" : c.level_db + " dB");
 
+  function review(c) {
+    if (!Number.isFinite(c.frequency_hz) || !document.getElementById("calls-card")) return "";
+    const a = document.createElement("a");
+    a.href = "#p-clear-calls";
+    a.dataset.callChannel = "dmr:" + Math.round(c.frequency_hz);
+    a.textContent = "Add to Clear calls";
+    return a;
+  }
+
   function channels(list) {
-    table("channels", ["MHz", "Kind", "Colour", "Network", "Maker", "Slot 1", "Slot 2", "Encryption", "Level"],
+    table("channels", ["MHz", "Kind", "Colour", "Network", "Maker", "Slot 1", "Slot 2", "Encryption", "Level", ""],
       list.map((c) => [mhz(c.frequency_hz), kind(c), c.colour_code ?? "?", network(c.system), c.makers.join(", "),
-        slot(c, ["1", "A"]), slot(c, ["2", "B"]), encryption(c.encryption), level(c)]));
+        slot(c, ["1", "A"]), slot(c, ["2", "B"]), encryption(c.encryption), level(c), review(c)]));
   }
 
   // A neighbour site as its network announces it: a frequency if the channel plan was heard too.
@@ -212,9 +221,9 @@
     $("empty").textContent = !res.store ? "The message store is off (--no-store): live results are not kept."
       : list.length ? "" : res.scans ? "No DMR heard in this period. Many repeaters transmit only while somebody talks."
         : "Nothing monitored in this period. Pick a radio and start a monitor.";
-    table("heard", ["MHz", "Kind", "Colour", "Network", "Maker", "Calls", "Encryption", "Level", "Last heard"],
+    table("heard", ["MHz", "Kind", "Colour", "Network", "Maker", "Calls", "Encryption", "Level", "Last heard", ""],
       list.map((c) => [mhz(c.frequency_hz), kind(c), c.colour_code ?? "?", network(c.system), c.makers.join(", "), calls(c),
-        encryption(c.encryption), level(c), sdrbox.when(c.last)]));
+        encryption(c.encryption), level(c), sdrbox.when(c.last), review(c)]));
     nets("heard-nets", res.networks || []);
   }
 

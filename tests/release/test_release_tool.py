@@ -62,6 +62,11 @@ class Repo:
         (self.root / "sdrbox/pyproject.toml").write_text(
             f'[project]\nname = "sdrbox"\nversion = "{version}"\n'
         )
+        (self.root / "VERSION").write_text(version + "\n")
+        for path in ("sdrbox/src/sdrbox/__init__.py", "sdrdsp/__init__.py"):
+            package = self.root / path
+            package.parent.mkdir(parents=True)
+            package.write_text(f'__version__ = "{version}"\n')
         (self.root / "CHANGELOG.md").write_text(changelog)
 
     def tag(self, name):
@@ -93,6 +98,15 @@ class CheckTag(unittest.TestCase):
     def test_tag_must_match_pyproject(self):
         with self.assertRaisesRegex(release.ReleaseError, "does not match"):
             release.check("v0.1.0", self.repo.root)
+
+    def test_tag_must_match_the_checkout_and_both_programs(self):
+        for path in ("VERSION", "sdrbox/src/sdrbox/__init__.py", "sdrdsp/__init__.py"):
+            p = self.repo.root / path
+            before = p.read_text()
+            with self.subTest(path=path), self.assertRaisesRegex(release.ReleaseError, path):
+                p.write_text(before.replace("0.2.0", "0.1.9"))
+                release.check("v0.2.0", self.repo.root)
+            p.write_text(before)
 
     def test_tag_format(self):
         for bad in ("0.2.0", "v0.2", "release-0.2.0", "v01.2.0"):

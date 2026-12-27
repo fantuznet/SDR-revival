@@ -13,6 +13,33 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 - Nothing yet.
 
+## [0.26.0] - 2026-12-27
+
+[SDR box v0.26.0](docs/releases/v0.26.0.md) adds timed DMR and TETRA recordings,
+a channel preview and recorder load reports. It includes the fixes listed under 0.25.2.
+
+### Added
+
+- Send a frequency from either monitor to **Clear calls**. Check the plan without
+  taking a radio, set a sample rate or gain, limit the run and make audio later.
+- See processing speed, CPU time, queue use, dropped signal and receiver overflows.
+- Compare the [decoder reference tests](docs/clear-traffic.md#reference-decoder-checks)
+  against DSDcc, dsd-fme, osmo-tetra and TETRAPOL-kit.
+- Check the root `VERSION` and both program versions against the release tag.
+
+### Fixed
+
+- Stop and input errors finish the confirmed clear speech already received.
+  The last overlap is drained and gaps no longer move earlier calls (#511, #512).
+- Use the connected Airspy's native rate. Reject invalid settings before taking a
+  receiver, including a frequency entered twice (#513, #517).
+- Timed stations pass their duration and audio choice to the recorder and finish
+  without restarting (#515).
+- Read SigMF recordings in bounded blocks, choose a later time window and report
+  the exact interval covered and the original capture clock (#516).
+- Keep a scheduled satellite pass from interrupting the simulated Airspy checkup
+  while building the dashboard demo and running the browser tests.
+
 ## [0.25.2] - 2026-12-27
 
 [SDR box v0.25.2](docs/releases/v0.25.2.md) repairs what the first day with 0.25.1 showed. The

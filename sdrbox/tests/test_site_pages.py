@@ -51,6 +51,22 @@ def test_links_into_the_docs_lead_somewhere():
             assert anchor in anchors(ROOT / file), link
 
 
+def test_demo_schedules_cannot_take_a_radio_during_checkup(tmp_path, monkeypatch):
+    from sdrbox import config, scheduler
+
+    monkeypatch.syspath_prepend(str(ROOT / "tools"))
+    import site_record
+
+    def schedules(path):
+        return {s.name: s.enabled for s in scheduler.parse_schedules(config.load(path))}
+
+    examples = schedules(site_record.EXAMPLE_STATIONS)
+    assert examples["meteor-passes"]
+    demo = schedules(site_record._station_file(tmp_path))
+    assert demo == dict.fromkeys(examples, False)
+    assert schedules(site_record.EXAMPLE_STATIONS) == examples
+
+
 def test_overview_pictures_are_the_ones_the_build_takes():
     page = set(re.findall(r'data-card="(\w+)"', (SITE / "index.html").read_text(encoding="utf-8")))
     tool = (ROOT / "tools" / "site_screenshots.py").read_text(encoding="utf-8")

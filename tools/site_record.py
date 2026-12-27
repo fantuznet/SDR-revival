@@ -183,7 +183,7 @@ class Box:
     def ask(self, url: str, body: dict | None = None, timeout: float = 60):
         """(status, answer) of a GET, or of a POST with `body`."""
         headers = {"X-Sdrbox": "1", "Origin": self.base, "Content-Type": "application/json"}
-        headers["X-Sdrbox-Radio"] = "take"  # also while a schedule records a pass just now
+        headers["X-Sdrbox-Radio"] = "take"  # take over the simulated stations
         data = None if body is None else json.dumps(body).encode()
         req = urllib.request.Request(self.base + url, data=data, headers=headers)
         try:
@@ -245,8 +245,8 @@ def _elements(tmp: Path) -> Path:
     return path
 
 
-def _files(tmp: Path) -> Path:
-    """The stations file and three synthetic recordings."""
+def _station_file(tmp: Path) -> Path:
+    """The temporary stations for the scripted dashboard replay."""
     import yaml
 
     conf = yaml.safe_load(EXAMPLE_STATIONS.read_text())
@@ -259,6 +259,10 @@ def _files(tmp: Path) -> Path:
         "hunt": True,
     }
     conf.pop("openwebrx", None)
+    # Keep the examples visible, but a pass starting during the script would
+    # reserve the Airspy between the GPS capture and the receiver checkup.
+    for schedule in conf.get("schedules", {}).values():
+        schedule["enabled"] = False
     # Saved, and made up for the amateur satellites: nothing is downloaded.
     conf["satellites"] = {"tle_file": str(_elements(tmp)), "amsat_reports": False}
     # Made up, like every place on the site.
@@ -266,6 +270,12 @@ def _files(tmp: Path) -> Path:
     conf["licence"] = {"country": "CH", "callsign": "HB9XYZ"}
     stations = tmp / "stations.yaml"
     stations.write_text(yaml.safe_dump(conf, sort_keys=False))
+    return stations
+
+
+def _files(tmp: Path) -> Path:
+    """The stations file and three synthetic recordings."""
+    stations = _station_file(tmp)
     caps = tmp / "data" / "recordings"
     caps.mkdir(parents=True)
     (tmp / "backups").mkdir()

@@ -52,7 +52,11 @@ def parse_channels(value: Any, at_least: int = 1) -> list[Wanted]:
         value = []
     if not isinstance(value, list) or not at_least <= len(value) <= MAX_CHANNELS:
         raise CallsError(f"channels: name {at_least} to {MAX_CHANNELS} frequencies")
-    out = {w.hz: w for w in map(_wanted, value)}
+    out: dict[int, Wanted] = {}
+    for channel in map(_wanted, value):
+        if channel.hz in out:
+            raise CallsError(f"{channel.hz} Hz appears twice. Choose one mode per frequency.")
+        out[channel.hz] = channel
     if sum(WEIGHT[w.system] for w in out.values()) > MAX_CHANNELS:
         raise CallsError(f"channels: a TETRA carrier counts as two, and {MAX_CHANNELS} is the most")
     return list(out.values())
@@ -64,3 +68,20 @@ def frequencies(value: Any, at_least: int = 1) -> list[int]:
 
 def folder(data_dir: Path) -> Path:
     return Path(data_dir) / NAME
+
+
+def recording_options(raw: dict) -> list[str]:
+    """Only typed recorder options may cross the station/worker boundary."""
+    if raw.get("args"):
+        raise CallsError("calls: use seconds and no_sound instead of args")
+    flags = []
+    if "seconds" in raw:
+        seconds = raw["seconds"]
+        if type(seconds) not in (int, float) or not 0 < seconds < float("inf"):
+            raise CallsError("seconds must be a finite positive number")
+        flags.extend(["--seconds", str(seconds)])
+    if not isinstance(raw.get("no_sound", False), bool):
+        raise CallsError("no_sound must be true or false")
+    if raw.get("no_sound"):
+        flags.append("--no-sound")
+    return flags

@@ -5,7 +5,7 @@ work by objective. They carry no fixed delivery dates. A field report can
 change the order. Safety, data loss, privilege boundaries and release
 integrity take priority over features.
 
-## v0.25.2 priorities
+## v0.26.0 priorities
 
 Use the [field checklist](field-checklist.md) to distinguish simulated
 checks from observations on a named radio and clock. Every check on a real
@@ -58,6 +58,14 @@ The [hardware milestone](https://github.com/fantuznet/SDR-revival/milestone/1)
 tracks receiver and endurance records. Mobile geolocation, bearings from
 a real direction finder, conducted band-edge measurements and the voltage
 checks that remain need field evidence.
+
+## Baseline in v0.26.0
+
+[SDR box v0.26.0](releases/v0.26.0.md) adds receiver preflight, finite test runs,
+native Airspy rate selection and measured queue pressure. The next step is a permitted
+test with an independent receiver for [DMR](https://github.com/fantuznet/SDR-revival/issues/441)
+and [TETRA](https://github.com/fantuznet/SDR-revival/issues/443). Compare timestamps,
+burst counts and dropped time at the same rate and channel count. Keep recordings private.
 
 ## Baseline in v0.25.2
 
