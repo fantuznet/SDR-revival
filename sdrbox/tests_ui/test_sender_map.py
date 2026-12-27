@@ -164,10 +164,14 @@ def test_a_busy_map_asks_for_the_part_in_view(page, server):
         seen = area is None or (south < 42 < north and west < -1 < east)
         route.fulfill(
             json={
-                "until": now, "since": now - 3600, "window": 3600, "truncated": area is None,
+                "until": now,
+                "since": now - 3600,
+                "window": 3600,
+                "truncated": area is None,
                 "area": area and {"south": south, "west": west, "north": north, "east": east},
-                "layers": {"ais": [ship] if seen else []}, "notes": ["Busy window: said by the box"],
-            }  # fmt: skip
+                "layers": {"ais": [ship] if seen else []},
+                "notes": ["Busy window: said by the box"],
+            }
         )
 
     page.route("**/api/map/traffic?*", answer)
