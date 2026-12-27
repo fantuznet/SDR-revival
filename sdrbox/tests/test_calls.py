@@ -117,6 +117,21 @@ def test_a_radio_records(demo):
     assert got["running"][0]["channels"] == [str(HOME), "tetra:438700000"]
     said = got["latest"]["calls@rtl-3"]["channels"]
     assert [c["frequency_hz"] for c in said] == [HOME, 438_700_000] and said[1]["encrypted"] == 1
+    # Record once more: the job goes on, and the panel keeps what it said a minute ago.
+    pid = demo.manager.supervisor.jobs()["calls@rtl-3"].summary()["pid"]
+    same = {"device": "rtl-3", "channels": "438.5125M, tetra:438.7M"}
+    assert demo.post("/api/calls/start", json=same).status_code == 200
+    assert demo.ext.latest["calls@rtl-3"]["channels"] == said
+    assert demo.manager.supervisor.jobs()["calls@rtl-3"].summary()["pid"] == pid
+    # Other channels are another job, of which nothing is known yet.
+    demo.manager.start_quick, start = (
+        lambda st: SimpleNamespace(summary=dict),
+        demo.manager.start_quick,
+    )
+    other = {"device": "rtl-3", "channels": "438.5125M"}
+    assert demo.post("/api/calls/start", json=other).status_code == 200
+    assert "calls@rtl-3" not in demo.ext.latest
+    demo.manager.start_quick = start
     assert demo.post("/api/stations/calls@rtl-3/stop").status_code == 200
     assert demo.ext.status() is None
 
