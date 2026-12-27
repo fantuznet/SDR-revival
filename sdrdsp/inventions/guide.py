@@ -36,6 +36,10 @@ FREQS: dict[str, list[tuple[float, str]]] = {
         (446.10625e6, "dPMR446 / DMR446 digital channels (446.1-446.2 MHz)"),
         (390e6, "TETRA 380-400 MHz band: identification only, no decoding"),
     ],
+    "sync-id": [
+        (446.10625e6, "dPMR446 / DMR446 digital channels (446.1-446.2 MHz)"),
+        (438.8e6, "amateur DMR / YSF / D-STAR repeaters (70 cm)"),
+    ],
     "tetra": [
         (420e6, "410-430 MHz: civil TETRA (transport, airports, utilities)"),
         (460e6, "450-470 MHz: civil TETRA and PMR"),
@@ -135,6 +139,7 @@ GET: dict[str, str] = {
     "presence": "python3 -m sdrdsp record rtlsdr 433.92M --rate 1.024M --channel 8k --seconds 300",
     "navaids": "python3 -m sdrdsp record rtlsdr 113M --rate 1.024M --channel 48k --seconds 30",
     "trunk-id": "python3 -m sdrdsp record rtlsdr 446.00625M --rate 1.024M --channel 96k --seconds 30",
+    "sync-id": "python3 -m sdrdsp record rtlsdr 446.10625M --rate 1.024M --channel 96k --seconds 30",
     "tetra": "python3 -m sdrdsp record hackrf 420M --rate 10M --seconds 4",
     "dmr": "python3 -m sdrdsp record rtlsdr 438.8M --rate 2.4M --seconds 4",
     "radiosonde": "python3 -m sdrdsp record hackrf 403M --rate 8M --seconds 10",
@@ -182,6 +187,7 @@ TIPS: dict[str, str] = {
     "sferics": "VLF needs direct sampling or an upconverter; mains hum masks it indoors.",
     "ism-census": "Only device type, counts and levels are kept; IDs are hashed with a daily salt.",
     "trunk-id": "Identification only: no voice, no decryption.",
+    "sync-id": "Reads only the frame sync word: no voice, no data, no decryption.",
     "tetra": "Broadcast signalling only: no voice, no messages, no addresses, no decryption. "
     "In CH and FR the 380-400 MHz public-safety networks are TETRAPOL (Polycom, INPT): not "
     "read here, but by the network watch (docs/tetrapol.md).",

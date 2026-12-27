@@ -1,0 +1,256 @@
+"""Name a digital-voice mode from its frame sync pattern, without decoding.
+
+Where the system identifier (trunk-id) tells the modulation family apart from
+the waveform — bandwidth, levels, symbol rate, burst timing — this one goes one
+step further and looks for each mode's *frame synchronisation word*: the short,
+fixed symbol pattern every frame starts with. Finding it, and finding it recur,
+names the mode and tells real signals of the same modulation apart: P25, NXDN,
+dPMR, D-STAR, System Fusion (YSF) and M17 all sit in the 4FSK/C4FM family that
+trunk-id lumps together, and DMR too.
+
+It reads only the sync word — a fixed, public preamble, the same on every call
+and carrying nothing private — never the voice or data that follow, so it works
+the same on encrypted traffic and stores only a label, a confidence and the
+match scores.
+
+How: FM-demodulate the channel, narrow and decimate it to a few samples per
+symbol, then slide each mode's known sync pattern over the demodulated stream
+and measure the normalised correlation (both polarities, since FM can invert).
+A strong peak that recurs is the frame sync; the mode with the best, most
+repeated match wins.
+
+The sync words are public constants from the mode specifications, cross-checked
+against op25 (frame_sync_magics.h) and DSDcc (dsd_sync.cpp); only the values are
+used, as facts, not any code.
+"""
+
+from __future__ import annotations
+
+import numpy as np
+
+from ._common import cnoise, fft_filter, read_iq, rng
+from .trunk_id import fm_demod
+
+META = {
+    "name": "sync-id",
+    "title": "Digital-voice mode by its frame sync pattern",
+    "hardware": "Any receiver; the VHF/UHF antennas; 48-96 kS/s around one channel",
+    "input": "SigMF recording centred on one channel",
+    "inventiveness": 4,
+    "usefulness": 4,
+    "difficulty": 3,
+    "summary": "Name P25, NXDN, dPMR, D-STAR, YSF, M17 or DMR from the frame sync word, without decoding",
+    "references": [
+        (
+            "op25 frame_sync_magics.h (sync constants)",
+            "https://github.com/boatbod/op25/blob/master/op25/gr-op25_repeater/lib/frame_sync_magics.h",
+        ),
+        ("DSDcc dsd_sync.cpp (sync symbol patterns)", "https://github.com/f4exb/dsdcc"),
+        (
+            "M17 specification (sync bursts, dibit mapping)",
+            "https://m17-protocol-specification.readthedocs.io/",
+        ),
+        ("Signal Identification Wiki", "https://www.sigidwiki.com/"),
+    ],
+}
+
+# C4FM / 4FSK dibit -> symbol, most-significant bit first. Confirmed against the
+# P25 frame sync (gophertrunk) and the M17 specification, and the resulting symbol
+# signs match DSDcc's sync rows for P25, DMR, YSF, NXDN and dPMR exactly.
+_MAP = {0b01: 3.0, 0b00: 1.0, 0b10: -1.0, 0b11: -3.0}
+
+
+def _c4fm(hexval: str, nbits: int) -> np.ndarray:
+    """A sync word, given as the spec's hex, as its sequence of 4FSK symbols."""
+    v = int(hexval, 16)
+    return np.array([_MAP[(v >> (2 * i)) & 0b11] for i in range(nbits // 2 - 1, -1, -1)])
+
+
+def _signs(seq: str) -> np.ndarray:
+    """A 2-level (GMSK) sync, written as + and -, as +-1 symbols."""
+    return np.array([1.0 if c == "+" else -1.0 for c in seq])
+
+
+# Each mode: the symbol rate(s) to try, the modulation family, and its sync words
+# as symbol templates. D-STAR is GMSK (two levels); the rest are 4FSK/C4FM.
+MODES: dict[str, dict] = {
+    "P25 Phase 1": {"rates": (4800,), "syncs": [_c4fm("5575F5FF77FF", 48)]},
+    "DMR": {
+        "rates": (4800,),
+        "syncs": [
+            _c4fm("755FD7DF75F7", 48),  # base station, voice
+            _c4fm("DFF57D75DF5D", 48),  # base station, data
+            _c4fm("7F7D5DD57DFD", 48),  # mobile station, voice
+            _c4fm("D5D7F77FD757", 48),  # mobile station, data
+        ],
+    },
+    "NXDN": {"rates": (4800, 2400), "syncs": [_c4fm("CDF5D", 20)]},  # frame sync word (10 symbols)
+    "dPMR": {
+        "rates": (2400,),
+        "syncs": [
+            _c4fm("57FF5F75D577", 48),  # FS1
+            _c4fm("FD55F5DF7FDD", 48),  # FS4
+            _c4fm("5FF77D", 24),  # FS2 (12 symbols)
+        ],
+    },
+    "YSF": {"rates": (4800,), "syncs": [_c4fm("D471C9634D", 40)]},
+    "M17": {
+        "rates": (4800,),
+        "syncs": [
+            _c4fm("55F7", 16),  # link setup
+            _c4fm("FF5D", 16),  # stream
+            _c4fm("75FF", 16),  # packet
+            _c4fm("DF55", 16),  # BERT
+        ],
+    },
+    # D-STAR GMSK voice/data frame sync, as symbol signs (DSDcc dsd_sync.cpp row 14).
+    "D-STAR": {
+        "rates": (4800,),
+        "level": "GMSK",
+        "syncs": [_signs("-+-+-+-+-+--+-+++--+-+++")],
+    },
+}
+
+TARGET_RATE = 48000.0  # decimate a wideband recording down to about this before correlating
+MAX_PERIOD_SYMBOLS = 400  # the longest frame period to look for a sync to recur over
+MIN_SCORE = 0.33  # below this best score, no mode is called
+MARGIN = 1.6  # the best must beat the next by this much to be called with confidence
+
+
+def _prepare(iq: np.ndarray, rate: float) -> tuple[np.ndarray, float]:
+    """Narrow to one channel, decimate to a few samples per symbol, FM-demodulate."""
+    if rate > TARGET_RATE * 1.5:
+        edge = 0.45 * TARGET_RATE
+        iq = fft_filter(iq, rate, -edge, edge)
+        step = round(rate / TARGET_RATE)
+        iq, rate = iq[::step], rate / step
+    f = fm_demod(iq, rate)
+    return f - np.mean(f), rate
+
+
+def _sliding_corr(f: np.ndarray, template: np.ndarray) -> np.ndarray:
+    """Pearson correlation of the template against every window of f (both polarities folded in)."""
+    t = template - template.mean()
+    norm = np.linalg.norm(t)
+    if norm == 0 or len(f) < len(template):
+        return np.zeros(0)
+    t = t / norm
+    length = len(t)
+    numerator = np.correlate(f, t, mode="valid")
+    csum = np.concatenate(([0.0], np.cumsum(f)))
+    csq = np.concatenate(([0.0], np.cumsum(f * f)))
+    win_sum = csum[length:] - csum[:-length]
+    win_sq = csq[length:] - csq[:-length]
+    var = win_sq - win_sum * win_sum / length
+    denom = np.sqrt(np.maximum(var, 1e-9))
+    return np.abs(numerator / denom)
+
+
+def _recurrence(corr: np.ndarray, min_lag: int, max_lag: int) -> tuple[float, int]:
+    """Find the period at which the match recurs, and the average match along that grid.
+
+    A real frame sync correlates strongly AND repeats every frame; a chance match
+    of a short pattern correlates strongly in one place but does not repeat. The
+    period is found from the autocorrelation of the match signal, so it need not be
+    known in advance.
+    """
+    n = len(corr)
+    max_lag = min(max_lag, n - 1)
+    if max_lag <= min_lag:
+        return 0.0, 0
+    c = np.clip(corr - corr.mean(), 0, None)
+    spectrum = np.fft.rfft(c, 2 * n)
+    auto = np.fft.irfft(spectrum * np.conj(spectrum))[: max_lag + 1]
+    period = int(np.argmax(auto[min_lag : max_lag + 1])) + min_lag
+    grid = np.arange(0, n, period)
+    comb = float(np.mean(corr[grid])) if grid.size > 1 else 0.0
+    return comb, period
+
+
+def _score_template(f: np.ndarray, sync: np.ndarray, sps: float) -> tuple[float, int]:
+    """One sync word's score (peak match, weighted by how well it recurs) and its period."""
+    wave = np.repeat(sync, max(1, round(sps)))
+    corr = _sliding_corr(f, wave)
+    if corr.size == 0:
+        return 0.0, 0
+    comb, period = _recurrence(corr, int(len(wave) * 1.2), int(MAX_PERIOD_SYMBOLS * sps))
+    return float(corr.max()) * comb, round(period / sps)
+
+
+def classify(iq: np.ndarray, rate: float) -> dict:
+    """Name the mode on a channel from its frame sync, or say none was found."""
+    f, used = _prepare(iq, rate)
+    scores: dict[str, dict] = {}
+    for mode, spec in MODES.items():
+        best, period, at_rate = 0.0, 0, None
+        for symrate in spec["rates"]:
+            sps = used / symrate
+            if sps < 2:
+                continue
+            for sync in spec["syncs"]:
+                s, p = _score_template(f, sync, sps)
+                if s > best:
+                    best, period, at_rate = s, p, symrate
+        scores[mode] = {"score": round(best, 3), "frame_symbols": period, "symbol_rate": at_rate}
+    ranked = sorted(scores, key=lambda m: scores[m]["score"], reverse=True)
+    best_mode = ranked[0]
+    top = scores[best_mode]["score"]
+    second = scores[ranked[1]]["score"] if len(ranked) > 1 else 0.0
+    if top < MIN_SCORE or top < MARGIN * max(second, 1e-9):
+        return {"system": None, "confidence": "none", "scores": scores}
+    confidence = "high" if top >= 0.5 and top >= 2 * second else "medium"
+    return {
+        "system": best_mode,
+        "confidence": confidence,
+        "symbol_rate": scores[best_mode]["symbol_rate"],
+        "frame_symbols": scores[best_mode]["frame_symbols"],
+        "scores": scores,
+    }
+
+
+# -- synthesis, for the demo and the tests --------------------------------------------------
+
+_RATE = 96000.0
+
+
+def simulate(mode: str, seed: int = 1, seconds: float = 0.4, snr_db: float = 18.0, rate=_RATE):
+    """A recording of one mode: its sync word every so often, random symbols between."""
+    r = rng(seed)
+    spec = MODES[mode]
+    symrate = spec["rates"][0]
+    sps = int(rate / symrate)
+    sync = spec["syncs"][0]
+    period = len(sync) + 110  # symbols between the start of one sync and the next
+    nsym = int(seconds * symrate)
+    levels = [-1.0, 1.0] if spec.get("level") == "GMSK" else [-3.0, -1.0, 1.0, 3.0]
+    syms = r.choice(levels, nsym).astype(float)
+    for start in range(0, nsym - len(sync), period):
+        syms[start : start + len(sync)] = sync
+    dev = np.repeat(syms, sps)
+    n = len(dev)
+    if spec.get("level") == "GMSK":  # gaussian-shaped two-level FM
+        g = np.exp(-0.5 * (np.arange(-2 * sps, 2 * sps + 1) / (0.4 * sps)) ** 2)
+        inner = np.convolve(dev * 700.0, g / g.sum(), "same")
+    else:
+        k = max(1, sps // 3)
+        inner = np.convolve(dev * 600.0, np.ones(k) / k, "same")
+    x = np.exp(2j * np.pi * np.cumsum(inner) / rate)
+    power = np.mean(np.abs(x) ** 2)
+    return x + cnoise(r, n, power * 10 ** (-snr_db / 10) * 0.25), rate
+
+
+def demo(seed: int = 1) -> dict:
+    """Make up each mode and check the sync labeller names it, with none confused."""
+    out = {}
+    for mode in MODES:
+        iq, rate = simulate(mode, seed)
+        got = classify(iq, rate)
+        out[mode] = {"system": got["system"], "ok": got["system"] == mode}
+    return {"signals": out, "ok": all(v["ok"] for v in out.values())}
+
+
+def run(path: str, opts: dict) -> dict:
+    iq, rate, freq = read_iq(path, int(float(opts.get("samples", 2e6))))
+    if len(iq) < rate * 0.05:
+        raise ValueError(f"only {len(iq) / rate * 1000:.1f} ms recorded: give it a second or more")
+    return {"frequency_hz": freq, **classify(iq, rate)}

@@ -1,0 +1,65 @@
+"""sync-id: name a digital-voice mode from its frame sync pattern, with none confused."""
+
+from __future__ import annotations
+
+import numpy as np
+import pytest
+
+from sdrdsp.inventions import sync_words as sw
+from sdrdsp.inventions import trunk_id
+
+MODES = list(sw.MODES)
+
+
+@pytest.mark.parametrize("mode", MODES)
+@pytest.mark.parametrize("seed", [1, 2, 3])
+def test_each_mode_is_named_from_its_sync(mode, seed):
+    iq, rate = sw.simulate(mode, seed=seed, snr_db=16.0)
+    got = sw.classify(iq, rate)
+    assert got["system"] == mode, got["scores"]
+    assert got["confidence"] in ("medium", "high")
+
+
+def test_the_right_sync_word_wins_by_a_clear_margin():
+    iq, rate = sw.simulate("P25 Phase 1", seed=4)
+    scores = {m: s["score"] for m, s in sw.classify(iq, rate)["scores"].items()}
+    best = max(scores, key=scores.get)
+    assert best == "P25 Phase 1"
+    runner_up = sorted(scores.values())[-2]
+    assert scores[best] >= sw.MARGIN * runner_up
+
+
+def test_no_false_positive_on_noise_or_other_signals():
+    r = np.random.default_rng(7)
+    noise = (r.normal(size=96000) + 1j * r.normal(size=96000)) / np.sqrt(2)
+    assert sw.classify(noise, 96000.0)["system"] is None
+    # Analogue FM voice and TETRAPOL (GMSK, not one of the voice modes) must not match.
+    for kind in ("analog", "tetrapol"):
+        x, rate = trunk_id.simulate(kind, seed=2, seconds=0.4)
+        assert sw.classify(x, rate)["system"] is None, kind
+
+
+def test_sync_templates_match_the_published_values():
+    # The C4FM dibit mapping 01->+3, 00->+1, 10->-1, 11->-3, confirmed against the
+    # P25 and M17 specs. Guard a couple of derived templates against silent drift.
+    p25 = sw._c4fm("5575F5FF77FF", 48)
+    assert len(p25) == 24
+    assert list(p25[:6]) == [3, 3, 3, 3, 3, -3]  # matches the published P25 frame sync
+    assert len(sw._c4fm("55F7", 16)) == 8  # M17 link-setup sync is 8 symbols
+    assert set(np.unique(sw.MODES["D-STAR"]["syncs"][0])) == {-1.0, 1.0}  # GMSK, two levels
+
+
+def test_demo_names_every_mode():
+    out = sw.demo(seed=1)
+    assert out["ok"] is True
+    assert set(out["signals"]) == set(MODES)
+
+
+def test_run_reads_a_recording(tmp_path):
+    from sdrdsp import sigmf_io
+
+    iq, rate = sw.simulate("YSF", seed=1, seconds=0.5)
+    sigmf_io.write_samples(tmp_path / "ysf", iq, rate, 433.0e6, "ci16_le")
+    got = sw.run(str(tmp_path / "ysf.sigmf-meta"), {})
+    assert got["system"] == "YSF"
+    assert got["frequency_hz"] == pytest.approx(433.0e6, rel=1e-6)

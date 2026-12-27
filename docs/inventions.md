@@ -207,30 +207,31 @@ difficulty (hardware and fiddling). **Score** = 2 Inv + 2 Use - Diff.
 | 14 | [Photon detector: 21 cm hydrogen line and Sun scans](#hydrogen) `hydrogen` | 5 | 3 | 3 | 13 | Airspy R2 + LNA + dish or horn; the satellite dish |
 | 15 | [Human presence and breathing detector](#presence) `presence` | 4 | 4 | 3 | 13 | Any radio on a steady carrier |
 | 16 | [PMR and trunked-radio signal identifier](#trunk-id) `trunk-id` | 4 | 4 | 3 | 13 | Any radio on one channel, VHF/UHF antenna |
-| 17 | [Allan deviation of every radio vs the GPSDO](#clocks) `clocks` | 3 | 4 | 2 | 12 | GPSDO + each radio |
-| 18 | [Atmospheric refraction: the k-factor from ADS-B range](#refraction) `refraction` | 4 | 3 | 2 | 12 | ADS-B antenna + RTL (readsb, already running) |
-| 19 | [Lightning sferics counter (VLF)](#sferics) `sferics` | 4 | 3 | 2 | 12 | bladeRF + XB-200 or sound card, wire |
-| 20 | [Solar flare detector (VLF sudden ionospheric disturbances)](#sid) `sid` | 4 | 3 | 2 | 12 | bladeRF + XB-200 or sound card, loop or wire |
-| 21 | [Drone video link and WiFi load watch](#spectrum-watch) `spectrum-watch` | 3 | 4 | 2 | 12 | HackRF + 2.4/5.8 GHz antenna |
-| 22 | [Time of flight of broadcast echoes (and of a cable)](#echo-tof) `echo-tof` | 4 | 3 | 2 | 12 | Airspy R2 or HackRF, VHF antenna (or a splitter and two cables) |
-| 23 | [Radio self-test: ppm, image rejection, phase noise, spurs](#radio-check) `radio-check` | 2 | 5 | 2 | 12 | Airspy R2 or HackRF, a clean carrier (GPSDO, generator) |
-| 24 | [Satellite closest approach from Doppler](#doppler-pass) `doppler-pass` | 4 | 3 | 3 | 11 | Any radio, satellite antenna; GPSDO |
-| 25 | [Inmarsat: geostationary wobble and safety broadcasts](#inmarsat) `inmarsat` | 4 | 3 | 3 | 11 | Airspy or HackRF + L-band patch, GPSDO |
-| 26 | [VOR radial and ILS localizer decoder](#navaids) `navaids` | 4 | 3 | 3 | 11 | Any radio, airband antenna |
-| 27 | [Passive radar on DAB+/DVB-T](#passive-radar) `passive-radar` | 5 | 3 | 5 | 11 | Two coherent channels, two antennas |
-| 28 | [PMR446 walkie-talkie channel census](#pmr446) `pmr446` | 2 | 4 | 1 | 11 | RTL stick, rtl_power or hackrf_sweep |
-| 29 | [Trunked-radio traffic: talkgroups, Erlangs and blocking](#trunk-stats) `trunk-stats` | 3 | 4 | 3 | 11 | Airspy or HackRF + trunk-recorder/SDRTrunk |
-| 30 | [GPS satellites and their signal's time of flight](#gps-tof) `gps-tof` | 4 | 3 | 3 | 11 | Airspy R2 or HackRF, active GPS antenna (bias tee) |
-| 31 | [Faraday rotation: ionospheric electron content from satellite fades](#faraday) `faraday` | 5 | 2 | 3 | 11 | Airspy R2 or HackRF, linear 2 m antenna |
-| 32 | [TETRA network monitor: networks, cells, load and encryption flags](#tetra) `tetra` | 3 | 4 | 3 | 11 | Any radio over a TETRA band, 400 MHz antenna |
-| 33 | [DMR network monitor: repeaters, slot use and encryption flags](#dmr) `dmr` | 3 | 4 | 3 | 11 | Any radio over a DMR band, 70 cm antenna |
-| 34 | [The sidereal day and the length of the year from drift scans](#sidereal) `sidereal` | 4 | 2 | 2 | 10 | Fixed dish or horn + LNA, any radio |
-| 35 | [Moon echo of the GRAVES radar, found by its predicted Doppler](#moon-echo) `moon-echo` | 5 | 2 | 4 | 10 | Airspy R2 or HackRF, 2 m Yagi aimed at the Moon |
-| 36 | [Gain linearity: 1 dB compression and dynamic range per gain setting](#gain-linearity) `gain-linearity` | 2 | 4 | 2 | 10 | Airspy R2 or HackRF, a step attenuator |
-| 37 | [Talk-o-meter: speech versus music on an FM station](#talk-o-meter) `talk-o-meter` | 3 | 2 | 1 | 9 | Airspy R2 or HackRF, FM antenna |
-| 38 | [Sky bingo: a daily plane-spotting card filled in by ADS-B](#sky-bingo) `sky-bingo` | 3 | 2 | 1 | 9 | Airspy R2 or HackRF at 1090 MHz (readsb) |
-| 39 | [WiFi client counter with distance rings](#wifi-census) `wifi-census` | 2 | 3 | 2 | 8 | Monitor-mode WiFi card (no SDR) |
-| 40 | [Band music: turn a band's activity into a melody (WAV)](#band-music) `band-music` | 3 | 1 | 1 | 7 | HackRF sweep or any recording |
+| 17 | [Digital-voice mode by its frame sync pattern](#sync-id) `sync-id` | 4 | 4 | 3 | 13 | Any radio on one channel, VHF/UHF antenna |
+| 18 | [Allan deviation of every radio vs the GPSDO](#clocks) `clocks` | 3 | 4 | 2 | 12 | GPSDO + each radio |
+| 19 | [Atmospheric refraction: the k-factor from ADS-B range](#refraction) `refraction` | 4 | 3 | 2 | 12 | ADS-B antenna + RTL (readsb, already running) |
+| 20 | [Lightning sferics counter (VLF)](#sferics) `sferics` | 4 | 3 | 2 | 12 | bladeRF + XB-200 or sound card, wire |
+| 21 | [Solar flare detector (VLF sudden ionospheric disturbances)](#sid) `sid` | 4 | 3 | 2 | 12 | bladeRF + XB-200 or sound card, loop or wire |
+| 22 | [Drone video link and WiFi load watch](#spectrum-watch) `spectrum-watch` | 3 | 4 | 2 | 12 | HackRF + 2.4/5.8 GHz antenna |
+| 23 | [Time of flight of broadcast echoes (and of a cable)](#echo-tof) `echo-tof` | 4 | 3 | 2 | 12 | Airspy R2 or HackRF, VHF antenna (or a splitter and two cables) |
+| 24 | [Radio self-test: ppm, image rejection, phase noise, spurs](#radio-check) `radio-check` | 2 | 5 | 2 | 12 | Airspy R2 or HackRF, a clean carrier (GPSDO, generator) |
+| 25 | [Satellite closest approach from Doppler](#doppler-pass) `doppler-pass` | 4 | 3 | 3 | 11 | Any radio, satellite antenna; GPSDO |
+| 26 | [Inmarsat: geostationary wobble and safety broadcasts](#inmarsat) `inmarsat` | 4 | 3 | 3 | 11 | Airspy or HackRF + L-band patch, GPSDO |
+| 27 | [VOR radial and ILS localizer decoder](#navaids) `navaids` | 4 | 3 | 3 | 11 | Any radio, airband antenna |
+| 28 | [Passive radar on DAB+/DVB-T](#passive-radar) `passive-radar` | 5 | 3 | 5 | 11 | Two coherent channels, two antennas |
+| 29 | [PMR446 walkie-talkie channel census](#pmr446) `pmr446` | 2 | 4 | 1 | 11 | RTL stick, rtl_power or hackrf_sweep |
+| 30 | [Trunked-radio traffic: talkgroups, Erlangs and blocking](#trunk-stats) `trunk-stats` | 3 | 4 | 3 | 11 | Airspy or HackRF + trunk-recorder/SDRTrunk |
+| 31 | [GPS satellites and their signal's time of flight](#gps-tof) `gps-tof` | 4 | 3 | 3 | 11 | Airspy R2 or HackRF, active GPS antenna (bias tee) |
+| 32 | [Faraday rotation: ionospheric electron content from satellite fades](#faraday) `faraday` | 5 | 2 | 3 | 11 | Airspy R2 or HackRF, linear 2 m antenna |
+| 33 | [TETRA network monitor: networks, cells, load and encryption flags](#tetra) `tetra` | 3 | 4 | 3 | 11 | Any radio over a TETRA band, 400 MHz antenna |
+| 34 | [DMR network monitor: repeaters, slot use and encryption flags](#dmr) `dmr` | 3 | 4 | 3 | 11 | Any radio over a DMR band, 70 cm antenna |
+| 35 | [The sidereal day and the length of the year from drift scans](#sidereal) `sidereal` | 4 | 2 | 2 | 10 | Fixed dish or horn + LNA, any radio |
+| 36 | [Moon echo of the GRAVES radar, found by its predicted Doppler](#moon-echo) `moon-echo` | 5 | 2 | 4 | 10 | Airspy R2 or HackRF, 2 m Yagi aimed at the Moon |
+| 37 | [Gain linearity: 1 dB compression and dynamic range per gain setting](#gain-linearity) `gain-linearity` | 2 | 4 | 2 | 10 | Airspy R2 or HackRF, a step attenuator |
+| 38 | [Talk-o-meter: speech versus music on an FM station](#talk-o-meter) `talk-o-meter` | 3 | 2 | 1 | 9 | Airspy R2 or HackRF, FM antenna |
+| 39 | [Sky bingo: a daily plane-spotting card filled in by ADS-B](#sky-bingo) `sky-bingo` | 3 | 2 | 1 | 9 | Airspy R2 or HackRF at 1090 MHz (readsb) |
+| 40 | [WiFi client counter with distance rings](#wifi-census) `wifi-census` | 2 | 3 | 2 | 8 | Monitor-mode WiFi card (no SDR) |
+| 41 | [Band music: turn a band's activity into a melody (WAV)](#band-music) `band-music` | 3 | 1 | 1 | 7 | HackRF sweep or any recording |
 
 The table and the references are checked against the code by the test
 suite (`tests/test_inventions.py`), so they cannot drift apart. Every
@@ -1018,6 +1019,57 @@ python3 -m sdrdsp invent run trunk-id /srv/sdr/ch1.sigmf-meta --set offset=12500
 ```
 
 **References.** [ETSI TS 102 361 (DMR air interface)](https://www.etsi.org/deliver/etsi_ts/102300_102399/10236101/) · [ETSI EN 300 392 (TETRA)](https://www.etsi.org/technologies/tetra) · [Signal Identification Wiki](https://www.sigidwiki.com/)
+
+<a id="sync-id"></a>
+
+## Digital-voice mode by its frame sync pattern
+
+**Idea.** Where [`trunk-id`](#trunk-id) names the modulation family from the
+waveform, this one goes one step further and names the mode from its **frame
+sync word**: the short, fixed symbol pattern every frame of a digital-voice
+protocol starts with. P25, NXDN, dPMR, D-STAR, System Fusion (YSF) and M17 all
+live in the 4FSK/C4FM family that `trunk-id` lumps together, and DMR too; the
+sync word tells them apart.
+
+| Mode | Symbol rate | Sync word (spec) |
+| --- | --- | --- |
+| P25 Phase 1 | 4800 | `0x5575F5FF77FF` (48 bits) |
+| DMR | 4800 | base/mobile, voice/data sync words (48 bits) |
+| NXDN | 4800 or 2400 | frame sync word `0xCDF5D` (20 bits) |
+| dPMR | 2400 | FS1/FS2/FS4 (ETSI TS 102 490) |
+| YSF | 4800 | `0xD471C9634D` (40 bits) |
+| M17 | 4800 | LSF `0x55F7`, stream `0xFF5D`, packet `0x75FF`, BERT `0xDF55` |
+| D-STAR | 4800 (GMSK) | voice/data frame sync (2-level) |
+
+**Analysis.** The channel is FM-demodulated, narrowed and decimated to a few
+samples per symbol, and each mode's known sync word — turned into its 4FSK
+symbol sequence with the C4FM dibit mapping (`01`→+3, `00`→+1, `10`→-1,
+`11`→-3), or a two-level pattern for D-STAR's GMSK — is slid over the stream as
+a matched filter. The normalised correlation is taken in both polarities (FM
+can invert). A real frame sync does two things a chance match of a short pattern
+does not: it correlates strongly *and* it recurs every frame. So the period at
+which the match repeats is found from the autocorrelation of the match signal,
+and the score is the peak match weighted by how well it recurs along that grid.
+The best, most-repeated match names the mode; if none stands out, the channel is
+called none. On made-up signals the demo names all seven correctly, and across
+seeds and noise down to about 14 dB SNR none are confused; noise, analogue FM
+and TETRAPOL (not a voice mode) are correctly left unnamed. Only the sync word
+is read — a fixed, public preamble — never the voice or data, so it works the
+same on encrypted traffic and keeps only a label, a confidence and the scores.
+Tried on made-up signals only so far.
+
+**Use cases.** Tell real signals of the same modulation apart once `trunk-id`
+says "4FSK at 4800": is that channel P25, DMR, YSF or M17? Point an operator at
+the right decoder, and label a channel on the map without decoding it.
+
+**Run it.**
+
+```sh
+python3 -m sdrdsp invent demo sync-id
+python3 -m sdrdsp invent run sync-id /srv/sdr/ch1.sigmf-meta
+```
+
+**References.** [op25 frame_sync_magics.h (sync constants)](https://github.com/boatbod/op25/blob/master/op25/gr-op25_repeater/lib/frame_sync_magics.h) · [DSDcc dsd_sync.cpp (sync symbol patterns)](https://github.com/f4exb/dsdcc) · [M17 specification (sync bursts, dibit mapping)](https://m17-protocol-specification.readthedocs.io/) · [Signal Identification Wiki](https://www.sigidwiki.com/)
 
 <a id="tetra"></a>
 

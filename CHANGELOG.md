@@ -26,6 +26,11 @@ cut one: [docs/releasing.md](docs/releasing.md).
   result keeps counts and shares only, never names or frequencies. The `sdrdsp` panel gains
   `tetrapol-scan` and `tetrapol-demo` to match `tetra-scan`/`tetra-demo`. See
   [docs/decoder-test.md](docs/decoder-test.md).
+- **`sync-id` experiment.** Names a digital-voice mode from its frame sync pattern — P25, NXDN,
+  dPMR, D-STAR, System Fusion (YSF), M17 and DMR — telling apart signals of the same modulation
+  that the signal identifier lumps together. It correlates each mode's public sync word against
+  the demodulated channel and checks that it recurs every frame. Reads only the sync word, never
+  voice or data, so it works the same on encrypted traffic. `sdrdsp invent run sync-id`.
 
 ## [0.25.0] - 2026-12-27
 
