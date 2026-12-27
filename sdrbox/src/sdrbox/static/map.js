@@ -340,7 +340,8 @@
     queue();
   }
   async function loadExtras() {
-    const [loc, s, sv, ac, rc, fx, ol, dg] = await Promise.all([
+    loadDigital();
+    const [loc, s, sv, ac, rc, fx, ol] = await Promise.all([
       getJSON("/api/location").catch(() => null),
       on.sats ? getJSON("/api/map/satellites").catch(() => null) : null,
       // Other features' layers: asked only when the box has them (traffic.extras).
@@ -349,7 +350,6 @@
       traffic?.extras?.reception && on.reception ? optional("/api/reception/layer?days=30") : null,
       traffic?.extras?.fox ? optional("/api/fox/layer" + (hunt ? "?hunt=" + encodeURIComponent(hunt) : "")) : null,
       traffic?.extras?.online && on.online ? optional("/api/adsb/online") : null,
-      traffic?.extras?.digital ? optional("/api/map/digital") : null,
     ]);
     if (loc) {
       nodes = (loc.stations || []).filter((n) => Number.isFinite(n.lat) && Number.isFinite(n.lon));
@@ -365,8 +365,13 @@
     avail.online = !!traffic?.extras?.online;
     fox = fx?.bearings?.length ? fx : null;
     avail.fox = !!fox;
-    if (traffic?.extras?.digital) digital = dg || null;
+    renderSide();
+    queue();
+  }
+  async function loadDigital() {  // the slowest answer: no other layer waits for it
     avail.digital = !!traffic?.extras?.digital;
+    if (!avail.digital) return;
+    digital = await optional("/api/map/digital") || null;
     renderSide();
     queue();
   }
@@ -1021,7 +1026,8 @@
     if (k === revealed) revealed = null;
     on[k] = e.target.checked;
     save();
-    if ((k === "sats" && on.sats && !sats) || (k === "reception" && on.reception && !heard) || (k === "online" && on.online) || (k === "digital" && on.digital && !digital)) loadExtras();
+    if ((k === "sats" && on.sats && !sats) || (k === "reception" && on.reception && !heard) || (k === "online" && on.online)) loadExtras();
+    if (k === "digital" && on.digital && !digital) loadDigital();
     renderSide(); queue();
   });
   $("layers").addEventListener("click", (e) => { const b = e.target.closest("[data-online]"); if (b) { b.disabled = true; setOnline(b.dataset.online).catch(() => { b.disabled = false; }); } });

@@ -45,3 +45,17 @@ def test_stations_of_the_register_and_channels_without_a_place(page, server):
     expect(tip).to_contain_text("this one or another of 2 on the frequency), -41.5 dB, 90 % read")
     page.locator('[data-layer="digital"]').uncheck()
     expect(key).to_have_count(0)
+
+
+def test_no_other_layer_waits_for_the_digital_stations(page, server):
+    """Their answer is the slowest; the satellites came only after it."""
+    log_in(page)
+    held = []
+    page.route("**/api/map/digital", held.append)
+    page.goto(server["url"] + "/map")
+    page.wait_for_function("() => window.sdrmap?.state().counts.sats > 0")
+    expect(page.locator("#digital-key")).to_have_text("loading…")
+    answer = {"placed": [station("DEMO-1", 46.5, 7.0, "heard")], "unplaced": [],
+              "counts": {"placed": 1, "unplaced": 0}, "within_km": 200}  # fmt: skip
+    held[0].fulfill(json=answer)
+    expect(page.locator(".lyr", has=page.locator('[data-layer="digital"]'))).to_contain_text("1")

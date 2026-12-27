@@ -1520,6 +1520,8 @@ def test_traffic_map_page(page, server):
     for name in ("APRS stations", "Aircraft (ADS-B)", "Ships (AIS)", "WSPR spots", "Satellites"):
         expect(layers).to_contain_text(name)
     expect(page.locator("#list-body tr", has_text="HB9DMO-9")).to_have_count(1)
+    # The satellites come in an answer of their own, after the list.
+    page.wait_for_function("() => sdrmap.state().counts.sats > 0")
     counts = page.evaluate("sdrmap.state().counts")
     assert counts["aprs"] >= 2 and counts["adsb"] >= 3 and counts["ais"] >= 2
     assert counts["wspr"] > 0 and counts["ft8"] > 0 and counts["sats"] == 1
