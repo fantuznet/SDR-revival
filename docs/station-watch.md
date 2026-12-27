@@ -13,8 +13,10 @@ never decodes voice or messages and never reads who is talking.
 ## What a station's state means
 
 - **On air** — heard within the last `quiet_after` seconds (10 minutes by default).
-- **Quiet** — a radio is listening on that frequency, but the station has not been
-  heard for `quiet_after` seconds. This is the one that raises an alert.
+- **Quiet** — a radio has been listening on that frequency since at least
+  `quiet_after` seconds after the station was last heard, and has not heard it. A
+  station simply not looked at since it was last heard is not counted quiet (no
+  radio has had the chance to miss it). This is the one that raises an alert.
 - **Nobody listening** — no radio is covering that frequency now, so silence says
   nothing. This never alerts.
 
@@ -32,7 +34,7 @@ sent anywhere.
 
 ## From the command line
 
-```
+```sh
 sdrbox stationwatch show                       # the watched stations and their state
 sdrbox stationwatch add dmr 439.1M --name "Home repeater"
 sdrbox stationwatch add tetra 420.1125M
@@ -47,11 +49,13 @@ in `/var/lib/sdrbox/stationwatch.json` and is taken along by `sdrbox backup`.
 The list can also be seeded from the stations file, together with how long a
 station may be silent before it counts as quiet:
 
-    stationwatch:
-      quiet_after: 600            # seconds
-      stations:
-        - {system: dmr, freq: 439.1M, name: Home repeater}
-        - {system: tetra, freq: 420.1125M}
+```yaml
+stationwatch:
+  quiet_after: 600            # seconds
+  stations:
+    - {system: dmr, freq: 439.1M, name: Home repeater}
+    - {system: tetra, freq: 420.1125M}
+```
 
 Stations added from the stations file and from the panel live in the same list;
 the panel can add to or remove from it (start `sdrbox serve --allow-edit`).

@@ -77,15 +77,77 @@ def test_states_on_air_quiet_and_nobody_listening():
     assert not any(a["id"] == f"dmr:{DMR_CONTROL}" for a in available)
 
 
-def test_a_watched_station_goes_quiet_while_a_radio_listens():
-    now = time.time()
-    view, looks = demo_view(now)
+def _one_channel_view(system, hz, last, state=networks.HEARD):
+    """A view with one channel, heard at `last`, for the state tests."""
+    ch = {
+        "frequency_hz": hz,
+        "state": state,
+        "last": last,
+        "read_share": 0.95,
+        "load": 0.1,
+        "encryption": None,
+        "site": None,
+        "role": None,
+        "radios": [{"device": "hackrf", "level_db": -72.0}],
+    }
+    return {"networks": [{"system": system, "channels": [ch]}], "others": []}
+
+
+def _looks_at(system, hz, when):
+    """A `Looks` holding one radio that looked at `hz` at time `when`."""
+    seen = {
+        system: [
+            {
+                "station": "netwatch@hackrf",
+                "freq": hz,
+                "low_hz": hz - 50_000,
+                "high_hz": hz + 50_000,
+                "time": when,
+                "scans": 1,
+                "seconds": 10.0,
+            }
+        ]
+    }
+    return networks.Looks(seen, lambda s: "hackrf")
+
+
+def test_a_just_heard_station_is_not_falsely_quiet_without_a_look_since():
+    # The station was heard at the most recent look and no radio has looked since
+    # (a long netwatch round, or a schedule borrowed the radio). It must NOT alert
+    # as quiet quiet_after later: nobody has had the chance to not-hear it.
+    heard_at = 10_000.0
+    view = _one_channel_view("dmr", DMR_CONTROL, last=heard_at)
+    looks = _looks_at("dmr", DMR_CONTROL, when=heard_at)  # the only look was when it was heard
     entry = {"system": "dmr", "hz": DMR_CONTROL, "name": "Home"}
-    # A radio is still listening (the look is fresh, driven off `now`), but much later the
-    # station has not been heard for longer than quiet_after.
-    later = now + 2 + 700
-    row = stationwatch.state_of(entry, view, looks, 600.0, later)
+    row = stationwatch.state_of(entry, view, looks, 600.0, heard_at + 700)
+    assert row["state"] != stationwatch.QUIET
+    assert row["state"] == stationwatch.NOT_LISTENING
+
+
+def test_a_watched_station_goes_quiet_when_a_radio_listened_past_it():
+    # The station was heard at T; a radio then kept listening well past quiet_after
+    # and heard nothing. That is a real quiet alert.
+    heard_at = 10_000.0
+    now = heard_at + 700
+    view = _one_channel_view("dmr", DMR_CONTROL, last=heard_at)
+    looks = _looks_at("dmr", DMR_CONTROL, when=now)  # a fresh look, 700 s after last heard
+    entry = {"system": "dmr", "hz": DMR_CONTROL, "name": "Home"}
+    row = stationwatch.state_of(entry, view, looks, 600.0, now)
     assert row["state"] == stationwatch.QUIET and row["listening"]
+
+
+def test_quiet_after_rejects_nan_and_clamps():
+    # A NaN (or inf) quiet_after would make now - last <= quiet_after false for ever,
+    # so every station would read quiet (or never on air): reject it.
+    assert stationwatch.StationWatch._quiet_after({"quiet_after": float("nan")}) == (
+        stationwatch.DEFAULT_QUIET_AFTER_S
+    )
+    assert stationwatch.StationWatch._quiet_after({"quiet_after": float("inf")}) == (
+        stationwatch.DEFAULT_QUIET_AFTER_S
+    )
+    lo, hi = stationwatch.QUIET_AFTER_RANGE
+    assert stationwatch.StationWatch._quiet_after({"quiet_after": 1.0}) == lo
+    assert stationwatch.StationWatch._quiet_after({"quiet_after": 10 * hi}) == hi
 
 
 # -- the health check feeds the alerts --------------------------------------------------------
@@ -123,8 +185,14 @@ def test_health_results_and_resolve(tmp_path, monkeypatch):
     alerter.evaluate(results)
     assert not sent  # a PASS never alerts
 
-    # The station falls silent while the radio keeps listening: a FAIL, so an alert goes out.
-    # The view is stale (last heard ~now), but 700 s later a radio is still listening there.
+    # The station falls silent while a radio keeps listening PAST it: a FAIL, so an alert
+    # goes out. The view still shows it last heard ~now, but at now+700 a radio has looked
+    # there again and not heard it -- a look after the last reception is what makes it quiet.
+    stale_view, _ = demo_view(now)
+    _, fresh_looks = demo_view(now + 700)
+    ext.watcher._netwatch = lambda: SimpleNamespace(
+        heard=lambda hours: (stale_view, fresh_looks, {})
+    )
     monkeypatch.setattr(stationwatch.time, "time", lambda: now + 700)
     down = [dataclass_to_dict(r) for r in ext.watcher.health()]
     assert any(r["status"] == "FAIL" and r["check"] == "quiet" for r in down)

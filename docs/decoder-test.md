@@ -15,7 +15,7 @@ names, frequencies or who was on the air — so it is safe to keep and to compar
 ## What it runs
 
 | Reader | What it reports |
-|--------|-----------------|
+| --- | --- |
 | System identifier | the mode it reads from the signal (DMR, P25, TETRA, TETRAPOL, NXDN/dPMR, MPT1327, analogue) |
 | DMR | channels decoded, networks seen, and the lowest read share |
 | TETRA | carriers decoded, networks seen, read share and modulation quality |
@@ -43,7 +43,7 @@ data folder.
 
 ## From the command line
 
-```
+```sh
 sdrbox decodertest list                          # SigMF recordings, and which have a baseline
 sdrbox decodertest run recordings/pol.sigmf-meta # run every reader and compare with the expected
 sdrbox decodertest run recordings/pol.sigmf-meta --save   # keep this result as the expected one

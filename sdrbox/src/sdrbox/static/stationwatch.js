@@ -50,7 +50,7 @@
   };
 
   async function request(path, body) {
-    const r = await api("/api/stationwatch" + path, body ? {method: "POST", body: JSON.stringify(body)} : undefined);
+    const r = await api("/api/stationwatch" + path, body !== undefined ? {method: "POST", json: body} : undefined);
     const result = await r.json().catch(() => ({}));
     if (!r.ok) throw new Error(typeof result.detail === "string" ? result.detail : r.statusText);
     return result;

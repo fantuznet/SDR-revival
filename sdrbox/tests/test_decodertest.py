@@ -83,6 +83,79 @@ def test_compare_flags_only_what_got_worse():
     assert decodertest.compare(base, nearly)["regressed"] is False
 
 
+def test_a_reader_that_now_errors_counts_as_worse():
+    base = {"when": 1.0, "readers": {"dmr": {"decoded": 6, "networks": 1, "read_share": 0.9}}}
+    now = {"readers": {"dmr": {"error": "the panel crashed"}}}
+    got = decodertest.compare(base, now)
+    assert got["regressed"] is True
+    assert got["readers"]["dmr"]["checked"] is True and got["readers"]["dmr"]["worse"]
+    # A reader that errored when the baseline was saved cannot be compared: not checked,
+    # and not counted a regression if it now reads fine.
+    base2 = {"when": 1.0, "readers": {"dmr": {"error": "was broken then"}}}
+    now2 = {"readers": {"dmr": {"decoded": 6, "networks": 1, "read_share": 0.9}}}
+    g2 = decodertest.compare(base2, now2)
+    assert g2["readers"]["dmr"]["checked"] is False and g2["regressed"] is False
+
+
+# -- baselines ------------------------------------------------------------------------------
+
+
+def test_similar_recording_names_do_not_share_a_baseline(tmp_path):
+    t = decodertest.Tester(tmp_path)
+    assert t._baseline_path("a/b.sigmf-meta") != t._baseline_path("a_b.sigmf-meta")
+    t.save("a/b.sigmf-meta", {"recording": "a/b.sigmf-meta", "when": 1.0, "readers": {}})
+    assert t.expected("a/b.sigmf-meta")["recording"] == "a/b.sigmf-meta"
+    assert t.expected("a_b.sigmf-meta") is None  # does not pick up the other name's baseline
+
+
+def test_a_baseline_that_is_not_an_object_is_ignored(tmp_path):
+    t = decodertest.Tester(tmp_path)
+    t.tests.mkdir(parents=True, exist_ok=True)
+    t._baseline_path("x.sigmf-meta").write_text("[1, 2, 3]", "utf-8")  # a list, not an object
+    assert t.expected("x.sigmf-meta") is None  # no AttributeError
+    assert t.saved() == set()  # saved() tolerates it too
+
+
+# -- cancellation ---------------------------------------------------------------------------
+
+
+def test_cancel_aborts_the_whole_run_and_a_later_run_is_clean(tmp_path):
+    import pytest
+
+    _recording(tmp_path / "recordings" / "dmr")
+    t = decodertest.Tester(tmp_path)
+    heads = []
+
+    def cancel_after_first(head, full):
+        heads.append(head)
+        t.cancel()  # a cancel arrives while the first reader is running
+        return {"error": "cancelled"}
+
+    t._reader = cancel_after_first
+    with pytest.raises(decodertest.PanelError):
+        t.run("recordings/dmr.sigmf-meta")
+    assert len(heads) == 1  # it did not start the next reader
+
+    # A later run clears the cancel and goes through every reader.
+    heads.clear()
+    t._reader = lambda head, full: {"result": {}}
+    out = t.run("recordings/dmr.sigmf-meta")
+    assert set(out["readers"]) == {"trunk_id", "dmr", "tetra", "tetrapol"}
+
+
+def test_save_reports_a_reader_that_could_not_run(tmp_path):
+    _recording(tmp_path / "recordings" / "dmr")
+    ext = _ext(tmp_path)
+
+    def one_reader_errors(head, full):
+        return {"error": "boom"} if head == ["tetra-scan"] else {"result": {}}
+
+    ext.tester._reader = one_reader_errors
+    client = _client(ext)
+    saved = client.post("/api/decodertest/save", json={"path": "recordings/dmr.sigmf-meta"}).json()
+    assert saved["saved"] is True and saved["has_errors"] is True
+
+
 # -- running on a recording -----------------------------------------------------------------
 
 
