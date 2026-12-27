@@ -128,7 +128,8 @@ sdrdsp calls switch on
   not only an administrator of the computer. Another place can be named in the environment
   variable `SDRDSP_CLEAR_TRAFFIC`.
 - **There is no voice decoder for Windows yet.** Calls are recorded and their quality is
-  measured, but they cannot be heard there. Text messages can be read.
+  measured, but they cannot be heard there. Text messages can be read
+  ([#466](https://github.com/fantuznet/SDR-revival/issues/466)).
 
 ## Recording
 

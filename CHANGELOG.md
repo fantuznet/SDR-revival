@@ -63,7 +63,8 @@ cut one: [docs/releasing.md](docs/releasing.md).
   - `sdrdsp calls switch on` and `test start` ask for the name, the reason and the channels, say
     which file they wrote, and whether the dashboard on this computer reads it. The panel shows
     the whole command, on Windows the one for its command prompt
-  - on Windows calls are recorded and measured but not heard: there is no voice decoder for it yet
+  - on Windows calls are recorded and measured but not heard: there is no voice decoder for it
+    yet ([#466](https://github.com/fantuznet/SDR-revival/issues/466))
 
   Tested on made-up signals and on one public recording of a real repeater, where dsd-fme finds
   the same frames. The check with the box's own radios is
