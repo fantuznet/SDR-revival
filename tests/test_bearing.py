@@ -172,3 +172,74 @@ def test_tied_peak_is_independent_of_sweep_order():
     for order in (looks, looks[::-1]):
         with pytest.raises(ValueError, match="tied"):
             bearing.switched(order)
+
+
+def test_unreferenced_rtl_can_only_report_frequency_and_level(tmp_path, capsys):
+    # Around 20 ppm at 145 MHz. The receiver frequency shifts in each window.
+    rate = 80000
+    drift = np.array([2900, 2912, 2920, 2936])
+    t = np.arange(1280) / rate
+    z = 0.3 * np.exp(2j * np.pi * (10000 + drift[:, None]) * t)
+    raw = np.stack([z.real, z.imag], axis=-1)
+    data, path = sigmf_io.paths(tmp_path / "rtl")
+    np.rint(127.5 * (1 + raw)).astype(np.uint8).tofile(data)
+    sigmf_io.write_meta(path, "cu8", rate, FREQ - 10000)
+    cli(
+        "array",
+        "--freq",
+        "145M",
+        "--duration-ms",
+        "16",
+        "--monitor",
+        str(path),
+        "0",
+        "--search-hz",
+        "5000",
+    )
+    out = json.loads(capsys.readouterr().out)
+    assert out["status"] == "monitor_only" and not out["candidate_bearings_deg"]
+    (monitor,) = out["monitors"]
+    assert not monitor["used_for_bearing"]
+    assert monitor["observed_span_hz"] == pytest.approx(36, abs=1)
+    assert [row["offset_hz"] for row in monitor["windows"]] == pytest.approx(drift, abs=1)
+
+
+def test_terrain_and_reflections_do_not_resolve_a_mirror_pair(tmp_path, capsys):
+    m, n = recording(tmp_path)
+    horizon = tmp_path / "skyline.json"
+    horizon.write_text(
+        json.dumps({"azimuth_deg": list(range(0, 360, 5)), "elevation_deg": [12] * 72})
+    )
+    echoes = tmp_path / "echo.json"
+    echoes.write_text(
+        json.dumps({"reflectors": [{"lat": 46.51, "lon": 7.0084, "excess_delay_us": 3.5}]})
+    )
+    cli(
+        "phase",
+        str(m),
+        str(n),
+        "--freq",
+        "145M",
+        "--spacing",
+        "0.8",
+        "--axis",
+        "90",
+        "--reference",
+        "0",
+        "--starts",
+        "0",
+        str(N),
+        str(2 * N),
+        "--skyline",
+        str(horizon),
+        "--reflectors",
+        str(echoes),
+        "46.5",
+        "7",
+    )
+    result = json.loads(capsys.readouterr().out)
+    assert result["terrain"]["candidates"][0]["skyline_elevation_deg"] == 12
+    along, away = result["reflections"]["candidates"]
+    assert along["matches"][0]["excess_delay_us"] == 3.5
+    assert not away["matches"]
+    assert result["candidate_bearings_deg"] == [30, 150]

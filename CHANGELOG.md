@@ -15,9 +15,11 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 - Show aircraft positions reported over ADS-C in Map and place searches.
   Backfill old messages without treating reports as direct reception (#507).
-- [Two-antenna bearing trials](docs/bearing.md) with `sdrdsp bearing`. Check
+- [Bearing trials](docs/bearing.md) with `sdrdsp bearing`. Check
   antenna spacing, measure a reference before and after a test tone on two
   channels or compare readings taken with one receiver and an antenna switch.
+  Repeat on a triangle at different sample rates, keep free-running receivers
+  separate and compare possible directions with saved terrain data.
 - **Every band in one list.** A new chapter of the 3D reception map puts together all that the
   antenna receives, each band and radio apart: aircraft, ships, APRS, ACARS, weather balloons,
   sensors, GPS and weather satellites, FM transmitters, DMR and TETRA repeaters, networks without a
