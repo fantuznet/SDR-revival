@@ -76,7 +76,7 @@ receiver, TETRA and DMR).
 
 <!-- field tests: begin -->
 
-Compared with the issues on 2026-12-27: 44 of 307 points proven.
+Compared with the issues on 2026-12-27: 45 of 307 points proven.
 
 ### The computer and its radios
 
@@ -304,12 +304,12 @@ It takes two radios for 400 to 470 MHz.
 
 #### Channel numbers, neighbour sites and the history of a network
 
-[Issue 416](https://github.com/fantuznet/sdr-revival/issues/416) · 1 of 8 proven · RTL-SDR, Airspy R2 / Mini, HackRF One or bladeRF x115 · [how it works](network-watch.md#history-over-days)
+[Issue 416](https://github.com/fantuznet/sdr-revival/issues/416) · 2 of 8 proven · RTL-SDR, Airspy R2 / Mini, HackRF One or bladeRF x115 · [how it works](network-watch.md#history-over-days)
 
 It takes a DMR Tier III network, and some days of listening.
 
 - [ ] From one control channel the radios find the other sites by themselves.
-- [ ] Channel numbers get a frequency, and none comes out as contradicted.
+- [x] Channel numbers get a frequency, and none comes out as contradicted. *2026-12-27, Airspy R2 and HackRF One: 12 of 24 numbers of two networks, 10 of them by the timing of calls, none contradicted*
 - [ ] A frequency found by the timing of calls agrees with a certain source.
 - [ ] Frequencies guessed from the grid are heard.
 - [ ] The load of the control channel agrees with the DMR networks panel.
@@ -409,7 +409,7 @@ It takes an antenna for 435 to 438 MHz outdoors, with a view of the sky.
 
 It takes an antenna for 435 to 438 MHz outdoors, with a view of the sky.
 
-- [x] Satellites of recorded passes are found by the curve of their frequency, also when the decoder reads nothing. *2026-12-27, Airspy R2: nine satellites named, seven of them within 0.7 ppm of their listed frequencies*
+- [x] Satellites of recorded passes are found by the curve of their frequency, also when the decoder reads nothing. *2026-12-27, Airspy R2: ten satellites named, eight of them within 0.7 ppm of their listed frequencies*
 - [ ] In a pass with packets or a picture, the curve and the decoder give the same frequency within 500 Hz.
 - [ ] After passes of three satellites the panel says how far off the radio is, and its calibration or the GPS clock says the same.
 - [ ] A pass on a radio with its own crystal shows the error that its calibration has.
