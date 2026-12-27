@@ -191,6 +191,7 @@ def validate(raw: dict[str, Any]) -> None:
             raise ValueError("sdrdsp netwatch takes slices: [tetra:420M], not freq")
     if command == "calls":
         callchannels.parse_channels(raw.get("channels"))
+        callchannels.recording_options(raw)
         if source is not None:
             raise ValueError("use `sdrdsp calls read` for a recording")
         if raw.get("freq") is not None:
@@ -223,6 +224,8 @@ def validate(raw: dict[str, Any]) -> None:
 
 def restarts(st: Station) -> bool:
     """rx and multi keep running; recordings and file replays end on their own."""
+    if st.extra.get("command") == "calls" and "seconds" in st.extra:
+        return False
     if st.extra.get("command") in ("record", "edge-iq"):
         return False
     if st.extra.get("command") == "multi" and "channels" in st.extra and st.extra.get("seconds"):
@@ -336,6 +339,7 @@ def build(st: Station, dev: Device, spec: DeviceSpec, s: Settings) -> list[str]:
     if command == "calls":
         argv = [*prefix, "calls", "live", target, "--leased", "--folder"]
         argv += [str(callchannels.folder(s.data_dir)), *hardware_flags(st, spec, dev.driver)]
+        argv += callchannels.recording_options(x)
         for wanted in callchannels.parse_channels(x.get("channels")):
             argv += ["--freq", str(wanted)]
         return assert_receive_only(argv)
@@ -479,7 +483,9 @@ def demo_code(st: Station, s: Settings) -> str:
         given = {**{k: x.get(k) for k in ("slices", "search", "dwell")}, "rate": st.rate}
         return f"from sdrbox import netdemo; netdemo.run({st.device!r}, {given!r})"
     if x.get("command") == "calls":
-        return f"from sdrbox import callsdemo; callsdemo.run({x['channels']!r})"
+        return (
+            f"from sdrbox import callsdemo; callsdemo.run({x['channels']!r}, {x.get('seconds')!r})"
+        )
     if x.get("command") == "invent":
         res = {"event": "invent", "name": x.get("name"), "freq": st.freq, "result": {"count": 1}}
         return (

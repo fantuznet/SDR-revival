@@ -630,7 +630,7 @@ def test_sound_is_made_beside_the_radio(tmp_path, monkeypatch):
     """The recorder goes on while a decoder works, and tells of a call when its sound is there."""
     lines, working = [], threading.Event()
 
-    def make(folder, call_id):
+    def make(folder, call_id, *, cancel):
         working.wait(5)
         if call_id.endswith("bad"):
             raise sound.NoDecoder("gave up")
@@ -1044,3 +1044,303 @@ def test_the_dashboard_asks_through_the_panel(tmp_path, capsys):
 
 def test_help_names_the_rules():
     assert "never kept" in cli.__doc__ and "administrator" in cli.__doc__
+
+
+def _short_call():
+    ch = synth.Channel(HZ, 3, ("voice", "encrypted"), fid=0x10, speech=SPEECH)
+    return synth.scene([ch], HZ, dmr.RATE, 2, 25, 5)
+
+
+@pytest.mark.parametrize("stop", [None, KeyboardInterrupt, SystemExit, RuntimeError])
+@pytest.mark.parametrize("length", [1.6, 1.63, 2.0])
+def test_last_confirmed_call_is_kept_once_on_stop(tmp_path, length, stop):
+    samples = _short_call()[: round(length * dmr.RATE)]
+    direct, _ = _calls(samples)
+    now, lines = round(time.time()), []
+    job = live.Recorder(tmp_path, dmr.RATE, HZ, [live.Wanted(HZ)], lines.append)
+
+    def source():
+        yield from live.pieces_of(samples, job.cutter.hop, now)
+        if stop:
+            raise stop("capture ended")
+
+    with pytest.raises(stop, match="capture ended") if stop else contextlib.nullcontext():
+        job.run(source())
+    (call,) = store.listing(tmp_path)
+    assert call["start"] == round(now + direct[0].start, 2)
+    assert store.speech(store.find(tmp_path, call["id"])) == direct[0].bursts == list(SPEECH)
+    assert lines[-1]["final"] and lines[-1]["kept"] == 1
+    assert lines[-1]["input_s"] == length
+
+
+@pytest.mark.parametrize("gap", [0.2, 1.2, 31])
+def test_a_gap_cannot_move_or_join_calls(tmp_path, gap):
+    samples = _short_call()
+    now, lines = round(time.time()), []
+    job = live.Recorder(tmp_path, dmr.RATE, HZ, [live.Wanted(HZ)], lines.append)
+
+    def source():
+        yield from live.pieces_of(samples, job.cutter.hop, now)
+        for i, (x, end, _) in enumerate(live.pieces_of(samples, job.cutter.hop, now + 2 + gap)):
+            yield x, end, i == 0
+
+    job.run(source())
+    assert [round(c["start"] - now, 2) for c in reversed(store.listing(tmp_path))] == [
+        0.13,
+        round(2.13 + gap, 2),
+    ]
+    assert lines[-1]["gaps"] == 1
+
+
+def test_stop_does_not_grant_permission(tmp_path, monkeypatch):
+    monkeypatch.setattr(permit, "amateur_bands", lambda: ())
+    now = [time.time()]
+    permit.start_test("HB9XYZ", "test receiver", 1, now=now[0])
+    job = live.Recorder(
+        tmp_path, dmr.RATE, HZ, [live.Wanted(HZ)], lambda _: None, clock=lambda: now[0]
+    )
+
+    def source():
+        yield from live.pieces_of(_short_call(), job.cutter.hop, now[0])
+        now[0] += 3601
+
+    assert job.run(source()) == {"kept": 0, "not_allowed": 1}
+    assert not list(tmp_path.rglob("*.dmr"))
+
+
+@pytest.mark.parametrize("seconds", [0.1, 0.4, 1.0, 60, 0.10001])
+def test_timed_capture_ends_at_the_requested_sample(seconds):
+    radio = _Radio(np.zeros(100, np.complex64))
+    pieces = live.Pieces(radio, 100, seconds)
+    list(pieces)
+    assert radio.at == int(np.ceil(seconds * 250))
+    assert radio.closed and not pieces.thread.is_alive()
+
+
+@pytest.mark.parametrize(
+    "flag,value",
+    [
+        ("--seconds", "0"),
+        ("--seconds", "-1"),
+        ("--seconds", "inf"),
+        ("--seconds", "nan"),
+        ("--rate", "4M"),
+        ("--rate", "0"),
+        ("--ppm", "nan"),
+        ("--gain", "inf"),
+    ],
+)
+def test_bad_live_options_fail_before_opening_a_radio(capsys, flag, value):
+    code, got = _run(capsys, "live", "rtlsdr", "--freq", "438.5M", "--check", flag, value)
+    assert code == 2 and got["error"]
+
+
+@pytest.mark.parametrize(
+    ("rates", "requested", "expected"),
+    [
+        ((3e6, 6e6), None, 3e6),
+        ((10e6, 2.5e6), None, 2.5e6),
+        ((3e6, 6e6), "6M", 6e6),
+        ((3e6, 6e6), "2.5M", None),
+        ((), None, None),
+    ],
+)
+def test_live_airspy_uses_native_rate_after_check(monkeypatch, capsys, rates, requested, expected):
+    import sys
+
+    from test_netwatch import FakeSoapy
+
+    device = FakeSoapy(rates)
+    monkeypatch.setitem(sys.modules, "SoapySDR", device)
+    args = ["live", "airspy", "--freq", "438.5M", "--seconds", "0.001", "--no-sound"]
+    if requested:
+        args.extend(["--rate", requested])
+    code, info = _run(capsys, *args, "--check")
+    assert code == 0 and info["rate_provisional"] == (requested is None)
+    assert not device.log
+    code, result = _run(capsys, *args, "--leased")
+    if expected is None:
+        assert code == 2 and "Airspy" in result["error"]
+        assert all(row[0] == "getSampleRateRange" for row in device.log)
+    else:
+        assert code == 0 and result["rate"] == expected and result["final"]
+        assert [key for key, *_ in device.log].count("closeStream") == 1
+
+
+def test_stopping_a_radio_skips_the_cancelled_read(tmp_path, monkeypatch):
+    radio = _Radio(_short_call())
+    lines = []
+    job = live.Recorder(tmp_path, dmr.RATE, HZ, [live.Wanted(HZ)], lines.append)
+    pieces = live.Pieces(radio, job.cutter.hop)
+    read = radio.read
+
+    def until_stop(n):
+        if radio.at == len(radio.x):
+            pieces.stop()
+        return read(n)
+
+    monkeypatch.setattr(radio, "read", until_stop)
+    with pieces.handle_stop():
+        job.run(pieces)
+    assert radio.closed and not pieces.thread.is_alive()
+    assert lines[-1]["final"] and lines[-1]["input_s"] == 2.0
+    assert lines[-1]["kept"] == 1 and lines[-1]["left_out"] == 0
+
+
+@pytest.mark.parametrize("dtype", ["cf32_le", "cu8", "ci8", "ci16_le"])
+def test_replay_reads_one_piece_at_a_time_and_keeps_the_source_clock(tmp_path, monkeypatch, dtype):
+    from datetime import UTC, datetime
+
+    from sdrdsp import iqscan
+
+    x = _short_call()[: round(1.63 * dmr.RATE)]
+    x /= 1.05 * abs(x).max()
+    base = tmp_path / "capture"
+    captured = datetime(2020, 1, 1, tzinfo=UTC)
+    if dtype == "cu8":
+        data, _ = sigmf_io.paths(base)
+        np.rint(127.5 * (1 + x.view(np.float32))).astype("u1").tofile(data)
+        sigmf_io.write_meta(base, dtype, dmr.RATE, HZ, start=captured)
+    else:
+        sigmf_io.write_samples(base, x, dmr.RATE, HZ, dtype, start=captured)
+    expected, _ = _calls(sigmf_io.read_samples(base))
+    reads = []
+    read = iqscan.read_samples
+
+    def counted(handle, n, kind):
+        reads.append((handle, n))
+        return read(handle, n, kind)
+
+    monkeypatch.setattr(iqscan, "read_samples", counted)
+    out = tmp_path / "kept"
+    args = ["read", str(base), "--freq", str(HZ), "--folder", str(out)]
+    result = cli.answer(args)
+    assert result["kept"] == 1 and result["processed_samples"] == len(x)
+    assert result["total_s"] == result["end_s"] == 1.63 and not result["cutoff"]
+    assert len({handle for handle, _ in reads}) == 1 and reads[0][0].closed
+    assert [n for _, n in reads] == [19200] * 4 + [1440]
+    (call,) = result["calls"]
+    assert store.speech(store.find(out, call["id"])) == expected[0].bursts
+    assert call["capture_start"] == round(captured.timestamp() + expected[0].start, 2)
+    assert abs(time.time() - call["start"]) < 60
+
+
+def test_replay_windows_beyond_ten_minutes_and_early_validation(tmp_path, monkeypatch):
+    from sdrdsp import iqscan
+
+    base = tmp_path / "later"
+    rate = int(dmr.RATE)
+    sigmf_io.write_meta(base, "ci8", rate, HZ)
+    data, _ = sigmf_io.paths(base)
+    # Simulate a large file without allocating 600 s of samples or relying on sparse files.
+    total = 601 * rate
+    data.touch()
+    reads = []
+
+    @contextlib.contextmanager
+    def pair(path):
+        with sigmf_io.paths(path)[1].open("rb") as mf, data.open("rb") as f:
+            yield mf, f, total * 2
+
+    def read(f, count, datatype):
+        reads.append((f, f.tell(), count))
+        f.seek(count * 2, 1)
+        return np.zeros(count, np.complex64)
+
+    monkeypatch.setattr(iqscan, "open_pair", pair)
+    monkeypatch.setattr(iqscan, "read_samples", read)
+    args = ["read", str(base), "--freq", str(HZ), "--folder", str(tmp_path / "kept")]
+    for invalid in (
+        ["--seconds", "601"],
+        ["--start", "nan"],
+        ["--start", "601"],
+        ["--seconds", "-1"],
+        ["--freq", str(HZ)],
+    ):
+        with pytest.raises(ValueError):
+            cli.answer(args + invalid)
+    with pytest.raises(permit.NotAllowed):
+        cli.answer(["read", str(base), "--freq", str(OTHER_HZ)])
+    assert not reads
+    result = cli.answer([*args, "--start", "599.7", "--seconds", "0.5"])
+    assert result["cutoff"] and result["total_s"] == 601 and result["next_start_s"] == 600.2
+    assert reads[0][1] == round(599.7 * rate) * 2
+    assert [n for _, _, n in reads] == [19200, 4800]
+    result = cli.answer([*args, "--start", str(result["next_start_s"])])
+    assert result["end_s"] == 601 and result["processed_samples"] == 38400
+    assert not result["cutoff"] and all(f.closed for f, _, _ in reads)
+
+
+def test_replay_closes_the_capture_on_interruption(tmp_path, monkeypatch):
+    from sdrdsp import iqscan
+
+    files = []
+
+    def cancel(handle, count, datatype):
+        files.append(handle)
+        raise KeyboardInterrupt
+
+    meta = sigmf_io.write_samples(tmp_path / "short", _short_call(), dmr.RATE, HZ)
+    monkeypatch.setattr(iqscan, "read_samples", cancel)
+    with pytest.raises(KeyboardInterrupt):
+        cli.answer(["read", str(meta), "--freq", str(HZ)])
+    assert files[0].closed
+
+
+def test_audio_shutdown_with_a_full_queue_keeps_the_speech(tmp_path, monkeypatch):
+    working = threading.Event()
+    lines = []
+
+    def wait_for_stop(folder, call_id, *, cancel):
+        working.set()
+        assert cancel.wait(5)
+        raise sound.NoDecoder("audio deferred")
+
+    monkeypatch.setattr(sound, "make", wait_for_stop)
+    monkeypatch.setattr(live.SoundMaker, "WAITING", 1)
+    worker = live.SoundMaker(tmp_path, lines.append)
+    worker.add({"id": "one"})
+    assert working.wait(5)
+    worker.add({"id": "two"})
+    worker.close(timeout=0.01)
+    assert not worker.thread.is_alive()
+    assert [line["id"] for line in lines] == ["one", "two"]
+    assert lines[0]["sound_error"] == "audio deferred"
+
+
+def test_stop_handlers_restore_the_previous_signal_and_bound_the_drain(monkeypatch):
+    import signal
+
+    radio = _Radio(np.zeros(100, np.complex64))
+    pieces = live.Pieces(radio, 100)
+    before = signal.getsignal(signal.SIGTERM)
+    with pieces.handle_stop():
+        signal.getsignal(signal.SIGTERM)(signal.SIGTERM, None)
+        end = pieces.deadline
+        signal.getsignal(signal.SIGINT)(signal.SIGINT, None)
+        assert pieces.stopping.is_set() and pieces.deadline == end
+        pieces.ready.put_nowait((radio.x, time.time(), False))
+        monkeypatch.setattr(live.time, "monotonic", lambda: end + 1)
+        assert not list(pieces)
+    assert signal.getsignal(signal.SIGTERM) == before
+    assert pieces.dropped_samples == 100 and pieces.left_out == 1
+    assert not pieces.thread.is_alive() and radio.closed
+
+
+def test_overflow_and_cpu_overload_are_distinct(tmp_path):
+    radio = _Radio(_short_call())
+    lines = []
+    job = live.Recorder(tmp_path, dmr.RATE, HZ, [live.Wanted(HZ)], lines.append)
+    read = radio.read
+
+    def losing(n):
+        radio.lost += radio.at == job.cutter.hop
+        return read(n)
+
+    radio.read = losing
+    job.run(live.Pieces(radio, job.cutter.hop, 1.2))
+    status = lines[-1]
+    assert status["gaps"] == status["overflows"] == 1
+    assert status["left_out"] == status["dropped_s"] == 0
+    assert status["processing_s"] > 0 and status["rate"] == dmr.RATE
+    assert status["peak_queue"] <= status["queue_limit"] and status["final"]

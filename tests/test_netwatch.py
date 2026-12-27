@@ -601,3 +601,11 @@ def test_a_stopped_job_leaves_no_samples_behind(tmp_path):
 def test_self_test():
     res = netwatch_sim.demo()
     assert res["ok"], res["checks"]
+
+
+def test_failed_activation_closes_the_configured_receiver():
+    soapy = FakeSoapy((3e6, 6e6))
+    soapy.Device.activateStream = lambda self, stream: -2
+    with pytest.raises(netwatch.WatchError, match="activate"):
+        netwatch.SoapyRadio(_spec("airspy"), lambda rate: 438e6, HF, soapy=soapy)
+    assert [line[0] for line in soapy.log].count("closeStream") == 1

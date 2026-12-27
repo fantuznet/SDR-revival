@@ -583,3 +583,32 @@ def test_a_voice_through_etsis_own_coder(coded, tmp_path, monkeypatch):
 def test_no_other_system_is_opened():
     assert set(live.READERS) == set(store.FORMATS) == set(sound.PROGRAMS) == {"dmr", "tetra"}
     assert dmr.Channel.HALF_HZ < tetra.Channel.HALF_HZ
+
+
+@pytest.mark.parametrize("seconds", [4.0, 4.13])
+def test_tetra_stops_at_valid_samples_on_both_sides_of_a_gap(tmp_path, seconds):
+    import time
+
+    clear = _talk(30, slot=2)
+    hidden = _talk(30, slot=3, marker=33, encrypted=True)
+    home = tetra_synth.cell(True)
+    home.dl_hz = CARRIER
+    x = tetra_synth.iq(tetra_synth.Carrier(home, [clear, hidden], []), seconds, snr_db=25)
+    reader = tetra.Channel(CARRIER)
+    (expected,) = [*reader.push(x), *reader.end()]
+    now, lines = round(time.time()), []
+    wanted = [live.Wanted(CARRIER, "tetra")]
+    job = live.Recorder(tmp_path, tetra.RATE, CARRIER, wanted, lines.append)
+
+    def source():
+        yield from live.pieces_of(x, job.cutter.hop, now)
+        for i, (part, end, _) in enumerate(live.pieces_of(x, job.cutter.hop, now + 10)):
+            yield part, end, i == 0
+        raise KeyboardInterrupt
+
+    with pytest.raises(KeyboardInterrupt):
+        job.run(source())
+    assert lines[-1]["final"] and lines[-1]["kept"] == 2
+    for i, call in enumerate(reversed(store.listing(tmp_path))):
+        assert call["start"] == round(now + 10 * i + expected.start, 2)
+        assert store.speech(store.find(tmp_path, call["id"]), "tetra") == expected.bursts

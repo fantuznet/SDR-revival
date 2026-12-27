@@ -61,13 +61,18 @@
     return `<span class="dot ${cls}"></span>${esc(text)}`;
   }
 
+  function review(c) {
+    if (!Number.isFinite(c.frequency_hz) || !document.getElementById("calls-card")) return "";
+    return `<a href="#p-clear-calls" data-call-channel="tetra:${Math.round(c.frequency_hz)}">Add to Clear calls</a>`;
+  }
+
   function carrierTable(rows, live) {
     if (!rows.length) return "";
-    return `<tr><th>MHz</th><th>Network</th><th>Country</th><th>LA</th><th>Main</th><th>Traffic</th><th>Encryption</th><th>${live ? "Last heard" : "Level"}</th></tr>` +
+    return `<tr><th>MHz</th><th>Network</th><th>Country</th><th>LA</th><th>Main</th><th>Traffic</th><th>Encryption</th><th>${live ? "Last heard" : "Level"}</th><th></th></tr>` +
       rows.map((c) => `<tr><td>${mhz(c.frequency_hz)}</td><td>${esc(c.network || "?")}${c.colour_code != null ? ` <span class="muted small">cc ${c.colour_code}</span>` : ""}</td>
         <td class="small">${esc(c.country || "")}</td><td>${c.location_area ?? ""}</td><td>${c.main_carrier ? "yes" : ""}</td>
         <td>${pct(c.traffic_share)}</td><td class="small">${encBadge(c.encryption)}</td>
-        <td class="small">${live ? when(c.last) : Number.isFinite(c.level_db) ? `${c.level_db} dB` : ""}</td></tr>`).join("");
+        <td class="small">${live ? when(c.last) : Number.isFinite(c.level_db) ? `${c.level_db} dB` : ""}</td><td>${review(c)}</td></tr>`).join("");
   }
 
   // The network's own list of cells, so a map of it from one receiver.

@@ -194,17 +194,91 @@ sdrdsp calls delete 2026-12-26/190233-438.51250-1
 sdrdsp calls demo                                # self-test on made-up channels
 ```
 
-One radio stays on one slice of the band and follows up to 16 channels in it without a
-gap. A TETRA carrier has four time slots and counts as two channels. Encrypted calls and
-messages are counted, nothing more.
+One receiver stays on a single slice of the band. There are 16 channel units
+per job. DMR uses one and TETRA uses two. Each frequency can appear only once,
+including equivalent spellings such as `438.5M` and `438500000`.
+
+### Plan a short run
+
+Use only a channel where you have permission to record. Check the plan without
+opening a receiver. Remove `--check` to start the run.
+
+```bash
+sdrdsp calls live airspy --freq 438.5125M --seconds 60 --no-sound --check
+sdrdsp calls live rtlsdr --freq 438.5125M --rate 1.024M --gain 24 --seconds 60 --no-sound
+```
+
+The preflight checks permission, channel spacing and known tuning, gain and
+rate limits. A value of `rate_provisional: true` means the plan assumes the
+slowest Airspy R2 rate. Automatic selection uses the connected device's lowest
+advertised native rate when it opens, then recalculates the centre and span.
+An R2 normally offers 2.5 and 10 MS/s, a Mini 3 and 6 MS/s. A manual `--rate`
+must be available on that device. If the driver cannot report supported rates,
+the job stops with a diagnostic. Airspy gain is a step from 0 to 21.
+
+A duration is a positive number of seconds of requested samples, rounded up to
+one sample. The last read can be shorter than 400 ms. A busy receiver or a slow
+computer can still lose data. Leave out `--seconds` for continuous operation.
+A time limit never changes the listening permission or retention period.
+`--no-sound` defers WAV creation. A compatible decoder can make it later from
+the saved speech code.
+
+On Stop, Ctrl+C or a service stop, the recorder stops accepting new reads. It
+allows up to 1.5 seconds to start processing already queued blocks, finishes
+the valid filter overlap and rechecks permission before each save. Only speech
+confirmed clear can be kept. Gaps end a segment and the next segment uses its
+own sample clock. A forced kill, power loss or an interrupted hardware read
+can still lose the end of a call.
+
+### Review a long recording
+
+```bash
+sdrdsp calls read rec.sigmf-meta --freq 438.5125M --start 600 --seconds 30 --no-sound
+```
+
+This reads seconds 600 to 630, or to the end of the file, from a single
+fixed-frequency SigMF capture. The default is the first 600 seconds. Use
+`next_start_s` as the next `--start` when `cutoff` is true. Each invocation is
+independent. To review a call across a boundary, choose a window containing
+the whole call. Replaying overlapping intervals can store a call twice.
+
+The result gives `start_s`, exclusive `end_s`, `total_s` and `processed_samples`.
+A dated capture also gives the original `capture_start` in Unix seconds,
+both for the file and for each saved call. The recorder uses the replay
+timeline ending at the start of processing for storage and expiry. An old
+or future file date cannot change how long a call is kept.
+
+Use a plain SigMF file pair without links, with up to 256 KiB of metadata and
+one capture starting at sample zero. Supported formats are `cf32_le`, `ci16_le`,
+`ci8` and `cu8`. Rates must be multiples of 20 samples/s, from 48 kS/s to
+20 MS/s for files and up to 10 MS/s for live recording. A read covers at most
+400 ms. At 10 MS/s this is 4 million complex samples, about 31 MiB when converted
+to complex64. The FFT, decoders and live queue need additional memory.
 
 ### From the dashboard
 
 ![The Clear calls panel: test mode is on, one radio records two channels, seven kept calls with their quality, and three text messages below them (all made up)](img/clear-traffic.png)
 
-The **Clear calls** panel is on the Decoders page. Choose a radio and the system, name the
-channels and press **Record**. For both systems at once write `dmr:` or `tetra:` before a
-frequency. While test mode or the permanent switch is on, a coloured line at the top
+On **Decoders → Clear calls**, choose the radio, select the default system and
+enter the frequencies. Paste a list separated by commas, semicolons or newlines.
+Use `dmr:` or `tetra:` to override the default for any channel. **Add to Clear calls**
+in the DMR or TETRA panel stages a frequency. The receiver keeps its current job.
+
+Select a run length, optionally choose **Make audio later**, then press **Check**
+to review the channels, centre frequency and sample rate. **Record** checks again
+and can take the receiver from its current station. **Stop all** stops all active
+Clear calls jobs. The demo shows simulated values.
+
+The report gives processed input time, processing speed, CPU time and current
+and peak queue depth. Processing speed divides input time by decoder and storage
+time, excluding waits for samples and asynchronous WAV completion. Below 1×,
+the job falls behind. Reduce the number of channels, try a lower supported rate
+or defer audio. A radio overflow counts a driver event. Dropped seconds measure
+samples the recorder skipped in software. Neither tells the length of an unknown
+hardware gap. Possibly incomplete calls include missed or discarded speech, a
+split call and speech closed at a gap. A count of zero cannot prove completeness.
+
+While test mode or the permanent switch is on, a coloured line at the top
 says so, with who answers for it, why and until when. The list shows how clean each call was,
 and **Play** makes the sound when it is first asked for. **Text messages** are listed below
 the calls, and a line per channel says how many data messages were not opened.
@@ -222,9 +296,28 @@ A station in the stations file does the same as **Record**, also after a restart
 calls-repeater: {device: nesdr, run: sdrdsp, command: calls, channels: [438.5125M, "tetra:438.9M"]}
 ```
 
-| API | |
+For an operator-started test, set `autostart: false` so the next boot does not
+repeat it. Timed jobs finish without an automatic restart.
+
+```yaml
+test-calls:
+  device: nesdr
+  run: sdrdsp
+  command: calls
+  autostart: false
+  channels: [438.5125M]
+  seconds: 60
+  no_sound: true
+  rate: 1024000
+  gain: 24
+```
+
+Use the named options above. A calls station rejects extra command-line `args`.
+
+| API | Action |
 | --- | --- |
 | `GET /api/calls` | what is open, the radios, what records now, and the newest calls and texts (`"kind": "text"`). `private` says whether this dashboard may do what needs a private one. A text from outside the amateur bands is `null` on any other |
+| `POST /api/calls/check` with the same fields as start | preview with no radio access. Both accept optional `seconds`, `no_sound`, `rate` and `gain` |
 | `POST /api/calls/start` with `{"device": "nesdr", "channels": "438.5125M, tetra:438.9M"}` | record |
 | `POST /api/calls/test` with `{"who": "...", "reason": "...", "hours": 2, "channels": "451.2125M"}` | start test mode |
 | `POST /api/calls/test/stop` | end it |
@@ -316,6 +409,22 @@ makes the sound later.
 No text message from the air has been read yet: both issues ask for one. CI repeats
 everything on made-up signals, the comparisons and the DMR sample, on Debian and Ubuntu
 (`scripts/ci/voice-codecs.sh`, `scripts/ci/tetra-reference.sh`).
+
+## Reference decoder checks
+
+These are agreement tests on specific inputs. They measure different parts of
+the receiver. They do not rank sensitivity, speed or audio quality on live RF.
+
+| Reference | Input and comparison | Reproducible CI job |
+| --- | --- | --- |
+| [DSDcc](https://github.com/f4exb/dsdcc) | DMR colour codes and slot types on generated IQ and the off-air sample distributed with DSDcc. Audio is off. | [DMR monitor](../scripts/ci/dmr-reference.sh) |
+| [dsd-fme](https://github.com/lwvmobile/dsd-fme) | Generated Tier III control messages, grants, channel plan and neighbours. A second job compares clear speech frames against generated data and the DSDcc sample, plus generated texts. | [Control](../scripts/ci/dmr-control-reference.sh) and [voice and texts](../scripts/ci/voice-codecs.sh) |
+| [osmo-tetra](https://osmocom.org/projects/tetra/wiki) | Generated network identity, frequencies, service flags, neighbours and allocations, then clear speech slot and text bits. The separate sound check uses ETSI's coder and decoder. | [TETRA](../scripts/ci/tetra-reference.sh) |
+| [TETRAPOL-kit](https://github.com/TenGbps/tetrapol-kit) | `tetrapol_dump` reads the cell, neighbours and channel assignments of a generated control channel. TETRAPOL remains a [network monitor](tetrapol.md) only. | [TETRAPOL](../scripts/ci/tetrapol-reference.sh) |
+
+The jobs run on Debian 13 and Ubuntu 26.04. They exercise the comparators in CI.
+There is no need to install them on the receiver. No comparison authorizes
+recording on a channel or qualifies a particular antenna, radio or clock.
 
 ## Compared with other programs
 
