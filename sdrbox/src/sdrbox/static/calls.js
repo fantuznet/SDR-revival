@@ -22,6 +22,8 @@
           </div>
           <div class="row"><button class="primary" id="calls-start" disabled>Record</button><button id="calls-stop" disabled>Stop</button></div>
           <div class="muted small" style="margin-top:6px"><b>Record</b> takes the radio over from the job it runs now.</div>
+          <div class="muted small" id="calls-silent" hidden>There is no voice decoder for Windows yet. Calls are recorded here and their quality is
+            measured, but they cannot be heard. Text messages can be read.</div>
           <div class="small" id="calls-live"></div>
         </div>
         <div class="job" style="margin:0">
@@ -37,6 +39,7 @@
             <div class="row"><input id="calls-reason" type="text" maxlength="200" style="flex:1;min-width:0" placeholder="Why listening is allowed" aria-label="Why listening is allowed"></div>
             <div class="row"><input id="calls-only" type="text" maxlength="600" style="flex:1;min-width:0" placeholder="Only these channels (empty: all)" aria-label="Channels that test mode opens"></div>
             <div class="row"><button id="calls-test">Start test mode</button></div>
+            <div class="muted small" id="calls-by-hand" hidden></div>
           </details>
           <div class="muted small" id="calls-switch" style="margin-top:6px"></div>
         </div>
@@ -108,8 +111,9 @@
     }
     if (open?.trouble) notes.push(el("div", open.trouble, "note fail"));
     $("open").replaceChildren(...notes);
-    $("switch").textContent = open?.permanent ? "The permanent switch is turned off on the box: sudo sdrdsp calls switch off"
-      : "To open channels permanently, the administrator types this on the box: sudo sdrdsp calls switch on";
+    const t = state.terminal;
+    $("switch").replaceChildren(...(open?.permanent ? [`To turn the permanent switch off, ${t.open} and type: `, el("code", t.switch_off)]
+      : [`To open channels permanently, ${t.open} and type: `, el("code", t.switch_on), " Without the options it asks for them."]));
   }
 
   function job(r) {
@@ -166,7 +170,7 @@
   }
 
   function list(all, decoders) {
-    const key = JSON.stringify([all, decoders, state.login]);
+    const key = JSON.stringify([all, decoders, state.private]);
     if (key === shown) return;  // leaves the buttons alone while somebody is using them
     shown = key;
     const calls = all.filter((c) => c.kind !== "text"), texts = all.filter((c) => c.kind === "text");
@@ -177,7 +181,7 @@
       const p = button("Play", `Play the call on ${what}`, (b) => play(c, b));
       p.disabled = !c.sound && !decoders[c.system];
       p.title = p.disabled ? `No voice decoder for ${name(c.system)} is installed` : "";
-      if (c.allowed.kind !== "amateur" && !state.login) { p.disabled = true; p.title = "Needs a dashboard with a login"; }
+      if (c.allowed.kind !== "amateur" && !state.private) { p.disabled = true; p.title = "Needs a dashboard with a login"; }
       return [when(c.start, {seconds: true}), name(c.system), mhz(c.frequency_hz), c.slot || "", c.colour_code ?? "?", length(c.seconds), quality(c), allowedBy(c),
         [p, " ", button("Delete", `Delete the call on ${what}`, (b) => remove(c, b))]];
     }));
@@ -204,11 +208,15 @@
     $("live").replaceChildren(...(res.running.length ? res.running.map(job) : ["Nothing is being recorded."]));
     const law = el("span", "Listening to other services is an offence in many countries, also when they are not encrypted. ");
     $("law").replaceChildren(law, ...res.notes.map((n) => el("p", n, "muted")));
-    $("test").disabled = $("who").disabled = $("reason").disabled = $("only").disabled = $("hours").disabled = !res.login;
-    $("test").title = res.login ? "" : "Needs a dashboard with a login";
+    $("test").disabled = $("who").disabled = $("reason").disabled = $("only").disabled = $("hours").disabled = !res.private;
+    $("test").title = res.private ? "" : "Needs a dashboard with a login";
+    $("by-hand").hidden = res.private;
+    $("by-hand").replaceChildren(`This dashboard has no login. To start test mode without one, ${res.terminal.open} and type: `, el("code", res.terminal.test),
+      " Without the options it asks for them.");
+    $("silent").hidden = !res.voice_none || !missing.length;
     $("count").textContent = res.total ? `${res.total} calls and texts${res.total > res.calls.length ? `, the newest ${res.calls.length} shown` : ""} · ${(res.bytes / 1e6).toFixed(1)} MB` : "";
     const speech = res.calls.some((c) => c.kind !== "text");
-    $("sound").textContent = res.trouble ? res.trouble : !missing.length ? "" :
+    $("sound").textContent = res.trouble ? res.trouble : !missing.length || res.voice_none ? "" :
       `No voice decoder for ${missing.map(name).join(" and ")} is installed, so these calls are recorded and measured but not heard.` +
       (res.voice_script ? ` On the box: ${missing.map((s) => `sudo ${res.voice_script} ${s}`).join(" and ")}` : "");
     $("empty").textContent = speech ? "" : "No calls yet. Name the output of a repeater near you, or a TETRA carrier, and press Record.";

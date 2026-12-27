@@ -7,7 +7,7 @@
     python3 -m sdrdsp calls list                             # the calls that are kept
     python3 -m sdrdsp calls sound 2026-12-26/190233-438.51250-1    # make a WAV file
     python3 -m sdrdsp calls test start --hours 2 --who HB9XYZ --reason "own repeater"
-    python3 -m sdrdsp calls switch on --who HB9XYZ --reason "our own network"    # as root
+    python3 -m sdrdsp calls switch on      # as root; asks for a name, a reason and channels
     python3 -m sdrdsp calls demo                             # self-test, no radio needed
 
 A call or text that is encrypted is never kept. On the amateur bands nothing else is needed.
@@ -116,7 +116,7 @@ def _prepare(args) -> tuple:
 def _live(args, folder: Path) -> int:
     from ..inventions import live as radios
     from ..netwatch import SoapyRadio
-    from . import live
+    from . import live, sound
 
     spec, hw, channels, centre = _prepare(args)
     url = args.sdrbox or os.environ.get("SDRBOX_URL") or radios.DEFAULT_SDRBOX
@@ -125,6 +125,8 @@ def _live(args, folder: Path) -> int:
     radio = SoapyRadio(spec, centre, hw)
     job = live.Recorder(folder, radio.rate, centre, channels, live.print_line, not args.no_sound)
     print(f"{radio.description}: {len(channels)} channels", file=sys.stderr)
+    if silent := sound.missing({c.system for c in channels}):
+        print(silent, file=sys.stderr)
     pieces = live.Pieces(radio, job.cutter.hop, args.seconds)
     with radios.cleans_up():
         job.run(iter(pieces), lambda: pieces.left_out)
@@ -145,36 +147,16 @@ def _read(args, folder: Path) -> dict:
     return {"calls": [c for c in lines if c["event"] == "call"], **lines[-1]}
 
 
-LAW = """That a call is not encrypted does not make it lawful to listen to. In many countries,
-Switzerland among them, listening to company, police or rescue radio is an offence without
-the consent of its operator or an order by an authority. The box writes your name and your
-reason into every recording. What your country says: docs/regions.md, sdrbox regions."""
-
-
-def _open(args) -> dict:
+def _open(args, person: bool) -> dict:
     """Test mode and the permanent switch."""
-    from . import permit
+    from . import permit, terminal
 
-    if args.calls_cmd == "test":
-        if args.to == "start":
-            permit.start_test(args.who, args.reason, args.hours, args.freq or ())
-        else:
-            permit.stop_test()
-    elif args.to == "off":
-        permit.switch_off()
-    else:
-        print(LAW, file=sys.stderr)
-        if not args.yes:
-            if not sys.stdin.isatty():
-                raise ValueError("read the note above, then run this again with --yes")
-            print("Type yes to go on: ", end="", file=sys.stderr, flush=True)
-            if sys.stdin.readline().strip() != "yes":
-                raise ValueError("nothing was changed")
-        permit.switch_on(args.who, args.reason, args.freq or (), args.keep_days)
+    (terminal.turn_on if args.to in ("on", "start") else terminal.turn_off)(args, person)
     return permit.state()
 
 
-def _run(args) -> dict:
+def _run(args, person: bool = False) -> dict:
+    """person: somebody typed it. The dashboard asks through `answer`."""
     from . import permit, sound, store
 
     allowed = {**permit.state(), "voice_decoders": sound.decoders()}
@@ -189,7 +171,7 @@ def _run(args) -> dict:
 
         return demo()
     if args.calls_cmd in ("test", "switch"):
-        return _open(args)
+        return _open(args, person)
     folder = Path(args.folder) if args.folder else store.default_folder()
     if args.calls_cmd == "read":
         return _read(args, folder)
@@ -217,16 +199,19 @@ def answer(argv: list[str]) -> dict:
 def run_cli(args) -> None:
     from . import store
 
+    # Somebody at a terminal has been told in words what a switch does now.
+    in_words = args.calls_cmd in ("test", "switch") and sys.stdout.isatty()
     try:
         if args.calls_cmd == "live" and not args.check:
             folder = Path(args.folder) if args.folder else store.default_folder()
             if code := _live(args, folder):
                 raise SystemExit(code)
             return
-        result = _run(args)
+        result = _run(args, person=True)
     except (ValueError, OSError, RuntimeError, ImportError) as exc:
-        print(json.dumps({"error": str(exc)}))
+        print(f"Not done: {exc}" if in_words else json.dumps({"error": str(exc)}))
         raise SystemExit(2) from None
-    print(json.dumps(result, ensure_ascii=False, allow_nan=False))
+    if not in_words:
+        print(json.dumps(result, ensure_ascii=False, allow_nan=False))
     if args.calls_cmd == "demo" and not result["ok"]:
         raise SystemExit(1)
