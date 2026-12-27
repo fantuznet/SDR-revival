@@ -410,6 +410,7 @@ class Clock:
 def test_the_filler_leaves_most_of_the_time_to_the_decoders(store, monkeypatch):
     clock = Clock()
     monkeypatch.setattr(places, "STEP_ROWS", 10)
+    monkeypatch.setattr(places, "NEW_ROWS", 10)
     index = store.index_places
 
     def slow(*args, **kwargs):
@@ -440,3 +441,18 @@ def test_the_filler_waits_until_a_step_is_worth_a_write(store, monkeypatch):
     assert filler.turn() == 0
     clock.now += places.NEW_EVERY
     assert filler.turn() == 1
+
+
+def test_new_messages_do_not_keep_the_filler_from_the_old_ones(store, monkeypatch):
+    """A busy box stores something in every pause between two steps."""
+    monkeypatch.setattr(places, "STEP_ROWS", 10)
+    store.add_many(list(wander(2, 100)))
+    store._db.execute("UPDATE placed SET low = 101, high = 100")  # all from before the index
+    clock = Clock()
+
+    def wait(seconds):
+        clock.wait(seconds)
+        store.add("adsb", aircraft(*HERE), T0 + 9000, "readsb")
+
+    PlaceFiller(store, wait, clock).turn()
+    assert store.places_known_from() is None

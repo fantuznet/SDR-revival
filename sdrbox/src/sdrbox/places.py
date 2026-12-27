@@ -207,10 +207,11 @@ SCHEMA = "".join(
         id INTEGER PRIMARY KEY,      -- of the message
         cell INTEGER NOT NULL,
         ts REAL NOT NULL,
+        kind TEXT NOT NULL,
         lat INTEGER NOT NULL,        -- 1/{UNITS} degree
         lon INTEGER NOT NULL
     );
-    CREATE INDEX IF NOT EXISTS {places}_cell ON {places}(cell, ts);
+    CREATE INDEX IF NOT EXISTS {places}_cell ON {places}(cell, ts, kind);
     CREATE TRIGGER IF NOT EXISTS {places}_gone AFTER DELETE ON {table} BEGIN
         DELETE FROM {places} WHERE id = OLD.id;
         UPDATE placed SET
@@ -268,40 +269,73 @@ def functions(db: sqlite3.Connection) -> None:
     db.create_function("place_in", 3, _place_in, deterministic=True)
 
 
-def within(
-    area: Area, table: str, since: float | None = None, until: float | None = None
-) -> tuple[str, list]:
-    """SELECT and values for the numbers of the messages in `table` that came from the
-    area, each once, whether they are in the index yet or not."""
-    when, times = "", []
-    for sign, t in ((">=", since), ("<", until)):
-        if t is not None:
-            when += f" AND +ts {sign} ?"
-            times.append(t)
+def _edge(area: Area) -> tuple[str, list]:
+    """The condition that the place in a row of the index is in the area."""
     south, west, north, east = area._limits
     either = "AND" if west <= east else "OR"
-    edge = f" AND lat BETWEEN ? AND ? AND (lon >= ? {either} lon <= ?)"
-    limits: list[float] = [south, north, west, east]
-    if area.middle is not None:
-        edge += " AND place_km(lat, lon, ?, ?) <= ?"
-        limits += [*area.middle, area.km]
-    whole, cut = area.cells() or ((), None)
-    parts, params = [], []
-    if whole:
-        parts.append(f"cell IN ({','.join(map(str, whole))}){when.replace('+', '')}")
-        params += times
-    if cut is None:
-        parts.append(f"1{when}{edge}")
-        params += [*times, *limits]
-    elif cut:
-        parts.append(f"cell IN ({','.join(map(str, cut))}){when.replace('+', '')}{edge}")
-        params += [*times, *limits]
-    select = [f"SELECT id FROM {TABLES[table]} WHERE {part}" for part in parts]
-    select.append(
-        f"SELECT id FROM {table} WHERE id > (SELECT high FROM placed WHERE source = '{table}')"
-        f"{when} AND place_in(kind, data, ?)"
+    sql = f" AND lat BETWEEN ? AND ? AND (lon >= ? {either} lon <= ?)"
+    if area.middle is None:
+        return sql, [south, north, west, east]
+    middle = [*area.middle, area.km]
+    return f"{sql} AND place_km(lat, lon, ?, ?) <= ?", [south, north, west, east, *middle]
+
+
+def _of(kinds: list[str], column: str = "kind") -> str:
+    return f" AND {column} IN ({','.join('?' * len(kinds))})" if kinds else ""
+
+
+def among(area: Area, table: str, kinds: list[str]) -> tuple[str, list]:
+    """The condition that a message `m` of `table`, of one of these kinds, came from the
+    area, and its values. It asks the index about one message after the other, so a search
+    that reads the messages by time ends as soon as its page is full, and reads only those
+    that are on it."""
+    edge, limits = _edge(area)
+    sql = (
+        f"(EXISTS (SELECT 1 FROM {TABLES[table]} WHERE id = m.id{_of(kinds)}{edge})"
+        f" OR (m.id > (SELECT high FROM placed WHERE source = '{table}'){_of(kinds, 'm.kind')}"
+        " AND place_in(m.kind, m.data, ?)))"
     )
-    return " UNION ALL ".join(select), [*params, *times, json.dumps(astuple(area))]
+    return sql, [*kinds, *limits, *kinds, json.dumps(astuple(area))]
+
+
+def count(
+    db: sqlite3.Connection,
+    area: Area,
+    table: str,
+    kinds: list[str],
+    since: float | None = None,
+    until: float | None = None,
+) -> int:
+    """How many messages of `table`, of these kinds and that time, came from the area.
+    By the squares of the grid: without looking at any other message."""
+    sql, values = "", []
+    for sign, t in ((">=", since), ("<", until)):
+        if t is not None:
+            sql += f" AND ts {sign} ?"
+            values.append(t)
+    sql, values = sql + _of(kinds), values + kinds
+    whole, cut = area.cells() or ((), None)
+    index, (edge, limits) = TABLES[table], _edge(area)
+    found = 0
+    if whole:
+        cells = ",".join(map(str, whole))
+        found += db.execute(
+            f"SELECT count(*) FROM {index} WHERE cell IN ({cells}){sql}", values
+        ).fetchone()[0]
+    if cut is None or cut:
+        cells = "1" if cut is None else f"cell IN ({','.join(map(str, cut))})"
+        found += db.execute(
+            f"SELECT count(*) FROM {index} WHERE {cells}{sql}{edge}", [*values, *limits]
+        ).fetchone()[0]
+    return (
+        found
+        + db.execute(
+            f"SELECT count(*) FROM {table}"
+            f" WHERE id > (SELECT high FROM placed WHERE source = '{table}')"
+            f"{sql.replace(' ts ', ' +ts ').replace(' kind ', ' +kind ')} AND place_in(kind, data, ?)",
+            [*values, json.dumps(astuple(area))],
+        ).fetchone()[0]
+    )
 
 
 def complete_since(db: sqlite3.Connection, table: str) -> float | None:
@@ -347,6 +381,8 @@ def look(db: sqlite3.Connection, table: str, rows: int | None = None, new: int =
             break
     if number is None:
         return None
+    if not up:
+        places.reverse()  # written in rising order they take a third less room
     return Step(table, tuple(before), low if up else number, number if up else high, places, looked)
 
 
@@ -358,8 +394,8 @@ def keep(db: sqlite3.Connection, step: Step) -> bool:
     if tuple(now.fetchone()) != step.before:
         return False
     db.executemany(  # from the message: one that was deleted since then gets none
-        f"INSERT OR REPLACE INTO {TABLES[step.table]}(id, cell, ts, lat, lon)"
-        f" SELECT id, ?, ts, ?, ? FROM {step.table} WHERE id = ?",
+        f"INSERT OR REPLACE INTO {TABLES[step.table]}(id, cell, ts, kind, lat, lon)"
+        f" SELECT id, ?, ts, kind, ?, ? FROM {step.table} WHERE id = ?",
         step.places,
     )
     db.execute(
@@ -384,14 +420,15 @@ class PlaceFiller:
 
     def turn(self) -> int:
         """Look at as many messages as one turn has time for; 0 when none are left."""
-        end, looked = self.tick() + TURN_SECONDS, 0
-        due = self.tick() >= self._due
+        now, looked = self.tick(), 0
+        due = now >= self._due
         for table in TABLES:
-            while n := self.store.index_places(table, new=1 if due else NEW_ROWS):
+            new = 1 if due else NEW_ROWS
+            while n := self.store.index_places(table, new=new):
                 looked += n
-                if self.tick() >= end:
-                    return looked
-                self.wait(STEP_PAUSE)
+                new = NEW_ROWS  # or a busy box would never come to the old ones
+                if self.tick() - now >= TURN_SECONDS or self.wait(STEP_PAUSE):
+                    return looked  # no time left, or the service stops
         if due:
-            self._due = self.tick() + NEW_EVERY
+            self._due = now + NEW_EVERY
         return looked

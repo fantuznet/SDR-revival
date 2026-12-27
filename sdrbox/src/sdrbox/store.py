@@ -68,8 +68,8 @@ AIRCRAFT_JSON_MAX_BYTES = 8 << 20
 ALL_BOXES = "*"  # `box` of a search: this box and every other one
 MAX_BOX_BYTES = 500_000_000  # all of them together; the oldest of the fullest box go first
 # What a message takes on disk, measured: its details once, its text up to four times
-# (the row, the copy in the search index and the words there), columns and indexes.
-BOX_ROW_BYTES = 100
+# (the row, the copy in the search index and the words there), columns, indexes and place.
+BOX_ROW_BYTES = 175
 BOX_TEXT_TIMES = 4
 BOX_MERGE_PAGES = 1000  # of the search index put in order after a deletion, at most
 BOX_TRIM_ROWS = 500  # deleted in one go, so that a decoder never waits long to store
@@ -84,7 +84,7 @@ MAX_WAITING_BYTES = 16 << 20
 WAITING_STEP = 500  # of them in one transaction
 LOST_SHOWN = 3600.0  # seconds for which the health check tells of decodes that were lost
 # What a message takes: its text is in the row, in the search index and there as words.
-ROW_ROOM = "100 + 4 * length(text) + length(data)"
+ROW_ROOM = "175 + 4 * length(text) + length(data)"
 DEAD_WORDS = "dead_words"  # in store_meta: deleted messages whose words are in the index
 DELETED_TO = "deleted_to"  # in store_meta: when the newest deleted own message came in
 MAX_EXAMINED = 5000  # rows looked at for one page, replayed recordings included
@@ -832,14 +832,8 @@ class Store:
             step = places.look(db, table, rows, new)
         if step is None:
             return 0
-        with self._lock:
-            self._db.execute("BEGIN IMMEDIATE")  # it reads first, and another process may write
-            try:
-                places.keep(self._db, step)
-                self._db.execute("COMMIT")
-            except BaseException:
-                self._db.execute("ROLLBACK")
-                raise
+        with self.writing() as db:
+            places.keep(db, step)
         return step.looked
 
     def _note_deleted(self, newest: float | None) -> None:
@@ -881,8 +875,12 @@ class Store:
         if box and box != ALL_BOXES:
             clauses.append("m.box = ?")
             params.append(box)
-        if kind:
-            kinds = [k for k in str(kind).split(",") if k]
+        kinds = [k for k in str(kind or "").split(",") if k]
+        if area:  # with the kinds: it knows them without reading the messages
+            clause, values = places.among(area, "box_messages" if box else "messages", kinds)
+            clauses.append(clause)
+            params += values
+        elif kind:
             clauses.append(f"m.kind IN ({','.join('?' * len(kinds))})")
             params += kinds
         if station:
@@ -902,12 +900,6 @@ class Store:
             for t in tokens:
                 clauses.append("m.text LIKE ? ESCAPE '\\'")
                 params.append("%" + re.sub(r"([%_\\])", r"\\\1", t) + "%")
-        if area:
-            # "+": go through the messages by time and ask of each whether it is one of
-            # these. The other way round SQLite reads all of them to put them in order.
-            found, values = places.within(area, "box_messages" if box else "messages", since, until)
-            clauses.append(f"+m.id IN ({found})")
-            params += values
         return (" WHERE " + " AND ".join(clauses)) if clauses else "", params
 
     @staticmethod
@@ -935,43 +927,58 @@ class Store:
         none is missing."""
         limit = max(0, min(int(limit), MAX_MATERIALIZED))
         offset = max(0, int(offset))
+        filters = (q, kind, station, since, until, area)
         if box:
-            filters = (q, kind, station, since, until, area)
             return self._search_boxes(box, filters, limit, offset)
-        where, params = self._where(q, kind, station, since, until, area)
+        where, params = self._where(*filters)
         tokens = self._tokens(q) if self.fts else []
         with self._reading() as db:
+            total = self._came_from(db, "messages", filters)
+            if total is not None:  # so a place with few messages is not looked for to the end
+                limit = min(limit, max(0, total - offset))
+            elif tokens and all(value is None for value in filters[1:]):
+                # The index alone knows how many: ten times faster than row by row.
+                sql = "SELECT count(*) FROM messages_fts WHERE messages_fts MATCH ?"
+                total = db.execute(sql, [self._match(tokens)]).fetchone()[0]
+            else:
+                sql = f"SELECT count(*) FROM messages m{where}"
+                total = db.execute(sql, params).fetchone()[0]
             rows = None
             if tokens and 0 < limit <= MAX_LIMIT:
-                others, values = self._where(None, kind, station, since, until, area)
+                others, values = self._where(None, *filters[1:])
                 rows = self._newest(db, self._match(tokens), others, values, limit, offset)
-            if tokens and not (kind or station or area) and since is None and until is None:
-                # The index alone knows how many: ten times faster than row by row.
-                sql, values = "messages_fts WHERE messages_fts MATCH ?", [self._match(tokens)]
-            elif area and not (kind or station or self._tokens(q)):
-                found, values = places.within(area, "messages", since, until)
-                sql = f"({found})"
-            else:
-                sql, values = f"messages m{where}", params
-            total = db.execute(f"SELECT count(*) FROM {sql}", values).fetchone()[0]
             if rows is None:
                 rows = db.execute(
                     f"SELECT * FROM messages m{where}"
                     " ORDER BY m.ts DESC, m.id DESC LIMIT ? OFFSET ?",
                     [*params, limit, offset],
                 ).fetchall()
-            missing = self._missing(db, area, since, ["messages"])
-        return {"total": total, "items": [self._row(r) for r in rows], **missing}
+            known = self._known_from(db, since) if area else {}
+        return {"total": total, "items": [self._row(r) for r in rows], **known}
+
+    def _came_from(self, db, table: str, filters: tuple, box: str | None = None) -> int | None:
+        """How many messages a search by place finds, from its index alone; None when it
+        asks for more than that knows."""
+        q, kind, station, since, until, area = filters
+        if not area or station or self._tokens(q) or (box and box != ALL_BOXES):
+            return None
+        kinds = [k for k in str(kind or "").split(",") if k]
+        return places.count(db, area, table, kinds, since, until)
 
     @staticmethod
-    def _missing(db, area, since: float | None, tables: Iterable[str]) -> dict:
-        """`complete_since`, when a search by place that begins at `since` needs it."""
-        if not area:
+    def _known_from(db, since: float | None, box: str | None = None) -> dict:
+        """`complete_since` for a search by place that begins at `since`, if it needs one."""
+        tables = [] if box and box != ALL_BOXES else ["messages"]
+        tables += ["box_messages"] if box else []
+        known = [t for table in tables if (t := places.complete_since(db, table)) is not None]
+        if not known or (since is not None and since > max(known)):
             return {}
-        known = max((t for name in tables if (t := places.complete_since(db, name))), default=None)
-        if known is None or (since is not None and since > known):
-            return {}
-        return {"complete_since": known}
+        return {"complete_since": max(known)}
+
+    def places_known_from(self, since: float | None = None, box: str | None = None) -> float | None:
+        """What `complete_since` of such a search would say now; None: nothing is missing."""
+        with self._reading() as db:
+            return self._known_from(db, since, box).get("complete_since")
 
     def _parts(self, box: str, filters: tuple) -> list[tuple[str, str, str, list]]:
         """(table, its columns, WHERE, values) of each table a search over boxes reads."""
@@ -982,11 +989,12 @@ class Store:
         parts = self._parts(box, filters)
         tokens = self._tokens(filters[0]) if self.fts else []
         with self._reading() as db:
-            total = sum(
-                db.execute(f"SELECT count(*) FROM {table} m{where}", params).fetchone()[0]
-                for table, _, where, params in parts
-            )
-            missing = self._missing(db, filters[-1], filters[3], [table for table, *_ in parts])
+            total = 0
+            for table, _, where, params in parts:
+                sql = f"SELECT count(*) FROM {table} m{where}"
+                n = self._came_from(db, table, filters, box)
+                total += db.execute(sql, params).fetchone()[0] if n is None else n
+            known = self._known_from(db, filters[3], box) if filters[-1] else {}
             if tokens and 0 < offset + limit <= MAX_LIMIT:
                 found = [
                     self._newest(db, self._match(tokens), *rest[2:], offset + limit, 0, table=table)
@@ -1001,14 +1009,14 @@ class Store:
                     return {
                         "total": total,
                         "items": [self._box_row(r) for r in rows[offset : offset + limit]],
-                        **missing,
+                        **known,
                     }
             rows = db.execute(
                 " UNION ALL ".join(f"SELECT {cols} FROM {t} m{w}" for t, cols, w, _ in parts)
                 + " ORDER BY ts DESC, id DESC LIMIT ? OFFSET ?",
                 [*(v for *_, params in parts for v in params), limit, offset],
             ).fetchall()
-        return {"total": total, "items": [self._box_row(r) for r in rows], **missing}
+        return {"total": total, "items": [self._box_row(r) for r in rows], **known}
 
     @staticmethod
     def _newest(
@@ -1801,6 +1809,7 @@ class StoreExtension(Extension):
         self.waiting = Waiting(store)
         self.poller.add = self.waiting.add
         self._stop = threading.Event()
+        self.filler = places.PlaceFiller(store, self._stop.wait)
         self._thread: threading.Thread | None = None
         self._last_purge = 0.0
         self._too_old_left = False  # the last purge had no time for all of them
@@ -1911,9 +1920,17 @@ class StoreExtension(Extension):
         except Exception:
             self.errors += 1
 
+    def fill_places(self) -> None:
+        """Go on with the index by place (places.py), after all that is more urgent."""
+        try:
+            self.filler.turn()
+        except Exception as exc:
+            self.errors += not is_busy(exc)  # another program writes: the next turn goes on
+
     def _loop(self) -> None:
         while not self._stop.wait(self.poll_interval):
             self.tick()
+            self.fill_places()
 
     def start(self) -> None:
         self.tick()
@@ -1937,13 +1954,16 @@ class StoreExtension(Extension):
             "boxes": {name: kept["count"] for name, kept in self.store.boxes().items()},
         }
 
+    def _here(self) -> tuple[float, float] | None:
+        return getattr(getattr(self.manager, "settings", None), "location", None)
+
     def routes(self, app: Any) -> None:
         from fastapi import HTTPException
         from fastapi.responses import StreamingResponse
 
         store = self.store
 
-        def filters(q, kind, station, since, until, box) -> dict:
+        def filters(q, kind, station, since, until, box, near, km, area) -> dict:
             if kind and any(k not in KINDS for k in kind.split(",")):
                 raise HTTPException(400, f"kind must be one of {', '.join(KINDS)}")
             try:
@@ -1954,6 +1974,7 @@ class StoreExtension(Extension):
                     "since": parse_time(since),
                     "until": parse_time(until),
                     "box": box or None,
+                    "area": places.read_area(near, km, area, self._here()),
                 }
             except ValueError as exc:
                 raise HTTPException(400, str(exc)) from None
@@ -1968,8 +1989,11 @@ class StoreExtension(Extension):
             limit: int = 100,
             offset: int = 0,
             box: str | None = None,
+            near: str | None = None,
+            km: float | None = None,
+            area: str | None = None,
         ):
-            f = filters(q, kind, station, since, until, box)
+            f = filters(q, kind, station, since, until, box, near, km, area)
             return store.search(**f, limit=min(max(limit, 0), MAX_LIMIT), offset=offset)
 
         @app.get("/api/messages/stats")
@@ -1985,8 +2009,11 @@ class StoreExtension(Extension):
             until: str | None = None,
             limit: int = MAX_EXPORT,
             box: str | None = None,
+            near: str | None = None,
+            km: float | None = None,
+            area: str | None = None,
         ):
-            f = filters(q, kind, station, since, until, box)
+            f = filters(q, kind, station, since, until, box, near, km, area)
             return StreamingResponse(
                 store.iter_csv(**f, limit=min(max(limit, 0), MAX_EXPORT)),
                 media_type="text/csv",
@@ -2043,6 +2070,15 @@ def add_commands(sub) -> None:
     )
     s.add_argument("--since", help="epoch, ISO 8601, or 15m / 2h / 7d ago")
     s.add_argument("--until")
+    s.add_argument(
+        "--near",
+        metavar="PLACE",
+        help="only what was sent from around here: LAT,LON (--near=-33.9,18.4 with a minus),"
+        " a locator, or box for where this box stands",
+    )
+    s.add_argument(
+        "--km", type=float, help=f"how far from there at most (default {places.DEFAULT_KM:g})"
+    )
     s.add_argument("--limit", type=int, default=50)
     s.add_argument("--offset", type=int, default=0)
     s.add_argument("--json", action="store_true", help="one JSON object per line")
@@ -2054,13 +2090,16 @@ def add_commands(sub) -> None:
     st.set_defaults(func=cmd_stats)
 
 
-def _open_for_cli(args) -> Store | None:
-    config = None
+def _config_for_cli(args) -> Any:
     with contextlib.suppress(Exception):
         from . import config as cfg
 
-        config = cfg.load(args.config)
-    path = default_path(config, args.db)
+        return cfg.load(args.config)
+    return None
+
+
+def _open_for_cli(args) -> Store | None:
+    path = default_path(_config_for_cli(args), args.db)
     if not path.exists():
         return None
     return Store(path)
@@ -2068,6 +2107,25 @@ def _open_for_cli(args) -> Store | None:
 
 def _fmt_ts(ts: float | None) -> str:
     return datetime.fromtimestamp(ts).strftime("%Y-%m-%d %H:%M:%S") if ts else "-"
+
+
+def _area_for_cli(args) -> places.Area | None:
+    from .commands import location_of
+
+    here = location_of(getattr(_config_for_cli(args), "sections", None) or {})
+    return places.read_area(args.near, args.km, here=here)
+
+
+def _read_places(store: Store, since: float | None, box: str | None) -> None:
+    """Finish the index by place as far back as this search goes: the service may not
+    have come that far, or never have run with this file."""
+    if store.places_known_from(since, box) is None:
+        return
+    print("sdrbox: reading once where the older messages came from ...", file=sys.stderr)
+    with contextlib.suppress(sqlite3.OperationalError):  # may not be written to: as far as it is
+        while store.places_known_from(since, box) is not None:
+            for table in places.TABLES:
+                store.index_places(table)
 
 
 def cmd_search(args, out) -> int:
@@ -2083,10 +2141,13 @@ def cmd_search(args, out) -> int:
             "since": parse_time(args.since),
             "until": parse_time(args.until),
             "box": args.box,
+            "area": _area_for_cli(args),
         }
     except ValueError as exc:
         out.write(f"error: {exc}\n")
         return 2
+    if f["area"]:
+        _read_places(store, f["since"], f["box"])
     if args.csv:
         out.write(store.export_csv(**f, limit=args.limit))
         return 0
@@ -2095,6 +2156,9 @@ def cmd_search(args, out) -> int:
         for m in res["items"]:
             out.write(json.dumps(m) + "\n")
         return 0
+    if "complete_since" in res:
+        since = _fmt_ts(res["complete_since"])
+        print(f"sdrbox: messages before {since} are not in the index by place", file=sys.stderr)
     if not res["items"]:
         out.write("No messages match.\n")
         return 1
