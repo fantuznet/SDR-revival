@@ -6,7 +6,7 @@ Neighbours, channels handed out and channels that a cell keeps are numbers: the 
 published interface, and the dashboard works it out from where the channels are heard
 (sdrbox/tetrapol.py).
 
-A slice may hold 24 carriers, and a line of more than 8 kB is not handed to another box. So a
+A slice may hold 24 carriers, and a line of more than 32 kB is not handed to another box. So a
 row leaves out what does not apply, and names channels in short lists: `granted` has [number,
 scrambling code, times, times marked as encrypted, times marked as clear], `own` has [number,
 scrambling code, use]. A carrier without `direction` is that of a base station.

@@ -240,6 +240,8 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
   Checked on made-up antennas and one hour of a real one. What is left to try is
   [#464](https://github.com/fantuznet/SDR-revival/issues/464).
+- **Networks across radios: which bands are worth a radio.** Beside each band stands how many
+  channels were heard there in the period shown.
 
 ### Changed
 
@@ -288,6 +290,10 @@ cut one: [docs/releasing.md](docs/releasing.md).
   on its side ([docs/dashboard.md](docs/dashboard.md#on-a-phone)).
   A station that waits for a user is called "ready" on the Overview and the kiosk too, as on
   the Fleet page.
+- **Stations start sooner.** What sets the bias tee and the gain before a station starts no
+  longer loads all of sdrbox: 0.13 s instead of 0.6 s on a server, more on a small computer.
+  On Windows, where both wait until the station ends, that is also 45 MB less memory for each
+  station ([#430](https://github.com/fantuznet/SDR-revival/issues/430)).
 
 ### Fixed
 
@@ -444,6 +450,12 @@ cut one: [docs/releasing.md](docs/releasing.md).
   back with the newest entry alone. Now the change is refused, or tried again for a second on
   Windows, where a file cannot be replaced while a program reads it. A damaged file is kept as
   `<name>.broken` ([#436](https://github.com/fantuznet/SDR-revival/issues/436)).
+- **Network watch: a slice full of TETRA cells no longer ends it.** Sixteen cells with their
+  neighbours came to more than the 32 kB that the dashboard accepted as one line, so it would
+  have stopped the watch at the same slice each time. With five cells the line passed 8 kB, and
+  another box got it without its details. Such lines are shorter now, and both limits higher. A
+  new watch also no longer shows the last look of the one before
+  ([#463](https://github.com/fantuznet/SDR-revival/issues/463)).
 
 ## [0.24.0] - 2026-12-26
 

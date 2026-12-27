@@ -352,7 +352,7 @@ def test_a_line_of_a_full_slice_is_short_enough_for_another_box(capsys):
     head = {"event": "invent", "block": 12345, "name": "tetrapol", "t": 1.8e9 + 0.123}
     netwatch._emit({**head, "watch": told, "result": {"carriers": rows, "networks": []}})
     kept = json.dumps(json.loads(capsys.readouterr().out))  # as the message store writes it
-    assert len(kept) < 8192  # sdrbox/store.py, MAX_FOLLOWED_DATA
+    assert len(kept) < 8192  # far below MAX_FOLLOWED_DATA in sdrbox/store.py
 
 
 def test_commands(tmp_path, capsys):

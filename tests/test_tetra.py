@@ -290,6 +290,36 @@ def test_cli_synth_decode_scan_and_demo(tmp_path):
     assert bad.returncode == 2 and "error" in json.loads(bad.stdout)
 
 
+def test_a_full_slice_can_go_to_another_box():
+    """Sixteen cells of one network, the most that are read, each with seven neighbours."""
+    from sdrdsp.inventions import tetra_monitor
+
+    net = {"mcc": 901, "mnc": 9999, "country": "international / test", "colour_code": 12}
+    channel = lambda k: 390_012_500 + 25_000 * k  # noqa: E731
+    carriers = [
+        {
+            "frequency_hz": channel(6 * i) + 0.4, "level_db": 23.4, "tetra": True, "network": net,
+            "cell": {
+                "location_area": 1000 + i, "is_main_carrier": True, "air_encryption": True,
+                "main_carrier_hz": channel(6 * i), "security": {"text": "class 3, " * 5},
+            },
+            "neighbours": [
+                {"cell_id": k, "main_carrier_hz": channel(k), "location_area": 1000 + k,
+                 "network": "901-9999", "load": "unknown"} for k in range(7)
+            ],
+            "granted": [{"carrier_hz": channel(100 + k), "times": 12} for k in range(6)],
+            "encryption": "encrypted", "traffic_share": 0.333, "radio_error_ppm": -0.12,
+        }
+        for i in range(scan.MAX_CARRIERS)
+    ]  # fmt: skip
+    found = {**net, "carriers": carriers, "location_areas": [*range(1000, 1016)], "security": []}
+    line = tetra_monitor._compact(
+        {"radio_error_ppm": -0.1, "carriers": carriers, "networks": [found], "tetra_carriers": 16,
+         "candidates": 40, "capped": True}
+    )  # fmt: skip
+    assert len(json.dumps(line)) < 24_000  # with what a watch adds under store.MAX_FOLLOWED_DATA
+
+
 def test_invention_run_and_demo(tmp_path):
     from sdrdsp.inventions import tetra_monitor
 
@@ -302,7 +332,8 @@ def test_invention_run_and_demo(tmp_path):
     row = next(c for c in demo["carriers"] if c["neighbours"])
     assert len(row["neighbours"]) == 2 and row["security"] is None
     assert [c["security"][:7] for c in demo["carriers"] if c["security"]] == ["class 3"]
-    assert set(row["neighbours"][0]) == {"main_carrier_hz", "location_area", "network", "load"}
+    # A neighbour of the same network does not name it once more.
+    assert set(row["neighbours"][0]) == {"main_carrier_hz", "location_area", "load"}
     with pytest.raises(ValueError, match=r"1\.1 s"):
         tetra_monitor.run(str(sigmf_io.write_samples(tmp_path / "s", x[:100_000], 250e3, 0)), {})
     with pytest.raises(ValueError, match="max"):

@@ -115,6 +115,22 @@ def test_radios_divide_the_networks_as_they_learn(box):
     assert box.get("/api/netwatch").json()["watch"] is None and box.ext.status() is None
 
 
+def test_a_new_watch_shows_nothing_of_the_one_before(box):
+    """The last look of an earlier watch is stored under the same station."""
+    ask = {"radios": ["nesdr"]}
+    latest = lambda: box.get("/api/netwatch").json()["watch"]["radios"][0]["latest"]  # noqa: E731
+    box.post("/api/netwatch/start", json=ask)
+    assert latest() is None
+    listen(box)
+    before = latest()
+    assert before["time"] < box.now[0]
+    box.post("/api/netwatch/stop")
+    box.post("/api/netwatch/start", json=ask)
+    assert latest() is None
+    listen(box)
+    assert latest()["time"] > before["time"]
+
+
 def test_a_new_plan_reaches_the_running_radios(box):
     """The jobs whose part changed start again with it, the others keep running."""
     m = box.manager

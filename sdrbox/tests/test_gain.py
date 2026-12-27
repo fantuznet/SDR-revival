@@ -3,6 +3,7 @@ learning from decoded traffic (sdrbox/gain*.py, docs/gain.md)."""
 
 import io
 import json
+import os
 import subprocess
 import sys
 from dataclasses import replace
@@ -355,6 +356,18 @@ def test_station_without_gain_is_tuned_before_it_starts(box):
     # the next start uses the stored setting without measuring again
     plan = json.loads(Path(_hook(m, ext, "ism")[5]).read_text())
     assert not plan["needs_tune"] and plan["source"] == "tuned"
+
+
+def test_the_launcher_as_the_supervisor_starts_it(box, tmp_path):
+    m, ext = box
+    gain.launch(
+        Path(_hook(m, ext, "ism")[5]), io.StringIO(),
+        execute=lambda *_: 0, runner=_runner(RESULT),
+    )  # fmt: skip
+    env = {**os.environ, "PATH": str(tmp_path)}  # without rtl_433
+    done = subprocess.run(_hook(m, ext, "ism"), capture_output=True, text=True, timeout=60, env=env)
+    assert done.returncode == 127 and "rtl_433: command not found" in done.stderr
+    assert done.stdout.startswith("gain: 33.8 dB (")
 
 
 def test_tuning_failure_falls_back_to_the_programs_default(box):

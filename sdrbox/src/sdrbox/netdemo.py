@@ -46,7 +46,7 @@ def _cell(hz: int, main: int, la: int, traffic: float, **more) -> dict:
 
 
 def _near(hz: int, la: int) -> dict:
-    return {"main_carrier_hz": hz, "location_area": la, "network": OPEN_NET, "load": "low"}
+    return {"main_carrier_hz": hz, "location_area": la, "load": "low"}
 
 
 CARRIERS = (
