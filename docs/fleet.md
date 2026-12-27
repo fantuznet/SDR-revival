@@ -65,7 +65,7 @@ To change or end it:
 | Hand out the [message log](#one-message-log) too | `sudo sdrbox fleet share --messages` on that box, with `--control` or `--record` when it should keep those |
 | Stop watching a box | `sudo sdrbox fleet leave attic` on the main box |
 | Shut out every box that watches this one | `sudo sdrbox fleet share --off` |
-| The same, but go on with a new code | `sudo sdrbox fleet share --new` |
+| The same, but go on with a new code | `sudo sdrbox fleet share --new`. Every box paired before must join again with it. `--control` and `--messages` without `--new` keep the code |
 
 The options say everything the key may do: `share --record` after
 `share --control` takes starting and stopping away again. Without one of them
