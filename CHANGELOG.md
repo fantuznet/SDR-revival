@@ -13,6 +13,18 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 ### Added
 
+- **Search the message log by place.** The Message log panel, `sdrbox messages search --near
+  46.5,7.0 --km 20` and the API find what was sent from around a point, by coordinates, a
+  locator or `box`, over the whole log. A sender on the Map links to the messages from around it.
+  A busy Map, with more than 25,000 decodes in its time window, now reads those in view instead
+  of the newest ones everywhere ([README](sdrbox/README.md#search-by-place),
+  [docs/traffic-map.md](docs/traffic-map.md#a-busy-window), [#479](https://github.com/fantuznet/SDR-revival/issues/479)):
+  - an index of the places is made beside the decoders, also for the messages that are there
+    already. A log of 1,000,000 messages (890 MB) needs about 5 minutes on a server
+    processor and grows by 9 %. Nothing is lost when the box stops in between
+  - in that log, a search within 5 km takes 0.04 s and one within 300 km 0.25 s
+
+  Tried on made-up logs only, not yet on a Raspberry Pi: [#481](https://github.com/fantuznet/SDR-revival/issues/481).
 - **A check for a broken HackRF amplifier.** **Check the amplifier** in **Gain & sensitivity**,
   or `sdrbox gain amp hackrf`, compares FM stations with the receive amplifier off and on. A
   good one makes them about 11 dB stronger, a broken one weaker, and the tuner then leaves it

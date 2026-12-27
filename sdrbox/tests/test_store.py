@@ -1,4 +1,5 @@
 import contextlib
+import dataclasses
 import io
 import json
 import os
@@ -33,6 +34,7 @@ from sdrbox.supervisor import Supervisor
 from sdrbox.web import create_app
 
 from sdrbox import config as cfg
+from sdrbox import places
 from sdrbox import store as store_mod
 
 ADSB = {"hex": "4B1805", "flight": "SWR123  ", "alt_baro": 37000}
@@ -624,6 +626,36 @@ def test_tick_counts_errors(store):
     assert ext.errors == 1
 
 
+def test_the_service_fills_the_index_by_place(store):
+    store.add("adsb", {**ADSB, "lat": 46.5, "lon": 7.0}, 1_800_000_000.0, "readsb")
+    store._db.execute("UPDATE placed SET low = 2, high = 1")  # as in a database of before
+    area = places.Area.near(46.5, 7.0, 5)
+    assert store.search(area=area)["complete_since"] == 1_800_000_000.0
+    ext = StoreExtension(store, poll_interval=0.02)
+    ext.start()
+    try:
+        assert wait_for(lambda: "complete_since" not in store.search(area=area))
+    finally:
+        ext.stop()
+    assert store.search(area=area)["total"] == 1 and ext.errors == 0
+
+
+def test_the_index_waits_while_another_program_writes(store, tmp_path, monkeypatch):
+    store._db.execute("PRAGMA busy_timeout = 20")
+    store.add("adsb", {**ADSB, "lat": 46.5, "lon": 7.0}, 1_800_000_000.0, "readsb")
+    ext = StoreExtension(store)
+    with contextlib.closing(sqlite3.connect(tmp_path / "m.db", isolation_level=None)) as other:
+        other.execute("BEGIN IMMEDIATE")
+        ext.fill_places()
+    assert ext.errors == 0
+    monkeypatch.setattr(store, "index_places", lambda *_, **__: 1 / 0)
+    ext.fill_places()
+    assert ext.errors == 1
+    monkeypatch.undo()
+    ext.fill_places()
+    assert store.index_places("messages") == 0
+
+
 def test_background_thread_start_stop(store):
     ext = StoreExtension(store, poll_interval=0.01)
     calls = []
@@ -696,6 +728,29 @@ def test_api_messages(client):
     assert client.get("/static/store.js").status_code == 200
 
 
+def test_api_messages_near_a_place(client, mgr, store):
+    store.add("adsb", {**ADSB, "lat": 46.52, "lon": 7.0}, 1_800_000_200.0, "readsb")
+    store.add("adsb", {**ADSB, "hex": "aaaaaa", "lat": 46.7, "lon": 7.0}, 1_800_000_300.0, "readsb")
+
+    def found(query):
+        r = client.get(f"/api/messages?{query}")
+        assert r.status_code == 200, r.text
+        return [m["ident"] for m in r.json()["items"]]
+
+    assert found("near=46.5,7&km=5") == found("near=46.5,7") == found("near=JN36mm") == ["4b1805"]
+    assert found("near=46.5,7&km=50&kind=adsb") == ["aaaaaa", "4b1805"]
+    assert found("area=46.6,6.9,46.8,7.1") == ["aaaaaa"]
+    rows = client.get("/api/messages/export.csv?near=46.5,7&km=5").text.strip().splitlines()
+    assert len(rows) == 2 and "4b1805" in rows[1]
+    r = client.get("/api/messages?near=box&km=5")
+    assert r.status_code == 400 and "location" in r.json()["detail"]
+    mgr.settings = dataclasses.replace(mgr.settings, location=(46.5, 7.0))
+    assert found("near=box&km=5") == ["4b1805"]
+    assert client.get("/api/messages?near=46.5").status_code == 400
+    assert client.get("/api/messages?near=46.5,7&km=0").status_code == 400
+    assert client.get("/api/messages/export.csv?near=somewhere").status_code == 400
+
+
 def test_api_csv_stream_crosses_keyset_pages(client, store):
     store.add_many([("bulk", {"text": f"row {i}"}, float(i), None) for i in range(1005)])
     response = client.get("/api/messages/export.csv?station=bulk&limit=2000")
@@ -763,6 +818,34 @@ def test_cli_messages(tmp_path):
     assert code == 2
     code, text = run("messages", "stats", "--db", str(db))
     assert code == 0 and "pager" in text and "2 messages" in text
+
+
+def test_cli_messages_near_a_place(tmp_path, capsys):
+    """On a database that no service has looked through yet, too."""
+    db, conf = tmp_path / "m.db", tmp_path / "s.yaml"
+    conf.write_text("devices: {}\nstations: {}\nlocation: {lat: 46.5, lon: 7.0}\n")
+    s = Store(db)
+    t0 = 1_800_000_000.0
+    for k, lat in enumerate((46.52, 46.9, 47.5)):
+        s.add("adsb", {"hex": f"aaaaa{k}", "lat": lat, "lon": 7.0}, t0 + k, "readsb")
+    s._db.execute("UPDATE placed SET low = 1, high = 0")  # nothing looked at,
+    s.close()
+    search = ("--config", str(conf), "messages", "search", "--db", str(db))
+    code, text = run(*search, "--near", "box", "--km", "5")
+    assert code == 0 and "1 of 1 shown" in text and "aaaaa0" in text
+    s = Store(db)
+    s._db.execute("DELETE FROM places")
+    s._db.execute("UPDATE placed SET low = 4, high = 3")  # and as an update leaves it
+    s.close()
+    code, text = run(*search, "--near=46.5,7", "--km", "60", "--since", str(t0 + 3))
+    assert code == 1 and "older messages" not in capsys.readouterr().err
+    code, text = run(*search, "--near=46.5,7", "--km", "60", "--csv")
+    assert code == 0 and text.count("\n") == 3
+    assert "older messages" in capsys.readouterr().err
+    code, text = run(*search, "--near", "nowhere")
+    assert code == 2 and "not a place" in text
+    code, text = run(*search, "--km", "5")
+    assert code == 2 and "near" in text
 
 
 def test_cli_messages_uses_config_path(tmp_path):

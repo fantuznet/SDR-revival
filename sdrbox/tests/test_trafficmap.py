@@ -438,6 +438,39 @@ def test_window_is_clamped_and_busy_window_noted(box, monkeypatch):
     assert res["truncated"] and "only the newest 2 of 4" in res["notes"][0]
 
 
+def test_a_busy_map_reads_the_part_in_view(box, monkeypatch):
+    """Only then: a map with room for all of them can be moved without asking again."""
+    st, now = box.manager.message_store, time.time()
+    for i in range(6):  # the newest are far away
+        lat = 46.4 if i < 3 else 40.0
+        st.add("ais", {"mmsi": i + 1, "lat": lat, "lon": 6.5}, now - 60 + i, "ais-catcher")
+
+    def seen(**params):
+        res = box.get("/api/map/traffic", params={"layers": "ais", **params}).json()
+        return sorted(t["ident"] for t in res["layers"]["ais"]), res
+
+    here = {"area": "46,6,47,7"}
+    ships, res = seen(**here)
+    assert len(ships) == 6 and res["area"] is None and not res["truncated"]
+    monkeypatch.setattr(trafficmap, "MAX_ROWS", 3)
+    ships, res = seen()
+    assert ships == ["4", "5", "6"] and res["area"] is None and res["truncated"]
+    ships, res = seen(**here)
+    assert ships == ["1", "2", "3"] and not res["truncated"]
+    assert res["area"] == {"south": 46, "west": 6, "north": 47, "east": 7}
+    assert "6 decodes" in res["notes"][0] and "in view" in res["notes"][0]
+    monkeypatch.setattr(trafficmap, "MAX_ROWS", 2)
+    ships, res = seen(**here)
+    assert ships == ["2", "3"] and res["truncated"]
+    assert "only the newest 2 of 3 decodes in view" in res["notes"][0]
+    # The index by place does not know the older ones yet: as without a view.
+    st._db.execute("UPDATE placed SET low = 4, high = 3")
+    ships, res = seen(**here)
+    assert ships == ["5", "6"] and res["area"] is None
+    for wrong in ("46,6,47", "47,6,46,7", "a,b,c,d"):
+        assert box.get("/api/map/traffic", params={"area": wrong}).status_code == 400
+
+
 def test_places_from_the_other_boxes_of_the_fleet(box):
     now = time.time()
     st = box.manager.message_store

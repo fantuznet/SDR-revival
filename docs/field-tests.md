@@ -76,7 +76,7 @@ receiver, TETRA and DMR).
 
 <!-- field tests: begin -->
 
-Compared with the issues on 2026-12-27: 40 of 302 points proven.
+Compared with the issues on 2026-12-27: 40 of 307 points proven.
 
 ### The computer and its radios
 
@@ -717,6 +717,18 @@ It takes a Raspberry Pi 4 with an antenna for 1090 MHz.
 - [ ] Half an hour with the own decoder and half an hour with readsb: messages, aircraft with a position, and the share of the processor.
 - [ ] The station's log never says that the computer is too busy for the weakest aircraft.
 - [ ] Whether two helper processes start in dense traffic is written down.
+
+#### The index by place on a real message log
+
+[Issue 481](https://github.com/fantuznet/sdr-revival/issues/481) · 0 of 5 proven · [how it works](dashboard.md#search-by-place)
+
+It takes a box with some weeks of messages, best a Raspberry Pi 3 or 4.
+
+- [ ] After the update the dashboard is there as fast as before, and the stations go on receiving.
+- [ ] How long the index took is written down, with the number of messages and the computer.
+- [ ] After a restart in the middle it goes on where it was.
+- [ ] How long a search around the box over the whole log takes is written down.
+- [ ] The Map over 7 days says “in view”, and moving it brings the aircraft of that part.
 
 #### Windows with real radios
 
