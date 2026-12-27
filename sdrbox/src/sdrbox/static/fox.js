@@ -49,7 +49,7 @@
         <span id="fx-finder-state" role="status"></span></div>
       <div class="small muted" id="fx-location" role="status"></div>
       <div class="err small" id="fx-err"></div>
-      <div style="display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:12px;margin-top:8px" id="fx-grid">
+      <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,260px),1fr));gap:12px;margin-top:8px" id="fx-grid">
         <div><div id="fx-est" class="small"></div>
           <label id="fx-heat-option" class="small" hidden><input type="checkbox" id="fx-heat"> Level by place (no bearing)</label>
           <div class="small" id="fx-scale" style="overflow-wrap:anywhere"></div>

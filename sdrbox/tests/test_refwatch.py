@@ -12,7 +12,6 @@ from dataclasses import replace
 from types import SimpleNamespace
 
 import pytest
-from fastapi.testclient import TestClient
 from sdrbox.autopilot import (
     EXTRA_TRIES,
     RETRY,
@@ -662,6 +661,9 @@ def test_a_radio_that_leaves_the_bus_after_a_reset(make):
 
 
 def test_the_switch_and_the_button(tmp_path, box):
+    # Not at the top: tests_ui takes the box above, and the browser job has no httpx.
+    from fastapi.testclient import TestClient
+
     pilot = box.pilot
     pilot.state_file = tmp_path / "autopilot.json"
     app = create_app(

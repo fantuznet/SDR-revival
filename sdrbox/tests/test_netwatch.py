@@ -502,7 +502,7 @@ def test_a_busy_hour_is_read_whole(box, monkeypatch):
     search = store.search
     monkeypatch.setattr(store, "search", lambda **k: calls.append(k) or search(**k))
     assert box.get("/api/netwatch").json()["scans"] == 60
-    assert len(calls) == 4  # for each system: the hour that runs, and one that just ended
+    assert len(calls) == 6  # for each system: the hour that runs, and one that just ended
 
 
 def test_commands(box, example_config_path, tmp_path, monkeypatch):
@@ -513,7 +513,7 @@ def test_commands(box, example_config_path, tmp_path, monkeypatch):
 
     db = ["--db", str(tmp_path / "messages.db")]
     code, text = run("netwatch", "show", *db)
-    assert code == 1 and "No DMR or TETRA network" in text
+    assert code == 1 and "No DMR, TETRA or TETRAPOL network" in text
     box.post("/api/netwatch/start", json={"radios": RADIOS})
     listen(box, rounds=3)
     code, text = run("netwatch", "show", *db)
@@ -567,6 +567,24 @@ def test_the_view_says_how_a_number_got_its_frequency(box, example_config_path, 
     }  # fmt: skip
 
 
+def test_radios_follow_a_tetrapol_network_by_its_channel_numbers(box):
+    """One band to search. The cell names channels by number: the box works out where they
+    are, and hears a cell that lies in a part it had not searched yet."""
+    box.now[0] -= 1000
+    given = {"radios": ["rtl-3", "hackrf"], "bands": ["tetrapol-390"]}
+    assert box.post("/api/netwatch/start", json=given).status_code == 200
+    for _ in range(3):
+        listen(box, rounds=2)
+        later(box)
+    view = box.get("/api/netwatch").json()
+    (net,) = view["networks"]
+    assert (net["system"], net["id"]) == ("tetrapol", "99-1") and net["numbers"]["placed"] == 7
+    assert {c["state"] for c in net["channels"]} == {"heard", "covered"}
+    stays = [x for r in view["watch"]["radios"] for x in r["looks"] if x["role"] == "stay"]
+    assert len(stays) == 1 and stays[0]["systems"] == ["tetrapol"]
+    assert any(x["low_hz"] <= netdemo.POL_CELL <= x["high_hz"] for x in stays)
+
+
 def test_your_own_channel_list_places_a_number(box, monkeypatch):
     store, now = box.manager.message_store, box.now[0]
     five = {**netdemo.CHANNELS[1], "level_db": 12.0, "neighbours": []}
@@ -590,7 +608,9 @@ def test_your_own_channel_list_places_a_number(box, monkeypatch):
 def test_history_over_the_api_and_the_command(box, example_config_path, tmp_path):
     got = box.get("/api/netwatch/history?days=30").json()  # the demo has a past
     assert got["store"] and got["step_h"] == 24 and got["note"] is None
-    assert {n["id"] for n in got["networks"]} == {"901-9999", "901-8888", "31 (small)", ""}
+    assert {n["id"] for n in got["networks"]} == {
+        "901-9999", "901-8888", "31 (small)", "99-1", "",
+    }  # fmt: skip
     assert box.get("/api/netwatch/history?days=0").json()["days"] == 1
     assert box.get("/api/netwatch/history?days=9999").json()["days"] == nethistory.MAX_DAYS
     assert box.get("/api/netwatch/history?days=x").status_code == 422
@@ -604,7 +624,7 @@ def test_history_over_the_api_and_the_command(box, example_config_path, tmp_path
     assert code == 1 and "No history yet" in text
     kept = nethistory.History(tmp_path / "networks.db")
     code, text = run()
-    assert code == 1 and "No DMR or TETRA network" in text
+    assert code == 1 and "No DMR, TETRA or TETRAPOL network" in text
     netdemo.fill_history(kept, time.time())
     kept.close()
     code, text = run("--days", "30")

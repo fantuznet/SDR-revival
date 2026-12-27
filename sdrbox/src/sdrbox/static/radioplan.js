@@ -6,8 +6,8 @@
   const box = document.createElement("div");
   box.innerHTML = `<style>
     .rp-radio { padding: 10px 0; border-bottom: 1px solid var(--line); }
-    .rp-head { display: flex; align-items: flex-start; gap: 8px; }
-    .rp-head > :first-child { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+    .rp-head { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 8px; }
+    .rp-head > :first-child { flex: 1 1 180px; min-width: 0; overflow-wrap: anywhere; }
     .rp-head > button { flex: none; }
     #rp-lanes { container-type: inline-size; }
     .rp-lane, .rp-ticks { position: relative; overflow: hidden; }
@@ -15,7 +15,7 @@
     .rp-ticks { height: 16px; }
     .rp-ticks span { position: absolute; translate: -50%; white-space: nowrap; font-variant-numeric: tabular-nums; }
     .rp-ticks span:first-child { translate: 0; }
-    @container (max-width: 480px) { .rp-ticks span:nth-child(odd):not(:first-child) { display: none; } }
+    @container (max-width: 480px) { .rp-ticks span:nth-child(odd):not(:first-child), .rp-ticks .rp-edge { display: none; } }
     .rp-lane i { position: absolute; top: 0; bottom: 0; width: 1px; background: var(--line); }
     .rp-seg { position: absolute; top: 3px; bottom: 3px; min-width: 4px; border-radius: 4px; padding: 0 5px; font-size: 12px; line-height: 20px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; box-shadow: 0 0 0 1px var(--card); }
     .rp-seg.slim { padding: 0; }
@@ -25,12 +25,15 @@
     .rp-running { background: color-mix(in srgb, var(--ok) 45%, var(--card)); }
     .rp-retrying { background: color-mix(in srgb, var(--warn) 45%, var(--card)); }
     .rp-booked { background-image: repeating-linear-gradient(135deg, transparent 0 5px, color-mix(in srgb, var(--card) 55%, transparent) 5px 10px); }
+    /* In red light green, blue and amber look the same: planned is an outline, waiting has bars. */
+    :root[data-theme="night"] .rp-planned:not(.rp-booked) { background-color: var(--card); box-shadow: inset 0 0 0 1.5px var(--accent); }
+    :root[data-theme="night"] .rp-retrying { background-image: repeating-linear-gradient(90deg, var(--card) 0 3px, transparent 3px 7px); }
     .rp-skipped { top: auto; height: 6px; bottom: 0; border-radius: 2px; background: var(--card); box-shadow: inset 0 0 0 1.5px var(--warn); }
     .rp-key { display: flex; flex-wrap: wrap; gap: 4px 14px; margin: 8px 0; }
     .rp-key .rp-seg { position: static; display: inline-block; width: 14px; min-width: 14px; height: 10px; padding: 0; margin-right: 5px; vertical-align: -1px; }
     .rp-key .rp-skipped { height: 6px; vertical-align: 1px; }
     #rp-form .form { max-width: 560px; }
-    #rp-more td:first-child { white-space: nowrap; }
+    :is(#rp-more, #rp-log) td:first-child:not(.empty) { white-space: nowrap; }
   </style>
   <h2>Who gets which radio <span class="sub">now and next</span></h2>
   <div class="card" id="rp-card">
@@ -102,8 +105,9 @@
     const ticks = [];
     for (let t = first; t.getTime() < t0 + span; t = new Date(t.getTime() + step * 3600e3)) ticks.push([(t - t0) / span * 100, view.hours > 24 && t.getHours() === 0 ? day(t) : clock(t)]);
     const lines = ticks.map(([x]) => `<i style="left:${x.toFixed(2)}%"></i>`).join("");
-    // The first label may not run into "now".
-    const scale = `<div class="rp-ticks small muted" aria-hidden="true"><span style="left:0">now</span>${ticks.filter(([x]) => x > 7 && x < 97).map(([x, text]) => `<span style="left:${x.toFixed(2)}%">${esc(text)}</span>`).join("")}</div>`;
+    // The first label may not run into "now" and the last one not over the edge: on a
+    // phone they need a larger part of the width (.rp-edge).
+    const scale = `<div class="rp-ticks small muted" aria-hidden="true"><span style="left:0">now</span>${ticks.filter(([x]) => x > 12 && x < 94).map(([x, text]) => `<span${x < 19 || x > 90 ? ' class="rp-edge"' : ""} style="left:${x.toFixed(2)}%">${esc(text)}</span>`).join("")}</div>`;
     return view.radios.map((r) => {
       const n = r.now, own = !["run", "booking"].includes(n.kind);
       const base = own ? n.station || (n.kind === "freed" ? "freed by hand" : n.kind === "outside" ? "another program" : "") : n.back_to || "";

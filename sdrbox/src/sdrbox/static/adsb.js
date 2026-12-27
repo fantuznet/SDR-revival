@@ -9,7 +9,7 @@
   const box = document.createElement("div");
   box.innerHTML = `<style>
     .adsbv { --s1:#257de0; --s2:#f47230; --s3:#00b894; --s4:#f2a600; --s5:#ee7fac; --s6:#008a17; --s7:#6a4ce2; --s8:#ec4647; }
-    @media (prefers-color-scheme: dark) { .adsbv { --s1:#338ced; --s2:#e76624; --s3:#00a888; --s4:#d28e05; --s5:#e24d8b; --s6:#0aac23; --s7:#9887ef; --s8:#eb6263; } }
+    :root:not([data-theme="light"]) .adsbv { --s1:#338ced; --s2:#e76624; --s3:#00a888; --s4:#d28e05; --s5:#e24d8b; --s6:#0aac23; --s7:#9887ef; --s8:#eb6263; }
     .adsbv svg text { fill: var(--muted); font-size: 11px; paint-order: stroke; stroke: var(--card); stroke-width: 3px; }
     .adsbv .key { display:inline-block; width:12px; height:3px; border-radius:2px; vertical-align:middle; margin-right:5px; }
     .adsbv td.num { text-align:right; font-variant-numeric: tabular-nums; }
@@ -21,7 +21,7 @@
     <div class="small" id="ab-notes"></div>
     <div style="display:grid;gap:12px;grid-template-columns:repeat(auto-fit,minmax(min(100%,560px),1fr));align-items:start;margin-top:8px">
       <div style="overflow:auto"><table id="ab-table" style="white-space:nowrap"></table>
-        <div class="row small" style="margin-top:6px"><button id="ab-reset" title="Start counting again, e.g. after changing an antenna">Reset comparison</button><span class="muted" id="ab-since"></span></div>
+        <div class="row small" style="margin-top:6px"><button id="ab-reset" style="flex:none" title="Start counting again, e.g. after changing an antenna">Reset comparison</button><span class="muted" id="ab-since"></span></div>
       </div>
       <figure style="margin:0">
         <svg id="ab-polar" viewBox="-190 -190 380 380" role="img" aria-label="Furthest aircraft position per direction, per receiver" style="width:100%;max-width:380px;display:block;margin:auto"></svg>

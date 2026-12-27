@@ -198,7 +198,7 @@ describes what *this* box receives leaves them out:
   `fleet leave` only end the copying.
 - A box that is paired again under another name counts as another box: its last week
   comes once more, under the new name.
-- The details of a message longer than 8 kB stay on the other box. Its time, station and
+- The details of a message longer than 32 kB stay on the other box. Its time, station and
   sender still come.
 - Recordings replayed on the other box are not handed out.
 - A message that is not readable, or dated more than 5 minutes in the future, is

@@ -2,6 +2,7 @@
 
 import io
 import json
+import sys
 import time
 from datetime import UTC, datetime, timedelta
 
@@ -332,6 +333,11 @@ def test_the_log_is_kept_and_bounded(manager, clock, tmp_path):
 # -- open in another program -----------------------------------------------------------------
 
 
+def test_usb_user_says_nothing_without_a_usb_bus_to_read(manager, tmp_path):
+    assert usb_user(manager.resolved["airspy"], tmp_path / "nothing") == ""  # Windows, a container
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="sysfs names use ':'")
 def test_usb_user_reads_who_has_the_interface(tmp_path):
     dev = tmp_path / "1-4"
     (dev / "1-4:1.0").mkdir(parents=True)
@@ -349,7 +355,6 @@ def test_usb_user_reads_who_has_the_interface(tmp_path):
     (dev / "1-4:1.0" / "driver").symlink_to(drivers)
     assert usb_user(r, tmp_path) == "a program"
     assert usb_user(m.resolved["rtl"], tmp_path) == ""
-    assert usb_user(r, tmp_path / "nothing") == ""
 
 
 # -- over HTTP ---------------------------------------------------------------------------------

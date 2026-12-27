@@ -1,30 +1,32 @@
-"""Watch DMR and TETRA networks on more than one band slice with one radio.
+"""Watch DMR, TETRA and TETRAPOL networks on more than one band slice with one radio.
 
 `sdrdsp invent live tetra` keeps a radio on one slice and reads one system. A
 network is wider than that: its cells, sites and traffic channels are spread
-over several slices, and DMR and TETRA share bands. This job reads both
-systems from the same samples and moves between slices, so several radios
+over several slices, and DMR and TETRA share bands. This job reads the systems
+you name from the same samples and moves between slices, so several radios
 can divide a network between them (sdrbox plans who takes what):
 
     python3 -m sdrdsp netwatch hackrf --slice tetra:420M
     python3 -m sdrdsp netwatch rtlsdr --slice tetra:424M --slice dmr:438.8M
     python3 -m sdrdsp netwatch airspy --slice tetra+dmr:460M --search tetra+dmr:452M \\
         --search tetra+dmr:454M --dwell 10
+    python3 -m sdrdsp netwatch airspy --slice tetrapol:391M --slice tetrapol:393M   # Polycom, INPT
     python3 -m sdrdsp netwatch sim --slice tetra:420.4M --rounds 1    # made-up networks
     python3 -m sdrdsp netwatch demo                                   # self-test
 
 A round visits every --slice and then one --search slice, the next one each
 time, for --dwell seconds each. Each block of 2.5 s goes to the decoders of
-that slice (sdrdsp.tetra, sdrdsp.dmr) and gives one JSON line per system, the
-same line that `invent live` prints, so the dashboard's TETRA and DMR panels
-show it too. A block that adds nothing new is not printed more than twice a
+that slice (sdrdsp.tetra, sdrdsp.dmr, sdrdsp.tetrapol) and gives one JSON line per
+system. For TETRA and DMR it is the line that `invent live` prints, so the
+dashboard's TETRA and DMR panels show it too. A block that adds nothing new is not printed more than twice a
 minute, or a week on several radios would fill the message store. The next line
 says how many blocks it stands for, when the silent ones were, and how full the
-TETRA carriers were in all of them, so that a load over hours can be worked out.
+TETRA and TETRAPOL carriers were in all of them, so that a load over hours can be
+worked out.
 
 A TETRA main carrier says its own frequency, which gives the radio's error.
-The DMR channels of the same radio are corrected with it, so that several
-radios agree on where a channel is.
+The DMR and TETRAPOL channels of the same radio are corrected with it, so that
+several radios agree on where a channel is.
 
 Receive only, and only what networks broadcast about themselves: no voice, no
 messages, no radio or talkgroup numbers, no decryption.
@@ -58,7 +60,8 @@ import numpy as np
 from . import streamloss
 from .units import parse_hz
 
-SYSTEMS = ("tetra", "dmr")
+SYSTEMS = ("tetra", "dmr", "tetrapol")
+CARRIERS = ("tetra", "tetrapol")  # these list carriers, with the share of each that is in use
 BLOCK_S = 2.5
 SETTLE_S = 0.1  # thrown away after tuning: old samples are still on their way
 MAX_RATE = 10e6
@@ -98,7 +101,7 @@ class Slice:
         except ValueError:
             raise WatchError(f"bad frequency in slice {text!r}") from None
         if not 30e6 <= hz <= 1e9:
-            raise WatchError(f"slice {text!r}: DMR and TETRA live between 30 MHz and 1 GHz")
+            raise WatchError(f"slice {text!r}: these networks live between 30 MHz and 1 GHz")
         return cls(systems, hz)
 
     def __str__(self) -> str:
@@ -318,6 +321,17 @@ def facts(system: str, result: dict) -> set[tuple]:
             out |= {(at, "near", n["main_carrier_hz"], n["load"]) for n in c["neighbours"]}
             out |= {(at, "granted", g["carrier_hz"]) for g in c["granted"]}
         return out
+    if system == "tetrapol":
+        for c in result["carriers"]:
+            at = round(c["frequency_hz"] / 5000)
+            out.add((at, c["kind"], c.get("network"), c.get("site"), c["scrambling_code"]))
+            out |= {(at, "near", n) for n in c.get("neighbours", ())}
+            out |= {(at, "own", number) for number, *_ in c.get("own", ())}
+            out |= {
+                (at, "granted", number, closed > 0, clear > 0)
+                for number, _, _, closed, clear in c.get("granted", ())
+            }
+        return out
     for c in result["channels"]:
         at = round(c["frequency_hz"] / 6250)
         site = tuple((c["system"] or {}).values())
@@ -348,7 +362,7 @@ class News:
         ends = self.ends.setdefault(key, [])
         ends.append(end)
         del ends[:-MAX_SILENT]
-        if system == "tetra":
+        if system in CARRIERS:
             sums = self.traffic.setdefault(key, {})
             for c in result["carriers"]:
                 if (share := c.get("traffic_share")) is not None:
@@ -358,11 +372,11 @@ class News:
 
     def told(self, where: Slice, system: str, result: dict) -> dict:
         """How many blocks the line that is printed now stands for, and when the others were:
-        [from, to] in seconds before its end. A TETRA carrier in it gets its traffic share
-        over all of them."""
+        [from, to] in seconds before its end. A TETRA or TETRAPOL carrier in it gets its
+        traffic share over all of them."""
         key = where.hz, system
         sums = self.traffic.pop(key, {})
-        for c in result["carriers"] if system == "tetra" else ():
+        for c in result["carriers"] if system in CARRIERS else ():
             if total := sums.get(round(c["frequency_hz"] / 6250)):
                 c["looks"] = {"blocks": total[1], "traffic_share": round(total[0] / total[1], 3)}
         *before, end = self.ends.pop(key, [0.0])
@@ -421,14 +435,15 @@ class RadioError:
 
 def _decoders() -> dict:
     from .inventions import dmr_monitor, tetra_monitor
+    from .tetrapol import monitor
 
-    return {"tetra": tetra_monitor, "dmr": dmr_monitor}
+    return {"tetra": tetra_monitor, "dmr": dmr_monitor, "tetrapol": monitor}
 
 
 def _emit(obj: dict) -> None:
     from .inventions._common import rounded
 
-    print(json.dumps(rounded(obj), ensure_ascii=False), flush=True)
+    print(json.dumps(rounded(obj), ensure_ascii=False, separators=(",", ":")), flush=True)
 
 
 def watch(
@@ -490,7 +505,8 @@ def _check_reach(spec, plan: list[Slice], hw: dict) -> None:
     from .inventions.live import radio_check
 
     for s in plan:
-        why = radio_check(s.systems[0], spec.kind, hw["upconverter"], hw["settings"], s.hz)
+        # Samples are all that these monitors need, so what holds for one holds for each.
+        why = radio_check("tetra", spec.kind, hw["upconverter"], hw["settings"], s.hz)
         if why:
             raise WatchError(f"slice {s}: {why}")
 
@@ -561,7 +577,7 @@ def cmd_netwatch(args) -> int:
 def add_parser(sub) -> None:
     p = sub.add_parser(
         "netwatch",
-        help="DMR and TETRA networks on several band slices with one radio",
+        help="DMR, TETRA and TETRAPOL networks on several band slices with one radio",
         description=__doc__,
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )

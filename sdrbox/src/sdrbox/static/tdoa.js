@@ -8,7 +8,7 @@
   box.innerHTML = `<h2>TDOA</h2>
     <div class="card">
       <div class="row" style="align-items:center;gap:8px;flex-wrap:wrap">
-        <span id="tdoa-state" class="small" style="flex:1"></span>
+        <span id="tdoa-state" class="small" style="flex:1 1 220px"></span>
         <button id="tdoa-check">Check nodes</button>
         <button id="tdoa-run">Locate once</button>
         <button id="tdoa-hunt" class="primary">Start hunting</button>

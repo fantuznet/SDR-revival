@@ -9,6 +9,7 @@ import os
 import pytest
 from test_dashboard import TOKEN
 from test_dashboard import server as dashboard_server  # noqa: F401
+from test_theme_phone import brightest, watch_size_loops
 
 playwright = pytest.importorskip("playwright.sync_api")
 expect = playwright.expect
@@ -75,6 +76,7 @@ def test_login_live_updates_storage_and_mobile_map(dashboard_server, browser_nam
         page = browser.new_page(viewport={"width": 375, "height": 667})
         errors = []
         page.on("pageerror", lambda error: errors.append(str(error)))
+        loops = watch_size_loops(page)
         page.add_init_script("localStorage.setItem('sdrbox.folded', '{bad')")
         try:
             page.goto(dashboard_server["url"])
@@ -94,6 +96,7 @@ def test_login_live_updates_storage_and_mobile_map(dashboard_server, browser_nam
             page.click('a[data-page="spectrum"]')
             survey = page.locator('#jump a[href="#p-antenna-survey"]')
             survey.click()
+            page.click("#sv-wizard > summary")  # on a phone the questions wait to be opened
             page.click("#sv-tiles")
             expect(page.locator("#rm-terrain-tools summary")).to_be_focused()
             expect(page.locator("#rm-terrain-area")).to_have_value("50k")
@@ -113,7 +116,20 @@ def test_login_live_updates_storage_and_mobile_map(dashboard_server, browser_nam
             expect(page.locator("#map")).to_be_visible()
             expect(page.locator("#zin")).to_have_attribute("aria-label", "Zoom in")
             assert page.locator("#mapbox").bounding_box()["height"] >= 280
-            assert errors == []
+
+            # Night: red light only, in this browser's way of mixing colours too.
+            page.locator("#theme").select_option("night")
+            for path in ("/map", "/point", "/"):
+                page.goto(dashboard_server["url"] + path)
+                expect(page.locator("#pages a[aria-current=page]")).to_be_visible()
+                page.wait_for_timeout(1000)
+                red, green, blue = brightest(browser, page.screenshot())
+                assert red > 150 and max(green, blue) <= 2, (path, red, green, blue)
+            page.locator("#stations button[data-action=edit]").first.click()
+            expect(page.locator("#edit-dlg")).to_be_visible()
+            red, green, blue = brightest(browser, page.screenshot())
+            assert red > 150 and max(green, blue) <= 2, ("dialog", red, green, blue)
+            assert errors + loops == []
         finally:
             with contextlib.suppress(Exception):
                 page.screenshot(

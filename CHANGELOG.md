@@ -198,6 +198,26 @@ cut one: [docs/releasing.md](docs/releasing.md).
   an aircraft station reads weaker messages along the phase of their carrier. It serves no Beast
   data for tar1090 and feeders. Not yet measured on a Raspberry Pi
   ([docs/adsb.md](docs/adsb.md#with-the-boxs-own-decoder), [#448](https://github.com/fantuznet/SDR-revival/issues/448)).
+- **A choice of colours on every page: Auto, Light, Dark and Night**, at the right of the
+  header. Night is for eyes that are used to the dark, on a hunt or a satellite pass: the page
+  gives off red light only, maps, pictures and waterfalls included. Auto follows the device, as
+  before. Street maps are now dark when the page is dark
+  ([docs/dashboard.md](docs/dashboard.md#light-dark-and-night)). Tested in browsers on a
+  computer. The check with phones outside is
+  [#450](https://github.com/fantuznet/SDR-revival/issues/450).
+- **TETRAPOL networks (Polycom, INPT) in the network watch** ([docs/tetrapol.md](docs/tetrapol.md)).
+  The box's own reader tells which cells are on the air, their channels and neighbours, how full
+  they are, and whether calls are marked as encrypted. It reads only what a cell tells every
+  radio: no speech, no messages, no numbers of radios or groups, no decryption, also where
+  something is sent in clear.
+  - The panel "Networks across radios" shows TETRAPOL beside TETRA and DMR. The band
+    `tetrapol-390` is off until somebody picks it
+  - Channel numbers get their frequency from the even grid of a network
+  - `sdrdsp tetrapol` does the same for a recording
+
+  TETRAPOL-kit reads the same made-up signal in CI. On real networks the reader read four of five
+  carriers and ran live for some minutes. Hours of listening and the planner are still to be tried
+  ([#461](https://github.com/fantuznet/SDR-revival/issues/461)).
 - **Networks across radios: which bands are worth a radio.** Beside each band stands how many
   channels were heard there in the period shown.
 
@@ -242,6 +262,10 @@ cut one: [docs/releasing.md](docs/releasing.md).
   from another box's Fleet page: a planned run, a booking, or what somebody at another computer
   started. Scripts get status 409 with the header `X-Sdrbox-Kept`, and take the radio with
   `X-Sdrbox-Radio: take` ([docs/radio-plan.md](docs/radio-plan.md#a-question-before-a-start)).
+- **The pages fit a phone.** Buttons and fields are large enough for a finger and an iPhone no
+  longer zooms into a field, wide tables turn into blocks instead of being cut off, and the
+  Point page keeps the meter, the compass rose and the large button on one screen, upright and
+  on its side ([docs/dashboard.md](docs/dashboard.md#on-a-phone)).
 - **Stations start sooner.** What sets the bias tee and the gain before a station starts no
   longer loads all of sdrbox: 0.13 s instead of 0.6 s on a server, more on a small computer.
   On Windows, where both wait until the station ends, that is also 45 MB less memory for each
@@ -390,7 +414,7 @@ cut one: [docs/releasing.md](docs/releasing.md).
   sets `ppm:` back to 0 whenever it is tuned, so a real stick that is 67 ppm off heard every
   slice 28 kHz beside its place. The watch also learns such a large error by itself now, from
   two TETRA cells that are off by the same ppm, and the dashboard shows where a carrier really
-  is. Both were tried on that stick
+  is. The first two were tried on that stick, the last one on made-up signals
   ([#460](https://github.com/fantuznet/SDR-revival/issues/460)).
 - **`sdrdsp` in a Python environment of one's own no longer keeps all cores busy.** The math
   library of the NumPy that pip installs has a thread waiting on every core, each with its core
@@ -404,8 +428,10 @@ cut one: [docs/releasing.md](docs/releasing.md).
   `<name>.broken` ([#436](https://github.com/fantuznet/SDR-revival/issues/436)).
 - **Network watch: a slice full of TETRA cells no longer ends it.** Sixteen cells with their
   neighbours came to more than the 32 kB that the dashboard accepted as one line, so it would
-  have stopped the watch at the same slice each time. A new watch also no longer shows the last
-  look of the one before ([#463](https://github.com/fantuznet/SDR-revival/issues/463)).
+  have stopped the watch at the same slice each time. With five cells the line passed 8 kB, and
+  another box got it without its details. Such lines are shorter now, and both limits higher. A
+  new watch also no longer shows the last look of the one before
+  ([#463](https://github.com/fantuznet/SDR-revival/issues/463)).
 
 ## [0.24.0] - 2026-12-26
 
