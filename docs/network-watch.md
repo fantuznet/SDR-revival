@@ -80,7 +80,8 @@ the [frequency behind its channel number](#dmr-channel-numbers) is known.
 On the dashboard's **Decoders** page, open **Networks across radios**, tick the
 radios and the bands, and press **Start**. **Show the plan** says first what each
 radio would do. A radio that runs another job is taken over, as with every other
-Start button. It leaves the watch when you stop its job, free it or start another
+Start button. One that a planned run or a [booking](radio-plan.md) has at that moment joins the
+watch when the run is over. A radio leaves the watch when you stop its job, free it or start another
 station on it, and the others share its work. A schedule, such as a satellite pass,
 takes a radio only for its run: afterwards it is part of the watch again, unless you
 pressed **Stop** meanwhile. **Stop** ends the watch on all of them.

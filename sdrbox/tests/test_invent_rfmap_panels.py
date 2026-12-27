@@ -611,6 +611,8 @@ def _radio_manager(demo=False, location=(46.51, 7.0), busy=False, gps=None):
         log=log,
         stop_station=stop,
         start_station=start,
+        kept=lambda device: None,  # nothing is planned
+        put_back=lambda name, by: start(name),
         settings=SimpleNamespace(demo=demo, location=location, data_dir=None),
         resolved=resolved,
         device_key=lambda name: name,

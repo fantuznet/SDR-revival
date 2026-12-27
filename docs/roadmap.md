@@ -32,6 +32,7 @@ radio that is still open is in [Field tests](field-tests.md).
 | P2 · Amateur satellites | Record and decode [real passes](https://github.com/fantuznet/SDR-revival/issues/422), first the [pictures from the ISS](amateur-satellites.md#which-satellites) between 2026-12-31 and 2027-01-06. Check their [Doppler curves](amateur-satellites.md#the-doppler-shift) on [more passes and radios](https://github.com/fantuznet/SDR-revival/issues/454). |
 | P2 · Point page | Take bearings, a pattern and a satellite pass with a [real Yagi and a phone's compass](https://github.com/fantuznet/SDR-revival/issues/414) on the [Point page](pointing.md). |
 | P2 · Guide | Follow the paths of the [Guide page](guide.md) on [the real box and a phone](https://github.com/fantuznet/SDR-revival/issues/424). |
+| P2 · Sharing radios | Watch radios [change hands](radio-plan.md) between a planned run, a booking and a program of your own on [the real radios](https://github.com/fantuznet/SDR-revival/issues/451). |
 | P2 · 3D reception map | Compare the picture with [what the real antenna hears](https://github.com/fantuznet/SDR-revival/issues/274), and its land colours with [stations on the air](https://github.com/fantuznet/SDR-revival/issues/382). |
 
 ## v0.19.0 hardware reliability and precision timing

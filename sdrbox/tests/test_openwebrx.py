@@ -1791,6 +1791,7 @@ def test_sync_now_applies_a_held_change(setup):
     bridge.client.users = 1
     manager.start_station("wide")
     assert wait_for(lambda: bridge.held)
+    assert wait_for(lambda: not bridge._sync_lock.locked())  # the timer that held it is done
     assert bridge.sync()["changed"] is True
     assert len(runner.calls) == 2 and bridge.held is None
 
