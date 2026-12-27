@@ -20,6 +20,8 @@ from typing import Any
 # Launch hooks run in this order, and panels appear in it (see PANEL_ORDER).
 FEATURES: list[str] = [
     "sdrbox.openwebrx",
+    # first on the Decoders page: a one-glance summary of the digital decoders below
+    "sdrbox.decoders_overview",
     "sdrbox.store",
     "sdrbox.spectrum",
     "sdrbox.workbench",
