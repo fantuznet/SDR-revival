@@ -268,6 +268,8 @@ no styles of its own:
 | A table | a plain `<table>` with the names of the columns in its first row, as `<th>`. On a phone it turns into blocks by itself (`static/dom.js`); `class="wide"` keeps a chart in the form of a table as it is |
 | Colours | only the variables in `base.css` (`--accent`, `--ok`, `--warn`, `--fail`, `--muted`, `--line`…), also in drawings (`style="stroke:var(--line)"`). Letters on a filled button: `--on-fill` on `--fill`. Then dark and night work too |
 | A drawing on a canvas or a map | `sdrboxTheme.ink` and `.halo` for lines and words, `sdrboxTheme.tile(image)` for a street map's tile, and draw again at the window's `sdrbox-theme` event |
+| A key to a drawing | tell the marks apart by shape as well (thick and thin, filled, outlined, striped), because all colours are red at night |
+| A drawing that follows the size of its place | `sdrboxResized(work).observe(element)` (`dom.js`): the work waits for the next frame, so the browser reports no "ResizeObserver loop" |
 
 State is never told by colour alone, because at night all colours are red.
 
