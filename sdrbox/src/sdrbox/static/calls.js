@@ -244,5 +244,7 @@
       hours: Number($("hours").value), channels: $("only").value.trim()}});
     $("more").open = false;
   });
-  sdrbox.panels.push({render: () => (Date.now() - last > 15000 ? load() : null)});
+  // A job that was just started has something to say after a second or two.
+  const silent = () => state && state.running.some((r) => LIVE.includes(r.state) && !state.latest[r.station]);
+  sdrbox.panels.push({render: () => (Date.now() - last > (silent() ? 2500 : 15000) ? load() : null)});
 })();

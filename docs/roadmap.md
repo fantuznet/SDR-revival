@@ -64,12 +64,15 @@ checks that remain need field evidence.
 
 [SDR box v0.25.0](releases/v0.25.0.md) records and decodes [amateur
 satellites and the ISS](amateur-satellites.md), adds a [Point page](pointing.md)
-for an antenna turned by hand and a [Guide](guide.md) through the tools, follows
-[DMR and TETRA networks](network-watch.md) to neighbour sites and over days,
-[records clear DMR and TETRA calls](clear-traffic.md) and reads weaker
-[aircraft on Windows](windows.md#aircraft). The gain search on FM broadcast, the
-Meteor pictures and the aircraft were checked on real signals on 2026-12-26.
-Everything else new still needs the checks in the table above.
+for an antenna turned by hand and a [Guide](guide.md) through the tools, plans
+[which radio does what](radio-plan.md), draws the
+[antenna's coverage in space](reception-3d.md), follows
+[DMR, TETRA and TETRAPOL networks](network-watch.md) to neighbour sites and over days,
+[records clear DMR and TETRA calls](clear-traffic.md) and reads
+[aircraft](adsb.md#with-the-boxs-own-decoder) from weaker signals. The gain search on FM
+broadcast, the Meteor pictures, the network watch and the aircraft were checked on real
+signals on 26 and 27 December 2026. Everything else new still needs the checks in the
+table above.
 
 [SDR box v0.24.0](releases/v0.24.0.md) holds transmissions to the
 [rules of 14 countries](countries.md), shows several boxes on one
