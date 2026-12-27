@@ -105,7 +105,9 @@ def test_symbol_means_match_a_sparse_filter():
 @pytest.mark.parametrize("polarity", [1, -1])
 def test_dmr_sync_word_is_found_where_it_is(start, polarity):
     pattern = next(iter(link.SYNC.values()))
-    hz = 100 * RNG.normal(size=3000) + 150  # 150 Hz: a radio slightly off
+    # Noise of its own: with the shared one it hangs on which tests ran before in this process.
+    noise_hz = 100 * np.random.default_rng([start, polarity > 0]).normal(size=3000)
+    hz = noise_hz + 150  # a radio slightly off
     at = start + decoder.SPS * np.arange(len(pattern))
     hz[at] += polarity * 1944 * pattern
     hits = decoder._hits(hz, pattern, *decoder._symbol_means(hz, len(pattern)))
