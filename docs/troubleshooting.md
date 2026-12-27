@@ -209,8 +209,8 @@ at a place where nothing is: exactly one sample rate, 4 MHz, away from the real 
 - Use 8 MS/s or more where the program has a setting for it. The HackRF's makers advise
   the same.
 - The [network watch](network-watch.md#the-job-on-one-radio) reads a HackRF at 8 MS/s since
-  0.25.0. Before, 8 of 9 channels that it followed on one box were such ghosts. They go away
-  after a day without being heard.
+  0.25.1; in 0.25.0 it had a narrower filter only. Before, 8 of 9 channels that it followed on
+  one box were such ghosts. They go away after a day without being heard.
 - `sdrdsp rx`, `iq`, `record`, `multi`, `adsb`, `spectrum`, `calls`, `autotune`, the gadgets and the
   live experiments take care of it since 0.25.1
   ([#444](https://github.com/fantuznet/sdr-revival/issues/444)). They set the narrowest filter

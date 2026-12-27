@@ -55,7 +55,9 @@ cut one: [docs/releasing.md](docs/releasing.md).
   that it comes back at the distance the mode's frames have, from 40 ms (M17) to 420 ms (D-STAR).
   A TETRA channel, whose time slots resemble M17's short word, gets no name. Reads only the sync
   word, never voice or data, so it works the same on encrypted traffic. Needs 1.5 seconds or more.
-  In this form tried on made-up signals only. `sdrdsp invent run sync-id`.
+  It named two real DMR control channels, and a real DMR data channel while that was busy, and
+  gave two real TETRA channels no name. A DMR voice call and the other six modes were tried on
+  made-up signals only. `sdrdsp invent run sync-id`.
 - **Digital decoders overview.** A summary panel at the top of the Decoders page: for each network
   system, how many networks are known and channels are heard now, which radios are on them and when
   one was last heard, plus how many watched stations are on the air or gone quiet. It reads the same
@@ -110,6 +112,11 @@ cut one: [docs/releasing.md](docs/releasing.md).
   amplifier was broken ([#428](https://github.com/fantuznet/SDR-revival/issues/428)).
 - The gain search no longer takes music for overload on a HackRF. In 7 of 56 made-up FM bands it
   stopped 8 to 16 dB too low; it now measures five more times instead of two.
+- **The network watch keeps folded stations out of a HackRF in the box too.** 0.25.0 brought the
+  faster reading for it, but the box still told the HackRF a rate of 4 MS/s, and with a rate that is
+  told the radio runs no faster. On a real one a DMR control channel was listed a second time,
+  0.75 MHz below. The box now leaves the rate to the reader, 8 MS/s halved
+  ([#444](https://github.com/fantuznet/SDR-revival/issues/444)).
 - **The gain search measures each step by itself.** A capture still held samples from the step
   before, which a radio hands out up to 64 ms late. On a real HackRF seven searches for the same
   FM station chose anything from 24 to 92 dB. With this and the two entries beside it, fourteen

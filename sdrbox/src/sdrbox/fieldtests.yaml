@@ -529,16 +529,28 @@ tests:
     panel: p-satellites-worth-recording
     doc: amateur-satellites.md
     checks:
-      - {id: planner, line: "Planner", text: "“Satellites worth recording” lists tonight's passes with reasons."}
-      - {id: pass, line: "A pass by itself", text: "The radio goes to the satellite's frequency for a pass, and back to its station after it."}
+      - id: planner
+        line: "Planner"
+        text: "“Satellites worth recording” lists tonight's passes with reasons."
+        proven: {date: 2026-12-27, with: Airspy R2, said: "89 passes of 33 satellites with their reasons, and four AMSAT reports"}
+      - id: pass
+        line: "A pass by itself"
+        text: "The radio goes to the satellite's frequency for a pass, and back to its station after it."
+        proven: {date: 2026-12-27, with: Airspy R2, said: "a night of passes, recorded and decoded without a click, and back to the network watch after each"}
       - {id: iss, line: "ISS pictures, 31 December", text: "A picture of the ISS on 437.550 MHz, 31 December 2026 to 6 January 2027."}
       - {id: rs40s, line: "RS40S (UmKA-1)", text: "A picture of RS40S on 437.625 MHz."}
       - {id: packets, line: "LASARsat", text: "Packets at 9600 baud of LASARsat or GRBBeta."}
       - {id: morse, line: "RS-44", text: "The Morse beacon of RS-44 on 435.605 MHz."}
       - {id: aprs, line: "SONATE-2", text: "APRS packets of SONATE-2 on 145.825 MHz."}
-      - {id: doppler, line: "Doppler", text: "The result says how far the signal was from its frequency: less than 3 kHz, or the radio's clock is off."}
+      - id: doppler
+        line: "Doppler"
+        text: "The result says how far the signal was from its frequency: less than 3 kHz, or the radio's clock is off."
+        proven: {date: 2026-12-27, with: Airspy R2, said: "between 0 and 0.8 kHz on every signal, with a 10 MHz GPS clock"}
       - {id: empty, line: "Empty passes", text: "A recording without a signal is deleted after 15 minutes, one with a signal stays 14 days."}
-      - {id: load, line: "Load", text: "What a decode costs the other radios, and how long it takes for a pass of 10 minutes."}
+      - id: load
+        line: "Load"
+        text: "What a decode costs the other radios, and how long it takes for a pass of 10 minutes."
+        proven: {date: 2026-12-27, with: Airspy R2, said: "16 to 35 s for a pass of 8 to 10 minutes, once 130 s; a HackRF beside it lost no samples"}
       - {id: gr, line: "With gr-satellites", text: "With gr-satellites its telemetry stands beside the packets."}
   - id: doppler
     issue: 454

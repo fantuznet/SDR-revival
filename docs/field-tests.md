@@ -76,7 +76,7 @@ receiver, TETRA and DMR).
 
 <!-- field tests: begin -->
 
-Compared with the issues on 2026-12-27: 40 of 307 points proven.
+Compared with the issues on 2026-12-27: 44 of 307 points proven.
 
 ### The computer and its radios
 
@@ -387,20 +387,20 @@ It takes an antenna for 137 MHz outdoors, SatDump.
 
 #### Amateur satellites and the ISS
 
-[Issue 422](https://github.com/fantuznet/sdr-revival/issues/422) · 0 of 11 proven · RTL-SDR, Airspy R2 / Mini, HackRF One or bladeRF x115 · [how it works](amateur-satellites.md)
+[Issue 422](https://github.com/fantuznet/sdr-revival/issues/422) · 4 of 11 proven · RTL-SDR, Airspy R2 / Mini, HackRF One or bladeRF x115 · [how it works](amateur-satellites.md)
 
 It takes an antenna for 435 to 438 MHz outdoors, with a view of the sky.
 
-- [ ] “Satellites worth recording” lists tonight's passes with reasons.
-- [ ] The radio goes to the satellite's frequency for a pass, and back to its station after it.
+- [x] “Satellites worth recording” lists tonight's passes with reasons. *2026-12-27, Airspy R2: 89 passes of 33 satellites with their reasons, and four AMSAT reports*
+- [x] The radio goes to the satellite's frequency for a pass, and back to its station after it. *2026-12-27, Airspy R2: a night of passes, recorded and decoded without a click, and back to the network watch after each*
 - [ ] A picture of the ISS on 437.550 MHz, 31 December 2026 to 6 January 2027.
 - [ ] A picture of RS40S on 437.625 MHz.
 - [ ] Packets at 9600 baud of LASARsat or GRBBeta.
 - [ ] The Morse beacon of RS-44 on 435.605 MHz.
 - [ ] APRS packets of SONATE-2 on 145.825 MHz.
-- [ ] The result says how far the signal was from its frequency: less than 3 kHz, or the radio's clock is off.
+- [x] The result says how far the signal was from its frequency: less than 3 kHz, or the radio's clock is off. *2026-12-27, Airspy R2: between 0 and 0.8 kHz on every signal, with a 10 MHz GPS clock*
 - [ ] A recording without a signal is deleted after 15 minutes, one with a signal stays 14 days.
-- [ ] What a decode costs the other radios, and how long it takes for a pass of 10 minutes.
+- [x] What a decode costs the other radios, and how long it takes for a pass of 10 minutes. *2026-12-27, Airspy R2: 16 to 35 s for a pass of 8 to 10 minutes, once 130 s; a HackRF beside it lost no samples*
 - [ ] With gr-satellites its telemetry stands beside the packets.
 
 #### What the Doppler shift of a pass tells

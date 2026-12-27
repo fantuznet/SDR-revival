@@ -180,7 +180,7 @@ class Radio:
     name: str
     ranges: tuple[tuple[float, float], ...]
     rate: float
-    set_rate: bool = True  # False: the radio picks it (an Airspy R2 and a Mini differ)
+    set_rate: bool = True  # False: sdrdsp picks it (Airspy, HackRF)
 
     @property
     def width(self) -> float:
