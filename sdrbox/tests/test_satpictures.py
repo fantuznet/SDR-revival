@@ -324,7 +324,7 @@ def test_a_stopped_service_decodes_again_later(box):
     assert box.decoder.decode(note)["state"] == "waiting"
 
 
-def test_the_scheduler_hands_over_a_finished_pass(box):
+def test_the_scheduler_hands_over_a_finished_pass(box, tmp_path):
     """From the end of a run to the pictures, over the manager's own event."""
     heard = {}
     schedule = SimpleNamespace(
@@ -370,6 +370,18 @@ def test_the_scheduler_hands_over_a_finished_pass(box):
         box.decoder.recording(one).unlink()
         assert "gone" in web.post(f"/api/satpictures/{one['id']}/decode").json()["detail"]
         assert web.post("/api/satpictures/20260101T000000Z_x/decode").status_code == 404
+        # A link in the folder of the passes leads nowhere: nothing is written behind it.
+        outside = tmp_path / "20260102T000000Z_away"
+        outside.mkdir()
+        kept = json.dumps({**one, "id": outside.name, "state": "failed"})
+        (outside / "pass.json").write_text(kept, encoding="utf-8")
+        recording(box.data)
+        try:
+            (box.decoder.root / outside.name).symlink_to(outside, target_is_directory=True)
+        except OSError:
+            return  # Windows without the right to make links
+        assert web.post(f"/api/satpictures/{outside.name}/decode").status_code == 404
+        assert (outside / "pass.json").read_text(encoding="utf-8") == kept
 
 
 def test_command_line(box, monkeypatch, capsys):

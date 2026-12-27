@@ -332,7 +332,9 @@ class Decoder:
         return self.root / rid
 
     def note(self, rid: str) -> dict | None:
-        return _read(self.folder(rid) / "pass.json")
+        self.folder(rid)  # an error if no pass can have this name
+        name = self._there(rid)
+        return _read(self.root / name / "pass.json") if name else None
 
     def _names(self) -> list[str]:
         try:
@@ -351,9 +353,12 @@ class Decoder:
                     break
         return out
 
-    def _name(self, rid: str) -> str:
+    def _there(self, rid: str) -> str | None:
         # Of the names that are there, not the one that was asked for.
-        name = next((n for n in self._names() if n == rid), None)
+        return next((n for n in self._names() if n == rid), None)
+
+    def _name(self, rid: str) -> str:
+        name = self._there(rid)
         if name is None:
             raise PictureError("no such pass")
         return name
@@ -830,8 +835,9 @@ def make_extension(args, config, manager):
                 if note.get("kind") != "signals" and self.decoder.program() is None:
                     raise HTTPException(409, INSTALL)
                 note["state"] = WAITING
-                _write(self.decoder.folder(rid), note)
-                self.worker.put("decode", rid)
+                # The note's own name: that of the folder it was read from.
+                _write(self.decoder.folder(note["id"]), note)
+                self.worker.put("decode", note["id"])
                 self.worker.changed += 1
                 return {"ok": True}
 
