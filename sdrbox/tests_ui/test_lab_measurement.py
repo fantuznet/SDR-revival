@@ -85,7 +85,7 @@ def test_the_recordings_are_asked_for_once_at_a_time(server):  # noqa: F811
     """The box refuses a second look through the recordings beside the first."""
     asked = []
     with browser_page(server, allowed=("status of 429",)) as pg:
-        pg.route("**/api/captures", asked.append)  # no answer for now
+        pg.route("**/api/captures", lambda route: asked.append(route))  # no answer for now
         log_in(pg)
         go(pg, "lab")
         # The box's status is on the page, which was the second to ask.
