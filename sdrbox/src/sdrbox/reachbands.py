@@ -49,6 +49,8 @@ CLEAR_DEG = 2.0  # a satellite counts from so far above the skyline
 NEAR = 0.6  # of the usual reach: an aircraft in sight this near should be heard
 SAME_DB = 1.5  # a change of the level below this is none
 SPREAD_DB = 6.0  # between the senders of one band: a change of direction, not of strength alone
+OVERHEAD = ("gps", "sat")  # heard over a wall that hides everything low
+HIGHER = 2.0  # times the frequency: a wall may stop this band and let the other pass
 STEADY = 4  # senders heard before and after a change, to say something
 LIMIT_DB = -6.0  # a direction this much below the rest is weak
 QUIET_S = 1800.0  # of listening before a source counts as silent
@@ -153,6 +155,9 @@ OF_EXPERIMENT = {"fm-stations": "fm", "dmr": "dmr", "tetra": "tetra", "tetrapol"
                  "radiosonde": "sonde", "wspr": "wspr"}  # fmt: skip
 JUDGED = {"aircraft": 30, "gps": 6, "sat": 12, "fm": 2, "dmr": 2, "tetra": 2, "digi": 2,
           "base": 2}  # due in one direction, to say that it is weak  # fmt: skip
+# The minutes of one aircraft, the snapshots of one satellite and the steps of one pass are
+# heard or missed together: so many of them count as one for the chance.
+TOGETHER = {"aircraft": 10.0, "gps": coverage.SKY_TOGETHER, "sat": 10.0}
 
 
 def band_of(hz: float) -> Band | None:
@@ -223,6 +228,7 @@ class Tally:
         self.ways = [{"n": 0, "due": 0, "heard": 0, "km": None, "db": None, "limit": None}
                      for _ in range(WAYS)]  # fmt: skip
         self.rise = [[0, 0] for _ in RISE[1:]]  # heard, due
+        self._grid = [[[0, 0] for _ in RISE[1:]] for _ in range(WAYS)]  # the same by direction
         self._off: list[list[float]] = [[] for _ in range(WAYS)]
 
     def seen(self, n: int, ts: float | None, km: float | None = None) -> None:
@@ -245,8 +251,8 @@ class Tally:
         w["heard"] += heard
         self.due += due
         self.heard += heard
-        if deg is not None:
-            r = self.rise[rise_of(deg)]
+        own = self._grid[way_of(az)]
+        for r in (own[0],) if deg is None else (own[rise_of(deg)], self.rise[rise_of(deg)]):
             r[0] += heard
             r[1] += due
 
@@ -259,7 +265,7 @@ class Tally:
             if len(off) >= 2:
                 w["db"] = round(statistics.median(off), 1)
             w["km"] = None if w["km"] is None else round(w["km"], 1)
-        weak, fine = weak_ways(self.source, self.ways)
+        weak, fine = weak_ways(self.source, self.ways, self._grid)
         level = _middle(self.levels)
         s = SOURCES[self.source]
         return {
@@ -286,19 +292,23 @@ def _middle(pairs: list[tuple[float, float]]) -> float | None:
     return None
 
 
-def weak_ways(source: str, ways: list[dict]) -> tuple[list[int], list[int]]:
+def weak_ways(source: str, ways: list[dict],
+              grid: list[list[list[int]]] | None = None) -> tuple[list[int], list[int]]:  # fmt: skip
     """(directions in which this source does clearly worse than elsewhere, those in which it
     does as well as usual). What lies between, and what the land hides, is neither."""
     enough = JUDGED.get(source)
     if enough is None:
         return [], []
-    share = {i: w["heard"] / w["due"] for i, w in enumerate(ways) if w["due"] >= enough}
+    fair = coverage.fair_shares(grid or [[[w["heard"], w["due"]]] for w in ways], enough,
+                       TOGETHER.get(source, 1.0))  # fmt: skip
+    share = {i: s for i, (s, _) in fair.items()}
     usual = statistics.median(share.values()) if len(share) >= 4 else None
     weak, fine = [], []
     for i, w in enumerate(ways):
         if w["limit"] == "terrain":
             continue
-        worse = usual is not None and i in share and share[i] <= min(usual - 0.25, 0.67 * usual)
+        worse = (usual is not None and i in share and share[i] <= min(usual - 0.25, 0.67 * usual)
+                 and fair[i][1] >= coverage.SURE)  # fmt: skip
         if worse or w["limit"] == "blocked" or (w["db"] is not None and w["db"] <= LIMIT_DB):
             weak.append(i)
         elif (share[i] >= usual - 0.1 if usual is not None and i in share
@@ -997,7 +1007,7 @@ def findings(rows: list[dict]) -> list[dict]:
         able[r["band"]] = r["short"]
         for w in s["weak"]:
             weak[w][r["band"]] = r["short"]
-        for w in s["fine"]:
+        for w in s["fine"] if s["id"] not in OVERHEAD else ():
             fine[w][r["band"]] = r["short"]
     several: dict[tuple[str, ...], list[int]] = {}
     alone: dict[str, list[int]] = {}
@@ -1017,9 +1027,13 @@ def findings(rows: list[dict]) -> list[dict]:
         others = {b: n for w in ways for b, n in fine[w].items() if b != band}
         text = f"{span_words(ways)}, {BY_ID[band].short} is weaker than elsewhere"
         if others:
-            text += (f", and {_list(others.values())} {'is' if len(others) == 1 else 'are'} not. "
-                     "So it is rather that antenna, its place or its cable than what stands "
-                     "around the house.")  # fmt: skip
+            text += f", and {_list(others.values())} {'is' if len(others) == 1 else 'are'} not. "
+            if BY_ID[band].low > HIGHER * max(BY_ID[b].high for b in others):
+                text += ("A wall, a roof or trees stop high frequencies before low ones, so it "
+                         "can be those as well as the antenna, its place or its cable.")  # fmt: skip
+            else:
+                text += ("So the antenna on that band, its place or its cable is a more likely "
+                         "cause than a wall.")  # fmt: skip
         else:
             text += ". No other band can tell for that side yet, so the cause stays open."
         out.append({"kind": "alone", "ways": ways, "bands": [band], "text": text})
@@ -1054,7 +1068,7 @@ def findings(rows: list[dict]) -> list[dict]:
         if len(long) > 1:
             out.append({"kind": "gain", "ways": [], "bands": [r["band"]], "text":
                         f"{r['short']} on {r['device']} ran with {len(long)} gains in this time "
-                        f"({_list(g['gain'] for g in long)}): the levels of both are mixed here. "
+                        f"({_list(g['gain'] for g in long)}): their levels are mixed here. "
                         "Start a new antenna setup when you change the gain, and they stay "
                         "apart."})  # fmt: skip
     return out

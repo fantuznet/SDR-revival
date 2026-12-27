@@ -825,6 +825,39 @@ def layer(result: dict) -> dict:
 SKY_STEP = 30  # satellites are few: 12 sectors of the sky, not 36
 SKY_MIN_EL = 5.0
 SKY_LOW_EL = 30.0  # "low in the sky": where buildings and roofs hide satellites
+SKY_HEIGHTS = (10.0, 15.0, 30.0, 45.0)  # satellites between two of these compare
+SKY_TOGETHER = 3.0  # snapshots of one satellite are heard or missed together
+SURE = 2.0  # standard deviations below what is expected, to call a direction weak
+
+
+def fair_shares(grid: list[list[list[int]]], enough: int,
+                together: float = 1.0) -> dict[int, tuple[float, float]]:  # fmt: skip
+    """{direction: (share heard as if everywhere the same had flown, how far below the
+    expected one it is in standard deviations)}, from [heard, due] by direction and height.
+
+    Every antenna hears low satellites worse, and at 46 degrees north there are only low ones
+    in the north. So each direction is measured by what the others hear at the same height.
+    One that has nothing to be compared with is left out."""
+    all_due = sum(d for row in grid for _, d in row)
+    if not all_due:
+        return {}
+    overall = sum(h for row in grid for h, _ in row) / all_due
+    whole = [[sum(row[b][k] for row in grid) for k in (0, 1)] for b in range(len(grid[0]))]
+    out = {}
+    for i, row in enumerate(grid):
+        got = due = 0
+        expected = spread = 0.0
+        for (heard, here), (h, d) in zip(row, whole, strict=True):
+            others = d - here
+            if not here or others < enough:
+                continue
+            p = (h - heard) / others
+            got, due, expected = got + heard, due + here, expected + here * p
+            spread += here * p * (1 - p) * (1 + here / others)
+        if due >= enough and expected > 0:
+            below = (expected - got) / math.sqrt(max(spread * together, 1e-9))
+            out[i] = (overall * got / expected, below)
+    return out
 
 
 def sky_view(device: str, snapshots: list[dict], ant: dict, step: int = SKY_STEP) -> dict:
@@ -836,6 +869,7 @@ def sky_view(device: str, snapshots: list[dict], ant: dict, step: int = SKY_STEP
     going unheard is a blocked view (building, roof, window frame)."""
     n = 360 // step
     sec = [{"up": 0, "heard": 0, "low_up": 0, "low_heard": 0, "lowest": None} for _ in range(n)]
+    grid = [[[0, 0] for _ in range(len(SKY_HEIGHTS) + 1)] for _ in range(n)]
     points, used = [], 0
     for snap in snapshots:
         sky = snap.get("sky") or []
@@ -850,6 +884,9 @@ def sky_view(device: str, snapshots: list[dict], ant: dict, step: int = SKY_STEP
             s = sec[sector_of(az, step)]
             s["up"] += 1
             s["heard"] += heard
+            g = grid[sector_of(az, step)][sum(el >= top for top in SKY_HEIGHTS)]
+            g[0] += heard
+            g[1] += 1
             if el < SKY_LOW_EL:
                 s["low_up"] += 1
                 s["low_heard"] += heard
@@ -857,6 +894,10 @@ def sky_view(device: str, snapshots: list[dict], ant: dict, step: int = SKY_STEP
                 s["lowest"] = round(el, 1)
             if len(points) < 600:
                 points.append({"az": round(az, 1) % 360, "el": round(el, 1), "heard": heard})
+    # In Europe the satellites in the north all stand low, where every antenna hears worse. A
+    # direction that does as well as the others at the same height is not blocked.
+    alike = fair_shares(grid, FEW, SKY_TOGETHER)
+    good = sum(s["heard"] for s in sec) >= 0.6 * sum(s["up"] for s in sec)
     sectors = []
     for i, s in enumerate(sec):
         share = s["heard"] / s["up"] if s["up"] else None
@@ -866,6 +907,8 @@ def sky_view(device: str, snapshots: list[dict], ant: dict, step: int = SKY_STEP
             status = "few"
         elif share >= 0.6:
             status = "good"
+        elif good and i in alike and alike[i][1] < SURE:
+            status = "few"  # it says nothing about that side
         elif share >= 0.25:
             status = "weak"
         else:

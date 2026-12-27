@@ -887,6 +887,27 @@ def test_sky_view_finds_the_blocked_side():
     assert all(0 <= p["az"] < 360 and p["el"] >= 5 for p in v["sky"])
 
 
+def test_sky_view_does_not_call_the_north_blocked_for_its_low_satellites():
+    """In the north of Europe's sky GPS satellites stand low only, and every antenna hears
+    low ones worse. An antenna in the open was told of a wall there."""
+    ant = coverage.antenna({"type": "discone", "place": "outdoor-high"})
+
+    def view(north):
+        snaps = []
+        for k in range(60):
+            sats = [(az, 8, k % 5 < 2) for az in range(45, 330, 30)]  # 40 % of the low ones
+            sats += [(az, 50, True) for az in range(45, 330, 30)]
+            sats += [(az, 8, north(k)) for az in (15, 345)]
+            snaps.append(_snap(sats))
+        return coverage.sky_view("a", snaps, ant)
+
+    v = view(lambda k: k % 5 < 2)
+    assert v["gaps"] == [] and "blocked" not in " ".join(v["advice"])
+    assert {s["status"] for s in v["sky_sectors"] if s["from_deg"] in (0, 330)} == {"few"}
+    v = view(lambda k: False)  # a wall there
+    assert [g["label"] for g in v["gaps"]] == ["330-30°"]
+
+
 def test_sky_view_open_sky_none_heard_and_no_ephemeris():
     ant = coverage.antenna(None)
     open_sky = [_snap([(az, 40, True) for az in range(0, 360, 20)]) for _ in range(3)]

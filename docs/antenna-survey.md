@@ -33,7 +33,8 @@ altitude from when it starts, including after a restart. For each radio:
 - **Listens to**: aircraft (ADS-B 1090 MHz), ships (AIS 162 MHz), APRS
   (144.800 MHz), GPS satellites (the sky view, below), whatever already runs
   on it (a station from the stations file that decodes one of those), or
-  only a noise check. Choices a radio
+  only a noise check. **Every source in turn** goes through all of them and
+  more ([below](#every-source-in-turn)). Choices a radio
   cannot do are greyed out with the reason (the same rules as its menu).
 - **take over**: a radio busy with another station is left alone unless
   this is ticked; then that station is stopped for the survey and started
@@ -56,6 +57,56 @@ and in the same mode (real or simulated). It matches radios by device name
 and the traffic types actually heard. The earlier area must be positive.
 Selecting a survey explicitly uses the same rules. Keep the listening
 window and radio settings similar when judging a change in antenna or gain.
+
+### Every source in turn
+
+An antenna is used on many bands, and how far it hears aircraft at 1090 MHz says
+nothing about 70 cm. With **Every source in turn** one radio goes round everything it can
+receive that tells something about the antenna. **9 of 10 sources** under the choice opens
+the list to tick:
+
+| Source | Part of a round | What it says |
+| --- | --- | --- |
+| Aircraft | 4 to 5 minutes | reach and gaps in every direction |
+| GPS satellites | one snapshot | which part of the sky is open |
+| DMR repeaters, TETRA cells | 90 s together | 70 cm and around 425 MHz along the ground |
+| FM transmitters | 45 s, in 15 s slices | 88 to 108 MHz along the ground |
+| APRS | 3 minutes | 2 m |
+| Ships | 90 s | 162 MHz, where there is water |
+| ACARS | 90 s | the air band |
+| Weather balloons | 45 s, in 15 s slices | 400 to 406 MHz up to 30 km high |
+| TETRAPOL cells (Polycom, INPT) | with the networks | how many cells, and how strong |
+
+With all of them a round takes about a quarter of an hour. A longer survey has more
+rounds and not longer turns, because aircraft and ships move on meanwhile. A short one gives
+each source at least the time it needs to say something and leaves out those at the end of the
+table; the result names them.
+
+- **The FM and balloon bands are wider than a radio sees at once**, so each turn takes the next
+  slices. For FM those with the most transmitters within 60 km on your
+  [registers](rf-map.md) come first.
+- **The networks** use the bands of the `netwatch:` section in the stations file, or the
+  amateur repeaters from 438.2 to 439.4 MHz for DMR and 420 to 431 MHz for TETRA
+  ([network watch](network-watch.md)).
+- **TETRAPOL is off until you tick it.** The survey keeps how many cells it heard and how
+  strong. It shows no frequency and no place, and opens nothing.
+- **Somebody else may take the radio meanwhile.** Then it stays theirs, and the turns go on when
+  it is free again. A GPS snapshot takes some seconds, and the rest of its turn goes to the
+  next source.
+- **Weather balloons** fly mostly from an hour before to an hour after 00 and 12 UTC. At
+  other times their turn usually brings nothing.
+
+While it runs, the panel says which source has its turn and how long each one had so far.
+
+The map and the verdict of such a radio use one kind of traffic only, the one with the most
+senders, which is nearly always aircraft. The rest is in **Band by band** below the map: a card
+for every band with a small compass, as in [**Every band**](reception-3d.md#every-band) of the
+3D map, only from what this survey heard. An earlier survey with turns at the same place is compared
+too: transmitters, repeaters and cells that both heard are steady senders, so their
+level shows what another antenna or cable changed.
+
+So far this ran on made-up radios only
+([#520](https://github.com/fantuznet/SDR-revival/issues/520)).
 
 ### Bands for the noise check
 
@@ -117,6 +168,10 @@ roof, a window frame, a hill); low satellites unheard all round mean the
 antenna sees only a narrow patch of sky. The panel draws a sky plot: centre
 straight up, edge the horizon, filled dots heard, hollow dots not heard.
 
+In Europe hardly any GPS satellite stands in the north except very low ones, and every antenna
+hears low ones worse. So a direction counts as blocked only when it does worse than the others at
+the same height above the horizon. Otherwise it is grey: the satellites say nothing about that side.
+
 The orbits come with the first position fix (GPS panel, **Fix**, needs
 GNSS-SDR); without them the survey says so. An active GPS antenna needs
 external power or a compatible [bias tee](gps.md#the-antenna). What it shows at
@@ -141,6 +196,8 @@ them.
   directions, advice.
 - **Compared with** an earlier survey: area before and now, directions
   better and worse, and what changed in the antenna answers.
+- **Band by band**: everything the radios heard for each band apart, also when they did
+  not take turns ([every source in turn](#every-source-in-turn)).
 - **Every direction**: the table behind the map.
 
 ### Reviewing and downloading a survey
@@ -234,7 +291,7 @@ collecting between surveys.
 
 ```text
 sdrbox survey list                list the surveys
-sdrbox survey show ID [--json]    one survey's result
+sdrbox survey show ID [--json]    one survey's result, with its bands
 sdrbox survey analyse --hours 6   coverage from the stored decodes of the last hours
 ```
 
@@ -246,7 +303,7 @@ last survey's antenna answers (an all-round antenna at 5 m otherwise).
 | Request | What |
 | --- | --- |
 | `GET /api/survey` | radios and what they can do, last answers, the running survey with a live preview, the list |
-| `POST /api/survey/start` | the answers (JSON as the panel sends it) |
+| `POST /api/survey/start` | the answers (JSON as the panel sends it). `"job": "all"` takes every source in turn, `"sources": ["aircraft", "fm"]` only those |
 | `POST /api/survey/finish` | stop listening now and analyse |
 | `POST /api/survey/abandon` | stop without a result |
 | `GET /api/survey/layer[?id=]` | coverage from the latest positioned traffic at this site in this mode, or the requested saved survey by ID. Returns 204 when the default view has no coverage |

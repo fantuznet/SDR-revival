@@ -76,7 +76,7 @@ receiver, TETRA and DMR).
 
 <!-- field tests: begin -->
 
-Compared with the issues on 2026-12-27: 45 of 307 points proven.
+Compared with the issues on 2026-12-27: 45 of 316 points proven.
 
 ### The computer and its radios
 
@@ -576,6 +576,22 @@ It takes some days of aircraft from the box's own antenna; a second radio, a bal
 - [ ] “Aircraft that are never heard” shows both counts after an hour of “Missed aircraft (online data)”.
 - [ ] The STL file is printed without support, and the .glb file opens in Blender.
 - [ ] On a Raspberry Pi: times, load and size of the database after a week.
+
+#### Every band, and one radio for every source in turn
+
+[Issue 520](https://github.com/fantuznet/sdr-revival/issues/520) · 0 of 9 proven · RTL-SDR, Airspy R2 / Mini, HackRF One or bladeRF x115 · [how it works](antenna-survey.md#every-source-in-turn)
+
+It takes a wideband antenna and a radio for a quarter of an hour; for some checks a second survey after a change.
+
+- [ ] “Every source in turn” for 15 minutes: every source gets its turn, and the radio is free at the end.
+- [ ] The seconds under each band agree with the plan, and a change takes a few seconds.
+- [ ] Two surveys with a known change between them: the sentence about the steady senders fits.
+- [ ] A side behind a wall is named for several bands, a side that one antenna misses for one.
+- [ ] “Every band” after a day: hours listened and gains are the real ones.
+- [ ] The share of FM transmitters and repeaters in “Every band” is believable.
+- [ ] The free part of the sky for GPS and satellites is the one that is really free.
+- [ ] Networks without a place count with a level, and 380 to 400 MHz shows no frequency.
+- [ ] Someone takes the radio during a survey: it stays theirs, and the turns go on later.
 
 #### WiFi on the RF map
 

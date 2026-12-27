@@ -382,6 +382,44 @@ def sky(az, el, heard, prn=1):
     return {"prn": prn, "azimuth": az, "elevation": el, "heard": heard}
 
 
+def test_low_satellites_do_not_make_the_north_weak():
+    """At 46 degrees north the GPS satellites in the north stand low, and every antenna
+    hears low ones worse."""
+
+    def heard_in_the_north(low_heard):
+        t = Tally("gps")
+        for way in range(WAYS):
+            az = way * 30 + 15
+            if way in (0, 11):
+                t.judge(az, 10, 40, low_heard)
+            else:
+                t.judge(az, 10, 20, 8)  # 40 % of the low ones
+                t.judge(az, 60, 40, 39)
+        return t.told()
+
+    got = heard_in_the_north(15)
+    assert got["weak"] == [] and {0, 11} <= set(got["fine"])
+    assert heard_in_the_north(0)["weak"] == [0, 11]  # a wall there
+    # Nothing at that height anywhere else: nobody can say.
+    t = Tally("gps")
+    for way in range(WAYS):
+        t.judge(way * 30 + 15, 10 if way == 0 else 60, 40, 5 if way == 0 else 39)
+    got = t.told()
+    assert got["weak"] == [] and 0 not in got["fine"] and len(got["fine"]) == 11
+
+
+def test_a_few_misses_can_be_chance():
+    """Three aircraft are 30 minutes: that all of one were missed proves nothing."""
+    t = Tally("aircraft")
+    for way in range(WAYS):
+        t.judge(way * 30 + 15, 3, 30, 12 if way == 6 else 21)
+    assert t.told()["weak"] == []
+    t = Tally("aircraft")
+    for way in range(WAYS):
+        t.judge(way * 30 + 15, 3, 600, 240 if way == 6 else 420)
+    assert t.told()["weak"] == [6]
+
+
 def test_gps_counts_what_stands_over_the_land(tmp_path):
     entry = {
         "time": SEEN, "device": "rtl",
@@ -483,10 +521,10 @@ def test_steady_senders_before_and_after():
 # ---------------------------------------------------------------- what it says together
 
 
-def judged(band, weak, fine, device="rtl", **more):
+def judged(band, weak, fine, device="rtl", source="aircraft", **more):
     b = reachbands.BY_ID[band]
     return {"band": band, "short": b.short, "device": device, "seconds": 1000, "gains": [],
-            "change": None, "sources": [{"weak": weak, "fine": fine}], **more}  # fmt: skip
+            "change": None, "sources": [{"id": source, "weak": weak, "fine": fine}], **more}  # fmt: skip
 
 
 def test_one_band_or_several_are_weak_there():
@@ -498,13 +536,21 @@ def test_one_band_or_several_are_weak_there():
     assert "Between 180° and 240° (S to WSW), FM radio and 1090 MHz are both weaker" in f["text"]
     [f] = findings([*both, judged("gps", [6, 7], rest)])
     assert "are all weaker" in f["text"]
-    [f] = findings([judged("1090", [6], rest), judged("fm", [], every), judged("gps", [], every)])
+    low = [judged("fm", [], every), judged("70cm", [], every)]
+    [f] = findings([judged("1090", [6], rest), *low])
     assert (
         f["kind"] == "alone"
-        and "1090 MHz is weaker than elsewhere, and FM radio and GPS are" in f["text"]
+        and "1090 MHz is weaker than elsewhere, and FM radio and 70 cm are" in f["text"]
     )
+    assert "stop high frequencies before low ones" in f["text"]
     [f] = findings([judged("1090", [6], rest), judged("fm", [], every)])
-    assert "FM radio is not" in f["text"]
+    assert "FM radio is not. A wall, a roof or trees stop high" in f["text"]
+    [f] = findings([judged("fm", [6], rest), judged("1090", [], every)])
+    assert "1090 MHz is not. So the antenna on that band" in f["text"]
+    # Satellites overhead are heard over any wall: they do not clear it.
+    for source, band in (("gps", "gps"), ("sat", "wx")):
+        [f] = findings([judged("1090", [6], rest), judged(band, [], every, source=source)])
+        assert "stays open" in f["text"]
     [f] = findings([judged("1090", [6], rest)])
     assert "stays open" in f["text"]
     [f] = findings([judged("1090", [], every), judged("fm", [], every)])
