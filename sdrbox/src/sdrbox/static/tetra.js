@@ -12,6 +12,8 @@
   const box = document.createElement("div");
   box.innerHTML = `<h2>TETRA networks <span class="sub">network, cell, load and encryption flags, receive only</span></h2>
     <div class="card" id="tt-card">
+      <div class="muted small">Polycom and INPT, 380 to 400 MHz, are TETRAPOL and not TETRA: tick their band in
+        <a href="/decode#p-networks-across-radios">Networks across radios</a>.</div>
       <div class="small" id="tt-notes"></div>
       <div style="display:grid;gap:8px;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));margin:6px 0 10px">
         <div class="job" style="margin:0">

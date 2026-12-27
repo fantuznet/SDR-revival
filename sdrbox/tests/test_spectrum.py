@@ -393,6 +393,12 @@ def test_sources_lists_radios_and_recordings(setup):
     assert (bands["2m"]["start"], bands["2m"]["stop"]) == (144e6, 146e6)
     assert bands["40m"]["group"] == "Shortwave" and bands["2m"]["group"] == "Amateur"
     assert all(0 < b["start"] < b["stop"] <= 6e9 and b["label"] for b in res["bands"])
+    # Somebody who looks for Polycom does not know that it is TETRAPOL.
+    polycom = next(b for b in res["bands"] if "Polycom" in b["label"])
+    assert (polycom["start"], polycom["stop"]) == (390e6, 395e6)
+    assert {"tetra-420", "dmr-uhf"} <= {
+        b["id"] for b in res["bands"] if b["group"] == polycom["group"]
+    }
 
 
 def test_the_finest_row_fits_the_line_limit():

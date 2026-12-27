@@ -364,6 +364,9 @@ The search found the same number of messages as reading every one of them. A Ras
 still to be tried ([#481](https://github.com/fantuznet/SDR-revival/issues/481)). An older sdrbox can go on with
 the file: it takes no notice of the index, and the next newer one adds what is missing.
 
+Not found by place are ACARS messages that carry the aircraft's position inside a report
+(ADS-C, [#507](https://github.com/fantuznet/SDR-revival/issues/507)), and aircraft of which only an old position is known (`lastPosition`).
+
 ## Schedules and satellite passes
 
 A `schedules:` section starts a station at set times or for every pass of

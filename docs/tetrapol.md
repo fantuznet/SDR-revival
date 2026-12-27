@@ -42,10 +42,14 @@ changes nothing here: on these networks the box checks coverage and channels onl
 
 ## Watch it
 
-On the **Decoders** page open **Networks across radios**, tick the radios and
-**TETRAPOL 390-395 MHz**, and press **Start**. The base stations send there. The radios answer
+On the **Decoders** page open **Networks across radios**, tick the radios and, under
+**Bands to search**, **TETRAPOL 390-395 MHz**, and press **Start watching**. There is no
+panel for TETRAPOL alone. The base stations send there. The radios answer
 10 MHz lower, which the box does not watch. Two radios or more are better than one: a cell
 says which channels it hands out only while a radio listens to it.
+
+To see first what an antenna gets there, choose **TETRAPOL 390-395 MHz** as the band of the live
+spectrum or in the noise check of the antenna survey (**Spectrum & RF** page). Both show levels only.
 
 By hand, without the dashboard:
 

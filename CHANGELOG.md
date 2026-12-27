@@ -80,6 +80,21 @@ cut one: [docs/releasing.md](docs/releasing.md).
   paired box hands over for the map does the same
   ([#505](https://github.com/fantuznet/SDR-revival/issues/505),
   [a busy window](docs/traffic-map.md#a-busy-window)).
+- **The gain search no longer stops at a step that is smaller than the radio's table says.** On a
+  real RTL-SDR it took one such step for compression and chose 8.7 dB in one band and 33.8 dB for
+  aircraft, where 49.6 dB had shown 42 aircraft instead of 18. A step now counts as compression only
+  if the signals do not grow on above it. Results that the old rule may have limited are measured
+  again at the next start of a station; a pinned gain stays, so tune and pin such a band again
+  ([docs/gain.md](docs/gain.md#how-the-tuner-picks-a-step),
+  [#501](https://github.com/fantuznet/SDR-revival/issues/501)).
+- The dashboard's system data name the commit of a Windows download too.
+- **Polycom, TETRA and DMR in the band menus.** The live spectrum and the noise check of the antenna
+  survey offered no band of a digital network. Both now have a group **Digital networks**, with
+  TETRAPOL (Polycom, INPT), TETRA and DMR.
+- **Polycom is easier to find.** The dashboard named it only beside one box in a list of bands.
+  The panels **Networks across radios** and **Station watch** now say "Polycom" too, and the
+  **TETRA networks** panel and the guide say where it is read
+  ([docs/tetrapol.md](docs/tetrapol.md#watch-it)).
 
 ## [0.25.1] - 2026-12-27
 
