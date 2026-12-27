@@ -376,6 +376,7 @@ def launch(path: Path, out=sys.stdout, execute=None, runner=None, calibrator=Non
     if plan.get("needs_tune"):
         say(f"tuning {radio} for {plan['band']} at {format_hz(plan['freq'])} (quick)...")
         cands = plan["candidates"]
+        rxamp.about_to_try(store, plan, cands)
         argv = tune_argv(
             settings.sdrdsp_python,
             sdrdsp_target(dev),

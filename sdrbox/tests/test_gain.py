@@ -20,7 +20,7 @@ from sdrbox.manager import Manager
 from sdrbox.supervisor import Supervisor
 
 from sdrbox import config as cfg
-from sdrbox import gain, gainmodel, gainstore
+from sdrbox import gain, gainmodel, gainstore, rxamp
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -368,6 +368,25 @@ def test_the_launcher_as_the_supervisor_starts_it(box, tmp_path):
     done = subprocess.run(_hook(m, ext, "ism"), capture_output=True, text=True, timeout=60, env=env)
     assert done.returncode == 127 and "rtl_433: command not found" in done.stderr
     assert done.stdout.startswith("gain: 33.8 dB (")
+
+
+def test_the_tx_guard_knows_when_the_launcher_tries_the_amplifier(box):
+    """#431: the guard asks the gain store, and the tuner runs before the setting is known."""
+    m, ext = box
+    seen = []
+    best = {"setting": {"stages": {"AMP": 0, "LNA": 24, "VGA": 20}}, "label": "LNA 24"}
+
+    def tuner(argv, **kw):
+        seen.append(rxamp.listening(m, [m.config.stations["aprs"]]))
+        return _runner({**RESULT, "best": best})(argv, **kw)
+
+    for allowed in (False, True):
+        ext.store.set_policy({"hackrf_rx_amp": allowed}, None)
+        gainstore.forget(ext.store, "hackrf:0000457863c82f3a2b4f")
+        plan = Path(_hook(m, ext, "aprs")[5])
+        gain.launch(plan, io.StringIO(), execute=lambda *_: 0, runner=tuner)
+    assert seen == [{}, {"aprs": rxamp.WHY}]
+    assert rxamp.listening(m, [m.config.stations["aprs"]]) == {}  # the best one is without
 
 
 def test_tuning_failure_falls_back_to_the_programs_default(box):

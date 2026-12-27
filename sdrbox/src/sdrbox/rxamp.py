@@ -68,6 +68,20 @@ def switched_on(st: Station, store: dict, profiles: Iterable[Any] = ()) -> bool:
     return st.run == "sdrdsp" and has_amp(st.gain)
 
 
+def about_to_try(store: Any, plan: dict, candidates: Iterable[dict]) -> None:
+    """The launcher tunes a station's radio just before it starts. With the amplifier among
+    the settings to try, the TX guard has to know now, not when the best one is found."""
+    if any(has_amp(cand.get("elements")) for cand in candidates):
+        with store.edit() as data:
+            data["applied"][plan["station"]["name"]] = {
+                **{key: plan[key] for key in ("radio", "driver", "band", "band_key")},
+                "setting": {"stages": {"AMP": 14}},
+                "label": None,
+                "source": "tuning",
+                "since": time.time(),
+            }
+
+
 # -- the check -----------------------------------------------------------------------
 
 CHECK_S = 60.0  # at most; about 5 s where FM radio is strong
