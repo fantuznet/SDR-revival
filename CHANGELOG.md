@@ -58,7 +58,12 @@ cut one: [docs/releasing.md](docs/releasing.md).
     those who may use one. Without it calls are recorded and measured all the same
   - a **Clear calls** panel on the Decoders page records, plays and deletes calls, and switches
     test mode on. Test mode, and playing calls from outside the amateur bands, need a dashboard
-    with a login. `command: calls` in the stations file does the same after every start
+    with a login, or one that only its own computer reaches. `command: calls` in the stations
+    file does the same after every start
+  - `sdrdsp calls switch on` and `test start` ask for the name, the reason and the channels, say
+    which file they wrote, and whether the dashboard on this computer reads it. The panel shows
+    the whole command, on Windows the one for its command prompt
+  - on Windows calls are recorded and measured but not heard: there is no voice decoder for it yet
 
   Tested on made-up signals and on one public recording of a real repeater, where dsd-fme finds
   the same frames. The check with the box's own radios is

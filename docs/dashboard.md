@@ -689,8 +689,11 @@ The **Clear calls** panel (Decoders page) records DMR and TETRA calls that are n
 on up to 16 channels of one radio (a TETRA carrier counts as two), and lists them with
 their share of wrong bits. Clear text messages are listed below them. **Play** needs a voice decoder for each system, which you
 build on the box yourself. Channels outside the amateur bands need **test mode**, for at
-most 24 hours, or the permanent switch, which only the administrator can turn on the
-box. Both name who answers for it and why. Encrypted calls and messages are never kept. What the law
+most 24 hours, or the permanent switch, which is turned on by a command on the box: the panel
+shows it whole. Both name who answers for it and why. Test mode, playing and reading what
+came from outside the amateur bands need a [login](#login-token), or a dashboard that only its
+own computer reaches. On Windows calls are recorded and measured but not heard, for there is
+no voice decoder for it yet. Encrypted calls and messages are never kept. What the law
 says, the settings, the files and the API: [clear-traffic.md](clear-traffic.md).
 
 ## Satellites worth recording panel

@@ -85,7 +85,7 @@ def test_the_whole_command_stands_in_the_panel(page, server):  # noqa: F811
     go(page, "decode")
     show(page, "#calls-card")
     switch = page.locator("#calls-switch")
-    expect(switch).to_contain_text("open a terminal on the box and type")
+    expect(switch).to_contain_text("open a terminal on the box and type this")
     expect(switch.locator("code")).to_have_text(
         re.compile(r"^sudo sdrdsp calls switch on --who \S.* --reason \S")
     )
@@ -118,11 +118,10 @@ def test_the_panel_on_windows_that_others_reach(page, server):  # noqa: F811
     log_in(page)
     go(page, "decode")
     show(page, "#calls-card")
-    expect(page.locator("#calls-switch")).to_contain_text(
-        "Start menu and type: sdrdsp calls switch on --who"
-    )
+    expect(page.locator("#calls-switch")).to_contain_text("Start menu and type this")
+    expect(page.locator("#calls-switch code")).to_have_text("sdrdsp calls switch on --who")
     expect(page.locator("#calls-silent")).to_contain_text("no voice decoder for Windows")
     expect(page.locator("#calls-sound")).to_be_empty()
     page.click("#calls-more summary")
     expect(page.locator("#calls-test")).to_be_disabled()
-    expect(page.locator("#calls-by-hand")).to_contain_text("type: sdrdsp calls test start --who")
+    expect(page.locator("#calls-by-hand")).to_contain_text("sdrdsp calls test start --who")

@@ -121,6 +121,7 @@ next to the launchers with the zip.
 | --- | --- |
 | `/etc/sdrbox/stations.yaml` | `etc\sdrbox\stations.yaml` |
 | `/etc/sdrbox/token` | `etc\sdrbox\token` |
+| `/etc/sdrdsp/clear-traffic.toml` | `etc\sdrdsp\clear-traffic.toml`, the permanent switch for [clear calls](clear-traffic.md#on-windows) |
 | `/var/lib/sdrbox/messages.db` | `var\lib\sdrbox\messages.db` |
 | `/var/log/sdr-box/health.log` | `var\log\sdr-box\health.log` |
 | `/srv/sdr` (recordings) | `srv\sdr` |
@@ -169,6 +170,7 @@ The ship and APRS stations ran only briefly. An Airspy, a HackRF and a bladeRF h
 | Aircraft (ADS-B) | yes, on every radio | sdrdsp decodes them instead of readsb and serves no Beast port, so nothing feeds other maps or sites ([how](#aircraft)) |
 | Recorder stations (`run: recorder`) | yes | `sdrdsp record` instead of `record-iq.sh`: the same kind of file, in `srv\sdr\recordings\<station>`; one that a schedule started is in `recordings\<schedule>` |
 | [Amateur satellites and the ISS](amateur-satellites.md) | yes | recorded, decoded and planned as on Linux; gr-satellites is not in the bundle |
+| [Clear DMR and TETRA calls](clear-traffic.md#on-windows), text messages | without sound | calls are recorded and their quality is measured. There is no voice decoder for Windows yet |
 | TX page and `sdrdsp tx-test` | yes | same allowlist, guard and audit log |
 | [Edge IQ](edge-iq.md), [station cgroups](station-limits.md), [private backup socket](security.md#dashboard-backups) | no | These services use Linux facilities |
 | OpenWebRX+ | no | Linux and Docker; Docker Desktop cannot pass USB radios through reliably |

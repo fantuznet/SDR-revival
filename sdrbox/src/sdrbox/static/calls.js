@@ -113,7 +113,7 @@
     $("open").replaceChildren(...notes);
     const t = state.terminal;
     $("switch").replaceChildren(...(open?.permanent ? [`To turn the permanent switch off, ${t.open} and type: `, el("code", t.switch_off)]
-      : [`To open channels permanently, ${t.open} and type: `, el("code", t.switch_on), " Without the options it asks for them."]));
+      : [`To open channels permanently, ${t.open} and type this (without its options it asks for them): `, el("code", t.switch_on)]));
   }
 
   function job(r) {
@@ -211,8 +211,8 @@
     $("test").disabled = $("who").disabled = $("reason").disabled = $("only").disabled = $("hours").disabled = !res.private;
     $("test").title = res.private ? "" : "Needs a dashboard with a login";
     $("by-hand").hidden = res.private;
-    $("by-hand").replaceChildren(`This dashboard has no login. To start test mode without one, ${res.terminal.open} and type: `, el("code", res.terminal.test),
-      " Without the options it asks for them.");
+    $("by-hand").replaceChildren(`This dashboard has no login. To start test mode without one, ${res.terminal.open} and type this (without its options it asks for them): `,
+      el("code", res.terminal.test));
     $("silent").hidden = !res.voice_none || !missing.length;
     $("count").textContent = res.total ? `${res.total} calls and texts${res.total > res.calls.length ? `, the newest ${res.calls.length} shown` : ""} · ${(res.bytes / 1e6).toFixed(1)} MB` : "";
     const speech = res.calls.some((c) => c.kind !== "text");

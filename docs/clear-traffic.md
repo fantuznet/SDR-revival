@@ -68,22 +68,34 @@ is kept once, for radios repeat a message that nobody confirms.
 2. **Test mode**: for at most 24 hours, to check that decoding is right while a station is
    being set up. It ends by itself, and what it kept outside the amateur bands is deleted
    after 3 days.
-3. **The permanent switch**: a file that only the administrator of the box can write. It is
-   off unless somebody makes it.
+3. **The permanent switch**: a file that only the administrator of the box can write (on
+   Windows the owner of the data folder, [see below](#on-windows)). It is off unless somebody
+   makes it.
 
 The permission is checked when recording starts and again for every call. When test mode
 ends, or the switch is taken away, nothing more is kept.
 
+On the box, both ask for what they need when you type them without options:
+
 ```bash
-# on the box; test mode is also in the dashboard panel
+sudo -u sdr sdrdsp calls test start      # who answers for it, why, which channels
+sudo sdrdsp calls switch on              # the same, then "yes"
+```
+
+Or give everything at once, as a script has to. Test mode is also in the dashboard panel:
+
+```bash
 sudo -u sdr sdrdsp calls test start --hours 2 --who HB9XYZ --reason "our new repeater" --freq 451.2125M
 sudo -u sdr sdrdsp calls test stop
 sudo sdrdsp calls switch on --who "HB9XYZ, radio officer" --reason "network of our own club" --freq 451.2125M
 sudo sdrdsp calls switch off
 ```
 
-`switch on` shows what the law says and asks before it writes
-`/etc/sdrdsp/clear-traffic.toml`. The file can also be written by hand:
+`switch on` shows what the law says, then what it is about to open, and writes the file only
+after a "yes" (`--yes` answers in a script). It ends with the full path of the file. When a
+dashboard runs on the same computer it also says whether that one reads this file. Without
+`--freq` every channel is open. On Linux the file is `/etc/sdrdsp/clear-traffic.toml`. It can
+also be written by hand:
 
 ```toml
 enabled = true
@@ -95,6 +107,28 @@ keep_days = 30                       # 1 to 365
 
 A name and a reason are required and are written into every recording. A file with a
 mistake in it opens nothing, and `sdrdsp calls allowed` says what is wrong.
+
+### On Windows
+
+There is no `sudo`. Open **SDR box command prompt** in the Start menu, or start `sdr-shell.cmd`
+in the folder of the portable copy, and type:
+
+```bat
+sdrdsp calls switch on
+```
+
+| Copy | The switch is in |
+| --- | --- |
+| Setup program | `%LOCALAPPDATA%\sdrbox\etc\sdrdsp\clear-traffic.toml` |
+| Portable zip | `data\etc\sdrdsp\clear-traffic.toml` beside `sdrdsp.cmd` |
+
+- Each copy has settings of its own. A switch set in one does nothing in the dashboard of
+  another, so type the command in the copy whose dashboard you use. It says so when they differ.
+- The file lies in your own data folder, so everybody who can write there can set the switch,
+  not only an administrator of the computer. Another place can be named in the environment
+  variable `SDRDSP_CLEAR_TRAFFIC`.
+- **There is no voice decoder for Windows yet.** Calls are recorded and their quality is
+  measured, but they cannot be heard there. Text messages can be read.
 
 ## Recording
 
@@ -126,7 +160,11 @@ and **Play** makes the sound when it is first asked for. **Text messages** are l
 the calls, and a line per channel says how many data messages were not opened.
 
 Test mode, playing calls from outside the amateur bands, and reading texts from there need a
-dashboard with a [login](dashboard.md#login-token). The permanent switch is shown and cannot be changed there.
+private dashboard. That is one with a [login](dashboard.md#login-token), or one that only its
+own computer can reach: started with `--host 127.0.0.1`, as on Windows, and without
+`--trusted-host`, the option for a proxy that passes other computers on to it. Everybody who
+uses that computer counts as you. The permanent switch is shown and cannot be changed there,
+and the panel shows the whole command for it.
 
 A station in the stations file does the same as **Record**, also after a restart of the box:
 
@@ -136,7 +174,7 @@ calls-repeater: {device: nesdr, run: sdrdsp, command: calls, channels: [438.5125
 
 | API | |
 | --- | --- |
-| `GET /api/calls` | what is open, the radios, what records now, and the newest calls and texts (`"kind": "text"`). A text from outside the amateur bands is `null` on a dashboard without a login |
+| `GET /api/calls` | what is open, the radios, what records now, and the newest calls and texts (`"kind": "text"`). `private` says whether this dashboard may do what needs a private one. A text from outside the amateur bands is `null` on any other |
 | `POST /api/calls/start` with `{"device": "nesdr", "channels": "438.5125M, tetra:438.9M"}` | record |
 | `POST /api/calls/test` with `{"who": "...", "reason": "...", "hours": 2, "channels": "451.2125M"}` | start test mode |
 | `POST /api/calls/test/stop` | end it |
@@ -191,7 +229,8 @@ sudo scripts/13-voice-codecs.sh remove   # both
 ```
 
 On a box installed from packages or from an image the script is
-`/usr/lib/sdr-box/scripts/13-voice-codecs.sh`. There is none for Windows.
+`/usr/lib/sdr-box/scripts/13-voice-codecs.sh`. It does not run on Windows, and there is no
+other voice decoder for Windows yet.
 
 For DMR it builds [mbelib](https://github.com/szechyjs/mbelib) from one fixed commit, for TETRA
 the speech decoder of EN 300 395-2 from ETSI's file, whose checksum it compares. On a box
