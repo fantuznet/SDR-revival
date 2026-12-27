@@ -20,8 +20,8 @@ cut one: [docs/releasing.md](docs/releasing.md).
   of the newest ones everywhere ([README](sdrbox/README.md#search-by-place),
   [docs/traffic-map.md](docs/traffic-map.md#a-busy-window), [#479](https://github.com/fantuznet/SDR-revival/issues/479)):
   - an index of the places is made beside the decoders, also for the messages that are there
-    already. A log of 1,000,000 messages (890 MB) took 4 minutes on a PC and grew by 9 %.
-    Nothing is lost when the box stops in between
+    already. A log of 1,000,000 messages (890 MB) needs about 5 minutes on a server
+    processor and grows by 9 %. Nothing is lost when the box stops in between
   - in that log, a search within 5 km takes 0.04 s and one within 300 km 0.25 s
 
   Tried on made-up logs only, not yet on a Raspberry Pi: [#481](https://github.com/fantuznet/SDR-revival/issues/481).

@@ -345,7 +345,7 @@ Measured with 1,000,000 made-up messages (890 MB) on a server processor:
 
 | | |
 | --- | --- |
-| Making the index | 4 minutes beside a decoder that stored 50 messages a second; about 13 on a fifth of one core |
+| Making the index, beside a decoder that stored 50 messages a second | 53 s of work, so about 5 minutes at one second in six; about 13 minutes on a fifth of one core |
 | The longest a decoder waited meanwhile | 0.05 s, or 0.17 s on a fifth of one core |
 | Within 5, 50 and 300 km, over the whole log | 0.04, 0.13 and 0.25 s |
 
