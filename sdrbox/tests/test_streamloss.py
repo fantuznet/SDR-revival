@@ -208,24 +208,30 @@ def test_a_lossy_radio_from_the_driver_to_the_status(lossy):
     ext.close(feed, viewer)
 
 
-def fake_feed(box, rows):
-    """A feed whose child prints these rows."""
+def fake_feed(box, rows, after=None):
+    """A feed whose child prints these rows, once the file `after` is there."""
     lines = [{"type": "start", "frequency": 1e8, "sample_rate": 2.4e6, "bins": 4, "fps": 10}]
     lines += [{"type": "row", "min_db": -90, "max_db": -20, "data": "AAAA", **r} for r in rows]
     text = "\n".join(map(json.dumps, lines))
     ext = sp.SpectrumExtension(box[0], linger=0.2, simulate=False)
-    ext._base = lambda: [PY, "-c", f"print({text!r}, flush=True); import time; time.sleep(30)"]
+    child = (
+        f"import os, time\nwhile {after and str(after)!r} and not os.path.exists({str(after)!r}):"
+    )
+    child += f" time.sleep(0.01)\nprint({text!r}, flush=True)\ntime.sleep(30)"
+    ext._base = lambda: [PY, "-c", child]
     return ext
 
 
-def test_the_stream_and_the_status_say_what_was_lost(box):
+def test_the_stream_and_the_status_say_what_was_lost(box, tmp_path):
     ext = fake_feed(box, [{"t": 1.0, "overflows": 0}, {"t": 2.0, "overflows": 3, "lost_s": 1.25,
-                                                       "lost_first_t": 1.2, "lost_last_t": 1.9}])  # fmt: skip
+                                                       "lost_first_t": 1.2, "lost_last_t": 1.9}],
+                    tmp_path / "go")  # fmt: skip
     app = FastAPI()
     ext.routes(app)
     try:
         with TestClient(app) as client:
             feed, viewer = ext.open("device:rtl", {})
+            (tmp_path / "go").touch()  # a page that comes later misses the rows before it
             assert wait_for(lambda: feed.rows == 2)
             status = client.get("/api/spectrum").json()["feeds"][0]
             assert status["overflows"] == 3 and status["lost_s"] == 1.25
