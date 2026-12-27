@@ -368,7 +368,31 @@ function panelVisible(p) {
 }
 async function renderPanel(p, status) {
   if (!panelVisible(p)) return;
+  const box = panelBox.get(p), first = box && !begun.has(box);
+  if (first) begun.add(box);
   try { await p.render(status); } catch (e) { console.error(e); }
+  if (first) settle(box);
+}
+// Until its first answer is there, a panel keeps the height it had with it on the last visit.
+// Else it grows by a screen when the answer comes, and moves what somebody reads below it.
+const HEIGHTS_KEY = "sdrbox.heights";
+const begun = new WeakSet();
+const heights = (() => {
+  try {
+    const saved = JSON.parse(localStorage.getItem(HEIGHTS_KEY) || "{}");
+    return saved && typeof saved === "object" && !Array.isArray(saved) ? saved : {};
+  } catch (e) { return {}; }
+})();
+function reserve(box) {
+  const [width, height] = Array.isArray(heights[box.id]) ? heights[box.id] : [];
+  if (box.classList.contains("folded") || width !== box.offsetWidth || !Number.isFinite(height)) return;
+  box.style.minHeight = Math.min(height, 5000) + "px";
+}
+function settle(box) {
+  box.style.minHeight = "";
+  if (box.classList.contains("folded")) return;
+  heights[box.id] = [box.offsetWidth, box.offsetHeight];
+  try { localStorage.setItem(HEIGHTS_KEY, JSON.stringify(heights)); } catch (e) { /* private mode */ }
 }
 const FOLDED_KEY = "sdrbox.folded";
 const folded = (() => {
@@ -447,12 +471,14 @@ function adopt(box) {
   b.addEventListener("click", () => {
     const f = !box.classList.contains("folded");
     set(f);
+    box.style.minHeight = "";
     if (f) folded.add(box.id); else folded.delete(box.id);
     try { localStorage.setItem(FOLDED_KEY, JSON.stringify([...folded])); } catch (e) { /* private mode */ }
     if (!f && lastStatus) for (const [p, bx] of panelBox) if (bx === box) renderPanel(p, lastStatus);
   });
   h.appendChild(b);
   set(folded.has(box.id));
+  reserve(box);
   const a = document.createElement("a");
   a.href = "#" + box.id; a.textContent = name;
   $("jump").appendChild(a);

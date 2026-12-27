@@ -74,6 +74,11 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 ### Fixed
 
+- **A panel that fills up late no longer pushes away what you read.** On the Decoders page
+  "Networks across radios" grew by up to 2,000 pixels when its answer came. Each panel now keeps
+  the height it had on your last visit until then. On the first visit it still grows. "Clear
+  calls" shows the channels of a new recording also on a box where nothing else happens
+  ([#490](https://github.com/fantuznet/SDR-revival/issues/490)).
 - **A HackRF that receives with its amplifier on is paused during every transmission of the
   box**, whatever the frequency. The amplifier sits in front of all filters, so the distance of
   20 MHz that protects other receivers does not protect it

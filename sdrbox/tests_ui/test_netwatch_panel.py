@@ -232,3 +232,40 @@ def test_a_tetrapol_network_with_its_channel_numbers(page, server):  # noqa: F81
 
     page.set_viewport_size({"width": 390, "height": 840})
     fits(page)
+
+
+def test_a_late_answer_does_not_move_the_panels_below(page, server):  # noqa: F811
+    """Issue 490: the panel grew by 1,000 pixels above somebody who read the next one."""
+    _heard_before(server["data"].parent)
+    log_in(page)
+    go(page, "decode")
+    show(page, "#nw-card")
+    nets = page.locator("#nw-nets")
+    expect(nets).to_contain_text("TETRA 901-9999")
+    tall = page.locator("#nw-card").bounding_box()["height"]
+    page.wait_for_function(
+        "'p-networks-across-radios' in JSON.parse(localStorage['sdrbox.heights'])"
+    )
+
+    held, late = [], [True]
+    page.route(
+        re.compile(r"/api/netwatch"),
+        lambda route: held.append(route) if late[0] else route.continue_(),
+    )
+    page.reload()
+    show(page, "#p-station-watch")
+    page.wait_for_timeout(300)
+    # The end of the panel is still on the screen. Growth above the screen the browser evens out.
+    below = page.locator("#p-station-watch")
+    below.evaluate("e => scrollBy(0, e.getBoundingClientRect().top - 400)")
+    page.wait_for_timeout(300)
+    top = below.bounding_box()["y"]
+    assert held and "TETRA 901-9999" not in nets.inner_text()
+    late[0] = False
+    for route in held:
+        route.continue_()
+    expect(nets).to_contain_text("TETRA 901-9999")
+    page.wait_for_timeout(300)
+    assert tall > 800
+    moved = below.bounding_box()["y"] - top
+    assert abs(moved) < 150, moved
