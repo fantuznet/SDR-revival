@@ -300,18 +300,19 @@ class Cache:
         self._lock = threading.Lock()
 
     def load(self) -> dict[str, dict]:
+        return self._load(set())
+
+    def _load(self, unreadable: set[Path]) -> dict[str, dict]:
         out: dict[str, dict] = {}
         for path in self.paths:
             try:
-                with path.open("rb") as fh:
-                    raw = fh.read(MAX_CACHE_BYTES + 1)
-            except OSError:
+                data = fileio.read_json(path, maximum=MAX_CACHE_BYTES)
+            except FileNotFoundError:
                 continue
-            if len(raw) > MAX_CACHE_BYTES:
-                continue  # not a file sdrbox wrote
-            try:
-                data = json.loads(raw.decode("utf-8"))
-            except (UnicodeDecodeError, ValueError):
+            except (OSError, ValueError):
+                # A later save may still use the other cache, but it must
+                # not replace readings that this merge could not include.
+                unreadable.add(path)
                 continue
             entries = data.get("radios") if isinstance(data, dict) else None
             for entry in entries if isinstance(entries, list) else []:
@@ -343,7 +344,8 @@ class Cache:
         if not fresh:
             return None
         with self._lock:
-            entries = self.load()
+            unreadable: set[Path] = set()
+            entries = self._load(unreadable)
             for r in fresh:
                 entries[r.key] = {
                     "kind": r.kind,
@@ -357,6 +359,8 @@ class Cache:
             keep = sorted(entries.values(), key=lambda e: e["checked"], reverse=True)
             body = json.dumps({"radios": keep[:MAX_CACHE_ENTRIES]}, indent=1).encode()
             for path in self.paths:
+                if path in unreadable:
+                    continue
                 tmp = path.with_name(f".{path.name}.{os.getpid()}.tmp")
                 try:
                     path.parent.mkdir(parents=True, exist_ok=True)

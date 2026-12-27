@@ -49,6 +49,7 @@ class Done:
 
     def __init__(self, path: Path | None):
         self.path = path  # None: a simulated box keeps nothing
+        self._unreadable = False
         self.steps = self._read()
         self._warned = False
 
@@ -56,8 +57,7 @@ class Done:
         if self.path is None:
             return {}
         try:
-            with self.path.open(encoding="utf-8") as fh:
-                raw = json.loads(fh.read(MAX_FILE_BYTES))
+            raw = fileio.read_json(self.path, maximum=MAX_FILE_BYTES)
             rows = raw["done"].items()
             return {
                 k: {"time": float(v["time"]), "by": "you" if v["by"] == "you" else "box"}
@@ -66,12 +66,18 @@ class Done:
             }
         except FileNotFoundError:
             return {}
-        except (OSError, ValueError, KeyError, TypeError, AttributeError, RecursionError) as exc:
+        except OSError as exc:
+            # The guide loads once at startup. Saving a partial set later
+            # would erase every tick that we could not see at that point.
+            self._unreadable = True
+            log.warning("cannot keep new guide progress in %s until restart (%s)", self.path, exc)
+            return {}
+        except (ValueError, KeyError, TypeError, AttributeError) as exc:
             log.warning("%s cannot be read (%s): the guide starts afresh", self.path, exc)
             return {}
 
     def save(self) -> None:
-        if self.path is None:
+        if self.path is None or self._unreadable:
             return
         tmp = self.path.with_name(self.path.name + ".tmp")
         try:

@@ -218,7 +218,7 @@ class Results:
             if (st.st_mtime_ns, st.st_size) != self._stamp:
                 if st.st_size > MAX_FILE_BYTES:
                     raise ValueError(f"larger than {MAX_FILE_BYTES // 1024} kB")
-                raw = json.loads(self.path.read_text(encoding="utf-8"))
+                raw = fileio.read_json(self.path, maximum=MAX_FILE_BYTES)
                 self._rows = [_row(r) for r in raw["results"]]
                 self._stamp = (st.st_mtime_ns, st.st_size)
         except FileNotFoundError:

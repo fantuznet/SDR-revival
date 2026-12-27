@@ -68,11 +68,27 @@ def replace(new: str | os.PathLike, path: str | os.PathLike) -> None:
     _patiently(lambda: os.replace(new, path))
 
 
-def read_json(path: Path) -> Any:
-    """What is in a file of the box's own. FileNotFoundError when there is none, another
-    OSError when it cannot be read, ValueError when it is no JSON."""
+def read_json(path: Path, *, maximum: int | None = None) -> Any:
+    """Read the box's own JSON, optionally limiting the bytes read.
+
+    A size violation is an I/O failure. A caller making changes must leave
+    that file alone, even if the bytes up to the limit look like valid JSON.
+    """
+    path = Path(path)
+
+    def read() -> str:
+        if maximum is None:
+            return path.read_text(encoding="utf-8")
+        if maximum < 0:
+            raise ValueError("maximum must be non-negative")
+        with path.open("rb") as fh:
+            data = fh.read(maximum + 1)
+        if len(data) > maximum:
+            raise OSError(errno.EFBIG, f"exceeds the {maximum}-byte limit", path)
+        return data.decode("utf-8")
+
     try:
-        return json.loads(_patiently(lambda: Path(path).read_text(encoding="utf-8")))
+        return json.loads(_patiently(read))
     except RecursionError as exc:
         raise ValueError(f"{path} is nested too deeply") from exc
 

@@ -510,7 +510,7 @@ sources could explain the reading.
 
 ## Where readings are kept
 
-The last reading of each radio is kept in `/var/lib/sdrbox/clockref.json`. When that file is not writable, sdrbox uses `~/.cache/sdrbox/clockref.json` instead. The `SDRBOX_CLOCKREF_CACHE` environment variable overrides both.
+The last reading of each radio is kept in `/var/lib/sdrbox/clockref.json`. If sdrbox cannot read or write that file, it leaves the original alone and tries `~/.cache/sdrbox/clockref.json` instead. The `SDRBOX_CLOCKREF_CACHE` environment variable overrides both.
 
 When readings are loaded, the newest reading of each radio wins across those files. The file holds at most 64 radios, and a file over 256 KiB is ignored. `sudo sdrbox firmware status`, `sudo sdrbox clock` and the dashboard's **Probe idle radios** button all add to it.
 

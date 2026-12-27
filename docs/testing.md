@@ -48,6 +48,28 @@ Test files are named after the module they test (`test_store.py` for
 | `test_consistency.py` (both suites) | consistency | every command shown in the docs exists and every command is shown; help texts render; stations files in the docs parse; versions agree |
 | `test_soak.py` | stability over time | the real server for minutes to hours under churn |
 
+### File sharing on Windows
+
+The dashboard, command line and decoder workers can read the same file
+during a replacement. The controller and DSP tools can run under different
+Python installations, so `sdrbox.fileio` and `sdrdsp.boxpaths` each retry
+`PermissionError` for up to one second on Windows. Other I/O errors
+propagate immediately. A retry cannot serialize two independent writers.
+
+| Files or writers | How concurrent access is handled |
+| --- | --- |
+| User notes, gains, pointing checks, chosen passes, check-ups, online comparisons and RF map imports | Read before merging changes. `json_to_change` distinguishes a missing file from an unreadable one and sets aside damaged JSON. |
+| Guide ticks, clock readings, field test results | Bounded reads and replacement retries. When a read still fails, the Guide keeps new ticks in memory, the clock can use the other cache and field tests refuse edits. |
+| Satellite pass notes, survey and pointing snapshots, gain plans, station settings, position, ham feeds, SigMF metadata and call records | Replacement retries on publication. Some display readers can still miss a refresh. The weather pass worker also locks its note during reads. |
+| Live aircraft data, GPS position and fix histories | `sdrdsp.adsb` publishes a new snapshot each second. `gpsplace` has its own short retry. GPS and TDOA rotate bounded logs under their own locks. |
+| Recording operations, housekeeping, workbench annotations, backups, profiles, tokens, certificates and OpenWebRX+ updates | Keep their own file identity, permission or concurrent edit checks. Retrying a rename alone could separate a check from the operation. |
+| Map tiles, firmware, clock backups, pending station edits, WiGLE credentials, map environment, TDOA downloads, WAV exports and VOLK profiles | Separate staging or export paths. They have no general retry guarantee if another program holds the destination open. |
+
+[sdrbox/tests/test_shared_progress.py](../sdrbox/tests/test_shared_progress.py)
+simulates temporary and persistent sharing failures on any platform.
+[sdrbox/tests/test_fileio.py](../sdrbox/tests/test_fileio.py) also tests
+native Windows file handles on the Windows runner.
+
 ## Markers
 
 Markers group tests across files. They are registered in
