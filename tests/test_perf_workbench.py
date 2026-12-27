@@ -4,6 +4,7 @@ real decoders (multimon-ng, Dire Wolf) through `--out fd:3`."""
 
 import base64
 import json
+import os
 import shlex
 import shutil
 import subprocess
@@ -223,6 +224,36 @@ def test_replay_into_direwolf(aprs_recording):
     )
     got = {line.split(":>")[-1] for line in p.stdout.splitlines() if "N0CALL-9>APRS" in line}
     assert len(got) == 8, p.stdout[-2000:] + p.stderr[-2000:]
+
+
+@pytest.mark.parametrize("rate", [48000, 22050])
+def test_a_second_of_silence_ends_a_recording(tmp_path, rate):
+    """Dire Wolf leaves in the middle of the packet it prints when its input ends (#467)."""
+    write_test_recording(tmp_path / "a", "nbfm", seconds=0.5, rate=48e3, offset=0)
+    source = f"file:{tmp_path / 'a'}.sigmf-meta"
+
+    def audio(*more):
+        out = "fd:1" + ("" if rate == 48000 else f":{rate}")
+        cmd = [sys.executable, "-m", "sdrdsp", "rx", source, "145M", "nbfm", "--out", out, *more]
+        got = subprocess.run(cmd, cwd=ROOT, capture_output=True, timeout=60, check=True).stdout
+        return np.frombuffer(got, "<i2")
+
+    sound = audio()
+    assert not sound[-rate:].any() and sound[: len(sound) - rate].any()
+    assert 0.4 * rate < len(sound) - rate <= 0.5 * rate + 1
+    stopped = audio("--realtime", "--seconds", "0.2")  # by us, not by the end of the recording
+    assert len(stopped) < rate
+
+
+def test_silence_for_a_decoder_that_has_gone():
+    from sdrdsp import sinks
+
+    r, w = os.pipe()
+    os.close(r)
+    try:
+        sinks.end_with_silence(f"fd:{w}:8000")  # no error
+    finally:
+        os.close(w)
 
 
 def test_fd_sink_rejects_bad_target():

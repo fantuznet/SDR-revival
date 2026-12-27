@@ -94,6 +94,26 @@ def sample_fd(fd: int) -> int:
 _moved_stdout: list[int] = []  # the samples' copy of the original stdout
 
 
+END_SILENCE_S = 1.0
+
+
+def end_with_silence(target: str) -> None:
+    """A second of silence behind a recording, for the decoder on 'fd:<n>[:<rate>]'.
+
+    Dire Wolf leaves as soon as its input ends, also in the middle of a packet that it
+    is still printing: the last one of a recording could come out empty. Call it when
+    the flowgraph has ended and still exists, because its sink closes the descriptor.
+    """
+    import contextlib
+    import os
+
+    rate = target.split(":")[2] if target.count(":") > 1 else AUDIO_RATE
+    left = memoryview(bytes(2 * int(END_SILENCE_S * float(rate))))
+    with contextlib.suppress(OSError):  # the decoder has gone already
+        while left:
+            left = left[os.write(sample_fd(fd_number(target)), left) :]
+
+
 def fd_number(target: str) -> int:
     """The descriptor of 'fd:<n>' or 'fd:<n>:<rate>'."""
     kind, _, rest = target.partition(":")

@@ -69,7 +69,8 @@ def _settings(pairs):
 
 def _run(tb, seconds=None, meter=None, watches=()):
     """Run a flowgraph until it ends, Ctrl-C, or `seconds` pass. watches: of the
-    radios in it (sources.watch_losses), None for a recording."""
+    radios in it (sources.watch_losses), None for a recording. True when it ended
+    by itself, as a recording does."""
     watches = [w for w in watches if w is not None]
     tb.start()
     stop = {"now": False}
@@ -103,8 +104,10 @@ def _run(tb, seconds=None, meter=None, watches=()):
                 meter()
     for watch in watches:
         watch.tick(last=True)
+    by_itself = done["flag"]
     tb.stop()
     waiter.join()
+    return by_itself
 
 
 # ------------------------------------------------------------------ commands
@@ -206,7 +209,7 @@ def cmd_rx(args):
 
     from . import localbands
     from .chains import MODES, Receiver
-    from .sinks import audio_sink
+    from .sinks import audio_sink, end_with_silence
     from .sources import open_source, watch_losses
 
     spec = parse_spec(args.device)
@@ -243,7 +246,8 @@ def cmd_rx(args):
     )
     meter = _rx_meter(rx) if args.meter else None
     meter = _with_heartbeat([rx], meter) if args.heartbeat else meter
-    _run(tb, args.seconds, meter, [watch_losses(tb, src)])
+    if _run(tb, args.seconds, meter, [watch_losses(tb, src)]) and args.out.startswith("fd:"):
+        end_with_silence(args.out)
 
 
 def _threshold(args):
