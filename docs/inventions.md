@@ -1125,7 +1125,9 @@ RS41 adds the number of satellites, the battery voltage, the humidity, and the
 pressure when it carries that sensor. The M20 adds the pressure and the newer
 DFM the battery voltage. A live watch keeps the calibration, and the halves of
 a DFM's serial number, from block to block. A DFM is listed without a name
-until its serial number is complete, which takes up to 15 seconds. Each
+until its serial number is complete, which takes up to 15 seconds. A live
+watch also counts the frames it read and those that were sent meanwhile, which the
+[3D reception map](reception-3d.md#weather-balloons) uses to judge the antenna. Each
 position goes to the [Map](traffic-map.md) and to [Tracks](tracks.md) like any
 other decode.
 

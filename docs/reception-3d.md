@@ -422,6 +422,78 @@ The box keeps it for seven days, at most 400,000 aircraft minutes (some 14 MB), 
 first. The map sends it nowhere. Whoever may open the dashboard can see it, and a
 [backup](security.md#backups) of the box holds it like the stored messages. When the box or its radio
 was off, or no aircraft came by for 20 minutes, the picture says that nothing was recorded.
+## Weather balloons
+
+An aircraft says how far the antenna hears, but not what every direction and every
+height is worth: it flies level, and each one sends with another power. A weather balloon
+is a better test signal. It climbs from the ground to about 30 km, slowly, and
+[its sonde](inventions.md#radiosonde) sends a frame every second or oftener, always with the
+same power. **Weather balloons** puts the flights together that the box heard:
+
+- **The share of the frames received** at every height above the horizon, from the
+  first degree to overhead, and one sentence with the range in which the antenna
+  hears 400 MHz surely. Frames sent while the land was in the way are drawn apart, hatched.
+- **Overhead**: an upright antenna hears least there. The panel says so when the share
+  above 45° is clearly lower than below.
+- **The flights**, each with its share, the highest and the furthest point, and how low it
+  was still heard on the way up and down, beside the skyline there. **Show** draws one in the
+  picture, dashed where at least a quarter of the frames of a minute were missed, with the
+  point where it burst. Under it stands its height over the
+  time, with what the land hid at the bottom.
+
+A sonde sends on a fixed clock, so the decoder knows how many frames were sent between two
+that it heard. What it sent before the first and after the last one stays unknown and is
+not counted as missed. The true share at the edge of the reach is therefore lower.
+Under 100 frames the panel gives no share. Lines that an older version stored have the way of the
+balloon and no count.
+
+To get flights, start **Weather balloons** in the [Lab](inventions.md#radiosonde) under
+**Invent** with **Start live**. Most stations launch about an hour before 00 and 12 UTC. Two flights
+of one day are few; the direction they take depends on the wind.
+
+## Senders that never move
+
+Aircraft say how the antenna hears the sky. **Fixed senders** says how it hears along the
+ground, with transmitters whose place is known:
+
+| Sender | Who says where it stands | Who listens |
+| --- | --- | --- |
+| FM radio | the registers of the [RF map](rf-map.md) and your own list | [FM stations](inventions.md#fm-stations) |
+| Amateur repeaters with DMR or TETRA | the RF map's repeater lists | DMR networks, TETRA networks |
+| APRS digipeaters | their own beacon | an APRS station |
+| AIS base stations at the coast | they themselves | a station for ships |
+
+For each one the box works out what should arrive, and compares it with what it heard. The
+sentences and the chart answer three questions:
+
+- **Is a band weak?** The hills are counted for every band by itself. If the antenna
+  hears nearly all FM transmitters it should and only half of the repeaters on 70 cm, look at the
+  antenna, its cable and the receiver for 70 cm, and at the list: a repeater may be switched off.
+  A band needs at least five senders for that.
+- **Is a direction weak?** **By direction** counts in eight directions how many are heard of
+  those that should be. Where three or more in one direction have a level, it also says how much
+  weaker or stronger than usual they arrive.
+- **What is heard although the land hides it?** A reflection, special weather, or a wrong
+  place on the list.
+
+| In the table | What it means |
+| --- | --- |
+| heard | at least once in the period |
+| not heard, and it should be | at least 10 dB to spare, a radio listened on its frequency, and nothing came |
+| not heard, uncertain | less than 10 dB to spare, or another network was heard on its channel |
+| hidden by the land | too weak after what the hills take away |
+| under a stronger station | FM: a stronger one on the same frequency or beside it |
+| listened to for too short | a repeater sends only when somebody talks, so it takes an hour of listening before a silent one counts as not heard |
+| never looked for | no radio listened on its frequency |
+
+**Fixed senders** above the legend, or **Show them in the picture**, puts a pin on the land for each:
+the shape says the kind. A filled pin was heard, one with a cross should have been, an
+empty one cannot be expected, and a dashed one was never looked for. A ring around a filled one: heard
+although hidden. A click shows the profile of its way.
+
+Nothing here starts a radio. For a first look, press **Find stations** in **FM stations** for a few
+slices between 88 and 108 MHz, and get the register of your country in **RF map** under
+**Open data**.
 
 ## What it needs
 
@@ -553,6 +625,27 @@ seconds apart is the same minute, and a radio heard an aircraft all the time bet
 receptions up to 100 seconds apart. The box keeps the counts per day, for 10° of direction
 and six rings of distance. How much of the air only one of them covers is the volume
 between both surfaces.
+### What should arrive from a fixed sender
+
+The power on the list, or 25 W where none says it, plus 2 dB for the antenna here, less the
+loss in free space and the cheapest way over the land: direct or bent, reflected, or scattered in the
+air ([the land around](#the-land-around)). Bent counts up to three ridges and what low masts lose
+along the ground. The mast is taken as 50 m for FM, 15 m for a repeater, 10 m for a digipeater and 20 m
+for a base station. Against it stands the noise of a residential area after
+ITU-R P.372 and a receiver with 6 dB. FM needs 25 dB over
+that, TETRA and AIS 12 dB, DMR and APRS 10 dB. What is left is the number of dB to spare.
+
+The level of a decoder is not calibrated. So the box takes the difference between measured and worked
+out for each sender of a band, and compares it with the middle of all of them, from five on. A direction
+is the middle of its own, from three on.
+
+An FM transmitter is recognised by its RDS code on its frequency, a repeater by its frequency and
+colour code. A digipeater is heard when it was the last to repeat a packet, or by its own beacon.
+One that moved by more than 2 km is left out. A slice of an FM or DMR scan counts as listened to
+in its inner 90 %, and not at all when it held more signals than the experiment examines.
+
+The counts stay in `reception.db` like those of the map: per day, then per week and per four
+weeks, for each sender and radio.
 
 The picture is WebGL without a library, so it works offline. Without WebGL
 the compass, the helper and the table still work.
@@ -582,6 +675,18 @@ the compass, the helper and the table still work.
   A node that runs its own sdrbox has its own map there. The decoders of
   aircraft and ships open the USB radio themselves, so they run on the node
   anyway.
+- Fixed senders: trees, houses and the weather are not in the loss, and a mast can be higher than
+  assumed. Where no list gives the power, a strong or weak sender looks like a good or bad direction.
+  Lists have errors: look at a single missing sender with suspicion, and at several
+  in one direction with interest. DAB is left out, because all transmitters of a network share one
+  frequency, and FM repeaters, because no decoder writes down who was heard. Only what a sender
+  or an open list says of itself is used, nothing is decrypted, and
+  between 380 and 400 MHz nothing is listed.
+- Weather balloons: the height above the horizon and the distance change together, so a low
+  share near the horizon can also be the distance. `GET /api/reception/balloons` has the share by
+  distance too.
+- Weather balloons and fixed senders were checked with made-up flights and transmitters only, not yet
+  on a real antenna.
 - Short wave is not covered: positions over 800 km away are dropped.
 - The share heard, the reasons and what more signal would bring were checked against
   made-up antennas and one hour of a real one, which stood partly hidden.
@@ -643,6 +748,9 @@ setups, the planner and the advice, without an outside service.
 | `GET /api/reception/plan?height=&lat=&lon=` | another height, here or at another place, against the antenna as it stands; `heard`: the share of the aircraft minutes from there, by distance and direction, or `unsure`: why nobody can say |
 | `GET /api/reception/spots?height=&within=5` | the places within that many kilometres (0.5 to 20) with the widest view, against the antenna as it stands |
 | `GET /api/reception/kml?days=30&kind=&device=&setup=` | the map as a file for Google Earth, with the exact position |
+| `GET /api/reception/balloons?days=30&device=&setup=` | weather balloons: frames received and sent by height above the horizon and by distance, and the flights |
+| `GET /api/reception/balloon?id=` | the way of one flight, a point a minute, with the frames since the point before and what the land hides |
+| `GET /api/reception/fixed?days=30&device=&setup=` | senders that never move: per band and direction how many should be heard and are, and for each sender the way, the loss, the dB to spare, the level and when it was heard |
 | `GET /api/reception/trend` | level and area per day, and the warning if there is one |
 | `GET /api/reception/live?trail=900` | senders heard in the last minutes with their path, and their way over that many seconds |
 | `GET /api/reception/layer?days=30` | points, reach and terrain limits for the traffic map; 204 when there are none |

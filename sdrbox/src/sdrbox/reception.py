@@ -487,6 +487,7 @@ class Reception:
 
         self.manager = manager
         self.path = path
+        self.rfmap_dir: str | None = None  # registers and repeater lists (reachfixed.py)
         self.panel = panel or sdrdsp_json
         self.clock = clock
         self.note: str | None = None  # why nothing is collected
@@ -1788,6 +1789,7 @@ def make_extension(args, config, manager):
 
         def __init__(self):
             self.engine = Reception(manager)
+            self.engine.rfmap_dir = getattr(args, "rfmap_dir", None)
 
         def attach(self, manager) -> None:
             manager.reception = self.engine

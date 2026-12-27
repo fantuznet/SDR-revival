@@ -122,6 +122,10 @@ ONCE = [
     "/api/reception/two?days=30&a=1.rtl-v3&b=2.rtl-v3",
     "/api/reception/hours?days=30",
     "/api/reception/day",
+    # Weather balloons with the newest made-up flight, and senders that never move.
+    "/api/reception/balloons?days=30",
+    "/api/reception/balloon?id=28",
+    "/api/reception/fixed?days=30",
     "/api/reception/site",
     "/api/reception/trend",
     "/api/reception/plan?height=15",

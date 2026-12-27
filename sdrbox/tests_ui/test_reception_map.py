@@ -719,6 +719,86 @@ def test_received_points_on_the_traffic_map(page):
     expect(page.locator('[data-layer="reception"]')).to_be_checked(timeout=15000)
 
 
+def test_a_weather_balloon_from_the_ground_to_its_burst(page):
+    """reachballoon.js: the share of its signal by elevation, and one flight in the picture."""
+    faults = []
+    page.on("pageerror", lambda e: faults.append(str(e)))
+    opened(page)
+    page.locator("#r3-balloons > summary").click()
+    words = page.locator("#r3-balloon-words")
+    expect(words).to_contain_text(re.compile(r"this antenna hears 400 MHz surely: 9\d(\.\d)? %"))
+    expect(words).to_contain_text("Overhead it loses them")
+    expect(page.locator("#r3-balloon-shares")).to_have_attribute(
+        "aria-label", re.compile(r"Surely heard from \d+ to \d+ degrees")
+    )
+    flights = page.locator("#r3-balloon-list > div [data-balloon]")
+    expect(flights).to_have_count(6)
+    # The newest one is drawn, with its height over the time.
+    bar, one = page.locator("#r3-balloon-bar"), page.locator("#r3-balloon-one")
+    expect(bar).to_contain_text("RS1312")
+    expect(page.locator("#r3-legend")).to_contain_text("balloon heard")
+    expect(page.locator("#r3-balloon-profile")).to_contain_text(re.compile(r"burst [23]\d,\d{3} m"))
+    flights.nth(2).click()
+    expect(one).to_contain_text("RS1212")
+    expect(bar).to_contain_text("RS1212")
+    expect(flights.nth(2)).to_have_attribute("aria-pressed", "true")
+    page.click("#r3-balloon-hide")
+    expect(bar).to_be_hidden()
+    expect(page.locator("#r3-legend")).not_to_contain_text("balloon heard")
+    expect(page.locator("#r3-err")).to_be_hidden()
+    assert faults == []
+
+
+def test_senders_that_never_move_in_the_picture_and_in_words(page):
+    """reachfixed.js: pins on the land, what should be heard and is not, and the way of one."""
+    faults = []
+    page.on("pageerror", lambda e: faults.append(str(e)))
+    opened(page)
+    legend, box = page.locator("#r3-legend"), page.locator("#r3-fixed")
+    expect(box).not_to_be_checked()
+    box.check()
+    expect(legend).to_contain_text("DMR repeaters", timeout=30000)
+    expect(legend).to_contain_text("with a cross: not heard, and it should be")
+    page.locator("#r3-fixed-fold > summary").click()
+    words = page.locator("#r3-fixed-words")
+    expect(words).to_contain_text("17 of 18 FM transmitters, 6 of 11 DMR repeaters and 8 of 8 APRS")
+    expect(words).to_contain_text("look at the antenna, its cable and the receiver for 436 MHz")
+    expect(words).to_contain_text(re.compile(r"Toward SW FM transmitters arrive 1\d dB weaker"))
+    expect(page.locator("#r3-fixed-bars")).to_have_attribute(
+        "aria-label", re.compile(r"DMR repeaters at 436 MHz: 6 of 11 heard that should be")
+    )
+    expect(page.locator("#r3-fixed-ways")).to_contain_text(re.compile(r"-1\d\.\d dB"))
+    fold = page.locator("#r3-fixed-fold")
+    # What is missing comes first, what cannot be expected behind a fold.
+    expect(fold.locator("[data-fixed]").first).to_have_text("Demo FM P")
+    rest = fold.locator("details[data-rest]").first
+    expect(rest.locator("table")).to_have_count(0)
+    rest.locator("summary").click()
+    expect(rest.locator("table")).to_contain_text("never looked for")
+    expect(rest.locator("table")).to_contain_text("hidden by the land")
+    # Its name shows the way over the land, at its own frequency.
+    with page.expect_response(lambda r: "/api/reception/path?" in r.url) as way:
+        fold.locator("[data-fixed]").first.click()
+    assert "freq=98800000" in way.value.url and way.value.ok
+    expect(page.locator("#r3-point")).to_contain_text("Demo FM P, FM transmitter, 98.8 MHz")
+    expect(page.locator("#r3-point svg").first).to_be_visible()
+    page.click("#r3-fixed-look")
+    expect(box).to_be_checked()
+    box.uncheck()
+    expect(legend).not_to_contain_text("DMR repeaters")
+    # A box that never looked says what to press.
+    none = {"setup": 1, "bands": [], "senders": [], "looked": False, "credits": [], "more": 0,
+            "unplaced": 0, "enough_s": 3600, "demo": False}  # fmt: skip
+    page.route("**/api/reception/fixed?*", lambda route: route.fulfill(json=none))
+    page.select_option("#r3-days", "7")
+    expect(fold.locator(".empty")).to_contain_text("Find stations")
+    for name, href in (("FM stations", "#p-fm-stations"), ("RF map", "#p-rf-map"),
+                       ("Decoders, DMR networks", "/decode#p-dmr-networks")):  # fmt: skip
+        expect(fold.get_by_role("link", name=name)).to_have_attribute("href", href)
+    expect(page.locator("#r3-err")).to_be_hidden()
+    assert faults == []
+
+
 def test_a_new_antenna_setup_starts_empty_and_keeps_the_old_one(page):
     opened(page)
     page.locator("summary", has_text="I moved or changed the antenna").click()
