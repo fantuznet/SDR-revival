@@ -375,6 +375,8 @@ colours. Much of it has not met a real signal yet: the release notes say what.
 
 ### Fixed
 
+- **Map:** an answer that broke off in the middle, on a poor line for example, left all optional
+  layers as they were until the next try. Now it costs its own layer only.
 - **Satellite passes:** "decode again" no longer follows a link that lies in the folder of the
   passes, and an error that nobody expected in the list of passes goes to the log instead of the
   page ([docs/security-review.md](docs/security-review.md#code-scanning-alerts)).

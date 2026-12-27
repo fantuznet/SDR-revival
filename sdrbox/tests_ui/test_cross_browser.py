@@ -75,7 +75,7 @@ def test_login_live_updates_storage_and_mobile_map(dashboard_server, browser_nam
         browser = launch.launch(**options)
         page = browser.new_page(viewport={"width": 375, "height": 667})
         errors = []
-        page.on("pageerror", lambda error: errors.append(str(error)))
+        page.on("pageerror", lambda error: errors.append(f"{error} {error.stack}"))
         loops = watch_size_loops(page)
         page.add_init_script("localStorage.setItem('sdrbox.folded', '{bad')")
         try:

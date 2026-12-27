@@ -99,7 +99,7 @@
   }
   async function getJSON(url) { const r = await api(url); return r.ok ? r.json() : null; }
   // 204 No Content (nothing measured yet) or an error: no layer.
-  async function optional(url) { try { const r = await api(url); return r.status === 200 ? r.json() : null; } catch { return null; } }
+  async function optional(url) { try { const r = await api(url); return r.status === 200 ? await r.json() : null; } catch { return null; } }
 
   // ---- view: Web Mercator, fractional zoom ----
   const cv = $("map"), ctx = cv.getContext("2d");

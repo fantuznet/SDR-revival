@@ -26,7 +26,7 @@
       const r = await sdrbox.api(url, {method: "POST", json});
       if (!r.ok) { say((await r.json().catch(() => ({}))).detail || r.statusText, true); return null; }
       say("");
-      return r.json();
+      return await r.json();
     } catch (e) { return null; }
   }
 
