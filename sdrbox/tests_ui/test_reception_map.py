@@ -851,3 +851,54 @@ def test_a_part_in_a_file_of_its_own(page):
     expect(page.locator("#r3-legend")).not_to_contain_text("an even antenna")
     page.evaluate("testPart().hide(false); testPart().quiet(true)")
     expect(page.locator("#r3-legend")).to_contain_text("an even antenna")
+
+
+def test_how_many_of_the_messages_arrive(page):
+    """The chapter "Messages received" and its patches on the land."""
+    asked, wrong = [], []
+    page.on("request", lambda r: asked.append(r.url) if "/api/reception/count" in r.url else None)
+    page.on("pageerror", lambda e: wrong.append(str(e)))
+    opened(page)
+    page.on("console", lambda m: wrong.append(m.text) if m.type == "error" else None)
+    assert not asked  # nothing is asked for until it is opened
+    page.locator("#rc-fold > summary").click()
+    words = page.locator("#rc-words")
+    expect(words).to_contain_text(
+        re.compile(r"\d+ % of the messages from .* aircraft arrived"), timeout=30000
+    )
+    expect(words).to_contain_text("are lost")
+    expect(page.locator("#rc-rings")).to_have_attribute(
+        "aria-label", re.compile(r"by distance: .*%")
+    )
+    expect(page.locator("#rc-levels")).to_have_attribute(
+        "aria-label", re.compile("strongest aircraft")
+    )
+    expect(page.locator("#rc-why")).to_contain_text("lost because the signal is weak")
+    expect(page.locator("#rc-why")).to_contain_text("Two messages came at the same moment")
+    expect(page.locator("#rc-way-words")).to_contain_text("is usual")
+    expect(page.locator("#rc-ships")).to_contain_text("Both channels were heard")
+    page.locator("#rc-table summary").click()
+    expect(page.locator("#rc-table")).to_contain_text("A position every")
+
+    # On the land: a layer that is off until somebody asks for it.
+    expect(page.locator("#rc-key")).to_have_count(0)
+    page.click("#rc-show")
+    expect(page.locator("#rc-key")).to_contain_text("filled from side to side")
+    expect(page.locator("#rc-on")).to_be_checked()
+    assert drawn(page) > 6
+    page.select_option("#rc-who", "ships")
+    expect(page.locator("#rc-key")).to_be_visible()
+    page.locator("#rc-on").uncheck()
+    expect(page.locator("#rc-key")).to_have_count(0)
+    assert len(asked) == 1  # the same question again costs nothing
+
+    # Other traffic sends when it likes: nothing to count.
+    page.select_option("#r3-kind", "aprs")
+    expect(page.locator("#rc-fold-body")).to_contain_text(
+        "Counted are aircraft and ships only", timeout=15000
+    )
+    page.select_option("#r3-kind", "adsb")
+    expect(page.locator("#rc-words")).to_be_visible(timeout=15000)
+    expect(page.locator("#rc-ships")).to_have_count(0)
+    expect(page.locator("#r3-err")).to_be_hidden()
+    assert not wrong

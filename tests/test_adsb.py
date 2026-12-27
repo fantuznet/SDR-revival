@@ -656,6 +656,97 @@ def test_positions_and_the_report():
     assert sky.report(1000.0, 1.0)["aircraft"] == []
 
 
+def identity(address, name="TEST123"):
+    letters = [adsb.CHARSET.index(c) if c != " " else 32 for c in name.ljust(8)]
+    me = 4 << 51 | 3 << 48 | sum(v << (42 - 6 * k) for k, v in enumerate(letters))
+    return adsb.Frame(0, modes.squitter(address, me), 0.1, address)
+
+
+def test_squitters_are_counted_by_what_they_say():
+    """`es`: what sdrbox/reachcount.py compares with the rates aircraft send at."""
+    sky, plane = adsb.Sky(near=PLACE), 0x4B1800
+    assert adsb.callsign(identity(plane).msg) == "TEST123"
+    for k in range(6):
+        sky.add(k / 2, flying(plane, 46.6, 7.1 + k / 1000, 9000, k % 2))
+    for k in range(4):
+        sky.add(k / 2 + 0.1, speed(plane, *FAST))
+    sky.add(3.0, identity(plane))
+    row = sky.report(3.0, 1_000_123.4)["aircraft"][0]
+    assert row["es"] == [6, 0, 4, 1, 123] and row["messages"] == 11
+    # The mark stays as long as the aircraft is followed.
+    assert sky.report(9.0, 1_000_999.0)["aircraft"][0]["es"] == [6, 0, 4, 1, 123]
+    # Answers to radars, a position it cannot have said, and what a ground station
+    # repeats are none of what it sends at a known rate.
+    sky.add(10.0, adsb.Frame(0, masked(4, 0x1838, plane), 0.1, plane))
+    sky.add(10.1, adsb.Frame(0, all_call(plane), 0.1, plane))
+    sky.add(10.2, flying(plane, 48.6, 7.1, 9000, 0, repaired=2))
+    message = bytearray(flying(plane, 46.6, 7.1, 9000, 1).msg)
+    message[0] = 18 << 3 | 2
+    head = bytes(message[:11])
+    for t in (10.3, 80.0):  # beside its own messages, and long after them
+        sky.add(t, adsb.Frame(0, head + modes.crc24(head).to_bytes(3, "big"), 0.1, plane))
+    assert sky.report(80.0, 2_000_000.0)["aircraft"][0]["es"] == [6, 0, 4, 1, 123]
+    # A repaired one that fits counts once. On the ground there is another count.
+    sky.add(81.0, flying(plane, 46.6, 7.1, 9000, 0, repaired=1))
+    sky.add(82.0, rolling(plane, 46.6, 7.1, 0, 37, 90.0))
+    assert sky.report(82.0, 2_000_000.0)["aircraft"][0]["es"] == [7, 1, 4, 1, 123]
+    # Away for more than five minutes: it starts again, with another mark.
+    sky.report(500.0, 2_000_400.0)
+    sky.add(501.0, identity(plane))
+    sky.add(502.0, identity(plane))
+    assert sky.report(502.0, 2_000_457.0)["aircraft"][0]["es"] == [0, 0, 0, 2, 457]
+
+
+def test_the_first_repaired_squitter_of_an_aircraft_counts_once():
+    sky = adsb.Sky(near=PLACE)
+    sky.add(0.0, flying(0x4B1800, 46.6, 7.1, 9000, 0, repaired=1))
+    sky.add(0.5, flying(0x4B1800, 46.6, 7.1, 9000, 1))
+    assert seen(sky, 1.0)[0x4B1800]["es"][:4] == [2, 0, 0, 0]
+
+
+def test_what_only_answers_radars_has_no_count():
+    sky = adsb.Sky()
+    for t in range(3):
+        sky.add(float(t), adsb.Frame(0, all_call(0x4B1800), 0.1, 0x4B1800))
+    assert "es" not in seen(sky, 3.0)[0x4B1800]
+
+
+@pytest.mark.parametrize(("snr_db", "least", "most"), [(25, 1.0, 1.0), (8, 0.1, 0.95)])
+def test_the_counts_are_the_messages_that_were_read(snr_db, least, most):
+    """Made-up samples through the whole decoder: strong ones all, weak ones as many as
+    came out of it, each once."""
+    planes, sent = [0x4B1800 + i for i in range(5)], []
+    for k in range(48):
+        for i, plane in enumerate(planes):
+            place = 46.5 + i / 10, 7 + k / 2000
+            sent.append((plane, 0, flying(plane, *place, 9000, k % 2).msg))
+            sent.append((plane, 2, speed(plane, 400 + k, 90.0).msg))
+            if k % 10 == i:
+                sent.append((plane, 3, identity(plane, f"TEST{k:02d}").msg))
+    x = signal([m for *_, m in sent], seconds=4, snr_db=snr_db)
+    read, sky = {}, adsb.Sky(near=PLACE)
+    add = sky.add
+
+    def watched(t, frame):
+        plane = sky.aircraft.get(frame.address)
+        before = plane.messages if plane else 0
+        add(t, frame)  # calls this again for a first repaired one that was kept
+        plane = sky.aircraft.get(frame.address)
+        if modes.df(frame.msg) == 17 and plane and plane.messages == before + 1:
+            read[frame.msg] = read.get(frame.msg, 0) + 1
+
+    sky.add = watched
+    docs = []
+    blocks = (x[i : i + 240_000] for i in range(0, len(x), 240_000))
+    adsb.run(blocks, 2_400_000, sky, docs.append, lambda: 1e9)
+    assert set(read.values()) == {1} and set(read) <= {m for *_, m in sent}
+    assert least * len(sent) <= len(read) <= most * len(sent)
+    want = {p: [0, 0, 0, 0] for p in planes}
+    for plane, kind, msg in sent:
+        want[plane][kind] += msg in read
+    assert {int(r["hex"], 16): r["es"][:4] for r in docs[-1]["aircraft"]} == want
+
+
 def samples(x):
     raw = np.empty((len(x), 2), "<i2")
     raw[:, 0], raw[:, 1] = x.real * 32767, x.imag * 32767
