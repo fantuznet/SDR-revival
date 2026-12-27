@@ -10,6 +10,7 @@ from types import SimpleNamespace as NS
 import pytest
 from fastapi.testclient import TestClient
 from sdrbox.calls import Calls
+from sdrbox.checkup import Results
 from sdrbox.cli import build_parser
 from sdrbox.config import DeviceSpec
 from sdrbox.guide import Guide
@@ -108,7 +109,7 @@ def test_the_paths_can_be_addressed():
     """?guide=GOAL.STEP: one dot, and one step per name."""
     assert len({g.id for g in GOALS}) == len(GOALS)
     for g in GOALS:
-        assert re.fullmatch(r"[a-z]+", g.id) and 3 <= len(g.steps) <= 6, g.id
+        assert re.fullmatch(r"[a-z]+", g.id) and 3 <= len(g.steps) <= 7, g.id
         assert len({s.id for s in g.steps}) == len(g.steps), g.id
         for s in g.steps:
             assert STEPS[s.id] is s, f"two steps are called {s.id}"
@@ -207,6 +208,38 @@ def test_a_call_counts_only_from_an_amateur_band(built, tmp_path):
     assert guidechecks.amateur_call(b) == guidechecks.Found(
         True, "TETRA call of 9 s with 3.1 % wrong bits", NOW
     )
+
+
+def test_the_last_comparison_with_online_data_is_told():
+    runs = []
+    b = box(adsbonline=NS(runs=runs))
+    assert guidechecks.missed(b) == guidechecks.Found(False, "Not compared with online data yet.")
+    runs.append({"to": NOW - 60, "aircraft": {"heard": 9, "all": 9}, "total": {"share": 1.0}})
+    runs.append({"to": NOW, "aircraft": {"heard": 14, "all": 40}, "total": {"share": 0.314}})
+    said = "14 of 40 aircraft in sight heard, 31 % of the time"
+    assert guidechecks.missed(b) == guidechecks.Found(True, said, NOW)
+    runs[-1]["total"]["share"] = None  # too few to say
+    assert guidechecks.missed(b).said == "14 of 40 aircraft in sight heard"
+
+
+def test_only_a_check_up_without_a_clock_counts_as_done(tmp_path):
+    results = Results(tmp_path / "checkups.json", clock=lambda: NOW)
+    b = box(checkup=NS(results=results, demo=False))
+    assert guidechecks.disturbed(b) == guidechecks.Found(False, "No station check-up yet.")
+    row = {
+        "event": "steady", "device": "stick", "time": NOW - 60, "freq": 1090e6, "rate": 2.4e6,
+        "gain": 30, "floor_dbfs_hz": -110, "clip_pct": 0, "carriers": [], "comb": {"verdict": "yes"},
+    }  # fmt: skip
+    assert results.add(row) == ""
+    said = "stick at 1090 MHz: lines of a reference clock. The panel says what helps."
+    assert guidechecks.disturbed(b) == guidechecks.Found(False, said)
+    # A made-up one on a real box, and one that did not look for a clock, say nothing.
+    results.add({**row, "time": NOW, "simulated": True, "comb": {"verdict": "no"}})
+    results.add({**row, "time": NOW, "comb": None})
+    assert guidechecks.disturbed(b).said == said
+    results.add({**row, "time": NOW, "comb": {"verdict": "no"}})
+    said = "stick at 1090 MHz: no sign of a reference clock"
+    assert guidechecks.disturbed(b) == guidechecks.Found(True, said, NOW)
 
 
 def test_the_newest_message_counts(tmp_path):

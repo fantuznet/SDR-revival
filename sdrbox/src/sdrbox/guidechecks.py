@@ -27,6 +27,11 @@ DAB_HZ = (174e6, 240e6)
 METEOR_HZ = (137e6, 138e6)
 AMSAT_HZ = (435e6, 438e6)
 NETWORK_HZ = (380e6, 470e6)
+COMB_WORDS = {
+    "no": "no sign of a reference clock",
+    "likely": "perhaps lines of a reference clock. The panel says what helps.",
+    "yes": "lines of a reference clock. The panel says what helps.",
+}
 KIND_WORDS = {
     "adsb": "aircraft",
     "ais": "ships",
@@ -295,9 +300,32 @@ def _setups(b: Box) -> list[dict]:
     return b.manager.reception.history().setups()
 
 
+def missed(b: Box) -> Found:
+    runs = b.ext("adsbonline").runs
+    if not runs:
+        return Found(False, "Not compared with online data yet.")
+    seen, share = runs[-1]["aircraft"], runs[-1]["total"]["share"]
+    said = f"{seen['heard']} of {seen['all']} aircraft in sight heard"
+    if share is not None:
+        said += f", {100 * share:.0f} % of the time"
+    return Found(True, said, runs[-1]["to"])
+
+
 def reception(b: Box) -> Found:
     n = sum(s["receptions"] for s in _setups(b))
     return Found(n >= MAP_RECEPTIONS, f"{_some(n, 'reception')} on the map")
+
+
+def disturbed(b: Box) -> Found:
+    """The newest check-up that looked for the multiples of a reference clock."""
+    checkup = b.ext("checkup")
+    for row in reversed(checkup.results.all()):
+        verdict = (row.get("comb") or {}).get("verdict")
+        if verdict in COMB_WORDS and bool(row.get("simulated")) == checkup.demo:
+            where = f"{row.get('device')} at {row['freq'] / 1e6:g} MHz"
+            said = f"{where}: {COMB_WORDS[verdict]}"
+            return Found(True, said, row["time"]) if verdict == "no" else Found(False, said)
+    return Found(False, "No station check-up yet.")
 
 
 def moved(b: Box) -> Found:
