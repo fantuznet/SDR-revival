@@ -36,7 +36,9 @@ kind of the call. That holds for clear calls too. There is **no decryption** in 
 box and no way to give it a key. Tests check this: another address or other paging frames
 change nothing in any result, and a speech frame gives back no bits.
 
-The recorder for clear calls ([clear-traffic.md](clear-traffic.md)) does not know TETRAPOL.
+The recorder for clear calls ([clear-traffic.md](clear-traffic.md)) does not know TETRAPOL. Its
+[exception for skilled, licensed operators](clear-traffic.md#the-exception-for-skilled-licensed-operators)
+changes nothing here: on these networks the box checks coverage and channels only.
 
 ## Watch it
 

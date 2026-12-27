@@ -11,6 +11,14 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 ## [Unreleased]
 
+### Changed
+
+- The guide for clear calls describes the
+  [exception for skilled, licensed operators](docs/clear-traffic.md#the-exception-for-skilled-licensed-operators):
+  what they can identify and save beyond the amateur bands, who opens it, and that it is an
+  exception in the program and not in the law. It also says now that recordings past their time are
+  deleted only while the recorder runs ([#499](https://github.com/fantuznet/SDR-revival/issues/499)).
+
 ### Fixed
 
 - **A press on Arm is no longer ignored.** On a slow box the Transmit page could offer **Arm**

@@ -17,6 +17,55 @@ operator agreed, or where an authority asked for it.
 > [what may be received](regions.md#what-may-be-received). No switch on this page changes
 > the law. It records who decided, and why.
 
+## The exception for skilled, licensed operators
+
+Everybody who runs a box can see which networks are on the air. Saving what is said on them
+is closed outside the amateur bands. For skilled operators there is an exception: whoever is
+authorized for a network can open its channels and save what it sends in clear, to check a
+link, a station that is being set up or the coverage of the network.
+
+| | Everybody | With the exception |
+| --- | --- | --- |
+| Identify a system: its kind, network, cells or sites, channels, load, and whether calls are marked as encrypted | yes, with the [network watch](network-watch.md), [`trunk-id`](inventions.md#trunk-id) and [`sync-id`](inventions.md#sync-id) | the same |
+| Save clear DMR and TETRA calls and text messages | on the amateur bands of the country where the station listens | also on the channels you name, or on every channel if you name none |
+| Encrypted calls and messages | counted, never kept, never decrypted | the same |
+| TETRAPOL (Polycom, INPT) | [cells, channels and load](tetrapol.md) | the same. The recorder does not know TETRAPOL, so nothing that is said there is saved, in clear or not |
+| Radio and talkgroup numbers and positions in DMR and TETRA | not read | the same |
+
+**Who opens it.** For a day at most, *test mode*: from a [private dashboard](#from-the-dashboard)
+or a command on the box. For good, *the permanent switch*: only the administrator of the box
+(on Windows the owner of the data folder), and only with a command or a file on it. Both ask for the name of the person who answers for it
+and for the reason, show them while they are on, and write them into every recording.
+[How to do it](#three-ways-to-a-yes).
+
+**What the box cannot check.** It takes your word for the name, the reason, your skill and your
+licence. This is an exception in the program, **not in the law**:
+
+- An amateur radio licence covers the amateur bands. Neither it nor a switch on this page makes
+  it lawful to listen to company, police or rescue radio.
+- You need an authorization of your own for the network: the consent of its operator, or an
+  order by the authority. Some countries ask for more: see
+  [what may be received](regions.md#what-may-be-received). Have it in writing before you open a channel, and name it in the reason.
+- Name the channels it covers instead of opening all of them, and switch it off when you are done.
+- What you hear stays with those it is meant for. Passing it on can be an offence of its own.
+
+**What you get.** The speech code of each call as it was received, how clean it was, and the
+text of each message, as files in `calls/` of the data folder (`/srv/sdr/calls` on Linux).
+They are meant to stay for 30 days, for the `keep_days` in the file of the permanent switch, or
+for 3 days where only test mode allowed them. [Files](#from-the-dashboard), [when they are deleted](#when-they-are-deleted).
+
+```bash
+sdrdsp invent live dmr airspy --freq 451.2M                  # identify: what is on the air (Ctrl+C ends it)
+sudo -u sdr sdrdsp calls test start                          # who, why, which channels
+sudo -u sdr sdrdsp calls live airspy --freq 451.2125M        # save what is sent in clear
+sudo -u sdr sdrdsp calls list                                # what was kept, and why it was allowed
+sudo -u sdr sdrdsp calls test stop
+```
+
+An [IQ recording](../gnuradio/README.md) is another matter: it holds the whole slice of the band as the antenna
+heard it, encrypted parts too, and no switch on this page governs it. The permission is asked for
+when `sdrdsp calls read` looks for calls in it. Keep it no longer than you need it.
+
 ## What is kept, and what never
 
 | | |
@@ -66,8 +115,8 @@ is kept once, for radios repeat a message that nobody confirms.
 
 1. **Amateur bands**: always open, those of the country where the station listens.
 2. **Test mode**: for at most 24 hours, to check that decoding is right while a station is
-   being set up. It ends by itself, and what it kept outside the amateur bands is deleted
-   after 3 days.
+   being set up. It ends by itself, and what it kept outside the amateur bands is kept for
+   3 days ([when it is deleted](#when-they-are-deleted)).
 3. **The permanent switch**: a file that only the administrator of the box can write (on
    Windows the owner of the data folder, [see below](#on-windows)). It is off unless somebody
    makes it.
@@ -196,8 +245,13 @@ decoder. A text message is the `.json` file alone:
 | `.tetra` | the same for TETRA, 37 bytes for each 60 ms |
 | `.wav` | the sound, 8 kHz |
 
+### When they are deleted
+
 Calls and texts are deleted when their time is over, and the oldest ones when the folder
-holds more than 2 GB or 20,000 of them. This is a clean-up of its own: `sdrbox recordings` does not list
+holds more than 2 GB or 20,000 of them. **The recorder does this while it runs**, when it
+starts and then again and again. If nothing records any more, for example after the last test,
+they stay on the disk and in the list past their time ([#499](https://github.com/fantuznet/SDR-revival/issues/499)).
+Then delete them in the panel or with `sdrdsp calls delete`. `sdrbox recordings` does not list
 or delete them.
 
 ### How clean a call was
