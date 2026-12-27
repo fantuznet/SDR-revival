@@ -55,7 +55,9 @@ cut one: [docs/releasing.md](docs/releasing.md).
   that it comes back at the distance the mode's frames have, from 40 ms (M17) to 420 ms (D-STAR).
   A TETRA channel, whose time slots resemble M17's short word, gets no name. Reads only the sync
   word, never voice or data, so it works the same on encrypted traffic. Needs 1.5 seconds or more.
-  In this form tried on made-up signals only. `sdrdsp invent run sync-id`.
+  It named two real DMR control channels, and a real DMR data channel while that was busy, and
+  gave two real TETRA channels no name. A DMR voice call and the other six modes were tried on
+  made-up signals only. `sdrdsp invent run sync-id`.
 - **Digital decoders overview.** A summary panel at the top of the Decoders page: for each network
   system, how many networks are known and channels are heard now, which radios are on them and when
   one was last heard, plus how many watched stations are on the air or gone quiet. It reads the same

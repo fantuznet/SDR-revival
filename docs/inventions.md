@@ -1071,6 +1071,11 @@ rates. Noise, analogue FM, other 4FSK and GMSK signals and TETRA never got a nam
 so it works the same on encrypted traffic and keeps only a label, a confidence and the
 scores.
 
+On recordings from the air it named two DMR control channels with high confidence, and gave
+two TETRA channels and an empty one no name. A DMR data channel got its name while it was
+busy, and none with long pauses: the sync has to stand in most of the frames of a recording. A
+DMR voice call and the other six modes still have to be tried on real signals.
+
 **Use cases.** Tell real signals of the same modulation apart once `trunk-id`
 says "4FSK at 4800": is that channel P25, DMR, YSF or M17? Point an operator at
 the right decoder, and label a channel on the map without decoding it.
