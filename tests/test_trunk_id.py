@@ -7,6 +7,7 @@ from sdrdsp.dmr import synth as dmr
 from sdrdsp.inventions import trunk_id
 from sdrdsp.inventions._common import fft_filter
 from sdrdsp.tetra import synth as tetra
+from sdrdsp.tetrapol import phy
 from sdrdsp.tetrapol import synth as tetrapol
 
 RATE = 96_000
@@ -46,6 +47,25 @@ def test_a_weak_signal_is_named_right_or_not_at_all(kind):
     for snr_db in (8, 6, 4, 2, 0, -5):
         got = _named(_weak(kind, snr_db))
         assert got["system"].startswith((trunk_id.KINDS[kind], UNCLEAR)), (snr_db, got)
+
+
+def test_a_channel_at_rest_repeats_one_frame_of_any_kind():
+    r = np.random.default_rng(5)
+    for snr_db in (30, 14):
+        for _ in range(10):
+            frame = r.integers(0, 2, 160).astype(np.uint8)
+            x = phy.modulate(np.tile(frame, 40))  # 0.8 s
+            level = 10 ** (-snr_db / 10) * phy.WORK_RATE / 8000 / 2
+            x = x + (r.normal(size=len(x)) + 1j * r.normal(size=len(x))) * np.sqrt(level)
+            assert _named(x, phy.WORK_RATE)["system"].startswith("TETRAPOL")
+
+
+def test_a_tone_is_a_carrier_and_a_whistle_no_data():
+    t = np.arange(RATE) / RATE
+    x = np.exp(2j * np.pi * 300 * t) + 0.1 * _noise(1.0)
+    assert _named(x)["system"] == "a carrier without modulation"
+    whistle = np.exp(1j * 1.5 * np.sin(2 * np.pi * 1500 * t)) + 0.1 * _noise(1.0)
+    assert not _named(whistle)["system"].startswith("MPT1327")
 
 
 def test_a_strong_signal_that_fades_is_not_called_weak():
