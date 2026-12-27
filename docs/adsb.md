@@ -202,8 +202,9 @@ stations:
 - It takes more computing than readsb: with made-up traffic near an airport 20 to 30 % of a core
   of a 2.1 GHz server processor, and 80 MB of memory. On a Windows laptop with real morning traffic
   near an airport it took 36 % of a core for 22 messages a second from up to 10 aircraft at once.
-  Above half a core two more processes help, and a computer that still cannot keep up leaves the weakest messages out and says so in the station's log. It has not been
-  measured on a Raspberry Pi yet ([#448](https://github.com/fantuznet/SDR-revival/issues/448)).
+  Above half a core two more processes help, and a computer that still cannot keep up leaves the
+  weakest messages out and says so in the station's log. It has not been measured on a Raspberry Pi
+  yet ([#448](https://github.com/fantuznet/SDR-revival/issues/448)).
 - It counts the messages of every aircraft by what they say. From that the
   [3D reception map](reception-3d.md#how-many-of-the-messages-arrive) works out how many of those that
   were sent arrive, and why the others are lost.
