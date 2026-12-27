@@ -392,6 +392,9 @@ def test_the_web_side(sky, tmp_path):
         assert web.post("/api/satplan/choose", json={**body, "record": "x"}).status_code == 422
         rows = web.get("/api/satplan?hours=9999").json()
         assert rows["hours"] == 48 and any(p["picked"] for p in rows["passes"])
+        # What Python says about a number that is none stays in the log.
+        got = web.get("/api/satplan?hours=nan").json()
+        assert got == {"error": "the passes could not be worked out", "passes": []}
     assert set(manager.satellite_orbits()) == set(sch.orbits())
     # A changed stations file counts at once.
     conf2 = config(sky, amateur(), skip=["ISS"])

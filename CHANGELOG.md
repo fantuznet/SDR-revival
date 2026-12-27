@@ -332,6 +332,9 @@ colours. Much of it has not met a real signal yet: the release notes say what.
 
 ### Fixed
 
+- **Satellite passes:** "decode again" no longer follows a link that lies in the folder of the
+  passes, and an error that nobody expected in the list of passes goes to the log instead of the
+  page ([docs/security-review.md](docs/security-review.md#code-scanning-alerts)).
 - **An antenna survey that ended during a satellite pass started its old station again on the
   same radio.** That station now waits for the end of the pass. A noise reading, a gain tuning
   or a survey no longer stops a pass or another planned run to have its radio

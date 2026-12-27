@@ -46,6 +46,14 @@ All 16 open alerts were checked against the code on 2026-12-26
 | 17, `tdoa_node.py` | a stack trace sent to a visitor | False: it is one line that says why `chronyc` could not start |
 | 10, `nav.js` | only the first `&` of a label is escaped | Right, without effect: the labels are fixed text. Now every `&` is escaped |
 
+Two more came up on 2026-12-27, before 0.25.0
+([#446](https://github.com/fantuznet/SDR-revival/pull/446)). Both were right and are repaired:
+
+| Place | What CodeQL says | Result |
+| --- | --- | --- |
+| `satpictures.py`, "decode again" | a path made from the address of a request | Right in one case: a link in the folder of the passes was followed. Now the name is taken from the folders that are there |
+| `satplan.py`, the list of passes | the text of an exception sent to a visitor | Right for errors that nobody expected: their text now goes to the log only |
+
 From 300 changed files on, GitHub seems unable to tell old alerts from new ones,
 and an open alert on `main` then stops the pull request.
 

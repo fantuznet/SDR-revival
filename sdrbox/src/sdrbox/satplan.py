@@ -632,8 +632,11 @@ def make_extension(args, config, manager):
                 self._asked.set()
                 try:
                     got = self.planner.rows(min(max(hours, 1), 48))
-                except (PlanError, satpass.SatError, ValueError) as exc:
+                except (PlanError, satpass.SatError) as exc:
                     return {"error": str(exc), "passes": []}
+                except ValueError:
+                    log.exception("the list of satellite passes")
+                    return {"error": "the passes could not be worked out", "passes": []}
                 pages = {getattr(r, "path", "") for r in app.routes}
                 return {**got, "pointing": "/point" in pages}
 
