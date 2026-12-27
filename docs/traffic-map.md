@@ -20,11 +20,15 @@ traffic:
 | Missed aircraft (online data) | [adsb.fi](https://adsb.fi/), only after **Compare** is pressed (`/api/adsb/online`); off at first | circles with a cross: in the air, but not heard; wedges from red to green: share heard by direction and distance ([what counts](adsb.md#what-the-antenna-misses)) |
 | Received points (30 days) | the [3D reception map](reception-3d.md) (`/api/reception/layer`), for the antenna as it is now; off at first | small dots: blue direct, orange bent over a ridge, pink from beyond the terrain; dotted outline of the reach; thin purple outlines: beyond them an aircraft at 1500, 3000 or 10,000 m is behind the terrain |
 | Fox hunt bearings | the readings of a [fox hunt](tracks.md#fox-hunt) that have a bearing and a place (`/api/fox/layer`); the newest hunt, or another from the list | a line from each place, as wide as it is unsure, a cross where they meet and the area the fox is in 95 % of the time |
-| Digital stations (register) | the fixed DMR and TETRA stations a public repeater register places near the box, joined to the [network watch](network-watch.md) (`/api/map/digital`) | a circle with a short mast, coloured by how it comes in now: filled teal heard (with level, read share and load), grey outline listened for but silent, faint dotted never listened to |
+| Digital stations (register) | the fixed DMR and TETRA stations a public repeater register places near the box, joined to the [network watch](network-watch.md) (`/api/map/digital`) | a circle with a short mast, coloured by how it came in during the chosen **Time**: filled teal heard in the last 10 minutes (with level, read share and load), pale teal heard earlier (with how long ago), grey outline listened for but silent, faint dotted not listened to |
 
 The digital-stations layer draws only stations a register gives a place to. A
-channel heard now that no register names is **not** guessed onto the map; it is
-listed under the layer as "place unknown", with its system and frequency. A DMR
+channel that was heard and that no register names is **not** guessed onto the map;
+it is listed under the layer as "place unknown", with its system and frequency, and
+with how long ago if it is not heard now. For a station heard earlier the box beside
+it says whether a radio has listened there since. When no network watch is running,
+the layer says so: all of it is then from before. It shows the end of the chosen
+time, also while you replay. A DMR
 repeater whose register entry has another colour code than the one heard does not
 count as heard. Where several stations share a frequency and nothing tells them
 apart, all are drawn as heard and each says "this one or another of 2". The
@@ -229,16 +233,20 @@ GET /api/map/traffic              tracks per layer
                                   window is busy; `area` in the answer says whether it did
 GET /api/map/satellites           position, footprint and ground track of each satellite
 GET /api/map/digital              fixed DMR/TETRA stations the registers place, with reception
-    ?hours=24                     how far back the network view reaches
+    ?hours=24                     how far back the network view reaches (0.1 to 168)
 ```
 
 `/api/map/digital` answers `{placed: [{system, hz, name, site, code, credit, lat,
 lon, reception}], unplaced: [{system, hz, site, reception, reason}], counts,
-within_km, home, netwatch}`. `reception` is `{state, level_db, read_share, load,
-last, radios, one_of}` with `state` one of `heard`, `not heard` (a radio listened) or
-`not listened`; `one_of` is the number of stations that the channel heard may be.
+within_km, home, hours, netwatch, running}`. `netwatch` says that the box can run a
+network watch and `running` that one runs now. `reception` is `{state, missed,
+level_db, read_share, load, last, radios, one_of}` with `state` one of `heard` (in the
+last 10 minutes), `heard earlier`, `not heard` (a radio listened) or `not listened`,
+all within `hours`. `missed` is true when a radio listened and did not hear it: for
+`heard earlier`, since then. The level, the share and the load are those of the whole
+time. `one_of` is the number of stations that the channel heard may be.
 `placed` are the register stations; `unplaced` are channels heard
-now that no register names, with `reason`. Nothing in 380–400 MHz appears in either.
+that no register names, with `reason`. Nothing in 380–400 MHz appears in either.
 
 Live requests include stored decodes up to and including the current clock
 tick. An explicit `until` is exclusive so adjacent history windows can

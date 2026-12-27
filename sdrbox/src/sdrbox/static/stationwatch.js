@@ -10,7 +10,7 @@
   box.innerHTML = `<h2>Station watch <span class="sub">a few chosen stations: on air, level, errors, load, and an alert when one goes quiet</span></h2>
     <div class="card" id="sw-card" style="overflow-wrap:anywhere">
       <div class="muted small">Pick the cells and repeaters you care about. Add one by its control-channel
-        or repeater frequency, or from what is heard now. A station counts as quiet when a radio listens there
+        or repeater frequency, or from what was heard. A station counts as quiet when a radio listens there
         and has not heard it for a while. That is a health problem, sends the box's alerts, and stays until
         the station is heard again.</div>
       <div class="muted small" id="sw-alerts" hidden></div>
@@ -24,8 +24,8 @@
           <button class="primary" id="sw-add-btn">Watch it</button>
         </div>
         <div class="row small" id="sw-heard-row" style="flex-wrap:wrap;align-items:center;margin-top:6px" hidden>
-          <span class="muted">Heard now:</span>
-          <select id="sw-heard" aria-label="Stations heard now" style="max-width:100%"></select>
+          <span class="muted">Heard in the last 24 hours:</span>
+          <select id="sw-heard" aria-label="Stations heard in the last 24 hours" style="max-width:100%"></select>
           <button id="sw-heard-add">Add this one</button>
         </div>
       </div>

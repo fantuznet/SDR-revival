@@ -58,6 +58,12 @@ cut one: [docs/releasing.md](docs/releasing.md).
   `sdrbox callsigns` show the dashboard's names and notes for every user, too
   ([#503](https://github.com/fantuznet/SDR-revival/issues/503),
   [the command](docs/station-watch.md#from-the-command-line)).
+- **The Map no longer says "heard now" for a digital station last heard 21 hours ago.** The layer
+  of DMR and TETRA stations reached back 24 hours, whatever time was chosen, and called all of it
+  "now". It follows **Time**, draws what was heard more than 10 minutes ago paler with "heard 21 h
+  ago", says whether a radio has listened there since, and says when no network watch is running
+  ([#504](https://github.com/fantuznet/SDR-revival/issues/504),
+  [the layer](docs/traffic-map.md)).
 
 ## [0.25.1] - 2026-12-27
 
