@@ -24,6 +24,21 @@ import sys
 from collections.abc import Callable, Mapping, Sequence
 
 WINDOWS = sys.platform == "win32"
+
+
+def build_commit() -> str:
+    """The commit that a Windows download was built from (packaging/windows/build.ps1
+    writes it into build.txt beside the launchers), or an empty text."""
+    try:
+        path = os.path.join(os.environ["SDRBOX_HOME"], "build.txt")
+        with open(path, encoding="utf-8-sig") as f:
+            word, _, commit = f.readline().strip().partition(" ")
+    except (KeyError, OSError, UnicodeError):
+        return ""
+    known = word == "commit" and 7 <= len(commit) <= 64 and commit.isalnum()
+    return commit[:8] if known else ""
+
+
 SIGKILL = getattr(signal, "SIGKILL", 9)
 SIGTERM = signal.SIGTERM
 SIGINT = signal.SIGINT
@@ -118,6 +133,14 @@ def low_priority(argv: list[str], options: dict) -> tuple[list[str], dict]:
     if shutil.which("ionice"):
         front += ["ionice", "-c", "3"]
     return [*front, *argv], options
+
+
+def end_well_on_break() -> None:
+    """Let Ctrl-Break, how Windows stops a program without a window, end the dashboard
+    with 0. Its web server closes everything first and then raises the signal again,
+    which ended Python with 3, as after a crash."""
+    if WINDOWS:
+        signal.signal(signal.SIGBREAK, lambda *_: sys.exit(0))
 
 
 def signal_group(pid: int, sig: int, *, fallback: Callable[[], None] | None = None) -> None:

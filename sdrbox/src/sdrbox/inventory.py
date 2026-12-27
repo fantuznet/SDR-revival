@@ -7,6 +7,8 @@ rest of sdrbox can be developed and tested without hardware.
 
 from __future__ import annotations
 
+import contextlib
+import os
 import threading
 from collections.abc import Iterable
 from dataclasses import dataclass, field, replace
@@ -307,6 +309,11 @@ class SoapyBackend:
         import SoapySDR
 
         self._soapy = SoapySDR
+        if oscompat.WINDOWS and "SOAPY_SDR_LOG_LEVEL" not in os.environ:
+            # Its RTL-SDR plugin logs an [ERROR] at each listing for a stick that another
+            # program uses. add_busy() adds that radio, `sdrbox drivers` names other faults.
+            with contextlib.suppress(AttributeError):
+                SoapySDR.setLogLevel(SoapySDR.SOAPY_SDR_CRITICAL)
         self._remotes = list(remotes)
         self._seen: dict[str, Device] = {}
         self.usb_root = SYSFS_USB

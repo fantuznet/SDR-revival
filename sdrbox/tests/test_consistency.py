@@ -10,12 +10,12 @@ from __future__ import annotations
 import importlib.util
 import re
 import tomllib
-from pathlib import Path, PurePosixPath
+from pathlib import Path
 
 import pytest
 import yaml
 
-from sdrbox import __version__, cli, remotes
+from sdrbox import __version__, cli
 from sdrbox import config as cfg
 
 pytestmark = pytest.mark.consistency
@@ -63,12 +63,9 @@ def _yaml_blocks():
 
 
 @pytest.mark.parametrize("block", list(_yaml_blocks()))
-def test_stations_files_in_the_docs_parse(block, monkeypatch):
-    """A complete Linux stations file shown in the docs is one sdrbox accepts."""
-    # Documentation examples target the Linux appliance. Validate their path
-    # syntax as POSIX even when this consistency suite runs on Windows; runtime
-    # configuration continues to require a native absolute path.
-    monkeypatch.setattr(remotes, "Path", PurePosixPath)
+def test_stations_files_in_the_docs_parse(block):
+    """A complete Linux stations file shown in the docs is one sdrbox accepts, on Windows
+    too, where /etc/sdrbox is a folder of its own (paths.native)."""
     cfg.parse(yaml.safe_load(block))
 
 

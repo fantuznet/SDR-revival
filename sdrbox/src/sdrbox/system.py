@@ -42,7 +42,7 @@ from typing import Any
 
 from . import archive_bridge, qualification
 from .extensions import Extension
-from .paths import native
+from .paths import native, root
 
 # Where the weekly timer writes archives (systemd/sdrbox-backup.service).
 DEFAULT_ARCHIVES = native("/var/backups/sdrbox")
@@ -52,7 +52,7 @@ MAX_SCANNED = 4096
 MAX_PLAN_ROWS = 2000
 PLAN_TIMEOUT = 60.0
 # The Windows bundle has no data disk, cleaner, flash-wear check, backups or
-# doctor (docs/windows.md: Linux system integration). The page says so.
+# system tuning (docs/windows.md: Linux system integration). The page says so.
 WINDOWS = os.name == "nt"
 LINUX_ONLY = "Not on Windows: {} is a Linux tool of the SDR box."
 
@@ -62,7 +62,7 @@ PROBE_TIMEOUT = 20.0
 REPORT_BUDGET = 180.0
 # Probes of the diagnostics report that only read this computer, not radios,
 # USB or logs: the report with --simulate.
-SIMULATED_PROBES = ("Operating system", "Kernel", "Uptime and load", "Memory", "Disks")
+SIMULATED_PROBES = ("Operating system", "Kernel", "Uptime and load", "Memory", "Disks", "Windows")
 
 
 class Cached:
@@ -319,12 +319,14 @@ def diagnostics(config_path: str, simulate: bool, budget: float = REPORT_BUDGET)
         "stations_check": doctor._check_stations(config_path),
     }
     if simulate:
-        kwargs["probes"] = [p for p in doctor.PROBES if p.title in SIMULATED_PROBES]
+        probes = doctor.WINDOWS_PROBES if WINDOWS else doctor.PROBES
+        kwargs["probes"] = [p for p in probes if p.title in SIMULATED_PROBES]
         kwargs["files"] = ()
-        kwargs["computed"] = (
-            ("Storage and flash wear", doctor._wear),
-            ("Disk space and housekeeping", doctor._clean),
-        )
+        if not WINDOWS:
+            kwargs["computed"] = (
+                ("Storage and flash wear", doctor._wear),
+                ("Disk space and housekeeping", doctor._clean),
+            )
     text = doctor.report(**kwargs)
     if simulate:
         head, sep, rest = text.partition("\n")
@@ -444,7 +446,7 @@ def host_report(conf, resolved: dict, simulate: bool) -> dict[str, Any]:
     findings = boards.assess(b, conf, boards._drivers(conf, found))
     return {
         "simulate": simulate,
-        "tune": tune.check_all(),
+        "tune": [] if WINDOWS else tune.check_all(),
         "updates": decoder_updates(simulate),
         "board": {
             "key": b.key,
@@ -581,7 +583,10 @@ class SystemExtension(Extension):
         def system_backups():
             if WINDOWS:
                 res = {"dir": str(self.archives), "archives": [], "unsupported": True}
-                res["problem"] = LINUX_ONLY.format("sdrbox backup")
+                res["problem"] = (
+                    "Not on Windows. Stations, settings, keys, messages and recordings are all "
+                    f"in {root()}: stop the dashboard and copy that folder."
+                )
             elif self.private_service():
                 res = {"dir": str(self.archives), "archives": [], "private": True}
                 try:
@@ -607,7 +612,7 @@ class SystemExtension(Extension):
                 job=self.archive_job.state(),
                 editable=self.allow_edit,
                 simulate=self.simulate,
-                commands=self.commands(),
+                commands={} if WINDOWS else self.commands(),
             )
             return res
 
@@ -720,13 +725,11 @@ class SystemExtension(Extension):
             return {
                 **self.report_job.state(),
                 "simulate": self.simulate,
-                "command": "sudo sdrbox doctor",
-                "unsupported": WINDOWS,
+                "command": "sdrbox doctor" if WINDOWS else "sudo sdrbox doctor",
             }
 
         @app.post("/api/system/report")
         def system_report_start():
-            linux_only("sdrbox doctor")
             started = self.report_job.start(
                 "report", lambda: diagnostics(self.config_path, self.simulate)
             )
@@ -739,7 +742,10 @@ class SystemExtension(Extension):
             return {
                 "radios": bias_rows(self.manager.config, dict(self.manager.resolved), self.demo),
                 "simulate": self.simulate,
-                "commands": ["sdrbox bias-tee status", "sudo sdrbox bias-tee set RADIO on|off"],
+                "commands": [
+                    "sdrbox bias-tee status",
+                    f"{'' if WINDOWS else 'sudo '}sdrbox bias-tee set RADIO on|off",
+                ],
             }
 
         @app.get("/api/system/alerts")
@@ -822,10 +828,13 @@ class SystemExtension(Extension):
         @app.get("/api/system/host")
         async def system_host():
             res = dict(await probe(self.host, "this computer"))
-            res["commands"] = {
+            tune = {
                 "tune": "sdrbox tune",
                 "apply": "sudo sdrbox tune apply ID",
                 "revert": "sudo sdrbox tune revert ID",
+            }
+            res["commands"] = {
+                **({} if WINDOWS else tune),
                 "board": "sdrbox board",
                 "gpu": "sdrbox gpu status",
             }

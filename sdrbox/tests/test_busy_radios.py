@@ -255,6 +255,21 @@ def test_a_radio_in_use_on_windows_is_plugged_in(pc):
     assert first.status == "PASS" and "in use by another program" in first.detail
 
 
+def test_a_radio_in_use_is_no_error_in_the_log_on_windows(pc, monkeypatch):
+    levels = []
+    monkeypatch.setattr(sys.modules["SoapySDR"], "SOAPY_SDR_CRITICAL", 2, raising=False)
+    monkeypatch.setattr(sys.modules["SoapySDR"], "setLogLevel", levels.append, raising=False)
+    monkeypatch.delenv("SOAPY_SDR_LOG_LEVEL", raising=False)
+    SoapyBackend()
+    assert levels == [2]
+    monkeypatch.setenv("SOAPY_SDR_LOG_LEVEL", "DEBUG")  # somebody looks for a fault
+    SoapyBackend()
+    monkeypatch.setattr(oscompat, "WINDOWS", False)
+    monkeypatch.delenv("SOAPY_SDR_LOG_LEVEL")
+    SoapyBackend()
+    assert levels == [2]
+
+
 def test_a_serial_number_in_small_letters_is_found_again(pc):
     pc[0] = replace(pc[0], parent="USB\\VID_0BDA&PID_2838\\ROOF")
     backend = SoapyBackend()

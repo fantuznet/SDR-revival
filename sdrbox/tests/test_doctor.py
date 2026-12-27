@@ -43,6 +43,16 @@ def test_on_windows_it_asks_what_windows_has(monkeypatch, tmp_path):
     assert "Local installer overrides" not in text
 
 
+def test_a_windows_download_says_its_commit(monkeypatch, tmp_path):
+    first = lambda: doctor.report(runner=fake_runner([]), probes=(), files=())  # noqa: E731
+    monkeypatch.setenv("SDRBOX_HOME", str(tmp_path))
+    assert "commit" not in first().splitlines()[2]
+    (tmp_path / "build.txt").write_text("commit " + "0123456789" * 4 + "\r\n", encoding="ascii")
+    assert f"sdrbox {doctor.__version__} (commit 01234567), Python" in first()
+    (tmp_path / "build.txt").write_text("commit <script>alert(1)</script>\n", encoding="ascii")
+    assert "script" not in first()
+
+
 def test_a_report_can_be_pasted_into_a_public_issue(monkeypatch, tmp_path):
     monkeypatch.setattr(doctor.platform, "node", lambda: "LAPTOP-7Q")
     monkeypatch.setattr(doctor, "native", lambda path: tmp_path / Path(path).name)
@@ -89,6 +99,31 @@ def test_report_sections_summary_grep_and_redaction(tmp_path):
     assert "new high-speed USB device" in text and "noise" not in text
     assert "rtl\tPASS" in text and "stations OK" in text
     assert [c[0] for c in calls] == ["cat", "hackrf_info", "dmesg"]
+
+
+@pytest.mark.parametrize(
+    "tool, says, summary",
+    [
+        ("rtl_test", "No supported devices found.", "- radio: none found"),
+        (
+            "hackrf_info",
+            "hackrf_info version: 2024.02.1\nNo HackRF boards found.",
+            "- radio: none found",
+        ),
+        (
+            "bladeRF-cli",
+            "\n  No devices are available. If one is attached, ensure",
+            "- radio: none found",
+        ),
+        ("bladeRF-cli", "No bladeRF device(s) available.\n", "- radio: none found"),
+        ("hackrf_info", "hackrf_open() failed: Access denied (-1000)", "- radio: exit 1"),
+        ("sdrbox", "no devices found", "- radio: exit 1"),
+    ],
+)
+def test_a_radio_that_is_not_there_is_no_fault(tool, says, summary):
+    probe = doctor.Probe("radio", [tool])
+    text = doctor.report(runner=lambda _argv, _t: (1, says), probes=[probe], files=[], computed=[])
+    assert summary in text.splitlines()
 
 
 def test_local_overrides_lists_only_shadowed_paths(tmp_path):

@@ -30,6 +30,23 @@ cut one: [docs/releasing.md](docs/releasing.md).
   good one makes them about 11 dB stronger, a broken one weaker, and the tuner then leaves it
   off ([#428](https://github.com/fantuznet/SDR-revival/issues/428)). Tried on a made-up radio
   only.
+- **Networks across radios: also what a paired box heard.** When this box keeps the messages of
+  another one, the panel has a choice of box: this one, another, or all together, with each
+  network and each channel once and the name of the box before its radio. At the command line
+  `sdrbox netwatch show --box attic` or `--all-boxes`. The radios are still planned from what
+  this box heard ([docs/network-watch.md](docs/network-watch.md#what-another-box-heard),
+  [#470](https://github.com/fantuznet/SDR-revival/issues/470)).
+
+### Changed
+
+- **Stored results are read three times as fast.** The networks that another box heard in a
+  week take a Windows laptop 5 s at the first look, and 0.1 s after that. TETRA, DMR and TETRAPOL
+  no longer read the same results one after another, and the check for numbers and depths that
+  a browser cannot take no longer costs ten times as much as reading itself
+  ([#470](https://github.com/fantuznet/SDR-revival/issues/470)).
+- **Commands start faster.** `sdrbox netwatch show` or `sdrbox --version` loads what that
+  command needs, no longer the parts of all fifty commands: 0.1 s instead of 0.3 s on a PC
+  with Linux. `sdrdsp` does the same, so a decoder or recording opens its radio sooner.
 
 ### Fixed
 
@@ -74,6 +91,30 @@ cut one: [docs/releasing.md](docs/releasing.md).
   2.5 MS/s, with the same answer ([#458](https://github.com/fantuznet/SDR-revival/issues/458)).
 - A position on the British bases or in the north of Cyprus is no longer called "at sea": the
   map gives that land to no country, and the message says so. Nothing is sent there, as before.
+- **Windows: the report button on the System page works**, not only `sdrbox doctor` on the
+  command line. The report says which commit a download was built from, and the page no longer
+  offers steps that exist on Linux only. In place of the backup button it says which folder to
+  copy
+  ([#430](https://github.com/fantuznet/SDR-revival/issues/430)).
+- **Windows: a paired box stays paired when the folder moves**, for example with a USB stick
+  that gets another drive letter. `sdrbox fleet join` wrote the place of the key with its drive
+  letter. Boxes paired before need their `key_file` in the stations file changed to
+  `/etc/sdrbox/fleet/NAME.key`, or pairing again
+  ([#430](https://github.com/fantuznet/SDR-revival/issues/430)).
+- **Scheduled recordings no longer miss their first seconds.** The radio needs 5 to 9 s from
+  the start of a station to the first sample, and the scheduler looked every 5 s only. A
+  station that records now starts 8 s before its time, and a run starts and ends on the second
+  ([#430](https://github.com/fantuznet/SDR-revival/issues/430)).
+- **Windows: the first start takes 14 s instead of 22 s** on a laptop (the next ones 7 s). The
+  package brought most of its Python code compiled, but unpacking changes the times of the
+  files, so Python compiled it again. It is compiled by content now, `sdrbox` and `sdrdsp`
+  included ([#430](https://github.com/fantuznet/SDR-revival/issues/430)).
+- **Windows: two things that read like a fault and were none.** The log has no `[ERROR]
+  rtlsdr_get_device_usb_strings(0) failed` any more at each look at a stick that another program
+  uses, and the dashboard ends with exit code 0 after Ctrl-Break, not with 3
+  ([#430](https://github.com/fantuznet/SDR-revival/issues/430)).
+- `sdrbox doctor` calls a HackRF, bladeRF or RTL stick that is not connected "none found" in
+  its summary, no longer "exit 1".
 
 ## [0.25.0] - 2026-12-27
 

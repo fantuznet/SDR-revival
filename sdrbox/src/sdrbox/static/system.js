@@ -121,6 +121,7 @@
     bk = d;
     const j = d.job || {};
     $("sy-bk-now").disabled = !d.editable || !!j.running || !!d.unsupported;
+    $("sy-bk-now").hidden = $("sy-bk-info").hidden = !d.commands.backup;  // on Windows
     $("sy-bk-now").title = d.editable ? "Write an archive into " + d.dir : "Needs sdrbox serve --allow-edit";
     $("sy-bk-info").innerHTML = `Folder <code>${esc(d.dir)}</code>${d.editable ? "" : " · buttons need <code>sdrbox serve --allow-edit</code>"}${d.simulate ? " · simulation: only its stations file and message database" : ""}`;
     if (d.private) $("sy-bk-info").append(" · Private service · Back up now replaces the last dashboard snapshot. Restore previews show only file counts.");
@@ -148,10 +149,10 @@
           <td><span style="display:flex;flex-wrap:wrap;gap:4px"><button class="small" data-verify="${esc(a.name)}" ${d.editable && !d.unsupported && !j.running ? "" : "disabled"}>Verify</button>
             <button class="small" data-plan="${esc(a.name)}" ${d.unsupported ? "disabled" : ""} title="${d.private ? "Count the files a restore would write" : "Preview restored files"}">What restore would write</button></span></td></tr>`).join("")
         + (d.more ? `<tr><td colspan="4" class="muted small">${esc(d.more)} older archives not listed.</td></tr>` : "")
-      : `<tr><td class="empty">${esc(d.problem || "No backups in this folder yet.")} The optional weekly timer runs on Sundays.</td></tr>`);
+      : `<tr><td class="empty">${esc(d.problem || "No backups in this folder yet.")}${d.commands.backup ? " The optional weekly timer runs on Sundays." : ""}</td></tr>`);
     const name = planFor || "ARCHIVE";
     const c = d.commands;
-    sdrbox.patch($("sy-bk-cli"), cli(c.backup, c.verify.replace("ARCHIVE", name), c.dry_run.replace("ARCHIVE", name), c.restore.replace("ARCHIVE", name)) +
+    sdrbox.patch($("sy-bk-cli"), !c.backup ? "" : cli(c.backup, c.verify.replace("ARCHIVE", name), c.dry_run.replace("ARCHIVE", name), c.restore.replace("ARCHIVE", name)) +
       '<div class="muted small">Restoring stays on the command line: it overwrites settings (the old files are kept as <code>.before-restore</code>).</div>');
     if (j.running) setTimeout(() => backups(), 1500);
   });
@@ -203,19 +204,19 @@
        <span class="muted small">Uses existing readings. No new probes. Review before sharing.</span>
      </div>
      <div id="sy-dr-out"><div class="empty">Read-only: versions, USB, what each radio's tool sees, recent logs and the stations file check. It can take a minute.</div></div>
-     <div class="err" id="sy-dr-err"></div>${cli("sudo sdrbox doctor")}`,
+     <div class="err" id="sy-dr-err"></div><div id="sy-dr-cli"></div>`,
     (s) => reports.due(s));
   const reports = every(3600000, async () => {
     const d = await load("/api/system/report", "sy-dr-err");
     if (!d) return;
-    $("sy-dr-go").disabled = !!d.running || !!d.unsupported;
-    if (d.unsupported) $("sy-dr-info").textContent = "Not on Windows: sdrbox doctor is a Linux tool of the SDR box.";
+    $("sy-dr-go").disabled = !!d.running;
+    sdrbox.patch($("sy-dr-cli"), cli(d.command));
     if (d.running) {
       $("sy-dr-info").textContent = `Writing the report… ${Math.round(Date.now() / 1000 - d.started)} s`;
       setTimeout(() => reports(), 1500);
       return;
     }
-    if (!d.unsupported) $("sy-dr-info").textContent = d.finished ? `Written ${when(d.finished)}${d.simulate ? " (simulated radios: radio, USB and log probes left out)" : ""}.` : "";
+    $("sy-dr-info").textContent = d.finished ? `Written ${when(d.finished)}${d.simulate ? " (simulated radios: radio, USB and log probes left out)" : ""}.` : "";
     if (d.ok === false) $("sy-dr-err").textContent = "The report failed: " + d.error;
     if (d.ok && d.result !== report) {
       report = d.result;
@@ -252,12 +253,13 @@
   panel("p-sys-bias", "Bias tee", "DC power on each radio's antenna port",
     `<div style="overflow:auto"><table id="sy-bt">${`<tr><td class="empty">Loading…</td></tr>`}</table></div>
      <div class="muted small" style="margin-top:6px">These are settings from the stations file. The driver can echo a request without measuring voltage. Power may persist after a job ends. Check the antenna port before rewiring. Never enable DC on a shorted antenna.</div>
-     <div class="err" id="sy-bt-err"></div>${cli("sdrbox bias-tee status", "sudo sdrbox bias-tee set RADIO on|off")}`,
+     <div class="err" id="sy-bt-err"></div><div id="sy-bt-cli"></div>`,
     (s) => bias.due(s));
   const CAN = {yes: ["ok", "yes"], some: ["warn", "some models"], no: ["", "none"], unknown: ["", "unknown"]};
   const bias = every(30000, async () => {
     const d = await load("/api/system/biastee", "sy-bt-err");
     if (!d) return;
+    sdrbox.patch($("sy-bt-cli"), cli(...d.commands));
     sdrbox.patch($("sy-bt"), d.radios.length
       ? "<tr><th>Radio</th><th>Has one</th><th>Radio default</th><th>Stations requesting DC</th></tr>" + d.radios.map((r) => {
         const [cls, can] = CAN[r.support.can] || CAN.unknown;
@@ -358,6 +360,6 @@
       }).join("") + "</table></div>";
     }
     sdrbox.patch($("sy-ho"), html);
-    sdrbox.patch($("sy-ho-cli"), cli(c.tune, c.apply, c.revert, c.board, c.gpu));
+    sdrbox.patch($("sy-ho-cli"), cli(...Object.values(c)));
   });
 })();

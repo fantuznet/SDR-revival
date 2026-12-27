@@ -35,6 +35,9 @@ program dies on the way (another program had the radio open) is tried again as
 often as MAX_TRIES, but never while something transmits and never against a
 station that somebody started meanwhile.
 
+A recording starts LEAD before its time: bias tee, gain and the program itself each
+open the radio first, and without that the first seconds of a pass were missing.
+
 Bookings of a radio (radioplan.py) are runs like the others, above them all:
 there is one plan, and one place that decides who gets a radio.
 docs/radio-plan.md has the rules in words.
@@ -77,6 +80,9 @@ ELEMENTS_REFRESH = timedelta(hours=12)
 START_RETRY = timedelta(seconds=30)
 # A run whose program ended is tried again this often.
 MAX_TRIES = 20
+# From the start of a recorder station to its first sample. On a laptop with Windows and an
+# RTL-SDR it took 5 to 9 s, most of it opening the radio three times (issue 430).
+LEAD = timedelta(seconds=8)
 # Schedules that tune for each pass (`tune:`):
 PER_DAY = 12  # passes recorded in 24 hours, unless `per_day:` says otherwise
 TUNED_HORIZON = 5.0  # degrees: nothing but noise is lost below
@@ -424,6 +430,12 @@ class Run:
         }
 
 
+def _records(st: Any) -> bool:
+    return st is not None and (
+        st.run == "recorder" or (st.run == "sdrdsp" and st.extra.get("command") == "record")
+    )
+
+
 def _same_run(a: Run, b: Run) -> bool:
     """Two runs of one schedule (and satellite) that overlap: one occurrence."""
     return (
@@ -474,6 +486,7 @@ class Scheduler:
         # run id -> (run, next try) for runs whose start failed
         self.retrying: dict[str, tuple[Run, datetime]] = {}
         self._pass_cache: dict[str, tuple[datetime, datetime, list[satpass.Pass]]] = {}
+        self._next: datetime | None = None  # when a run starts or ends
         # Set by satplan.py: how promising a pass is, and what people chose.
         self.rate: Callable[[Schedule, satpass.Pass], float] = lambda s, p: p.max_elevation / 90
         self.chosen: Callable[[Schedule, satpass.Pass], bool | None] = lambda s, p: None
@@ -811,9 +824,7 @@ class Scheduler:
             kw: dict[str, Any] = {}
             if st is None:
                 pass  # booked for a program outside: only keep the radio
-            elif st.run == "recorder" or (
-                st.run == "sdrdsp" and st.extra.get("command") == "record"
-            ):
+            elif _records(st):
                 run.label = run.file_label()
                 seconds = max(1, int((run.end - now).total_seconds()))
                 kw = {"label": run.label, "extra": {"seconds": seconds}}
@@ -844,7 +855,7 @@ class Scheduler:
             if not run.manual and run.end - now > self.start_retry:
                 again = run.id in self.retrying
                 run.status = "retrying"
-                self.retrying[run.id] = (run, now + self.start_retry)
+                self.retrying[run.id] = (run, self._later(run, now))
                 if not again:  # one log line, not one per retry
                     secs = self.start_retry.total_seconds()
                     self._note(
@@ -976,7 +987,7 @@ class Scheduler:
                     secs = self.start_retry.total_seconds()
                     self._note(f"{run.schedule}: {why}; trying again every {secs:g} s")
                 run.status, run.reason = "retrying", why
-                self.retrying[run.id] = (run, now + self.start_retry)
+                self.retrying[run.id] = (run, self._later(run, now))
                 self.active.pop(run.device, None)  # after that: `holds` takes no lock
 
     def _again(self, run: Run, now: datetime) -> None:
@@ -1024,13 +1035,19 @@ class Scheduler:
                     self.finished[rid] = run
                     self._note(f"{run.schedule}: gave up starting {run.station}: {run.reason}")
                     self._put_back(run)
+            ahead = []
             for run in self.plan(now):
                 if run.status == "skipped" and run.start <= now:
                     if run.id not in self.finished:
                         self.finished[run.id] = run
                         self._note(f"{run.schedule}: skipped, {run.reason}")
-                elif run.status in ("planned", "retrying") and self._due(run) <= now < run.end:
-                    self._begin(run, now)
+                elif run.status in ("planned", "retrying"):
+                    if (due := self._due(run)) > now:
+                        ahead.append(due)
+                    elif now < run.end:
+                        self._begin(run, now)
+            ahead += [r.end for r in self.held()]
+            self._next = min(ahead, default=None)
             # forget old history
             cutoff = now - timedelta(days=2)
             for rid in [k for k, r in self.finished.items() if r.end < cutoff]:
@@ -1039,7 +1056,20 @@ class Scheduler:
     def _due(self, run: Run) -> datetime:
         """When a run should (next) be started."""
         retry = self.retrying.get(run.id)
-        return retry[1] if retry else run.start
+        if retry:
+            return retry[1]
+        st = self.manager.config.stations.get(run.station) if self.manager else None
+        early = _records(st) and all(r.device != run.device for r in self.held())
+        return run.start - LEAD if early else run.start
+
+    def _later(self, run: Run, now: datetime) -> datetime:
+        """When to try again. What failed before its time gets another try in time."""
+        return run.start if now < run.start else now + self.start_retry
+
+    def pause(self) -> float:
+        """Seconds until the next look: at the latest when a run starts or ends."""
+        left = (self._next - self.now()).total_seconds() if self._next else self.interval
+        return min(max(left, 0.1), self.interval)
 
     def run_now(self, name: str, now: datetime | None = None) -> Run:
         s = self.by_name.get(name)
@@ -1167,7 +1197,7 @@ class SchedulerExtension(Extension):
                 sch._wake.clear()
                 with contextlib.suppress(Exception):
                     sch.tick()
-                sch._wake.wait(sch.interval)
+                sch._wake.wait(sch.pause())
                 if sch._stop.is_set():
                     return
 
