@@ -5,7 +5,7 @@ work by objective. They carry no fixed delivery dates. A field report can
 change the order. Safety, data loss, privilege boundaries and release
 integrity take priority over features.
 
-## v0.25.1 priorities
+## v0.25.2 priorities
 
 Use the [field checklist](field-checklist.md) to distinguish simulated
 checks from observations on a named radio and clock. Every check on a real
@@ -59,7 +59,14 @@ tracks receiver and endurance records. Mobile geolocation, bearings from
 a real direction finder, conducted band-edge measurements and the voltage
 checks that remain need field evidence.
 
-## Baseline in v0.25.1
+## Baseline in v0.25.2
+
+[SDR box v0.25.2](releases/v0.25.2.md) repairs what the first day with 0.25.1 showed. The
+[station watch](station-watch.md#what-a-stations-state-means) and the
+[Map](traffic-map.md) no longer say more than was heard, the Map over 24 hours is fast again,
+the [gain search](gain.md#how-the-tuner-picks-a-step) no longer stops far too low, and
+recordings of [clear calls](clear-traffic.md#when-they-are-deleted) are deleted in time. The
+search by place has run on a real message log, not yet on a Raspberry Pi.
 
 [SDR box v0.25.1](releases/v0.25.1.md) keeps strong stations beside the band out of what a
 HackRF shows, checks its [receive amplifier](gain.md) and repairs its gain search. All three

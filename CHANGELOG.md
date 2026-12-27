@@ -11,6 +11,15 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 ## [Unreleased]
 
+- Nothing yet.
+
+## [0.25.2] - 2026-12-27
+
+[SDR box v0.25.2](docs/releases/v0.25.2.md) repairs what the first day with 0.25.1 showed. The
+gain search no longer stops far too low, the station watch and the Map say only what was heard,
+and the Map over 24 hours is fast again. Recordings of clear calls are deleted in time, and on
+a slow box the Transmit page and the login no longer ignore you.
+
 ### Changed
 
 - The guide for clear calls describes the
