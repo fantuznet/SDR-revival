@@ -204,7 +204,7 @@
     const w = 240, h = 40, lo = -8, hi = -3;  // log10 W/m², A .. X
     const y = (f) => h - ((Math.log10(Math.max(f, 1e-9)) - lo) / (hi - lo)) * h;
     const pts = series.map(([, f], i) => `${(i / (series.length - 1) * w).toFixed(1)},${y(f).toFixed(1)}`).join(" ");
-    const lines = [["C", -6], ["M", -5], ["X", -4]].map(([c, e]) => `<line x1="0" x2="${w}" y1="${y(10 ** e)}" y2="${y(10 ** e)}" stroke="var(--line)"/><text x="${w - 2}" y="${y(10 ** e) - 2}" font-size="9" text-anchor="end" fill="var(--muted)">${c}</text>`).join("");
+    const lines = [["C", -6, "1 µW/m²"], ["M", -5, "10 µW/m²"], ["X", -4, "100 µW/m²"]].map(([c, e, flux]) => `<line x1="0" x2="${w}" y1="${y(10 ** e)}" y2="${y(10 ** e)}" stroke="var(--line)"/><text x="${w - 2}" y="${y(10 ** e) - 2}" font-size="9" text-anchor="end" fill="var(--muted)">${c} ${flux}</text>`).join("");
     return `<svg width="${w}" height="${h}" role="img" aria-label="X-ray flux, last 6 hours" style="display:block">${lines}<polyline points="${pts}" fill="none" stroke="var(--warn)" stroke-width="1.5"/></svg>`;
   }
 

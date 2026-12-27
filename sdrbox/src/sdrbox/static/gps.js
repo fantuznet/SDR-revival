@@ -61,7 +61,8 @@
       <line x1="${c}" y1="${c - R}" x2="${c}" y2="${c + R}" style="stroke:var(--line)"/>
       <line x1="${c - R}" y1="${c}" x2="${c + R}" y2="${c}" style="stroke:var(--line)"/>
       <text x="${c}" y="9" font-size="9" text-anchor="middle" style="fill:var(--muted)">N</text>
-      <text x="196" y="${c + 3}" font-size="9" text-anchor="end" style="fill:var(--muted)">E</text>`;
+      <text x="196" y="${c + 3}" font-size="9" text-anchor="end" style="fill:var(--muted)">E</text>
+      ${[30, 60].map((el) => { const [x, y] = pos(45, el); return `<text x="${x.toFixed(1)}" y="${(y + 3).toFixed(1)}" font-size="8" text-anchor="middle" style="fill:var(--muted)">${el}°</text>`; }).join("")}`;
     for (const s of sats || []) {
       if (![s.prn, s.azimuth, s.elevation].every(Number.isFinite)) continue;
       const [x, y] = pos(s.azimuth, s.elevation);

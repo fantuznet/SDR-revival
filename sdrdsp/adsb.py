@@ -42,7 +42,9 @@ antenna heard itself.
 An aircraft is shown from its second message on, as readsb does it.
 
 aircraft.json has the fields of readsb that sdrbox reads. Positions follow
-ICAO Annex 10 (sdrdsp/modes.py; "The 1090 MHz Riddle" by Junzi Sun).
+ICAO Annex 10 (sdrdsp/modes.py; "The 1090 MHz Riddle" by Junzi Sun). An even and an odd
+message within ten seconds say where an aircraft is. A weak antenna seldom hears both, so
+:meth:`Sky._alone` also takes the place from one message, where it can be sure of the zone.
 """
 
 from __future__ import annotations
@@ -95,6 +97,10 @@ ROUNDS = 4  # in which each bit tells its neighbours what is left of it in them
 SURE = 0.5  # of the first bit, in pulses: read only the length it stands for
 
 SQUITTER = (17, 18)
+# Who sent a DF 18, by its last three bits, in readsb's words. 3 (coarse) and 4 (about the
+# ground station) have another form.
+RELAYED = {2: "tisb_icao", 5: "tisb_other", 6: "adsr_icao"}
+SENT_BY = {0: "adsb_icao_nt", 1: "adsb_other", **RELAYED}
 LONG = (16, 17, 18, 20, 21)
 SHORT = (0, 4, 5, 11)
 MASKED = (0, 4, 5, 16, 20, 21)  # address and parity in one
@@ -114,6 +120,13 @@ DOUBT = 2.0  # what may speak against such a frame, in bits of the usual strengt
 FEET, FEET_S = 2000, 200  # an altitude, and
 CLIMB, CLIMB_S = 200, 100  # that of a repaired answer to a radar, and
 KM, KM_S = 2.0, 0.4  # a position, may move so far, and so much more each second
+# A position from one message is right only within half a zone of the place it is counted from.
+HALF_KM = {modes.AIR: 333.0, modes.GROUND: 83.0}
+LOW_FT = 5000  # so low, the Earth's curve hides an aircraft before that: 300 km from an antenna
+# that stands 1000 m above the land
+HALVES_S = {modes.AIR: 60.0, modes.GROUND: 30.0}  # an even and an odd one so far apart,
+AGREE_KM = {modes.AIR: 3.0, modes.GROUND: 1.0}  # that agree so well, were in the same zone:
+# otherwise they would differ by 11 km and more, on the ground 2.8 km
 
 
 # -- parity -------------------------------------------------------------------------
@@ -951,6 +964,29 @@ def velocity(msg: bytes) -> dict:
     return out
 
 
+def height_above(msg: bytes) -> int | None:
+    """Feet from the height by air pressure to the one by GPS, in a type 19 squitter."""
+    steps = msg[10] & 0x7F
+    return (steps - 1) * 25 * (-1 if msg[10] >> 7 else 1) if 0 < steps < 127 else None
+
+
+def taxiing(msg: bytes) -> dict:
+    """gs and track of a position on the ground (types 5 to 8)."""
+    me = int.from_bytes(msg[4:11], "big")
+    code, out = (me >> 44) & 0x7F, {}
+    if 0 < code < 125:
+        first, knots, step = next(r for r in reversed(TAXI) if code >= r[0])
+        out["gs"] = knots + (code - first) * step
+    if (me >> 43) & 1:
+        out["track"] = round(((me >> 36) & 0x7F) * 360 / 128, 1)
+    return out
+
+
+# Speeds on the ground: from this code on, so many knots, and so many more each code.
+TAXI = ((1, 0.0, 0), (2, 0.125, 0.125), (9, 1.0, 0.25), (13, 2.0, 0.5), (39, 15.0, 1.0),
+        (94, 70.0, 2.0), (109, 100.0, 5.0), (124, 175.0, 0))  # fmt: skip
+
+
 @dataclass
 class Aircraft:
     address: int
@@ -961,6 +997,10 @@ class Aircraft:
     seen_pos: float | None = None
     data: dict = field(default_factory=dict)
     odd: dict = field(default_factory=dict)  # values that did not fit, and when
+    own: float = -1e9  # when it last sent a squitter itself, not a ground station for it
+    moved: float = -1e9  # when it last said how fast it flies
+    above: tuple[float, int] | None = None  # when, and feet by GPS over those by pressure
+    halves: dict = field(default_factory=dict)  # positions counted from the antenna
 
 
 def _km(a: tuple[float, float], b: tuple[float, float]) -> float:
@@ -1068,24 +1108,79 @@ class Sky:
 
     def _squitter(self, plane: Aircraft, t: float, msg: bytes, repaired: int) -> None:
         tc = modes.typecode(msg)
-        if modes.df(msg) == 18 and msg[0] & 7 < 2:  # no transponder: a ground station, a vehicle
-            plane.data["type"] = "adsb_other" if msg[0] & 7 else "adsb_icao_nt"
+        if modes.df(msg) == 17:
+            plane.own = t
+            if plane.data.get("type") in RELAYED.values():
+                del plane.data["type"]
+        elif msg[0] & 7 not in SENT_BY or (msg[0] & 7 > 1 and t - plane.own < KNOWN_S):
+            return  # of another form, or a ground station repeats what the aircraft says itself
+        else:
+            plane.data["type"] = SENT_BY[msg[0] & 7]
         if 1 <= tc <= 4:
             self._set(plane, "flight", callsign(msg) or None)
             if msg[4] & 7:
                 plane.data["category"] = category(msg)
         elif 5 <= tc <= 8:
             plane.data["alt_baro"] = "ground"
+            plane.data.update(taxiing(msg))
+            self._put(plane, t, self._alone(plane, t, msg, repaired, modes.GROUND))
         elif 9 <= tc <= 18 or 20 <= tc <= 22:
             code = (msg[5] << 4) | (msg[6] >> 4)
             if tc < 19:
                 self._set(plane, "alt_baro", altitude12(code))
             pos = self._tracker.update(msg, t)
-            if pos and self._plausible(pos) and not (repaired > 1 and self._jumps(plane, t, pos)):
-                plane.data["lat"], plane.data["lon"] = round(pos[0], 6), round(pos[1], 6)
-                plane.seen_pos = t
+            if pos is None:
+                pos = self._alone(plane, t, msg, repaired, modes.AIR)
+            if pos and not (repaired > 1 and self._jumps(plane, t, pos)):
+                self._put(plane, t, pos)
         elif tc == 19:
-            plane.data.update(velocity(msg))
+            speed, feet = velocity(msg), height_above(msg)
+            plane.data.update(speed)
+            if "gs" in speed:
+                plane.moved = t
+            if feet is not None:
+                plane.above = t, feet
+
+    def _put(self, plane: Aircraft, t: float, pos: tuple[float, float] | None) -> None:
+        if pos and self._plausible(pos):
+            plane.data["lat"], plane.data["lon"] = round(pos[0], 6), round(pos[1], 6)
+            plane.seen_pos = t
+
+    def _alone(self, plane: Aircraft, t: float, msg: bytes, repaired: int, span: int):
+        """The place from this message where no fresh pair of an even and an odd one says it.
+        It has to be counted from a place that is near enough: where this aircraft was
+        last, or the antenna once it is sure that the aircraft is not a zone further away."""
+        now = modes.cpr(msg)
+        if plane.seen_pos is not None:
+            before = plane.data["lat"], plane.data["lon"]
+            reach = KM + KM_S * (t - plane.seen_pos)
+            if reach < HALF_KM[span] / 2:
+                pos = modes.cpr_local(now, *before, span)
+                return pos if _km(before, pos) <= reach else None
+        if self.near is None or repaired:
+            return None
+        pos = modes.cpr_local(now, *self.near, span)
+        halves = plane.halves.setdefault(span, [None, None])
+        halves[now.odd] = t, pos
+        height = plane.data.get("alt_baro")
+        if span == modes.AIR and isinstance(height, int) and height <= LOW_FT:
+            return pos
+        other = halves[1 - now.odd]
+        if other is None or t - other[0] > HALVES_S[span]:
+            return None
+        was = other[1]
+        if modes.nl(was[0]) != modes.nl(pos[0]):  # their zones can be of one width there
+            return None
+        if span == modes.AIR:  # as far as it flew since then
+            if t - plane.moved > HALVES_S[span]:
+                return None
+            flown = plane.data["gs"] * 1.852 / 3600 * (t - other[0]) / 111.2
+            way = math.radians(plane.data["track"])
+            was = (
+                was[0] + flown * math.cos(way),
+                was[1] + flown * math.sin(way) / math.cos(math.radians(was[0])),
+            )
+        return pos if _km(was, pos) <= AGREE_KM[span] else None
 
     def _plausible(self, pos: tuple[float, float]) -> bool:
         return self.near is None or _km(self.near, pos) < self.reach_km
@@ -1107,9 +1202,11 @@ class Sky:
                 continue
             row = {
                 "hex": f"{p.address:06x}",
-                "type": "adsb_icao" if p.seen_pos else "mode_s",
+                "type": "mode_s" if p.seen_pos is None else "adsb_icao",
                 **p.data,
             }
+            if p.above and t - p.above[0] < KNOWN_S and isinstance(row.get("alt_baro"), int):
+                row["alt_geom"] = row["alt_baro"] + p.above[1]
             if p.seen_pos is not None:
                 row["seen_pos"] = round(t - p.seen_pos, 1)
             row["messages"] = p.messages

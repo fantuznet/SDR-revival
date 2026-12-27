@@ -698,6 +698,26 @@ tests:
       - {id: aprs, line: "APRS stations heard directly", text: "APRS stations heard directly stand on land that the map calls open."}
       - {id: reflections, line: "A direction with strong", text: "Turning a directional antenna to a marked slope helps where there is no direct way."}
       - {id: smooth, line: "The picture turns smoothly with", text: "The picture turns smoothly with the wide terrain."}
+  - id: covered-space
+    issue: 464
+    area: antennas
+    title: How often aircraft are heard, and what is missed
+    needs: some days of aircraft from the box's own antenna
+    with: [rtlsdr, airspy, hackrf, bladerf]
+    page: spectrum
+    panel: p-3d-reception-map
+    doc: reception-3d.md#how-often-what-is-missed-and-why
+    checks:
+      - {id: reasons, line: "What is missed, and why", text: "“What is missed, and why”: the reasons per direction match what stands there."}
+      - {id: online, line: "The share heard against", text: "The share heard is compared with “Missed aircraft (online data)” of the same hour, per distance."}
+      - {id: decibels, line: "After a change that is known in dB", text: "After a change known in dB (cable, amplifier, 6 dB less gain) the reach moves by about what the table says."}
+      - {id: ground, line: "Aircraft on the ground", text: "Aircraft on the ground appear on the runways, and not in the numbers of the sky."}
+      - {id: places, line: "The box's own decoder", text: "With the box's own decoder more aircraft have a place than before, and none a wrong one."}
+      - {id: digipeater, line: "APRS through a digipeater", text: "APRS through a digipeater is drawn at the digipeater."}
+      - {id: acars, line: "ACARS", text: "Points of the air band appear near the ADS-B points of the same aircraft."}
+      - {id: low, line: "For aircraft at", text: "The reach at 1000 m fits a light aircraft or an approach that one can see."}
+      - {id: smooth, line: "The three shells turn", text: "The three shells turn smoothly on the PC and on a phone."}
+      - {id: earth, line: "The file for Google Earth", text: "In Google Earth the two inner spaces look like the picture on the page."}
   - id: wifi
     issue: 276
     area: antennas

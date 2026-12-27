@@ -1252,8 +1252,10 @@ wedges from the box. Details: [antenna-survey.md](antenna-survey.md).
 ## 3D reception map panel
 
 The **3D reception map** panel shows the space this antenna covers as a
-shaded shape over the terrain, with a point for every place a signal came
-from. It fills itself from the positions in all stored decodes, keeps them
+body over the terrain, in three shells: as far as anything was ever heard, where
+half of the aircraft are heard, and where 9 of 10 are. It counts which aircraft were
+missed and why, says what 3, 6 or 10 dB more signal would bring, and has a point for every
+place a signal came from. It fills itself from the positions in all stored decodes, keeps them
 longer than the message store does, and tells a direct line of sight from a
 signal that bent over a ridge or was reflected. The antenna positioning
 helper compares every direction with an antenna that hears evenly and says

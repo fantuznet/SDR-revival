@@ -224,6 +224,22 @@ cut one: [docs/releasing.md](docs/releasing.md).
   TETRAPOL-kit reads the same made-up signal in CI. On real networks the reader read four of five
   carriers and ran live for some minutes. Hours of listening and the planner are still to be tried
   ([#461](https://github.com/fantuznet/SDR-revival/issues/461)).
+- **The antenna's coverage as a body in space, with what it misses and why**
+  ([docs/reception-3d.md](docs/reception-3d.md#how-often-what-is-missed-and-why)). The 3D
+  reception map counts how often aircraft are heard, without asking anyone:
+  - three shells, one inside the other: the furthest ever heard, half of the aircraft, and 9 of
+    10, by direction and height. A ring for each missed aircraft, and the reach of every band
+  - why they were missed: terrain, a weak side of the antenna, overhead, too far, or chance. What
+    3, 6 and 10 dB more signal would bring, and where the terrain ends the reach before that
+  - the gain pattern from above and from the side as in a data sheet, the reach at one height, the
+    lowest aircraft heard over each place, and the ways of recorded satellite passes in the sky
+  - more positions: APRS through a digipeater, ACARS of an aircraft that also sends ADS-B,
+    aircraft on the ground, and in the box's own decoder places from a single message
+  - every scale of the 3D map, the terrain cuts and the sky pictures carries its unit
+  - the same numbers in `sdrbox reception`, and the two inner spaces in the file for Google Earth
+
+  Checked on made-up antennas and one hour of a real one. What is left to try is
+  [#464](https://github.com/fantuznet/SDR-revival/issues/464).
 
 ### Changed
 

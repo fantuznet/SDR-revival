@@ -179,6 +179,9 @@
     return out;
   }
 
+  // t_s, freq_hz, range_m: what comes after the last bar is the unit.
+  const UNITS = {s: "s", ms: "ms", us: "µs", ns: "ns", hz: "Hz", khz: "kHz", mhz: "MHz", db: "dB", dbfs: "dBFS", dbm: "dBm", m: "m", km: "km", deg: "°", ppm: "ppm", ppb: "ppb", k: "K", pct: "%"};
+  const named = (key) => { const [, name, unit] = /^(.+)_([a-z]+)$/.exec(key) || []; return UNITS[unit] ? `${name.replaceAll("_", " ")} (${UNITS[unit]})` : key.replaceAll("_", " "); };
   const fmt = (v) => Math.abs(v) >= 1e6 ? (v / 1e6).toFixed(3) + "M" : Math.abs(v) >= 1e4 ? (v / 1e3).toFixed(1) + "k" : Math.abs(v) >= 100 ? v.toFixed(0) : +v.toFixed(3) + "";
   function chartSvg(c) {
     const W = 560, H = 170, L = 52, B = 22, T = 8, R = 10;
@@ -197,7 +200,7 @@
       <g fill="var(--muted)" font-size="10" font-family="sans-serif">
         <text x="${L - 4}" y="${T + 8}" text-anchor="end">${esc(fmt(y1))}</text><text x="${L - 4}" y="${H - B}" text-anchor="end">${esc(fmt(y0))}</text>
         <text x="${L}" y="${H - 6}">${esc(fmt(x0))}</text><text x="${W - R}" y="${H - 6}" text-anchor="end">${esc(fmt(x1))}</text>
-        <text x="${(L + W) / 2}" y="${H - 6}" text-anchor="middle">${esc(c.xname)}</text></g>
+        <text x="${(L + W) / 2}" y="${H - 6}" text-anchor="middle">${esc(named(c.xname))}</text><text x="${L + 4}" y="${T + 8}">${esc(named(c.yname))}</text></g>
       <path d="${line}" fill="none" stroke="var(--accent)" stroke-width="1.5"/><g fill="var(--accent)">${dots}</g></svg>`;
   }
 

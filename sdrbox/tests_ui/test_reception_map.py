@@ -175,6 +175,100 @@ def test_a_cut_through_one_direction(page):
     expect(page.locator("#r3-point")).to_contain_text("Click a point")
 
 
+def shaped(page):
+    """The 3D reception map with the covered space drawn as a body."""
+    opened(page)
+    expect(page.locator("#r3-shape")).to_be_visible(timeout=30000)
+
+
+def test_the_covered_space_and_what_it_misses(page):
+    shaped(page)
+    expect(page.locator("#r3-shape")).to_have_value("nest")
+    expect(page.locator("#r3-legend")).to_contain_text("half are heard")
+    many = drawn(page)
+    for part, words in (("far", "furthest heard"), ("half", "heard half of the time"),
+                        ("most", "heard 9 times of 10")):  # fmt: skip
+        page.select_option("#r3-shape", part)
+        expect(page.locator("#r3-shape option:checked")).to_have_text(words)
+        assert drawn(page) > 6 and many > 6
+    # Why, in words and numbers: the shadow of the demo's metal roof is in the south.
+    words = page.locator("#r3-missed-words")
+    expect(words).to_contain_text(re.compile(r"\d+ % of [\d,]+ aircraft minutes were heard"))
+    why = page.locator("#r3-reasons")
+    expect(why).to_contain_text("behind the terrain")
+    expect(why.locator("tr", has_text="weak side of the antenna")).to_contain_text("SSW")
+    share = [int(t.split()[0]) for t in why.locator("td:nth-child(2)").all_inner_texts()]
+    assert sum(share) in (99, 100, 101) and share == sorted(share, reverse=True)
+    more = page.locator("#r3-more tr:has(td)")
+    expect(more).to_have_count(4)
+    heard = [int(t.split()[0]) for t in more.locator("td:last-child").all_inner_texts()]
+    assert heard == sorted(heard) and heard[0] < heard[-1]
+    # The missed ones as rings: one of them in the cut, and the terrain on its way.
+    page.check("#r3-miss")
+    expect(page.locator("#r3-legend")).to_contain_text("weak side of the antenna")
+    page.locator('#r3-compass polygon[data-i="20"][fill="transparent"]').click()
+    rings = page.locator("#r3-cut circle[data-m]")
+    expect(rings.first).to_be_attached()
+    expect(page.locator("#r3-point")).to_contain_text("Rings: aircraft not heard")
+    rings.last.dispatch_event("click")
+    expect(page.locator("#r3-point h3")).to_contain_text("Aircraft not heard on")
+    expect(page.locator("#r3-profile")).to_be_visible(timeout=15000)
+
+
+def test_every_scale_says_its_unit(page):
+    shaped(page)
+
+    def ticks(chart):
+        texts = page.locator(f"{chart} text").all_text_contents()
+        return [t.replace("\u2212", "-") for t in texts]
+
+    page.locator('#r3-compass polygon[data-i="20"][fill="transparent"]').click()
+    expect(page.locator("#r3-cut")).to_be_visible()
+    for chart in ("#r3-cut", "#r3-shares", "#r3-compass svg"):
+        bare = [t for t in ticks(chart) if re.fullmatch(r"-?[\d.,]+", t)]
+        assert not bare, (chart, bare)
+    cut = ticks("#r3-cut")
+    assert {"height above the sea", "distance from the antenna", "0 km", "0 m"} <= set(cut)
+    page.click("#r3-best")
+    expect(page.locator("#r3-profile")).to_be_visible(timeout=15000)
+    line = ticks("#r3-profile")
+    assert {"height above the sea", "distance from the antenna", "0 km"} <= set(line)
+    assert any(re.fullmatch(r"antenna [\d,]+ m", t) for t in line)
+    assert any(re.fullmatch(r"[\d,]+ m (in the way|free) at [\d.]+ km", t) for t in line), line
+    assert not [t for t in line if re.fullmatch(r"-?[\d.,]+", t)]
+
+
+def test_one_height_the_other_bands_and_the_lowest_aircraft(page):
+    shaped(page)
+    pale = page.locator('#r3-compass polygon[data-i="0"]:not([fill="transparent"])')
+    expect(pale).to_have_count(1)
+    last = page.locator("#r3-level option").last
+    expect(last).to_contain_text(" m")
+    page.select_option("#r3-level", last.get_attribute("value"))
+    expect(pale).to_have_count(3)  # ever, half of the time, 9 times of 10
+    expect(page.locator("#r3-compass-key")).to_contain_text("half of the time")
+    page.check("#r3-bands")
+    expect(page.locator("#r3-legend")).to_contain_text("APRS")
+    page.select_option("#r3-land", "low")
+    expect(page.locator("#r3-legend")).to_contain_text("lowest aircraft")
+    assert drawn(page) > 6
+
+
+def test_the_pattern_as_a_data_sheet_shows_it(page):
+    shaped(page)
+    page.click("#r3-dome")
+    charts = page.locator("#r3-pattern svg")
+    expect(charts).to_have_count(2)
+    expect(page.locator("#r3-pattern")).to_contain_text("from how often it hears")
+    expect(charts.first).to_contain_text("-10 dB")
+    before = charts.first.inner_html()
+    page.select_option("#r3-from", "level")
+    expect(page.locator("#r3-pattern")).to_contain_text("from the received level")
+    assert charts.first.inner_html() != before
+    page.click("#r3-space")
+    expect(charts).to_have_count(0)
+
+
 def test_live_traffic_flies_through_the_picture(page):
     opened(page)
     with page.expect_response("**/api/reception/live?trail=900") as first:
@@ -326,6 +420,12 @@ def test_the_land_in_miles(page):
     card = page.locator("#r3-point").inner_text()
     assert " ft" in card and " mi" in card and "Feet above the sea" in card
     assert not re.search(r"\d km\b", card), card
+    # The same in what the antenna misses, and in a cut.
+    page.locator('#r3-compass polygon[data-i="20"][fill="transparent"]').click()
+    expect(page.locator("#r3-cut")).to_contain_text("0 mi")
+    for box in ("#r3-missed", "#r3-point", "#r3-compass"):
+        text = page.locator(box).inner_text()
+        assert " mi" in text and not re.search(r"\d (km|m)\b(?! of thin| of LMR)", text), text
 
 
 def test_the_view_from_the_antenna_and_moving_over_the_land(page):

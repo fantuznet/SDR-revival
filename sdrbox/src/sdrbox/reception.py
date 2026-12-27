@@ -18,6 +18,8 @@ them into
     plan       what another height or place would see over the terrain
     land       the terrain up to 200 km around, and the ways a signal from a
                station on the ground takes from every place on it
+    space      the covered space as a body: how far and how often aircraft are
+               heard at every height, what is missed and why (reachmiss.py)
     trend      level and covered area over time, and a warning when they fall
     live       what is received right now, seen the same way
 
@@ -32,6 +34,7 @@ skyline in that direction (sdrdsp.propagation.sight, 4/3 earth):
     unknown    no usable height for the target
 
     GET  /api/reception?days=30&kind=&device=&setup=&survey=
+    GET  /api/reception/space?days=30&..  the covered space by height, what is missed and why
     GET  /api/reception/site              terrain relief around the antenna
     GET  /api/reception/land?other=10&height=9  the country around, for any band
     GET  /api/reception/path?lat=&lon=..  one point: profile, ridges, reflectors
@@ -58,8 +61,9 @@ from collections.abc import Callable, Iterable
 from pathlib import Path
 from typing import Any
 
-from . import coverage, reachkml, reachplan
+from . import coverage, reachkml, reachmiss, reachplan
 from .airheight import AirHeights, undulation
+from .positions import Senders
 from .reach3d import (
     ALT,
     DEG,
@@ -74,10 +78,12 @@ from .reach3d import (
     LON,
     LOSS,
     PATHS,
+    STORED,
     N,
     Place,
     Sight,
     analyse,
+    ceiling_of,
     change,
     classify,
     el_bin,
@@ -88,6 +94,7 @@ from .reach3d import (
     share_of,
     sky_dots,
 )
+from .tracks import freq_of
 
 SCAN_IDS = 5000  # message ids read per step
 TICK_S = 120.0
@@ -110,12 +117,13 @@ SPOT_FACTS = ("ground_m", "high_km2", "low_km2", "ground_pct")
 TREND_S = 1800.0  # an answer over all kept blocks is good for this long
 HEALTH_S = 6 * 3600.0
 # How old the last position of a sender may be to count as live.
-LIVE_S = {"adsb": 60.0, "ais": 900.0, "other": 300.0, "aprs": 3600.0, "ism": 3600.0,
+LIVE_S = {"adsb": 60.0, "ground": 60.0, "ais": 900.0, "other": 300.0, "aprs": 3600.0, "ism": 3600.0,
           "acars": 1800.0}  # fmt: skip
 MAX_TRAIL_S = 3600.0
 MAX_LIVE = 500
 LIVE_ROWS = 4000
 TRAIL_POINTS = 60
+MAX_SAT_PASSES = 60
 LAYER_ALTS = (1500, 3000, 10_000)  # m above the sea: outlines for the traffic map
 OTHER_M = (0.5, 200.0)  # antenna of the station at the other end, above its ground
 FREQ_RANGE = (30e6, 6e9)  # below it the ionosphere carries signals further
@@ -153,6 +161,9 @@ class History:
     """Cells per antenna setup and time block, in SQLite next to the messages."""
 
     COLUMNS = "n, who, level, levels, loss, km, lat, lon, alt, deg, ts"
+    # cells: receptions. watched: minutes an aircraft was there (n), whether it was
+    # heard (levels) or not, for what the antenna misses (reachmiss.py).
+    TABLES = ("cells", "watched")
 
     def __init__(self, path: str | Path, read_only: bool = False):
         self.path = str(path)
@@ -161,7 +172,10 @@ class History:
         if read_only:
             uri = Path(self.path).resolve().as_uri() + "?mode=ro"
             self._db = sqlite3.connect(uri, uri=True, check_same_thread=False)
+            kept = self._db.execute("SELECT name FROM sqlite_master WHERE type = 'table'")
+            self._kept = {name for (name,) in kept}
             return
+        self._kept = set(self.TABLES)
         if self.path != ":memory:":
             Path(self.path).parent.mkdir(parents=True, exist_ok=True)
         self._db = sqlite3.connect(self.path, check_same_thread=False, isolation_level=None)
@@ -170,13 +184,9 @@ class History:
                 self._db.execute("PRAGMA busy_timeout=5000")
                 self._db.execute("PRAGMA journal_mode=WAL")
                 self._db.execute("PRAGMA synchronous=NORMAL")
-            self._db.executescript(
-                """
-                CREATE TABLE IF NOT EXISTS setups (
-                    id INTEGER PRIMARY KEY, started REAL NOT NULL, label TEXT NOT NULL,
-                    lat REAL NOT NULL, lon REAL NOT NULL
-                );
-                CREATE TABLE IF NOT EXISTS cells (
+            for table in self.TABLES:
+                self._db.execute(
+                    f"""CREATE TABLE IF NOT EXISTS {table} (
                     setup INTEGER NOT NULL, day INTEGER NOT NULL, kind TEXT NOT NULL,
                     device TEXT NOT NULL, az INTEGER NOT NULL, el INTEGER NOT NULL,
                     rng INTEGER NOT NULL, path TEXT NOT NULL,
@@ -185,7 +195,14 @@ class History:
                     lat REAL NOT NULL, lon REAL NOT NULL, alt REAL NOT NULL,
                     deg REAL NOT NULL, ts REAL NOT NULL,
                     PRIMARY KEY (setup, day, kind, device, az, el, rng, path)
-                ) WITHOUT ROWID;
+                ) WITHOUT ROWID"""
+                )
+            self._db.executescript(
+                """
+                CREATE TABLE IF NOT EXISTS setups (
+                    id INTEGER PRIMARY KEY, started REAL NOT NULL, label TEXT NOT NULL,
+                    lat REAL NOT NULL, lon REAL NOT NULL
+                );
                 CREATE TABLE IF NOT EXISTS grounds (
                     lat REAL NOT NULL, lon REAL NOT NULL, m REAL, PRIMARY KEY (lat, lon)
                 ) WITHOUT ROWID;
@@ -252,23 +269,25 @@ class History:
                 "SELECT id FROM setups ORDER BY id DESC LIMIT -1 OFFSET ?", (MAX_SETUPS,)
             ).fetchall()
             for (gone,) in old:
-                db.execute("DELETE FROM cells WHERE setup = ?", (gone,))
+                for table in self.TABLES:
+                    db.execute(f"DELETE FROM {table} WHERE setup = ?", (gone,))
                 db.execute("DELETE FROM setups WHERE id = ?", (gone,))
         return sid
 
     def clear(self) -> None:
         with self._write() as db:
-            for table in ("cells", "setups", "grounds", "facts"):
+            for table in (*self.TABLES, "setups", "grounds", "facts"):
                 db.execute(f"DELETE FROM {table}")
 
     # -- cells
-    def add(self, batch: dict[int, dict[tuple, list]], facts: dict | None = None) -> None:
+    def add(self, batch: dict[int, dict[tuple, list]], facts: dict | None = None,
+            table: str = "cells") -> None:  # fmt: skip
         """Add {setup: {(day, kind, device, az, el, range, path): values}}, and
         move the cursor in the same transaction: a crash never counts a decode
         twice."""
         with self._write() as db:
             db.executemany(
-                f"INSERT INTO cells (setup, day, kind, device, az, el, rng, path, {self.COLUMNS})"
+                f"INSERT INTO {table} (setup, day, kind, device, az, el, rng, path, {self.COLUMNS})"
                 " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
                 " ON CONFLICT DO UPDATE SET n = n + excluded.n, who = who | excluded.who,"
                 " level = level + excluded.level, levels = levels + excluded.levels,"
@@ -284,8 +303,10 @@ class History:
             self._facts(db, facts or {})
 
     def cells(self, setup: int, since_day: int | None = None, kind: str | None = None,
-              device: str | None = None) -> dict[tuple, list]:  # fmt: skip
+              device: str | None = None, table: str = "cells") -> dict[tuple, list]:  # fmt: skip
         """{(kind, device, az, el, range, path): values} over the time blocks."""
+        if table not in self._kept:  # read only, and written by an older version
+            return {}
         where, params = ["setup = ?"], [setup]
         for name, value, op in (("day", since_day, ">="), ("kind", kind, "="),
                                 ("device", device, "=")):  # fmt: skip
@@ -295,7 +316,7 @@ class History:
         out: dict[tuple, list] = {}
         with self._lock:  # row by row: years of blocks never sit in memory at once
             for r in self._db.execute(
-                f"SELECT kind, device, az, el, rng, path, {self.COLUMNS} FROM cells"
+                f"SELECT kind, device, az, el, rng, path, {self.COLUMNS} FROM {table}"
                 f" WHERE {' AND '.join(where)}",
                 params,
             ):
@@ -323,15 +344,18 @@ class History:
     def compact(self, today: int) -> int:
         """Merge old days into weeks and old weeks into months; returns the
         number of cells left. Over the limit, the oldest blocks go."""
+        return sum(self._compact(today, table) for table in self.TABLES)
+
+    def _compact(self, today: int, table: str) -> int:
         with self._lock:
-            days = self._db.execute("SELECT DISTINCT setup, day FROM cells").fetchall()
+            days = self._db.execute(f"SELECT DISTINCT setup, day FROM {table}").fetchall()
         for setup, day in days:
             target = block(day, today)
             if target == day:
                 continue
             with self._write() as db:
                 rows = db.execute(
-                    f"SELECT kind, device, az, el, rng, path, {self.COLUMNS} FROM cells"
+                    f"SELECT kind, device, az, el, rng, path, {self.COLUMNS} FROM {table}"
                     " WHERE setup = ? AND day IN (?, ?)",
                     (setup, day, target),
                 ).fetchall()
@@ -339,21 +363,21 @@ class History:
                 for r in rows:
                     merge(got, tuple(r[:6]), r[6:])
                 db.execute(
-                    "DELETE FROM cells WHERE setup = ? AND day IN (?, ?)", (setup, day, target)
+                    f"DELETE FROM {table} WHERE setup = ? AND day IN (?, ?)", (setup, day, target)
                 )
                 db.executemany(
-                    "INSERT INTO cells (setup, day, kind, device, az, el, rng, path,"
+                    f"INSERT INTO {table} (setup, day, kind, device, az, el, rng, path,"
                     f" {self.COLUMNS}) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                     [(setup, target, *key, *v) for key, v in got.items()],
                 )
         while True:
             with self._lock:
-                count = self._db.execute("SELECT count(*) FROM cells").fetchone()[0]
-                oldest = self._db.execute("SELECT min(day) FROM cells").fetchone()[0]
+                count = self._db.execute(f"SELECT count(*) FROM {table}").fetchone()[0]
+                oldest = self._db.execute(f"SELECT min(day) FROM {table}").fetchone()[0]
             if count <= MAX_CELLS:
                 return count
             with self._write() as db:
-                db.execute("DELETE FROM cells WHERE day = ?", (oldest,))
+                db.execute(f"DELETE FROM {table} WHERE day = ?", (oldest,))
 
     def spots(self, setup: int) -> set[tuple[float, float]]:
         """Where the senders on the ground stand (ground_key), for their heights."""
@@ -368,17 +392,20 @@ class History:
     def reclassify(self, setup: int, place: Place, grounds: dict) -> None:
         """The terrain changed (tiles were downloaded, the antenna height was
         corrected): judge every cell again by its furthest reception."""
-        with self._lock:
-            days = self._db.execute("SELECT DISTINCT day FROM cells WHERE setup = ?", (setup,))
-            days = [day for (day,) in days]
-        for day in days:
-            self._reclassify_day(setup, day, place, grounds)
+        for table in self.TABLES:
+            with self._lock:
+                days = self._db.execute(
+                    f"SELECT DISTINCT day FROM {table} WHERE setup = ?", (setup,)
+                ).fetchall()
+            for (day,) in days:
+                self._reclassify_day(setup, day, place, grounds, table)
 
-    def _reclassify_day(self, setup: int, day: int, place: Place, grounds: dict) -> None:
+    def _reclassify_day(self, setup: int, day: int, place: Place, grounds: dict,
+                        table: str) -> None:  # fmt: skip
         with self._write() as db:
             got: dict[tuple, list] = {}
             for r in db.execute(
-                f"SELECT kind, device, az, el, rng, path, {self.COLUMNS} FROM cells"
+                f"SELECT kind, device, az, el, rng, path, {self.COLUMNS} FROM {table}"
                 " WHERE setup = ? AND day = ?",
                 (setup, day),
             ):
@@ -395,9 +422,9 @@ class History:
                     path, lost = classify(sight, az, v[KM], deg, FREQS[kind])
                 v[ALT], v[DEG], v[LOSS] = round(alt, 1), round(deg, 3), lost * v[N]
                 merge(got, (kind, device, r[2], el_bin(deg), r[4], path), v)
-            db.execute("DELETE FROM cells WHERE setup = ? AND day = ?", (setup, day))
+            db.execute(f"DELETE FROM {table} WHERE setup = ? AND day = ?", (setup, day))
             db.executemany(
-                f"INSERT INTO cells (setup, day, kind, device, az, el, rng, path, {self.COLUMNS})"
+                f"INSERT INTO {table} (setup, day, kind, device, az, el, rng, path, {self.COLUMNS})"
                 " VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                 [(setup, day, *key, *v) for key, v in got.items()],
             )
@@ -456,6 +483,9 @@ class Reception:
         self._compacted = 0
         self._answers: OrderedDict[tuple, dict] = OrderedDict()
         self.air = AirHeights()
+        self.senders = Senders()  # those whose messages do not say where they are
+        self.watch = reachmiss.Watch()  # aircraft that were there and not heard
+        self._spaces: OrderedDict[tuple, dict] = OrderedDict()
         self._usual: dict[tuple[str, str], float] = {}  # level at 1 km, for live senders
         self._planning = threading.Lock()  # one comparison at a time: it costs seconds
         self._plans: OrderedDict[tuple, dict] = OrderedDict()
@@ -690,6 +720,7 @@ class Reception:
         """Forget the summary and read what the message store still holds."""
         with self._work:
             self.history().clear()
+            self.watch = reachmiss.Watch()
             self._caught_up = False
             self._place = self._site = None
         self._wake.set()
@@ -703,14 +734,16 @@ class Reception:
             return False
         with self._work:
             self.refresh_site(home)
-            return self._step(store, home, span)
+            more = self._step(store, home, span)
+            # Behind the receptions, whose heights by GPS it needs.
+            return more or self._watch_step(store, home, span)
 
     def _step(self, store: Any, home: tuple[float, float], span: int) -> bool:
         hist = self.history()
         self.ensure_setup(home)
         setups = hist.setups()
         cursor, last_ts = hist.fact("cursor", 0), hist.fact("last_ts", 0.0)
-        rows, upto, newest = store.scan(cursor, span, KINDS)
+        rows, upto, newest = store.scan(cursor, span, STORED)
         if newest < cursor:
             # Another message database: its ids start again. What was read
             # before is known by its time.
@@ -726,20 +759,18 @@ class Reception:
                 data = json.loads(text)
             except ValueError:
                 continue
-            r = received(kind, data) if isinstance(data, dict) else None
+            r, who = self._placed(ts, kind, ident or station, data)
             device = self.device_of(station) if r else None
             if device is not None:
-                got.append((ts, station, device, kind, ident or station, r))
+                got.append((ts, station, device, r["kind"], who, r))
         keys = {ground_key(g[3], g[5]["lat"], g[5]["lon"]) for g in got if g[3] in GROUND_KINDS}
         grounds = self.grounds_of(keys)
         batch: dict[int, dict[tuple, list]] = {}
         for ts, station, device, kind, ident, r in got:
-            here = next((s for s in reversed(setups) if s["started"] <= ts), None)
-            if here is None or (here["id"] != setups[-1]["id"] and coverage.distance_km(
-                *home, here["lat"], here["lon"]
-            ) > MOVED_KM):  # fmt: skip
-                continue  # from an earlier place, whose terrain is gone
-            if r["freq"] is None and kind not in ("adsb", "ais"):
+            here = self._setup_at(setups, home, ts)
+            if here is None:
+                continue
+            if r["freq"] is None and kind not in ("adsb", "ground", "ais"):
                 r["freq"] = self._tuned(station)
             if kind == "adsb":
                 self._true_height(r, ts, learn=True)
@@ -749,6 +780,74 @@ class Reception:
                 merge(batch.setdefault(here["id"], {}), (int(ts // 86400), *cell[0]), cell[1])
         if batch or upto > cursor:
             hist.add(batch, {"cursor": upto, "last_ts": last_ts})
+        return upto < newest
+
+    def _placed(self, ts: float, kind: str, ident: str, data: Any) -> tuple[dict | None, str]:
+        """(reception, who sent it): from the decode itself, or from what else is
+        known about the one that was heard."""
+        if not isinstance(data, dict):
+            return None, ident
+        self.senders.learn(ts, kind, data)
+        r = received(kind, data)
+        if r is None and (found := self.senders.find(ts, kind, data)):
+            ident, pos = found
+            r = {"kind": kind, "lat": pos["lat"], "lon": pos["lon"], "alt_m": pos.get("alt_m"),
+                 "level": None, "freq": freq_of(data)}  # fmt: skip
+        return r, ident
+
+    @staticmethod
+    def _setup_at(setups: list[dict], home: tuple[float, float], ts: float) -> dict | None:
+        """The antenna setup of that time; None for one at an earlier place, whose
+        terrain is gone."""
+        here = next((s for s in reversed(setups) if s["started"] <= ts), None)
+        if here is None or here["id"] == setups[-1]["id"]:
+            return here
+        away = coverage.distance_km(*home, here["lat"], here["lon"])
+        return None if away > MOVED_KM else here
+
+    def _watch_step(self, store: Any, home: tuple[float, float], span: int) -> bool:
+        """Follow the aircraft of the store through the minutes they were there,
+        heard or not (reachmiss.py). With a cursor of its own: after an update it
+        starts with what the store still holds."""
+        hist = self.history()
+        setups = hist.setups()
+        cursor, last_ts = hist.fact("watched", 0), hist.fact("watched_ts", 0.0)
+        rows, upto, newest = store.scan(cursor, span, ("adsb",))
+        if newest < cursor:  # another message database
+            hist.set_facts(watched=0, watched_skip=last_ts)
+            return newest > 0
+        skip = hist.fact("watched_skip", 0.0)
+        found: list[tuple[str, str, reachmiss.Fix, bool]] = []
+        for _, ts, station, _, ident, text in rows:
+            last_ts = max(last_ts, ts)
+            if ts <= skip:
+                continue
+            try:
+                data = json.loads(text)
+            except ValueError:
+                continue
+            device = self.device_of(station) if isinstance(data, dict) and ident else None
+            if device is None:
+                continue
+            r, fix = received("adsb", data), None
+            if r is not None and r["kind"] == "adsb":
+                self._true_height(r, ts)
+                fix = reachmiss.fix_of(ts, r, data)
+            found += [(device, ident, *f) for f in self.watch.add(ts, device, ident, fix)]
+        found += [(device, ident, f, False) for device, ident, gone in self.watch.ended()
+                  for f in gone]  # fmt: skip
+        batch: dict[int, dict[tuple, list]] = {}
+        for device, ident, f, heard in found:
+            here = self._setup_at(setups, home, f.ts)
+            if here is None:
+                continue
+            r = {"lat": f.lat, "lon": f.lon, "alt_m": f.alt, "level": None, "freq": None}
+            cell = self._place.cell(r, "adsb", device, ident, f.ts, None)
+            if cell:
+                cell[1][LEVELS] = int(heard)
+                merge(batch.setdefault(here["id"], {}), (int(f.ts // 86400), *cell[0]), cell[1])
+        if batch or upto > cursor:
+            hist.add(batch, {"watched": upto, "watched_ts": last_ts}, "watched")
         return upto < newest
 
     def _true_height(self, r: dict, ts: float, learn: bool = False) -> None:
@@ -1017,22 +1116,10 @@ class Reception:
             out = analyse(cells, place, self._survey_antenna(run))
             out["survey"] = {"id": run["id"], "name": run["name"], "started": run["started"]}
         else:
-            index = len(setups) - 1
-            if setup is not None:
-                index = next((i for i, s in enumerate(setups) if s["id"] == setup), -1)
-                if index < 0:
-                    raise ReceptionError("no such antenna setup")
-            place = self._place
+            index, place, since = self._period(home, setups, setup, days)
             cells: dict[tuple, list] = {}
             if index >= 0:
                 here = setups[index]
-                if coverage.distance_km(*home, here["lat"], here["lon"]) > MOVED_KM:
-                    place = Place((here["lat"], here["lon"]), 0.0, {}, self.height_of)
-                # That many full days and the one that runs: a period of one day
-                # must not be empty after midnight. An ended setup counts back
-                # from its end.
-                last = int((here["until"] or now) // 86400)
-                since = block(last - days, today) if days else None
                 cells = hist.cells(here["id"], since, kind, device)
                 if index > 0:
                     old = setups[index - 1]
@@ -1068,6 +1155,100 @@ class Reception:
             while len(self._answers) > 6:
                 self._answers.popitem(last=False)
         return out
+
+    def _period(self, home: tuple[float, float], setups: list[dict], setup: int | None,
+                days: int) -> tuple[int, Place, int | None]:  # fmt: skip
+        """(which of the setups, its place, first day) of a question."""
+        index = len(setups) - 1
+        if setup is not None:
+            index = next((i for i, s in enumerate(setups) if s["id"] == setup), -1)
+            if index < 0:
+                raise ReceptionError("no such antenna setup")
+        if index < 0:
+            return index, self._place, None
+        here, place = setups[index], self._place
+        if coverage.distance_km(*home, here["lat"], here["lon"]) > MOVED_KM:
+            place = Place((here["lat"], here["lon"]), 0.0, {}, self.height_of)
+        # That many full days and the one that runs: a period of one day must not be
+        # empty after midnight. An ended setup counts back from its end.
+        now = self.clock()
+        last, today = int((here["until"] or now) // 86400), int(now // 86400)
+        return index, place, block(last - days, today) if days else None
+
+    # -- the shape of it ------------------------------------------------------------
+    def space(self, days: int = 30, kind: str | None = None, device: str | None = None,
+              setup: int | None = None) -> dict:  # fmt: skip
+        """The covered space as a body: how far aircraft are heard at every height,
+        how often, what is missed and why, and the reach of the other bands."""
+        home, hist = self._ready()
+        got = self.answer(days, kind, device, setup)
+        key = (hist.version, days, kind, device, setup, int(self.clock() // 3600), self._places,
+               json.dumps(got["judged"]))  # fmt: skip
+        with self._open:
+            if key in self._spaces:
+                self._spaces.move_to_end(key)
+                return self._spaces[key]
+        setups = hist.setups()
+        index, place, since = self._period(home, setups, setup, days)
+        out: dict[str, Any] = {"judged": got["judged"], "heights": [], "possible": [], "far": None,
+                               "missed": None, "watched": None, "outlines": [], "low": None,
+                               "sats": self._sats(days, setups[index] if index >= 0 else None)}  # fmt: skip
+        if index >= 0 and got["judged"]:
+            out |= self._body(hist, setups[index]["id"], since, got, place, kind, device)
+        with self._open:
+            self._spaces[key] = out
+            while len(self._spaces) > 4:
+                self._spaces.popitem(last=False)
+        return out
+
+    def _body(self, hist: History, setup: int, since: int | None, got: dict, place: Place,
+              kind: str | None, device: str | None) -> dict:  # fmt: skip
+        cells = hist.cells(setup, since, kind, device)
+        sources: dict[tuple[str, str], dict[tuple, list]] = {}
+        for k, v in cells.items():
+            sources.setdefault((k[0], k[1]), {})[k] = v
+
+        def top_of(source: tuple[str, str]) -> float:
+            sight, agl = place.sight(source[1])
+            top = ceiling_of(sources[source], source[0], sight, place.ground_m)
+            return place.ground_m + agl if top is None else top
+
+        out: dict[str, Any] = {"outlines": reachmiss.outlines(sources, top_of)}
+        flying = [kv for kv in cells.items() if kv[0][0] == "adsb"]
+        if flying:
+            out["low"] = reachmiss.lowest(flying)
+        judged = got["judged"]
+        if judged["kind"] != "adsb":
+            return out
+        source = ("adsb", judged["device"])
+        sight, agl = place.sight(source[1])
+        base, top = place.ground_m + agl, top_of(source)
+        heights = reachmiss.heights_for(place.ground_m, top)
+        out["heights"] = heights
+        out["possible"] = [
+            [round(sight.reach((a + 0.5) * reachmiss.AZ_DEG, h - base), 1)
+             for a in range(reachmiss.AZ_N)] for h in heights
+        ]  # fmt: skip
+        out["far"] = reachmiss.furthest(sources[source], sight, base, heights)
+        watched = hist.cells(setup, since, *source, table="watched")
+        out["watched"] = {
+            "minutes": sum(v[N] for v in watched.values()),
+            "enough": reachmiss.ENOUGH_MIN,
+        }
+        out["missed"] = reachmiss.judge(watched, place, source[1], top)
+        return out
+
+    def _sats(self, days: int, setup: dict | None) -> list[dict]:
+        """Where the satellites of recorded passes were while they were heard, and
+        while they were not (satdoppler.py): the sky as the VHF and UHF antenna has it."""
+        data = getattr(getattr(self.manager, "settings", None), "data_dir", None)
+        if data is None or setup is None:
+            return []
+        from .satpictures import Decoder
+
+        since = max(setup["started"], self.clock() - days * 86400 if days else 0.0)
+        decoder = Decoder(Path(data))
+        return reachmiss.passes_seen(decoder.passes(MAX_SAT_PASSES), decoder.doppler, since)
 
     @staticmethod
     def _survey_antenna(run: dict) -> Callable[[str], dict]:
@@ -1348,15 +1529,16 @@ class Reception:
         out = []
         for it in items:
             kind, data = it["kind"], it.get("data")
-            r = received(kind, data) if kind in LABELS and isinstance(data, dict) else None
+            ident = it.get("ident") or it["station"]
+            r, ident = self._placed(it["time"], kind, ident, data) if kind in LABELS else (None, "")
             device = self.device_of(it["station"]) if r else None
             if device is None:
                 continue
-            if r["freq"] is None and kind not in ("adsb", "ais"):
+            kind = r["kind"]
+            if r["freq"] is None and kind not in ("adsb", "ground", "ais"):
                 r["freq"] = self._tuned(it["station"])
             if kind == "adsb":
                 self._true_height(r, it["time"])
-            ident = it.get("ident") or it["station"]
             out.append((it["time"], device, kind, ident, it.get("label"), r))
         return out
 
@@ -1406,7 +1588,9 @@ class Reception:
         if not got["points"]["rows"]:
             raise ReceptionError("There are no receptions in this period.")
         moved = (got["home"]["lat"], got["home"]["lon"]) != self._place.home
-        return reachkml.document(got, [] if moved else self._limits(got))
+        space = self.space(days, kind, device, setup)
+        shapes = (space["missed"] or {}).get("shapes")
+        return reachkml.document(got, [] if moved else self._limits(got), shapes, space["heights"])
 
     def layer(self, days: int = 30) -> dict | None:
         """Received points and the reach ring for the traffic map."""
@@ -1508,6 +1692,15 @@ def make_extension(args, config, manager):
                 return await ask(
                     eng.answer, days, known_kind(kind), device or None, setup, survey or None
                 )
+
+            @app.get("/api/reception/space")
+            async def space(
+                days: int = Query(30, ge=0, le=MAX_DAYS),
+                kind: str | None = None,
+                device: str | None = Query(None, max_length=80),
+                setup: int | None = None,
+            ):
+                return await ask(eng.space, days, known_kind(kind), device or None, setup)
 
             @app.get("/api/reception/site")
             async def site(fresh: bool = False):
@@ -1611,6 +1804,23 @@ def make_extension(args, config, manager):
 
 
 # ---------------------------------------------------------------- CLI
+
+
+def _print_missed(missed: dict, out) -> None:
+    all_, gone = missed["there"], missed["there"] - missed["heard"]
+    out.write(
+        f"Aircraft that were there: {100 * missed['heard'] / all_:.0f} % of {all_:,} minutes heard, "
+        f"half of the airliners up to {missed['half']['km']:.0f} km (median direction)\n"
+    )
+    why = sorted(missed["reasons"].items(), key=lambda kv: -kv[1])
+    if gone:
+        parts = (f"{reachmiss.WORDS[k]} {100 * n / gone:.0f} %" for k, n in why if n)
+        out.write(f"Missed: {', '.join(parts)}\n")
+    for step in missed["more"]:
+        out.write(
+            f"{step['db']} dB more signal: half up to {step['half']['km']:.0f} km, "
+            f"{100 * (missed['heard'] + step['minutes']) / all_:.0f} % heard\n"
+        )
 
 
 def _print(res: dict, out) -> None:
@@ -1725,6 +1935,7 @@ def cmd_reception(args, out) -> int:
             out.write(f"Wrote {args.kml}. It holds the exact position of the antenna.\n")
             return 0
         res = eng.answer(args.days)
+        missed = eng.space(args.days)["missed"]
     except sqlite3.OperationalError as exc:
         out.write(f"error: cannot read {path}: {exc} (try sudo)\n")
         return 1
@@ -1734,11 +1945,14 @@ def cmd_reception(args, out) -> int:
     finally:
         eng.close()
     if args.json:
-        out.write(json.dumps(res) + "\n")
+        kept = {k: v for k, v in (missed or {}).items() if k not in ("points", "shapes")}
+        out.write(json.dumps(res | {"missed": kept or None}) + "\n")
     elif not res["sources"]:
         out.write(f"No receptions with a position in the last {args.days} days.\n")
     else:
         _print(res, out)
+        if missed:
+            _print_missed(missed, out)
     return 0 if res["sources"] else 1
 
 

@@ -117,6 +117,7 @@ ONCE = [
     # 3D reception map: its first questions (made-up receptions), and the one
     # comparison and search the planner's form starts with.
     "/api/reception?days=30",
+    "/api/reception/space?days=30",
     "/api/reception/site",
     "/api/reception/trend",
     "/api/reception/plan?height=15",

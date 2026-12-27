@@ -92,7 +92,9 @@ def test_every_page_in_miles_on_a_phone(server):
         assert pg.locator("#rm-radius option[value='40k']").inner_text() == "25 mi around"
         assert pg.input_value("#rm-radius") == "15k"  # the value stays in km
         show(pg, "#r3-compass")
-        expect(pg.locator("#r3-compass-key")).to_contain_text("mi · click", timeout=30000)
+        expect(pg.locator("#r3-compass-key")).to_contain_text("click a direction", timeout=30000)
+        rings = [t for t in pg.locator("#r3-compass text").all_text_contents() if t[0].isdigit()]
+        assert rings and all(t.endswith(" mi") for t in rings), rings  # the unit at every ring
         no_sideways_scroll(pg)
 
 

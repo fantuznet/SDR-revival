@@ -19,6 +19,7 @@ from dataclasses import dataclass
 
 NZ = 15
 CPR_SCALE = 1 << 17
+AIR, GROUND = 360, 90  # degrees that the zones of a position in flight and on the ground divide
 BEAST_ESC = 0x1A
 BEAST_TICKS = 12e6  # Beast/MLAT timestamp clock (Hz)
 FT = 0.3048
@@ -134,23 +135,25 @@ def cpr_global(even: Cpr, odd: Cpr, newest_odd: bool) -> tuple[float, float] | N
     return lat, lon
 
 
-def cpr_local(c: Cpr, ref_lat: float, ref_lon: float) -> tuple[float, float]:
-    """Position from one frame and a reference within ~150 NM of it."""
+def cpr_local(c: Cpr, ref_lat: float, ref_lon: float, span: int = AIR) -> tuple[float, float]:
+    """Position from one frame and a reference near it: within 180 NM (333 km) in flight,
+    45 NM (83 km) with the finer zones of the ground (`span` GROUND). A place further
+    away comes out one zone off, and nothing in the frame says so."""
     i = c.odd
     yz, xz = c.lat / CPR_SCALE, c.lon / CPR_SCALE
-    dlat = 360 / (60 - i)
+    dlat = span / (60 - i)
     j = math.floor(ref_lat / dlat) + math.floor(0.5 + _mod(ref_lat, dlat) / dlat - yz)
     lat = dlat * (j + yz)
-    dlon = 360 / max(nl(lat) - i, 1)
+    dlon = span / max(nl(lat) - i, 1)
     m = math.floor(ref_lon / dlon) + math.floor(0.5 + _mod(ref_lon, dlon) / dlon - xz)
     return lat, dlon * (m + xz)
 
 
-def cpr_encode(lat: float, lon: float, odd: int) -> Cpr:
-    dlat = 360 / (60 - odd)
+def cpr_encode(lat: float, lon: float, odd: int, span: int = AIR) -> Cpr:
+    dlat = span / (60 - odd)
     yz = math.floor(CPR_SCALE * _mod(lat, dlat) / dlat + 0.5)
     rlat = dlat * (yz / CPR_SCALE + math.floor(lat / dlat))
-    dlon = 360 / max(nl(rlat) - odd, 1)
+    dlon = span / max(nl(rlat) - odd, 1)
     xz = math.floor(CPR_SCALE * _mod(lon, dlon) / dlon + 0.5)
     return Cpr(odd, yz % CPR_SCALE, xz % CPR_SCALE)
 
@@ -160,7 +163,11 @@ def encode_position(address: int, lat: float, lon: float, alt_ft: float, odd: in
     n = max(0, round((alt_ft + 1000) / 25))
     alt = ((n & 0x7F0) << 1) | 0x10 | (n & 0xF)
     c = cpr_encode(lat, lon, odd)
-    me = (11 << 51) | (alt << 36) | (c.odd << 34) | (c.lat << 17) | c.lon
+    return squitter(address, (11 << 51) | (alt << 36) | (c.odd << 34) | (c.lat << 17) | c.lon)
+
+
+def squitter(address: int, me: int) -> bytes:
+    """A DF17 frame with these 56 bits and valid parity."""
     head = bytes([(17 << 3) | 5]) + address.to_bytes(3, "big") + me.to_bytes(7, "big")
     return head + crc24(head).to_bytes(3, "big")
 

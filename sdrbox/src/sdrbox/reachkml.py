@@ -36,6 +36,11 @@ LIMITS = {
 }
 ICON = "http://maps.google.com/mapfiles/kml/shapes/shaded_dot.png"
 SEGMENTS = 5  # of the arc of one direction
+# How often aircraft are heard (reachmiss.py), from the outer to the inner surface.
+SHARES = {
+    "half": ("Heard half of the time", "60d6782a"),
+    "most": ("Heard 9 times of 10", "804a1a0a"),
+}
 
 
 def _style(name: str, body: str) -> str:
@@ -68,6 +73,23 @@ def _wedge(home: tuple[float, float], base: float, sector: dict, top: float) -> 
     return f"<MultiGeometry>{_ring(floor)}{_ring(end)}</MultiGeometry>"
 
 
+def _surface(home: tuple[float, float], shape: dict, heights: list[int]) -> str | None:
+    """The surface up to which aircraft are heard so often, from slice to slice."""
+    n = len(shape["outer"][0])
+
+    def at(j: int, i: int) -> tuple[float, float, float]:
+        km = shape["outer"][j][i % n]
+        return (*coverage.destination(*home, (i + 0.5) * 360 / n % 360, km), heights[j])
+
+    sides = [
+        _ring([at(j, i), at(j + 1, i), at(j + 1, i + 1), at(j, i + 1)])
+        for j in range(len(heights) - 1)
+        for i in range(n)
+        if any(shape["outer"][k][m % n] for k in (j, j + 1) for m in (i, i + 1))
+    ]
+    return f"<MultiGeometry>{''.join(sides)}</MultiGeometry>" if sides else None
+
+
 def _point(row: dict, kind: str, device: str, path: str) -> str:
     about = (
         f"{LABELS[kind]} on {device}, {row['km']:.0f} km toward {row['azimuth']:.0f}°, "
@@ -90,9 +112,11 @@ def _folder(name: str, items: list[str], shown: bool = True) -> str:
     return f"<Folder><name>{escape(name)}</name>{hidden}{''.join(items)}</Folder>"
 
 
-def document(got: dict[str, Any], limits: list[dict]) -> str:
+def document(got: dict[str, Any], limits: list[dict], shapes: dict | None = None,
+             heights: list[int] | None = None) -> str:  # fmt: skip
     """The KML text of one answer of reception.Reception.answer(). limits:
-    [{"alt_m", "polygon"}, ...] as on the traffic map."""
+    [{"alt_m", "polygon"}, ...] as on the traffic map. shapes and heights: how
+    often aircraft are heard, from Reception.space()."""
     home = (got["home"]["lat"], got["home"]["lon"])
     base = got["ground_m"] + (got.get("antenna_m") or 0.0)
     points, judged = got["points"], got["judged"]
@@ -139,6 +163,13 @@ def document(got: dict[str, Any], limits: list[dict]) -> str:
         )
         for limit, (_, colour) in LIMITS.items()
     ]
+    often = {k: _surface(home, shapes[k], heights or []) for k in SHARES} if shapes else {}
+    styles += [
+        _style(
+            k, f"<LineStyle><color>{c}</color></LineStyle><PolyStyle><color>{c}</color></PolyStyle>"
+        )
+        for k, (_, c) in SHARES.items()
+    ]
     styles.append(
         _style("hidden", "<LineStyle><color>ff95517a</color><width>2</width></LineStyle>")
     )
@@ -152,6 +183,13 @@ def document(got: dict[str, Any], limits: list[dict]) -> str:
         f"<Point><altitudeMode>absolute</altitudeMode><coordinates>{home[1]:.6f},{home[0]:.6f},"
         f"{base:.0f}</coordinates></Point></Placemark>",
         _folder("Covered space", space),
+        *(
+            _folder(
+                SHARES[k][0], [f"<Placemark><styleUrl>#{k}</styleUrl>{shape}</Placemark>"], False
+            )
+            for k, shape in often.items()
+            if shape
+        ),
         *(_folder(PATHS[p][0], rows, p != "unknown") for p, rows in folders.items()),
         _folder("Behind the terrain beyond this line", lines, False),
     ]

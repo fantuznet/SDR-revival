@@ -365,7 +365,9 @@ What to keep in mind about the comparison:
 - **The online data does not help the decoder.** What the box shows was received by its own
   antenna, or the comparison would say nothing.
 - adsb.fi hears only what its own feeders hear, so low aircraft can be missing there too.
-- The horizon knows no hills. The [3D reception map](reception-3d.md) does.
+- The horizon knows no hills. The [3D reception map](reception-3d.md) does. It also counts missed
+  aircraft [without asking anyone](reception-3d.md#how-often-what-is-missed-and-why), for weeks and
+  with the reasons, but knows only aircraft that were heard at least once.
 - Their data is for personal, non-commercial use, and they ask to be named with a link.
 
 ## Versions

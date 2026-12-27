@@ -187,7 +187,7 @@
 
   function chart(steps, chosen) {
     if (!steps || steps.length < 2) return "";
-    const w = 360, h = 110, pad = 26;
+    const w = 360, h = 124, pad = 26;
     const density = steps.every((s) => Number.isFinite(s.floor_dbfs_hz));
     const units = density ? "dBFS/Hz" : "dBFS/bin";
     const floors = steps.map((s) => density ? s.floor_dbfs_hz : s.floor_db);
@@ -195,8 +195,8 @@
     const lo = Math.min(...floors), hi = Math.max(...floors, lo + 6);
     const slo = snrs.length ? Math.min(...snrs) : 0, shi = snrs.length ? Math.max(...snrs, slo + 3) : 1;
     const x = (i) => pad + (i / (steps.length - 1)) * (w - 2 * pad);
-    const y = (v) => h - 16 - (v - lo) / (hi - lo) * (h - 26);
-    const ys = (v) => h - 16 - (v - slo) / (shi - slo) * (h - 26);
+    const y = (v) => h - 16 - (v - lo) / (hi - lo) * (h - 50);
+    const ys = (v) => h - 16 - (v - slo) / (shi - slo) * (h - 50);
     const fl = floors.map((floor, i) => `${x(i).toFixed(1)},${y(floor).toFixed(1)}`).join(" ");
     const sn = steps.map((s, i) => (s.snr_db === null ? null : `${x(i).toFixed(1)},${ys(s.snr_db).toFixed(1)}`)).filter(Boolean).join(" ");
     const dots = steps.map((s, i) => `<circle cx="${x(i).toFixed(1)}" cy="${y(floors[i]).toFixed(1)}" r="${s.label === chosen ? 5 : 2.5}"
@@ -206,7 +206,8 @@
       ${sn ? `<polyline fill="none" stroke="#38c" stroke-dasharray="4,2" stroke-width="1.5" points="${sn}"/>` : ""}${dots}
       <text x="${pad}" y="${h - 2}" font-size="10" fill="currentColor">${esc(steps[0].label)}</text>
       <text x="${w - pad}" y="${h - 2}" font-size="10" text-anchor="end" fill="currentColor">${esc(steps[steps.length - 1].label)}</text>
-      <text x="2" y="10" font-size="10" fill="currentColor">floor (${units}, solid) · SNR (dB, dashed) · red = unusable</text></svg>`;
+      <text x="2" y="10" font-size="10" fill="currentColor">solid: noise floor, ${lo.toFixed(1)} to ${hi.toFixed(1)} ${units} · red: unusable</text>
+      ${snrs.length ? `<text x="2" y="23" font-size="10" fill="currentColor">dashed: SNR, ${slo.toFixed(1)} to ${shi.toFixed(1)} dB</text>` : ""}</svg>`;
   }
 
   function showLast(t) {

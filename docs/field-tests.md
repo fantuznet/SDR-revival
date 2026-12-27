@@ -76,7 +76,7 @@ receiver, TETRA and DMR).
 
 <!-- field tests: begin -->
 
-Compared with the issues on 2026-12-26: 37 of 281 points proven.
+Compared with the issues on 2026-12-26: 37 of 291 points proven.
 
 ### The computer and its radios
 
@@ -541,6 +541,23 @@ It takes the terrain to 200 km, and stations with a known place.
 - [ ] APRS stations heard directly stand on land that the map calls open.
 - [ ] Turning a directional antenna to a marked slope helps where there is no direct way.
 - [ ] The picture turns smoothly with the wide terrain.
+
+#### How often aircraft are heard, and what is missed
+
+[Issue 464](https://github.com/fantuznet/sdr-revival/issues/464) · 0 of 10 proven · RTL-SDR, Airspy R2 / Mini, HackRF One or bladeRF x115 · [how it works](reception-3d.md#how-often-what-is-missed-and-why)
+
+It takes some days of aircraft from the box's own antenna.
+
+- [ ] “What is missed, and why”: the reasons per direction match what stands there.
+- [ ] The share heard is compared with “Missed aircraft (online data)” of the same hour, per distance.
+- [ ] After a change known in dB (cable, amplifier, 6 dB less gain) the reach moves by about what the table says.
+- [ ] Aircraft on the ground appear on the runways, and not in the numbers of the sky.
+- [ ] With the box's own decoder more aircraft have a place than before, and none a wrong one.
+- [ ] APRS through a digipeater is drawn at the digipeater.
+- [ ] Points of the air band appear near the ADS-B points of the same aircraft.
+- [ ] The reach at 1000 m fits a light aircraft or an approach that one can see.
+- [ ] The three shells turn smoothly on the PC and on a phone.
+- [ ] In Google Earth the two inner spaces look like the picture on the page.
 
 #### WiFi on the RF map
 
