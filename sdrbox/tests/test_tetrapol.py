@@ -182,7 +182,7 @@ def test_a_neighbour_that_is_too_weak_to_name_itself_keeps_its_number():
 
 def test_a_second_control_channel_and_one_that_nobody_claims():
     cell = {**netdemo.POL_CARRIERS[0], "level_db": 12.0}
-    own = [{"channel": 3165, "scrambling_code": 44, "use": "control"}]
+    own = [[3165, 44, "control"]]
     others = [{**c, "level_db": 9.0} for c in netdemo.POL_CARRIERS[1:]]
     lost = {**others[-1], "frequency_hz": 392_005_000, "scrambling_code": 50}
     view = _view(_raw(("a@x", _line(392.2e6, [{**cell, "own": own}, *others, lost], 5e6))))

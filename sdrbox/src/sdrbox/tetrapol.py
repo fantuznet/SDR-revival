@@ -44,26 +44,27 @@ FACTS = (
 
 
 def _sightings(result: dict, when: float, station: str) -> Iterator[dict]:
-    """The base station carriers of one block, in the shape of a row."""
+    """The base station carriers of one block, in the shape of a row. How a line lists them:
+    sdrdsp/tetrapol/monitor.py. What does not apply to a carrier is left out there."""
     for c in result["carriers"]:
-        if c["direction"] != "down":
+        if c.get("direction") == "up":
             continue  # a radio that answers: weak, short, and not what a map of a network needs
         granted, marked = {}, {}
-        for g in c["granted"]:
-            key = g["channel"], g["scrambling_code"]
-            granted[key] = g["times"]
-            marked |= {(*key, sort): g[sort] for sort in ("encrypted", "clear") if g[sort]}
+        for number, code, times, closed, clear in c.get("granted", ()):
+            granted[number, code] = times
+            sorts = {"encrypted": closed, "clear": clear}
+            marked |= {(number, code, sort): n for sort, n in sorts.items() if n}
         yield {
             "frequency_hz": round(c["frequency_hz"] / RASTER_HZ) * RASTER_HZ,
             "first": when,
             "last": when,
             "heard": 1,
             "station": station,
-            **{k: c[k] for k in FACTS},
-            "neighbours": dict.fromkeys(c["neighbours"], 1),
+            **{k: c.get(k) for k in FACTS},
+            "neighbours": dict.fromkeys(c.get("neighbours", ()), 1),
             "granted": granted,
             "marked": marked,
-            "own": {(o["channel"], o["scrambling_code"], o["use"]): 1 for o in c["own"]},
+            "own": {tuple(o): 1 for o in c.get("own", ())},
             "codes": {c["scrambling_code"]: 1},
             "shares": _shares(c),
             "radios": {station: {"last": when, "level_db": c["level_db"], "heard": 1}},

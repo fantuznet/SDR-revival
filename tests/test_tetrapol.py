@@ -12,7 +12,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from sdrdsp import sigmf_io
+from sdrdsp import netwatch, sigmf_io
 from sdrdsp.__main__ import main
 from sdrdsp.tetrapol import cli, coding, link, monitor, phy, receiver, scan, synth
 
@@ -320,13 +320,39 @@ def test_the_row_for_the_network_watch(tmp_path):
     meta = str(sigmf_io.write_samples(tmp_path / "r", x, 1.6e6, 392e6))
     found = monitor.run(meta, {})
     assert found["networks"] == [{"network": "99-5", "cells": 2, "carriers": 2}]
-    rows = {r["scrambling_code"]: r for r in found["carriers"] if r["site"] != "7-2-34"}
+    rows = {r["scrambling_code"]: r for r in found["carriers"] if r.get("site") != "7-2-34"}
     cell, rest = rows[21], rows[33]
     assert cell["network"] == "99-5" and cell["site"] == "7-2-33" and cell["kind"] == "control"
-    assert cell["neighbours"] == [3245, 3290] and cell["granted"][0]["channel"] == 3216
-    assert cell["own"] == [{"channel": OWN.channel, "scrambling_code": 61, "use": "data"}]
-    assert rows[61]["kind"] == "data" and rows[61]["traffic_share"] is None
-    assert rest["kind"] == "traffic" and rest["traffic_share"] == 0.0 and rest["network"] is None
+    assert cell["neighbours"] == [3245, 3290] and cell["granted"][0][:2] == [3216, 55]
+    assert cell["own"] == [[OWN.channel, 61, "data"]] and "direction" not in cell
+    assert rows[61]["kind"] == "data" and "traffic_share" not in rows[61]
+    assert rest["kind"] == "traffic" and rest["traffic_share"] == 0.0 and "network" not in rest
+
+
+def test_a_line_of_a_full_slice_is_short_enough_for_another_box(capsys):
+    """24 carriers, half of them cells with eight neighbours that hand out ten channels each."""
+    near = [vars(link.Neighbour(4000 + n)) for n in range(8)]
+    given = [{"channel": 3000 + n, "scrambling_code": 100 + n, "times": 12 + n, "encrypted": 12 + n,
+              "clear": 0} for n in range(10)]  # fmt: skip
+    own = [{"channel": 3900, "scrambling_code": 99, "use": "data"}]
+    cell = {
+        "frequency_hz": 392_055_012.3, "level_db": 41.2, "kind": "control", "direction": "down",
+        "scrambling_code": 101, "network": {"country_code": 99, "network": 1}, "neighbours": near,
+        "cell": vars(_info(connected=True, station=101)), "granted": given, "own_channels": own,
+        "signalling_share": 0.678,
+    }  # fmt: skip
+    rest = {**cell, "kind": "traffic", "network": None, "cell": None, "used_share": 0.123}
+    rest = {k: v for k, v in rest.items() if k not in ("neighbours", "granted", "own_channels")}
+    rows = [monitor.row(c) for c in [cell, rest] * 12]
+    assert [g[0] for g in rows[0]["granted"]] == [3009, 3008, 3007, 3006, 3005]
+    where = netwatch.Slice(("tetrapol",), 392e6)
+    news = netwatch.News()
+    news.heard(where, "tetrapol", {"carriers": rows})
+    told = news.told(where, "tetrapol", {"carriers": rows})
+    head = {"event": "invent", "block": 12345, "name": "tetrapol", "t": 1.8e9 + 0.123}
+    netwatch._emit({**head, "watch": told, "result": {"carriers": rows, "networks": []}})
+    kept = json.dumps(json.loads(capsys.readouterr().out))  # as the message store writes it
+    assert len(kept) < 8192  # sdrbox/store.py, MAX_FOLLOWED_DATA
 
 
 def test_commands(tmp_path, capsys):

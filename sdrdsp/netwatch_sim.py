@@ -35,6 +35,7 @@ CLOSED = 413.4e6
 CONTROL, GRANTED, SITE_6, REPEATER = 456.2e6, 460.4e6, 458.9e6, 438.7e6
 POL_CELL, POL_NEXT = 391.055e6, 393.455e6
 POL_TRAFFIC = {391.355e6: 41, 390.705e6: 42, 393.855e6: 43}  # carrier -> scrambling code
+POL_DATA = 391.205e6, 44  # the same of a channel that the cell keeps for data
 EDGE_HZ = 20_000
 
 
@@ -80,12 +81,14 @@ def tetrapol_carriers() -> list[tetrapol_synth.Carrier]:
             link.SystemInfo(False, **one, location_area=7, station=5),
             neighbours=(link.Neighbour(number(POL_NEXT)),),
             grants=tuple(grants),
+            own=(link.OwnChannel(number(POL_DATA[0]), POL_DATA[1], "data"),),
             busy=0.6,
         ),
         tetrapol_synth.Carrier(
             POL_NEXT, 22, link.SystemInfo(False, **one, location_area=8, station=6), busy=0.2
         ),
         *(tetrapol_synth.Carrier(hz, code) for hz, code in POL_TRAFFIC.items()),
+        tetrapol_synth.Carrier(*POL_DATA, data=True),
     ]
 
 
@@ -197,10 +200,13 @@ def demo() -> dict:
         "tetrapol_cell_names_the_next_one_by_number": cell.get("site") == "3-2-5"
         and cell.get("neighbours") == [tetrapol_synth.channel_number(POL_NEXT)]
         and tetrapol.get(int(POL_NEXT), {}).get("site") == "3-2-6",
-        "tetrapol_calls_are_marked_as_encrypted": [g["encrypted"] > 0 for g in cell["granted"]]
+        "tetrapol_calls_are_marked_as_encrypted": [closed > 0 for *_, closed, _ in cell["granted"]]
         == [True] * 3
         if cell
         else False,
+        "tetrapol_data_channel_is_named_and_heard": [o[1] for o in cell.get("own", [])]
+        == [tetrapol.get(int(POL_DATA[0]), {}).get("scrambling_code")]
+        == [POL_DATA[1]],
         "tetrapol_traffic_is_heard": all(
             tetrapol.get(int(hz), {}).get("scrambling_code") == code
             for hz, code in POL_TRAFFIC.items()

@@ -151,16 +151,17 @@ def test_a_tetrapol_network_from_signal_to_view(tmp_path):
 
     _listen(store, plan, radios, blocks=2)
     (net,) = view()[0]["networks"]
-    assert net["id"] == "99-1" and net["numbers"]["named"] == 4
-    assert net["numbers"]["placed"] == 0  # two channels heard: too little for a rule
+    assert net["id"] == "99-1" and net["numbers"]["named"] == 5
+    assert net["numbers"]["placed"] == 5  # three channels heard are enough for a rule
+    assert {c["state"] for c in net["channels"]} == {"heard", "not covered"}
     _listen(store, netplan.plan(planned, [], netplan.parse_bands(["tetrapol:393M-394.5M"])), radios)
     found, looks = view()
     (net,) = found["networks"]
-    assert net["numbers"]["placed"] == 4 and net["numbers"]["rule"]["step_hz"] == 10_000
+    assert net["numbers"]["placed"] == 5 and net["numbers"]["rule"]["step_hz"] == 10_000
     assert found["others"] == [] and all(c["state"] == "heard" for c in net["channels"])
     cell, near = int(netwatch_sim.POL_CELL), int(netwatch_sim.POL_NEXT)
     assert {c["frequency_hz"] for c in net["channels"]} == {
-        cell, near, *(int(hz) for hz in netwatch_sim.POL_TRAFFIC)
+        cell, near, int(netwatch_sim.POL_DATA[0]), *(int(hz) for hz in netwatch_sim.POL_TRAFFIC)
     }  # fmt: skip
     follows = netplan.plan(planned, networks.targets(found, looks), bands, looks.last())
     assert any(x.low <= near <= x.high for x in follows.looks["one"])
@@ -188,7 +189,7 @@ def test_the_demo_job_speaks_like_the_real_one():
             assert near[0].keys() == ours[0].keys()
         else:  # TETRAPOL: the number of a channel, the handed out ones come with their code
             assert type(near[0]) is type(ours[0]) is int
-            told = [next(r["granted"][0] for r in x["result"][rows] if r["granted"])
+            told = [next(r["granted"][0] for r in x["result"][rows] if r.get("granted"))
                     for x in (real, demo)]  # fmt: skip
-            assert told[0].keys() == told[1].keys()
+            assert [type(v) for v in told[0]] == [type(v) for v in told[1]] == [int] * 5
         assert real["result"].keys() >= {k for k in demo["result"] if k != "candidates"}
