@@ -176,7 +176,9 @@ class Watch:
                 missed += [m for k in range(1, AFTER + 1) if (m := _moved(fix, -MINUTE_S * k))]
         # Heard without a position is heard: the next silence starts there.
         out = [(m, False) for m in missed if self._on(device, ident, m.ts)]
-        if fix is not None and ts - counted >= 0.75 * MINUTE_S:  # a new squawk is stored at once
+        # Without a speed nobody would know what is missed of it, so it does not count as heard
+        # either. And once a minute: a new squawk is stored at once.
+        if fix is not None and fix.kmh is not None and ts - counted >= 0.75 * MINUTE_S:
             out.append((fix, True))
             counted = ts
         self.tracks[key] = (ts, fix if fix is not None else old, counted)
