@@ -28,8 +28,8 @@ cut one: [docs/releasing.md](docs/releasing.md).
 - **A check for a broken HackRF amplifier.** **Check the amplifier** in **Gain & sensitivity**,
   or `sdrbox gain amp hackrf`, compares FM stations with the receive amplifier off and on. A
   good one makes them about 11 dB stronger, a broken one weaker, and the tuner then leaves it
-  off ([#428](https://github.com/fantuznet/SDR-revival/issues/428)). Tried on a made-up radio
-  only.
+  off ([#428](https://github.com/fantuznet/SDR-revival/issues/428)). It found the broken one of
+  a real HackRF. A good one was only made up so far.
 - **Networks across radios: also what a paired box heard.** When this box keeps the messages of
   another one, the panel has a choice of box: this one, another, or all together, with each
   network and each channel once and the name of the box before its radio. At the command line

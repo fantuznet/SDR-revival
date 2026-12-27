@@ -64,8 +64,12 @@ stop first. The answer stays with the radio
 in the panel and in `sdrbox gain show`. The tuner then never tries a broken
 amplifier, also not with `hackrf_rx_amp`. After a repair, check again. With
 fewer than 3 steady signals there is no verdict. The box does not transmit while
-the check runs. It ran on a made-up radio only so far, with the numbers of the
-broken one above.
+the check runs.
+
+On 2026-12-27 `sdrdsp ampcheck` ran on the HackRF above and said "broken": 18 steady
+FM signals were 21.8 dB weaker with the amplifier on (the middle one of all changes),
+and as strong as before afterwards. A radio with a good amplifier, and the button on a
+real radio, are not tried yet.
 
 `sdrdsp autotune hackrf` and the dashboard's tuner leave the amplifier off
 unless you ask for it. How to keep it alive:
