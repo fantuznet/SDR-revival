@@ -20,7 +20,28 @@
             <input id="calls-channels" type="text" maxlength="600" style="flex:2 1 160px;min-width:0" aria-label="Channels to record"
               placeholder="438.5125M, 438.7M" title="Frequencies with commas between them. To record both systems at once, write dmr: or tetra: before a frequency">
           </div>
-          <div class="row"><button class="primary" id="calls-start" disabled>Record</button><button id="calls-stop" disabled>Stop</button></div>
+          <div class="row small" style="flex-wrap:wrap">
+            <label>Run <select id="calls-duration">
+              <option value="">Until stopped</option><option value="60">1 min</option>
+              <option value="300">5 min</option><option value="900">15 min</option>
+              <option value="custom">Custom</option></select></label>
+            <label id="calls-custom" hidden><input id="calls-seconds" style="width:85px" type="number" step="any" min="0" value="60" aria-label="Recording duration in seconds"> s</label>
+            <label><input type="checkbox" id="calls-defer"> Make audio later</label>
+          </div>
+          <details id="calls-options" class="small">
+            <summary>Sample rate and gain</summary>
+            <div class="row" style="flex-wrap:wrap">
+              <label>Rate <input id="calls-rate" style="width:95px" maxlength="24" placeholder="Auto" title="Samples per second, e.g. 1.024M or 3M"></label>
+              <label>Gain <input id="calls-gain" style="width:85px" type="number" step="any" placeholder="Default"></label>
+            </div>
+            <div class="muted">Use the lowest supported rate that fits the channels. Airspy gain is a step from 0 to 21.</div>
+          </details>
+          <div class="row" style="flex-wrap:wrap">
+            <button id="calls-check" disabled>Check</button>
+            <button class="primary" id="calls-start" disabled>Record</button><button id="calls-stop" disabled>Stop all</button>
+          </div>
+          <div class="small" id="calls-preview" role="status"></div>
+          <div class="muted small">Check leaves the radio alone. A timed run never extends test permission. Make audio later keeps the speech code for playback on demand.</div>
           <div class="muted small" style="margin-top:6px"><b>Record</b> takes the radio over from the job it runs now.</div>
           <div class="muted small" id="calls-silent" hidden>There is no voice decoder for Windows yet. Calls are recorded here and their quality is
             measured, but they cannot be heard. Text messages can be read.</div>
@@ -117,7 +138,7 @@
   }
 
   function job(r) {
-    const row = document.createElement("div"), said = LIVE.includes(r.state) && state.latest[r.station];
+    const row = document.createElement("div"), said = state.latest[r.station];
     row.append(el("span", "", "dot " + (r.state === "running" ? "ok" : r.state === "failed" ? "fail" : "warn")),
       `${r.station} · ${r.channels.length} channel${r.channels.length === 1 ? "" : "s"} · ${r.state}`);
     for (const c of said ? said.channels || [] : []) {
@@ -126,7 +147,23 @@
         (c.unconfirmed ? `, ${c.unconfirmed} not confirmed as clear` : "") +
         (c.closed_data ? `, ${c.closed_data} data message${c.closed_data === 1 ? "" : "s"} not opened` : ""), "muted"));
     }
-    if (said && said.left_out) row.append(el("div", "This computer is too slow for so many channels: some signal was left out.", "warn-text"));
+    if (r.seconds || r.no_sound) row.append(el("div", [r.seconds && ("Limit " + length(r.seconds)),
+      r.no_sound && "Audio deferred"].filter(Boolean).join(" · "), "muted"));
+    if (said && said.input_s != null) {
+      const pace = said.processing_s > 0 ? (said.input_s / said.processing_s).toFixed(2) + "× real time" : "";
+      const details = [said.final ? "Final" : "Last report", said.rate && (said.rate / 1e6 + " MS/s"),
+        length(said.input_s) + " processed", pace, length(said.cpu_s) + " CPU",
+        "queue " + said.queue + "/" + said.queue_limit + " (peak " + said.peak_queue + ")",
+        said.kept + " saved", said.at_risk + " possibly incomplete"];
+      row.append(el("div", details.filter(Boolean).join(" · "), "muted"));
+      if (said.overflows || said.gaps || said.left_out) {
+        row.append(el("div", length(said.dropped_s) + " dropped by the computer · " + said.overflows +
+          " radio overflows · " + said.gaps + " gaps", "warn-text"));
+      }
+      if (said.left_out || said.processing_s > said.input_s) {
+        row.append(el("div", "Try fewer channels, a lower sample rate or deferred audio.", "warn-text"));
+      }
+    } else if (said && said.left_out) row.append(el("div", "The recorder dropped some samples.", "warn-text"));
     if (said && said.why) row.append(el("div", said.why, "warn-text"));
     return row;
   }
@@ -182,7 +219,9 @@
       p.disabled = !c.sound && !decoders[c.system];
       p.title = p.disabled ? `No voice decoder for ${name(c.system)} is installed` : "";
       if (c.allowed.kind !== "amateur" && !state.private) { p.disabled = true; p.title = "Needs a dashboard with a login"; }
-      return [when(c.start, {seconds: true}), name(c.system), mhz(c.frequency_hz), c.slot || "", c.colour_code ?? "?", length(c.seconds), quality(c), allowedBy(c),
+      const stamp = c.capture_start == null ? when(c.start, {seconds: true}) :
+        "Captured " + when(c.capture_start, {seconds: true}) + " · replayed " + when(c.start, {seconds: true});
+      return [stamp, name(c.system), mhz(c.frequency_hz), c.slot || "", c.colour_code ?? "?", length(c.seconds), quality(c), allowedBy(c),
         [p, " ", button("Delete", `Delete the call on ${what}`, (b) => remove(c, b))]];
     }));
   }
@@ -203,7 +242,7 @@
       const pick = radios.find((r) => r.ok && r.device === before) || radios.find((r) => r.ok);
       $("radio").value = pick ? pick.device : "";
     }
-    $("start").disabled = !radios.some((r) => r.ok);
+    $("check").disabled = $("start").disabled = !radios.some((r) => r.ok);
     $("stop").disabled = !res.running.some((r) => LIVE.includes(r.state));
     $("live").replaceChildren(...(res.running.length ? res.running.map(job) : ["Nothing is being recorded."]));
     const law = el("span", "Listening to other services is an offence in many countries, also when they are not encrypted. ");
@@ -239,8 +278,64 @@
   // A frequency without a system before it is of the one that is chosen.
   const channels = () => $("channels").value.split(/[,;]/).map((c) => c.trim()).filter(Boolean)
     .map((c) => (c.includes(":") ? c : `${$("system").value}:${c}`));
+  const clearPlan = () => { $("preview").textContent = ""; };
+  for (const id of ["radio", "system", "channels", "duration", "seconds", "rate", "gain", "defer"]) {
+    $(id).addEventListener("input", clearPlan);
+  }
+  $("duration").onchange = () => { $("custom").hidden = $("duration").value !== "custom"; };
+  $("channels").addEventListener("paste", (event) => {
+    const text = event.clipboardData?.getData("text/plain");
+    if (!text || !/[\r\n]/.test(text)) return;
+    event.preventDefault();
+    const field = $("channels"), value = text.trim().replace(/[\r\n]+/g, ", ");
+    if (value.length + field.value.length - field.selectionEnd + field.selectionStart > field.maxLength) {
+      $("preview").textContent = "Too many characters. Paste a shorter list.";
+      return;
+    }
+    field.setRangeText(value, field.selectionStart, field.selectionEnd, "end");
+    clearPlan();
+  });
+  // Links from the two monitors only populate the form. No change of permission or radio.
+  document.addEventListener("click", (event) => {
+    const link = event.target.closest("a[data-call-channel]");
+    if (!link || event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return;
+    const picked = link.dataset.callChannel;
+    if (!/^(dmr|tetra):[0-9]{7,10}$/.test(picked)) return;
+    const list = channels();
+    if (!list.includes(picked)) list.push(picked);
+    const text = list.join(", ");
+    if (text.length <= $("channels").maxLength) {
+      $("channels").value = text;
+      $("preview").textContent = "Review the channels and press Check before recording.";
+    } else $("preview").textContent = "No room to add this channel.";
+  });
+
+  function plan() {
+    const data = {device: $("radio").value, channels: channels()};
+    const duration = $("duration").value;
+    if (duration) data.seconds = Number(duration === "custom" ? $("seconds").value : duration);
+    if ($("defer").checked) data.no_sound = true;
+    if ($("rate").value.trim()) data.rate = $("rate").value.trim();
+    if ($("gain").validity.badInput) throw new Error("Enter a numeric gain.");
+    if ($("gain").value !== "") data.gain = Number($("gain").value);
+    return data;
+  }
+  $("check").onclick = () => act($("check"), "Checking", async () => {
+    clearPlan();
+    const json = plan(), info = await request("/check", {method: "POST", json});
+    if (JSON.stringify(json) !== JSON.stringify(plan())) return;
+    const tuned = info.channels.map((item) => {
+      const [system, hz] = item.split(":");
+      return name(system) + " " + mhz(Number(hz)) + " MHz";
+    });
+    const desc = [info.demo ? "Simulation" : "Checked", ...tuned,
+      info.centre_hz && "centre " + mhz(info.centre_hz) + " MHz",
+      info.rate && info.rate / 1e6 + " MS/s", info.rate_provisional && "provisional until the Airspy opens",
+      info.seconds ? info.seconds + " s" : "until stopped", info.no_sound && "audio deferred"];
+    $("preview").textContent = desc.filter(Boolean).join(" · ");
+  });
   $("start").onclick = () => act($("start"), "Starting", () =>
-    request("/start", {method: "POST", json: {device: $("radio").value, channels: channels()}}));
+    request("/start", {method: "POST", json: plan()}));
   $("stop").onclick = () => act($("stop"), "Stopping", async () => {
     for (const r of state.running.filter((x) => LIVE.includes(x.state))) {
       const done = await sdrbox.api(`/api/stations/${encodeURIComponent(r.station)}/stop`, {method: "POST"});

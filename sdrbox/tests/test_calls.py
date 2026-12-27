@@ -406,3 +406,51 @@ def test_duration_and_deferred_sound_on_a_station(example_config_path):
     ):
         with pytest.raises(ValueError):
             validate({"command": "calls", **limits, **bad})
+
+
+def test_preview_never_takes_a_radio_and_start_rechecks_the_plan(box):
+    options = {
+        "device": "rtl-3",
+        "channels": "438.5M, tetra:438.7M",
+        "seconds": 60,
+        "no_sound": True,
+        "rate": "1.024M",
+        "gain": 12.5,
+    }
+    res = box.post("/api/calls/check", json=options)
+    assert res.status_code == 200, res.text
+    plan = res.json()
+    assert plan["channels"] == ["dmr:438500000", "tetra:438700000"]
+    assert plan["rate"] == 1024000 and not plan["rate_provisional"]
+    assert plan["seconds"] == 60 and plan["no_sound"]
+    assert not box.manager.quick
+    for wrong in ({"rate": "4M"}, {"gain": 51}, {"channels": "451.5M"}):
+        res = box.post("/api/calls/start", json={**options, **wrong})
+        assert res.status_code == 422 and not box.manager.quick
+
+
+def test_simulated_job_receives_only_checked_options(demo):
+    options = {
+        "device": "rtl-3",
+        "channels": "438.5M",
+        "seconds": 60,
+        "no_sound": True,
+        "rate": "1.024M",
+        "gain": 12.5,
+    }
+    assert demo.post("/api/calls/check", json=options).json()["demo"]
+    assert not demo.manager.quick
+    assert demo.post("/api/calls/start", json=options).status_code == 200
+    st = demo.manager.quick["calls@rtl-3"]
+    assert st.rate == 1024000 and st.gain == 12.5
+    assert st.extra["seconds"] == 60 and st.extra["no_sound"] is True
+    for wrong in (
+        {"gain": True},
+        {"rate": False},
+        {"rate": "0"},
+        {"seconds": 0},
+        {"no_sound": "no"},
+        {"args": ["--anything"]},
+    ):
+        res = demo.post("/api/calls/start", json={**options, **wrong})
+        assert res.status_code == 422 and demo.manager.quick["calls@rtl-3"] == st

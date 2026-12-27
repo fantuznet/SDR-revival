@@ -129,16 +129,36 @@ def lines(channels: list, now: float, count: int) -> list[dict]:
     row = (channels[0].system, channels[0].hz, "1", 1, 5, 4.32, 0.0006, 0.0, "amateur")
     one = {**call(row, now), "event": "call", "allowed": "amateur"}
     total = {"kept": count + 1, "not_allowed": 0, "left_out": 0}
+    total.update(
+        input_s=(count + 1) * 20,
+        processing_s=(count + 1) * 6,
+        cpu_s=(count + 1) * 5,
+        queue=0,
+        peak_queue=2,
+        queue_limit=8,
+        dropped_s=0,
+        overflows=0,
+        gaps=0,
+        at_risk=0,
+    )
     return [one, {"event": "calls", "t": now, "channels": status, **total}]
 
 
 def run(
     channels: list, seconds: float | None = None
 ) -> None:  # pragma: no cover - a job of its own
-    end = time.monotonic() + seconds if seconds is not None else float("inf")
+    began = time.monotonic()
+    end = began + seconds if seconds is not None else float("inf")
     count = 0
     while time.monotonic() < end:
         for line in lines(channels, time.time(), count):
+            if line["event"] == "calls":
+                elapsed = time.monotonic() - began
+                line.update(input_s=elapsed, processing_s=elapsed * 0.3, cpu_s=elapsed * 0.25)
             print(json.dumps(line), flush=True)
         count += 1
         time.sleep(max(0, min(20, end - time.monotonic())))
+    final = lines(channels, time.time(), max(count - 1, 0))[-1]
+    elapsed = time.monotonic() - began
+    final.update(input_s=elapsed, processing_s=elapsed * 0.3, cpu_s=elapsed * 0.25, final=True)
+    print(json.dumps(final), flush=True)

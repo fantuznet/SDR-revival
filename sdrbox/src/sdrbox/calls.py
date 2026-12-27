@@ -12,6 +12,7 @@ them (docs/clear-traffic.md). This module starts and shows, it opens nothing its
 - Calls of other services are played, and their texts shown, only on a private dashboard.
 
     GET  /api/calls                    what is open, radios, running jobs, kept calls
+    POST /api/calls/check              same fields as start, without opening a radio
     POST /api/calls/start              {"device": "rtl", "channels": "438.5125M, 438.7M"}
     POST /api/calls/test               {"who": "...", "reason": "...", "hours": 2,
                                         "channels": ""}; an empty list opens all
@@ -33,13 +34,14 @@ from pathlib import Path
 from typing import Any
 
 from . import boxconf, callsdemo, capabilities, fileio, location, oscompat
-from .callchannels import NAME, CallsError, folder, frequencies, parse_channels
+from .callchannels import NAME, CallsError, folder, frequencies, parse_channels, recording_options
 from .config import Station
 from .extensions import Extension
 from .invent import PanelError, Slot, sdrdsp_json
 from .leases import DeviceBusy
 from .paths import native
 from .tetra import region_notes
+from .units import parse_hz
 
 LIVE = ("running", "starting")  # states of a job that goes on
 FRESH_S = 10.0  # the list is read again after this, or when a new call was kept
@@ -136,6 +138,7 @@ class Calls(Extension):
         self.folder = folder(settings.data_dir if settings else boxconf.data_dir())
         self.demo = bool(getattr(settings, "demo", False))
         self.making = Slot()
+        self.checking = Slot()
         self.ask = callsdemo.Box().ask if self.demo else _ask
         self._lock = threading.Lock()
         self._kept: tuple[float, dict] | None = None
@@ -160,6 +163,7 @@ class Calls(Extension):
             self.latest[station] = {**data, "t": received}
 
     def stop(self) -> None:
+        self.checking.cancel()
         self.making.cancel()
 
     # -- what is kept, and what is open --------------------------------------------------
@@ -237,7 +241,14 @@ class Calls(Extension):
                 channels = [str(c) for c in parse_channels(st.extra.get("channels"))]
                 state = jobs[name].state if name in jobs else "stopped"
                 out.append(
-                    {"station": name, "device": st.device, "channels": channels, "state": state}
+                    {
+                        "station": name,
+                        "device": st.device,
+                        "channels": channels,
+                        "state": state,
+                        "seconds": st.extra.get("seconds"),
+                        "no_sound": st.extra.get("no_sound", False),
+                    }
                 )
         return out
 
@@ -267,20 +278,58 @@ class Calls(Extension):
 
     # -- doing ---------------------------------------------------------------------------
 
-    def start_job(self, device: str, asked: Any) -> dict:
-        channels = [str(c) for c in parse_channels(asked)]
+    def start_job(self, body: dict, check: bool = False) -> dict:
+        """Build the same checked plan for preview and start. A preview never takes a lease."""
+        from .sdrdsp_jobs import hardware_flags
+
+        if body.keys() - {"device", "channels", "seconds", "no_sound", "rate", "gain"}:
+            raise CallsError("use only device, channels, seconds, no_sound, rate and gain")
+        device = str(body.get("device") or "")
+        asked = parse_channels(body.get("channels"))
+        channels = [str(c) for c in asked]
+        options = {k: body[k] for k in ("seconds", "no_sound") if k in body}
+        flags = recording_options(options)
+        rate, gain = body.get("rate"), body.get("gain")
+        if rate is not None:
+            try:
+                if len(str(rate)) > 32:
+                    raise ValueError
+                rate = parse_hz(rate)
+                if not 48_000 <= rate <= 10_000_000 or rate % 20:
+                    raise ValueError
+            except (ValueError, TypeError, OverflowError):
+                raise CallsError("use a sample rate from 48k to 10M in steps of 20 Hz") from None
+        if gain is not None and (type(gain) not in (int, float) or not -6 <= gain <= 116):
+            raise CallsError("use a numeric receiver gain from -6 to 116")
         if why := capabilities.why_not(self.manager, device, FEATURE):
             raise CallsError(f"{device}: {why}")
-        if not self.demo:  # permission, radio and width, in words, before a radio is taken
-            driver = self.manager.resolved[device].device.driver
-            self.ask(["live", driver, "--check", *(f"--freq={c}" for c in channels)])
         st = Station(
             station_name(device),
             device,
             "sdrdsp",
+            rate=rate,
+            gain=gain,
             autostart=False,
-            extra={"command": NAME, "channels": channels},
+            extra={"command": NAME, "channels": channels, **options},
         )
+        if self.demo:
+            plan = {
+                "channels": [f"{w.system}:{w.hz}" for w in asked],
+                "demo": True,
+                "rate": rate,
+                "seconds": options.get("seconds"),
+                "no_sound": options.get("no_sound", False),
+            }
+        else:
+            resolved = self.manager.resolved[device]
+            driver = resolved.device.driver
+            flags += hardware_flags(st, resolved.spec, driver)
+            plan = self.ask(
+                ["live", driver, "--check", *flags, *(f"--freq={c}" for c in channels)],
+                slot=self.checking,
+            )
+        if check:
+            return plan
         # The same channels again: the job that runs goes on, and what it said still holds.
         goes_on = self.manager.quick.get(st.name) == st and any(
             r["station"] == st.name and r["state"] in LIVE for r in self.running()
@@ -338,9 +387,13 @@ class Calls(Extension):
         def state(private: bool = asked):
             return self.state(private)
 
+        @app.post("/api/calls/check")
+        def check(body: dict = Body(default={})):  # noqa: B008
+            return answer(self.start_job, body, True)
+
         @app.post("/api/calls/start")
         def start(body: dict = Body(default={})):  # noqa: B008
-            return answer(self.start_job, str(body.get("device") or ""), body.get("channels"))
+            return answer(self.start_job, body)
 
         @app.post("/api/calls/test")
         def test(body: dict = Body(default={}), private: bool = asked):  # noqa: B008
