@@ -45,6 +45,19 @@ cut one: [docs/releasing.md](docs/releasing.md).
   got past. Each file now has a time limit and three tries, and what a broken upload left is
   deleted from the private draft first ([#500](https://github.com/fantuznet/SDR-revival/issues/500),
   [docs/releasing.md](docs/releasing.md#what-a-release-contains)).
+- **The station watch no longer says "resolved" for a station that is still silent.** It forgot
+  a station two hours after it was last heard, and also when the radio left or the box was
+  restarted, and the alert resolved. A quiet station now stays a problem until it is heard
+  again ([#502](https://github.com/fantuznet/SDR-revival/issues/502),
+  [what the states mean](docs/station-watch.md#what-a-stations-state-means)).
+- **`sdrbox stationwatch add` reaches the dashboard.** Without `sudo` it wrote a list in the user's
+  home that nothing reads, and with `sudo` a file that the dashboard could not read for up to an
+  hour. It now changes the dashboard's list, or says that it needs `sudo`. A list that cannot be
+  read is a warning in the panel and the health check, and the demo no longer writes its stations
+  to it. Stations added without `sudo` before have to be added again. `sdrbox sensors` and
+  `sdrbox callsigns` show the dashboard's names and notes for every user, too
+  ([#503](https://github.com/fantuznet/SDR-revival/issues/503),
+  [the command](docs/station-watch.md#from-the-command-line)).
 
 ## [0.25.1] - 2026-12-27
 

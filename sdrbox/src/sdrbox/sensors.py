@@ -468,7 +468,7 @@ def _fmt(m: dict) -> str:
 
 def cmd_sensors(args, out) -> int:
     from .store import _open_for_cli
-    from .userdata import JsonFile, default_file
+    from .userdata import JsonFile, box_file
 
     try:
         w = window_seconds(args.window)
@@ -481,7 +481,7 @@ def cmd_sensors(args, out) -> int:
         return 1
     now = time.time()
     every = summarize(
-        store.rows("ism", now - w), now - w, now, JsonFile(default_file("sensors.json")).load()
+        store.rows("ism", now - w), now - w, now, JsonFile(box_file("sensors.json")).load()
     )
     shown, left_out = pick(every, 1 if args.all else 3, args.all, args.all)
     if args.json:
