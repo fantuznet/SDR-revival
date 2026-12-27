@@ -151,7 +151,8 @@ cut one: [docs/releasing.md](docs/releasing.md).
   "[object Object]" before. A test sends such input to every page.
 - **Start over** in the 3D reception map no longer breaks what another page is just drawing.
 - Land colours in the 3D reception map that are chosen before the terrain has arrived no longer
-  stay hidden under the receptions. Seen on a busy computer.
+  stay hidden under the receptions, and a choice before the page's first answer no longer ends in
+  an error. Seen on a busy computer.
 - `sdrdsp bench` and position recordings no longer name a loss when the computer stood still for
   a second just as they looked for one
   ([#480](https://github.com/fantuznet/SDR-revival/issues/480)).

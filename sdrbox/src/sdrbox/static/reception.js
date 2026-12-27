@@ -1698,6 +1698,7 @@
   // ---- all of it ----
   function show() {
     const d = data, notes = [];
+    if (!d) return;  // a choice made before the first answer shows with it
     if (d.demo) notes.push("Demo mode: made-up receptions in a made-up landscape. The antenna stood behind a chimney, was moved 6 days ago, and a metal roof is still in the way.");
     if (d.survey) notes.push(`Survey <b>${esc(d.survey.name)}</b>: only what it heard. <button class="link" id="r3-leave">Back to the long history</button>`);
     for (const f of d.collecting.faults || []) notes.push(`Not collected: ${esc(f)}`);

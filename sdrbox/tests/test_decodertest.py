@@ -2,12 +2,22 @@
 
 from __future__ import annotations
 
+import sys
+from pathlib import Path
 from types import SimpleNamespace
 
+import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from sdrbox import decodertest
+
+
+@pytest.fixture(autouse=True)
+def this_python(monkeypatch):
+    """The readers need numpy, which the system's Python may not have."""
+    monkeypatch.setenv("SDRBOX_SDRDSP_PYTHON", sys.executable)
+    monkeypatch.setenv("SDRBOX_SDRDSP_DIR", str(Path(__file__).resolve().parents[2]))
 
 
 def _ext(tmp_path, demo=False):
@@ -120,8 +130,6 @@ def test_a_baseline_that_is_not_an_object_is_ignored(tmp_path):
 
 
 def test_cancel_aborts_the_whole_run_and_a_later_run_is_clean(tmp_path):
-    import pytest
-
     _recording(tmp_path / "recordings" / "dmr")
     t = decodertest.Tester(tmp_path)
     heads = []
