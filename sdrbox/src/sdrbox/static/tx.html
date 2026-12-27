@@ -657,7 +657,7 @@ async function arm() {
     if (!r.ok) { $("arm-err").textContent = await detail(r); return; }
     await load();
     $("t-confirm").focus();
-  } catch (e) { /* login */ } finally { if (state) $("arm").disabled = !state.enabled || !!state.on_air; }
+  } catch (e) { /* login */ } finally { if (state) $("arm").disabled = disarming || !state.enabled || !!state.on_air; }
 }
 let firing = false;
 async function fire() {

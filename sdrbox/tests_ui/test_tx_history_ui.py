@@ -86,3 +86,41 @@ def test_armed_request_can_be_looked_at_before_it_is_sent(page, server):  # noqa
     expect(page.locator("#armed")).to_be_visible(timeout=30000)
     expect(page.locator("#look")).to_be_hidden()
     assert not any("/fire" in url for url in posts)
+
+
+def test_arm_waits_until_the_request_before_is_taken_back(page, server):  # noqa: F811
+    """The page's own poll can show the armed request before the answer to Arm is there. An edit
+    in between takes the request back, and that late answer must not offer Arm meanwhile: the
+    press was ignored without a word."""
+    log_in(page)
+    page.goto(server["url"] + "/tx")
+    page.select_option("#t-device", "hackrf")
+    page.select_option("#t-mode", "cw")
+    page.fill("#t-freq", "432.5")
+    page.check("#t-dummy")
+    armed, taken_back = [], []
+
+    def keep(route):
+        if armed:
+            route.continue_()
+        else:
+            armed.append((route, route.fetch()))
+
+    page.route("**/api/tx/arm", keep)
+    page.route("**/api/tx/disarm", taken_back.append)
+    page.click("#arm")
+    expect(page.locator("#armed")).to_be_visible()
+    page.fill("#t-freq", "432.6")
+    expect(page.locator("#arm-err")).to_contain_text("press Arm again")
+    page.evaluate("""() => {
+      window.offered = 0;
+      new MutationObserver(() => { offered += disarming && !$("arm").disabled; })
+        .observe($("arm"), {attributes: true});
+    }""")
+    route, answer = armed[0]
+    route.fulfill(response=answer)
+    page.wait_for_timeout(1500)
+    assert page.evaluate("offered") == 0
+    taken_back[0].continue_()
+    page.click("#arm")
+    expect(page.locator("#armed")).to_be_visible()
