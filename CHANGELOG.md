@@ -408,7 +408,7 @@ cut one: [docs/releasing.md](docs/releasing.md).
   sets `ppm:` back to 0 whenever it is tuned, so a real stick that is 67 ppm off heard every
   slice 28 kHz beside its place. The watch also learns such a large error by itself now, from
   two TETRA cells that are off by the same ppm, and the dashboard shows where a carrier really
-  is. Both were tried on that stick
+  is. The first two were tried on that stick, the last one on made-up signals
   ([#460](https://github.com/fantuznet/SDR-revival/issues/460)).
 - **`sdrdsp` in a Python environment of one's own no longer keeps all cores busy.** The math
   library of the NumPy that pip installs has a thread waiting on every core, each with its core
