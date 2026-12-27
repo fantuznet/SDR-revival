@@ -13,6 +13,8 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 ### Added
 
+- Show aircraft positions reported over ADS-C in Map and place searches.
+  Backfill old messages without treating reports as direct reception (#507).
 - [Two-antenna bearing trials](docs/bearing.md) with `sdrdsp bearing`. Check
   antenna spacing, measure a reference before and after a test tone on two
   channels or compare readings taken with one receiver and an antenna switch.
@@ -33,6 +35,13 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 ### Fixed
 
+- Check the WebGL playback frame before browser compositing clears it (#496).
+- Revalidate dashboard files after upgrades, defer navigation layout changes
+  to the next frame and explain how to enable phone location (#509, #457, #112).
+- Retry brief Windows file locks. Preserve Guide progress and clock readings
+  when a file stays unreadable (#436).
+- Refuse TDOA recordings with declared losses or a sustained jump in delay
+  (#391). Reject two-antenna position plans and flag timing limits (#334).
 - Bound Git transfers during installation and checks, and report retries (#525).
 - Show failed units from the same snapshot that failed a Live boot (#482) and
   report files left behind after an unsuccessful Windows uninstall (#400).
