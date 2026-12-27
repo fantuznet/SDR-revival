@@ -110,7 +110,8 @@ flowchart LR
   95 of 100 at 3 dB.
 * Only the UHF form of TETRAPOL is read. The one for 70 to 150 MHz is coded in another way.
 * Budgets: 120 s of a recording for one carrier, 24 carriers per scan from 4 s, strongest
-  first.
+  first. Where a slice of a watch holds more, the 16 strongest are read in every block of 2.5 s,
+  and the others take turns for the last 8 places.
 
 ## How far it is proven
 
@@ -129,9 +130,28 @@ out the same rule for the channel numbers, for every network it heard. The best 
 cells announced six channels that they keep for data, and on each of the six frequencies stood
 a carrier with the announced scrambling code. No second decoder has read these signals.
 
-Not tried yet: the dashboard's planner with a live TETRAPOL network, hours and days of
-listening, a known list of cells to compare with, and radios that talk directly to each
-other. What to check is in [#461](https://github.com/fantuznet/SDR-revival/issues/461).
+In the same night the network watch ran from the dashboard for an hour, on the one Airspy. The
+plan settled after three minutes and no samples were lost, at about three quarters of one core.
+It heard 37 cells of two networks. On half of the 70 channel numbers that these named as cells
+next door, a cell of the same network was heard. In 281 of 320 looks a channel that had just been
+handed out was in use, and in 3165 of the 3793 other looks it was not.
+
+That hour also showed three things to improve:
+
+* Two channel numbers far outside the band were named once each, very likely in messages that
+  were read wrong. Each got a slice of its own, which cost a third of the listening. Such a
+  number now has to come twice.
+* The busiest slice held more than the 24 carriers that a block has time for. The weaker ones
+  take turns now. Both changes are tested with made-up signals and the numbers of that hour,
+  not on the air yet.
+* One strong channel was handed out three times with the scrambling code that was then heard on
+  it, so it is TETRAPOL. But the reader read it in only 77 of 406 blocks. In recordings of the
+  same night it repeated a frame that fits no code, and then the reader leaves it out. Why is
+  not known.
+
+Not tried yet: two radios that share the band, days of listening, a known list of cells to
+compare with, and radios that talk directly to each other. What to check is in
+[#461](https://github.com/fantuznet/SDR-revival/issues/461).
 
 ## Compared with other open-source projects
 

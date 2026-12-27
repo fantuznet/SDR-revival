@@ -197,6 +197,21 @@ def test_every_page_fits_a_finger_and_a_phone(server):
         browser.close()
 
 
+def test_the_tabs_stay_where_they_are_after_the_login(page, server):
+    """A tap on a tab that moves away under the finger opens nothing."""
+    top = "() => document.getElementById('pages').getBoundingClientRect().top"
+    before = {}
+    page.wait_for_function("() => document.querySelector('#login:not([hidden])')")
+    for width in (360, 375, 390, 412, 430, 1280):
+        page.set_viewport_size({"width": width, "height": 800})
+        before[width] = page.evaluate(top)
+    log_in(page)
+    expect(page.locator("#summary")).to_contain_text("6/6 receivers present")
+    for width, at in before.items():
+        page.set_viewport_size({"width": width, "height": 800})
+        assert page.evaluate(top) == at, width
+
+
 def test_a_wide_table_becomes_blocks_on_a_phone(page):
     page.set_viewport_size(PHONE)
     loops = watch_size_loops(page)

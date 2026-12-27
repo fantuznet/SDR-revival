@@ -68,7 +68,9 @@ A control channel names the cells or sites next to it, and each of those names i
 own neighbours. The radios go from one to the next and visit all their channels,
 also outside the bands you picked, as far as the radios tune. A neighbour cell or
 site that nobody heard in 40 looks is given up: it stays in the view as "no longer
-visited", and comes back when a search passes and hears it.
+visited", and comes back when a search passes and hears it. A channel outside the bands that
+nobody has heard also has to be named twice before a radio goes there: now and then a broken
+message passes its check, and one wrong number would cost a visit in every round.
 
 Untick **Follow a network out of these bands** to stay inside, or set `follow: false`
 in the stations file. The radios then leave the bands only for a traffic channel
@@ -243,12 +245,21 @@ control channel is heard looks emptier than it is.
 ### Radios agree on a frequency
 
 A TETRA main carrier states its own frequency. That gives each radio's clock error,
-and the same radio's DMR channels are corrected with it. Results of two radios
-that lie less than 6.25 kHz (TETRA) or 4.5 kHz (DMR and TETRAPOL) apart are one channel. A
-radio that never hears TETRA needs its `ppm` set (`sdrbox calibrate`), else its DMR and
-TETRAPOL channels may show up a few kHz off, as rows of their own. A cheap stick can be 28 kHz
-off at 420 MHz, more than one channel. It learns that from two cells in one slice that are off by
-the same ppm, and from one cell only when `ppm` is set.
+and the same radio's DMR and TETRAPOL channels are corrected with it for half an hour. Results
+of two radios that lie less than 6.25 kHz (TETRA) or 4.5 kHz (DMR and TETRAPOL) apart are one
+channel. A cheap stick can be 28 kHz off at 420 MHz, more than one channel. It learns that from
+two cells in one slice that are off by the same ppm, and from one cell only when `ppm` is set.
+
+Where no TETRA cell is near, trunked DMR sites (Tier III) and TETRAPOL carriers tell the error
+too. The sites stand on multiples of 12.5 kHz, the carriers on multiples of 5 kHz, and two or
+more in one slice must be off by the same. On a real stick eight DMR channels of one network
+agreed within 0.12 ppm, and with what TETRA had said just before. A TETRAPOL network on steps of
+12.5 kHz tells nothing.
+Nine conventional repeaters in the same hour were up to 1.6 ppm away from that, so they do not
+count. This only works for a radio that is less than 3 ppm off, because further away the
+channel beside could be meant. A radio that hears neither needs its `ppm` set
+(`sdrbox calibrate`), else its DMR and TETRAPOL channels may show up a few kHz off, as rows of
+their own.
 
 ## The job on one radio
 
@@ -341,7 +352,7 @@ Bad input gets a 422, a start while the box transmits a 409.
   no plan, but [call timing](#dmr-channel-numbers) gave 10 of its 12 numbers a frequency. No
   number was contradicted. None could be compared with a source that is certain.
 
-TETRAPOL ran live for minutes only, on one radio and started by hand:
+TETRAPOL ran for an hour on one radio:
 [tetrapol.md](tetrapol.md#how-far-it-is-proven).
 
 Still open: hours with more traffic, more than two real radios, a DMR number compared with

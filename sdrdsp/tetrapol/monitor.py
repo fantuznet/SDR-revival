@@ -2,14 +2,15 @@
 
 On a control channel `traffic_share` is the share of its signalling blocks that carry a message,
 on a traffic channel the share of the time somebody had it: at rest it only repeats a frame.
-Neighbours, channels handed out and channels that a cell keeps are numbers: the frequency behind a number is not in the
-published interface, and the dashboard works it out from where the channels are heard
-(sdrbox/tetrapol.py).
+Neighbours, channels handed out and channels that a cell keeps are numbers: the frequency
+behind a number is not in the published interface, and the dashboard works it out from where the
+channels are heard (sdrbox/tetrapol.py).
 
 A slice may hold 24 carriers, and a line of more than 32 kB is not handed to another box. So a
 row leaves out what does not apply, and names channels in short lists: `granted` has [number,
 scrambling code, times, times marked as encrypted, times marked as clear], `own` has [number,
-scrambling code, use]. A carrier without `direction` is that of a base station.
+scrambling code, use]. A carrier without `direction` is that of a base station. One with
+`blocks` was looked at in turns with others: this look stands for so many blocks.
 """
 
 from __future__ import annotations
@@ -47,12 +48,13 @@ def row(c: dict) -> dict:
         "own": [[o[k] for k in OWN] for o in c.get("own_channels", [])],
         "granted": [[g[k] for k in GRANTED] for g in granted],
         "traffic_share": c.get("signalling_share") if control else c.get("used_share"),
+        "blocks": c.get("blocks"),
     }
     return {k: v for k, v in out.items() if v is not None and v != []}
 
 
 def run(path: str, opts: dict) -> dict:
-    found = scan.scan_recording(path, int(opts.get("max", scan.MAX_CARRIERS)))
+    found = scan.scan_recording(path, int(opts.get("max", scan.MAX_CARRIERS)), opts.get("turn"))
     return {
         "frequency_hz": found["centre_hz"],
         "carriers": [row(c) for c in found["carriers"] if c["tetrapol"]],
