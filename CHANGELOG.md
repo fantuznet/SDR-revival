@@ -530,10 +530,12 @@ colours. Much of it has not met a real signal yet: the release notes say what.
   ([#469](https://github.com/fantuznet/SDR-revival/issues/469)).
 - `sdrbox satpictures decode` with a data folder given from the current folder (`--data mine`)
   ended in "No such file or directory".
-- **Networks across radios: a HackRF no longer hears channels that do not exist.** At 4 MS/s its
+- **Networks across radios: a HackRF hears fewer channels that do not exist.** At 4 MS/s its
   own filter let strong stations beside the slice through, 4 MHz away from their real place. On
-  the real box 8 of the 9 channels that the watch sent it to were such ghosts. It now runs at
-  8 MS/s and the program halves that, for 7 to 13 % of one core of an i5-3470
+  the real box 8 of the 9 channels that the watch sent it to were such ghosts. In a watch that
+  the box starts, the radio still runs at 4 MS/s, with a narrower filter: it keeps out 16 dB
+  more, and the edges of a slice come in 5 dB weaker. `sdrdsp netwatch` without `--rate` runs
+  the radio at 8 MS/s and halves that, for 7 to 13 % of one core of an i5-3470
   ([#444](https://github.com/fantuznet/SDR-revival/issues/444)).
 - **Windows: `sdrbox doctor` writes its report** with the drivers, what each radio's own tool
   sees, the stations file and the health log. It ended in an `AttributeError`.

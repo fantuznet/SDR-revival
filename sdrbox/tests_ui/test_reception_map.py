@@ -8,6 +8,10 @@ import re
 
 from test_dashboard import expect, go, log_in, page, server, show  # noqa: F401
 
+# Without a graphics card every 3D picture is drawn by the processor, and the page
+# waits for it. Another period draws two or three before the chapters are asked again.
+ANOTHER_PERIOD_MS = 60_000
+
 
 def opened(page):
     log_in(page)
@@ -809,7 +813,7 @@ def test_senders_that_never_move_in_the_picture_and_in_words(page):
             "unplaced": 0, "enough_s": 3600, "demo": False}  # fmt: skip
     page.route("**/api/reception/fixed?*", lambda route: route.fulfill(json=none))
     page.select_option("#r3-days", "7")
-    expect(fold.locator(".empty")).to_contain_text("Find stations")
+    expect(fold.locator(".empty")).to_contain_text("Find stations", timeout=ANOTHER_PERIOD_MS)
     for name, href in (("FM stations", "#p-fm-stations"), ("RF map", "#p-rf-map"),
                        ("Decoders, DMR networks", "/decode#p-dmr-networks")):  # fmt: skip
         expect(fold.get_by_role("link", name=name)).to_have_attribute("href", href)
@@ -842,7 +846,9 @@ def test_a_part_in_a_file_of_its_own(page):
     page.click("#test-fold summary")
     expect(page.locator("#test-fold-body")).to_contain_text("run 1 for days=30")
     page.select_option("#r3-days", "7")
-    expect(page.locator("#test-fold-body")).to_contain_text("run 2 for days=7", timeout=15000)
+    expect(page.locator("#test-fold-body")).to_contain_text(
+        "run 2 for days=7", timeout=ANOTHER_PERIOD_MS
+    )
     assert drawn(page) > 6
     x, y = page.evaluate("testPart().at.slice(0, 2)")
     page.locator("#r3-gl").hover(position={"x": x, "y": y})
@@ -960,14 +966,18 @@ def test_what_the_never_heard_say_without_a_comparison(page):
 
     kept["change"] = lambda d: d.update(before=True, label="On the balcony")
     page.select_option("#r3-days", "7")
-    expect(page.locator("#r3-never-before")).to_contain_text("“On the balcony”", timeout=15000)
+    expect(page.locator("#r3-never-before")).to_contain_text(
+        "“On the balcony”", timeout=ANOTHER_PERIOD_MS
+    )
 
     def short(d):
         d["total"]["over"] = None
 
     kept["change"] = short
     page.select_option("#r3-days", "30")
-    expect(page.locator("#r3-never-words")).to_contain_text("too little to say", timeout=15000)
+    expect(page.locator("#r3-never-words")).to_contain_text(
+        "too little to say", timeout=ANOTHER_PERIOD_MS
+    )
     expect(page.locator("#r3-never-chart")).to_have_count(0)
 
 
