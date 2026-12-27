@@ -88,7 +88,7 @@ cut one: [docs/releasing.md](docs/releasing.md).
 - **The gain search no longer leaves a HackRF deaf.** It set the gain right after it had started
   the radio. On a real HackRF 1 of 10 to 50 such starts gave no signal at all, and so did the
   decoder that was started next. The search now waits for the first samples: none of 231 starts
-  was deaf.
+  was deaf ([#491](https://github.com/fantuznet/SDR-revival/issues/491)).
 - **A HackRF below 8 MS/s no longer shows strong stations that are not there.** Its own filter
   is nearly as wide as the sample rate, so what is just beside the band folds into it. After the
   network watch in 0.25.0, the receivers, the recorder, the spectrum, the gadgets, the aircraft
