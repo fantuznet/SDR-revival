@@ -1,4 +1,4 @@
-"""TETRAPOL channel coding: from 152 soft bits of a frame to a checked block, and back.
+"""TETRAPOL channel coding, from 152 soft bits of a frame to a checked block, and back.
 
 A frame lasts 20 ms: 8 bits of synchronisation and 152 coded bits (PAS 0001-2, clause 6).
 A data frame carries 68 bits: two flag bits that say where a longer message begins and ends,
