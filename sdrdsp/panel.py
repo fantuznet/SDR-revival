@@ -954,6 +954,10 @@ def main(argv: list[str] | None = None) -> int:
     t.add_argument("input")
     t.add_argument("--max", type=int, default=16)
     sub.add_parser("tetra-demo")
+    tp = sub.add_parser("tetrapol-scan")
+    tp.add_argument("input")
+    tp.add_argument("--max", type=int, default=24)
+    sub.add_parser("tetrapol-demo")
     z = sub.add_parser("horizon")
     z.add_argument("--lat", type=float, required=True)
     z.add_argument("--lon", type=float, required=True)
@@ -1061,6 +1065,16 @@ def _answer(a) -> dict:
         from .tetra.cli import demo as tetra_demo
 
         out = tetra_demo()
+    elif a.what == "tetrapol-scan":
+        from .tetrapol import scan as tetrapol_scan
+
+        if not 1 <= a.max <= 64:
+            raise ValueError("--max must be 1 to 64")
+        out = tetrapol_scan.scan_recording(a.input, a.max)
+    elif a.what == "tetrapol-demo":
+        from .tetrapol.cli import demo as tetrapol_demo
+
+        out = tetrapol_demo()
     elif a.what == "horizon":
         try:
             agls = [float(v) for v in str(a.agl).split(",") if v.strip()]

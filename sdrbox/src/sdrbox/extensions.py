@@ -90,6 +90,8 @@ FEATURES: list[str] = [
     "sdrbox.netwatch",
     # after netwatch: watches a chosen few of the channels it hears
     "sdrbox.stationwatch",
+    # after netwatch: runs every reader on one recording and compares later
+    "sdrbox.decodertest",
     "sdrbox.calls",
     # after scheduler: rates its passes, then decodes the ones it recorded
     "sdrbox.satplan",

@@ -19,6 +19,13 @@ cut one: [docs/releasing.md](docs/releasing.md).
   a health problem (so the box's alerts go out) when one that a radio is listening to goes quiet,
   clearing when it comes back. The network view now carries an error rate (the share of
   signalling that failed its check sum). See [docs/station-watch.md](docs/station-watch.md).
+- **Decoder test.** Runs every digital reader — the system identifier and the DMR, TETRA and
+  TETRAPOL readers — on one recording you already have, on the Decoders page and in
+  `sdrbox decodertest`. Save a result as the expected one, and a later run flags any reader that
+  decodes fewer channels or carriers, sees fewer networks, or drops its read share. The saved
+  result keeps counts and shares only, never names or frequencies. The `sdrdsp` panel gains
+  `tetrapol-scan` and `tetrapol-demo` to match `tetra-scan`/`tetra-demo`. See
+  [docs/decoder-test.md](docs/decoder-test.md).
 
 ## [0.25.0] - 2026-12-27
 
