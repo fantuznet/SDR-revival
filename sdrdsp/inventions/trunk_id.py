@@ -139,14 +139,34 @@ def has_tetra_clock(iq: np.ndarray, rate: float) -> bool:
     return bool(spec[near].max() > 3 * spec[~near & (away < 500)].max())
 
 
-def has_gmsk_clock(iq: np.ndarray, rate: float, baud: float = 8000.0) -> bool:
-    """The square of a GMSK signal has two lines, half the bit rate above and below twice its
-    carrier. They are the strongest of all, also on an idle channel that repeats its frames."""
-    spec = np.abs(np.fft.fft(iq**2 * np.hanning(len(iq))))
-    apart = round(baud * len(iq) / rate)
-    pairs = np.max([np.minimum(spec, np.roll(spec, -apart - k)) for k in (-1, 0, 1)], axis=0)
-    busy = np.abs(np.fft.fftfreq(len(iq), 1 / rate)) < baud
-    return bool(pairs.max() > max(8 * np.median(spec[busy]), 0.8 * spec.max()))
+def has_msk_clock(iq: np.ndarray, rate: float, baud: float) -> bool:
+    """Minimum shift keying turns the carrier by a quarter to one side or the other with each
+    bit. Squared, that is half a turn whatever the bit was: seen once a bit, at the right
+    moment, the square is a steady tone, and between the bits it is not. A plain carrier is
+    steady at any moment. This also holds for a channel at rest that repeats one frame."""
+    y, step = iq**2, rate / baud
+    n = int((len(y) - 1) / step) - 1
+    m = min(n, 2000)  # a quarter of a second at 8000 baud: the carrier may drift after that
+    if m < 100:
+        return False
+    window = np.hanning(m)
+    steady = []
+    for phase in np.arange(8) / 8 * step:
+        at = phase + np.arange(n // m * m) * step
+        i = at.astype(int)
+        seen = (y[i] * (1 - at + i) + y[i + 1] * (at - i)).reshape(-1, m) * window
+        tone = np.abs(np.fft.fft(seen, axis=1)).max(axis=1)
+        steady.append(float(np.median(tone / (np.abs(seen).sum(axis=1) + 1e-30))))
+    return max(steady) > 0.35 and max(steady) > 1.4 * min(steady)
+
+
+def is_plain_carrier(iq: np.ndarray, rate: float) -> bool:
+    """One steady tone holds nearly all the power: nobody speaks, or it comes from a clock."""
+    m = min(len(iq), int(rate / 4))
+    parts = iq[: len(iq) // m * m].reshape(-1, m) * np.hanning(m)
+    p = np.abs(np.fft.fft(parts, axis=1)) ** 2
+    k = p.argmax(axis=1)[:, None] + np.arange(-2, 3)
+    return float(np.median(np.take_along_axis(p, k % m, axis=1).sum(axis=1) / p.sum(axis=1))) > 0.7
 
 
 SYMBOL_RATES = (2400.0, 4800.0, 8000.0)  # NXDN48/dPMR, DMR/P25, TETRAPOL
@@ -208,7 +228,7 @@ def ctcss(f: np.ndarray, rate: float) -> float | None:
 
 
 NARROW_HZ = 12_500.0  # all but TETRA and the widest analogue FM fit in here
-FFSK_RATIO = 10.0  # voice stays near 1
+FFSK_RATIO = 5.0  # voice stays near 1
 WEAK = 0.17  # an FM signal's envelope varies like this at 12 dB over the noise in NARROW_HZ
 
 
@@ -245,7 +265,7 @@ def identify(iq: np.ndarray, rate: float) -> dict:
         }
     if env_var > 0.1:  # noise: keep out what is beside the signal
         iq = fft_filter(iq, rate, middle - NARROW_HZ / 2, middle + NARROW_HZ / 2)
-    if has_gmsk_clock(iq, rate):
+    if has_msk_clock(iq, rate, 8000.0):
         return feats | {
             "levels": 2,
             "symbol_rate": 8000.0,
@@ -256,7 +276,8 @@ def identify(iq: np.ndarray, rate: float) -> dict:
     f_on = f[on[1:]] if on[1:].sum() > rate * 0.05 else f
     ratio = ffsk_ratio(f_on, rate)
     feats["ffsk_ratio"] = ratio
-    if ratio > FFSK_RATIO:
+    tones = fft_filter(f_on.astype(complex), rate, 600, 2400)  # one side: it turns one way
+    if ratio > FFSK_RATIO and has_msk_clock(tones, rate, 1200.0):
         return feats | {"system": "MPT1327 or FFSK data (1200 baud)", "confidence": "high"}
     mask = on[1:] if on[1:].sum() > rate * 0.05 else None
     sr = symbol_rate(f, rate, mask)
@@ -276,6 +297,8 @@ def identify(iq: np.ndarray, rate: float) -> dict:
     if sr:
         return feats | _unclear(f"data at {sr:.0f} symbols/s, too weak for its name")
     tone = ctcss(f_on, rate)
+    if tone is None and is_plain_carrier(iq, rate):
+        return feats | {"system": "a carrier without modulation", "confidence": "medium"}
     if tone is None and _roughness(iq, k, on) > WEAK:
         return feats | _unclear("noise, or too weak")
     return feats | {
