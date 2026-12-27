@@ -323,12 +323,12 @@ def facts(system: str, result: dict) -> set[tuple]:
     if system == "tetrapol":
         for c in result["carriers"]:
             at = round(c["frequency_hz"] / 5000)
-            out.add((at, c["kind"], c["network"], c["site"], c["scrambling_code"]))
-            out |= {(at, "near", n) for n in c["neighbours"]}
-            out |= {(at, "own", o["channel"]) for o in c["own"]}
+            out.add((at, c["kind"], c.get("network"), c.get("site"), c["scrambling_code"]))
+            out |= {(at, "near", n) for n in c.get("neighbours", ())}
+            out |= {(at, "own", number) for number, *_ in c.get("own", ())}
             out |= {
-                (at, "granted", g["channel"], g["encrypted"] > 0, g["clear"] > 0)
-                for g in c["granted"]
+                (at, "granted", number, closed > 0, clear > 0)
+                for number, _, _, closed, clear in c.get("granted", ())
             }
         return out
     for c in result["channels"]:
@@ -440,7 +440,7 @@ def _decoders() -> dict:
 def _emit(obj: dict) -> None:
     from .inventions._common import rounded
 
-    print(json.dumps(rounded(obj), ensure_ascii=False), flush=True)
+    print(json.dumps(rounded(obj), ensure_ascii=False, separators=(",", ":")), flush=True)
 
 
 def watch(

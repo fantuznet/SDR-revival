@@ -61,12 +61,11 @@ CARRIERS = (
 
 
 def _pol(hz: int, code: int, site: str | None, share: float | None, **more) -> dict:
+    """A row as sdrdsp/tetrapol/monitor.py writes it."""
+    cell = {"network": POL_NET, "site": site, "connected": True, "simulcast": False}
     return {
-        "frequency_hz": hz, "kind": "control" if site else "traffic", "direction": "down",
-        "scrambling_code": code, "network": POL_NET if site else None, "site": site,
-        "location_area": None, "connected": True if site else None,
-        "simulcast": False if site else None, "neighbours": [], "granted": [],
-        "own": [], "encryption": None, "traffic_share": share, **more,
+        "frequency_hz": hz, "kind": "control" if site else "traffic", "scrambling_code": code,
+        **(cell if site else {}), **({} if share is None else {"traffic_share": share}), **more,
     }  # fmt: skip
 
 
@@ -74,21 +73,18 @@ def _pol_number(hz: int) -> int:
     return (hz - 360_005_000) // 10_000
 
 
-def _pol_grant(hz: int, code: int, times: int) -> dict:
-    number = _pol_number(hz)
-    return {
-        "channel": number, "scrambling_code": code, "times": times, "encrypted": times, "clear": 0
-    }  # fmt: skip
+def _pol_grant(hz: int, code: int, times: int) -> list[int]:
+    return [_pol_number(hz), code, times, times, 0]
 
 
 POL_CELL, POL_NEXT, POL_SILENT = 391_055_000, 393_455_000, 394_655_000
 POL_DATA = 391_655_000
 POL_CARRIERS = (
-    _pol(POL_CELL, POL_CODE, "3-2-5", 0.55, location_area=7, encryption="encrypted",
+    _pol(POL_CELL, POL_CODE, "3-2-5", 0.55, location_area=7,
          neighbours=[_pol_number(POL_NEXT), _pol_number(POL_SILENT)],
          granted=[_pol_grant(391_355_000, 41, 2), _pol_grant(390_705_000, 42, 1),
                   _pol_grant(393_855_000, 43, 1)],
-         own=[{"channel": _pol_number(POL_DATA), "scrambling_code": 44, "use": "data"}]),
+         own=[[_pol_number(POL_DATA), 44, "data"]]),
     _pol(POL_NEXT, POL_CODE, "3-2-6", 0.2, location_area=8,
          neighbours=[_pol_number(POL_CELL)]),
     _pol(391_355_000, 41, None, 0.5),
@@ -165,7 +161,7 @@ def result(
     for place, row in enumerate(SCENE[system]):
         if abs(row["frequency_hz"] - hz) < rate / 2 - 20_000:
             level = antenna + 3 * (place % 3) + rng.uniform(-1, 1)
-            if system != "dmr":
+            if row.get("traffic_share") is not None:
                 row = {**row, "looks": {"blocks": 1, "traffic_share": row["traffic_share"]}}
             rows.append({**_in_time(row, start), "level_db": round(level, 1)})
     kind = "channels" if system == "dmr" else "carriers"
