@@ -561,7 +561,8 @@ def test_a_radio_that_breaks_ends_the_job(wide):
 
 def test_without_a_voice_decoder_the_call_is_still_kept(tmp_path):
     about = store.keep(tmp_path, _call(), HZ, 1_800_000_000.0, AMATEUR)
-    with pytest.raises(sound.NoDecoder, match="13-voice-codecs"):
+    says = "for Windows yet" if sound.WINDOWS else "13-voice-codecs"
+    with pytest.raises(sound.NoDecoder, match=says):
         sound.make(tmp_path, about["id"])
     with pytest.raises(sound.NoDecoder, match="not a usable"):
         broken = tmp_path / "libmbe.so"
