@@ -25,6 +25,7 @@ frequencies or who was on the air, so it is safe to keep and to compare.
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 import threading
 import time
@@ -126,8 +127,16 @@ def compare(expected: dict, now: dict) -> dict:
     regressed = False
     for reader, summary in now.get("readers", {}).items():
         base = was.get(reader)
-        if not base or "error" in summary or "error" in base:
+        if not base or "error" in base:
+            # No usable baseline for this reader (missing, or it errored when saved):
+            # there is nothing to compare against, so it is left unchecked.
             rows[reader] = {"checked": False}
+            continue
+        if "error" in summary:
+            # It read this recording when the result was saved and now crashes: a
+            # regression, not an "unchecked" reader.
+            rows[reader] = {"checked": True, "worse": ["could not run, but did when saved"]}
+            regressed = True
             continue
         worse = _worse(reader, base, summary)
         regressed = regressed or bool(worse)
@@ -143,21 +152,31 @@ class Tester:
         self.tests = self.root / TESTS_DIR
         self.slot = Slot()
         self._working = threading.Lock()
+        self._cancelled = threading.Event()
 
     # -- baselines ----------------------------------------------------------------
 
     def _baseline_path(self, rel: str) -> Path:
-        safe = "".join(c if c.isalnum() or c in "-._" else "_" for c in rel)[:180]
-        return self.tests / f"{safe}.json"
+        # A short hash of the full relative path keeps two recordings apart even when
+        # sanitising collapses them to one name (a/b.sigmf-meta and a_b.sigmf-meta both
+        # become a_b...), which would otherwise compare one against the other's baseline.
+        safe = "".join(c if c.isalnum() or c in "-._" else "_" for c in rel)[:150]
+        digest = hashlib.sha1(rel.encode("utf-8")).hexdigest()[:10]
+        return self.tests / f"{safe}.{digest}.json"
 
     def expected(self, rel: str) -> dict | None:
         path = self._baseline_path(rel)
         try:
             if path.stat().st_size > MAX_BASELINE_BYTES:
                 return None
-            return json.loads(path.read_text("utf-8"))
+            data = json.loads(path.read_text("utf-8"))
         except (OSError, ValueError):
             return None
+        # Reject a file that is not a baseline object, or one saved for another
+        # recording: a bare list or number would crash compare() on .get().
+        if not isinstance(data, dict) or data.get("recording") != rel:
+            return None
+        return data
 
     def save(self, rel: str, summary: dict) -> None:
         self.tests.mkdir(parents=True, exist_ok=True)
@@ -170,9 +189,10 @@ class Tester:
         if self.tests.is_dir():
             for p in self.tests.glob("*.json"):
                 try:
-                    rel = json.loads(p.read_text("utf-8")).get("recording")
+                    data = json.loads(p.read_text("utf-8"))
                 except (OSError, ValueError):
                     continue
+                rel = data.get("recording") if isinstance(data, dict) else None
                 if rel:
                     out.add(rel)
         return out
@@ -192,9 +212,12 @@ class Tester:
         full = str(inside(self.root, rel))  # refuses anything outside the folder or not a file
         if not self._working.acquire(blocking=False):
             raise PanelError("a decoder test is still running")
+        self._cancelled.clear()
         try:
             readers = {}
             for reader, head, _label in READERS:
+                if self._cancelled.is_set():  # cancel aborts the whole run, not one reader
+                    raise PanelError("the decoder test was cancelled")
                 got = self._reader(head, full)
                 if "error" in got:
                     readers[reader] = {"error": got["error"]}
@@ -212,9 +235,12 @@ class Tester:
         """Run each reader on its own made-up scene. The demo result shapes differ by reader."""
         if not self._working.acquire(blocking=False):
             raise PanelError("a decoder test is still running")
+        self._cancelled.clear()
         try:
             readers = {}
             for reader, argv in DEMOS.items():
+                if self._cancelled.is_set():
+                    raise PanelError("the decoder test was cancelled")
                 try:
                     res = sdrdsp_json(argv, RUN_TIMEOUT_S, slot=self.slot)
                 except PanelError as exc:
@@ -234,6 +260,7 @@ class Tester:
             self._working.release()
 
     def cancel(self) -> None:
+        self._cancelled.set()  # stop the reader loop, not just the reader now running
         self.slot.cancel()
 
 
@@ -282,7 +309,8 @@ class DecoderTest(Extension):
         async def save(body: dict = Body(default={})):  # noqa: B008
             out = await _run(str(body.get("path") or ""))
             await off_thread(self.tester.save, out["recording"], out)
-            return {**out, "saved": True}
+            has_errors = any("error" in s for s in out["readers"].values())
+            return {**out, "saved": True, "has_errors": has_errors}
 
         @app.post("/api/decodertest/demo")
         async def demo():
@@ -348,8 +376,14 @@ def cmd_run(args, out) -> int:
     except (ValueError, PanelError) as exc:
         out.write(f"error: {exc}\n")
         return 2
+    errored = [r for r, s in result["readers"].items() if "error" in s]
     if args.save:
         tester.save(result["recording"], result)
+        if errored and not args.json:
+            out.write(
+                f"warning: saved as the expected result, but {', '.join(errored)} could not "
+                "run on it, so that reader will not be checked against this baseline.\n"
+            )
     if args.json:
         out.write(json.dumps(result) + "\n")
         return 0
