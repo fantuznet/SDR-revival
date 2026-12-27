@@ -188,6 +188,27 @@ def test_a_number_from_one_broken_message_costs_no_slice(how):
     assert planned(named(211), ("netwatch@one", _line(out, [heard]))) == before | {out}
 
 
+def test_a_carrier_nobody_can_read_counts_only_where_a_cell_names_its_channel():
+    """It repeats one frame, as a free channel does, but the frame fits no code."""
+    lines = _scene(391e6)
+
+    def seen(hz):
+        odd = {"frequency_hz": hz + 40, "level_db": 30.0, "repeats": True, "traffic_share": 0.0}
+        view = _view(_raw(*lines, ("netwatch@one", _line(394e6, [odd]))))
+        (net,) = view["networks"]
+        return view["others"], [c for c in net["channels"] if c["frequency_hz"] == hz]
+
+    others, (named,) = seen(393_850_000)  # handed out by the cell, and not heard in the scene
+    assert others == [] and named["state"] == "heard" and named["number"] == 3385
+    assert named["scrambling_code"] is None and named["traffic_share"] == 0.0
+    assert seen(_hz(3222)) == ([], [])  # nobody named this one: perhaps another system
+    others, (cell,) = seen(394_650_000)  # a neighbour cell never repeats one frame only
+    assert others == [] and cell["state"] == "covered"
+    # One that was read before and then repeats a frame like that is still the same channel.
+    others, (kept,) = seen(391_350_000)
+    assert kept["scrambling_code"] == 41 and kept["heard"] == 2 and kept["role"] == "traffic"
+
+
 def test_a_neighbour_that_is_too_weak_to_name_itself_keeps_its_number():
     weak = {**netdemo.POL_CARRIERS[1], "network": None, "site": None, "location_area": None}
     lines = _scene(391e6, 393.7e6)

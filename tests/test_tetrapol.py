@@ -235,6 +235,7 @@ def test_receiver_says_no_on_noise_and_on_other_signals():
     for x in (noise, tone, fm):
         res = _read(x)
         assert not res["tetrapol"] and "scrambling_code" not in res and res["note"]
+        assert "repeats" not in res
     with pytest.raises(ValueError, match=r"0\.2 s"):
         _read(noise[:1000])
     with pytest.raises(ValueError, match="kS/s"):
@@ -249,7 +250,24 @@ def test_another_system_that_repeats_a_frame_is_not_taken_for_tetrapol():
         frame[:8] = coding.SYNC ^ (np.arange(8) == k % 9)
         x = phy.modulate(np.tile(frame, 60))
         x = x + 0.05 * (r.normal(size=len(x)) + 1j * r.normal(size=len(x)))
-        assert not _read(x)["tetrapol"], k
+        res = _read(x)
+        assert not res["tetrapol"] and res["repeats"] and "scrambling_code" not in res, k
+
+
+def test_a_carrier_that_repeats_an_unknown_frame_gets_a_row_with_nothing_read(tmp_path):
+    frame = np.random.default_rng(6).integers(0, 2, coding.FRAME_BITS).astype(np.uint8)
+    x = synth.scene([_cell(21)], 392e6, 256e3, 2.5, 25, seed=3)
+    odd = phy.modulate(np.tile(frame, 130))  # at 64 kS/s
+    odd = np.repeat(odd, 4)[: len(x)] * np.exp(-2j * np.pi * 50e3 / 256e3 * np.arange(len(x)))
+    x = x + 0.5 * np.std(x) * odd
+    meta = str(sigmf_io.write_samples(tmp_path / "r", x.astype(np.complex64), 256e3, 392e6))
+    result = monitor.run(meta, {})
+    assert [c["site"] for c in result["carriers"] if "site" in c] == ["7-2-33"]
+    where, news = netwatch.Slice(("tetrapol",), 392e6), netwatch.News(lambda: 0.0)
+    assert news.worth(where, "tetrapol", result)
+    (row,) = (c for c in result["carriers"] if c.get("repeats"))
+    assert abs(row.pop("frequency_hz") - 391.95e6) < 100 and row.pop("level_db") > 5
+    assert row == {"repeats": True, "traffic_share": 0.0}
 
 
 @pytest.mark.parametrize("snr", [25, 6])

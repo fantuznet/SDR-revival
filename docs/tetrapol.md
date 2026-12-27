@@ -106,9 +106,13 @@ flowchart LR
   comes back every 20 ms. The reader tries up to eight places and keeps the one that reads best.
   A repeated frame must also have next to no errors on average. Without that rule, one in
   three signals of other systems that repeat 160 bits was taken for TETRAPOL.
+* A carrier that repeats 160 bits which are no known TETRAPOL frame is left out, with one
+  exception: when a cell hands out its channel, it counts as heard and free.
 * On made-up signals every frame is right down to 4 dB (energy per bit over noise), and
   95 of 100 at 3 dB.
 * Only the UHF form of TETRAPOL is read. The one for 70 to 150 MHz is coded in another way.
+* Frames of high rate data are not read either, so a channel that sends them is not found while
+  it does.
 * Budgets: 120 s of a recording for one carrier, 24 carriers per scan from 4 s, strongest
   first. Where a slice of a watch holds more, the 16 strongest are read in every block of 2.5 s,
   and the others take turns for the last 8 places.
@@ -146,8 +150,9 @@ That hour also showed three things to improve:
   not on the air yet.
 * One strong channel was handed out three times with the scrambling code that was then heard on
   it, so it is TETRAPOL. But the reader read it in only 77 of 406 blocks. In recordings of the
-  same night it repeated a frame that fits no code, and then the reader leaves it out. Why is
-  not known.
+  same night it repeated a frame that is none of the seven kinds in the published
+  description, and stayed the same while the code of the channel changed. What it is for is not
+  known. Since then such a carrier counts as heard when a cell hands out its channel.
 
 Not tried yet: two radios that share the band, days of listening, a known list of cells to
 compare with, and radios that talk directly to each other. What to check is in

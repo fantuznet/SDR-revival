@@ -32,6 +32,7 @@ MIN_FRAMES = 8
 MIN_READ = 0.3  # share of frames whose check fits: noise gives 0.08
 STEADY = 0.5  # what is left of a frame when all are averaged: of frames that differ, a third
 STEADY_FIT = 0.95  # the average of a repeated frame has few errors, or is no TETRAPOL
+SAME_STEPS = 0.95  # of a carrier that repeats a frame, this share of bits comes again
 SURE_READ, SURE_MARGIN = 0.8, 0.1  # no need to try another place
 CONTROL, TRAFFIC, OTHER = "control", "traffic", "data"
 NO_CELL_FRAMES = 110  # a cell names itself in every 100 frames: with these read, it is none
@@ -51,6 +52,7 @@ class _Heard:
     own: dict[int, link.OwnChannel] = field(default_factory=dict)
     grants: Counter = field(default_factory=Counter)
     rest: int = 0  # frames that only repeat the ones before
+    repeats: list[bool] = field(default_factory=list)  # whether a stretch comes again every 20 ms
     used: int = 0  # blocks of the signalling channel with a message
     idle: int = 0  # and with a filler
 
@@ -146,11 +148,19 @@ def _at_rest(kind: np.ndarray, bits: np.ndarray) -> int:
     return int(same.sum()) + 1 if same.mean() > 0.5 else 0
 
 
+def _repeats(soft: np.ndarray) -> bool:
+    """Whether the bits come again after the length of a frame, whatever they say."""
+    steps = soft[1:] * soft[:-1] < 0
+    again = steps[phy.FRAME_BITS :] == steps[: -phy.FRAME_BITS]
+    return len(again) >= MIN_FRAMES * phy.FRAME_BITS and float(again.mean()) >= SAME_STEPS
+
+
 def _piece(x: np.ndarray, heard: _Heard) -> None:
     """One stretch of a channel at 64 kS/s."""
     bits = phy.demodulate(x)
     heard.offsets += bits.offsets_hz
     heard.quality += bits.quality
+    heard.repeats += [_repeats(bits.soft[start:end]) for start, end in bits.runs]
     for places in phy.find_frames(bits):
         if (read := _read(places)) is None:
             continue
@@ -231,6 +241,12 @@ def describe(heard: _Heard, seconds: float) -> dict:
     }
     if not frames:
         report["note"] = "no TETRAPOL carrier found here"
+        if heard.repeats and all(heard.repeats):
+            report["repeats"] = True
+            report["note"] = (
+                "repeats 160 bits that are no known TETRAPOL frame: another system, or "
+            )
+            report["note"] += "a channel at rest"
         return report
     network, cell = _cell(heard.infos)
     signals = data > voice and not heard.rest

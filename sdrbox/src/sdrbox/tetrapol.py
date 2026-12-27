@@ -45,7 +45,8 @@ FACTS = (
 
 def _sightings(result: dict, when: float, station: str) -> Iterator[dict]:
     """The base station carriers of one block, in the shape of a row. How a line lists them:
-    sdrdsp/tetrapol/monitor.py. What does not apply to a carrier is left out there."""
+    sdrdsp/tetrapol/monitor.py. What does not apply to a carrier is left out there. One that
+    only repeats a frame nobody can read has no kind and no code."""
     for c in result["carriers"]:
         if c.get("direction") == "up":
             continue  # a radio that answers: weak, short, and not what a map of a network needs
@@ -65,7 +66,7 @@ def _sightings(result: dict, when: float, station: str) -> Iterator[dict]:
             "granted": granted,
             "marked": marked,
             "own": {tuple(o): 1 for o in c.get("own", ())},
-            "codes": {c["scrambling_code"]: 1},
+            "codes": {} if c.get("repeats") else {c["scrambling_code"]: 1},
             "shares": _shares(c),
             "radios": {station: {"last": when, "level_db": c["level_db"], "heard": 1}},
         }

@@ -388,7 +388,7 @@ def _tetrapol(rows: list[dict], looks: Looks, device_of) -> tuple[list[_Network]
         _tetrapol_names(net, mine, rest, taken, rule, looks, device_of)
     others = []
     for r in rest:
-        if r["frequency_hz"] not in taken:
+        if r["kind"] and r["frequency_hz"] not in taken:  # without one it may be another system
             role = "control" if r["kind"] == "control" else "traffic"
             ch = _heard("tetrapol", r, role, None, looks, device_of)
             others.append({**ch, "use": "data"} if r["kind"] == "data" else ch)
@@ -413,8 +413,9 @@ def _tetrapol_names(
         return hz, had
 
     def add(hz: int | None, role: str, site: str, last: float, **more) -> dict:
-        there = (x for x in rest if hz and abs(x["frequency_hz"] - hz) < SAME_HZ["tetrapol"])
-        if heard := next(there, None):
+        near = (x for x in rest if hz and abs(x["frequency_hz"] - hz) < SAME_HZ["tetrapol"])
+        # One without a kind repeats a frame that nobody can read: a cell never does.
+        if heard := next((x for x in near if x["kind"] or role == "traffic"), None):
             taken.add(heard["frequency_hz"])
             ch = {**_heard("tetrapol", heard, role, site, looks, device_of), **more}
         else:
