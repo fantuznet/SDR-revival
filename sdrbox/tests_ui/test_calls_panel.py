@@ -1,9 +1,24 @@
 """The clear calls panel: record, the calls that were kept, and test mode."""
 
 import re
+import time
 
 import pytest
 from test_dashboard import expect, go, log_in, page, server, show  # noqa: F401
+
+
+def says(page, text, seconds=20):  # noqa: F811
+    """Wait until the running recording says this. A panel is drawn only near what is on
+    the screen, and the panels above this one may still fill up and push it out of there:
+    then look for it again, as somebody who waits for it would."""
+    live, end = page.locator("#calls-live"), time.monotonic() + seconds
+    while True:
+        show(page, "#calls-live")
+        try:
+            return expect(live).to_contain_text(text, timeout=2000)
+        except AssertionError:
+            if time.monotonic() > end:
+                raise
 
 
 @pytest.mark.parametrize("width", [390, 1280])
@@ -30,20 +45,19 @@ def test_record_and_look_at_the_calls(page, server, width):  # noqa: F811
     expect(page.locator("#calls-error")).to_contain_text("channel")  # none was named
     page.fill("#calls-channels", "438.5125M, 438.7M")
     page.click("#calls-start")
-    live = page.locator("#calls-live")
-    expect(live).to_contain_text(re.compile(r"calls@\S+ · 2 channels · running"), timeout=20000)
+    says(page, re.compile(r"calls@\S+ · 2 channels · running"))
     expect(page.locator("#calls-error")).to_be_hidden()
-    expect(live).to_contain_text("DMR 438.51250 MHz", timeout=20000)
-    expect(live).to_contain_text("2 data messages not opened")
+    says(page, "DMR 438.51250 MHz")
+    says(page, "2 data messages not opened")
     page.click("#calls-stop")
-    expect(live).to_contain_text("2 channels · stopped", timeout=20000)
+    says(page, "2 channels · stopped")
     page.select_option("#calls-system", "tetra")
     page.fill("#calls-channels", "420.1125M, dmr:420.6M")
     page.click("#calls-start")
-    expect(live).to_contain_text("TETRA 420.11250 MHz", timeout=20000)
-    expect(live).to_contain_text("DMR 420.60000 MHz")
+    says(page, "TETRA 420.11250 MHz")
+    says(page, "DMR 420.60000 MHz")
     page.click("#calls-stop")
-    expect(live).to_contain_text("2 channels · stopped", timeout=20000)
+    says(page, "2 channels · stopped")
     expect(page.locator("#calls-stop")).to_be_disabled()
     assert page.locator("#calls-card").evaluate("e => e.scrollWidth <= e.clientWidth + 1")
 
