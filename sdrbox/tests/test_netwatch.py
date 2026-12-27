@@ -477,8 +477,8 @@ def test_the_job_on_a_real_radio(box):
     assert "--slice tetra:420M --slice dmr:438.8M --search tetra+dmr:460M --dwell 5" in argv
     assert "--gain 30" in argv and "--rate" not in argv
     box.post("/api/netwatch/start", json={"radios": ["hackrf", "airspy"]})
-    assert m.quick["netwatch@hackrf"].rate == 4_000_000
-    assert m.quick["netwatch@airspy"].rate is None  # an R2 and a Mini differ
+    # An R2 and a Mini differ, and a HackRF has to run faster than its slices (#444).
+    assert m.quick["netwatch@hackrf"].rate is None and m.quick["netwatch@airspy"].rate is None
     assert station_ranges(st, conf)[1] == (436_300_000, 441_300_000)
     assert gain.station_freq(st) == 420e6
     for bad in ({"freq": "420M"}, {"source": "file:a.sigmf-meta"}, {"slices": ["fm:98M"]}):
@@ -822,3 +822,11 @@ def test_the_box_writes_its_history(example_config_path, tmp_path):
     assert fresh.past(7) == {"store": False, "networks": [], "note": None}
     m.shutdown()
     store.close()
+
+
+def test_the_box_names_no_rate_for_a_hackrf(box):
+    """A HackRF that is told a rate runs no faster than that, and strong stations fold into the
+    slice (#444). Without one its reader takes 8 MS/s and halves them."""
+    assert box.post("/api/netwatch/start", json={"radios": RADIOS}).status_code == 200
+    rates = {d: box.manager.quick[f"netwatch@{d}"].rate for d in RADIOS}
+    assert rates == {"nesdr": 2_400_000, "rtl-3": 2_400_000, "hackrf": None}

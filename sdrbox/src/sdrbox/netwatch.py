@@ -162,7 +162,10 @@ def radio_of(name: str, spec: Any, driver: str = "") -> netplan.Radio:
         raise netplan.PlanError(f"{name}: sdrdsp has no source for {driver or 'this radio'}")
     # Without the converter: these bands reach the radio directly.
     ranges = tuple(capabilities.ranges(driver, dict(spec.options)))
-    return netplan.Radio(name, ranges, netplan.RATES[driver], set_rate=driver != "airspy")
+    # An Airspy R2 and a Mini differ, and a HackRF runs faster than its slices: at a rate it is
+    # told, strong stations beside a slice fold into it.
+    own = driver in ("airspy", "hackrf")
+    return netplan.Radio(name, ranges, netplan.RATES[driver], set_rate=not own)
 
 
 def plan_view(plan: netplan.Plan, dwell: float) -> dict:

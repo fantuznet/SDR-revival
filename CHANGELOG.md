@@ -105,6 +105,11 @@ cut one: [docs/releasing.md](docs/releasing.md).
   amplifier was broken ([#428](https://github.com/fantuznet/SDR-revival/issues/428)).
 - The gain search no longer takes music for overload on a HackRF. In 7 of 56 made-up FM bands it
   stopped 8 to 16 dB too low; it now measures five more times instead of two.
+- **The network watch keeps folded stations out of a HackRF in the box too.** 0.25.0 brought the
+  faster reading for it, but the box still told the HackRF a rate of 4 MS/s, and with a rate that is
+  told the radio runs no faster. On a real one a DMR control channel was listed a second time,
+  0.75 MHz below. The box now leaves the rate to the reader, 8 MS/s halved
+  ([#444](https://github.com/fantuznet/SDR-revival/issues/444)).
 - **The gain search measures each step by itself.** A capture still held samples from the step
   before, which a radio hands out up to 64 ms late. On a real HackRF seven searches for the same
   FM station chose anything from 24 to 92 dB. With this and the two entries beside it, fourteen

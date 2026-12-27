@@ -174,7 +174,9 @@ def lines(device: str, given: dict, clock: Callable[[], float] = time.time) -> I
     slices = parse_slices("slices", given.get("slices"))
     search = parse_slices("search", given.get("search"))
     blocks = max(1, round(parse_dwell(given.get("dwell")) / BLOCK_S))
-    rate = float(given.get("rate") or RATES["airspy"])
+    # No rate: sdrdsp would pick it for the radio, here the radio's name has to say which.
+    own = next((r for driver, r in RATES.items() if driver in device), RATES["airspy"])
+    rate = float(given.get("rate") or own)
     count = 0
     while slices or search:
         at = [(s, False) for s in slices]
