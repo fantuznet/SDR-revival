@@ -343,7 +343,7 @@ class Reporter:
             return self._places[1]
 
     def _find_places(self, now: float) -> list[dict]:
-        from . import trafficmap
+        from . import places, trafficmap
         from .positions import position_of
 
         # Aircraft from the decoder's own list: the store has a row a minute of each.
@@ -351,7 +351,10 @@ class Reporter:
         store = getattr(self.manager, "message_store", None)
         if store is not None:
             kinds = ",".join(k for k in trafficmap.STORE_KINDS if k != "adsb")
-            rows += store.search(kind=kinds, since=now - PLACE_AGE, limit=PLACE_ROWS)["items"]
+            since = now - PLACE_AGE
+            # Those with a place, as the map does (trafficmap.py), once the index knows them.
+            area = places.EVERYWHERE if store.places_known_from(since) is None else None
+            rows += store.search(kind=kinds, since=since, limit=PLACE_ROWS, area=area)["items"]
         rows.sort(key=lambda r: -r["time"])
         out: list[dict] = []
         seen: set[tuple] = set()

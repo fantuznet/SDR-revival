@@ -17,6 +17,10 @@ cut one: [docs/releasing.md](docs/releasing.md).
   [exception for skilled, licensed operators](docs/clear-traffic.md#the-exception-for-skilled-licensed-operators):
   what they can identify and save beyond the amateur bands, who opens it, and that it is an
   exception in the program and not in the law.
+- **Search by place: tried on a real message log.** The [README](sdrbox/README.md#search-by-place)
+  has the figures of a box with 46,637 messages, and of the same log twenty times over. It also
+  says which place `--near box` means: the position set in the dashboard comes before the one
+  in the stations file ([#481](https://github.com/fantuznet/SDR-revival/issues/481)).
 
 ### Fixed
 
@@ -41,6 +45,32 @@ cut one: [docs/releasing.md](docs/releasing.md).
   got past. Each file now has a time limit and three tries, and what a broken upload left is
   deleted from the private draft first ([#500](https://github.com/fantuznet/SDR-revival/issues/500),
   [docs/releasing.md](docs/releasing.md#what-a-release-contains)).
+- **The station watch no longer says "resolved" for a station that is still silent.** It forgot
+  a station two hours after it was last heard, and also when the radio left or the box was
+  restarted, and the alert resolved. A quiet station now stays a problem until it is heard
+  again ([#502](https://github.com/fantuznet/SDR-revival/issues/502),
+  [what the states mean](docs/station-watch.md#what-a-stations-state-means)).
+- **`sdrbox stationwatch add` reaches the dashboard.** Without `sudo` it wrote a list in the user's
+  home that nothing reads, and with `sudo` a file that the dashboard could not read for up to an
+  hour. It now changes the dashboard's list, or says that it needs `sudo`. A list that cannot be
+  read is a warning in the panel and the health check, and the demo no longer writes its stations
+  to it. Stations added without `sudo` before have to be added again. `sdrbox sensors` and
+  `sdrbox callsigns` show the dashboard's names and notes for every user, too
+  ([#503](https://github.com/fantuznet/SDR-revival/issues/503),
+  [the command](docs/station-watch.md#from-the-command-line)).
+- **The Map no longer says "heard now" for a digital station last heard 21 hours ago.** The layer
+  of DMR and TETRA stations reached back 24 hours, whatever time was chosen, and called all of it
+  "now". It follows **Time**, draws what was heard more than 10 minutes ago paler with "heard 21 h
+  ago", says whether a radio has listened there since, and says when no network watch is running
+  ([#504](https://github.com/fantuznet/SDR-revival/issues/504),
+  [the layer](docs/traffic-map.md)).
+- **The Map over 24 hours is fast again on a box with a network watch.** The watch stores thousands
+  of looks a day, none of them with a place. The map read them all every 10 seconds (2.4 s on a
+  real box), and over 7 days they took the room of the aircraft. It now reads only messages that
+  have a place, from the index by place, and its line for a busy window counts only those. What a
+  paired box hands over for the map does the same
+  ([#505](https://github.com/fantuznet/SDR-revival/issues/505),
+  [a busy window](docs/traffic-map.md#a-busy-window)).
 
 ## [0.25.1] - 2026-12-27
 

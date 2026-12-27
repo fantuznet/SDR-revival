@@ -1,7 +1,8 @@
 // Station watch: a short list of DMR, TETRA and TETRAPOL stations to keep an eye on
 // (sdrbox/stationwatch.py). For each one: on the air or not, level, error rate, load and
-// when it was last heard. A station a radio is listening to that goes quiet raises a health
-// problem, so the box's alerts (ntfy, webhook, e-mail) go out, and clears when it comes back.
+// when it was last heard. A station that goes quiet while a radio listens there raises a health
+// problem, so the box's alerts (ntfy, webhook, e-mail) go out. It clears when the station is
+// heard again, not when the radio goes elsewhere.
 // It reads the same network view as "Networks across radios"; receive only, never who is talking.
 (() => {
   const {api, when} = sdrbox;
@@ -9,10 +10,12 @@
   box.innerHTML = `<h2>Station watch <span class="sub">a few chosen stations: on air, level, errors, load, and an alert when one goes quiet</span></h2>
     <div class="card" id="sw-card" style="overflow-wrap:anywhere">
       <div class="muted small">Pick the cells and repeaters you care about. Add one by its control-channel
-        or repeater frequency, or from what is heard now. A station a radio is listening to counts as quiet
-        when it has not been heard for a while; that raises a health problem and sends the box's alerts.</div>
+        or repeater frequency, or from what was heard. A station counts as quiet when a radio listens there
+        and has not heard it for a while. That is a health problem, sends the box's alerts, and stays until
+        the station is heard again.</div>
       <div class="muted small" id="sw-alerts" hidden></div>
       <div class="muted small" id="sw-off" hidden></div>
+      <div class="err small" id="sw-problem" role="alert" hidden></div>
       <div id="sw-add" hidden style="margin:8px 0">
         <div class="row" style="flex-wrap:wrap;align-items:flex-end">
           <label class="small">System <select id="sw-system" aria-label="System"><option value="dmr">DMR</option><option value="tetra">TETRA</option><option value="tetrapol">TETRAPOL</option></select></label>
@@ -21,8 +24,8 @@
           <button class="primary" id="sw-add-btn">Watch it</button>
         </div>
         <div class="row small" id="sw-heard-row" style="flex-wrap:wrap;align-items:center;margin-top:6px" hidden>
-          <span class="muted">Heard now:</span>
-          <select id="sw-heard" aria-label="Stations heard now" style="max-width:100%"></select>
+          <span class="muted">Heard in the last 24 hours:</span>
+          <select id="sw-heard" aria-label="Stations heard in the last 24 hours" style="max-width:100%"></select>
           <button id="sw-heard-add">Add this one</button>
         </div>
       </div>
@@ -43,11 +46,7 @@
     return e;
   }
 
-  const STATE = {
-    "on air": ["ok", "on air"],
-    "quiet": ["fail", "quiet"],
-    "nobody listening": ["", "nobody listening"],
-  };
+  const DOT = {"on air": "ok", "quiet": "fail"};
 
   async function request(path, body) {
     const r = await api("/api/stationwatch" + path, body !== undefined ? {method: "POST", json: body} : undefined);
@@ -73,7 +72,7 @@
   }
 
   function rowOf(s) {
-    const [dotClass, word] = STATE[s.state] || ["", s.state];
+    const dotClass = DOT[s.state] || "", word = s.says || s.state;
     const dot = el("span", "", "dot " + dotClass);
     dot.title = word;
     const name = el("span");
@@ -81,7 +80,7 @@
     const level = s.level_db == null ? "–" : `${s.level_db.toFixed(0)} dB`;
     const err = s.error_rate == null ? "–" : `${(s.error_rate * 100).toFixed(err_digits(s.error_rate))} %`;
     const load = s.load == null ? "–" : `${(s.load * 100).toFixed(0)} %`;
-    const heard = s.state === "on air" || s.last ? when(s.last) : s.listening ? "listening, not heard" : "no radio on it";
+    const heard = s.state === "on air" || s.last ? when(s.last) : "–";
     const cells = [name, s.system.toUpperCase(), mhz(s.hz), word, level, err, load, heard];
     if (canEdit) cells.push(removeButton(s.id));
     return cells;
@@ -118,10 +117,13 @@
     $("alerts").hidden = !!res.alerts;
     $("alerts").textContent = res.alerts ? "" :
       "No alerts are set up. Add an alerts: section to the stations file to be told when a station goes quiet (docs/maintenance.md).";
+    $("problem").hidden = !res.problem;
+    $("problem").textContent = res.problem ? `The list of stations cannot be used: ${res.problem}` : "";
     const stations = res.stations || [];
     $("empty").textContent = stations.length ? "" :
-      (canEdit ? "No station is being watched yet. Add one above." : "No station is being watched.");
-    $("empty").hidden = !$("empty").textContent;
+      (canEdit ? "No station is being watched yet. Add one above."
+        : "No station is being watched. Add one on the box with “sudo sdrbox stationwatch add dmr 439.1M”, or start the dashboard with --allow-edit to do it here.");
+    $("empty").hidden = !$("empty").textContent || !!res.problem;
     const heads = ["Station", "System", "MHz", "State", "Level", "Errors", "Load", "Last heard"];
     if (canEdit) heads.push("");
     sdrbox.table($("table"), heads, stations.map(rowOf));
