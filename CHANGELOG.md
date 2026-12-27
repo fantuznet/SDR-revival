@@ -11,6 +11,18 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 ## [Unreleased]
 
+- Nothing yet.
+
+## [0.25.0] - 2026-12-27
+
+[SDR box v0.25.0](docs/releases/v0.25.0.md) records amateur satellites and the
+ISS by itself, helps to point an antenna held by hand, and leads through its
+tools with a Guide. It plans which radio does what and when, draws the antenna's
+coverage as a body in space, and follows DMR, TETRA and TETRAPOL networks from
+site to site and over days. It can record calls that are not encrypted, and reads
+aircraft from much weaker signals. Every page fits a phone and has red night
+colours. Much of it has not met a real signal yet: the release notes say what.
+
 ### Added
 
 - **Which aircraft the antenna misses.** A layer of the Map page, and `sdrbox adsb online`,
