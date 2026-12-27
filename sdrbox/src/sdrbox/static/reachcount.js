@@ -49,7 +49,7 @@
     }).join("");
     const ends = rows.map((r) => r.from_km).concat(rows.at(-1).to_km);
     const sure = rows.filter((r) => r.enough), words = `Share of the messages of ${who} received by distance: ${sure.map((r) => `${span(r)} ${pct(r.share)}`).join(", ")}`;
-    return svg(W, H, id, words, `${scale(W, L, Y)}${bars}${ends.map((km, i) => ((i % each || i > rows.length - each) && i < rows.length ? "" : `<text x="${f1(X(i))}" y="${H - B + 14}" text-anchor="${i === rows.length ? "end" : "middle"}">${away(km)}</text>`)).join("")}
+    return svg(W, H, id, words, `${scale(W, L, Y)}${bars}${ends.map((km, i) => ((i % each || (rows.length - i) * wide < 62) && i < rows.length ? "" : `<text x="${f1(X(i))}" y="${H - B + 14}" text-anchor="${i === rows.length ? "end" : "middle"}">${away(km)}</text>`)).join("")}
       <text x="${(L + W - 8) / 2}" y="${H - 6}" text-anchor="middle">distance from the antenna${wide > 34 ? "" : ", shares in %"}</text>`);
   }
 

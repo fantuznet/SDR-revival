@@ -727,6 +727,27 @@ tests:
       - {id: low, line: "For aircraft at", text: "The reach at 1000 m fits a light aircraft or an approach that one can see."}
       - {id: smooth, line: "The three shells turn", text: "The three shells turn smoothly on the PC and on a phone."}
       - {id: earth, line: "The file for Google Earth", text: "In Google Earth the two inner spaces look like the picture on the page."}
+  - id: map-chapters
+    issue: 473
+    area: antennas
+    title: The new chapters and files of the 3D reception map
+    needs: some days of aircraft from the box's own antenna; a second radio, a balloon or a 3D printer for some of them
+    with: [rtlsdr, airspy, hackrf, bladerf]
+    page: spectrum
+    panel: p-3d-reception-map
+    doc: reception-3d.md#how-many-of-the-messages-arrive
+    checks:
+      - {id: messages, line: "Messages received, with", text: "“Messages received”: after a day the share falls steadily with the distance."}
+      - {id: ships, line: "Messages received, ships", text: "“Messages received”: the share of the ships fits what one sees on the water."}
+      - {id: hours, line: "By hour of the day", text: "“By hour of the day” finds something that is switched on at the same hours for three days."}
+      - {id: play, line: "Play a day", text: "“play a day” runs smoothly on the PC and on a phone, and agrees with the sky."}
+      - {id: two, line: "Two antennas", text: "“Two antennas in one picture” with two radios on 1090 MHz for some days: the verdict is believable."}
+      - {id: planner, line: "The planner's share", text: "The planner's share for another height comes true a week after the antenna was raised."}
+      - {id: balloon, line: "Weather balloons", text: "“Weather balloons” after one whole flight: the share fits that of another decoder."}
+      - {id: fixed, line: "Fixed senders", text: "“Fixed senders”: the FM stations that are missing cannot be heard with a car radio either."}
+      - {id: never, line: "Aircraft that are never heard", text: "“Aircraft that are never heard” shows both counts after an hour of “Missed aircraft (online data)”."}
+      - {id: solid, line: "A file for a 3D printer or Blender", text: "The STL file is printed without support, and the .glb file opens in Blender."}
+      - {id: pi, line: "On a Raspberry Pi", text: "On a Raspberry Pi: times, load and size of the database after a week."}
   - id: wifi
     issue: 276
     area: antennas

@@ -48,6 +48,10 @@ height as well as direction.
 - **Reach by direction**: the same as a compass, one bar per 10°, and dotted
   the reach before the last antenna change. **For aircraft at** shows one height
   instead, such as 1000 m, where half of them and 9 of 10 are heard.
+- **Look closer**: the chapters below the picture, which open on a click: [messages
+  received](#how-many-of-the-messages-arrive), [by hour of the day](#by-hour-of-the-day), [two
+  antennas](#two-antennas-in-one-picture), [weather balloons](#weather-balloons) and [fixed
+  senders](#senders-that-never-move). One of them, or **play a day**, draws in the picture at a time.
 - **Lowest aircraft heard**, a colour of the **Land**: how low an aircraft was still heard over
   each place, in metres above the ground there.
 
@@ -518,6 +522,7 @@ The box keeps it for seven days, at most 400,000 aircraft minutes (some 14 MB), 
 first. The map sends it nowhere. Whoever may open the dashboard can see it, and a
 [backup](security.md#backups) of the box holds it like the stored messages. When the box or its radio
 was off, or no aircraft came by for 20 minutes, the picture says that nothing was recorded.
+
 ## Weather balloons
 
 An aircraft says how far the antenna hears, but not what every direction and every
@@ -721,6 +726,7 @@ seconds apart is the same minute, and a radio heard an aircraft all the time bet
 receptions up to 100 seconds apart. The box keeps the counts per day, for 10° of direction
 and six rings of distance. How much of the air only one of them covers is the volume
 between both surfaces.
+
 ### What should arrive from a fixed sender
 
 The power on the list, or 25 W where none says it, plus 2 dB for the antenna here, less the
@@ -742,6 +748,7 @@ in its inner 90 %, and not at all when it held more signals than the experiment 
 
 The counts stay in `reception.db` like those of the map: per day, then per week and per four
 weeks, for each sender and radio.
+
 ### How the messages are counted
 
 The rates are in the standards. An aircraft in the air sends its position every 0.4 to 0.6 s and its
@@ -795,6 +802,7 @@ antenna 9 % of all that the aircraft around sent really arrived, and 23 % were c
 Estimating coverage from the reports that should have come is known from
 [ships](https://www.cambridge.org/core/product/C378EFBF3F17B85243382737861E5268/core-reader) and, at
 Delft, from [aircraft](https://journals.open.tudelft.nl/joas/article/download/7895/6437?inline=1).
+
 ### How a comparison with adsb.fi is counted
 
 Both counts are about the same minutes and the same space: the minutes in which the service answered,
@@ -880,10 +888,10 @@ the compass, the helper and the table still work.
 - An aircraft that is missed because two messages came at once looks like one that is
   usually heard there. Above busy airspace that share grows. [Counting the
   messages](#how-many-of-the-messages-arrive) tells the two apart, with the box's own decoder.
-  More ideas are in [#465](https://github.com/fantuznet/SDR-revival/issues/465).
 - The share of the messages received was checked with made-up traffic only. It has not been
   counted on a real antenna yet, neither for aircraft nor for ships
-  ([#465](https://github.com/fantuznet/SDR-revival/issues/465)). It cannot say whether two messages at
+  ([#473](https://github.com/fantuznet/SDR-revival/issues/473), which lists the checks for all
+  the chapters). It cannot say whether two messages at
   once, interference or a slow computer took those that are lost at any level.
 - Checked with made-up receptions and stored decodes in tests. On a real box
   the map read the stored messages, and another height took four seconds and
@@ -899,8 +907,8 @@ tar1090 can overlay a horizon computed by HeyWhatsThat for some heights, and
 [ADS-B Heatmaps](https://github.com/AD-Wright/ADS-B_heatmaps) plots signal
 strength by angle, distance and altitude.
 [adsbcompare](https://github.com/ogadsb/adsbcompare) compares two receivers that run side by
-side in tables, which gave the idea for the chapter on two antennas. For the land,
-side. [graphs1090](https://github.com/wiedehopf/graphs1090) plots messages and
+side in tables, which gave the idea for the chapter on two antennas.
+[graphs1090](https://github.com/wiedehopf/graphs1090) plots messages and
 aircraft over time, and [signalstats1090](https://pypi.org/project/signalstats1090/) also levels and
 distances. They show how many messages came, not how many of those that were sent. For the land,
 [SPLAT!](https://www.qsl.net/k/kd2bd/splat.html) and the [Meshtastic Site
