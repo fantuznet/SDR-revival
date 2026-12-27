@@ -579,9 +579,27 @@ def test_the_land_says_how_signals_get_here_and_on_which_bands(page):
     expect(page.locator("#r3-err")).to_be_hidden()
 
 
+def test_land_colours_chosen_before_the_land_is_there(page):
+    """On a slow computer the receptions stayed on top of them, and the picture too far away."""
+    waiting = []
+    page.route("**/api/reception/land?*", lambda route: waiting.append(route))
+    opened(page)
+    page.select_option("#r3-land", "ways")
+    page.wait_for_timeout(300)
+    assert len(waiting) == 1
+    points = page.locator("#r3-points")
+    expect(points).to_be_checked()
+    waiting[0].continue_()
+    expect(points).not_to_be_checked(timeout=60000)
+    page.select_option("#r3-land", "height")
+    expect(points).to_be_checked()
+
+
 def test_a_click_on_the_land_lists_its_bands(page):
     with_land(page)
     page.select_option("#r3-land", "ways")
+    # The receptions step aside as soon as the land itself is there.
+    expect(page.locator("#r3-points")).not_to_be_checked(timeout=60000)
     page.click('[data-look="top"]')
     stage = page.locator("#r3-stage")
     stage.scroll_into_view_if_needed()

@@ -1629,7 +1629,7 @@
   const landKey = () => (data && relief() && !survey ? [data.home.lat, data.home.lon, data.antenna_m, LAND.STATIONS[$("r3-station").value][3], site.ground_m, site.sight_km].join() : "");
   async function loadLand() {
     const key = landKey();
-    if (!key) { if (land) { land = null; unpack(); draw(true); } landAsked = ""; return; }
+    if (!key) { if (land) { land = null; stepAside(); unpack(); draw(true); } landAsked = ""; return; }
     if (key === landAsked) return;
     landAsked = key;
     // Another antenna height, here or there: the land itself stays as it is.
@@ -1645,6 +1645,7 @@
         land = Object.assign(LAND.unpack(got, old && old.heights), {id: key, place});
       } else { note = window.SDRBOX_REPLAY ? "" : await detail(r); land = null; }
     } catch { note = "The box did not answer."; landAsked = ""; }
+    stepAside();  // a colour chosen before the land was there counts from now on
     unpack(); show(); draw(true); groundBox(note); openBox();
   }
   // What terrain there is, and the one click that gets more.
@@ -1813,7 +1814,7 @@
   const washed = () => ["ways", "bands", "echo"].includes(mode());
   const landZoom = () => (land && land.km < 0.6 * R ? Math.min(8, 0.9 * R / land.km) : 1);
   let aside = null, wasWashed = false;
-  $("r3-land").addEventListener("change", () => {
+  function stepAside() {
     const now = washed();
     if (now && !wasWashed) {
       aside = ["r3-points", "r3-cone"].filter((id) => $(id).checked);
@@ -1821,8 +1822,8 @@
       if (!inside && cam.space.zoom < 1.5) cam.space.zoom = landZoom();
     } else if (!now && wasWashed) for (const id of aside) $(id).checked = true;
     wasWashed = now;
-    show(); draw(true);
-  });
+  }
+  $("r3-land").addEventListener("change", () => { stepAside(); show(); draw(true); });
   for (const id of ["r3-band", "r3-station", "r3-mode"]) $(id).addEventListener("change", () => {
     if (id === "r3-station") loadLand().catch(fail);
     show(); draw(true);
