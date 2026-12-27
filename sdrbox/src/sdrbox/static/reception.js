@@ -112,9 +112,10 @@
             </div>
             <div id="r3-spots" class="small" role="status"></div>
           </div>
+          <div id="r3-look"><h3>Look closer <span class="sub">chapters below the picture</span></h3><ul class="small" style="margin:0;padding-left:18px"></ul></div>
         </div>
       </div>
-      <div id="r3-more"></div>
+      <div id="r3-chapters"></div>
       <details style="margin-top:10px" id="r3-every"><summary class="small">Every direction <span class="muted">reach, terrain and level in a table</span></summary>
         <div style="overflow:auto;max-height:340px"><table class="small" id="r3-table"></table></div></details>
       <details style="margin-top:6px" id="r3-manage"><summary class="small">I moved or changed the antenna</summary>
@@ -1877,6 +1878,7 @@
   // space came, on("show") when the words and colours are written again,
   // on("build") to upload meshes, on("label", (put, g) => ..) to write on the
   // picture. A fold asks the box for its data when somebody opens it, not before.
+  let taken = null;  // {who, stop} of the part that draws in the picture now
   const r3 = {
     $, esc, api, units, patch, detail, fail, num, away, tall, areas, areaUnit, sea, compass, signed, where, swatch, ring, halo, across,
     RAD, KR, KIND, PATH_LABEL, SHAPE, LAND, hex, rgb, mix, cam,
@@ -1900,6 +1902,9 @@
     hide(names, on) { for (const n of names) if (on) away3d.add(n); else away3d.delete(n); if (data) show(); draw(); },
     // The receptions of the past step back, and do not answer the pointer.
     quiet(who, on) { if (on) quiet.add(who); else quiet.delete(who); if (gl && data) points(); draw(); },
+    // One part at a time draws in the picture: who takes it sends the one before away.
+    take(who, stop) { const old = taken; taken = {who, stop}; if (old && old.who !== who) old.stop(); },
+    leave(who) { if (taken && taken.who === who) taken = null; },
     // A box right after another one of the panel.
     slot(id, after) { $(after).insertAdjacentHTML("afterend", `<div id="${id}"></div>`); return $(id); },
     // A row of controls under the picture.
@@ -1907,7 +1912,8 @@
     // A chapter that opens under the panel. work(body) runs when it is opened, and
     // again when the panel asked another question while it was open.
     fold(id, title, hint, work) {
-      $("r3-more").insertAdjacentHTML("beforeend", `<details style="margin-top:10px" id="${id}"><summary class="small">${title} <span class="muted">${hint}</span></summary><div id="${id}-body" class="small" style="margin-top:6px"></div></details>`);
+      $("r3-look").querySelector("ul").insertAdjacentHTML("beforeend", `<li style="margin:4px 0"><button type="button" class="link" data-chapter="${id}">${title}</button> <span class="muted">${hint}</span></li>`);
+      $("r3-chapters").insertAdjacentHTML("beforeend", `<details style="margin-top:10px" id="${id}"><summary class="small">${title} <span class="muted">${hint}</span></summary><div id="${id}-body" class="small" style="margin-top:6px"></div></details>`);
       const el = $(id), body = $(`${id}-body`);
       let done = "";
       const run = async () => {
@@ -1922,6 +1928,11 @@
     },
   };
   for (const part of window.sdrboxReach || []) part(r3);
+  $("r3-look").hidden = !folds.length;
+  $("r3-look").addEventListener("click", (e) => {
+    const id = e.target.dataset.chapter;
+    if (id) { $(id).open = true; $(id).scrollIntoView({block: "start", behavior: "smooth"}); }
+  });
 
   // Once, then every 2 min; every 5 s while the first decodes are being read.
   sdrbox.panels.push({ render() {

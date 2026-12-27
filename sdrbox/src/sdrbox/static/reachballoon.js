@@ -22,6 +22,8 @@
     flight = f;
     pts = f ? f.points.map((p) => ({...p, pos: place(p)})) : [];
     bar();
+    if (f) r3.take("balloon", () => { show(null); table(); }); else r3.leave("balloon");
+    r3.quiet("balloon", !!f);
     r3.hide([], true);  // hides nothing: draws, and writes the legend again
   }
   r3.on("load", () => { for (const p of pts) p.pos = place(p); });
@@ -182,7 +184,7 @@
     $("r3-balloon-look").onclick = () => $("r3-stage").scrollIntoView({block: "center", behavior: "smooth"});
   }
   const NONE = `<div class="empty">No weather balloon was heard in this period. The box has to listen for them: <a href="/lab#p-invent">Lab, Invent</a>, choose "Weather balloons (radiosondes)" and a radio with an antenna for 400 to 406 MHz, then "Start live". Most stations launch about an hour before 0 and 12 UTC. One flight is enough for a first answer.</div>`;
-  const fold = r3.fold("r3-balloons", "Weather balloons", "one steady signal from the ground to 30 km, the best test at 400 MHz", async (body) => {
+  const fold = r3.fold("r3-balloons", "Weather balloons", `one steady signal from the ground to ${r3.away(30)} up, the best test at 400 MHz`, async (body) => {
     const q = new URLSearchParams(r3.query({kind: null})), r = await api(`/api/reception/balloons?${q}`);
     if (!r.ok) throw new Error(await detail(r));
     list = await r.json();

@@ -339,6 +339,7 @@
     if (!on) {
       before = {live: $("r3-live").checked, miss: $("r3-miss").checked, view: r3.view};
       on = box.checked = true; bar.hidden = false;
+      r3.take("day", () => leave());
       flip("r3-live", false); flip("r3-miss", false);
       if (r3.view !== "space") r3.look("space");
       r3.quiet("day", true); r3.hide([], false);
@@ -358,6 +359,7 @@
   function leave(live = null) {
     if (!on) return;
     setPlaying(false);
+    r3.leave("day");
     on = box.checked = false; bar.hidden = true; shown = []; ways = []; hours = new Map(); built = "";
     r3.quiet("day", false); r3.hide([], false);
     if (before.miss) flip("r3-miss", true);

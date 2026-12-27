@@ -126,8 +126,10 @@
       if (!(await ask()).senders.length) { on = false; $("r3-fixed").checked = false; fold.el.open = true; fold.el.scrollIntoView({block: "nearest"}); }
     } catch (e) { on = false; $("r3-fixed").checked = false; fail(e); }
     finally { $("r3-fixed-box").removeAttribute("aria-busy"); }
+    if (on) r3.take("fixed", () => turn(false)); else r3.leave("fixed");
     place();
-    r3.hide([], true);  // hides nothing: draws, and writes the legend again
+    r3.quiet("fixed", on);
+    r3.hide(["skin", "reach", "ideal"], on);  // they stand on the land, under it
   }
   $("r3-fixed").addEventListener("change", (e) => turn(e.target.checked));
   r3.on("load", () => { if (on) ask().then(() => r3.draw()).catch(fail); });

@@ -205,6 +205,7 @@
     $("rc-on").checked = on; bar.hidden = !on && !got;
     $("rc-who-box").hidden = !got || ![got.aircraft, got.ships].every((k) => k && k.enough);
     if (d && got) $("rc-who").value = d === got.ships ? "ships" : "aircraft";
+    if (d) r3.take("count", () => { on = false; show(); }); else r3.leave("count");
     r3.quiet("count", !!d);
     if (r3.gl) mesh();
     r3.hide(["skin", "reach", "ideal"], !!d);

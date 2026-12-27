@@ -76,6 +76,7 @@
 
   function show3d(want) {
     on = want && !!shown();
+    if (on) r3.take("two", () => show3d(false)); else r3.leave("two");
     r3.hide(HIDDEN, on); r3.quiet("two", on);  // and they do not answer the pointer
     controls(); r3.draw(true);
   }
