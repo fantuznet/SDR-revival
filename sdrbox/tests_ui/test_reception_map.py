@@ -799,20 +799,6 @@ def test_senders_that_never_move_in_the_picture_and_in_words(page):
     assert faults == []
 
 
-def test_a_new_antenna_setup_starts_empty_and_keeps_the_old_one(page):
-    opened(page)
-    page.locator("summary", has_text="I moved or changed the antenna").click()
-    page.fill("#r3-label", "On the mast")
-    page.click("#r3-new")
-    expect(page.locator("#r3-setup")).to_contain_text("On the mast", timeout=15000)
-    expect(page.locator("#r3-setup")).to_contain_text("Behind the chimney")
-
-    # The map shows the antenna as it stands now: nothing yet, and it says so.
-    page.click("#map-link")
-    page.locator('[data-layer="reception"]').check(timeout=15000)
-    expect(page.locator("#heard-key")).to_contain_text("nothing yet", timeout=15000)
-
-
 PART = """
 (window.sdrboxReach ||= []).push((r3) => {
   let runs = 0, picked = "";
@@ -998,3 +984,18 @@ def test_the_covered_space_as_a_file_to_print_or_to_open_in_blender(page):
     page.click("#r3-dome")
     expect(page.locator("#r3-solid-open")).to_be_hidden()
     expect(row).to_be_hidden()
+
+
+# The last one: it leaves the server with an empty antenna setup.
+def test_a_new_antenna_setup_starts_empty_and_keeps_the_old_one(page):
+    opened(page)
+    page.locator("summary", has_text="I moved or changed the antenna").click()
+    page.fill("#r3-label", "On the mast")
+    page.click("#r3-new")
+    expect(page.locator("#r3-setup")).to_contain_text("On the mast", timeout=15000)
+    expect(page.locator("#r3-setup")).to_contain_text("Behind the chimney")
+
+    # The map shows the antenna as it stands now: nothing yet, and it says so.
+    page.click("#map-link")
+    page.locator('[data-layer="reception"]').check(timeout=15000)
+    expect(page.locator("#heard-key")).to_contain_text("nothing yet", timeout=15000)
