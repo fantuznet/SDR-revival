@@ -76,6 +76,23 @@ def _heard_channels(view: dict) -> list[dict]:
     ]
 
 
+def _colour(value: Any) -> int | None:
+    """A DMR colour code as the register or the radio gives it: a number, a text or nothing."""
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return None
+
+
+def _may_be(station: dict, ch: dict) -> bool:
+    """Whether what is heard can be this station: system, frequency and colour code fit."""
+    system = station["kind"]
+    if ch["system"] != system or abs(ch["frequency_hz"] - station["hz"]) > networks.SAME_HZ[system]:
+        return False
+    told, read = _colour(station.get("code")), _colour(ch.get("colour_code"))
+    return system != "dmr" or told is None or read is None or told == read
+
+
 def _order(s: dict) -> tuple:
     rank = {"heard": 0, "not heard": 1, "not listened": 2}.get(s["reception"]["state"], 3)
     level = s["reception"]["level_db"]
@@ -87,23 +104,28 @@ def digital_stations(view: dict, looks: Any, register: list[dict]) -> dict:
 
     placed: known stations with a place from the register, each with how well it is
     received now. unplaced: channels heard now that no register names, listed plainly
-    rather than guessed onto the map. 380-400 MHz is left out of both.
+    rather than guessed onto the map. 380-400 MHz is left out of both. Several stations
+    on one frequency may all be the one that is heard: `one_of` says how many.
     """
     heard = _heard_channels(view)
+    known = [s for s in register if s.get("kind") in SYSTEMS and s.get("hz")]
     placed: list[dict] = []
-    matched: set[tuple] = set()
+    matched: dict[tuple, int] = {}  # a channel heard: how many stations it may be
+    keys: list[tuple | None] = []  # the channel each placed station is heard on
     for s in register:
         system, hz = s.get("kind"), s.get("hz")
         if system not in SYSTEMS or _silent(hz) or "lat" not in s or "lon" not in s:
             continue
-        tol = networks.SAME_HZ[system]
-        near = [c for c in heard if abs(c["frequency_hz"] - hz) <= tol]
+        near = [c for c in heard if _may_be(s, c)]
+        key = None
         if near:
             ch = min(near, key=lambda c: abs(c["frequency_hz"] - hz))
-            matched.add((ch["system"], ch["frequency_hz"]))
+            key = (ch["system"], ch["frequency_hz"])
+            matched[key] = matched.get(key, 0) + 1
             reception = _reception(ch)
         else:
             reception = _not_heard(bool(looks.at(system, hz)) if looks is not None else False)
+        keys.append(key)
         placed.append(
             {
                 "system": system,
@@ -117,13 +139,17 @@ def digital_stations(view: dict, looks: Any, register: list[dict]) -> dict:
                 "reception": reception,
             }
         )
+    for s, key in zip(placed, keys, strict=True):
+        s["reception"]["one_of"] = matched[key] if key else None
     unplaced = [
         {
             "system": c["system"],
             "hz": c["frequency_hz"],
             "site": c.get("site"),
             "reception": _reception(c),
-            "reason": "no register entry",
+            "reason": "another colour code"
+            if any(_may_be({**s, "code": None}, c) for s in known)
+            else "no register entry",
         }
         for c in heard
         if (c["system"], c["frequency_hz"]) not in matched
@@ -163,11 +189,7 @@ class DigitalStations(Extension):
 
         try:
             folder = rfmap_folder(self.args)
-            found = [
-                s
-                for s in fixed.senders(folder, home[0], home[1], WITHIN_KM)
-                if s.get("kind") in SYSTEMS
-            ]
+            found = fixed.senders(folder, home[0], home[1], WITHIN_KM, SYSTEMS)
         except Exception:
             found = []  # no register store or home yet: the layer is simply empty
         self._cache = (now, key, found)

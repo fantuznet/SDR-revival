@@ -879,7 +879,7 @@
       `<span style="white-space:nowrap"><span class="dot" style="background:${c}"></span>${k}</span>`).join(" ");
     const un = digital.unplaced || [];
     const unplaced = un.length
-      ? `<br><b>place unknown</b> (heard, no register entry): ${un.slice(0, 8).map((x) => `${x.system.toUpperCase()} ${(x.hz / 1e6).toFixed(4)}`).join(", ")}${un.length > 8 ? ` and ${un.length - 8} more` : ""}`
+      ? `<br><b>place unknown</b> (heard, but no register has it): ${un.slice(0, 8).map((x) => `${x.system.toUpperCase()} ${(x.hz / 1e6).toFixed(4)}`).join(", ")}${un.length > 8 ? ` and ${un.length - 8} more` : ""}`
       : "";
     return `<div class="muted small" id="digital-key">${sw || "no register stations near the box"}${unplaced}<br>Places from public repeater registers; 380–400 MHz left out.</div>`;
   }
@@ -1179,7 +1179,7 @@
     if (h.kind === "digital") {
       const s = h.s, r = s.reception, mhz = (s.hz / 1e6).toFixed(4);
       const how = r.state === "heard"
-        ? `heard now${r.level_db != null ? `, ${r.level_db} dBFS` : ""}${r.read_share != null ? `, ${Math.round(r.read_share * 100)} % read` : ""}${r.load != null ? `, ${Math.round(r.load * 100)} % busy` : ""}`
+        ? `heard now${r.one_of > 1 ? ` (this one or another of ${r.one_of} on the frequency)` : ""}${r.level_db != null ? `, ${r.level_db} dB` : ""}${r.read_share != null ? `, ${Math.round(r.read_share * 100)} % read` : ""}${r.load != null ? `, ${Math.round(r.load * 100)} % busy` : ""}`
         : r.state === "not heard" ? "a radio listened, heard nothing" : "no radio is listening there";
       return `<b>${esc(s.name || "DMR/TETRA station")}</b> <span class="muted">${esc(s.system.toUpperCase())} ${mhz} MHz${s.code != null ? ` · CC ${esc(String(s.code))}` : ""}</span><br>${how}${r.last ? `<br><span class="muted">last heard ${ago(now() - r.last)}</span>` : ""}${s.credit ? `<br><span class="muted">${esc(s.credit)}</span>` : ""}`;
     }

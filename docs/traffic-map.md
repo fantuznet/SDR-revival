@@ -24,7 +24,10 @@ traffic:
 
 The digital-stations layer draws only stations a register gives a place to. A
 channel heard now that no register names is **not** guessed onto the map; it is
-listed under the layer as "place unknown", with its system and frequency. The
+listed under the layer as "place unknown", with its system and frequency. A DMR
+repeater whose register entry has another colour code than the one heard does not
+count as heard. Where several stations share a frequency and nothing tells them
+apart, all are drawn as heard and each says "this one or another of 2". The
 380–400 MHz band (the authorities' networks) is never placed or listed. This
 layer only classifies and places public, receive-only information; it decodes no
 voice, message or radio number.
@@ -232,9 +235,10 @@ GET /api/map/digital              fixed DMR/TETRA stations the registers place, 
 `/api/map/digital` answers `{placed: [{system, hz, name, site, code, credit, lat,
 lon, reception}], unplaced: [{system, hz, site, reception, reason}], counts,
 within_km, home, netwatch}`. `reception` is `{state, level_db, read_share, load,
-last, radios}` with `state` one of `heard`, `not heard` (a radio listened) or
-`not listened`. `placed` are the register stations; `unplaced` are channels heard
-now that no register names. Nothing in 380–400 MHz appears in either.
+last, radios, one_of}` with `state` one of `heard`, `not heard` (a radio listened) or
+`not listened`; `one_of` is the number of stations that the channel heard may be.
+`placed` are the register stations; `unplaced` are channels heard
+now that no register names, with `reason`. Nothing in 380–400 MHz appears in either.
 
 Live requests include stored decodes up to and including the current clock
 tick. An explicit `until` is exclusive so adjacent history windows can

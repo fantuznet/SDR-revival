@@ -105,6 +105,27 @@ def test_two_repeaters_on_one_channel_are_both_placed_and_the_channel_is_not_unp
     out = digistations.digital_stations(view, _Looks(DMR_HZ), reg)
     assert out["counts"] == {"placed": 2, "unplaced": 0}
     assert {s["name"] for s in out["placed"]} == {"A", "B"}
+    assert [s["reception"]["one_of"] for s in out["placed"]] == [2, 2]  # nobody knows which
+
+
+def test_the_colour_code_tells_two_repeaters_on_one_channel_apart():
+    view = _view({**_ch("dmr", DMR_HZ), "colour_code": 3})
+    reg = [_station("dmr", DMR_HZ, name="A", code="3"), _station("dmr", DMR_HZ, name="B", code=1)]
+    out = digistations.digital_stations(view, _Looks(DMR_HZ), reg)
+    assert [(s["name"], s["reception"]["state"]) for s in out["placed"]] == [
+        ("A", "heard"), ("B", "not heard"),
+    ]  # fmt: skip
+    assert out["placed"][0]["reception"]["one_of"] == 1
+    alone = digistations.digital_stations(view, _Looks(DMR_HZ), reg[1:])
+    assert alone["unplaced"][0]["reason"] == "another colour code"
+
+
+def test_a_tetra_channel_is_not_a_dmr_repeater_on_its_frequency():
+    out = digistations.digital_stations(
+        _view(_ch("tetra", DMR_HZ)), _Looks(), [_station("dmr", DMR_HZ)]
+    )
+    assert out["placed"][0]["reception"]["state"] == "not listened"
+    assert out["counts"] == {"placed": 1, "unplaced": 1}
 
 
 def test_placed_are_ordered_heard_first_then_by_level():

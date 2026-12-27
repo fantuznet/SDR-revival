@@ -56,8 +56,14 @@ def _digital(folder: Path, near) -> Iterable[dict]:
                        "lon": r["lon"], "power_dbm": None, "credit": None}  # fmt: skip
 
 
-def senders(folder: Path, lat: float, lon: float, within_km: float) -> list[dict]:
-    """The known transmitters around a place, on each frequency the strongest few."""
+def senders(
+    folder: Path, lat: float, lon: float, within_km: float, kinds: Iterable[str] = tuple(MAST_M)
+) -> list[dict]:
+    """The known transmitters around a place, on each frequency the strongest few.
+
+    At most MOST, the strongest first: who wants no FM leaves it out of `kinds`, or a
+    region full of FM transmitters leaves no room for a repeater.
+    """
 
     def near(e) -> bool:
         try:
@@ -67,7 +73,8 @@ def senders(folder: Path, lat: float, lon: float, within_km: float) -> list[dict
 
     channels: dict[tuple, list[tuple[float, dict]]] = {}
     seen = set()
-    for s in [*_fm(folder, near), *_digital(folder, near)]:
+    found = [*(_fm(folder, near) if "fm" in kinds else ()), *_digital(folder, near)]
+    for s in (s for s in found if s["kind"] in kinds):
         same = (s["kind"], s["hz"], round(s["lat"], 2), round(s["lon"], 2))
         if same in seen or SILENT_HZ[0] <= s["hz"] < SILENT_HZ[1]:
             continue
@@ -76,9 +83,7 @@ def senders(folder: Path, lat: float, lon: float, within_km: float) -> list[dict
         strength = (s["power_dbm"] or 0.0) - 20 * math.log10(m)
         channels.setdefault((s["kind"], s["hz"]), []).append((strength, s))
     ranked = [
-        found
-        for some in channels.values()
-        for found in sorted(some, key=lambda v: -v[0])[:PER_CHANNEL]
+        one for some in channels.values() for one in sorted(some, key=lambda v: -v[0])[:PER_CHANNEL]
     ]
     return [s for _, s in sorted(ranked, key=lambda v: -v[0])[:MOST]]
 

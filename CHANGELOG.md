@@ -63,8 +63,9 @@ cut one: [docs/releasing.md](docs/releasing.md).
 - **Digital stations on the map.** A new layer on the traffic map: the fixed DMR and TETRA stations a
   public repeater register places near the box, each coloured by how the box hears it now — heard
   (with level, read share and load), listened for but silent, or never listened to. A channel heard
-  now that no register names is listed as "place unknown" rather than drawn at a guessed spot, and
-  the 380–400 MHz band is never placed or listed. Receive only, from public registers and the
+  now that no register names is listed as "place unknown" rather than drawn at a guessed spot.
+  Where several stations share a frequency, each says that it may be another one that is heard.
+  The 380–400 MHz band is never placed or listed. Receive only, from public registers and the
   network watch; it places and classifies, decoding no voice, message or number (`/api/map/digital`).
 
 ### Changed
