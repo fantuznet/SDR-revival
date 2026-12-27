@@ -439,7 +439,7 @@ cut one: [docs/releasing.md](docs/releasing.md).
   sets `ppm:` back to 0 whenever it is tuned, so a real stick that is 67 ppm off heard every
   slice 28 kHz beside its place. The watch also learns such a large error by itself now, from
   two TETRA cells that are off by the same ppm, and the dashboard shows where a carrier really
-  is. The first two were tried on that stick, the last one on made-up signals
+  is. All of it was tried on that stick, the dashboard's frequencies with `ppm:` set
   ([#460](https://github.com/fantuznet/SDR-revival/issues/460)).
 - **`sdrdsp` in a Python environment of one's own no longer keeps all cores busy.** The math
   library of the NumPy that pip installs has a thread waiting on every core, each with its core
@@ -457,6 +457,18 @@ cut one: [docs/releasing.md](docs/releasing.md).
   another box got it without its details. Such lines are shorter now, and both limits higher. A
   new watch also no longer shows the last look of the one before
   ([#463](https://github.com/fantuznet/SDR-revival/issues/463)).
+- **Network watch: DMR and TETRAPOL channels stand at their real frequency without TETRA near.** A
+  stick with its `ppm` set still drifts by a few ppm as it warms up, and the watch could correct
+  that only with a TETRA cell. Now two trunked DMR sites in one slice are enough, or two TETRAPOL
+  carriers
+  ([#460](https://github.com/fantuznet/SDR-revival/issues/460)).
+- **No warning about dropped samples while the network watch changes the frequency.** What the
+  radio loses there is thrown away anyway
+  ([#463](https://github.com/fantuznet/SDR-revival/issues/463)).
+- **`trunk-id` no longer calls noise "TETRA".** It named every weak channel so, with the
+  confidence "high", and idle TETRAPOL channels "analogue FM with CTCSS 100 Hz". Each system is
+  now known by its own clock, also in noise, and what fits nothing is called `unclear`
+  ([#468](https://github.com/fantuznet/SDR-revival/issues/468)).
 
 ## [0.24.0] - 2026-12-26
 

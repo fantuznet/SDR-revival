@@ -275,6 +275,90 @@ def test_radio_error_moves_dmr_channels_until_it_is_old():
     assert late["channels"][0]["frequency_hz"] == 438_700_877
 
 
+def _sites(*channels, trunked=True):
+    """A DMR slice: (frequency, how far off the radio is in ppm) per channel."""
+    site = {"model": "small", "net": 31, "site": 5}
+    rows = [
+        _dmr(hz=round(hz * (1 + ppm * 1e-6)), system=site if trunked else None)["channels"][0]
+        for hz, ppm in channels
+    ]
+    heard = [row["frequency_hz"] for row in rows]
+    return {"channels": rows, "networks": [{"channels": heard, "control_channels": heard[:1]}]}
+
+
+def test_trunked_dmr_sites_tell_the_radio_error_too():
+    now = [0.0]
+    e = RadioError(lambda: now[0])
+    places = 440_012_500, 444_987_500, 448_500_000
+    hour = _sites(*zip(places, (1.35, 1.26, 1.39), strict=True))
+    e.correct(hour, e.learn_grid("dmr", hour))
+    assert hour["radio_error_ppm"] == pytest.approx(1.35, abs=0.02)
+    found = [c["frequency_hz"] for c in hour["channels"]]
+    assert found == pytest.approx(places, abs=60)
+    # The networks of the slice list the same channels:
+    assert hour["networks"] == [{"channels": found, "control_channels": found[:1]}]
+    # It follows a radio that warms up, one other network does not change that, and a slice
+    # with conventional channels gets what was learned.
+    warm = [(places[0], 1.6), (places[1], 1.62), (places[1] + 25_000, 1.58), (places[2], 0.4)]
+    e.learn_grid("dmr", _sites(*warm))
+    assert e.ppm == pytest.approx(1.6, abs=0.02)
+    e.learn_grid("dmr", _sites((places[0], 0.3), (places[1], 0.3), trunked=False))
+    assert e.ppm == pytest.approx(1.6, abs=0.02)
+
+
+def test_tetrapol_carriers_tell_it_as_well():
+    e = RadioError(lambda: 0.0)
+    places = 391_050_000, 391_250_000, 391_350_000
+    off = [round(hz * (1 - 0.8e-6)) for hz in places]
+    radio = {"frequency_hz": 381_051_000, "direction": "from the radios"}
+    slice_ = {"carriers": [{"frequency_hz": hz} for hz in off] + [radio]}
+    e.correct(slice_, e.learn_grid("tetrapol", slice_))
+    assert slice_["radio_error_ppm"] == pytest.approx(-0.8, abs=0.02)
+    assert [c["frequency_hz"] for c in slice_["carriers"][:3]] == pytest.approx(places, abs=10)
+    # A network on steps of 12.5 kHz has only some carriers on that grid, and says nothing.
+    e = RadioError(lambda: 0.0)
+    other = {"carriers": [{"frequency_hz": 392_012_500 + k * 12_500} for k in (0, 1, 3, 5)]}
+    e.learn_grid("tetrapol", other)
+    assert e.ppm in (None, 0.0)
+
+
+def test_the_slice_itself_knows_its_error_best():
+    """A tuner's steps differ by some tenths of a ppm. Two sites move the rest half the way."""
+    e = RadioError(lambda: 0.0)
+    e.learn_grid("dmr", _sites((440_012_500, 1.3), (444_987_500, 1.3), (448_500_000, 1.3)))
+    other = _sites((441_112_500, 0.9), (441_312_500, 0.9))
+    e.correct(other, e.learn_grid("dmr", other))
+    assert other["radio_error_ppm"] == pytest.approx(0.9, abs=0.02)
+    assert e.ppm == pytest.approx(1.1, abs=0.02)
+
+
+@pytest.mark.parametrize(
+    "channels",
+    [
+        [(440_012_500, 1.3)],  # one alone can be off itself
+        [(440_012_500, 1.3), (444_987_500, 0.2)],  # they do not agree
+        [(440_012_500, 12.0), (444_987_500, 12.0)],  # so far off, the next channel may be meant
+        [(155_752_500, 0.1), (155_760_000, 0.1)],  # a raster of 7.5 kHz
+        [],
+    ],
+)
+def test_dmr_sites_that_say_nothing_about_the_radio(channels):
+    e = RadioError(lambda: 0.0)
+    e.learn_grid("dmr", _sites(*channels))
+    assert e.ppm is None
+
+
+def test_tetra_has_the_last_word_about_the_radio_error():
+    now = [0.0]
+    e = RadioError(lambda: now[0])
+    e.learn(_tetra(radio_error_ppm=5.0))
+    e.learn_grid("dmr", _sites((440_012_500, 1.3), (444_987_500, 1.3)))
+    assert e.ppm == 5.0
+    now[0] = netwatch.ERROR_VALID_S + 1  # that was long ago
+    e.learn_grid("dmr", _sites((440_012_500, 1.3), (444_987_500, 1.3)))
+    assert e.ppm == pytest.approx(1.3, abs=0.02)
+
+
 def test_watch_pauses_near_a_transmission_and_survives_a_bad_block(monkeypatch):
     def run(path, opts):
         raise ValueError("broken block")

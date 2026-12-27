@@ -166,6 +166,31 @@ def test_marks_and_words_about_the_same_loss_count_once(box):
     assert metrics.overflows == {"ism": 7}
 
 
+def test_the_network_watch_counts_only_what_its_blocks_lost(box):
+    """It throws samples away while it changes slices, and a mark from there costs nothing."""
+    m, metrics = box
+
+    def slice_with(overflows):
+        m.publish("watch", {"watch": {"slice": "dmr:462M"}, "overflows": overflows})
+
+    m.emit("lost", station="watch", count=2)  # before the first line nobody knows yet
+    slice_with(1)
+    assert metrics.overflows == {"watch": 2}
+    m.emit("lost", station="watch", count=1)
+    slice_with(1)
+    assert metrics.overflows == {"watch": 2}  # between two blocks
+    m.emit("lost", station="watch", count=1)
+    m.emit("line", station="watch", received=0.0, line=SAID.format("2 overflows "))
+    slice_with(1)  # its count is from before the block was decoded
+    slice_with(2)
+    assert metrics.overflows == {"watch": 3}
+    slice_with(0)  # started again
+    slice_with(1)
+    assert metrics.overflows == {"watch": 4}
+    m.publish("other", {"watch": "me", "overflows": 5})  # no line of the watch
+    assert metrics.overflows == {"watch": 4}
+
+
 # --- the live spectrum -----------------------------------------------------------
 
 

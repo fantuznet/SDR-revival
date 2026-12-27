@@ -960,34 +960,44 @@ bandwidth, modulation, symbol rate and timing.
 | DMR (Tier II, III) | companies, airports, amateur repeaters | 4FSK at 4800 symbols/s, 30 ms time slots (bursts every 60 ms with one slot on) |
 | P25 Phase 1 | rare in Europe | C4FM, 4800 symbols/s, continuous |
 | NXDN48, dPMR | hire radios, dPMR446 | 4FSK at 2400 symbols/s, 6.25 kHz |
-| TETRA | airports, public transport, French and other national networks | pi/4-DQPSK, 25 kHz, envelope not constant, 14.17 ms slots |
+| TETRA | airports, public transport, French and other national networks | pi/4-DQPSK, 25 kHz, envelope not constant, 18 000 symbols/s, 14.17 ms slots |
 | TETRAPOL | Swiss Polycom, French police and gendarmerie | GMSK 8000 bit/s, 10 or 12.5 kHz |
 | MPT1327 | old trunked systems' control channels | FFSK data, 1200 baud, tones 1200 and 1800 Hz |
 
 ```mermaid
 flowchart TD
-    iq["IQ around one channel"] --> bw["occupied bandwidth<br/>envelope variation"]
-    bw -->|"varies, 25 kHz"| tetra["TETRA"]
-    bw -->|"constant"| fm["FM demodulator"]
+    iq["IQ around one channel"] --> p{"power has a line<br/>at 18 000 Hz?"}
+    p -->|yes| tetra["TETRA"]
+    p -->|no| sq{"square has two lines<br/>8000 Hz apart?"}
+    sq -->|yes| tp["TETRAPOL"]
+    sq -->|no| fm["FM demodulator"]
     fm --> ffsk{"1200/1800 Hz tones?"}
     ffsk -->|yes| mpt["MPT1327 / FFSK"]
-    ffsk -->|no| sr["symbol rate line<br/>2400 · 4800 · 8000"]
-    sr -->|"8000, 2 levels"| tp["TETRAPOL"]
+    ffsk -->|no| sr["symbol rate line<br/>2400 · 4800"]
     sr -->|"4800, 4 levels"| burst{"60 ms bursts?"}
     burst -->|yes| dmr["DMR"]
     burst -->|no| p25["P25 (or a DMR repeater, both slots)"]
     sr -->|"2400"| nx["NXDN / dPMR"]
-    sr -->|"none"| ana["analogue FM + CTCSS"]
+    sr -->|"none"| noisy{"steady envelope,<br/>or a CTCSS tone?"}
+    noisy -->|yes| ana["analogue FM + CTCSS"]
+    noisy -->|no| unclear["unclear"]
 ```
 
-**Analysis.** The occupied bandwidth (99 % of the power) and the spread
-of the envelope separate TETRA's linear modulation from the FM family.
-After an FM demodulator, the square of the derivative shows a spectral
-line at the symbol rate; the demodulated levels at the symbol centres
-cluster in 2 (GMSK) or 4 (4FSK) groups; the power envelope shows DMR's
-60 ms burst rhythm. MPT1327's FFSK puts its energy on two audio tones, and
-an analogue channel's CTCSS tone is read to the nearest standard value.
-The demo simulates all seven kinds at 20 dB SNR and names each correctly.
+**Analysis.** Each system is asked for its own clock. The power of a TETRA
+signal has a spectral line at its symbol rate of 18 000 Hz, and the square of
+a TETRAPOL signal has two lines 8000 Hz apart. Both show on made-up signals
+that are only 5 dB (TETRA) or 8 dB (TETRAPOL, in 8 kHz) stronger than the noise. After an
+FM demodulator, the size of the derivative shows a line at the symbol rate of
+the 4FSK systems, whose levels at the symbol centres cluster in 4 groups; the
+power envelope shows DMR's 60 ms burst rhythm. MPT1327's FFSK puts its energy
+on two audio tones, and an analogue channel's CTCSS tone is read to the
+nearest standard value. An idle digital channel repeats itself, which gives lines at
+every multiple of how often it does. So a line counts only if it stands above those beside
+it, and a CTCSS tone only if it is alone.
+The demo simulates all seven kinds at 20 dB SNR and names each correctly. The tests
+go down to -5 dB in 25 kHz: a channel is named right or called `unclear`, and so is noise.
+A continuous DMR repeater and P25 look alike here: `dmr` tells them apart. Mobitex sends
+at the same rate as TETRAPOL and would get its name.
 
 **Use cases.** Map who uses what around the house ("that 460 MHz channel
 is a DMR repeater, that one a TETRA base"), find the right decoder before
