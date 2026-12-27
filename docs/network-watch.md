@@ -167,7 +167,7 @@ It is for looking only: which radio listens where is always planned from what th
 heard. The [history](#history-over-days) and the TETRA and DMR panels stay with this box too.
 
 The first look at another box reads its whole period: a week of a busy box took a laptop
-9 seconds. A box up to version 0.24.0 hands over no more than 8 kB of a result. Busy TETRA
+5 seconds. A box up to version 0.24.0 hands over no more than 8 kB of a result. Busy TETRA
 slices are longer, so the panel says how many came without details.
 
 ### DMR channel numbers

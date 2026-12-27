@@ -96,6 +96,9 @@ Copy-Item "$Repo\sdrbox\examples\*" "$App\examples\"
 Copy-Item "$Repo\LICENSE" "$Stage\LICENSE.txt"
 Copy-Item "$Here\README-Windows.txt" "$Stage\README-Windows.txt"
 Copy-Item "$Here\launchers\*.cmd" "$Stage\"
+Step "compile the Python code, sdrbox and sdrdsp too"
+& "$Env\python.exe" -I "$Here\compile_python.py" "$App\sdrdsp" "$Stage\python\Lib\site-packages\sdrbox" "$Stage\python\Lib"
+if ($LASTEXITCODE) { throw "the Python code in the bundle is not compiled" }
 # Which source this is, for `sdrbox doctor`. For a pull request CI names its own commit,
 # since what is checked out there is a merge that nobody can look up later.
 $Commit = if ($env:SDRBOX_COMMIT) { $env:SDRBOX_COMMIT } else { git -C $Repo rev-parse HEAD }

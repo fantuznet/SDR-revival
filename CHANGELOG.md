@@ -22,8 +22,8 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 ### Changed
 
-- **Stored results are read three times as fast.** The networks of a real week took 22 s at the
-  first look on a Windows laptop and take 9 s, and 0.1 s after that. TETRA, DMR and TETRAPOL
+- **Stored results are read three times as fast.** The networks that another box heard in a
+  week take a Windows laptop 5 s at the first look, and 0.1 s after that. TETRA, DMR and TETRAPOL
   no longer read the same results one after another, and the check for numbers and depths that
   a browser cannot take no longer costs ten times as much as reading itself
   ([#470](https://github.com/fantuznet/SDR-revival/issues/470)).
@@ -43,6 +43,10 @@ cut one: [docs/releasing.md](docs/releasing.md).
   letter. Boxes paired before need their `key_file` in the stations file changed to
   `/etc/sdrbox/fleet/NAME.key`, or pairing again
   ([#430](https://github.com/fantuznet/SDR-revival/issues/430)).
+- **Windows: the first start is as fast as the next ones**, 6 s instead of 22 s on a laptop. The
+  package brought most of its Python code compiled, but unpacking changes the times of the
+  files, so Python compiled it again. It is compiled by content now, `sdrbox` and `sdrdsp`
+  included ([#430](https://github.com/fantuznet/SDR-revival/issues/430)).
 - **Windows: two things that read like a fault and were none.** The log has no `[ERROR]
   rtlsdr_get_device_usb_strings(0) failed` any more at each look at a stick that another program
   uses, and the dashboard ends with exit code 0 after Ctrl-Break, not with 3
