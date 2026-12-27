@@ -281,12 +281,18 @@ stations-file entry of its own is possible too, for a radio you want to keep on
 fixed slices: `{device: nesdr, run: sdrdsp, command: netwatch, slices: ["tetra:420M"]}`.
 
 Default sample rates are 2.4 MS/s (RTL-SDR), 2.5 (Airspy R2), 4 (HackRF) and
-5 (bladeRF). The HackRF itself runs at 8 MS/s, and the program halves that. At 4 MS/s the
-HackRF's own filter is too wide: a station 2.4 MHz from the middle of a slice came only 8 dB
-weaker, 4 MHz away from its real place, and the watch followed channels that do not exist
-([#444](https://github.com/fantuznet/SDR-revival/issues/444)). For a computer or a USB port
-that cannot take 8 MS/s, `--rate 4M` reads the HackRF at 4 MS/s with a narrower filter. That
-keeps out 16 dB more than before and makes the edges of a slice 5 dB weaker.
+5 (bladeRF). At 4 MS/s the filter that a HackRF chooses by itself is too wide: a station
+2.4 MHz from the middle of a slice came only 8 dB weaker, 4 MHz away from its real place, and
+the watch followed channels that do not exist
+([#444](https://github.com/fantuznet/SDR-revival/issues/444)). There are two ways out of it:
+
+* **A rate is given**, as the box does for every watch that it starts: the HackRF runs at that
+  rate with a narrower filter. That keeps out 16 dB more than before and makes the edges of a
+  slice 5 dB weaker.
+* **No rate is given** (`sdrdsp netwatch` without `--rate`, or an entry of your own in the
+  stations file without `rate`): the HackRF runs at 8 MS/s with a filter of 3.5 MHz, and the
+  program halves the rate. That is the cleaner way. It takes twice as much on USB and 7 to
+  13 % of one core of an i5-3470.
 
 A computer that cannot keep up skips samples between blocks instead of
 falling behind. Each line carries `overflows`, the number of times the radio's driver
