@@ -43,6 +43,8 @@ EXAMPLE_STATIONS = ROOT / "sdrbox" / "examples" / "stations.yaml"
 SPACEWX = ROOT / "tests" / "fixtures" / "spacewx"  # saved answers, some values changed
 ELEMENTS = ROOT / "sdrbox" / "tests" / "data" / "sats.omm.json"
 
+METEOR = ("METEOR-M2-3", "METEOR-M2-4")  # recorded by a schedule of the example stations
+
 # Asked on every tick of the recording; the rest once, at the end.
 TIMED = [
     "/api/status",
@@ -221,15 +223,13 @@ def _free_port() -> int:
         return s.getsockname()[1]
 
 
-def _elements(tmp: Path) -> Path:
+def _elements(tmp: Path, now: datetime) -> Path:
     """The saved orbital elements, and made-up ones for the other amateur satellites."""
-    from datetime import UTC, datetime
-
     from sdrbox import satcatalog
 
     rows = json.loads(ELEMENTS.read_text())
     known = {r["NORAD_CAT_ID"] for r in rows}
-    epoch = f"{datetime.now(UTC):%Y-%m-%dT%H:%M:%S}.000000"
+    epoch = f"{now:%Y-%m-%dT%H:%M:%S}.000000"
     for k, sat in enumerate(satcatalog.builtin().satellites):
         if sat.norad in known:
             continue
@@ -243,7 +243,25 @@ def _elements(tmp: Path) -> Path:
         })  # fmt: skip
     path = tmp / "elements.json"
     path.write_text(json.dumps(rows))
+    while met := _overhead(path, now):  # their planes a little further round the earth
+        for row in rows:
+            if row["OBJECT_NAME"] in met:
+                row["RA_OF_ASC_NODE"] = (row["RA_OF_ASC_NODE"] + 25) % 360
+        path.write_text(json.dumps(rows))
     return path
+
+
+def _overhead(elements: Path, now: datetime) -> set[str]:
+    """The Meteor satellites that pass while the demo is recorded, by the names in the file.
+
+    The schedule of the demo gives them the Airspy, as on a real box. What its owner does
+    with that radio meanwhile is refused, and there is no recording."""
+    from sdrbox import satpass
+
+    place = satpass.Location(*site_day.HOME, 450)
+    start, end = now - timedelta(minutes=20), now + timedelta(minutes=40)
+    orbits = satpass.ElementSource(file=elements).orbits(METEOR).values()
+    return {o.name for o in orbits if satpass.passes(o, place, start, end, 10)}
 
 
 def _files(tmp: Path) -> Path:
@@ -261,7 +279,10 @@ def _files(tmp: Path) -> Path:
     }
     conf.pop("openwebrx", None)
     # Saved, and made up for the amateur satellites: nothing is downloaded.
-    conf["satellites"] = {"tle_file": str(_elements(tmp)), "amsat_reports": False}
+    conf["satellites"] = {
+        "tle_file": str(_elements(tmp, datetime.now(UTC))),
+        "amsat_reports": False,
+    }
     # Made up, like every place on the site.
     conf["location"] = {"lat": site_day.HOME[0], "lon": site_day.HOME[1], "alt": 450}
     conf["licence"] = {"country": "CH", "callsign": "HB9XYZ"}
