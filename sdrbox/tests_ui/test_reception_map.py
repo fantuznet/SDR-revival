@@ -585,11 +585,24 @@ def test_the_land_says_how_signals_get_here_and_on_which_bands(page):
 
 def test_land_colours_chosen_before_the_land_is_there(page):
     """On a slow computer the receptions stayed on top of them, and the picture too far away."""
-    waiting = []
+    waiting, first = [], []
     page.route("**/api/reception/land?*", lambda route: waiting.append(route))
-    opened(page)
+    # Chosen while the page still waits for its first answer: from then on, the colours that
+    # need the terrain cannot be chosen until it is there.
+    page.route("**/api/reception?*", lambda route: first.append(route))
+    log_in(page)
+    go(page, "spectrum")
+    show(page, "#r3-card")
     page.select_option("#r3-land", "ways")
-    page.wait_for_timeout(300)
+    page.unroute("**/api/reception?*")
+    for route in first:
+        route.continue_()
+    expect(page.locator("#r3-compass svg")).to_be_visible(timeout=30000)
+    expect(page.locator('#r3-land option[value="ways"]')).to_be_disabled()
+    for _ in range(100):
+        if waiting:
+            break
+        page.wait_for_timeout(100)
     assert len(waiting) == 1
     points = page.locator("#r3-points")
     expect(points).to_be_checked()
