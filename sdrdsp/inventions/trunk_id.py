@@ -401,4 +401,7 @@ def run(path: str, opts: dict) -> dict:
         iq = iq * np.exp(-2j * np.pi * off * np.arange(len(iq)) / rate)
     bw = float(opts.get("bw", 25e3))
     iq = fft_filter(iq, rate, -bw / 2, bw / 2)
+    # Only the channel is left, so the full rate of a wide recording says nothing more.
+    every = max(1, int(rate / max(RATE, 3 * bw)))
+    iq, rate = iq[::every].copy(), rate / every
     return {"frequency_hz": freq + float(opts.get("offset", 0)), **identify(iq, rate)}

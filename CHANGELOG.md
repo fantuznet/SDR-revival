@@ -28,7 +28,6 @@ cut one: [docs/releasing.md](docs/releasing.md).
 - `sdrdsp autotune hackrf` no longer switches the receive amplifier on. From 52 dB on, the
   driver did that by itself, and the tuner chose it on ten of eleven bands of a radio whose
   amplifier was broken ([#428](https://github.com/fantuznet/SDR-revival/issues/428)).
-
 - **A HackRF below 8 MS/s no longer shows strong stations that are not there.** Its own filter
   is nearly as wide as the sample rate, so what is just beside the band folds into it. After the
   network watch in 0.25.0, the receivers, the recorder, the spectrum, the gadgets, the aircraft
@@ -49,6 +48,13 @@ cut one: [docs/releasing.md](docs/releasing.md).
 - `sdrbox fleet share --new` says that boxes paired before are shut out until they join again,
   and that `--control` and `--messages` alone keep the code
   ([#462](https://github.com/fantuznet/SDR-revival/issues/462)).
+- `sdrdsp bench` and position recordings no longer name a loss when the computer stood still for
+  a second just as they looked for one
+  ([#480](https://github.com/fantuznet/SDR-revival/issues/480)).
+- `sdrdsp invent run trunk-id` needs a third of a second instead of 12 for 0.8 s recorded at
+  2.5 MS/s, with the same answer ([#458](https://github.com/fantuznet/SDR-revival/issues/458)).
+- A position on the British bases or in the north of Cyprus is no longer called "at sea": the
+  map gives that land to no country, and the message says so. Nothing is sent there, as before.
 
 ## [0.25.0] - 2026-12-27
 

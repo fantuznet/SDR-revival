@@ -392,12 +392,13 @@ class Timed(Soapy):
     It fills a buffer of `size` samples after another and hands them over from the
     moment each is full. `lost` are the numbers of the buffers that never come.
     `held` is (buffer, seconds): the reader's machine does nothing for so long when
-    it has taken that buffer. `stamps`: every buffer carries its time stamp."""
+    it has taken that buffer; or several of them. `stamps`: every buffer carries its time stamp."""
 
     def __init__(self, rate, size, start=0.0, ppm=0.0, lost=(), held=None, stamps=False):
         super().__init__()
         self.now, self.size, self.real = 100.0, size, rate * (1 + ppm * 1e-6)
-        self.begin, self.held, self.stamps = 100.0 + start, held, stamps
+        pairs = [held] if held and not isinstance(held[0], tuple) else held or ()
+        self.begin, self.held, self.stamps = 100.0 + start, dict(pairs), stamps
         self.numbers = (k for k in itertools.count() if k not in lost)
         self.left, self.told_rate = 0, rate
         device, outer = self.Device, self
@@ -424,8 +425,8 @@ class Timed(Soapy):
         self.left -= n
         buf[:n] = 0.1
         self.now += 1e-4
-        if self.held and self.number == self.held[0] and not self.left:
-            self.now += self.held[1]
+        if not self.left:
+            self.now += self.held.get(self.number, 0.0)
         stamped = self.stamps and fresh
         time_ns = int(self.number * self.size / self.told_rate * 1e9) if stamped else 0
         return SimpleNamespace(ret=n, flags=HAS_TIME if stamped else 0, timeNs=time_ns)
@@ -454,7 +455,7 @@ def test_a_late_start_or_a_late_reader_is_no_loss(rate, size, how):
 @pytest.mark.parametrize(
     ("radio", "how", "ms"),
     [(AIRSPY, {"lost": [5]}, 6.6), (AIRSPY, {"lost": [1]}, 6.6), (AIRSPY, {"lost": [75]}, 6.6),
-     (AIRSPY, {"lost": [5], "start": 0.9, "ppm": -150}, 6.8), (RTLSDR, {"lost": [5]}, 55),
+     (AIRSPY, {"lost": [5], "start": 0.9, "ppm": -150}, 6.6), (RTLSDR, {"lost": [5]}, 55),
      (AIRSPY, {"lost": [5], "held": (20, 0.1)}, 6.6),
      (RTLSDR, {"lost": range(4, 13)}, 492)],
 )  # fmt: skip
@@ -469,6 +470,14 @@ def test_a_time_stamp_shows_one_lost_datagram():
     with pytest.raises(RuntimeError, match=r"a: about 0.15 ms of signal .*stamps jump"):
         position(lost, 2.4e6)
     position(Timed(2.4e6, 360, stamps=True), 2.4e6)
+
+
+@pytest.mark.parametrize("still", [0.9, 1.1, 2.5])
+def test_a_computer_that_stands_still_twice_has_lost_nothing(still):
+    # Late at the end of the recording, and once more while it reads on (#480).
+    position(Timed(*AIRSPY, held=[(76, 0.02), (77, still)]), 10e6)
+    with pytest.raises(RuntimeError, match="a: about 6.6 ms of signal missing"):
+        position(Timed(*AIRSPY, held=[(76, 0.02), (77, still)], lost=[5]), 10e6)
 
 
 def test_a_reader_that_never_catches_up_has_lost_samples():
@@ -498,8 +507,7 @@ def test_a_capture_keeps_what_a_busy_computer_reads_late(monkeypatch, lost):
     want = int(2.4e6 * 0.4)
     stats, x = bench.stream_soapy("driver=x", 1e8, 2.4e6, None, {}, 0.4, want, soapy=radio)
     assert len(x) >= want * 0.95
-    buffer = 16384 / 2.4e6  # what is lost, and up to 5 ms that the reader is still behind
-    assert (buffer <= stats.lost_s <= buffer + 0.005) if lost else stats.lost_s == 0
+    assert stats.lost_s == pytest.approx(16384 / 2.4e6 if lost else 0, abs=2e-4)
 
 
 @pytest.mark.parametrize(("lossy", "ms"), [("0:0", 0), ("20:4:silent", 27)])
@@ -512,7 +520,7 @@ def test_the_bench_test_measures_what_nobody_reported(lossy, ms):
         env=env, capture_output=True, text=True, timeout=60, check=True,
     )  # fmt: skip
     got = json.loads(p.stdout.splitlines()[-1])
-    assert got["overflows"] == 0 and ("lost_s" in got) == bool(ms)
+    assert got["overflows"] == 0 and ("lost_s" in got) == bool(ms), got
     if ms:  # one loss of 4 buffers at least
         assert got["lost_s"] * 1e3 >= ms * 0.7
 
