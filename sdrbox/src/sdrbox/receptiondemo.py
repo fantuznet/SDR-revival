@@ -139,7 +139,8 @@ class Demo:
                 for ts, r, was in minutes[max(0, heard[0] - AFTER) : heard[-1] + AFTER + 1]:
                     yield setup, ident, ts, r, was
 
-    def fill(self, history: History) -> None:
+    def fill(self, history: History) -> list[int]:
+        """Both antenna setups; returns their numbers."""
         history.clear()
         ids = [
             history.add_setup(self.now - self.DAYS * 86400, self.LABELS[0], self.home),
@@ -158,6 +159,7 @@ class Demo:
                 got[1][LEVELS] = int(heard)
                 merge(batch[ids[setup]], (int(ts // 86400), *got[0]), got[1])
         history.add(batch, table="watched")
+        return ids
 
 
 # (heading, passes that far to the side in km, metres up, km/h, minutes ahead,

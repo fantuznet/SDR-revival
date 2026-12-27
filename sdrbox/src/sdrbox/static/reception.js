@@ -17,6 +17,9 @@
 // gets here on one band (landways.js). A click on the land asks for the bands
 // that should work from that place.
 //
+// What has a file of its own (window.sdrboxReach) gets its tools from the end of
+// this one: more chapters under the panel, more layers and points in the picture.
+//
 // The covered space is a body cut in slices by height: as far as aircraft were
 // ever heard, half of the time, or 9 times of 10 (reachshape.js). Rings mark
 // aircraft that were there and not heard, with the likely reason.
@@ -74,6 +77,7 @@
             <label>From <select id="r3-station">${Object.entries(LAND.STATIONS).map(([k, [name]]) => `<option value="${k}">${name}</option>`).join("")}</select></label>
             <label>Sending <select id="r3-mode">${Object.entries(LAND.MODES).map(([k, [name]]) => `<option value="${k}">${name}</option>`).join("")}</select></label>
           </div>
+          <div id="r3-bars"></div>
           <div id="r3-now" class="small" style="margin-top:6px" role="status"></div>
           <div id="r3-legend" class="small" style="margin-top:6px;display:flex;flex-wrap:wrap;gap:4px 14px"></div>
           <div class="muted small" style="display:flex;flex-wrap:wrap;justify-content:space-between;gap:4px 14px"><a id="r3-kml" download hidden title="Points, covered space, how often aircraft are heard, and terrain limits (KML). The file holds the exact position of the antenna.">File for Google Earth</a><span><span id="r3-attrib"></span> <span id="r3-credit" hidden title="Produced using Copernicus WorldDEM-30 and WorldDEM-90 © DLR e.V. 2010-2014 and © Airbus Defence and Space GmbH 2014-2018 provided under COPERNICUS by the European Union and ESA; all rights reserved">Terrain © DLR, Airbus, Copernicus (EU, ESA)</span></span></div>
@@ -110,6 +114,7 @@
           </div>
         </div>
       </div>
+      <div id="r3-more"></div>
       <details style="margin-top:10px" id="r3-every"><summary class="small">Every direction <span class="muted">reach, terrain and level in a table</span></summary>
         <div style="overflow:auto;max-height:340px"><table class="small" id="r3-table"></table></div></details>
       <details style="margin-top:6px" id="r3-manage"><summary class="small">I moved or changed the antenna</summary>
@@ -134,6 +139,9 @@
   const error = (text) => { $("r3-err").textContent = text; $("r3-err").hidden = !text; };
 
   let data = null, site = null, pts = [], survey = null, view = "space", chosen = null, report = null, last = 0, asked = "";
+  // Hooks of the parts in files of their own; see the end of this file.
+  const hooks = {load: [], shape: [], show: [], build: [], label: []}, dots = [], keys = [], folds = [];
+  const tell = (what, ...a) => { for (const f of hooks[what]) f(...a); };
   let live = null, plan = null, spots = null, cut = null, trend = null, picking = false;
   let shape = null, miss = [];  // the covered space by height; aircraft that were there and not heard
   const hiddenWhy = new Set();  // reasons switched off in the legend
@@ -471,6 +479,8 @@
 
   const fitting = () => Math.max(1, Math.min(30, Math.round(0.33 * R / (ceiling() / 1000))));
   function heights(v) { stretch = v; $("r3-stretch").value = v; $("r3-stretch-n").textContent = v; }
+  const sky = (deg) => Math.tan(data.skyline[((Math.round(deg) % 360) + 360) % 360][0] * RAD);  // slope of the lowest line of sight
+  const tools = () => ({quad, vert, at, lid, sky, stretch, hole: rgb(T.weak)});
   function build() {
     if (!gl || !data) return;
     R = scale(); floor = lowest();
@@ -481,13 +491,11 @@
     // The covered space: a bowl along the skyline, out to where this antenna
     // really reached, closed by a wall up to the height of the traffic.
     const skin = [], lines = [], dash = [], step = 2.5, rise = (top - eye()) / 1000;
-    const sky = (deg) => Math.tan(data.skyline[Math.round(deg) % 360][0] * RAD);
     // How far the sky line of sight stays under the traffic's height.
     const open = (t) => { const q = t * t + 2 * rise / KR; return q > 0 ? Math.max(0, KR * (Math.sqrt(q) - t)) : 0; };
     const solid = bodies();
     if (solid) {
-      const tools = {quad, vert, at, lid, sky, stretch, hole: rgb(T.weak)};
-      for (const b of solid) SHAPE.body(tools, skin, b.rims ? lines : null, b.shape, shape.heights, b.tint, b.alpha);
+      for (const b of solid) SHAPE.body(tools(), skin, b.rims ? lines : null, b.shape, shape.heights, b.tint, b.alpha);
       for (let deg = 0; deg < 360; deg += step) {
         const s = sectorAt(deg + step / 2);
         if (!s.ideal_km) continue;
@@ -539,6 +547,7 @@
     others();
     points();
     dome();
+    tell("build");
   }
   // The bodies to draw, the innermost last: how far aircraft were ever heard, in
   // the colour of what limits it, and where they are heard more surely.
@@ -614,7 +623,7 @@
   }
   function points() {
     if (!gl) return;
-    const out = [], dpr = px(), old = live ? 0.25 : $("r3-miss").checked && miss.length ? 0.3 : 1;  // the history steps back behind live traffic and what was missed
+    const out = [], dpr = px(), old = live || quiet.size ? 0.25 : $("r3-miss").checked && miss.length ? 0.3 : 1;  // the history steps back behind live traffic and what was missed
     // Rare paths last, so they are never under the many direct ones.
     for (const p of pts) {
       if (!shownPoint(p)) continue;
@@ -700,6 +709,8 @@
   }
 
   const SCENES = {space: ["near", "mid", "far", "grid", "points", "missed", "stems", "mirrors", "ray", "plan", "others", "reach", "ideal", "skin", "live"], dome: ["d-tri", "d-wire", "d-sats", "d-dots", "d-land"]};
+  const HOLLOW = new Set(["missed"]), ONTOP = new Set(["live"]);
+  const away3d = new Set(), quiet = new Set();  // layers a part hides; parts that want the history to step back
   function render3d() {
     const w = Math.round(cv.clientWidth * px()), h = Math.round(cv.clientHeight * px());
     if (!w || !h) return;
@@ -716,13 +727,13 @@
     const cone = $("r3-cone").checked;
     for (const name of SCENES[view]) {
       const m = meshes[name];
-      if (!m || ((!cone || inside) && ["skin", "reach", "ideal"].includes(name))) continue;
+      if (!m || away3d.has(name) || ((!cone || inside) && ["skin", "reach", "ideal"].includes(name))) continue;
       if (name === "skin" && $("r3-colour").value === "level") continue;  // its red and blue mean something else
       gl.bindBuffer(gl.ARRAY_BUFFER, m.buf);
       [[3, 0], [4, 3], [2, 7], [1, 9]].forEach(([size, off], i) => { gl.enableVertexAttribArray(i); gl.vertexAttribPointer(i, size, gl.FLOAT, false, STRIDE * 4, off * 4); });
       gl.depthMask(m.kind !== "blend");
-      if (name === "live") gl.disable(gl.DEPTH_TEST); else gl.enable(gl.DEPTH_TEST);
-      gl.uniform1f(prog.u.mode, name === "missed" ? 3 : m.kind === "point" ? 2 : m.map && $("r3-map").checked && texture(m.map) ? 1 : 0);
+      if (ONTOP.has(name)) gl.disable(gl.DEPTH_TEST); else gl.enable(gl.DEPTH_TEST);
+      gl.uniform1f(prog.u.mode, HOLLOW.has(name) ? 3 : m.kind === "point" ? 2 : m.map && $("r3-map").checked && texture(m.map) ? 1 : 0);
       if (m.index) { gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, m.index); gl.drawElements(gl.TRIANGLES, m.n, m.size, 0); }
       else gl.drawArrays(m.kind === "point" ? gl.POINTS : m.kind === "line" ? gl.LINES : gl.TRIANGLES, 0, m.n);
     }
@@ -752,7 +763,7 @@
       const here = !(cam.space.x || cam.space.y);
       if (here || !close) for (const [t, d] of [["N", 0], ["E", 90], ["S", 180], ["W", 270]]) put(t, flat(d, close ? 0.9 * R / cam.space.zoom : R * 1.07), bold, T.text);
       if (!close) for (const km of ringKm()) put(away(km), flat(cam.space.yaw + 180 - 35, km));
-      const solid = !close && $("r3-cone").checked && cam.space.pitch < 60 ? bodies() : null;
+      const solid = !close && $("r3-cone").checked && !away3d.has("skin") && cam.space.pitch < 60 ? bodies() : null;
       if (solid) {  // how high the slices are, on the right edge of the body
         const last = shape.heights.length - 1, outer = solid[0].shape.outer, sides = [90, -90].map((d) => cam.space.yaw + d);
         const deg = sides[SHAPE.smooth(outer[last], sides[0]) >= 0.6 * SHAPE.smooth(outer[last], sides[1]) ? 0 : 1], left = deg < cam.space.yaw;
@@ -764,6 +775,7 @@
         }
       }
     }
+    tell("label", put, g);
     if (picked) put(away(picked.km, picked.km < 20 ? 1 : 0), [picked.pos[0], picked.pos[1], picked.pos[2] + 0.06 * R / stretch / Math.max(1, cam.space.zoom / 2)], "600 12px system-ui, sans-serif", T.text);
     (spots ? spots.spots : []).forEach((p, i) => {  // numbered pins of the places found
       const s = project(at(p.azimuth, p.km, (p.ground_m - eye()) / 1000 - drop(p.km)));
@@ -905,16 +917,17 @@
     if (!M || view !== "space") return null;
     const r = cv.getBoundingClientRect(), x = e.clientX - r.left, y = e.clientY - r.top;
     let best = null, d = 144;  // within 12 px
-    for (const p of [...(live ? live.list : []), ...pts, ...miss]) {
-      if (!shownPoint(p)) continue;
+    for (const p of [...partDots(), ...(live ? live.list : []), ...(quiet.size ? [] : pts), ...miss]) {
+      if (!p.tip && !shownPoint(p)) continue;
       const s = project(p.pos);
       if (!s) continue;
-      const q = (s[0] - x) ** 2 + (s[1] - y) ** 2 - (p.now ? 60 : p.path === "direct" ? 0 : 6);
+      const q = (s[0] - x) ** 2 + (s[1] - y) ** 2 - (p.now || p.tip ? 60 : p.path === "direct" ? 0 : 6);
       if (q < d) { d = q; best = p; }
     }
     return best;
   }
   const signed = (v) => (v > 0 ? "+" : "") + v.toFixed(1);
+  const partDots = () => dots.flatMap((f) => f());  // points of the parts: {pos, tip(), pick()}
   const seen = (n) => `${num(n)} ${n === 1 ? "reception" : "receptions"}`;
   const where = (p) => `${away(p.km, p.km < 20 ? 1 : 0)}, ${Math.round(p.az)}° ${compass(p.az)}, ${tall(p.alt)}, elevation ${p.el.toFixed(1)}°`;
   let hovering = 0;
@@ -926,6 +939,7 @@
       if (view === "dome") return domeTip(e, r);
       if (!p) return landTip(e, r);
       tip.hidden = false;
+      if (p.tip) { tip.innerHTML = p.tip(); placeTip(tip, e.clientX - r.left, e.clientY - r.top); return; }
       if (p.why) {
         tip.innerHTML = `<b>Aircraft not heard</b> on ${esc(p.device)}<br>${where(p)}<br>${ring(T.why[p.why])}${SHAPE.REASONS[p.why][0]}<br><span class="muted">${num(p.n)} ${p.n === 1 ? "minute" : "minutes"} missed, ${num(p.heard)} heard near there · click for the profile</span>`;
         placeTip(tip, e.clientX - r.left, e.clientY - r.top);
@@ -979,6 +993,7 @@
     cv.focus({preventScroll: true});
     if (picking) return pickPlace(e);
     const p = nearest(e), q = p || !data.terrain || survey ? null : landAt(e);
+    if (p && p.tip) { if (p.pick) p.pick(); return; }
     if (q && q[0] >= 0.1 && q[0] <= rim()) pickLand(...q); else choose(p);
   }
   // A spot on the land: what a station there would need to be heard here.
@@ -1406,13 +1421,13 @@
       <div style="display:flex;flex-wrap:wrap;gap:8px 24px"><figure style="margin:0;flex:0 1 300px"><figcaption class="small"><b>From above</b> <span class="muted">up to 8° over the horizon</span></figcaption>${p.above}</figure><figure style="margin:0;flex:0 1 300px"><figcaption class="small"><b>From the side</b> <span class="muted">toward ${Math.round(way)}° and ${Math.round(way + 180) % 360}°, turn the view to change it</span></figcaption>${p.beside}</figure></div>`;
   }
   async function loadShape(q) {
-    if (survey || !data || !data.judged) { shape = null; miss = []; return; }
+    if (survey || !data || !data.judged) { shape = null; miss = []; tell("shape"); return; }
     const r = await api(`/api/reception/space?${q}`);
     const got = r.ok ? await r.json() : null;
     if (asked !== q) return;
-    if (!got) { shape = null; miss = []; show(); draw(true); return; }
+    if (!got) { shape = null; miss = []; tell("shape"); show(); draw(true); return; }
     shape = {...got, id: q + Date.now()};
-    placeMissed(); show(); draw(true);
+    placeMissed(); tell("shape"); show(); draw(true);
     if (cut !== null && !chosen && !picked) cutCard();
   }
   function placeMissed() {
@@ -1531,8 +1546,8 @@
       (byKind ? data.points.kinds.map((k) => `<span><span class="dot" style="background:${KIND[k][1]}"></span>${KIND[k][0]}</span>`).join("") : "") +
       scale + (plan ? `<span><span class="dot" style="background:${T.plan}"></span>reach ${esc(plannedName())}</span>` : "") +
       ($("r3-miss").checked ? `<span style="flex-basis:100%;height:0"></span><span>Not heard:</span>` + Object.keys(SHAPE.REASONS).filter((k) => miss.some((p) => p.why === k)).map((k) => `<label><input type="checkbox" data-why="${k}" ${hiddenWhy.has(k) ? "" : "checked"}>${ring(T.why[k])}${SHAPE.REASONS[k][0]}</label>`).join("") : "") +
-      ($("r3-bands").checked && shape ? shape.outlines.map((o) => `<span>${swatch(KIND[o.kind][1])}${KIND[o.kind][0]} on ${esc(o.device)}</span>`).join("") : "") +
-      ($("r3-cone").checked && data.sectors.length ? `<span class="muted">${bodyWords()} · dashed: an even antenna</span>` : "") + colours;
+      ($("r3-bands").checked && shape ? shape.outlines.map((o) => `<span>${swatch(KIND[o.kind][1])}${KIND[o.kind][0]} on ${esc(o.device)}</span>`).join("") : "") + keys.map((f) => f() || "").join("") +
+      ($("r3-cone").checked && !away3d.has("skin") && data.sectors.length ? `<span class="muted">${bodyWords()} · dashed: an even antenna</span>` : "") + colours;
   }
 
   function bodyWords() {
@@ -1645,6 +1660,7 @@
     const d = data, notes = [];
     if (d.demo) notes.push("Demo mode: made-up receptions in a made-up landscape. The antenna stood behind a chimney, was moved 6 days ago, and a metal roof is still in the way.");
     if (d.survey) notes.push(`Survey <b>${esc(d.survey.name)}</b>: only what it heard. <button class="link" id="r3-leave">Back to the long history</button>`);
+    for (const f of d.collecting.faults || []) notes.push(`Not collected: ${esc(f)}`);
     if (d.collecting.note) notes.push(esc(units.words(d.collecting.note)));
     if (d.terrain_note) notes.push(`${esc(units.words(d.terrain_note))}${$("rm-terrain-tools") ? ' <a href="#rm-terrain-tools">Terrain tiles</a>' : ""}`);
     patch($("r3-notes"), notes.map((n) => `<div class="muted">${n}</div>`).join(""));
@@ -1685,6 +1701,7 @@
     $("r3-space").setAttribute("aria-pressed", view === "space"); $("r3-dome").setAttribute("aria-pressed", view === "dome");
     for (const id of ["r3-space", "r3-dome"]) $(id).classList.toggle("primary", $(id).getAttribute("aria-pressed") === "true");
     $("r3-new").disabled = $("r3-restart").disabled = !!window.SDRBOX_REPLAY;
+    tell("show");
   }
   function unpack() {
     const f = Object.fromEntries(data.points.fields.map((n, i) => [n, i])), order = {direct: 0, unknown: 1, edge: 2, beyond: 3}, paths = data.points.paths;
@@ -1726,6 +1743,8 @@
       if (s.ok) { site = await s.json(); unpack(); draw(true); }
     }
     loadShape(asked).catch(fail);
+    for (const f of folds) f.stale();
+    tell("load");
     loadLand().catch(fail); checkTiles(); groundBox();
     trendBox(); loadTrend().catch(() => {}); loadLive();
     if (basemap === null) {
@@ -1811,6 +1830,60 @@
     box.scrollIntoView({block: "start"});
     reload();
   });
+
+  // ---- parts in files of their own ----
+  // Such a file is loaded before this one and leaves a function:
+  //   (window.sdrboxReach ||= []).push((r3) => { .. });
+  // It gets what the drawing here is made of, and hooks: on("load") when another
+  // question was answered (period, radio, setup), on("shape") when the covered
+  // space came, on("show") when the words and colours are written again,
+  // on("build") to upload meshes, on("label", (put, g) => ..) to write on the
+  // picture. A fold asks the box for its data when somebody opens it, not before.
+  const r3 = {
+    $, esc, api, units, patch, detail, fail, num, away, tall, areas, areaUnit, sea, compass, signed, where, swatch, ring, halo, across,
+    RAD, KR, KIND, PATH_LABEL, SHAPE, LAND, hex, rgb, mix, cam,
+    at, drop, dest, eye, ground, zOf, sky, lid, ceiling, project, px, upload, vert, quad, draw, choose, look, reload,
+    get data() { return data; }, get site() { return site; }, get pts() { return pts; }, get shape() { return shape; }, get land() { return land; },
+    get live() { return live; }, get view() { return view; }, get inside() { return inside; }, get survey() { return survey; },
+    get T() { return T; }, get R() { return R; }, get stretch() { return stretch; }, get gl() { return gl; },
+    // What the panel asks for at the moment, with more to it: days, kind, device, setup.
+    query: (more = {}) => { const q = new URLSearchParams(asked); for (const [k, v] of Object.entries(more)) if (v == null) q.delete(k); else q.set(k, v); return q.toString(); },
+    on: (what, f) => hooks[what].push(f),
+    dots: (f) => dots.push(f),  // () => [{pos, tip: () => html, pick: () => ..}]
+    key: (f) => keys.push(f),  // () => html for the legend
+    // A mesh of its own, drawn before the layer named: upload(name, kind, rows) fills it.
+    layer(name, {before = "live", hollow = false, ontop = false} = {}) {
+      SCENES.space.splice(SCENES.space.indexOf(before), 0, name);
+      if (hollow) HOLLOW.add(name);
+      if (ontop) ONTOP.add(name);
+    },
+    body: (skin, lines, body, heights, tint, alpha) => SHAPE.body(tools(), skin, lines, body, heights, tint, alpha),
+    // Hide layers of the panel while a part draws its own in their place.
+    hide(names, on) { for (const n of names) if (on) away3d.add(n); else away3d.delete(n); if (data) show(); draw(); },
+    // The receptions of the past step back, and do not answer the pointer.
+    quiet(who, on) { if (on) quiet.add(who); else quiet.delete(who); if (gl && data) points(); draw(); },
+    // A box right after another one of the panel.
+    slot(id, after) { $(after).insertAdjacentHTML("afterend", `<div id="${id}"></div>`); return $(id); },
+    // A row of controls under the picture.
+    bar(id) { $("r3-bars").insertAdjacentHTML("beforeend", `<div class="row small" id="${id}" hidden style="flex-wrap:wrap;align-items:center;gap:10px;margin-top:6px"></div>`); return $(id); },
+    // A chapter that opens under the panel. work(body) runs when it is opened, and
+    // again when the panel asked another question while it was open.
+    fold(id, title, hint, work) {
+      $("r3-more").insertAdjacentHTML("beforeend", `<details style="margin-top:10px" id="${id}"><summary class="small">${title} <span class="muted">${hint}</span></summary><div id="${id}-body" class="small" style="margin-top:6px"></div></details>`);
+      const el = $(id), body = $(`${id}-body`);
+      let done = "";
+      const run = async () => {
+        if (!el.open || !data || done === asked + data.now) return;
+        done = asked + data.now;
+        try { await work(body); } catch (e) { done = ""; fail(e); }
+      };
+      el.addEventListener("toggle", run);
+      const fold = {el, body, stale: run, again() { done = ""; return run(); }};
+      folds.push(fold);
+      return fold;
+    },
+  };
+  for (const part of window.sdrboxReach || []) part(r3);
 
   // Once, then every 2 min; every 5 s while the first decodes are being read.
   sdrbox.panels.push({ render() {

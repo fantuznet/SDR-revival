@@ -19,7 +19,7 @@ from sdrbox.invent import PanelError
 from sdrbox.positions import heard_direct
 from sdrbox.store import Store
 
-from sdrbox import cli, coverage, reach3d, reception, survey
+from sdrbox import cli, coverage, reach3d, reachparts, reception, survey
 
 HOME = (46.5, 7.0)
 DAY = 86400.0
@@ -408,6 +408,94 @@ def test_minutes_in_which_an_aircraft_was_there_and_not_heard(tmp_path):
     assert eng.history().setups()[0]["receptions"] == heard
     assert eng.space(7)["watched"]["minutes"] == heard + gone
     eng.close()
+
+
+class Counting(reachparts.Part):
+    """The smallest part: decodes and minutes per setup, in a table of its own."""
+
+    name, tables, kinds = "count", ("counted",), ("adsb",)
+    schema = (
+        "CREATE TABLE IF NOT EXISTS counted (setup INTEGER, what TEXT, n INTEGER,"
+        " PRIMARY KEY (setup, what))"
+    )
+    broken = False
+
+    def reset(self):
+        self.found = {}
+
+    def __init__(self, engine):
+        super().__init__(engine)
+        self.reset()
+
+    def _one(self, setup, what):
+        self.found[setup, what] = self.found.get((setup, what), 0) + 1
+
+    def read(self, decodes, setup_at):
+        for d in decodes:
+            assert isinstance(d.data, dict) and d.device == "rtl"
+            self._one(setup_at(d.ts), "read")
+
+    def minute(self, setup, device, ident, fix, heard, cell):
+        self._one(setup, "heard" if heard else "missed")
+
+    def write(self, db):
+        for (setup, what), n in self.found.items():
+            db.execute(
+                "INSERT INTO counted VALUES (?, ?, ?) ON CONFLICT DO UPDATE SET n = n + excluded.n",
+                (setup, what, n),
+            )
+        if self.broken:
+            raise RuntimeError("no room")
+        self.found = {}
+
+    def told(self, hist):
+        return dict(self.rows(hist, "counted", "SELECT what, sum(n) FROM counted GROUP BY what"))
+
+
+def test_a_part_reads_the_store_once_and_never_stops_the_map(tmp_path):
+    """reachparts.py: hours, message counts and the like live in modules of their own."""
+    now = 1_780_000_000.0
+    store = Store(":memory:")
+    flights(store, now, n=4)
+    engine = reception.Reception(box(store), tmp_path / "r.db", Terrain(), lambda: now)
+    part = Counting(engine)
+    engine.parts = reachparts.Clockwork(engine, [part])
+    part.broken = True
+    while engine.step(HOME):
+        pass
+    assert part.told(engine.history()) == {}
+    assert engine.collecting()["faults"] == ["count: RuntimeError: no room"]
+    plain = engine.answer(0)
+    assert sum(s["receptions"] for s in plain["sources"]) > 100
+    # The decodes are still there for it. The minutes of that time are gone.
+    part.broken = False
+    engine.catch_up(HOME)
+    rows = store.scan(0, 10**6, ("adsb",))[0]
+    assert part.told(engine.history()) == {"read": len(rows)}
+    assert "faults" not in engine.collecting()
+    engine.catch_up(HOME)
+    assert part.told(engine.history()) == {"read": len(rows)}
+    # Read again from the start: the minutes too, as many as the map itself has.
+    engine.restart()
+    engine.catch_up(HOME)
+    got, watched = part.told(engine.history()), engine.space(0)["watched"]["minutes"]
+    assert got["read"] == len(rows)
+    assert got["heard"] + got["missed"] == watched
+    # An old setup takes its rows with it; an older database has no table.
+    hist = engine.history()
+    calls = []
+    for _ in range(2):
+        part.cached(hist, ("x",), lambda: calls.append(1))
+    hist.set_facts(more=1)  # the map has read more: worked out again
+    part.cached(hist, ("x",), lambda: calls.append(1))
+    assert len(calls) == 2
+    for k in range(reception.MAX_SETUPS + 1):
+        hist.add_setup(now + k, "x", HOME)
+    assert part.told(hist) == {}
+    old = reception.History(tmp_path / "old.db")
+    old.close()
+    ro = reception.History(tmp_path / "old.db", read_only=True)
+    assert part.told(ro) == {}
 
 
 def test_the_shape_before_anything_is_known():

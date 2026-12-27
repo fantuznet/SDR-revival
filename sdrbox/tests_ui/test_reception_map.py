@@ -517,3 +517,43 @@ def test_a_new_antenna_setup_starts_empty_and_keeps_the_old_one(page):
     page.click("#map-link")
     page.locator('[data-layer="reception"]').check(timeout=15000)
     expect(page.locator("#heard-key")).to_contain_text("nothing yet", timeout=15000)
+
+
+PART = """
+(window.sdrboxReach ||= []).push((r3) => {
+  let runs = 0, picked = "";
+  const mark = () => (r3.data ? [{pos: r3.at(40, 60, 2), tip: () => "<b>A part's own point</b>", pick: () => { picked = "yes"; }}] : []);
+  r3.layer("test-dots", {ontop: true});
+  r3.on("build", () => { const out = []; for (const p of mark()) r3.vert(out, p.pos, r3.rgb(r3.T.weak), 1, undefined, 30); r3.upload("test-dots", "point", out); });
+  r3.on("label", (put) => { for (const p of mark()) put("test", p.pos); });
+  r3.dots(mark);
+  r3.key(() => "<span id='test-key'>the test's own mark</span>");
+  r3.fold("test-fold", "A chapter", "opened by a test", async (body) => { body.textContent = `run ${++runs} for ${r3.query({setup: null})}`; });
+  window.testPart = () => ({at: r3.project(mark()[0].pos), picked, quiet: (on) => r3.quiet("test", on), hide: (on) => r3.hide(["skin", "reach"], on)});
+});
+"""
+
+
+def test_a_part_in_a_file_of_its_own(page):
+    """The hooks at the end of reception.js: a chapter, a layer, points to click."""
+    page.add_init_script(PART)
+    opened(page)
+    expect(page.locator("#test-key")).to_be_visible()
+    # Asks for nothing until it is opened, and again when another period is asked for.
+    expect(page.locator("#test-fold-body")).to_be_empty()
+    page.click("#test-fold summary")
+    expect(page.locator("#test-fold-body")).to_contain_text("run 1 for days=30")
+    page.select_option("#r3-days", "7")
+    expect(page.locator("#test-fold-body")).to_contain_text("run 2 for days=7", timeout=15000)
+    assert drawn(page) > 6
+    x, y = page.evaluate("testPart().at.slice(0, 2)")
+    page.locator("#r3-gl").hover(position={"x": x, "y": y})
+    expect(page.locator("#r3-tip")).to_contain_text("A part's own point")
+    page.locator("#r3-gl").click(position={"x": x, "y": y})
+    assert page.evaluate("testPart().picked") == "yes"
+    # Its own picture in the place of the covered space.
+    expect(page.locator("#r3-legend")).to_contain_text("an even antenna")
+    page.evaluate("testPart().hide(true)")
+    expect(page.locator("#r3-legend")).not_to_contain_text("an even antenna")
+    page.evaluate("testPart().hide(false); testPart().quiet(true)")
+    expect(page.locator("#r3-legend")).to_contain_text("an even antenna")
