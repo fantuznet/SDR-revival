@@ -200,6 +200,14 @@ def test_a_proxy_makes_it_a_dashboard_for_others(example_config_path, tmp_path):
             assert here.post("/api/calls/test", json=ASK, headers=through).status_code == 403
 
 
+def test_who_asks_does_not_make_it_private(example_config_path, tmp_path):
+    """Behind a proxy or a tunnel everybody seems to sit at this computer."""
+    with _box(example_config_path, tmp_path, True, None, LAN) as lan:
+        near = TestClient(lan.app, headers=lan.headers, client=("127.0.0.1", 50000))
+        assert not near.get("/api/calls").json()["private"]
+        assert near.post("/api/calls/test", json=ASK).status_code == 403
+
+
 def test_how_to_switch_it_on_by_hand(demo, monkeypatch, tmp_path):
     how = demo.get("/api/calls").json()["terminal"]
     assert how["switch_on"].startswith("sudo sdrdsp calls switch on --who")
