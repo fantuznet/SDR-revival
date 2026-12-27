@@ -3,7 +3,8 @@
 - The frequency lies in an amateur band of the country the station listens in.
   Amateur radio is meant for everybody to hear.
 - The permanent switch: /etc/sdrdsp/clear-traffic.toml ($SDRDSP_CLEAR_TRAFFIC), a
-  file that only the administrator of the box can write. It names who answers for
+  file that only the administrator of the box can write. On Windows it lies with the
+  other settings of the person who runs the box, who can write it. It names who answers for
   it and why, and may hold a list of channels. Without a list it opens every channel:
 
       enabled = true
@@ -105,11 +106,27 @@ def amateur_bands() -> tuple[tuple[int, int], ...]:
     return common(common(itu_bands(1), itu_bands(2)), itu_bands(3))
 
 
+def writable(path: Path) -> bool:
+    """Whether this user may write the file. It is replaced, so its folder decides."""
+    folder = next((p for p in path.parents if p.exists()), None)
+    return folder is not None and os.access(folder, os.W_OK)
+
+
+WHO = "who (the person who answers for it)"
+REASON = "reason (why listening is allowed)"
+
+
 def _text(value, what: str) -> str:
     text = value.strip() if isinstance(value, str) else ""
     if not 3 <= len(text) <= MAX_TEXT or not text.isprintable():
-        raise NotAllowed(f"{what} is missing: 3 to {MAX_TEXT} characters")
+        trouble = "takes" if text else "is missing:"
+        raise NotAllowed(f"{what} {trouble} 3 to {MAX_TEXT} characters")
     return text
+
+
+def checked(who, reason, channels=()) -> tuple[str, str, tuple[float, ...]]:
+    """The three answers behind a switch, or NotAllowed with the first that will not do."""
+    return _text(who, WHO), _text(reason, REASON), _channels(list(channels))
 
 
 def _channels(value) -> tuple[float, ...]:
@@ -119,7 +136,7 @@ def _channels(value) -> tuple[float, ...]:
         raise NotAllowed(f"channels is a list of at most {MAX_CHANNELS} frequencies")
     out = tuple(float(parse_hz(v)) for v in value)
     if not all(math.isfinite(c) and 1e6 <= c <= 6e9 for c in out):
-        raise NotAllowed("a channel is a frequency between 1 MHz and 6 GHz")
+        raise NotAllowed("a channel is between 1 MHz and 6 GHz, such as 451.2125M")
     return out
 
 
@@ -173,8 +190,8 @@ def _switch(raw: bytes) -> Grant | None:
         raise NotAllowed("keep_days is 1 to 365")
     return Grant(
         "permanent",
-        _text(doc.get("who"), "who (the person who answers for it)"),
-        _text(doc.get("reason"), "reason (why listening is allowed)"),
+        _text(doc.get("who"), WHO),
+        _text(doc.get("reason"), REASON),
         _channels(doc.get("channels")),
         keep_s=days * DAY_S,
     )
@@ -209,14 +226,7 @@ def start_test(who: str, reason: str, hours: float, channels=(), now: float | No
     now = time.time() if now is None else now
     if not isinstance(hours, int | float) or not 0 < hours * 3600 <= TEST_MAX_S:
         raise NotAllowed(f"test mode lasts at most {TEST_MAX_S / 3600:g} hours")
-    grant = Grant(
-        "test",
-        _text(who, "who (the person who answers for it)"),
-        _text(reason, "reason (why listening is allowed)"),
-        _channels(list(channels)),
-        now + hours * 3600,
-        TEST_KEEP_S,
-    )
+    grant = Grant("test", *checked(who, reason, channels), now + hours * 3600, TEST_KEEP_S)
     doc = {"since": now, "until": grant.until, "who": grant.who, "reason": grant.reason,
            "channels": list(grant.channels)}  # fmt: skip
     _replace(test_file(), json.dumps(doc))
@@ -227,18 +237,19 @@ def stop_test() -> None:
     test_file().unlink(missing_ok=True)
 
 
-def switch_on(who: str, reason: str, channels=(), keep_days: int = KEEP_DAYS) -> Grant:
-    """Write the permanent switch. Only who may write below /etc can."""
-    doc = {
-        "who": _text(who, "who (the person who answers for it)"),
-        "reason": _text(reason, "reason (why listening is allowed)"),
-        "channels": list(_channels(list(channels))),
-        "keep_days": keep_days,
-    }
+def drafted(who: str, reason: str, channels=(), keep_days: int = KEEP_DAYS) -> tuple[Grant, str]:
+    """What a permanent switch would open, and its file. NotAllowed where it opens nothing."""
+    who, reason, opened = checked(who, reason, channels)
+    doc = {"who": who, "reason": reason, "channels": list(opened), "keep_days": keep_days}
     lines = ["# Written by `sdrdsp calls switch on`. See docs/clear-traffic.md.", "enabled = true"]
     lines += [f"{key} = {json.dumps(value, ensure_ascii=False)}" for key, value in doc.items()]
     text = "\n".join(lines) + "\n"
-    found = _switch(text.encode())  # raises where it would open nothing
+    return _switch(text.encode()), text
+
+
+def switch_on(who: str, reason: str, channels=(), keep_days: int = KEEP_DAYS) -> Grant:
+    """Write the permanent switch. Only who may write below /etc can."""
+    found, text = drafted(who, reason, channels, keep_days)
     _replace(switch_file(), text)
     return found
 
@@ -278,5 +289,6 @@ def state(now: float | None = None) -> dict:
         "permanent": fixed and fixed.describe(),
         "test": test and test.describe(),
         "trouble": trouble,
+        "switch_file": str(switch_file()),
         "test_max_hours": TEST_MAX_S / 3600,
     }

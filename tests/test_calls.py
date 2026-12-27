@@ -1,10 +1,13 @@
 """Recording clear DMR calls: every bit of them, nothing of an encrypted one, only where allowed."""
 
+import contextlib
 import difflib
+import http.server
 import io
 import json
 import os
 import re
+import shlex
 import subprocess
 import threading
 import time
@@ -18,13 +21,14 @@ import pytest
 
 from sdrdsp import sigmf_io
 from sdrdsp.__main__ import main
-from sdrdsp.calls import cli, demo, dmr, live, permit, sound, store
+from sdrdsp.calls import cli, demo, dmr, live, permit, sound, store, terminal
 from sdrdsp.dmr import link, synth
 
 ROOT = Path(__file__).resolve().parent.parent
 HZ = 438_512_500.0  # amateur
 OTHER_HZ = 451_212_500.0  # not amateur anywhere
 SPEECH = demo.made_up_speech()
+DASHBOARD = terminal.dashboard  # as it is, for the tests that ask one
 HOME = link.SystemCode(1, 31, 5)
 
 
@@ -38,8 +42,11 @@ def box(tmp_path_factory, monkeypatch):
     monkeypatch.setenv("SDRDSP_CLEAR_TRAFFIC", str(home / "clear-traffic.toml"))
     monkeypatch.setenv("SDRDSP_VOICE_CODECS", str(home / "none"))
     monkeypatch.setenv("SDR_DATA", str(home / "data"))
-    for name in ("SDRBOX_LAT", "SDRBOX_LON"):
+    for name in ("SDRBOX_LAT", "SDRBOX_LON", "SDRBOX_URL"):
         monkeypatch.delenv(name, raising=False)
+    monkeypatch.setattr(
+        terminal, "dashboard", lambda: ("", {})
+    )  # one that runs here is another box
     return home
 
 
@@ -554,7 +561,8 @@ def test_a_radio_that_breaks_ends_the_job(wide):
 
 def test_without_a_voice_decoder_the_call_is_still_kept(tmp_path):
     about = store.keep(tmp_path, _call(), HZ, 1_800_000_000.0, AMATEUR)
-    with pytest.raises(sound.NoDecoder, match="13-voice-codecs"):
+    says = "for Windows yet" if sound.WINDOWS else "13-voice-codecs"
+    with pytest.raises(sound.NoDecoder, match=says):
         sound.make(tmp_path, about["id"])
     with pytest.raises(sound.NoDecoder, match="not a usable"):
         broken = tmp_path / "libmbe.so"
@@ -790,6 +798,185 @@ def test_switches_on_the_command_line(box, capsys):
         assert _run(capsys, "switch", "on", "--yes", *bad)[0] == 2
     assert permit.grant(OTHER_HZ).keep_s == 90 * 86400  # a refusal leaves it as it was
     assert _run(capsys, "switch", "off")[1]["permanent"] is None
+
+
+class _Typed(io.StringIO):
+    """Somebody at a terminal, who types these lines."""
+
+    def isatty(self):
+        return True
+
+
+def _type(monkeypatch, capsys, words, *lines):
+    """The exit code of a command typed in a terminal, and all that it said there."""
+    screen = _Typed()
+    monkeypatch.setattr("sys.stdin", _Typed("".join(f"{line}\n" for line in lines)))
+    monkeypatch.setattr("sys.stderr", screen)
+    monkeypatch.setattr("sys.stdout", screen)
+    try:
+        main(["calls", *words.split()])
+        code = 0
+    except SystemExit as exc:
+        code = exc.code
+    return code, screen.getvalue()
+
+
+def test_the_permanent_switch_asks_for_what_is_missing(box, monkeypatch, capsys):
+    """As it went on the first real box: "yes" was typed before the name was asked for."""
+    lines = [
+        "yes",
+        "Max",
+        "",
+        '"our own network"',
+        "451.2125",
+        "451.2125M; 451.4 MHz",
+        "Max",
+        "yes",
+    ]
+    code, said = _type(monkeypatch, capsys, "switch on", *lines)
+    assert code == 0 and "{" not in said
+    order = ["offence", "Who answers", "first the name", "Why listening", "is missing", "Which channels",
+             "between 1 MHz", "451.21250 MHz, 451.40000 MHz", "30 days", "word yes", "is on", "no voice decoder"]  # fmt: skip
+    places = [said.lower().index(part.lower()) for part in order]
+    assert places == sorted(places)
+    assert str(box / "clear-traffic.toml") in said
+    opened = permit.permanent()
+    assert (opened.who, opened.reason) == ("Max", "our own network")
+    assert opened.channels == (451.2125e6, 451.4e6)
+
+    code, said = _type(monkeypatch, capsys, "switch off")
+    assert code == 0 and "is off now" in said and permit.permanent() is None
+    code, said = _type(monkeypatch, capsys, "switch off")
+    assert code == 0 and "was not on here" in said and str(box / "clear-traffic.toml") in said
+
+
+@pytest.mark.parametrize(
+    "lines",
+    [
+        [],  # Ctrl+D, or Ctrl+C on Windows
+        ["Max"],
+        ["Max", "our own network", "", "no"],
+        ["Max", "our own network", "", ""],
+        ["Max", "our own network", "", "Max", "HB9XYZ", "ok"],
+        ["x", "x", "x", "x"],
+    ],
+)
+def test_without_a_yes_nothing_is_switched_on(box, monkeypatch, capsys, lines):
+    code, said = _type(monkeypatch, capsys, "switch on", *lines)
+    assert code == 2 and said.endswith("Not done: nothing was changed\n")
+    assert not (box / "clear-traffic.toml").exists()
+
+
+def test_test_mode_asks_too(monkeypatch, capsys):
+    code, said = _type(monkeypatch, capsys, "test start --hours 3", "HB9XYZ", "a new repeater", "")
+    assert code == 0 and "on for 3 hours" in said and "yes" not in said
+    assert permit.grant(OTHER_HZ).reason == "a new repeater"
+    assert _type(monkeypatch, capsys, "test stop")[0] == 0 and permit.test_mode() is None
+
+
+def test_a_script_is_told_the_whole_command(box, capsys):
+    """Not in a terminal there is nobody to ask."""
+    for words, whole in ((["switch", "on"], "calls switch on --who"), (["test", "start"], "calls test start --who")):  # fmt: skip
+        with pytest.raises(SystemExit) as code:
+            main(["calls", *words])
+        out = capsys.readouterr()
+        assert code.value.code == 2 and "who (the person" in json.loads(out.out)["error"]
+        line = next(line for line in out.err.splitlines() if whole in line)
+        # What it shows is a command that works.
+        argv = shlex.split(line)[shlex.split(line).index("calls") :]
+        with contextlib.suppress(SystemExit):
+            main([*argv, *(["--yes"] if words[0] == "switch" else [])])
+        assert permit.grant(OTHER_HZ).kind == {"switch": "permanent", "test": "test"}[words[0]]
+        capsys.readouterr()
+        permit.switch_off()
+
+
+def test_the_dashboards_own_request_asks_nobody(monkeypatch):
+    """It may have been started in a terminal, whose keyboard is not for this."""
+    monkeypatch.setattr("sys.stdin", _Typed("HB9XYZ\nour network\n\n"))
+    monkeypatch.setattr("sys.stderr", _Typed())
+    with pytest.raises(permit.NotAllowed, match="missing"):
+        cli.answer(["test", "start"])
+    assert cli.answer(["test", "start", "--who=HB9XYZ", "--reason=our network"])["test"]
+
+
+@pytest.mark.skipif(os.name == "nt" or os.geteuid() == 0, reason="needs a user who is not root")
+def test_who_may_not_write_it_hears_so_before_any_question(box, monkeypatch, capsys):
+    (box / "etc").mkdir(mode=0o500)
+    monkeypatch.setenv("SDRDSP_CLEAR_TRAFFIC", str(box / "etc" / "sdrdsp" / "clear-traffic.toml"))
+    code, said = _type(monkeypatch, capsys, "switch on", "HB9XYZ")
+    assert code == 2 and "sudo sdrdsp calls switch on" in said and "Who answers" not in said
+
+
+@pytest.fixture
+def running(monkeypatch):
+    """A dashboard on this computer that answers with `running.says`."""
+
+    class Answer(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            code, body = self.server.says
+            self.send_response(code)
+            self.end_headers()
+            self.wfile.write(json.dumps(body).encode())
+
+        def log_message(self, *args):
+            pass
+
+    with http.server.ThreadingHTTPServer(("127.0.0.1", 0), Answer) as server:
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        monkeypatch.setattr(terminal, "dashboard", DASHBOARD)
+        monkeypatch.setenv("SDRBOX_URL", f"http://127.0.0.1:{server.server_port}")
+        yield server
+        server.shutdown()
+
+
+def test_it_says_whether_the_dashboard_reads_the_same_switch(box, running, monkeypatch, capsys):
+    """A second copy of the program on Windows has settings of its own."""
+    mine, other = str(permit.switch_file()), str(box / "other" / "clear-traffic.toml")
+    how = {"open": "start C:\\other\\sdr-shell.cmd"}
+    typed = "switch on --who HB9XYZ --reason club --yes"
+    running.says = 200, {"allowed": {"switch_file": mine}}
+    code, said = _type(monkeypatch, capsys, typed)
+    assert code == 0 and "reads it." in said and "NOT" not in said
+    running.says = 200, {"allowed": {"switch_file": other}, "terminal": how}
+    code, said = _type(monkeypatch, capsys, typed)
+    assert code == 0 and f"does NOT read it. It looks in {other}" in said
+    assert ("start C:\\other\\sdr-shell.cmd" in said) == sound.WINDOWS
+    # It is also said before the yes, while there is time to go to the other copy.
+    code, said = _type(monkeypatch, capsys, "switch on --who HB9XYZ --reason club", "no")
+    assert code == 2 and said.index("NOT read it") < said.index("Type yes")
+    assert "NOT read it" in _type(monkeypatch, capsys, "switch off")[1]
+    running.says = 200, {"demo": True}
+    assert "reads no switch" in _type(monkeypatch, capsys, typed)[1]
+    for says in ((401, {}), (404, {}), (200, []), (200, {"allowed": None}), (200, {"allowed": {}})):
+        running.says = says
+        code, said = _type(monkeypatch, capsys, typed)
+        assert code == 0 and "dashboard" not in said.lower()
+
+
+def test_another_computers_dashboard_is_not_asked(monkeypatch):
+    monkeypatch.setenv("SDRBOX_URL", "https://box.example:8080")
+    monkeypatch.setattr(terminal, "_ask_dashboard", lambda *_: pytest.fail("it was asked"))
+    assert DASHBOARD() == ("", {})
+
+
+def test_the_token_goes_only_where_the_owner_said(running, monkeypatch):
+    seen = []
+    monkeypatch.setenv("SDRBOX_TOKEN", "secret-token")
+    monkeypatch.setattr("sdrdsp.txguard._urlopen", lambda r, _: seen.append(r) or 1 / 0)
+    for url, own in (("http://127.0.0.1:1", False), ("http://127.0.0.1:1", True), ("https://127.0.0.1:1", False)):  # fmt: skip
+        with pytest.raises(ZeroDivisionError):
+            terminal._ask_dashboard(url, own)
+    assert [r.get_header("Authorization") for r in seen] == [None, "Bearer secret-token", "Bearer secret-token"]  # fmt: skip
+
+
+def test_no_voice_decoder_for_windows(monkeypatch):
+    monkeypatch.setattr(sound, "WINDOWS", True)
+    assert "for Windows yet" in sound.missing(["dmr"]) and "scripts/" not in sound.missing(["dmr"])
+    with pytest.raises(sound.NoDecoder, match="for Windows yet"):
+        sound.Decoder()
+    monkeypatch.setattr(sound, "WINDOWS", False)
+    assert "for TETRA is installed" in sound.missing({"tetra"}) and sound.missing([]) == ""
 
 
 def test_the_dashboard_asks_through_the_panel(tmp_path, capsys):

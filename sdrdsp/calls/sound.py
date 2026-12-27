@@ -20,6 +20,7 @@ import subprocess
 import sys
 import tempfile
 import wave
+from collections.abc import Iterable
 from pathlib import Path
 
 import numpy as np
@@ -65,13 +66,25 @@ def decoders() -> dict[str, bool]:
     return {system: installed(system) is not None for system in PROGRAMS}
 
 
+def missing(systems: Iterable[str]) -> str:
+    """Why the calls of these systems will not be heard on this box, or nothing."""
+    without = [s.upper() for s in PROGRAMS if s in systems and installed(s) is None]
+    if not without:
+        return ""
+    if WINDOWS:
+        return (
+            "there is no voice decoder for Windows yet: calls are recorded and measured, not heard"
+        )
+    return (
+        f"no voice decoder for {' and '.join(without)} is installed: calls are recorded and "
+        "measured, not heard. See scripts/13-voice-codecs.sh and docs/clear-traffic.md"
+    )
+
+
 def _needed(system: str) -> Path:
     path = installed(system)
     if path is None:
-        raise NoDecoder(
-            f"no voice decoder for {system.upper()} is installed: see scripts/13-voice-codecs.sh "
-            "and docs/clear-traffic.md"
-        )
+        raise NoDecoder(missing([system]))
     return path
 
 

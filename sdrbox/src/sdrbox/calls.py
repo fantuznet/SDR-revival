@@ -6,9 +6,10 @@ calls/ of the data folder, and `sdrdsp calls` alone decides what that is: encryp
 never, and outside the amateur bands only while test mode or the permanent switch opens
 them (docs/clear-traffic.md). This module starts and shows, it opens nothing itself:
 
-- Test mode can be switched on here, for at most a day, by a dashboard with a login.
+- Test mode can be switched on here, for at most a day, on a private dashboard: one with a
+  login, or one that only the computer it runs on can reach.
 - The permanent switch cannot. Its file belongs to the administrator of the box.
-- Calls of other services are played, and their texts shown, only to people who logged in.
+- Calls of other services are played, and their texts shown, only on a private dashboard.
 
     GET  /api/calls                    what is open, radios, running jobs, kept calls
     POST /api/calls/start              {"device": "rtl", "channels": "438.5125M, 438.7M"}
@@ -54,7 +55,7 @@ FEATURE = capabilities.Feature(
     sdrdsp=True,
 )
 NO_LOGIN = (
-    "This needs a dashboard with a login: anybody who reaches this one could use it. "
+    "This needs a dashboard with a login, for other computers reach this one. "
     "docs/dashboard.md#login-token says how to set one."
 )
 
@@ -72,8 +73,48 @@ def switches() -> list[Path]:
     return [Path(fixed), location.path().with_name("clear-traffic-test.json")]
 
 
+def _changed(path: Path) -> int | None:
+    try:
+        return path.stat().st_mtime_ns
+    except OSError:
+        return None
+
+
+def terminal(demo: bool = False) -> dict:
+    """How the switches are turned on by hand: where to type, and the commands. On Windows
+    each copy of the program has its own settings, so it has to be typed in this one's."""
+    whole = '--who "HB9XYZ" --reason "our own network" --freq 451.2125M'
+    where, root, box = "open a terminal on the box", "sudo ", "sudo -u sdr "
+    if oscompat.WINDOWS and not demo:
+        root = box = ""
+        home = os.environ.get("SDRBOX_HOME")
+        where = "open a command prompt"
+        if home and (Path(home) / "installed.txt").is_file():
+            where = 'open "SDR box command prompt" in the Start menu'
+        elif home:
+            where = f"start {Path(home) / 'sdr-shell.cmd'}"
+    return {
+        "open": where,
+        "switch_on": f"{root}sdrdsp calls switch on {whole}",
+        "switch_off": f"{root}sdrdsp calls switch off",
+        "test": f"{box}sdrdsp calls test start {whole}",
+    }
+
+
+PROXY = {"forwarded", "x-forwarded-for", "x-forwarded-host", "x-real-ip"}  # headers of one
+
+
+def only_here(args: Any) -> bool:
+    """Whether the dashboard answers only the computer it runs on: it listens to no other,
+    and no name is set for a proxy that would pass others on to it."""
+    from .cli import loopback_bind
+
+    host = getattr(args, "host", None)
+    return bool(host) and loopback_bind(host) and not getattr(args, "trusted_host", None)
+
+
 def closed(call: dict) -> dict:
-    """An entry for people who did not log in: without the text, where it needs a login."""
+    """An entry on a dashboard that is not private: without a text of other services."""
     if "text" not in call or call["allowed"]["kind"] == AMATEUR:
         return call
     return {**call, "text": None}
@@ -88,8 +129,8 @@ class Calls(Extension):
     script = "calls.js"
     page = "decode"
 
-    def __init__(self, manager: Any, config: Any):
-        self.manager, self.config = manager, config
+    def __init__(self, manager: Any, config: Any, alone: bool = False):
+        self.manager, self.config, self.alone = manager, config, alone
         settings = getattr(manager, "settings", None)
         self.folder = folder(settings.data_dir if settings else boxconf.data_dir())
         self.demo = bool(getattr(settings, "demo", False))
@@ -97,6 +138,7 @@ class Calls(Extension):
         self.ask = callsdemo.Box().ask if self.demo else _ask
         self._lock = threading.Lock()
         self._kept: tuple[float, dict] | None = None
+        self._turned: list[int | None] = []
         self.latest: dict[str, dict] = {}  # what each job said last
 
     def attach(self, manager: Any) -> None:
@@ -127,6 +169,9 @@ class Calls(Extension):
     def kept(self) -> dict:
         """The calls on the disk and the switches, as `sdrdsp calls list` says them."""
         with self._lock:
+            turned = [_changed(path) for path in switches()]  # in a terminal, for example
+            if turned != self._turned:
+                self._turned, self._kept = turned, None
             if self._kept and 0 <= time.monotonic() - self._kept[0] < FRESH_S:
                 return self._kept[1]
             asked = time.monotonic()
@@ -147,22 +192,25 @@ class Calls(Extension):
             raise CallsError("no such call") from None
         return path, about
 
-    def state(self, login: bool) -> dict:
+    def state(self, private: bool) -> dict:
         try:
             found, trouble = self.kept(), None
         except PanelError as exc:
             found, trouble = {"calls": [], "total": 0, "bytes": 0, "allowed": None}, str(exc)
-        if not login:
+        if not private:
             found = {**found, "calls": [closed(c) for c in found["calls"]]}
         return {
             **found,
             "trouble": trouble,
-            "login": login,
+            "private": private,
             "receivers": self.receivers(),
             "running": self.running(),
             "latest": self.latest,
             "notes": region_notes(self.config),
             "voice_script": self.voice_script(),
+            "voice_none": oscompat.WINDOWS and not self.demo,  # there is none for Windows yet
+            "terminal": terminal(self.demo),
+            "demo": self.demo,
         }
 
     def voice_script(self) -> str | None:
@@ -248,13 +296,19 @@ class Calls(Extension):
         return out
 
     def routes(self, app: Any) -> None:
-        from fastapi import Body, HTTPException
+        from fastapi import Body, Depends, HTTPException, Request
         from fastapi.responses import FileResponse
 
         from .manager import StationError
 
-        def login() -> bool:
-            return bool(getattr(app.state, "login_required", False))
+        def is_private(request: Request) -> bool:
+            if getattr(app.state, "login_required", False):
+                return True
+            return self.alone and not PROXY & set(request.headers.keys())
+
+        # FastAPI needs the class itself, which this module does not import at its top.
+        is_private.__annotations__["request"] = Request
+        asked = Depends(is_private)
 
         def answer(fn: Any, *args: Any) -> Any:
             try:
@@ -264,27 +318,27 @@ class Calls(Extension):
             except (StationError, DeviceBusy, ValueError) as exc:
                 raise HTTPException(409, str(exc)) from None
 
-        def heard_by_all(call_id: str) -> Path:
-            """The call's file, unless it needs a login that the dashboard does not have."""
+        def may_hear(private: bool, call_id: str) -> Path:
+            """The call's file, unless it needs a private dashboard and this is none."""
             try:
                 path, about = self.about(call_id)
             except CallsError as exc:
                 raise HTTPException(404, str(exc)) from None
-            if about["allowed"]["kind"] != AMATEUR and not login():
+            if about["allowed"]["kind"] != AMATEUR and not private:
                 raise HTTPException(403, NO_LOGIN)
             return path
 
         @app.get("/api/calls")
-        def state():
-            return self.state(login())
+        def state(private: bool = asked):
+            return self.state(private)
 
         @app.post("/api/calls/start")
         def start(body: dict = Body(default={})):  # noqa: B008
             return answer(self.start_job, str(body.get("device") or ""), body.get("channels"))
 
         @app.post("/api/calls/test")
-        def test(body: dict = Body(default={})):  # noqa: B008
-            if not login():
+        def test(body: dict = Body(default={}), private: bool = asked):  # noqa: B008
+            if not private:
                 raise HTTPException(403, NO_LOGIN)
             return answer(self.test_mode, body)
 
@@ -295,8 +349,8 @@ class Calls(Extension):
             return out
 
         @app.get("/api/calls/sound/{day}/{name}")
-        def sound(day: str, name: str):
-            path = heard_by_all(f"{day}/{name}").with_suffix(".wav")
+        def sound(day: str, name: str, private: bool = asked):
+            path = may_hear(private, f"{day}/{name}").with_suffix(".wav")
             if path.is_symlink() or not path.is_file():
                 raise HTTPException(404, "this call has no sound yet")
             return FileResponse(
@@ -308,8 +362,8 @@ class Calls(Extension):
             )
 
         @app.post("/api/calls/sound/{day}/{name}")
-        def make_sound(day: str, name: str):
-            heard_by_all(f"{day}/{name}")
+        def make_sound(day: str, name: str, private: bool = asked):
+            may_hear(private, f"{day}/{name}")
             argv = ["sound", f"{day}/{name}", f"--folder={self.folder}"]
             out = answer(self.ask, argv, 150, self.making)
             self.forget()
@@ -332,4 +386,4 @@ class Calls(Extension):
 
 
 def make_extension(args: Any, config: Any, manager: Any) -> Calls:
-    return Calls(manager, config)
+    return Calls(manager, config, only_here(args))

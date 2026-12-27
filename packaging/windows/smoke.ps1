@@ -113,6 +113,70 @@ Check 'dashboard answers in demo mode' {
     $global:LASTEXITCODE = 0
   }
 }
+# The switch for clear DMR and TETRA calls, typed in cmd and in PowerShell. In both somebody
+# who types only `calls switch on` must see the whole command, and nothing may be written.
+$switch = "$Home_\data\etc\sdrdsp\clear-traffic.toml"
+Remove-Item -Force $switch -ErrorAction SilentlyContinue
+$who = 'HB9XYZ, radio officer'; $why = 'network of our own club'
+$shells = [ordered]@{
+  cmd = { param($more) cmd /d /c "echo yes| `"$Home_\sdrdsp.cmd`" calls switch $more 2>&1" }
+  PowerShell = {
+    param($more)
+    # Its own quoting: Windows PowerShell passes it on in another way than cmd.
+    powershell -NoProfile -Command "'yes' | & '$Home_\sdrdsp.cmd' calls switch $($more -replace '"', "'") 2>&1 | ForEach-Object { [string]`$_ }; exit `$LASTEXITCODE"
+  }
+}
+foreach ($shell in $shells.Keys) {
+  Check "calls switch on in $shell, without its options" {
+    $out = & $shells[$shell] 'on' | Out-String
+    $code = $LASTEXITCODE; $global:LASTEXITCODE = 0
+    Write-Output $out
+    if ($code -ne 2) { throw "exit code $code" }
+    if ($out -notmatch 'sdrdsp calls switch on --who' -or $out -match 'sudo') { throw 'it does not show the command for Windows' }
+    if (Test-Path $switch) { throw 'it wrote the switch' }
+  }
+  Check "calls switch on and off in $shell" {
+    $out = & $shells[$shell] "on --who `"$who`" --reason `"$why`" --freq 451.2125M --yes" | Out-String
+    Write-Output $out
+    if ($LASTEXITCODE) { throw "exit code $LASTEXITCODE" }
+    if (-not (Test-Path $switch)) { throw "no $switch" }
+    if (($out -replace '\s') -notmatch 'data\\+etc\\+sdrdsp\\+clear-traffic\.toml') { throw 'it does not say which file it wrote' }
+    if ($out -notmatch 'no voice decoder for Windows') { throw 'it does not say that there is no voice decoder' }
+    $toml = Get-Content -Raw -Encoding UTF8 $switch
+    if ($toml -notmatch [regex]::Escape($who) -or $toml -notmatch [regex]::Escape($why)) { throw $toml }
+    $out = & $shells[$shell] 'off' | Out-String
+    if ($LASTEXITCODE -or (Test-Path $switch)) { throw "still on: $out" }
+  }
+}
+Check 'the dashboard reads the switch, and takes test mode without a login' {
+  $p = Start-Process -PassThru -WindowStyle Hidden cmd -ArgumentList '/d', '/c', "`"$Home_\sdrbox.cmd`" serve --host 127.0.0.1 --port 8098 --no-autostart"
+  try {
+    $calls = $null
+    foreach ($i in 1..60) {
+      Start-Sleep -Seconds 1
+      try { $calls = Invoke-RestMethod http://127.0.0.1:8098/api/calls; break } catch { }
+    }
+    if (-not $calls) { throw 'no answer on :8098 after 60 s' }
+    if ($calls.demo -or $calls.allowed.permanent) { throw ($calls | ConvertTo-Json -Depth 5) }
+    if (-not $calls.private -or -not $calls.voice_none) { throw 'private or voice_none is wrong' }
+    if ($calls.terminal.open -notmatch 'sdr-shell\.cmd') { throw $calls.terminal.open }
+    $env:SDRBOX_URL = 'http://127.0.0.1:8098'
+    $out = & $shells['cmd'] "on --who `"$who`" --reason `"$why`" --yes" | Out-String
+    Write-Output $out
+    if ($LASTEXITCODE -or $out -notmatch 'reads it\.') { throw 'it does not say that this dashboard reads the switch' }
+    $calls = Invoke-RestMethod http://127.0.0.1:8098/api/calls
+    if ($calls.allowed.permanent.who -ne $who) { throw 'the dashboard does not see the switch' }
+    & $shells['cmd'] 'off' | Out-Null
+    $ask = @{ who = $who; reason = $why; hours = 1; channels = '451.2125M' } | ConvertTo-Json
+    $null = Invoke-RestMethod http://127.0.0.1:8098/api/calls/test -Method Post -Body $ask -ContentType application/json -Headers @{ 'X-Sdrbox' = '1' }
+    $calls = Invoke-RestMethod http://127.0.0.1:8098/api/calls
+    if ($calls.allowed.test.who -ne $who -or $calls.allowed.permanent) { throw 'test mode did not start' }
+  } finally {
+    Remove-Item Env:\SDRBOX_URL -ErrorAction SilentlyContinue
+    taskkill /T /F /PID $p.Id 2>&1 | Out-Null
+    $global:LASTEXITCODE = 0
+  }
+}
 Check 'sdrdsp simulated receive through GNU Radio' {
   cmd /d /c "`"$Home_\sdrdsp.cmd`" testsignal --help"
 }
