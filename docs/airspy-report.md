@@ -11,7 +11,9 @@ ordinary local files. Windows UNC paths, device names and alternate
 data streams are refused. The script shares the checkout's file reader
 and requires no SDR installation.
 
-For [#115](https://github.com/fantuznet/SDR-revival/issues/115), compare
+The six seconds without a picture at a change of band are explained: `one_rate: true`
+[ends them](openwebrx-devices.md#an-airspy-that-stops-for-6-seconds-between-bands)
+([#115](https://github.com/fantuznet/SDR-revival/issues/115)). For any other gap, compare
 equal periods of [fixed-profile, switching and native reception](openwebrx-devices.md#diagnosing-interrupted-airspy-reception).
 Keep the radio, USB port, gain and baseline rate constant. Record any rate
 changes, CPU load and listener gaps separately. Count only time actually

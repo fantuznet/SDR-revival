@@ -52,8 +52,7 @@ For the LBE-1418, start [#191](https://github.com/fantuznet/SDR-revival/issues/1
 with the device connected by USB only. Record the firmware and compare
 non-root status and settings with the vendor tool. No output or bias power
 changes are needed. Reserve independent measurements of both outputs and
-of bias-tee switching for a qualified bench. Keep the USB enumeration
-investigation separate from [#115](https://github.com/fantuznet/SDR-revival/issues/115).
+of bias-tee switching for a qualified bench.
 
 The [hardware milestone](https://github.com/fantuznet/SDR-revival/milestone/1)
 tracks receiver and endurance records. Mobile geolocation, bearings from
@@ -207,15 +206,17 @@ and attach a dated [qualification record](support-levels.md) to each issue.
 - Test all five together for ten minutes, then run the usual stations for
   24 hours. Record USB errors, overflows and temperatures
   ([#13](https://github.com/fantuznet/SDR-revival/issues/13)).
-- Compare Airspy streaming, profile changes and connector timeouts against
-  timestamped CPU and USB observations
-  ([#115](https://github.com/fantuznet/SDR-revival/issues/115)).
+- The gaps of an Airspy in OpenWebRX+ came from changes of the sample rate.
+  [`one_rate: true`](openwebrx-devices.md#an-airspy-that-stops-for-6-seconds-between-bands) ends them, as
+  measured on a real one ([#115](https://github.com/fantuznet/SDR-revival/issues/115)).
   Adding a device to OpenWebRX+ still restarts it, after listeners leave
   or `hold:` runs out; removals go live with a login
   ([fewer restarts](openwebrx-devices.md#fewer-restarts)).
 - Record bias-tee voltage and handover per device
-  ([#124](https://github.com/fantuznet/SDR-revival/issues/124)). Band-edge
-  qualification needs conducted measurements into a dummy load
+  ([#124](https://github.com/fantuznet/SDR-revival/issues/124)).
+- Compare the edges of a transmitted signal with a spectrum analyser. In the samples
+  that go to the radio, the [images of the resamplers](transmit.md#images-of-the-resamplers)
+  are more than 80 dB below the signal
   ([#159](https://github.com/fantuznet/SDR-revival/issues/159)).
 - Confirm phone location on a trusted HTTPS installation in Firefox.
   Test permission denial, timeout and manual placement as well as success
@@ -284,10 +285,9 @@ for any restore test.
 ### Parallel qualification and later work
 
 - **Receiver reliability first.** Use the hardware milestone above for
-  the six bring-up records and bias measurements. Compare Airspy timeouts
-  under native capture and OpenWebRX+ with timestamps. Keep the USB
-  enumeration failure with an external clock separate from streaming
-  timeouts after enumeration.
+  the six bring-up records and bias measurements. An Airspy that does not
+  appear on USB while its external clock is off is a matter of its own, not one of
+  gaps in the stream.
 - **Navigation.** Trusted HTTPS is available. The mobile location check
   still needs a real phone, and automatic bearings a real direction finder.
 - **OpenWebRX+.** Installer runs and unchanged device lists avoid

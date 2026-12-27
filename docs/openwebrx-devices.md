@@ -239,10 +239,13 @@ Use the [offline log comparison](airspy-report.md) to count Airspy
 timeouts near USB events and after recorded profile changes. Keep the
 original logs on the host.
 
-To distinguish a bridge restart from an Airspy stream timeout
-([#115](https://github.com/fantuznet/SDR-revival/issues/115)), use the same
-receiver, USB port, gain and sample rate for each baseline. Record the driver,
-firmware and container versions. Use one receiver owner at a time.
+Six seconds without a picture at a change of band, with `readStream timeout` in the
+log, come from a change of the sample rate: see
+[An Airspy that stops for 6 seconds between bands](#an-airspy-that-stops-for-6-seconds-between-bands).
+
+To tell other gaps from a restart by the bridge, use the same receiver, USB port,
+gain and sample rate for each baseline. Record the driver, firmware and container
+versions. Use one receiver owner at a time.
 
 1. Listen for an hour on one OpenWebRX+ profile at 2.5 MS/s.
 2. Repeat for an hour while switching profiles at recorded times. Log each

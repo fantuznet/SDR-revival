@@ -38,6 +38,11 @@ programs that tests start too. A test needs no `sys.path` line of its own.
 Test files are named after the module they test (`test_store.py` for
 `store.py`). Cross-cutting suites are named after the quality they check:
 
+A new page or form of the dashboard needs no test for odd input of its own:
+`sdrbox/tests/test_odd_input.py` finds every address of the box and sends it numbers
+that are none, texts cut in the middle of an emoji and lists where a mapping belongs.
+Each must be answered with a sentence, never with "Internal Server Error".
+
 | File | Quality | Examples |
 | --- | --- | --- |
 | `test_properties.py`, `tests/test_properties_dsp.py` | correctness for any input | any stations file is accepted or refused with a message, never a traceback; frequencies round-trip; captures read back what was written |
