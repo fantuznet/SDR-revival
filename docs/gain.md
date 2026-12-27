@@ -44,16 +44,35 @@ off. Existing settings and transmit power limits are unchanged.
 ### Is the HackRF's amplifier broken?
 
 It breaks easily, and the radio works on without it, so it can go unnoticed.
-Listen to a steady signal, an FM station for example, once with `AMP: 0` and
-once with `AMP: 14`. The signal should get about 11 dB stronger. If it gets much
-weaker instead, the amplifier is broken: leave it off. On the box this was seen
-with, 20 signals between 50 and 462 MHz were 24 to 32 dB weaker with it on, and
-reception with it off was normal
+A good one makes every signal about 11 dB stronger. A broken one makes them
+weaker. On the box this was seen with, 20 signals between 50 and 462 MHz were
+24 to 32 dB weaker with it on, and reception with it off was normal
 ([#428](https://github.com/fantuznet/SDR-revival/issues/428), with a chip that
 can replace it).
 
-`sdrdsp autotune hackrf` still tries the amplifier. With a broken one, take the
-dashboard's tuner, which leaves it off. How to keep it alive:
+To find out, press **Check the amplifier** on the HackRF in this panel, or:
+
+```sh
+sdrbox gain amp hackrf          # the radio's name in the stations file; it must be free
+sdrbox gain amp hackrf 392M     # another band, where no FM station is strong
+```
+
+It listens to FM radio for a few seconds with the amplifier off, on, off and on
+again, and compares the stations that stand out. A station of your own on that
+radio pauses for it when you tick **pause the station**; an OpenWebRX+ station you
+stop first. The answer stays with the radio
+in the panel and in `sdrbox gain show`. The tuner then never tries a broken
+amplifier, also not with `hackrf_rx_amp`. After a repair, check again. With
+fewer than 3 steady signals there is no verdict. The box does not transmit while
+the check runs.
+
+On 2026-12-27 `sdrdsp ampcheck` ran on the HackRF above and said "broken": 18 steady
+FM signals were 21.8 dB weaker with the amplifier on (the middle one of all changes),
+and as strong as before afterwards. A radio with a good amplifier, and the button on a
+real radio, are not tried yet.
+
+`sdrdsp autotune hackrf` and the dashboard's tuner leave the amplifier off
+unless you ask for it. How to keep it alive:
 [transmit.md](transmit.md#do-not-break-the-hackrf).
 
 A *setting* is one of:
@@ -203,12 +222,24 @@ then rxvga2. At each step it captures a short burst and measures:
 
 A signal can also change by itself between two steps. Music moves the power of an
 FM station from bin to bin by 10 dB and more. So the tuner adds up the power of the
-strong signals, and measures the steps two more times between which an overload seems
-to start. Only what is still there counts. On an Airspy at two FM
+strong signals, and measures the steps again between which an overload seems
+to start: five more times since 0.25.1, twice before. Only what is still there counts. On an Airspy at two FM
 broadcast frequencies on 2026-12-26, one capture of each step made the tuner stop
 far too early in 40 and 53 % of the runs (step 3 to 9 of 21, with the best signal at 16 to 20).
-With this check it chose 14 to 20 in all of them, and 18 three times out of three on the radio. These were 300 searches per
-frequency, replayed from eight recorded rounds of all steps.
+With two more captures it chose 14 to 20 in all of them, and 18 three times out of three on the radio. These were 300 searches per
+frequency, replayed from eight recorded rounds of all steps. A HackRF has larger steps. In 56
+made-up FM bands, two more captures still took music for overload in 7, five in none.
+
+A radio hands its samples out in blocks, 55 ms long for a HackRF at 2.4 MS/s, and the ones from
+before a change of gain come first. The tuner therefore waits by the clock until they are gone.
+It also waits for the first samples before it sets a gain at all. A HackRF whose gain is set right
+after the start can go deaf, and the next program on it starts deaf too; opening the radio again
+brings the signal back. Before 0.25.1 the tuner did neither: on a real HackRF seven searches for
+one FM station chose 24 to 92 dB. Afterwards fourteen of fourteen chose 52 or 56 dB.
+
+A HackRF below 8 MS/s is tuned with the filter and the rate that keep other stations from
+folding into the band (see `sdrdsp/hackrf.py`), as the receivers use it. Whether something clips is
+read before that filter, from the samples of the converter.
 
 Each step also reports an estimated noise density (`floor_dbfs_hz`) and
 the strongest spectral bin (`peak_dbfs`) on the
@@ -330,6 +361,7 @@ sudo sdrbox gain unpin hackrf 2m
 sudo sdrbox gain forget hackrf               # or one band: forget hackrf 2m
 sdrdsp autotune rtlsdr:serial=00000001 144.8M --steps
 sdrdsp autotune simulate 433.92M --scenario busy
+sdrdsp ampcheck hackrf                       # its receive amplifier, without sdrbox
 ```
 
 `sdrbox gain launch PLAN` is what the supervisor runs for a station whose

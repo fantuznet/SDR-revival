@@ -222,7 +222,7 @@ rating counts more than this table.
 | Satellite | NORAD | MHz | What it sends |
 | --- | --- | --- | --- |
 | ISS | 25544 | 437.550<br>437.825 | pictures, 31 December 2026 to 6 January 2027: ARISS SSTV Series 36, Robot 36, a picture of 36 s every two and a half minutes<br>packets, AFSK 1200 (APRS digipeater of the Russian segment, RS0ISS) |
-| RS40S (UMKA-1) | 57172 | 437.625 | pictures (Robot 36, a picture every 200 s; telemetry in USP between them) |
+| RS40S (UMKA-1) | 57172 | 437.625 | pictures (Robot 36, a picture every 200 s; telemetry in USP between them) and Morse |
 | HC1PX (GALAPAGOS-UTE-SWSU) | 67279 | 437.050 | pictures |
 | RS57S (MONITOR-4) | 57182 | 436.080 | pictures |
 | RS58S (MONITOR-3) | 57180 | 435.290 | pictures |
@@ -233,13 +233,13 @@ rating counts more than this table.
 | SONATE-2 | 59112 | 145.825<br>145.880<br>437.025 | packets, AFSK 1200 (APRS digipeater)<br>pictures (Martin 1, on some days)<br>packets, 9600 |
 | LO-74 (CUBEBUG-2) | 39440 | 437.445 | packets, AFSK 1200 or 9600 |
 | BUGSAT-1 (TITA) | 40014 | 437.445 | packets, AFSK 1200 or 9600 |
-| KOSEN-1 | 49402 | 435.525 | packets, AFSK 1200 |
-| ORIGAMISAT-2 | 68795 | 437.505 | packets, AFSK 1200 |
+| KOSEN-1 | 49402 | 435.525 | packets, AFSK 1200, and Morse |
+| ORIGAMISAT-2 | 68795 | 437.505 | packets, AFSK 1200, and Morse |
 | LASARSAT | 62391 | 436.925 | packets, 9600 and Morse |
 | CUBEBEL-2 | 57175 | 436.990 | packets, 9600 |
-| GRBBETA | 60237 | 436.785 | packets, 9600 |
-| KOSTKA | 69935 | 436.870 | packets, 9600 |
-| MARINA | 69920 | 436.680 | packets, 9600 |
+| GRBBETA | 60237 | 436.785 | packets, 9600 and Morse |
+| KOSTKA | 69935 | 436.870 | packets, 9600 and Morse |
+| MARINA | 69920 | 436.680 | packets, 9600 and Morse |
 | UWE-4 | 43880 | 435.600 | packets, 9600 |
 | CROCUBE | 62394 | 436.775 | packets, 9600 and Morse |
 | RS-44 (DOSAAF-85, RS-44 & BREEZE-KM R/B) | 44909 | 435.605 | Morse (always on, beside the voice transponder) |
@@ -335,7 +335,10 @@ What is missing is in [issue 423](https://github.com/fantuznet/SDR-revival/issue
 
 ## Limits
 
-- **Nothing was decoded from a real pass yet.** [What to check on the box](https://github.com/fantuznet/SDR-revival/issues/422).
+- **From real passes only Morse was read so far**: the names of ARICA-2 and ORIGAMISAT-2 and
+  a line of MARINA's values, on 27 December 2026 with an Airspy R2 and an antenna that does
+  not follow the satellite. Fades cost letters even 15 dB over the noise. Packets and pictures
+  are still to come: [what to check on the box](https://github.com/fantuznet/SDR-revival/issues/422).
 - The frequency of a satellite can be some kHz off its list, and old crystals drift with
   the temperature. The decoders look 3 kHz (Morse) to 6 kHz around it.
 - One radio records one satellite at a time. Two that pass together are decided by their

@@ -24,6 +24,9 @@ from sdrbox.extensions import PAGES
 
 playwright = pytest.importorskip("playwright.sync_api")
 expect = playwright.expect
+# GitHub's slower computers need twice as long as the usual ones; Playwright's own limit is 5 s.
+# It counts for every file that takes `expect` from here or from Playwright in the same run.
+expect.set_options(timeout=15_000)
 
 EXAMPLE = Path(__file__).resolve().parents[1] / "examples" / "stations.yaml"
 TOKEN = "ui-test-token-123456"

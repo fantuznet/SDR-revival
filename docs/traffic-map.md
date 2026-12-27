@@ -92,8 +92,9 @@ Repeated positions at the same spot share a marker.
 
 The details mark a position **stale** after 5 minutes for aircraft,
 30 minutes for ships and 1 hour for other tracks. If there is no position,
-check the time window, replay slider and filter. Busy windows can leave
-out older decodes. The map skips invalid coordinates and the decoder's
+check the time window, replay slider and filter. [Busy windows](#a-busy-window) can leave
+out decodes. **Messages from around here** opens the
+[Message log](dashboard.md#search-by-place) with everything sent from within 5 km, at any time. The map skips invalid coordinates and the decoder's
 zero latitude, zero longitude placeholder.
 
 ### Weather balloons
@@ -179,8 +180,21 @@ tried ([#337](https://github.com/fantuznet/SDR-revival/issues/337)).
 
 The positions come from the message store (kept 30 days by default,
 [message store](../sdrbox/README.md#message-store)), so the map needs `sdrbox serve` with the store
-on; without it only live aircraft are shown. A busy window (many aircraft
-over 24 hours or more) shows the newest 25,000 decodes and says so.
+on; without it only live aircraft are shown.
+
+### A busy window
+
+The map reads at most 25,000 decodes at once. When the time window holds more (many
+aircraft over 24 hours or more), it reads those in the part you see and a little around it,
+and reads again when you move or zoom. The line below the controls says so, with the numbers.
+
+- Lists, counts and trails are then those of that part. A trail ends where the part ends, and a
+  selected sender that is outside it is not found until you go there.
+- When even the part in view holds more, the newest 25,000 of it are shown. Zoom in, or pick a
+  shorter time.
+- For some minutes after an update, until the
+  [index by place](../sdrbox/README.md#search-by-place) is made, such a window shows the newest
+  25,000 decodes from everywhere, as before.
 
 Satellites, optional, in the stations file:
 
@@ -208,6 +222,8 @@ GET /api/map/traffic              tracks per layer
     &until=<unix time>            end of the window (default now)
     &layers=aprs,adsb,ais,ism,other,wspr,ft8
     &boxes=1                      also what paired boxes heard (only without `until`)
+    &area=46,6,47,8               south,west,north,east: read only this part, if the
+                                  window is busy; `area` in the answer says whether it did
 GET /api/map/satellites           position, footprint and ground track of each satellite
 GET /api/map/digital              fixed DMR/TETRA stations the registers place, with reception
     ?hours=24                     how far back the network view reaches

@@ -43,6 +43,16 @@ def native(path: str | os.PathLike[str]) -> Path:
     return root().joinpath(*PurePosixPath(posix).parts[1:])
 
 
+def portable(path: str | os.PathLike[str]) -> str:
+    """What to write into a settings file for ``path``: the other way round from native().
+    A file under root() is still found when the folder moves, or its USB stick gets
+    another drive letter."""
+    if WINDOWS:
+        with contextlib.suppress(ValueError):
+            return "/" + Path(path).relative_to(root()).as_posix()
+    return os.fspath(path)
+
+
 def prepare(*folders: str | os.PathLike[str], old: Path | None = None) -> None:
     """Make the folders that the Linux package brings along. Windows only.
 

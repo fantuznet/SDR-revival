@@ -157,6 +157,14 @@ def test_an_island_without_rules_is_named_and_refused(position, code, name):
             bands.limits(licence, here)
 
 
+@pytest.mark.parametrize("position", [(34.59, 32.99), (35.33, 33.32)])  # Akrotiri, Kyrenia
+def test_land_without_a_country_in_the_map_is_not_called_the_sea_alone(position):
+    here = locate(*position)
+    assert here.code is None and "or on land without a country" in here.name
+    with pytest.raises(bands.TxNotAllowed, match="British bases and the north of Cyprus"):
+        bands.limits("CH-HB9", here)
+
+
 def test_which_islands_the_built_in_files_cover():
     """Only what the text behind a file names; docs/countries.md has the list."""
     covered = {

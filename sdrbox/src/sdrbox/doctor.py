@@ -121,6 +121,13 @@ WINDOWS_PROBES: tuple[Probe, ...] = (
     ),
 )
 
+# What rtl_test, hackrf_info and bladeRF-cli say, with an exit code of their own, when there
+# is no such radio: not a fault of the tool.
+NO_RADIO_RE = re.compile(
+    r"(?i)\bno (?:(?:supported|hackrf|bladerf) )?(?:devices?|device\(s\)|boards?)"
+    r"(?: are)? (?:found|available)\b"
+)
+
 # Never copied into a report, whatever file or command they appear in.
 SECRET_RE = re.compile(r"(?i)(token|password|passwd|secret|api[_-]?key)(\s*[:=]\s*)\S+")
 # Reports are pasted into public issues: not where the antenna is, nor who the user is.
@@ -333,10 +340,10 @@ def report(
     who = "a normal user" if windows else "a normal user (run with sudo for more)"
     if hasattr(os, "geteuid") and os.geteuid() == 0:
         who = "root"
-    started = time.strftime("%Y-%m-%d %H:%M:%S %z")
+    started, commit = time.strftime("%Y-%m-%d %H:%M:%S %z"), oscompat.build_commit()
     out = [
         f"# sdrbox doctor report, {platform.node()}, {started}\n",
-        f"sdrbox {__version__}, Python {platform.python_version()}, running as {who}\n",
+        f"sdrbox {__version__}{f' (commit {commit})' if commit else ''}, Python {platform.python_version()}, running as {who}\n",
         "Nothing was changed, started, stopped, flashed or transmitted; the tools of the radios\n"
         "open each free one for a moment. A radio that a station uses cannot be opened: the tools\n"
         "then find none, or ask for permissions, and nothing is wrong.\n",
@@ -346,6 +353,8 @@ def report(
     for p in probes:
         code, text = runner(p.argv, p.timeout)
         note = "" if code == 0 else ("missing" if code == 127 else f"exit {_exit_code(code)}")
+        if code not in (0, 127) and p.argv[0] in RADIO_TOOLS and NO_RADIO_RE.search(text):
+            note = "none found"
         if note:
             summary.append(f"- {p.title}: {note}")
         out.append(_section(p.title, redact(_tail(text, p.grep)), note))

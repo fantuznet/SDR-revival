@@ -286,6 +286,8 @@ def make_extension(args, config, manager):
                     body = await request.json()
                 except ValueError:
                     body = {}
+                if not isinstance(body or {}, dict):
+                    raise HTTPException(400, "body must be a JSON object")
                 now = time.time()
                 if now - self.last < RESTART_MIN_S:
                     raise HTTPException(429, "a restart was asked a moment ago")

@@ -7,6 +7,7 @@ behind it took that as "next frequency" and kept the radio.
 import json
 import os
 import shutil
+import signal
 import subprocess
 import sys
 import time
@@ -17,7 +18,7 @@ from helpers import py, wait_for
 from sdrbox.leases import LeaseManager
 from sdrbox.supervisor import Supervisor
 
-from sdrbox import wintree
+from sdrbox import oscompat, wintree
 
 windows = pytest.mark.skipif(os.name != "nt", reason="job objects are Windows'")
 
@@ -179,3 +180,25 @@ def test_the_wait_ends_early_and_what_stays_is_killed():
     assert time.monotonic() - began < 2
     wintree.end([quick, stuck], grace=0.2)
     assert stuck.killed and time.monotonic() - began < 3
+
+
+def test_the_dashboard_ends_with_0_after_ctrl_break(monkeypatch):
+    """Its web server raises the signal again when everything is closed. That ended
+    Python with 3, which `sdrbox serve` in a script takes for a crash."""
+    import uvicorn
+    import uvicorn.server
+
+    brk = getattr(signal, "SIGBREAK", None) or signal.SIGUSR1
+    monkeypatch.setattr(oscompat, "WINDOWS", True)
+    monkeypatch.setattr(signal, "SIGBREAK", brk, raising=False)
+    monkeypatch.setattr(uvicorn.server, "HANDLED_SIGNALS", (brk,))
+    before = signal.getsignal(brk)
+    try:
+        oscompat.end_well_on_break()
+        server = uvicorn.Server(uvicorn.Config(None))
+        with pytest.raises(SystemExit) as end, server.capture_signals():
+            signal.raise_signal(brk)
+            assert server.should_exit  # it still closes first
+        assert end.value.code == 0
+    finally:
+        signal.signal(brk, before)

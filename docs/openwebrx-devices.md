@@ -239,10 +239,13 @@ Use the [offline log comparison](airspy-report.md) to count Airspy
 timeouts near USB events and after recorded profile changes. Keep the
 original logs on the host.
 
-To distinguish a bridge restart from an Airspy stream timeout
-([#115](https://github.com/fantuznet/SDR-revival/issues/115)), use the same
-receiver, USB port, gain and sample rate for each baseline. Record the driver,
-firmware and container versions. Use one receiver owner at a time.
+Six seconds without a picture at a change of band, with `readStream timeout` in the
+log, come from a change of the sample rate: see
+[An Airspy that stops for 6 seconds between bands](#an-airspy-that-stops-for-6-seconds-between-bands).
+
+To tell other gaps from a restart by the bridge, use the same receiver, USB port,
+gain and sample rate for each baseline. Record the driver, firmware and container
+versions. Use one receiver owner at a time.
 
 1. Listen for an hour on one OpenWebRX+ profile at 2.5 MS/s.
 2. Repeat for an hour while switching profiles at recorded times. Log each
@@ -419,7 +422,8 @@ cover 87.5-108 MHz (in Brazil `fm-ext` adds the part from 76 MHz), and
 
 On a bladeRF and a HackRF, sdrbox tunes beside the frequency a band opens on.
 These radios add a constant (a DC offset) at their centre, which hides weak
-signals there.
+signals there. Below 8 MS/s a HackRF also shows strong stations from beside the band
+([why, and what helps](troubleshooting.md#the-same-station-twice-on-a-hackrf)).
 Where the band is narrow enough, the centre sits outside it, else 250 kHz away.
 `ism433` samples at 4 MS/s for this. `adsb` needs 2.4 MHz around 1090 MHz, so it
 samples at 10 MS/s on a bladeRF and 8 MS/s on a HackRF. That costs processor

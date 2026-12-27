@@ -41,6 +41,7 @@ from .leases import DeviceBusy
 from .paths import native
 from .tetra import region_notes
 
+LIVE = ("running", "starting")  # states of a job that goes on
 FRESH_S = 10.0  # the list is read again after this, or when a new call was kept
 SHOWN = 200
 MAX_ABOUT = 16_384
@@ -280,7 +281,12 @@ class Calls(Extension):
             autostart=False,
             extra={"command": NAME, "channels": channels},
         )
-        self.latest.pop(st.name, None)
+        # The same channels again: the job that runs goes on, and what it said still holds.
+        goes_on = self.manager.quick.get(st.name) == st and any(
+            r["station"] == st.name and r["state"] in LIVE for r in self.running()
+        )
+        if not goes_on:
+            self.latest.pop(st.name, None)
         return self.manager.start_quick(st).summary()
 
     def test_mode(self, body: dict) -> dict:
@@ -381,7 +387,7 @@ class Calls(Extension):
             return out
 
     def status(self) -> dict | None:
-        live = [r["station"] for r in self.running() if r["state"] in ("running", "starting")]
+        live = [r["station"] for r in self.running() if r["state"] in LIVE]
         return {"recording": live} if live else None
 
 

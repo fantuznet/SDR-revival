@@ -1,8 +1,13 @@
+import argparse
 import io
 import os
+import subprocess
+import sys
 
+import pytest
 from sdrbox.cli import main
 
+from sdrbox import cli
 from sdrbox import config as cfg
 
 
@@ -68,3 +73,54 @@ def test_the_clock_command_starts_with_and_without_a_stations_file(
     assert run("--config", str(example_config_path), "clock", "--cached")[0] == 0
     assert run("clock", "--cached", "--config", str(example_config_path))[0] == 0
     assert seen == [str(cfg.DEFAULT_PATH), str(example_config_path), str(example_config_path)]
+
+
+def test_every_command_names_its_module():
+    """extensions.COMMANDS says which module `sdrbox netwatch` loads: a command that is
+    missing there, or stands at the wrong module, would load all of them or fail."""
+    from sdrbox import extensions
+
+    found = {}
+    for module in extensions.modules():
+        sub = argparse.ArgumentParser().add_subparsers()
+        getattr(module, "add_commands", lambda _sub: None)(sub)
+        found.update(dict.fromkeys(sub.choices, module.__name__))
+    assert found == extensions.COMMANDS
+
+
+def test_a_command_loads_only_what_it_needs():
+    """All of them took 5.7 s at each command on a Windows PC."""
+    code = (
+        "import sys; from sdrbox import cli; "
+        "cli.parse(['--config', 'x.yaml', 'netwatch', 'show']); "
+        "print(*(m for m in sys.modules if m.startswith('sdrbox.')))"
+    )
+    env = {**os.environ, "PYTHONPATH": os.pathsep.join(sys.path)}
+    r = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, env=env)
+    loaded = r.stdout.split()
+    assert "sdrbox.netwatch" in loaded and "sdrbox.openwebrx" not in loaded, r.stderr
+    assert len(loaded) < 60
+
+
+@pytest.mark.parametrize(
+    "argv, needed",
+    [
+        (["--config", "netwatch", "status"], []),
+        (["--simulate=demo", "tune", "apply", "x"], ["sdrbox.tune"]),
+        (["serve", "--port", "1"], None),
+        (["--conf", "x.yaml", "tune"], None),  # argparse takes a shortened option too
+        (["--help"], None),
+        (["nonsense"], None),
+        ([], None),
+    ],
+)
+def test_which_modules_a_command_line_needs(argv, needed):
+    assert cli.needed(argv) == needed
+
+
+def test_a_mistake_still_names_all_commands(capsys):
+    with pytest.raises(SystemExit) as end:
+        cli.main(["tune", "check", "--no-such-option"])
+    told = capsys.readouterr().err
+    assert end.value.code == 2
+    assert "netwatch" in told and "openwebrx" in told and "--no-such-option" in told

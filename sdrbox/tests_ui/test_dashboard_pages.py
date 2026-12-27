@@ -112,6 +112,26 @@ def test_spectrum_placeholder_gain_folds_and_survey_direction(page):
     expect(hack.locator(".sv-type")).to_have_attribute("title", re.compile("Yagi", re.I))
 
 
+def test_the_hackrf_card_checks_its_amplifier(page, server):
+    log_in(page)
+    api(server, "/api/devices/hackrf/free", "POST")  # OpenWebRX+ holds it in the demo
+    go(page, "spectrum")
+    show(page, "#gn-radios")
+    card = page.locator("#gn-radios > details", has=page.locator("summary b", has_text="hackrf"))
+    card.evaluate("el => (el.open = true)")
+    button = card.locator("[data-ampcheck]")
+    expect(button).to_be_visible(timeout=15000)
+    expect(page.locator("[data-ampcheck]")).to_have_count(1)  # no other radio has one
+    button.click()
+    expect(page.locator("#gn-err")).to_be_empty()
+    said = card.locator("[data-amp]")
+    expect(said).to_contain_text("The receive amplifier works", timeout=30000)
+    expect(said).to_contain_text("Checked")
+    page.reload()  # the box keeps it
+    show(page, "#gn-radios")
+    expect(page.locator("#gn-radios [data-amp]", has_text="works")).to_be_attached(timeout=15000)
+
+
 def test_map_has_live_state_and_log_out(page, server):
     log_in(page)
     page.goto(server["url"] + "/map")

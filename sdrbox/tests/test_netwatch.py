@@ -516,6 +516,162 @@ def test_a_busy_hour_is_read_whole(box, monkeypatch):
     assert len(calls) == 6  # for each system: the hour that runs, and one that just ended
 
 
+def _from(store, name, *found, at=None, source="its log"):
+    """Results of a paired box, as the main box keeps them: (time, station, data)."""
+    rows = [
+        {"time": t, "station": st, "kind": "other", "ident": None, "label": None, "data": data}
+        for t, st, data in found
+    ]
+    after = store.box_cursor(name)[1] + len(rows)
+    store.add_from_box(name, rows, source, after, at or max(r["time"] for r in rows))
+
+
+def _carrier(hz, main=MAIN, **more):
+    return {**netdemo.CARRIERS[0 if hz == main else 1], "frequency_hz": hz, "level_db": 9.0, **more}
+
+
+def _two_boxes(box):
+    """This box hears a cell and one of its carriers, the attic the cell and another carrier."""
+    store, now = box.manager.message_store, box.now[0]
+    own = _line("tetra", 420.4e6, carriers=[_carrier(MAIN), _carrier(420_512_500)])
+    theirs = _line("tetra", 420.4e6, carriers=[_carrier(MAIN), _carrier(420_787_500)])
+    store.add("netwatch@nesdr", own, now - 60)
+    _from(store, "attic", (now - 30, "netwatch@airspy", theirs))
+    return store, now
+
+
+def _hears(got):
+    """Heard channels in MHz, and which radios hear each."""
+    return {
+        c["frequency_hz"] / 1e6: [r["device"] for r in c["radios"]]
+        for n in got["networks"]
+        for c in n["channels"]
+        if c["state"] == "heard"
+    }
+
+
+def test_what_a_paired_box_heard_is_shown_when_asked_for(box):
+    _two_boxes(box)
+    get = lambda **ask: box.get("/api/netwatch", params=ask)  # noqa: E731
+    own = get().json()
+    assert _hears(own) == {420.1125: ["nesdr"], 420.5125: ["nesdr"]}
+    assert own["boxes"] == ["attic"] and own["box"] is None
+    theirs = get(box="attic").json()
+    assert _hears(theirs) == {420.1125: ["attic airspy"], 420.7875: ["attic airspy"]}
+    assert [x["device"] for x in theirs["looks"]] == ["attic airspy"]
+    both = get(box="*").json()
+    assert [n["id"] for n in both["networks"]] == ["901-9999"]  # one network, once
+    heard = _hears(both)
+    assert sorted(heard) == [420.1125, 420.5125, 420.7875]
+    assert sorted(heard[420.1125]) == ["attic airspy", "nesdr"]
+    # A station of the attic's own is not one of ours with the same name.
+    assert "nesdr" not in {d for radios in _hears(theirs).values() for d in radios}
+    r = get(box="cellar")
+    assert r.status_code == 404 and "cellar" in r.json()["detail"]
+
+
+def test_the_plan_is_made_from_what_this_box_heard(box):
+    _two_boxes(box)
+    named = lambda: {  # noqa: E731
+        label
+        for r in box.post("/api/netwatch/plan", json={"radios": ["nesdr"]}).json()["radios"]
+        for x in r["looks"]
+        for label in x["labels"]
+    }
+    before = named()
+    assert before and not any("420.7875" in label for label in before)
+    box.get("/api/netwatch", params={"box": "*"})
+    assert named() == before
+    # The running watch is ours too, whichever box the networks below are of.
+    box.post("/api/netwatch/start", json={"radios": ["nesdr"]})
+    listen(box)
+    watch = box.get("/api/netwatch", params={"box": "attic"}).json()["watch"]
+    assert watch["radios"][0]["latest"]["time"] > 0
+
+
+def test_an_hour_of_another_box_counts_as_read_when_its_log_is_past_it(box):
+    """After an absence its messages arrive in pieces, the oldest first."""
+    store, now = box.manager.message_store, 1_800_000_000.0 + 1800
+    box.now[0] = now
+    line = lambda hz: _line("tetra", 420.4e6, carriers=[_carrier(hz, main=hz)])  # noqa: E731
+    get = lambda: _hears(box.get("/api/netwatch", params={"box": "attic"}).json())  # noqa: E731
+    early = now - 3 * 3600
+    _from(store, "attic", (early, "netwatch@airspy", line(420_112_500)))
+    assert sorted(get()) == [420.1125]
+    _from(store, "attic", (early + 60, "netwatch@airspy", line(420_512_500)))
+    assert sorted(get()) == [420.1125, 420.5125]  # the same hour, not kept half read
+    _from(store, "attic", (now - 10, "netwatch@airspy", line(420_787_500)))
+    assert len(get()) == 3
+    calls, search = [], store.search
+    store.search = lambda **k: calls.append(k) or search(**k)
+    assert len(get()) == 3 and len(calls) <= 3 * 7  # the running half hour, for each system
+    # A new database there begins again, a week back.
+    _from(store, "attic", (early + 90, "netwatch@airspy", line(421_012_500)), at=now, source="new")
+    assert len(get()) == 4
+
+
+def test_an_hour_is_read_once_for_all_systems(box):
+    """Three readers, one per system, and the same results: most of the time goes into reading."""
+    store, now = box.manager.message_store, 1_800_000_000.0
+    box.now[0] = now
+    line = _line("tetra", 420.4e6, carriers=[_carrier(MAIN)])
+    dmr = _line("dmr", 438.8e6)
+    for h in range(1, 20):
+        store.add("netwatch@nesdr", line, now - h * 3600 + 60)
+        store.add("netwatch@nesdr", dmr, now - h * 3600 + 90)
+        _from(store, "attic", (now - (20 - h) * 3600 + 60, "netwatch@airspy", line))
+    _from(store, "attic", (now, "netwatch@airspy", line))
+    calls, search = [], store.search
+    store.search = lambda **k: calls.append((k["since"], k["until"], k.get("box"))) or search(**k)
+    got = box.get("/api/netwatch", params={"box": "*"}).json()
+    assert got["scans"] == 19 * 2 + 20
+    whole = [c for c in calls if c[1] - c[0] == 3600]
+    assert len(whole) == len(set(whole)) >= 2 * 18
+    assert _hears(got)[420.1125] and {x["system"] for x in got["looks"]} == {"tetra", "dmr"}
+    # What one reader handed to the others is what they would have read themselves.
+    alone = tetra.new_reader().raw(store, 24, now)
+    assert alone["rows"] == tetra.reader(box.manager).raw(store, 24, now)["rows"]
+
+
+def test_results_that_came_without_their_details_are_counted(box):
+    store, now = _two_boxes(box)
+    bare = {"left_out": "10002 bytes, too long to hand over"}
+    rows = [(now - 20 + k, "netwatch@airspy", bare) for k in range(3)]
+    _from(store, "attic", *rows, (now - 5, "wifi", bare))  # the last one is of something else
+    ask = lambda **k: box.get("/api/netwatch", params=k).json()["without_details"]  # noqa: E731
+    assert ask() == 0 and ask(box="attic") == 3 and ask(box="*") == 3
+
+
+def test_a_box_that_sends_nonsense_does_not_break_the_view(box):
+    store, now = _two_boxes(box)
+    odd = _carrier(MAIN, network=["901"], neighbours=[{"main_carrier_hz": "x", "load": {}}])
+    _from(store, "attic", (now - 9, "netwatch@airspy", _line("tetra", 420.4e6, carriers=[odd])))
+    r = box.get("/api/netwatch", params={"box": "*"})
+    assert r.status_code == 502 and "attic" in r.json()["detail"]
+    assert box.get("/api/netwatch").status_code == 200
+
+
+def test_commands_for_paired_boxes(box, example_config_path, tmp_path):
+    def show(*argv):
+        out = io.StringIO()
+        db = ["--db", str(tmp_path / "messages.db")]
+        argv = ["--config", str(example_config_path), "netwatch", *argv, *db]
+        return cli.main(argv, out=out), out.getvalue()
+
+    _two_boxes(box)
+    code, text = show("show")
+    assert code == 0 and "attic" not in text and "420.78750" not in text
+    code, text = show("show", "--box", "attic")
+    assert code == 0 and "attic airspy 9 dB" in text and "nesdr" not in text
+    code, text = show("show", "--all-boxes")
+    row = next(line for line in text.splitlines() if "420.11250" in line)
+    assert code == 0 and "attic airspy 9 dB" in row and "nesdr 9 dB" in row
+    code, text = show("summary", "--all-boxes")
+    assert code == 0 and "attic" not in text  # counts only
+    code, text = show("show", "--box", "cellar")
+    assert code == 2 and "cellar" in text
+
+
 def test_commands(box, example_config_path, tmp_path, monkeypatch):
     def run(*argv):
         out = io.StringIO()

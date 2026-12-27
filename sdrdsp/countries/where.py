@@ -25,6 +25,8 @@ STATE_REACH_KM = 50.0  # a small island or a pier outside every outline goes wit
 KM_PER_DEG = 111.195
 DIVIDED = frozenset({"CA"})  # every place there lies in a part with its own prefix
 DIVIDED_KM = 50.0  # and one outside all outlines belongs to the nearest, up to this far
+# Out at sea, and the few pieces of land that the outlines give to no country.
+NOWHERE = "at sea, or on land without a country in the box's map"
 SAME = {"CQ": "GG"}  # Sark has an outline of its own, and the rules of Guernsey
 
 Ring = tuple[tuple[float, float, float, float], tuple[tuple[float, float], ...]]
@@ -40,7 +42,7 @@ class Border:
 
 @dataclass(frozen=True)
 class Where:
-    code: str | None  # the country the position is in; None at sea
+    code: str | None  # the country the position is in; None at sea and on land of no country
     name: str
     area: str | None  # a part with its own prefix: GB-SCT, FR-20R, US-HI
     also: tuple[str, ...]  # other countries too near to tell apart
@@ -238,7 +240,7 @@ def locate(lat: float, lon: float) -> Where:
     area = _part(code, lon, lat)
     return Where(
         code=code,
-        name=names.get(code, code) if code else "at sea",
+        name=names.get(code, code) if code else NOWHERE,
         area=area,
         also=also,
         borders=tuple(

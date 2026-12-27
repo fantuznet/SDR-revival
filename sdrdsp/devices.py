@@ -96,6 +96,21 @@ DEVICES = {
 }
 
 
+# These two mix straight down to zero, and their own constant (DC offset) lies on the
+# frequency they are tuned to, 25 to 46 dB over the noise of a narrow channel.
+CONSTANT_IN_THE_MIDDLE = ("hackrf", "bladerf")
+BESIDE_HZ = 200e3  # between a channel and the tuned frequency, where there is room
+
+
+def beside(kind: str, freq: float, rate: float, width: float) -> float:
+    """Where to tune for one channel of `width` around `freq`: beside it, when the radio's own
+    constant would lie in it, and the channel then still fits the flat part of the stream."""
+    if kind not in CONSTANT_IN_THE_MIDDLE:
+        return freq
+    away = min(max(BESIDE_HZ, width), 0.4 * rate - width / 2)
+    return freq + away if away >= width / 2 + 10e3 else freq
+
+
 # What each driver accepts as a sample rate, which is not the same as what it
 # does well (`rates`). Outside these the driver refuses the rate, and two of
 # them do it silently: libairspy keeps its previous rate (10 MS/s on an R2)

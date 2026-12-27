@@ -16,3 +16,4 @@ adsb/data/
 _site/
 sdrbox-mutants/
 .hypothesis/
+sdrbox-doctor-*.md

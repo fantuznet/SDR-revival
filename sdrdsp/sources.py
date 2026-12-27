@@ -9,9 +9,9 @@ hardware.
 import time
 from dataclasses import dataclass
 
-from gnuradio import blocks, gr
+from gnuradio import blocks, filter, gr
 
-from . import sigmf_io, streamloss
+from . import hackrf, sigmf_io, streamloss
 from .chains import widen
 from .devices import DeviceSpec
 
@@ -125,6 +125,27 @@ class _SigmfFileSource(gr.hier_block2):
         self.connect(last, self)
 
 
+class _Halved(gr.hier_block2):
+    """A radio that runs at `times` the wanted `rate`, with a filter in front of every halving
+    that keeps out what would fold in (hackrf.py)."""
+
+    def __init__(self, src, rate: float, times: int):
+        gr.hier_block2.__init__(
+            self,
+            "halved_source",
+            gr.io_signature(0, 0, 0),
+            gr.io_signature(1, 1, gr.sizeof_gr_complex),
+        )
+        last = src
+        while times > 1:
+            times //= 2
+            half = filter.fir_filter_ccf(2, hackrf.half_taps())
+            widen(half, rate * times)
+            self.connect(last, half)
+            last = half
+        self.connect(last, self)
+
+
 def open_source(
     spec: DeviceSpec,
     freq=None,
@@ -136,6 +157,7 @@ def open_source(
     ppm=0.0,
     antenna=None,
     bandwidth=0.0,
+    used=None,
     repeat=False,
     throttle=False,
     check_recording=False,
@@ -144,6 +166,9 @@ def open_source(
 
     upconverter: LO of an upconverter in front of the radio (SpyVerter: 120M).
                  The radio is tuned to freq + upconverter.
+    bandwidth: the radio's own filter, Hz; without it the driver's choice, or on a HackRF
+                 the one that fits `used`, the Hz around freq that the caller looks at
+                 (the whole band when it does not say).
     """
     if spec.kind == "file":
         expected = (freq, rate) if check_recording else None
@@ -167,12 +192,16 @@ def open_source(
 
     check_tuning(spec.kind, tuned, rate, merged)
 
+    times = 1  # how much faster than `rate` the radio itself runs
+    if spec.kind == "hackrf" and not bandwidth:
+        times, bandwidth = hackrf.plan(rate, used)
+
     src = soapy.source(spec.soapy_args(), "fc32", 1, "", "", [""], [""])
-    widen(src, rate)
+    widen(src, rate * times)
     for key, value in merged.items():
         src.write_setting(key, str(value))
     bypass_unused_xb200(src, spec.kind, tuned, merged)
-    src.set_sample_rate(0, rate)
+    src.set_sample_rate(0, rate * times)
     if bandwidth:
         src.set_bandwidth(0, bandwidth)
     if antenna:
@@ -202,4 +231,7 @@ def open_source(
     desc = f"{dev.label} at {tuned / 1e6:.4f} MHz, {rate / 1e6:g} MS/s, gain {level}"
     if upconverter:
         desc += f" (upconverter {upconverter / 1e6:g} MHz)"
-    return SourceInfo(src, rate, freq, desc, soapy=src)
+    if spec.kind == "hackrf" and bandwidth:  # what folds in depends on these two
+        faster = f"the radio at {rate * times / 1e6:g} MS/s, " if times > 1 else ""
+        desc += f" ({faster}filter {bandwidth / 1e6:g} MHz)"
+    return SourceInfo(_Halved(src, rate, times) if times > 1 else src, rate, freq, desc, soapy=src)

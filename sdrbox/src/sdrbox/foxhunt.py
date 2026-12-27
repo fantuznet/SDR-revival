@@ -760,8 +760,10 @@ def make_extension(args, config, manager):
             @app.post("/api/fox/forget")
             def fox_forget(body: dict = Body(...)):  # noqa: B008
                 idx = body.get("index")
+                if idx is not None and type(idx) is not int:
+                    raise HTTPException(400, "index: the number of a reading")
                 hunt = str(body.get("hunt") or "")
-                n = guard(hunts.forget, hunt, None if idx is None else int(idx))
+                n = guard(hunts.forget, hunt, idx)
                 return {"forgotten": n, **guard(self.view, None if idx is None else hunt)}
 
             @app.get("/api/fox/export")

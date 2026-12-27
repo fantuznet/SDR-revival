@@ -267,6 +267,8 @@ def test_meter_rose_and_button_on_one_screen(page, server, size):
     log_in(page)
     page.goto(server["url"] + "/point")
     expect(page.locator("#act")).to_be_visible()
+    # It comes with an answer of the box, and may start a second row in the header.
+    expect(page.locator("#logout")).to_be_visible()
     page.evaluate(
         "() => scrollTo(0, document.querySelector('#act').getBoundingClientRect().bottom + scrollY - innerHeight + 4)"
     )
@@ -274,10 +276,12 @@ def test_meter_rose_and_button_on_one_screen(page, server, size):
     for part in ("#m-level", "#m-scale", "#d-bearing", "#dial", "#act"):
         box = page.locator(part).bounding_box()
         assert box["y"] >= 0 and box["y"] + box["height"] <= size[1], (part, box)
-    if size[1] > 800:  # a tall phone shows them without scrolling
-        assert page.evaluate(
-            "() => scrollTo(0, 0) || document.querySelector('#act').getBoundingClientRect().bottom <= innerHeight"
+    if size[1] > 800:  # a tall phone shows them without scrolling, on a box with real radios
+        page.evaluate(
+            "() => { document.querySelector('#demo-tag').hidden = true; scrollTo(0, 0); }"
         )
+        box = page.locator("#act").bounding_box()
+        assert box["y"] + box["height"] <= size[1], box
     # Nothing covers the rose or the reading over it.
     assert (
         page.evaluate(

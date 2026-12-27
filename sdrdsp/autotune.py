@@ -6,7 +6,8 @@
 
 One open radio walks a *ladder* of gain settings, from
 least to most gain (sdrbox passes each radio's real stages with
---candidates; without it the overall gain goes up in 3 dB steps). At every
+--candidates; without it the overall gain goes up in 3 dB steps, an Airspy's
+linearity preset step by step, a HackRF's stages with its amplifier off). At every
 step a short capture gives:
 
     floor_dbfs_hz   estimated noise density for comparison with a live row
@@ -23,7 +24,8 @@ step a short capture gives:
     compressed strong signals growing much less than the gain
 
 The steps between which an overload starts are measured CONFIRM more times. A
-signal that changes by itself, like FM broadcast, looks the same in one capture.
+signal that changes by itself, like FM broadcast, looks the same in one capture,
+and with two more captures music still passed for overload in 7 of 56 made-up FM bands.
 
 The choice, explained (docs/gain.md):
 
@@ -65,22 +67,31 @@ import time
 
 import numpy as np
 
-from . import gainenv, streamloss
+from . import gainenv, hackrf, streamloss
 from .spectrum import MAX_BINS, MIN_BINS, confirm_rate, enbw_bins, levels
 
 NFFT = 1024
 EDGE = 0.1
 CLIP = 0.99
-SETTLE_S = 0.06  # after a gain change: PLL/AGC registers and USB buffers flush
+SETTLE_S = 0.03  # after a change: the radio's registers and its PLL
 STRONG_DB = 15.0  # a bin this far over the floor is a strong, steady signal
 SIGNAL_DB = 10.0
 SHARE_DB = 0.46  # own noise = a tenth of the floor costs this much sensitivity
 OWN_DB = 10.0  # the same tenth, where the own noise is measured by itself
 OUTRUN_DB = 3.0  # a floor that grows this much more than the signals is overload
-CONFIRM = 2  # more captures of two steps before an overload between them counts
+CONFIRM = 5  # more captures of two steps before an overload between them counts
 
 
 # -- measuring ----------------------------------------------------------------
+
+
+def full_scale(x: np.ndarray) -> dict:
+    """How close these samples come to full scale, and the share that reaches it."""
+    top = float(np.max(np.abs(x))) if len(x) else 0.0
+    clip = (
+        float(np.mean((np.abs(x.real) >= CLIP) | (np.abs(x.imag) >= CLIP)) * 100) if len(x) else 0.0
+    )
+    return {"top_dbfs": 20 * math.log10(top) if top > 0 else -200.0, "clip_pct": clip}
 
 
 def measure(x: np.ndarray, rate: float | None = None, *, bins: int = NFFT) -> dict:
@@ -113,15 +124,10 @@ def measure(x: np.ndarray, rate: float | None = None, *, bins: int = NFFT) -> di
         enbw = enbw_bins(win)
         coherent = 10 * np.log10(average[keep] * enbw + 1e-20)
         reading = levels(coherent, rate, nfft, enbw, blocks)
-    top = float(np.max(np.abs(x))) if len(x) else 0.0
-    clip = (
-        float(np.mean((np.abs(x.real) >= CLIP) | (np.abs(x.imag) >= CLIP)) * 100) if len(x) else 0.0
-    )
     return {
         **reading,
         "floor_db": floor,
-        "top_dbfs": 20 * math.log10(top) if top > 0 else -200.0,
-        "clip_pct": clip,
+        **full_scale(x),
         "psd": np.where(keep, db, np.nan),
         "power": np.where(keep, average, np.nan),
     }
@@ -285,8 +291,35 @@ def decide(steps: list[dict], headroom_db: float = 3.0, knee_db: float = 4.0, to
 # -- radios ----------------------------------------------------------------------
 
 
+class Converter:
+    """A SoapySDR device that remembers how full its converter was. Once a filter has brought
+    the samples down (hackrf.py), a clipped one no longer looks like it."""
+
+    def __init__(self, dev):
+        self.dev = dev
+        self.seen: list[tuple[int, dict]] | None = None  # None: not asked for
+
+    def readStream(self, stream, buffs, n, timeoutUs=100_000):
+        sr = self.dev.readStream(stream, buffs, n, timeoutUs=timeoutUs)
+        if self.seen is not None and sr.ret > 0:
+            self.seen.append((sr.ret, full_scale(buffs[0][: sr.ret])))
+        return sr
+
+    def full_scale(self) -> dict:
+        n = sum(k for k, _ in self.seen or ())
+        if not n:
+            return {}
+        return {
+            "top_dbfs": max(one["top_dbfs"] for _, one in self.seen),
+            "clip_pct": sum(k * one["clip_pct"] for k, one in self.seen) / n,
+        }
+
+
 class SoapyCapture:
-    """One radio opened once; gain changes between short captures."""
+    """One radio opened once; gain changes between short captures.
+
+    A HackRF runs with the filter and the rate that keep other stations out (hackrf.py), as
+    in the tools that the gain is for."""
 
     def __init__(self, spec_text: str, freq: float, rate: float, settings: dict, soapy=None):
         if soapy is None:
@@ -303,8 +336,13 @@ class SoapyCapture:
         for k, v in settings.items():
             self.dev.writeSetting(k, str(v))
         bypass_unused_xb200(self.dev, spec.kind, freq, settings)
-        self.dev.setSampleRate(self.rx, 0, rate)
-        confirm_rate(self.dev, self.rx, rate)
+        times, width = hackrf.plan(rate) if spec.kind == "hackrf" else (1, 0.0)
+        self.dev.setSampleRate(self.rx, 0, rate * times)
+        confirm_rate(self.dev, self.rx, rate * times)
+        if width:
+            self.dev.setBandwidth(self.rx, 0, width)
+        self.converter = Converter(self.dev) if times > 1 else None
+        self.reader = hackrf.reader(self.converter or self.dev, times)
         self.rate = rate
         self.tune(freq)
         if self.dev.hasGainMode(self.rx, 0):
@@ -313,6 +351,11 @@ class SoapyCapture:
         self.stream = self.dev.setupStream(self.rx, soapy.SOAPY_SDR_CF32)
         self.mtu = int(self.dev.getStreamMTU(self.stream))
         self.dev.activateStream(self.stream)
+        # Wait for samples before anything is changed. With a gain set right after the start, a
+        # HackRF goes deaf in 1 of 10 to 50 starts, and the next program on it starts deaf too.
+        self.dev.readStream(
+            self.stream, [np.empty(self.mtu, np.complex64)], self.mtu, timeoutUs=500_000
+        )
         self.loss = streamloss.Loss()  # in the captures that are measured
 
     def tune(self, freq: float) -> None:
@@ -327,22 +370,31 @@ class SoapyCapture:
                 self.dev.setGain(self.rx, 0, real, float(value))
 
     def grab(self, seconds: float) -> np.ndarray:
+        """Samples taken after the last change of gain or frequency, and none from before it."""
         buf = np.empty(self.mtu, np.complex64)
-        self._read(int(self.rate * SETTLE_S), buf, keep=False)
-        return self._read(int(self.rate * seconds), buf, keep=True)
+        # A driver hands out whole transfers, 55 ms of a HackRF at 2.4 MS/s, and those that came
+        # in since the last capture wait in front of them. So the clock counts, not the samples.
+        fresh = time.monotonic() + SETTLE_S + self.mtu / self.rate
+        while time.monotonic() < fresh:
+            self.reader.readStream(self.stream, [buf], self.mtu, timeoutUs=500_000)
+        if self.converter:
+            self.converter.seen = []
+        return self._read(int(self.rate * seconds), buf)
 
-    def _read(self, n: int, buf, keep: bool) -> np.ndarray:
+    def full_scale(self) -> dict:
+        """The last capture as the converter saw it; empty when that is what grab() gave."""
+        return self.converter.full_scale() if self.converter else {}
+
+    def _read(self, n: int, buf) -> np.ndarray:
         out, have, deadline = [], 0, time.monotonic() + 3 + n / self.rate
         while have < n and time.monotonic() < deadline:
-            sr = self.dev.readStream(self.stream, [buf], min(self.mtu, n - have), timeoutUs=500_000)
+            want = min(self.mtu, n - have)
+            sr = self.reader.readStream(self.stream, [buf], want, timeoutUs=500_000)
             if sr.ret > 0:
-                if keep:
-                    out.append(buf[: sr.ret].copy())
+                out.append(buf[: sr.ret].copy())
                 have += sr.ret
-            if keep and streamloss.told(sr):
+            if streamloss.told(sr):
                 self.loss.overflow(time.monotonic())
-        if not keep:
-            return np.zeros(0, np.complex64)
         if not out:
             raise RuntimeError("the radio sends no samples")
         return np.concatenate(out)
@@ -412,6 +464,19 @@ def default_ladder(kind: str) -> list[dict]:
         stages = [(n, gainenv.airspy_stages(n)) for n in range(gainenv.AIRSPY_TOP + 1)]
         return [
             {"elements": s, "total": sum(s.values()), "label": f"linearity {n}"} for n, s in stages
+        ]
+    elif kind == "hackrf":  # its stages one by one: an overall gain from 52 dB on takes the
+        # amplifier too, which overloads first and breaks easily. The same as sdrbox/gainmodel.py.
+        steps = [(lna, 16) for lna in (0, 8, 16, 24, 32)] + [(32, v) for v in range(20, 41, 4)]
+        steps += [(40, v) for v in range(40, 63, 4)] + [(40, 62)]
+        return [
+            {
+                "elements": {"AMP": 0, "LNA": lna, "VGA": vga},
+                "gain_db": lna + vga,
+                "total": lna + vga,
+                "label": f"AMP 0 LNA {lna} VGA {vga}",
+            }
+            for lna, vga in steps
         ]
     else:
         from .devices import DEVICES
@@ -484,7 +549,8 @@ def run(radio, ladder: list[dict], centres: list[float], *, mode: str = "quick",
             samples = radio.grab(dwell)
             if len(samples) < NFFT or not np.isfinite(samples).all() or not samples.any():
                 raise ValueError("gain capture was short, non-finite or silent")
-            parts.append(measure(samples, radio.rate))
+            at_converter = getattr(radio, "full_scale", dict)()
+            parts.append(measure(samples, radio.rate) | at_converter)
         return parts
 
     def step(i: int) -> None:

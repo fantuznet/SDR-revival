@@ -165,5 +165,5 @@ def new_reader() -> Heard:
     return Heard()
 
 
-def reader(manager: Any) -> Heard:
-    return monitors.shared(manager, "dmr", new_reader)
+def reader(manager: Any, box: str | None = None) -> Heard:
+    return monitors.shared(manager, "dmr", new_reader, box)

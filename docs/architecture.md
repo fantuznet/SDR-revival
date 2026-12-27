@@ -118,7 +118,10 @@ flowchart LR
    (`logroom.py`). Messages of paired boxes (`fleetlog.py`) are in
    a second table, `box_messages`, with the name of the box; `box_log` holds how far
    each box's log was read. A query sees them only when it names a `box`, so no
-   feature counts them as this box's reception. API: `/api/messages`, `/stats`,
+   feature counts them as this box's reception. The places of the messages are in tables of
+   their own (`places`, `box_places`), which `places.py` fills from the messages afterwards, in
+   steps, so that storing one costs no more; triggers remove the place of a deleted message, and
+   `placed` holds how far it came. API: `/api/messages`, `/stats`,
    `/export.csv`; CLI: `sdrbox messages`.
 10. **Scheduler** (`scheduler.py`, `satpass.py`). Reads `schedules:` and
     `location:` from stations.yaml. Each entry is either cron-like (`at:

@@ -13,6 +13,29 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 ### Added
 
+- **Search the message log by place.** The Message log panel, `sdrbox messages search --near
+  46.5,7.0 --km 20` and the API find what was sent from around a point, by coordinates, a
+  locator or `box`, over the whole log. A sender on the Map links to the messages from around it.
+  A busy Map, with more than 25,000 decodes in its time window, now reads those in view instead
+  of the newest ones everywhere ([README](sdrbox/README.md#search-by-place),
+  [docs/traffic-map.md](docs/traffic-map.md#a-busy-window), [#479](https://github.com/fantuznet/SDR-revival/issues/479)):
+  - an index of the places is made beside the decoders, also for the messages that are there
+    already. A log of 1,000,000 messages (890 MB) needs about 5 minutes on a server
+    processor and grows by 9 %. Nothing is lost when the box stops in between
+  - in that log, a search within 5 km takes 0.04 s and one within 300 km 0.25 s
+
+  Tried on made-up logs only, not yet on a Raspberry Pi: [#481](https://github.com/fantuznet/SDR-revival/issues/481).
+- **A check for a broken HackRF amplifier.** **Check the amplifier** in **Gain & sensitivity**,
+  or `sdrbox gain amp hackrf`, compares FM stations with the receive amplifier off and on. A
+  good one makes them about 11 dB stronger, a broken one weaker, and the tuner then leaves it
+  off ([#428](https://github.com/fantuznet/SDR-revival/issues/428)). It found the broken one of
+  a real HackRF. A good one was only made up so far.
+- **Networks across radios: also what a paired box heard.** When this box keeps the messages of
+  another one, the panel has a choice of box: this one, another, or all together, with each
+  network and each channel once and the name of the box before its radio. At the command line
+  `sdrbox netwatch show --box attic` or `--all-boxes`. The radios are still planned from what
+  this box heard ([docs/network-watch.md](docs/network-watch.md#what-another-box-heard),
+  [#470](https://github.com/fantuznet/SDR-revival/issues/470)).
 - **Station watch.** A short list of DMR, TETRA and TETRAPOL stations to keep an eye on, on the
   Decoders page and in `sdrbox stationwatch`. For each one it shows whether it is on the air,
   on which level, with how many errors and how busy, and when it was last heard, and it raises
@@ -28,13 +51,11 @@ cut one: [docs/releasing.md](docs/releasing.md).
   [docs/decoder-test.md](docs/decoder-test.md).
 - **`sync-id` experiment.** Names a digital-voice mode from its frame sync pattern — P25, NXDN,
   dPMR, D-STAR, System Fusion (YSF), M17 and DMR — telling apart signals of the same modulation
-  that the signal identifier lumps together. It correlates each mode's public sync word against
-  the demodulated channel and checks that it recurs every frame, anchoring on the strongest match
-  so it works wherever in the frame the recording begins. M17, whose sync is only eight symbols and
-  so can line up with another signal by chance, must also recur at its own 192-symbol frame, so a
-  14 ms TETRA time slot is left unnamed rather than called M17. Reads only the sync word, never
-  voice or data, so it works the same on encrypted traffic. Tried on made-up signals only so far.
-  `sdrdsp invent run sync-id`.
+  that the signal identifier lumps together. It looks for each mode's public sync word and checks
+  that it comes back at the distance the mode's frames have, from 40 ms (M17) to 420 ms (D-STAR).
+  A TETRA channel, whose time slots resemble M17's short word, gets no name. Reads only the sync
+  word, never voice or data, so it works the same on encrypted traffic. Needs 1.5 seconds or more.
+  In this form tried on made-up signals only. `sdrdsp invent run sync-id`.
 - **Digital decoders overview.** A summary panel at the top of the Decoders page: for each network
   system, how many networks are known and channels are heard now, which radios are on them and when
   one was last heard, plus how many watched stations are on the air or gone quiet. It reads the same
@@ -45,6 +66,120 @@ cut one: [docs/releasing.md](docs/releasing.md).
   now that no register names is listed as "place unknown" rather than drawn at a guessed spot, and
   the 380–400 MHz band is never placed or listed. Receive only, from public registers and the
   network watch; it places and classifies, decoding no voice, message or number (`/api/map/digital`).
+
+### Changed
+
+- **Stored results are read three times as fast.** The networks that another box heard in a
+  week take a Windows laptop 5 s at the first look, and 0.1 s after that. TETRA, DMR and TETRAPOL
+  no longer read the same results one after another, and the check for numbers and depths that
+  a browser cannot take no longer costs ten times as much as reading itself
+  ([#470](https://github.com/fantuznet/SDR-revival/issues/470)).
+- **Commands start faster.** `sdrbox netwatch show` or `sdrbox --version` loads what that
+  command needs, no longer the parts of all fifty commands: 0.1 s instead of 0.3 s on a PC
+  with Linux. `sdrdsp` does the same, so a decoder or recording opens its radio sooner.
+
+### Fixed
+
+- **A DMR channel is no longer taken for TETRAPOL.** Two of five stretches of a real DMR control
+  channel were called a TETRAPOL traffic channel by `sdrdsp tetrapol scan` and the decoder test.
+  Such a channel repeats the same 60 ms, and by chance one part of it can look like TETRAPOL. The
+  reader now sees the repetition: none of those five stretches is taken for TETRAPOL any more,
+  and of 440 made-up DMR channels none instead of 6 ([#489](https://github.com/fantuznet/SDR-revival/issues/489)).
+- **Both parts of a satellite pass are decoded when the box restarts in the middle of it.** It
+  went on recording by itself, but only the longer part became a pass. The other one stayed on
+  the disk, and nothing said that it was there
+  ([docs/satellite-pictures.md](docs/satellite-pictures.md#what-happens-after-a-pass),
+  [#488](https://github.com/fantuznet/SDR-revival/issues/488)).
+- **A panel that fills up late no longer pushes away what you read.** On the Decoders page
+  "Networks across radios" grew by up to 2,000 pixels when its answer came. Each panel now keeps
+  the height it had on your last visit until then. On the first visit it still grows. "Clear
+  calls" shows the channels of a new recording also on a box where nothing else happens
+  ([#490](https://github.com/fantuznet/SDR-revival/issues/490)).
+- **A HackRF that receives with its amplifier on is paused during every transmission of the
+  box**, whatever the frequency. The amplifier sits in front of all filters, so the distance of
+  20 MHz that protects other receivers does not protect it
+  ([#431](https://github.com/fantuznet/SDR-revival/issues/431)).
+- `sdrdsp autotune hackrf` no longer switches the receive amplifier on. From 52 dB on, the
+  driver did that by itself, and the tuner chose it on ten of eleven bands of a radio whose
+  amplifier was broken ([#428](https://github.com/fantuznet/SDR-revival/issues/428)).
+- The gain search no longer takes music for overload on a HackRF. In 7 of 56 made-up FM bands it
+  stopped 8 to 16 dB too low; it now measures five more times instead of two.
+- **The gain search measures each step by itself.** A capture still held samples from the step
+  before, which a radio hands out up to 64 ms late. On a real HackRF seven searches for the same
+  FM station chose anything from 24 to 92 dB. With this and the two entries beside it, fourteen
+  of fourteen chose 52 or 56 dB.
+- **The gain search no longer leaves a HackRF deaf.** It set the gain right after it had started
+  the radio. On a real HackRF 1 of 10 to 50 such starts gave no signal at all, and so did the
+  decoder that was started next. The search now waits for the first samples: none of 231 starts
+  was deaf ([#491](https://github.com/fantuznet/SDR-revival/issues/491)).
+- **A HackRF below 8 MS/s no longer shows strong stations that are not there.** Its own filter
+  is nearly as wide as the sample rate, so what is just beside the band folds into it. After the
+  network watch in 0.25.0, the receivers, the recorder, the spectrum, the gadgets, the aircraft
+  decoder, the live experiments and the gain search now set the filter that fits, and read the
+  radio faster where that is not enough. The first line names both ([#444](https://github.com/fantuznet/SDR-revival/issues/444)).
+- **Decodes are no longer lost when another program holds the message log.** `sdrbox` waited
+  5 seconds for its turn to write and then threw the message away. Now it keeps up to 20,000 of
+  them in memory, in their order, stores them as soon as it can, and the health check says so.
+  A replay waits up to a minute and always ends its run. Two programs that write without a pause
+  get their turn sooner: the longest wait measured fell from 5 s to 1 s
+  ([#474](https://github.com/fantuznet/SDR-revival/issues/474)).
+- **A replayed recording no longer loses its last packet.** Dire Wolf leaves as soon as its
+  input ends, also in the middle of a packet. `sdrdsp rx file:... --out fd:N` now ends with a
+  second of silence. Of 120 replays on a busy computer 3 lost the packet before, none now
+  ([#467](https://github.com/fantuznet/SDR-revival/issues/467)).
+- The schedules and the page of one satellite pass no longer name the file with the orbits when
+  it cannot be read. The log does ([#475](https://github.com/fantuznet/SDR-revival/issues/475)).
+- `sdrbox fleet share --new` says that boxes paired before are shut out until they join again,
+  and that `--control` and `--messages` alone keep the code
+  ([#462](https://github.com/fantuznet/SDR-revival/issues/462)).
+- **Odd input no longer breaks a page of the dashboard.** Nine requests out of 273 kinds ended
+  in "Internal Server Error", such as one with a number that is none, or a text that was cut in
+  the middle of an emoji. Now each says in a sentence what is wrong, where many pages showed
+  "[object Object]" before. A test sends such input to every page.
+- **Start over** in the 3D reception map no longer breaks what another page is just drawing.
+- Land colours in the 3D reception map that are chosen before the terrain has arrived no longer
+  stay hidden under the receptions. Seen on a busy computer.
+- `sdrdsp bench` and position recordings no longer name a loss when the computer stood still for
+  a second just as they looked for one
+  ([#480](https://github.com/fantuznet/SDR-revival/issues/480)).
+- `sdrdsp invent run trunk-id` needs a third of a second instead of 12 for 0.8 s recorded at
+  2.5 MS/s, with the same answer ([#458](https://github.com/fantuznet/SDR-revival/issues/458)).
+- A position on the British bases or in the north of Cyprus is no longer called "at sea": the
+  map gives that land to no country, and the message says so. Nothing is sent there, as before.
+- **Windows: the report button on the System page works**, not only `sdrbox doctor` on the
+  command line. The report says which commit a download was built from, and the page no longer
+  offers steps that exist on Linux only. In place of the backup button it says which folder to
+  copy
+  ([#430](https://github.com/fantuznet/SDR-revival/issues/430)).
+- **Windows: a paired box stays paired when the folder moves**, for example with a USB stick
+  that gets another drive letter. `sdrbox fleet join` wrote the place of the key with its drive
+  letter. Boxes paired before need their `key_file` in the stations file changed to
+  `/etc/sdrbox/fleet/NAME.key`, or pairing again
+  ([#430](https://github.com/fantuznet/SDR-revival/issues/430)).
+- **Scheduled recordings no longer miss their first seconds.** The radio needs 5 to 9 s from
+  the start of a station to the first sample, and the scheduler looked every 5 s only. A
+  station that records now starts 8 s before its time, and a run starts and ends on the second
+  ([#430](https://github.com/fantuznet/SDR-revival/issues/430)).
+- **Windows: the first start takes 14 s instead of 22 s** on a laptop (the next ones 7 s). The
+  package brought most of its Python code compiled, but unpacking changes the times of the
+  files, so Python compiled it again. It is compiled by content now, `sdrbox` and `sdrdsp`
+  included ([#430](https://github.com/fantuznet/SDR-revival/issues/430)).
+- **Windows: two things that read like a fault and were none.** The log has no `[ERROR]
+  rtlsdr_get_device_usb_strings(0) failed` any more at each look at a stick that another program
+  uses, and the dashboard ends with exit code 0 after Ctrl-Break, not with 3
+  ([#430](https://github.com/fantuznet/SDR-revival/issues/430)).
+- `sdrbox doctor` calls a HackRF, bladeRF or RTL stick that is not connected "none found" in
+  its summary, no longer "exit 1".
+- **Morse of six more satellites is read.** ORIGAMISAT-2, MARINA, KOSEN-1, KOSTKA, GRBBETA and
+  RS40S send Morse on the channel of their packets or pictures, and the built-in list did not
+  say so. The box recorded a pass of ORIGAMISAT-2 with its name in clear Morse and took it for
+  empty ([docs/amateur-satellites.md](docs/amateur-satellites.md#which-satellites),
+  [#486](https://github.com/fantuznet/SDR-revival/issues/486)).
+- **A recording of one channel is readable on a HackRF and a bladeRF.** `sdrdsp record --channel`
+  tuned the radio to the channel itself, where these two add a constant of their own. Of a
+  strong TETRA cell and a DMR control channel no reader could read anything. The radio is now
+  tuned 200 kHz or more beside the channel, where its sample rate leaves room for that
+  ([gnuradio/README.md](gnuradio/README.md)).
 
 ## [0.25.0] - 2026-12-27
 
@@ -365,6 +500,11 @@ colours. Much of it has not met a real signal yet: the release notes say what.
 
 ### Fixed
 
+- **Map:** an answer that broke off in the middle, on a poor line for example, left all optional
+  layers as they were until the next try. Now it costs its own layer only.
+- **Satellite passes:** "decode again" no longer follows a link that lies in the folder of the
+  passes, and an error that nobody expected in the list of passes goes to the log instead of the
+  page ([docs/security-review.md](docs/security-review.md#code-scanning-alerts)).
 - **An antenna survey that ended during a satellite pass started its old station again on the
   same radio.** That station now waits for the end of the pass. A noise reading, a gain tuning
   or a survey no longer stops a pass or another planned run to have its radio

@@ -49,7 +49,8 @@ STEP_S = 0.005  # a delay this much longer to the end is a loss. SoapyAirspy's b
 CRYSTAL = 200e-6  # no radio's clock is further off
 STAMP_SAMPLES = 2  # the time stamps are exact, but for their rounding
 STAMP_RATE = 1e-6  # and for that of the rate they are made with
-CATCH_UP_S = 1.0  # so long is read on, to see whether the reader was only late
+CATCH_UP_S = 1.0  # so much signal is read on, to see whether the reader was only late
+GIVE_UP_S = 5.0  # and never for longer than this
 
 
 def ms(seconds: float) -> str:
@@ -207,14 +208,26 @@ class Whole:
         return self._up > self._least
 
     def catch_up(self, read, clock=time.monotonic) -> None:
-        """Read on for a moment if the capture ended late, to know which of the two."""
-        until = clock() + CATCH_UP_S
-        while self.late and clock() < until:
+        """Read on for a moment if the capture ended late, to know which of the two.
+
+        The moment is measured in signal, not in time: a computer that stands still
+        for a second right here would use up the time without reading anything. A
+        reader that was held up gets twice as much as it was behind."""
+        began = clock()
+        least = worst = self._up
+        since = self.samples
+        while self.late and clock() - began < GIVE_UP_S:
+            if (self.samples - since) / self.rate >= max(CATCH_UP_S, 2 * worst):
+                break
             sr = read()
             if sr.ret > 0:
                 self.came(sr, clock())
+                least = min(least, self._up)
+                if self._up > worst:
+                    worst, since = self._up, self.samples
             if told(sr) or sr.ret < 0:
                 return  # the delay says no more from here on
+        self._up = min(self._up, least)  # what came later than that was only late
 
     @property
     def lost_s(self) -> float:

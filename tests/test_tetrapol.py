@@ -493,3 +493,20 @@ def test_tetrapol_kit_takes_our_traffic_channel_for_one(tmp_path):
     assert {"event": "scr", "scr": 55} in events
     kinds = [e["frame"]["type"] for e in events if e["event"] == "frame"]
     assert abs(kinds.count("VOICE") - 100) < 3 and abs(kinds.count("DATA") - 100) < 3
+
+
+@pytest.mark.parametrize("seed", [1026, 1079, 3077, 5012])
+def test_a_dmr_channel_at_rest_is_no_tetrapol(seed):
+    """Issue 489: it repeats 60 ms, three frames of TETRAPOL, and one of them fitted by chance."""
+    from sdrdsp.dmr import synth as dmr
+
+    r = np.random.default_rng(seed)
+    x = dmr.baseband(dmr.Channel(slots=("idle", "idle")), 4.0, seed)
+    noise = r.normal(size=len(x)) + 1j * r.normal(size=len(x))
+    spec = np.fft.fft(x + 0.1 / np.sqrt(2) * noise)  # 48 kS/s
+    longer = np.zeros(len(x) * 4 // 3, complex)  # and 64 kS/s
+    half = len(x) // 2
+    longer[:half], longer[-half:] = spec[:half], spec[-half:]
+    heard = receiver._Heard()
+    receiver._piece(np.fft.ifft(longer), heard)
+    assert not heard.kinds

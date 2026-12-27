@@ -751,7 +751,9 @@ class Reception:
             for part in self.parts:
                 part.reset()
             self._caught_up = False
-            self._place = self._site = None
+            # The terrain is asked for again. Until it is here the old one stays: a page
+            # that is just being worked out needs one.
+            self._checked = self._asked = -math.inf
         self._wake.set()
         return {"ok": True}
 

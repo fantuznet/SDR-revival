@@ -10,7 +10,7 @@ from __future__ import annotations
 import logging
 import threading
 from collections import OrderedDict
-from collections.abc import Callable, Iterable, Iterator
+from collections.abc import Callable, Iterable, Iterator, Mapping
 from dataclasses import replace
 from typing import Any
 
@@ -77,7 +77,14 @@ class Heard:
     `add(table, row)` merges a row into a table (False when it is full).
     `timing()` makes an object that compares results of one period with each other:
     note(event, result, station, time) for each, then finish(rows).
+
+    With `box` it reads what a paired box heard, from the messages kept of it
+    (fleetlog.py). Its stations are then called "box/station".
     """
+
+    box: str | None = None
+    _family: Mapping[tuple, Heard] = {}  # the readers of the other systems (`shared`)
+    _source = ""  # the database of that box: a new one there begins again
 
     def __init__(
         self,
@@ -95,12 +102,17 @@ class Heard:
         """Stored results of one period: channels, slices, the newest word of each station."""
         rows: dict[int, dict] = {}
         out = {"scans": 0, "capped": found["total"] > len(found["items"]), "latest": {}, "seen": {}}
+        out["without_details"] = 0
         latest, timing = out["latest"], self._timing() if self._timing else None
         for m in found["items"]:
             d = m["data"]
+            if "left_out" in d and m["station"].partition("@")[0] in ("netwatch", self.name):
+                out["without_details"] += 1  # too long for that box to hand over
             if d.get("event") != "invent" or d.get("name") != self.name:
                 continue
             when, station = m["time"], m["station"]
+            if self.box:
+                station = f"{self.box}/{station}"
             if trouble := d.get("error") or d.get("why"):  # a failed block, or paused while sending
                 latest.setdefault(station, {"time": when, "note": str(trouble)[:200]})
             result = d.get("result")
@@ -138,9 +150,10 @@ class Heard:
     def _join(self, parts: Iterable[dict]) -> dict:
         """Several periods as one, the newest given first."""
         rows: dict[int, dict] = {}
-        out = {"scans": 0, "capped": False, "latest": {}, "seen": {}}
+        out = {"scans": 0, "capped": False, "latest": {}, "seen": {}, "without_details": 0}
         for part in parts:
             out["scans"] += part["scans"]
+            out["without_details"] += part["without_details"]
             out["capped"] |= part["capped"]
             for station, word in part["latest"].items():
                 out["latest"].setdefault(station, word)
@@ -149,17 +162,40 @@ class Heard:
                 out["capped"] |= not self._add(rows, row)
         return {**out, "rows": list(rows.values())}
 
+    def _read(self, store: Any, start: float, end: float) -> dict:
+        whose = {"box": self.box} if self.box else {}
+        return store.search(kind="other", since=start, until=end, limit=MAX_EVENTS, **whose)
+
     def _period(self, store: Any, start: float, end: float) -> dict:
-        found = store.search(kind="other", since=start, until=end, limit=MAX_EVENTS)
-        return self._fold(found)
+        return self._fold(self._read(store, start, end))
 
     def _hour(self, store: Any, start: int) -> dict:
         """A finished clock hour. One too busy for a single read is read in parts."""
-        whole = self._period(store, start, start + HOUR_S)
+        found = self._read(store, start, start + HOUR_S)
+        whole = self._fold(found)
         if not whole["capped"]:
+            self._share(start // HOUR_S, found)
             return whole
         ends = range(start + HOUR_S, start, -PART_S)
         return self._join(self._period(store, end - PART_S, end) for end in ends)
+
+    def _share(self, hour: int, found: dict) -> None:
+        """The same results hold what the other systems were heard to do, and reading them
+        is most of the work: a week of a busy box took half a minute, three times over."""
+        for (_, box), other in list(self._family.items()):
+            if other is self or box != self.box or not other._lock.acquire(blocking=False):
+                continue  # busy: it reads for itself
+            try:
+                if other._source != self._source:
+                    other._begin_again(self._source)
+                if hour not in other._done and not (part := other._fold(found))["capped"]:
+                    other._done[hour] = part
+            finally:
+                other._lock.release()
+
+    def _begin_again(self, source: str) -> None:
+        self._source, self._done = source, {}
+        self._parts.clear()
 
     def _part(self, store: Any, start: int, since: float, now: float) -> dict:
         """A part of an hour that is not over, or that began before `since`."""
@@ -205,9 +241,27 @@ class Heard:
 
     def raw(self, store: Any, hours: float, now: float) -> dict:
         """Channels as merged rows, and the slices every station listened to."""
+        since = now - min(hours, MAX_HOURS) * HOUR_S
         with self._lock:
-            out = self._join(self._periods(store, now - min(hours, MAX_HOURS) * HOUR_S, now))
+            out = self._join(self._periods(store, since, self._until(store, now)))
         return self._listed(out)
+
+    def _until(self, store: Any, now: float) -> float:
+        """Up to when the results are here. Those of another box come in pieces, the oldest
+        first, so an hour is over only when its log has gone past it."""
+        if not self.box:
+            return now
+        source, _, upto = store.box_cursor(self.box)
+        if source != self._source:
+            self._begin_again(source)
+        return min(now, upto or 0.0)
+
+    def together(self, found: list[dict]) -> dict:
+        """What several boxes heard, each as `raw` gives it: a channel of all of them is one."""
+        if len(found) == 1:
+            return found[0]
+        seen = [{(s["station"], s["freq"]): s for s in f["seen"]} for f in found]
+        return self._listed(self._join({**f, "seen": s} for f, s in zip(found, seen, strict=True)))
 
     def read(self, store: Any, hours: float, now: float) -> dict:
         found = self.raw(store, hours, now)
@@ -215,12 +269,14 @@ class Heard:
         return found
 
 
-def shared(manager: Any, name: str, make: Callable[[], Heard]) -> Heard:
+def shared(manager: Any, name: str, make: Callable[[], Heard], box: str | None = None) -> Heard:
     """One reader per system and box: the panels and the network watch read the same results."""
     readers = manager.__dict__.setdefault("heard_by_system", {})
-    if name not in readers:
-        readers[name] = make()
-    return readers[name]
+    if (name, box) not in readers:
+        reader = make()
+        reader.box, reader._family = box, readers
+        readers.setdefault((name, box), reader)
+    return readers[name, box]
 
 
 def receivers(manager: Any, name: str) -> list[dict]:

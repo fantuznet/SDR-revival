@@ -223,9 +223,17 @@
     list(res.calls, decoders);
   }
 
+  // A job that was just started has something to say after a second or two. On a box where
+  // nothing else happens no change is pushed then, so this asks by itself, for a minute.
+  const silent = () => state && state.running.some((r) => LIVE.includes(r.state) && !state.latest[r.station]);
+  let soon = 0, asked = 0;
   async function load() {
     last = Date.now();
+    clearTimeout(soon);
     try { show(await request("")); } catch (error) { if (error.message !== "login required") console.error(error); }
+    asked = silent() ? asked + 1 : 0;
+    clearTimeout(soon);
+    if (asked && asked <= 24) soon = setTimeout(load, 2500);
   }
 
   // A frequency without a system before it is of the one that is chosen.
@@ -244,7 +252,5 @@
       hours: Number($("hours").value), channels: $("only").value.trim()}});
     $("more").open = false;
   });
-  // A job that was just started has something to say after a second or two.
-  const silent = () => state && state.running.some((r) => LIVE.includes(r.state) && !state.latest[r.station]);
   sdrbox.panels.push({render: () => (Date.now() - last > (silent() ? 2500 : 15000) ? load() : null)});
 })();

@@ -5,6 +5,7 @@ import threading
 from datetime import UTC, datetime, timedelta
 from itertools import pairwise
 from types import SimpleNamespace
+from unittest.mock import Mock
 
 import pytest
 from fastapi import FastAPI
@@ -392,6 +393,14 @@ def test_the_web_side(sky, tmp_path):
         assert web.post("/api/satplan/choose", json={**body, "record": "x"}).status_code == 422
         rows = web.get("/api/satplan?hours=9999").json()
         assert rows["hours"] == 48 and any(p["picked"] for p in rows["passes"])
+        # What Python says about a number that is none stays in the log.
+        got = web.get("/api/satplan?hours=nan").json()
+        assert got == {"error": satplan.NO_LIST, "passes": []}
+        broken = satpass.SatError("cannot safely read element file /home/somebody/tle.txt")
+        for error, said in ((broken, satplan.NO_LIST), (satpass.NoSgp4("x"), satpass.NEEDS_SGP4)):
+            with pytest.MonkeyPatch.context() as m:
+                m.setattr(ext.planner, "rows", Mock(side_effect=error))
+                assert web.get("/api/satplan").json() == {"error": said, "passes": []}
     assert set(manager.satellite_orbits()) == set(sch.orbits())
     # A changed stations file counts at once.
     conf2 = config(sky, amateur(), skip=["ISS"])
@@ -464,6 +473,37 @@ def test_no_position_is_said(sky):
     with TestClient(app) as web:
         got = web.get("/api/satplan").json()
     assert got["passes"] == [] and "position" in got["error"]
+
+
+def test_a_page_does_not_name_the_file_with_the_orbits(sky, tmp_path, caplog):
+    """The log does: the page is for everybody who may look at the dashboard."""
+    broken = tmp_path / "private" / "orbits.txt"
+    broken.parent.mkdir()
+    broken.write_bytes(b"\xff" * 80)
+    sch = scheduler(config(broken, amateur()), clock=lambda: datetime.now(UTC))
+    assert sch.orbits() == {}
+    said = "the file with the orbits cannot be read: the log of the dashboard says why"
+    assert sch.errors[0] == said and str(broken) in caplog.text
+    caplog.clear()
+
+    conf = config(sky, amateur())
+    manager = SimpleNamespace(
+        scheduler=None, settings=SimpleNamespace(data_dir=tmp_path, demo=False),
+        subscribe=lambda *a: None,
+    )  # fmt: skip
+    ext = satplan.make_extension(None, conf, manager)
+
+    def fails(*args):
+        raise satpass.SatError(f"cannot safely read element file {broken}", said)
+
+    ext.planner.rows = ext.planner.one = fails
+    app = FastAPI()
+    ext.routes(app)
+    with TestClient(app) as web:
+        assert web.get("/api/satplan").json() == {"error": satplan.NO_LIST, "passes": []}
+        one = web.get("/api/satplan/pass", params={"satellite": "ISS", "start": "x"})
+        assert one.status_code == 404 and one.json()["detail"] == said
+    assert caplog.text.count(str(broken)) == 2
 
 
 def test_command_line(sky, tmp_path, capsys, monkeypatch):

@@ -30,13 +30,13 @@ import sqlite3
 import sys
 import threading
 import time
-from collections import OrderedDict
-from collections.abc import Iterable, Iterator
+from collections import OrderedDict, deque
+from collections.abc import Callable, Iterable, Iterator
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from . import aprsparse, logroom, safejson
+from . import aprsparse, logroom, places, safejson
 from .extensions import Extension
 from .fileio import FileBoundaryError, read_json_object
 from .paths import native
@@ -68,8 +68,8 @@ AIRCRAFT_JSON_MAX_BYTES = 8 << 20
 ALL_BOXES = "*"  # `box` of a search: this box and every other one
 MAX_BOX_BYTES = 500_000_000  # all of them together; the oldest of the fullest box go first
 # What a message takes on disk, measured: its details once, its text up to four times
-# (the row, the copy in the search index and the words there), columns and indexes.
-BOX_ROW_BYTES = 100
+# (the row, the copy in the search index and the words there), columns, indexes and place.
+BOX_ROW_BYTES = 175
 BOX_TEXT_TIMES = 4
 BOX_MERGE_PAGES = 1000  # of the search index put in order after a deletion, at most
 BOX_TRIM_ROWS = 500  # deleted in one go, so that a decoder never waits long to store
@@ -77,8 +77,14 @@ RESUME_BEFORE = 3600.0  # after a new or restored database: looked at again from
 OUT_OF_ORDER = 600.0  # an aircraft is stored up to a minute late: no sign of another database
 MAX_FOLLOWED_DATA = 32 << 10  # longer details of a message are not handed to another box
 ROOM_SAMPLES = 200  # messages looked at to tell how long they are
+BUSY_WAIT = 5.0  # seconds a write waits while another program writes to the file
+# Decodes that wait in memory while another program holds the database for longer.
+MAX_WAITING = 20_000
+MAX_WAITING_BYTES = 16 << 20
+WAITING_STEP = 500  # of them in one transaction
+LOST_SHOWN = 3600.0  # seconds for which the health check tells of decodes that were lost
 # What a message takes: its text is in the row, in the search index and there as words.
-ROW_ROOM = "100 + 4 * length(text) + length(data)"
+ROW_ROOM = "175 + 4 * length(text) + length(data)"
 DEAD_WORDS = "dead_words"  # in store_meta: deleted messages whose words are in the index
 DELETED_TO = "deleted_to"  # in store_meta: when the newest deleted own message came in
 MAX_EXAMINED = 5000  # rows looked at for one page, replayed recordings included
@@ -468,6 +474,14 @@ def _iso(ts: float) -> str:
 # -- the store ------------------------------------------------------------
 
 
+def is_busy(exc: BaseException) -> bool:
+    """Whether another program holds the database: the same write works a little later."""
+    code = getattr(exc, "sqlite_errorcode", None)
+    if not isinstance(exc, sqlite3.OperationalError) or code is None:
+        return False
+    return code & 0xFF in (sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED)
+
+
 class Store:
     """Thread-safe SQLite message store (WAL).
 
@@ -489,8 +503,11 @@ class Store:
         self._idle_lock = threading.Lock()
         self._readers = threading.BoundedSemaphore(READERS)
         self._closed = False
-        self._db = sqlite3.connect(self.path, check_same_thread=False, isolation_level=None)
+        self._db = sqlite3.connect(
+            self.path, timeout=BUSY_WAIT, check_same_thread=False, isolation_level=None
+        )
         self._db.row_factory = sqlite3.Row
+        places.functions(self._db)
         with self._lock:
             # Two processes opening a new database at once (the service and a
             # `sdrbox messages` export) race to switch it to WAL, and SQLite
@@ -584,6 +601,7 @@ class Store:
                 if "duplicate column" not in str(exc):
                     raise
         self._db.execute("CREATE INDEX IF NOT EXISTS messages_run ON messages(run_id, ts)")
+        places.setup(self._db)
         self.fts = self._setup_fts() if self._want_fts is not False else False
 
     def _setup_fts(self) -> bool:
@@ -620,6 +638,7 @@ class Store:
             if db is None:
                 db = sqlite3.connect(self.path, check_same_thread=False, isolation_level=None)
                 db.row_factory = sqlite3.Row
+                places.functions(db)
                 db.execute("PRAGMA query_only=ON")
             keep = False
             try:
@@ -636,6 +655,24 @@ class Store:
                         db.close()
 
     # -- writing ---------------------------------------------------------
+    @contextlib.contextmanager
+    def writing(self) -> Iterator[sqlite3.Connection]:
+        """One transaction, kept whole or not at all. Work out first what is to be
+        written: other threads and programs that write wait until this ends.
+
+        IMMEDIATE takes the turn to write at once. A transaction that reads before it
+        writes would otherwise fail without any waiting when another program wrote in
+        between, because it can no longer build on what it read."""
+        with self._lock:
+            self._db.execute("BEGIN IMMEDIATE")
+            try:
+                yield self._db
+                self._db.execute("COMMIT")
+            except BaseException:  # left open, it would refuse every message from then on
+                self._db.execute("ROLLBACK")
+                self._count = None  # what was added to it did not happen
+                raise
+
     def add(
         self,
         station: str,
@@ -647,60 +684,62 @@ class Store:
         return self.add_many([(station, data, received, decoder)], run_id=run_id)[0]
 
     def add_many(
-        self, rows: list[tuple[str, dict, float | None, str | None]], run_id: int | None = None
+        self,
+        rows: list[tuple[str, dict, float | None, str | None]],
+        run_id: int | None = None,
+        patience: float = 0.0,
     ) -> list[int]:
-        ids: list[int] = []
-        with self._lock:
-            self._db.execute("BEGIN")
+        """Store messages, all of them or none. While another program holds the database
+        it is tried again for `patience` seconds more: for work that can wait."""
+        ready = []
+        for station, data, received, decoder in rows:
+            kind, ident, label = classify(data, decoder)
+            text = _search_text(station, kind, data)
+            when = time.time() if received is None else received
+            saved = json.dumps(data, default=str)
+            ready.append((when, station, kind, ident, label, text, saved, run_id))
+        return self._patiently(lambda: self._add_ready(ready), patience)
+
+    @staticmethod
+    def _patiently(write: Callable[[], Any], patience: float) -> Any:
+        end = time.monotonic() + patience
+        while True:
             try:
-                for station, data, received, decoder in rows:
-                    kind, ident, label = classify(data, decoder)
-                    text = _search_text(station, kind, data)
-                    cur = self._db.execute(
-                        "INSERT INTO messages(ts, station, kind, ident, label, text, data, run_id)"
-                        " VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-                        (
-                            time.time() if received is None else received,
-                            station,
-                            kind,
-                            ident,
-                            label,
-                            text,
-                            json.dumps(data, default=str),
-                            run_id,
-                        ),
+                return write()
+            except sqlite3.OperationalError as exc:
+                if not is_busy(exc) or time.monotonic() >= end:
+                    raise
+
+    def _add_ready(self, ready: list[tuple]) -> list[int]:
+        ids: list[int] = []
+        with self.writing() as db:
+            for row in ready:
+                cur = db.execute(
+                    "INSERT INTO messages(ts, station, kind, ident, label, text, data, run_id)"
+                    " VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                    row,
+                )
+                if self.fts:
+                    db.execute(
+                        "INSERT INTO messages_fts(rowid, text) VALUES (?, ?)",
+                        (cur.lastrowid, row[5]),
                     )
-                    if self.fts:
-                        self._db.execute(
-                            "INSERT INTO messages_fts(rowid, text) VALUES (?, ?)",
-                            (cur.lastrowid, text),
-                        )
-                    ids.append(cur.lastrowid)
-                self._db.execute("COMMIT")
-            except BaseException:
-                self._db.execute("ROLLBACK")
-                raise
+                ids.append(cur.lastrowid)
             self._counted(len(ids))
         return ids
 
     def purge(self, older_than: float) -> int:
         """Delete messages received before the given epoch time, here or by another box."""
-        with self._lock:
-            self._db.execute("BEGIN")
-            try:
-                newest = "SELECT max(ts) FROM messages WHERE ts < ?"
-                self._note_deleted(self._db.execute(newest, (older_than,)).fetchone()[0])
-                if self.fts:
-                    self._db.execute(
-                        "DELETE FROM messages_fts WHERE rowid IN"
-                        " (SELECT id FROM messages WHERE ts < ?)",
-                        (older_than,),
-                    )
-                n = self._db.execute("DELETE FROM messages WHERE ts < ?", (older_than,)).rowcount
-                self._db.execute("COMMIT")
-            except BaseException:  # left open, it would refuse every message from then on
-                self._db.execute("ROLLBACK")
-                raise
+        with self.writing() as db:
+            newest = "SELECT max(ts) FROM messages WHERE ts < ?"
+            self._note_deleted(db.execute(newest, (older_than,)).fetchone()[0])
+            if self.fts:
+                db.execute(
+                    "DELETE FROM messages_fts WHERE rowid IN"
+                    " (SELECT id FROM messages WHERE ts < ?)",
+                    (older_than,),
+                )
+            n = db.execute("DELETE FROM messages WHERE ts < ?", (older_than,)).rowcount
             self._counted(-n)
         return n + self._drop_of_boxes("ts < ?", (older_than,))
 
@@ -751,25 +790,19 @@ class Store:
         """Delete this box's oldest messages in one go, at most `rows` of them, and none
         received at `before` or later. The last one stored stays: SQLite would give its number
         to the next one, and whoever follows the log goes by the numbers."""
-        with self._lock:
-            self._db.execute("BEGIN IMMEDIATE")
-            try:
-                oldest = self._db.execute(
-                    "SELECT id, ts FROM messages WHERE ts < ? AND id < (SELECT max(id) FROM messages)"
-                    " ORDER BY ts, id LIMIT ?",
-                    (math.inf if before is None else before, rows),
-                ).fetchall()
-                ids = [(r["id"],) for r in oldest]
-                self._note_deleted(oldest[-1]["ts"] if oldest else None)
-                if self.fts:
-                    self._db.executemany("DELETE FROM messages_fts WHERE rowid = ?", ids)
-                self._db.executemany("DELETE FROM messages WHERE id = ?", ids)
-                if (dead := self._meta(self._db, DEAD_WORDS)) is not None:
-                    self._set_meta(DEAD_WORDS, str(int(dead) + len(ids)))
-                self._db.execute("COMMIT")
-            except BaseException:
-                self._db.execute("ROLLBACK")
-                raise
+        with self.writing() as db:
+            oldest = db.execute(
+                "SELECT id, ts FROM messages WHERE ts < ? AND id < (SELECT max(id) FROM messages)"
+                " ORDER BY ts, id LIMIT ?",
+                (math.inf if before is None else before, rows),
+            ).fetchall()
+            ids = [(r["id"],) for r in oldest]
+            self._note_deleted(oldest[-1]["ts"] if oldest else None)
+            if self.fts:
+                db.executemany("DELETE FROM messages_fts WHERE rowid = ?", ids)
+            db.executemany("DELETE FROM messages WHERE id = ?", ids)
+            if (dead := self._meta(db, DEAD_WORDS)) is not None:
+                self._set_meta(DEAD_WORDS, str(int(dead) + len(ids)))
             self._counted(-len(ids))
         return len(ids)
 
@@ -780,22 +813,28 @@ class Store:
         `begin` starts it, over the whole index."""
         if not self.fts:
             return False
-        with self._lock:
-            before = self._db.total_changes
-            self._db.execute("BEGIN IMMEDIATE")
-            try:
-                self._db.execute(
-                    "INSERT INTO messages_fts(messages_fts, rank) VALUES ('merge', ?)",
-                    (-pages if begin else pages,),
-                )
-                worked = self._db.total_changes - before >= 2  # as the FTS5 manual says
-                if begin:
-                    self._set_meta(DEAD_WORDS, "0")
-                self._db.execute("COMMIT")
-            except BaseException:
-                self._db.execute("ROLLBACK")
-                raise
+        with self.writing() as db:
+            before = db.total_changes
+            db.execute(
+                "INSERT INTO messages_fts(messages_fts, rank) VALUES ('merge', ?)",
+                (-pages if begin else pages,),
+            )
+            worked = db.total_changes - before >= 2  # as the FTS5 manual says
+            if begin:
+                self._set_meta(DEAD_WORDS, "0")
         return worked
+
+    def index_places(self, table: str, rows: int | None = None, new: int = 1) -> int:
+        """One step in filling the index by place (places.py): how many messages it looked
+        at, 0 when there is nothing left to do. They are read beside the decoders, which
+        wait only while the places are written."""
+        with self._reading() as db:
+            step = places.look(db, table, rows, new)
+        if step is None:
+            return 0
+        with self.writing() as db:
+            places.keep(db, step)
+        return step.looked
 
     def _note_deleted(self, newest: float | None) -> None:
         """The own messages up to `newest` go now: a run from that time is not whole."""
@@ -828,7 +867,7 @@ class Store:
     def _tokens(q: str | None) -> list[str]:
         return re.findall(r"[\w.:/-]+", q or "")
 
-    def _where(self, q, kind, station, since, until, box=None) -> tuple[str, list]:
+    def _where(self, q, kind, station, since, until, area=None, box=None) -> tuple[str, list]:
         """The filters on this box's own messages, or on those of another box
         (its name, or ALL_BOXES for every other one)."""
         clauses, params = [], []
@@ -836,8 +875,12 @@ class Store:
         if box and box != ALL_BOXES:
             clauses.append("m.box = ?")
             params.append(box)
-        if kind:
-            kinds = [k for k in str(kind).split(",") if k]
+        kinds = [k for k in str(kind or "").split(",") if k]
+        if area:  # with the kinds: it knows them without reading the messages
+            clause, values = places.among(area, "box_messages" if box else "messages", kinds)
+            clauses.append(clause)
+            params += values
+        elif kind:
             clauses.append(f"m.kind IN ({','.join('?' * len(kinds))})")
             params += kinds
         if station:
@@ -874,33 +917,68 @@ class Store:
         limit: int = 100,
         offset: int = 0,
         box: str | None = None,
+        area: places.Area | None = None,
     ) -> dict:
         """The newest messages that match. Without `box` only what this box received
-        itself; the name of another box, or ALL_BOXES for this one and all others."""
+        itself; the name of another box, or ALL_BOXES for this one and all others.
+
+        With an `area` only those that say they came from there. While the index by place
+        does not know the older messages yet, `complete_since` is the time from which on
+        none is missing."""
         limit = max(0, min(int(limit), MAX_MATERIALIZED))
-        offset = max(0, int(offset))
+        offset = max(0, min(int(offset), 2**62))  # SQLite's numbers end at 2**63
+        filters = (q, kind, station, since, until, area)
         if box:
-            return self._search_boxes(box, (q, kind, station, since, until), limit, offset)
-        where, params = self._where(q, kind, station, since, until)
+            return self._search_boxes(box, filters, limit, offset)
+        where, params = self._where(*filters)
         tokens = self._tokens(q) if self.fts else []
         with self._reading() as db:
+            total = self._came_from(db, "messages", filters)
+            if total is not None:  # so a place with few messages is not looked for to the end
+                limit = min(limit, max(0, total - offset))
+            elif tokens and all(value is None for value in filters[1:]):
+                # The index alone knows how many: ten times faster than row by row.
+                sql = "SELECT count(*) FROM messages_fts WHERE messages_fts MATCH ?"
+                total = db.execute(sql, [self._match(tokens)]).fetchone()[0]
+            else:
+                sql = f"SELECT count(*) FROM messages m{where}"
+                total = db.execute(sql, params).fetchone()[0]
             rows = None
             if tokens and 0 < limit <= MAX_LIMIT:
-                others, values = self._where(None, kind, station, since, until)
+                others, values = self._where(None, *filters[1:])
                 rows = self._newest(db, self._match(tokens), others, values, limit, offset)
-            if tokens and not (kind or station) and since is None and until is None:
-                # The index alone knows how many: ten times faster than row by row.
-                sql, values = "messages_fts WHERE messages_fts MATCH ?", [self._match(tokens)]
-            else:
-                sql, values = f"messages m{where}", params
-            total = db.execute(f"SELECT count(*) FROM {sql}", values).fetchone()[0]
             if rows is None:
                 rows = db.execute(
                     f"SELECT * FROM messages m{where}"
                     " ORDER BY m.ts DESC, m.id DESC LIMIT ? OFFSET ?",
                     [*params, limit, offset],
                 ).fetchall()
-        return {"total": total, "items": [self._row(r) for r in rows]}
+            known = self._known_from(db, since) if area else {}
+        return {"total": total, "items": [self._row(r) for r in rows], **known}
+
+    def _came_from(self, db, table: str, filters: tuple, box: str | None = None) -> int | None:
+        """How many messages a search by place finds, from its index alone; None when it
+        asks for more than that knows."""
+        q, kind, station, since, until, area = filters
+        if not area or station or self._tokens(q) or (box and box != ALL_BOXES):
+            return None
+        kinds = [k for k in str(kind or "").split(",") if k]
+        return places.count(db, area, table, kinds, since, until)
+
+    @staticmethod
+    def _known_from(db, since: float | None, box: str | None = None) -> dict:
+        """`complete_since` for a search by place that begins at `since`, if it needs one."""
+        tables = [] if box and box != ALL_BOXES else ["messages"]
+        tables += ["box_messages"] if box else []
+        known = [t for table in tables if (t := places.complete_since(db, table)) is not None]
+        if not known or (since is not None and since > max(known)):
+            return {}
+        return {"complete_since": max(known)}
+
+    def places_known_from(self, since: float | None = None, box: str | None = None) -> float | None:
+        """What `complete_since` of such a search would say now; None: nothing is missing."""
+        with self._reading() as db:
+            return self._known_from(db, since, box).get("complete_since")
 
     def _parts(self, box: str, filters: tuple) -> list[tuple[str, str, str, list]]:
         """(table, its columns, WHERE, values) of each table a search over boxes reads."""
@@ -911,10 +989,12 @@ class Store:
         parts = self._parts(box, filters)
         tokens = self._tokens(filters[0]) if self.fts else []
         with self._reading() as db:
-            total = sum(
-                db.execute(f"SELECT count(*) FROM {table} m{where}", params).fetchone()[0]
-                for table, _, where, params in parts
-            )
+            total = 0
+            for table, _, where, params in parts:
+                sql = f"SELECT count(*) FROM {table} m{where}"
+                n = self._came_from(db, table, filters, box)
+                total += db.execute(sql, params).fetchone()[0] if n is None else n
+            known = self._known_from(db, filters[3], box) if filters[-1] else {}
             if tokens and 0 < offset + limit <= MAX_LIMIT:
                 found = [
                     self._newest(db, self._match(tokens), *rest[2:], offset + limit, 0, table=table)
@@ -929,13 +1009,14 @@ class Store:
                     return {
                         "total": total,
                         "items": [self._box_row(r) for r in rows[offset : offset + limit]],
+                        **known,
                     }
             rows = db.execute(
                 " UNION ALL ".join(f"SELECT {cols} FROM {t} m{w}" for t, cols, w, _ in parts)
                 + " ORDER BY ts DESC, id DESC LIMIT ? OFFSET ?",
                 [*(v for *_, params in parts for v in params), limit, offset],
             ).fetchall()
-        return {"total": total, "items": [self._box_row(r) for r in rows]}
+        return {"total": total, "items": [self._box_row(r) for r in rows], **known}
 
     @staticmethod
     def _newest(
@@ -1069,42 +1150,41 @@ class Store:
     ) -> int:
         """Store messages of another box and where to go on, both or neither. Rows:
         time, station, kind, ident, label, data. One that is here already stays one."""
+        ready = []
+        for r in rows:
+            station, kind, data = r["station"], r["kind"], r["data"]
+            text = f"{box} {_search_text(station, kind, data)}"
+            saved = json.dumps(data)
+            room = BOX_TEXT_TIMES * len(text.encode()) + len(saved) + BOX_ROW_BYTES
+            said = json.dumps([station, kind, r["ident"], r["label"], data], sort_keys=True)
+            mark = hashlib.blake2b(said.encode(), digest_size=8).digest()
+            ready.append(
+                (box, r["time"], station, kind, r["ident"], r["label"], text, saved, room, mark)
+            )
         added = size = 0
-        with self._lock:
-            self._db.execute("BEGIN")
-            try:
-                self._db.execute(
-                    "INSERT INTO box_log(box, source, after_id, after_ts) VALUES (?, ?, ?, ?)"
-                    " ON CONFLICT(box) DO UPDATE SET source = excluded.source,"
-                    " after_id = excluded.after_id, after_ts = coalesce(excluded.after_ts, after_ts)",
-                    (box, source, after, at),
+        with self.writing() as db:
+            db.execute(
+                "INSERT INTO box_log(box, source, after_id, after_ts) VALUES (?, ?, ?, ?)"
+                " ON CONFLICT(box) DO UPDATE SET source = excluded.source,"
+                " after_id = excluded.after_id, after_ts = coalesce(excluded.after_ts, after_ts)",
+                (box, source, after, at),
+            )
+            for row in ready:
+                cur = db.execute(
+                    "INSERT OR IGNORE INTO box_messages"
+                    "(box, ts, station, kind, ident, label, text, data, size, mark)"
+                    " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    row,
                 )
-                for r in rows:
-                    station, kind, data = r["station"], r["kind"], r["data"]
-                    text = f"{box} {_search_text(station, kind, data)}"
-                    saved = json.dumps(data)
-                    room = BOX_TEXT_TIMES * len(text.encode()) + len(saved) + BOX_ROW_BYTES
-                    said = json.dumps([station, kind, r["ident"], r["label"], data], sort_keys=True)
-                    cur = self._db.execute(
-                        "INSERT OR IGNORE INTO box_messages"
-                        "(box, ts, station, kind, ident, label, text, data, size, mark)"
-                        " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                        (box, r["time"], station, kind, r["ident"], r["label"], text, saved, room,
-                         hashlib.blake2b(said.encode(), digest_size=8).digest()),
-                    )  # fmt: skip
-                    if cur.rowcount < 1:
-                        continue
-                    added, size = added + 1, size + room
-                    if self.fts:
-                        self._db.execute(
-                            "INSERT INTO box_messages_fts(rowid, text) VALUES (?, ?)",
-                            (cur.lastrowid, text),
-                        )
-                self._count_of_box(box, added, size)
-                self._db.execute("COMMIT")
-            except BaseException:
-                self._db.execute("ROLLBACK")
-                raise
+                if cur.rowcount < 1:
+                    continue
+                added, size = added + 1, size + row[8]
+                if self.fts:
+                    db.execute(
+                        "INSERT INTO box_messages_fts(rowid, text) VALUES (?, ?)",
+                        (cur.lastrowid, row[6]),
+                    )
+            self._count_of_box(box, added, size)
         return added
 
     def _count_of_box(self, box: str, messages: int, size: int) -> None:
@@ -1119,32 +1199,27 @@ class Store:
             any_ = f"SELECT 1 FROM box_messages WHERE {which} LIMIT 1"
             if self._db.execute(any_, params).fetchone() is None:
                 return 0
-            self._db.execute("BEGIN IMMEDIATE")  # it reads first, and another process may write
-            try:
-                counts = self._db.execute(
-                    f"SELECT box, count(*), sum(size) FROM box_messages WHERE {which} GROUP BY box",
+        with self.writing() as db:
+            counts = db.execute(
+                f"SELECT box, count(*), sum(size) FROM box_messages WHERE {which} GROUP BY box",
+                params,
+            ).fetchall()
+            if counts and self.fts:
+                db.execute(
+                    "DELETE FROM box_messages_fts WHERE rowid IN"
+                    f" (SELECT id FROM box_messages WHERE {which})",
                     params,
-                ).fetchall()
-                if counts and self.fts:
-                    self._db.execute(
-                        "DELETE FROM box_messages_fts WHERE rowid IN"
-                        f" (SELECT id FROM box_messages WHERE {which})",
-                        params,
-                    )
-                    # Deleted words leave the index only when it is merged. Without this
-                    # it grows to several times the limit; the work goes with the size.
-                    self._db.execute(
-                        "INSERT INTO box_messages_fts(box_messages_fts, rank) VALUES ('merge', ?)",
-                        (-min(1 + sum(size for *_, size in counts) // 8192, BOX_MERGE_PAGES),),
-                    )
-                if counts:
-                    self._db.execute(f"DELETE FROM box_messages WHERE {which}", params)
-                for box, n, size in counts:
-                    self._count_of_box(box, -n, -size)
-                self._db.execute("COMMIT")
-            except BaseException:
-                self._db.execute("ROLLBACK")
-                raise
+                )
+                # Deleted words leave the index only when it is merged. Without this
+                # it grows to several times the limit; the work goes with the size.
+                db.execute(
+                    "INSERT INTO box_messages_fts(box_messages_fts, rank) VALUES ('merge', ?)",
+                    (-min(1 + sum(size for *_, size in counts) // 8192, BOX_MERGE_PAGES),),
+                )
+            if counts:
+                db.execute(f"DELETE FROM box_messages WHERE {which}", params)
+            for box, n, size in counts:
+                self._count_of_box(box, -n, -size)
         return sum(n for _, n, _ in counts)
 
     def trim_boxes(self, times: int = 4) -> int:
@@ -1194,12 +1269,16 @@ class Store:
             )
             return cur.lastrowid
 
-    def end_run(self, run_id: int, state: str, stats: dict | None = None) -> None:
-        with self._lock:
-            self._db.execute(
-                "UPDATE runs SET ended = ?, state = ?, stats = ? WHERE id = ?",
-                (time.time(), state, json.dumps(stats or {}, default=str), run_id),
-            )
+    def end_run(
+        self, run_id: int, state: str, stats: dict | None = None, patience: float = 0.0
+    ) -> None:
+        row = (time.time(), state, json.dumps(stats or {}, default=str), run_id)
+
+        def write() -> None:
+            with self.writing() as db:
+                db.execute("UPDATE runs SET ended = ?, state = ?, stats = ? WHERE id = ?", row)
+
+        self._patiently(write, patience)
 
     def close_dangling_runs(self, keep: Iterable[int] = ()) -> int:
         """Runs left 'running' by a crash or restart of sdrbox; the ids in keep are live."""
@@ -1437,7 +1516,7 @@ class Store:
         """
         limit = max(0, min(int(filters.pop("limit", MAX_EXPORT)), MAX_EXPORT))
         box = filters.get("box")
-        names = ("q", "kind", "station", "since", "until")
+        names = ("q", "kind", "station", "since", "until", "area")
         wanted = tuple(filters.get(name) for name in names)
         parts = (
             self._parts(box, wanted) if box else [("messages", OWN_COLUMNS, *self._where(*wanted))]
@@ -1521,6 +1600,7 @@ class AircraftPoller:
         self.max_seen = max_seen
         self._last: dict[tuple[str, str], tuple[float, tuple]] = {}
         self._mtimes: dict[Path, float] = {}
+        self.add: Callable[[list], Any] = store.add_many
         # Called with the rows just stored: aircraft never pass through the
         # live feed, so rules (autopilot.py) hear about them here.
         self.on_rows: Any = None
@@ -1559,11 +1639,101 @@ class AircraftPoller:
         for k in [k for k, (t, _) in self._last.items() if t < cutoff]:
             del self._last[k]
         if rows:
-            self.store.add_many(rows)
+            self.add(rows)
             if self.on_rows is not None:
                 with contextlib.suppress(Exception):  # a broken listener must not stop storing
                     self.on_rows(rows)
         return len(rows)
+
+
+# -- while another program holds the database ------------------------------
+
+
+class Waiting:
+    """Decodes on their way into the store. When another program holds the database for
+    longer than a write waits (BUSY_WAIT), they stay in memory, in their order, until
+    `store` gets through. Meanwhile no decoder waits: a station whose output nobody
+    reads loses samples.
+    """
+
+    def __init__(self, store: Store, most: int = MAX_WAITING, room: int = MAX_WAITING_BYTES):
+        self.target = store
+        self.most, self.room = most, room
+        self._rows: deque[tuple[tuple, int | None, int]] = deque()  # (row, its run, its size)
+        self._bytes = 0
+        self._lost = 0
+        self._lost_at = -math.inf
+        self._lock = threading.Lock()  # of the four above
+        self._turn = threading.Lock()  # only one at a time finds out that the database is held
+
+    def __len__(self) -> int:
+        return len(self._rows)
+
+    def _lose(self, n: int) -> None:
+        now = time.monotonic()
+        self._lost = n + (self._lost if now - self._lost_at < LOST_SHOWN else 0)
+        self._lost_at = now
+
+    def add(self, rows: list[tuple[str, dict, float | None, str | None]], run_id=None) -> None:
+        with self._turn:
+            if not self._rows:
+                try:
+                    self.target.add_many(rows, run_id=run_id)
+                    return
+                except sqlite3.OperationalError as exc:
+                    if not is_busy(exc):
+                        raise
+            now = time.time()
+            with self._lock:
+                for station, data, received, decoder in rows:
+                    size = len(json.dumps(data, default=str))
+                    if len(self._rows) >= self.most or self._bytes + size > self.room:
+                        self._lose(1)
+                        continue
+                    when = now if received is None else received
+                    self._rows.append(((station, data, when, decoder), run_id, size))
+                    self._bytes += size
+
+    def store(self) -> int:
+        """Store what waits, as far as the database allows it: how many."""
+        stored = 0
+        while self._rows:
+            with self._lock:
+                run, some = self._rows[0][1], []
+                for row, of, _ in itertools.islice(self._rows, WAITING_STEP):
+                    if of != run:
+                        break
+                    some.append(row)
+            try:
+                self.target.add_many(some, run_id=run)
+                stored += len(some)
+            except sqlite3.OperationalError as exc:
+                if is_busy(exc):
+                    break
+                self._drop(len(some))  # a full disk: they must not stand in the way of a clean-up
+                with self._lock:
+                    self._lose(len(some))
+                raise
+            self._drop(len(some))
+        return stored
+
+    def _drop(self, n: int) -> None:
+        with self._lock:
+            for _ in range(n):
+                self._bytes -= self._rows.popleft()[2]
+
+    def health(self) -> list:
+        from .health import Result
+
+        said = []
+        if n := len(self):
+            said.append(
+                f"another program writes to {self.target.path} without a pause:"
+                f" {n} decodes wait in memory"
+            )
+        if self._lost and time.monotonic() - self._lost_at < LOST_SHOWN:
+            said.append(f"{self._lost} decodes could not be stored and are lost")
+        return [Result("sdrbox", "message log", "WARN", "; ".join(said))] if said else []
 
 
 # -- feature wiring -------------------------------------------------------
@@ -1636,7 +1806,10 @@ class StoreExtension(Extension):
         self.retention_days = retention_days
         self.poll_interval = poll_interval
         self.poller = AircraftPoller(store, aircraft_interval)
+        self.waiting = Waiting(store)
+        self.poller.add = self.waiting.add
         self._stop = threading.Event()
+        self.filler = places.PlaceFiller(store, self._stop.wait)
         self._thread: threading.Thread | None = None
         self._last_purge = 0.0
         self._too_old_left = False  # the last purge had no time for all of them
@@ -1660,6 +1833,7 @@ class StoreExtension(Extension):
         checks = getattr(manager, "health_checks", None)
         if checks is not None:
             checks.append(self.room.health)
+            checks.append(self.waiting.health)
         self.poller.on_rows = self._aircraft_decoded
         manager.subscribe("message", self.on_message)
         manager.subscribe("line", self.on_line)
@@ -1677,7 +1851,7 @@ class StoreExtension(Extension):
 
     def on_message(self, station: str, received: float, data: dict) -> None:
         run_id = (getattr(self.manager, "run_ids", None) or {}).get(station)
-        self.store.add(station, data, received, self._decoder(station), run_id=run_id)
+        self.waiting.add([(station, data, received, self._decoder(station))], run_id)
 
     def on_line(self, station: str, received: float, line: str) -> None:
         decoder = self._decoder(station) or ""
@@ -1737,6 +1911,7 @@ class StoreExtension(Extension):
     def tick(self, now: float | None = None) -> None:
         now = time.time() if now is None else now
         try:
+            self.waiting.store()
             self.poll_aircraft()
             if now - self._last_purge >= 3600 or self._too_old_left:
                 self.purge(now)
@@ -1745,9 +1920,17 @@ class StoreExtension(Extension):
         except Exception:
             self.errors += 1
 
+    def fill_places(self) -> None:
+        """Go on with the index by place (places.py), after all that is more urgent."""
+        try:
+            self.filler.turn()
+        except Exception as exc:
+            self.errors += not is_busy(exc)  # another program writes: the next turn goes on
+
     def _loop(self) -> None:
         while not self._stop.wait(self.poll_interval):
             self.tick()
+            self.fill_places()
 
     def start(self) -> None:
         self.tick()
@@ -1758,6 +1941,8 @@ class StoreExtension(Extension):
         self._stop.set()
         if self._thread:
             self._thread.join(5)
+        with contextlib.suppress(sqlite3.Error):  # the last chance for what still waits
+            self.waiting.store()
         with self._parser_lock:
             self._parsers.clear()
 
@@ -1769,13 +1954,16 @@ class StoreExtension(Extension):
             "boxes": {name: kept["count"] for name, kept in self.store.boxes().items()},
         }
 
+    def _here(self) -> tuple[float, float] | None:
+        return getattr(getattr(self.manager, "settings", None), "location", None)
+
     def routes(self, app: Any) -> None:
         from fastapi import HTTPException
         from fastapi.responses import StreamingResponse
 
         store = self.store
 
-        def filters(q, kind, station, since, until, box) -> dict:
+        def filters(q, kind, station, since, until, box, near, km, area) -> dict:
             if kind and any(k not in KINDS for k in kind.split(",")):
                 raise HTTPException(400, f"kind must be one of {', '.join(KINDS)}")
             try:
@@ -1786,6 +1974,7 @@ class StoreExtension(Extension):
                     "since": parse_time(since),
                     "until": parse_time(until),
                     "box": box or None,
+                    "area": places.read_area(near, km, area, self._here()),
                 }
             except ValueError as exc:
                 raise HTTPException(400, str(exc)) from None
@@ -1800,8 +1989,11 @@ class StoreExtension(Extension):
             limit: int = 100,
             offset: int = 0,
             box: str | None = None,
+            near: str | None = None,
+            km: float | None = None,
+            area: str | None = None,
         ):
-            f = filters(q, kind, station, since, until, box)
+            f = filters(q, kind, station, since, until, box, near, km, area)
             return store.search(**f, limit=min(max(limit, 0), MAX_LIMIT), offset=offset)
 
         @app.get("/api/messages/stats")
@@ -1817,8 +2009,11 @@ class StoreExtension(Extension):
             until: str | None = None,
             limit: int = MAX_EXPORT,
             box: str | None = None,
+            near: str | None = None,
+            km: float | None = None,
+            area: str | None = None,
         ):
-            f = filters(q, kind, station, since, until, box)
+            f = filters(q, kind, station, since, until, box, near, km, area)
             return StreamingResponse(
                 store.iter_csv(**f, limit=min(max(limit, 0), MAX_EXPORT)),
                 media_type="text/csv",
@@ -1875,6 +2070,15 @@ def add_commands(sub) -> None:
     )
     s.add_argument("--since", help="epoch, ISO 8601, or 15m / 2h / 7d ago")
     s.add_argument("--until")
+    s.add_argument(
+        "--near",
+        metavar="PLACE",
+        help="only what was sent from around here: LAT,LON (--near=-33.9,18.4 with a minus),"
+        " a locator, or box for where this box stands",
+    )
+    s.add_argument(
+        "--km", type=float, help=f"how far from there at most (default {places.DEFAULT_KM:g})"
+    )
     s.add_argument("--limit", type=int, default=50)
     s.add_argument("--offset", type=int, default=0)
     s.add_argument("--json", action="store_true", help="one JSON object per line")
@@ -1886,13 +2090,16 @@ def add_commands(sub) -> None:
     st.set_defaults(func=cmd_stats)
 
 
-def _open_for_cli(args) -> Store | None:
-    config = None
+def _config_for_cli(args) -> Any:
     with contextlib.suppress(Exception):
         from . import config as cfg
 
-        config = cfg.load(args.config)
-    path = default_path(config, args.db)
+        return cfg.load(args.config)
+    return None
+
+
+def _open_for_cli(args) -> Store | None:
+    path = default_path(_config_for_cli(args), args.db)
     if not path.exists():
         return None
     return Store(path)
@@ -1900,6 +2107,25 @@ def _open_for_cli(args) -> Store | None:
 
 def _fmt_ts(ts: float | None) -> str:
     return datetime.fromtimestamp(ts).strftime("%Y-%m-%d %H:%M:%S") if ts else "-"
+
+
+def _area_for_cli(args) -> places.Area | None:
+    from .commands import location_of
+
+    here = location_of(getattr(_config_for_cli(args), "sections", None) or {})
+    return places.read_area(args.near, args.km, here=here)
+
+
+def _read_places(store: Store, since: float | None, box: str | None) -> None:
+    """Finish the index by place as far back as this search goes: the service may not
+    have come that far, or never have run with this file."""
+    if store.places_known_from(since, box) is None:
+        return
+    print("sdrbox: reading once where the older messages came from ...", file=sys.stderr)
+    with contextlib.suppress(sqlite3.OperationalError):  # may not be written to: as far as it is
+        while store.places_known_from(since, box) is not None:
+            for table in places.TABLES:
+                store.index_places(table)
 
 
 def cmd_search(args, out) -> int:
@@ -1915,10 +2141,13 @@ def cmd_search(args, out) -> int:
             "since": parse_time(args.since),
             "until": parse_time(args.until),
             "box": args.box,
+            "area": _area_for_cli(args),
         }
     except ValueError as exc:
         out.write(f"error: {exc}\n")
         return 2
+    if f["area"]:
+        _read_places(store, f["since"], f["box"])
     if args.csv:
         out.write(store.export_csv(**f, limit=args.limit))
         return 0
@@ -1927,6 +2156,9 @@ def cmd_search(args, out) -> int:
         for m in res["items"]:
             out.write(json.dumps(m) + "\n")
         return 0
+    if "complete_since" in res:
+        since = _fmt_ts(res["complete_since"])
+        print(f"sdrbox: messages before {since} are not in the index by place", file=sys.stderr)
     if not res["items"]:
         out.write("No messages match.\n")
         return 1

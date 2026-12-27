@@ -51,7 +51,8 @@ from sdrbox.store import Store
 s = Store(sys.argv[2])
 i = 0
 while True:
-    s.add_many([("aprs", {"text": f"msg {i} {j}", "src": "N0CALL"}, None, None) for j in range(50)])
+    rows = [("aprs", {"text": f"msg {i} {j}", "src": "N0CALL"}, None, None) for j in range(50)]
+    s.add_many(rows, patience=30)
     i += 1
     if i == 3:
         print("writing", flush=True)
@@ -84,7 +85,8 @@ def test_store_survives_a_killed_writer(tmp_path, sig):
 
 
 def test_two_processes_share_one_database(tmp_path):
-    """The dashboard and a `sdrbox messages` export open the same file."""
+    """The dashboard and a `sdrbox messages` export open the same file. Two programs that
+    write without a pause may have to wait for each other for longer than one write does."""
     db = tmp_path / "m.db"
     procs = [
         subprocess.Popen(

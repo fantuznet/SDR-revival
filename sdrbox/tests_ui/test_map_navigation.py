@@ -203,3 +203,20 @@ def test_traffic_map_limits_high_dpi_canvas_and_pending_tiles(page, server):
     page.select_option("#basemap", "off")
     page.evaluate("pending.splice(0).forEach(done => done())")
     expect(page.locator("#mapnote")).to_be_hidden()
+
+
+def test_an_answer_that_breaks_off_costs_its_own_layer_only(page, server):
+    """The line went down in the middle of an answer: the rest of the map goes on."""
+    broken = []
+    for part in ("survey/layer", "adsb/compare"):
+        page.route(
+            f"**/api/{part}*",
+            lambda route: (
+                broken.append(route.request.url),
+                route.fulfill(content_type="application/json", body='{"receivers": ['),
+            ),
+        )
+    log_in(page)
+    page.goto(server["url"] + "/map")
+    page.wait_for_function("() => window.sdrmap?.state().sats != null")  # asked for with them
+    assert broken

@@ -225,7 +225,7 @@ def verdict(
     out["refused"] = f"the GPS puts the box {place} ({at}), but " + (
         f"its saved position is in {ours}, {out['km']:.{0 if out['km'] >= 10 else 1}f} km away: "
         if where and where.code
-        else "its saved position is at sea: "
+        else f"its saved position is {ours}: "
         if where
         else f"no position is saved, which stands for home in {ours}: "
     )

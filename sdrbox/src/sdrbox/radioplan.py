@@ -670,7 +670,7 @@ class RadioPlanExtension(Extension):
         self.plan.save()
 
     def routes(self, app: Any) -> None:
-        from fastapi import Body, HTTPException
+        from fastapi import Body, HTTPException, Query
 
         plan = self.plan
 
@@ -683,7 +683,7 @@ class RadioPlanExtension(Extension):
                 raise HTTPException(409, str(exc)) from None
 
         @app.get("/api/radioplan")
-        def view(hours: float = 24):
+        def view(hours: float = Query(24, allow_inf_nan=False)):
             return plan.view(min(max(hours, 1), 24 * 7))
 
         @app.post("/api/radioplan/book")

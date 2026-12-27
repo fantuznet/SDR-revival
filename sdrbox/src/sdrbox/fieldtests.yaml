@@ -931,6 +931,21 @@ tests:
       - {id: compared, text: "Half an hour with the own decoder and half an hour with readsb: messages, aircraft with a position, and the share of the processor."}
       - {id: busy, text: "The station's log never says that the computer is too busy for the weakest aircraft."}
       - {id: helpers, text: "Whether two helper processes start in dense traffic is written down."}
+  - id: place-index
+    issue: 481
+    area: boxes
+    title: The index by place on a real message log
+    needs: a box with some weeks of messages, best a Raspberry Pi 3 or 4
+    with: []
+    page: decode
+    panel: p-message-log
+    doc: dashboard.md#search-by-place
+    checks:
+      - {id: update, line: "The update itself", text: "After the update the dashboard is there as fast as before, and the stations go on receiving."}
+      - {id: duration, line: "How long it takes", text: "How long the index took is written down, with the number of messages and the computer."}
+      - {id: restart, line: "A restart in the middle", text: "After a restart in the middle it goes on where it was."}
+      - {id: search, line: "A search near the box", text: "How long a search around the box over the whole log takes is written down."}
+      - {id: map, line: "The Map over 7 days", text: "The Map over 7 days says “in view”, and moving it brings the aircraft of that part."}
   - id: windows
     issue: 336
     area: boxes

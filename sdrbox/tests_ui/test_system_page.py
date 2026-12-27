@@ -119,6 +119,31 @@ def test_host_panel_names_an_old_decoder(page):  # noqa: F811
     expect(note.locator("code")).to_have_text("sudo sdrbox extras install adsb")
 
 
+def test_windows_is_not_told_to_use_sudo(page):  # noqa: F811
+    def backups(route):
+        data = route.fetch().json()
+        data.update(archives=[], commands={}, unsupported=True, problem="backups need Linux")
+        route.fulfill(json=data)
+
+    def biastee(route):
+        data = route.fetch().json()
+        data["commands"] = ["sdrbox bias-tee status", "sdrbox bias-tee set RADIO on|off"]
+        route.fulfill(json=data)
+
+    page.route("**/api/system/backups", backups)
+    page.route("**/api/system/biastee", biastee)
+    log_in(page)
+    go(page, "system")
+    page.locator("#p-sys-backups").scroll_into_view_if_needed()
+    expect(page.locator("#p-sys-backups")).to_contain_text("backups need Linux")
+    expect(page.locator("#p-sys-backups")).not_to_contain_text("weekly timer")
+    expect(page.locator("#sy-bk-cli")).to_be_empty()
+    expect(page.locator("#sy-bk-now")).to_be_hidden()
+    page.locator("#p-sys-bias").scroll_into_view_if_needed()
+    expect(page.locator("#sy-bt-cli")).to_contain_text("sdrbox bias-tee set RADIO on|off")
+    expect(page.locator("#sy-bt-cli")).not_to_contain_text("sudo")
+
+
 def test_storage_shows_the_message_log_and_its_limit(page):  # noqa: F811
     log_in(page)
     go(page, "system")

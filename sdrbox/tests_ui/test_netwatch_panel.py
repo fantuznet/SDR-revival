@@ -102,6 +102,55 @@ def test_several_radios_share_the_networks(page, server):  # noqa: F811
     fits(page)
 
 
+def test_what_a_paired_box_heard(page, server):  # noqa: F811
+    """The attic's radio hears a cell that ours do not, and one that both hear."""
+    _heard_before(server["data"].parent)
+    store, now = Store(server["data"].parent / "messages.db"), time.time()
+    bare = {"left_out": "10002 bytes, too long to hand over"}
+    far = {**netdemo.CARRIERS[0], "frequency_hz": 422_012_500, "cell_hz": 422_012_500}
+    cells = [{**netdemo.CARRIERS[0], "level_db": 24.0}, {**far, "level_db": 8.0, "neighbours": []}]
+    line = {"event": "invent", "name": "tetra", "freq": 420.9e6, "rate": 2.4e6}
+    rows = [
+        {"time": now - 30 + k, "station": "netwatch@airspy", "kind": "other", "ident": None,
+         "label": None, "data": data}
+        for k, data in enumerate(({**line, "result": {"carriers": cells}}, bare))
+    ]  # fmt: skip
+    store.add_from_box("attic", rows, "its log", 2, now)
+    store.close()
+    log_in(page)
+    go(page, "decode")
+    show(page, "#nw-card")
+    pick, nets, said = page.locator("#nw-box"), page.locator("#nw-nets"), page.locator("#nw-from")
+    expect(nets).to_contain_text("420.11250")
+    expect(pick).to_have_value("")  # what this box heard, unless asked
+    expect(nets).not_to_contain_text("attic")
+    expect(said).to_be_hidden()
+    expect(pick.locator("option", has_text="attic")).to_have_count(1)
+
+    pick.select_option("attic")
+    expect(nets).to_contain_text("422.01250")
+    expect(nets).not_to_contain_text("hackrf")
+    expect(said).to_contain_text("What attic heard.")
+    expect(said).to_contain_text("1 result came without details")
+    pick.select_option("All boxes")
+    both = nets.locator("tr", has_text="420.11250").filter(has_text="control")
+    expect(both.last).to_contain_text(re.compile(r"attic airspy 24 dB.*(nesdr|hackrf) \d+ dB"))
+    expect(nets.get_by_text("TETRA 901-9999", exact=True)).to_have_count(1)
+    expect(page.locator("#nw-radios")).not_to_contain_text(
+        "attic"
+    )  # its radios are not ours to start
+    page.set_viewport_size({"width": 390, "height": 840})
+    fits(page)
+
+    # The box leaves while its networks are shown (a 404, which the browser would log as an error).
+    page.route("**/api/netwatch?*box=*", lambda r: r.fulfill(
+        status=422, json={"detail": "no messages of a box named attic are kept here"}))  # fmt: skip
+    pick.select_option("attic")
+    expect(page.locator("#nw-err")).to_contain_text("No messages of a box named attic")
+    expect(pick).to_have_value("")
+    expect(nets).to_contain_text("hackrf")
+
+
 def test_networks_over_days(page, server):  # noqa: F811
     """The demo has a month and a half of made-up load."""
     log_in(page)
@@ -183,3 +232,40 @@ def test_a_tetrapol_network_with_its_channel_numbers(page, server):  # noqa: F81
 
     page.set_viewport_size({"width": 390, "height": 840})
     fits(page)
+
+
+def test_a_late_answer_does_not_move_the_panels_below(page, server):  # noqa: F811
+    """Issue 490: the panel grew by 1,000 pixels above somebody who read the next one."""
+    _heard_before(server["data"].parent)
+    log_in(page)
+    go(page, "decode")
+    show(page, "#nw-card")
+    nets = page.locator("#nw-nets")
+    expect(nets).to_contain_text("TETRA 901-9999")
+    tall = page.locator("#nw-card").bounding_box()["height"]
+    page.wait_for_function(
+        "'p-networks-across-radios' in JSON.parse(localStorage['sdrbox.heights'])"
+    )
+
+    held, late = [], [True]
+    page.route(
+        re.compile(r"/api/netwatch"),
+        lambda route: held.append(route) if late[0] else route.continue_(),
+    )
+    page.reload()
+    show(page, "#p-station-watch")
+    page.wait_for_timeout(300)
+    # The end of the panel is still on the screen. Growth above the screen the browser evens out.
+    below = page.locator("#p-station-watch")
+    below.evaluate("e => scrollBy(0, e.getBoundingClientRect().top - 400)")
+    page.wait_for_timeout(300)
+    top = below.bounding_box()["y"]
+    assert held and "TETRA 901-9999" not in nets.inner_text()
+    late[0] = False
+    for route in held:
+        route.continue_()
+    expect(nets).to_contain_text("TETRA 901-9999")
+    page.wait_for_timeout(300)
+    assert tall > 800
+    moved = below.bounding_box()["y"] - top
+    assert abs(moved) < 150, moved

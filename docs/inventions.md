@@ -110,7 +110,7 @@ made-up signals only.
 
 | Kind | Experiments | Each update |
 | --- | --- | --- |
-| IQ from a radio | meteors, hydrogen, presence, navaids, trunk-id, tetra, dmr, radiosonde, fm-stations, doppler-pass, sid, sferics, clocks, wspr (decoded by wsprd every 2 minutes), gps-tof, echo-tof, moon-echo, faraday, radio-check, talk-o-meter, band-music | one block (`--seconds`) |
+| IQ from a radio | meteors, hydrogen, presence, navaids, trunk-id, sync-id, tetra, dmr, radiosonde, fm-stations, doppler-pass, sid, sferics, clocks, wspr (decoded by wsprd every 2 minutes), gps-tof, echo-tof, moon-echo, faraday, radio-check, talk-o-meter, band-music | one block (`--seconds`) |
 | text, fed from a radio by sdrdsp | aprs (Dire Wolf), ism-census (rtl_433), pmr446, spectrum-watch, coax-light (power sweep) | the last lines, every `--every` s |
 | text lines only | remote-id, trunk-stats, inmarsat, wifi-census, aircraft-weather, gps-watch and sky-bingo (`json:<dir>/aircraft.json`) | the last lines received, every `--every` s |
 | not live | passive-radar (two coherent channels), crystal-tempco, sidereal, refraction (hours or days of data), johnson-noise, gain-linearity (measurement steps), fuzz (makes its own inputs) | record, then `run` |
@@ -135,7 +135,7 @@ Airspy R2 and the HackRF One, with no converter fitted:
 
 | Experiment | Airspy R2 | HackRF One | Why not |
 | --- | --- | --- | --- |
-| meteors, hydrogen, presence, navaids, trunk-id, tetra, dmr, radiosonde, fm-stations, doppler-pass, gps-tof, echo-tof, moon-echo, faraday, radio-check, talk-o-meter, band-music | yes | yes | |
+| meteors, hydrogen, presence, navaids, trunk-id, sync-id, tetra, dmr, radiosonde, fm-stations, doppler-pass, gps-tof, echo-tof, moon-echo, faraday, radio-check, talk-o-meter, band-music | yes | yes | |
 | aprs, ism-census, pmr446, coax-light | yes | yes | coax-light: the Airspy sweeps from 24 MHz |
 | clocks, wspr | with a SpyVerter | yes | HF: the Airspy R2 starts at 24 MHz (clocks: measure a harmonic, `--freq 30M`) |
 | spectrum-watch | `--span` below 1.8 GHz | yes (hackrf_sweep) | 2.4 GHz is above the Airspy R2 |
@@ -147,7 +147,7 @@ Airspy R2 and the HackRF One, with no converter fitted:
 | crystal-tempco, sidereal, refraction, johnson-noise, gain-linearity, fuzz | no | no | not live: logs, scans or measurement steps collected first (fuzz makes its own inputs) |
 
 Each radio runs at a rate it supports: one narrow channel at the slowest
-it does well (Airspy R2 2.5 MS/s, HackRF 2 MS/s), wideband ones (hydrogen)
+it does well (Airspy R2 2.5 MS/s, HackRF 2 MS/s, read at 4 and halved), wideband ones (hydrogen)
 at the next supported rate (the Airspy R2 cannot do 2.4 MS/s). A wideband
 block keeps a bounded number of samples spread over the block, so a minute
 of IQ never fills the memory. CI plays recordings at those rates and sample
@@ -1031,46 +1031,45 @@ protocol starts with. P25, NXDN, dPMR, D-STAR, System Fusion (YSF) and M17 all
 live in the 4FSK/C4FM family that `trunk-id` lumps together, and DMR too; the
 sync word tells them apart.
 
-| Mode | Symbol rate | Sync word (spec) |
-| --- | --- | --- |
-| P25 Phase 1 | 4800 | `0x5575F5FF77FF` (48 bits) |
-| DMR | 4800 | base/mobile, voice/data sync words (48 bits) |
-| NXDN | 4800 or 2400 | frame sync word `0xCDF5D` (20 bits) |
-| dPMR | 2400 | FS1/FS2/FS4 (ETSI TS 102 490) |
-| YSF | 4800 | `0xD471C9634D` (40 bits) |
-| M17 | 4800 | LSF `0x55F7`, stream `0xFF5D`, packet `0x75FF`, BERT `0xDF55` |
-| D-STAR | 4800 (GMSK) | voice/data frame sync (2-level) |
+| Mode | Symbol rate | Sync word (spec) | Comes back after |
+| --- | --- | --- | --- |
+| P25 Phase 1 | 4800 | `0x5575F5FF77FF` (48 bits) | 864 symbols (180 ms), control channel 360 (75 ms) |
+| DMR | 4800 | base/mobile, voice/data sync words (48 bits) | voice 1728 symbols (360 ms), data 288 or 144 |
+| NXDN | 4800 or 2400 | frame sync word `0xCDF5D` (20 bits) | 192 symbols (40 or 80 ms) |
+| dPMR | 2400 | FS1/FS2/FS4 (ETSI TS 102 490) | 384 symbols (160 ms) |
+| YSF | 4800 | `0xD471C9634D` (40 bits) | 480 symbols (100 ms) |
+| M17 | 4800 | LSF `0x55F7`, stream `0xFF5D`, packet `0x75FF`, BERT `0xDF55` | 192 symbols (40 ms) |
+| D-STAR | 4800 (GMSK) | voice/data frame sync (2-level) | 2016 symbols (420 ms) |
 
-**Analysis.** The channel is FM-demodulated, narrowed and decimated to a few
-samples per symbol, and each mode's known sync word — turned into its 4FSK
-symbol sequence with the C4FM dibit mapping (`01`→+3, `00`→+1, `10`→-1,
-`11`→-3), or a two-level pattern for D-STAR's GMSK — is slid over the stream as
-a matched filter. The normalised correlation is taken in both polarities (FM
-can invert). A real frame sync does two things a chance match of a short pattern
-does not: it correlates strongly *and* it recurs every frame. So the period at
-which the match repeats is found from the autocorrelation of the match signal,
-and a grid at that period is laid down — **anchored on the strongest match, not
-on the first sample**, because a real recording never begins exactly on a sync
-word. Each grid point takes the best match within a small window, so a rounded
-period or a slow clock drift still lands on the sync. The recurrence score is
-the lower part (40th percentile) of the grid, which stays high for a sync that
-lands on almost every frame but collapses for a chance peak that lands only once;
-it is multiplied by the sync word's length so a long, distinctive word (24
-symbols for P25) wins a near-tie over a short one (8 for M17) that noise can
-match. M17's eight-symbol sync is short enough to line up with another signal by
-chance, so it carries one extra guard: it is scored on how well it recurs at its
-**own** 192-symbol frame, and named only when it does nearly as well there as at
-any period. A 14 ms TETRA time slot, whose eight symbols happen to match M17's
-sync but repeat every 68 symbols rather than 192, is therefore left unnamed
-instead of called M17. The best, most-repeated match names the mode; if none
-stands out, the channel is called none. On made-up signals the demo names all
-seven correctly, including recordings cut at an arbitrary point and with a slow
-clock error, and across seeds and noise down to about 14 dB SNR none are
-confused; noise, analogue FM, TETRAPOL and a TETRA slot under M17's sync (not a
-voice mode of its own) are correctly left unnamed. Only the sync word
-is read — a fixed, public preamble — never the voice or data, so it works the
-same on encrypted traffic and keeps only a label, a confidence and the scores.
-Tried on made-up signals only so far.
+**Analysis.** The channel is filtered to 20 kHz, FM-demodulated and decimated to a
+few samples per symbol. Each mode's known sync word, turned into its 4FSK symbol
+sequence with the C4FM dibit mapping (`01`→+3, `00`→+1, `10`→-1, `11`→-3), or into a
+two-level pattern for D-STAR's GMSK, is slid over the stream as a matched filter. The
+normalised correlation is taken in both polarities (FM can invert).
+
+A real frame sync does two things that a chance match does not: it correlates strongly
+*and* it comes back at the distance in the table. So a grid with that distance is laid
+over the matches. It starts at one of the six strongest, not at the first sample: a
+recording never begins exactly on a sync word, and the header or the end of a DMR call
+can be the strongest match and stand beside the grid. Each step takes the best match in
+a small window and goes on from there, so a clock that runs a little fast or slow does
+no harm. The score is the lower part (40th percentile) of the grid. It stays high for a
+sync that stands in almost every frame and collapses for a chance match. At least three
+syncs must fit in, so give a recording 1.5 seconds or more.
+
+A long word (20 to 24 symbols) may also come back at any other distance up to 400
+symbols. The short ones (M17 with 8, NXDN with 10 and FS2 of dPMR with 12) may not: they
+line up with other signals by chance. A real TETRA channel, whose time slot takes 14 ms,
+was called M17 before that rule. The best match names the mode when it leads clearly. If
+none does, the channel gets no name.
+
+On made-up signals with these frame lengths, 139 of 140 got the right name, down to
+about 20 dB over the noise in a channel of 12.5 kHz. So did all 144 channels of the
+[DMR monitor's](#dmr) own generator, calls included, from 13 dB on and at twelve sample
+rates. Noise, analogue FM, other 4FSK and GMSK signals and TETRA never got a name (0 of
+120). Only the sync word is read, a fixed and public preamble, never the voice or data,
+so it works the same on encrypted traffic and keeps only a label, a confidence and the
+scores.
 
 **Use cases.** Tell real signals of the same modulation apart once `trunk-id`
 says "4FSK at 4800": is that channel P25, DMR, YSF or M17? Point an operator at

@@ -54,7 +54,7 @@ qualification always requires review.
 | Review | Interpretation |
 | --- | --- |
 | GPSDO | Compare capture times, cached age, PLL, clock GPS flag and losses separately. The redacted reports cannot establish a shared identity. Do not infer receiver fix or output accuracy. |
-| Airspy | A missing device or old probe cannot identify why USB enumeration failed. Correlate the affected boot's kernel timestamps with the stream timeout interval for [#115](https://github.com/fantuznet/SDR-revival/issues/115). Leave the wiring unchanged. |
+| Airspy | A missing device or old probe cannot identify why USB enumeration failed. Correlate the affected boot's kernel timestamps with the stream timeout interval. Leave the wiring unchanged. |
 | HackRF | `present` confirms an input signal only. Record any PortaPack indication separately. A sample rate or a clean log does not verify the reference. |
 | OpenWebRX+ | An observed sequence records live removal, a hold with listeners, release or timeout and a restart request or command. Verify audio and service logs separately. Demo, rollover, no shared baseline, metrics gaps or extra events are inconclusive. |
 

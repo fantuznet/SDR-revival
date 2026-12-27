@@ -1,4 +1,5 @@
 import contextlib
+import dataclasses
 import io
 import json
 import os
@@ -33,6 +34,7 @@ from sdrbox.supervisor import Supervisor
 from sdrbox.web import create_app
 
 from sdrbox import config as cfg
+from sdrbox import places
 from sdrbox import store as store_mod
 
 ADSB = {"hex": "4B1805", "flight": "SWR123  ", "alt_baro": 37000}
@@ -624,6 +626,36 @@ def test_tick_counts_errors(store):
     assert ext.errors == 1
 
 
+def test_the_service_fills_the_index_by_place(store):
+    store.add("adsb", {**ADSB, "lat": 46.5, "lon": 7.0}, 1_800_000_000.0, "readsb")
+    store._db.execute("UPDATE placed SET low = 2, high = 1")  # as in a database of before
+    area = places.Area.near(46.5, 7.0, 5)
+    assert store.search(area=area)["complete_since"] == 1_800_000_000.0
+    ext = StoreExtension(store, poll_interval=0.02)
+    ext.start()
+    try:
+        assert wait_for(lambda: "complete_since" not in store.search(area=area))
+    finally:
+        ext.stop()
+    assert store.search(area=area)["total"] == 1 and ext.errors == 0
+
+
+def test_the_index_waits_while_another_program_writes(store, tmp_path, monkeypatch):
+    store._db.execute("PRAGMA busy_timeout = 20")
+    store.add("adsb", {**ADSB, "lat": 46.5, "lon": 7.0}, 1_800_000_000.0, "readsb")
+    ext = StoreExtension(store)
+    with contextlib.closing(sqlite3.connect(tmp_path / "m.db", isolation_level=None)) as other:
+        other.execute("BEGIN IMMEDIATE")
+        ext.fill_places()
+    assert ext.errors == 0
+    monkeypatch.setattr(store, "index_places", lambda *_, **__: 1 / 0)
+    ext.fill_places()
+    assert ext.errors == 1
+    monkeypatch.undo()
+    ext.fill_places()
+    assert store.index_places("messages") == 0
+
+
 def test_background_thread_start_stop(store):
     ext = StoreExtension(store, poll_interval=0.01)
     calls = []
@@ -696,6 +728,29 @@ def test_api_messages(client):
     assert client.get("/static/store.js").status_code == 200
 
 
+def test_api_messages_near_a_place(client, mgr, store):
+    store.add("adsb", {**ADSB, "lat": 46.52, "lon": 7.0}, 1_800_000_200.0, "readsb")
+    store.add("adsb", {**ADSB, "hex": "aaaaaa", "lat": 46.7, "lon": 7.0}, 1_800_000_300.0, "readsb")
+
+    def found(query):
+        r = client.get(f"/api/messages?{query}")
+        assert r.status_code == 200, r.text
+        return [m["ident"] for m in r.json()["items"]]
+
+    assert found("near=46.5,7&km=5") == found("near=46.5,7") == found("near=JN36mm") == ["4b1805"]
+    assert found("near=46.5,7&km=50&kind=adsb") == ["aaaaaa", "4b1805"]
+    assert found("area=46.6,6.9,46.8,7.1") == ["aaaaaa"]
+    rows = client.get("/api/messages/export.csv?near=46.5,7&km=5").text.strip().splitlines()
+    assert len(rows) == 2 and "4b1805" in rows[1]
+    r = client.get("/api/messages?near=box&km=5")
+    assert r.status_code == 400 and "location" in r.json()["detail"]
+    mgr.settings = dataclasses.replace(mgr.settings, location=(46.5, 7.0))
+    assert found("near=box&km=5") == ["4b1805"]
+    assert client.get("/api/messages?near=46.5").status_code == 400
+    assert client.get("/api/messages?near=46.5,7&km=0").status_code == 400
+    assert client.get("/api/messages/export.csv?near=somewhere").status_code == 400
+
+
 def test_api_csv_stream_crosses_keyset_pages(client, store):
     store.add_many([("bulk", {"text": f"row {i}"}, float(i), None) for i in range(1005)])
     response = client.get("/api/messages/export.csv?station=bulk&limit=2000")
@@ -765,6 +820,34 @@ def test_cli_messages(tmp_path):
     assert code == 0 and "pager" in text and "2 messages" in text
 
 
+def test_cli_messages_near_a_place(tmp_path, capsys):
+    """On a database that no service has looked through yet, too."""
+    db, conf = tmp_path / "m.db", tmp_path / "s.yaml"
+    conf.write_text("devices: {}\nstations: {}\nlocation: {lat: 46.5, lon: 7.0}\n")
+    s = Store(db)
+    t0 = 1_800_000_000.0
+    for k, lat in enumerate((46.52, 46.9, 47.5)):
+        s.add("adsb", {"hex": f"aaaaa{k}", "lat": lat, "lon": 7.0}, t0 + k, "readsb")
+    s._db.execute("UPDATE placed SET low = 1, high = 0")  # nothing looked at,
+    s.close()
+    search = ("--config", str(conf), "messages", "search", "--db", str(db))
+    code, text = run(*search, "--near", "box", "--km", "5")
+    assert code == 0 and "1 of 1 shown" in text and "aaaaa0" in text
+    s = Store(db)
+    s._db.execute("DELETE FROM places")
+    s._db.execute("UPDATE placed SET low = 4, high = 3")  # and as an update leaves it
+    s.close()
+    code, text = run(*search, "--near=46.5,7", "--km", "60", "--since", str(t0 + 3))
+    assert code == 1 and "older messages" not in capsys.readouterr().err
+    code, text = run(*search, "--near=46.5,7", "--km", "60", "--csv")
+    assert code == 0 and text.count("\n") == 3
+    assert "older messages" in capsys.readouterr().err
+    code, text = run(*search, "--near", "nowhere")
+    assert code == 2 and "not a place" in text
+    code, text = run(*search, "--km", "5")
+    assert code == 2 and "near" in text
+
+
 def test_cli_messages_uses_config_path(tmp_path):
     db = tmp_path / "from-config.db"
     Store(db).add("ism", ISM)
@@ -832,4 +915,152 @@ def test_a_deletion_that_had_to_give_up_leaves_the_store_working(tmp_path):
     other.close()
     store.add("ism", {"n": 2}, received=3.0)
     assert store.purge(2.0) == 1 and store.count() == 1
+    store.close()
+
+
+# -- while another program holds the database (issue 474) ----------------------
+
+
+@contextlib.contextmanager
+def held(store):
+    """Another program writes, and does not come to an end."""
+    other = sqlite3.connect(store.path, isolation_level=None, check_same_thread=False)
+    other.execute("BEGIN IMMEDIATE")
+    try:
+        yield
+    finally:
+        other.execute("COMMIT")
+        other.close()
+
+
+def test_a_deletion_reads_and_writes_in_one_turn(tmp_path, monkeypatch):
+    """It looks for the newest message to go before it deletes. Another program that
+    wrote in between made it fail at once, without waiting for its turn."""
+    store = Store(tmp_path / "m.db")
+    store.add("ism", {"n": 1}, received=1.0)
+    other = sqlite3.connect(store.path, isolation_level=None, timeout=0)
+    note = store._note_deleted
+    between = []
+
+    def noted(newest):
+        try:
+            other.execute("INSERT OR REPLACE INTO store_meta VALUES ('other', 'x')")
+        except sqlite3.OperationalError as exc:
+            between.append(str(exc))
+        note(newest)
+
+    monkeypatch.setattr(store, "_note_deleted", noted)
+    assert store.purge(2.0) == 1
+    assert between == ["database is locked"]  # it has to wait for the end
+    other.close()
+    store.close()
+
+
+def test_decodes_wait_in_memory_while_the_database_is_held(tmp_path, mgr):
+    store = Store(tmp_path / "m.db")
+    store._db.execute("PRAGMA busy_timeout = 20")
+    ext = StoreExtension(store)
+    ext.attach(mgr)
+    mgr.run_ids = {"ism": 7}
+    t0 = time.time() - 60
+    with held(store):
+        for n in range(3):
+            mgr.publish("ism", {"model": "Oregon", "n": n}, t0 + n)
+        mgr.run_ids = {}
+        mgr.publish("ism", {"model": "Oregon", "n": 3}, t0 + 3)
+        assert ext.waiting.store() == 0 and len(ext.waiting) == 4  # still held: nothing is lost
+        (told,) = ext.waiting.health()
+        assert told.status == "WARN" and "4 decodes wait in memory" in told.detail
+    assert store.count() == 0
+    mgr.publish("ism", {"model": "Oregon", "n": 4}, t0 + 4)  # behind the ones that wait
+    assert store.count() == 0
+    ext.tick(now=time.time())
+    got = sorted(store.search()["items"], key=lambda m: m["id"])
+    assert [m["data"]["n"] for m in got] == [0, 1, 2, 3, 4]
+    assert [m["time"] for m in got] == pytest.approx([t0 + n for n in range(5)])
+    assert store.run_messages(7) and len(store.run_messages(7)) == 3
+    assert not len(ext.waiting) and ext.waiting.health() == []
+    mgr.publish("ism", {"model": "Oregon", "n": 5}, t0 + 5)
+    assert store.count() == 6  # directly again
+    store.close()
+
+
+def test_only_one_decoder_finds_out_that_the_database_is_held(tmp_path):
+    """The others must not wait one after another: their stations would lose samples."""
+    store = Store(tmp_path / "m.db")
+    store._db.execute("PRAGMA busy_timeout = 300")
+    waiting = store_mod.Waiting(store)
+    with held(store):
+        began = time.monotonic()
+        threads = [
+            threading.Thread(target=waiting.add, args=([(f"s{n}", {"n": n}, None, None)],))
+            for n in range(8)
+        ]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join(10)
+        assert len(waiting) == 8 and time.monotonic() - began < 8 * 0.3
+    assert waiting.store() == 8 and store.count() == 8
+    store.close()
+
+
+def test_what_waits_has_limits_and_a_full_disk_does_not_block_it(tmp_path, monkeypatch):
+    store = Store(tmp_path / "m.db")
+    store._db.execute("PRAGMA busy_timeout = 1")
+    waiting = store_mod.Waiting(store, most=3, room=100)
+    with held(store):
+        waiting.add([("s", {"n": n}, 1.0, None) for n in range(5)])
+        assert len(waiting) == 3
+        big = store_mod.Waiting(store, room=100)
+        big.add([("s", {"t": "x" * 200}, 1.0, None), ("s", {"n": 1}, 1.0, None)])
+        assert len(big) == 1
+    assert "2 decodes could not be stored" in waiting.health()[0].detail
+    assert waiting.store() == 3 and waiting._bytes == 0
+    assert "wait in memory" not in waiting.health()[0].detail
+
+    with held(store):
+        waiting.add([("s", {"n": 9}, 1.0, None)])
+
+    def full(rows, run_id=None):
+        raise sqlite3.OperationalError("database or disk is full")
+
+    monkeypatch.setattr(store, "add_many", full)
+    with pytest.raises(sqlite3.OperationalError, match="full"):
+        waiting.store()
+    assert len(waiting) == 0  # the next turn goes on with the clean-up
+    assert "3 decodes could not" in waiting.health()[0].detail
+    hour = time.monotonic() + store_mod.LOST_SHOWN + 1
+    monkeypatch.setattr(store_mod.time, "monotonic", lambda: hour)
+    assert waiting.health() == []
+    store.close()
+
+
+def test_aircraft_wait_too(tmp_path):
+    store = Store(tmp_path / "m.db")
+    store._db.execute("PRAGMA busy_timeout = 1")
+    ext = StoreExtension(store)
+    now = time.time()
+    _aircraft(tmp_path / "aircraft.json", now, [{"hex": "4ca1b2", "flight": "EIN1", "seen": 0}])
+    with held(store):
+        assert ext.poller.poll_file("adsb", tmp_path / "aircraft.json", now) == 1
+    assert ext.waiting.store() == 1 and store.search(q="EIN1")["total"] == 1
+    store.close()
+
+
+def test_work_that_can_wait_tries_for_longer(tmp_path):
+    store = Store(tmp_path / "m.db")
+    store._db.execute("PRAGMA busy_timeout = 10")
+    run = store.start_run("replay", "s", "file", {})
+    with held(store):
+        with pytest.raises(sqlite3.OperationalError):
+            store.add_many([("s", {"n": 1}, None, None)])
+        with pytest.raises(sqlite3.OperationalError):
+            store.end_run(run, "done", patience=0.05)
+    with contextlib.ExitStack() as stack:
+        stack.enter_context(held(store))
+        threading.Timer(0.2, stack.close).start()
+        store.add_many([("s", {"n": 1}, None, None)], run_id=run, patience=10)
+    store.end_run(run, "done", patience=1)
+    assert store.count() == 1 and store.run(run)["state"] == "done"
     store.close()

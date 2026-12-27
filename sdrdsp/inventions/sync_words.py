@@ -17,9 +17,10 @@ How: FM-demodulate the channel, narrow and decimate it to a few samples per
 symbol, then slide each mode's known sync pattern over the demodulated stream
 and measure the normalised correlation (both polarities, since FM can invert).
 A strong peak that recurs is the frame sync; the mode with the best, most
-repeated match wins. A mode whose sync is short enough to line up by chance (M17,
-eight symbols) is held to its own frame length as well, so another mode's frame —
-a TETRA time slot, say — is left unnamed rather than mistaken for it.
+repeated match wins. Each mode is looked for at the distances its specification puts
+between two sync words, from 192 symbols (M17) to 2016 (D-STAR). A sync short enough
+to line up by chance counts only there, so another system's frame (a TETRA time slot,
+say) is left unnamed.
 
 The sync words are public constants from the mode specifications, cross-checked
 against op25 (frame_sync_magics.h) and DSDcc (dsd_sync.cpp); only the values are
@@ -114,28 +115,36 @@ MODES: dict[str, dict] = {
 }
 
 TARGET_RATE = 48000.0  # decimate a wideband recording down to about this before correlating
-MAX_PERIOD_SYMBOLS = 400  # the longest frame period to look for a sync to recur over
+CHANNEL_HZ = 10e3  # kept on each side: noise beside the channel drowns a weak sync
+MAX_PERIOD_SYMBOLS = 400  # up to here a sync may also recur at a distance not in FRAMES
 REF_SYNC_SYMBOLS = 24.0  # a sync of this length scores at full weight; shorter ones less
 MIN_SCORE = 0.33  # below this best score, no mode is called
 MARGIN = 1.6  # the best must beat the next by this much to be called with confidence
 
-# Frame length in symbols for modes whose sync is short enough to match some other
-# signal by chance (M17's is only eight). Such a mode is scored on how well its sync
-# recurs at ITS OWN frame, and called only when it does: a 14 ms TETRA slot, whose
-# eight sync symbols happen to line up, recurs at 68 symbols, not M17's 192, so it
-# is left unnamed rather than called M17. A longer, more distinctive sync (the rest)
-# needs no such guard. M17's stream frame is 40 ms = 192 symbols at 4800 baud.
-FRAME_SYMBOLS = {"M17": 192}
-FRAME_FIT = 0.85  # a guarded mode must recur at its own frame nearly as well as at any period
+# Symbols from one sync word to the next in each mode, the usual distance first.
+FRAMES: dict[str, tuple[int, ...]] = {
+    "P25 Phase 1": (864, 360),  # voice, 180 ms; control channel with three blocks, 75 ms
+    "DMR": (1728, 288, 144),  # voice of one slot, 360 ms; data in one slot or in both
+    "NXDN": (192,),  # 40 ms at 4800 symbols/s, 80 ms at 2400
+    "dPMR": (384,),  # FS2 stands in every other frame of 80 ms
+    "YSF": (480,),  # 100 ms
+    "M17": (192,),  # 40 ms
+    "D-STAR": (2016,),  # every 21st frame of 20 ms
+}
+SHORT_SYNC = 12  # a sync of up to this many symbols counts at the distances of FRAMES only
+FRAME_FIT = 0.85  # and there it must recur nearly as well as at any other distance
+MIN_FRAMES = 3  # so many sync words must fit into the recording
+MIN_RECUR = 0.5  # a sync that recurs worse than this is chance, and no rival for the best one
+SHORT_RECUR = 0.7  # the same for a short sync, which random symbols resemble more often
+ANCHORS = 6  # the strongest matches tried as the start of the grid
 
 
 def _prepare(iq: np.ndarray, rate: float) -> tuple[np.ndarray, float]:
     """Narrow to one channel, decimate to a few samples per symbol, FM-demodulate."""
-    if rate > TARGET_RATE * 1.5:
-        edge = 0.45 * TARGET_RATE
-        iq = fft_filter(iq, rate, -edge, edge)
-        step = round(rate / TARGET_RATE)
-        iq, rate = iq[::step], rate / step
+    if rate > 2 * CHANNEL_HZ:
+        iq = fft_filter(iq, rate, -CHANNEL_HZ, CHANNEL_HZ)
+    step = max(1, round(rate / TARGET_RATE))
+    iq, rate = iq[::step], rate / step
     f = fm_demod(iq, rate)
     return f - np.mean(f), rate
 
@@ -158,29 +167,55 @@ def _sliding_corr(f: np.ndarray, template: np.ndarray) -> np.ndarray:
     return np.abs(numerator / denom)
 
 
-def _comb_score(corr: np.ndarray, period: int, window: int) -> float:
-    """How well the match recurs along a grid of the given period.
+def _anchors(corr: np.ndarray, apart: int) -> list[int]:
+    """Where the strongest matches are, at least `apart` samples from each other."""
+    left = corr.copy()
+    found = []
+    for _ in range(ANCHORS):
+        at = int(np.argmax(left))
+        if left[at] <= 0:
+            break
+        found.append(at)
+        left[max(0, at - apart) : at + apart + 1] = 0
+    return found
 
-    The grid is anchored at the strongest peak, not at sample 0, so it does not
-    matter where in the frame the recording happens to begin (a real one never
-    starts exactly on a sync). Each grid point takes the best match within a small
-    window, so a rounded period or a slow clock drift between sender and receiver
-    still lands on the sync.
 
-    The 40th percentile of the grid, not the mean: a real sync lands on almost every
+def _comb_score(corr: np.ndarray, period: float, window: int) -> float:
+    """How well the match recurs every `period` samples.
+
+    The grid starts at a strong peak, not at sample 0, so it does not matter where in
+    the frame the recording begins. Several peaks are tried, because the strongest may
+    stand beside the grid: a DMR call has its header and its end between the syncs of
+    the voice.
+    """
+    return max((_walk(corr, at, period, window) for at in _anchors(corr, 8 * window)), default=0.0)
+
+
+def _walk(corr: np.ndarray, anchor: int, period: float, window: int) -> float:
+    """How well the match recurs every `period` samples from `anchor` on, both ways.
+
+    Each step takes the best match within a small window and goes on from there, so a
+    rounded period or a clock that runs a little fast or slow never leads away from the
+    sync.
+
+    The 40th percentile of the matches, not the mean: a real sync lands on almost every
     frame, so its lower percentile stays high, while a chance match lands only at its
     one anchor peak and collapses, which keeps a short frame of random symbols from
     scoring as if it recurred.
     """
     n = len(corr)
-    period = max(1, period)
+    period = max(1.0, period)
     window = max(1, window)
-    anchor = int(np.argmax(corr))
-    positions = list(range(anchor, n, period)) + list(range(anchor - period, -1, -period))
-    if len(positions) < 2:
-        return 0.0
-    vals = [corr[max(0, p - window) : min(n, p + window + 1)].max() for p in positions]
-    return float(np.percentile(vals, 40))
+    vals = [corr[anchor]]
+    for step in (period, -period):
+        at = anchor + step
+        while 0 <= round(at) < n:
+            low = max(0, round(at) - window)
+            near = corr[low : round(at) + window + 1]
+            best = int(np.argmax(near))
+            vals.append(near[best])
+            at = low + best + step
+    return float(np.percentile(vals, 40)) if len(vals) >= MIN_FRAMES else 0.0
 
 
 def _recurrence(corr: np.ndarray, min_lag: int, max_lag: int, window: int) -> tuple[float, int]:
@@ -195,37 +230,39 @@ def _recurrence(corr: np.ndarray, min_lag: int, max_lag: int, window: int) -> tu
     max_lag = min(max_lag, n - 1)
     if max_lag <= min_lag:
         return 0.0, 0
-    c = np.clip(corr - corr.mean(), 0, None)
-    spectrum = np.fft.rfft(c, 2 * n)
+    c = corr - corr.mean()
+    # A power of two is several times faster, and max_lag zeros keep the end off the start.
+    spectrum = np.fft.rfft(c, 1 << (n + max_lag).bit_length())
     auto = np.fft.irfft(spectrum * np.conj(spectrum))[: max_lag + 1]
     period = int(np.argmax(auto[min_lag : max_lag + 1])) + min_lag
     return _comb_score(corr, period, window), period
 
 
 def _score_template(
-    f: np.ndarray, sync: np.ndarray, sps: float, frame_symbols: int | None = None
+    f: np.ndarray, sync: np.ndarray, sps: float, frames: tuple[int, ...]
 ) -> tuple[float, int]:
     """One sync word's raw match quality (peak match, weighted by how well it recurs)
     and its frame period in symbols. The raw quality says how good the match itself is,
     regardless of the word's length.
 
-    For a guarded mode (``frame_symbols`` given), recurrence is measured at that known
-    frame, not at whatever period fits best: the mode is scored on how well its sync
-    repeats at its own frame length, and ruled out (score 0) when a stronger recurrence
-    sits at some other period, so another mode's frame does not borrow its name.
+    How well it recurs is measured at the distances in `frames`. A long word may recur at
+    any other distance too, as the parts of a data call do. A short one may not: where it
+    recurs better at a foreign distance, another system's frame would borrow the name.
     """
     step = max(1, round(sps))
-    wave = np.repeat(sync, step)
+    # Not np.repeat: with 7.5 samples to a symbol the pattern would end 1.6 symbols too late.
+    wave = sync[(np.arange(round(len(sync) * sps)) / sps).astype(int)]
     corr = _sliding_corr(f, wave)
     if corr.size == 0:
         return 0.0, 0
-    comb_free, period = _recurrence(corr, int(len(wave) * 1.2), int(MAX_PERIOD_SYMBOLS * sps), step)
-    if frame_symbols is not None:
-        comb_frame = _comb_score(corr, round(frame_symbols * sps), step)
-        if comb_frame < FRAME_FIT * comb_free:
-            return 0.0, frame_symbols  # recurs better at a foreign period: not this mode
-        return float(corr.max()) * comb_frame, frame_symbols
-    return float(corr.max()) * comb_free, round(period / sps)
+    comb, period = max((_comb_score(corr, p * sps, step), p) for p in frames)
+    free, lag = _recurrence(corr, int(len(wave) * 1.2), int(MAX_PERIOD_SYMBOLS * sps), step)
+    if len(sync) <= SHORT_SYNC:
+        if comb < max(SHORT_RECUR, FRAME_FIT * free):
+            return 0.0, period
+    elif free > comb:
+        comb, period = free, round(lag / sps)
+    return (float(corr.max()) * comb if comb >= MIN_RECUR else 0.0), period
 
 
 def classify(iq: np.ndarray, rate: float) -> dict:
@@ -246,7 +283,7 @@ def classify(iq: np.ndarray, rate: float) -> dict:
             if sps < 2:
                 continue
             for sync in spec["syncs"]:
-                raw, p = _score_template(f, sync, sps, FRAME_SYMBOLS.get(mode))
+                raw, p = _score_template(f, sync, sps, FRAMES[mode])
                 rank = raw * np.sqrt(len(sync) / REF_SYNC_SYMBOLS)
                 if rank > best_rank:
                     best_rank, best_raw, period, at_rate = rank, raw, p, symrate
@@ -259,11 +296,16 @@ def classify(iq: np.ndarray, rate: float) -> dict:
     ranked = sorted(scores, key=lambda m: scores[m]["rank"], reverse=True)
     best_mode = ranked[0]
     top_raw = scores[best_mode]["score"]
-    top_rank = scores[best_mode]["rank"]
-    second_rank = scores[ranked[1]]["rank"] if len(ranked) > 1 else 0.0
-    if top_raw < MIN_SCORE or top_rank < MARGIN * max(second_rank, 1e-9):
+    # A short word cannot lead by much in rank even where it fits perfectly, and parts of its
+    # frames line up at the longer distance of another mode (nine M17 frames are one of DMR).
+    # So it is enough to lead clearly in rank or in the quality of the match.
+    lead = max(
+        scores[best_mode][key] / max(1e-9, *(scores[m][key] for m in ranked[1:]))
+        for key in ("rank", "score")
+    )
+    if top_raw < MIN_SCORE or lead < MARGIN:
         return {"system": None, "confidence": "none", "scores": scores}
-    confidence = "high" if top_raw >= 0.5 and top_rank >= 2 * second_rank else "medium"
+    confidence = "high" if top_raw >= 0.5 and lead >= 2 else "medium"
     return {
         "system": best_mode,
         "confidence": confidence,
@@ -279,14 +321,12 @@ _RATE = 96000.0
 
 
 def simulate(
-    mode: str, seed: int = 1, seconds: float = 0.4, snr_db: float = 18.0, rate=_RATE, period=None
+    mode: str, seed: int = 1, seconds: float = 2.0, snr_db: float = 18.0, rate=_RATE, period=None
 ):
     """A recording of one mode: its sync word every so often, random symbols between.
 
-    ``period`` overrides the symbols between syncs; its default is the mode's real
-    frame length where known (M17), else a plain spacing. Passing a frame length that
-    is not the mode's own makes a signal that should NOT be named it — the test that a
-    foreign frame (a TETRA slot under M17's sync) is left unnamed uses that.
+    ``period`` is the distance between two sync words in symbols. Without it the mode's own
+    from FRAMES is taken; another one makes a signal that a short sync must not be named by.
     """
     r = rng(seed)
     spec = MODES[mode]
@@ -294,7 +334,7 @@ def simulate(
     sps = int(rate / symrate)
     sync = spec["syncs"][0]
     if period is None:
-        period = FRAME_SYMBOLS.get(mode, len(sync) + 110)  # symbols from one sync to the next
+        period = FRAMES[mode][0]
     nsym = int(seconds * symrate)
     levels = [-1.0, 1.0] if spec.get("level") == "GMSK" else [-3.0, -1.0, 1.0, 3.0]
     syms = r.choice(levels, nsym).astype(float)
