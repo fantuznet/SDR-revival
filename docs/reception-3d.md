@@ -235,6 +235,43 @@ starts empty, keeps the old setup for comparison, and says after some traffic
 which directions gained. A box moved by more than 100 m starts a new setup by
 itself. In the antenna survey, **3D** opens one finished survey here.
 
+## Two antennas in one picture
+
+The chapter **Two antennas in one picture**, under the panel, answers what a second
+antenna adds, and which part of the sky only one of them covers. An antenna here is a
+radio in one antenna setup. Choose **A** and **B** from
+
+- two radios that hear aircraft at the same time, each with an antenna of its own; or
+- one radio before and after a change of its antenna, when the change was noted
+  under **I moved or changed the antenna**.
+
+On top stand one or two sentences: how many aircraft minutes B adds to those that A hears,
+in which directions and beyond what distance, the same for A, and whether keeping both is
+worth it. Under 3 % one of them is enough.
+
+**Show both in the 3D picture** puts both covered spaces in the place of the one. The part
+that both cover is pale. A is full with a solid edge, B striped with a dashed edge, and
+the words *only A* and *only B* stand over the largest piece of each. So the two can be
+told apart at night as well, when everything is red. **Space** chooses the furthest
+aircraft, those heard half of the time, or 9 times of 10. **Back to one antenna** ends it.
+
+In the chapter itself:
+
+- **Reach by direction**: both in one compass chart, for one height of the aircraft.
+- **Who hears the aircraft at every distance** (two radios of the same time): the share
+  of the aircraft minutes heard by A only, by both, by B only, and by neither.
+- **By direction**: the same as a table.
+
+For two radios this is the fairest test there is. What one of them hears was certainly
+there for the other one, while a radio alone can only guess from the gaps in its own
+reception. A minute counts only while both were receiving something: a radio that was off,
+or busy with another job, misses nothing. The minutes are counted from the day this
+version runs, and again from the store when the stored decodes are read again.
+
+Before and after a change there are no common minutes. The two saw the traffic of different
+days, so small differences say nothing: compare the directions, and leave each of them running for
+some days.
+
 ## Try another height or place
 
 **Try another height or place** answers what a longer mast or another roof
@@ -245,15 +282,35 @@ to 300 km away, with the round heights from 2 to 30 m in the same go.
 
 ![Comparison of antenna heights from 2 to 30 m: area covered for airliners and low aircraft, and ground in sight](img/reception-3d-plan.png)
 
+- **Aircraft heard**, once enough of them were watched: how many of the aircraft that
+  really fly here the antenna would hear from there. "From 15 m: 68 % of the aircraft
+  minutes heard instead of 54 %" is the sentence on top.
 - **Airliners**, at the height of the traffic heard here, and **low
   aircraft**, 1000 m above the ground at the antenna. Only the second gains
   much from height: airliners are nearly always over the hills.
 - **Ground in sight**: the share of the land within 50 km that is seen
   directly. That is what counts for APRS, sensors and hand-held radios.
-- The green line in the picture and in the compass chart is the new reach.
+- The green line in the compass chart is the new reach over the terrain. In the picture a dashed
+  line shows how far half of the airliners would be heard from there, or the new
+  reach while nobody can say that.
 - The part of the possible range this antenna really reaches is known from
   its receptions and applied to both sides. So the comparison is about the
   place, not about a better antenna.
+
+**Aircraft heard** has two numbers, such as 68 to 76 %. The first one moves the weak
+sides of this antenna along, as if the same walls and masts stood around it there: the
+careful answer, and the one the sentence begins with. The second gives it its
+good directions all round, as if nothing stood beside it. For a directional antenna there
+is only the first. **Aircraft heard by distance and direction** has both for every
+distance, the directions that change most, and a compass chart. It also says how good the sum
+is: for the antenna as it stands it has to give what was measured, and both numbers
+stand there.
+
+Only aircraft that were heard here at some time are in it. A place that opens a side on
+which nothing is heard today brings more than the number says, and the area for airliners and low
+aircraft can then grow while the share does not. Further than 50 km away other aircraft
+fly, so for such a place the box says nothing about them. It takes 120 minutes of at least 10
+aircraft; until then only the terrain counts, and the panel says so.
 
 It knows the terrain, not the roof. When the helper has found an obstacle, the
 answer adds how close it may stand to be cleared by the new height. A longer
@@ -264,7 +321,9 @@ cable costs signal and is not in the numbers.
 **Find the best places** searches the hills around the box, 1 to 20 km far, for
 the widest view with an antenna at the height in the form. The six best stand
 in a table and as numbered pins in the picture, the best for low aircraft first.
-Click a place in the table to compare it with the antenna as it stands.
+Click a place in the table to compare it with the antenna as it stands. **Aircraft
+heard** says how many of the aircraft that fly around here it would hear; the order does not
+follow it.
 
 ![Numbered pins on the hills with the widest view around the antenna](img/reception-3d-spots.png)
 
@@ -332,7 +391,8 @@ sdrbox reception --kml reception.kml           the file for Google Earth
 It only reads what the running service has collected. A period of N days is the
 day that runs, in UTC, and the N days before it. `--at` takes coordinates
 or a Maidenhead locator; write `--at=-33.9,18.4` when the latitude is negative.
-Without `--height` the antenna is as high as now.
+Without `--height` the antenna is as high as now. The column `heard` is the share of the
+aircraft minutes, with the weak sides the antenna has now and with nothing beside it.
 
 `--height`, `--at` and `--spots` need the box's terrain tiles, which only its service
 reads: put `sudo` in front of them.
@@ -414,6 +474,24 @@ the [reception probability of
 ADS-B](https://journals.open.tudelft.nl/joas/article/download/7895/6437?inline=1) in a
 similar way from the data of the OpenSky network.
 
+### How often from another place, and with a second antenna
+
+The planner takes every cell of those minutes, the place of its aircraft and the way over the
+terrain from the new antenna. The loss of that way and the limits of this antenna give a
+chance to be heard, and the same sum gives the chance from where the antenna stands. The
+minutes really heard then move by the difference of the two. So the present place gives
+exactly the measured share, and an error that is the same on both sides falls out. "Nothing
+beside it" lifts each direction that is more than 3 dB weaker than the better ones at
+its elevation to what those usually have. Against made-up antennas, behind a hill
+and with a deaf side, both came out within 4 points of the truth.
+
+Two radios are compared aircraft by aircraft and minute by minute, about 20 minutes late, when it
+is known how each silence ended. Each radio stores an aircraft once a minute, so up to 30
+seconds apart is the same minute, and a radio heard an aircraft all the time between two
+receptions up to 100 seconds apart. The box keeps the counts per day, for 10° of direction
+and six rings of distance. How much of the air only one of them covers is the volume
+between both surfaces.
+
 The picture is WebGL without a library, so it works offline. Without WebGL
 the compass, the helper and the table still work.
 
@@ -447,6 +525,13 @@ the compass, the helper and the table still work.
   made-up antennas and one hour of a real one, which stood partly hidden.
   No antenna or cable has been changed yet to see whether the promised gain comes
   ([#464](https://github.com/fantuznet/SDR-revival/issues/464)).
+- How often aircraft would be heard from another height or place was checked against
+  made-up antennas only. Bending counts the single worst ridge, a longer cable and what
+  stands beside the antenna there are not in it. No antenna has been moved yet to see whether
+  the number comes true.
+- Two antennas were compared with made-up receptions only, not with a second real radio.
+  What neither of them ever heard is unknown, so "heard by neither" is too low. The 20
+  minutes before a restart of the service are not compared.
 - An aircraft that is missed because two messages came at once looks like one that is
   usually heard there. Above busy airspace that share grows. Ideas for telling them apart,
   and for more pictures, are in [#465](https://github.com/fantuznet/SDR-revival/issues/465).
@@ -464,7 +549,7 @@ tar1090 can overlay a horizon computed by HeyWhatsThat for some heights, and
 [ADS-B Heatmaps](https://github.com/AD-Wright/ADS-B_heatmaps) plots signal
 strength by angle, distance and altitude.
 [adsbcompare](https://github.com/ogadsb/adsbcompare) compares two receivers that run side by
-side. For the land,
+side in tables, which gave the idea for the chapter on two antennas. For the land,
 [SPLAT!](https://www.qsl.net/k/kd2bd/splat.html) and the [Meshtastic Site
 Planner](https://github.com/meshtastic/meshtastic-site-planner) built on it draw
 coverage maps with the full Longley-Rice model, one frequency per run; use them
@@ -478,10 +563,11 @@ setups, the planner and the advice, without an outside service.
 | --- | --- |
 | `GET /api/reception?days=30&kind=&device=&setup=&survey=` | points, directions, sky pattern, helper, change. `days=0`: everything kept |
 | `GET /api/reception/space?days=30&kind=&device=&setup=` | aircraft heard and missed: by distance, reason and direction, the distance at which half and 9 of 10 are heard at 13 heights, the gain pattern, and what 3, 6 and 10 dB more would bring |
+| `GET /api/reception/two?days=30&a=&b=` | two antennas, each `setup.radio` (`2.rtl`; empty: two radios of today, or one before and after its change): both covered spaces, what only one of them covers, and for two radios of the same time the minutes heard by one, both or neither |
 | `GET /api/reception/site` | terrain relief within 50 km, and per antenna height how high above the ground something has to be to be in direct sight. `fresh=true`: look for new tiles first |
 | `GET /api/reception/land?height=&other=10&relief=true` | the land up to 200 km around for an antenna `height` metres up and a station `other` metres above the ground: heights, ridges, scatter angle and echoes per place, packed as base64 (`sdrdsp/propagation/land.py` says how). `relief=false`: without the heights |
 | `GET /api/reception/path?lat=&lon=&alt=&kind=&device=` | one place: terrain cut, ridges, ways and their loss, reflecting slopes. For a station on the ground `agl=` (its antenna in metres) in place of `alt=`, `freq=` in Hz, and `bands=` for the loss on up to 12 frequencies |
-| `GET /api/reception/plan?height=&lat=&lon=` | another height, here or at another place, against the antenna as it stands |
+| `GET /api/reception/plan?height=&lat=&lon=` | another height, here or at another place, against the antenna as it stands; `heard`: the share of the aircraft minutes from there, by distance and direction, or `unsure`: why nobody can say |
 | `GET /api/reception/spots?height=&within=5` | the places within that many kilometres (0.5 to 20) with the widest view, against the antenna as it stands |
 | `GET /api/reception/kml?days=30&kind=&device=&setup=` | the map as a file for Google Earth, with the exact position |
 | `GET /api/reception/trend` | level and area per day, and the warning if there is one |

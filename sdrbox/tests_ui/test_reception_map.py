@@ -216,6 +216,121 @@ def test_the_covered_space_and_what_it_misses(page):
     expect(page.locator("#r3-profile")).to_be_visible(timeout=60000)
 
 
+def test_two_antennas_in_one_picture(page):
+    """static/reachtwo.js: what a second antenna adds, and which space only one covers."""
+    shaped(page)
+    even = page.locator("#r3-legend")
+    expect(even).to_contain_text("half are heard")
+    box = page.locator("#r3-two")
+    box.locator("summary").first.click()
+    expect(page.locator("#r3-two-verdict")).to_contain_text("Keeping both is worth it")
+    words = page.locator("#r3-two-words")
+    expect(words).to_contain_text(
+        re.compile(r"B adds \d+ % to the aircraft minutes that A hears, .* between S and")
+    )
+    space = page.locator("#r3-two-space")
+    expect(space).to_contain_text(re.compile(r"at \d+ km or more with A, and at \d+ km .* with B"))
+    # Both reaches in one compass, and the shares by distance, with their units.
+    expect(page.locator("#r3-two-compass svg")).to_have_attribute(
+        "aria-label", re.compile(r"both antennas .* 12,000 m, heard half of the time")
+    )
+    for chart in ("#r3-two-compass svg", "#r3-two-rings"):
+        texts = [t.strip() for t in page.locator(f"{chart} text").all_text_contents()]
+        assert "100 km" in texts and not [t for t in texts if re.fullmatch(r"-?[\d.,]+", t)], texts
+    assert {"only A", "only B"} <= set(page.locator("#r3-two-compass text").all_text_contents())
+    page.locator("#r3-two-ways summary").click()
+    rows = page.locator("#r3-two-table tr:has(td)")
+    expect(rows).to_have_count(36)
+    south = [
+        int(t.split()[0].replace("<", "0"))
+        for t in rows.nth(20).locator("td").all_inner_texts()[4:]
+    ]
+    assert south[1] > 2 * south[0] and south[3] > south[2]  # B hears toward the roof, A does not
+
+    # In the 3D picture, told apart without a colour.
+    page.click("#r3-two-3d")
+    expect(even).to_contain_text("solid edge and full: A (")
+    expect(even).to_contain_text("dashed edge and striped: B (")
+    expect(even).not_to_contain_text("half are heard")
+    bar = page.locator("#r3-two-bar")
+    expect(bar).to_be_visible()
+    assert drawn(page) > 6
+    bar.locator("select").select_option("far")
+    expect(even).to_contain_text("furthest heard")
+    expect(space).to_contain_text("the furthest airliners were heard")
+
+    # One radio before and after its change: no common minutes, and the table stays open.
+    options = page.locator('#r3-two [data-two="a"] option')
+    old = options.filter(has_text="Behind the chimney").first.get_attribute("value")
+    now = options.first.get_attribute("value")
+    page.select_option('#r3-two [data-two="a"]', old)
+    expect(page.locator('#r3-two [data-two="a"]')).to_have_value(old)
+    page.select_option('#r3-two [data-two="b"]', now)
+    expect(page.locator("#r3-two-rings")).to_have_count(0)
+    expect(words).to_have_count(0)
+    expect(page.locator("#r3-two-verdict")).to_contain_text("cover")
+    expect(even).to_contain_text("(Behind the chimney)")
+    expect(box).to_contain_text("The two saw the traffic of different days")
+    expect(rows).to_have_count(36)
+    # The same one twice: they change places.
+    page.select_option('#r3-two [data-two="a"]', now)
+    expect(page.locator('#r3-two [data-two="b"]')).to_have_value(old)
+
+    bar.get_by_role("button", name="Back to one antenna").click()
+    expect(bar).to_be_hidden()
+    expect(even).to_contain_text("half are heard")
+    expect(page.locator("#r3-two-3d")).to_have_text("Show both in the 3D picture")
+    expect(page.locator("#r3-err")).to_be_hidden()
+
+
+def test_how_often_aircraft_would_be_heard_from_there(page):
+    """The planner with the measured space: a share of the aircraft, not only an area."""
+    shaped(page)
+    page.fill("#r3-h", "20")
+    page.click("#r3-go")
+    words = page.locator("#r3-heard-words")
+    expect(words).to_contain_text(
+        re.compile(
+            r"From 20 m: \d+ % of the aircraft minutes heard.*, and \d+ % if nothing stands"
+        ),
+        timeout=30000,
+    )
+    row = page.locator("#r3-planned tr", has_text="as now").first
+    expect(row.locator("td").nth(1)).to_have_text(re.compile(r"^\d+ to \d+ %$"))
+    expect(page.locator("#r3-legend")).to_contain_text(
+        "dashed: half of the airliners heard from 20 m"
+    )
+    assert drawn(page) > 6
+    # By distance and direction, with the sum that checks it.
+    box = page.locator("#r3-heard")
+    box.locator("summary").click()
+    rings = box.locator("tr:has(td)")
+    expect(rings.first).to_contain_text(re.compile(r"0 to 50 km\s*[\d,]+\s*\d+ %\s*\d+ %"))
+    check = re.search(r"same sum gives (\d+) %, and (\d+) % were measured", box.inner_text())
+    assert abs(int(check[1]) - int(check[2])) <= 3
+    expect(box.locator("svg text", has_text="100 km")).to_be_visible()
+    # Too far away for the aircraft that are watched from here: only the terrain counts.
+    lat, lon = page.evaluate(
+        "fetch('/api/reception').then((r) => r.json()).then((d) => [d.home.lat, d.home.lon])"
+    )
+    page.fill("#r3-at", f"{lat + 1}, {lon}")
+    page.click("#r3-go")
+    expect(words).to_contain_text("111 km away", timeout=30000)
+    expect(page.locator("#r3-verdict2")).to_be_visible()
+    expect(box).to_have_count(0)
+    page.click("#r3-unplan")
+    expect(words).to_have_count(0)
+    # The best places have it too.
+    page.click("#r3-find")
+    spots = page.locator("#r3-spots")
+    expect(spots.locator("tr:has(td)")).to_have_count(6, timeout=30000)
+    expect(spots.locator("th").nth(3)).to_have_text("Aircraft heard")
+    expect(spots.locator("tr:has(td)").first.locator("td").nth(3)).to_have_text(
+        re.compile(r"^\d+( to \d+)? %$")
+    )
+    expect(spots).to_contain_text(re.compile(r"As it stands: \d+ %"))
+
+
 def test_every_scale_says_its_unit(page):
     shaped(page)
 

@@ -118,6 +118,8 @@ ONCE = [
     # comparison and search the planner's form starts with.
     "/api/reception?days=30",
     "/api/reception/space?days=30",
+    "/api/reception/two?days=30",  # the two radios of the demo, and one before and after
+    "/api/reception/two?days=30&a=1.rtl-v3&b=2.rtl-v3",
     "/api/reception/site",
     "/api/reception/trend",
     "/api/reception/plan?height=15",

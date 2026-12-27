@@ -1061,6 +1061,60 @@ def test_the_best_places_nearby_against_the_antenna_as_it_stands():
         flat.spots(10, 5)
 
 
+def test_how_often_aircraft_would_be_heard_from_there():
+    """reachplan.Heard in the planner: the measured share here, and from elsewhere."""
+    store, now = Store(":memory:"), 1_798_200_000.0
+    flights(store, now, n=36)
+    eng = reception.Reception(box(store), panel=Terrain(lines=wall(first=0, last=0)))
+    eng.clock = lambda: now
+    eng.catch_up(HOME)
+    missed = eng.space(30)["missed"]
+    share = 100 * missed["heard"] / missed["there"]
+    out = eng.plan(12)
+    heard = out["heard"]
+    assert out["unsure"] is None and heard["minutes"] == missed["there"]
+    assert heard["now_pct"] == pytest.approx(share, abs=0.06)
+    assert out["now"]["same_pct"] == heard["now_pct"]  # 5 m: where it stands
+    assert out["then"]["same_pct"] == heard["same_pct"] == pytest.approx(share, abs=2)
+    assert out["then"]["free_pct"] > heard["same_pct"] + 2  # the south, where it is deaf
+    assert all(v["free_pct"] >= v["same_pct"] - 0.1 for v in out["ladder"])
+    assert heard["words"].startswith("From 12 m: ") and heard["same_place"]
+    south = max(heard["directions"][18:22], key=lambda d: d["there"])
+    assert south["now"] < 40 and south["free"] > south["now"] + 20
+
+    # Behind a hill all round nothing is left of it; far away nobody can say.
+    eng.panel = Terrain(lines=wall(first=0, last=360, deg=25.0))
+    hidden = eng.plan(10, *coverage.destination(*HOME, 90, 20))
+    assert hidden["now"]["same_pct"] == heard["now_pct"] and hidden["then"]["same_pct"] < 15
+    assert "at that place" in hidden["heard"]["words"] and not hidden["heard"]["same_place"]
+    far = eng.plan(10, *coverage.destination(*HOME, 90, 120))
+    assert far["heard"] is None and "120 km away" in far["unsure"]
+    assert "same_pct" not in far["then"] and far["verdict"]
+
+    # The best places: the one without a hill hears more.
+    found = eng.spots(10, 5)
+    assert found["heard_pct"] == heard["now_pct"] and found["unsure"] is None
+    best, second = found["spots"]
+    assert best["same_pct"] > second["same_pct"] and best["free_pct"] > best["same_pct"]
+
+    # What was heard since goes into it, once an hour.
+    assert eng.plan(12) is out
+    now += 3600
+    again = eng.plan(12)
+    assert again is not out and again["heard"]["minutes"] == heard["minutes"]
+
+
+def test_the_planner_without_enough_aircraft_says_why():
+    eng = filled(n=50)  # without a speed nobody knows what was missed of them
+    out = eng.plan(12)
+    assert out["heard"] is None and "it takes 120 from 10 aircraft" in out["unsure"]
+    assert "same_pct" not in out["now"] and out["then"]["high_km2"] > 0
+    found = eng.spots(10, 5)
+    assert found["heard_pct"] is None and "cannot be said yet" in found["unsure"]
+    nothing = reception.Reception(box(Store(":memory:")), panel=Terrain()).plan(20)
+    assert nothing["heard"] is None and "none were heard yet" in nothing["unsure"]
+
+
 def test_a_place_south_of_the_equator_and_west_of_greenwich():
     store = Store(":memory:")
     at = (-33.9, -18.4)
@@ -1432,12 +1486,15 @@ def test_cli_reads_what_the_service_collected(tmp_path, monkeypatch):
     monkeypatch.setattr("sdrbox.invent.sdrdsp_json", Terrain())
     code, text = run("--height", "12")
     assert code == 0 and "12 m" in text and "ground in sight" in text
+    assert text.startswith("From 12 m: ") and "of the aircraft minutes heard" in text
+    assert re.search(r"heard\*.*\n +2 m +\d+ % / \d+ % ", text) and "nothing beside it" in text
     code, text = run("--at", "46.6,7.1", "--json")
     assert code == 0 and json.loads(text)["then"]["height_m"] == 5  # as high as now
     code, text = run("--at", "JN36mo", "--json")
     assert code == 0 and json.loads(text)["lat"] == pytest.approx(46.604, abs=0.001)
     code, text = run("--spots", "5", "--height", "12")
     assert code == 0 and "46.53000, 7.00000" in text and "3.3 km N" in text
+    assert re.search(r"Heard as it stands: \d+ %", text)
     kml = tmp_path / "map.kml"
     code, text = run("--kml", str(kml))
     assert code == 0 and "exact position" in text and kml.read_text().startswith("<?xml")
