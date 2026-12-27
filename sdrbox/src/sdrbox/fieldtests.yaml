@@ -17,7 +17,7 @@
 #   proven  only when the issue says so: {date, with, said}
 # `python3 scripts/ci/field_tests.py compare` compares this file with the issues.
 # An id is stored with the results on a box, so it never changes and is never reused.
-checked: 2026-12-26
+checked: 2026-12-27
 
 areas:
   radios: The computer and its radios
