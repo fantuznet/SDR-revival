@@ -91,15 +91,14 @@
   }
 
   // ---- API ----
+  function showLogin() { $("login").hidden = false; $("login-token").focus(); }
   async function api(url, opts = {}) {
     const method = opts.method || "GET";
     const headers = {};
     if (method !== "GET") headers["X-Sdrbox"] = "1";
     let body;
     if (opts.json !== undefined) { headers["Content-Type"] = "application/json"; body = JSON.stringify(opts.json); }
-    const r = await fetch(url, {method, headers, body});
-    if (r.status === 401 && !url.startsWith("/api/login")) { $("login").hidden = false; $("login-token").focus(); throw new Error("login required"); }
-    return r;
+    return dashboardFetch(url, {method, headers, body}, showLogin);
   }
   async function getJSON(url) { const r = await api(url); return r.ok ? r.json() : null; }
   // 204 No Content (nothing measured yet) or an error: no layer.
@@ -1238,7 +1237,7 @@
     try { await api("/api/logout", {method: "POST"}); } catch { /* shown below */ }
     timers.forEach(clearInterval); timers = [];
     setLive("logged out", "");
-    $("login").hidden = false; $("login-token").focus();
+    showLogin();
   };
 
   bindDashboardLogin(start);

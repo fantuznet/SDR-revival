@@ -5,6 +5,7 @@
 
 import json
 import os
+import re
 
 import pytest
 from test_dashboard import TOKEN
@@ -193,4 +194,59 @@ def test_first_login_on_small_screen(dashboard_server, path):
         expect(panel).to_be_hidden()
         expect(field).to_have_attribute("type", "password")
         expect(field).to_have_value("")
+        browser.close()
+
+
+ASK = "(url) => void api(url).catch(() => {})"
+
+
+@pytest.mark.parametrize(
+    "path, url, ask",
+    [
+        ("/", "/api/status", lambda page: page.evaluate(ASK, "/api/status")),
+        ("/tx", "/api/tx/console", lambda page: page.evaluate(ASK, "/api/tx/console")),
+        ("/kiosk", "/api/status", lambda page: page.evaluate(ASK, "/api/status")),
+        # These two ask by themselves as soon as they are open.
+        ("/map", "/api/map/traffic", None),
+        ("/point", "/api/fox", None),
+    ],
+)
+def test_a_refusal_from_before_the_login_does_not_ask_for_it_again(
+    dashboard_server, path, url, ask
+):
+    """A slow box can refuse what the page asked before the login only after it."""
+    late = []
+
+    def keep_the_first(route):
+        if late:
+            route.continue_()
+        else:
+            late.append((route, route.fetch()))
+
+    with playwright.sync_playwright() as pw:
+        browser, page = launch(pw)
+        page.route(re.compile(re.escape(url) + r"(\?|$)"), keep_the_first)
+        page.goto(dashboard_server["url"] + path)
+        expect(page.locator("#login")).to_be_visible()
+        if ask:
+            ask(page)
+        for _ in range(100):
+            if late:
+                break
+            page.wait_for_timeout(50)
+        login(page)
+        route, answer = late[0]
+        assert answer.status == 401
+        with page.expect_response(lambda response: response.status == 401):
+            route.fulfill(response=answer)
+        page.wait_for_timeout(300)
+        expect(page.locator("#login")).to_be_hidden()
+        # A login that has ended since is asked for as before.
+        page.context.clear_cookies()
+        if path == "/point":
+            page.fill("#h-name", "other")
+            page.press("#h-name", "Enter")
+        elif ask:
+            ask(page)
+        expect(page.locator("#login")).to_be_visible(timeout=15000)
         browser.close()

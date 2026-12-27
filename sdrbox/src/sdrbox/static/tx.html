@@ -220,9 +220,7 @@ async function api(url, opts = {}) {
   if (method !== "GET") headers["X-Sdrbox"] = "1";
   let body;
   if (opts.json !== undefined) { headers["Content-Type"] = "application/json"; body = JSON.stringify(opts.json); }
-  const r = await fetch(url, {method, headers, body, signal: opts.signal});
-  if (r.status === 401 && !url.startsWith("/api/login")) { showLogin(); throw new Error("login required"); }
-  return r;
+  return dashboardFetch(url, {method, headers, body, signal: opts.signal}, showLogin);
 }
 async function detail(r) { try { return (await r.json()).detail || r.statusText; } catch { return r.statusText; } }
 function showLogin() { clearAudit(); $("login").hidden = false; $("login-token").focus(); clearInterval(timer); timer = null; }
