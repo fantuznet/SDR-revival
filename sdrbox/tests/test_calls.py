@@ -284,7 +284,7 @@ def test_the_list_is_read_again_when_something_in_it_ends(box, monkeypatch):
     now, asked = [1000.0], []
     clock = SimpleNamespace(time=lambda: now[0], monotonic=lambda: now[0], strftime=time.strftime)
     monkeypatch.setattr(calls, "time", clock)
-    keep = [{**callsdemo.call(row, 0), "until": until} for row, until in
+    keep = [{**callsdemo.call(row, 1e9), "until": until} for row, until in
             zip(callsdemo.CALLS, (1001.0, 1e9), strict=False)]  # fmt: skip
     test = {"kind": "test", "who": "HB9XYZ", "reason": "test", "channels": [], "until": 1003.0}
 
