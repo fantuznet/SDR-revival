@@ -342,8 +342,10 @@ schedules:
 - `at:` takes `[days] HH:MM[,HH:MM]` or `[days] every N m|h`, where days is
   `daily` (default), `weekdays`, `weekends`, `mon,wed,fri` or `mon-fri`.
   Times are the box's local time.
-- Satellite passes run from AOS to LOS. Recorder stations record exactly
-  that long into files named by start time and satellite, e.g.
+- Satellite passes run from AOS to LOS. A station that records starts 8 seconds
+  before its time, because opening the radio takes that long, so its file can
+  begin a little early. After another run on the same radio it starts on time.
+  Files are named by start time and satellite, e.g.
   `20261210T103643Z_airspy_137.9000MHz_meteor-m2-3.sigmf-data`.
   Meteor passes are then decoded with SatDump, if it is installed; `decode:`
   changes or stops that ([satellite-pictures.md](../docs/satellite-pictures.md)).

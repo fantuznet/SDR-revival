@@ -419,6 +419,63 @@ def test_timed_sdrdsp_recording_gets_the_run_length(manager, monkeypatch):
     assert name == "iq" and kw["extra"]["seconds"] == 7 * 60 and kw["label"]
 
 
+IQ = {"device": "airspy", "run": "sdrdsp", "command": "record", "freq": "137.9M", "seconds": 60}
+
+
+def test_a_recording_starts_early_so_that_nothing_is_missing(manager, monkeypatch):
+    """The radio needs 5 to 9 s from the start of a station to its first sample (#430)."""
+    calls = []
+    monkeypatch.setattr(manager, "start_station", lambda name, **kw: calls.append((name, kw)))
+    clock = Clock(T0)
+    schedules = {
+        "r": {"station": "iq", "at": "06:10", "duration": "1m"},
+        "p": {"station": "pagers", "at": "06:10", "duration": "1m"},
+    }
+    sch = runner(manager, schedules, clock, stations={"iq": {**IQ, "autostart": False}})
+    sch.tick(clock.advance(minutes=9, seconds=51))
+    assert not calls and sch.pause() == 1  # it wakes up in time, not up to 5 s late
+    sch.tick(clock.advance(seconds=1))
+    ((name, kw),) = calls  # the pagers have nothing to lose
+    assert name == "iq" and kw["extra"]["seconds"] == 68
+    run = sch.active["airspy"]
+    assert run.id == "r@20261210T061000Z" and run.end - run.start == timedelta(minutes=1)
+    sch.tick(clock.advance(seconds=8))
+    assert [name for name, _ in calls] == ["iq", "pagers"]
+    clock.advance(seconds=58)
+    assert sch.pause() == 2  # and ends in time
+
+
+def test_a_recording_does_not_cut_the_one_before(manager, monkeypatch):
+    calls = []
+    monkeypatch.setattr(manager, "start_station", lambda name, **kw: calls.append(sch.now()))
+    clock = Clock(T0)
+    schedules = {
+        "a": {"station": "iq", "at": "06:10", "duration": "1m"},
+        "b": {"station": "iq", "at": "06:11", "duration": "1m"},
+    }
+    sch = runner(manager, schedules, clock, stations={"iq": {**IQ, "autostart": False}})
+    for _ in range(12 * 60):
+        sch.tick(clock.advance(seconds=1))
+    assert calls == [T0 + timedelta(minutes=9, seconds=52), T0 + timedelta(minutes=11)]
+
+
+def test_an_early_start_that_fails_gets_a_try_in_time(manager, monkeypatch):
+    calls = []
+
+    def start(name, **kw):
+        calls.append(sch.now())
+        if len(calls) == 1:
+            raise RuntimeError("something transmits")
+
+    monkeypatch.setattr(manager, "start_station", start)
+    clock = Clock(T0)
+    schedules = {"r": {"station": "iq", "at": "06:10", "duration": "1m"}}
+    sch = runner(manager, schedules, clock, stations={"iq": {**IQ, "autostart": False}})
+    for _ in range(10 * 60 + 5):
+        sch.tick(clock.advance(seconds=1))
+    assert calls == [T0 + timedelta(minutes=9, seconds=52), T0 + timedelta(minutes=10)]
+
+
 def test_restore_when_previous_idle_and_after_manual_stop(manager):
     clock = Clock(T0)
     manager.stop_station("watch")
