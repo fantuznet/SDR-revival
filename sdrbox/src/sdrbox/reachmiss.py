@@ -91,10 +91,11 @@ FAR_KM = 500.0
 
 class Fix(tuple):
     """Where an aircraft was: (time, lat, lon, metres above the sea, km/h or None,
-    course or None, climb in m/s)."""
+    course or None, climb in m/s), and the level in dB where it was heard there."""
 
     __slots__ = ()
     ts, lat, lon, alt, kmh, course, climb = (property(lambda s, i=i: s[i]) for i in range(7))
+    level = property(lambda s: s[7] if len(s) > 7 else None)
 
 
 def fix_of(ts: float, r: dict, data: dict) -> Fix:
@@ -102,7 +103,7 @@ def fix_of(ts: float, r: dict, data: dict) -> Fix:
     speed, course = coverage._num(data.get("gs")), coverage._num(data.get("track"))
     climb = coverage._num(data.get("baro_rate")) or coverage._num(data.get("geom_rate")) or 0.0
     return Fix((ts, r["lat"], r["lon"], r["alt_m"], None if speed is None else speed * 1.852,
-                course, climb * 0.00508))  # fmt: skip
+                course, climb * 0.00508, r.get("level")))  # fmt: skip
 
 
 def _moved(f: Fix, seconds: float) -> Fix | None:

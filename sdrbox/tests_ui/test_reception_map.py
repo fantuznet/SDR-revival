@@ -284,6 +284,83 @@ def test_live_traffic_flies_through_the_picture(page):
     expect(page.locator("#r3-now")).to_be_empty()
 
 
+def test_the_hours_of_the_day_and_which_are_worse(page):
+    """The demo's evenings are noisy (reachhours.NOISE_DB): the chapter finds them."""
+    opened(page)
+    page.click("#r3-hours summary")
+    words = page.locator("#r3-hours-words")
+    expect(words).to_contain_text(
+        re.compile(r"Between \d+:\d\d and \d+:\d\d this antenna hears \d+ % of the aircraft"),
+        timeout=30000,
+    )
+    expect(words).to_contain_text("What it is was not measured.")
+    chart = page.locator("#r3-hours-chart")
+    expect(chart).to_have_attribute("aria-label", re.compile(r"from 18:00 to 20:00 \d+ % instead"))
+    expect(page.locator("#r3-hours-body")).to_contain_text("Hours on your clock")
+    page.click("#r3-hours-table > summary")
+    rows = page.locator("#r3-hours-table tr")
+    expect(rows).to_have_count(25)
+    expect(rows.nth(19)).to_contain_text("clearly worse")
+    expect(rows.nth(13)).to_contain_text(re.compile(r"\d+ %.*dB.*as expected"))
+    # From the finding straight into the picture, a little before it starts.
+    page.click("#r3-hours-play")
+    expect(page.locator("#r3-day-now")).to_contain_text(
+        re.compile(r"1[78]:\d\d, \d+ aircraft there, \d+ heard, \d+ missed"), timeout=20000
+    )
+    expect(page.locator("#r3-err")).to_be_hidden()
+
+
+def test_a_day_is_played(page):
+    opened(page)
+    page.check("#r3-live")
+    page.check("#r3-day-on")
+    now, slider, button = (page.locator(f"#r3-day-{x}") for x in ("now", "at", "play"))
+    seen = re.compile(r"^\d\d:\d\d, \d+ aircraft there, \d+ heard, \d+ missed$")
+    expect(now).to_have_text(seen, timeout=20000)
+    # Either the traffic of now or that of a day, never both; and the clock runs by itself.
+    expect(page.locator("#r3-live")).not_to_be_checked()
+    expect(page.locator("#r3-legend")).to_contain_text("there and not heard")
+    began = int(slider.input_value())
+    page.wait_for_function(
+        "(was) => Number(document.getElementById('r3-day-at').value) > was + 5", arg=began
+    )
+    expect(button).to_have_text("Pause")
+    button.click()
+    expect(button).to_have_text("Play")
+    held = slider.input_value()
+
+    # By keyboard, and to a time of its own.
+    slider.focus()
+    page.keyboard.press("ArrowRight")
+    expect(slider).to_have_value(str(int(held) + 1))
+    slider.fill("750")
+    expect(now).to_have_text(re.compile(r"^12:30, \d+ aircraft there"), timeout=20000)
+    assert re.match(r"12:30", slider.get_attribute("aria-valuetext"))
+    assert drawn(page) > 6
+    page.keyboard.press("Space")
+    expect(button).to_have_text("Pause")
+    page.keyboard.press("Space")
+
+    # Three days ago the demo's box was off for three hours at night: no empty sky.
+    assert page.locator("#r3-day-day option").count() >= 6
+    midnight = "(() => { const d = new Date(); return new Date(d.getFullYear(), d.getMonth(), d.getDate() - 3) / 1000; })()"
+    page.select_option("#r3-day-day", str(page.evaluate(midnight)))
+    slider.fill("150")
+    expect(now).to_contain_text("nothing was recorded from", timeout=20000)
+
+    # Leaving puts back what was there before.
+    page.uncheck("#r3-day-on")
+    expect(page.locator("#r3-day")).to_be_hidden()
+    expect(page.locator("#r3-live")).to_be_checked()
+    expect(page.locator("#r3-legend")).not_to_contain_text("there and not heard")
+    page.check("#r3-day-on")
+    expect(page.locator("#r3-live")).not_to_be_checked()
+    page.check("#r3-live")
+    expect(page.locator("#r3-day-on")).not_to_be_checked()
+    expect(page.locator("#r3-day")).to_be_hidden()
+    expect(page.locator("#r3-err")).to_be_hidden()
+
+
 def test_ground_in_sight_level_colours_and_the_picture_as_a_file(page):
     opened(page)
     page.uncheck("#r3-cone")
