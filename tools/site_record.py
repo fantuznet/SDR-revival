@@ -120,6 +120,8 @@ ONCE = [
     "/api/reception/space?days=30",
     "/api/reception/two?days=30",  # the two radios of the demo, and one before and after
     "/api/reception/two?days=30&a=1.rtl-v3&b=2.rtl-v3",
+    "/api/reception/hours?days=30",
+    "/api/reception/day",
     "/api/reception/site",
     "/api/reception/trend",
     "/api/reception/plan?height=15",
@@ -439,11 +441,28 @@ def land_around(got: dict | None) -> str:
     return f"/api/reception/land?height={(got or {}).get('antenna_m') or 5:g}&other=10"
 
 
+def flown_hours(day: dict | None, hours: dict | None) -> list[int]:
+    """Hours since 1970 that "Play a day" of the 3D reception map can play in
+    the replay: a few from where it starts by itself, and those around the
+    last hours that are named as worse."""
+    if not day or not day["radios"]:
+        return []
+    radio = day["radios"][0]
+    wanted = set(range(radio["start"], radio["start"] + 5))
+    for w in (hours or {}).get("worse", [])[:1]:
+        first = int(w["last"] // 3600)
+        wanted |= set(range(first - 1, first + (w["to"] - w["from"]) % 24 + 1))
+    return sorted(wanted & {h[0] for h in radio["hours"]})
+
+
 def _details(box: Box, once: dict, status: dict, surveys: list[str]) -> Iterator[str]:
     """What opens on a click, for the first few of each list."""
     if way := clearest_way(once.get("/api/reception?days=30")):  # "Show the clearest one"
         yield way
     yield land_around(once.get("/api/reception?days=30"))
+    hours = once.get("/api/reception/hours?days=30")
+    for h in flown_hours(once.get("/api/reception/day"), hours):
+        yield f"/api/reception/day?hour={h}"
     for sid in surveys:
         yield f"/api/survey/{sid}"
     for p in (once.get("/api/point/passes") or {}).get("passes", []):

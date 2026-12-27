@@ -33,6 +33,8 @@ height as well as direction.
 - **Live now**: everything heard in the last minutes with its way of the last
   quarter of an hour, coloured by path. An aircraft that turns from blue to
   orange has just gone behind a ridge.
+- **Play a day**: the aircraft of the last week move through the picture as they
+  flew, heard and missed ([below](#play-a-day)).
 - **Land**: the terrain up to 200 km around, plain by height or coloured by
   what a signal from there meets on its way ([below](#the-land-around)).
 - **Antenna pattern**: the sky seen from the antenna, stronger directions
@@ -361,6 +363,66 @@ needs 200 receptions to count. The same check
 is part of the box's health checks as `antenna`, a WARN, so
 [alerts](maintenance.md#alerts) can report it with `level: WARN`.
 
+## By hour of the day
+
+A wall costs the same share of the aircraft at every hour. A lamp, a power supply, a solar
+inverter or a transmitter next door does not. Open **By hour of the day** under the picture.
+The first sentence says whether an hour stands out, for example: *Between 18:00 and 20:00 this
+antenna hears 62 % of the aircraft, where 81 % would be expected from where they fly. It was
+like that on 6 of 6 days.* These numbers are from the made-up traffic of the demo.
+
+The chart has a dot for the share heard in each hour, with the range in which the true share
+lies almost surely, and a dashed line for the share expected. An hour that is clearly worse has
+an open dot and is hatched. The bars below show how many aircraft were there at once, as far as
+this antenna knows. **Every hour in a table** holds the numbers, and **Play 18:00 to 20:00 in
+the picture** shows the last such evening as it was.
+
+What it says about the reason is only what was measured:
+
+| Signals still heard at those hours | Aircraft at once | What it says |
+| --- | --- | --- |
+| as strong as usual | no more than at good hours | fits noise from something that is switched on then |
+| at least 2 dB weaker | any number | less signal gets through: an amplifier, or another radio on the antenna |
+| as strong as usual | more than at any good hour | the messages may drown each other |
+
+Which device it is, no receiver can say. Switch things off one by one and look again after a
+few days.
+
+- **Like with like.** At night most aircraft may be airliners far away, by day small ones close
+  by. So each hour is compared with what the same antenna hears at the other hours of aircraft
+  from the same direction (15° wide), distance and elevation, and equally in sight or behind the
+  terrain. Where only few flew, all directions at that distance count.
+- **Chance.** The minutes of one aircraft are heard or missed together. How far that moves an
+  hour is measured from how much the days differ from each other. An hour is called worse when
+  its whole range (three standard deviations) lies below what was expected, by 5 percentage points
+  or more, on at least three days. Hours next to each other become one stretch, over midnight too.
+- **Too little.** An hour stays empty with fewer than 20 aircraft or 60 minutes of them.
+- **Clock.** The box counts by hours since 1970, and the chart uses the clock of your browser. A
+  change to summer time moves nothing: 18:00 stays 18:00 on both sides of it.
+- **Period, Radio and Antenna setup** above the picture apply. The box keeps the counts of eight
+  weeks. Without a choice, the radio with the most minutes counts.
+
+## Play a day
+
+Tick **play a day** under the picture. The aircraft of that day fly through the covered space,
+with the way of their last eight minutes behind them: a filled dot was heard, a ring was there and
+was not heard, and its way is dotted. The line above the slider counts them: *18:42, 23 aircraft
+there, 17 heard, 6 missed*. Point at one for its place, height and distance, and since when it was there
+and heard or not.
+
+Choose the **Day**, the **Speed** (1, 5 or 15 minutes a second) and, with several of them, the
+**Radio**. The bars over the slider show how many aircraft there were at each hour. With the
+keyboard, the arrow keys move the slider and the space bar plays and pauses. When the system
+asks for less motion, nothing starts by itself, and the picture steps from minute to minute.
+While a day plays, the points of the whole period step back and **live now** is off. Both
+return when you leave it.
+
+**Flights stay on the box.** This is a list of who flew where and when, seen from your antenna.
+The box keeps it for seven days, at most 400,000 aircraft minutes (some 14 MB), and removes the oldest
+first. The map sends it nowhere. Whoever may open the dashboard can see it, and a
+[backup](security.md#backups) of the box holds it like the stored messages. When the box or its radio
+was off, or no aircraft came by for 20 minutes, the picture says that nothing was recorded.
+
 ## What it needs
 
 - The box's position, set in [RF map](rf-map.md) with **Pick a spot…**.
@@ -532,6 +594,14 @@ the compass, the helper and the table still work.
 - Two antennas were compared with made-up receptions only, not with a second real radio.
   What neither of them ever heard is unknown, so "heard by neither" is too low. The 20
   minutes before a restart of the service are not compared.
+- An hour of the day can only be worse than the other hours. Noise that is there all day
+  lowers all of them and shows nothing here. On made-up traffic with a known answer, no undisturbed
+  hour was called worse in 870 comparisons. A loss of 3 dB in two evening hours was found after 6
+  days in 12 of 12 runs, one of 2 dB after 14 days. At night with few aircraft it takes longer: 6 dB
+  over midnight was found in 15 of 24 runs. No real source of noise has been found with it yet.
+- **Play a day** shows only aircraft that this box heard at some time. Whether one was missed is known
+  when it is heard again, so the last quarter of an hour can still change. Between two receptions
+  it flies straight on.
 - An aircraft that is missed because two messages came at once looks like one that is
   usually heard there. Above busy airspace that share grows. Ideas for telling them apart,
   and for more pictures, are in [#465](https://github.com/fantuznet/SDR-revival/issues/465).
@@ -564,6 +634,9 @@ setups, the planner and the advice, without an outside service.
 | `GET /api/reception?days=30&kind=&device=&setup=&survey=` | points, directions, sky pattern, helper, change. `days=0`: everything kept |
 | `GET /api/reception/space?days=30&kind=&device=&setup=` | aircraft heard and missed: by distance, reason and direction, the distance at which half and 9 of 10 are heard at 13 heights, the gain pattern, and what 3, 6 and 10 dB more would bring |
 | `GET /api/reception/two?days=30&a=&b=` | two antennas, each `setup.radio` (`2.rtl`; empty: two radios of today, or one before and after its change): both covered spaces, what only one of them covers, and for two radios of the same time the minutes heard by one, both or neither |
+| `GET /api/reception/hours?days=30&device=&setup=&zone=Europe/Zurich` | by hour of the day on the clock of `zone` (without it, that of the box): share heard and expected with its range, level against the usual, aircraft at once, the stretches that are clearly worse, and the finding in words |
+| `GET /api/reception/day` | the last seven days per radio: aircraft minutes there and heard for every hour since 1970, and the times when nothing was recorded |
+| `GET /api/reception/day?hour=499500&device=` | the flights of that hour as differences from minute to minute: seconds, east and north of the antenna in steps of `xy_km`, height in steps of `alt_m`, heard or missed |
 | `GET /api/reception/site` | terrain relief within 50 km, and per antenna height how high above the ground something has to be to be in direct sight. `fresh=true`: look for new tiles first |
 | `GET /api/reception/land?height=&other=10&relief=true` | the land up to 200 km around for an antenna `height` metres up and a station `other` metres above the ground: heights, ridges, scatter angle and echoes per place, packed as base64 (`sdrdsp/propagation/land.py` says how). `relief=false`: without the heights |
 | `GET /api/reception/path?lat=&lon=&alt=&kind=&device=` | one place: terrain cut, ridges, ways and their loss, reflecting slopes. For a station on the ground `agl=` (its antenna in metres) in place of `alt=`, `freq=` in Hz, and `bands=` for the loss on up to 12 frequencies |
