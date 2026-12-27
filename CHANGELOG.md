@@ -20,6 +20,15 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 ### Fixed
 
+- **"Live now" in the 3D reception map no longer fades the picture when nothing is heard.** A
+  click on it drew every reception of the period at a quarter of its strength, also when no
+  aircraft was there to see instead, for example while another job had the radio. Now the points
+  step back only behind traffic, and less than before, and the line below the picture says
+  whether an aircraft receiver runs and when the last aircraft was heard. Aircraft stay for 5
+  minutes after their last position instead of one, as a small ring with the time since, and their ways
+  come back after a pause. Aircraft and their ways have a rim now, so they stand out from the
+  covered space in the same blue ([#510](https://github.com/fantuznet/SDR-revival/issues/510),
+  [docs/reception-3d.md](docs/reception-3d.md)).
 - **Recordings of clear calls are deleted in time, also when nothing records any more.** Those of
   test mode are kept for 3 days, but only a running recorder deleted them. After the last test
   they stayed on the disk and in the list. Now the dashboard deletes them too, without an open
