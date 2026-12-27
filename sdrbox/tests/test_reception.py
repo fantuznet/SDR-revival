@@ -996,6 +996,23 @@ def test_plan_compares_heights_with_one_terrain_run():
     assert eng.plan(12, HOME[0] + 0.0001, HOME[1]) is out
 
 
+def test_starting_over_does_not_break_a_page_that_is_being_worked_out(monkeypatch):
+    eng = filled()
+    answer = eng.answer
+
+    def and_start_over(*args):
+        got = answer(*args)
+        eng.restart()
+        return got
+
+    monkeypatch.setattr(eng, "answer", and_start_over)
+    with pytest.raises(reception.ReceptionError, match="no such antenna setup"):
+        eng.plan(12)  # a sentence, no "Internal Server Error"
+    asked = len(eng.panel.calls)
+    eng.refresh_site(HOME)  # and the terrain is read again after it
+    assert len(eng.panel.calls) == asked + 1
+
+
 def test_plan_for_another_place_uses_the_terrain_there():
     eng = filled()
     there = Terrain(lines=wall(first=0, last=360, deg=12.0))

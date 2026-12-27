@@ -1188,12 +1188,12 @@ class SchedulerExtension(Extension):
         return {"active": active, "next": nxt.to_dict() if nxt else None}
 
     def routes(self, app: Any) -> None:
-        from fastapi import HTTPException
+        from fastapi import HTTPException, Query
 
         sch = self.scheduler
 
         @app.get("/api/schedule")
-        def schedule(hours: float = 24):
+        def schedule(hours: float = Query(24, allow_inf_nan=False)):
             return sch.upcoming(min(max(hours, 0), 24 * 7))
 
         @app.post("/api/schedule/{name:path}/run-now")

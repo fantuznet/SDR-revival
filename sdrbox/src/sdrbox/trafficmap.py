@@ -911,6 +911,7 @@ def make_extension(args, config, manager):
             }
 
         def routes(self, app):
+            from fastapi import Query
             from fastapi.responses import FileResponse
 
             from .web import STATIC
@@ -935,8 +936,8 @@ def make_extension(args, config, manager):
 
             @app.get("/api/map/traffic")
             def traffic(
-                window: float = 3600,
-                until: float | None = None,
+                window: float = Query(3600, allow_inf_nan=False),
+                until: float | None = Query(None, allow_inf_nan=False),
                 layers: str | None = None,
                 boxes: bool = False,
             ):

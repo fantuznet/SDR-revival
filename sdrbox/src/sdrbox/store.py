@@ -902,7 +902,7 @@ class Store:
         """The newest messages that match. Without `box` only what this box received
         itself; the name of another box, or ALL_BOXES for this one and all others."""
         limit = max(0, min(int(limit), MAX_MATERIALIZED))
-        offset = max(0, int(offset))
+        offset = max(0, min(int(offset), 2**62))  # SQLite's numbers end at 2**63
         if box:
             return self._search_boxes(box, (q, kind, station, since, until), limit, offset)
         where, params = self._where(q, kind, station, since, until)

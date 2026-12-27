@@ -48,6 +48,11 @@ cut one: [docs/releasing.md](docs/releasing.md).
 - `sdrbox fleet share --new` says that boxes paired before are shut out until they join again,
   and that `--control` and `--messages` alone keep the code
   ([#462](https://github.com/fantuznet/SDR-revival/issues/462)).
+- **Odd input no longer breaks a page of the dashboard.** Nine requests out of 273 kinds ended
+  in "Internal Server Error", such as one with a number that is none, or a text that was cut in
+  the middle of an emoji. Now each says in a sentence what is wrong, where many pages showed
+  "[object Object]" before. A test sends such input to every page.
+- **Start over** in the 3D reception map no longer breaks what another page is just drawing.
 - `sdrdsp bench` and position recordings no longer name a loss when the computer stood still for
   a second just as they looked for one
   ([#480](https://github.com/fantuznet/SDR-revival/issues/480)).
