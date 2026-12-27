@@ -198,6 +198,8 @@ cut one: [docs/releasing.md](docs/releasing.md).
   an aircraft station reads weaker messages along the phase of their carrier. It serves no Beast
   data for tar1090 and feeders. Not yet measured on a Raspberry Pi
   ([docs/adsb.md](docs/adsb.md#with-the-boxs-own-decoder), [#448](https://github.com/fantuznet/SDR-revival/issues/448)).
+- **Networks across radios: which bands are worth a radio.** Beside each band stands how many
+  channels were heard there in the period shown.
 
 ### Changed
 

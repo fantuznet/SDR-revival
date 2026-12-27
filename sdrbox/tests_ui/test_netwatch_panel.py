@@ -42,6 +42,11 @@ def test_several_radios_share_the_networks(page, server):  # noqa: F811
     expect(start).to_be_disabled()  # no radio picked yet
     expect(page.locator("#nw-bands input:checked")).to_have_count(2)
 
+    # Each band says how many channels were heard there, others say nothing.
+    bands = page.locator("#nw-bands label")
+    expect(bands.filter(has_text="TETRA 420-431")).to_have_text(re.compile(r"\) [1-9]\d* heard$"))
+    expect(bands.filter(has_text="DMR amateur")).to_have_text(re.compile(r"MHz [1-9]\d* heard$"))
+    expect(bands.filter(has_text="heard")).to_have_count(2)
     # The view needs no running watch: it is what the box heard.
     nets = page.locator("#nw-nets")
     expect(nets).to_contain_text("TETRA 901-9999")

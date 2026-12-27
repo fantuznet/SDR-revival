@@ -100,7 +100,11 @@
     const asked = res.watch ? res.watch.asked.filter((r) => !res.watch.left.some((x) => x.device === r)) : res.defaults.radios;
     boxes("radios", res.radios.map((r) => ({value: r.device, text: r.device, why: r.why, on: asked.includes(r.device),
       note: r.now?.startsWith("netwatch@") ? "watching" : r.now ? `runs ${r.now}` : "idle"})));
-    boxes("bands", res.bands.map((b) => ({value: b.id, text: b.label, on: b.on})));
+    const heard = [...res.networks.flatMap((n) => n.channels.map((c) => ({...c, system: n.system}))), ...res.others].filter((c) => c.state === "heard");
+    boxes("bands", res.bands.map((b) => {
+      const n = heard.filter((c) => b.systems.includes(c.system) && c.frequency_hz >= b.low_hz && c.frequency_hz <= b.high_hz).length;
+      return {value: b.id, text: b.label, on: b.on, note: n ? `${n} heard` : ""};
+    }));
     if (!$("dwell").value) $("dwell").value = res.watch ? res.watch.dwell : res.defaults.dwell;
     if (!touched) $("follow").checked = (res.watch || res.defaults).follow !== false;
   }
