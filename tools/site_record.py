@@ -82,6 +82,7 @@ ONCE = [
     "/api/netwatch/history?days=7",
     "/api/calls",
     "/api/stationwatch?hours=24",
+    "/api/decodertest",
     "/api/satpictures",
     "/api/satplan",
     "/api/fm?hours=24",
