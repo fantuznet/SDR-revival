@@ -44,16 +44,29 @@ off. Existing settings and transmit power limits are unchanged.
 ### Is the HackRF's amplifier broken?
 
 It breaks easily, and the radio works on without it, so it can go unnoticed.
-Listen to a steady signal, an FM station for example, once with `AMP: 0` and
-once with `AMP: 14`. The signal should get about 11 dB stronger. If it gets much
-weaker instead, the amplifier is broken: leave it off. On the box this was seen
-with, 20 signals between 50 and 462 MHz were 24 to 32 dB weaker with it on, and
-reception with it off was normal
+A good one makes every signal about 11 dB stronger. A broken one makes them
+weaker. On the box this was seen with, 20 signals between 50 and 462 MHz were
+24 to 32 dB weaker with it on, and reception with it off was normal
 ([#428](https://github.com/fantuznet/SDR-revival/issues/428), with a chip that
 can replace it).
 
-`sdrdsp autotune hackrf` still tries the amplifier. With a broken one, take the
-dashboard's tuner, which leaves it off. How to keep it alive:
+To find out, press **Check the amplifier** on the HackRF in this panel, or:
+
+```sh
+sdrbox gain amp hackrf          # the radio's name in the stations file; it must be free
+sdrbox gain amp hackrf 392M     # another band, where no FM station is strong
+```
+
+It listens to FM radio for a few seconds with the amplifier off, on, off and on
+again, and compares the stations that stand out. The answer stays with the radio
+in the panel and in `sdrbox gain show`. The tuner then never tries a broken
+amplifier, also not with `hackrf_rx_amp`. After a repair, check again. With
+fewer than 3 steady signals there is no verdict. The box does not transmit while
+the check runs. It ran on a made-up radio only so far, with the numbers of the
+broken one above.
+
+`sdrdsp autotune hackrf` and the dashboard's tuner leave the amplifier off
+unless you ask for it. How to keep it alive:
 [transmit.md](transmit.md#do-not-break-the-hackrf).
 
 A *setting* is one of:
@@ -330,6 +343,7 @@ sudo sdrbox gain unpin hackrf 2m
 sudo sdrbox gain forget hackrf               # or one band: forget hackrf 2m
 sdrdsp autotune rtlsdr:serial=00000001 144.8M --steps
 sdrdsp autotune simulate 433.92M --scenario busy
+sdrdsp ampcheck hackrf                       # its receive amplifier, without sdrbox
 ```
 
 `sdrbox gain launch PLAN` is what the supervisor runs for a station whose

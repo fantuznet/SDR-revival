@@ -289,6 +289,11 @@ class TxGuard(Extension):
                     raise GuardBusy("the TX page is on air, stop it with /api/tx/stop")
                 if console_arm_id is not None:
                     raise GuardBusy("another transmission (sdrdsp tx-test) holds the TX guard")
+            if trial := getattr(self.manager, "amp_on_trial", None):
+                raise GuardBusy(
+                    f"{trial} receives with its amplifier on for a test, which a transmission "
+                    "can break. Try again in a few seconds"
+                )
             running = set()
             for name, job in self.manager.supervisor.jobs().items():
                 # A stuck receiver may still be listening even if its old

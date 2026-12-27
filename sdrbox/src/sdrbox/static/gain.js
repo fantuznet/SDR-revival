@@ -133,13 +133,14 @@
     el.innerHTML = `<summary style="cursor:pointer"><b>${esc(radio.name)}</b> <span class="muted small" data-head></span>
         <span class="small" data-sum></span></summary>
       <div class="small muted" data-stages></div>
+      <div class="small" data-amp></div>
       <div style="display:grid;gap:10px;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));margin-top:6px">
         <div><b class="small">Running with</b><div data-running class="small"></div>
           <div class="row small" style="margin-top:6px;flex-wrap:wrap">
             <input data-freq style="flex:none;width:130px" value="${firstFreq ? (firstFreq / 1e6).toFixed(3) + "M" : ""}" placeholder="frequency, e.g. 144.8M" aria-label="Frequency to tune at">
             <select data-mode aria-label="Tune mode" style="flex:none;width:auto"><option value="quick">quick</option><option value="full">full sweep</option></select>
             <label title="Stop the station using this radio while tuning, then start it again"><input type="checkbox" data-pause> pause the station</label>
-            <button data-tune class="primary">Tune now</button>${radio.calibrates ? `<button data-calibrate title="Measure and remove the bladeRF's constant offset at this frequency. Receives only. Also done at every station start.">Calibrate now</button>` : ""}<button data-cancel hidden>Cancel</button></div></div>
+            <button data-tune class="primary">Tune now</button>${radio.calibrates ? `<button data-calibrate title="Measure and remove the bladeRF's constant offset at this frequency. Receives only. Also done at every station start.">Calibrate now</button>` : ""}${radio.driver === "hackrf" ? `<button data-ampcheck title="Listens to FM radio with the receive amplifier off and on for a few seconds. A broken one makes signals weaker instead of stronger.">Check the amplifier</button>` : ""}<button data-cancel hidden>Cancel</button></div></div>
         <div><b class="small">Set by hand</b> <span class="muted small">pinned per band, wins over tuning</span>
           <div data-controls>${controls(radio)}</div>
           <div class="row small" style="flex-wrap:wrap"><input data-band list="gn-bands" placeholder="band, e.g. 2m" aria-label="Band to pin" style="width:130px">
@@ -164,6 +165,12 @@
       if (await run(cal, "Calibrating", "/api/gain/calibrate", {device: radio.name,
         freq: el.querySelector("[data-freq]").value.trim(), pause: el.querySelector("[data-pause]").checked})) load();
     });
+    const amp = el.querySelector("[data-ampcheck]");
+    if (amp) amp.addEventListener("click", async () => {
+      const res = await run(amp, "Listening", "/api/gain/amp", {device: radio.name, pause: el.querySelector("[data-pause]").checked});
+      if (res) showAmp(el, res);
+      load();
+    });
     el.querySelector("[data-cancel]").addEventListener("click", () => api("/api/gain/cancel", {method: "POST"}).catch(() => {}));
     el.querySelector("[data-pin]").addEventListener("click", async (e) => {
       const band = el.querySelector("[data-band]").value.trim();
@@ -183,6 +190,11 @@
       }
     });
     return el;
+  }
+
+  // What the last check of a HackRF's receive amplifier said.
+  function showAmp(el, amp) {
+    patch(el.querySelector("[data-amp]"), amp ? `<span class="${amp.verdict === "broken" ? "err" : amp.verdict === "works" ? "" : "muted"}">${esc(amp.text)}</span> <span class="muted">Checked ${age(amp.at)}.</span>` : "");
   }
 
   function chart(steps, chosen) {
@@ -253,6 +265,7 @@
       el.querySelector("[data-sum]").textContent = summary(radio);
       patch(el.querySelector("[data-stages]"), "Stages: " + radio.stages.map((s) => `<span title="${esc(s.label)}">${esc(s.name)} ${esc(stageText(s))}</span>`).join(" · ") +
         ` · no setting: ${esc(radio.agc)}`);
+      showAmp(el, radio.amp);
       patch(el.querySelector("[data-running]"), radio.stations.length ? radio.stations.map((s) => {
         const a = s.applied;
         const what = s.gain !== null ? `own gain ${s.gain}` : s.stages ? "own gain_stages" : s.gain_mode === "agc" ? "AGC (gain: agc)"

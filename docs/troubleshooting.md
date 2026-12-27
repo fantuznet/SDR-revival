@@ -146,11 +146,9 @@ Its receive amplifier should make every signal about 11 dB stronger. When a stea
 gets much *weaker* with it, the amplifier is broken. The radio works on without it, so this
 is easy to miss.
 
-1. Listen to a steady signal, such as an FM station, once with `AMP: 0` and once with
-   `AMP: 14` ([gain.md](gain.md#is-the-hackrfs-amplifier-broken)).
-2. If it is weaker with 14, leave the amplifier off. sdrbox keeps it off unless you ask for
-   it. `sdrdsp autotune hackrf` still tries it: use the dashboard's **Gain & sensitivity**
-   instead.
+1. Press **Check the amplifier** on the HackRF in **Gain & sensitivity**, or run
+   `sdrbox gain amp hackrf` ([gain.md](gain.md#is-the-hackrfs-amplifier-broken)).
+2. If it is broken, leave the amplifier off. sdrbox keeps it off unless you ask for it.
 3. The chip can be replaced. Measurements, and one that may fit, are in
    [#428](https://github.com/fantuznet/sdr-revival/issues/428).
 

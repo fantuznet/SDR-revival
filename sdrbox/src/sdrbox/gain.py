@@ -74,6 +74,7 @@ from . import (
     origin,
     oscompat,
     regions,
+    rxamp,
     sdrdsp_jobs,
 )
 from .config import ConfigError, DeviceSpec, Station
@@ -244,9 +245,15 @@ def tune_argv(python: str, target: str, freq: float, rate: int | None, cands: li
 
 
 def run_tune(
-    argv: list[str], sdrdsp_dir: Path, timeout: float, popen=None, *, supervised: bool = False
+    argv: list[str],
+    sdrdsp_dir: Path,
+    timeout: float,
+    popen=None,
+    *,
+    supervised: bool = False,
+    event: str = "autotune",
 ) -> dict:
-    """Run sdrdsp autotune; its final JSON, or GainError."""
+    """Run sdrdsp autotune (or ampcheck: event); its final JSON, or GainError."""
     env = {**os.environ}
     env["PYTHONPATH"] = str(sdrdsp_dir) + (
         os.pathsep + env["PYTHONPATH"] if env.get("PYTHONPATH") else ""
@@ -270,12 +277,12 @@ def run_tune(
             d = json.loads(ln)
         except ValueError:
             continue
-        if d.get("event") == "autotune":
+        if d.get("event") == event:
             result = d
             break
     if result is None:
         tail = ((proc.stderr or "").strip().splitlines() or ["no output"])[-1]
-        raise GainError(f"sdrdsp autotune failed (exit {proc.returncode}): {tail}")
+        raise GainError(f"sdrdsp {event} failed (exit {proc.returncode}): {tail}")
     if result.get("error"):
         raise GainError(result["error"])
     return result
@@ -503,6 +510,7 @@ class Gain(Extension):
             policy = {**policy, "dc_calibration": False}
         driver = dev.driver
         band, bkey, freq, offset = where(st, resolved.spec, self.manager.config)
+        policy = rxamp.policy_for(self.store, dev.key, policy)
         rungs = ladder_for(driver, policy)
         try:
             dec = gainstore.decide(
@@ -681,7 +689,7 @@ class Gain(Extension):
                     and cur.get("msgs", 0) >= policy["min_messages"]
                 ):
                     done = rec.get("trials_done") or {}
-                    rungs = ladder_for(driver, policy)
+                    rungs = ladder_for(driver, rxamp.policy_for(self.store, radio, policy))
                     options = [
                         n
                         for n in gainstore.neighbours(driver, rungs, best, rec.get("ladder_bad"))
@@ -763,6 +771,7 @@ class Gain(Extension):
                 continue
             key = r.device.key if r.device else None
             stored = (data["radios"].get(key) or {}).get("bands", {}) if key else {}
+            rules = rxamp.policy_for(self.store, key, policy)
             bands = []
             for bkey, rec in sorted(stored.items()):
                 traffic = rec.get("traffic") or {}
@@ -827,10 +836,11 @@ class Gain(Extension):
                     "defaults": gainmodel._DEFAULTS[driver],
                     "agc": gainmodel.AGC_NOTE[driver],
                     "presets": list(gainmodel.AIRSPY_PRESETS) if driver == "airspy" else [],
-                    "ladder": [gainmodel.label(driver, x) for x in ladder_for(driver, policy)],
+                    "ladder": [gainmodel.label(driver, x) for x in ladder_for(driver, rules)],
                     "tx": self._tx(driver) if tx else None,
                     "bands": bands,
                     "stations": running,
+                    "amp": rxamp.known(data, key),
                 }
             )
         return {
@@ -897,6 +907,8 @@ class Gain(Extension):
         fm = regions.fm_band(m.config)
         band = gainmodel.band_of(freq, fm)
         bkey = gainstore.band_key(band, gainmodel.path_tag(offset, settings))
+        policy = rxamp.policy_for(self.store, r.device.key, policy)
+        amp = device if driver == "hackrf" and policy["hackrf_rx_amp"] else None
         rungs = ladder_for(driver, policy)
         cands = candidates(driver, rungs)
         rec = self.store.record(r.device.key, bkey)
@@ -919,7 +931,8 @@ class Gain(Extension):
         for name in busy:
             m.stop_station(name)
         try:
-            result = self._run_slot(argv, policy["tune_timeout"] * (6 if mode == "full" else 1))
+            with rxamp.trying(m, amp):
+                result = self._run_slot(argv, policy["tune_timeout"] * (6 if mode == "full" else 1))
             rec = gainstore.save_tune(self.store, r.device.key, driver, bkey, result, mode, cands)
         finally:
             for name in busy:
@@ -1031,6 +1044,20 @@ class Gain(Extension):
     def _run_slot(self, argv: list[str], timeout: float) -> dict:
         return run_tune(argv, self.manager.settings.sdrdsp_dir, timeout, self._popen("gain tune"))
 
+    def check_amp(self, device: str, freq_text: Any = "", pause: bool = False) -> dict:
+        """Does a HackRF's receive amplifier still work? (dashboard, rxamp.py)"""
+
+        def run(argv, timeout):
+            popen = self._popen("amplifier check")
+            folder = self.manager.settings.sdrdsp_dir
+            return run_tune(argv, folder, timeout, popen, event="ampcheck")
+
+        try:
+            freq = float(parse_freq(str(freq_text))) if str(freq_text or "").strip() else None
+        except ValueError as exc:
+            raise GainError(str(exc)) from None
+        return rxamp.check_now(self, device, freq, pause, run)
+
     def _popen(self, label: str):
         """Runs one radio program at a time, which Cancel on the dashboard can end."""
         from .invent import PanelError
@@ -1131,6 +1158,16 @@ class Gain(Extension):
             return await asyncio.to_thread(
                 answer,
                 self.calibrate_now,
+                str(b.get("device", "")),
+                b.get("freq", ""),
+                b.get("pause") is True,
+            )
+
+        @app.post("/api/gain/amp")
+        async def amp(b: dict = Body(default={})):  # noqa: B008
+            return await asyncio.to_thread(
+                answer,
+                self.check_amp,
                 str(b.get("device", "")),
                 b.get("freq", ""),
                 b.get("pause") is True,
@@ -1275,6 +1312,9 @@ def cmd_gain(args, out) -> int:
                     f"{m.get('rise_db', '-')} dB | "
                     f"{m.get('snr_db', '-')} dB | {m.get('headroom_db', '-')} dB | {when} |\n"
                 )
+        for radio in sorted(data["radios"]):
+            if amp := rxamp.known(data, radio):
+                out.write(f"\n{radio}: {amp['text']}\n")
         return 0
     from .cli import make_backend
     from .inventory import discover_radios
@@ -1309,8 +1349,13 @@ def cmd_gain(args, out) -> int:
         ok = gainstore.forget(store, r.device.key, args.band)
         out.write("forgotten\n" if ok else "nothing stored\n")
         return 0
+    if args.gain_cmd == "amp":
+        freq = float(parse_freq(args.freq)) if args.freq else None
+        folder = sdrdsp_jobs.default_repo_dir()
+        run = lambda argv, t: run_tune(argv, folder, t, event="ampcheck")  # noqa: E731
+        return rxamp.cmd_check(store, r.device, r.spec, freq, run, out)
     # tune, calibrate
-    policy = store.policy(conf.sections.get("autotune"))
+    policy = rxamp.policy_for(store, r.device.key, store.policy(conf.sections.get("autotune")))
     freq = float(parse_freq(args.freq))
     offset = int(r.spec.upconverter or 0)
     fm = regions.fm_band(conf)
@@ -1382,6 +1427,11 @@ def add_commands(sub) -> None:
     )
     ca.add_argument("device")
     ca.add_argument("freq")
+    am = g.add_parser(
+        "amp", help="does a HackRF's receive amplifier still work? (radio must be free)"
+    )
+    am.add_argument("device")
+    am.add_argument("freq", nargs="?", help="a band with steady signals (default: FM radio)")
     pi = g.add_parser("pin", help="fix a setting for a radio and band")
     pi.add_argument("device")
     pi.add_argument("band", help="band key as `sdrbox gain show` lists it, e.g. 2m")
@@ -1394,5 +1444,5 @@ def add_commands(sub) -> None:
     fo.add_argument("band", nargs="?")
     la = g.add_parser("launch", help="(internal) tune if needed, then run a station")
     la.add_argument("plan")
-    for sp in (sh, stg, tu, ca, pi, un, fo, la):
+    for sp in (sh, stg, tu, ca, am, pi, un, fo, la):
         sp.set_defaults(func=cmd_gain)

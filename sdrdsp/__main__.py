@@ -18,6 +18,7 @@
     python3 -m sdrdsp noisemap airspy --bands 144M:146M --gains 0,10,20 --antenna roof
     python3 -m sdrdsp steady  rtlsdr --freq 1090M      # noise, and carriers that never stop
     python3 -m sdrdsp autotune airspy 144.8M            # best gain for the band (quick)
+    python3 -m sdrdsp ampcheck hackrf                    # is its receive amplifier broken?
     python3 -m sdrdsp tdoa locate nodes.toml /srv/sdr/tdoa/run1  # position from 3+ nodes
     python3 -m sdrdsp adsb-sync analyse nodes.toml frames.jsonl  # node clocks from aircraft
     python3 -m sdrdsp invent  demo all                   # receive-only experiments, simulated
@@ -973,9 +974,11 @@ def build_parser() -> argparse.ArgumentParser:
     add_listen(sub)
     add_noisemap(sub)
     add_steady(sub)
+    from .ampcheck import add_parser as add_ampcheck
     from .autotune import add_parser as add_autotune
 
     add_autotune(sub)
+    add_ampcheck(sub)
     add_tdoa(sub)
     add_adsb_sync(sub)
 

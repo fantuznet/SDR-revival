@@ -11,7 +11,23 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 ## [Unreleased]
 
+### Added
+
+- **A check for a broken HackRF amplifier.** **Check the amplifier** in **Gain & sensitivity**,
+  or `sdrbox gain amp hackrf`, compares FM stations with the receive amplifier off and on. A
+  good one makes them about 11 dB stronger, a broken one weaker, and the tuner then leaves it
+  off ([#428](https://github.com/fantuznet/SDR-revival/issues/428)). Tried on a made-up radio
+  only.
+
 ### Fixed
+
+- **A HackRF that receives with its amplifier on is paused during every transmission of the
+  box**, whatever the frequency. The amplifier sits in front of all filters, so the distance of
+  20 MHz that protects other receivers does not protect it
+  ([#431](https://github.com/fantuznet/SDR-revival/issues/431)).
+- `sdrdsp autotune hackrf` no longer switches the receive amplifier on. From 52 dB on, the
+  driver did that by itself, and the tuner chose it on ten of eleven bands of a radio whose
+  amplifier was broken ([#428](https://github.com/fantuznet/SDR-revival/issues/428)).
 
 - **A HackRF below 8 MS/s no longer shows strong stations that are not there.** Its own filter
   is nearly as wide as the sample rate, so what is just beside the band folds into it. After the
