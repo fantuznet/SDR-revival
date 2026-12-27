@@ -82,6 +82,26 @@ def test_station_watch_lists_adds_and_removes(page, server):  # noqa: F811
     _fits(page, "#sw-card")
 
 
+def test_station_watch_says_what_is_wrong(page, server):  # noqa: F811
+    """A quiet station whose radio is gone, a list that cannot be read, a page that cannot edit."""
+    answer = {"stations": [], "available": [], "alerts": True, "netwatch": True, "can_edit": False}
+    page.route("**/api/stationwatch?*", lambda route: route.fulfill(json=answer))
+    log_in(page)
+    go(page, "decode")
+    show(page, "#sw-card")
+    expect(page.locator("#sw-empty")).to_contain_text("sudo sdrbox stationwatch add")
+    expect(page.locator("#sw-problem")).to_be_hidden()
+
+    quiet = {"id": "dmr:1", "system": "dmr", "hz": 439.1e6, "name": "Hill", "state": "quiet"}
+    quiet["says"] = "quiet, no radio there now"
+    answer["stations"] = [quiet | {"listening": False, "last": time.time() - 9 * 3600}]
+    answer["problem"] = "cannot read the list: Permission denied"
+    page.reload()
+    show(page, "#sw-card")
+    expect(page.locator("#sw-table")).to_contain_text("quiet, no radio there now")
+    expect(page.locator("#sw-problem")).to_contain_text("cannot be used: cannot read the list")
+
+
 def test_decoder_test_runs_the_demo(page, server):  # noqa: F811
     log_in(page)
     go(page, "decode")

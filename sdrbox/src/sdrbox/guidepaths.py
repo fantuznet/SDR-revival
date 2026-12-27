@@ -583,7 +583,8 @@ GOALS: tuple[Goal, ...] = (
                 "networks-share",
                 "Share the work between radios",
                 "In Networks across radios tick two or more radios and the bands, look at “Show "
-                "the plan”, then press “Start watching”.",
+                "the plan”, then press “Start watching”. Polycom and INPT are the band TETRAPOL, "
+                "which only this panel reads, also with one radio.",
                 "Each radio shows what it does: it stays on a control channel, visits the others, "
                 "or searches.",
                 "decode",

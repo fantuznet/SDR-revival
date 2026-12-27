@@ -539,8 +539,7 @@ async function api(url, opts = {}) {
   const headers = {...(opts.headers || {})};
   if (method !== "GET") headers["X-Sdrbox"] = "1";
   if (opts.json !== undefined) { headers["Content-Type"] = "application/json"; opts.body = JSON.stringify(opts.json); }
-  const r = await fetch(url, {method, headers, body: opts.body, signal: opts.signal});
-  if (r.status === 401 && !url.startsWith("/api/login")) { showLogin(); throw new Error("login required"); }
+  const r = await dashboardFetch(url, {method, headers, body: opts.body, signal: opts.signal}, showLogin);
   const answer = await sdrboxAskFirst(r, opts);  // the radio may have work that must not be cut short
   if (answer) return api(url, {...opts, headers: {...opts.headers, "X-Sdrbox-Radio": answer}});
   return r;

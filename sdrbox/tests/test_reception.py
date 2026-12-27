@@ -5,6 +5,7 @@ import io
 import itertools
 import json
 import math
+import os
 import random
 import re
 import time
@@ -1236,6 +1237,42 @@ def test_an_aircraft_that_left_is_gone(monkeypatch):
     eng = filled(n=60)  # the newest is a quarter of an hour old
     monkeypatch.setattr(trafficmap, "live_aircraft", lambda paths, t: [])
     assert eng.live(3600)["senders"] == []
+
+
+def test_an_aircraft_stays_five_minutes_and_once(monkeypatch):
+    eng = reception.Reception(box(Store(":memory:")), panel=Terrain())
+    now = time.time()
+    eng.clock = lambda: now
+    lat, lon = coverage.destination(*HOME, 0, 40)
+    plane = {"lat": lat, "lon": lon, "rssi": -20.0}
+    add = eng.manager.message_store.add
+    add("adsb", {**plane, "hex": "3c0001", "alt_baro": 9000}, now - 240, "readsb")
+    add("adsb", {**plane, "hex": "3c0002", "alt_baro": 9000}, now - 320, "readsb")
+    # Landed: the same aircraft, once, as it was heard last.
+    add("adsb", {**plane, "hex": "3c0003", "alt_baro": 1500}, now - 200, "readsb")
+    add("adsb", {**plane, "hex": "3c0003", "alt_baro": "ground"}, now - 100, "readsb")
+    got = {s["ident"]: s for s in eng.live(900)["senders"]}
+    assert set(got) == {"3c0001", "3c0003"}
+    assert got["3c0001"]["ts"] == pytest.approx(now - 240, abs=1)
+    assert got["3c0003"]["ts"] == pytest.approx(now - 100, abs=1)
+
+
+def test_live_says_why_nothing_is_heard(monkeypatch, tmp_path):
+    from sdrbox import trafficmap
+
+    eng = filled(n=60)
+    now = time.time()
+    monkeypatch.setattr(trafficmap, "adsb_paths", lambda manager: {})
+    out = eng.live(900)
+    assert out["heard"] == 0 and out["receiving"] is None  # no station for aircraft
+    assert out["last"] == pytest.approx(now - 900, abs=120)
+    path = tmp_path / "aircraft.json"
+    monkeypatch.setattr(trafficmap, "adsb_paths", lambda manager: {"adsb": path})
+    assert eng.live()["receiving"] is False  # never started
+    path.write_text('{"now": 1, "aircraft": []}')
+    assert eng.live()["receiving"] is True  # it runs, the sky is empty
+    os.utime(path, (now - 600, now - 600))
+    assert eng.live()["receiving"] is False  # stopped ten minutes ago
 
 
 # ---------------------------------------------------------------- demo and API

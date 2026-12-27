@@ -196,7 +196,7 @@ jobs:
           for asset in "${core_assets[@]}"; do
             assert_draft_release "$release_path"
             assert_remote_tag
-            gh release upload "$RELEASE_TAG" "$asset" --clobber
+            upload_to_draft "$release_path" "$asset" --clobber
           done
           assert_remote_tag
           if [[ $refresh_notes == true ]]; then
@@ -250,7 +250,7 @@ jobs:
     needs: [prepare, ci, pi-images, live-images]
     if: needs.prepare.outputs.already_published != 'true'
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 45  # an upload may need a second try (issue 500)
     concurrency:
       group: release-publication-${{ github.repository }}
       cancel-in-progress: false
@@ -307,7 +307,7 @@ jobs:
             if [[ -n $name ]]; then
               assert_draft_release "$release_path"
               assert_remote_tag
-              gh release upload "$RELEASE_TAG" "tested/$name"
+              upload_to_draft "$release_path" "tested/$name"
             fi
           done < "$RUNNER_TEMP/missing"
           assert_remote_tag
@@ -350,9 +350,13 @@ jobs:
           GH_REPO: ${{ github.repository }}
           RELEASE_TAG: ${{ github.ref_name }}
         run: |
-          current_tag_sha=$(gh api "repos/$GH_REPO/commits/$RELEASE_TAG" --jq .sha)
-          [[ $current_tag_sha == "$GITHUB_SHA" ]] \
-            || { echo "::error::The release tag moved away from the tested commit"; exit 1; }
+          assert_remote_tag() {
+            local current_tag_sha
+            current_tag_sha=$(gh api "repos/$GH_REPO/commits/$RELEASE_TAG" --jq .sha)
+            [[ "$current_tag_sha" == "$GITHUB_SHA" ]] \
+              || { echo "::error::The release tag moved away from the tested commit"; exit 1; }
+          }
+          assert_remote_tag
           source scripts/ci/release-lookup.sh
           release_path=$(release_path_for_tag --required)
           read_release "$release_path" > "$RUNNER_TEMP/release.json"
@@ -372,7 +376,7 @@ jobs:
             current_tag_sha=$(gh api "repos/$GH_REPO/commits/$RELEASE_TAG" --jq .sha)
             [[ $current_tag_sha == "$GITHUB_SHA" ]] \
               || { echo "::error::The release tag moved before JSON manifest upload"; exit 1; }
-            gh release upload "$RELEASE_TAG" "$RUNNER_TEMP/RELEASE-MANIFEST.json" --clobber
+            upload_to_draft "$release_path" "$RUNNER_TEMP/RELEASE-MANIFEST.json" --clobber
             current_tag_sha=$(gh api "repos/$GH_REPO/commits/$RELEASE_TAG" --jq .sha)
             [[ $current_tag_sha == "$GITHUB_SHA" ]] \
               || { echo "::error::The release tag moved during JSON manifest upload"; exit 1; }
@@ -386,7 +390,7 @@ jobs:
             current_tag_sha=$(gh api "repos/$GH_REPO/commits/$RELEASE_TAG" --jq .sha)
             [[ $current_tag_sha == "$GITHUB_SHA" ]] \
               || { echo "::error::The release tag moved before manifest upload"; exit 1; }
-            gh release upload "$RELEASE_TAG" "$RUNNER_TEMP/SHA256SUMS" --clobber
+            upload_to_draft "$release_path" "$RUNNER_TEMP/SHA256SUMS" --clobber
             current_tag_sha=$(gh api "repos/$GH_REPO/commits/$RELEASE_TAG" --jq .sha)
             [[ $current_tag_sha == "$GITHUB_SHA" ]] \
               || { echo "::error::The release tag moved during manifest upload"; exit 1; }

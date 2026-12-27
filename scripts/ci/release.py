@@ -40,6 +40,7 @@ DOWNLOADS_END = "<!-- sdr-box-downloads:end -->"
 RELEASE_MANIFEST = "RELEASE-MANIFEST.json"
 CHECKSUM_MANIFEST = "SHA256SUMS"
 MANIFEST_METADATA = {RELEASE_MANIFEST, CHECKSUM_MANIFEST}
+UNFINISHED = "starter"  # GitHub's state of a file whose upload broke off
 
 ASSET_LABELS = [
     (
@@ -323,7 +324,8 @@ def verify_release_assets(
 
     Missing files may be returned to an attachment workflow, but an asset that
     already exists must match. This makes retries idempotent without replacing
-    bytes on a published release.
+    bytes on a published release. What a broken upload left counts as missing
+    there: ``upload_to_draft`` in release-lookup.sh deletes it first.
     """
     local = {path.name: path for path in asset_files(directory)}
     raw_assets = release_data.get("assets")
@@ -337,8 +339,10 @@ def verify_release_assets(
         if name in remote:
             raise ReleaseError(f"GitHub release contains duplicate asset {name!r}")
         remote[name] = item
-    missing = sorted(set(local) - set(remote))
     extra = sorted(set(remote) - set(local))
+    if allow_missing:
+        remote = {name: item for name, item in remote.items() if item.get("state") != UNFINISHED}
+    missing = sorted(set(local) - set(remote))
     if missing and not allow_missing:
         raise ReleaseError(f"GitHub release is missing: {', '.join(missing)}")
     if extra and not allow_extra:
@@ -402,6 +406,8 @@ def verify_release_layout(tag: str, release_data: dict, *, allow_missing_manifes
         name = item["name"]
         if name in names:
             raise ReleaseError(f"GitHub release contains duplicate asset {name!r}")
+        if allow_missing_manifest and name in MANIFEST_METADATA and item.get("state") == UNFINISHED:
+            continue  # the job that asks writes it anew
         if item.get("state") != "uploaded" or not isinstance(item.get("size"), int):
             raise ReleaseError(f"GitHub asset {name!r} is not fully uploaded")
         if not re.fullmatch(r"sha256:[0-9a-fA-F]{64}", str(item.get("digest", ""))):

@@ -61,6 +61,14 @@ def with_traffic(page, near_only=False, extra=()):
     return asked
 
 
+def with_streets(page):
+    """Every tile of the street map is there, and blue."""
+    page.route(
+        re.compile(r".*/api/basemap/\d+/\d+/\d+$"),
+        lambda route: route.fulfill(status=200, content_type="image/png", body=_blue_png()),
+    )
+
+
 def open_map(page, server):
     open_kiosk(page, server)
     page.set_viewport_size({"width": 800, "height": 480})
@@ -159,10 +167,7 @@ def test_names_never_lie_on_each_other(page, server):
 
 
 def test_map_lies_on_the_street_map(page, server):
-    page.route(
-        re.compile(r".*/api/basemap/\d+/\d+/\d+$"),
-        lambda route: route.fulfill(status=200, content_type="image/png", body=_blue_png()),
-    )
+    with_streets(page)
     with_traffic(page, near_only=True)
     open_map(page, server)
     tiles = page.locator("#map-tiles image")
@@ -210,10 +215,34 @@ def test_fifty_aircraft_are_drawn_without_points_nobody_sees(page, server):
     assert (float(x), float(y)) in ends
 
 
+def test_the_street_map_is_asked_for_once_however_slow_the_box_is(page, server):
+    """Every redraw before the answer sent the question again, and they piled up on the box."""
+    with_traffic(page)
+    asked, question = [], re.compile(r".*/api/basemap$")
+    page.route(question, asked.append)
+    with_streets(page)
+    open_map(page, server)
+    expect(page.locator("#map [data-id]").first).to_be_visible()
+    page.evaluate("() => { for (let i = 0; i < 20; i++) drawMapTab(); }")
+    page.wait_for_timeout(300)
+    assert len(asked) == 1
+    # Refused: the next redraw asks again, and shows the streets.
+    with page.expect_response(question):
+        asked[0].fulfill(status=422, json={"detail": "not now"})
+    page.unroute(question)
+    page.wait_for_timeout(100)
+    page.evaluate("drawMapTab()")
+    expect(page.locator("#map-tiles image").first).to_have_attribute("href", re.compile("^blob:"))
+
+
 def test_a_night_of_redraws_leaves_nothing_behind(page, server):
+    with_streets(page)
     with_traffic(page, extra=flights())
     open_map(page, server)
     expect(page.locator("#map [data-id]")).to_have_count(53)
+    # A redraw waits for the tiles it wants, and counts until it has them.
+    expect(page.locator("#map-tiles image").first).to_be_attached()
+    expect(page.locator("#map-tiles image:not([href])")).to_have_count(0)
     cdp = page.context.new_cdp_session(page)
     cdp.send("Performance.enable")
 
@@ -223,6 +252,10 @@ def test_a_night_of_redraws_leaves_nothing_behind(page, server):
         got = {m["name"]: m["value"] for m in cdp.send("Performance.getMetrics")["metrics"]}
         return got["JSHeapUsedSize"], got["Nodes"], got["JSEventListeners"]
 
-    heap, nodes, listeners = left_after(50)
-    heap2, nodes2, listeners2 = left_after(1_000)  # a redraw every ten seconds: three hours
-    assert heap2 - heap < 500_000 and nodes2 - nodes < 50 and listeners2 == listeners
+    # What redraws leave behind grows with every round (a redraw every ten seconds: three hours
+    # each). What the page's other requests bring meanwhile, such as the waterfall, comes once.
+    rounds = [left_after(50), *(left_after(1_000) for _ in range(3))]
+    heap, nodes, listeners = (
+        min(b - a for a, b in itertools.pairwise(kind)) for kind in zip(*rounds, strict=True)
+    )
+    assert heap < 500_000 and nodes < 50 and listeners <= 0

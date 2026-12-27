@@ -77,9 +77,17 @@ published bytes identical.
 For a new release, the workflow finds the private draft in the authenticated
 release list and verifies its numeric ID and tag before each upload. If a
 newly created draft is absent from a successful listing, the workflow checks
-again after delays of 1, 2, 4 and 8 seconds. Only the lookup is retried.
-An API error, an ambiguous match or a published target stops the upload.
+again after delays of 1, 2, 4 and 8 seconds.
+An API error, an ambiguous match or a published target stops the lookup.
 If the draft stays invisible, re-run the failed jobs after it appears.
+
+Each file then has three tries (`upload_to_draft` in `scripts/ci/release-lookup.sh`). The
+first is cut off after 2 minutes and 1 second for every 4 MB, the next ones after twice and
+four times that. Most files need less than a quarter of it, but GitHub once took 16 minutes for
+238 MB. What a broken upload leaves under the file's name is deleted before the next try, or
+by the next run. A complete file is never deleted by that, and nothing in a published release.
+Before each try the job looks again whether the release is a draft and where the tag points.
+
 Pi and live images build in parallel.
 The Windows and Vulkan upload waits for the Pi upload and full CI so that
 no more than two jobs from one release compete for the publication lock.
@@ -183,8 +191,8 @@ compare link.
 - **Validation failed**: fix the version or CHANGELOG on `main`, delete the
   tag (`git push --delete origin vX.Y.Z && git tag -d vX.Y.Z`) and tag again.
 - **A later job failed**: the release remains a private draft. Re-run the
-  failed jobs. Image and tested-package retries upload only missing files and
-  reject a same-name digest mismatch. Core files and the final manifest may be
+  failed jobs. Image and tested-package retries upload only missing and
+  half-uploaded files and reject a same-name digest mismatch. Core files and the final manifest may be
   refreshed only while the release remains private. An already published
   release is verified rather than overwritten.
 - **A job failed on an outside outage** (a mirror mid-sync, a registry

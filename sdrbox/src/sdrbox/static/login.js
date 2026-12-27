@@ -7,6 +7,18 @@ function postDashboardToken(token) {
   });
 }
 
+// fetch() for the box's answers; `ask` shows the login form when the box refuses one.
+// A slow box can refuse what the page asked before the last login only after it. That
+// refusal says nothing about the login since: it must not bring the form back.
+let dashboardLogins = 0;
+async function dashboardFetch(url, options, ask) {
+  const logins = dashboardLogins;
+  const response = await fetch(url, options);
+  if (response.status !== 401) return response;
+  if (logins === dashboardLogins) ask();
+  throw new Error("login required");
+}
+
 function bindDashboardLogin(onSuccess) {
   const panel = document.getElementById("login");
   const input = document.getElementById("login-token");
@@ -65,6 +77,7 @@ function bindDashboardLogin(onSuccess) {
     } finally {
       submit.disabled = false;
     }
+    dashboardLogins++;
     input.value = "";
     help.open = false;
     panel.hidden = true;

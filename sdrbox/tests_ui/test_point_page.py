@@ -124,12 +124,12 @@ def test_bearings_from_two_places_cross_on_the_map(point, server):
         page.evaluate("meter.row()")
     loud = page.locator("#h-loud button")
     expect(loud).to_be_visible()
-    strongest = int(loud.get_attribute("data-loud"))
-    assert abs(strongest - DEMO_BEARING) <= 4
     page.fill("#w-typed", "46.5, 7.0")
     page.press("#w-typed", "Enter")
     expect(page.locator("#w-info")).to_contain_text("Typed: JN36")
-    loud.click()
+    # Read and pressed in one go: the next look at the levels can name a neighbouring degree.
+    strongest = int(loud.evaluate("(b) => { b.click(); return b.dataset.loud; }"))
+    assert abs(strongest - DEMO_BEARING) <= 4
     expect(page.locator("#h-list li")).to_have_count(1)
     expect(page.locator("#h-list li")).to_contain_text(f"{strongest}°")
     expect(page.locator("#h-found")).to_contain_text("One more bearing")
@@ -139,7 +139,8 @@ def test_bearings_from_two_places_cross_on_the_map(point, server):
     expect(page.locator("#w-info")).to_contain_text("7.13")
     page.select_option("#h-sure", "5")
     turn_to(page, 180)
-    page.click("#act")
+    # A level counts for a moment only, less than a slow computer needs to come to the button.
+    page.evaluate("() => { meter.row(); document.getElementById('act').click(); }")
     expect(page.locator("#h-list li")).to_have_count(2)
     expect(page.locator("#h-found")).to_contain_text("2 bearings cross")
     expect(page.locator("#h-found")).to_contain_text("95\u00a0% sure within")

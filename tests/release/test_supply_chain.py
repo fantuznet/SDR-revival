@@ -181,8 +181,8 @@ class WorkflowConcurrency(unittest.TestCase):
             self.assertIn('gh api "repos/$GH_REPO/commits/$RELEASE_TAG" --jq .sha', attach, name)
             self.assertGreaterEqual(attach.count("assert_remote_tag"), 4, name)
             self.assertLess(
-                attach.index("assert_remote_tag\n              gh release upload"),
-                attach.index('gh release upload "$RELEASE_TAG"'),
+                attach.index("assert_draft_release"),
+                attach.index('assert_remote_tag\n              upload_to_draft "$release_path"'),
                 name,
             )
 
@@ -193,11 +193,11 @@ class WorkflowConcurrency(unittest.TestCase):
         self.assertGreaterEqual(tested.count("assert_remote_tag"), 4)
         self.assertIn('for asset in "${core_assets[@]}"', prepare)
         self.assertIn(
-            'assert_remote_tag\n            gh release upload "$RELEASE_TAG" "$asset"',
+            'assert_remote_tag\n            upload_to_draft "$release_path" "$asset" --clobber',
             prepare,
         )
         publish = release.split("\n  publish:", 1)[1]
-        manifest_upload = 'gh release upload "$RELEASE_TAG" "$RUNNER_TEMP/SHA256SUMS"'
+        manifest_upload = 'upload_to_draft "$release_path" "$RUNNER_TEMP/SHA256SUMS" --clobber'
         self.assertIn("The release tag moved before manifest upload", publish)
         self.assertIn("The release tag moved during manifest upload", publish)
         self.assertIn(manifest_upload, publish)

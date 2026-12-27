@@ -42,14 +42,14 @@
     $(id).className = "small " + (bad ? "err" : "muted");
   }
 
+  function showLogin() { $("login").hidden = false; $("login-token").focus(); }
   async function api(url, opts = {}) {
     const method = opts.method || "GET", headers = {};
     if (method !== "GET") headers["X-Sdrbox"] = "1";
     let body;
     if (opts.json !== undefined) { headers["Content-Type"] = "application/json"; body = JSON.stringify(opts.json); }
-    const r = await fetch(url, {method, headers, body, signal: opts.within ? AbortSignal.timeout?.(opts.within) : undefined});
-    if (r.status === 401 && !url.startsWith("/api/login")) { $("login").hidden = false; $("login-token").focus(); throw new Error("login required"); }
-    return r;
+    const signal = opts.within ? AbortSignal.timeout?.(opts.within) : undefined;
+    return dashboardFetch(url, {method, headers, body, signal}, showLogin);
   }
   // The answer, or an error with the box's own words.
   async function ask(url, opts) {

@@ -24,25 +24,29 @@ def drawn(page):
     """Different colours in the middle of the 3D picture, read from a screenshot
     made by the page itself (the drawing buffer is empty after each frame). A
     drawing that was already due takes the click's place and is gone by the
-    next frame: then look again."""
-    return page.evaluate(
+    next frame: then look again. A busy computer can also take the graphics away
+    from the page for a moment; the page draws again as soon as it has them back."""
+    colours, lost = page.evaluate(
         """() => new Promise((done) => {
           const gl = document.querySelector("#r3-gl"), c = document.createElement("canvas");
           c.width = 80; c.height = 50;
-          const ctx = c.getContext("2d", {willReadFrequently: true});
-          const look = (left) => {
+          const ctx = c.getContext("2d", {willReadFrequently: true}), until = performance.now() + 10000;
+          const look = () => {
             document.querySelector('[data-look="tilt"]').click();
             requestAnimationFrame(() => {
               ctx.clearRect(0, 0, 80, 50);
               ctx.drawImage(gl, 0, 0, 80, 50);
               const d = ctx.getImageData(0, 0, 80, 50).data, seen = new Set();
               for (let i = 0; i < d.length; i += 4) seen.add(`${d[i] >> 4},${d[i + 1] >> 4},${d[i + 2] >> 4}`);
-              if (seen.size > 1 || !left) done(seen.size); else look(left - 1);
+              if (seen.size > 1 || performance.now() > until) done([seen.size, !!gl.getContext("webgl")?.isContextLost()]);
+              else look();
             });
           };
-          requestAnimationFrame(() => look(20));
+          requestAnimationFrame(look);
         })"""
     )
+    assert not lost, "the browser took the graphics away and did not give them back"
+    return colours
 
 
 def test_space_dome_and_the_way_of_one_signal(page):
@@ -424,6 +428,63 @@ def test_live_traffic_flies_through_the_picture(page):
     expect(page.locator("#r3-now")).to_be_empty()
 
 
+# How much of the 3D picture is strongly coloured, read as in drawn().
+STRONG = """() => new Promise((done) => requestAnimationFrame(() => {
+  document.querySelector('[data-look="tilt"]').click();
+  requestAnimationFrame(() => {
+    const gl = document.querySelector("#r3-gl"), c = document.createElement("canvas");
+    c.width = gl.width; c.height = gl.height;
+    const ctx = c.getContext("2d");
+    ctx.drawImage(gl, 0, 0);
+    const d = ctx.getImageData(0, 0, c.width, c.height).data;
+    let n = 0;
+    for (let i = 0; i < d.length; i += 4)
+      if (Math.max(d[i], d[i + 1], d[i + 2]) - Math.min(d[i], d[i + 1], d[i + 2]) > 90) n++;
+    done(n);
+  });
+}))"""
+
+
+def test_live_without_traffic_leaves_the_picture_as_it_was(page):
+    """Nothing heard, as while another job has the radio: the receptions stay, with the
+    reason. They step back only behind traffic, which stays a while after it was heard."""
+    seen = {"senders": "none", "asked": []}
+
+    def answer(route):
+        seen["asked"].append(route.request.url.rpartition("=")[2])
+        got = route.fetch()
+        out = got.json()
+        if seen["senders"] == "none":
+            out.update(senders=[], heard=0, receiving=False, last=out["time"] - 7200)
+        elif seen["senders"] == "one":
+            out["senders"] = out["senders"][:1]
+        else:  # not heard since, two minutes later
+            out.update(senders=[], heard=0, time=out["time"] + 125)
+        route.fulfill(response=got, json=out)
+
+    opened(page)
+    page.uncheck("#r3-cone")  # the points alone
+    page.route("**/api/reception/live?*", answer)
+    before = page.evaluate(STRONG)
+    assert before > 1000
+    page.check("#r3-live")
+    now = page.locator("#r3-now")
+    expect(now).to_contain_text("the picture stays as it was")
+    expect(now).to_contain_text("No aircraft receiver is running")
+    expect(now).to_contain_text("Last aircraft:")
+    assert page.evaluate(STRONG) > 0.95 * before
+
+    seen["senders"] = "one"
+    expect(now).to_contain_text("Now 1:", timeout=15000)
+    assert seen["asked"][-1] == "900"  # with its way, though this is not the first answer
+    assert page.evaluate(STRONG) < 0.8 * before
+    seen["senders"] = "gone"
+    expect(now).to_contain_text("Now 0 · 1 heard shortly before", timeout=15000)
+    page.uncheck("#r3-live")
+    expect(now).to_be_empty()
+    assert page.evaluate(STRONG) > 0.95 * before
+
+
 def test_the_hours_of_the_day_and_which_are_worse(page):
     """The demo's evenings are noisy (reachhours.NOISE_DB): the chapter finds them."""
     opened(page)
@@ -448,6 +509,17 @@ def test_the_hours_of_the_day_and_which_are_worse(page):
         re.compile(r"1[78]:\d\d, \d+ aircraft there, \d+ heard, \d+ missed"), timeout=20000
     )
     expect(page.locator("#r3-err")).to_be_hidden()
+
+
+def test_the_picture_comes_back_after_the_graphics_were_away(page):
+    opened(page)
+    assert drawn(page) > 6
+    page.evaluate("""() => {
+      const lose = document.querySelector("#r3-gl").getContext("webgl").getExtension("WEBGL_lose_context");
+      lose.loseContext();
+      setTimeout(() => lose.restoreContext(), 1000);
+    }""")
+    assert drawn(page) > 6
 
 
 def test_a_day_is_played(page):

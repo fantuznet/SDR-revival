@@ -217,7 +217,7 @@ def write_wav(path: Path, call: Path) -> dict:
 
 def _system(call: Path) -> str:
     about = store.read(call)
-    if about is None:
+    if about is None or store.past(about):
         raise store.StoreError("no such call")
     if about.get("kind") == "text":
         raise store.StoreError("this is a text message: there is nothing to hear")

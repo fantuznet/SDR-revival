@@ -100,6 +100,16 @@ class Area:
         return cls(south, west, north, east, (lat, lon), km)
 
     @cached_property
+    def everywhere(self) -> bool:
+        """The whole world: every message that has a place is in it."""
+        return self.middle is None and self._limits == (
+            -90 * UNITS,
+            -180 * UNITS,
+            90 * UNITS,
+            180 * UNITS,
+        )
+
+    @cached_property
     def _limits(self) -> tuple[int, int, int, int]:
         south, west = _spot(self.south, self.west)
         north, east = _units(self.north), _units(self.east)
@@ -141,6 +151,9 @@ class Area:
                     )
                 (whole if inside else cut).add(_cell(low, left))
         return sorted(whole), sorted(cut - whole)
+
+
+EVERYWHERE = Area(-90.0, -180.0, 90.0, 180.0)
 
 
 def read_area(
@@ -271,6 +284,8 @@ def functions(db: sqlite3.Connection) -> None:
 
 def _edge(area: Area) -> tuple[str, list]:
     """The condition that the place in a row of the index is in the area."""
+    if area.everywhere:
+        return "", []
     south, west, north, east = area._limits
     either = "AND" if west <= east else "OR"
     sql = f" AND lat BETWEEN ? AND ? AND (lon >= ? {either} lon <= ?)"
@@ -308,16 +323,24 @@ def count(
     until: float | None = None,
 ) -> int:
     """How many messages of `table`, of these kinds and that time, came from the area.
-    By the squares of the grid: without looking at any other message."""
+    By the squares of the grid: without looking at any other message. From everywhere: by
+    their time, as the squares would then be all there are, from any time."""
     sql, values = "", []
     for sign, t in ((">=", since), ("<", until)):
         if t is not None:
             sql += f" AND ts {sign} ?"
             values.append(t)
     sql, values = sql + _of(kinds), values + kinds
-    whole, cut = area.cells() or ((), None)
     index, (edge, limits) = TABLES[table], _edge(area)
-    found = 0
+    found, whole, cut = 0, (), ()
+    if area.everywhere:
+        found += db.execute(
+            f"SELECT count(*) FROM {table} m"
+            f" WHERE EXISTS (SELECT 1 FROM {index} WHERE id = m.id){sql}",
+            values,
+        ).fetchone()[0]
+    else:
+        whole, cut = area.cells() or ((), None)
     if whole:
         cells = ",".join(map(str, whole))
         found += db.execute(

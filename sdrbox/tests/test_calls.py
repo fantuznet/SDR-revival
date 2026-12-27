@@ -266,6 +266,88 @@ def test_kept_calls(box):
     assert "no voice decoder" in box.post(f"/api/calls/sound/{second}").json()["detail"]
 
 
+def _past(box, call_id):
+    """This call's time was over a second ago."""
+    path = box.ext.folder / f"{call_id}.json"
+    path.write_text(json.dumps({**json.loads(path.read_text()), "until": time.time() - 1}))
+    return path
+
+
+def test_a_call_past_its_time_is_not_played(box):
+    call = _keep(box)
+    assert box.get(f"/api/calls/sound/{call}").content == b"RIFFsound"
+    _past(box, call)
+    for ask in (box.get, box.post):
+        r = ask(f"/api/calls/sound/{call}")
+        assert r.status_code == 404 and r.json()["detail"] == "no such call"
+
+
+def test_the_list_is_read_again_when_something_in_it_ends(box, monkeypatch):
+    """A call, or test mode, may end within the seconds for which the list is remembered."""
+    now, asked = [1000.0], []
+    clock = SimpleNamespace(time=lambda: now[0], monotonic=lambda: now[0], strftime=time.strftime)
+    monkeypatch.setattr(calls, "time", clock)
+    keep = [{**callsdemo.call(row, 1e9), "until": until} for row, until in
+            zip(callsdemo.CALLS, (1001.0, 1e9), strict=False)]  # fmt: skip
+    test = {"kind": "test", "who": "HB9XYZ", "reason": "test", "channels": [], "until": 1003.0}
+
+    def ask(argv, *_):
+        asked.append(now[0])
+        left = [c for c in keep if c["until"] > now[0]]
+        allowed = {"permanent": None, "test": test if test["until"] > now[0] else None}
+        return {"total": len(left), "bytes": 1, "calls": left, "allowed": allowed}
+
+    monkeypatch.setattr(box.ext, "ask", ask)
+    seen = []
+    for now[0] in (1000.0, 1000.9, 1001.0, 1002.9, 1003.0, 1012.9, 1013.0):
+        got = box.get("/api/calls").json()
+        seen.append((now[0], len(got["calls"]), bool(got["allowed"]["test"])))
+    assert seen == [
+        (1000.0, 2, True), (1000.9, 2, True), (1001.0, 1, True), (1002.9, 1, True),
+        (1003.0, 1, False), (1012.9, 1, False), (1013.0, 1, False),
+    ]  # fmt: skip
+    assert asked == [1000.0, 1001.0, 1003.0, 1013.0]  # in between, no program is started
+
+
+def test_calls_past_their_time_go_without_a_recorder_or_an_open_page(box, monkeypatch):
+    past, fresh = _keep(box), _keep(box, name="120001-438.51250-2")
+    path = _past(box, past)
+    monkeypatch.setattr(calls, "FIRST_TIDY_S", 0.01)
+    box.ext.start()
+    try:
+        wait_for(lambda: not path.exists(), timeout=30)
+    finally:
+        box.ext.stop()
+    assert not path.with_suffix(".wav").exists() and not path.with_suffix(".dmr").exists()
+    assert [c["id"] for c in box.get("/api/calls").json()["calls"]] == [fresh]
+    assert not box.ext.tidying.is_alive()
+
+
+def test_the_cleaning_goes_on_after_a_failure(box, monkeypatch, caplog):
+    asked = []
+
+    def ask(argv, *_):
+        asked.append(argv[0])
+        raise calls.PanelError("too many experiments still running")
+
+    monkeypatch.setattr(box.ext, "ask", ask)
+    box.ext.tidy()
+    assert not asked  # nothing is kept: no program is started for it
+    _keep(box)
+    monkeypatch.setattr(calls, "FIRST_TIDY_S", 0.01)
+    monkeypatch.setattr(calls, "TIDY_S", 0.01)
+    box.ext.start()
+    wait_for(lambda: len(asked) > 2)
+    box.ext.stop()
+    assert set(asked) == {"list"} and "too many experiments" in caplog.text
+
+
+def test_the_demo_has_nothing_to_clean(demo):
+    demo.ext.start()
+    assert demo.ext.tidying is None
+    demo.ext.stop()
+
+
 def test_the_script_for_the_voice_decoder(box, monkeypatch):
     script = box.get("/api/calls").json()["voice_script"]
     if os.name != "nt":

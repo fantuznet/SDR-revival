@@ -794,6 +794,22 @@ def test_positions_of_a_box(example_config_path, tmp_path, monkeypatch):
     json.dumps(rows, allow_nan=False)
 
 
+def test_messages_without_a_place_push_no_sender_off_the_map(
+    example_config_path, tmp_path, monkeypatch
+):
+    """A network watch stores hundreds of looks an hour, and only so many messages are read."""
+    from sdrbox.store import Store
+
+    m = make_manager(example_config_path, tmp_path)
+    m.message_store = store = Store(tmp_path / "messages.db")
+    monkeypatch.setattr("sdrbox.trafficmap.adsb_paths", lambda manager: {})
+    monkeypatch.setattr(fleetnode, "PLACE_ROWS", 3)
+    store.add("sea", {"mmsi": 269000001, "lat": 46.4, "lon": 6.5}, NOW - 900, "ais-catcher")
+    for i in range(5):
+        store.add("netwatch@hackrf", {"type": "dmr-look", "freq": 438.8e6}, NOW - 60 + i)
+    assert [r["ident"] for r in fleetnode.Reporter(m).places(NOW)] == ["269000001"]
+
+
 @pytest.mark.parametrize(
     "bad",
     [
