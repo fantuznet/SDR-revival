@@ -135,6 +135,14 @@ def low_priority(argv: list[str], options: dict) -> tuple[list[str], dict]:
     return [*front, *argv], options
 
 
+def end_well_on_break() -> None:
+    """Let Ctrl-Break, how Windows stops a program without a window, end the dashboard
+    with 0. Its web server closes everything first and then raises the signal again,
+    which ended Python with 3, as after a crash."""
+    if WINDOWS:
+        signal.signal(signal.SIGBREAK, lambda *_: sys.exit(0))
+
+
 def signal_group(pid: int, sig: int, *, fallback: Callable[[], None] | None = None) -> None:
     """Send ``sig`` to the process group led by ``pid`` (see the module docstring)."""
     if not WINDOWS:

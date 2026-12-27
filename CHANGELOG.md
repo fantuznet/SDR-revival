@@ -39,6 +39,10 @@ cut one: [docs/releasing.md](docs/releasing.md).
   letter. Boxes paired before need their `key_file` in the stations file changed to
   `/etc/sdrbox/fleet/NAME.key`, or pairing again
   ([#430](https://github.com/fantuznet/SDR-revival/issues/430)).
+- **Windows: two things that read like a fault and were none.** The log has no `[ERROR]
+  rtlsdr_get_device_usb_strings(0) failed` any more at each look at a stick that another program
+  uses, and the dashboard ends with exit code 0 after Ctrl-Break, not with 3
+  ([#430](https://github.com/fantuznet/SDR-revival/issues/430)).
 
 ## [0.25.0] - 2026-12-27
 

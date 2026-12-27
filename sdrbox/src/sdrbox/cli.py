@@ -358,6 +358,7 @@ def cmd_serve(args, out) -> int:
         secure_cookie=args.secure_cookie or tls,
         max_event_clients=args.event_clients,
     )
+    oscompat.end_well_on_break()
     # Open dashboards hold /api/events streams; without a time limit they
     # would keep sdrbox (and its jobs) from stopping until systemd kills it.
     uvicorn.run(
