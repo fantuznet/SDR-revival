@@ -476,7 +476,7 @@ def test_a_time_stamp_shows_one_lost_datagram():
 def test_a_computer_that_stands_still_twice_has_lost_nothing(still):
     # Late at the end of the recording, and once more while it reads on (#480).
     position(Timed(*AIRSPY, held=[(76, 0.02), (77, still)]), 10e6)
-    with pytest.raises(RuntimeError, match="a: about 6.6 ms of signal missing"):
+    with pytest.raises(RuntimeError, match=r"a: about 6\.6 ms of signal missing"):
         position(Timed(*AIRSPY, held=[(76, 0.02), (77, still)], lost=[5]), 10e6)
 
 

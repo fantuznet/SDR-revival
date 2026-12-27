@@ -480,7 +480,12 @@ def test_trunk_id_run_from_a_recording(tmp):
 
 @pytest.mark.parametrize(
     "kind, system",
-    [("dmr", "DMR"), ("tetra", "TETRA"), ("tetrapol", "TETRAPOL"), ("analog", "analogue FM with CTCSS 88.5")],
+    [
+        ("dmr", "DMR"),
+        ("tetra", "TETRA"),
+        ("tetrapol", "TETRAPOL"),
+        ("analog", "analogue FM with CTCSS 88.5"),
+    ],
 )
 def test_trunk_id_looks_at_the_channel_and_not_at_a_wide_recording(tmp, monkeypatch, kind, system):
     """0.8 s at 2.5 MS/s took 20 s, most of it for what the filter had taken away (#458)."""
