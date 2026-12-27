@@ -288,6 +288,7 @@ cut one: [docs/releasing.md](docs/releasing.md).
   longer zooms into a field, wide tables turn into blocks instead of being cut off, and the
   Point page keeps the meter, the compass rose and the large button on one screen, upright and
   on its side ([docs/dashboard.md](docs/dashboard.md#on-a-phone)).
+  The tabs no longer jump under the finger right after the login.
   A station that waits for a user is called "ready" on the Overview and the kiosk too, as on
   the Fleet page.
 - **Stations start sooner.** What sets the bias tee and the gain before a station starts no
