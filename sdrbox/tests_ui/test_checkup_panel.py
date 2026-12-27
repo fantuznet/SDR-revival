@@ -14,8 +14,14 @@ def test_a_check_from_the_choice_to_the_advice(page):  # noqa: F811
     log_in(page)
     go(page, "system")
     box = page.locator("#p-station-check-up")
-    box.scroll_into_view_if_needed()
-    expect(box.locator("#cu-radio option").first).to_be_attached(timeout=15000)
+    # The last panel of the page: those above it fill in later and push it out of sight again,
+    # and a panel asks for its data only near the window.
+    for _ in range(30):
+        box.scroll_into_view_if_needed()
+        if box.locator("#cu-radio option").count():
+            break
+        page.wait_for_timeout(500)
+    expect(box.locator("#cu-radio option").first).to_be_attached()
     expect(box.locator("#cu-results")).to_contain_text("No check so far")
     expect(box.locator("#cu-coverage a")).to_have_attribute("href", "/spectrum#p-antenna-survey")
     # A free radio is chosen when there is one. Another needs a yes to pause its station.

@@ -51,7 +51,8 @@ def test_space_dome_and_the_way_of_one_signal(page):
 
     # A reflected signal: the terrain on its way, and what each way would cost.
     page.click("#r3-best")
-    expect(page.locator("#r3-profile")).to_be_visible(timeout=15000)
+    # The made-up landscape is slow to work out: 3 s alone, much more beside other tests.
+    expect(page.locator("#r3-profile")).to_be_visible(timeout=60000)
     expect(page.locator("#r3-verdict")).to_contain_text("Not in direct sight")
     expect(page.locator("#r3-point")).to_contain_text("measured")
     expect(page.locator("#r3-point")).to_contain_text("bent over the terrain")
@@ -169,7 +170,7 @@ def test_a_cut_through_one_direction(page):
     page.locator('#r3-compass polygon[data-i="20"][fill="transparent"]').click()
     expect(page.locator("#r3-point h3")).to_contain_text("Cut toward 205°")
     page.locator("#r3-cut circle[data-p]").first.dispatch_event("click")
-    expect(page.locator("#r3-profile")).to_be_visible(timeout=15000)
+    expect(page.locator("#r3-profile")).to_be_visible(timeout=60000)
     page.locator('#r3-table [data-cut="0"]').click()
     page.click("#r3-cut-close")
     expect(page.locator("#r3-point")).to_contain_text("Click a point")
@@ -212,7 +213,7 @@ def test_the_covered_space_and_what_it_misses(page):
     expect(page.locator("#r3-point")).to_contain_text("Rings: aircraft not heard")
     rings.last.dispatch_event("click")
     expect(page.locator("#r3-point h3")).to_contain_text("Aircraft not heard on")
-    expect(page.locator("#r3-profile")).to_be_visible(timeout=15000)
+    expect(page.locator("#r3-profile")).to_be_visible(timeout=60000)
 
 
 def test_every_scale_says_its_unit(page):
@@ -230,7 +231,7 @@ def test_every_scale_says_its_unit(page):
     cut = ticks("#r3-cut")
     assert {"height above the sea", "distance from the antenna", "0 km", "0 m"} <= set(cut)
     page.click("#r3-best")
-    expect(page.locator("#r3-profile")).to_be_visible(timeout=15000)
+    expect(page.locator("#r3-profile")).to_be_visible(timeout=60000)
     line = ticks("#r3-profile")
     assert {"height above the sea", "distance from the antenna", "0 km"} <= set(line)
     assert any(re.fullmatch(r"antenna [\d,]+ m", t) for t in line)
