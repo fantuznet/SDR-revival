@@ -18,6 +18,8 @@ samples are brought down here, with a filter that keeps the rest out. The makers
 
 from __future__ import annotations
 
+import ctypes
+import ctypes.util
 from types import SimpleNamespace
 
 import numpy as np
@@ -105,3 +107,50 @@ def reader(dev, times: int):
     while times > 1:
         dev, times = Halved(dev), times // 2
     return dev
+
+
+MIXER_SETTINGS = 31  # registers of the mixer (RFFC5072) that its firmware sets
+
+
+def library():
+    """The maker's library, which the SoapySDR driver uses as well, or None."""
+    name = ctypes.util.find_library("hackrf")
+    try:
+        return ctypes.CDLL(name) if name else None
+    except OSError:
+        return None
+
+
+def restore_mixer(serial: str | None = None, lib=None) -> bool:
+    """Write the settings of the mixer again, as the radio's firmware knows them.
+
+    A gain that is set just after a start can spoil one of them. The firmware writes the
+    last byte of the mixer's frequency only when it starts, so the radio then tunes 850 Hz
+    beside every frequency until it is unplugged (issue 508). The radio must be closed.
+    True when all were written. Nothing is stored in the radio: this is what it does itself
+    when it gets power."""
+    lib = lib or library()
+    if lib is None:
+        return False
+    radio, value = ctypes.c_void_p(), ctypes.c_uint16()
+    # Never hackrf_exit(): the SoapySDR driver in this process still needs the library.
+    if lib.hackrf_init() or lib.hackrf_open_by_serial(
+        serial.encode() if serial else None, ctypes.byref(radio)
+    ):
+        return False
+    try:
+        return not any(
+            lib.hackrf_rffc5071_read(radio, ctypes.c_uint8(n), ctypes.byref(value))
+            or lib.hackrf_rffc5071_write(radio, ctypes.c_uint8(n), value)
+            for n in range(MIXER_SETTINGS)
+        )
+    finally:
+        lib.hackrf_close(radio)
+
+
+def restore_for(spec) -> bool:
+    """restore_mixer for the radio of a device spec, when it is a HackRF on this computer."""
+    given = dict(pair.partition("=")[::2] for pair in spec.args.split(",") if pair)
+    if spec.kind != "hackrf" or "remote" in given:
+        return False
+    return restore_mixer(given.get("serial"))

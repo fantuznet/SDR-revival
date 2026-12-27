@@ -47,7 +47,7 @@ import time
 from pathlib import Path
 from typing import Any
 
-from . import coverage, fileio, origin, surveyturns
+from . import coverage, fileio, netplan, origin, surveyturns
 from .gainmodel import stored_stages
 from .paths import native
 
@@ -126,6 +126,12 @@ NOISE_BANDS: dict[str, tuple[str, str, float, float]] = {
     "inmarsat": ("Satellites", "Inmarsat L-band 1525-1559 MHz", 1525e6, 1559e6),
     "iridium": ("Satellites", "Iridium 1616-1626.5 MHz", 1616e6, 1626.5e6),
     "hrpt": ("Satellites", "HRPT weather (Metop, Meteor, FengYun) 1690-1710 MHz", 1690e6, 1710e6),
+}
+# The base stations of digital networks, as the network watch divides them.
+NOISE_BANDS |= {
+    b.id: ("Digital networks", b.label, b.low, b.high)
+    for b in netplan.BANDS
+    if b.id in ("tetrapol-390", "tetra-410", "tetra-420", "tetra-460", "dmr-uhf", "dmr-vhf")
 }
 MAX_BAND_HZ = 100e6
 ONE_FREQ_HZ = 200e3  # a single frequency is checked +-100 kHz

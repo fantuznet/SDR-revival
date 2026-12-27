@@ -453,6 +453,19 @@ def test_an_airspy_result_of_the_older_tuner_is_measured_again(tmp_path):
     assert not gainstore.outdated("hackrf", {"best": {"stages": {}}, "method": "quick"})
 
 
+def test_a_result_that_stopped_at_compression_is_measured_again_once(tmp_path):
+    store = gainstore.Store(tmp_path / "t.json")
+    steps = [{"label": "8.7 dB", "usable": True, "why": ""},
+             {"label": "12.5 dB", "usable": False, "why": "compression"}]  # fmt: skip
+    result = {"best": {"setting": {"stages": {"TUNER": 8.7}}}, "steps": steps}
+    rec = gainstore.save_tune(store, "rtlsdr:S1", "rtlsdr", "2m", result, "full")
+    assert not gainstore.outdated("rtlsdr", rec)  # today's tuner has looked at the steps above
+    assert gainstore.outdated("rtlsdr", rec | {"rule": 2})
+    assert not gainstore.outdated("rtlsdr", rec | {"rule": 2, "method": "traffic"})
+    clips = [steps[0], steps[1] | {"why": "peaks -1.0 dBFS (<3 dB headroom)"}]
+    assert not gainstore.outdated("rtlsdr", rec | {"rule": 2, "steps": clips})
+
+
 def test_pinned_hackrf_stages_reach_every_program(box):
     m, ext = box
     ext.pin("hackrf", "2m", {"stages": {"AMP": 0, "LNA": 24, "VGA": 30}})

@@ -118,8 +118,9 @@ LADDER_FACTS = ("height_m", "high_km2", "low_km2", "ground_pct", "same_pct", "fr
 TREND_S = 1800.0  # an answer over all kept blocks is good for this long
 HEALTH_S = 6 * 3600.0
 # How old the last position of a sender may be to count as live.
-LIVE_S = {"adsb": 60.0, "ground": 60.0, "ais": 900.0, "other": 300.0, "aprs": 3600.0, "ism": 3600.0,
+LIVE_S = {"adsb": 300.0, "ground": 300.0, "ais": 900.0, "other": 300.0, "aprs": 3600.0, "ism": 3600.0,
           "acars": 1800.0}  # fmt: skip
+RECEIVING_S = 60.0  # an aircraft receiver that wrote nothing for longer is not running
 MAX_TRAIL_S = 3600.0
 MAX_LIVE = 500
 LIVE_ROWS = 4000
@@ -1665,12 +1666,32 @@ class Reception:
             )  # fmt: skip
         out = [s for s in senders.values() if now - s["ts"] <= LIVE_S[s["kind"]]]
         out.sort(key=lambda s: -s["ts"])
+        # One that landed or took off a minute ago is there once, as it was heard last.
+        once: dict[tuple, dict] = {}
+        for s in out:
+            aircraft = s["kind"] in ("adsb", "ground")
+            once.setdefault(("adsb" if aircraft else s["kind"], s["device"], s["ident"]), s)
+        out = list(once.values())
         for s in out:
             step = max(1, math.ceil(len(s["trail"]) / TRAIL_POINTS))
             s["trail"] = s["trail"][::-1][::step][::-1] if trail else []
         counts = {p: sum(s["path"] == p for s in out) for p in PATHS}
+        quiet = {} if out or self.demo else self._why_quiet(now)
         return {"time": now, "senders": out[:MAX_LIVE], "heard": len(out), "paths": counts,
-                "demo": self.demo}  # fmt: skip
+                "demo": self.demo, **quiet}  # fmt: skip
+
+    def _why_quiet(self, now: float) -> dict:
+        """What to say when nothing is heard: whether an aircraft receiver runs at all
+        (None: there is no station for it), and when the last aircraft was heard."""
+        from .trafficmap import adsb_paths
+
+        paths, fresh = adsb_paths(self.manager), False
+        for path in paths.values():
+            with contextlib.suppress(OSError):  # rewritten every second, also without traffic
+                fresh = fresh or now - path.stat().st_mtime <= RECEIVING_S
+        store = self.store()
+        rows = store.search(kind="adsb", since=now - 86400, limit=1)["items"] if store else []
+        return {"receiving": fresh if paths else None, "last": rows[0]["time"] if rows else None}
 
     def _live_rows(self, now: float, trail: float) -> list[tuple]:
         """(time, radio, kind, ident, label, reception), any order."""

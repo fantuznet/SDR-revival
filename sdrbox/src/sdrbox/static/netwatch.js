@@ -7,7 +7,7 @@
 (() => {
   const {api} = sdrbox;
   const box = document.createElement("div");
-  box.innerHTML = `<h2>Networks across radios <span class="sub">DMR, TETRA and TETRAPOL, several radios share the work, receive only</span></h2>
+  box.innerHTML = `<h2>Networks across radios <span class="sub">DMR, TETRA and TETRAPOL (Polycom, INPT), several radios share the work, receive only</span></h2>
     <div class="card" id="nw-card" style="overflow-wrap:anywhere">
       <div class="muted small">Some radios stay on the control channels. The others follow the channels those hand out,
         visit neighbour cells and sites, and search the rest of the bands. The plan changes as the networks show more.

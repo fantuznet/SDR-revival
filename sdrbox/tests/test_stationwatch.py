@@ -3,15 +3,28 @@
 from __future__ import annotations
 
 import itertools
+import os
 import time
+from io import StringIO
 from types import SimpleNamespace
 
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from sdrbox.store import Store
+from sdrbox.userdata import JsonFile
 
-from sdrbox import alerts, dmr_heard, netdemo, networks, stationwatch, tetra, tetrapol
+from sdrbox import (
+    alerts,
+    cli,
+    dmr_heard,
+    netdemo,
+    networks,
+    stationwatch,
+    tetra,
+    tetrapol,
+    userdata,
+)
 
 # The demo scene's channels (sdrbox/netdemo.py).
 DMR_CONTROL = 439_100_000
@@ -70,6 +83,7 @@ def test_states_on_air_quiet_and_nobody_listening():
     assert by_id[f"tetra:{TETRA_MAIN}"]["state"] == stationwatch.ON_AIR
     nowhere = by_id["dmr:430000000"]
     assert nowhere["state"] == stationwatch.NOT_LISTENING and not nowhere["listening"]
+    assert nowhere["says"] == "nobody listening"
 
     # The heard channels that are not on the list are offered for quick adding.
     available = stationwatch.judge(entries, view, looks, 600.0, now + 2)["available"]
@@ -80,6 +94,7 @@ def test_states_on_air_quiet_and_nobody_listening():
 def _one_channel_view(system, hz, last, state=networks.HEARD):
     """A view with one channel, heard at `last`, for the state tests."""
     ch = {
+        "system": system,
         "frequency_hz": hz,
         "state": state,
         "last": last,
@@ -90,7 +105,7 @@ def _one_channel_view(system, hz, last, state=networks.HEARD):
         "role": None,
         "radios": [{"device": "hackrf", "level_db": -72.0}],
     }
-    return {"networks": [{"system": system, "channels": [ch]}], "others": []}
+    return {"networks": [{"id": "1", "system": system, "channels": [ch]}], "others": []}
 
 
 def _looks_at(system, hz, when):
@@ -121,7 +136,7 @@ def test_a_just_heard_station_is_not_falsely_quiet_without_a_look_since():
     entry = {"system": "dmr", "hz": DMR_CONTROL, "name": "Home"}
     row = stationwatch.state_of(entry, view, looks, 600.0, heard_at + 700)
     assert row["state"] != stationwatch.QUIET
-    assert row["state"] == stationwatch.NOT_LISTENING
+    assert row["state"] == stationwatch.NOT_LISTENING and row["says"] == "listening"
 
 
 def test_a_watched_station_goes_quiet_when_a_radio_listened_past_it():
@@ -217,6 +232,163 @@ def dataclass_to_dict(r):
     return {"device": r.device, "check": r.check, "status": r.status, "detail": r.detail}
 
 
+# -- a station that stays away ----------------------------------------------------------------
+
+
+class _Watch:
+    """A network watch: one channel heard at the given times, one radio that looks when told."""
+
+    def __init__(self, clock):
+        self.clock, self.heard_at, self.looked_at = clock, [], []
+
+    def heard(self, hours):
+        since = self.clock() - hours * 3600
+        heard = [t for t in self.heard_at if t >= since]
+        looks = [t for t in self.looked_at if t >= since]
+        view = _one_channel_view("dmr", DMR_CONTROL, max(heard)) if heard else NOTHING_HEARD
+        return view, _looks_at("dmr", DMR_CONTROL, max(looks)) if looks else NO_LOOKS, {}
+
+
+NOTHING_HEARD = {"networks": [], "others": []}
+NO_LOOKS = networks.Looks({}, lambda s: "hackrf")
+STEP_S = 300.0  # the health check comes every five minutes
+
+
+class _Box:
+    """The station watch of a box with one station on its list, and the alerts it sends."""
+
+    def __init__(self, tmp_path, monkeypatch, start=1_000_000.0):
+        self.now, self.sent, self.folder = start, [], tmp_path
+        monkeypatch.setattr(stationwatch.time, "time", lambda: self.now)
+        self.watch = _Watch(lambda: self.now)
+        self.alerter = alerts.Alerter(
+            alerts.Settings(ntfy="https://ntfy.example/x"),
+            sender=lambda s, title, text, prio: self.sent.append((title, text)) or {},
+            clock=lambda: self.now,
+        )
+        self.start()
+        self.ext.add("dmr", DMR_CONTROL, "Home")
+
+    def start(self):
+        manager = _manager(None, None)
+        manager.extensions["netwatch"].watch = self.watch
+        self.ext = stationwatch.StationWatch(
+            manager, manager.config, allow_edit=True, file_path=self.folder / "sw.json"
+        )
+
+    def run(self, hours, on_air=False, listening=True):
+        """The health check for so long; returns its last result."""
+        for _ in range(round(hours * 3600 / STEP_S)):
+            self.now += STEP_S
+            if listening:
+                self.watch.looked_at.append(self.now)
+                if on_air:
+                    self.watch.heard_at.append(self.now)
+            results = [dataclass_to_dict(r) for r in self.ext.watcher.health()]
+            self.alerter.evaluate(results)
+        return results[0]
+
+    def titles(self):
+        return [title.split(": ")[1] for title, _ in self.sent]
+
+    def panel(self, hours=stationwatch.PANEL_HOURS):
+        return self.ext.watcher.states(hours)["stations"][0]
+
+
+def test_a_station_that_stays_off_the_air_stays_an_open_problem(tmp_path, monkeypatch):
+    """The view holds 2 hours: once the last reception was older, the alert ended with
+    "resolved" while the station was still off (issue 502)."""
+    box = _Box(tmp_path, monkeypatch)
+    box.run(1, on_air=True)
+    last = box.now
+    assert box.run(5)["status"] == "FAIL"
+    assert box.titles() == ["1 new problem(s)"]
+    result = box.run(25)  # longer than the panel looks back
+    assert result["status"] == "FAIL" and "not heard for 30 h while hackrf listens" in str(result)
+    assert "resolved" not in box.titles()
+    assert box.panel()["state"] == stationwatch.QUIET and box.panel()["last"] == last
+    box.run(0.5, on_air=True)
+    assert box.titles()[-1] == "resolved"
+    assert box.panel()["state"] == stationwatch.ON_AIR
+
+
+def test_a_radio_that_goes_away_does_not_end_the_problem(tmp_path, monkeypatch):
+    box = _Box(tmp_path, monkeypatch)
+    box.run(1, on_air=True)
+    box.run(1)
+    result = box.run(4, listening=False)
+    assert result["status"] == "FAIL" and "no radio is listening there now" in result["detail"]
+    assert "resolved" not in box.titles()
+    row = box.panel()
+    assert row["state"] == stationwatch.QUIET and not row["listening"]
+    assert row["says"] == "quiet, no radio there now"
+    box.ext.manager.extensions.clear()  # and without the network watch at all
+    assert box.run(0.1)["status"] == "WARN"
+    assert "resolved" not in box.titles()
+
+
+def test_a_restart_does_not_forget_a_quiet_station(tmp_path, monkeypatch):
+    box = _Box(tmp_path, monkeypatch)
+    box.run(1, on_air=True)
+    box.run(1)
+    box.start()
+    box.now += 30 * 3600  # off for more than a day
+    assert box.run(0.5)["status"] == "FAIL"
+    box.run(0.5, on_air=True)
+    box.start()
+    assert box.run(0.1, listening=False)["status"] == "PASS"
+
+
+def test_a_station_that_went_quiet_before_a_start_is_found(tmp_path, monkeypatch):
+    """Off the air since some hours when the box, or the list, is new."""
+    box = _Box(tmp_path, monkeypatch)
+    box.watch.heard_at.append(box.now - 5 * 3600)
+    assert box.run(0.1)["status"] == "FAIL"
+
+
+def test_a_radio_that_goes_away_from_a_station_on_the_air_is_no_problem(tmp_path, monkeypatch):
+    box = _Box(tmp_path, monkeypatch)
+    box.run(1, on_air=True)
+    assert box.run(30, listening=False)["status"] == "PASS"
+    assert box.sent == []
+
+
+def test_a_station_taken_off_the_list_is_forgotten(tmp_path, monkeypatch):
+    box = _Box(tmp_path, monkeypatch)
+    box.run(1, on_air=True)
+    box.run(1)
+    box.ext.remove(f"dmr:{DMR_CONTROL}")
+    assert box.ext.watcher.health() == []
+    box.ext.add("dmr", DMR_CONTROL, "Home")
+    box.watch.heard_at.clear()
+    assert box.run(0.1)["detail"] == "not heard yet while hackrf listens"
+
+
+def test_the_quiet_stations_are_kept_in_the_box_even_if_the_disk_is_full(tmp_path, monkeypatch):
+    box = _Box(tmp_path, monkeypatch)
+
+    def full(*_a):
+        raise OSError(28, "No space left on device")
+
+    monkeypatch.setattr(box.ext.quiet, "update", full)
+    box.run(1, on_air=True)
+    assert box.run(5)["status"] == "FAIL"
+
+
+def test_a_channel_that_was_only_announced_was_not_heard():
+    """A control channel names its neighbours: the time of that is not a reception."""
+    now = 10_000.0
+    view = _one_channel_view("dmr", DMR_CONTROL, last=now - 5, state=networks.COVERED)
+    view["networks"][0]["channels"][0]["radios"] = []
+    looks = _looks_at("dmr", DMR_CONTROL, when=now)
+    entry = {"system": "dmr", "hz": DMR_CONTROL, "name": "Home"}
+    row = stationwatch.state_of(entry, view, looks, 600.0, now)
+    assert row["last"] is None and row["listening"] and row["says"] == "not heard yet"
+    before = {"last": now - 9000, "quiet": True}
+    quiet = stationwatch.state_of(entry, view, looks, 600.0, now, before)
+    assert quiet["state"] == stationwatch.QUIET and quiet["last"] == now - 9000
+
+
 # -- the API --------------------------------------------------------------------------------
 
 
@@ -267,3 +439,128 @@ def test_demo_seeds_a_few_stations(tmp_path):
     )
     ids = {e["system"] for e in ext.entries()}
     assert ids == {"dmr", "tetra", "tetrapol"}
+
+
+# -- the list of the box: the command, the demo, a file that cannot be read ----------------------
+
+
+@pytest.fixture
+def box_folder(monkeypatch, tmp_path):
+    """The folder of an installed box, and a home for the user of the command."""
+    folder = tmp_path / "state"
+    folder.mkdir()
+    monkeypatch.setattr(userdata, "STATE", folder)
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    monkeypatch.setenv("USERPROFILE", str(tmp_path / "home"))
+    return folder
+
+
+def _command(tmp_path, *argv):
+    stations = tmp_path / "stations.yaml"
+    stations.write_text("devices: {}\nstations: {}\n")
+    out = StringIO()
+    code = cli.main(["--config", str(stations), "stationwatch", *argv], out)
+    return code, out.getvalue()
+
+
+def test_the_command_changes_the_list_that_the_dashboard_reads(box_folder, tmp_path):
+    manager = _manager(*demo_view(time.time()))
+    ext = stationwatch.StationWatch(manager, manager.config, allow_edit=False)
+    assert ext.entries() == []
+    assert _command(tmp_path, "add", "dmr", "439.1M", "--name", "Home") == (0, "watching Home\n")
+    assert ext.entries() == [{"system": "dmr", "hz": DMR_CONTROL, "name": "Home"}]
+    db = str(tmp_path / "none.db")
+    code, said = _command(tmp_path, "show", "--db", db)
+    assert code == 0 and "Home" in said and said.rstrip().endswith("dmr:439100000")
+    code, said = _command(tmp_path, "remove", "dmr:1")
+    assert code == 2 and "not on the list" in said
+    assert _command(tmp_path, "remove", "dmr:439100000")[0] == 0
+    assert ext.entries() == []
+
+
+def test_a_user_who_may_not_change_the_list_is_told_so(box_folder, tmp_path, monkeypatch, caplog):
+    """The command said "watching" and wrote a list in the user's home, which nothing reads."""
+
+    def refused(*_a, **_k):
+        raise PermissionError(13, "Permission denied")
+
+    monkeypatch.setattr(userdata, "_writable", lambda path: False)
+    monkeypatch.setattr(userdata, "_is_root", lambda: False)
+    with monkeypatch.context() as m:
+        m.setattr(userdata.tempfile, "mkstemp", refused)
+        code, said = _command(tmp_path, "add", "dmr", "439.1M")
+    assert code == 2 and "Permission denied" in said and "sudo" in said and "watching" not in said
+    assert not (tmp_path / "home").exists()
+    _command(tmp_path, "add", "dmr", "439.1M")
+    with monkeypatch.context() as m:
+        m.setattr(userdata.fileio, "read_json", refused)
+        for argv in (["show"], ["add", "dmr", "439.2M"], ["remove", "dmr:439100000"]):
+            code, said = _command(tmp_path, *argv)
+            assert code == 2 and "cannot read" in said and "sudo" in said
+        assert caplog.records == []  # said once, not again in the log
+    mine = str(tmp_path / "mine.json")
+    assert _command(tmp_path, "add", "dmr", "439.3M", "--file", mine)[0] == 0
+    assert list(JsonFile(mine).load()) == ["dmr:439300000"]
+
+
+@pytest.mark.skipif(os.name == "nt", reason="there is no root")
+def test_sudo_is_no_advice_for_root_or_for_a_damaged_list(box_folder, tmp_path, monkeypatch):
+    """As root it said that a link "is damaged", and to put sudo before the command."""
+    path = box_folder / "stationwatch.json"
+    for root in (True, False):
+        path.write_text("{")
+        monkeypatch.setattr(userdata, "_is_root", lambda root=root: root)
+        code, said = _command(tmp_path, "add", "dmr", "439.1M")
+        assert code == 2 and "is damaged" in said and "put sudo" not in said
+    monkeypatch.setattr(userdata, "_is_root", lambda: True)
+    path.rename(tmp_path / "elsewhere.json")
+    path.symlink_to(tmp_path / "elsewhere.json")
+    code, said = _command(tmp_path, "add", "dmr", "439.1M")
+    assert code == 2 and "it is a link" in said
+    assert "damaged" not in said and "put sudo" not in said
+
+
+def test_a_list_that_cannot_be_read_is_a_warning(box_folder, monkeypatch):
+    monkeypatch.setattr(userdata, "_is_root", lambda: False)  # root reads in a way of its own
+    now = time.time()
+    manager = _manager(*demo_view(now))
+    first = stationwatch.StationWatch(manager, manager.config, allow_edit=True)
+    first.add("dmr", DMR_CONTROL, "Home")
+    first.quiet.update(f"dmr:{DMR_CONTROL}", {"last": now - 9000})
+
+    def refused(path):
+        if path.name == "stationwatch.json":
+            raise PermissionError(13, "Permission denied")
+        return read(path)
+
+    read = userdata.fileio.read_json
+    with monkeypatch.context() as m:
+        m.setattr(userdata.fileio, "read_json", refused)
+        ext = stationwatch.StationWatch(manager, manager.config, allow_edit=True)
+        (result,) = ext.watcher.health()
+        assert (result.status, result.check) == ("WARN", "list")
+        assert "Permission denied" in result.detail
+        app = FastAPI()
+        ext.routes(app)
+        client = TestClient(app)
+        assert "Permission denied" in client.get("/api/stationwatch").json()["problem"]
+        refusal = client.post("/api/stationwatch/add", json={"system": "dmr", "freq": "439.2M"})
+        assert refusal.status_code == 409 and "Permission denied" in refusal.json()["detail"]
+        section = SimpleNamespace(
+            sections={"stationwatch": {"stations": [{"system": "dmr", "freq": "439.3M"}]}}
+        )
+        stationwatch.StationWatch(manager, section, allow_edit=True)  # the page still starts
+    assert ext.watcher.memory.all()  # which ones are quiet is not forgotten with it
+    assert [r.device for r in ext.watcher.health()] == ["Home"]
+    assert client.get("/api/stationwatch").json()["problem"] == ""
+
+
+def test_the_demo_keeps_its_stations_to_itself(box_folder, tmp_path):
+    manager = _manager(*demo_view(time.time()), demo=True)
+    ext = stationwatch.StationWatch(manager, manager.config, allow_edit=True)
+    assert len(ext.entries()) == 3
+    ext.add("dmr", "438.8M", "Mine")
+    assert len(ext.entries()) == 4 and ext.watcher.health()
+    assert list(box_folder.iterdir()) == [] and not (tmp_path / "home").exists()
+    code, said = _command(tmp_path, "show")
+    assert code == 1 and "No station is being watched" in said

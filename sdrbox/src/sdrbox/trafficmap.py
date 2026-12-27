@@ -853,22 +853,26 @@ def make_extension(args, config, manager):
         def _stored(store, asked: dict, area: places.Area | None) -> tuple[dict, bool, list[str]]:
             """The newest decodes that `asked` finds, whether they are only those in the
             area, and what to say about them. All of them as long as there is room: a map
-            that has them can be moved without asking again."""
-            advice, where = "Pick a shorter time.", ""
-            whole = store.search(**asked, limit=0)["total"] if area else 0
-            found = store.search(**asked, limit=MAX_ROWS, area=area) if whole > MAX_ROWS else None
-            in_view = found is not None and "complete_since" not in found
-            if in_view:
-                advice, where = "Zoom in or pick a shorter time.", " in view"
-            else:  # also for some minutes after an update, until the index by place is made
-                found = store.search(**asked, limit=MAX_ROWS)
+            that has them can be moved without asking again. Only those that say where they
+            came from: the looks of the network watch are thousands a day, and none does."""
+            advice, where, whole = "Pick a shorter time.", " with a place", 0
+            if store.places_known_from(asked["since"]) is not None:
+                # For some minutes after an update, until the index by place is made.
+                where, among = "", None
+            else:
+                among = places.EVERYWHERE
+                if area:
+                    whole = store.search(**asked, limit=0, area=among)["total"]
+            if in_view := whole > MAX_ROWS:
+                advice, where, among = "Zoom in or pick a shorter time.", " in view", area
+            found = store.search(**asked, limit=MAX_ROWS, area=among)
             read, total = len(found["items"]), found["total"]
             if total > read:
                 note = (
                     f"only the newest {read:,} of {total:,} decodes{where} are on the map. {advice}"
                 )
             elif in_view:
-                note = f"of {whole:,} decodes, the {total:,} in view are on the map."
+                note = f"of {whole:,} decodes with a place, the {total:,} in view are on the map."
             else:
                 return found, False, []
             return found, in_view, [f"Busy window: {note}"]

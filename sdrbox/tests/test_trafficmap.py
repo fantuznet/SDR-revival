@@ -471,6 +471,45 @@ def test_a_busy_map_reads_the_part_in_view(box, monkeypatch):
         assert box.get("/api/map/traffic", params={"area": wrong}).status_code == 400
 
 
+def test_messages_without_a_place_take_no_room_and_no_time(box, monkeypatch):
+    """The network watch stores its looks as "other", as a weather balloon is: 16,470 in a day
+    on a real box. The map read them all for nothing, and over 7 days they took the room of
+    the aircraft (issue 505)."""
+    st, now = box.manager.message_store, time.time()
+    read = []
+    position_of = trafficmap.position_of
+    monkeypatch.setattr(
+        trafficmap, "position_of", lambda kind, data: read.append(kind) or position_of(kind, data)
+    )
+    monkeypatch.setattr(trafficmap, "MAX_ROWS", 3)
+    st.add("ais", {"mmsi": 1, "lat": 46.4, "lon": 6.5}, now - 90, "ais-catcher")
+    st.add("ais", {"mmsi": 2, "lat": 40.0, "lon": 6.5}, now - 80, "ais-catcher")
+    balloon = {"type": "radiosonde", "id": "X1", "lat": 46.5, "lon": 6.6, "alt_m": 9000}
+    st.add("other", balloon, now - 70, "sonde")
+    for i in range(10):
+        st.add("other", {"type": "dmr-look", "freq": 438.8e6}, now - 60 + i, "netwatch@hackrf")
+
+    def ask(**params):
+        read.clear()
+        res = box.get("/api/map/traffic", params={"layers": "ais,other", **params}).json()
+        return [len(res["layers"][k]) for k in ("ais", "other")], res
+
+    for step in range(2):  # before the newest are in the index, and then
+        for params in ({}, {"area": "46,6,47,7"}):
+            found, res = ask(**params)
+            assert found == [2, 1] and res["notes"] == [] and not res["truncated"], (step, params)
+            assert res["area"] is None and sorted(read) == ["ais", "ais", "other"]
+        while st.index_places("messages"):
+            pass
+    monkeypatch.setattr(trafficmap, "MAX_ROWS", 2)
+    assert ask()[1]["notes"][0].startswith(
+        "Busy window: only the newest 2 of 3 decodes with a place are on the map."
+    )
+    found, res = ask(area="46,6,47,7")
+    assert found == [1, 1] and res["area"]
+    assert "of 3 decodes with a place, the 2 in view" in res["notes"][0]
+
+
 def test_places_from_the_other_boxes_of_the_fleet(box):
     now = time.time()
     st = box.manager.message_store

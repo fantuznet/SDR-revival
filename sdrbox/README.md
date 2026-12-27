@@ -322,13 +322,14 @@ seconds, ISO 8601 or `15m`/`2h`/`7d` (ago).
 
 ```bash
 sdrbox messages search --near 46.5,7.0 --km 20 --since 7d
-sdrbox messages search --near box --km 5 --kind aprs   # around `location:` in the stations file
+sdrbox messages search --near box --km 5 --kind aprs   # around the place of this box
 sdrbox messages search --near=-33.9,18.4               # "=" when it begins with a minus
 ```
 
 This finds messages that say where they were sent from: aircraft, ships, APRS, weather
 balloons and any other decode with a latitude and longitude. `--near` also takes a locator
-of 6 or 8 characters; `--km` is 10 without it and at most 2000. The API has the same as
+of 6 or 8 characters, or `box`: the position set in the dashboard, else `location:` in the
+stations file. `--km` is 10 without it and at most 2000. The API has the same as
 `near=` and `km=`, and `area=south,west,north,east` for a rectangle.
 
 An index of the places makes it fast (`places.py`). sdrbox makes it by itself:
@@ -349,9 +350,22 @@ Measured with 1,000,000 made-up messages (890 MB) on a server processor:
 | The longest a decoder waited meanwhile | 0.05 s, or 0.17 s on a fifth of one core |
 | Within 5, 50 and 300 km, over the whole log | 0.04, 0.13 and 0.25 s |
 
-A real log and a Raspberry Pi are still to be tried
-([#481](https://github.com/fantuznet/SDR-revival/issues/481)). An older sdrbox can go on with
+And with the real log of a box with four radios, on a PC from 2012 (Core i5-3470), on 27
+December 2026. The third column is a copy of it with every message twenty times:
+
+| | 46,637 messages (115 MB) | 932,740 messages (1.9 GB) |
+| --- | --- | --- |
+| The dashboard answers after a start, with the index still to be made | 1.6 s | not measured |
+| Making the index, with a restart half way | 33 s | 9.5 minutes |
+| The index takes | 0.7 MB | 14 MB |
+| Within 5, 50 and 300 km, over the whole log, with 1000 messages shown | 0.2 s | 0.2 to 0.4 s |
+
+The search found the same number of messages as reading every one of them. A Raspberry Pi is
+still to be tried ([#481](https://github.com/fantuznet/SDR-revival/issues/481)). An older sdrbox can go on with
 the file: it takes no notice of the index, and the next newer one adds what is missing.
+
+Not found by place are ACARS messages that carry the aircraft's position inside a report
+(ADS-C, [#507](https://github.com/fantuznet/SDR-revival/issues/507)), and aircraft of which only an old position is known (`lastPosition`).
 
 ## Schedules and satellite passes
 

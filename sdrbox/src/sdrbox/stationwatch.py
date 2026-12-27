@@ -6,14 +6,16 @@ and repeaters an operator cares about. For each one it shows whether it is on
 the air now, on which level, with how many errors, how busy, and when it was
 last heard; and it raises a health problem when one that a radio is listening
 to falls silent, so the existing alerts (ntfy, webhook, e-mail) go out. When it
-comes back the alert resolves by itself.
+is heard again the alert resolves by itself.
 
 "Quiet" means a radio is listening on that frequency and the station has not
-been heard for ``quiet_after`` seconds. A station that no radio covers is not
+been heard for ``quiet_after`` seconds. It stays quiet until it is heard again,
+also when the radio goes away or the box restarts: stationwatch-quiet.json beside
+the list keeps when it was heard last. A station that no radio covers is not
 an alert, because silence then says nothing: it is shown as "nobody listening".
 
 The list is kept in /var/lib/sdrbox/stationwatch.json and managed from the
-panel. Receive only: this reads the same network view, never voice, messages or
+panel or with `sudo sdrbox stationwatch add`. Receive only: this reads the same network view, never voice, messages or
 who is talking.
 
     GET  /api/stationwatch              the watched stations and their state
@@ -28,14 +30,21 @@ who is talking.
 
 from __future__ import annotations
 
+import logging
 import math
+import os
+import threading
 import time
+from collections.abc import Iterable, Mapping
+from pathlib import Path
 from typing import Any
 
 from . import monitors, networks
 from .extensions import Extension
 from .netplan import SYSTEMS
 from .units import parse_hz
+
+log = logging.getLogger(__name__)
 
 NAME = "stationwatch"
 MAX_STATIONS = 50
@@ -44,7 +53,7 @@ MAX_AVAILABLE = 200
 DEFAULT_QUIET_AFTER_S = 600.0
 QUIET_AFTER_RANGE = (60.0, 24 * 3600.0)
 PANEL_HOURS = 24.0  # what the panel shows last-heard over
-HEALTH_HOURS = 2.0  # what the health check decides on
+HEALTH_HOURS = 2.0  # what the health check reads; what it heard before that it remembers
 LISTEN_FRESH_S = 1800.0  # a slice looked at longer ago than this is not "listening now"
 
 ON_AIR, QUIET, NOT_LISTENING = "on air", "quiet", "nobody listening"
@@ -83,6 +92,21 @@ def parse_entry(system: Any, freq: Any, name: Any = None) -> dict:
     return out
 
 
+def entries_of(file: Any) -> list[dict]:
+    """The stations on the list that a JsonFile holds."""
+    out = []
+    for raw in file.load().values():
+        if isinstance(raw, dict) and raw.get("system") in SYSTEMS and "hz" in raw:
+            out.append({"system": raw["system"], "hz": int(raw["hz"]), "name": raw.get("name")})
+    out.sort(key=lambda e: (SYSTEMS.index(e["system"]), e["hz"]))
+    return out
+
+
+def _quiet_file(path: Path | None) -> Path | None:
+    """Beside the list: the stations of it that are quiet."""
+    return path and path.with_name(path.stem + "-quiet" + path.suffix)
+
+
 def auto_label(entry: dict) -> str:
     return f"{entry['system'].upper()} {entry['hz'] / 1e6:.4f} MHz"
 
@@ -105,9 +129,17 @@ def _match(view: dict, system: str, hz: float) -> dict | None:
 
 
 def state_of(
-    entry: dict, view: dict, looks: networks.Looks, quiet_after: float, now: float
+    entry: dict,
+    view: dict,
+    looks: networks.Looks,
+    quiet_after: float,
+    now: float,
+    before: Mapping | None = None,
 ) -> dict:
-    """One watched station judged against the current view: its state and the numbers."""
+    """One watched station judged against the current view: its state and the numbers.
+
+    `before` is what was known of it already, because a view ends after some hours: when
+    it was heard `last`, and whether it was `quiet` then."""
     system, hz = entry["system"], entry["hz"]
     ch = _match(view, system, hz)
     look_last = max((s["last"] for s in looks.at(system, hz)), default=None)
@@ -129,12 +161,15 @@ def state_of(
         "role": None,
         "radios": [],
     }
-    heard = False
+    # A channel can also be in the view because another one announced it: nobody heard it then.
+    heard = ch is not None and ch["state"] == networks.HEARD
+    before = before or {}
+    known = before.get("last")
+    row["last"] = max((t for t in (known, ch["last"] if heard else None) if t), default=None)
+    still = bool(before.get("quiet")) and row["last"] == known
     if ch is not None:
-        heard = ch["state"] == networks.HEARD
         read = ch.get("read_share")
         row.update(
-            last=ch.get("last"),
             load=ch.get("load"),
             encryption=ch.get("encryption"),
             site=ch.get("site"),
@@ -154,21 +189,52 @@ def state_of(
     listened_past_last = (
         row["last"] is not None and look_last is not None and look_last - row["last"] >= quiet_after
     )
-    if heard and row["last"] and now - row["last"] <= quiet_after:
+    if row["last"] is not None and now - row["last"] <= quiet_after:
         row["state"] = ON_AIR
-    elif listening and listened_past_last:
+    elif still or (listening and listened_past_last):
+        # Only the station itself ends that: a radio that goes away says nothing.
         row["state"] = QUIET
     else:
         row["state"] = NOT_LISTENING
+    row["says"] = _says(row)
     return row
 
 
+def _says(row: dict) -> str:
+    """The state in words: a radio may listen there without having settled anything yet."""
+    if row["state"] == QUIET and not row["listening"]:
+        return "quiet, no radio there now"
+    if row["state"] == NOT_LISTENING and row["listening"]:
+        return "listening" if row["last"] else "not heard yet"
+    return row["state"]
+
+
+def states_of(
+    entries: list[dict],
+    view: dict,
+    looks: networks.Looks,
+    quiet_after: float,
+    now: float,
+    before: Mapping[str, Mapping],
+) -> list[dict]:
+    """`state_of` for each of them; `before` by their ids."""
+    return [
+        state_of(e, view, looks, quiet_after, now, before.get(entry_id(e["system"], e["hz"])))
+        for e in entries
+    ]
+
+
 def judge(
-    entries: list[dict], view: dict, looks: networks.Looks, quiet_after: float, now: float
+    entries: list[dict],
+    view: dict,
+    looks: networks.Looks,
+    quiet_after: float,
+    now: float,
+    before: Mapping[str, Mapping] | None = None,
 ) -> dict:
     """The rows for the watched stations, and the heard channels not on the list yet."""
-    watched = {entry_id(e["system"], e["hz"]) for e in entries}
-    rows = [state_of(e, view, looks, quiet_after, now) for e in entries]
+    rows = states_of(entries, view, looks, quiet_after, now, before or {})
+    watched = {r["id"] for r in rows}
     available = []
     pairs = [
         *((n["id"], n["system"], c) for n in view["networks"] for c in n["channels"]),
@@ -194,55 +260,121 @@ def judge(
     return {"stations": rows, "available": available[:MAX_AVAILABLE]}
 
 
+def _span(seconds: float) -> str:
+    minutes = seconds / 60
+    if minutes < 120:
+        return f"{minutes:.0f} min"
+    return f"{minutes / 60:.0f} h" if minutes < 72 * 60 else f"{minutes / 1440:.0f} days"
+
+
+class Memory:
+    """When each watched station was heard last, and which of them are quiet since.
+
+    The network view ends after some hours and a restart ends everything else, but a
+    station that went quiet stays quiet until it is heard. So these are on the disk; the
+    others are in the messages. Only the health check changes it."""
+
+    def __init__(self, file: Any):
+        self.file = file
+        self._lock = threading.Lock()
+        self._known = {
+            key: {"last": float(row["last"]), "quiet": True}
+            for key, row in file.load().items()
+            if isinstance(row, dict) and isinstance(row.get("last"), (int, float))
+        }
+
+    def all(self) -> dict[str, dict]:
+        with self._lock:
+            return {key: dict(row) for key, row in self._known.items()}
+
+    def note(self, row: dict) -> None:
+        """Keep what `state_of` found about a station."""
+        self._set(row["id"], {"last": row["last"], "quiet": row["state"] == QUIET})
+
+    def keep(self, watched: Iterable[str]) -> None:
+        """Forget the stations that are not on the list any more."""
+        for key in set(self.all()) - set(watched):
+            self._set(key, None)
+
+    def _set(self, key: str, now: dict | None) -> None:
+        with self._lock:
+            before = self._known.pop(key, None)
+            if now is not None:
+                self._known[key] = now
+        was, quiet = (bool(row and row["quiet"]) for row in (before, now))
+        if quiet or was:
+            if quiet and was and before["last"] == now["last"]:
+                return  # already on the disk
+            try:
+                self.file.update(key, {"last": now["last"]} if quiet else None)
+            except (OSError, ValueError) as exc:  # the alerts go on; a restart would forget it
+                log.warning("cannot keep which watched stations are quiet: %s", exc)
+
+
 class Watcher:
     """Reads the running network view for the watched stations and judges each one."""
 
-    def __init__(self, manager: Any, entries, quiet_after: float):
+    def __init__(self, manager: Any, file: Any, quiet_after: float, memory: Memory):
         self.manager = manager
-        self._entries = entries  # callable -> list[dict]
+        self.file = file
         self.quiet_after = quiet_after
+        self.memory = memory
 
     def _netwatch(self):
         ext = getattr(self.manager, "extensions", {}).get("netwatch")
         return getattr(ext, "watch", None) if ext is not None else None
 
     def states(self, hours: float) -> dict:
-        entries = self._entries()
+        entries = entries_of(self.file)
         nw = self._netwatch()
         if nw is None:
             return {"netwatch": False, "stations": [], "available": []}
         view, looks, _ = nw.heard(hours)
-        return {"netwatch": True, **judge(entries, view, looks, self.quiet_after, time.time())}
+        found = judge(entries, view, looks, self.quiet_after, time.time(), self.memory.all())
+        return {"netwatch": True, **found}
 
     def health(self) -> list:
         """One health result per watched station; a quiet one is a FAIL (docs/station-health.md)."""
         from .health import Result
 
-        entries = self._entries()
+        entries, out = entries_of(self.file), []
+        if self.file.problem:  # what was on the list before goes on to count
+            out.append(Result("station watch", "list", "WARN", self.file.problem))
+        else:
+            self.memory.keep(entry_id(e["system"], e["hz"]) for e in entries)
         if not entries:
-            return []
-        nw = self._netwatch()
+            return out
+        nw, now = self._netwatch(), time.time()
         if nw is None:
-            return [Result("station watch", "quiet", "WARN", "the network watch is off")]
-        view, looks, _ = nw.heard(HEALTH_HOURS)
-        now = time.time()
-        out = []
-        for e in entries:
-            st = state_of(e, view, looks, self.quiet_after, now)
+            out.append(Result("station watch", "quiet", "WARN", "the network watch is off"))
+            view, looks = {"networks": [], "others": []}, networks.Looks({}, str)
+        else:
+            view, looks, _ = nw.heard(HEALTH_HOURS)
+        before = self.memory.all()
+        rows = states_of(entries, view, looks, self.quiet_after, now, before)
+        if nw and any(r["last"] is None and r["id"] not in before for r in rows):
+            # New on the list, or the box just started: look back once as far as the panel.
+            view, looks, _ = nw.heard(PANEL_HOURS)
+            rows = states_of(entries, view, looks, self.quiet_after, now, before)
+        for e, st in zip(entries, rows, strict=True):
+            self.memory.note(st)
+            device = next((s["device"] for s in looks.at(e["system"], e["hz"])), "a radio")
+            listens = f"while {device} listens" if st["listening"] else None
             if st["state"] == ON_AIR:
-                detail = f"{st['frequency_hz'] / 1e6:.4f} MHz heard"
+                detail = f"{(st['frequency_hz'] or st['hz']) / 1e6:.4f} MHz heard"
                 if st["level_db"] is not None:
                     detail += f", {st['level_db']:g} dB"
                 if st["error_rate"]:
                     detail += f", {st['error_rate'] * 100:.0f}% errors"
                 out.append(Result(st["label"], "quiet", "PASS", detail))
             elif st["state"] == QUIET:
-                mins = (now - st["last"]) / 60 if st["last"] else None
-                how = f"not heard for {mins:.0f} min" if mins is not None else "not heard"
-                dev = next((s["device"] for s in looks.at(e["system"], e["hz"])), "a radio")
-                out.append(Result(st["label"], "quiet", "FAIL", f"{how} while {dev} listens"))
+                how = f"not heard for {_span(now - st['last'])}"
+                how += f" {listens}" if listens else ", and no radio is listening there now"
+                out.append(Result(st["label"], "quiet", "FAIL", how))
             else:
-                out.append(Result(st["label"], "quiet", "PASS", "no radio is listening there"))
+                never = st["last"] is None and listens
+                how = f"not heard yet {listens}" if never else "no radio is listening there"
+                out.append(Result(st["label"], "quiet", "PASS", how))
         return out
 
 
@@ -258,12 +390,17 @@ class StationWatch(Extension):
         self.allow_edit = allow_edit
         section = (getattr(config, "sections", None) or {}).get(NAME) or {}
         self.quiet_after = self._quiet_after(section)
-        self.file = JsonFile(default_file(f"{NAME}.json", file_path))
+        demo = bool(getattr(getattr(manager, "settings", None), "demo", False))
+        # Made-up stations are not for the list that a real box, or a command, reads.
+        self.file = JsonFile(
+            None if demo and not file_path else default_file(f"{NAME}.json", file_path)
+        )
         self._seed(section.get("stations"))
-        if getattr(getattr(manager, "settings", None), "demo", False) and not self.entries():
+        if demo and not self.entries():
             for entry in DEMO_STATIONS:
                 self.file.update(entry_id(entry["system"], entry["hz"]), dict(entry))
-        self.watcher = Watcher(manager, self.entries, self.quiet_after)
+        self.quiet = JsonFile(_quiet_file(self.file.path))
+        self.watcher = Watcher(manager, self.file, self.quiet_after, Memory(self.quiet))
 
     @staticmethod
     def _quiet_after(section: Any) -> float:
@@ -290,15 +427,14 @@ class StationWatch(Extension):
                 continue
             key = entry_id(entry["system"], entry["hz"])
             if key not in have:
-                self.file.update(key, entry)
+                try:
+                    self.file.update(key, entry)
+                except OSError as exc:  # the health check says it too
+                    log.warning("%s", _cannot("change", self.file, exc))
+                    return
 
     def entries(self) -> list[dict]:
-        out = []
-        for raw in self.file.load().values():
-            if isinstance(raw, dict) and raw.get("system") in SYSTEMS and "hz" in raw:
-                out.append({"system": raw["system"], "hz": int(raw["hz"]), "name": raw.get("name")})
-        out.sort(key=lambda e: (SYSTEMS.index(e["system"]), e["hz"]))
-        return out
+        return entries_of(self.file)
 
     def attach(self, manager: Any) -> None:
         manager.health_checks.append(self.watcher.health)
@@ -327,6 +463,7 @@ class StationWatch(Extension):
                 "quiet_after": self.quiet_after,
                 "alerts": alerts_on(),
                 "can_edit": self.allow_edit,
+                "problem": self.file.problem,
                 **found,
             }
 
@@ -338,12 +475,17 @@ class StationWatch(Extension):
                 return {"added": self.add(body.get("system"), body.get("freq"), body.get("name"))}
             except WatchError as exc:
                 raise HTTPException(422, str(exc)) from None
+            except OSError as exc:
+                raise HTTPException(409, _cannot("change", self.file, exc)) from None
 
         @app.post("/api/stationwatch/remove")
         def remove(body: dict = Body(default={})):  # noqa: B008
             if not self.allow_edit:
                 raise HTTPException(403, "read-only dashboard")
-            self.remove(str(body.get("id") or ""))
+            try:
+                self.remove(str(body.get("id") or ""))
+            except OSError as exc:
+                raise HTTPException(409, _cannot("change", self.file, exc)) from None
             return {"removed": body.get("id")}
 
     def status(self) -> dict | None:
@@ -388,51 +530,85 @@ def add_commands(sub) -> None:
     rm = nsub.add_parser("remove", help="stop watching a station")
     rm.add_argument("id", help="its id from `stationwatch show` (system:hz)")
     rm.set_defaults(func=cmd_remove)
+    for q in (show, add, rm):
+        q.add_argument(
+            "--file",
+            help="another list than that of this box's dashboard (its --stationwatch-file)",
+        )
 
 
-def _file(config):
-    from .userdata import JsonFile, default_file
-
-    section = (getattr(config, "sections", None) or {}).get(NAME) or {}
-    return JsonFile(default_file(f"{NAME}.json")), StationWatch._quiet_after(section)
+def _cannot(do: str, file: Any, exc: OSError) -> str:
+    return f"cannot {do} {file.path}: {exc.strerror or exc}"
 
 
-def _entries(file) -> list[dict]:
-    out = []
-    for raw in file.load().values():
-        if isinstance(raw, dict) and raw.get("system") in SYSTEMS and "hz" in raw:
-            out.append({"system": raw["system"], "hz": int(raw["hz"]), "name": raw.get("name")})
-    out.sort(key=lambda e: (SYSTEMS.index(e["system"]), e["hz"]))
-    return out
+def _hint(args, out, denied: bool) -> None:
+    from .userdata import _is_root
+
+    if denied and not args.file and os.name == "posix" and not _is_root():
+        out.write("It is the list of this box's dashboard: put sudo before the command.\n")
 
 
-def cmd_show(args, out) -> int:
-    import json
-
+def _open(args, out) -> tuple[Any, Any, list[dict]] | None:
+    """(the stations file, the list, what is on it) for a command. None: it said why not."""
     from . import config as cfg
-    from . import dmr_heard, tetra, tetrapol
-    from .netwatch import device_of
-    from .store import Store, default_path
+    from .userdata import JsonFile, box_file
 
     try:
         conf = cfg.load(args.config)
     except cfg.ConfigError as exc:
         out.write(f"error: {exc}\n")
+        return None
+    file = JsonFile(box_file(f"{NAME}.json", args.file), tell=False)
+    entries = entries_of(file)
+    if file.problem:
+        out.write(f"error: {file.problem}\n")
+        _hint(args, out, file.denied)
+        return None
+    return conf, file, entries
+
+
+def _change(args, out, file: Any, key: str, value: dict | None) -> bool:
+    try:
+        file.update(key, value)
+    except OSError as exc:
+        out.write(f"error: {_cannot('change', file, exc)}\n")
+        _hint(args, out, isinstance(exc, PermissionError))
+        return False
+    return True
+
+
+def cmd_show(args, out) -> int:
+    import json
+    import sqlite3
+
+    from . import dmr_heard, tetra, tetrapol
+    from .netwatch import device_of
+    from .store import Store, default_path
+    from .userdata import JsonFile
+
+    opened = _open(args, out)
+    if opened is None:
         return 2
-    file, quiet_after = _file(conf)
-    entries = _entries(file)
+    conf, file, entries = opened
+    quiet_after = StationWatch._quiet_after((getattr(conf, "sections", None) or {}).get(NAME))
     if not entries:
         out.write("No station is being watched. Add one with `sdrbox stationwatch add`.\n")
         return 1
     raw: dict[str, dict] = {}
     path = default_path(conf, args.db)
-    if path.exists():
-        store = Store(path)
-        try:
-            for name, module in (("tetra", tetra), ("dmr", dmr_heard), ("tetrapol", tetrapol)):
-                raw[name] = module.new_reader().raw(store, max(0.1, args.hours), time.time())
-        finally:
-            store.close()
+    try:
+        if path.exists():
+            store = Store(path)
+            try:
+                for name, module in (("tetra", tetra), ("dmr", dmr_heard), ("tetrapol", tetrapol)):
+                    raw[name] = module.new_reader().raw(store, max(0.1, args.hours), time.time())
+            finally:
+                store.close()
+    except (OSError, sqlite3.OperationalError) as exc:
+        out.write(f"error: cannot open the message log {path}: {exc}\n")
+        if not args.db:
+            out.write("Put sudo before the command.\n")
+        return 2
     from .netplan import given_plans
 
     view, looks = networks.build(
@@ -442,7 +618,8 @@ def cmd_show(args, out) -> int:
         given_plans(conf),
         raw.get("tetrapol"),
     )
-    found = judge(entries, view, looks, quiet_after, time.time())
+    before = Memory(JsonFile(_quiet_file(file.path))).all()
+    found = judge(entries, view, looks, quiet_after, time.time(), before)
     if args.json:
         out.write(json.dumps(found) + "\n")
         return 0
@@ -451,32 +628,43 @@ def cmd_show(args, out) -> int:
         err = f"{s['error_rate'] * 100:.0f}%" if s["error_rate"] is not None else "-"
         load = f"{s['load'] * 100:.0f}%" if s["load"] is not None else "-"
         out.write(
-            f"{s['label']:<34} {s['state']:<16} level {level:<9} errors {err:<5} load {load}\n"
+            f"{s['label']:<34} {s['says']:<25} level {level:<9} errors {err:<5} load {load:<5}"
+            f" {s['id']}\n"
         )
     return 0
 
 
 def cmd_add(args, out) -> int:
-    from . import config as cfg
-
-    file, _ = _file(cfg.load(args.config))
+    opened = _open(args, out)
+    if opened is None:
+        return 2
+    _, file, entries = opened
     try:
         entry = parse_entry(args.system, args.freq, args.name)
     except WatchError as exc:
         out.write(f"error: {exc}\n")
         return 2
-    if len(_entries(file)) >= MAX_STATIONS:
+    if len(entries) >= MAX_STATIONS:
         out.write(f"error: at most {MAX_STATIONS} stations\n")
         return 2
-    file.update(entry_id(entry["system"], entry["hz"]), entry)
+    if not _change(args, out, file, entry_id(entry["system"], entry["hz"]), entry):
+        return 2
     out.write(f"watching {entry.get('name') or auto_label(entry)}\n")
     return 0
 
 
 def cmd_remove(args, out) -> int:
-    from . import config as cfg
-
-    file, _ = _file(cfg.load(args.config))
-    file.update(str(args.id), None)
-    out.write(f"stopped watching {args.id}\n")
+    opened = _open(args, out)
+    if opened is None:
+        return 2
+    _, file, entries = opened
+    key = str(args.id)
+    if key not in {entry_id(e["system"], e["hz"]) for e in entries}:
+        out.write(
+            f"error: {key} is not on the list. The last column of `sdrbox stationwatch show` has the ids.\n"
+        )
+        return 2
+    if not _change(args, out, file, key, None):
+        return 2
+    out.write(f"stopped watching {key}\n")
     return 0

@@ -77,14 +77,14 @@ def read_json(path: Path) -> Any:
         raise ValueError(f"{path} is nested too deeply") from exc
 
 
-def json_to_change(path: Path) -> Any:
+def json_to_change(path: Path, read: Callable[[Path], Any] = read_json) -> Any:
     """The same for somebody who changes it and writes it back. None when there is none.
 
     A file that cannot be read raises OSError: taken for an empty one, it would be written
     back without all that is in it. A damaged one is kept as `<name>.broken`, so that a
     person can repair it."""
     try:
-        return read_json(path)
+        return read(path)
     except FileNotFoundError:
         return None
     except ValueError as exc:

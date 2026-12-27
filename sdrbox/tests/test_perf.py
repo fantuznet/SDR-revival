@@ -74,6 +74,14 @@ def test_host_info_and_label(monkeypatch):
     )
 
 
+def test_a_windows_download_knows_its_commit(monkeypatch, tmp_path):
+    monkeypatch.setattr(perf, "__file__", str(tmp_path / "python/Lib/sdrbox/perf.py"))
+    monkeypatch.setenv("SDRBOX_HOME", str(tmp_path))
+    assert perf.host_info()["commit"] is None
+    (tmp_path / "build.txt").write_text("commit " + "0123456789" * 4 + "\r\n", encoding="ascii")
+    assert perf.host_info()["commit"] == "01234567"
+
+
 def test_storage_benchmark(tmp_path):
     res = perf.bench_storage(0.01, tmp_path)
     names = [r["name"] for r in res]

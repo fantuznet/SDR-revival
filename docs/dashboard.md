@@ -750,8 +750,8 @@ radios are divided, the bands, the commands and the limits:
 
 The **Station watch** panel (Decoders page) is a short list of DMR, TETRA and TETRAPOL
 stations to keep an eye on, on top of the network watch. For each one it shows whether it is
-on the air, its level, error rate, load and when it was last heard, and it alerts when one a
-radio is listening to goes quiet. See [station-watch.md](station-watch.md).
+on the air, its level, error rate, load and when it was last heard. It alerts when one goes
+quiet while a radio listens there, until it is heard again. See [station-watch.md](station-watch.md).
 
 The **Clear calls** panel (Decoders page) records DMR and TETRA calls that are not encrypted,
 on up to 16 channels of one radio (a TETRA carrier counts as two), and lists them with

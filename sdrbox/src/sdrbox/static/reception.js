@@ -63,7 +63,7 @@
             <span role="group" aria-label="Look">Look <button class="small" data-look="tilt">angled</button> <button class="small" data-look="top">from above</button> <button class="small" data-look="side">from the side</button> <button class="small" data-look="near" id="r3-near">at the terrain</button> <button class="small" data-look="out" id="r3-inside" title="Stand at the antenna and look around: what is above the skyline is in direct sight">from the antenna</button></span>
             <label id="r3-stretch-box" title="Heights are drawn larger than distances, or ${units.dist(11)} would vanish next to ${units.dist(400)}">Heights ×<output id="r3-stretch-n"></output> <input type="range" id="r3-stretch" min="1" max="30" step="1" style="width:90px" aria-label="Height stretch"></label>
             <label id="r3-colour-box">Colour <select id="r3-colour"><option value="path">by path</option><option value="kind">by traffic</option><option value="level">by level</option></select></label>
-            <label id="r3-live-box" title="Everything heard in the last minutes, with its way of the last quarter of an hour"><input type="checkbox" id="r3-live"> live now</label>
+            <label id="r3-live-box" title="Everything heard in the last minutes, with its way of the last quarter of an hour. Aircraft stay for 5 minutes, as a small ring after the first"><input type="checkbox" id="r3-live"> live now</label>
             <label id="r3-points-box"><input type="checkbox" id="r3-points" checked> receptions</label>
             <span id="r3-cone-box"><label><input type="checkbox" id="r3-cone" checked> covered space</label> <select id="r3-shape" aria-label="Which part of the covered space" title="How surely aircraft are heard inside it" hidden>${Object.entries(SHAPE.SHAPES).map(([k, name]) => `<option value="${k}">${name}</option>`).join("")}</select></span>
             <label id="r3-miss-box" title="Aircraft that were there a minute before or after, and not heard" hidden><input type="checkbox" id="r3-miss"> missed aircraft</label>
@@ -631,13 +631,15 @@
       if (!shownPoint(p)) continue;
       const c = colour(p);
       vert(lines, p.pos, rgb(T.muted), 0.5); vert(lines, at(p.az, p.km, (ground(p.az, p.km) - eye()) / 1000 - drop(p.km)), rgb(T.muted), 0.15);
-      vert(dots, p.pos, c, 1, undefined, px() * 11);
+      if (!minutes(p)) vert(dots, p.pos, c, 1, undefined, px() * 11);  // the others are rings: labels()
     }
     upload("live", "point", dots); upload("stems", "line", lines);
   }
   function points() {
     if (!gl) return;
-    const out = [], dpr = px(), old = live || quiet.size ? 0.25 : $("r3-miss").checked && miss.length ? 0.3 : 1;  // the history steps back behind live traffic and what was missed
+    // The history steps back behind live traffic and what was missed, but only when there is some.
+    const out = [], dpr = px(), flying = live && live.list.some(shownPoint), old = quiet.size ? 0.25 : $("r3-miss").checked && miss.length ? 0.3 : flying ? 0.5 : 1;
+    faint = old < 1;
     // Rare paths last, so they are never under the many direct ones.
     for (const p of pts) {
       if (!shownPoint(p)) continue;
@@ -724,6 +726,7 @@
 
   const SCENES = {space: ["near", "mid", "far", "grid", "points", "missed", "stems", "mirrors", "ray", "plan", "others", "reach", "ideal", "skin", "live"], dome: ["d-tri", "d-wire", "d-sats", "d-dots", "d-land"]};
   const HOLLOW = new Set(["missed"]), ONTOP = new Set(["live"]);
+  let faint = false;  // the points of the history are drawn pale
   const away3d = new Set(), quiet = new Set();  // layers a part hides; parts that want the history to step back
   function render3d() {
     const w = Math.round(cv.clientWidth * px()), h = Math.round(cv.clientHeight * px());
@@ -745,7 +748,7 @@
       if (name === "skin" && $("r3-colour").value === "level") continue;  // its red and blue mean something else
       gl.bindBuffer(gl.ARRAY_BUFFER, m.buf);
       [[3, 0], [4, 3], [2, 7], [1, 9]].forEach(([size, off], i) => { gl.enableVertexAttribArray(i); gl.vertexAttribPointer(i, size, gl.FLOAT, false, STRIDE * 4, off * 4); });
-      gl.depthMask(m.kind !== "blend");
+      gl.depthMask(m.kind !== "blend" && !(faint && name === "points"));  // else pale points cut holes in the body behind them
       if (ONTOP.has(name)) gl.disable(gl.DEPTH_TEST); else gl.enable(gl.DEPTH_TEST);
       gl.uniform1f(prog.u.mode, HOLLOW.has(name) ? 3 : m.kind === "point" ? 2 : m.map && $("r3-map").checked && texture(m.map) ? 1 : 0);
       if (m.index) { gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, m.index); gl.drawElements(gl.TRIANGLES, m.n, m.size, 0); }
@@ -812,6 +815,7 @@
     for (const p of live ? live.list.filter(shownPoint) : []) {
       const t = p.trail.map((x) => project(x.pos)), own = hex(colour(p));
       let ink = "";
+      trace(g, p.trail.map((x) => x.pos), sdrboxTheme.halo, [], 4);  // blue on the blue body is hard to see
       for (let i = 1; i < t.length; i++) {  // one stroke per colour and third of the way
         const third = Math.ceil(3 * i / t.length), next = (byPath ? T.path[p.trail[i].path] : own) + third;
         if (!t[i - 1] || !t[i]) { if (ink) g.stroke(); ink = ""; continue; }
@@ -825,14 +829,21 @@
       if (ink) g.stroke();
     }
     g.globalAlpha = 1;
+    // A rim round the dots of now. Not heard for a minute or more: a smaller, empty ring.
+    for (const p of live ? live.list.filter(shownPoint).sort((a, b) => a.ts - b.ts) : []) {
+      const s = project(p.pos), old = minutes(p);
+      if (!s) continue;
+      g.beginPath(); g.arc(s[0], s[1], old ? 3.5 : 6, 0, 7); g.fillStyle = old ? T.bg : hex(colour(p)); g.fill();
+      g.lineWidth = 2; g.strokeStyle = old ? hex(colour(p)) : T.text; g.stroke();
+    }
     // Names of the live ones, the ones in front first, none over another.
     const taken = [];
     g.textAlign = "left";
     for (const [p, q] of (live ? live.list : []).filter(shownPoint).map((x) => [x, project(x.pos)]).filter((x) => x[1]).sort((a, b) => a[1][2] - b[1][2]).slice(0, 80)) {
-      const x = q[0] + 9, y = q[1] - 9, wide = 7.5 * p.name.length;
+      const name = nameNow(p), x = q[0] + 9, y = q[1] - 9, wide = 7.5 * name.length;
       if (taken.length >= 40 || taken.some((b) => Math.abs(b[1] - y) < 14 && x < b[0] + b[2] && b[0] < x + wide)) continue;
       taken.push([x, y, wide]);
-      g.font = "12px system-ui, sans-serif"; g.lineWidth = 3; g.strokeStyle = T.bg; g.strokeText(p.name, x, y); g.fillStyle = T.text; g.fillText(p.name, x, y);
+      g.font = "12px system-ui, sans-serif"; g.lineWidth = 3; g.strokeStyle = T.bg; g.strokeText(name, x, y); g.fillStyle = minutes(p) ? T.muted : T.text; g.fillText(name, x, y);
     }
   }
   let frame = 0;
@@ -968,7 +979,7 @@
         return;
       }
       const level = p.against == null ? "" : `<br>${signed(p.against)} dB against the usual level there`;
-      tip.innerHTML = `<b>${esc(p.now ? p.name : KIND[p.kind][0])}</b> on ${esc(p.device)}<br>${where(p)}<br><span class="dot" style="background:${T.path[p.path]}"></span>${PATH_LABEL[p.path]}${level}<br><span class="muted">${p.now ? "now" : seen(p.n) + " in this cell"} · click for the profile</span>`;
+      tip.innerHTML = `<b>${esc(p.now ? p.name : KIND[p.kind][0])}</b> on ${esc(p.device)}<br>${where(p)}<br><span class="dot" style="background:${T.path[p.path]}"></span>${PATH_LABEL[p.path]}${level}<br><span class="muted">${p.now ? (minutes(p) ? `heard ${minutes(p)} min ago` : "now") : seen(p.n) + " in this cell"} · click for the profile</span>`;
       placeTip(tip, e.clientX - r.left, e.clientY - r.top);
     });
   }
@@ -1211,7 +1222,7 @@
         ${mark(s.ideal_km, s.reach_km, T.ideal, true, `even antenna, ${away(s.ideal_km)}`, top + 22)}${mark(s.reach_km, s.ideal_km, T.limit[s.limit], false, `heard to ${away(s.reach_km)}`, top + 8)}
         ${quiet.slice(0, 400).map((p) => `<circle data-m="${miss.indexOf(p)}" cx="${X(p.km).toFixed(1)}" cy="${Y(flat(p.alt, p.km)).toFixed(1)}" r="3.5" fill="none" stroke="${T.why[p.why]}" stroke-width="1.5" style="cursor:pointer"/>`).join("")}${bounds}
         ${dots.filter((p) => !p.now).slice(-700).map((p) => `<circle data-p="${pts.indexOf(p)}" cx="${X(p.km).toFixed(1)}" cy="${Y(flat(p.alt, p.km)).toFixed(1)}" r="${p.path === "direct" ? 2.5 : 3.5}" fill="${hex(colour(p))}" opacity="${p.path === "direct" ? 0.6 : 0.95}" style="cursor:pointer"/>`).join("")}
-        ${dots.filter((p) => p.now).map((p) => `<circle cx="${X(p.km)}" cy="${Y(flat(p.alt, p.km))}" r="5" fill="${hex(colour(p))}" stroke="${T.card}" stroke-width="2"/><text x="${X(p.km) + 8}" y="${Y(flat(p.alt, p.km)) - 6}" fill="${T.text}">${esc(p.name)}</text>`).join("")}
+        ${dots.filter((p) => p.now).map((p) => `<circle cx="${X(p.km)}" cy="${Y(flat(p.alt, p.km))}" r="5" ${minutes(p) ? `fill="${T.card}" stroke="${hex(colour(p))}"` : `fill="${hex(colour(p))}" stroke="${T.card}"`} stroke-width="2"/><text x="${X(p.km) + 8}" y="${Y(flat(p.alt, p.km)) - 6}" fill="${T.text}">${esc(nameNow(p))}</text>`).join("")}
         <text x="${X(0) + 8}" y="${Math.min(H - B - 4, Y(0) + 14)}" fill="${T.text}" ${halo()}>antenna ${tall(eye())}</text><circle cx="${X(0)}" cy="${Y(0)}" r="4" fill="${T.text}"/></svg>
       <div class="muted small">Straight line: the lowest direct line of sight, ${data.skyline[Math.round(mid) % 360][0].toFixed(1)}° over a skyline ${away(data.skyline[Math.round(mid) % 360][1], 1)} away. Below it (shaded) nothing arrives directly. ${sure ? "Thick lines: 9 of 10 aircraft are heard up to the inner one, half of them up to the outer one. " : ""}${quiet.length ? "Rings: aircraft not heard. " : ""}${sea}; the curved lines follow the Earth.${above ? ` ${num(above)} points are higher than the picture.` : ""}${relief() ? ` Terrain is known for ${away(relief().radius_km)}.` : ""}</div>`;
   }
@@ -1485,32 +1496,50 @@
 
   // ---- what is received right now ----
   const inView = () => { const r = $("r3-stage").getBoundingClientRect(); return document.visibilityState === "visible" && r.bottom > 0 && r.top < innerHeight && r.width > 0; };
-  let polling = false;
+  const KEEP_S = 300;  // an aircraft stays this long after its last position (LIVE_S in reception.py)
+  // Whole minutes since a live sender was heard; 0 within the first one.
+  const minutes = (p) => Math.floor(Math.max(0, live.time - p.ts) / 60);
+  const nameNow = (p) => (minutes(p) ? `${p.name}, ${minutes(p)} min ago` : p.name);
+  let polling = false, heardAt = 0;
   async function loadLive() {
     if (!data || polling || !$("r3-live").checked || (live && !inView() && !document.fullscreenElement)) return;
     polling = true;
     try {
-      const r = await api(`/api/reception/live?trail=${live ? 0 : 900}`);
+      // The ways too at first, and after a time in which nobody looked or nothing was heard.
+      const whole = !live || !live.list.length || Date.now() - heardAt > 60000;
+      const r = await api(`/api/reception/live?trail=${whole ? 900 : 0}`);
       if (!r.ok || !$("r3-live").checked) return;
       const got = await r.json(), old = new Map(live && got.time >= live.time ? live.list.map((p) => [p.id, p]) : []);
+      heardAt = Date.now();
       const spot = ([az, km, alt, path]) => ({path, pos: at(az, km, (alt - eye()) / 1000 - drop(km))});
-      live = {time: got.time, heard: got.heard, list: got.senders.map((q) => {
+      const who = (p) => `${p.device}:${p.id.split(":").pop()}`, here = new Set(got.senders.map(who));  // on the ground or flying: one aircraft
+      // Between two whole answers the box names only the aircraft of the last minute.
+      const kept = whole ? [] : [...old.values()].filter((p) => ["adsb", "ground"].includes(p.kind) && got.time - p.ts <= KEEP_S && !here.has(who(p)));
+      live = {time: got.time, receiving: got.receiving, last: got.last, list: got.senders.map((q) => {
         const p = {now: true, id: q.id, name: q.label || q.ident, lat: q.lat, lon: q.lon, alt: q.alt_m, km: q.km, az: q.azimuth, el: q.elevation, n: 1, kind: q.kind, device: q.device, path: q.path, against: q.against_db, lost: q.path === "direct" || q.against_db == null ? null : -q.against_db, ts: q.ts};
         Object.assign(p, spot([p.az, p.km, p.alt, p.path]));
         const before = old.get(p.id), last = before && before.trail.at(-1);
         p.trail = q.trail.length ? q.trail.map(spot) : before ? before.trail : [];
         if (!last || last.pos[0] !== p.pos[0] || last.pos[1] !== p.pos[1]) p.trail = [...p.trail, {path: p.path, pos: p.pos}].slice(-240);
         return p;
-      })};
+      }).concat(kept)};
       if (chosen && chosen.now) chosen = live.list.find((p) => p.id === chosen.id) || chosen;
       liveWords(); if (gl) points(); draw();
       if (cut !== null && !chosen) cutCard();
     } catch (e) { fail(e); } finally { polling = false; }
   }
   function liveWords() {
-    const n = {};
-    for (const p of live ? live.list : []) n[p.path] = (n[p.path] || 0) + 1;
-    patch($("r3-now"), !live ? "" : live.list.length ? `Now ${num(live.heard)}: ${Object.keys(PATH_LABEL).filter((k) => n[k]).map((k) => `<span class="dot" style="background:${T.path[k]}"></span>${n[k]} ${PATH_LABEL[k]}`).join(", ")}` : "Nothing with a position in the last minutes");
+    const n = {}, late = live ? live.list.filter(minutes).length : 0;
+    for (const p of live ? live.list : []) if (!minutes(p)) n[p.path] = (n[p.path] || 0) + 1;
+    const now = live ? live.list.length - late : 0;
+    patch($("r3-now"), !live ? "" : !live.list.length ? nothing() :
+      `Now ${num(now)}${now ? ": " : ""}${Object.keys(PATH_LABEL).filter((k) => n[k]).map((k) => `<span class="dot" style="background:${T.path[k]}"></span>${n[k]} ${PATH_LABEL[k]}`).join(", ")}${late ? ` · ${num(late)} heard shortly before (small rings, with the time since)` : ""}`);
+  }
+  // Why the picture shows nothing new.
+  function nothing() {
+    return "Nothing with a position in the last 5 minutes, so the picture stays as it was." +
+      (live.receiving === false ? " No aircraft receiver is running: start its station on the Overview page." : "") +
+      (live.last ? ` Last aircraft: ${sdrbox.when(live.last)}.` : "");
   }
   $("r3-live").addEventListener("change", () => {
     live = null; liveWords();

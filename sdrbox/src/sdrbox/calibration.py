@@ -66,6 +66,17 @@ VIEW_LINES = 2048
 MAX_PENDING = 16
 APPLY_SECONDS = 30 * 60
 DAB_TIMING_PPM = 0.2  # a DAB+ result with a larger timing error is not used
+DAB_PRECISE_PPM = 0.02  # below this the timing is right, and a carrier that differs is not
+MIXER_RESTORED = (
+    "This HackRF tuned beside every frequency: a setting of its mixer was lost. "
+    "It is written again and the radio tunes right now."
+)
+
+
+class BesideError(ValueError):
+    """The clock is right, the radio does not tune where it should. Not a matter of reception."""
+
+
 NO_DAB = "No reliable DAB signal. Check the Band III antenna and try another channel."
 CAPTURE_TIMEOUT = 90
 REFERENCE_HZ = 10e6  # a 10 MHz clock leaves tones on its multiples
@@ -542,6 +553,7 @@ def cmd_ppm(args, out, runner: bench.Runner | None = None) -> int:
             detail = str(exc)
             channel = data.get("channel") if data else None
             other = data and (_tone_reason(data) or data.get("jumped"))
+            other = other or isinstance(exc, BesideError)
             if dab and channel in DAB_CHANNELS and not other:
                 retry = 10 if o.driver == "airspy" else 20
                 detail += f" Try --dab {channel} --seconds {retry} with a Band III antenna."
@@ -557,6 +569,8 @@ def cmd_ppm(args, out, runner: bench.Runner | None = None) -> int:
             )
         if "capture_rate" in reading["detail"]:
             detail += f", {reading['detail']['capture_rate'] / 1e6:g} MS/s"
+        if reading["detail"].get("mixer_restored"):
+            detail += f". {MIXER_RESTORED}"
         if o.device in previous:
             detail += f"; last {previous[o.device]['latest']:+.2f}"
         lines.append(f"| {radio} | {method} | {ppm:+.3f} | {status} | {detail} |")
@@ -1278,8 +1292,20 @@ def _measurement(
             or abs(ppm - detail["ppm_timing"]) > max(0.201, 3 * detail["ppm_timing_err"] + 0.003)
             or ppm not in (detail["ppm_timing"], detail["ppm_carrier"])
         ):
-            raise ValueError("DAB timing and carrier disagree or timing is too uncertain.")
+            timing, error = detail["ppm_timing"], detail["ppm_timing_err"]
+            seen = f"On {ref} the timing gives {timing:+.2f} ppm"
+            other = f"the carrier {detail['ppm_carrier']:+.2f} ppm"
+            if data.get("agree") is False and 0 <= error <= DAB_PRECISE_PPM:
+                raise BesideError(
+                    f"{seen} and {other}. The clock follows the timing, so the radio tunes beside "
+                    "its frequency. Unplug the radio, plug it in again and repeat."
+                )
+            raise ValueError(
+                f"{seen} ± {error:.2f} and {other}. They disagree or the timing is too uncertain."
+            )
         detail["agree"] = True
+        if data.get("mixer_restored") is True:
+            detail["mixer_restored"] = True
     else:
         ref = carrier
         detail = {"carrier_snr_db": number("carrier_snr_db"), "capture_rate": number("rate")}
@@ -1720,10 +1746,12 @@ def make_extension(args, config, manager):
                         why = "Saved in history. This correction is already configured."
                     if not simulated and not lock_warning:
                         qualification.remember_calibration(manager, r, reading)
+                    note = MIXER_RESTORED if reading["detail"].get("mixer_restored") else ""
                     result = {
                         **reading,
                         "simulated": simulated,
                         "reason": why,
+                        "note": note,
                         "lock_warning": lock_warning,
                     }
                     if not why:

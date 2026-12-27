@@ -352,3 +352,50 @@ def test_a_shared_radio_uses_what_its_channels_take():
     channels = [{"freq": "144.8M", "mode": "nbfm"}, {"freq": 145_500_000, "mode": "wbfm"}]
     assert multi._used(145e6, channels) == pytest.approx(1.2e6)
     assert multi._used(None, channels) is None
+
+
+class Library:
+    """The maker's library with one radio, as far as restore_mixer uses it."""
+
+    def __init__(self, opens=0, fails_at=None):
+        self.opens, self.fails_at = opens, fails_at
+        self.calls, self.written = [], []
+
+    def hackrf_init(self):
+        self.calls.append("init")
+        return 0
+
+    def hackrf_open_by_serial(self, serial, radio):
+        self.calls.append(("open", serial))
+        return self.opens
+
+    def hackrf_rffc5071_read(self, radio, n, value):
+        value._obj.value = 1000 + n.value
+        return 0
+
+    def hackrf_rffc5071_write(self, radio, n, value):
+        self.written.append((n.value, value.value))
+        return -1 if n.value == self.fails_at else 0
+
+    def hackrf_close(self, radio):
+        self.calls.append("close")
+        return 0
+
+
+def test_the_mixer_gets_back_what_the_firmware_knows():
+    """Issue 508: the chip had lost one of its settings, and its firmware did not know."""
+    lib = Library()
+    assert hackrf.restore_mixer("abc", lib=lib) is True
+    assert lib.written == [(n, 1000 + n) for n in range(31)]
+    # hackrf_exit would take the library away from the SoapySDR driver in the same process.
+    assert lib.calls == ["init", ("open", b"abc"), "close"]
+
+
+def test_a_mixer_that_cannot_be_written_is_reported(monkeypatch):
+    busy = Library(opens=-1000)
+    assert hackrf.restore_mixer(lib=busy) is False and not busy.written
+    assert busy.calls == ["init", ("open", None)]
+    broken = Library(fails_at=17)
+    assert hackrf.restore_mixer(lib=broken) is False and broken.calls[-1] == "close"
+    monkeypatch.setattr(hackrf.ctypes.util, "find_library", lambda name: None)
+    assert hackrf.restore_mixer() is False

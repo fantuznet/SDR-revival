@@ -218,7 +218,8 @@ then rxvga2. At each step it captures a short burst and measures:
 - spurs that grow two to three times faster than the gain (third-order
   intermodulation: overload that does not clip yet), a noise floor that
   grows more than 3 dB faster than the strong signals (the same, all over the
-  band), and strong signals that grow much less than the gain (compression)
+  band), and strong signals that grow much less than the gain, and hardly any
+  more in the steps above (compression)
 
 A signal can also change by itself between two steps. Music moves the power of an
 FM station from bin to bin by 10 dB and more. So the tuner adds up the power of the
@@ -229,6 +230,15 @@ far too early in 40 and 53 % of the runs (step 3 to 9 of 21, with the best signa
 With two more captures it chose 14 to 20 in all of them, and 18 three times out of three on the radio. These were 300 searches per
 frequency, replayed from eight recorded rounds of all steps. A HackRF has larger steps. In 56
 made-up FM bands, two more captures still took music for overload in 7, five in none.
+
+The gain table of a radio is not exact either. On a real RTL-SDR the step from 8.7 to 12.5 dB
+gave 1.3 dB in one band, and the steps above it 36 of 37 dB. Until 0.25.1 the tuner took one such
+step for compression and closed everything above it: it chose 8.7 dB there, and 33.8 dB on the
+aircraft band, where 49.6 dB had shown 42 aircraft instead of 18
+([#501](https://github.com/fantuznet/SDR-revival/issues/501)). A receiver that is really full has less than
+3 dB left, however far the gain goes up. So a small step counts as compression only if the steady
+signals do not grow by 3 dB or more in at least two of the steps above it. Near the top of the
+ladder there is nothing left to compare with, and the tuner stays below the small step.
 
 A radio hands its samples out in blocks, 55 ms long for a HackRF at 2.4 MS/s, and the ones from
 before a change of gain come first. The tuner therefore waits by the clock until they are gone.
@@ -274,7 +284,7 @@ is the cure, not gain.
 
 Quick mode measures about seven spread-out steps, then the steps next to
 the best one; when re-checking, the steps around the old best plus the
-lowest one. Steps at the start of an overload are measured three times. Full mode measures every step at three points across the band.
+lowest one. Steps at the start of an overload are measured six times. Full mode measures every step at three points across the band.
 `sdrdsp autotune simulate` runs the same search on a model receiver (ADC
 noise, a front end with a third-order intercept, clipping) with a quiet
 band or two strong nearby carriers.
@@ -295,7 +305,9 @@ that. If no usable step gets there, it takes the highest usable one.
 Airspy results stored before this do not count any more, unless their setting
 won by its decodes: a station tunes again at its next start, and OpenWebRX+'s
 bands use the radio's own start gain until then. The panel and `sdrbox gain show`
-mark them *older tuner*. Pinned settings stay.
+mark them *older tuner*. The same goes for a result of any radio that compression
+limited before the change of [#501](https://github.com/fantuznet/SDR-revival/issues/501). Pinned settings
+stay: pin the new one yourself, or unpin the band.
 
 ## Learning from decoded traffic
 
