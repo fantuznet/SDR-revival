@@ -900,9 +900,11 @@ def test_the_dashboards_own_request_asks_nobody(monkeypatch):
     assert cli.answer(["test", "start", "--who=HB9XYZ", "--reason=our network"])["test"]
 
 
-@pytest.mark.skipif(os.name == "nt" or os.geteuid() == 0, reason="needs a user who is not root")
+@pytest.mark.skipif(os.name == "nt", reason="there is no sudo on Windows")
 def test_who_may_not_write_it_hears_so_before_any_question(box, monkeypatch, capsys):
     (box / "etc").mkdir(mode=0o500)
+    if os.geteuid() == 0:  # may write everywhere
+        monkeypatch.setattr("os.access", lambda *_: False)
     monkeypatch.setenv("SDRDSP_CLEAR_TRAFFIC", str(box / "etc" / "sdrdsp" / "clear-traffic.toml"))
     code, said = _type(monkeypatch, capsys, "switch on", "HB9XYZ")
     assert code == 2 and "sudo sdrdsp calls switch on" in said and "Who answers" not in said
