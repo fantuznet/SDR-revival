@@ -117,10 +117,17 @@ path. So a recording with a gap is an error, not a file:
 Record again. If it comes back, lower the rate, give that radio a USB port of
 its own, or use wired Ethernet for a radio that streams over the network. A
 node that starts late or stops for a moment and catches up has lost nothing and
-is not refused. What stays unseen is in
-[monitoring.md](monitoring.md#what-the-clock-adds-and-what-it-cannot-see): a gap
-under 5 ms on a radio without time stamps. This was tested with made-up radios
-only.
+is not refused. Without time stamps, the [live clock check](monitoring.md#what-the-clock-adds-and-what-it-cannot-see)
+can miss gaps shorter than 5 ms.
+
+On replay, `tdoa locate` rejects reported losses in SigMF metadata. It also
+compares the correlation delay across seven consecutive segments. Three strong
+peaks before and three after a jump can expose smaller gaps. The change must
+exceed 50 µs, eight samples, the clock drift allowance and four times the
+delay spread on either side. A change of propagation path can look similar,
+so the error names the pair involved. Check both recordings. This cannot
+detect every loss, especially near the ends, in silence or when both radios
+skip the same interval. These checks used simulated signals.
 
 ## Hunt mode and the live map
 
@@ -257,7 +264,13 @@ python3 -m sdrdsp tdoa plan config/tdoa-nodes.example.toml --single-site 30 --ou
 
 It maps the expected 1-sigma position error (from geometry and the timing
 noise, default 25 ns per node) and compares the nodes file with three
-antennas at the first node. For the example layout:
+antennas at the first node. The planner takes 3–32 nodes or antennas and
+2–401 cells per side. It warns when the pair timing uncertainty reaches
+the delay across the antenna spacing. At 3 m that delay is only 10 ns.
+Two antennas alone cannot fix a position. For a direction, see the
+[two-antenna trials](bearing.md).
+
+For the example layout:
 
 | Layout | Median within 1 km | At 2 km | At 5 km | Bearing at 1 km |
 | --- | --- | --- | --- | --- |
@@ -344,6 +357,11 @@ longer the way was, and where the aircraft was.
 - A time does not say where the reflector is, only that it is at least half the
   extra way from the antenna. [`prop reflectors`](propagation.md) lists slopes
   with their extra delay to compare.
+- With a simulated 3 m baseline, delays equivalent to 900 m at both receivers
+  cancelled. A 900 m delay at one and 300 m at the other yielded about 600 m.
+  A shared 10 MHz clock can reduce drift. Keep the simultaneous comparison
+  aircraft to measure the remaining offset. Check a clear path first, then
+  repeat with one antenna screened. A difference cannot identify a bearing.
 - Tested on made-up flights, not yet with two real receivers
   ([#275](https://github.com/fantuznet/SDR-revival/issues/275)).
 

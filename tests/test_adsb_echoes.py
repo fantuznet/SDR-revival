@@ -117,3 +117,16 @@ def test_the_command(nodes_file, tmp_path, capsys):
     main(sim)
     main(["adsb-sync", "echoes", str(nodes_file), str(f), "--markdown"])
     assert "No longer way" in capsys.readouterr().out
+
+
+def test_three_metre_pair_only_measures_the_difference(nodes_file):
+    nodes_file.write_text(
+        NODES.replace("47.06", "47.000027").replace("8.08", "8.0").replace("800", "450")
+    )
+    pair = tdoa.load_setup(nodes_file, least=2)
+    both = dict.fromkeys(("home", "hill"), (0x4B0000, 30, 60, 900.0))
+    assert not echoes.find(simulate(pair, both), pair).echoes
+    both["hill"] = (0x4B0000, 30, 60, 300.0)
+    (late,) = echoes.find(simulate(pair, both), pair).echoes
+    assert late.node == "home"
+    assert late.extra_m == pytest.approx(600, abs=60)
