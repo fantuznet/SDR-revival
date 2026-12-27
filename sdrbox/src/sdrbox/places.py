@@ -39,6 +39,7 @@ if TYPE_CHECKING:
     from .store import Store
 
 TABLES = {"messages": "places", "box_messages": "box_places"}
+ADSC_INDEX = "places_adsc"  # store_meta: existing messages scheduled for the new reader
 UNITS = 100_000  # a degree in the index: whole numbers, to about a metre
 CELL = 25_000  # a quarter of a degree, about 28 km from north to south
 COLUMNS = 360 * UNITS // CELL
@@ -251,6 +252,16 @@ def setup(db: sqlite3.Connection) -> None:
                 f"INSERT OR IGNORE INTO placed SELECT '{table}', coalesce(max(id), 0) + 1,"
                 f" coalesce(max(id), 0), 0 FROM {table}"
             )
+    # ADS-C adds positions to messages that the old reader already examined. Keep
+    # existing places visible and let the bounded backwards pass fill the gaps.
+    # The marker and both cursors move together, even if two programs open at once.
+    if not db.execute("SELECT 1 FROM store_meta WHERE key = ?", (ADSC_INDEX,)).fetchone():
+        with db:
+            db.execute("BEGIN IMMEDIATE")
+            if db.execute(
+                "INSERT OR IGNORE INTO store_meta VALUES (?, '1')", (ADSC_INDEX,)
+            ).rowcount:
+                db.execute("UPDATE placed SET low = high + 1, turn = turn + 1")
 
 
 def _km(lat: int, lon: int, *middle: float) -> float:
@@ -391,14 +402,22 @@ def look(db: sqlite3.Connection, table: str, rows: int | None = None, new: int =
     low, high, _ = before
     newest = db.execute(f"SELECT max(id) FROM {table}").fetchone()[0] or 0
     up = newest - high >= max(1, new)
+    # An update that only adds places need not decode and rewrite known ones.
+    data_column = "m.data"
+    if not up:
+        known = f"SELECT 1 FROM {TABLES[table]} p WHERE p.id = m.id"
+        data_column = f"CASE WHEN NOT EXISTS ({known}) THEN m.data END"
     found = db.execute(
-        f"SELECT id, kind, data FROM {table} WHERE id {'> ? ORDER BY id' if up else '< ? ORDER BY id DESC'}"
+        f"SELECT id, kind, {data_column} FROM {table} m WHERE id {'> ? ORDER BY id' if up else '< ? ORDER BY id DESC'}"
         " LIMIT ?",
         (high if up else low, STEP_ROWS if rows is None else rows),
     )
     places, looked, size, number = [], 0, 0, None
     for number, kind, data in found:
-        looked, size = looked + 1, size + len(data)
+        looked += 1
+        if data is None:
+            continue
+        size += len(data)
         if spot := _spot_of(kind, data):
             places.append((_cell(*spot), *spot, number))
         if size >= STEP_BYTES:

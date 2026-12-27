@@ -16,8 +16,9 @@ What each kind carries:
   items, raw GPS sentences, Maidenhead squares; the frame's own lat/lon is
   the fallback. An object's position belongs to the object, not the sender,
   and a third-party packet's to the station inside it (`ident`).
-- anything else (rtl_433 sensors with a GPS, radiosondes, ACARS position
-  reports, future decoders): lat/lon (or latitude/longitude) fields.
+- acars: ADS-C basic reports decoded by libacars, including its event reports.
+- anything else (rtl_433 sensors with a GPS, radiosondes, future decoders):
+  lat/lon (or latitude/longitude) fields.
 - a Maidenhead locator (WSPR, FT8): maidenhead() gives the square's centre
   and size, so the map can draw the square instead of a fake exact point.
 """
@@ -40,7 +41,7 @@ def _num(v: Any) -> float | None:
         return None
     try:
         f = float(v)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         return None
     return f if math.isfinite(f) else None
 
@@ -138,6 +139,92 @@ def aprs(data: dict) -> dict | None:
     return pos if valid(pos["lat"], pos["lon"]) else None
 
 
+# -- ACARS ----------------------------------------------------------------
+
+# libacars/adsc.c uses the basic report format for these six tags (7, 9, 10,
+# 18, 19 and 20). Projected waypoints have lat/lon too, but are not fixes.
+ADSC_REPORTS = (
+    "basic_report",
+    "emerg_basic_report",
+    "lat_dev_change_event",
+    "vspd_chg_event",
+    "alt_range_event",
+    "wpt_change_event",
+)
+MAX_ADSC_TAGS = 64
+MAX_ADSC_CODE = 16  # aircraft registration or flight number
+
+
+def adsc_frame(data: dict) -> dict | None:
+    """The libacars frame around an ADS-C message, only at known decoder paths."""
+    if "vdl2" in data:  # dumpvdl2
+        path = ("vdl2", "avlc", "acars")
+    elif "hfdl" in data:  # dumphfdl
+        path = ("hfdl", "lpdu", "hfnpdu", "acars")
+    elif "libacars" in data:  # acarsdec
+        path = ("libacars",)
+    elif "acars" in data:  # the libacars protocol tree on its own
+        path = ("acars",)
+    else:
+        path = ()
+    frame = data
+    for key in path:
+        frame = frame.get(key)
+        if not isinstance(frame, dict):
+            return None
+    arinc = frame.get("arinc622")
+    if isinstance(arinc, dict) and isinstance(arinc.get("adsc"), dict):
+        return frame
+    return None
+
+
+def adsc_sender(frame: dict) -> tuple[str | None, str | None]:
+    """Registration and flight from a wrapped libacars frame."""
+
+    def code(key: str) -> str | None:
+        value = frame.get(key)
+        if isinstance(value, str) and len(value) <= MAX_ADSC_CODE:
+            return value.strip().lstrip(".") or None
+        return None
+
+    flight = code("flight")
+    return code("reg") or flight, flight
+
+
+def _adsc(frame: dict) -> dict | None:
+    arinc = frame["arinc622"]
+    adsc = arinc["adsc"]
+    tags = adsc.get("tags")
+    if (
+        frame.get("err")
+        or frame.get("crc_ok", True) is not True
+        or arinc.get("msg_type", "adsc_msg") != "adsc_msg"
+        or arinc.get("crc_ok", True) is not True
+        or adsc.get("err")
+        or not isinstance(tags, list)
+    ):
+        return None
+    for tag in tags[:MAX_ADSC_TAGS]:
+        if not isinstance(tag, dict) or len(tag) != 1:
+            continue
+        name, report = next(iter(tag.items()))
+        if name not in ADSC_REPORTS or not isinstance(report, dict):
+            continue
+        lat, lon = _num(report.get("lat")), _num(report.get("lon"))
+        accuracy = _num(report.get("pos_accuracy_nm", 0))
+        if not valid(lat, lon) or accuracy is None or accuracy < 0:  # -1: navigation lost
+            continue
+        pos: dict[str, Any] = {"lat": lat, "lon": lon}
+        alt = _num(report.get("alt"))  # signed 16-bit value in steps of four feet
+        if alt is not None and -131_072 <= alt <= 131_068:
+            pos["alt_m"] = round(alt * FT_TO_M)
+        # Older logs have no sender column for the VDL2 and HFDL wrappers.
+        if ident := adsc_sender(frame)[0]:
+            pos["ident"] = ident
+        return pos
+    return None
+
+
 # -- the rest -------------------------------------------------------------
 
 
@@ -212,6 +299,8 @@ def position_of(kind: str, data: dict) -> dict | None:
         return _ais(data)
     if kind == "aprs":
         return aprs(data)
+    if kind in ("acars", "other") and (frame := adsc_frame(data)) is not None:
+        return _generic(data) or _adsc(frame)
     return _generic(data)
 
 
@@ -228,6 +317,8 @@ def heard_direct(kind: str, data: dict) -> bool:
     repeater, TIS-B, MLAT) or belongs to something else than the sender (an
     APRS object, a virtual AIS buoy). Such a decode says nothing about how far
     or in which direction the antenna hears."""
+    if kind in ("acars", "other") and adsc_frame(data) is not None:
+        return False  # an ADS-C report can reach us by relay or satellite
     if kind == "adsb":
         if str(data.get("type") or "").lower().startswith(RELAYED_ADSB):
             return False
@@ -323,7 +414,7 @@ class Senders:
             if got is None or abs(ts - got[0]) > (self.MOBILE_S if own else self.FIXED_S):
                 return None
             return call, {k: got[1][k] for k in ("lat", "lon", "alt_m") if k in got[1]}
-        if kind != "acars":
+        if kind != "acars" or not heard_direct(kind, data):
             return None
         for name in (str(data.get("icao") or "").upper(), self._tail(data.get("tail"))):
             got = self._last.get(("adsb", name)) if name else None

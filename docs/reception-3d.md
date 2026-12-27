@@ -757,6 +757,8 @@ Many decodes say where their sender is. Some do not, and the box knows it all th
   was up to 30 minutes before.
 - **ACARS** texts count where the same aircraft was by its ADS-B position up to two
   minutes before, moved on with its speed. That shows the reach on the air band.
+  [ADS-C reports](ais-acars.md#aircraft-positions-in-ads-c-reports) can arrive
+  by relay, so they stay out of this map even when the aircraft also sent ADS-B.
 - **Aircraft on the ground** are a kind of traffic of their own, **On the ground at
   airports**: they show whether the antenna sees the runway, and would spoil the numbers
   of the sky.

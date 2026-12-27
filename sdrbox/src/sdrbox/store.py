@@ -40,6 +40,7 @@ from . import aprsparse, logroom, places, safejson
 from .extensions import Extension
 from .fileio import FileBoundaryError, read_json_object
 from .paths import native
+from .positions import adsc_frame, adsc_sender
 
 DEFAULT_DB = native("/var/lib/sdrbox/messages.db")
 KINDS = ("adsb", "ais", "aprs", "pager", "ism", "acars", "other")
@@ -118,6 +119,13 @@ def classify(data: dict, decoder: str | None = None) -> tuple[str, str | None, s
         what = f"text message {where}" if text else f"call {where}, {data.get('seconds')} s"
         return "other", None, f"{_s(data['system'])} {what}"
     kind = DECODER_KIND.get(decoder or "")
+    # VDL2 and HFDL also carry other protocols and messages from ground sites.
+    if (
+        kind in (None, "acars")
+        and ("vdl2" in data or "hfdl" in data or "acars" in data)
+        and (frame := adsc_frame(data)) is not None
+    ):
+        return "acars", *adsc_sender(frame)
     if kind is None:
         if "mmsi" in data:
             kind = "ais"

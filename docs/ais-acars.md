@@ -99,6 +99,31 @@ Each AIS message is stored with kind `ais` (MMSI and ship name), each ACARS
 message with kind `acars` (registration, or flight, and text). Filter by
 kind in the **Message log** panel on the **Decoders** page (`/decode`), or `sdrbox messages search --kind acars`.
 
+### Aircraft positions in ADS-C reports
+
+An aircraft can report its position in an ACARS message. The [Map](traffic-map.md)
+shows these reports under **Sondes and other**. The [search by
+place](../sdrbox/README.md#search-by-place) finds them too. The report can arrive
+by relay or satellite, so it contributes nothing to antenna coverage or the
+[3D reception map](reception-3d.md), even with a recent ADS-B fix for the same aircraft.
+
+sdrbox reads the [basic report and its emergency and event forms](https://github.com/szpajder/libacars/blob/88402846bd0521627503e13c7c69e513f37979a0/examples/adsc_get_position.c#L68-L86)
+from the first 64 tags of `arinc622.adsc.tags`. It uses the first valid current
+position, converts altitude from feet to metres, and skips predicted waypoints,
+failed checksums and reports marked with a decoding error or lost navigation.
+The tests use synthetic JSON in the following decoder formats.
+
+| Decoder | Where the ACARS application data starts |
+| --- | --- |
+| acarsdec | `libacars` |
+| dumpvdl2 | `vdl2.avlc.acars` |
+| dumphfdl | `hfdl.lpdu.hfnpdu.acars` |
+
+After an update the box checks older messages in the background, including
+copies from paired boxes. Existing places stay searchable. The original
+messages and their kinds stay as stored, so an older VDL2 or HFDL report
+can still have kind `other`. Leave the kind filter open to include those.
+
 ## Tested how
 
 - `sdrdsp testsignal --ais N` writes a recording with N synthetic class A
