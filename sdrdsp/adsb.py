@@ -41,7 +41,12 @@ What an aircraft says must also fit its track (:class:`Sky`). Known is only what
 antenna heard itself.
 An aircraft is shown from its second message on, as readsb does it.
 
-aircraft.json has the fields of readsb that sdrbox reads. Positions follow
+aircraft.json has the fields of readsb that sdrbox reads, and one of its own: `es`, how
+many extended squitters of each kind were read from this aircraft since it is followed,
+[position in the air, position on the ground, velocity, identity, mark]. Aircraft send
+those at known rates, so the difference of two such rows says how much of it arrives here
+(sdrbox/reachcount.py). The mark is a number that changes when the counts start again.
+Positions follow
 ICAO Annex 10 (sdrdsp/modes.py; "The 1090 MHz Riddle" by Junzi Sun). An even and an odd
 message within ten seconds say where an aircraft is. A weak antenna seldom hears both, so
 :meth:`Sky._alone` also takes the place from one message, where it can be sure of the zone.
@@ -104,6 +109,7 @@ SENT_BY = {0: "adsb_icao_nt", 1: "adsb_other", **RELAYED}
 LONG = (16, 17, 18, 20, 21)
 SHORT = (0, 4, 5, 11)
 MASKED = (0, 4, 5, 16, 20, 21)  # address and parity in one
+AIRBORNE, SURFACE, VELOCITY, IDENTITY = range(4)  # places in Aircraft.counts
 KNOWN_S = 60.0
 BLOCK_S = 0.1
 PACE_S, BUSY, REST_S = 5.0, 0.9, 60.0  # look so often if the decoder takes more of the time
@@ -1001,6 +1007,9 @@ class Aircraft:
     moved: float = -1e9  # when it last said how fast it flies
     above: tuple[float, int] | None = None  # when, and feet by GPS over those by pressure
     halves: dict = field(default_factory=dict)  # positions counted from the antenna
+    # Squitters of its own that were read: AIRBORNE, SURFACE, VELOCITY, IDENTITY
+    counts: list[int] = field(default_factory=lambda: [0, 0, 0, 0])
+    since: int | None = None  # tells these counts from those of an earlier flight
 
 
 def _km(a: tuple[float, float], b: tuple[float, float]) -> float:
@@ -1108,6 +1117,7 @@ class Sky:
 
     def _squitter(self, plane: Aircraft, t: float, msg: bytes, repaired: int) -> None:
         tc = modes.typecode(msg)
+        own = modes.df(msg) == 17 or msg[0] & 7 < 2  # not what a ground station sends for it
         if modes.df(msg) == 17:
             plane.own = t
             if plane.data.get("type") in RELAYED.values():
@@ -1116,11 +1126,14 @@ class Sky:
             return  # of another form, or a ground station repeats what the aircraft says itself
         else:
             plane.data["type"] = SENT_BY[msg[0] & 7]
+        said = None
         if 1 <= tc <= 4:
+            said = IDENTITY
             self._set(plane, "flight", callsign(msg) or None)
             if msg[4] & 7:
                 plane.data["category"] = category(msg)
         elif 5 <= tc <= 8:
+            said = SURFACE
             plane.data["alt_baro"] = "ground"
             plane.data.update(taxiing(msg))
             self._put(plane, t, self._alone(plane, t, msg, repaired, modes.GROUND))
@@ -1131,15 +1144,20 @@ class Sky:
             pos = self._tracker.update(msg, t)
             if pos is None:
                 pos = self._alone(plane, t, msg, repaired, modes.AIR)
-            if pos and not (repaired > 1 and self._jumps(plane, t, pos)):
-                self._put(plane, t, pos)
+            if pos and repaired > 1 and self._jumps(plane, t, pos):
+                return  # repaired to something it did not say
+            said = AIRBORNE
+            self._put(plane, t, pos)
         elif tc == 19:
+            said = VELOCITY
             speed, feet = velocity(msg), height_above(msg)
             plane.data.update(speed)
             if "gs" in speed:
                 plane.moved = t
             if feet is not None:
                 plane.above = t, feet
+        if own and said is not None:
+            plane.counts[said] += 1
 
     def _put(self, plane: Aircraft, t: float, pos: tuple[float, float] | None) -> None:
         if pos and self._plausible(pos):
@@ -1210,6 +1228,10 @@ class Sky:
             if p.seen_pos is not None:
                 row["seen_pos"] = round(t - p.seen_pos, 1)
             row["messages"] = p.messages
+            if any(p.counts):
+                if p.since is None:
+                    p.since = int(now) % 1000
+                row["es"] = [*p.counts, p.since]
             row["seen"] = round(t - p.seen, 1)
             row["rssi"] = round(20 * math.log10(max(p.level, 1e-5)), 1)
             rows.append(row)

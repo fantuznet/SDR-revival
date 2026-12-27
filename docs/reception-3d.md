@@ -199,6 +199,54 @@ How much shows one hour at a real antenna, which stands partly hidden, against
 So use it to compare directions, heights and antennas, and the online comparison for the plain
 share.
 
+## How many of the messages arrive
+
+One message in a minute is enough for an aircraft to count as heard above. The chapter **Messages
+received** under the map asks more: in the air an aircraft sends its position twice a second and its
+speed twice a second, and a ship says where it is every 2 seconds to 3 minutes. So the box knows how
+many messages were sent, and what arrives of them is the probability of reception itself.
+
+It says, for the radio that heard most:
+
+- **What arrives at every distance**, and what that means: a new position every so many seconds, and
+  the chance of at least one within 10 seconds. A third of the messages is still a place every 1.5
+  seconds.
+- **Two at once, or too weak?** The share against the level of the aircraft. Where the curve is
+  flat, more signal no longer helps.
+- **Where the messages go**, in percent of all that were sent:
+
+| Part | What it means |
+| --- | --- |
+| arrived | Read without an error, or repaired |
+| lost because the signal is weak | The strongest aircraft would not lose these. A better antenna, cable or place brings some of them back |
+| lost at any level | Even the strongest aircraft lose these: two messages at the same moment, interference, or a computer that is too slow. A better antenna does not bring them back, and they grow with the traffic |
+| lost because the signal is too strong | Aircraft near by overdrive the radio. Shown only when it happens: try less gain |
+
+- **By direction**, against what all directions together have at the same distances. A direction
+  where only airliners far away fly is not called a weak one.
+- **Ships** on 162 MHz by distance and direction. They take turns on two channels. A receiver that
+  listens to one of them gets half at most, and the chapter says so when it sees that.
+
+**Show it on the land** draws a frame for every distance and direction, filled as far as the
+messages arrive: from side to side for all of them, half the width for half.
+
+It needs the box's [own decoder](adsb.md#with-the-boxs-own-decoder) for aircraft and any AIS station
+for ships. readsb and dump1090 tell only the sum of all messages, and a large part of it can be answers to
+radars, which come at no known rate. Before it says anything it takes 120 minutes of flight from 10 aircraft,
+or 100 reports from 5 ships. For the reasons it takes ten strong aircraft over 20 minutes, and
+otherwise it says "too few" or "cannot be told yet".
+
+| | Minutes heard ([above](#how-often-what-is-missed-and-why)) | Messages received |
+| --- | --- | --- |
+| Question | Was the aircraft heard at all? | How much of what it sent arrived? |
+| Works with | Every decoder | The box's own decoder, and AIS |
+| Good for | The edge of the reach, terrain, blocked directions | Gain, cable, amplifier, filter, interference, a busy sky |
+| Blind for | Changes near the antenna: 5 and 95 of 100 messages are both "heard" | Aircraft that were never heard. Far out it looks better than it is |
+
+Use the minutes for how far the antenna reaches, and the messages for how well it hears what is
+within reach. A change of the gain or a filter should show in the messages first. Nobody has tried
+that on a real antenna yet.
+
 ## Cut through one direction
 
 Click a direction in the compass chart, or in **Every direction**. The land is
@@ -414,6 +462,60 @@ the [reception probability of
 ADS-B](https://journals.open.tudelft.nl/joas/article/download/7895/6437?inline=1) in a
 similar way from the data of the OpenSky network.
 
+### How the messages are counted
+
+The rates are in the standards. An aircraft in the air sends its position every 0.4 to 0.6 s and its
+velocity every 0.4 to 0.6 s (DO-260B, table 2-79, [as shown by
+ICAO](https://www2023.icao.int/NACC/Documents/Meetings/2021/ADSB/P01-OverviewADSBOut-ENG.pdf), and
+[Annex 10](https://antena.fe.uni-lj.si/literatura/Razno/Avionika/modes/an.2002.wp.7702.dcwp.appC.en.pdf)).
+The own decoder adds to every aircraft in `aircraft.json` how many of each it has read, as `es`:
+positions in the air, positions on the ground, velocities, identities, and a mark that changes when it
+follows the aircraft anew. That passes into the message store with the row of each minute, some 30 bytes.
+Two rows of one aircraft on one radio give what arrived in between, and the time times four what was
+sent. An aircraft that sends positions and no velocities counts with its positions alone.
+
+Not counted are stretches in which the decoder restarted, the aircraft was on the ground or was
+silent for more than 15 minutes, and messages a ground station repeats (TIS-B, ADS-R). Aircraft on
+the ground are left out: they send two positions a second when they roll and one in 5 seconds when
+they stand, and a row a minute does not say which.
+
+Ships go by [ITU-R M.1371](https://www.itu.int/dms_pubrec/itu-r/rec/m/R-REC-M.1371-4-201004-S!!PDF-E.pdf),
+tables 1 and 2:
+
+| Ship | A report every |
+| --- | --- |
+| Class A at anchor or moored, up to 3 knots | 3 min |
+| Class A up to 14, 23 and above 23 knots | 10 s, 6 s, 2 s |
+| Class B up to 2 knots, faster | 3 min, 30 s |
+| Class B "SO" from 14, and above 23 knots | 15 s, 5 s |
+
+Every AIS message is stored, so the time from one report to the next over that interval is the number
+that was sent. A ship that turns sends up to three times as often. Such stretches are left out, and so is a ship
+within half a knot of a limit. Between two different intervals the slower one counts. So the share
+is never above 100 %.
+
+What even the strongest lose follows from a logistic curve with a ceiling over the level in steps of
+3 dB. The steps where it is within 3 % of its ceiling count together, and their share is what
+arrives "at any level". That rests on three assumptions:
+
+- A message is lost to another one independently of its own level. In fact a strong message survives
+  a weak one on top of it, so weak aircraft lose a little more to others than is shown here, and that
+  part is counted as weak signal.
+- The level is the one the decoder reports, that of the messages it could read. Near the limit the
+  true mean is lower.
+- Every aircraft sends at the middle of the allowed rate. Aircraft with two antennas may send every
+  other message from the one on top, which is weaker here. That widens the curve and hardly moves
+  its ceiling.
+
+With made-up traffic whose losses were known, the ceiling came out right to 2 of 100 messages, also with
+aircraft whose two antennas differ by 8 dB. The share of ships came out right to 1 of 100 between 10 and
+70 %, and to 4 of 100 at anchor. What was never heard is missing in the share of all: with a very weak
+antenna 9 % of all that the aircraft around sent really arrived, and 23 % were counted.
+
+Estimating coverage from the reports that should have come is known from
+[ships](https://www.cambridge.org/core/product/C378EFBF3F17B85243382737861E5268/core-reader) and, at
+Delft, from [aircraft](https://journals.open.tudelft.nl/joas/article/download/7895/6437?inline=1).
+
 The picture is WebGL without a library, so it works offline. Without WebGL
 the compass, the helper and the table still work.
 
@@ -448,8 +550,13 @@ the compass, the helper and the table still work.
   No antenna or cable has been changed yet to see whether the promised gain comes
   ([#464](https://github.com/fantuznet/SDR-revival/issues/464)).
 - An aircraft that is missed because two messages came at once looks like one that is
-  usually heard there. Above busy airspace that share grows. Ideas for telling them apart,
-  and for more pictures, are in [#465](https://github.com/fantuznet/SDR-revival/issues/465).
+  usually heard there. Above busy airspace that share grows. [Counting the
+  messages](#how-many-of-the-messages-arrive) tells the two apart, with the box's own decoder.
+  More ideas are in [#465](https://github.com/fantuznet/SDR-revival/issues/465).
+- The share of the messages received was checked with made-up traffic only. It has not been
+  counted on a real antenna yet, neither for aircraft nor for ships
+  ([#465](https://github.com/fantuznet/SDR-revival/issues/465)). It cannot say whether two messages at
+  once, interference or a slow computer took those that are lost at any level.
 - Checked with made-up receptions and stored decodes in tests. On a real box
   the map read the stored messages, and another height took four seconds and
   the best places nearby six (2026-12-26). An antenna that was really moved
@@ -464,7 +571,9 @@ tar1090 can overlay a horizon computed by HeyWhatsThat for some heights, and
 [ADS-B Heatmaps](https://github.com/AD-Wright/ADS-B_heatmaps) plots signal
 strength by angle, distance and altitude.
 [adsbcompare](https://github.com/ogadsb/adsbcompare) compares two receivers that run side by
-side. For the land,
+side. [graphs1090](https://github.com/wiedehopf/graphs1090) plots messages and
+aircraft over time, and [signalstats1090](https://pypi.org/project/signalstats1090/) also levels and
+distances. They show how many messages came, not how many of those that were sent. For the land,
 [SPLAT!](https://www.qsl.net/k/kd2bd/splat.html) and the [Meshtastic Site
 Planner](https://github.com/meshtastic/meshtastic-site-planner) built on it draw
 coverage maps with the full Longley-Rice model, one frequency per run; use them
@@ -478,6 +587,7 @@ setups, the planner and the advice, without an outside service.
 | --- | --- |
 | `GET /api/reception?days=30&kind=&device=&setup=&survey=` | points, directions, sky pattern, helper, change. `days=0`: everything kept |
 | `GET /api/reception/space?days=30&kind=&device=&setup=` | aircraft heard and missed: by distance, reason and direction, the distance at which half and 9 of 10 are heard at 13 heights, the gain pattern, and what 3, 6 and 10 dB more would bring |
+| `GET /api/reception/count?days=30&kind=&device=&setup=` | share of the messages of aircraft and ships that arrived: by distance, direction and level, and why the others are lost. `null` where nothing was counted |
 | `GET /api/reception/site` | terrain relief within 50 km, and per antenna height how high above the ground something has to be to be in direct sight. `fresh=true`: look for new tiles first |
 | `GET /api/reception/land?height=&other=10&relief=true` | the land up to 200 km around for an antenna `height` metres up and a station `other` metres above the ground: heights, ridges, scatter angle and echoes per place, packed as base64 (`sdrdsp/propagation/land.py` says how). `relief=false`: without the heights |
 | `GET /api/reception/path?lat=&lon=&alt=&kind=&device=` | one place: terrain cut, ridges, ways and their loss, reflecting slopes. For a station on the ground `agl=` (its antenna in metres) in place of `alt=`, `freq=` in Hz, and `bands=` for the loss on up to 12 frequencies |

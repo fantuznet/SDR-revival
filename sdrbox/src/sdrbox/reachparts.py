@@ -105,7 +105,9 @@ class Part:
 
 def parts(engine: Reception) -> list[Part]:
     """Every part, made for one reception map."""
-    return []
+    from .reachcount import MessageCount
+
+    return [MessageCount(engine)]
 
 
 class Clockwork:

@@ -118,6 +118,7 @@ ONCE = [
     # comparison and search the planner's form starts with.
     "/api/reception?days=30",
     "/api/reception/space?days=30",
+    "/api/reception/count?days=30",
     "/api/reception/site",
     "/api/reception/trend",
     "/api/reception/plan?height=15",
