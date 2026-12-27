@@ -305,6 +305,10 @@ cut one: [docs/releasing.md](docs/releasing.md).
   ([docs/radio-plan.md](docs/radio-plan.md#borrow-and-give-back)).
 - **Networks across radios:** after another station had taken a radio of the watch and ended, the
   page still said that the radio runs it. It now says that the radio is free again.
+- **Networks across radios: a TETRA cell no longer turns into a traffic channel** when the last
+  look missed the cell's own message. On a real cell that was so in 77 of 517 looks, and it then
+  counted as not heard. The TETRA page keeps its main carriers too
+  ([#469](https://github.com/fantuznet/SDR-revival/issues/469)).
 - `sdrbox satpictures decode` with a data folder given from the current folder (`--data mine`)
   ended in "No such file or directory".
 - **Networks across radios: a HackRF no longer hears channels that do not exist.** At 4 MS/s its

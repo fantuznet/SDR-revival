@@ -88,6 +88,9 @@ def _sightings(result: dict, when: float, station: str) -> Iterator[dict]:
                 "heard": 1,
                 "station": station,
                 **{k: c.get(k) for k in FACTS},
+                # A look that missed the cell's own message does not know: None, so that
+                # _add keeps what an earlier one said.
+                "main_carrier": c.get("main_carrier") or (False if c.get("cell_hz") else None),
                 "security": c.get("security"),
                 "neighbours": {
                     n["main_carrier_hz"]: {"network": c.get("network"), **n}
