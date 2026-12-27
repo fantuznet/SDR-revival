@@ -53,6 +53,13 @@ class SatError(RuntimeError):
     pass
 
 
+NEEDS_SGP4 = "satellite schedules need the sgp4 package: pip install 'sdrbox[sat]'"
+
+
+class NoSgp4(SatError):
+    """The program that works out orbits is not installed."""
+
+
 def _norm(name: str) -> str:
     return re.sub(r"[^A-Z0-9]", "", name.upper())
 
@@ -166,9 +173,7 @@ def _sgp4_api():
     try:
         from sgp4 import api
     except ImportError:
-        raise SatError(
-            "satellite schedules need the sgp4 package: pip install 'sdrbox[sat]'"
-        ) from None
+        raise NoSgp4(NEEDS_SGP4) from None
     return api
 
 

@@ -74,6 +74,14 @@ class PlanError(ValueError):
     pass
 
 
+NO_PLACE = "the position of the box is not set: Tracking page, or `location:`"
+NO_LIST = "they could not be worked out, the log of the dashboard says why"
+
+
+class NoPlace(PlanError):
+    """Nobody has said where the box stands."""
+
+
 # -- reports of radio amateurs ----------------------------------------------------
 
 
@@ -346,7 +354,7 @@ class Planner:
 
         place = (getattr(self.config, "sections", None) or {}).get("location")
         if place is None:
-            raise PlanError("the position of the box is not set: Tracking page, or `location:`")
+            raise NoPlace(NO_PLACE)
         schedule = scheduler.Schedule(
             name="",
             station="",
@@ -632,11 +640,14 @@ def make_extension(args, config, manager):
                 self._asked.set()
                 try:
                     got = self.planner.rows(min(max(hours, 1), 48))
-                except (PlanError, satpass.SatError) as exc:
-                    return {"error": str(exc), "passes": []}
-                except ValueError:
+                except NoPlace:
+                    return {"error": NO_PLACE, "passes": []}
+                except satpass.NoSgp4:
+                    return {"error": satpass.NEEDS_SGP4, "passes": []}
+                except (satpass.SatError, ValueError):  # PlanError too
+                    # It may name files and settings of the box: not for the page.
                     log.exception("the list of satellite passes")
-                    return {"error": "the passes could not be worked out", "passes": []}
+                    return {"error": NO_LIST, "passes": []}
                 pages = {getattr(r, "path", "") for r in app.routes}
                 return {**got, "pointing": "/point" in pages}
 

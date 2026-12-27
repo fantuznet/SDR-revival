@@ -5,6 +5,7 @@ import threading
 from datetime import UTC, datetime, timedelta
 from itertools import pairwise
 from types import SimpleNamespace
+from unittest.mock import Mock
 
 import pytest
 from fastapi import FastAPI
@@ -394,7 +395,12 @@ def test_the_web_side(sky, tmp_path):
         assert rows["hours"] == 48 and any(p["picked"] for p in rows["passes"])
         # What Python says about a number that is none stays in the log.
         got = web.get("/api/satplan?hours=nan").json()
-        assert got == {"error": "the passes could not be worked out", "passes": []}
+        assert got == {"error": satplan.NO_LIST, "passes": []}
+        broken = satpass.SatError("cannot safely read element file /home/somebody/tle.txt")
+        for error, said in ((broken, satplan.NO_LIST), (satpass.NoSgp4("x"), satpass.NEEDS_SGP4)):
+            with pytest.MonkeyPatch.context() as m:
+                m.setattr(ext.planner, "rows", Mock(side_effect=error))
+                assert web.get("/api/satplan").json() == {"error": said, "passes": []}
     assert set(manager.satellite_orbits()) == set(sch.orbits())
     # A changed stations file counts at once.
     conf2 = config(sky, amateur(), skip=["ISS"])
