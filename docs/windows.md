@@ -217,9 +217,11 @@ receivers work as usual.
 - **A place from one message.** A position comes in two halves, and a weak aircraft often gets only
   one of them through. One is enough near the aircraft's own last place, or for an aircraft up to
   5000 ft, which cannot be far away. Of an aircraft whose speed is known, two different halves
-  may be up to a minute apart, when both agree within 3 km. On made-up traffic of which one message
-  in a hundred came through, aircraft had a place in 81 % of their minutes instead of 15 %, and
-  none of 90,000 places was wrong. On a real antenna this has not been counted yet
+  may be up to a minute apart, when both agree within 3 km. On real signals the gain is small so
+  far: nine recordings of a minute gave 1,159 places instead of 1,141, of the same 56 aircraft, and
+  none off its track. It should help most where few messages come through: on made-up traffic of
+  which one message in a hundred arrived, aircraft had a place in 81 % of their minutes instead of
+  15 %, and none of 90,000 places was wrong. A longer count with weak aircraft is still to come
   ([#464](https://github.com/fantuznet/SDR-revival/issues/464)).
 - **Aircraft on the ground** get a place, speed and heading too, and the GPS height is reported
   beside the pressure altitude.
