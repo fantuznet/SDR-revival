@@ -12,6 +12,7 @@
 "use strict";
 function sdrboxSvgTiles(api, maxTiles = 24) {
   let basemap = null;      // /api/basemap, asked once
+  let asking = null;       // that question while it is out: every draw until the answer waits for the same one
   const runs = new WeakMap(); // group -> number of its newest draw
   const tiles = new Map(); // "z/x/y" -> {at, missing, url: Promise of a blob URL or ""}
 
@@ -54,7 +55,9 @@ function sdrboxSvgTiles(api, maxTiles = 24) {
     const run = (runs.get(group) || 0) + 1;
     runs.set(group, run);
     if (place && !basemap) {
-      try { basemap = await (await api("/api/basemap")).json(); } catch { basemap = null; }
+      asking ??= api("/api/basemap").then((r) => (r.ok ? r.json() : null)).catch(() => null)
+        .then((answer) => { basemap = answer; asking = null; });
+      await asking;
       if (run !== runs.get(group)) return null;
     }
     const keys = place && basemap?.enabled ? covering(place) : [];
