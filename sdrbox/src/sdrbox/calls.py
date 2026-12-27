@@ -31,6 +31,7 @@ import os
 import re
 import threading
 import time
+from math import inf
 from pathlib import Path
 from typing import Any
 
@@ -46,7 +47,7 @@ from .tetra import region_notes
 log = logging.getLogger(__name__)
 
 LIVE = ("running", "starting")  # states of a job that goes on
-FRESH_S = 10.0  # the list is read again after this, or when a new call was kept
+FRESH_S = 10.0  # the list is read again after this, for a new call, or when one's time is over
 FIRST_TIDY_S, TIDY_S = 60.0, 3600.0  # calls past their time are deleted: first, then every
 SHOWN = 200
 MAX_ABOUT = 16_384
@@ -126,6 +127,12 @@ def closed(call: dict) -> dict:
     return {**call, "text": None}
 
 
+def _ends(found: dict) -> float:
+    """When the first of these calls, or test mode, is over: the list is not true any more."""
+    test = (found.get("allowed") or {}).get("test")
+    return min((x["until"] for x in [*found["calls"], *([test] if test else [])]), default=inf)
+
+
 def _ask(argv: list[str], timeout: float = 45, slot: Slot | None = None) -> dict:
     return sdrdsp_json([NAME, *argv], timeout, slot)
 
@@ -143,7 +150,7 @@ class Calls(Extension):
         self.making, self.cleaning = Slot(), Slot()
         self.ask = callsdemo.Box().ask if self.demo else _ask
         self._lock = threading.Lock()
-        self._kept: tuple[float, dict] | None = None
+        self._kept: tuple[float, float, dict] | None = None  # read when, true until, the list
         self._turned: list[int | None] = []
         self.latest: dict[str, dict] = {}  # what each job said last
         self.tidying: threading.Thread | None = None
@@ -207,11 +214,13 @@ class Calls(Extension):
             turned = [_changed(path) for path in switches()]  # in a terminal, for example
             if turned != self._turned:
                 self._turned, self._kept = turned, None
-            if self._kept and 0 <= time.monotonic() - self._kept[0] < FRESH_S:
-                return self._kept[1]
+            if self._kept:
+                asked, ends, found = self._kept
+                if 0 <= time.monotonic() - asked < FRESH_S and time.time() < ends:
+                    return found
             asked = time.monotonic()
             found = self.ask(["list", "--allowed", f"--limit={SHOWN}", f"--folder={self.folder}"])
-            self._kept = asked, found
+            self._kept = asked, _ends(found), found
             return found
 
     def about(self, call_id: str) -> tuple[Path, dict]:
